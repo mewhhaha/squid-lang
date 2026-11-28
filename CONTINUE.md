@@ -4,7 +4,11 @@
 
 Recent completed milestones on `origin/main`:
 
-- **Batch D — LSP/formatter/parser polish, branch-heavy backend optimizations, Mode-2/3 worker soundness fix & 3 new PLB benchmarks (this commit):**
+- **Batch E — Refreshed Suite 8 (`collections`) & 16-problem Suite 7 (`PLB`) evidence and charts (this commit):**
+  - **Suite 8 (`2026-11-28-collections/`, `squidc-goose` `8bf76dff` + `wtime-aot 0.1.17`):** `front_deque` `~[T]` improved `5.97×` (`37.6 -> 6.3 µs`, beating C++ `std::deque` `8.2 µs` and tying Rust `VecDeque` `6.2 µs`), `%[T]` `skewed_sum` `288.9 µs` (`1.89×–2.03×` vs manual split-stream) & `wide_soa` `667.2 µs` (`4.70×–4.73×` vs manual SoA), **11/12 #1 overall**, **12/12 sweep vs `imbl::Vector` (`1.53×–2,341×`)**.
+  - **Suite 7 (`2026-11-28-plb/`, 16/18 PLB problems):** 33/33 official unittests & 16/16 full-input SHA-256 verified; beats Go **11/14** (`1.91×` geomean CPU, `1.51×` less RAM) including `knucleotide` (`496.4 vs 972.5 ms`, `1.96×`), and beats Node.js on `secp256k1` (`159.5 vs 1,341.6 ms`, **`8.41×` faster**, **`16.0×` less RAM**).
+  - **Suite 1 (`goose-suite`):** Preserved clean-idle `2026-11-27-goose-suite/` headline charts (host had concurrent `blender`/3D workloads thrashing 3D V-Cache on RAM-heavy benches across all 4 languages during the Nov 28 run), while recording the load-independent `scene` peak RSS reduction (`57.5 -> 41.5 MiB`, `-28%`, `0.834×` geomean RSS) and cache-resident improvements (`respond` `183.9 -> 169.7 ms`, `calc` `179.6 -> 177.9 ms`).
+- **Batch D — LSP/formatter/parser polish, branch-heavy backend optimizations, Mode-2/3 worker soundness fix & 3 new PLB benchmarks (`8bf76dff`):**
   - **LSP, completion & Baba CST parser (`host/parser/{grammar.baba,baba.json}`, `generated/parser/wasm/*`, `host/lsp.ts`, `compiler-goose/src/reuse/{completion_probe,completion_names}.goose`, `compiler-goose/src/check/check.goose`):**
     - Added `owned_parameter = ("own" name:source_identifier)` to Baba CST grammar + `"root"` island so **404/404** real Squid modules (`std` 18/18, `../ink/lib` 219/219, `../gdev/src` 167/167) parse cleanly without error.
     - Fixed constructor completion/LSP prefix (`$` vs stale `#`), bare `$<cursor>` trigger (`token.tag == dollar`), and refreshed completion builtin types to all 18 current types (`Unit`, `Bool`, `U8`..`F64`, `Array`, `Packed`, `Seq`, `Shared`, `View`, `Ref`, `Link`, `EffectSet`, `EffectDescriptor`; retired `List`/`Cursor` removed), with regression tests in `tests/host/{format,editor_completion,lsp}.test.ts`.
@@ -66,7 +70,7 @@ Recent completed milestones on `origin/main`:
 
 | Repo | Observed HEAD | Status / Frontier |
 |---|---|---|
-| `squid` | `d1cbc64b` (+ this commit) | Batch D (LSP/formatter/Baba CST `owned_parameter` 404/404, branchless pure `and`/`or`, `1<<k` mask BCE, tuple-carry preservation, worker helper depth-0/`Op.fill`, Mode-2/3 mixed-return soundness fix, PLB `edigits`/`knucleotide`/`secp256k1` 16/18; `8,172,740` B Gdev Wasm `-4.3 KB`; full `squid`/`ink`/`gdev`/Vulkan re-qualified) |
+| `squid` | `8bf76dff` (+ this commit) | Batch E (refreshed `2026-11-28-collections` & 16-problem `2026-11-28-plb` evidence/SVGs, `BENCHMARK.md` & suite READMEs; Batches A–E all landed on `main`) |
 | `../pen` | `b301f55` (1 dirty) | Rebranded to Squid (`pen` SHA-256 `d325efba...`); verified on `../ink` (`516/516` Squid + `267/267` Rust), `../gdev` (`1,448/1,448` Squid + `16/16` Rust), and live NVIDIA Vulkan Gdev frame |
 | `../ink` | `bf7c4ca` (pushed) | Flat `#[U8]`/`&[F32]`/`&[U32]` codecs + `require_lanes` in `lib/codec.sq`, 6 Ink flat-lane `decode` migrations, comptime codec tests; **516/516** Squid + **267/267** Rust passing |
 | `../gdev` | `968dc5d` (pushed, 9 pre-existing dirty `src/assets/*.mesh.json`) | `construction.sq` + `salt_reservations.sq` hot-path opts, 15 `require_lanes` decoder migrations, modernized `saved-layouts.ts`/`codec-source.ts` (59/59 contracts); **1,448/1,448** Squid (226 modules) + **16/16** Rust passing; `build_gdev.ts` (`8,177,042` B) + live NVIDIA Vulkan golden frame & A/B verified |
@@ -96,7 +100,8 @@ Historical qualification records below qualify their exact cited revisions, not 
 
 ## Remaining / Optional Next Tracks
 
-1. **Clean idle-CPU benchmark & SVG chart refresh (Batch E):** Refresh Suites 8 (`collections`), 1 (`goose-suite`), and 7 (`PLB`, all 16 problems) on clean idle CPU and update `BENCHMARK.md`, suite READMEs, and `CONTINUE.md`.
+1. **Idle-host Suite 1 (`goose-suite`) chart refresh (optional):** Re-run `benchmarks/goose-suite/run_suite.py --sizes medium` + `plot_charts.py` once the workstation has no concurrent 3D/`blender` V-Cache workloads so Suite 1's headline SVGs reflect Batch 6 + Batch D's `scene` (`41.5 MiB`), `respond`, `calc`, and `blur` gains without L3 contention.
+2. **Release tagging & distribution (explicit approval required):** Tag a release (`vX.Y.Z`) to trigger `.github/workflows/release.yml` across all 5 OS/arch targets (`goosew` + `wtime-cli` + `wtime-aot`) and run `deno publish` when ready.
 
 ## Pinned History & References
 

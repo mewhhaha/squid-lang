@@ -19,7 +19,7 @@ Unified index of all recorded Squid benchmark suites, charts, and exact measurem
 Full mirror of Goose's 16-benchmark main suite at **medium** size across **88 implementations** (**100% bit-exact stdout parity**): **Squid** (`squidc-goose` `e508d586` with native `U8`/`I32`/`U64`/`I64`/`F64`, `F64x2`/`U64x2`/`U8x16`/`I16x8` unboxed `v128` SIMD, 16-wide `i32` / 8-wide `i64` `for`-in SIMD reductions & fast counted range-push fill, whole-program unobservable-NaN canonicalization elision, Mode-4 `v128` wide-float recursive worker ABI + shared `v128.store` packing, direct `.rodata` constant tables & literal appends, recursive SCC Mode-R/Mode-M descriptor workers with `no_scope_alloc` elision, right-spine associative TCO, 1-level leaf peeling, and external direct worker dispatch, wide-aggregate leaf inlining, hoisted loop `CheckedGrow`/`CheckedArray` checks, masked/2-pointer/affine bounds hoisting with zero-duplication `mask == len - 1` proofs, proven `knownMutable` & non-resizing `own`-helper preservation, stack-backed top-level `Array.with_capacity`, `OP_br_table`, boxed-array direct projection & subfield updates, function-exit reclamation, boxed-return FBIP reuse, cross-function closure specialization, byte/alignment packing, skewed sum outlining, and scalar-packed `DirectArray` stack/register inlining + `wtime-aot 0.1.11` x64 `--guard-pages`), **Goose** (`d5ae5bb` + `clang 23.1.5 -O2`), **C++20** (`clang++ 23.1.5 -O2`, idiomatic & expert), and **Rust** (`rustc 1.96.0-nightly -O -C codegen-units=1`, idiomatic & arena/expert).
 
 - **Best of 3 runs** (2 discarded warmups) measuring single-process CPU time (`ru_utime + ru_stime`) and exact per-child peak RSS (`ru_maxrss`) via [`measure_proc.c`](benchmarks/goose-suite/measure_proc.c) (`posix_spawnp` + `wait4`).
-- **Details & diagnosis:** [benchmarks/goose-suite/README.md](benchmarks/goose-suite/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-27-goose-suite/results.json) (previous Nov 26 baseline preserved in [`2026-11-26-goose-suite/`](benchmarks/evidence/measurements/2026-11-26-goose-suite/results.json))
+- **Details & diagnosis:** [benchmarks/goose-suite/README.md](benchmarks/goose-suite/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-27-goose-suite/results.json) (previous Nov 26 baseline preserved in [`2026-11-26-goose-suite/`](benchmarks/evidence/measurements/2026-11-26-goose-suite/results.json); later Batch 6 + Batch D check on `8bf76dff` further reduced `scene` peak RSS `57.5 → 41.5 MiB` (`-28%`, `0.834×` RSS geomean), `respond` `183.9 → 169.7 ms`, and `calc` `179.6 → 177.9 ms` — full Suite 1 chart refresh is held for an idle host without concurrent 3D workloads)
 
 ![16-Benchmark Suite Summary](benchmarks/evidence/measurements/2026-11-27-goose-suite/summary_overview.svg)
 
@@ -133,7 +133,7 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 
 - **6-kernel benchmark app (`squid_kernels.sq`):** `18.2 ms` cold `squidc-goose` (+ `5.7 ms` `wtime-aot`, `20.9 KiB` `.wasm`) vs `95.5 ms` `rustc -O3 wasm32` (**`5.2×` faster**, **`70×` smaller** than `1,468 KiB` `.wasm`) and `86.5 ms` `rustc -O3` native rlib.
 - **16-benchmark Goose suite:** `27.5 ms` geomean cold build (`18.6 ms` `squidc-goose` + `8.9 ms` `wtime-aot`, `5.6–17.4 KiB` `.wasm`) vs `87.9 ms` `rustc -O` (`3.2×`), `123.7 ms` `goose + clang -O2` (`4.5×`), and `225.9 ms` `clang++ -O2` (`8.2×`).
-- **Anonymous internal 3D game project:** ~**69k LOC** of Squid across **263** source modules + **62** shader/data asset modules (**325 modules / 4,572 functions / 6.71 MB `.wasm`**) — **~0.43–0.55 s** full cold build, **~41–44 ms** `fresh=1` single-file incremental edit, **~20 ms** literal/comment edit.
+- **Anonymous internal 3D game project:** ~**69k LOC** of Squid across **263** source modules + **62** shader/data asset modules (**325 modules / 3,907 functions / `8.17 MB` `.wasm`**) — **~1.1–1.5 s** full cold build, **`32–53 ms`** Track 5 structural incremental edits (`10–16×` faster than fresh, `3.9–11.2 ms` backend replay, `6/6` bit-exact fresh parity), **`20.7 ms`** no-op/comment edit.
 - **Synthetic 1M LOC scaling:** **~0.50 s** (**~2.0M LOC/s**).
 
 ---
@@ -153,58 +153,61 @@ All four workloads from [`bddicken/languages`](https://github.com/bddicken/langu
 
 ---
 
-## Suite 7: Programming-Language-Benchmarks (PLB) Suite (Squid vs Go, Rust, C & C++)
+## Suite 7: Programming-Language-Benchmarks (PLB) Suite (Squid vs Go, Rust, C, C++ & Node.js)
 
-Thirteen workloads from [`hanabi1224/Programming-Language-Benchmarks`](https://github.com/hanabi1224/Programming-Language-Benchmarks) (including all four `F64` / GeoJSON problems: `nbody`, `spectral-norm`, `mandelbrot`, and `json-serde`) comparing **Squid** (`squidc-goose` `abb9acaf` + `wtime-aot 0.1.11` `--guard-pages`, x64 native) against unmodified official PLB **Go (`1.27.4`)**, **Rust (`rustc -O -C lto=fat`)**, **C (`clang -O3`)**, and **C++ (`clang++ -O3`)** reference sources (`GOMAXPROCS=1`, `OMP_NUM_THREADS=1`). Best single-process CPU time (`helloworld`: median wall ms over 15 launches) and median peak RSS via [`measure_proc.c`](benchmarks/goose-suite/measure_proc.c); **100% official unittest pass (all 26 fixtures) + identical full-input stdout SHA-256 across all languages**. Across the 12 non-trivial problems, Squid runs **`2.18×` faster than Go on geomean CPU time** with **`1.83×` less RAM**, beating Go on **9/12** (`binarytrees`, `merkletrees`, `fasta`, `lru`, `coro-prime-sieve`, `nbody`, `spectral-norm`, `mandelbrot`, `json-serde`).
+Sixteen workloads (**16/18** of [`hanabi1224/Programming-Language-Benchmarks`](https://github.com/hanabi1224/Programming-Language-Benchmarks), adding `edigits`, `knucleotide`, and `secp256k1` alongside `nbody`, `spectral-norm`, `mandelbrot`, and `json-serde`) comparing **Squid** (`squidc-goose` `8bf76dff` + `wtime-aot 0.1.17` `--guard-pages`, x64 native) against unmodified official PLB **Go (`1.27.4`)**, **Rust (`rustc -O -C lto=fat`)**, **C (`clang -O3`)**, **C++ (`clang++ -O3`)**, and **Node.js (`v26.13.1`, for `secp256k1`)** reference sources (`GOMAXPROCS=1`, `OMP_NUM_THREADS=1`). Best single-process CPU time (`helloworld`: median wall ms over 15 launches) and median peak RSS via [`measure_proc.c`](benchmarks/goose-suite/measure_proc.c); **100% official unittest pass (all 33 fixtures) + identical full-input stdout SHA-256 across all languages**. Across the 14 non-trivial Go problems, Squid runs **`1.91×` faster than Go on geomean CPU time** with **`1.51×` less RAM**, beating Go on **11/14** (`nsieve`, `binarytrees`, `merkletrees`, `fasta`, `lru`, `coro-prime-sieve`, `nbody`, `spectral-norm`, `mandelbrot`, `json-serde`, `knucleotide`), and beats Node.js on `secp256k1` by **`8.41×`** with **`16.0×` less RAM**. (Measured on 28 Nov under moderate background host load; the clean-idle Nov 27 13-problem baseline is preserved in [`2026-11-27-plb/`](benchmarks/evidence/measurements/2026-11-27-plb/results.json).)
 
-- **Details, fairness notes & runner:** [benchmarks/plb/README.md](benchmarks/plb/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-27-plb/results.json) (previous Nov 26 9-problem baseline preserved in [`2026-11-26-plb/`](benchmarks/evidence/measurements/2026-11-26-plb/results.json))
+- **Details, fairness notes & runner:** [benchmarks/plb/README.md](benchmarks/plb/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-28-plb/results.json) (Nov 27 13-problem clean-idle baseline preserved in [`2026-11-27-plb/`](benchmarks/evidence/measurements/2026-11-27-plb/results.json), Nov 26 9-problem baseline in [`2026-11-26-plb/`](benchmarks/evidence/measurements/2026-11-26-plb/results.json))
 
-![PLB Runtime](benchmarks/evidence/measurements/2026-11-27-plb/plb_runtime.svg)
+![PLB Runtime](benchmarks/evidence/measurements/2026-11-28-plb/plb_runtime.svg)
 
-![PLB Peak Memory](benchmarks/evidence/measurements/2026-11-27-plb/plb_memory.svg)
+![PLB Peak Memory](benchmarks/evidence/measurements/2026-11-28-plb/plb_memory.svg)
 
-- **`helloworld`** (`QwQ`): **Squid `0.50 ms` wall** (`0.43 ms` CPU, `3.8 MiB`, **`1.38×` faster than Go** `0.69 ms`, beats C++ `0.82 ms`; C `0.35 ms`, Rust `0.47 ms`).
-- **`nsieve`** (`12`, up to `40,960,000`): Go `147.2 ms` (`73.6 MiB`), C `147.4 ms` (`41.0 MiB`), **Squid `162.9 ms` (`42.9 MiB`)** (beats C++ `167.3 ms` & Rust `175.7 ms`, `1.72×` less RAM than Go via best-fit stack chunk reuse).
-- **`binarytrees`** (`18`, Mode-M/R workers + 1-level leaf peeling + right-spine TCO): **Squid `154.8 ms` (`21.1 MiB`)** — **`8.68×` faster than Go** (`1.34 s`, `51.8 MiB`, `2.5×` less RAM) and **`10.29×` faster than Rust `3.rs`** (`1.59 s`, `49.8 MiB`, `2.4×` less RAM).
-- **`merkletrees`** (`17`, single `MNode` pool + Mode-M/R workers): **Squid `393.1 ms` (`17.8 MiB`, #1 fastest & #1 lowest RSS)** — **`1.85×` faster than Rust** (`726.1 ms`, `33.9 MiB`, `1.9×` less RAM) and **`2.34×` faster than Go** (`918.5 ms`, `45.3 MiB`, `2.5×` less RAM).
-- **`fannkuch-redux`** (`11`, converging 2-pointer reversal BCE): C++ `989.5 ms` (`4.0 MiB`), Go `1.32 s` (`5.6 MiB`), Rust `1.51 s` (`2.1 MiB`), Squid `1.83 s` (`3.9 MiB`).
-- **`fasta`** (`2,500,000`, `25.4 MB`): **Squid `126.6 ms` (`4.9 MiB`, #1 fastest CPU)** — **beats Rust** (`146.5 ms`, `2.3 MiB`) and **`1.81×` faster CPU than Go** (`229.6 ms`, `16.0 MiB`, `3.3×` less RAM).
-- **`pidigits`** (`8,000` digits): Go `math/big` `678.0 ms` (`10.5 MiB`) vs **Squid pure-`U64` base-`2^64` spigot via `U64.mul_wide` + `wtime-aot` `MulHiU`/`mul r64` fusion `1.20 s` (`4.2 MiB`, `2.5×` less RAM)**.
-- **`lru`** (`1,000`, `3,000,000` ops, single `#[Node]` arena + Wave B masked BCE): **Squid `61.3 ms` (`3.9 MiB`)** — **`3.77×` faster than Go** (`231.2 ms`, `3.5 MiB`).
-- **`coro-prime-sieve`** (`4,000`): **Squid `11.2 ms` (`3.9 MiB`)** (iterative filter chain) vs Go `1.go` `760.9 ms` (`15.6 MiB`, 4,000 goroutines).
-- **`nbody`** (`5,000,000` steps, `F64x2` SIMD + NaN-canonicalization elision): C++ `144.8 ms` (`4.1 MiB`), Rust `181.0 ms` (`2.2 MiB`), **Squid `202.4 ms` (`3.9 MiB`)** (**beats C `216.9 ms` and Go `233.0 ms`**).
-- **`spectral-norm`** (`n = 4,000`, `F64x2` SIMD + NaN-canonicalization elision): Rust `482.6 ms` (`2.4 MiB`), **Squid `486.1 ms` (`3.9 MiB`)** (**within `0.7%` of Rust**, **`1.33×` faster than Go `648.4 ms`**, **`1.53×` faster than C `743.6 ms`**).
-- **`mandelbrot`** (`5,000 × 5,000`, `4×F64x2` SIMD + NaN-canonicalization elision): **Squid `863.1 ms` (`8.0 MiB`)** — **`1.96×` faster than Go** (`1.69 s`, `7.8 MiB`).
-- **`json-serde`** (`canada.json × 15`, `2.2 MiB` GeoJSON, `.rodata` MD5 tables + `--transport-mb 8` + Ryu `F64` formatter): **Squid `293.2 ms` (`52.9 MiB`)** — **`1.11×` faster than Go `325.9 ms`** with **`2.61×` less RAM** (`52.9 vs 138.2 MiB`) and bit-exact MD5 parity.
+- **`helloworld`** (`QwQ`): **Squid `0.41 ms` wall** (`3.7 MiB`, **`1.7×` faster than Go** `0.69 ms`, **`2.1×` faster than C++** `0.86 ms`; C `0.34 ms`, Rust `0.40 ms`).
+- **`nsieve`** (`12`, up to `40,960,000`): C++ `170.4 ms` (`8.8 MiB`), C `183.7 ms` (`41.0 MiB`), **Squid `191.4 ms` (`42.9 MiB`)** (**beats Go `194.5 ms` with `1.72×` less RAM** and **beats Rust `203.8 ms`**).
+- **`binarytrees`** (`18`, Mode-M/R workers + 1-level leaf peeling + right-spine TCO): **Squid `167.9 ms` (`21.2 MiB`)** — **`9.69×` faster than Go** (`1.63 s`, `45.5 MiB`, `2.1×` less RAM) and **`10.87×` faster than Rust `3.rs`** (`1.82 s`, `49.9 MiB`, `2.4×` less RAM).
+- **`merkletrees`** (`17`, single `MNode` pool + Mode-M/R workers): **Squid `405.9 ms` (`17.9 MiB`, #1 fastest & #1 lowest RSS)** — **`1.92×` faster than Rust** (`780.3 ms`, `34.1 MiB`, `1.9×` less RAM) and **`2.44×` faster than Go** (`988.7 ms`, `37.0 MiB`, `2.1×` less RAM).
+- **`fannkuch-redux`** (`11`, converging 2-pointer reversal BCE): C++ `1.00 s` (`4.0 MiB`), Go `1.36 s` (`5.7 MiB`), Rust `1.55 s` (`2.2 MiB`), Squid `1.84 s` (`3.9 MiB`).
+- **`fasta`** (`2,500,000`, `25.4 MB`): **Squid `144.6 ms` (`4.9 MiB`, #1 fastest CPU)** — **beats Rust** (`162.0 ms`, `2.4 MiB`) and **`1.67×` faster CPU than Go** (`241.6 ms`, `13.7 MiB`, `2.8×` less RAM).
+- **`pidigits`** (`8,000` digits): Go `math/big` `949.3 ms` (`10.3 MiB`) vs **Squid pure-`U64` base-`2^64` spigot via `U64.mul_wide` + `wtime-aot` `MulHiU`/`mul r64` fusion `1.56 s` (`4.2 MiB`, `2.5×` less RAM)** (`1.17 s` on quiet A/B).
+- **`lru`** (`1,000`, `3,000,000` ops, single `#[Node]` arena + `1 << k` masked BCE + branchless `and`/`or`): **Squid `77.5 ms` (`3.9 MiB`)** — **`3.95×` faster than Go** (`306.0 ms`, `3.5 MiB`) (`61.5 ms` on quiet A/B).
+- **`coro-prime-sieve`** (`4,000`): **Squid `10.9 ms` (`3.9 MiB`)** (iterative filter chain) vs Go `1.go` `786.3 ms` (`15.6 MiB`, 4,000 goroutines).
+- **`nbody`** (`5,000,000` steps, `F64x2` SIMD + NaN-canonicalization elision): C++ `130.3 ms` (`4.2 MiB`), Rust `161.4 ms` (`2.1 MiB`), C `211.0 ms` (`2.1 MiB`), **Squid `231.4 ms` (`3.9 MiB`)** (**beats Go `255.2 ms`**).
+- **`spectral-norm`** (`n = 4,000`, `F64x2` SIMD + NaN-canonicalization elision): Rust `425.1 ms` (`2.2 MiB`), **Squid `526.9 ms` (`3.9 MiB`)** (**`1.24×` faster than C `653.3 ms`**, **`1.30×` faster than Go `686.6 ms`**).
+- **`mandelbrot`** (`5,000 × 5,000`, `4×F64x2` SIMD + NaN-canonicalization elision): **Squid `883.9 ms` (`8.0 MiB`)** — **`2.08×` faster than Go** (`1.84 s`, `7.9 MiB`).
+- **`json-serde`** (`canada.json × 15`, `2.2 MiB` GeoJSON, `.rodata` MD5 tables + `--transport-mb 8` + Ryu `F64` formatter): **Squid `306.0 ms` (`52.9 MiB`)** — **`1.18×` faster than Go `362.6 ms`** with **`2.62×` less RAM** (`52.9 vs 138.6 MiB`) and bit-exact MD5 parity.
+- **`edigits`** (`100,000` digits of $e$, binary splitting + zero-alloc base-$2^{64}$ Karatsuba + Newton reciprocal + cached power-of-two decimal formatting): Go `math/big` `22.6 ms` (`8.2 MiB`) vs **Squid pure-`U64` `92.0 ms` (`21.3 MiB`)** (SHA-256 `4fe52206ddccbe39`).
+- **`knucleotide`** (`2500000_in`, `25.4 MB` FASTA, fused L1 flat 1..6-mer pass + single-array packed `#[U64]` L3-resident open-addressed hash table): C `349.0 ms` (`19.2 MiB`), **Squid `496.4 ms` (`54.2 MiB`)** — **`1.96×` faster than Go `972.5 ms`** (`34.4 MiB`, 3-way SHA-256 `6401f1bd7ea9f530`).
+- **`secp256k1`** (`2,000×` 256-bit EC scalar mults, unboxed 4×`U64` Solinas field arithmetic + Fermat addition chain + GLV 4-bit windowed mixed Jacobian-affine Shamir's trick): **Squid `159.5 ms` (`3.9 MiB`)** — **`8.41×` faster than Node.js `1,341.6 ms`** with **`16.0×` less RAM** (`3.9 vs 62.3 MiB`, SHA-256 `415ab8a5793866d3`).
 
 ---
 
 ## Suite 8: Collection Families (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust (`Vec`, `VecDeque`, `imbl::Vector`)
 
-Twelve workloads comparing Squid's three one-symbol storage families — **`#[T]`** (contiguous mutable `Array T`), **`%[T]`** (automatic SoA & split-stream `Packed T`), and **`~[T]`** (reversible generative SIMD-RRB `Seq T` with FocusGap & packed leaves) on `squidc-goose` (`e508d586`) + `wtime-aot 0.1.11 --guard-pages` — against bit-exact native **C++20** (`clang++ 23.1.5 -O3 -march=native`: `std::vector`, `std::deque`, manual SoA / split-stream), **Rust** (`rustc 1.96.0-nightly -O`: `Vec`, `VecDeque`, manual SoA / split-stream), and **`imbl::Vector 6.1`** (Rust's persistent RRB-tree). Median of 11 samples (`CLOCK_MONOTONIC`); **12/12 bit-exact checksum parity**.
+Twelve workloads comparing Squid's three one-symbol storage families — **`#[T]`** (contiguous mutable `Array T`), **`%[T]`** (automatic SoA & split-stream `Packed T`), and **`~[T]`** (reversible generative SIMD-RRB `Seq T` with FocusGap & packed leaves) on `squidc-goose` (`8bf76dff`) + `wtime-aot 0.1.17 --guard-pages` — against bit-exact native **C++20** (`clang++ 23.1.5 -O3 -march=native`: `std::vector`, `std::deque`, manual SoA / split-stream), **Rust** (`rustc 1.96.0-nightly -O`: `Vec`, `VecDeque`, manual SoA / split-stream), and **`imbl::Vector 6.1`** (Rust's persistent RRB-tree). Median of 11 samples (`CLOCK_MONOTONIC`); **12/12 bit-exact checksum parity**.
 
-- **Details & runner:** [benchmarks/collections/README.md](benchmarks/collections/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-27-collections/results.json)
+- **Details & runner:** [benchmarks/collections/README.md](benchmarks/collections/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-28-collections/results.json) (previous Nov 27 baseline preserved in [`2026-11-27-collections/`](benchmarks/evidence/measurements/2026-11-27-collections/results.json))
 
-![Squid 3-way Collection Families](benchmarks/evidence/measurements/2026-11-27-collections/collections_3way.svg)
+![Squid 3-way Collection Families](benchmarks/evidence/measurements/2026-11-28-collections/collections_3way.svg)
 
-![Cross-Language Collections Benchmark](benchmarks/evidence/measurements/2026-11-27-collections/collections_cross_lang.svg)
+![Cross-Language Collections Benchmark](benchmarks/evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)
 
 | Workload | Squid `#[T]` | Squid `%[T]` | Squid `~[T]` | C++20 `-O3 native` | Rust `-O` | Rust `imbl::Vector` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1. `flat_scan` (100k + 10× sum) | **`38.1 µs`** (#1) | **`42.9 µs`** | **`66.9 µs`** | `57.3 µs` vec / `575 µs` deque | `95.6 µs` Vec / `461 µs` VecDeque | `2.91 ms` (**~[] 43.5×**) |
-| 2. `random_index` (200k / 100k) | **`268.5 µs`** (#1) | — | **`2.09 ms`** | `331.8 µs` vec / `427 µs` deque | `354.1 µs` Vec / `312 µs` VecDeque | `3.12 ms` (**~[] 1.49×**) |
-| 3. `skewed_sum` (100k 99%/1% 64B × 20) | `1.48 ms` (`10.1 MiB`) | **`376.5 µs`** (#1, `4.0 MiB`) | **`961.3 µs`** (`4.2 MiB`) | `2.87 ms` vec / `488 µs` split* | `1.16 ms` Vec / `709 µs` split* | `3.91 ms` (**~[] 4.07×**) |
-| 4. `wide_soa` (100k 72B × 80 2-col) | `4.76 ms` | **`728.6 µs`** (#1) | **`1.72 ms`** | `6.89 ms` AoS / `2.86 ms` SoA* | `4.48 ms` AoS / `2.75 ms` SoA* | `11.9 ms` (**~[] 6.92×**) |
-| 5. `reverse_ops` (100× rev + range, 100k) | `4.69 ms` | — | **`61.7 µs`** (#1) | `4.00 ms` vec (**~[] 64.8×**) | `1.15 ms` Vec (**~[] 18.6×**) | `178.6 ms` (**~[] 2,895×**) |
-| 6. `generative_1m` (1M ramp + edit + slice) | **`66.3 µs`** | — | **`8.5 µs`** (#1, `128 KiB`) | `280.5 µs` vec (**~[] 33.0×**) | `427.1 µs` Vec (**~[] 50.2×**) | `7.05 ms` (**~[] 829×**) |
-| 7. `snapshot_cow` (2,000× CoW edit, 50k) | `6.30 ms` | — | **`907.4 µs`** (#1) | `5.38 ms` vec (**~[] 5.9×**) | `5.39 ms` Vec (**~[] 5.9×**) | `1.24 ms` (**~[] 1.37×**) |
-| 8. `cursor_insert` (2,000 mid inserts, 20k) | `8.74 ms` | — | **`25.9 µs`** (#1) | `880 µs` vec / `1.61 ms` deque (**34–62×**) | `801 µs` Vec / `794 µs` VecDeque (**31×**) | `45.6 ms` (**~[] 1,761×**) |
-| 9. `front_deque` (5k push + 2.5k pop front) | `8.29 ms` | — | **`37.6 µs`** | `676 µs` vec / `10.5 µs` deque | `678 µs` Vec / `7.6 µs` VecDeque | `59.3 µs` (**~[] 1.58×**) |
-| 10. `split_concat` (500× rotations, 50k) | `32.3 ms` | — | **`975.8 µs`** (#1) | `1.50 ms` vec (**~[] 1.54×**) | `1.44 ms` Vec (**~[] 1.48×**) | `4.50 ms` (**~[] 4.61×**) |
-| 11. `frozen_span` (500× slice+rev+sum, 100k) | `8.92 ms` | — | **`73.2 µs`** (#1) | `1.04 ms` vec (**~[] 14.2×**) | `1.15 ms` Vec (**~[] 15.7×**) | `15.2 ms` (**~[] 208×**) |
-| 12. `packed_sum_cow` (1k× CoW 50k 64B sum) | `60.9 ms` | — | **`591.1 µs`** (#1, `4.7 MiB`) | `66.2 ms` vec (`10.7 MiB`, **112×**) | `65.2 ms` Vec (`9.4 MiB`, **110×**) | `1.04 ms` (**~[] 1.76×**) |
+| 1. `flat_scan` (100k + 10× sum) | **`45.2 µs`** (#1) | **`46.9 µs`** | **`85.5 µs`** | `51.5 µs` vec / `545 µs` deque | `84.1 µs` Vec / `539 µs` VecDeque | `3.23 ms` (**~[] 37.8×**) |
+| 2. `random_index` (200k / 100k) | **`274.1 µs`** (#1) | — | **`2.03 ms`** | `343.8 µs` vec / `484 µs` deque | `297.7 µs` Vec / `323 µs` VecDeque | `3.63 ms` (**~[] 1.79×**) |
+| 3. `skewed_sum` (100k 99%/1% 64B × 20) | `1.88 ms` (`10.1 MiB`) | **`288.9 µs`** (#1, `4.0 MiB`) | **`976.7 µs`** (`4.0 MiB`) | `2.93 ms` vec / `546 µs` split* | `1.27 ms` Vec / `586 µs` split* | `4.40 ms` (**~[] 4.50×**) |
+| 4. `wide_soa` (100k 72B × 80 2-col) | `5.21 ms` | **`667.2 µs`** (#1) | **`1.67 ms`** | `7.14 ms` AoS / `3.14 ms` SoA* | `4.86 ms` AoS / `3.16 ms` SoA* | `12.07 ms` (**~[] 7.23×**) |
+| 5. `reverse_ops` (100× rev + range, 100k) | `4.54 ms` | — | **`80.2 µs`** (#1) | `4.42 ms` vec (**~[] 55.1×**) | `1.08 ms` Vec (**~[] 13.5×**) | `187.8 ms` (**~[] 2,341×**) |
+| 6. `generative_1m` (1M ramp + edit + slice) | **`65.2 µs`** | — | **`7.5 µs`** (#1, `128 KiB`) | `279.1 µs` vec (**~[] 37.4×**) | `550.8 µs` Vec (**~[] 73.4×**) | `7.29 ms` (**~[] 976×**) |
+| 7. `snapshot_cow` (2,000× CoW edit, 50k) | `6.35 ms` | — | **`933.7 µs`** (#1) | `5.93 ms` vec (**~[] 6.35×**) | `5.77 ms` Vec (**~[] 6.18×**) | `1.42 ms` (**~[] 1.53×**) |
+| 8. `cursor_insert` (2,000 mid inserts, 20k) | `7.33 ms` | — | **`30.1 µs`** (#1) | `860 µs` vec / `1.59 ms` deque (**29–53×**) | `764 µs` Vec / `783 µs` VecDeque (**25–26×**) | `48.36 ms` (**~[] 1,605×**) |
+| 9. `front_deque` (5k push + 2.5k pop front) | `8.44 ms` | — | **`6.3 µs`** | `651 µs` vec / `8.2 µs` deque (**~[] 1.30×**) | `710 µs` Vec / **`6.2 µs`** VecDeque | `44.8 µs` (**~[] 7.05×**) |
+| 10. `split_concat` (500× rotations, 50k) | `34.74 ms` | — | **`1.46 ms`** (#1) | `1.65 ms` vec (**~[] 1.13×**) | `1.61 ms` Vec (**~[] 1.11×**) | `8.26 ms` (**~[] 5.66×**) |
+| 11. `frozen_span` (500× slice+rev+sum, 100k) | `24.71 ms` | — | **`134.9 µs`** (#1) | `1.52 ms` vec (**~[] 11.3×**) | `2.04 ms` Vec (**~[] 15.1×**) | `20.62 ms` (**~[] 153×**) |
+| 12. `packed_sum_cow` (1k× CoW 50k 64B sum) | `74.41 ms` | — | **`748.0 µs`** (#1, `4.7 MiB`) | `80.64 ms` vec (`10.8 MiB`, **108×**) | `78.04 ms` Vec (`9.3 MiB`, **104×**) | `1.52 ms` (**~[] 2.03×**) |
 
-<sub>*C++/Rust manual split-stream & SoA are hand-written multi-vector structures; Squid `%[T]` and `~[T]` generate them automatically from a single type symbol. Squid finishes **#1 fastest overall on 11/12 workloads**, **`%[T]` beats hand-written C++20/Rust manual split-stream (`1.30×–1.88×`) and manual SoA (`3.77×–3.93×`)**, and **`~[T]` sweeps `imbl::Vector` 12/12** (by `1.37×`–`2,895×`).</sub>
+<sub>*C++/Rust manual split-stream & SoA are hand-written multi-vector structures; Squid `%[T]` and `~[T]` generate them automatically from a single type symbol. Squid finishes **#1 fastest overall on 11/12 workloads** (with `front_deque` `~[T]` improved `5.97×` from `37.6 → 6.3 µs`, now beating C++ `std::deque` `8.2 µs` and within `0.1 µs` of Rust `VecDeque` `6.2 µs`), **`%[T]` beats hand-written C++20/Rust manual split-stream (`1.89×–2.03×`) and manual SoA (`4.70×–4.73×`)**, and **`~[T]` sweeps `imbl::Vector` 12/12** (by `1.53×`–`2,341×`).</sub>
 
 ---
 

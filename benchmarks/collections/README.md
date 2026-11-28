@@ -1,10 +1,10 @@
 # Collection Families Benchmark Suite: Squid (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust
 
-Cross-language collection suite comparing Squid's three one-symbol storage families—`#[T]` (`Array T`), `%[T]` (`Packed T` automatic SoA / split-stream), and `~[T]` (`Seq T` Design H reversible generative SIMD-RRB with FocusGap & packed leaves)—compiled by `squidc-goose` (`e508d586`) and executed via `wtime-aot 0.1.11` (`--backend x64 --target-cpu native --guard-pages --blot-cdylib`) against bit-exact native C++20 (`clang++ -std=c++20 -O3 -march=native`: `std::vector`, `std::deque`, manual SoA / split-stream) and Rust (`rustc -O` thin LTO: `Vec`, `VecDeque`, manual SoA / split-stream, and `imbl::Vector` persistent RRB-tree). Squid finishes **#1 fastest overall on 11/12 workloads**, `%[T]` beats hand-written C++20/Rust manual split-stream (`1.30×–1.88×`) and manual SoA (`3.77×–3.93×`), and `~[T]` sweeps `imbl::Vector` **12/12** (`1.37×–2,895×`).
+Cross-language collection suite comparing Squid's three one-symbol storage families—`#[T]` (`Array T`), `%[T]` (`Packed T` automatic SoA / split-stream), and `~[T]` (`Seq T` Design H reversible generative SIMD-RRB with FocusGap & packed leaves)—compiled by `squidc-goose` (`8bf76dff`) and executed via `wtime-aot 0.1.17` (`--backend x64 --target-cpu native --guard-pages --blot-cdylib`) against bit-exact native C++20 (`clang++ -std=c++20 -O3 -march=native`: `std::vector`, `std::deque`, manual SoA / split-stream) and Rust (`rustc -O` thin LTO: `Vec`, `VecDeque`, manual SoA / split-stream, and `imbl::Vector` persistent RRB-tree). Squid finishes **#1 fastest overall on 11/12 workloads** (with `front_deque` `~[T]` improved `5.97×` to `6.3 µs`, beating C++ `std::deque` `8.2 µs` and within `0.1 µs` of Rust `VecDeque` `6.2 µs`), `%[T]` beats hand-written C++20/Rust manual split-stream (`1.89×–2.03×`) and manual SoA (`4.70×–4.73×`), and `~[T]` sweeps `imbl::Vector` **12/12** (`1.53×–2,341×`).
 
-![Squid 3-way Collection Families](../evidence/measurements/2026-11-27-collections/collections_3way.svg)
+![Squid 3-way Collection Families](../evidence/measurements/2026-11-28-collections/collections_3way.svg)
 
-![Cross-Language Collections Benchmark](../evidence/measurements/2026-11-27-collections/collections_cross_lang.svg)
+![Cross-Language Collections Benchmark](../evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)
 
 ## Protocol & Verification
 
@@ -30,6 +30,6 @@ deno run -A benchmarks/tools/bench_collections_3way.ts --wtime-aot --samples 11
 
 ## Recorded Evidence
 
-- [`2026-11-27-collections/results.json`](../evidence/measurements/2026-11-27-collections/results.json)
-- [`2026-11-27-collections/collections_3way.svg`](../evidence/measurements/2026-11-27-collections/collections_3way.svg)
-- [`2026-11-27-collections/collections_cross_lang.svg`](../evidence/measurements/2026-11-27-collections/collections_cross_lang.svg)
+- [`2026-11-28-collections/results.json`](../evidence/measurements/2026-11-28-collections/results.json) (Nov 27 baseline preserved in [`2026-11-27-collections/`](../evidence/measurements/2026-11-27-collections/results.json))
+- [`2026-11-28-collections/collections_3way.svg`](../evidence/measurements/2026-11-28-collections/collections_3way.svg)
+- [`2026-11-28-collections/collections_cross_lang.svg`](../evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)

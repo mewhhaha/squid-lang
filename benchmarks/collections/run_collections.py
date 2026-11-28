@@ -985,11 +985,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--samples", type=int, default=11)
     ap.add_argument("--warmup", type=int, default=3)
+    ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     args = ap.parse_args()
 
+    out_dir = args.out_dir
     wtime = resolve_wtime_aot()
     WORK_DIR.mkdir(parents=True, exist_ok=True)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Build helpers: measure_proc, squid runner, C++20 binary, Rust (+ imbl) binary
     print("Building runners & reference binaries...", flush=True)
@@ -1104,9 +1106,9 @@ def main() -> None:
         },
         "benchmarks": results,
     }
-    (OUT_DIR / "results.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    render_charts(out, OUT_DIR)
-    print(f"\nWrote {OUT_DIR / 'results.json'}, collections_3way.svg, collections_cross_lang.svg")
+    (out_dir / "results.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    render_charts(out, out_dir)
+    print(f"\nWrote {out_dir / 'results.json'}, collections_3way.svg, collections_cross_lang.svg")
 
 
 if __name__ == "__main__":
