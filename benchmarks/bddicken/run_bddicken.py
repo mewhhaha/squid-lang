@@ -279,7 +279,9 @@ def main() -> None:
     ap.add_argument("--warmup-ms", type=int, default=500)
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--hello-runs", type=int, default=100)
+    ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     args = ap.parse_args()
+    out_dir: Path = args.out_dir
 
     bdd = resolve_bddicken()
     wtime = resolve_wtime_aot()
@@ -360,7 +362,7 @@ def main() -> None:
                 entry["wasm_bytes"] = bins[bench]["squid"]["wasm_bytes"]
             summary[bench][lang] = entry
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     out = {
         "meta": {
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -377,9 +379,9 @@ def main() -> None:
         },
         "benchmarks": summary,
     }
-    (OUT_DIR / "results.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    render_svg(out, OUT_DIR / "bddicken_chart.svg")
-    print(f"\nWrote {OUT_DIR / 'results.json'} and {OUT_DIR / 'bddicken_chart.svg'}")
+    (out_dir / "results.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    render_svg(out, out_dir / "bddicken_chart.svg")
+    print(f"\nWrote {out_dir / 'results.json'} and {out_dir / 'bddicken_chart.svg'}")
 
 
 if __name__ == "__main__":

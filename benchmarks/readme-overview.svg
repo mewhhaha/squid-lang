@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="920" height="342" viewBox="0 0 920 342" role="img" aria-labelledby="title desc">
   <title id="title">Squid benchmark results</title>
-  <desc id="desc">Each bar shows Squid's time or memory as a percentage of the named baseline. On the 16-benchmark Goose suite, Squid takes 1.07 times the runtime and uses 0.87 times the peak memory of expert C++. On 12 PLB problems, Squid is 2.18 times faster than Go. A cold native build takes 28 milliseconds, 8.2 times faster than clang++. All comparisons use geometric means.</desc>
+  <desc id="desc">Each bar shows Squid's time or memory as a percentage of the named baseline. On the 16-benchmark Goose suite, Squid takes 1.07 times the runtime and uses 0.87 times the peak memory of expert C++. On 17 of 18 PLB problems (15 Go comparisons), Squid is 2.54 times faster than Go. A cold native build takes 28 milliseconds, 8.2 times faster than clang++. All comparisons use geometric means.</desc>
   <style>
     text { font-family: system-ui, sans-serif; fill: #192924; }
     .heading { font-size: 25px; font-weight: 700; }
@@ -32,9 +32,9 @@
   </g>
   <g transform="translate(0 187)">
     <text x="24" class="label">Runtime</text>
-    <text x="24" y="20" class="detail">PLB · 12 problems</text>
-    <rect x="264" y="-7" width="183.49" height="16" rx="3" class="bar"/>
-    <text x="732" class="value">2.18× faster</text>
+    <text x="24" y="20" class="detail">PLB · 15 Go problems (17/18)</text>
+    <rect x="264" y="-7" width="157.48" height="16" rx="3" class="bar"/>
+    <text x="732" class="value">2.54× faster</text>
     <text x="732" y="20" class="detail">than Go</text>
   </g>
   <g transform="translate(0 243)">

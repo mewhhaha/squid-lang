@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Squid benchmark results. Across 16 benchmarks, Squid takes 1.07× the runtime and uses 0.87× the peak memory of expert C++. On 12 PLB problems it is 2.18× faster than Go. A cold native build takes 28 ms, 8.2× faster than clang++.](benchmarks/readme-overview.svg)
+![Squid benchmark results. Across 16 benchmarks, Squid takes 1.07× the runtime and uses 0.87× the peak memory of expert C++. On 17/18 PLB problems (15 Go comparisons) it is 2.54× faster than Go. A cold native build takes 28 ms, 8.2× faster than clang++.](benchmarks/readme-overview.svg)
 
-<sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot 0.1.11</code> AOT-compiled Wasm · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
+<sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot 0.1.17</code> AOT-compiled Wasm · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -237,13 +237,15 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 | `sum` (16-suite) | 44.1 ms | C++ exp 48.5 ms · Rust 50.1 ms | **#1 overall · 1.10× vs C++ exp** |
 | `bintrees` (16-suite) | 65.0 ms | C++ exp 82.7 ms · Rust exp 74.0 ms | **1.27× vs C++ exp · 1.14× vs Rust exp** |
 | Ink ECS vs Bevy 0.20.1 | 0.230 ms direct · 0.295 ms query | Bevy native 1.246 ms | **5.42× direct · 4.22× query (wins 4/5)** |
-| PLB `binarytrees` | 167.9 ms | Go 1.63 s · Rust 1.82 s | **9.69× vs Go · 10.87× vs Rust** |
-| PLB `knucleotide` | 496.4 ms | Go 972.5 ms | **1.96× vs Go** |
-| PLB `secp256k1` | 159.5 ms · 3.9 MiB | Node.js 1.34 s · 62.3 MiB | **8.41× faster · 16.0× less RAM** |
-| PLB `merkletrees` | 405.9 ms · 17.9 MiB | Rust 780.3 ms · 34.1 MiB | **#1 speed & lowest RSS** |
+| PLB `binarytrees` | 178.0 ms | Go 1.65 s · Rust 1.91 s | **#1 overall · 9.26× vs Go · 10.7× vs Rust** |
+| PLB `fannkuch-redux` | 984.7 ms | C++ 1.00 s · Go 1.46 s · Rust 1.63 s | **#1 overall · beats C++ SSE** |
+| PLB `knucleotide` | 262.8 ms | C 372.2 ms · Go 1.01 s | **#1 overall · 1.42× vs C · 3.83× vs Go** |
+| PLB `regex-redux` | 353.9 ms · 103.8 MiB | Go 12.62 s · 149.2 MiB | **35.7× vs Go · 1.44× less RAM** |
+| PLB `secp256k1` | 161.8 ms · 3.9 MiB | Node.js 1.41 s · 62.4 MiB | **8.71× faster · 16.0× less RAM** |
+| PLB `merkletrees` | 427.8 ms · 17.9 MiB | Rust 812.0 ms · 34.1 MiB | **#1 speed & lowest RSS** |
 | `#[T]` / `%[T]` / `~[T]` | 45.2 µs scan · 667 µs SoA · 289 µs sum · 6.3 µs deque | C++ `vector` 51.5 µs · SoA 3.14 ms · split 546 µs · `deque` 8.2 µs | **#1 on 11/12 · sweeps `imbl` 12/12** |
 
-Where Squid trails: Goose leads the 16-suite geomean at `0.89×`, and on PLB Squid trails C++/Rust on SIMD-heavy `fannkuch-redux` (`1.84 s` vs C++ `1.00 s`) and Go's assembly `math/big` on `pidigits` / `edigits`.
+Where Squid trails: Goose leads the 16-suite geomean at `0.89×`, and on PLB Squid trails Go's assembly `math/big` on `pidigits` / `edigits` and C++/Rust on `nbody` (`235.6 ms` vs C++ `131.8 ms`).
 
 | Iteration speed | Time |
 |---|---:|
@@ -254,9 +256,9 @@ Where Squid trails: Goose leads the 16-suite geomean at `0.89×`, and on PLB Squ
 | 1M-LOC synthetic scaling | **~0.50 s** (~2.0M LOC/s) |
 
 <details>
-<summary>PLB runtime chart (16 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
+<summary>PLB runtime chart (17/18 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-28-plb/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 16 problems for Squid, Go, Rust, C, C++, and Node.js">
+<img src="benchmarks/evidence/measurements/2026-11-28-plb-17/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 17 problems for Squid, Go, Rust, C, C++, and Node.js">
 </details>
 
 <details>
