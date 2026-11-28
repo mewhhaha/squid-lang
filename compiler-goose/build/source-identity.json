@@ -14,7 +14,7 @@
     "cc_sha256": "366a962a13c952377adc2eabd9fdad82ba5b88890424b0022ae38cca8031bf79",
     "entry": "src/main.goose",
     "goose_inline": "-O2",
-    "goose_sha256": "fea9dcc69116f119f5ff655a0c9eaaa1ec11c3c6d171b69b12fdd76d3a2ba200",
+    "goose_sha256": "d8991f25f1110d22885a291cde6279e39301318f669329dadd36866744dddec2",
     "host": "linux",
     "host_entry": "squid_goose_main",
     "inference_budget": 1000000,
@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/goose-to-wasm/build/bin/stdlib"
   },
-  "digest": "4d1a3d87293fde1f07aaae3de2f86ed79c137e365ff5714c06deb8bc7de61226",
+  "digest": "e8cadb979d9a716f5257eaeb15230debbf1267b307b1919634b3fdd9742f1844",
   "goose": "/home/mewhhaha/src/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [

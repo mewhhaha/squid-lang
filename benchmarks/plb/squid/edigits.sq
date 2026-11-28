@@ -158,12 +158,10 @@ func ws_mul_schoolbook (ws: own #[U64]) -> (aoff: U32) -> (al: U32) -> (boff: U3
         let (lo, hi) = U64.mul_wide ai ws[boff + j]
         let idx = doff + i + j
         let cur = ws[idx]
-        let s1 = cur + lo
-        let c1: U64 = if s1 < cur then 1u64 else 0u64
-        let s2 = s1 + carry
-        let c2: U64 = if s2 < s1 then 1u64 else 0u64
+        let (s1, c1) = U64.add_with_carry cur lo false
+        let (s2, c2) = U64.add_with_carry s1 carry false
         ws[idx] := s2
-        carry := hi + c1 + c2
+        carry := hi + (if c1 then 1u64 else 0u64) + (if c2 then 1u64 else 0u64)
       ws[doff + i + bl] := ws[doff + i + bl] + carry
   return ws
 
@@ -313,12 +311,10 @@ func bi_mul (a: #[U64]) -> (b: #[U64]): #[U64] =>
           let (lo, hi) = U64.mul_wide ai b[j]
           let idx = i + j
           let cur = out[idx]
-          let s1 = cur + lo
-          let c1: U64 = if s1 < cur then 1u64 else 0u64
-          let s2 = s1 + carry
-          let c2: U64 = if s2 < s1 then 1u64 else 0u64
+          let (s1, c1) = U64.add_with_carry cur lo false
+          let (s2, c2) = U64.add_with_carry s1 carry false
           out[idx] := s2
-          carry := hi + c1 + c2
+          carry := hi + (if c1 then 1u64 else 0u64) + (if c2 then 1u64 else 0u64)
         out[i + bl] := out[i + bl] + carry
     return bi_trim out
   let maxl = if al > bl then al else bl

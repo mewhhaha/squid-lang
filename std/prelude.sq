@@ -645,3 +645,9 @@ func Array.slice (values: #[a]) -> (start: U32) -> (count: U32): #[a] =>
   @array.slice values start count
 func Array.concat (left: #[a]) -> (right: #[a]): #[a] =>
   @array.concat left right
+
+/// Add two 64-bit words and one carry bit. The second result is the carry into the next word.
+func U64.add_with_carry (left: U64) -> (right: U64) -> (carry_in: Bool): (U64, Bool) =>
+  let partial = left + right
+  let sum = partial + (if carry_in then 1u64 else 0u64)
+  return (sum, partial < left or sum < partial)

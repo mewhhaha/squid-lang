@@ -117,17 +117,14 @@ func add (a: BigUint) -> (b: BigUint): BigUint =>
   if n == 0:
     return zero ()
   let out = @array.fill (n + 1) 0u64
-  let carry: U64 = 0u64
+  let carry = false
   for i in 0 .. n:
     let av = if i < na then al[i] else 0u64
     let bv = if i < nb then bl[i] else 0u64
-    let s1 = av + bv
-    let c1: U64 = if s1 < av then 1u64 else 0u64
-    let s2 = s1 + carry
-    let c2: U64 = if s2 < s1 then 1u64 else 0u64
-    out[i] := s2
-    carry := c1 + c2
-  out[n] := carry
+    let (sum, next) = U64.add_with_carry av bv carry
+    out[i] := sum
+    carry := next
+  out[n] := if carry then 1u64 else 0u64
   return $BigUint { limbs: trim_limbs out }
 
 func add_u64 (a: BigUint) -> (v: U64): BigUint =>
@@ -194,12 +191,10 @@ private func mul_schoolbook (al: #[U64]) -> (bl: #[U64]): #[U64] =>
         let (lo, hi) = U64.mul_wide ai bl[j]
         let idx = i + j
         let cur = out[idx]
-        let s1 = cur + lo
-        let c1: U64 = if s1 < cur then 1u64 else 0u64
-        let s2 = s1 + carry
-        let c2: U64 = if s2 < s1 then 1u64 else 0u64
+        let (s1, c1) = U64.add_with_carry cur lo false
+        let (s2, c2) = U64.add_with_carry s1 carry false
         out[idx] := s2
-        carry := hi + c1 + c2
+        carry := hi + (if c1 then 1u64 else 0u64) + (if c2 then 1u64 else 0u64)
       out[i + nb] := out[i + nb] + carry
   return trim_limbs out
 
@@ -400,16 +395,13 @@ func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
     if neg_rem:
       // qhat was 1 too large: add back vn
       qhat := self - 1u64
-      let carry: U64 = 0u64
+      let carry = false
       for i in 0 .. nb:
         let u_cur = un[j + i]
-        let s1 = u_cur + vn[i]
-        let c1: U64 = if s1 < u_cur then 1u64 else 0u64
-        let s2 = s1 + carry
-        let c2: U64 = if s2 < s1 then 1u64 else 0u64
-        un[j + i] := s2
-        carry := c1 + c2
-      un[j + nb] := un[j + nb] + carry
+        let (sum, next) = U64.add_with_carry u_cur vn[i] carry
+        un[j + i] := sum
+        carry := next
+      un[j + nb] := un[j + nb] + (if carry then 1u64 else 0u64)
     q[j] := qhat
 
   // Unnormalize remainder un[0..nb] >> shift

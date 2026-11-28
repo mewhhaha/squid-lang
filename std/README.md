@@ -281,6 +281,17 @@ An infix RHS can also be a `do:` block or `case` expression without parentheses.
 `break f $ value` gives the call result to the block; `break $ value`
 resolver-forwarding syntax passes through an already wrapped monadic result.
 
+## Adding multiword numbers
+
+`U64.add_with_carry left right carry_in` returns the low 64 bits of the sum and
+a Boolean carry. Pass the carry to the next word when adding large integers.
+
+```squid
+let (low, carry) = U64.add_with_carry 0xffff_ffff_ffff_ffffu64 1u64 false
+let (high, _) = U64.add_with_carry 7u64 0u64 carry
+// low == 0u64 and high == 8u64
+```
+
 ## F32 and game math
 
 F32 is an actual IEEE binary32 scalar in inference, const evaluation, and Wasm.

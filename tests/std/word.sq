@@ -38,3 +38,17 @@ io trap_zero_divisor (): U64 =>
 io trap_overflowing_quotient (): U64 =>
   let (q, _) = word.div_rem (word.divisor 5u64) 5u64 0u64
   return q
+
+private func carries (): Unit ! { test.Test } =>
+  let max = 0xffff_ffff_ffff_ffffu64
+  let (low, c1) = U64.add_with_carry max 1u64 false
+  let (middle, c2) = U64.add_with_carry 0u64 max c1
+  let (high, c3) = U64.add_with_carry 2u64 3u64 c2
+  use test.holds "carry across three words" (low == 0u64 and middle == 0u64 and high == 6u64 and not c3)
+  let (ones, c4) = U64.add_with_carry max max true
+  use test.holds "maximum words and incoming carry" (ones == max and c4)
+  let (boundary, c5) = U64.add_with_carry (max - 1u64) 1u64 false
+  use test.holds "maximum without overflow" (boundary == max and not c5)
+  return ()
+
+io test_carries (): test.Report => test.run carries
