@@ -1,0 +1,90 @@
+import * as json from "std/json"
+import * as test from "std/test"
+import * as text from "std/text"
+
+private func json_checks (): Unit ! { test.Test } =>
+  let sample = "{\"name\":\"Squid\\n\\u0041\\uD83D\\uDE80\",\"ok\":true,\"none\":null,\"nums\":[-42,0,3.25],\"nested\":{\"a\":[1,2]}}"
+  case json.parse_text sample of
+    $Err msg =>
+      use test.holds msg false
+    $Ok doc =>
+      let r = json.root doc
+      use test.eq "root object len" 5 (json.object_len doc r)
+      case json.object_get doc r "name" of
+        $Some nid =>
+          case json.as_text doc nid of
+            $Some s =>
+              use test.holds "unescaped string + surrogate pair" (text.equal s "Squid\nA🚀")
+            $Nothing =>
+              use test.holds "name as_text" false
+        $Nothing =>
+          use test.holds "name key exists" false
+
+      case json.object_get doc r "ok" of
+        $Some bid =>
+          use test.eq "ok == true" ($Some true) (json.as_bool doc bid)
+        $Nothing =>
+          use test.holds "ok exists" false
+
+      case json.object_get doc r "none" of
+        $Some nid =>
+          use test.holds "none is null" (json.is_null doc nid)
+        $Nothing =>
+          use test.holds "none exists" false
+
+      case json.object_get doc r "nums" of
+        $Some aid =>
+          use test.eq "nums len" 3 (json.array_len doc aid)
+          case json.array_get doc aid 0 of
+            $Some e0 =>
+              let ok_n0 =
+                case json.as_i64 doc e0 of
+                  $Some v => v == -42i64
+                  $Nothing => false
+              use test.holds "nums[0] == -42" ok_n0
+            $Nothing =>
+              use test.holds "nums[0] exists" false
+          case json.array_get doc aid 2 of
+            $Some e2 =>
+              let ok_n2 =
+                case json.as_f64 doc e2 of
+                  $Some v => F64.abs (v - 3.25f64) < 1e-12f64
+                  $Nothing => false
+              use test.holds "nums[2] == 3.25" ok_n2
+            $Nothing =>
+              use test.holds "nums[2] exists" false
+        $Nothing =>
+          use test.holds "nums exists" false
+
+      // Round-trip stringify -> re-parse
+      let out = json.stringify doc
+      case json.parse_text out of
+        $Ok doc2 =>
+          use test.holds "canonical round-trip" (text.equal out (json.stringify doc2))
+        $Err _ =>
+          use test.holds "re-parse stringified JSON" false
+
+  // Reject malformed JSON inputs
+  let bad1 =
+    case json.parse_text "{\"a\": 1,}" of
+      $Err _ => true
+      $Ok _ => false
+  let bad2 =
+    case json.parse_text "[1, 2] trailing" of
+      $Err _ => true
+      $Ok _ => false
+  let bad3 =
+    case json.parse_text "\"\\uD800\"" of
+      $Err _ => true
+      $Ok _ => false
+  let bad4 =
+    case json.parse_text "01" of
+      $Err _ => true
+      $Ok _ => false
+  use test.holds "reject trailing comma" bad1
+  use test.holds "reject trailing tokens" bad2
+  use test.holds "reject unpaired surrogate" bad3
+  use test.holds "reject leading zero number" bad4
+  return ()
+
+io test_json (): test.Report => test.run json_checks

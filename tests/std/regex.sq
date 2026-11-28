@@ -1,0 +1,106 @@
+import * as bytes from "std/bytes"
+import * as regex from "std/regex"
+import * as test from "std/test"
+import * as text from "std/text"
+
+private func regex_checks (): Unit ! { test.Test } =>
+  // Literal, alternation, character class, quantifiers
+  case regex.compile "agggtaaa|tttaccct" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let dna = b"xxagggtaaayyytttaccctzzagggtaaa"
+      use test.eq "count DNA variant" 3 (regex.count re dna)
+      case regex.find re dna 0 of
+        $Some (s, e) =>
+          use test.eq "find first start" 2 s
+          use test.eq "find first end" 10 e
+        $Nothing =>
+          use test.holds "find first matched" false
+      case regex.find re dna 10 of
+        $Some (s, e) =>
+          use test.eq "find second start" 13 s
+          use test.eq "find second end" 21 e
+        $Nothing =>
+          use test.holds "find second matched" false
+
+  // Character classes, ranges, negation, escapes, shorthands
+  case regex.compile "[a-z]+\\d+" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.holds "shorthand match" (regex.is_match_text re "item42")
+      use test.holds "shorthand no match" (not (regex.is_match_text re "12345"))
+      use test.eq "count words+digits" 3 (regex.count_text re "a1 bb22 ccc333 99")
+
+  // Replacement with non-empty & empty replacement (FASTA cleanup pattern)
+  case regex.compile "(>[^\\n]+)?\\n" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let cleaned = regex.replace_all re b"" b">ONE header\nacgt\ntgca\n>TWO\ngggg\n"
+      use test.holds "FASTA cleanup" (bytes.equal cleaned b"acgttgcagggg")
+
+  // Multi-branch substitution (regex-redux IUB patterns)
+  case regex.compile "aND|caN|Ha[DS]|WaS" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let res = regex.replace_all_text re "<3>" "xxaNDyycaNzzHaDwwHaSvvWaS"
+      use test.holds "multi-branch replace" (text.equal res "xx<3>yy<3>zz<3>ww<3>vv<3>")
+
+  case regex.compile "<[^>]*>" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let res = regex.replace_all_text re "|" "a<4>b<3>c<2>d"
+      use test.holds "negated class replace" (text.equal res "a|b|c|d")
+
+  case regex.compile "\\|[^|][^|]*\\|" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let res = regex.replace_all_text re "-" "a|bc|d||e|f|"
+      use test.holds "escaped pipe replace" (text.equal res "a-d|-f|")
+
+  // Anchors ^ and $ (Thompson NFA path)
+  case regex.compile "^hello\\s+world$" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.holds "anchored exact" (regex.is_match_text re "hello   world")
+      use test.holds "anchored rejects prefix" (not (regex.is_match_text re "xhello world"))
+      use test.holds "anchored rejects suffix" (not (regex.is_match_text re "hello world!"))
+
+  // Lazy quantifier (Thompson NFA path): `<.*?>` matches shortest tag, not whole string
+  case regex.compile "<.*?>" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.eq "lazy matches 2 tags" 2 (regex.count_text re "<a>mid<b>")
+      case regex.find re b"<a>mid<b>" 0 of
+        $Some (s, e) =>
+          use test.eq "lazy start" 0 s
+          use test.eq "lazy end" 3 e
+        $Nothing =>
+          use test.holds "lazy matched" false
+
+  // Invalid regex rejection
+  let bad1 =
+    case regex.compile "(abc" of
+      $Err _ => true
+      $Ok _ => false
+  let bad2 =
+    case regex.compile "[z-a]" of
+      $Err _ => true
+      $Ok _ => false
+  let bad3 =
+    case regex.compile "*abc" of
+      $Err _ => true
+      $Ok _ => false
+  use test.holds "reject unclosed paren" bad1
+  use test.holds "reject inverted range" bad2
+  use test.holds "reject leading quantifier" bad3
+  return ()
+
+io test_regex (): test.Report => test.run regex_checks

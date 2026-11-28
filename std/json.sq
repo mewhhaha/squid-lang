@@ -1,0 +1,678 @@
+//! Zero-GC flat-arena RFC 8259 JSON parser and serializer.
+//!
+//! Parsed JSON values live in a single flat [`JsonDoc`] arena (`tags`,
+//! `data_a`, `data_b`, `nums`, `str_bytes`, `children`) indexed by `U32` node
+//! handles, avoiding recursive heap boxing. Both parsing and serialization use
+//! explicit iterative stacks.
+
+import * as bytes from "./bytes"
+
+const TAG_NULL: U8 = 0u8
+const TAG_FALSE: U8 = 1u8
+const TAG_TRUE: U8 = 2u8
+const TAG_NUMBER: U8 = 3u8
+const TAG_STRING: U8 = 4u8
+const TAG_ARRAY: U8 = 5u8
+const TAG_OBJECT: U8 = 6u8
+
+const MAX_DEPTH: U32 = 512
+
+type JsonKind is data =
+  | $Null
+  | $Bool
+  | $Number
+  | $String
+  | $Array
+  | $Object
+
+type JsonDoc is data = $JsonDoc {
+  tags: #[U8],
+  data_a: #[U32],
+  data_b: #[U32],
+  nums: #[F64],
+  str_bytes: #[U8],
+  children: #[U32],
+  root: U32,
+}
+
+private func skip_ws (src: #[U8]) -> (pos: U32): U32 =>
+  let n = src.length
+  let i = pos
+  for ever:
+    if i >= n:
+      return i
+    let ch = src[i]
+    if ch != ' ' and ch != '\t' and ch != '\n' and ch != '\r':
+      return i
+    i := self + 1
+
+private func hex_val (ch: U8): I32 =>
+  if ch >= '0' and ch <= '9':
+    return (ch - '0').to_i32
+  if ch >= 'a' and ch <= 'f':
+    return (ch - 'a').to_i32 + 10i32
+  if ch >= 'A' and ch <= 'F':
+    return (ch - 'A').to_i32 + 10i32
+  return -1i32
+
+private func push_utf8 (out: own #[U8]) -> (cp: U32): #[U8] =>
+  if cp < 0x80:
+    return out.push cp.to_u8
+  if cp < 0x800:
+    out := self.push (0xc0 | (cp >> 6)).to_u8
+    return out.push (0x80 | (cp & 0x3f)).to_u8
+  if cp < 0x10000:
+    out := self.push (0xe0 | (cp >> 12)).to_u8
+    out := self.push (0x80 | ((cp >> 6) & 0x3f)).to_u8
+    return out.push (0x80 | (cp & 0x3f)).to_u8
+  out := self.push (0xf0 | (cp >> 18)).to_u8
+  out := self.push (0x80 | ((cp >> 12) & 0x3f)).to_u8
+  out := self.push (0x80 | ((cp >> 6) & 0x3f)).to_u8
+  return out.push (0x80 | (cp & 0x3f)).to_u8
+
+private func parse_hex4 (src: #[U8]) -> (pos: U32): I32 =>
+  if pos + 4 > src.length:
+    return -1i32
+  let h0 = hex_val src[pos]
+  let h1 = hex_val src[pos + 1]
+  let h2 = hex_val src[pos + 2]
+  let h3 = hex_val src[pos + 3]
+  if h0 < 0i32 or h1 < 0i32 or h2 < 0i32 or h3 < 0i32:
+    return -1i32
+  return (h0 << 12i32) | (h1 << 8i32) | (h2 << 4i32) | h3
+
+// Parse a JSON string starting at `src[pos] == '"'`, appending unescaped UTF-8
+// into `str_buf`. Returns (str_buf, next_pos, start_off, end_off, err_code).
+// err_code == 0 means success.
+private func parse_string (src: #[U8]) -> (pos: U32) -> (str_buf: own #[U8]): (#[U8], U32, U32, U32, U32) =>
+  let n = src.length
+  let start_off = str_buf.length
+  let next_pos = pos
+  let err_code: U32 = 0
+  let i = pos + 1
+  if pos >= n or src[pos] != '"':
+    err_code := 1
+  for ever:
+    if err_code != 0:
+      break
+    if i >= n:
+      next_pos := i
+      err_code := 2
+      break
+    let ch = src[i]
+    if ch == '"':
+      next_pos := i + 1
+      break
+    if ch < 0x20u8:
+      next_pos := i
+      err_code := 3
+      break
+    if ch != '\\':
+      str_buf := self.push ch
+      i := self + 1
+    else:
+      i := self + 1
+      if i >= n:
+        next_pos := i
+        err_code := 4
+        break
+      let esc = src[i]
+      i := self + 1
+      if esc == 'u':
+        let code = parse_hex4 src i
+        if code < 0i32:
+          next_pos := i
+          err_code := 5
+          break
+        i := self + 4
+        let cp = code.to_u32
+        if cp >= 0xd800 and cp <= 0xdbff:
+          if i + 6 > n or src[i] != '\\' or src[i + 1] != 'u':
+            next_pos := i
+            err_code := 6
+            break
+          let low = parse_hex4 src (i + 2)
+          if low < 0xdc00i32 or low > 0xdfffi32:
+            next_pos := i
+            err_code := 7
+            break
+          i := self + 6
+          let full = 0x10000 + ((cp - 0xd800) << 10) + (low.to_u32 - 0xdc00)
+          str_buf := push_utf8 self full
+        else:
+          if cp >= 0xdc00 and cp <= 0xdfff:
+            next_pos := i
+            err_code := 8
+            break
+          str_buf := push_utf8 self cp
+      else:
+        let mapped: I32 =
+          case esc of
+            '"' => 34i32
+            '\\' => 92i32
+            '/' => 47i32
+            'b' => 8i32
+            'f' => 12i32
+            'n' => 10i32
+            'r' => 13i32
+            't' => 9i32
+            _ => -1i32
+        if mapped < 0i32:
+          next_pos := i
+          err_code := 9
+          break
+        str_buf := self.push mapped.to_u8
+  let end_off = str_buf.length
+  return (str_buf, next_pos, start_off, end_off, err_code)
+
+private func str_error_text (code: U32): Text =>
+  if code == 1:
+    return "expected '\"'"
+  if code == 2:
+    return "unterminated string"
+  if code == 3:
+    return "unescaped control character in string"
+  if code == 4:
+    return "unterminated escape"
+  if code == 5:
+    return "invalid \\uXXXX escape"
+  if code == 6:
+    return "unpaired high surrogate"
+  if code == 7:
+    return "invalid low surrogate"
+  if code == 8:
+    return "unpaired low surrogate"
+  return "invalid escape character"
+
+// Validate RFC 8259 number syntax and return end position (or 0 on invalid).
+private func scan_number (src: #[U8]) -> (pos: U32): U32 =>
+  let n = src.length
+  let i = pos
+  if i < n and src[i] == '-':
+    i := self + 1
+  if i >= n:
+    return 0
+  if src[i] == '0':
+    i := self + 1
+  else:
+    if src[i] < '1' or src[i] > '9':
+      return 0
+    for ever:
+      if i >= n or src[i] < '0' or src[i] > '9':
+        break
+      i := self + 1
+  if i < n and src[i] == '.':
+    i := self + 1
+    if i >= n or src[i] < '0' or src[i] > '9':
+      return 0
+    for ever:
+      if i >= n or src[i] < '0' or src[i] > '9':
+        break
+      i := self + 1
+  if i < n and (src[i] == 'e' or src[i] == 'E'):
+    i := self + 1
+    if i < n and (src[i] == '+' or src[i] == '-'):
+      i := self + 1
+    if i >= n or src[i] < '0' or src[i] > '9':
+      return 0
+    for ever:
+      if i >= n or src[i] < '0' or src[i] > '9':
+        break
+      i := self + 1
+  return i
+
+// Iterative RFC 8259 parser into flat JsonDoc arena.
+// Container stack frame stores (node_id, kind: 0=array 1=object, tmp_start).
+func parse (src: #[U8]): Result [JsonDoc, Text] =>
+  let n = src.length
+  let tags: #[U8] = Array.with_capacity 64
+  let data_a: #[U32] = Array.with_capacity 64
+  let data_b: #[U32] = Array.with_capacity 64
+  let nums: #[F64] = Array.with_capacity 32
+  let str_bytes: #[U8] = Array.with_capacity 128
+  let children: #[U32] = Array.with_capacity 64
+  // Temporary stack for nested container child IDs before finalizing contiguous slices
+  let tmp_kids: #[U32] = Array.with_capacity 64
+  let st_node: #[U32] = Array.with_capacity 16
+  let st_kind: #[U8] = Array.with_capacity 16
+  let st_tstart: #[U32] = Array.with_capacity 16
+
+  let pos = skip_ws src 0
+  let root_id: U32 = 0
+  let have_root = false
+
+  // State machine:
+  // mode 0 = expecting a value
+  // mode 1 = just finished a value (attach to top container, expect ',' or close)
+  let mode: U32 = 0
+  let last_val: U32 = 0
+
+  for ever:
+    if mode == 0:
+      pos := skip_ws src self
+      if pos >= n:
+        return $Err "unexpected end of input"
+      let ch = src[pos]
+      if ch == '{':
+        if st_node.length >= MAX_DEPTH:
+          return $Err "maximum JSON nesting depth exceeded"
+        let id = tags.length
+        tags := self.push TAG_OBJECT
+        data_a := self.push 0
+        data_b := self.push 0
+        pos := skip_ws src (self + 1)
+        if pos < n and src[pos] == '}':
+          pos := self + 1
+          last_val := id
+          mode := 1
+        else:
+          st_node := self.push id
+          st_kind := self.push 1u8
+          st_tstart := self.push tmp_kids.length
+          // Parse first key
+          let (sb, p2, ks, ke, err) = parse_string src pos str_bytes
+          str_bytes := sb
+          if err != 0:
+            return $Err (str_error_text err)
+          let key_id = tags.length
+          tags := self.push TAG_STRING
+          data_a := self.push ks
+          data_b := self.push ke
+          tmp_kids := self.push key_id
+          pos := skip_ws src p2
+          if pos >= n or src[pos] != ':':
+            return $Err "expected ':' after object key"
+          pos := self + 1
+      else:
+        if ch == '[':
+          if st_node.length >= MAX_DEPTH:
+            return $Err "maximum JSON nesting depth exceeded"
+          let id = tags.length
+          tags := self.push TAG_ARRAY
+          data_a := self.push 0
+          data_b := self.push 0
+          pos := skip_ws src (self + 1)
+          if pos < n and src[pos] == ']':
+            pos := self + 1
+            last_val := id
+            mode := 1
+          else:
+            st_node := self.push id
+            st_kind := self.push 0u8
+            st_tstart := self.push tmp_kids.length
+        else:
+          if ch == '"':
+            let (sb, p2, ss, se, err) = parse_string src pos str_bytes
+            str_bytes := sb
+            if err != 0:
+              return $Err (str_error_text err)
+            let id = tags.length
+            tags := self.push TAG_STRING
+            data_a := self.push ss
+            data_b := self.push se
+            pos := p2
+            last_val := id
+            mode := 1
+          else:
+            if ch == 't':
+              if pos + 4 > n or src[pos + 1] != 'r' or src[pos + 2] != 'u' or src[pos + 3] != 'e':
+                return $Err "invalid token"
+              let id = tags.length
+              tags := self.push TAG_TRUE
+              data_a := self.push 0
+              data_b := self.push 0
+              pos := self + 4
+              last_val := id
+              mode := 1
+            else:
+              if ch == 'f':
+                if pos + 5 > n or src[pos + 1] != 'a' or src[pos + 2] != 'l' or src[pos + 3] != 's' or src[pos + 4] != 'e':
+                  return $Err "invalid token"
+                let id = tags.length
+                tags := self.push TAG_FALSE
+                data_a := self.push 0
+                data_b := self.push 0
+                pos := self + 5
+                last_val := id
+                mode := 1
+              else:
+                if ch == 'n':
+                  if pos + 4 > n or src[pos + 1] != 'u' or src[pos + 2] != 'l' or src[pos + 3] != 'l':
+                    return $Err "invalid token"
+                  let id = tags.length
+                  tags := self.push TAG_NULL
+                  data_a := self.push 0
+                  data_b := self.push 0
+                  pos := self + 4
+                  last_val := id
+                  mode := 1
+                else:
+                  let end_p = scan_number src pos
+                  if end_p == 0:
+                    return $Err "unexpected token"
+                  case bytes.parse_f64 src pos end_p of
+                    $Some fv =>
+                      let num_idx = nums.length
+                      nums := self.push fv
+                      let id = tags.length
+                      tags := self.push TAG_NUMBER
+                      data_a := self.push num_idx
+                      data_b := self.push 0
+                      pos := end_p
+                      last_val := id
+                      mode := 1
+                    $Nothing =>
+                      return $Err "invalid number"
+    else:
+      // mode == 1: completed a value `last_val`
+      if st_node.length == 0:
+        root_id := last_val
+        have_root := true
+        break
+      tmp_kids := self.push last_val
+      let top = st_node.length - 1
+      let kind = st_kind[top]
+      pos := skip_ws src self
+      if pos >= n:
+        return $Err "unterminated container"
+      let ch = src[pos]
+      if ch == ',':
+        pos := skip_ws src (self + 1)
+        if kind == 1u8:
+          // Object: parse next key + ':'
+          let (sb, p2, ks, ke, err) = parse_string src pos str_bytes
+          str_bytes := sb
+          if err != 0:
+            return $Err (str_error_text err)
+          let key_id = tags.length
+          tags := self.push TAG_STRING
+          data_a := self.push ks
+          data_b := self.push ke
+          tmp_kids := self.push key_id
+          pos := skip_ws src p2
+          if pos >= n or src[pos] != ':':
+            return $Err "expected ':' after object key"
+          pos := self + 1
+        mode := 0
+      else:
+        let close_ch = if kind == 1u8 then '}' else ']'
+        if ch != close_ch:
+          return $Err "expected ',' or closing delimiter"
+        pos := self + 1
+        let cid = st_node[top]
+        let tstart = st_tstart[top]
+        let count_raw = tmp_kids.length - tstart
+        let cstart = children.length
+        for k in tstart .. tmp_kids.length:
+          children := self.push tmp_kids[k]
+        // Pop temp kids & container frame
+        tmp_kids := Array.truncate self tstart
+        st_node := Array.truncate self top
+        st_kind := Array.truncate self top
+        st_tstart := Array.truncate self top
+        data_a[cid] := cstart
+        data_b[cid] := if kind == 1u8 then count_raw >> 1 else count_raw
+        last_val := cid
+
+  if not have_root:
+    return $Err "empty JSON input"
+  pos := skip_ws src self
+  if pos != n:
+    return $Err "trailing characters after JSON value"
+  return $Ok ($JsonDoc { tags, data_a, data_b, nums, str_bytes, children, root: root_id })
+
+func parse_text (src: Text): Result [JsonDoc, Text] => parse (bytes.from_text src)
+
+// --- Document inspection ---
+
+func root (doc: JsonDoc): U32 =>
+  let $JsonDoc { root: r } = doc
+  return r
+
+func kind (doc: JsonDoc) -> (node: U32): JsonKind =>
+  let $JsonDoc { tags } = doc
+  let t = tags[node]
+  if t == TAG_NULL:
+    return $Null
+  if t == TAG_FALSE or t == TAG_TRUE:
+    return $Bool
+  if t == TAG_NUMBER:
+    return $Number
+  if t == TAG_STRING:
+    return $String
+  if t == TAG_ARRAY:
+    return $Array
+  return $Object
+
+func is_null (doc: JsonDoc) -> (node: U32): Bool =>
+  let $JsonDoc { tags } = doc
+  return tags[node] == TAG_NULL
+
+func as_bool (doc: JsonDoc) -> (node: U32): Maybe Bool =>
+  let $JsonDoc { tags } = doc
+  let t = tags[node]
+  if t == TAG_TRUE:
+    return $Some true
+  if t == TAG_FALSE:
+    return $Some false
+  return $Nothing
+
+func as_f64 (doc: JsonDoc) -> (node: U32): Maybe F64 =>
+  let $JsonDoc { tags, data_a, nums } = doc
+  if tags[node] != TAG_NUMBER:
+    return $Nothing
+  return $Some nums[data_a[node]]
+
+func as_i64 (doc: JsonDoc) -> (node: U32): Maybe I64 =>
+  case as_f64 doc node of
+    $Some v => $Some (F64.to_i64 v)
+    $Nothing => $Nothing
+
+func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
+  let $JsonDoc { tags, data_a, data_b, str_bytes } = doc
+  if tags[node] != TAG_STRING:
+    return $Nothing
+  let s = data_a[node]
+  let e = data_b[node]
+  let out = @array.fill (e - s) 0u8
+  for i in s .. e:
+    out[i - s] := str_bytes[i]
+  return $Some out
+
+func as_text (doc: JsonDoc) -> (node: U32): Maybe Text =>
+  case as_bytes doc node of
+    $Some b => bytes.to_text b
+    $Nothing => $Nothing
+
+func array_len (doc: JsonDoc) -> (node: U32): U32 =>
+  let $JsonDoc { tags, data_b } = doc
+  if tags[node] != TAG_ARRAY:
+    return 0
+  return data_b[node]
+
+func array_get (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe U32 =>
+  let $JsonDoc { tags, data_a, data_b, children } = doc
+  if tags[node] != TAG_ARRAY or index >= data_b[node]:
+    return $Nothing
+  return $Some children[data_a[node] + index]
+
+func object_len (doc: JsonDoc) -> (node: U32): U32 =>
+  let $JsonDoc { tags, data_b } = doc
+  if tags[node] != TAG_OBJECT:
+    return 0
+  return data_b[node]
+
+func object_entry (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe (U32, U32) =>
+  let $JsonDoc { tags, data_a, data_b, children } = doc
+  if tags[node] != TAG_OBJECT or index >= data_b[node]:
+    return $Nothing
+  let off = data_a[node] + (index << 1)
+  return $Some (children[off], children[off + 1])
+
+func object_get_bytes (doc: JsonDoc) -> (node: U32) -> (key: #[U8]): Maybe U32 =>
+  let $JsonDoc { tags, data_a, data_b, str_bytes, children } = doc
+  if tags[node] != TAG_OBJECT:
+    return $Nothing
+  let start = data_a[node]
+  let count = data_b[node]
+  for i in 0 .. count:
+    let kid = children[start + (i << 1)]
+    let ks = data_a[kid]
+    let ke = data_b[kid]
+    if bytes.equal_range str_bytes ks ke key:
+      return $Some children[start + (i << 1) + 1]
+  return $Nothing
+
+func object_get (doc: JsonDoc) -> (node: U32) -> (key: Text): Maybe U32 =>
+  object_get_bytes doc node (bytes.from_text key)
+
+// --- Serialization ---
+
+const HEX_LOWER: #[U8] = b"0123456789abcdef"
+
+private func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U32): #[U8] =>
+  out := self.push '"'
+  for i in s .. e:
+    let ch = buf[i]
+    if ch == '"':
+      out := self.push '\\'
+      out := self.push '"'
+    else:
+      if ch == '\\':
+        out := self.push '\\'
+        out := self.push '\\'
+      else:
+        if ch == 8u8:
+          out := self.push '\\'
+          out := self.push 'b'
+        else:
+          if ch == 12u8:
+            out := self.push '\\'
+            out := self.push 'f'
+          else:
+            if ch == 10u8:
+              out := self.push '\\'
+              out := self.push 'n'
+            else:
+              if ch == 13u8:
+                out := self.push '\\'
+                out := self.push 'r'
+              else:
+                if ch == 9u8:
+                  out := self.push '\\'
+                  out := self.push 't'
+                else:
+                  if ch < 0x20u8:
+                    out := bytes.extend b"\\u00" self
+                    out := self.push HEX_LOWER[(ch >> 4u8).to_u32]
+                    out := self.push HEX_LOWER[(ch & 15u8).to_u32]
+                  else:
+                    out := self.push ch
+  return out.push '"'
+
+private func append_json_number (out: own #[U8]) -> (v: F64): #[U8] =>
+  // Emit NaN/Inf as null per RFC 8259
+  if v != v or v > 1.7976931348623157e308f64 or v < -1.7976931348623157e308f64:
+    return bytes.extend b"null" out
+  let i = F64.to_i64 v
+  if i.to_f64 == v and v >= -9007199254740991.0f64 and v <= 9007199254740991.0f64:
+    if v == 0.0f64:
+      return out.push '0'
+    return bytes.append_i64 i out
+  // General floating point with up to 12 fractional digits, trimming trailing zeros
+  let raw = bytes.append_f64_fixed 12 v (Array.with_capacity 32)
+  let end = raw.length
+  let has_dot = false
+  for k in 0 .. end:
+    if raw[k] == '.':
+      has_dot := true
+      break
+  if has_dot:
+    for ever:
+      if end <= 1 or raw[end - 1] != '0':
+        break
+      end := self - 1
+    if end > 0 and raw[end - 1] == '.':
+      end := self - 1
+  for k in 0 .. end:
+    out := self.push raw[k]
+  return out
+
+// Iterative serializer for any node in `doc`.
+func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
+  let $JsonDoc { tags, data_a, data_b, nums, str_bytes, children } = doc
+  let out: #[U8] = Array.with_capacity 128
+  // Explicit stack of (node_id, next_child_index).
+  // next_child_index == 0xffffffff means node has not been opened yet.
+  let st_id: #[U32] = #[start_node]
+  let st_idx: #[U32] = #[0xffff_ffff]
+
+  for ever:
+    if st_id.length == 0:
+      return out
+    let top = st_id.length - 1
+    let id = st_id[top]
+    let idx = st_idx[top]
+    let t = tags[id]
+    if idx == 0xffff_ffff:
+      if t == TAG_NULL:
+        out := bytes.extend b"null" self
+        st_id := Array.truncate self top
+        st_idx := Array.truncate self top
+      else:
+        if t == TAG_FALSE:
+          out := bytes.extend b"false" self
+          st_id := Array.truncate self top
+          st_idx := Array.truncate self top
+        else:
+          if t == TAG_TRUE:
+            out := bytes.extend b"true" self
+            st_id := Array.truncate self top
+            st_idx := Array.truncate self top
+          else:
+            if t == TAG_NUMBER:
+              out := append_json_number self nums[data_a[id]]
+              st_id := Array.truncate self top
+              st_idx := Array.truncate self top
+            else:
+              if t == TAG_STRING:
+                out := append_escaped_range self str_bytes data_a[id] data_b[id]
+                st_id := Array.truncate self top
+                st_idx := Array.truncate self top
+              else:
+                if t == TAG_ARRAY:
+                  out := self.push '['
+                  st_idx[top] := 0
+                else:
+                  out := self.push '{'
+                  st_idx[top] := 0
+    else:
+      let count = data_b[id]
+      if idx >= count:
+        out := self.push (if t == TAG_ARRAY then ']' else '}')
+        st_id := Array.truncate self top
+        st_idx := Array.truncate self top
+      else:
+        if idx > 0:
+          out := self.push ','
+        st_idx[top] := idx + 1
+        if t == TAG_ARRAY:
+          let child = children[data_a[id] + idx]
+          st_id := self.push child
+          st_idx := self.push 0xffff_ffff
+        else:
+          let off = data_a[id] + (idx << 1)
+          let kid = children[off]
+          let vid = children[off + 1]
+          out := append_escaped_range self str_bytes data_a[kid] data_b[kid]
+          out := self.push ':'
+          st_id := self.push vid
+          st_idx := self.push 0xffff_ffff
+
+func stringify_bytes (doc: JsonDoc): #[U8] => stringify_node_bytes doc (root doc)
+
+func stringify (doc: JsonDoc): Text =>
+  let raw = stringify_bytes doc
+  return case bytes.to_text raw of
+    $Some t => t.copy
+    $Nothing => ""

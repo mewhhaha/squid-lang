@@ -8,8 +8,13 @@ operators. Root declarations can shadow prelude names; the prelude keeps its
 own scope and nominal identities. Top-level bindings are public to other Squid
 modules. Import [text.sq](text.sq) for Unicode-scalar text operations,
 [bytes.sq](bytes.sq) for `#[U8]` byte buffers, [map.sq](map.sq) for
-open-addressed `Map [K, V]`, [simd.sq](simd.sq) for `v128` vector types
-(`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`),
+open-addressed `Map [K, V]`, [sort.sq](sort.sq) for in-place introsort and
+binary search, [regex.sq](regex.sq) for precompiled byte-DFA + SIMD regular
+expressions, [json.sq](json.sq) for flat-arena RFC 8259 JSON parsing and
+serialization, [bigint.sq](bigint.sq) for arbitrary-precision `BigUint` /
+`BigInt`, [simd.sq](simd.sq) for `v128` vector types
+(`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16` including `u8_swizzle` and
+unsigned comparisons, `I16x8`),
 [equality.sq](equality.sq) for structural equality contracts, and
 [codec.sq](codec.sq) for explicit numeric-lane codecs; the
 [derivation guide](../docs/host/derive.md) shows opt-in equality, debug and
@@ -570,6 +575,15 @@ Filtering and `indices` append selected values into a local `Array` and return
 it directly. `prefix_sums` traverses the input in order, writing each inclusive
 sum into one independent destination. Evaluator operation and storage limits
 still apply.
+
+## Additional standard library modules
+
+| Module | Highlights |
+| --- | --- |
+| [sort.sq](sort.sq) | In-place introsort (`sort_u32`, `sort_i32`, `sort_u64`, `sort_f64`, `sort_by`), `reverse`, `is_sorted_*`, `lower_bound_u32`, `binary_search_u32`, `binary_search_by` |
+| [regex.sq](regex.sq) | Pure-Squid regex engine (`compile`, `compile_bytes`, `is_match`, `find`, `find_all`, `count`, `replace_all`, `replace_all_into`) with Thompson NFA, precompiled flat byte-DFA, and automatic `U8x16` SIMD prefiltering |
+| [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
+| [bigint.sq](bigint.sq) | Base-2^64 arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul` with Karatsuba via `U64.mul_wide`, `div_rem` via Knuth D, `shl`, `shr`, `pow`, `gcd`, decimal `from_text` / `to_text`) |
 
 ## Constructor spelling
 

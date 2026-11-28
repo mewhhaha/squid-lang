@@ -206,6 +206,20 @@ PROBLEMS = [
         "refs": {"node": "1.js"},
         "reps": 3,
     },
+    {
+        "name": "regex-redux",
+        "squid_file": "regex_redux.sq",
+        "squid_mode": "file",
+        "squid_flags": ["--transport-mb", "32"],
+        "unzip_data": "in.zip",
+        "unzip_data_from": "knucleotide",
+        "use_work_data_cwd": True,
+        "unittests": [(["25000_in"], "25000_out"), (["250000_in"], "250000_out")],
+        "bench_args": ["2500000_in"],
+        "bench_label": "2.5M DNA (std/regex DFA + SIMD)",
+        "refs": {"go": "3.go"},
+        "reps": 3,
+    },
 ]
 
 LANG_META = {
@@ -280,9 +294,10 @@ def measure_once(measure_bin: Path, argv: list[str], env: dict | None = None, ca
 
 def ensure_problem_data(prob: dict) -> Path | None:
     if prob.get("unzip_data"):
-        pdir = PLB_ALGO / prob["name"]
+        src_name = prob.get("unzip_data_from", prob["name"])
+        pdir = PLB_ALGO / src_name
         zpath = pdir / prob["unzip_data"]
-        ddir = WORK_DIR / "data" / prob["name"]
+        ddir = WORK_DIR / "data" / src_name
         ddir.mkdir(parents=True, exist_ok=True)
         needed = {args[0] for args, _ in prob["unittests"]} | {prob["bench_args"][0]}
         if any(not (ddir / fname).exists() for fname in needed):

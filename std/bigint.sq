@@ -1,0 +1,657 @@
+//! Arbitrary-precision unsigned (`BigUint`) and signed (`BigInt`) integers
+//! backed by little-endian base-2^64 `#[U64]` limbs.
+//!
+//! Uses `U64.mul_wide` with schoolbook + Karatsuba multiplication and Knuth
+//! Algorithm D multi-limb division.
+
+import * as bytes from "./bytes"
+
+const KARATSUBA_CUTOFF: U32 = 48
+const BASE18: U64 = 1_000_000_000_000_000_000u64
+
+type BigUint is data = $BigUint {
+  limbs: #[U64],
+}
+
+type BigInt is data = $BigInt {
+  neg: Bool,
+  mag: BigUint,
+}
+
+private func trim_limbs (limbs: own #[U64]): #[U64] =>
+  let n = limbs.length
+  for ever:
+    if n == 0 or limbs[n - 1] != 0u64:
+      break
+    n := self - 1
+  if n == limbs.length:
+    return limbs
+  let out = @array.fill n 0u64
+  for i in 0 .. n:
+    out[i] := limbs[i]
+  return out
+
+private func clz64 (x: U64): U32 =>
+  if x == 0u64:
+    return 64
+  let n: U32 = 0
+  let v = x
+  if (v & 0xffff_ffff_0000_0000u64) == 0u64:
+    n := self + 32
+    v := self << 32u64
+  if (v & 0xffff_0000_0000_0000u64) == 0u64:
+    n := self + 16
+    v := self << 16u64
+  if (v & 0xff00_0000_0000_0000u64) == 0u64:
+    n := self + 8
+    v := self << 8u64
+  if (v & 0xf000_0000_0000_0000u64) == 0u64:
+    n := self + 4
+    v := self << 4u64
+  if (v & 0xc000_0000_0000_0000u64) == 0u64:
+    n := self + 2
+    v := self << 2u64
+  if (v & 0x8000_0000_0000_0000u64) == 0u64:
+    n := self + 1
+  return n
+
+// Exact 128-by-64 unsigned division (requires hi < d) -> (quotient, remainder).
+private func div_u128_u64 (hi: U64) -> (lo: U64) -> (d: U64): (U64, U64) =>
+  let s = clz64 d
+  let dn = d << s.to_u64
+  let un1 = if s == 0 then hi else (hi << s.to_u64) | (lo >> (64 - s).to_u64)
+  let un0 = lo << s.to_u64
+  let vn1 = dn >> 32u64
+  let vn0 = dn & 0xffff_ffffu64
+  let un32 = un0 >> 32u64
+  let un10 = un0 & 0xffff_ffffu64
+  let base32: U64 = 1u64 << 32u64
+
+  let q1 = un1 / vn1
+  let rhat = un1 - q1 * vn1
+  for ever:
+    if q1 < base32 and q1 * vn0 <= (rhat << 32u64) + un32:
+      break
+    q1 := self - 1u64
+    rhat := self + vn1
+    if rhat >= base32:
+      break
+  let un21 = (un1 << 32u64) + un32 - q1 * dn
+
+  let q0 = un21 / vn1
+  let rhat0 = un21 - q0 * vn1
+  for ever:
+    if q0 < base32 and q0 * vn0 <= (rhat0 << 32u64) + un10:
+      break
+    q0 := self - 1u64
+    rhat0 := self + vn1
+    if rhat0 >= base32:
+      break
+  let rem = ((un21 << 32u64) + un10 - q0 * dn) >> s.to_u64
+  return ((q1 << 32u64) + q0, rem)
+
+// --- BigUint constructors & queries ---
+
+func zero (): BigUint => $BigUint { limbs: #[] }
+
+func one (): BigUint => $BigUint { limbs: #[1u64] }
+
+func clone (x: BigUint): BigUint =>
+  let $BigUint { limbs } = x
+  return $BigUint { limbs: limbs.copy }
+
+func from_u64 (value: U64): BigUint =>
+  if value == 0u64:
+    return zero ()
+  return $BigUint { limbs: #[value] }
+
+func is_zero (x: BigUint): Bool =>
+  let $BigUint { limbs } = x
+  return limbs.length == 0
+
+func bit_len (x: BigUint): U32 =>
+  let $BigUint { limbs } = x
+  let n = limbs.length
+  if n == 0:
+    return 0
+  return (n - 1) * 64 + (64 - clz64 limbs[n - 1])
+
+func cmp (a: BigUint) -> (b: BigUint): I32 =>
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  if al.length < bl.length:
+    return -1i32
+  if al.length > bl.length:
+    return 1i32
+  let i = al.length
+  for ever:
+    if i == 0:
+      return 0i32
+    i := self - 1
+    if al[i] < bl[i]:
+      return -1i32
+    if al[i] > bl[i]:
+      return 1i32
+
+func equal (a: BigUint) -> (b: BigUint): Bool => cmp a b == 0i32
+
+// --- BigUint arithmetic ---
+
+func add (a: BigUint) -> (b: BigUint): BigUint =>
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  let na = al.length
+  let nb = bl.length
+  let n = if na > nb then na else nb
+  if n == 0:
+    return zero ()
+  let out = @array.fill (n + 1) 0u64
+  let carry: U64 = 0u64
+  for i in 0 .. n:
+    let av = if i < na then al[i] else 0u64
+    let bv = if i < nb then bl[i] else 0u64
+    let s1 = av + bv
+    let c1: U64 = if s1 < av then 1u64 else 0u64
+    let s2 = s1 + carry
+    let c2: U64 = if s2 < s1 then 1u64 else 0u64
+    out[i] := s2
+    carry := c1 + c2
+  out[n] := carry
+  return $BigUint { limbs: trim_limbs out }
+
+func add_u64 (a: BigUint) -> (v: U64): BigUint =>
+  if v == 0u64:
+    return clone a
+  return add a (from_u64 v)
+
+// Subtracts b from a; returns $Nothing if a < b.
+func sub_checked (a: BigUint) -> (b: BigUint): Maybe BigUint =>
+  if cmp a b < 0i32:
+    return $Nothing
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  let na = al.length
+  let nb = bl.length
+  if na == 0:
+    return $Some (zero ())
+  let out = @array.fill na 0u64
+  let borrow: U64 = 0u64
+  for i in 0 .. na:
+    let av = al[i]
+    let bv = if i < nb then bl[i] else 0u64
+    let d1 = av - bv
+    let b1: U64 = if av < bv then 1u64 else 0u64
+    let d2 = d1 - borrow
+    let b2: U64 = if d1 < borrow then 1u64 else 0u64
+    out[i] := d2
+    borrow := b1 + b2
+  return $Some ($BigUint { limbs: trim_limbs out })
+
+// Saturating subtraction (returns 0 if a < b).
+func sub (a: BigUint) -> (b: BigUint): BigUint =>
+  case sub_checked a b of
+    $Some v => clone v
+    $Nothing => zero ()
+
+func mul_u64 (a: BigUint) -> (k: U64): BigUint =>
+  let $BigUint { limbs: al } = a
+  let na = al.length
+  if na == 0 or k == 0u64:
+    return zero ()
+  if k == 1u64:
+    return clone a
+  let out = @array.fill (na + 1) 0u64
+  let carry: U64 = 0u64
+  for i in 0 .. na:
+    let (lo, hi) = U64.mul_wide al[i] k
+    let s = lo + carry
+    let c: U64 = if s < lo then 1u64 else 0u64
+    out[i] := s
+    carry := hi + c
+  out[na] := carry
+  return $BigUint { limbs: trim_limbs out }
+
+private func mul_schoolbook (al: #[U64]) -> (bl: #[U64]): #[U64] =>
+  let na = al.length
+  let nb = bl.length
+  let out = @array.fill (na + nb) 0u64
+  for i in 0 .. na:
+    let ai = al[i]
+    if ai != 0u64:
+      let carry: U64 = 0u64
+      for j in 0 .. nb:
+        let (lo, hi) = U64.mul_wide ai bl[j]
+        let idx = i + j
+        let cur = out[idx]
+        let s1 = cur + lo
+        let c1: U64 = if s1 < cur then 1u64 else 0u64
+        let s2 = s1 + carry
+        let c2: U64 = if s2 < s1 then 1u64 else 0u64
+        out[idx] := s2
+        carry := hi + c1 + c2
+      out[i + nb] := out[i + nb] + carry
+  return trim_limbs out
+
+private func slice_limbs (xs: #[U64]) -> (start: U32) -> (end: U32): BigUint =>
+  if start >= xs.length or start >= end:
+    return zero ()
+  let stop = if end > xs.length then xs.length else end
+  let len = stop - start
+  let out = @array.fill len 0u64
+  for i in 0 .. len:
+    out[i] := xs[start + i]
+  return $BigUint { limbs: trim_limbs out }
+
+private func shl_limbs (x: BigUint) -> (words: U32): BigUint =>
+  let $BigUint { limbs } = x
+  if limbs.length == 0 or words == 0:
+    return clone x
+  let out = @array.fill (limbs.length + words) 0u64
+  for i in 0 .. limbs.length:
+    out[i + words] := limbs[i]
+  return $BigUint { limbs: out }
+
+func mul (a: BigUint) -> (b: BigUint): BigUint =>
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  let na = al.length
+  let nb = bl.length
+  if na == 0 or nb == 0:
+    return zero ()
+  if na < KARATSUBA_CUTOFF or nb < KARATSUBA_CUTOFF:
+    return $BigUint { limbs: mul_schoolbook al bl }
+  let half = (if na > nb then na else nb) >> 1
+  let a0 = slice_limbs al 0 half
+  let a1 = slice_limbs al half na
+  let b0 = slice_limbs bl 0 half
+  let b1 = slice_limbs bl half nb
+  let z0 = mul a0 b0
+  let z2 = mul a1 b1
+  let z1_all = mul (add a0 a1) (add b0 b1)
+  let z1 = sub (sub z1_all z2) z0
+  return add (add z0 (shl_limbs z1 half)) (shl_limbs z2 (half * 2))
+
+func shl (x: BigUint) -> (bits: U32): BigUint =>
+  let $BigUint { limbs } = x
+  let n = limbs.length
+  if n == 0 or bits == 0:
+    return clone x
+  let word_shift = bits >> 6
+  let bit_shift = bits & 63
+  if bit_shift == 0:
+    return shl_limbs x word_shift
+  let out = @array.fill (n + word_shift + 1) 0u64
+  let carry: U64 = 0u64
+  let rsh = (64 - bit_shift).to_u64
+  let lsh = bit_shift.to_u64
+  for i in 0 .. n:
+    let v = limbs[i]
+    out[i + word_shift] := (v << lsh) | carry
+    carry := v >> rsh
+  out[n + word_shift] := carry
+  return $BigUint { limbs: trim_limbs out }
+
+func shr (x: BigUint) -> (bits: U32): BigUint =>
+  let $BigUint { limbs } = x
+  let n = limbs.length
+  if n == 0 or bits == 0:
+    return clone x
+  let word_shift = bits >> 6
+  if word_shift >= n:
+    return zero ()
+  let bit_shift = bits & 63
+  let out_len = n - word_shift
+  let out = @array.fill out_len 0u64
+  if bit_shift == 0:
+    for i in 0 .. out_len:
+      out[i] := limbs[i + word_shift]
+    return $BigUint { limbs: trim_limbs out }
+  let rsh = bit_shift.to_u64
+  let lsh = (64 - bit_shift).to_u64
+  for i in 0 .. out_len:
+    let lo = limbs[i + word_shift] >> rsh
+    let hi = if i + word_shift + 1 < n then limbs[i + word_shift + 1] << lsh else 0u64
+    out[i] := lo | hi
+  return $BigUint { limbs: trim_limbs out }
+
+func div_rem_u64 (a: BigUint) -> (d: U64): (BigUint, U64) =>
+  let $BigUint { limbs: al } = a
+  let na = al.length
+  if na == 0:
+    return (zero (), 0u64)
+  let q = @array.fill na 0u64
+  let rem: U64 = 0u64
+  let i = na
+  for ever:
+    if i == 0:
+      break
+    i := self - 1
+    let (qi, ri) = div_u128_u64 rem al[i] d
+    q[i] := qi
+    rem := ri
+  return ($BigUint { limbs: trim_limbs q }, rem)
+
+// Multi-limb Knuth Algorithm D unsigned division: returns (quotient, remainder).
+func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
+  let $BigUint { limbs: bl } = b
+  let nb = bl.length
+  if nb == 0:
+    // Trap cleanly on division by zero
+    let _ = 1u64 / 0u64
+    return (zero (), zero ())
+  let c = cmp a b
+  if c < 0i32:
+    return (zero (), clone a)
+  if c == 0i32:
+    return (one (), zero ())
+  if nb == 1:
+    let (q, r) = div_rem_u64 a bl[0]
+    return (q, from_u64 r)
+
+  let $BigUint { limbs: al } = a
+  let na = al.length
+  let shift = clz64 bl[nb - 1]
+  // Normalize divisor and dividend so top bit of vn[nb-1] is 1.
+  let vn = @array.fill nb 0u64
+  let un = @array.fill (na + 1) 0u64
+  if shift == 0:
+    for i in 0 .. nb:
+      vn[i] := bl[i]
+    for i in 0 .. na:
+      un[i] := al[i]
+  else:
+    let lsh = shift.to_u64
+    let rsh = (64 - shift).to_u64
+    let carry: U64 = 0u64
+    for i in 0 .. nb:
+      let v = bl[i]
+      vn[i] := (v << lsh) | carry
+      carry := v >> rsh
+    let ucarry: U64 = 0u64
+    for i in 0 .. na:
+      let u = al[i]
+      un[i] := (u << lsh) | ucarry
+      ucarry := u >> rsh
+    un[na] := ucarry
+
+  let m = na - nb
+  let q = @array.fill (m + 1) 0u64
+  let vn_top = vn[nb - 1]
+  let vn_next = vn[nb - 2]
+
+  let j = m + 1
+  for ever:
+    if j == 0:
+      break
+    j := self - 1
+    let u_hi = un[j + nb]
+    let u_lo = un[j + nb - 1]
+    let qhat: U64 = 0xffff_ffff_ffff_ffffu64
+    let rhat: U64 = 0u64
+    let rhat_ov = false
+    if u_hi >= vn_top:
+      let s = u_lo + vn_top
+      rhat := s
+      rhat_ov := s < u_lo
+    else:
+      let (qh, rh) = div_u128_u64 u_hi u_lo vn_top
+      qhat := qh
+      rhat := rh
+    // Refine qhat using second divisor limb vn_next
+    let u_next = un[j + nb - 2]
+    for ever:
+      if rhat_ov:
+        break
+      let (p_lo, p_hi) = U64.mul_wide qhat vn_next
+      if p_hi < rhat or (p_hi == rhat and p_lo <= u_next):
+        break
+      qhat := self - 1u64
+      let nr = rhat + vn_top
+      rhat_ov := nr < rhat
+      rhat := nr
+
+    // Multiply and subtract: un[j..j+nb] -= qhat * vn[0..nb]
+    let borrow: U64 = 0u64
+    for i in 0 .. nb:
+      let (p_lo, p_hi) = U64.mul_wide qhat vn[i]
+      let u_cur = un[j + i]
+      let d1 = u_cur - p_lo
+      let b1: U64 = if u_cur < p_lo then 1u64 else 0u64
+      let d2 = d1 - borrow
+      let b2: U64 = if d1 < borrow then 1u64 else 0u64
+      un[j + i] := d2
+      borrow := p_hi + b1 + b2
+    let top_u = un[j + nb]
+    let neg_rem = top_u < borrow
+    un[j + nb] := top_u - borrow
+    if neg_rem:
+      // qhat was 1 too large: add back vn
+      qhat := self - 1u64
+      let carry: U64 = 0u64
+      for i in 0 .. nb:
+        let u_cur = un[j + i]
+        let s1 = u_cur + vn[i]
+        let c1: U64 = if s1 < u_cur then 1u64 else 0u64
+        let s2 = s1 + carry
+        let c2: U64 = if s2 < s1 then 1u64 else 0u64
+        un[j + i] := s2
+        carry := c1 + c2
+      un[j + nb] := un[j + nb] + carry
+    q[j] := qhat
+
+  // Unnormalize remainder un[0..nb] >> shift
+  let rem = @array.fill nb 0u64
+  if shift == 0:
+    for i in 0 .. nb:
+      rem[i] := un[i]
+  else:
+    let rsh = shift.to_u64
+    let lsh = (64 - shift).to_u64
+    for i in 0 .. nb:
+      let lo = un[i] >> rsh
+      let hi = if i + 1 < nb then un[i + 1] << lsh else 0u64
+      rem[i] := lo | hi
+  return ($BigUint { limbs: trim_limbs q }, $BigUint { limbs: trim_limbs rem })
+
+func div (a: BigUint) -> (b: BigUint): BigUint =>
+  let (q, _) = div_rem a b
+  return q
+
+func rem (a: BigUint) -> (b: BigUint): BigUint =>
+  let (_, r) = div_rem a b
+  return r
+
+func pow (base: BigUint) -> (exp: U32): BigUint =>
+  let res = one ()
+  let b = base
+  let e = exp
+  for ever:
+    if e == 0:
+      return res
+    if (e & 1) != 0:
+      res := mul self b
+    e := self >> 1
+    if e != 0:
+      b := mul self self
+
+func gcd (a: BigUint) -> (b: BigUint): BigUint =>
+  let x = clone a
+  let y = clone b
+  for ever:
+    if is_zero y:
+      return x
+    let r = rem x y
+    x := y
+    y := r
+
+// --- Decimal parsing & formatting ---
+
+func from_bytes (src: #[U8]): Maybe BigUint =>
+  let n = src.length
+  if n == 0:
+    return $Nothing
+  let res = zero ()
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return $Some res
+    let chunk_val: U64 = 0u64
+    let mult: U64 = 1u64
+    let k: U32 = 0
+    for ever:
+      if i >= n or k == 18:
+        break
+      let ch = src[i]
+      if ch < '0' or ch > '9':
+        return $Nothing
+      chunk_val := self * 10u64 + (ch - '0').to_u64
+      mult := self * 10u64
+      i := self + 1
+      k := self + 1
+    res := add_u64 (mul_u64 self mult) chunk_val
+
+func from_text (src: Text): Maybe BigUint => from_bytes (bytes.from_text src)
+
+func to_bytes (x: BigUint): #[U8] =>
+  if is_zero x:
+    return b"0"
+  let chunks: #[U64] = Array.with_capacity 8
+  let cur = x
+  for ever:
+    if is_zero cur:
+      break
+    let (q, r) = div_rem_u64 cur BASE18
+    chunks := self.push r
+    cur := q
+  let out: #[U8] = Array.with_capacity (chunks.length * 18)
+  let idx = chunks.length
+  let first = true
+  for ever:
+    if idx == 0:
+      return out
+    idx := self - 1
+    let v = chunks[idx]
+    if first:
+      out := bytes.append_u64 v self
+      first := false
+    else:
+      let buf = @array.fill 18 0u8
+      let t = v
+      for p in 0 .. 18:
+        buf[17 - p] := (48u64 + (t % 10u64)).to_u8
+        t := self / 10u64
+      for p in 0 .. 18:
+        out := self.push buf[p]
+
+func to_text (x: BigUint): Text =>
+  let b = to_bytes x
+  return case bytes.to_text b of
+    $Some t => t.copy
+    $Nothing => "0"
+
+// --- Signed BigInt ---
+
+private func make_int (neg: Bool) -> (mag: own BigUint): BigInt =>
+  if is_zero mag:
+    return $BigInt { neg: false, mag }
+  return $BigInt { neg, mag }
+
+func int_zero (): BigInt => $BigInt { neg: false, mag: zero () }
+
+func int_from_i64 (v: I64): BigInt =>
+  if v == 0i64:
+    return int_zero ()
+  if v > 0i64:
+    return $BigInt { neg: false, mag: from_u64 v.to_u64 }
+  // Handle I64 min safely via unsigned two's complement negation
+  let mag_u64 = 0u64 - v.to_u64
+  return $BigInt { neg: true, mag: from_u64 mag_u64 }
+
+func int_is_zero (x: BigInt): Bool =>
+  let $BigInt { mag } = x
+  return is_zero mag
+
+func int_neg (x: BigInt): BigInt =>
+  let $BigInt { neg, mag } = x
+  return make_int (not neg) (clone mag)
+
+func int_abs (x: BigInt): BigUint =>
+  let $BigInt { mag } = x
+  return clone mag
+
+func int_cmp (a: BigInt) -> (b: BigInt): I32 =>
+  let $BigInt { neg: na, mag: ma } = a
+  let $BigInt { neg: nb, mag: mb } = b
+  if na and not nb:
+    return -1i32
+  if not na and nb:
+    return 1i32
+  let c = cmp ma mb
+  if na:
+    return 0i32 - c
+  return c
+
+func int_equal (a: BigInt) -> (b: BigInt): Bool => int_cmp a b == 0i32
+
+func int_add (a: BigInt) -> (b: BigInt): BigInt =>
+  let $BigInt { neg: na, mag: ma } = a
+  let $BigInt { neg: nb, mag: mb } = b
+  if na == nb:
+    return make_int na (add ma mb)
+  let c = cmp ma mb
+  if c >= 0i32:
+    return make_int na (sub ma mb)
+  return make_int nb (sub mb ma)
+
+func int_sub (a: BigInt) -> (b: BigInt): BigInt => int_add a (int_neg b)
+
+func int_mul (a: BigInt) -> (b: BigInt): BigInt =>
+  let $BigInt { neg: na, mag: ma } = a
+  let $BigInt { neg: nb, mag: mb } = b
+  return make_int (na != nb) (mul ma mb)
+
+// Truncating toward zero (matches Rust/Go/C signed integer division).
+func int_div_rem (a: BigInt) -> (b: BigInt): (BigInt, BigInt) =>
+  let $BigInt { neg: na, mag: ma } = a
+  let $BigInt { neg: nb, mag: mb } = b
+  let (q, r) = div_rem ma mb
+  return (make_int (na != nb) q, make_int na r)
+
+func int_from_text (src: Text): Maybe BigInt =>
+  let raw = bytes.from_text src
+  if raw.length == 0:
+    return $Nothing
+  let neg = false
+  let start: U32 = 0
+  if raw[0] == '-':
+    neg := true
+    start := 1
+  else:
+    if raw[0] == '+':
+      start := 1
+  if start >= raw.length:
+    return $Nothing
+  let digits = @array.fill (raw.length - start) 0u8
+  for i in start .. raw.length:
+    digits[i - start] := raw[i]
+  return case from_bytes digits of
+    $Some mag => $Some (make_int neg (clone mag))
+    $Nothing => $Nothing
+
+func int_to_text (x: BigInt): Text =>
+  let $BigInt { neg, mag } = x
+  let body = to_bytes mag
+  if not neg:
+    let t =
+      case bytes.to_text body of
+        $Some s => s.copy
+        $Nothing => "0"
+    return t
+  let out = Array.with_capacity (body.length + 1)
+  out := self.push '-'
+  out := bytes.extend body self
+  let t2 =
+    case bytes.to_text out of
+      $Some s => s.copy
+      $Nothing => "0"
+  return t2

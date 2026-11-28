@@ -1,0 +1,55 @@
+// PLB regex-redux: pure-Squid general-purpose regular expression engine
+// (std/regex) with precompiled byte-DFA, automatic U8x16 SIMD prefiltering,
+// and ping-pong buffer reuse via `regex.replace_all_into`.
+import * as bytes from "std/bytes"
+import * as regex from "std/regex"
+
+func replace_into_pat (pat: #[U8]) -> (rep: #[U8]) -> (src: #[U8]) -> (dst: own #[U8]): #[U8] =>
+  case regex.compile_bytes pat of
+    $Ok re => regex.replace_all_into re rep src dst
+    $Err _ => dst
+
+func push_variant (out: own #[U8]) -> (pat: #[U8]) -> (seq: #[U8]): #[U8] =>
+  let cnt: U32 =
+    case regex.compile_bytes pat of
+      $Ok re => regex.count re seq
+      $Err _ => 0
+  out := bytes.extend pat self
+  out := self.push ' '
+  out := bytes.append_u32 cnt self
+  return out.push '\n'
+
+io bench (inp: #[U8]): #[U8] =>
+  let orig_len = inp.length
+
+  // Strip FASTA headers and newlines into buf_a: (>[^\n]+)?\n
+  let buf_a: #[U8] = Array.with_capacity orig_len
+  buf_a := replace_into_pat b"(>[^\n]+)?\n" b"" inp self
+  let cleaned_len = buf_a.length
+
+  let out: #[U8] = Array.with_capacity 512
+  out := push_variant self b"agggtaaa|tttaccct" buf_a
+  out := push_variant self b"[cgt]gggtaaa|tttaccc[acg]" buf_a
+  out := push_variant self b"a[act]ggtaaa|tttacc[agt]t" buf_a
+  out := push_variant self b"ag[act]gtaaa|tttac[agt]ct" buf_a
+  out := push_variant self b"agg[act]taaa|ttta[agt]cct" buf_a
+  out := push_variant self b"aggg[acg]aaa|ttt[cgt]ccct" buf_a
+  out := push_variant self b"agggt[cgt]aa|tt[acg]accct" buf_a
+  out := push_variant self b"agggta[cgt]a|t[acg]taccct" buf_a
+  out := push_variant self b"agggtaa[cgt]|[acg]ttaccct" buf_a
+
+  // Sequential regex substitutions ping-ponging between buf_a and buf_b
+  let buf_b: #[U8] = Array.with_capacity cleaned_len
+  buf_b := replace_into_pat b"tHa[Nt]" b"<4>" buf_a self
+  buf_a := replace_into_pat b"aND|caN|Ha[DS]|WaS" b"<3>" buf_b self
+  buf_b := replace_into_pat b"a[NSt]|BY" b"<2>" buf_a self
+  buf_a := replace_into_pat b"<[^>]*>" b"|" buf_b self
+  buf_b := replace_into_pat b"\\|[^|][^|]*\\|" b"-" buf_a self
+
+  out := self.push '\n'
+  out := bytes.append_u32 orig_len self
+  out := self.push '\n'
+  out := bytes.append_u32 cleaned_len self
+  out := self.push '\n'
+  out := bytes.append_u32 buf_b.length self
+  return out.push '\n'

@@ -1,0 +1,70 @@
+import * as bigint from "std/bigint"
+import * as test from "std/test"
+import * as text from "std/text"
+
+private func bigint_checks (): Unit ! { test.Test } =>
+  // Decimal round-trip across > 64-bit, > 128-bit, and > 256-bit integers
+  let s1 = "1234567890123456789012345678901234567890"
+  let s2 = "987654321098765432109876543210"
+  case bigint.from_text s1 of
+    $Nothing =>
+      use test.holds "parse s1" false
+    $Some a =>
+      use test.holds "round-trip 40 digits" (text.equal s1 (bigint.to_text a))
+      case bigint.from_text s2 of
+        $Nothing =>
+          use test.holds "parse s2" false
+        $Some b =>
+          let sum = bigint.add a b
+          use test.holds "add large" (text.equal "1234567891111111110111111111011111111100" (bigint.to_text sum))
+          use test.holds "sub back to a" (bigint.equal a (bigint.sub sum b))
+          let underflow =
+            case bigint.sub_checked b a of
+              $Nothing => true
+              $Some _ => false
+          use test.eq "sub_checked underflow" true underflow
+
+          // Exact multiplication + Knuth D multi-limb division identity: q*b + r == a
+          let prod = bigint.mul a b
+          let (q, r) = bigint.div_rem prod b
+          use test.holds "mul/div exact quotient" (bigint.equal q a)
+          use test.holds "mul/div zero rem" (bigint.is_zero r)
+
+          let a_plus = bigint.add_u64 prod 999999999999u64
+          let (q2, r2) = bigint.div_rem a_plus b
+          use test.holds "div_rem quotient with rem" (bigint.equal q2 a)
+          use test.holds "div_rem remainder" (bigint.equal r2 (bigint.from_u64 999999999999u64))
+
+          // Karatsuba path (>= 48 limbs = 3072+ bits): 2^3200 - 1 squared via Karatsuba
+          let p3200 = bigint.sub (bigint.shl (bigint.one ()) 3200) (bigint.one ())
+          use test.eq "bit_len 2^3200-1" 3200 (bigint.bit_len p3200)
+          let sq = bigint.mul p3200 p3200
+          let (sq_q, sq_r) = bigint.div_rem sq p3200
+          use test.holds "karatsuba * knuth D roundtrip" (bigint.equal sq_q p3200 and bigint.is_zero sq_r)
+
+          // Shifts, pow, gcd
+          let two100 = bigint.pow (bigint.from_u64 2u64) 100
+          use test.holds "2^100" (text.equal "1267650600228229401496703205376" (bigint.to_text two100))
+          use test.holds "shl/shr identity" (bigint.equal two100 (bigint.shr (bigint.shl two100 137) 137))
+
+          let g = bigint.gcd (bigint.mul a (bigint.from_u64 42u64)) (bigint.mul a (bigint.from_u64 30u64))
+          use test.holds "gcd(42a, 30a) == 6a" (bigint.equal g (bigint.mul_u64 a 6u64))
+
+          // Signed BigInt
+          let min_i64 = bigint.int_from_i64 (-9223372036854775808i64)
+          use test.holds "i64 min text" (text.equal "-9223372036854775808" (bigint.int_to_text min_i64))
+          case bigint.int_from_text "-1000000000000000000000000" of
+            $Nothing =>
+              use test.holds "parse neg_a" false
+            $Some neg_a =>
+              case bigint.int_from_text "333333333333333333333333" of
+                $Nothing =>
+                  use test.holds "parse pos_b" false
+                $Some pos_b =>
+                  let (iq, ir) = bigint.int_div_rem neg_a pos_b
+                  use test.holds "signed div" (text.equal "-3" (bigint.int_to_text iq))
+                  use test.holds "signed rem" (text.equal "-1" (bigint.int_to_text ir))
+                  use test.holds "signed add/sub" (bigint.int_equal (bigint.int_add (bigint.int_mul iq pos_b) ir) neg_a)
+  return ()
+
+io test_bigint (): test.Report => test.run bigint_checks

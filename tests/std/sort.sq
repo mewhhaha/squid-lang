@@ -1,0 +1,78 @@
+import * as sort from "std/sort"
+import * as test from "std/test"
+
+private func sort_checks (): Unit ! { test.Test } =>
+  // Empty and singleton arrays
+  let e0: #[U32] = sort.sort_u32 #[]
+  use test.eq "empty length" 0 e0.length
+  let s1 = sort.sort_u32 #[42]
+  use test.eq "singleton" 42 s1[0]
+
+  // Small array (insertion sort path)
+  let small = sort.sort_u32 #[9, 1, 5, 3, 5, 0, 8, 2, 7, 4, 6]
+  use test.holds "small sorted" (sort.is_sorted_u32 small)
+  use test.eq "small[0]" 0 small[0]
+  use test.eq "small[5]" 5 small[5]
+  use test.eq "small[10]" 9 small[10]
+
+  // Larger pseudorandom array (quicksort + median-of-3 path)
+  let n: U32 = 512
+  let arr = @array.fill n 0
+  let x: U32 = 0x12345678
+  for i in 0 .. n:
+    x := self ^ (self << 13)
+    x := self ^ (self >> 17)
+    x := self ^ (self << 5)
+    arr[i] := x % 100
+  let sorted = sort.sort_u32 arr
+  use test.holds "512 sorted" (sort.is_sorted_u32 sorted)
+
+  // All-equal array (adversarial duplicate case)
+  let eqs = sort.sort_u32 (@array.fill 200 7)
+  use test.holds "all equal sorted" (sort.is_sorted_u32 eqs)
+  use test.eq "all equal preserved" 7 eqs[199]
+
+  // Reverse-sorted array (worst case for naive pivot)
+  let rev = @array.fill 256 0
+  for i in 0 .. 256:
+    rev[i] := 255 - i
+  let rev_s = sort.sort_u32 rev
+  use test.holds "reverse sorted" (sort.is_sorted_u32 rev_s)
+  use test.eq "rev[0]" 0 rev_s[0]
+  use test.eq "rev[255]" 255 rev_s[255]
+
+  // Signed I32 and U64 and F64 (with NaN)
+  let si = sort.sort_i32 #[3i32, -10i32, 0i32, 2147483647i32, -2147483648i32, -1i32]
+  use test.holds "i32 sorted" (sort.is_sorted_i32 si)
+  use test.holds "i32 min first" (si[0] == -2147483648i32)
+  use test.holds "i32 max last" (si[5] == 2147483647i32)
+
+  let su = sort.sort_u64 #[99u64, 0u64, 18446744073709551615u64, 42u64]
+  use test.holds "u64 sorted" (sort.is_sorted_u64 su)
+  use test.holds "u64 min" (su[0] == 0u64)
+  use test.holds "u64 max" (su[3] == 18446744073709551615u64)
+
+  let nan = 0.0f64 / 0.0f64
+  let sf = sort.sort_f64 #[3.5f64, nan, -2.25f64, 0.0f64, 1.0f64]
+  use test.holds "f64 sorted" (sort.is_sorted_f64 sf)
+  use test.holds "f64 first" (sf[0] == -2.25f64)
+  use test.holds "f64 nan last" (sf[4] != sf[4])
+
+  // Generic comparator (descending order)
+  let desc = sort.sort_by (func a -> b => if a > b then -1i32 else if a < b then 1i32 else 0i32) #[1, 5, 2, 4, 3]
+  use test.eq "desc[0]" 5 desc[0]
+  use test.eq "desc[4]" 1 desc[4]
+
+  // Reverse & binary search
+  let r = sort.reverse #[10, 20, 30, 40]
+  use test.eq "reverse[0]" 40 r[0]
+  use test.eq "reverse[3]" 10 r[3]
+
+  let bs_arr = #[2, 4, 6, 8, 10, 12, 14]
+  use test.eq "binary_search hit" ($Some 3) (sort.binary_search_u32 8 bs_arr)
+  use test.eq "binary_search miss" $Nothing (sort.binary_search_u32 7 bs_arr)
+  use test.eq "lower_bound" 3 (sort.lower_bound_u32 7 bs_arr)
+  use test.eq "binary_search_by hit" ($Some 5) (sort.binary_search_by (func v => if v < 12 then -1i32 else if v > 12 then 1i32 else 0i32) bs_arr)
+  return ()
+
+io test_sort (): test.Report => test.run sort_checks
