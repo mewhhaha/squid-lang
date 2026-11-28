@@ -1,0 +1,18 @@
+io drain (args: #[U32]): #[U32] =>
+  let n = args[0]
+  let count = args[1]
+  let xs: ~[U32] = ~[]
+  for i in 7 .. (7 + n):
+    xs := xs.push_front (3 - i * 7)
+  let saved = xs.copy
+  xs := xs.concat ~[71, 72]
+  let (xs0, head) = xs.pop_front
+  xs := xs0
+  let focus_copy = xs.copy
+  let sum: U32 = head
+  for _ in 1 .. count:
+    let (tail, value) = xs.pop_front
+    xs := tail
+    sum := self + value
+  xs := xs.push_front 11
+  return #[sum, xs.length, xs[0], xs[1], focus_copy[0], saved[0], xs.reverse[0]]

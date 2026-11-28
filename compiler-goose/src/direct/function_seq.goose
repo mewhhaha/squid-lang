@@ -3835,6 +3835,43 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     return fn_id, squid_direct_types::Error.none;
 }
 
+// Write the next count U32s following the removed first element of a ramp.
+fn emitSeqRampRefill(g: Generator&, f: Fn&, dst: u32, count: u32, first: u32, leaf: u32) {
+    let stride = local32(g, f);
+    lget(g, leaf); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP); lset(g, stride);
+    let ptr = local32(g, f);
+    lget(g, dst); lset(g, ptr);
+    let at = local32(g, f);
+    lget(g, first); lset(g, at);
+    let scalar_end = local32(g, f);
+    lget(g, dst); lget(g, count); i32Const(g, 3); op(g, OP_i32_and);
+    i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, scalar_end);
+    let done = open(g, f, OP_block);
+    let prefix = open(g, f, OP_loop);
+    lget(g, ptr); lget(g, scalar_end); op(g, OP_i32_eq); br(g, f, OP_br_if, done);
+    lget(g, ptr); lget(g, at); lget(g, stride); op(g, OP_i32_add); ltee(g, at);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, ptr); i32Const(g, 4); op(g, OP_i32_add); lset(g, ptr);
+    br(g, f, OP_br, prefix);
+    close(g, f); close(g, f);
+
+    lget(g, count); i32Const(g, 4); op(g, OP_i32_ge_u);
+    let vector_part = open(g, f, OP_if_);
+    let limit = emitOffsetAddress(g, f, dst, count, 4);
+    let lanes = local(g, f, VT_v128);
+    let advance = local(g, f, VT_v128);
+    lget(g, at); simdOp(g, SIMD_i32x4_splat);
+    lget(g, stride); simdOp(g, SIMD_i32x4_splat); v128ConstWords(g, 1, 2, 3, 4); simdOp(g, SIMD_i32x4_mul);
+    simdOp(g, SIMD_i32x4_add); lset(g, lanes);
+    lget(g, stride); i32Const(g, 2); op(g, OP_i32_shl); simdOp(g, SIMD_i32x4_splat); lset(g, advance);
+    let fill = open(g, f, OP_loop);
+    lget(g, ptr); lget(g, lanes); simdMemOp(g, SIMD_v128_store, 2, 0);
+    lget(g, lanes); lget(g, advance); simdOp(g, SIMD_i32x4_add); lset(g, lanes);
+    lget(g, ptr); i32Const(g, 16); op(g, OP_i32_add); ltee(g, ptr);
+    lget(g, limit); op(g, OP_i32_ne); br(g, f, OP_br_if, fill);
+    close(g, f); close(g, f);
+}
+
 // Kind 20: seq_hdr_remove(slot, gen, idx) -> val... (unified O(1)-focus/shadow pop / pop_front / remove!)
 fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let wr_fn, werr = ensureSeqWritable(g);
@@ -3997,8 +4034,8 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, hdr); lget(g, epoch); callf(g, flush_fn);
     close(g, nf);
 
-    // Front-leaf batch refill for `pop_front` (`p == 0 && rev == 0 && FLAT`):
-    // Walks the leftmost spine of `root` once, bulk-copies `leaf[1..llen]` into a reused/fresh FocusGap
+    // Front-leaf batch refill for forward pop_front on a flat leaf or a U32 ramp:
+    // Walk the leftmost spine once and copy or generate up to a focus-sized prefix
     // with `fold = llen`, and arms `SEQ_HDR_FAST_PREPEND_EP` so the next `llen - 1` `pop_front`s
     // run completely inline with zero calls and zero tree walks!
     if sp.leaf_kind == SEQ_KIND_FLAT && sp.elem_bytes != 0 {
@@ -4017,12 +4054,25 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, lcur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, lmeta);
         i32Const(g, 15); op(g, OP_i32_and);
         let is_lf = open(g, nf, OP_if_);
-        lget(g, lmeta); i32Const(g, 15); op(g, OP_i32_and); i32Const(g, SEQ_KIND_FLAT); op(g, OP_i32_eq);
-        let is_fl = open(g, nf, OP_if_);
-        lget(g, lcur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); ltee(g, llen);
-        i32Const(g, 1); op(g, OP_i32_gt_u);
+        lget(g, lmeta); i32Const(g, 15); op(g, OP_i32_and); lset(g, lmeta);
+        lget(g, lmeta); i32Const(g, SEQ_KIND_FLAT); op(g, OP_i32_eq);
+        if sp.elem_ty == squid_direct_types::u32_ {
+            lget(g, lmeta); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq); op(g, OP_i32_or);
+        }
+        let refillable = open(g, nf, OP_if_);
+        lget(g, lcur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, llen);
+        if sp.elem_ty == squid_direct_types::u32_ {
+            // A ramp can span arbitrarily many words. Shadow only one focus-sized prefix.
+            lget(g, llen); i32Const(g, sp.leaf_cap); op(g, OP_i32_gt_u);
+            lget(g, lmeta); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq); op(g, OP_i32_and);
+            let cap_ramp = open(g, nf, OP_if_);
+            i32Const(g, sp.leaf_cap); lset(g, llen);
+            close(g, nf);
+        }
+        lget(g, llen); i32Const(g, 1); op(g, OP_i32_gt_u);
         lget(g, llen); i32Const(g, sp.leaf_cap); op(g, OP_i32_le_u); op(g, OP_i32_and);
         let good_lf = open(g, nf, OP_if_);
+        // Both FLAT and RAMP store their first U32 at SEQ_LEAF_DATA.
         let loaded_0, l0err = loadElement(g, nf, lcur, SEQ_LEAF_DATA, sp.elem_ty, 0);
         if l0err != squid_direct_types::Error.none {
             squid_direct_relocations::rewind(sites_mark);
@@ -4054,11 +4104,18 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let fbase = local32(g, nf);
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, fbase);
         let dst_a = emitOffsetAddress(g, nf, fbase, new_ge, sp.elem_bytes);
+        if sp.elem_ty == squid_direct_types::u32_ {
+            lget(g, lmeta); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
+            let ramp = open(g, nf, OP_if_);
+            emitSeqRampRefill(g, nf, dst_a, rem_cnt, w(g, res_val, 0), lcur);
+            op(g, OP_else_);
+        }
         let cbytes = emitScaledBytes(g, nf, rem_cnt, sp.elem_bytes);
         lget(g, dst_a);
         lget(g, lcur); i32Const(g, SEQ_LEAF_DATA + sp.elem_bytes); op(g, OP_i32_add);
         lget(g, cbytes);
         memoryCopyOp(g);
+        if sp.elem_ty == squid_direct_types::u32_ { close(g, nf); }
         lget(g, foc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH);
         lget(g, foc); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GSTART);
         lget(g, foc); lget(g, new_ge); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);

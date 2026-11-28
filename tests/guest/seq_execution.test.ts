@@ -1591,3 +1591,29 @@ Deno.test("indexed loops check bounds on ramps and read edited and reversed sequ
     },
   );
 });
+
+Deno.test("front pops across ramp leaves preserve snapshots and wrapping values", async () => {
+  await compileAndRun(
+    await Deno.readTextFile(new URL(
+      "../../compiler-goose/tests/fixtures/direct/sequence_ramp_deque.sq",
+      import.meta.url,
+    )),
+    (guest) => {
+      for (const n of [2, 255, 256, 257, 513, 5000]) {
+        const values = Array.from(
+          { length: n },
+          (_, i) => (3 - (n + 6 - i) * 7) >>> 0,
+        );
+        values.push(71, 72);
+        for (const count of [1, 255, 256, 257, n, n + 1]) {
+          if (count > n + 1) continue;
+          const sum = values.slice(0, count).reduce((a, b) => (a + b) >>> 0, 0);
+          const actual = guest.call("drain", Uint32Array.of(n, count));
+          assert.deepEqual(Array.from(actual as Uint32Array), [
+            sum, n + 3 - count, 11, values[count], values[1], values[0], 72,
+          ]);
+        }
+      }
+    },
+  );
+});

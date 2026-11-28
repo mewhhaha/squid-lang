@@ -1763,6 +1763,46 @@
    "wasm_bytes": 5338,
    "wasm_sha256": "2df8eadd30e41b8466d32cc991da64eee8b66e6bb63100832877c4116c819b6d"
   },
+  "direct/sequence_ramp_deque.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 382,
+     "body_lowerings": 382,
+     "check_occurs_steps": 2914,
+     "checker": {
+      "associated_steps": 0,
+      "inference_steps": 5540,
+      "instantiations": 408,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 3,
+      "obligations_appended": 56,
+      "pending_peak": 56,
+      "projection_memo_hits": 0,
+      "shared_uses": 3,
+      "use_expansions": 3
+     },
+     "core_nodes": 1708,
+     "effect_rows": 3667,
+     "emitted_functions": 63,
+     "filename": "direct/sequence_ramp_deque.sq",
+     "files": 2,
+     "imported_schemes": 36,
+     "kind": "compilation",
+     "row_versions": 880,
+     "source_bytes": 27494,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 4258,
+     "type_nodes": 8926,
+     "type_versions": 1276,
+     "wasm_bytes": 14726
+    }
+   ],
+   "wasm_bytes": 14726,
+   "wasm_sha256": "d58cec793ffbb98e5c9ddfee606286c491c9313f953c7c3ffd6cb80849b7f243"
+  },
   "direct/sequence_ramp_reads.sq": {
    "exit": 0,
    "records": [
