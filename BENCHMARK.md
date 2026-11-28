@@ -180,6 +180,12 @@ On the same Ryzen 7 7800X3D, each implementation ran 24 times on the same logica
 
 All 35 official fixtures and 17 full-input outputs passed. Eleven workloads produced identical native libraries. Of the other four workloads timed alongside the two above, `mandelbrot` had the largest reduction, from 1,329 to 1,077 ms across six runs per build. A separate 12-run comparison put `spectral-norm` at 422 ms for Squid and 445 ms for Rust. Squid won seven paired runs on this shared host. [Native compiler changes](https://github.com/mewhhaha/wtime/compare/8a33097...9133131)
 
+#### Why Go and C++ still lead these two workloads
+
+On 100,000 digits of `edigits`, final big-integer division took 28.4 ms in Squid and 7.5 ms in Go. Converting the resulting integer to decimal digits took another 22.3 and 6.6 ms respectively. Together those stages accounted for about 37 ms of the gap. Both stages repeatedly multiply large integers. In a separate CPU profile, 56% of Squid samples landed in one inner loop that multiplies and adds one 64-bit word at a time. Go's tuned assembly processes several words per loop iteration and uses two hardware carry chains on this CPU. With the library's assembly disabled, the same Go program took 46.9 ms overall, up from 30.5 ms. Compiling Squid's identical Wasm through wasm2c and Clang took 64.2 ms, down from 81.5 ms with wtime. Both the arithmetic library and native code generation contribute. [Phase timings, CPU samples and controls](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/gap-analysis.json)
+
+On five million `nbody` steps, the same C++ source took 130 ms with the usual build, 183 ms with floating-point contraction disabled, 207 ms with automatic vectorization disabled, and 250 ms with both disabled. Clang packs coordinate and velocity updates into vectors and combines multiplies and additions. The Squid loop still contained 125 scalar double multiplies and 260 static instructions referencing the stack, compared with 36 stack references in the C++ loop. Squid's identical Wasm took 159 ms through wasm2c and Clang with contraction disabled and 228 ms through wtime. These controls overlap. In particular, fused arithmetic can change rounding, although every configuration matched both printed energies on the full input. [Build flags, binary hashes and samples](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/gap-analysis.json)
+
 <details>
 <summary>Earlier v0.4.0 results and implementation notes</summary>
 
