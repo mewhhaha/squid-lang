@@ -113,6 +113,10 @@ jobs:
           printf 'io answer (x: I32): I32 => return x + 40\n' > /tmp/smoke.sq
           test "$("$STAGE/bin/squid" run /tmp/smoke.sq answer 2)" = "42"
           "$STAGE/bin/squid" build /tmp/smoke.sq /tmp/smoke.wasm
+          "$STAGE/bin/squid" fmt --check /tmp/smoke.sq
+          "$STAGE/bin/squid" doc /tmp/smoke.sq >/dev/null
+          "$STAGE/bin/squid" pkg --help >/dev/null
+          "$STAGE/bin/squid" lsp --help >/dev/null
           "$STAGE/bin/wtime-cli" check /tmp/smoke.wasm
           test "$("$STAGE/bin/wtime-cli" run /tmp/smoke.wasm answer i32:2)" = "I32(42)"
           "$STAGE/bin/wtime-aot" --help >/dev/null
@@ -192,6 +196,10 @@ jobs:
           printf 'io answer (x: I32): I32 => return x + 40\n' > /tmp/smoke.sq
           test "$("$STAGE/bin/squid" run /tmp/smoke.sq answer 2)" = "42"
           "$STAGE/bin/squid" build /tmp/smoke.sq /tmp/smoke.wasm
+          "$STAGE/bin/squid" fmt --check /tmp/smoke.sq
+          "$STAGE/bin/squid" doc /tmp/smoke.sq >/dev/null
+          "$STAGE/bin/squid" pkg --help >/dev/null
+          "$STAGE/bin/squid" lsp --help >/dev/null
           "$STAGE/bin/wtime-cli" check /tmp/smoke.wasm
           test "$("$STAGE/bin/wtime-cli" run /tmp/smoke.wasm answer i32:2)" = "I32(42)"
           "$STAGE/bin/wtime-aot" --help >/dev/null
@@ -334,6 +342,10 @@ jobs:
           $runAns = (& $stagedSquid run $smokeSq answer 2).Trim()
           if ($runAns -ne "42") { throw "Unexpected squid run output: $runAns" }
           & $stagedSquid build $smokeSq $smokeWasm
+          & $stagedSquid fmt --check $smokeSq
+          & $stagedSquid doc $smokeSq | Out-Null
+          & $stagedSquid pkg --help | Out-Null
+          & $stagedSquid lsp --help | Out-Null
           & $stagedWtimeCli check $smokeWasm
           $ans = (& $stagedWtimeCli run $smokeWasm answer i32:2).Trim()
           if ($ans -ne "I32(42)") { throw "Unexpected wtime-cli output: $ans" }
@@ -385,10 +397,10 @@ jobs:
           Standalone, zero-Deno cross-OS Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
           ### What's inside every archive
-          - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot]`, `squid run`, `squid test`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
+          - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
-          - `std/` — Squid standard library (`prelude`, `array`, `bytes`, `equality`, `map`, `simd`, `test`, `text`, `vector`)
+          - `std/` — Squid standard library (`prelude`, `array`, `bigint`, `bytes`, `equality`, `json`, `map`, `regex`, `simd`, `sort`, `test`, `text`, `vector`)
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, `skills/squid-diagnostics/SKILL.md`
 
           ### Highlights

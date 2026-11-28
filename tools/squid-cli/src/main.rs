@@ -1,7 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod aot_run;
 mod diag;
+mod doc;
 mod docs_cmd;
+mod fmt;
+mod lsp;
+mod pkg;
 mod wasm_abi;
 
 use diag::{JsonValue, byte_to_line_col, format_diagnostics, json_escape, parse_compiler_diagnostics, parse_json};
@@ -18,17 +23,21 @@ use wasm_abi::{
 };
 use wtime_runtime::{Config, FeatureSet};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WTIME_VERSION: &str = "0.1.17";
 
 const USAGE: &str = "\
 Squid — zero-GC, ownership-checked language compiling to WebAssembly + wtime
 
 Usage:
-  squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [options]
+  squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot] [options]
   squid build <ENTRY.sq> [OUTPUT.wasm] [--aot [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]
+  squid fmt [--check] [--stdout] <FILE.sq|DIR...>
+  squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--json]
+  squid lsp [project options]
+  squid pkg <init|add|remove|install|list|check> [args...]
   squid exports <MODULE.wasm>
   squid validate <MODULE.wasm>
   squid dependencies <ENTRY.sq> <OUTPUT.sqdep> [project options]
@@ -57,11 +66,11 @@ Project options:
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-struct Toolchain {
-    root: PathBuf,
-    squidc: Option<PathBuf>,
-    wtime_aot: Option<PathBuf>,
-    std_root: PathBuf,
+pub(crate) struct Toolchain {
+    pub(crate) root: PathBuf,
+    pub(crate) squidc: Option<PathBuf>,
+    pub(crate) wtime_aot: Option<PathBuf>,
+    pub(crate) std_root: PathBuf,
 }
 
 impl Toolchain {
@@ -150,7 +159,7 @@ fn resolve_toolchain() -> Result<Toolchain, String> {
     })
 }
 
-fn find_in_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_in_path(name: &str) -> Option<PathBuf> {
     let path_var = env::var_os("PATH")?;
     for dir in env::split_paths(&path_var) {
         let candidate = dir.join(name);
@@ -248,7 +257,7 @@ fn parse_squid_json(root: &Path, json: &JsonValue) -> Option<ProjectConfig> {
     })
 }
 
-fn fill_project_defaults(
+pub(crate) fn fill_project_defaults(
     tc: &Toolchain,
     entry_for_manifest: &Path,
     options: &mut Vec<String>,
@@ -307,19 +316,19 @@ fn fill_project_defaults(
     }
 }
 
-fn make_temp_wasm(tag: &str) -> PathBuf {
+pub(crate) fn make_temp_wasm(tag: &str) -> PathBuf {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     env::temp_dir().join(format!("squid-{tag}-{pid}-{seq}.wasm"))
 }
 
-struct CompileResult {
-    success: bool,
-    stdout: String,
-    stderr: String,
+pub(crate) struct CompileResult {
+    pub(crate) success: bool,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
-fn run_squidc(tc: &Toolchain, args: &[String]) -> Result<CompileResult, String> {
+pub(crate) fn run_squidc(tc: &Toolchain, args: &[String]) -> Result<CompileResult, String> {
     let squidc = tc.require_squidc()?;
     let output = Command::new(squidc)
         .args(args)
@@ -332,14 +341,14 @@ fn run_squidc(tc: &Toolchain, args: &[String]) -> Result<CompileResult, String> 
     })
 }
 
-fn is_compiler_flag_without_value(arg: &str) -> bool {
+pub(crate) fn is_compiler_flag_without_value(arg: &str) -> bool {
     matches!(
         arg,
         "--relaxed-simd" | "--tail-calls" | "--wasm3" | "--test" | "--profile" | "--check-only"
     )
 }
 
-fn is_compiler_flag_with_value(arg: &str) -> bool {
+pub(crate) fn is_compiler_flag_with_value(arg: &str) -> bool {
     matches!(
         arg,
         "--prelude"
@@ -551,6 +560,7 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
     let mut compiler_opts: Vec<String> = Vec::new();
     let mut profile: Option<String> = None;
     let mut fuel: Option<u64> = None;
+    let mut use_aot = false;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -558,6 +568,9 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
         if arg == "--" {
             positional.extend(args[i + 1..].iter().cloned());
             break;
+        } else if arg == "--aot" {
+            use_aot = true;
+            i += 1;
         } else if arg == "--profile" {
             let Some(val) = args.get(i + 1) else {
                 eprintln!("Missing value for --profile");
@@ -733,6 +746,16 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
             return 2;
         }
     };
+
+    if use_aot {
+        return match aot_run::run_aot_cached(tc, &bytes, &export_name, &arg_val, &f.result) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        };
+    }
 
     match guest.invoke_abi(&export_name, &arg_val) {
         Ok(val) => {
@@ -1540,6 +1563,10 @@ fn run_main() -> i32 {
         "check" | "build" | "dependencies" => cmd_check_or_build(&tc, command, rest),
         "run" => cmd_run(&tc, rest),
         "test" => cmd_test(&tc, rest),
+        "fmt" => fmt::cmd_fmt(&tc, rest),
+        "doc" => doc::cmd_doc(&tc, rest),
+        "lsp" => lsp::cmd_lsp(&tc, rest),
+        "pkg" => pkg::cmd_pkg(rest),
         "aot" => cmd_aot(&tc, rest),
         other => {
             eprintln!("Unknown command `{other}`\n\n{USAGE}");

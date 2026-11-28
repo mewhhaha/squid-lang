@@ -1,9 +1,13 @@
+[language-server.squid]
+command = "squid"
+args = ["lsp"]
+
 [[language]]
 name = "squid"
 language-id = "squid"
 scope = "source.squid"
 file-types = ["sq"]
-roots = ["deno.json", ".git"]
+roots = ["squid.json", ".git"]
 comment-token = "//"
 grammar = "squid"
 language-servers = ["squid"]

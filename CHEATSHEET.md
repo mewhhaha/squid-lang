@@ -113,7 +113,12 @@ squid build app.sq build/app.wasm --aot       # AOT-compile to a native binary v
 squid build app.sq build/app.wasm --wasm3     # opt-in Wasm 3.0 (FMA + return_call)
 squid build app.sq build/app.wasm --stack-mb 256 --heap-mb 256 --transport-mb 16  # custom memory budgets
 squid run app.sq [export] [arg]               # compile and execute directly via wtime
+squid run app.sq [export] [arg] --aot         # compile & run cached native AOT via wtime-aot
 squid test tests/                             # run Squid test suite via wtime
+squid fmt [--check] src/                      # format Squid files in place (or verify)
+squid doc [std/] [--search q] [--out d --html]# browse, search, or generate Markdown/HTML docs
+squid lsp                                     # native Language Server (diagnostics, hover, completion, fmt)
+squid pkg init|add|remove|install|list|check  # manage squid.json projects & dependencies
 squid exports build/app.wasm                  # inspect squid:abi exports
 squid explain SPENT_VALUE                     # explain any diagnostic code
 squid explain --list                          # list all diagnostic codes
