@@ -1,6 +1,6 @@
 # Squid vNext Cheatsheet
 
-Quick, version-matched reference for humans and coding agents. Run `deno task squid guide --cheatsheet` to print this file, `deno task squid guide --idioms` for idiomatic patterns, `deno task squid guide --list` for focused topics, or `deno task squid explain <CODE>` for any compiler error.
+Quick, version-matched reference for humans and coding agents. Run `squid guide --cheatsheet` to print this file, `squid guide --idioms` for idiomatic patterns, `squid guide --list` for focused topics, or `squid explain <CODE>` for any compiler error.
 
 ## 1. Top 10 Rules (Avoid Common Mistakes)
 
@@ -107,18 +107,21 @@ io run (): F32 =>
 ## 7. CLI Commands
 
 ```sh
-deno task squid check app.sq                  # type-check with agent diagnostics
-deno task squid build app.sq build/app.wasm   # compile to Wasm ABI 8
-deno task squid build app.sq build/app.wasm --wasm3  # opt-in Wasm 3.0 (FMA + return_call)
-deno task squid build app.sq build/app.wasm --stack-mb 256 --heap-mb 256 --transport-mb 16  # custom memory budgets
-deno task squid fmt app.sq                    # format source
-deno task squid test tests/                   # run Squid test suite
-deno task squid doc src/                      # inspect/generate module docs
-deno task squid explain SPENT_VALUE           # explain any diagnostic code
-deno task squid explain --list                # list all diagnostic codes
-deno task squid guide                         # full language guide
-deno task squid guide --cheatsheet            # print this cheatsheet
-deno task squid guide --idioms                # print idiomatic patterns (IDIOMS.md)
-deno task squid guide --list                  # list focused guide topics
-deno task squid guide ownership               # print a single focused topic
+squid check app.sq                            # type-check with agent diagnostics
+squid build app.sq build/app.wasm             # compile to Wasm ABI 8
+squid build app.sq build/app.wasm --aot       # AOT-compile to a native binary via wtime-aot
+squid build app.sq build/app.wasm --wasm3     # opt-in Wasm 3.0 (FMA + return_call)
+squid build app.sq build/app.wasm --stack-mb 256 --heap-mb 256 --transport-mb 16  # custom memory budgets
+squid run app.sq [export] [arg]               # compile and execute directly via wtime
+squid test tests/                             # run Squid test suite via wtime
+squid exports build/app.wasm                  # inspect squid:abi exports
+squid explain SPENT_VALUE                     # explain any diagnostic code
+squid explain --list                          # list all diagnostic codes
+squid guide                                   # full language guide
+squid guide --cheatsheet                      # print this cheatsheet
+squid guide --idioms                          # print idiomatic patterns (IDIOMS.md)
+squid guide --list                            # list focused guide topics
+squid guide ownership                         # print a single focused topic
 ```
+
+> Legacy `deno task squid ...` commands are deprecated in favor of the standalone `squid` CLI powered by `wtime`.

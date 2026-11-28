@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach assets to (e.g. v0.2.0)"
+        description: "Release tag to build and attach assets to (e.g. v0.3.0)"
         required: true
         type: string
       prerelease:
@@ -24,7 +24,7 @@ concurrency:
 
 env:
   GOOSEW_VERSION: v2026.4-8
-  WTIME_VERSION: v0.1.15
+  WTIME_VERSION: v0.1.17
 
 jobs:
   build-linux:
@@ -36,22 +36,22 @@ jobs:
           - arch: x64
             runner: ubuntu-24.04
             wtime_target: x86_64-unknown-linux-gnu
-            wtime_cli_sha: 1590d35727a03164dddc12b67287219c3773d7c6d410b886c99dde595bef54e5
-            wtime_aot_sha: 169b2df58fe67f5ae0a48b4fd0b0fe78cae04b7a15110ff5b3a40dc83d4e17c3
+            wtime_cli_sha: 67149df0e4612c407316a651da7ca48186037e8bfcb00ee3d11a28f7014b53f1
+            wtime_aot_sha: ad5d8cb3841ca4bf35073316e972f06112a17760ecefa355418ea616ab7d1fd6
           - arch: arm64
             runner: ubuntu-24.04-arm
             wtime_target: aarch64-unknown-linux-gnu
-            wtime_cli_sha: 1bc2bddf288efc17b8318a26bc7348668cbda218a19d7ef2d618e854200c4f25
-            wtime_aot_sha: 53e6d1ea930bd0654bd48ed3143c7cafbc5aa68ae2fcc1d21bd5c9686d6a0812
+            wtime_cli_sha: 8204c3a9cad25ef8ae9032ad612a8dbed025c3e43668608c001fc8c229b55c7d
+            wtime_aot_sha: 15728c25f3dbda49196d9d453c9e264c88ed6304a4bac029d92b6d6d170461a3
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: denoland/setup-deno@v2
+      - uses: dtolnay/rust-toolchain@master
         with:
-          deno-version: v2.x
+          toolchain: 1.99.0
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -63,12 +63,14 @@ jobs:
           key: goosew-linux-${{ matrix.arch }}-${{ env.GOOSEW_VERSION }}
       - name: Build squidc with goosew and verify references
         run: |
-          deno task build:compiler
+          sh compiler-goose/build.sh --release
           python3 compiler-goose/tools/test_direct.py
           python3 compiler-goose/tools/test_uniqueness.py
           python3 compiler-goose/tools/test_fixtures.py
-          deno task test:std
-      - name: Fetch pinned wtime binaries and package Linux bundle
+      - name: Build native squid CLI with embedded wtime
+        run: |
+          RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+      - name: Fetch pinned wtime binaries, verify bundle, and package Linux tarball
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           ARCH: ${{ matrix.arch }}
@@ -89,23 +91,33 @@ jobs:
             tar -xzf "/tmp/wtime/${tarball}" -C /tmp/wtime "$tool"
           done
 
-          # Smoke test compiled Wasm with bundled wtime-cli and wtime-aot.
-          printf 'io answer (x: I32): I32 => return x + 40\n' > /tmp/smoke.sq
-          compiler-goose/build/squidc-goose build-project /tmp/smoke.sq /tmp/smoke.wasm \
-            --std-root std --prelude std/prelude.sq --frontend-workers 1
-          /tmp/wtime/wtime-cli check /tmp/smoke.wasm
-          test "$(/tmp/wtime/wtime-cli run /tmp/smoke.wasm answer i32:2)" = "I32(42)"
-          /tmp/wtime/wtime-aot --help >/dev/null
-
           PKG="squid-${TAG#v}-linux-${ARCH}"
           STAGE="/tmp/${PKG}"
           rm -rf "$STAGE"
-          mkdir -p "$STAGE/bin"
+          mkdir -p "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
+          install -m 755 tools/squid-cli/target/release/squid "$STAGE/bin/squid"
           install -m 755 compiler-goose/build/squidc-goose "$STAGE/bin/squidc"
           install -m 755 /tmp/wtime/wtime-cli "$STAGE/bin/wtime-cli"
           install -m 755 /tmp/wtime/wtime-aot "$STAGE/bin/wtime-aot"
           cp -R std LICENSE README.md CHEATSHEET.md IDIOMS.md "$STAGE/"
+          cp docs/language/guide.md "$STAGE/docs/language/guide.md"
+          cp skills/squid-diagnostics/SKILL.md "$STAGE/skills/squid-diagnostics/SKILL.md"
           printf '%s\n' "$GITHUB_SHA" > "$STAGE/source-commit"
+
+          # End-to-end zero-Deno verification using the staged bundle directly.
+          "$STAGE/bin/squid" --version
+          "$STAGE/bin/squid" guide --list >/dev/null
+          "$STAGE/bin/squid" guide --cheatsheet >/dev/null
+          "$STAGE/bin/squid" guide --idioms >/dev/null
+          "$STAGE/bin/squid" explain SPENT_VALUE >/dev/null
+          printf 'io answer (x: I32): I32 => return x + 40\n' > /tmp/smoke.sq
+          test "$("$STAGE/bin/squid" run /tmp/smoke.sq answer 2)" = "42"
+          "$STAGE/bin/squid" build /tmp/smoke.sq /tmp/smoke.wasm
+          "$STAGE/bin/wtime-cli" check /tmp/smoke.wasm
+          test "$("$STAGE/bin/wtime-cli" run /tmp/smoke.wasm answer i32:2)" = "I32(42)"
+          "$STAGE/bin/wtime-aot" --help >/dev/null
+          "$STAGE/bin/squid" test tests/std
+
           tar -czf "dist/${PKG}.tar.gz" -C /tmp "$PKG"
           ls -lh dist/
       - uses: actions/upload-artifact@v4
@@ -129,9 +141,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.0
@@ -140,12 +149,12 @@ jobs:
         with:
           path: compiler-goose/build/goosew
           key: goosew-macos-${{ matrix.arch }}-${{ env.GOOSEW_VERSION }}
-      - name: Build squidc with goosew and verify standard library
+      - name: Build squidc with goosew and native squid CLI
         run: |
-          deno task build:compiler
+          sh compiler-goose/build.sh --release
           python3 compiler-goose/tools/test_direct.py
-          deno task test:std
-      - name: Build pinned wtime-cli and wtime-aot from source and package macOS bundle
+          RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+      - name: Build pinned wtime-cli and wtime-aot, verify bundle, and package macOS tarball
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           ARCH: ${{ matrix.arch }}
@@ -161,23 +170,33 @@ jobs:
             cargo build --release --locked --manifest-path tools/wtime-aot/Cargo.toml
           )
 
-          # Smoke test compiled Wasm with bundled wtime-cli and wtime-aot.
-          printf 'io answer (x: I32): I32 => return x + 40\n' > /tmp/smoke.sq
-          compiler-goose/build/squidc-goose build-project /tmp/smoke.sq /tmp/smoke.wasm \
-            --std-root std --prelude std/prelude.sq --frontend-workers 1
-          /tmp/wtime-src/target/release/wtime-cli check /tmp/smoke.wasm
-          test "$(/tmp/wtime-src/target/release/wtime-cli run /tmp/smoke.wasm answer i32:2)" = "I32(42)"
-          /tmp/wtime-src/tools/wtime-aot/target/release/wtime-aot --help >/dev/null
-
           PKG="squid-${TAG#v}-macos-${ARCH}"
           STAGE="/tmp/${PKG}"
           rm -rf "$STAGE"
-          mkdir -p "$STAGE/bin"
+          mkdir -p "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
+          install -m 755 tools/squid-cli/target/release/squid "$STAGE/bin/squid"
           install -m 755 compiler-goose/build/squidc-goose "$STAGE/bin/squidc"
           install -m 755 /tmp/wtime-src/target/release/wtime-cli "$STAGE/bin/wtime-cli"
           install -m 755 /tmp/wtime-src/tools/wtime-aot/target/release/wtime-aot "$STAGE/bin/wtime-aot"
           cp -R std LICENSE README.md CHEATSHEET.md IDIOMS.md "$STAGE/"
+          cp docs/language/guide.md "$STAGE/docs/language/guide.md"
+          cp skills/squid-diagnostics/SKILL.md "$STAGE/skills/squid-diagnostics/SKILL.md"
           printf '%s\n' "$GITHUB_SHA" > "$STAGE/source-commit"
+
+          # End-to-end zero-Deno verification using the staged bundle directly.
+          "$STAGE/bin/squid" --version
+          "$STAGE/bin/squid" guide --list >/dev/null
+          "$STAGE/bin/squid" guide --cheatsheet >/dev/null
+          "$STAGE/bin/squid" guide --idioms >/dev/null
+          "$STAGE/bin/squid" explain SPENT_VALUE >/dev/null
+          printf 'io answer (x: I32): I32 => return x + 40\n' > /tmp/smoke.sq
+          test "$("$STAGE/bin/squid" run /tmp/smoke.sq answer 2)" = "42"
+          "$STAGE/bin/squid" build /tmp/smoke.sq /tmp/smoke.wasm
+          "$STAGE/bin/wtime-cli" check /tmp/smoke.wasm
+          test "$("$STAGE/bin/wtime-cli" run /tmp/smoke.wasm answer i32:2)" = "I32(42)"
+          "$STAGE/bin/wtime-aot" --help >/dev/null
+          "$STAGE/bin/squid" test tests/std
+
           tar -czf "dist/${PKG}.tar.gz" -C /tmp "$PKG"
           ls -lh dist/
       - uses: actions/upload-artifact@v4
@@ -199,9 +218,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.0
@@ -251,13 +267,25 @@ jobs:
           if (-not $dlls -or ($dlls | Where-Object { $_ -match "msys-|libwinpthread|libgcc|libstdc\+\+" })) {
             throw "Unexpected DLL dependency list in squidc-goose.exe"
           }
-      - name: Build pinned wtime-cli and wtime-aot and package Windows bundle
+      - name: Build squid.exe, wtime-cli.exe, wtime-aot.exe, verify bundle, and package Windows zip
         shell: pwsh
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
+
+          $env:RUSTFLAGS = "-D warnings"
+          cargo build --release --locked --manifest-path tools\squid-cli\Cargo.toml
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+
+          $squidExe = "tools\squid-cli\target\release\squid.exe"
+          $squidDlls = @(llvm-objdump -p $squidExe | Select-String "DLL Name:")
+          Write-Host ($squidDlls -join "`n")
+          if (-not $squidDlls -or ($squidDlls | Where-Object { $_ -match "msys-|libwinpthread|libgcc|libstdc\+\+" })) {
+            throw "Unexpected DLL dependency list in squid.exe"
+          }
+
           $wtimeVer = $env:WTIME_VERSION
           $srcZip = Join-Path $env:TEMP "wtime-$wtimeVer.zip"
           Invoke-WebRequest -Uri "https://codeload.github.com/mewhhaha/wtime/zip/refs/tags/$wtimeVer" -OutFile $srcZip
@@ -273,29 +301,45 @@ jobs:
           $wtimeCli = Join-Path $wtimeRoot "target\release\wtime-cli.exe"
           $wtimeAot = Join-Path $wtimeRoot "tools\wtime-aot\target\release\wtime-aot.exe"
 
-          # Smoke test compiled Wasm with bundled wtime-cli and wtime-aot.
-          $smokeSq = Join-Path $env:TEMP "smoke.sq"
-          $smokeWasm = Join-Path $env:TEMP "smoke.wasm"
-          [System.IO.File]::WriteAllText($smokeSq, "io answer (x: I32): I32 => return x + 40`n")
-          .\compiler-goose\build\squidc-goose.exe build-project $smokeSq $smokeWasm `
-            --std-root std --prelude std\prelude.sq --frontend-workers 1
-          & $wtimeCli check $smokeWasm
-          $ans = (& $wtimeCli run $smokeWasm answer i32:2).Trim()
-          if ($ans -ne "I32(42)") { throw "Unexpected wtime-cli output: $ans" }
-          & $wtimeAot --help | Out-Null
-
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $ver = $env:TAG -replace '^v', ''
           $pkg = "squid-$ver-windows-x64"
           $stage = Join-Path $env:TEMP $pkg
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "bin") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "docs\language") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "skills\squid-diagnostics") | Out-Null
+          Copy-Item $squidExe (Join-Path $stage "bin\squid.exe")
           Copy-Item compiler-goose\build\squidc-goose.exe (Join-Path $stage "bin\squidc.exe")
           Copy-Item $wtimeCli (Join-Path $stage "bin\wtime-cli.exe")
           Copy-Item $wtimeAot (Join-Path $stage "bin\wtime-aot.exe")
           Copy-Item -Recurse std (Join-Path $stage "std")
+          Copy-Item docs\language\guide.md (Join-Path $stage "docs\language\guide.md")
+          Copy-Item skills\squid-diagnostics\SKILL.md (Join-Path $stage "skills\squid-diagnostics\SKILL.md")
           Copy-Item LICENSE, README.md, CHEATSHEET.md, IDIOMS.md $stage
           [System.IO.File]::WriteAllText((Join-Path $stage "source-commit"), "$($env:GITHUB_SHA)`n")
+
+          # End-to-end zero-Deno verification using the staged bundle directly.
+          $stagedSquid = Join-Path $stage "bin\squid.exe"
+          $stagedWtimeCli = Join-Path $stage "bin\wtime-cli.exe"
+          $stagedWtimeAot = Join-Path $stage "bin\wtime-aot.exe"
+          & $stagedSquid --version
+          & $stagedSquid guide --list | Out-Null
+          & $stagedSquid guide --cheatsheet | Out-Null
+          & $stagedSquid guide --idioms | Out-Null
+          & $stagedSquid explain SPENT_VALUE | Out-Null
+          $smokeSq = Join-Path $env:TEMP "smoke.sq"
+          $smokeWasm = Join-Path $env:TEMP "smoke.wasm"
+          [System.IO.File]::WriteAllText($smokeSq, "io answer (x: I32): I32 => return x + 40`n")
+          $runAns = (& $stagedSquid run $smokeSq answer 2).Trim()
+          if ($runAns -ne "42") { throw "Unexpected squid run output: $runAns" }
+          & $stagedSquid build $smokeSq $smokeWasm
+          & $stagedWtimeCli check $smokeWasm
+          $ans = (& $stagedWtimeCli run $smokeWasm answer i32:2).Trim()
+          if ($ans -ne "I32(42)") { throw "Unexpected wtime-cli output: $ans" }
+          & $stagedWtimeAot --help | Out-Null
+          & $stagedSquid test tests\std
+
           Compress-Archive -Path $stage -DestinationPath "dist\$pkg.zip" -Force
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
@@ -331,13 +375,36 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
+          cat <<'EOF' | sed \
+            -e "s|__VER__|${TAG#v}|g" \
+            -e "s|__GOOSEW__|${GOOSEW_VERSION}|g" \
+            -e "s|__WTIME__|${WTIME_VERSION}|g" \
+            > /tmp/release-notes.md
+          ## Squid __VER__
+
+          Standalone, zero-Deno cross-OS Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
+
+          ### What's inside every archive
+          - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot]`, `squid run`, `squid test`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
+          - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
+          - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
+          - `std/` — Squid standard library (`prelude`, `array`, `bytes`, `equality`, `map`, `simd`, `test`, `text`, `vector`)
+          - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, `skills/squid-diagnostics/SKILL.md`
+
+          ### Highlights
+          - **Zero-Deno workflow via `wtime`:** `squid run`, `squid test`, `squid build --aot`, `squid guide`, and `squid explain` run natively through `wtime __WTIME__`. The legacy Deno host and CLI (`deno task squid`, `@mewhhaha/squid`) are now **deprecated**.
+          - **Cross-OS releases:** Prebuilt archives for `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, and `windows-x64` (verified zero external MSYS DLL dependencies), each smoke-tested end-to-end with `squid test tests/std`.
+          - **Compiler & collection improvements:** Backtick infix functions (``x `f` y``), exact IEEE-754 float reductions, `U64` reciprocal strength reduction, `~[T]` `front_deque` 6× speedup (`6.3 µs`), `%[T]` SIMD split-stream & SoA, Track 5 `32–53 ms` structural incremental edits, and 16/18 PLB benchmarks.
+          EOF
+
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Squid ${TAG#v}" --notes-file /tmp/release-notes.md
             gh release upload "$TAG" dist/* --clobber
           else
             EXTRA=""
             if [ "$PRERELEASE" = "true" ]; then EXTRA="--prerelease"; fi
             gh release create "$TAG" dist/* \
               --title "Squid ${TAG#v}" \
-              --notes "Cross-OS Squid compiler (built with goosew ${GOOSEW_VERSION}), standard library, and bundled wtime ${WTIME_VERSION} (wtime-cli + wtime-aot) for Linux (x64, arm64), macOS (arm64, x64), and Windows (x64)." \
+              --notes-file /tmp/release-notes.md \
               $EXTRA
           fi

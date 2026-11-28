@@ -1,6 +1,6 @@
 # Squid Idioms
 
-Practical patterns for writing fast, zero-GC, ownership-checked Squid vNext code. Run `deno task squid guide --idioms` to print this document, `deno task squid guide --cheatsheet` for syntax tables, or `deno task squid guide --list` to browse focused topics.
+Practical patterns for writing fast, zero-GC, ownership-checked Squid vNext code. Run `squid guide --idioms` to print this document, `squid guide --cheatsheet` for syntax tables, or `squid guide --list` to browse focused topics.
 
 ## 1. Choosing the Right Collection
 

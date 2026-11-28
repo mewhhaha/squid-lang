@@ -1,10 +1,19 @@
-# Deno host
+# Deno host (Deprecated)
 
-This directory contains the Deno client and host tools for the compiler: CLI,
-package manager, formatter and derive generator, editor integration, project
-client, diagnostics, and WebAssembly guest and ABI runtime. It does not parse
-and compile programs independently; semantic queries and emission are handled by
-[the compiler](../compiler-goose/README.md).
+> [!WARNING]
+> **Deprecated:** The Deno host and CLI (`deno task squid`, `@mewhhaha/squid`)
+> are deprecated in favor of the standalone native `squid` CLI and embedded
+> [`wtime`](https://github.com/mewhhaha/wtime) runtime
+> ([tools/squid-cli](../tools/squid-cli/Cargo.toml)), distributed as prebuilt
+> cross-OS bundles on
+> [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases). This
+> directory is retained temporarily while legacy host/LSP tests transition.
+
+This directory contains the legacy Deno client and host tools for the compiler:
+CLI, package manager, formatter and derive generator, editor integration,
+project client, diagnostics, and WebAssembly guest and ABI runtime. It does not
+parse and compile programs independently; semantic queries and emission are
+handled by [the compiler](../compiler-goose/README.md).
 
 The Baba grammar and parser inputs are in `host/parser/`; generated parser
 outputs are in [generated/parser](../generated/parser). The compiler parses

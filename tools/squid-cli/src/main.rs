@@ -1,0 +1,1553 @@
+#![forbid(unsafe_code)]
+
+mod diag;
+mod docs_cmd;
+mod wasm_abi;
+
+use diag::{JsonValue, byte_to_line_col, format_diagnostics, json_escape, parse_compiler_diagnostics, parse_json};
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+use wasm_abi::{
+    ArrayType, GuestError, GuestValue, ParamType, ResultType, ScalarType, TestKind, ValueType,
+    WtimeGuest, decode_test_report, parse_cli_value, parse_test_metadata,
+};
+use wtime_runtime::{Config, FeatureSet};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const WTIME_VERSION: &str = "0.1.17";
+
+const USAGE: &str = "\
+Squid — zero-GC, ownership-checked language compiling to WebAssembly + wtime
+
+Usage:
+  squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [options]
+  squid build <ENTRY.sq> [OUTPUT.wasm] [--aot [-o OUT]] [--test] [project options]
+  squid check <ENTRY.sq> [project options]
+  squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]
+  squid exports <MODULE.wasm>
+  squid validate <MODULE.wasm>
+  squid dependencies <ENTRY.sq> <OUTPUT.sqdep> [project options]
+  squid aot <wtime-aot args...>
+  squid guide [--cheatsheet | --idioms | --list | <topic>]
+  squid explain [<CODE> | --list]
+  squid --version | --help
+
+Project options:
+  --prelude PATH|none       Prelude module path (defaults to bundled std/prelude.sq)
+  --std-root DIR            Standard library directory (defaults to bundled std/)
+  --alias PREFIX/=DIR       Import path alias (repeatable)
+  --dependencies FILE       Dependency lockfile
+  --input-mode project|source
+  --stack-mb 1..1024        Wasm stack memory budget in MiB (default: 128)
+  --heap-mb 1..1024         Wasm heap memory budget in MiB (default: 128)
+  --transport-mb 1..1024    Wasm transport budget in MiB (default: 2)
+  --relaxed-simd            Enable Wasm 3.0 relaxed SIMD (FMA, min/max, trunc)
+  --tail-calls              Enable Wasm 3.0 return_call tail calls
+  --wasm3                   Enable both --relaxed-simd and --tail-calls
+  --frontend-workers 1..16  Parallel frontend module checking
+  --semantic-workers 1..16  Parallel semantic lowering
+  --fuel N                  wtime instruction fuel budget (run/test)
+  --profile PROFILE         wtime profile: mvp, stable-core, all-phase3-core (default)
+  --json                    Machine-readable JSON output";
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct Toolchain {
+    root: PathBuf,
+    squidc: Option<PathBuf>,
+    wtime_aot: Option<PathBuf>,
+    std_root: PathBuf,
+}
+
+impl Toolchain {
+    fn require_squidc(&self) -> Result<&Path, String> {
+        self.squidc.as_deref().ok_or_else(|| {
+            let name = exe_name("squidc");
+            format!(
+                "could not find `{name}` next to `squid` or in `compiler-goose/build/`; build with `sh compiler-goose/build.sh --release`"
+            )
+        })
+    }
+}
+
+fn exe_name(base: &str) -> String {
+    if cfg!(windows) {
+        format!("{base}.exe")
+    } else {
+        base.to_string()
+    }
+}
+
+fn resolve_toolchain() -> Result<Toolchain, String> {
+    let exe = env::current_exe().map_err(|e| format!("cannot locate squid executable: {e}"))?;
+    let exe_dir = exe.parent().unwrap_or_else(|| Path::new("."));
+
+    // Search candidate roots: SQUID_HOME, parent of bin/, and ancestors (git checkout).
+    let mut candidates = Vec::new();
+    if let Ok(home) = env::var("SQUID_HOME") {
+        candidates.push(PathBuf::from(home));
+    }
+    if let Some(parent) = exe_dir.parent() {
+        candidates.push(parent.to_path_buf());
+    }
+    let mut walk = Some(exe_dir);
+    for _ in 0..5 {
+        if let Some(dir) = walk {
+            candidates.push(dir.to_path_buf());
+            walk = dir.parent();
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        candidates.push(cwd);
+    }
+
+    let root = candidates
+        .iter()
+        .find(|dir| dir.join("std").join("prelude.sq").is_file())
+        .cloned()
+        .ok_or_else(|| {
+            "could not find Squid standard library (`std/prelude.sq`); set SQUID_HOME".to_string()
+        })?;
+
+    let squidc_name = exe_name("squidc");
+    let squidc_goose_name = exe_name("squidc-goose");
+    let squidc_candidates = [
+        env::var("SQUIDC_BIN").ok().map(PathBuf::from),
+        Some(exe_dir.join(&squidc_name)),
+        Some(root.join("bin").join(&squidc_name)),
+        Some(root.join("compiler-goose").join("build").join(&squidc_goose_name)),
+        Some(root.join("compiler-goose").join("build").join(exe_name("squidc-goose-dev"))),
+    ];
+    let squidc = squidc_candidates
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file());
+
+    let aot_name = exe_name("wtime-aot");
+    let wtime_aot = [
+        env::var("WTIME_AOT_BIN").ok().map(PathBuf::from),
+        Some(exe_dir.join(&aot_name)),
+        Some(root.join("bin").join(&aot_name)),
+        root.parent()
+            .map(|p| p.join("wtime/tools/wtime-aot/target/release").join(&aot_name)),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| p.is_file())
+    .or_else(|| find_in_path(&aot_name));
+
+    let std_root = root.join("std");
+    Ok(Toolchain {
+        root,
+        squidc,
+        wtime_aot,
+        std_root,
+    })
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+    for dir in env::split_paths(&path_var) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+struct ProjectConfig {
+    prelude: Option<String>,
+    std_root: Option<String>,
+    aliases: BTreeMap<String, String>,
+    tests_files: Option<Vec<String>>,
+    root: PathBuf,
+}
+
+fn discover_squid_json(start_path: &Path) -> Option<ProjectConfig> {
+    let start_dir = if start_path.is_dir() {
+        start_path.to_path_buf()
+    } else {
+        start_path.parent()?.to_path_buf()
+    };
+    let abs = fs::canonicalize(&start_dir).unwrap_or(start_dir);
+    let mut cur = Some(abs.as_path());
+    while let Some(dir) = cur {
+        let manifest = dir.join("squid.json");
+        if manifest.is_file() {
+            if let Ok(text) = fs::read_to_string(&manifest)
+                && let Ok(json) = parse_json(&text)
+            {
+                return parse_squid_json(dir, &json);
+            }
+            return None;
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn parse_squid_json(root: &Path, json: &JsonValue) -> Option<ProjectConfig> {
+    let mut aliases = BTreeMap::new();
+    let mut std_root = None;
+    if let Some(deps) = json.get("dependencies").and_then(|v| v.as_object()) {
+        for (name, spec) in deps {
+            if let Some(rel) = spec.get("path").and_then(|v| v.as_str()) {
+                let target = root.join(rel);
+                if name == "std" {
+                    let candidate = if target.join("std").join("prelude.sq").is_file() {
+                        target.join("std")
+                    } else {
+                        target
+                    };
+                    let canon = fs::canonicalize(&candidate).unwrap_or(candidate);
+                    std_root = Some(canon.to_string_lossy().into_owned());
+                } else {
+                    let lib_dir = if target.join("lib").is_dir() {
+                        target.join("lib")
+                    } else {
+                        target
+                    };
+                    let canon = fs::canonicalize(&lib_dir).unwrap_or(lib_dir);
+                    aliases.insert(format!("{name}/"), canon.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    let prelude = match json.get("prelude") {
+        Some(JsonValue::Null) => Some("none".to_string()),
+        Some(JsonValue::Str(s)) if s == "none" => Some("none".to_string()),
+        Some(JsonValue::Str(s)) if s == "std" => std_root
+            .as_ref()
+            .map(|r| Path::new(r).join("prelude.sq").to_string_lossy().into_owned()),
+        Some(JsonValue::Str(s)) => {
+            Some(root.join(s).to_string_lossy().into_owned())
+        }
+        _ => None,
+    };
+    let tests_files = json
+        .get("tests")
+        .and_then(|t| t.get("files"))
+        .and_then(|f| f.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        });
+    Some(ProjectConfig {
+        prelude,
+        std_root,
+        aliases,
+        tests_files,
+        root: root.to_path_buf(),
+    })
+}
+
+fn fill_project_defaults(
+    tc: &Toolchain,
+    entry_for_manifest: &Path,
+    options: &mut Vec<String>,
+) {
+    let has_prelude = options.iter().any(|a| a == "--prelude");
+    let has_std_root = options.iter().any(|a| a == "--std-root");
+    let mut explicit_aliases = Vec::new();
+    for i in 0..options.len() {
+        if options[i] == "--alias"
+            && let Some(val) = options.get(i + 1)
+            && let Some((prefix, _)) = val.split_once('=')
+        {
+            explicit_aliases.push(prefix.to_string());
+        }
+    }
+
+    if let Some(proj) = discover_squid_json(entry_for_manifest) {
+        let std_dir = proj
+            .std_root
+            .clone()
+            .unwrap_or_else(|| tc.std_root.to_string_lossy().into_owned());
+        if !has_std_root {
+            options.push("--std-root".to_string());
+            options.push(std_dir.clone());
+        }
+        if !has_prelude {
+            let p = proj.prelude.unwrap_or_else(|| {
+                Path::new(&std_dir)
+                    .join("prelude.sq")
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            options.push("--prelude".to_string());
+            options.push(p);
+        }
+        for (prefix, dir) in proj.aliases {
+            if !explicit_aliases.contains(&prefix) {
+                options.push("--alias".to_string());
+                options.push(format!("{prefix}={dir}"));
+            }
+        }
+    } else {
+        if !has_std_root {
+            options.push("--std-root".to_string());
+            options.push(tc.std_root.to_string_lossy().into_owned());
+        }
+        if !has_prelude {
+            options.push("--prelude".to_string());
+            options.push(
+                tc.std_root
+                    .join("prelude.sq")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+}
+
+fn make_temp_wasm(tag: &str) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    env::temp_dir().join(format!("squid-{tag}-{pid}-{seq}.wasm"))
+}
+
+struct CompileResult {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_squidc(tc: &Toolchain, args: &[String]) -> Result<CompileResult, String> {
+    let squidc = tc.require_squidc()?;
+    let output = Command::new(squidc)
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to launch `{}`: {e}", squidc.display()))?;
+    Ok(CompileResult {
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+fn is_compiler_flag_without_value(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--relaxed-simd" | "--tail-calls" | "--wasm3" | "--test" | "--profile" | "--check-only"
+    )
+}
+
+fn is_compiler_flag_with_value(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--prelude"
+            | "--std-root"
+            | "--alias"
+            | "--dependencies"
+            | "--input-mode"
+            | "--stack-mb"
+            | "--heap-mb"
+            | "--transport-mb"
+            | "--inference-budget"
+            | "--frontend-workers"
+            | "--semantic-workers"
+    )
+}
+
+fn build_wtime_config(profile: Option<&str>, fuel: Option<u64>) -> Result<Config, String> {
+    let mut cfg = Config::default();
+    if let Some(p) = profile {
+        match p {
+            "mvp" => cfg.features = FeatureSet::mvp(),
+            "stable-core" => cfg.features = FeatureSet::stable_core(),
+            "all-phase3-core" => cfg.features = FeatureSet::all_phase3_core(),
+            "untrusted-worker" => cfg = Config::untrusted_worker(),
+            other => return Err(format!("unknown wtime profile `{other}`")),
+        }
+    }
+    if let Some(limit) = fuel {
+        cfg.limits.fuel = Some(limit);
+    }
+    Ok(cfg)
+}
+
+fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
+        println!("{USAGE}");
+        return 0;
+    }
+    let entry = args[0].clone();
+    if entry.starts_with('-') {
+        eprintln!("Expected entry file, got `{entry}`\n\n{USAGE}");
+        return 2;
+    }
+    let mut destination: Option<String> = None;
+    let mut options: Vec<String> = Vec::new();
+    let mut json = false;
+    let mut aot = false;
+    let mut aot_out: Option<String> = None;
+    let mut aot_extra: Vec<String> = Vec::new();
+
+    let mut i = 1usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--json" {
+            json = true;
+            i += 1;
+        } else if command == "build" && arg == "--aot" {
+            aot = true;
+            i += 1;
+        } else if command == "build" && (arg == "-o" || arg == "--out") {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            if aot {
+                aot_out = Some(val.clone());
+            } else {
+                destination = Some(val.clone());
+            }
+            i += 2;
+        } else if command == "build" && arg == "--backend" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            aot = true;
+            aot_extra.push("--backend".to_string());
+            aot_extra.push(val.clone());
+            i += 2;
+        } else if command == "build" && matches!(arg, "--guard-pages" | "--blot-cdylib") {
+            aot = true;
+            aot_extra.push(arg.to_string());
+            i += 1;
+        } else if is_compiler_flag_without_value(arg) {
+            options.push(arg.to_string());
+            i += 1;
+        } else if is_compiler_flag_with_value(arg) {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            options.push(arg.to_string());
+            options.push(val.clone());
+            i += 2;
+        } else if i == 1 && command != "check" && !arg.starts_with('-') {
+            destination = Some(arg.to_string());
+            i += 1;
+        } else {
+            eprintln!("Unexpected argument: {arg}\n\n{USAGE}");
+            return 2;
+        }
+    }
+
+    if command == "dependencies" && destination.is_none() {
+        eprintln!("Usage: squid dependencies <ENTRY.sq> <OUTPUT.sqdep> [project options]");
+        return 2;
+    }
+
+    fill_project_defaults(tc, Path::new(&entry), &mut options);
+
+    if command == "build" && destination.is_none() {
+        let stem = Path::new(&entry)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("out");
+        destination = Some(format!("build/{stem}.wasm"));
+    }
+
+    if let Some(dest) = &destination
+        && let Some(parent) = Path::new(dest).parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        eprintln!("Failed to create directory {}: {e}", parent.display());
+        return 1;
+    }
+
+    let mut compiler_args = vec![
+        match command {
+            "check" => "check-project".to_string(),
+            "build" => "build-project".to_string(),
+            _ => command.to_string(),
+        },
+        entry.clone(),
+    ];
+    if let Some(dest) = &destination {
+        compiler_args.push(dest.clone());
+    }
+    compiler_args.extend(options);
+
+    let res = match run_squidc(tc, &compiler_args) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+
+    if json {
+        if !res.stdout.is_empty() {
+            print!("{}", res.stdout);
+        }
+        if !res.stderr.is_empty() {
+            eprint!("{}", res.stderr);
+        }
+        return if res.success { 0 } else { 1 };
+    }
+
+    let diags = parse_compiler_diagnostics(&res.stdout);
+    if !diags.is_empty() {
+        eprintln!("{}", format_diagnostics(&diags));
+    }
+    if !res.stderr.trim().is_empty() {
+        eprintln!("{}", res.stderr.trim_end());
+    }
+    if !res.success {
+        return 1;
+    }
+
+    if let Some(dest) = &destination {
+        let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+        println!("{dest}: {size} bytes");
+        if aot {
+            let Some(aot_bin) = &tc.wtime_aot else {
+                eprintln!("wtime-aot binary not found alongside squid");
+                return 1;
+            };
+            let native_out = aot_out.unwrap_or_else(|| {
+                let p = Path::new(dest);
+                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+                let parent = p.parent().unwrap_or_else(|| Path::new("."));
+                parent.join(exe_name(stem)).to_string_lossy().into_owned()
+            });
+            let mut aot_cmd = Command::new(aot_bin);
+            aot_cmd.arg(dest).arg("-o").arg(&native_out).args(&aot_extra);
+            match aot_cmd.status() {
+                Ok(status) if status.success() => {
+                    println!("{native_out}: native AOT output");
+                }
+                Ok(status) => return status.code().unwrap_or(1),
+                Err(e) => {
+                    eprintln!("Failed to launch wtime-aot: {e}");
+                    return 1;
+                }
+            }
+        }
+    } else {
+        println!("{entry}: checked");
+    }
+    0
+}
+
+fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
+        println!("Usage: squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [options]");
+        return 0;
+    }
+    let mut positional: Vec<String> = Vec::new();
+    let mut compiler_opts: Vec<String> = Vec::new();
+    let mut profile: Option<String> = None;
+    let mut fuel: Option<u64> = None;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            positional.extend(args[i + 1..].iter().cloned());
+            break;
+        } else if arg == "--profile" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for --profile");
+                return 2;
+            };
+            profile = Some(val.clone());
+            i += 2;
+        } else if arg == "--fuel" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for --fuel");
+                return 2;
+            };
+            match val.parse::<u64>() {
+                Ok(n) => fuel = Some(n),
+                Err(_) => {
+                    eprintln!("Invalid --fuel value: {val}");
+                    return 2;
+                }
+            }
+            i += 2;
+        } else if is_compiler_flag_without_value(arg) {
+            compiler_opts.push(arg.to_string());
+            i += 1;
+        } else if is_compiler_flag_with_value(arg) {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            compiler_opts.push(arg.to_string());
+            compiler_opts.push(val.clone());
+            i += 2;
+        } else if arg.starts_with('-') && positional.is_empty() {
+            eprintln!("Unknown option `{arg}`");
+            return 2;
+        } else {
+            positional.push(arg.to_string());
+            i += 1;
+        }
+    }
+
+    if positional.is_empty() {
+        eprintln!("Usage: squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [options]");
+        return 2;
+    }
+
+    let input = &positional[0];
+    let mut temp_wasm: Option<PathBuf> = None;
+    let wasm_path: PathBuf = if input.ends_with(".wasm") {
+        PathBuf::from(input)
+    } else {
+        fill_project_defaults(tc, Path::new(input), &mut compiler_opts);
+        let tmp = make_temp_wasm("run");
+        let mut build_args = vec![
+            "build-project".to_string(),
+            input.clone(),
+            tmp.to_string_lossy().into_owned(),
+        ];
+        build_args.extend(compiler_opts);
+        let res = match run_squidc(tc, &build_args) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{e}");
+                return 1;
+            }
+        };
+        if !res.success {
+            let diags = parse_compiler_diagnostics(&res.stdout);
+            if !diags.is_empty() {
+                eprintln!("{}", format_diagnostics(&diags));
+            }
+            if !res.stderr.trim().is_empty() {
+                eprintln!("{}", res.stderr.trim_end());
+            }
+            let _ = fs::remove_file(&tmp);
+            return 1;
+        }
+        temp_wasm = Some(tmp.clone());
+        tmp
+    };
+
+    let bytes = match fs::read(&wasm_path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("Failed to read {}: {e}", wasm_path.display());
+            if let Some(t) = temp_wasm {
+                let _ = fs::remove_file(t);
+            }
+            return 1;
+        }
+    };
+    if let Some(t) = temp_wasm {
+        let _ = fs::remove_file(t);
+    }
+
+    let cfg = match build_wtime_config(profile.as_deref(), fuel) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let guest = match WtimeGuest::compile(&bytes, cfg) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let Some(abi) = &guest.abi else {
+        eprintln!("Module does not contain a squid:abi section; use `wtime-cli run` for raw Wasm modules");
+        return 1;
+    };
+
+    // Determine target export and optional argument.
+    let (export_name, raw_arg): (String, Option<&str>) = if positional.len() >= 2 {
+        let candidate = &positional[1];
+        let is_export = abi.functions.iter().any(|f| f.name == *candidate)
+            || abi.constants.iter().any(|c| c.name == *candidate);
+        if is_export {
+            (candidate.clone(), positional.get(2).map(|s| s.as_str()))
+        } else if positional.len() == 2 && abi.functions.len() == 1 {
+            (abi.functions[0].name.clone(), Some(candidate.as_str()))
+        } else if positional.len() == 2 && abi.functions.iter().any(|f| f.name == "main") {
+            ("main".to_string(), Some(candidate.as_str()))
+        } else {
+            (candidate.clone(), positional.get(2).map(|s| s.as_str()))
+        }
+    } else if abi.functions.iter().any(|f| f.name == "main") {
+        ("main".to_string(), None)
+    } else if abi.functions.len() == 1 {
+        (abi.functions[0].name.clone(), None)
+    } else if abi.constants.len() == 1 && abi.functions.is_empty() {
+        (abi.constants[0].name.clone(), None)
+    } else {
+        eprintln!("Specify an export to run. Available exports:");
+        for f in &abi.functions {
+            eprintln!("  func {} ({}) -> {}", f.name, f.parameter, f.result);
+        }
+        for c in &abi.constants {
+            eprintln!("  const {}: {}", c.name, c.ty);
+        }
+        return 2;
+    };
+
+    if let Some(c) = abi.constants.iter().find(|c| c.name == export_name) {
+        return match guest.read_constant(&c.name, c.ty) {
+            Ok(val) => {
+                println!("{val}");
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        };
+    }
+
+    let Some(f) = abi.functions.iter().find(|f| f.name == export_name) else {
+        eprintln!("Unknown export `{export_name}`");
+        return 1;
+    };
+    let ParamType::Value(param_ty) = f.parameter else {
+        eprintln!(
+            "Export `{export_name}` expects a host {} parameter and cannot be invoked directly from the CLI",
+            f.parameter
+        );
+        return 1;
+    };
+    let arg_val = match parse_cli_value(param_ty, raw_arg) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+
+    match guest.invoke_abi(&export_name, &arg_val) {
+        Ok(val) => {
+            println!("{val}");
+            0
+        }
+        Err(GuestError::Trap { message, trap }) => {
+            if let Some(t) = trap
+                && !input.ends_with(".wasm")
+                && let Ok(src) = fs::read_to_string(input)
+                && (t.end as usize) <= src.len()
+                && t.end > t.start
+            {
+                let (line, col, _, _) = byte_to_line_col(&src, t.start as usize);
+                eprintln!("trap at {input}:{line}:{col}: {message}");
+            } else {
+                eprintln!("trap: {message}");
+            }
+            3
+        }
+        Err(GuestError::Runtime(msg)) => {
+            eprintln!("runtime error: {msg}");
+            1
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TestModuleKind {
+    Checks,
+    Traps,
+    Rejected,
+}
+
+struct DiscoveredModule {
+    path: PathBuf,
+    kind: TestModuleKind,
+    expected_rejection: Option<String>,
+}
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    "build",
+    "target",
+    "node_modules",
+    "compiler-goose",
+    "generated",
+];
+
+fn extract_rejection_marker(source: &str) -> Option<String> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("//") else {
+            break;
+        };
+        let rest = rest.trim();
+        if let Some(marker) = rest.strip_prefix("rejects:") {
+            return Some(marker.trim().to_string());
+        }
+    }
+    None
+}
+
+fn has_test_declaration(source: &str) -> bool {
+    for line in source.lines() {
+        let mut s = line.trim_start();
+        if s.starts_with("@[") {
+            if let Some(idx) = s.find(']') {
+                s = s[idx + 1..].trim_start();
+            }
+        }
+        if let Some(rest) = s.strip_prefix("io ") {
+            let rest = rest.trim_start();
+            let rest = rest
+                .strip_prefix("const ")
+                .or_else(|| rest.strip_prefix("let "))
+                .unwrap_or(rest)
+                .trim_start();
+            if rest.starts_with("test_") || rest.starts_with("trap_") {
+                return true;
+            }
+        } else if let Some(rest) = s.strip_prefix("test ") {
+            let rest = rest.trim_start();
+            if rest.starts_with('"') || rest.starts_with("expect_trap ") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn walk_sq_files(
+    dir: &Path,
+    ignore_dirs: bool,
+    only_test_pattern: bool,
+    tests_root: &Path,
+    out: &mut Vec<(PathBuf, bool)>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|x| x.path())).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if ignore_dirs && IGNORED_DIRS.contains(&name) {
+                continue;
+            }
+            walk_sq_files(&path, ignore_dirs, only_test_pattern, tests_root, out);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("sq") {
+            if only_test_pattern {
+                let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                let parent = path.parent().unwrap_or_else(|| Path::new(""));
+                let in_tests = parent == tests_root
+                    || parent == tests_root.join("traps")
+                    || parent == tests_root.join("rejected");
+                if !name.ends_with(".test.sq") && !in_tests {
+                    continue;
+                }
+            }
+            out.push((path, false));
+        }
+    }
+}
+
+fn discover_tests(
+    explicit_paths: &[String],
+    filter: Option<&str>,
+) -> Result<Vec<DiscoveredModule>, String> {
+    let cwd = env::current_dir().map_err(|e| format!("cannot get cwd: {e}"))?;
+    let mut raw_files: Vec<(PathBuf, bool)> = Vec::new();
+    let project = if explicit_paths.is_empty() {
+        discover_squid_json(&cwd)
+    } else {
+        None
+    };
+
+    if !explicit_paths.is_empty() {
+        for p in explicit_paths {
+            let full = cwd.join(p);
+            if full.is_dir() {
+                walk_sq_files(&full, false, false, &full, &mut raw_files);
+            } else if full.is_file() {
+                raw_files.push((full, true));
+            } else {
+                return Err(format!("Expected a test file or directory: {p}"));
+            }
+        }
+    } else if let Some(proj) = project
+        && let Some(files) = proj.tests_files
+    {
+        for rel in files {
+            let full = proj.root.join(&rel);
+            if full.is_dir() {
+                walk_sq_files(&full, false, false, &full, &mut raw_files);
+            } else if full.is_file() {
+                raw_files.push((full, true));
+            }
+        }
+    } else {
+        let tests_root = cwd.join("tests");
+        walk_sq_files(&cwd, true, true, &tests_root, &mut raw_files);
+    }
+
+    // Deduplicate while preserving explicitFile flag.
+    let mut map: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    for (p, explicit) in raw_files {
+        let entry = map.entry(p).or_insert(false);
+        *entry = *entry || explicit;
+    }
+
+    let mut modules = Vec::new();
+    for (path, explicit) in map {
+        let Ok(source) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let expected_rejection = extract_rejection_marker(&source);
+        let in_rejected = path.components().any(|c| c.as_os_str() == "rejected");
+        let in_traps = path.components().any(|c| c.as_os_str() == "traps");
+        let kind = if expected_rejection.is_some() || in_rejected {
+            TestModuleKind::Rejected
+        } else if in_traps {
+            TestModuleKind::Traps
+        } else {
+            TestModuleKind::Checks
+        };
+        if !explicit && kind != TestModuleKind::Rejected && !has_test_declaration(&source) {
+            continue;
+        }
+        if let Some(f) = filter {
+            let path_str = path.to_string_lossy();
+            if !path_str.contains(f) && (kind == TestModuleKind::Rejected || !source.contains(f)) {
+                continue;
+            }
+        }
+        modules.push(DiscoveredModule {
+            path,
+            kind,
+            expected_rejection,
+        });
+    }
+    Ok(modules)
+}
+
+fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
+    let mut paths: Vec<String> = Vec::new();
+    let mut compiler_opts: Vec<String> = Vec::new();
+    let mut filter: Option<String> = None;
+    let mut bail = false;
+    let mut json = false;
+    let mut profile: Option<String> = None;
+    let mut fuel: Option<u64> = None;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            paths.extend(args[i + 1..].iter().cloned());
+            break;
+        }
+        match arg {
+            "-h" | "--help" => {
+                println!(
+                    "Usage: squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]"
+                );
+                return 0;
+            }
+            "--bail" => {
+                bail = true;
+                i += 1;
+            }
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            "--release" => {
+                // Always compiles with bundled optimized squidc; accepted for CLI compatibility.
+                i += 1;
+            }
+            "--filter" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for --filter");
+                    return 2;
+                };
+                filter = Some(val.clone());
+                i += 2;
+            }
+            "--profile" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for --profile");
+                    return 2;
+                };
+                profile = Some(val.clone());
+                i += 2;
+            }
+            "--fuel" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for --fuel");
+                    return 2;
+                };
+                match val.parse::<u64>() {
+                    Ok(n) => fuel = Some(n),
+                    Err(_) => {
+                        eprintln!("Invalid --fuel value: {val}");
+                        return 2;
+                    }
+                }
+                i += 2;
+            }
+            "--jobs" | "--deadline" => {
+                // Accepted for CLI compatibility with legacy runner.
+                if args.get(i + 1).is_none() {
+                    eprintln!("Missing value for {arg}");
+                    return 2;
+                }
+                i += 2;
+            }
+            _ if is_compiler_flag_without_value(arg) => {
+                compiler_opts.push(arg.to_string());
+                i += 1;
+            }
+            _ if is_compiler_flag_with_value(arg) => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for {arg}");
+                    return 2;
+                };
+                compiler_opts.push(arg.to_string());
+                compiler_opts.push(val.clone());
+                i += 2;
+            }
+            _ if arg.starts_with('-') => {
+                eprintln!("Unknown option for `squid test`: {arg}");
+                return 2;
+            }
+            _ => {
+                paths.push(arg.to_string());
+                i += 1;
+            }
+        }
+    }
+
+    let modules = match discover_tests(&paths, filter.as_deref()) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    if modules.is_empty() {
+        if json {
+            println!("{{\"success\":true,\"testsPassed\":0,\"testsFailed\":0,\"assertionsPassed\":0,\"assertionsFailed\":0}}");
+        } else {
+            println!("No Squid test modules found.");
+        }
+        return 0;
+    }
+
+    let cfg = match build_wtime_config(profile.as_deref(), fuel) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+
+    let started = Instant::now();
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut tests_passed = 0u64;
+    let mut tests_failed = 0u64;
+    let mut assertions_passed = 0u64;
+    let mut assertions_failed = 0u64;
+    let mut failed_lines: Vec<String> = Vec::new();
+
+    'outer: for module in &modules {
+        let display_path = module
+            .path
+            .strip_prefix(&cwd)
+            .unwrap_or(&module.path)
+            .to_string_lossy()
+            .into_owned();
+        let mut opts = compiler_opts.clone();
+        fill_project_defaults(tc, &module.path, &mut opts);
+
+        let tmp_wasm = make_temp_wasm("test");
+        let mut build_args = vec![
+            "build-project".to_string(),
+            module.path.to_string_lossy().into_owned(),
+            tmp_wasm.to_string_lossy().into_owned(),
+            "--test".to_string(),
+        ];
+        build_args.extend(opts);
+
+        let compile = match run_squidc(tc, &build_args) {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_wasm);
+                tests_failed += 1;
+                failed_lines.push(format!("FAIL {display_path}: {e}"));
+                if bail {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        if module.kind == TestModuleKind::Rejected {
+            let _ = fs::remove_file(&tmp_wasm);
+            let diags = parse_compiler_diagnostics(&compile.stdout);
+            if compile.success {
+                tests_failed += 1;
+                assertions_failed += 1;
+                failed_lines.push(format!(
+                    "FAIL {display_path} (expected compilation rejection, but it compiled)"
+                ));
+                if bail {
+                    break;
+                }
+            } else if let Some(expected) = &module.expected_rejection
+                && !expected.is_empty()
+                && !diags
+                    .iter()
+                    .any(|d| d.code.contains(expected) || d.message.contains(expected))
+            {
+                tests_failed += 1;
+                assertions_failed += 1;
+                let got: Vec<&str> = diags.iter().map(|d| d.code.as_str()).collect();
+                failed_lines.push(format!(
+                    "FAIL {display_path}: expected rejection `{expected}`, got {:?}",
+                    got
+                ));
+                if bail {
+                    break;
+                }
+            } else {
+                tests_passed += 1;
+                assertions_passed += 1;
+                if !json {
+                    println!("ok   {display_path} (rejected as expected)");
+                }
+            }
+            continue;
+        }
+
+        if !compile.success {
+            let _ = fs::remove_file(&tmp_wasm);
+            let diags = parse_compiler_diagnostics(&compile.stdout);
+            tests_failed += 1;
+            assertions_failed += 1;
+            let detail = if !diags.is_empty() {
+                format_diagnostics(&diags)
+            } else {
+                compile.stderr.trim().to_string()
+            };
+            failed_lines.push(format!("FAIL {display_path} (compile error):\n{detail}"));
+            if bail {
+                break;
+            }
+            continue;
+        }
+
+        let wasm = match fs::read(&tmp_wasm) {
+            Ok(b) => b,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_wasm);
+                tests_failed += 1;
+                failed_lines.push(format!("FAIL {display_path}: failed to read wasm: {e}"));
+                if bail {
+                    break;
+                }
+                continue;
+            }
+        };
+        let _ = fs::remove_file(&tmp_wasm);
+
+        let guest = match WtimeGuest::compile(&wasm, cfg.clone()) {
+            Ok(g) => g,
+            Err(e) => {
+                tests_failed += 1;
+                failed_lines.push(format!("FAIL {display_path}: {e}"));
+                if bail {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        let mut test_cases = match parse_test_metadata(&wasm) {
+            Ok(Some(list)) => list,
+            Ok(None) => Vec::new(),
+            Err(e) => {
+                tests_failed += 1;
+                failed_lines.push(format!("FAIL {display_path}: malformed squid:tests: {e}"));
+                if bail {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        // Fallback to test_* / trap_* exports in squid:abi if squid:tests was absent.
+        if test_cases.is_empty()
+            && let Some(abi) = &guest.abi
+        {
+            for f in &abi.functions {
+                let kind = if f.name.starts_with("trap_") || module.kind == TestModuleKind::Traps {
+                    Some(TestKind::Trap)
+                } else if f.name.starts_with("test_") {
+                    Some(TestKind::Check)
+                } else {
+                    None
+                };
+                if let Some(k) = kind {
+                    test_cases.push(wasm_abi::TestMetadata {
+                        kind: k,
+                        export_name: f.name.clone(),
+                        display_name: f.name.clone(),
+                        filename: display_path.clone(),
+                        line: 0,
+                    });
+                }
+            }
+        }
+
+        let Some(abi) = &guest.abi else {
+            tests_failed += 1;
+            failed_lines.push(format!("FAIL {display_path}: missing squid:abi section"));
+            if bail {
+                break;
+            }
+            continue;
+        };
+
+        for case in &test_cases {
+            if let Some(f) = filter.as_deref()
+                && !display_path.contains(f)
+                && !case.display_name.contains(f)
+                && !case.export_name.contains(f)
+            {
+                continue;
+            }
+            let Some(fn_abi) = abi.functions.iter().find(|f| f.name == case.export_name) else {
+                tests_failed += 1;
+                failed_lines.push(format!(
+                    "FAIL {display_path} :: {}: export `{}` missing",
+                    case.display_name, case.export_name
+                ));
+                if bail {
+                    break 'outer;
+                }
+                continue;
+            };
+            if fn_abi.parameter != ParamType::Value(ValueType::Scalar(ScalarType::Unit)) {
+                tests_failed += 1;
+                failed_lines.push(format!(
+                    "FAIL {display_path} :: {}: test parameter must be Unit, got {}",
+                    case.display_name, fn_abi.parameter
+                ));
+                if bail {
+                    break 'outer;
+                }
+                continue;
+            }
+
+            let label = if case.line > 0 {
+                format!("{display_path}:{} :: {}", case.line, case.display_name)
+            } else {
+                format!("{display_path} :: {}", case.display_name)
+            };
+
+            match guest.invoke_abi(&case.export_name, &GuestValue::Unit) {
+                Err(GuestError::Trap { message, .. }) => {
+                    if case.kind == TestKind::Trap {
+                        tests_passed += 1;
+                        assertions_passed += 1;
+                        if !json {
+                            println!("ok   {label} (trapped as expected)");
+                        }
+                    } else {
+                        tests_failed += 1;
+                        assertions_failed += 1;
+                        failed_lines.push(format!("FAIL {label}: unexpected trap: {message}"));
+                        if bail {
+                            break 'outer;
+                        }
+                    }
+                }
+                Err(GuestError::Runtime(msg)) => {
+                    tests_failed += 1;
+                    assertions_failed += 1;
+                    failed_lines.push(format!("FAIL {label}: {msg}"));
+                    if bail {
+                        break 'outer;
+                    }
+                }
+                Ok(val) => {
+                    if case.kind == TestKind::Trap {
+                        tests_failed += 1;
+                        assertions_failed += 1;
+                        failed_lines.push(format!(
+                            "FAIL {label}: expected trap, but returned {val}"
+                        ));
+                        if bail {
+                            break 'outer;
+                        }
+                        continue;
+                    }
+                    match (&fn_abi.result, val) {
+                        (
+                            ResultType::Value(ValueType::Array(ArrayType::U32)),
+                            GuestValue::ArrayU32(words),
+                        ) => match decode_test_report(&words) {
+                            Ok(report) => {
+                                assertions_passed += u64::from(report.passed);
+                                assertions_failed += u64::from(report.failed);
+                                if report.failed == 0 {
+                                    tests_passed += 1;
+                                    if !json {
+                                        let noun = if report.passed == 1 {
+                                            "assertion"
+                                        } else {
+                                            "assertions"
+                                        };
+                                        println!("ok   {label} ({} {noun})", report.passed);
+                                    }
+                                } else {
+                                    tests_failed += 1;
+                                    let mut detail = format!(
+                                        "FAIL {label} ({} passed, {} failed):",
+                                        report.passed, report.failed
+                                    );
+                                    for fail in &report.failures {
+                                        let prefix = if fail.group.is_empty() {
+                                            fail.label.clone()
+                                        } else {
+                                            format!("{} / {}", fail.group, fail.label)
+                                        };
+                                        detail.push_str(&format!("\n  - {prefix}: {}", fail.message));
+                                        if !fail.expected.is_empty() || !fail.actual.is_empty() {
+                                            detail.push_str(&format!(
+                                                "\n      expected: {}\n      actual:   {}",
+                                                fail.expected, fail.actual
+                                            ));
+                                        }
+                                    }
+                                    failed_lines.push(detail);
+                                    if bail {
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                tests_failed += 1;
+                                assertions_failed += 1;
+                                failed_lines.push(format!(
+                                    "FAIL {label}: invalid BTST report: {e}"
+                                ));
+                                if bail {
+                                    break 'outer;
+                                }
+                            }
+                        },
+                        (ResultType::Value(ValueType::Scalar(ScalarType::Bool)), GuestValue::Bool(ok)) => {
+                            if ok {
+                                tests_passed += 1;
+                                assertions_passed += 1;
+                                if !json {
+                                    println!("ok   {label}");
+                                }
+                            } else {
+                                tests_failed += 1;
+                                assertions_failed += 1;
+                                failed_lines.push(format!("FAIL {label}: returned false"));
+                                if bail {
+                                    break 'outer;
+                                }
+                            }
+                        }
+                        (ResultType::Value(ValueType::Scalar(ScalarType::Unit)), GuestValue::Unit) => {
+                            tests_passed += 1;
+                            assertions_passed += 1;
+                            if !json {
+                                println!("ok   {label}");
+                            }
+                        }
+                        _ => {
+                            tests_failed += 1;
+                            assertions_failed += 1;
+                            failed_lines.push(format!(
+                                "FAIL {label}: unsupported test return type {}",
+                                fn_abi.result
+                            ));
+                            if bail {
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let success = tests_failed == 0;
+    if json {
+        let failures_json: Vec<String> = failed_lines.iter().map(|s| json_escape(s)).collect();
+        println!(
+            "{{\"success\":{success},\"testsPassed\":{tests_passed},\"testsFailed\":{tests_failed},\"assertionsPassed\":{assertions_passed},\"assertionsFailed\":{assertions_failed},\"elapsedMs\":{elapsed_ms:.1},\"failures\":[{}]}}",
+            failures_json.join(",")
+        );
+    } else {
+        if !failed_lines.is_empty() {
+            println!();
+            for line in &failed_lines {
+                eprintln!("{line}");
+            }
+        }
+        println!(
+            "\n{} | {} tests passed, {} failed | {} assertions passed, {} failed | {:.1} ms (wtime {WTIME_VERSION})",
+            if success { "PASS" } else { "FAIL" },
+            tests_passed,
+            tests_failed,
+            assertions_passed,
+            assertions_failed,
+            elapsed_ms
+        );
+    }
+    if success { 0 } else { 1 }
+}
+
+fn cmd_exports(args: &[String]) -> i32 {
+    let Some(path) = args.first() else {
+        eprintln!("Usage: squid exports <MODULE.wasm>");
+        return 2;
+    };
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("Failed to read {path}: {e}");
+            return 1;
+        }
+    };
+    let guest = match WtimeGuest::compile(&bytes, Config::default()) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    match &guest.abi {
+        Some(abi) => {
+            println!("squid:abi v{}", abi.version);
+            for f in &abi.functions {
+                println!("  func {} ({}) -> {}", f.name, f.parameter, f.result);
+            }
+            for c in &abi.constants {
+                println!("  const {}: {}", c.name, c.ty);
+            }
+            0
+        }
+        None => {
+            eprintln!("No squid:abi custom section in {path}");
+            1
+        }
+    }
+}
+
+fn cmd_validate(args: &[String]) -> i32 {
+    let Some(path) = args.first() else {
+        eprintln!("Usage: squid validate <MODULE.wasm>");
+        return 2;
+    };
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("Failed to read {path}: {e}");
+            return 1;
+        }
+    };
+    match WtimeGuest::compile(&bytes, Config::default()) {
+        Ok(guest) => {
+            let abi_note = guest
+                .abi
+                .map(|a| format!(" (squid:abi v{}, {} exports)", a.version, a.functions.len() + a.constants.len()))
+                .unwrap_or_default();
+            println!("{path}: valid{abi_note}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            2
+        }
+    }
+}
+
+fn cmd_aot(tc: &Toolchain, args: &[String]) -> i32 {
+    let Some(aot_bin) = &tc.wtime_aot else {
+        eprintln!("wtime-aot binary not found alongside squid");
+        return 1;
+    };
+    match Command::new(aot_bin).args(args).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("Failed to launch wtime-aot: {e}");
+            1
+        }
+    }
+}
+
+fn run_main() -> i32 {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
+        println!("{USAGE}");
+        return 0;
+    }
+    if matches!(args[0].as_str(), "-V" | "--version" | "version") {
+        println!("squid {VERSION} (wtime {WTIME_VERSION})");
+        return 0;
+    }
+
+    let command = args[0].as_str();
+    let rest = &args[1..];
+
+    if command == "exports" {
+        return cmd_exports(rest);
+    }
+    if command == "validate" {
+        return cmd_validate(rest);
+    }
+
+    let tc = match resolve_toolchain() {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("squid: {e}");
+            return 1;
+        }
+    };
+
+    match command {
+        "guide" => docs_cmd::run_guide(&tc.root, rest),
+        "explain" => docs_cmd::run_explain(&tc.root, rest),
+        "check" | "build" | "dependencies" => cmd_check_or_build(&tc, command, rest),
+        "run" => cmd_run(&tc, rest),
+        "test" => cmd_test(&tc, rest),
+        "aot" => cmd_aot(&tc, rest),
+        other => {
+            eprintln!("Unknown command `{other}`\n\n{USAGE}");
+            2
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    ExitCode::from(run_main().clamp(0, 255) as u8)
+}

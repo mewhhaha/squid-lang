@@ -1,0 +1,19 @@
+[package]
+name = "squid-cli"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Native zero-Deno Squid compiler CLI and wtime ABI 8 runner"
+
+[[bin]]
+name = "squid"
+path = "src/main.rs"
+
+[dependencies]
+wtime-runtime = { git = "https://github.com/mewhhaha/wtime.git", tag = "v0.1.17" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"

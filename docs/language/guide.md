@@ -43,22 +43,29 @@ qualification.
 
 ## Commands
 
-From the Squid repository:
+Using the standalone `squid` CLI (powered by `wtime`; zero Deno required):
 
 ```sh
-just guide                                  # this reference; no compiler build
-deno task squid guide                       # full language guide
-deno task squid guide --cheatsheet          # condensed one-page cheatsheet
-deno task squid guide --idioms              # idiomatic patterns (IDIOMS.md)
-deno task squid guide --list                # list focused guide topics
-deno task squid explain SPENT_VALUE         # explain any diagnostic code
-deno task squid fmt examples/syntax.sq      # normalize spacing
-deno task build:compiler
-deno task squid check examples/arrays.sq
-deno task squid build examples/arrays.sq build/arrays.wasm
-deno task squid test tests/std              # run Squid unit tests
-deno task squid doc std/text.sq             # inspect module documentation
+squid guide                                 # full language guide
+squid guide --cheatsheet                    # condensed one-page cheatsheet
+squid guide --idioms                        # idiomatic patterns (IDIOMS.md)
+squid guide --list                          # list focused guide topics
+squid explain SPENT_VALUE                   # explain any diagnostic code
+squid check examples/arrays.sq              # type-check a module or project
+squid build examples/arrays.sq build/arrays.wasm
+squid build examples/arrays.sq build/arrays.wasm --aot -o build/arrays
+squid run examples/scalar.sq answer         # compile and execute via wtime
+squid test tests/std                        # run Squid unit tests via wtime
 ```
+
+To build from source without Deno:
+
+```sh
+sh compiler-goose/build.sh --release
+cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+```
+
+(The legacy `deno task squid ...` wrapper is deprecated.)
 
 The host loads the Wasm module and calls the `io`, `io const` and
 `io let` declarations of the compiled file. In the sibling Gdev checkout,

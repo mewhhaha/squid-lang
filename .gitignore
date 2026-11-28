@@ -10,5 +10,6 @@ __pycache__/
 /editor/tree-sitter-squid/*.so
 /editor/tree-sitter-squid/*.dylib
 /editor/tree-sitter-squid/*.dll
+/tools/squid-cli/target/
 
 *.orig

@@ -1,0 +1,1120 @@
+#![forbid(unsafe_code)]
+
+use std::fmt;
+use wtime_runtime::{Config, Engine, ErrorKind, External, Linker, Memory, Module, RunOutcome, Store, Value};
+
+pub const TEST_REPORT_MAGIC: u32 = 0x4254_5354;
+pub const TEST_REPORT_VERSION: u32 = 1;
+pub const ARENA_OOM_OFFSET: u64 = 640;
+pub const TRAP_SITE_OFFSET: u64 = 772;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarType {
+    Unit,
+    U8,
+    U32,
+    I32,
+    U64,
+    I64,
+    Bool,
+    F32,
+    F64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrayType {
+    U8,
+    U32,
+    I32,
+    U64,
+    I64,
+    F32,
+    F64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueType {
+    Scalar(ScalarType),
+    Array(ArrayType),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParamType {
+    Value(ValueType),
+    Callback,
+    Owner,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResultType {
+    Value(ValueType),
+    Owner,
+}
+
+impl fmt::Display for ScalarType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ScalarType::Unit => "Unit",
+            ScalarType::U8 => "U8",
+            ScalarType::U32 => "U32",
+            ScalarType::I32 => "I32",
+            ScalarType::U64 => "U64",
+            ScalarType::I64 => "I64",
+            ScalarType::Bool => "Bool",
+            ScalarType::F32 => "F32",
+            ScalarType::F64 => "F64",
+        })
+    }
+}
+
+impl fmt::Display for ArrayType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ArrayType::U8 => "#[U8]",
+            ArrayType::U32 => "#[U32]",
+            ArrayType::I32 => "#[I32]",
+            ArrayType::U64 => "#[U64]",
+            ArrayType::I64 => "#[I64]",
+            ArrayType::F32 => "#[F32]",
+            ArrayType::F64 => "#[F64]",
+        })
+    }
+}
+
+impl fmt::Display for ValueType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ValueType::Scalar(s) => write!(f, "{s}"),
+            ValueType::Array(a) => write!(f, "{a}"),
+        }
+    }
+}
+
+impl fmt::Display for ParamType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ParamType::Value(v) => write!(f, "{v}"),
+            ParamType::Callback => f.write_str("Callback"),
+            ParamType::Owner => f.write_str("Owner"),
+        }
+    }
+}
+
+impl fmt::Display for ResultType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ResultType::Value(v) => write!(f, "{v}"),
+            ResultType::Owner => f.write_str("Owner"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AbiFunction {
+    pub name: String,
+    pub parameter: ParamType,
+    pub result: ResultType,
+}
+
+#[derive(Clone, Debug)]
+pub struct AbiConstant {
+    pub name: String,
+    pub ty: ScalarType,
+}
+
+#[derive(Clone, Debug)]
+pub struct AbiManifest {
+    pub version: u32,
+    pub functions: Vec<AbiFunction>,
+    pub constants: Vec<AbiConstant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestKind {
+    Check,
+    Trap,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestMetadata {
+    pub kind: TestKind,
+    pub export_name: String,
+    pub display_name: String,
+    #[allow(dead_code)]
+    pub filename: String,
+    pub line: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrapKind {
+    Panic,
+    Bounds,
+    Unreachable,
+}
+
+#[derive(Clone, Debug)]
+pub struct TrapMetadataEntry {
+    pub kind: TrapKind,
+    #[allow(dead_code)]
+    pub unit: u32,
+    pub start: u32,
+    pub end: u32,
+    pub message: String,
+}
+
+impl TrapMetadataEntry {
+    pub fn formatted(&self) -> String {
+        match self.kind {
+            TrapKind::Panic => {
+                if self.message.is_empty() {
+                    "panic".to_string()
+                } else {
+                    format!("panic: {}", self.message)
+                }
+            }
+            TrapKind::Bounds => {
+                if self.message.is_empty() {
+                    "index out of bounds".to_string()
+                } else {
+                    format!("bounds error: {}", self.message)
+                }
+            }
+            TrapKind::Unreachable => {
+                if self.message.is_empty() {
+                    "unreachable".to_string()
+                } else {
+                    format!("unreachable: {}", self.message)
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TestFailure {
+    pub group: String,
+    pub label: String,
+    pub message: String,
+    pub expected: String,
+    pub actual: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestReport {
+    pub passed: u32,
+    pub failed: u32,
+    pub failures: Vec<TestFailure>,
+}
+
+#[derive(Clone, Debug)]
+pub enum GuestValue {
+    Unit,
+    Bool(bool),
+    U8(u8),
+    U32(u32),
+    I32(i32),
+    U64(u64),
+    I64(i64),
+    F32(f32),
+    F64(f64),
+    ArrayU8(Vec<u8>),
+    ArrayU32(Vec<u32>),
+    ArrayI32(Vec<i32>),
+    ArrayU64(Vec<u64>),
+    ArrayI64(Vec<i64>),
+    ArrayF32(Vec<f32>),
+    ArrayF64(Vec<f64>),
+}
+
+impl fmt::Display for GuestValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GuestValue::Unit => f.write_str("()"),
+            GuestValue::Bool(v) => write!(f, "{v}"),
+            GuestValue::U8(v) => write!(f, "{v}"),
+            GuestValue::U32(v) => write!(f, "{v}"),
+            GuestValue::I32(v) => write!(f, "{v}"),
+            GuestValue::U64(v) => write!(f, "{v}"),
+            GuestValue::I64(v) => write!(f, "{v}"),
+            GuestValue::F32(v) => write!(f, "{v}"),
+            GuestValue::F64(v) => write!(f, "{v}"),
+            GuestValue::ArrayU8(xs) => format_slice(f, xs),
+            GuestValue::ArrayU32(xs) => format_slice(f, xs),
+            GuestValue::ArrayI32(xs) => format_slice(f, xs),
+            GuestValue::ArrayU64(xs) => format_slice(f, xs),
+            GuestValue::ArrayI64(xs) => format_slice(f, xs),
+            GuestValue::ArrayF32(xs) => format_slice(f, xs),
+            GuestValue::ArrayF64(xs) => format_slice(f, xs),
+        }
+    }
+}
+
+fn format_slice<T: fmt::Display>(f: &mut fmt::Formatter<'_>, xs: &[T]) -> fmt::Result {
+    f.write_str("#[")?;
+    for (i, item) in xs.iter().enumerate() {
+        if i > 0 {
+            f.write_str(", ")?;
+        }
+        write!(f, "{item}")?;
+    }
+    f.write_str("]")
+}
+
+#[derive(Debug)]
+pub enum GuestError {
+    Trap {
+        message: String,
+        trap: Option<TrapMetadataEntry>,
+    },
+    Runtime(String),
+}
+
+impl fmt::Display for GuestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GuestError::Trap { message, .. } => f.write_str(message),
+            GuestError::Runtime(msg) => f.write_str(msg),
+        }
+    }
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, offset: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len().saturating_sub(self.offset)
+    }
+
+    fn byte(&mut self) -> Result<u8, String> {
+        if self.offset >= self.bytes.len() {
+            return Err("unexpected end of section".to_string());
+        }
+        let b = self.bytes[self.offset];
+        self.offset += 1;
+        Ok(b)
+    }
+
+    fn take(&mut self, len: usize) -> Result<&'a [u8], String> {
+        if len > self.remaining() {
+            return Err("truncated section data".to_string());
+        }
+        let start = self.offset;
+        self.offset += len;
+        Ok(&self.bytes[start..self.offset])
+    }
+
+    fn u32_leb(&mut self) -> Result<u32, String> {
+        let mut value: u32 = 0;
+        let mut shift = 0u32;
+        for _ in 0..5 {
+            let b = self.byte()?;
+            if shift == 28 && b > 0x0f {
+                return Err("invalid u32 LEB128".to_string());
+            }
+            value |= u32::from(b & 0x7f) << shift;
+            if b < 0x80 {
+                return Ok(value);
+            }
+            shift += 7;
+        }
+        Err("overlong u32 LEB128".to_string())
+    }
+
+    fn u32_le(&mut self) -> Result<u32, String> {
+        let slice = self.take(4)?;
+        Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        let len = self.u32_leb()? as usize;
+        let slice = self.take(len)?;
+        std::str::from_utf8(slice)
+            .map(|s| s.to_string())
+            .map_err(|_| "invalid UTF-8 string".to_string())
+    }
+}
+
+pub fn extract_custom_sections<'a>(wasm: &'a [u8], target: &str) -> Result<Vec<&'a [u8]>, String> {
+    if wasm.len() < 8 || &wasm[0..4] != b"\0asm" || &wasm[4..8] != &[1, 0, 0, 0] {
+        return Err("invalid WebAssembly binary header".to_string());
+    }
+    let mut reader = Reader::new(&wasm[8..]);
+    let mut found = Vec::new();
+    while reader.remaining() > 0 {
+        let section_id = reader.byte()?;
+        let section_size = reader.u32_leb()? as usize;
+        let payload = reader.take(section_size)?;
+        if section_id == 0 {
+            let mut sub = Reader::new(payload);
+            let name_len = sub.u32_leb()? as usize;
+            let name_bytes = sub.take(name_len)?;
+            if let Ok(name) = std::str::from_utf8(name_bytes)
+                && name == target
+            {
+                found.push(&payload[sub.offset..]);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn scalar_from_tag(tag: u8) -> Option<ScalarType> {
+    match tag {
+        0 => Some(ScalarType::Unit),
+        1 => Some(ScalarType::U32),
+        2 => Some(ScalarType::Bool),
+        3 => Some(ScalarType::F32),
+        14 => Some(ScalarType::U8),
+        15 => Some(ScalarType::I32),
+        16 => Some(ScalarType::U64),
+        17 => Some(ScalarType::I64),
+        18 => Some(ScalarType::F64),
+        _ => None,
+    }
+}
+
+fn array_from_tag(tag: u8) -> Option<ArrayType> {
+    match tag {
+        5 => Some(ArrayType::U32),
+        6 => Some(ArrayType::F32),
+        19 => Some(ArrayType::U8),
+        20 => Some(ArrayType::I32),
+        21 => Some(ArrayType::U64),
+        22 => Some(ArrayType::I64),
+        23 => Some(ArrayType::F64),
+        _ => None,
+    }
+}
+
+fn value_from_tag(tag: u8) -> Result<ValueType, String> {
+    if let Some(a) = array_from_tag(tag) {
+        return Ok(ValueType::Array(a));
+    }
+    if let Some(s) = scalar_from_tag(tag) {
+        return Ok(ValueType::Scalar(s));
+    }
+    Err(format!("unknown squid:abi value tag {tag}"))
+}
+
+pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
+    let sections = extract_custom_sections(wasm, "squid:abi")?;
+    if sections.is_empty() {
+        return Ok(None);
+    }
+    if sections.len() > 1 {
+        return Err("duplicate squid:abi section".to_string());
+    }
+    let mut reader = Reader::new(sections[0]);
+    let version = reader.u32_leb()?;
+    if !(2..=8).contains(&version) {
+        return Err(format!("unsupported squid:abi version {version}"));
+    }
+    let has_owners = version == 6 || version == 7;
+    let has_structured = version >= 5 && version <= 7;
+    let has_tasks = version == 7;
+
+    let fn_count = reader.u32_leb()?;
+    let mut functions = Vec::with_capacity(fn_count as usize);
+    for _ in 0..fn_count {
+        let name = reader.string()?;
+        let param_tag = reader.byte()?;
+        let parameter = if (param_tag == 11 || (param_tag == 12 && has_owners)) && has_structured {
+            let _schema = reader.u32_leb()?;
+            ParamType::Callback
+        } else if param_tag == 4
+            || param_tag == 7
+            || (param_tag == 10 && has_owners)
+            || (param_tag == 13 && has_tasks)
+        {
+            let _p = value_from_tag(reader.byte()?)?;
+            let _r = value_from_tag(reader.byte()?)?;
+            ParamType::Callback
+        } else if (param_tag == 8 || param_tag == 9) && has_owners {
+            let _schema = reader.u32_leb()?;
+            let fresh = reader.byte()?;
+            if fresh != 255 {
+                let _ = value_from_tag(fresh)?;
+            }
+            ParamType::Owner
+        } else {
+            ParamType::Value(value_from_tag(param_tag)?)
+        };
+
+        let res_tag = reader.byte()?;
+        let result = if (res_tag == 8 || res_tag == 9) && has_owners {
+            let _schema = reader.u32_leb()?;
+            let fresh = reader.byte()?;
+            if fresh != 255 {
+                let _ = value_from_tag(fresh)?;
+            }
+            ResultType::Owner
+        } else {
+            ResultType::Value(value_from_tag(res_tag)?)
+        };
+        functions.push(AbiFunction {
+            name,
+            parameter,
+            result,
+        });
+    }
+
+    let const_count = reader.u32_leb()?;
+    let mut constants = Vec::with_capacity(const_count as usize);
+    for _ in 0..const_count {
+        let name = reader.string()?;
+        let tag = reader.byte()?;
+        let ty = scalar_from_tag(tag)
+            .ok_or_else(|| format!("unknown squid:abi scalar tag {tag}"))?;
+        constants.push(AbiConstant { name, ty });
+    }
+    if reader.remaining() != 0 {
+        return Err("trailing bytes in squid:abi section".to_string());
+    }
+    Ok(Some(AbiManifest {
+        version,
+        functions,
+        constants,
+    }))
+}
+
+pub fn parse_test_metadata(wasm: &[u8]) -> Result<Option<Vec<TestMetadata>>, String> {
+    let sections = extract_custom_sections(wasm, "squid:tests")?;
+    if sections.is_empty() {
+        return Ok(None);
+    }
+    if sections.len() > 1 {
+        return Err("duplicate squid:tests section".to_string());
+    }
+    let mut reader = Reader::new(sections[0]);
+    let version = reader.byte()?;
+    if version != 1 {
+        return Err(format!("unsupported squid:tests version {version}"));
+    }
+    let count = reader.u32_leb()? as usize;
+    let mut tests = Vec::with_capacity(count);
+    for _ in 0..count {
+        let kind = match reader.byte()? {
+            0 => TestKind::Check,
+            1 => TestKind::Trap,
+            other => return Err(format!("invalid squid:tests kind {other}")),
+        };
+        let export_name = reader.string()?;
+        let display_name = reader.string()?;
+        let filename = reader.string()?;
+        let line = reader.u32_leb()?;
+        tests.push(TestMetadata {
+            kind,
+            export_name,
+            display_name,
+            filename,
+            line,
+        });
+    }
+    if reader.remaining() != 0 {
+        return Err("trailing bytes in squid:tests section".to_string());
+    }
+    Ok(Some(tests))
+}
+
+pub fn parse_trap_metadata(wasm: &[u8]) -> Result<Vec<TrapMetadataEntry>, String> {
+    let sections = extract_custom_sections(wasm, "squid:traps")?;
+    if sections.is_empty() {
+        return Ok(Vec::new());
+    }
+    if sections.len() > 1 {
+        return Err("duplicate squid:traps section".to_string());
+    }
+    let mut reader = Reader::new(sections[0]);
+    let version = reader.byte()?;
+    if version != 1 {
+        return Err(format!("unsupported squid:traps version {version}"));
+    }
+    let count = reader.u32_le()? as usize;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let kind = match reader.byte()? {
+            1 => TrapKind::Panic,
+            2 => TrapKind::Bounds,
+            3 => TrapKind::Unreachable,
+            other => return Err(format!("invalid squid:traps kind {other}")),
+        };
+        let unit = reader.u32_le()?;
+        let start = reader.u32_le()?;
+        let end = reader.u32_le()?;
+        let msg_len = reader.u32_le()? as usize;
+        let msg_bytes = reader.take(msg_len)?;
+        let message = std::str::from_utf8(msg_bytes)
+            .map(|s| s.to_string())
+            .map_err(|_| "invalid UTF-8 in squid:traps".to_string())?;
+        entries.push(TrapMetadataEntry {
+            kind,
+            unit,
+            start,
+            end,
+            message,
+        });
+    }
+    if reader.remaining() != 0 {
+        return Err("trailing bytes in squid:traps section".to_string());
+    }
+    Ok(entries)
+}
+
+pub fn has_invocation_finish(wasm: &[u8]) -> Result<bool, String> {
+    let sections = extract_custom_sections(wasm, "squid:invocation")?;
+    if sections.is_empty() {
+        return Ok(false);
+    }
+    if sections.len() > 1 {
+        return Err("duplicate squid:invocation section".to_string());
+    }
+    Ok(sections[0] == [1])
+}
+
+pub fn decode_test_report(words: &[u32]) -> Result<TestReport, String> {
+    let mut offset = 0usize;
+    let mut next_word = || -> Result<u32, String> {
+        if offset >= words.len() {
+            return Err("truncated BTST report".to_string());
+        }
+        let w = words[offset];
+        offset += 1;
+        Ok(w)
+    };
+    let magic = next_word()?;
+    if magic != TEST_REPORT_MAGIC {
+        return Err(format!("invalid BTST report magic 0x{magic:08x}"));
+    }
+    let version = next_word()?;
+    if version != TEST_REPORT_VERSION {
+        return Err(format!("unsupported BTST report version {version}"));
+    }
+    let passed = next_word()?;
+    let failed = next_word()?;
+    let mut failures = Vec::with_capacity(failed as usize);
+    let read_text = |offset: &mut usize| -> Result<String, String> {
+        if *offset >= words.len() {
+            return Err("truncated BTST text length".to_string());
+        }
+        let len = words[*offset] as usize;
+        *offset += 1;
+        if len > words.len().saturating_sub(*offset) {
+            return Err("truncated BTST text payload".to_string());
+        }
+        let mut s = String::with_capacity(len);
+        for &cp in &words[*offset..*offset + len] {
+            match char::from_u32(cp) {
+                Some(ch) => s.push(ch),
+                None => s.push(char::REPLACEMENT_CHARACTER),
+            }
+        }
+        *offset += len;
+        Ok(s)
+    };
+    for _ in 0..failed {
+        let group = read_text(&mut offset)?;
+        let label = read_text(&mut offset)?;
+        let message = read_text(&mut offset)?;
+        let expected = read_text(&mut offset)?;
+        let actual = read_text(&mut offset)?;
+        failures.push(TestFailure {
+            group,
+            label,
+            message,
+            expected,
+            actual,
+        });
+    }
+    if offset != words.len() {
+        return Err("trailing words in BTST report".to_string());
+    }
+    Ok(TestReport {
+        passed,
+        failed,
+        failures,
+    })
+}
+
+pub fn parse_cli_value(ty: ValueType, raw: Option<&str>) -> Result<GuestValue, String> {
+    match ty {
+        ValueType::Scalar(ScalarType::Unit) => match raw {
+            None | Some("()") | Some("unit") | Some("0") => Ok(GuestValue::Unit),
+            Some(other) => Err(format!("expected Unit argument (`()`), got `{other}`")),
+        },
+        ValueType::Scalar(scalar) => {
+            let s = raw.ok_or_else(|| format!("missing argument of type {scalar}"))?;
+            let stripped = s.split_once(':').map(|(_, v)| v).unwrap_or(s);
+            let clean = stripped.replace('_', "");
+            match scalar {
+                ScalarType::Unit => unreachable!(),
+                ScalarType::Bool => match clean.as_str() {
+                    "true" | "1" => Ok(GuestValue::Bool(true)),
+                    "false" | "0" => Ok(GuestValue::Bool(false)),
+                    _ => Err(format!("invalid Bool argument `{s}`")),
+                },
+                ScalarType::U8 => clean
+                    .parse::<u8>()
+                    .map(GuestValue::U8)
+                    .map_err(|_| format!("invalid U8 argument `{s}`")),
+                ScalarType::U32 => parse_u32(&clean)
+                    .map(GuestValue::U32)
+                    .map_err(|_| format!("invalid U32 argument `{s}`")),
+                ScalarType::I32 => clean
+                    .parse::<i32>()
+                    .map(GuestValue::I32)
+                    .map_err(|_| format!("invalid I32 argument `{s}`")),
+                ScalarType::U64 => parse_u64(&clean)
+                    .map(GuestValue::U64)
+                    .map_err(|_| format!("invalid U64 argument `{s}`")),
+                ScalarType::I64 => clean
+                    .parse::<i64>()
+                    .map(GuestValue::I64)
+                    .map_err(|_| format!("invalid I64 argument `{s}`")),
+                ScalarType::F32 => clean
+                    .parse::<f32>()
+                    .map(GuestValue::F32)
+                    .map_err(|_| format!("invalid F32 argument `{s}`")),
+                ScalarType::F64 => clean
+                    .parse::<f64>()
+                    .map(GuestValue::F64)
+                    .map_err(|_| format!("invalid F64 argument `{s}`")),
+            }
+        }
+        ValueType::Array(arr) => {
+            let s = raw.ok_or_else(|| format!("missing argument of type {arr}"))?;
+            // Support string convenience for Text (#[U32]) and byte strings (#[U8]).
+            if matches!(arr, ArrayType::U32) && s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
+                let inner = &s[1..s.len() - 1];
+                return Ok(GuestValue::ArrayU32(inner.chars().map(|c| c as u32).collect()));
+            }
+            if matches!(arr, ArrayType::U8) && s.starts_with("b\"") && s.ends_with('"') && s.len() >= 3 {
+                let inner = &s[2..s.len() - 1];
+                return Ok(GuestValue::ArrayU8(inner.as_bytes().to_vec()));
+            }
+            let inner = s
+                .trim()
+                .strip_prefix("#[")
+                .and_then(|x| x.strip_suffix(']'))
+                .or_else(|| s.trim().strip_prefix('[').and_then(|x| x.strip_suffix(']')))
+                .unwrap_or(s.trim());
+            let items: Vec<&str> = if inner.trim().is_empty() {
+                Vec::new()
+            } else {
+                inner.split(',').map(|x| x.trim()).collect()
+            };
+            match arr {
+                ArrayType::U8 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<u8>().map_err(|_| format!("invalid U8 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayU8),
+                ArrayType::U32 => items
+                    .into_iter()
+                    .map(|x| parse_u32(&x.replace('_', "")).map_err(|_| format!("invalid U32 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayU32),
+                ArrayType::I32 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<i32>().map_err(|_| format!("invalid I32 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayI32),
+                ArrayType::U64 => items
+                    .into_iter()
+                    .map(|x| parse_u64(&x.replace('_', "")).map_err(|_| format!("invalid U64 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayU64),
+                ArrayType::I64 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<i64>().map_err(|_| format!("invalid I64 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayI64),
+                ArrayType::F32 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<f32>().map_err(|_| format!("invalid F32 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayF32),
+                ArrayType::F64 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<f64>().map_err(|_| format!("invalid F64 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayF64),
+            }
+        }
+    }
+}
+
+fn parse_u32(s: &str) -> Result<u32, std::num::ParseIntError> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16)
+    } else {
+        s.parse::<u32>()
+    }
+}
+
+fn parse_u64(s: &str) -> Result<u64, std::num::ParseIntError> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16)
+    } else {
+        s.parse::<u64>()
+    }
+}
+
+pub struct WtimeGuest {
+    engine: Engine,
+    module: Module,
+    pub abi: Option<AbiManifest>,
+    pub traps: Vec<TrapMetadataEntry>,
+    pub invocation_finish: bool,
+}
+
+impl WtimeGuest {
+    pub fn compile(wasm: &[u8], config: Config) -> Result<Self, String> {
+        let abi = parse_abi_manifest(wasm)?;
+        let traps = parse_trap_metadata(wasm)?;
+        let invocation_finish = has_invocation_finish(wasm)?;
+        let engine = Engine::new(config).map_err(|e| format!("wtime engine error: {e}"))?;
+        let module = engine
+            .compile(wasm)
+            .map_err(|e| format!("wtime validation/compile error: {e}"))?;
+        Ok(Self {
+            engine,
+            module,
+            abi,
+            traps,
+            invocation_finish,
+        })
+    }
+
+    pub fn invoke_abi(
+        &self,
+        export_name: &str,
+        arg: &GuestValue,
+    ) -> Result<GuestValue, GuestError> {
+        let abi = self
+            .abi
+            .as_ref()
+            .ok_or_else(|| GuestError::Runtime("module has no squid:abi custom section".to_string()))?;
+        let func_abi = abi
+            .functions
+            .iter()
+            .find(|f| f.name == export_name)
+            .ok_or_else(|| GuestError::Runtime(format!("export `{export_name}` not found in squid:abi")))?;
+        let ResultType::Value(result_ty) = func_abi.result else {
+            return Err(GuestError::Runtime(format!(
+                "export `{export_name}` returns an opaque owner handle"
+            )));
+        };
+
+        let mut store = Store::new(&self.engine);
+        let instance = Linker::new(&self.engine)
+            .instantiate(&mut store, &self.module)
+            .map_err(|e| GuestError::Runtime(format!("instantiation failed: {e}")))?;
+
+        let memory = match instance.export(&store, "squid:memory") {
+            Ok(External::Memory(m)) => Some(m),
+            _ => None,
+        };
+        let allocate = match instance.export(&store, "squid:allocate") {
+            Ok(External::Func(f)) => Some(f),
+            _ => None,
+        };
+        let reset = match instance.export(&store, "squid:reset") {
+            Ok(External::Func(f)) => Some(f),
+            _ => None,
+        };
+        let finish_fn = if self.invocation_finish {
+            match instance.export(&store, "squid:finish_invocation") {
+                Ok(External::Func(f)) => Some(f),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        if let Some(mem) = memory {
+            let _ = store.write_memory(mem, TRAP_SITE_OFFSET, &[0, 0, 0, 0]);
+        }
+
+        let wasm_arg = marshal_arg(&mut store, memory, allocate, arg)?;
+        let External::Func(target_fn) = instance
+            .export(&store, export_name)
+            .map_err(|e| GuestError::Runtime(format!("missing Wasm export `{export_name}`: {e}")))?
+        else {
+            return Err(GuestError::Runtime(format!("export `{export_name}` is not a function")));
+        };
+
+        let call_outcome = store.invoke(target_fn, &[wasm_arg]);
+        let result = match call_outcome {
+            Ok(RunOutcome::Returned(values)) => {
+                let raw = values.first().copied().ok_or_else(|| {
+                    GuestError::Runtime(format!("export `{export_name}` returned no values"))
+                })?;
+                unmarshal_result(&store, memory, result_ty, raw)
+            }
+            Ok(RunOutcome::Exception(ex)) => Err(GuestError::Trap {
+                message: format!("uncaught guest exception: {ex:?}"),
+                trap: None,
+            }),
+            Ok(RunOutcome::Suspended { tag, .. }) => Err(GuestError::Trap {
+                message: format!("guest suspended unexpectedly at {tag:?}"),
+                trap: None,
+            }),
+            Err(err) if err.kind == ErrorKind::Trap => {
+                let (message, trap) = enrich_trap(&store, memory, &self.traps, &err.to_string());
+                Err(GuestError::Trap { message, trap })
+            }
+            Err(err) => Err(GuestError::Runtime(err.to_string())),
+        };
+
+        if let Some(f) = finish_fn {
+            let _ = store.invoke(f, &[]);
+        }
+        if let Some(r) = reset {
+            let _ = store.invoke(r, &[Value::I32(0)]);
+        }
+        result
+    }
+
+    pub fn read_constant(&self, name: &str, ty: ScalarType) -> Result<GuestValue, GuestError> {
+        let mut store = Store::new(&self.engine);
+        let instance = Linker::new(&self.engine)
+            .instantiate(&mut store, &self.module)
+            .map_err(|e| GuestError::Runtime(format!("instantiation failed: {e}")))?;
+        let External::Global(g) = instance
+            .export(&store, name)
+            .map_err(|e| GuestError::Runtime(format!("missing exported global `{name}`: {e}")))?
+        else {
+            return Err(GuestError::Runtime(format!("`{name}` is not a global")));
+        };
+        let raw = store
+            .get_global(g)
+            .map_err(|e| GuestError::Runtime(format!("failed to read global `{name}`: {e}")))?;
+        unmarshal_scalar(ty, raw)
+    }
+}
+
+fn enrich_trap(
+    store: &Store,
+    memory: Option<Memory>,
+    traps: &[TrapMetadataEntry],
+    raw_msg: &str,
+) -> (String, Option<TrapMetadataEntry>) {
+    if let Some(mem) = memory {
+        if let Ok(bytes) = store.read_memory(mem, TRAP_SITE_OFFSET, 4) {
+            let id = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            if id >= 1 && (id as usize) <= traps.len() {
+                let entry = traps[(id - 1) as usize].clone();
+                let msg = format!("{} ({raw_msg})", entry.formatted());
+                return (msg, Some(entry));
+            }
+        }
+        if let Ok(oom) = store.read_memory(mem, ARENA_OOM_OFFSET, 4) {
+            let flag = u32::from_le_bytes([oom[0], oom[1], oom[2], oom[3]]);
+            if flag != 0 {
+                return (format!("arena out of memory ({raw_msg})"), None);
+            }
+        }
+    }
+    (raw_msg.to_string(), None)
+}
+
+fn marshal_arg(
+    store: &mut Store,
+    memory: Option<Memory>,
+    allocate: Option<wtime_runtime::Func>,
+    arg: &GuestValue,
+) -> Result<Value, GuestError> {
+    match arg {
+        GuestValue::Unit => Ok(Value::I32(0)),
+        GuestValue::Bool(b) => Ok(Value::I32(if *b { 1 } else { 0 })),
+        GuestValue::U8(v) => Ok(Value::I32(i32::from(*v))),
+        GuestValue::U32(v) => Ok(Value::I32(*v as i32)),
+        GuestValue::I32(v) => Ok(Value::I32(*v)),
+        GuestValue::U64(v) => Ok(Value::I64(*v as i64)),
+        GuestValue::I64(v) => Ok(Value::I64(*v)),
+        GuestValue::F32(v) => Ok(Value::F32(v.to_bits())),
+        GuestValue::F64(v) => Ok(Value::F64(v.to_bits())),
+        GuestValue::ArrayU8(xs) => write_packet(store, memory, allocate, xs.len(), xs),
+        GuestValue::ArrayU32(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 4);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
+        GuestValue::ArrayI32(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 4);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
+        GuestValue::ArrayU64(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 8);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
+        GuestValue::ArrayI64(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 8);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
+        GuestValue::ArrayF32(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 4);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_bits().to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
+        GuestValue::ArrayF64(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 8);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_bits().to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
+    }
+}
+
+fn write_packet(
+    store: &mut Store,
+    memory: Option<Memory>,
+    allocate: Option<wtime_runtime::Func>,
+    elem_count: usize,
+    elem_bytes: &[u8],
+) -> Result<Value, GuestError> {
+    let mem = memory.ok_or_else(|| GuestError::Runtime("module missing squid:memory".to_string()))?;
+    let alloc =
+        allocate.ok_or_else(|| GuestError::Runtime("module missing squid:allocate".to_string()))?;
+    let raw_bytes = 4usize
+        .checked_add(elem_bytes.len())
+        .ok_or_else(|| GuestError::Runtime("array packet size overflow".to_string()))?;
+    let padded = (raw_bytes + 3) & !3;
+    let padded_i32 = i32::try_from(padded)
+        .map_err(|_| GuestError::Runtime("array packet exceeds 32-bit range".to_string()))?;
+    let outcome = store
+        .invoke(alloc, &[Value::I32(padded_i32)])
+        .map_err(|e| GuestError::Runtime(format!("squid:allocate failed: {e}")))?;
+    let ptr = match outcome {
+        RunOutcome::Returned(vals) => match vals.first() {
+            Some(Value::I32(p)) => *p as u32,
+            _ => return Err(GuestError::Runtime("squid:allocate did not return i32".to_string())),
+        },
+        _ => return Err(GuestError::Runtime("squid:allocate did not return normally".to_string())),
+    };
+    let mut packet = Vec::with_capacity(padded);
+    packet.extend_from_slice(&(elem_count as u32).to_le_bytes());
+    packet.extend_from_slice(elem_bytes);
+    packet.resize(padded, 0);
+    store
+        .write_memory(mem, u64::from(ptr), &packet)
+        .map_err(|e| GuestError::Runtime(format!("failed to write array packet: {e}")))?;
+    Ok(Value::I32(ptr as i32))
+}
+
+fn unmarshal_scalar(ty: ScalarType, raw: Value) -> Result<GuestValue, GuestError> {
+    match (ty, raw) {
+        (ScalarType::Unit, Value::I32(_)) => Ok(GuestValue::Unit),
+        (ScalarType::Bool, Value::I32(v)) => Ok(GuestValue::Bool(v != 0)),
+        (ScalarType::U8, Value::I32(v)) => Ok(GuestValue::U8((v as u32 & 0xff) as u8)),
+        (ScalarType::U32, Value::I32(v)) => Ok(GuestValue::U32(v as u32)),
+        (ScalarType::I32, Value::I32(v)) => Ok(GuestValue::I32(v)),
+        (ScalarType::U64, Value::I64(v)) => Ok(GuestValue::U64(v as u64)),
+        (ScalarType::I64, Value::I64(v)) => Ok(GuestValue::I64(v)),
+        (ScalarType::F32, Value::F32(bits)) => Ok(GuestValue::F32(f32::from_bits(bits))),
+        (ScalarType::F64, Value::F64(bits)) => Ok(GuestValue::F64(f64::from_bits(bits))),
+        _ => Err(GuestError::Runtime(format!(
+            "unexpected Wasm return value {raw:?} for Squid type {ty}"
+        ))),
+    }
+}
+
+fn unmarshal_result(
+    store: &Store,
+    memory: Option<Memory>,
+    ty: ValueType,
+    raw: Value,
+) -> Result<GuestValue, GuestError> {
+    match ty {
+        ValueType::Scalar(s) => unmarshal_scalar(s, raw),
+        ValueType::Array(arr) => {
+            let Value::I32(ptr_i32) = raw else {
+                return Err(GuestError::Runtime(format!(
+                    "expected i32 pointer for {arr}, got {raw:?}"
+                )));
+            };
+            let ptr = ptr_i32 as u32;
+            let mem = memory
+                .ok_or_else(|| GuestError::Runtime("module missing squid:memory".to_string()))?;
+            let header = store
+                .read_memory(mem, u64::from(ptr), 4)
+                .map_err(|e| GuestError::Runtime(format!("failed to read array header: {e}")))?;
+            let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
+            let elem_size = match arr {
+                ArrayType::U8 => 1,
+                ArrayType::U32 | ArrayType::I32 | ArrayType::F32 => 4,
+                ArrayType::U64 | ArrayType::I64 | ArrayType::F64 => 8,
+            };
+            let byte_len = len
+                .checked_mul(elem_size)
+                .ok_or_else(|| GuestError::Runtime("returned array length overflow".to_string()))?;
+            let payload = store
+                .read_memory(mem, u64::from(ptr) + 4, byte_len)
+                .map_err(|e| GuestError::Runtime(format!("failed to read array payload: {e}")))?;
+            Ok(match arr {
+                ArrayType::U8 => GuestValue::ArrayU8(payload),
+                ArrayType::U32 => GuestValue::ArrayU32(
+                    payload
+                        .chunks_exact(4)
+                        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                        .collect(),
+                ),
+                ArrayType::I32 => GuestValue::ArrayI32(
+                    payload
+                        .chunks_exact(4)
+                        .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                        .collect(),
+                ),
+                ArrayType::U64 => GuestValue::ArrayU64(
+                    payload
+                        .chunks_exact(8)
+                        .map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                        .collect(),
+                ),
+                ArrayType::I64 => GuestValue::ArrayI64(
+                    payload
+                        .chunks_exact(8)
+                        .map(|c| i64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                        .collect(),
+                ),
+                ArrayType::F32 => GuestValue::ArrayF32(
+                    payload
+                        .chunks_exact(4)
+                        .map(|c| f32::from_bits(u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+                        .collect(),
+                ),
+                ArrayType::F64 => GuestValue::ArrayF64(
+                    payload
+                        .chunks_exact(8)
+                        .map(|c| {
+                            f64::from_bits(u64::from_le_bytes([
+                                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+                            ]))
+                        })
+                        .collect(),
+                ),
+            })
+        }
+    }
+}

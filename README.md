@@ -222,12 +222,12 @@ fix: Pass `items.copy` at line 5 to keep `items` live, or use the owned value re
 doc: squid explain SPENT_VALUE (skills/squid-diagnostics/SKILL.md#SPENT_VALUE)
 ```
 
-Run `deno task squid explain <CODE>` for the full cause, minimal repro, and fix guide for any diagnostic code.
+Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for any diagnostic code.
 </details>
 
 ## Performance
 
-<sub>Measured on AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc-goose</code> → <code>wtime-aot 0.1.11 --guard-pages</code> · single-process CPU time &amp; exact peak RSS · 100% bit-exact output parity.</sub>
+<sub>Measured on AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc</code> → <code>wtime-aot 0.1.17</code> (Suite 1 on <code>0.1.11</code>) AOT-compiled Wasm · single-process CPU time &amp; exact peak RSS · 100% bit-exact output parity.</sub>
 
 <img src="benchmarks/evidence/measurements/2026-11-27-goose-suite/summary_overview.svg" width="100%" alt="16-benchmark suite runtime, peak memory, and compile speed overview comparing Squid, Goose, Rust, and C++">
 
@@ -237,58 +237,85 @@ Run `deno task squid explain <CODE>` for the full cause, minimal repro, and fix 
 | `sum` (16-suite) | 44.1 ms | C++ exp 48.5 ms · Rust 50.1 ms | **#1 overall · 1.10× vs C++ exp** |
 | `bintrees` (16-suite) | 65.0 ms | C++ exp 82.7 ms · Rust exp 74.0 ms | **1.27× vs C++ exp · 1.14× vs Rust exp** |
 | Ink ECS vs Bevy 0.20.1 | 0.230 ms direct · 0.295 ms query | Bevy native 1.246 ms | **5.42× direct · 4.22× query (wins 4/5)** |
-| PLB `binarytrees` | 154.8 ms | Go 1.34 s · Rust 1.59 s | **8.68× vs Go · 10.29× vs Rust** |
-| PLB `spectral-norm` | 486.1 ms | Rust 482.6 ms · Go 648.4 ms | **1.33× vs Go · 1.53× vs C** |
-| PLB `merkletrees` | 393.1 ms · 17.8 MiB | Rust 726.1 ms · 33.9 MiB | **#1 speed & lowest RSS** |
-| `sexp` / `words` RSS | 109.2 / 79.6 MiB | Goose 128.0 / 138.2 MiB | **#1 lowest RSS in suite** |
-| `#[T]` / `%[T]` / `~[T]` | 38.1 µs scan · 729 µs SoA · 377 µs sum | C++ `vector` 57.3 µs · SoA 2.86 ms · split 488 µs | **#1 on 11/12 · sweeps `imbl` 12/12** |
+| PLB `binarytrees` | 167.9 ms | Go 1.63 s · Rust 1.82 s | **9.69× vs Go · 10.87× vs Rust** |
+| PLB `knucleotide` | 496.4 ms | Go 972.5 ms | **1.96× vs Go** |
+| PLB `secp256k1` | 159.5 ms · 3.9 MiB | Node.js 1.34 s · 62.3 MiB | **8.41× faster · 16.0× less RAM** |
+| PLB `merkletrees` | 405.9 ms · 17.9 MiB | Rust 780.3 ms · 34.1 MiB | **#1 speed & lowest RSS** |
+| `#[T]` / `%[T]` / `~[T]` | 45.2 µs scan · 667 µs SoA · 289 µs sum · 6.3 µs deque | C++ `vector` 51.5 µs · SoA 3.14 ms · split 546 µs · `deque` 8.2 µs | **#1 on 11/12 · sweeps `imbl` 12/12** |
 
-Where Squid trails: Goose leads the 16-suite geomean at `0.89×`, and on PLB Squid trails C++/Rust on SIMD-heavy `fannkuch-redux` (`1.83 s` vs C++ `989.5 ms`) and Go's assembly `math/big` on `pidigits` (`1.20 s` vs `678.0 ms`).
+Where Squid trails: Goose leads the 16-suite geomean at `0.89×`, and on PLB Squid trails C++/Rust on SIMD-heavy `fannkuch-redux` (`1.84 s` vs C++ `1.00 s`) and Go's assembly `math/big` on `pidigits` / `edigits`.
 
 | Iteration speed | Time |
 |---|---:|
 | 16-suite cold build to native (geomean) | **27.5 ms** (8.2× faster than `clang++ -O2`) |
-| 69k-LOC 3D game, cold build (325 modules) | **0.43–0.55 s** |
-| Single-file incremental edit | **41–44 ms** |
-| Literal / comment edit | **~20 ms** |
+| 69k-LOC 3D game, cold build (325 modules) | **~1.1–1.5 s** |
+| Single-file structural incremental edit | **32–53 ms** (10–16× faster than fresh) |
+| No-op / comment edit | **~21 ms** |
 | 1M-LOC synthetic scaling | **~0.50 s** (~2.0M LOC/s) |
 
 <details>
-<summary>PLB runtime chart (13 problems vs Go, Rust, C &amp; C++)</summary>
+<summary>PLB runtime chart (16 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-27-plb/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 13 problems for Squid, Go, Rust, C, and C++">
+<img src="benchmarks/evidence/measurements/2026-11-28-plb/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 16 problems for Squid, Go, Rust, C, C++, and Node.js">
 </details>
 
 <details>
 <summary>Collection families chart (Squid <code>#[T]</code> / <code>%[T]</code> / <code>~[T]</code> vs C++20, Rust &amp; <code>imbl::Vector</code>)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-27-collections/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
+<img src="benchmarks/evidence/measurements/2026-11-28-collections/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
 </details>
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.
 
 ## Getting started
 
-Requires **Deno 2** (plus `clang`, `cmake`, `ninja`, and `Python 3` to build from source). Prebuilt Linux `x86_64` binaries are available on [Releases](https://github.com/mewhhaha/squid-lang/releases).
+Prebuilt, zero-Deno bundles (shipping `squid`, `squidc`, `wtime-cli`, `wtime-aot`, `std/`, and built-in guides) are published on [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases):
+
+| Platform | Archive |
+|---|---|
+| Linux `x86_64` | `squid-<ver>-linux-x64.tar.gz` |
+| Linux `arm64` | `squid-<ver>-linux-arm64.tar.gz` |
+| macOS Apple Silicon (`arm64`) | `squid-<ver>-macos-arm64.tar.gz` |
+| macOS Intel (`x86_64`) | `squid-<ver>-macos-x64.tar.gz` |
+| Windows `x86_64` | `squid-<ver>-windows-x64.zip` |
+
+Extract an archive, put `bin/` on your `PATH`, and run directly through `wtime`—no Deno required:
 
 ```sh
-# Build the compiler (first run bootstraps Goose in ~2 min; ~7 min optimized, or :dev in ~1.5 min)
-deno task build:compiler
+# Type-check, compile to Wasm ABI 8, or AOT-compile to a native binary via wtime-aot
+squid check path/to/app.sq
+squid build path/to/app.sq app.wasm
+squid build path/to/app.sq app.wasm --aot -o app
 
-# Type-check, compile to Wasm, and format
-deno task squid check path/to/app.sq
-deno task squid build path/to/app.sq app.wasm
-deno task squid fmt path/to/app.sq
+# Compile and run directly through the embedded wtime runtime
+squid run examples/scalar.sq answer
+squid run app.sq main
+
+# Run Squid unit tests through wtime
+squid test tests/std
 
 # Inspect diagnostics and browse built-in guides
-deno task squid explain SPENT_VALUE
-deno task squid guide --cheatsheet
-deno task squid guide --idioms
-deno task squid guide --list
-
-# Run the guest and host test suite
-deno task test:guest
+squid explain SPENT_VALUE
+squid guide --cheatsheet
+squid guide --idioms
+squid guide --list
 ```
+
+### Build from source (zero Deno)
+
+Requires `clang`, `Python 3`, and Rust `1.99` (no `cmake`, `ninja`, or Deno needed—`build.sh` automatically fetches pinned `goosew`):
+
+```sh
+# Build the Squid compiler (squidc-goose) and the native squid CLI
+sh compiler-goose/build.sh --release
+cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+
+# Run the standard library test suite via wtime
+./tools/squid-cli/target/release/squid test tests/std
+```
+
+> [!WARNING]
+> **Deno host deprecated:** The legacy Deno CLI and host package (`deno task squid`, `@mewhhaha/squid` on JSR) are deprecated in favor of the standalone `squid` CLI and `wtime` runtime above.
 
 ## Documentation
 
@@ -303,8 +330,8 @@ deno task test:guest
 | Explore the standard library | [Standard Library](std/README.md) |
 | Inspect all benchmark suites & raw data | [Benchmarks](BENCHMARK.md) |
 | Dive into compiler internals | [Compiler README](compiler-goose/README.md) |
-| Embed Squid or inspect the Wasm ABI | [Host Runtime](host/README.md) · [Guest ABI](docs/host/guest-abi.md) |
+| Inspect the Wasm ABI or legacy Deno host | [Guest ABI](docs/host/guest-abi.md) · [Legacy Deno Host (Deprecated)](host/README.md) |
 | Contribute or check active priorities | [AGENTS.md](AGENTS.md) · [CONTINUE.md](CONTINUE.md) · [Docs Index](docs/README.md) |
 
 > [!NOTE]
-> Squid is a greenfield project under active development—expect breaking changes. Prebuilt releases currently target Linux `x86_64`, and the compiler targets WebAssembly guest ABI 8.
+> Squid is a greenfield project under active development—expect breaking changes. Prebuilt releases target Linux (`x64`, `arm64`), macOS (`arm64`, `x64`), and Windows (`x64`), and the compiler targets WebAssembly guest ABI 8 executed via `wtime`.
