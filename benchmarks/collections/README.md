@@ -1,6 +1,10 @@
 # Collection Families Benchmark Suite: Squid (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust
 
-The fastest Squid collection led 11 of 12 workloads in the post-0.4 run. Rust `VecDeque` led the front-deque workload at 7.9 µs against Squid at 9.3 µs. All implementations produced the same checksum for each workload. For 200,000 scattered reads from an affine sequence, `~[U32]` took 287.9 µs, down from 2.03 ms in the earlier run. In the same post-0.4 run, C++ `vector` took 313.4 µs, Rust `Vec` took 344.9 µs, and Rust `imbl::Vector` took 6.47 ms. Times are in-process medians over 21 samples after five warmups. [Raw measurements](../evidence/measurements/2026-11-28-collections-post-04/results.json)
+The fastest Squid collection led 12 of 12 workloads. All implementations agreed on each workload’s checksum. Times are in-process medians of 21 samples after five warmups on a Ryzen 7 7800X3D with concurrent CPU load. [Full measurements](../evidence/measurements/2026-11-28-collections-deque/results.json)
+
+The compiler stores qualifying arithmetic progressions as a starting value and a stride. On 200,000 scattered reads from such a sequence, `~[U32]` took 241.2 µs, down from 2.03 ms in the release baseline. C++ `vector` took 301.5 µs and Rust `Vec` took 334.0 µs. The 5,000 front insertions and 2,500 removals took 6.2 µs, against Rust `VecDeque` at 7.0 µs and C++ `deque` at 10.8 µs. Across 15 alternating comparisons, batching front removals cut the ordinary deque workload from 9.5 to 6.4 µs. Draining the same values from an explicit `Seq.ramp` fell from 1.08 ms to 16.5 µs using fresh instances on both compilers. [Paired measurements](../evidence/measurements/2026-11-28-collections-deque/paired.json)
+
+Earlier [indexed-loop measurements](../evidence/measurements/2026-11-28-collections-post-04/results.json) record the compiler before batched removal.
 
 ### Release baseline and focused runs
 
@@ -21,7 +25,7 @@ matched across implementations (21 samples after five warmups).
 ## Protocol & Verification
 
 - **Bit-exact parity:** All 12 workloads compute identical wrapping 32-bit checksums across every Squid, C++, and Rust implementation (asserted automatically by [`run_collections.py`](run_collections.py)).
-- **Timing:** Median in-process wall time (`CLOCK_MONOTONIC`) over 11 timed samples after 3 warmups. Workloads with heavy snapshot or rotation allocation (`snapshot_cow`, `split_concat`, `packed_sum_cow`) use fresh Squid instances per sample.
+- **Timing:** Median in-process wall time (`CLOCK_MONOTONIC`). The current run uses 21 timed samples after five warmups. The release baseline used 11 timed samples after three warmups. Workloads with heavy snapshot or rotation allocation (`snapshot_cow`, `split_concat`, `packed_sum_cow`) use fresh Squid instances per sample.
 - **Memory:** Reports both committed Wasm linear memory after one fresh invocation and exact per-process peak RSS (`wait4` `ru_maxrss`) via [`measure_proc.c`](../goose-suite/measure_proc.c).
 - **Files:**
   - [`run_collections.py`](run_collections.py): Unified builder, verifier, runner, and SVG chart generator.
@@ -33,7 +37,7 @@ matched across implementations (21 samples after five warmups).
 
 ```bash
 # Full cross-language suite (Squid wtime-aot + C++20 + Rust + imbl::Vector) + charts
-python3 benchmarks/collections/run_collections.py --samples 11
+python3 benchmarks/collections/run_collections.py --samples 21 --warmup 5 --out-dir build/collection-measurements
 
 # Squid 3-way on Deno/V8 or native wtime-aot
 deno run -A benchmarks/tools/bench_collections_3way.ts --samples 11

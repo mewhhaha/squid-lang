@@ -2,16 +2,20 @@
 
 ## Current frontier (28 November 2026)
 
-The post-0.4 compiler represents qualifying affine U32 append loops as ramp
-leaves, sums them using wrapping arithmetic, and checks the representation
-once before eligible read-only indexing loops. The [collection results](benchmarks/evidence/measurements/2026-11-28-collections-post-04/results.json)
-include the compiler hash. All 17 [PLB programs](benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
-rebuilt byte-for-byte. Squid led Go on 14 of 15 non-startup CPU comparisons.
+The compiler represents eligible U32 append and prepend loops as arithmetic
+progressions. It computes their wrapping sums directly, checks the sequence
+representation once in eligible indexing loops and generates up to one leaf of
+values at a time when popping from the front. The [collection measurements](benchmarks/evidence/measurements/2026-11-28-collections-deque/results.json)
+and [alternating deque timings](benchmarks/evidence/measurements/2026-11-28-collections-deque/paired.json) include the compiler hashes.
 
-The Gdev build with this compiler (`caf8e09d28ad5e31`) reproduced the
-8,172,740-byte Wasm (`932d660b011159b0`). The inspected NVIDIA 640×480
-capture (`attempt-icd0l0ku`) matched the golden PNG
-(`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`). Ink passed 516 Squid and 267 Rust tests. Gdev passed 1,448 Squid and 16 Rust tests.
+This compiler (`eafab28a4113f1fd`) reproduced all 17 timed
+[PLB binaries](benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json).
+Squid led Go on 14 of 15 non-startup comparisons. All 111 compiler fixtures and
+the full compiler gate passed. Gdev reproduced the 8,172,740-byte Wasm
+(`932d660b011159b0`) and the inspected NVIDIA 640×480 frame
+(`attempt-r_3azwn2`) matched the golden PNG (`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`).
+With the preceding indexing change (`d9258d7f`), Ink passed 516 Squid and
+267 Rust tests, and Gdev passed 1,448 Squid and 16 Rust tests.
 
 Recent completed milestones on `origin/main`:
 

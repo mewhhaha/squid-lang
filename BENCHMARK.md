@@ -204,9 +204,11 @@ The subsequent [five-run measurements](benchmarks/evidence/measurements/2026-11-
 
 ## Suite 8: Collection Families (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust (`Vec`, `VecDeque`, `imbl::Vector`)
 
-The fastest Squid collection led 11 of 12 workloads in the post-0.4 run. Rust `VecDeque` led the front-deque workload at 7.9 µs against Squid at 9.3 µs. All implementations produced the same checksum for each workload. For 200,000 scattered reads from an affine sequence, `~[U32]` took 287.9 µs, down from 2.03 ms in the earlier run. In the same post-0.4 run, C++ `vector` took 313.4 µs, Rust `Vec` took 344.9 µs, and Rust `imbl::Vector` took 6.47 ms. Times are in-process medians over 21 samples after five warmups. [Raw measurements](benchmarks/evidence/measurements/2026-11-28-collections-post-04/results.json)
+The fastest Squid collection led 12 of 12 workloads. All implementations agreed on each workload’s checksum. Times are in-process medians of 21 samples after five warmups on a Ryzen 7 7800X3D with concurrent CPU load. [Full measurements](benchmarks/evidence/measurements/2026-11-28-collections-deque/results.json)
 
-![Post-0.4 collection families](benchmarks/evidence/measurements/2026-11-28-collections-post-04/collections_cross_lang.svg)
+The compiler stores qualifying arithmetic progressions as a starting value and a stride. On 200,000 scattered reads from such a sequence, `~[U32]` took 241.2 µs, down from 2.03 ms in the release baseline. C++ `vector` took 301.5 µs and Rust `Vec` took 334.0 µs. The 5,000 front insertions and 2,500 removals took 6.2 µs, against Rust `VecDeque` at 7.0 µs and C++ `deque` at 10.8 µs. Across 15 alternating comparisons, batching front removals cut the ordinary deque workload from 9.5 to 6.4 µs. Draining the same values from an explicit `Seq.ramp` fell from 1.08 ms to 16.5 µs using fresh instances on both compilers. [Paired measurements](benchmarks/evidence/measurements/2026-11-28-collections-deque/paired.json)
+
+![Post-0.4 collection families](benchmarks/evidence/measurements/2026-11-28-collections-deque/collections_cross_lang.svg)
 
 <details>
 <summary>Earlier v0.4.0 collection timings</summary>

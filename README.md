@@ -243,7 +243,7 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 | PLB `regex-redux` | 471.2 ms | Go 18.43 s | Fastest measured |
 | PLB `secp256k1` | 208.7 ms | Node.js 2.41 s | Fastest measured |
 | PLB `merkletrees` | 647.5 ms | Rust 1.27 s · Go 1.60 s | Fastest measured |
-| `#[T]` / `%[T]` / `~[T]` | 287.9 µs sequence indexing · 955.2 µs packed field scan | Rust `Vec` 344.9 µs · Rust manual SoA 4.48 ms | Fastest collection on 11/12 workloads |
+| `#[T]` / `%[T]` / `~[T]` | 241.2 µs sequence indexing · 1.03 ms packed field scan | Rust `Vec` 334.0 µs · Rust manual SoA 5.03 ms | Fastest collection on 12/12 workloads |
 
 On the separate 16-workload suite, Goose took 0.89× expert C++ runtime and Squid took 1.07×. The post-0.4 PLB run put Squid ahead of Go on 14/15 non-startup workloads. Go retained the lead on `edigits` (29.9 ms versus Squid at 83.5 ms). C++ and Rust retained the lead on `nbody`. [Full measurements](benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
 
@@ -264,7 +264,7 @@ On the separate 16-workload suite, Goose took 0.89× expert C++ runtime and Squi
 <details>
 <summary>Collection families chart (Squid <code>#[T]</code> / <code>%[T]</code> / <code>~[T]</code> vs C++20, Rust &amp; <code>imbl::Vector</code>)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-28-collections-post-04/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
+<img src="benchmarks/evidence/measurements/2026-11-28-collections-deque/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
 </details>
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.

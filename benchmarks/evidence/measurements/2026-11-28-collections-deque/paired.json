@@ -1,0 +1,152 @@
+{
+  "meta": {
+    "previous_compiler_sha256": "caf8e09d28ad5e3174e2d3f61e573749375936ae66da9b3549000c6fc9cd5eef",
+    "new_compiler_sha256": "eafab28a4113f1fd9ab83ed8f76fd47ddf54cf2f3f3bfe4dff782c28ec2e245a",
+    "method": "15 alternating rounds. Each result is the in-process median of 21 samples after 5 warmups. The explicit Seq.ramp comparison uses fresh instances for both compilers.",
+    "host": "AMD Ryzen 7 7800X3D; concurrent CPU-intensive processes were active."
+  },
+  "results": {
+    "front": {
+      "source": "\nio run (n: U32): #[U32] =>\n  let xs: ~[U32] = ~[]\n  for i in 0..n:\n    xs := xs.push_front i\n  let acc: U32 = 0\n  for _ in 0..(n / 2):\n    let (next_xs, v) = xs.pop_front\n    xs := next_xs\n    acc := self + v\n  return #[acc + xs.length]\n",
+      "n": 5000,
+      "pops": 2500,
+      "checksum": 9376250,
+      "fresh_instance_per_sample": false,
+      "previous_wasm_sha256": "cd3324a0c33e7fd3763d797c703f77cb57c4208047370c66ba007c2c44a1ab88",
+      "new_wasm_sha256": "7360b688c17b58c1e5b8fc286be536c6da5d0d027a2dfdb0bd75173b499ef906",
+      "median_ms": {
+        "previous": 0.00949,
+        "new": 0.00644,
+        "rust": 0.00718,
+        "cpp": 0.0114
+      },
+      "samples_ms": {
+        "previous": [
+          0.01128,
+          0.00861,
+          0.00893,
+          0.00941,
+          0.00626,
+          0.0096,
+          0.00936,
+          0.00975,
+          0.0098,
+          0.00949,
+          0.00915,
+          0.00976,
+          0.010209,
+          0.0096,
+          0.00947
+        ],
+        "new": [
+          0.004739,
+          0.00611,
+          0.00473,
+          0.00779,
+          0.00638,
+          0.00473,
+          0.00732,
+          0.0048,
+          0.00766,
+          0.00657,
+          0.00708,
+          0.00711,
+          0.00766,
+          0.00475,
+          0.00644
+        ],
+        "rust": [
+          0.00684,
+          0.00784,
+          0.00623,
+          0.00741,
+          0.00698,
+          0.006329,
+          0.00859,
+          0.00778,
+          0.00828,
+          0.00718,
+          0.00696,
+          0.00748,
+          0.00814,
+          0.00622,
+          0.00709
+        ],
+        "cpp": [
+          0.01101,
+          0.00866,
+          0.0149,
+          0.00922,
+          0.01002,
+          0.0114,
+          0.01114,
+          0.00838,
+          0.01235,
+          0.01475,
+          0.0095,
+          0.01272,
+          0.01307,
+          0.01531,
+          0.01355
+        ]
+      },
+      "linear_memory_bytes": {
+        "previous": 131072,
+        "new": 131072
+      }
+    },
+    "ramp": {
+      "source": "\nio run (n: U32): #[U32] =>\n  let xs = Seq.ramp (n - 1) 0xffffffff n\n  let acc: U32 = 0\n  for _ in 0..(n / 2):\n    let (next_xs, v) = xs.pop_front\n    xs := next_xs\n    acc := self + v\n  return #[acc + xs.length]\n",
+      "n": 5000,
+      "pops": 2500,
+      "checksum": 9376250,
+      "fresh_instance_per_sample": true,
+      "previous_wasm_sha256": "df875a2dd130d2bd38b8c2f9f904c629d04f854032df245437f2df9f8730c2bf",
+      "new_wasm_sha256": "23d204dc5f960c10d23661abd5874f7c16b47689e85655eb48f38e99d0c83798",
+      "median_ms": {
+        "previous": 1.081636,
+        "new": 0.01653
+      },
+      "samples_ms": {
+        "previous": [
+          0.906687,
+          0.948647,
+          0.923336,
+          0.962116,
+          1.111086,
+          1.118036,
+          1.030836,
+          0.996306,
+          1.347945,
+          1.081636,
+          1.048626,
+          1.176286,
+          1.187116,
+          1.114556,
+          1.090596
+        ],
+        "new": [
+          0.01604,
+          0.01422,
+          0.0167,
+          0.01653,
+          0.01228,
+          0.0168,
+          0.01706,
+          0.01704,
+          0.01731,
+          0.01595,
+          0.01737,
+          0.01557,
+          0.01852,
+          0.01272,
+          0.01595
+        ]
+      },
+      "linear_memory_bytes": {
+        "previous": 2949120,
+        "new": 131072
+      }
+    }
+  }
+}
