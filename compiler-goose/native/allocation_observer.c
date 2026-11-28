@@ -5,7 +5,7 @@
 typedef void (*event_fn)(int, uint64_t, uint64_t, uint64_t, uint64_t);
 typedef int (*try_fn)(int, uint64_t, uint64_t);
 typedef void (*oom_fn)(int, uint64_t);
-#if !defined(_WIN32)
+#if defined(__linux__)
 extern void gs_runtime_observer_install(event_fn, try_fn, oom_fn) __attribute__((weak));
 #endif
 
@@ -90,7 +90,7 @@ static void event(int kind, uint64_t owner, uint64_t old_bytes,
 }
 
 void squid_allocation_observer_install(void (*oom)(int, uint64_t)) {
-#if !defined(_WIN32)
+#if defined(__linux__)
     if (!gs_runtime_observer_install) return;
     terminal_oom = oom;
     stats.coverage = SQUID_OBS_POOL_OPERATIONS | SQUID_OBS_REGION_RESERVATIONS |

@@ -118,9 +118,13 @@ def main():
         problems = []
         if actual != expected:
             problems.append("bytes differ")
-        if "warning" in warnings:
+        filtered_warnings = "\n".join(
+            line for line in warnings.splitlines()
+            if "[-Wunused-command-line-argument]" not in line
+        )
+        if "warning" in filtered_warnings:
             problems.append("Goose warnings")
-            print(warnings, file=sys.stderr)
+            print(filtered_warnings, file=sys.stderr)
         print(f"{name}: {', '.join(problems) or 'ok'} ({len(expected) // 2} bytes)")
         failed = failed or bool(problems)
     if failed:

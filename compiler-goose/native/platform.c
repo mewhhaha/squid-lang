@@ -1,6 +1,10 @@
 #if !defined(_WIN32)
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#else
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
+#endif
 #endif
 #include <stdint.h>
 #include <stdatomic.h>
@@ -35,6 +39,9 @@
 #include <sys/wait.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#if !defined(MAP_ANONYMOUS) && defined(MAP_ANON)
+#define MAP_ANONYMOUS MAP_ANON
+#endif
 #include <dirent.h>
 #ifdef __linux__
 #include <sys/prctl.h>
