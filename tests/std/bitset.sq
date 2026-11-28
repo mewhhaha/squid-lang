@@ -1,0 +1,23 @@
+import * as bitset from "std/bitset"
+import * as test from "std/test"
+
+private func strides (): Unit ! { test.Test } =>
+  let bits = bitset.empty 65
+  bits := bitset.insert_stride self 0 32
+  bits := bitset.insert_stride self 31 1
+  bits := bitset.insert_stride self 65 1
+  bits := bitset.insert_stride self 30 0xffff_ffff
+  use test.eq "cardinality" 36 (bitset.count bits)
+  use test.holds "last bit" (bitset.contains bits 64)
+  use test.holds_not "padding" (bitset.contains bits 65)
+  use test.holds_not "gap" (bitset.contains bits 29)
+  use test.eq "empty" 0 (bitset.count (bitset.empty 0))
+  return ()
+
+io test_strides (): test.Report => test.run strides
+
+io trap_zero_stride (): Unit =>
+  let bits = bitset.insert_stride (bitset.empty 10) 0 0
+  if bitset.count bits == 0:
+    return ()
+  return ()

@@ -583,6 +583,7 @@ still apply.
 | [sort.sq](sort.sq) | In-place introsort (`sort_u32`, `sort_i32`, `sort_u64`, `sort_f64`, `sort_by`), `reverse`, `is_sorted_*`, `lower_bound_u32`, `binary_search_u32`, `binary_search_by` |
 | [regex.sq](regex.sq) | Pure-Squid regex engine (`compile`, `compile_bytes`, `is_match`, `find`, `find_all`, `count`, `replace_all`, `replace_all_into`) with Thompson NFA, precompiled flat byte-DFA, and automatic `U8x16` SIMD prefiltering |
 | [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
+| [bitset.sq](bitset.sq) | Fixed-length sets of U32 indices with packed membership, strided insertion and cardinality |
 | [bigint.sq](bigint.sq) | Base-2^64 arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul` with Karatsuba via `U64.mul_wide`, `div_rem` via Knuth D, `shl`, `shr`, `pow`, `gcd`, decimal `from_text` / `to_text`) |
 
 ## Constructor spelling

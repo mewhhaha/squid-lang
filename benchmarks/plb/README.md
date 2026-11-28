@@ -8,6 +8,8 @@ Every program passes all official PLB `*_out` unittests (**35/35 fixtures**) and
 
 ![PLB Peak Memory](../evidence/measurements/2026-11-28-plb-17/plb_memory.svg)
 
+The subsequent [five-run sieve and digit measurements](../evidence/measurements/2026-11-28-plb-digits-sieve/results.json) use the same upstream references and inputs. The odd-only Eratosthenes sieve uses `std/bitset`, starts marking at each prime's square, and counts the marked bits. It ran in 62.9 ms against C++ at 182.4 ms and Go at 252.5 ms. The pi spigot combines consecutive term transformations and uses `bigint.sum_less_limbs` to test digit stability without constructing a sum. It ran in 311.2 ms against Go at 740.1 ms. Both passed the official fixtures and full-output checks.
+
 ## Methodology & Fairness Notes
 
 - **Measurement**: Exact per-child single-process CPU time (`ru_utime + ru_stime`), wall time, and peak RSS (`ru_maxrss`) via [`../goose-suite/measure_proc.c`](../goose-suite/measure_proc.c) (`posix_spawnp` + `wait4`), best CPU time across 3 interleaved repetitions (`helloworld`: median wall time across 15 launches).

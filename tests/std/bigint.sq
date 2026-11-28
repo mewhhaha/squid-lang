@@ -68,3 +68,18 @@ private func bigint_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_bigint (): test.Report => test.run bigint_checks
+
+private func limb_comparison (): Unit ! { test.Test } =>
+  let max = 0xffff_ffff_ffff_ffffu64
+  let x = #[max, max, max, 0u64]
+  let one = #[1u64]
+  let equal = #[0u64, 0u64, 0u64, 1u64]
+  let above = #[1u64, 0u64, 0u64, 1u64]
+  let low = #[0u64, 0u64, 0u64]
+  use test.holds_not "carried equality" (bigint.sum_less_limbs (x.view 0 4) (one.view 0 1) (equal.view 0 4))
+  use test.holds "one below" (bigint.sum_less_limbs (x.view 0 4) (one.view 0 1) (above.view 0 4))
+  use test.holds_not "extra carry" (bigint.sum_less_limbs (x.view 0 3) (one.view 0 1) (low.view 0 3))
+  use test.holds "empty operands" (bigint.sum_less_limbs (x.view 0 0) (one.view 0 0) (one.view 0 1))
+  return ()
+
+io test_limb_comparison (): test.Report => test.run limb_comparison

@@ -1,18 +1,18 @@
-// PLB nsieve: one byte per sieve flag, matching the Go, C, and Rust implementations.
+import * as bitset from "std/bitset"
 import * as buf from "./buf"
 
 func nsieve (m: U32) -> (w: own #[U32]) -> (l: U32) -> (c: U32): (#[U32], U32, U32) =>
-  let flags = @array.fill m (U32.to_u8 0)
-  let count: U32 = 0
-  for i in 2 .. m:
-    if flags[i] == 0:
-      count := self + 1
-      let j = i << 1
-      for ever:
-        if j >= m:
-          break
-        flags[j] := 1
-        j := self + i
+  // Bit i represents 2*i+1. Exclude 1 and include the prime 2.
+  let odds = m >> 1
+  let composite = bitset.empty odds
+  let p: U32 = 3
+  for ever:
+    if m == 0 or p > (m - 1) / p:
+      break
+    if not (bitset.contains composite (p >> 1)):
+      composite := bitset.insert_stride self ((p * p) >> 1) p
+    p := self + 2
+  let count = if m <= 2 then 0 else odds - bitset.count composite
   let (w1, l1, c1) = buf.push_text w l c "Primes up to "
   let (w2, l2, c2) = buf.push_u32_pad w1 l1 c1 m 8
   let (w3, l3, c3) = buf.push_b w2 l2 c2 32

@@ -1,5 +1,6 @@
 // PLB pidigits: strictly non-negative Gibbons/Lambert spigot using full 64-bit
 // U64 limbs (base 2^64) accelerated by U64.mul_wide (64x64 -> 128-bit product).
+import * as bigint from "std/bigint"
 import * as buf from "./buf"
 
 func bi_mul (a: own #[U64]) -> (alen: U32) -> (m: U64): (#[U64], U32) =>
@@ -95,14 +96,13 @@ io bench (inp: #[U32]): #[U32] =>
   let s = @array.fill cap 0u64
   let den = @array.fill cap 0u64
   let rem = @array.fill cap 0u64
-  let chk = @array.fill cap 0u64
   num[0] := 1u64
   s[0] := 3u64
   den[0] := 1u64
   let nlen: U32 = 1
   let slen: U32 = 1
   let dlen: U32 = 1
-  let k: U32 = 0
+  let k: U64 = 0u64
   let printed: U32 = 0
   let (w, l, c) = buf.new_buf ()
 
@@ -138,18 +138,7 @@ io bench (inp: #[U32]): #[U32] =>
         rem := rem2
         rlen := rlen2
         d3 := self + 1u64
-    // chk = rem + num; safe iff chk < den.
-    let clen: U32 = rlen
-    for i in 0 .. rlen:
-      if i < chk.length:
-        chk[i] := rem[i]
-      else:
-        chk := self.push rem[i]
-    let (chk1, clen1) = bi_add_scaled chk clen num nlen 1u64
-    chk := chk1
-    clen := clen1
-
-    if bi_cmp chk clen den dlen == 0:
+    if bigint.sum_less_limbs (Array.view rem 0 rlen) (Array.view num 0 nlen) (Array.view den 0 dlen):
       let (w1, l1, c1) = buf.push_b w l c (48 + d3.to_u32)
       w := w1
       l := l1
@@ -190,17 +179,28 @@ io bench (inp: #[U32]): #[U32] =>
       num := num1
       nlen := nlen1
     else:
-      k := self + 1
-      let k2 = (k.to_u64 << 1u64) + 1u64
-      // s' = s * (2*k + 1) + num * (k - 1)
-      let (s1, slen1) = bi_mul s slen k2
-      let (s2, slen2) = bi_add_scaled s1 slen1 num nlen (k.to_u64 - 1u64)
+      // Compose consecutive spigot terms while their coefficients fit a word.
+      // (s, den, num) becomes (s*A + num*B, den*A, num*C).
+      let a = 1u64
+      let b = 0u64
+      let c_mul = 1u64
+      for ever:
+        let term = k + 1u64
+        let odd = term * 2u64 + 1u64
+        if a > 0xffff_ffff_ffff_ffffu64 / odd:
+          break
+        b := self * odd + c_mul * (term - 1u64)
+        a := self * odd
+        c_mul := self * term
+        k := term
+      let (s1, slen1) = bi_mul s slen a
+      let (s2, slen2) = bi_add_scaled s1 slen1 num nlen b
       s := s2
       slen := slen2
-      let (den1, dlen1) = bi_mul den dlen k2
+      let (den1, dlen1) = bi_mul den dlen a
       den := den1
       dlen := dlen1
-      let (num1, nlen1) = bi_mul num nlen k.to_u64
+      let (num1, nlen1) = bi_mul num nlen c_mul
       num := num1
       nlen := nlen1
 

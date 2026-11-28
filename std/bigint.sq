@@ -135,6 +135,35 @@ func cmp (a: BigUint) -> (b: BigUint): I32 =>
 
 func equal (a: BigUint) -> (b: BigUint): Bool => cmp a b == 0i32
 
+// Compare a+b with limit without materializing the sum. Views are
+// little-endian magnitudes and may include high zero limbs.
+func sum_less_limbs (a: &[U64]) -> (b: &[U64]) -> (limit: &[U64]): Bool =>
+  let n = if a.length > b.length then a.length else b.length
+  let i = if n > limit.length then n else limit.length
+  // After each word the known prefix is either equal or one below limit.
+  // A difference of two already dominates every possible lower-word carry.
+  let behind = false
+  for ever:
+    if i == 0:
+      return behind
+    i := self - 1
+    let x = if i < a.length then a[i] else 0u64
+    let y = if i < b.length then b[i] else 0u64
+    let z = if i < limit.length then limit[i] else 0u64
+    let sum = x + y
+    let carry = sum < x
+    if carry != behind:
+      if carry:
+        return false
+      if sum != 0xffff_ffff_ffff_ffffu64 or z != 0u64:
+        return true
+    else:
+      if sum > z:
+        return false
+      if z - sum > 1u64:
+        return true
+      behind := sum < z
+
 // --- BigUint arithmetic ---
 
 func add (a: BigUint) -> (b: BigUint): BigUint =>
