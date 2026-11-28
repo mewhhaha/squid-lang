@@ -6,6 +6,14 @@ Cross-language collection suite comparing Squid's three one-symbol storage famil
 
 ![Cross-Language Collections Benchmark](../evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)
 
+In the [post-0.4 compiler run](../evidence/measurements/2026-11-28-collections-ramp/results.json),
+the unchanged affine `~[U32]` build and ten sums took 0.12 µs, near the timer
+floor. The compiler represents the progression with its first value, step and
+length and can sum it directly. The 200,000 random lookups took 0.668 ms, down
+from 2.026 ms, with 128 KiB of Wasm memory. Rust `Vec` took 0.304 ms and Rust
+`imbl::Vector` took 3.58 ms in the same run. All twelve workload checksums
+matched across implementations (21 samples after five warmups).
+
 ## Protocol & Verification
 
 - **Bit-exact parity:** All 12 workloads compute identical wrapping 32-bit checksums across every Squid, C++, and Rust implementation (asserted automatically by [`run_collections.py`](run_collections.py)).

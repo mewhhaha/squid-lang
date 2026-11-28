@@ -1,0 +1,645 @@
+{
+  "meta": {
+    "generated_at": "2026-11-28T21:17:19.725851+00:00",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "os": "Linux 7.3.5-2-cachyos (x86_64)",
+    "wtime_aot": "0.1.17 (8a33097)",
+    "clang": "clang version 23.1.5",
+    "rust": "rustc 1.96.0-nightly (3645249d7 2026-03-16)",
+    "imbl": "6",
+    "samples": 21,
+    "warmup": 5,
+    "squid_base_commit": "048b6b27",
+    "compiler_source_digest": "c2bb23b3e1a2dbd20b8bd0ebfa5144d43254d618bc91f31c1e0724e8e6a9ecbe",
+    "compiler_sha256": "d9d96e4d6b2fbfb928c6c3dcea00eeee1ad2bc16ae854247c9669ccea2f3f414"
+  },
+  "benchmarks": [
+    {
+      "id": "flat_scan",
+      "title": "Flat U32 build + 10\u00d7 sum",
+      "subtitle": "N = 100,000 sequential push + 10\u00d7 full scan",
+      "n": 100000,
+      "squid": {
+        "array": {
+          "ms": 0.05001,
+          "mem_bytes": 589824,
+          "rss_bytes": 4497408,
+          "checksum": 3970611936,
+          "wasm_bytes": 5872,
+          "squidc_ms": 24.45,
+          "aot_ms": 4.82
+        },
+        "packed": {
+          "ms": 0.04686,
+          "mem_bytes": 589824,
+          "rss_bytes": 4489216,
+          "checksum": 3970611936,
+          "wasm_bytes": 5865,
+          "squidc_ms": 24.11,
+          "aot_ms": 3.49
+        },
+        "seq": {
+          "ms": 0.00012,
+          "mem_bytes": 131072,
+          "rss_bytes": 4091904,
+          "checksum": 3970611936,
+          "wasm_bytes": 12556,
+          "squidc_ms": 27.3,
+          "aot_ms": 5.78
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 0.05263,
+          "rss_bytes": 4259840,
+          "checksum": 3970611936
+        },
+        "deque": {
+          "ms": 0.57641,
+          "rss_bytes": 4468736,
+          "checksum": 3970611936
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 0.08546,
+          "rss_bytes": 3092480,
+          "checksum": 3970611936
+        },
+        "deque": {
+          "ms": 0.47234,
+          "rss_bytes": 3026944,
+          "checksum": 3970611936
+        },
+        "imbl": {
+          "ms": 3.53043,
+          "rss_bytes": 3354624,
+          "checksum": 3970611936
+        }
+      }
+    },
+    {
+      "id": "random_index",
+      "title": "200k random lookups",
+      "subtitle": "N = 100,000 scattered LCG indexing",
+      "n": 100000,
+      "squid": {
+        "array": {
+          "ms": 0.27099,
+          "mem_bytes": 589824,
+          "rss_bytes": 4489216,
+          "checksum": 1505971104,
+          "wasm_bytes": 5681,
+          "squidc_ms": 27.26,
+          "aot_ms": 4.58
+        },
+        "seq": {
+          "ms": 0.66779,
+          "mem_bytes": 131072,
+          "rss_bytes": 4091904,
+          "checksum": 1505971104,
+          "wasm_bytes": 12041,
+          "squidc_ms": 25.45,
+          "aot_ms": 6.29
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 0.28629,
+          "rss_bytes": 4509696,
+          "checksum": 1505971104
+        },
+        "deque": {
+          "ms": 0.5311,
+          "rss_bytes": 4751360,
+          "checksum": 1505971104
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 0.30432,
+          "rss_bytes": 3158016,
+          "checksum": 1505971104
+        },
+        "deque": {
+          "ms": 0.32018,
+          "rss_bytes": 3026944,
+          "checksum": 1505971104
+        },
+        "imbl": {
+          "ms": 3.57928,
+          "rss_bytes": 3358720,
+          "checksum": 1505971104
+        }
+      }
+    },
+    {
+      "id": "skewed_sum",
+      "title": "Skewed 64B sum (20\u00d7 scan)",
+      "subtitle": "N = 100,000 \u00b7 99% $Tick / 1% 64B $Big",
+      "n": 100000,
+      "squid": {
+        "array": {
+          "ms": 1.99035,
+          "mem_bytes": 8454144,
+          "rss_bytes": 10788864,
+          "checksum": 2000120000,
+          "wasm_bytes": 5574,
+          "squidc_ms": 25.82,
+          "aot_ms": 3.65
+        },
+        "packed": {
+          "ms": 0.31293,
+          "mem_bytes": 327680,
+          "rss_bytes": 4235264,
+          "checksum": 2000120000,
+          "wasm_bytes": 6449,
+          "squidc_ms": 33.41,
+          "aot_ms": 3.7
+        },
+        "seq": {
+          "ms": 0.93473,
+          "mem_bytes": 393216,
+          "rss_bytes": 4366336,
+          "checksum": 2000120000,
+          "wasm_bytes": 13187,
+          "squidc_ms": 27.05,
+          "aot_ms": 5.88
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 3.41984,
+          "rss_bytes": 11317248,
+          "checksum": 2000120000
+        },
+        "manual_split": {
+          "ms": 0.54181,
+          "rss_bytes": 4730880,
+          "checksum": 2000120000
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 1.49118,
+          "rss_bytes": 9973760,
+          "checksum": 2000120000
+        },
+        "manual_split": {
+          "ms": 0.55814,
+          "rss_bytes": 2801664,
+          "checksum": 2000120000
+        },
+        "imbl": {
+          "ms": 4.23817,
+          "rss_bytes": 10039296,
+          "checksum": 2000120000
+        }
+      }
+    },
+    {
+      "id": "wide_soa",
+      "title": "Wide 72B Record (80\u00d7 2-col scan)",
+      "subtitle": "N = 100,000 \u00b7 10 fields, reads only id & hp",
+      "n": 100000,
+      "squid": {
+        "array": {
+          "ms": 5.78306,
+          "mem_bytes": 8454144,
+          "rss_bytes": 10788864,
+          "checksum": 1700124416,
+          "wasm_bytes": 5861,
+          "squidc_ms": 27.15,
+          "aot_ms": 5.34
+        },
+        "packed": {
+          "ms": 0.84367,
+          "mem_bytes": 8978432,
+          "rss_bytes": 12611584,
+          "checksum": 1700124416,
+          "wasm_bytes": 12397,
+          "squidc_ms": 27.25,
+          "aot_ms": 7.04
+        },
+        "seq": {
+          "ms": 2.16429,
+          "mem_bytes": 7471104,
+          "rss_bytes": 11444224,
+          "checksum": 1700124416,
+          "wasm_bytes": 15360,
+          "squidc_ms": 29.7,
+          "aot_ms": 7.29
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 7.339,
+          "rss_bytes": 11390976,
+          "checksum": 1700124416
+        },
+        "manual_soa": {
+          "ms": 3.42451,
+          "rss_bytes": 10870784,
+          "checksum": 1700124416
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 5.03407,
+          "rss_bytes": 9932800,
+          "checksum": 1700124416
+        },
+        "manual_soa": {
+          "ms": 3.26693,
+          "rss_bytes": 9449472,
+          "checksum": 1700124416
+        },
+        "imbl": {
+          "ms": 13.71463,
+          "rss_bytes": 10104832,
+          "checksum": 1700124416
+        }
+      }
+    },
+    {
+      "id": "reverse_ops",
+      "title": "100\u00d7 reverse + reverse_range",
+      "subtitle": "N = 100,000 \u00b7 O(1) lazy rev bit vs O(n)",
+      "n": 100000,
+      "squid": {
+        "array": {
+          "ms": 5.2139,
+          "mem_bytes": 589824,
+          "rss_bytes": 4497408,
+          "checksum": 14999900,
+          "wasm_bytes": 6242,
+          "squidc_ms": 24.91,
+          "aot_ms": 4.65
+        },
+        "seq": {
+          "ms": 0.06911,
+          "mem_bytes": 393216,
+          "rss_bytes": 4366336,
+          "checksum": 14999900,
+          "wasm_bytes": 9800,
+          "squidc_ms": 27.05,
+          "aot_ms": 4.89
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 4.32057,
+          "rss_bytes": 4530176,
+          "checksum": 14999900
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 1.1996,
+          "rss_bytes": 3162112,
+          "checksum": 14999900
+        },
+        "imbl": {
+          "ms": 206.57416,
+          "rss_bytes": 3747840,
+          "checksum": 14999900
+        }
+      }
+    },
+    {
+      "id": "generative_1m",
+      "title": "1M ramp + edit + 1k reads + slice",
+      "subtitle": "N = 1,000,000 \u00b7 O(1) generative leaf vs materialized",
+      "n": 1000000,
+      "squid": {
+        "array": {
+          "ms": 0.06645,
+          "mem_bytes": 4259840,
+          "rss_bytes": 8036352,
+          "checksum": 1631421043,
+          "wasm_bytes": 6021,
+          "squidc_ms": 26.26,
+          "aot_ms": 4.62
+        },
+        "seq": {
+          "ms": 0.01002,
+          "mem_bytes": 131072,
+          "rss_bytes": 4096000,
+          "checksum": 1631421043,
+          "wasm_bytes": 12735,
+          "squidc_ms": 28.86,
+          "aot_ms": 6.58
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 0.27442,
+          "rss_bytes": 8134656,
+          "checksum": 1631421043
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 0.45561,
+          "rss_bytes": 6774784,
+          "checksum": 1631421043
+        },
+        "imbl": {
+          "ms": 7.70775,
+          "rss_bytes": 7811072,
+          "checksum": 1631421043
+        }
+      }
+    },
+    {
+      "id": "snapshot_cow",
+      "title": "2,000\u00d7 CoW snapshot + 1 edit",
+      "subtitle": "N = 50,000 U32 base \u00b7 persistent branching",
+      "n": 50000,
+      "squid": {
+        "array": {
+          "ms": 6.87011,
+          "mem_bytes": 589824,
+          "rss_bytes": 2277376,
+          "checksum": 52604000,
+          "wasm_bytes": 5837,
+          "squidc_ms": 31.62,
+          "aot_ms": 4.66
+        },
+        "seq": {
+          "ms": 0.85757,
+          "mem_bytes": 2818048,
+          "rss_bytes": 6717440,
+          "checksum": 52604000,
+          "wasm_bytes": 12795,
+          "squidc_ms": 28.3,
+          "aot_ms": 5.61
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 6.78743,
+          "rss_bytes": 4730880,
+          "checksum": 52604000
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 6.01291,
+          "rss_bytes": 3084288,
+          "checksum": 52604000
+        },
+        "imbl": {
+          "ms": 1.29649,
+          "rss_bytes": 3022848,
+          "checksum": 52604000
+        }
+      }
+    },
+    {
+      "id": "cursor_insert",
+      "title": "2,000 cursor-local middle inserts",
+      "subtitle": "N = 20,000 \u00b7 FocusGap O(1) vs array shift",
+      "n": 20000,
+      "squid": {
+        "array": {
+          "ms": 7.3161,
+          "mem_bytes": 196608,
+          "rss_bytes": 4100096,
+          "checksum": 233999,
+          "wasm_bytes": 5898,
+          "squidc_ms": 30.18,
+          "aot_ms": 4.36
+        },
+        "seq": {
+          "ms": 0.02224,
+          "mem_bytes": 131072,
+          "rss_bytes": 4096000,
+          "checksum": 233999,
+          "wasm_bytes": 12014,
+          "squidc_ms": 30.8,
+          "aot_ms": 5.53
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 0.83754,
+          "rss_bytes": 4354048,
+          "checksum": 233999
+        },
+        "deque": {
+          "ms": 1.54189,
+          "rss_bytes": 4640768,
+          "checksum": 233999
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 0.88835,
+          "rss_bytes": 2834432,
+          "checksum": 233999
+        },
+        "deque": {
+          "ms": 0.89236,
+          "rss_bytes": 2699264,
+          "checksum": 233999
+        },
+        "imbl": {
+          "ms": 49.79239,
+          "rss_bytes": 3289088,
+          "checksum": 233999
+        }
+      }
+    },
+    {
+      "id": "front_deque",
+      "title": "Front deque (5k push + 2.5k pop)",
+      "subtitle": "push_front + pop_front on U32",
+      "n": 5000,
+      "squid": {
+        "array": {
+          "ms": 9.2028,
+          "mem_bytes": 131072,
+          "rss_bytes": 4100096,
+          "checksum": 9376250,
+          "wasm_bytes": 5462,
+          "squidc_ms": 29.29,
+          "aot_ms": 4.03
+        },
+        "seq": {
+          "ms": 0.00616,
+          "mem_bytes": 131072,
+          "rss_bytes": 4100096,
+          "checksum": 9376250,
+          "wasm_bytes": 12557,
+          "squidc_ms": 26.28,
+          "aot_ms": 5.91
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 0.76609,
+          "rss_bytes": 4321280,
+          "checksum": 9376250
+        },
+        "deque": {
+          "ms": 0.00864,
+          "rss_bytes": 4513792,
+          "checksum": 9376250
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 0.72076,
+          "rss_bytes": 2662400,
+          "checksum": 9376250
+        },
+        "deque": {
+          "ms": 0.00626,
+          "rss_bytes": 2768896,
+          "checksum": 9376250
+        },
+        "imbl": {
+          "ms": 0.04581,
+          "rss_bytes": 2519040,
+          "checksum": 9376250
+        }
+      }
+    },
+    {
+      "id": "split_concat",
+      "title": "500\u00d7 split+concat rotations",
+      "subtitle": "N = 50,000 \u00b7 O(log_16 n) RRB split/concat",
+      "n": 50000,
+      "squid": {
+        "array": {
+          "ms": 38.50121,
+          "mem_bytes": 131399680,
+          "rss_bytes": 106139648,
+          "checksum": 106417,
+          "wasm_bytes": 6255,
+          "squidc_ms": 26.56,
+          "aot_ms": 4.38
+        },
+        "seq": {
+          "ms": 0.66592,
+          "mem_bytes": 1114112,
+          "rss_bytes": 5140480,
+          "checksum": 106417,
+          "wasm_bytes": 12612,
+          "squidc_ms": 31.9,
+          "aot_ms": 10.72
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 1.53432,
+          "rss_bytes": 4681728,
+          "checksum": 106417
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 1.58232,
+          "rss_bytes": 3141632,
+          "checksum": 106417
+        },
+        "imbl": {
+          "ms": 5.16075,
+          "rss_bytes": 3026944,
+          "checksum": 106417
+        }
+      }
+    },
+    {
+      "id": "frozen_span",
+      "title": "500\u00d7 frozen-array slice+reverse",
+      "subtitle": "N = 100,000 \u00b7 zero-copy Seq.from_frozen_array",
+      "n": 100000,
+      "squid": {
+        "array": {
+          "ms": 18.1584,
+          "mem_bytes": 720896,
+          "rss_bytes": 4497408,
+          "checksum": 2346780112,
+          "wasm_bytes": 6241,
+          "squidc_ms": 28.55,
+          "aot_ms": 4.95
+        },
+        "seq": {
+          "ms": 0.07556,
+          "mem_bytes": 786432,
+          "rss_bytes": 4628480,
+          "checksum": 2346780112,
+          "wasm_bytes": 12305,
+          "squidc_ms": 30.06,
+          "aot_ms": 6.88
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 1.11906,
+          "rss_bytes": 4489216,
+          "checksum": 2346780112
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 1.23582,
+          "rss_bytes": 3158016,
+          "checksum": 2346780112
+        },
+        "imbl": {
+          "ms": 16.95235,
+          "rss_bytes": 3289088,
+          "checksum": 2346780112
+        }
+      }
+    },
+    {
+      "id": "packed_sum_cow",
+      "title": "1,000\u00d7 CoW edit on 50k 64B sum",
+      "subtitle": "N = 50,000 skewed sum \u00b7 persistent packed leaves",
+      "n": 50000,
+      "squid": {
+        "array": {
+          "ms": 69.31103,
+          "mem_bytes": 8454144,
+          "rss_bytes": 10788864,
+          "checksum": 1504060,
+          "wasm_bytes": 6161,
+          "squidc_ms": 30.62,
+          "aot_ms": 5.12
+        },
+        "seq": {
+          "ms": 0.89106,
+          "mem_bytes": 983040,
+          "rss_bytes": 4890624,
+          "checksum": 1504060,
+          "wasm_bytes": 14707,
+          "squidc_ms": 27.3,
+          "aot_ms": 6.65
+        }
+      },
+      "cpp": {
+        "vector": {
+          "ms": 72.97919,
+          "rss_bytes": 11190272,
+          "checksum": 1504060
+        }
+      },
+      "rust": {
+        "vec": {
+          "ms": 70.435,
+          "rss_bytes": 9752576,
+          "checksum": 1504060
+        },
+        "imbl": {
+          "ms": 1.08184,
+          "rss_bytes": 6369280,
+          "checksum": 1504060
+        }
+      }
+    }
+  ]
+}

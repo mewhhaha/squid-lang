@@ -4638,6 +4638,17 @@ fn emitSeqRepeatVal(g: Generator&, f: Fn&, count: u32, val: Val, ty: Ty, id: u32
     return handle, squid_direct_types::Error.none;
 }
 
+fn emitSeqRampLeaf(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32) -> u32 {
+    let leaf = local32(g, f);
+    i32Const(g, SEQ_RAMP_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, leaf);
+    lget(g, leaf); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
+    lget(g, leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
+    lget(g, leaf); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, leaf); lget(g, start_v); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_START);
+    lget(g, leaf); lget(g, step_v); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+    return leaf;
+}
+
 // O(1) generative ramp: 32 bytes for 1,000,000 U32s!
 fn emitSeqRampVal(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32, ty: Ty, id: u32) -> Val, Error {
     let ep_fn, eperr = ensureSeqNextEpoch(g);
@@ -4649,12 +4660,8 @@ fn emitSeqRampVal(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32, 
     i32Const(g, 0); lset(g, leaf);
     lget(g, count);
     let nz = open(g, f, OP_if_);
-    i32Const(g, SEQ_RAMP_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, leaf);
-    lget(g, leaf); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, leaf); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
-    lget(g, leaf); lget(g, start_v); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_START);
-    lget(g, leaf); lget(g, step_v); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+    let ramp = emitSeqRampLeaf(g, f, start_v, step_v, count);
+    lget(g, ramp); lset(g, leaf);
     close(g, f);
     lget(g, leaf); lget(g, count); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
@@ -5276,6 +5283,24 @@ recursive fn emitSeqLoopCore(
     lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, leaf_kind);
     lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); ltee(g, leaf_len);
     op(g, OP_i32_eqz); br(g, f, OP_br_if, leaf_top);
+
+    if elem_ty == squid_direct_types::u32_ && seq_red.matched && !seq_red.is_record && !seq_red.is_xor {
+        // Wrapping addition is independent of traversal order. Compute the
+        // triangular factor in 64 bits before narrowing, including for n > 65536.
+        lget(g, leaf_kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
+        let ramp_sum = open(g, f, OP_if_);
+        let acc = w(g, g.s.vals[iteration.start + seq_red.carry_idx], 0);
+        lget(g, acc);
+        lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START);
+        lget(g, leaf_len); op(g, OP_i32_mul); op(g, OP_i32_add);
+        lget(g, leaf_len); op(g, OP_i64_extend_i32_u);
+        lget(g, leaf_len); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
+        op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
+        lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+        op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, acc);
+        br(g, f, OP_br, leaf_top);
+        close(g, f);
+    }
 
     // Save Fn fact caches when specializing fast vs fallback inner loops
     let saved_ca = f.checked_arrays;

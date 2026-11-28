@@ -5847,6 +5847,10 @@ fn analyzeForInRedPlan(
         if carry_hits != 1 || out_len == 0 { return plan; }
     }
 
+    // Scalar emitters consume one element per iteration. For a repeated
+    // operand (acc + x + x, for example), preserve the original expression.
+    if !is_record && out_len != 1 { return plan; }
+
     if is_record {
         let in_node = g.types.node(inner_ty);
         for fi in 0..out_len {
@@ -6973,6 +6977,27 @@ recursive fn emitFastPushSeqBackend(
 
     lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); op(g, OP_i32_eqz);
     let not_rev = open(g, f, OP_if_);
+
+    // A pure affine append to an empty sequence has the same representation
+    // as Seq.ramp. Reads, snapshots and later edits use the normal leaf code.
+    if !plan.is_push_front && plan.elem_ty == squid_direct_types::u32_ && plan.scalar_is_aff {
+        lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); op(g, OP_i32_eqz);
+        let empty = open(g, f, OP_if_);
+        let first = local32(g, f);
+        lget(g, index); i32Const(g, plan.scalar_aff_a); op(g, OP_i32_mul);
+        i32Const(g, plan.scalar_aff_b); op(g, OP_i32_add); lset(g, first);
+        let step = constLocal(g, f, plan.scalar_aff_a);
+        let leaf = emitSeqRampLeaf(g, f, first, step, count);
+        // A sequence emptied by pops can still have an allocated focus.
+        lget(g, hdr); i32Const(g, SEQ_HDR_FOCUS); op(g, OP_i32_add);
+        i32Const(g, 0); i32Const(g, SEQ_HDR_BYTES - SEQ_HDR_FOCUS); memoryFillOp(g);
+        lget(g, hdr); lget(g, leaf); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
+        lget(g, hdr); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
+        lget(g, entry); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        lget(g, end_local); lset(g, index);
+        br(g, f, OP_br, big_enough);
+        close(g, f);
+    }
 
     let chunks = local32(g, f);
     lget(g, count); i32Const(g, lcap); op(g, squid_direct_writer::OP_i32_div_u); lset(g, chunks);

@@ -2,6 +2,14 @@
 
 ## Current frontier (28 November 2026)
 
+The post-0.4 compiler stores qualifying affine U32 append loops as ramp leaves
+and sums such leaves with wrapping arithmetic. All 12 collection checksums and
+the full compiler gate passed. Gdev produced the same 8,172,740-byte Wasm and
+the inspected 640×480 NVIDIA frame matched the golden SHA-256
+`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`
+(`attempt-a__rcewi`). The [collection timings](benchmarks/evidence/measurements/2026-11-28-collections-ramp/results.json)
+include the exact compiler hash.
+
 Recent completed milestones on `origin/main`:
 
 - **Batch 5 — 2-cycle `iv_rem` `d - 1` x64 optimization, dead scoped-counter pruning, zero-Deno CI & full cross-repo qualification (this commit):**

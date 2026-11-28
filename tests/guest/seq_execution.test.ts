@@ -1523,3 +1523,38 @@ io build_large_seq_reclaim (n: U32): U32 =>
     },
   );
 });
+
+Deno.test("affine append preserves wrapping U32 values, copies and reversed sums", async () => {
+  await compileAndRun(
+    `
+io run (n: U32): #[U32] =>
+  let xs: ~[U32] = ~[99]
+  let (empty, _) = xs.pop
+  xs := empty
+  for i in 7 .. n:
+    xs := xs.push (3 - i * 7)
+  let saved = xs.copy
+  xs[2] := 81
+  let acc: U32 = 17
+  for x in saved.reverse:
+    acc := self + x
+  let twice: U32 = 0
+  for x in saved:
+    twice := self + x + x
+  return #[saved[2], xs[2], acc, saved.length, twice]
+`,
+    (guest) => {
+      for (const n of [10, 262, 263, 100_008]) {
+        let sum = 17;
+        for (let i = 7; i < n; i++) sum = (sum + 3 - i * 7) >>> 0;
+        assert.deepEqual(Array.from(guest.call("run", n) as Uint32Array), [
+          (3 - 9 * 7) >>> 0,
+          81,
+          sum,
+          n - 7,
+          (2 * (sum - 17)) >>> 0,
+        ]);
+      }
+    },
+  );
+});
