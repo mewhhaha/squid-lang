@@ -1,6 +1,20 @@
 # Working on Squid and Gdev
 
-## Current frontier (28 November 2026)
+## Current frontier (29 November 2026)
+
+The prelude now provides `U64.add_with_carry`. With wtime `9133131`, x64 reuses
+the carry flag after unsigned addition and packs independent `F64x2` square
+roots on AVX2. Median CPU time fell 6.1% on `edigits` and 8.2% on `nbody`.
+The Go and C++ references still led those workloads. Both native builds passed
+35 official PLB fixtures, and the candidate matched all 17 full-input hashes.
+[Measurements](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/results.json)
+
+The rebuilt Squid compiler (`237bbffaf70dbe15`) produced the 8,172,739-byte
+Gdev Wasm (`71050206b6dc68e1`). Pen compiled that Wasm with the candidate x64
+backend in a fresh cache. Its NVIDIA frame passed all six runner checks and the
+inspected PNG matched the golden hash (`19a03f0a92e7ad3c`, attempt `b1hxjroi`).
+
+## Collection checkpoint (28 November 2026)
 
 The compiler represents eligible U32 append and prepend loops as arithmetic
 progressions. It computes their wrapping sums directly, checks the sequence

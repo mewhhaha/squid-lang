@@ -167,6 +167,19 @@ The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squi
 
 ![PLB post-0.4 runtime](benchmarks/evidence/measurements/2026-11-28-plb-post-04/plb_runtime.svg)
 
+### Carry propagation and paired square roots (29 November)
+
+On the same Ryzen 7 7800X3D, each implementation ran 24 times on the same logical CPU. The order rotated through all six permutations of the two Squid builds and the fastest previous reference. Times below are median process CPU milliseconds. [Samples and binary hashes](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/results.json)
+
+| Workload | Previous Squid | New Squid | CPU time saved | Fastest reference |
+| --- | ---: | ---: | ---: | ---: |
+| `edigits`, 100,000 digits | 94.74 | 88.97 | 6.1% | Go 33.62 |
+| `nbody`, 5 million steps | 259.68 | 238.40 | 8.2% | C++ 132.45 |
+
+`U64.add_with_carry` and the handwritten multiplication loops produced byte-identical native libraries on each backend. The time saving in `edigits` came from reusing the carry flag set by x64 addition. With the original `nbody` source, the new compiler emitted two four-lane square roots and one two-lane square root on AVX2. The older x64 target kept five two-lane square roots and produced the same answer.
+
+All 35 official fixtures and 17 full-input outputs passed. Eleven workloads produced identical native libraries. Of the other four workloads timed alongside the two above, `mandelbrot` had the largest reduction, from 1,329 to 1,077 ms across six runs per build. A separate 12-run comparison put `spectral-norm` at 422 ms for Squid and 445 ms for Rust. Squid won seven paired runs on this shared host. [Native compiler changes](https://github.com/mewhhaha/wtime/compare/8a33097...9133131)
+
 <details>
 <summary>Earlier v0.4.0 results and implementation notes</summary>
 
