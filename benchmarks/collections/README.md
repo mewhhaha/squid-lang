@@ -1,5 +1,9 @@
 # Collection Families Benchmark Suite: Squid (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust
 
+The fastest Squid collection led 11 of 12 workloads in the post-0.4 run. Rust `VecDeque` led the front-deque workload at 7.9 µs against Squid at 9.3 µs. All implementations produced the same checksum for each workload. For 200,000 scattered reads from an affine sequence, `~[U32]` took 287.9 µs, down from 2.03 ms in the earlier run. In the same post-0.4 run, C++ `vector` took 313.4 µs, Rust `Vec` took 344.9 µs, and Rust `imbl::Vector` took 6.47 ms. Times are in-process medians over 21 samples after five warmups. [Raw measurements](../evidence/measurements/2026-11-28-collections-post-04/results.json)
+
+### Release baseline and focused runs
+
 Cross-language collection suite comparing Squid's three one-symbol storage families—`#[T]` (`Array T`), `%[T]` (`Packed T` automatic SoA / split-stream), and `~[T]` (`Seq T` Design H reversible generative SIMD-RRB with FocusGap & packed leaves)—compiled by `squidc-goose` (`8bf76dff`) and executed via `wtime-aot 0.1.17` (`--backend x64 --target-cpu native --guard-pages --blot-cdylib`) against bit-exact native C++20 (`clang++ -std=c++20 -O3 -march=native`: `std::vector`, `std::deque`, manual SoA / split-stream) and Rust (`rustc -O` thin LTO: `Vec`, `VecDeque`, manual SoA / split-stream, and `imbl::Vector` persistent RRB-tree). Squid finishes **#1 fastest overall on 11/12 workloads** (with `front_deque` `~[T]` improved `5.97×` to `6.3 µs`, beating C++ `std::deque` `8.2 µs` and within `0.1 µs` of Rust `VecDeque` `6.2 µs`), `%[T]` beats hand-written C++20/Rust manual split-stream (`1.89×–2.03×`) and manual SoA (`4.70×–4.73×`), and `~[T]` sweeps `imbl::Vector` **12/12** (`1.53×–2,341×`).
 
 ![Squid 3-way Collection Families](../evidence/measurements/2026-11-28-collections/collections_3way.svg)

@@ -2,13 +2,16 @@
 
 ## Current frontier (28 November 2026)
 
-The post-0.4 compiler stores qualifying affine U32 append loops as ramp leaves
-and sums such leaves with wrapping arithmetic. All 12 collection checksums and
-the full compiler gate passed. Gdev produced the same 8,172,740-byte Wasm and
-the inspected 640×480 NVIDIA frame matched the golden SHA-256
-`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`
-(`attempt-a__rcewi`). The [collection timings](benchmarks/evidence/measurements/2026-11-28-collections-ramp/results.json)
-include the exact compiler hash.
+The post-0.4 compiler represents qualifying affine U32 append loops as ramp
+leaves, sums them using wrapping arithmetic, and checks the representation
+once before eligible read-only indexing loops. The [collection results](benchmarks/evidence/measurements/2026-11-28-collections-post-04/results.json)
+include the compiler hash. All 17 [PLB programs](benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
+rebuilt byte-for-byte. Squid led Go on 14 of 15 non-startup CPU comparisons.
+
+The Gdev build with this compiler (`caf8e09d28ad5e31`) reproduced the
+8,172,740-byte Wasm (`932d660b011159b0`). The inspected NVIDIA 640×480
+capture (`attempt-icd0l0ku`) matched the golden PNG
+(`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`). Ink passed 516 Squid and 267 Rust tests. Gdev passed 1,448 Squid and 16 Rust tests.
 
 Recent completed milestones on `origin/main`:
 

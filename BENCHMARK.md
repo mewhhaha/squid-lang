@@ -155,6 +155,21 @@ All four workloads from [`bddicken/languages`](https://github.com/bddicken/langu
 
 ## Suite 7: Programming-Language-Benchmarks (PLB) Suite (Squid vs Go, Rust, C, C++ & Node.js)
 
+The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squid was faster on 14 of 15 non-startup Go comparisons, with a 3.33× geometric mean speedup. All 35 official fixtures and all 17 full-input output comparisons passed. The table uses best process CPU time in milliseconds. Other CPU-intensive jobs were active on this host. In the separate seven-run check, Squid led Rust on spectral norm and C on n-body. Both rankings reversed in the full run. [Raw measurements](benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
+
+| Workload | Squid | Go | Rust | C | C++ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `nsieve` | 84.0 | 294.5 | 346.0 | 337.7 | 213.9 |
+| `pidigits` | 385.1 | 936.9 | — | — | — |
+| `spectral-norm` | 474.9 | 842.8 | 436.8 | 659.7 | — |
+| `nbody` | 255.9 | 298.4 | 162.0 | 224.9 | 130.7 |
+| `edigits` | 83.5 | 29.9 | — | — | — |
+
+![PLB post-0.4 runtime](benchmarks/evidence/measurements/2026-11-28-plb-post-04/plb_runtime.svg)
+
+<details>
+<summary>Earlier v0.4.0 results and implementation notes</summary>
+
 Seventeen workloads (**17/18** of [`hanabi1224/Programming-Language-Benchmarks`](https://github.com/hanabi1224/Programming-Language-Benchmarks), adding pure-Squid **`regex-redux`** on `std/regex`, `U8x16` SIMD `fannkuch-redux`, and zero-rebind `knucleotide`) comparing **Squid** (`squidc-goose` `d2e92c0e` + `wtime-aot 0.1.17` `--guard-pages`, x64 native) against unmodified official PLB **Go (`1.27.4`)**, **Rust (`rustc -O -C lto=fat`)**, **C (`clang -O3`)**, **C++ (`clang++ -O3`)**, and **Node.js (`v26.13.1`, for `secp256k1`)** reference sources (`GOMAXPROCS=1`, `OMP_NUM_THREADS=1`). Best single-process CPU time (`helloworld`: median wall ms over 15 launches) and median peak RSS via [`measure_proc.c`](benchmarks/goose-suite/measure_proc.c); **100% official unittest pass (all 35 fixtures) + identical full-input stdout SHA-256 across all languages**. Across the 15 non-trivial Go problems, Squid runs **`2.54×` faster than Go on geomean CPU time** with **`1.50×` less RAM**, beating Go on **12/15** (`binarytrees`, `merkletrees`, `fannkuch-redux`, `fasta`, `lru`, `coro-prime-sieve`, `nbody`, `spectral-norm`, `mandelbrot`, `json-serde`, `knucleotide`, `regex-redux`), holds **#1 overall** against C/C++/Rust/Go on `binarytrees`, `merkletrees`, `fannkuch-redux`, `fasta`, and `knucleotide`, and beats Node.js on `secp256k1` by **`8.71×`** with **`16.0×` less RAM**. (Measured on 28 Nov under moderate background host load; earlier baselines are preserved in [`2026-11-28-plb/`](benchmarks/evidence/measurements/2026-11-28-plb/results.json), [`2026-11-27-plb/`](benchmarks/evidence/measurements/2026-11-27-plb/results.json), and [`2026-11-26-plb/`](benchmarks/evidence/measurements/2026-11-26-plb/results.json).)
 
 The subsequent [five-run measurements](benchmarks/evidence/measurements/2026-11-28-plb-digits-sieve/results.json) put Squid ahead on `nsieve` (62.9 ms, C++ 182.4 ms, Go 252.5 ms) and `pidigits` (311.2 ms, Go 740.1 ms). The full-suite chart below records the earlier implementations.
@@ -183,9 +198,18 @@ The subsequent [five-run measurements](benchmarks/evidence/measurements/2026-11-
 - **`secp256k1`** (`2,000×` 256-bit EC scalar mults, unboxed 4×`U64` Solinas field arithmetic + GLV 4-bit windowed mixed Jacobian-affine Shamir's trick): **Squid `161.8 ms` (`3.9 MiB`)** — **`8.71×` faster than Node.js `1.41 s`** with **`16.0×` less RAM** (`3.9 vs 62.4 MiB`, SHA-256 `415ab8a5793866d3`).
 - **`regex-redux`** (`2500000_in`, `25.4 MB` FASTA, pure-Squid `std/regex` precompiled flat byte-DFA + automatic `U8x16` SIMD prefiltering + ping-pong buffer reuse): **Squid `353.9 ms` (`103.8 MiB`)** — **`35.7×` faster than Go `12.62 s`** (`149.2 MiB`, **`1.44×` less RAM**, SHA-256 `9432e7e754e98f30`).
 
+</details>
+
 ---
 
 ## Suite 8: Collection Families (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust (`Vec`, `VecDeque`, `imbl::Vector`)
+
+The fastest Squid collection led 11 of 12 workloads in the post-0.4 run. Rust `VecDeque` led the front-deque workload at 7.9 µs against Squid at 9.3 µs. All implementations produced the same checksum for each workload. For 200,000 scattered reads from an affine sequence, `~[U32]` took 287.9 µs, down from 2.03 ms in the earlier run. In the same post-0.4 run, C++ `vector` took 313.4 µs, Rust `Vec` took 344.9 µs, and Rust `imbl::Vector` took 6.47 ms. Times are in-process medians over 21 samples after five warmups. [Raw measurements](benchmarks/evidence/measurements/2026-11-28-collections-post-04/results.json)
+
+![Post-0.4 collection families](benchmarks/evidence/measurements/2026-11-28-collections-post-04/collections_cross_lang.svg)
+
+<details>
+<summary>Earlier v0.4.0 collection timings</summary>
 
 Twelve workloads comparing Squid's three one-symbol storage families — **`#[T]`** (contiguous mutable `Array T`), **`%[T]`** (automatic SoA & split-stream `Packed T`), and **`~[T]`** (reversible generative SIMD-RRB `Seq T` with FocusGap & packed leaves) on `squidc-goose` (`8bf76dff`) + `wtime-aot 0.1.17 --guard-pages` — against bit-exact native **C++20** (`clang++ 23.1.5 -O3 -march=native`: `std::vector`, `std::deque`, manual SoA / split-stream), **Rust** (`rustc 1.96.0-nightly -O`: `Vec`, `VecDeque`, manual SoA / split-stream), and **`imbl::Vector 6.1`** (Rust's persistent RRB-tree). Median of 11 samples (`CLOCK_MONOTONIC`); **12/12 bit-exact checksum parity**.
 
@@ -211,6 +235,8 @@ Twelve workloads comparing Squid's three one-symbol storage families — **`#[T]
 | 12. `packed_sum_cow` (1k× CoW 50k 64B sum) | `74.41 ms` | — | **`748.0 µs`** (#1, `4.7 MiB`) | `80.64 ms` vec (`10.8 MiB`, **108×**) | `78.04 ms` Vec (`9.3 MiB`, **104×**) | `1.52 ms` (**~[] 2.03×**) |
 
 <sub>*C++/Rust manual split-stream & SoA are hand-written multi-vector structures; Squid `%[T]` and `~[T]` generate them automatically from a single type symbol. Squid finishes **#1 fastest overall on 11/12 workloads** (with `front_deque` `~[T]` improved `5.97×` from `37.6 → 6.3 µs`, now beating C++ `std::deque` `8.2 µs` and within `0.1 µs` of Rust `VecDeque` `6.2 µs`), **`%[T]` beats hand-written C++20/Rust manual split-stream (`1.89×–2.03×`) and manual SoA (`4.70×–4.73×`)**, and **`~[T]` sweeps `imbl::Vector` 12/12** (by `1.53×`–`2,341×`).</sub>
+
+</details>
 
 ---
 

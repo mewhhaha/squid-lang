@@ -1,5 +1,9 @@
 # Programming-Language-Benchmarks (PLB): Squid vs Official Go, Rust, C, C++ & Node.js
 
+The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squid was faster on 14 of 15 non-startup Go comparisons, with a 3.33× geometric mean speedup. All 35 official fixtures and all 17 full-input output comparisons passed. The table uses best process CPU time in milliseconds. Other CPU-intensive jobs were active on this host. In the separate seven-run check, Squid led Rust on spectral norm and C on n-body. Both rankings reversed in the full run. [Raw measurements](../evidence/measurements/2026-11-28-plb-post-04/results.json)
+
+### Release baseline and focused runs
+
 Seventeen problems (**17/18** of [Programming-Language-Benchmarks (`hanabi1224/Programming-Language-Benchmarks`)](https://github.com/hanabi1224/Programming-Language-Benchmarks)) — adding pure-Squid **`regex-redux`** on `std/regex`, `U8x16` SIMD `fannkuch-redux`, and zero-rebind `knucleotide` — comparing **Squid** (`squidc-goose` `d2e92c0e` + `wtime-aot 0.1.17` `--guard-pages`, x64 native) directly against **unmodified official PLB Go (`go 1.27.4`), Rust (`rustc 1.96.0-nightly -O -C lto=fat`), C (`clang -O3 -march=native`), C++ (`clang++ -O3 -march=native`), and Node.js (`v26.13.1`, for `secp256k1`)** reference implementations on the same AMD Ryzen 7 7800X3D host.
 
 Every program passes all official PLB `*_out` unittests (**35/35 fixtures**) and produces a **100% identical full-input stdout SHA-256** across every language on the full benchmark inputs.

@@ -1,0 +1,326 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1424 1612" width="1424" height="1612">
+<style>
+  .bg { fill: #fafafa; }
+  .card { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; rx: 10; }
+  .title { font: 700 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+  .sub { font: 400 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #475569; }
+  .ctitle { font: 700 15px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+  .csub { font: 400 11.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #64748b; }
+  .lbl { font: 500 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #1e293b; }
+  .lbl-squid { font: 700 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0d7c66; }
+  .val { font: 600 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+  .val-squid { font: 700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0d7c66; }
+  .badge-bg { fill: #f1f5f9; rx: 6; }
+  .badge-win { fill: #dcfce7; rx: 6; }
+  .badge-txt { font: 600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #334155; }
+  .badge-win-txt { font: 700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #166534; }
+  .track { fill: #f1f5f9; rx: 4; }
+  .leg { font: 500 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #334155; }
+  .foot { font: 400 11.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #64748b; }
+</style>
+<rect class="bg" width="1424" height="1612"/>
+<text class="title" x="32" y="40">Programming-Language-Benchmarks (PLB): Runtime (Squid vs Official Go, Rust, C &amp; C++)</text>
+<text class="sub" x="32" y="64">Single-process CPU time (helloworld: median wall ms) · 100% verified official PLB outputs · AMD Ryzen 7 7800X3D 8-Core Processor · lower is better</text>
+<rect x="32" y="82" width="13" height="13" rx="3" fill="#0d7c66"/>
+<text class="leg" x="51" y="93">Squid</text>
+<rect x="112.5" y="82" width="13" height="13" rx="3" fill="#64748b"/>
+<text class="leg" x="131.5" y="93">C (-O3)</text>
+<rect x="208.0" y="82" width="13" height="13" rx="3" fill="#334155"/>
+<text class="leg" x="227.0" y="93">C++ (-O3)</text>
+<rect x="318.5" y="82" width="13" height="13" rx="3" fill="#c2592c"/>
+<text class="leg" x="337.5" y="93">Rust</text>
+<rect x="391.5" y="82" width="13" height="13" rx="3" fill="#2563eb"/>
+<text class="leg" x="410.5" y="93">Go</text>
+<rect x="449.5" y="82" width="13" height="13" rx="3" fill="#65a30d"/>
+<text class="leg" x="468.5" y="93">Node.js</text>
+<rect class="card" x="32" y="122" width="440" height="224"/>
+<text class="ctitle" x="48" y="148">helloworld</text>
+<text class="csub" x="48" y="166">arg = QwQ (process launch)</text>
+<rect class="badge-win" x="314" y="133" width="144" height="22"/>
+<text class="badge-win-txt" x="386.0" y="148" text-anchor="middle">3.23× faster than Go</text>
+<text class="lbl" x="48" y="198">Rust</text>
+<rect class="track" x="124" y="184" width="242" height="20"/>
+<rect x="124" y="184" width="68.2" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="200.2" y="198">0.81 ms</text>
+<text class="lbl-squid" x="48" y="228">Squid</text>
+<rect class="track" x="124" y="214" width="242" height="20"/>
+<rect x="124" y="214" width="75.0" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="207.0" y="228">0.90 ms</text>
+<text class="lbl" x="48" y="258">C (-O3)</text>
+<rect class="track" x="124" y="244" width="242" height="20"/>
+<rect x="124" y="244" width="90.7" height="20" rx="4" fill="#64748b"/>
+<text class="val" x="222.7" y="258">1.08 ms</text>
+<text class="lbl" x="48" y="288">C++ (-O3)</text>
+<rect class="track" x="124" y="274" width="242" height="20"/>
+<rect x="124" y="274" width="147.0" height="20" rx="4" fill="#334155"/>
+<text class="val" x="279.0" y="288">1.75 ms</text>
+<text class="lbl" x="48" y="318">Go</text>
+<rect class="track" x="124" y="304" width="242" height="20"/>
+<rect x="124" y="304" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="374.0" y="318">2.89 ms</text>
+<rect class="card" x="492" y="122" width="440" height="224"/>
+<text class="ctitle" x="508" y="148">nsieve</text>
+<text class="csub" x="508" y="166">n = 12 (up to 40,960,000)</text>
+<rect class="badge-win" x="774" y="133" width="144" height="22"/>
+<text class="badge-win-txt" x="846.0" y="148" text-anchor="middle">3.51× faster than Go</text>
+<text class="lbl-squid" x="508" y="198">Squid</text>
+<rect class="track" x="584" y="184" width="242" height="20"/>
+<rect x="584" y="184" width="58.8" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="650.8" y="198">84.0 ms</text>
+<text class="lbl" x="508" y="228">C++ (-O3)</text>
+<rect class="track" x="584" y="214" width="242" height="20"/>
+<rect x="584" y="214" width="149.6" height="20" rx="4" fill="#334155"/>
+<text class="val" x="741.6" y="228">213.9 ms</text>
+<text class="lbl" x="508" y="258">Go</text>
+<rect class="track" x="584" y="244" width="242" height="20"/>
+<rect x="584" y="244" width="206.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="798.0" y="258">294.5 ms</text>
+<text class="lbl" x="508" y="288">C (-O3)</text>
+<rect class="track" x="584" y="274" width="242" height="20"/>
+<rect x="584" y="274" width="236.2" height="20" rx="4" fill="#64748b"/>
+<text class="val" x="828.2" y="288">337.7 ms</text>
+<text class="lbl" x="508" y="318">Rust</text>
+<rect class="track" x="584" y="304" width="242" height="20"/>
+<rect x="584" y="304" width="242.0" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="834.0" y="318">346.0 ms</text>
+<rect class="card" x="952" y="122" width="440" height="224"/>
+<text class="ctitle" x="968" y="148">binarytrees</text>
+<text class="csub" x="968" y="166">depth = 18</text>
+<rect class="badge-win" x="1234" y="133" width="144" height="22"/>
+<text class="badge-win-txt" x="1306.0" y="148" text-anchor="middle">9.61× faster than Go</text>
+<text class="lbl-squid" x="968" y="198">Squid</text>
+<rect class="track" x="1044" y="184" width="242" height="20"/>
+<rect x="1044" y="184" width="21.4" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="1073.4" y="198">238.3 ms</text>
+<text class="lbl" x="968" y="228">Go</text>
+<rect class="track" x="1044" y="214" width="242" height="20"/>
+<rect x="1044" y="214" width="205.3" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="1257.3" y="228">2.29 s</text>
+<text class="lbl" x="968" y="258">Rust</text>
+<rect class="track" x="1044" y="244" width="242" height="20"/>
+<rect x="1044" y="244" width="242.0" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="1294.0" y="258">2.70 s</text>
+<rect class="card" x="32" y="366" width="440" height="224"/>
+<text class="ctitle" x="48" y="392">merkletrees</text>
+<text class="csub" x="48" y="410">depth = 17</text>
+<rect class="badge-win" x="314" y="377" width="144" height="22"/>
+<text class="badge-win-txt" x="386.0" y="392" text-anchor="middle">2.47× faster than Go</text>
+<text class="lbl-squid" x="48" y="442">Squid</text>
+<rect class="track" x="124" y="428" width="242" height="20"/>
+<rect x="124" y="428" width="97.9" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="229.9" y="442">647.5 ms</text>
+<text class="lbl" x="48" y="472">Rust</text>
+<rect class="track" x="124" y="458" width="242" height="20"/>
+<rect x="124" y="458" width="191.9" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="323.9" y="472">1.27 s</text>
+<text class="lbl" x="48" y="502">Go</text>
+<rect class="track" x="124" y="488" width="242" height="20"/>
+<rect x="124" y="488" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="374.0" y="502">1.60 s</text>
+<rect class="card" x="492" y="366" width="440" height="224"/>
+<text class="ctitle" x="508" y="392">fannkuch-redux</text>
+<text class="csub" x="508" y="410">n = 11 (39,916,800 perms)</text>
+<rect class="badge-win" x="774" y="377" width="144" height="22"/>
+<text class="badge-win-txt" x="846.0" y="392" text-anchor="middle">1.54× faster than Go</text>
+<text class="lbl" x="508" y="442">C++ (-O3)</text>
+<rect class="track" x="584" y="428" width="242" height="20"/>
+<rect x="584" y="428" width="128.2" height="20" rx="4" fill="#334155"/>
+<text class="val" x="720.2" y="442">1.03 s</text>
+<text class="lbl-squid" x="508" y="472">Squid</text>
+<rect class="track" x="584" y="458" width="242" height="20"/>
+<rect x="584" y="458" width="130.1" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="722.1" y="472">1.05 s</text>
+<text class="lbl" x="508" y="502">Go</text>
+<rect class="track" x="584" y="488" width="242" height="20"/>
+<rect x="584" y="488" width="200.5" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="792.5" y="502">1.62 s</text>
+<text class="lbl" x="508" y="532">Rust</text>
+<rect class="track" x="584" y="518" width="242" height="20"/>
+<rect x="584" y="518" width="242.0" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="834.0" y="532">1.95 s</text>
+<rect class="card" x="952" y="366" width="440" height="224"/>
+<text class="ctitle" x="968" y="392">fasta</text>
+<text class="csub" x="968" y="410">n = 2,500,000 (25.4 MB DNA)</text>
+<rect class="badge-win" x="1234" y="377" width="144" height="22"/>
+<text class="badge-win-txt" x="1306.0" y="392" text-anchor="middle">1.61× faster than Go</text>
+<text class="lbl-squid" x="968" y="442">Squid</text>
+<rect class="track" x="1044" y="428" width="242" height="20"/>
+<rect x="1044" y="428" width="150.3" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="1202.3" y="442">149.5 ms</text>
+<text class="lbl" x="968" y="472">Rust</text>
+<rect class="track" x="1044" y="458" width="242" height="20"/>
+<rect x="1044" y="458" width="162.9" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="1214.9" y="472">161.9 ms</text>
+<text class="lbl" x="968" y="502">Go</text>
+<rect class="track" x="1044" y="488" width="242" height="20"/>
+<rect x="1044" y="488" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="1294.0" y="502">240.6 ms</text>
+<rect class="card" x="32" y="610" width="440" height="224"/>
+<text class="ctitle" x="48" y="636">pidigits</text>
+<text class="csub" x="48" y="654">8,000 digits of pi</text>
+<rect class="badge-win" x="314" y="621" width="144" height="22"/>
+<text class="badge-win-txt" x="386.0" y="636" text-anchor="middle">2.43× faster than Go</text>
+<text class="lbl-squid" x="48" y="686">Squid</text>
+<rect class="track" x="124" y="672" width="242" height="20"/>
+<rect x="124" y="672" width="99.5" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="231.5" y="686">385.1 ms</text>
+<text class="lbl" x="48" y="716">Go</text>
+<rect class="track" x="124" y="702" width="242" height="20"/>
+<rect x="124" y="702" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="374.0" y="716">936.9 ms</text>
+<rect class="card" x="492" y="610" width="440" height="224"/>
+<text class="ctitle" x="508" y="636">lru</text>
+<text class="csub" x="508" y="654">size = 1,000 · 3,000,000 ops</text>
+<rect class="badge-win" x="774" y="621" width="144" height="22"/>
+<text class="badge-win-txt" x="846.0" y="636" text-anchor="middle">3.81× faster than Go</text>
+<text class="lbl-squid" x="508" y="686">Squid</text>
+<rect class="track" x="584" y="672" width="242" height="20"/>
+<rect x="584" y="672" width="63.5" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="655.5" y="686">77.8 ms</text>
+<text class="lbl" x="508" y="716">Go</text>
+<rect class="track" x="584" y="702" width="242" height="20"/>
+<rect x="584" y="702" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="834.0" y="716">296.8 ms</text>
+<rect class="card" x="952" y="610" width="440" height="224"/>
+<text class="ctitle" x="968" y="636">coro-prime-sieve</text>
+<text class="csub" x="968" y="654">first 4,000 primes</text>
+<rect class="badge-win" x="1222" y="621" width="156" height="22"/>
+<text class="badge-win-txt" x="1300.0" y="636" text-anchor="middle">104.70× faster than Go</text>
+<text class="lbl-squid" x="968" y="686">Squid</text>
+<rect class="track" x="1044" y="672" width="242" height="20"/>
+<rect x="1044" y="672" width="4.0" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="1056.0" y="686">11.5 ms</text>
+<text class="lbl" x="968" y="716">Go</text>
+<rect class="track" x="1044" y="702" width="242" height="20"/>
+<rect x="1044" y="702" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="1294.0" y="716">1.20 s</text>
+<rect class="card" x="32" y="854" width="440" height="224"/>
+<text class="ctitle" x="48" y="880">nbody</text>
+<text class="csub" x="48" y="898">5,000,000 steps (F64x2 SIMD)</text>
+<rect class="badge-win" x="314" y="865" width="144" height="22"/>
+<text class="badge-win-txt" x="386.0" y="880" text-anchor="middle">1.17× faster than Go</text>
+<text class="lbl" x="48" y="930">C++ (-O3)</text>
+<rect class="track" x="124" y="916" width="242" height="20"/>
+<rect x="124" y="916" width="106.0" height="20" rx="4" fill="#334155"/>
+<text class="val" x="238.0" y="930">130.7 ms</text>
+<text class="lbl" x="48" y="960">Rust</text>
+<rect class="track" x="124" y="946" width="242" height="20"/>
+<rect x="124" y="946" width="131.4" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="263.4" y="960">162.0 ms</text>
+<text class="lbl" x="48" y="990">C (-O3)</text>
+<rect class="track" x="124" y="976" width="242" height="20"/>
+<rect x="124" y="976" width="182.4" height="20" rx="4" fill="#64748b"/>
+<text class="val" x="314.4" y="990">224.9 ms</text>
+<text class="lbl-squid" x="48" y="1020">Squid</text>
+<rect class="track" x="124" y="1006" width="242" height="20"/>
+<rect x="124" y="1006" width="207.6" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="339.6" y="1020">255.9 ms</text>
+<text class="lbl" x="48" y="1050">Go</text>
+<rect class="track" x="124" y="1036" width="242" height="20"/>
+<rect x="124" y="1036" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="374.0" y="1050">298.4 ms</text>
+<rect class="card" x="492" y="854" width="440" height="224"/>
+<text class="ctitle" x="508" y="880">spectral-norm</text>
+<text class="csub" x="508" y="898">n = 4,000 (F64x2 SIMD)</text>
+<rect class="badge-win" x="774" y="865" width="144" height="22"/>
+<text class="badge-win-txt" x="846.0" y="880" text-anchor="middle">1.77× faster than Go</text>
+<text class="lbl" x="508" y="930">Rust</text>
+<rect class="track" x="584" y="916" width="242" height="20"/>
+<rect x="584" y="916" width="125.4" height="20" rx="4" fill="#c2592c"/>
+<text class="val" x="717.4" y="930">436.8 ms</text>
+<text class="lbl-squid" x="508" y="960">Squid</text>
+<rect class="track" x="584" y="946" width="242" height="20"/>
+<rect x="584" y="946" width="136.4" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="728.4" y="960">474.9 ms</text>
+<text class="lbl" x="508" y="990">C (-O3)</text>
+<rect class="track" x="584" y="976" width="242" height="20"/>
+<rect x="584" y="976" width="189.4" height="20" rx="4" fill="#64748b"/>
+<text class="val" x="781.4" y="990">659.7 ms</text>
+<text class="lbl" x="508" y="1020">Go</text>
+<rect class="track" x="584" y="1006" width="242" height="20"/>
+<rect x="584" y="1006" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="834.0" y="1020">842.8 ms</text>
+<rect class="card" x="952" y="854" width="440" height="224"/>
+<text class="ctitle" x="968" y="880">mandelbrot</text>
+<text class="csub" x="968" y="898">5,000 × 5,000 (4×F64x2 SIMD)</text>
+<rect class="badge-win" x="1234" y="865" width="144" height="22"/>
+<text class="badge-win-txt" x="1306.0" y="880" text-anchor="middle">2.27× faster than Go</text>
+<text class="lbl-squid" x="968" y="930">Squid</text>
+<rect class="track" x="1044" y="916" width="242" height="20"/>
+<rect x="1044" y="916" width="106.4" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="1158.4" y="930">1.26 s</text>
+<text class="lbl" x="968" y="960">Go</text>
+<rect class="track" x="1044" y="946" width="242" height="20"/>
+<rect x="1044" y="946" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="1294.0" y="960">2.87 s</text>
+<rect class="card" x="32" y="1098" width="440" height="224"/>
+<text class="ctitle" x="48" y="1124">json-serde</text>
+<text class="csub" x="48" y="1142">canada.json × 15 (2.2 MiB)</text>
+<rect class="badge-win" x="314" y="1109" width="144" height="22"/>
+<text class="badge-win-txt" x="386.0" y="1124" text-anchor="middle">1.32× faster than Go</text>
+<text class="lbl-squid" x="48" y="1174">Squid</text>
+<rect class="track" x="124" y="1160" width="242" height="20"/>
+<rect x="124" y="1160" width="182.8" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="314.8" y="1174">371.9 ms</text>
+<text class="lbl" x="48" y="1204">Go</text>
+<rect class="track" x="124" y="1190" width="242" height="20"/>
+<rect x="124" y="1190" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="374.0" y="1204">492.2 ms</text>
+<rect class="card" x="492" y="1098" width="440" height="224"/>
+<text class="ctitle" x="508" y="1124">edigits</text>
+<text class="csub" x="508" y="1142">100,000 digits of e (Karatsuba + Newton)</text>
+<rect class="badge-bg" x="826" y="1109" width="92" height="22"/>
+<text class="badge-txt" x="872.0" y="1124" text-anchor="middle">2.79× Go</text>
+<text class="lbl" x="508" y="1174">Go</text>
+<rect class="track" x="584" y="1160" width="242" height="20"/>
+<rect x="584" y="1160" width="86.7" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="678.7" y="1174">29.9 ms</text>
+<text class="lbl-squid" x="508" y="1204">Squid</text>
+<rect class="track" x="584" y="1190" width="242" height="20"/>
+<rect x="584" y="1190" width="242.0" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="834.0" y="1204">83.5 ms</text>
+<rect class="card" x="952" y="1098" width="440" height="224"/>
+<text class="ctitle" x="968" y="1124">knucleotide</text>
+<text class="csub" x="968" y="1142">2.5M DNA (25.4 MB FASTA)</text>
+<rect class="badge-win" x="1234" y="1109" width="144" height="22"/>
+<text class="badge-win-txt" x="1306.0" y="1124" text-anchor="middle">3.88× faster than Go</text>
+<text class="lbl-squid" x="968" y="1174">Squid</text>
+<rect class="track" x="1044" y="1160" width="242" height="20"/>
+<rect x="1044" y="1160" width="62.3" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="1114.3" y="1174">344.9 ms</text>
+<text class="lbl" x="968" y="1204">C (-O3)</text>
+<rect class="track" x="1044" y="1190" width="242" height="20"/>
+<rect x="1044" y="1190" width="82.9" height="20" rx="4" fill="#64748b"/>
+<text class="val" x="1134.9" y="1204">458.7 ms</text>
+<text class="lbl" x="968" y="1234">Go</text>
+<rect class="track" x="1044" y="1220" width="242" height="20"/>
+<rect x="1044" y="1220" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="1294.0" y="1234">1.34 s</text>
+<rect class="card" x="32" y="1342" width="440" height="224"/>
+<text class="ctitle" x="48" y="1368">secp256k1</text>
+<text class="csub" x="48" y="1386">2,000× 256-bit EC mul (GLV 4×U64)</text>
+<rect class="badge-win" x="295" y="1353" width="163" height="22"/>
+<text class="badge-win-txt" x="376.5" y="1368" text-anchor="middle">11.53× faster than Node</text>
+<text class="lbl-squid" x="48" y="1418">Squid</text>
+<rect class="track" x="124" y="1404" width="242" height="20"/>
+<rect x="124" y="1404" width="21.0" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="153.0" y="1418">208.7 ms</text>
+<text class="lbl" x="48" y="1448">Node.js</text>
+<rect class="track" x="124" y="1434" width="242" height="20"/>
+<rect x="124" y="1434" width="242.0" height="20" rx="4" fill="#65a30d"/>
+<text class="val" x="374.0" y="1448">2.41 s</text>
+<rect class="card" x="492" y="1342" width="440" height="224"/>
+<text class="ctitle" x="508" y="1368">regex-redux</text>
+<text class="csub" x="508" y="1386">2.5M DNA (std/regex DFA + SIMD)</text>
+<rect class="badge-win" x="768" y="1353" width="150" height="22"/>
+<text class="badge-win-txt" x="843.0" y="1368" text-anchor="middle">39.11× faster than Go</text>
+<text class="lbl-squid" x="508" y="1418">Squid</text>
+<rect class="track" x="584" y="1404" width="242" height="20"/>
+<rect x="584" y="1404" width="6.2" height="20" rx="4" fill="#0d7c66"/>
+<text class="val-squid" x="598.2" y="1418">471.2 ms</text>
+<text class="lbl" x="508" y="1448">Go</text>
+<rect class="track" x="584" y="1434" width="242" height="20"/>
+<rect x="584" y="1434" width="242.0" height="20" rx="4" fill="#2563eb"/>
+<text class="val" x="834.0" y="1448">18.43 s</text>
+<text class="foot" x="32" y="1596">Sorted fastest → slowest per problem. Official unmodified PLB Go, Rust, C, and C++ sources run single-threaded (GOMAXPROCS=1, OMP_NUM_THREADS=1).</text>
+</svg>

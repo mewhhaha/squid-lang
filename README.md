@@ -18,7 +18,7 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Squid benchmark results. Across 16 benchmarks, Squid takes 1.07× the runtime and uses 0.87× the peak memory of expert C++. On 17/18 PLB problems (15 Go comparisons) it is 2.54× faster than Go. A cold native build takes 28 ms, 8.2× faster than clang++.](benchmarks/readme-overview.svg)
+![Squid benchmark results. Across 16 benchmarks, Squid takes 1.07× the runtime and uses 0.87× the peak memory of expert C++. On 17/18 PLB problems (15 Go comparisons) it is 3.33× faster than Go. A cold native build takes 28 ms, 8.2× faster than clang++.](benchmarks/readme-overview.svg)
 
 <sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot 0.1.17</code> AOT-compiled Wasm · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
 
@@ -237,15 +237,15 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 | `sum` (16-suite) | 44.1 ms | C++ exp 48.5 ms · Rust 50.1 ms | **#1 overall · 1.10× vs C++ exp** |
 | `bintrees` (16-suite) | 65.0 ms | C++ exp 82.7 ms · Rust exp 74.0 ms | **1.27× vs C++ exp · 1.14× vs Rust exp** |
 | Ink ECS vs Bevy 0.20.1 | 0.230 ms direct · 0.295 ms query | Bevy native 1.246 ms | **5.42× direct · 4.22× query (wins 4/5)** |
-| PLB `binarytrees` | 178.0 ms | Go 1.65 s · Rust 1.91 s | **#1 overall · 9.26× vs Go · 10.7× vs Rust** |
-| PLB `fannkuch-redux` | 984.7 ms | C++ 1.00 s · Go 1.46 s · Rust 1.63 s | **#1 overall · beats C++ SSE** |
-| PLB `knucleotide` | 262.8 ms | C 372.2 ms · Go 1.01 s | **#1 overall · 1.42× vs C · 3.83× vs Go** |
-| PLB `regex-redux` | 353.9 ms · 103.8 MiB | Go 12.62 s · 149.2 MiB | **35.7× vs Go · 1.44× less RAM** |
-| PLB `secp256k1` | 161.8 ms · 3.9 MiB | Node.js 1.41 s · 62.4 MiB | **8.71× faster · 16.0× less RAM** |
-| PLB `merkletrees` | 427.8 ms · 17.9 MiB | Rust 812.0 ms · 34.1 MiB | **#1 speed & lowest RSS** |
-| `#[T]` / `%[T]` / `~[T]` | 45.2 µs scan · 667 µs SoA · 289 µs sum · 6.3 µs deque | C++ `vector` 51.5 µs · SoA 3.14 ms · split 546 µs · `deque` 8.2 µs | **#1 on 11/12 · sweeps `imbl` 12/12** |
+| PLB `binarytrees` | 238.3 ms | Go 2.29 s · Rust 2.70 s | Fastest measured |
+| PLB `fannkuch-redux` | 1.05 s | C++ 1.03 s · Go 1.62 s · Rust 1.95 s | C++ leads |
+| PLB `knucleotide` | 344.9 ms | C 458.7 ms · Go 1.34 s | Fastest measured |
+| PLB `regex-redux` | 471.2 ms | Go 18.43 s | Fastest measured |
+| PLB `secp256k1` | 208.7 ms | Node.js 2.41 s | Fastest measured |
+| PLB `merkletrees` | 647.5 ms | Rust 1.27 s · Go 1.60 s | Fastest measured |
+| `#[T]` / `%[T]` / `~[T]` | 287.9 µs sequence indexing · 955.2 µs packed field scan | Rust `Vec` 344.9 µs · Rust manual SoA 4.48 ms | Fastest collection on 11/12 workloads |
 
-Where Squid trails: Goose leads the 16-suite geomean at `0.89×`, and on PLB Squid trails Go's assembly `math/big` on `pidigits` / `edigits` and C++/Rust on `nbody` (`235.6 ms` vs C++ `131.8 ms`).
+On the separate 16-workload suite, Goose took 0.89× expert C++ runtime and Squid took 1.07×. The post-0.4 PLB run put Squid ahead of Go on 14/15 non-startup workloads. Go retained the lead on `edigits` (29.9 ms versus Squid at 83.5 ms). C++ and Rust retained the lead on `nbody`. [Full measurements](benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
 
 | Iteration speed | Time |
 |---|---:|
@@ -258,13 +258,13 @@ Where Squid trails: Goose leads the 16-suite geomean at `0.89×`, and on PLB Squ
 <details>
 <summary>PLB runtime chart (17/18 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-28-plb-17/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 17 problems for Squid, Go, Rust, C, C++, and Node.js">
+<img src="benchmarks/evidence/measurements/2026-11-28-plb-post-04/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 17 problems for Squid, Go, Rust, C, C++, and Node.js">
 </details>
 
 <details>
 <summary>Collection families chart (Squid <code>#[T]</code> / <code>%[T]</code> / <code>~[T]</code> vs C++20, Rust &amp; <code>imbl::Vector</code>)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-28-collections/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
+<img src="benchmarks/evidence/measurements/2026-11-28-collections-post-04/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
 </details>
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.
