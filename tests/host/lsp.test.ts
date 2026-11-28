@@ -597,3 +597,23 @@ Deno.test("LSP suppresses spurious no_entry on library modules while reporting r
     await Deno.remove(directory, { recursive: true });
   }
 });
+
+Deno.test("LSP strips leading $ from constructor filterText while keeping $ in textEdit", async () => {
+  const item = await setup();
+  try {
+    const source =
+      "type Flag is data = $Ready | $Waiting\nconst pick = func (): Flag => return Re";
+    await item.open(source, 1);
+    await item.complete(1, 39, 10);
+    const rows = await item.output.messages();
+    ok(rows[0].result, JSON.stringify(rows));
+    const ready = rows[0].result.items.find((
+      entry: { label: string },
+    ) => entry.label === "Ready");
+    ok(ready, JSON.stringify(rows[0].result.items));
+    equal(ready.textEdit.newText, "$Ready");
+    equal(ready.filterText, "Ready");
+  } finally {
+    await item.cleanup();
+  }
+});

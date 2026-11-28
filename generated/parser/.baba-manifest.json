@@ -21,7 +21,7 @@
       "kind": "source"
     },
     "wasm/parser.plan": {
-      "hash": "852c176807e893af3f838dbb8271bc178f66caff34016f87b5870f94799db43f",
+      "hash": "250d9e3628f7d47b1836033b50f451029d06bef5d6e77e303e46cb5f3be4041e",
       "ownership": "generated",
       "encoding": "binary",
       "kind": "binary"
@@ -33,7 +33,7 @@
       "kind": "binary"
     },
     "wasm/syntax.ts": {
-      "hash": "0bb792249311225c2fed791335ffb3596ba638a639f62bba6c749ec362072831",
+      "hash": "d1916f088dac7717806a875c3293b6fed7bab5480a24a7b7d5c9885db53fbf16",
       "ownership": "generated",
       "encoding": "utf-8",
       "kind": "source"

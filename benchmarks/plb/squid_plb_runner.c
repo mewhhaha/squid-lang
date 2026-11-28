@@ -188,6 +188,31 @@ int main(int argc, char **argv) {
         memcpy(&blen, mem + (uint32_t)out, 4);
         if (blen > 0) fwrite(mem + (uint32_t)out + 4, 1, blen, stdout);
         if (squid_finish) { int32_t fin = 0; squid_finish(h, &fin, &trap); }
+    } else if (strcmp(mode, "file") == 0) {
+        const char *path = argc >= 4 ? argv[3] : "";
+        FILE *fp = fopen(path, "rb");
+        if (!fp) { fprintf(stderr, "cannot open %s\n", path); squid_drop(h); return 2; }
+        fseek(fp, 0, SEEK_END);
+        long fsz = ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        if (fsz < 0) fsz = 0;
+        uint32_t total = (uint32_t)fsz;
+        uint8_t *buf = (uint8_t *)malloc(total > 0 ? total : 1);
+        if (fsz > 0 && fread(buf, 1, (size_t)fsz, fp) != (size_t)fsz) {
+            fprintf(stderr, "short read\n"); fclose(fp); free(buf); squid_drop(h); return 2;
+        }
+        fclose(fp);
+        uint64_t inp = upload_u8_array(h, squid_call, squid_mem, trap_msg, buf, total);
+        free(buf);
+        uint64_t out = 0;
+        int32_t rc = squid_call(h, (const uint8_t *)"bench", 5, inp, &out, &trap);
+        if (rc != 0) { print_trap(trap_msg, trap); squid_drop(h); return 4; }
+        uint8_t *mem = NULL; size_t mlen = 0;
+        squid_mem(h, &mem, &mlen);
+        uint32_t blen = 0;
+        memcpy(&blen, mem + (uint32_t)out, 4);
+        if (blen > 0) fwrite(mem + (uint32_t)out + 4, 1, blen, stdout);
+        if (squid_finish) { int32_t fin = 0; squid_finish(h, &fin, &trap); }
     } else {
         uint32_t args[4] = {0, 0, 0, 0};
         uint32_t nargs = 0;

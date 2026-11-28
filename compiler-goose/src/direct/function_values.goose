@@ -939,12 +939,23 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                     }
                 }
             }
+        } else if machine == squid_check_core::Op.shift_left {
+            // `1u32 << k` in Wasm (`i32.shl`) always produces a nonzero power of two (`0 < result`).
+            let lc, lk = u32OperandConstant(g, f, n.a, left);
+            if lk && lc.value == 1 {
+                useConstU32(lc);
+                recordCheckedBound(f, 0xfffffffe, w(g, popped, 0));
+            }
         } else if machine == squid_check_core::Op.sub {
             let rc, rk = u32OperandConstant(g, f, n.b, right);
             if rk && left.len == 1 {
                 let ll = w(g, left, 0);
                 if rc.value == 1 {
                     recordCheckedSub1(f, w(g, popped, 0), ll);
+                    if findCheckedBound(f, 0xfffffffe, ll) >= 0 {
+                        useConstU32(rc);
+                        recordCheckedBound(f, w(g, popped, 0), ll);
+                    }
                 }
                 if f.checked_simd_len > 0 && rc.value >= 1 && rc.value <= 16 {
                     let prev = findCheckedAdd(f, ll);
@@ -1479,6 +1490,27 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
 
 recursive fn logical(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
+    var branchless = false;
+    {
+        let m .= g.units[f.unit - 1];
+        branchless = isPureBranchlessLogicalRhs(g, f, m, n.b);
+    }
+    if branchless {
+        let result, error = fresh(g, f, squid_direct_types::boolean, id);
+        if error != squid_direct_types::Error.none { return result, error; }
+        let left, lerr = expr(g, f, n.a);
+        if lerr != squid_direct_types::Error.none { return left, lerr; }
+        if left.ty == squid_direct_types::never { return left, squid_direct_types::Error.none; }
+        let right, rerr = expr(g, f, n.b);
+        if rerr != squid_direct_types::Error.none { return right, rerr; }
+        if right.ty == squid_direct_types::never { return right, squid_direct_types::Error.none; }
+        push(g, left);
+        push(g, right);
+        if n.op == squid_check_core::Op.and_ { op(g, OP_i32_and); }
+        else { op(g, OP_i32_or); }
+        lset(g, w(g, result, 0));
+        return result, squid_direct_types::Error.none;
+    }
     let result, error = fresh(g, f, squid_direct_types::boolean, id);
     if error != squid_direct_types::Error.none { return result, error; }
     let left, error = expr(g, f, n.a);

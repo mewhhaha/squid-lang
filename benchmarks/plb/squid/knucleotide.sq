@@ -1,0 +1,256 @@
+// PLB k-nucleotide: 2-bit DNA sequence extraction (>THREE), flat direct tables
+// for 1/2/3/4/6-mers, and single-array packed U64 open-addressing hash tables
+// (key in low 36 bits, count in upper 28 bits) for 12-mers and 18-mers.
+
+const BASE_CH: #[U8] = b"ACTG" // (ch >> 1) & 3: A=0, C=1, T=2, G=3
+
+func push_u32_dec (out: own #[U8]) -> (v: U32): #[U8] =>
+  if v == 0:
+    return out.push '0'
+  let digs = @array.fill 10 0u8
+  let n: U32 = 0
+  let x = v
+  for ever:
+    if x == 0:
+      break
+    digs[n] := (48 + (x % 10)).to_u8
+    n := self + 1
+    x := self / 10
+  for ever:
+    if n == 0:
+      break
+    n := self - 1
+    out := self.push digs[n]
+  return out
+
+func push_pct_3 (out: own #[U8]) -> (count: U32) -> (total: U32): #[U8] =>
+  let scaled = F64.to_u64 (100000.0f64 * count.to_f64 / total.to_f64 + 0.5f64)
+  let whole = (scaled / 1000u64).to_u32
+  let frac = (scaled % 1000u64).to_u32
+  out := push_u32_dec self whole
+  out := self.push '.'
+  out := self.push (48 + (frac / 100)).to_u8
+  out := self.push (48 + ((frac / 10) % 10)).to_u8
+  out := self.push (48 + (frac % 10)).to_u8
+  return out
+
+func push_bytes (out: own #[U8]) -> (s: #[U8]): #[U8] =>
+  for i in 0 .. s.length:
+    out := self.push s[i]
+  return out
+
+func encode_target (s: #[U8]): U64 =>
+  let k: U64 = 0u64
+  for i in 0 .. s.length:
+    k := (self << 2u64) | ((s[i].to_u64 >> 1u64) & 3u64)
+  return k
+
+// Extract >THREE DNA sequence as 2-bit codes (A=0, C=1, T=2, G=3).
+// Returns (seq_buf, logical_len) without a second full-sequence copy.
+func extract_three (inp: #[U8]): (#[U8], U32) =>
+  let n = inp.length
+  let pos: U32 = 0
+  for ever:
+    if pos + 6 > n:
+      break
+    if inp[pos] == '>' and inp[pos + 1] == 'T' and inp[pos + 2] == 'H' and inp[pos + 3] == 'R' and inp[pos + 4] == 'E' and inp[pos + 5] == 'E':
+      for ever:
+        if pos >= n:
+          break
+        let ch = inp[pos]
+        pos := self + 1
+        if ch == '\n':
+          break
+      break
+    for ever:
+      if pos >= n:
+        break
+      let ch = inp[pos]
+      pos := self + 1
+      if ch == '\n':
+        break
+  let rem = if pos < n then n - pos else 0
+  let seq = @array.fill rem 0u8
+  let slen: U32 = 0
+  for ever:
+    if pos >= n:
+      break
+    let ch = inp[pos]
+    pos := self + 1
+    if ch == '>':
+      break
+    if ch > '\r':
+      seq[slen] := (ch >> 1u8) & 3u8
+      slen := self + 1
+  return (seq, slen)
+
+// Single-pass count for all small flat tables (k = 1, 2, 3, 4, 6) simultaneously
+// in L1 cache (total 4,436 U32 counters = 17.3 KiB).
+func count_small_all (seq: #[U8]) -> (n: U32): (#[U32], #[U32], #[U32], #[U32], #[U32]) =>
+  let t1 = @array.fill 4 0
+  let t2 = @array.fill 16 0
+  let t3 = @array.fill 64 0
+  let t4 = @array.fill 256 0
+  let t6 = @array.fill 4096 0
+  let code: U32 = 0
+  for i in 0 .. n:
+    let b = seq[i].to_u32
+    code := ((self << 2) | b) & 4095
+    t1[b] := t1[b] + 1
+    if i >= 1:
+      let c2 = code & 15
+      t2[c2] := t2[c2] + 1
+    if i >= 2:
+      let c3 = code & 63
+      t3[c3] := t3[c3] + 1
+    if i >= 3:
+      let c4 = code & 255
+      t4[c4] := t4[c4] + 1
+    if i >= 5:
+      t6[code] := t6[code] + 1
+  return (t1, t2, t3, t4, t6)
+
+func grow_u64_table (old: #[U64]) -> (new_bits: U32): #[U64] =>
+  let ncap = 1 << new_bits
+  let nmask = ncap - 1
+  let tbl = @array.fill ncap 0u64
+  let key_mask: U64 = 0x0000_000f_ffff_ffffu64
+  for i in 0 .. old.length:
+    let entry = old[i]
+    if entry != 0u64:
+      let key = entry & key_mask
+      let h = ((key ^ (key >> 17u64) ^ (key >> 7u64)).to_u32) & nmask
+      for ever:
+        if tbl[h] == 0u64:
+          tbl[h] := entry
+          break
+        h := (self + 1) & nmask
+  return tbl
+
+// Open-addressing hash table packing (count << 36) | key into a reusable #[U64].
+// Works for any k <= 18 (36-bit key, 28-bit count >= 1; 0u64 = empty slot).
+func count_hash_reuse (tbl: own #[U64]) -> (bits_in: U32) -> (seq: #[U8]) -> (n: U32) -> (k: U32) -> (target: U64): (#[U64], U32, U32) =>
+  if n < k:
+    return (tbl, bits_in, 0)
+  let bits = bits_in
+  let cap = 1 << bits
+  let mask = cap - 1
+  let limit = (cap * 3) >> 2
+  let used: U32 = 0
+  let k_mask: U64 = (1u64 << (k << 1).to_u64) - 1u64
+  let key_mask: U64 = 0x0000_000f_ffff_ffffu64
+  let inc: U64 = 1u64 << 36u64
+  let code: U64 = 0u64
+  for i in 0 .. (k - 1):
+    code := (self << 2u64) | seq[i].to_u64
+  for i in (k - 1) .. n:
+    code := ((self << 2u64) & k_mask) | seq[i].to_u64
+    let h = ((code ^ (code >> 17u64) ^ (code >> 7u64)).to_u32) & mask
+    for ever:
+      let slot = tbl[h]
+      if slot == 0u64:
+        tbl[h] := inc | code
+        used := self + 1
+        if used >= limit:
+          bits := self + 1
+          tbl := grow_u64_table self bits
+          cap := 1 << bits
+          mask := cap - 1
+          limit := (cap * 3) >> 2
+        break
+      if (slot & key_mask) == code:
+        tbl[h] := slot + inc
+        break
+      h := (self + 1) & mask
+  let h = ((target ^ (target >> 17u64) ^ (target >> 7u64)).to_u32) & mask
+  let res: U32 = 0
+  for ever:
+    let slot = tbl[h]
+    if slot == 0u64:
+      break
+    if (slot & key_mask) == target:
+      res := (slot >> 36u64).to_u32
+      break
+    h := (self + 1) & mask
+  return (tbl, bits, res)
+
+func push_freq_table (out: own #[U8]) -> (tbl: #[U32]) -> (k: U32) -> (total: U32): #[U8] =>
+  let m = tbl.length
+  let keys = @array.fill m 0
+  let vals = @array.fill m 0
+  for i in 0 .. m:
+    keys[i] := i
+    vals[i] := tbl[i]
+  // Insertion sort descending by count, tie-break ascending alphabetically.
+  // Note: BASE_CH = "ACTG", alphabetical order is A(0) < C(1) < G(3) < T(2).
+  for i in 1 .. m:
+    let kv = keys[i]
+    let vv = vals[i]
+    let j = i
+    for ever:
+      if j == 0:
+        break
+      let pv = vals[j - 1]
+      let pk = keys[j - 1]
+      let swap = false
+      if pv < vv:
+        swap := true
+      else:
+        if pv == vv:
+          // Compare decoded strings alphabetically
+          let sh = (k - 1) << 1
+          let cmp_less = false
+          for step in 0 .. k:
+            let c1 = BASE_CH[(kv >> (sh - (step << 1))) & 3]
+            let c2 = BASE_CH[(pk >> (sh - (step << 1))) & 3]
+            if c1 != c2:
+              cmp_less := c1 < c2
+              break
+          swap := cmp_less
+      if not swap:
+        break
+      keys[j] := pk
+      vals[j] := pv
+      j := self - 1
+    keys[j] := kv
+    vals[j] := vv
+  for i in 0 .. m:
+    let kv = keys[i]
+    let sh = (k - 1) << 1
+    for step in 0 .. k:
+      out := self.push BASE_CH[(kv >> (sh - (step << 1))) & 3]
+    out := self.push ' '
+    out := push_pct_3 self vals[i] total
+    out := self.push '\n'
+  return out
+
+func push_count_line (out: own #[U8]) -> (cnt: U32) -> (label: #[U8]): #[U8] =>
+  out := push_u32_dec self cnt
+  out := self.push '\t'
+  out := push_bytes self label
+  out := self.push '\n'
+  return out
+
+io bench (inp: #[U8]): #[U8] =>
+  let (seq, n) = extract_three inp
+  let (t1, t2, t3, t4, t6) = count_small_all seq n
+  let bits: U32 = 16
+  if n > 100000:
+    bits := 18
+  let tbl = @array.fill (1 << bits) 0u64
+  let (tbl1, bits1, c12) = count_hash_reuse tbl bits seq n 12 (encode_target b"GGTATTTTAATT")
+  for i in 0 .. tbl1.length:
+    tbl1[i] := 0u64
+  let (_, _, c18) = count_hash_reuse tbl1 bits1 seq n 18 (encode_target b"GGTATTTTAATTTATAGT")
+
+  let out: #[U8] = #[]
+  out := push_freq_table self t1 1 n
+  out := self.push '\n'
+  out := push_freq_table self t2 2 (if n > 0 then n - 1 else 0)
+  out := self.push '\n'
+  out := push_count_line self t3[(encode_target b"GGT").to_u32] b"GGT"
+  out := push_count_line self t4[(encode_target b"GGTA").to_u32] b"GGTA"
+  out := push_count_line self t6[(encode_target b"GGTATT").to_u32] b"GGTATT"
+  out := push_count_line self c12 b"GGTATTTTAATT"
+  out := push_count_line self c18 b"GGTATTTTAATTTATAGT"
+  return out

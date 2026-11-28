@@ -305,3 +305,80 @@ Deno.test("completion bounds asset parser failure messages at a UTF-8 boundary",
     await Deno.remove(directory, { recursive: true });
   }
 });
+
+Deno.test("completion handles bare and prefixed $ constructors and current builtin types", async () => {
+  const directory = await Deno.makeTempDir();
+  const entry = directory + "/main.sq";
+  await Deno.writeTextFile(entry, "io const answer: U32 = 0\n");
+  const compiler = await createZigProjectCompiler({
+    executable,
+    entry,
+    prelude: new URL("../../std/prelude.sq", import.meta.url),
+  });
+  try {
+    let snapshot = 0;
+    const query = async (marked: string) => {
+      const at = marked.indexOf("<cursor>");
+      const text = marked.replace("<cursor>", "");
+      return await compiler.complete({
+        filename: entry,
+        position: encoder.encode(marked.slice(0, at)).length,
+        snapshot: ++snapshot,
+        sources: { [entry]: text },
+      });
+    };
+    const bareDollar = await query(
+      "type Color is data = $Red | $Blue\nconst pick = func (): Color => return $<cursor>\n",
+    );
+    ok(bareDollar.success, JSON.stringify(bareDollar));
+    const bareNames = bareDollar.items.map((item) => item.insertText);
+    ok(bareNames.includes("Red"), JSON.stringify(bareNames));
+    ok(bareNames.includes("Blue"), JSON.stringify(bareNames));
+    ok(
+      bareDollar.items.every((item) => item.kind === "constructor"),
+      JSON.stringify(bareDollar.items),
+    );
+
+    const prefixedDollar = await query(
+      "type Color is data = $Red | $Blue\nconst pick = func (): Color => return $Re<cursor>\n",
+    );
+    ok(prefixedDollar.success, JSON.stringify(prefixedDollar));
+    equal(
+      prefixedDollar.items.map((item) => [item.insertText, item.kind]),
+      [["Red", "constructor"]],
+    );
+
+    const uTypes = await query(
+      "const wide = func (x: U<cursor>): U32 => return 0\n",
+    );
+    ok(uTypes.success, JSON.stringify(uTypes));
+    const uLabels = uTypes.items.map((item) => item.label);
+    for (const name of ["U8", "U32", "U64", "Unit"]) {
+      ok(
+        uLabels.includes(name),
+        `missing ${name} in ${JSON.stringify(uLabels)}`,
+      );
+    }
+
+    const pTypes = await query(
+      "const packed = func (x: P<cursor>): U32 => return 0\n",
+    );
+    ok(pTypes.success, JSON.stringify(pTypes));
+    ok(
+      pTypes.items.some((item) => item.label === "Packed"),
+      JSON.stringify(pTypes.items),
+    );
+
+    const lTypes = await query(
+      "const retired = func (x: L<cursor>): U32 => return 0\n",
+    );
+    ok(lTypes.success, JSON.stringify(lTypes));
+    ok(
+      !lTypes.items.some((item) => item.label === "List"),
+      `retired List leaked into ${JSON.stringify(lTypes.items)}`,
+    );
+  } finally {
+    await compiler.dispose();
+    await Deno.remove(directory, { recursive: true });
+  }
+});

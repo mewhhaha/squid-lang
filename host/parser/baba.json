@@ -202,6 +202,12 @@
         }
       },
       {
+        "rule": "owned_parameter",
+        "boundary": {
+          "kind": "root"
+        }
+      },
+      {
         "rule": "typed_parameter",
         "boundary": {
           "kind": "root"

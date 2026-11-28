@@ -808,6 +808,9 @@ fn popCheckedArrays(f: Fn&, max_depth: u32) {
     while f.checked_elems_len > 0 && f.checked_elems[f.checked_elems_len - 1].depth > max_depth {
         f.checked_elems_len -= 1;
     }
+    while f.checked_field_vals_len > 0 && f.checked_field_vals[f.checked_field_vals_len - 1].depth > max_depth {
+        f.checked_field_vals_len -= 1;
+    }
     while f.checked_bounds_len > 0 && f.checked_bounds[f.checked_bounds_len - 1].depth > max_depth {
         f.checked_bounds_len -= 1;
     }

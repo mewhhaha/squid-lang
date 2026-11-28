@@ -1269,11 +1269,19 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
         },
         array_op => {
             let aop = m.arrayOperation(id);
+            let ch = m.children(id);
             match aop {
                 get, length, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2 => {},
+                fill => {
+                    if ch.len != 2 { return false; }
+                    match m.types.node(m.typeOf(ch[1])).tag {
+                        unit, boolean, unsigned8, unsigned32, signed32, unsigned64, signed64, floating32, floating64 => {},
+                        _ => { return false; },
+                    }
+                },
                 _ => { return false; },
             }
-            for ch in m.children(id) { if !bodyOnlyUsesWorkerMOps(m, ch, budget) { return false; } }
+            for c in ch { if !bodyOnlyUsesWorkerMOps(m, c, budget) { return false; } }
             return true;
         },
         update => {
@@ -1306,13 +1314,14 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
     }
 }
 
-// True when `target` is guaranteed to be inlined by `inlineSmall` (even at nested
-// inline depth or under `--tail-calls`), is monomorphic with zero obligations, and
-// only performs WorkerR/WorkerM-compatible array operations.
+// True when `target` is guaranteed to be inlined by `inlineSmall` at worker
+// body depth 0 (including under `--tail-calls`), is monomorphic with zero
+// obligations, returns an unboxed non-function concrete type, and only
+// performs WorkerR/WorkerM-compatible array operations.
 fn canInlineWorkerHelper(g: Generator&, target: BindingRef, arg_count: i64) -> bool {
     if !g.hasUnit(target.unit) || arg_count > 16 { return false; }
     if requiresEvidence(g, target) { return false; }
-    if !canInlineTarget(g, target, 2) { return false; }
+    if !canInlineTarget(g, target, 0) { return false; }
     let tm .= g.units[target.unit - 1];
     let tbody .= tm.body(target.binding);
     if !tbody || !tbody.is_function || tbody.exported { return false; }
@@ -1322,6 +1331,19 @@ fn canInlineWorkerHelper(g: Generator&, target: BindingRef, arg_count: i64) -> b
         var cbud: i64 = 64;
         if bodyContainsCall(tm, tbody.root, cbud) { return false; }
     }
+    let fn_ty, ferr = g.types.lower(tm, tm.binding(target.binding).ty, Env {});
+    if ferr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+    var ret_ty = fn_ty;
+    for _ in 0..arg_count {
+        if tagOf(g, ret_ty) != squid_direct_types::Tag.function { return false; }
+        ret_ty = g.types.node(ret_ty).b;
+    }
+    if !g.types.concrete(fn_ty, 0) || !g.types.concrete(ret_ty, 0) { return false; }
+    let rtag = tagOf(g, ret_ty);
+    if rtag == squid_direct_types::Tag.never || rtag == squid_direct_types::Tag.function { return false; }
+    let boxed_ret, berr = g.types.boxed(ret_ty);
+    if berr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+    if boxed_ret && !canInlineTarget(g, target, 2) { return false; }
     var wbud: i64 = 256;
     return bodyOnlyUsesWorkerMOps(tm, tbody.root, wbud);
 }
@@ -1704,7 +1726,11 @@ recursive fn scanSccParamAliases(
             }
         },
         return_ => {
-            if n.a == 0 { return; }
+            if n.a == 0 {
+                if ret_pos == -2 { ret_pos = -4; }
+                else if ret_pos != -4 { ret_pos = -3; escaped = true; }
+                return;
+            }
             let rn = m.node(n.a);
             if rn.tag == squid_check_core::Tag.suite || rn.tag == squid_check_core::Tag.block_ {
                 scanSccParamAliases(g, m, spec, pi, pty, own_param, n.a, same, same_len, changed, written, resized, escaped, ret_pos, budget);
@@ -1731,6 +1757,8 @@ recursive fn scanSccParamAliases(
                     else if ret_pos != hit { ret_pos = -3; escaped = true; }
                     return;
                 }
+                if ret_pos == -2 { ret_pos = -4; }
+                else if ret_pos != -4 { ret_pos = -3; escaped = true; }
                 return;
             }
             // Tail call to an SCC member preserves ret_pos!
@@ -1744,6 +1772,10 @@ recursive fn scanSccParamAliases(
                     }
                     return;
                 }
+            }
+            if m.types.node(m.typeOf(n.a)).tag != squid_check_types::Tag.never {
+                if ret_pos == -2 { ret_pos = -4; }
+                else if ret_pos != -4 { ret_pos = -3; escaped = true; }
             }
             scanSccParamAliases(g, m, spec, pi, pty, own_param, n.a, same, same_len, changed, written, resized, escaped, ret_pos, budget);
         },
@@ -2039,12 +2071,17 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> squid_direct_emit::WorkerSpec, bo
             var same: u32[64] = [0; 64];
             var same_len: i64 = 0;
             addBindingSet(same, same_len, sp);
+            let prev_ret_pos = ret_pos;
+            var sb_ret_pos = prev_ret_pos;
             for iter in 0..6 {
                 var changed = false;
                 var bud: i64 = 2048;
-                scanSccParamAliases(g, m, spec, pi, pty, own_param, sb_body.root, same, same_len, changed, written, resized, escaped, ret_pos, bud);
-                if escaped || !changed { break; }
+                sb_ret_pos = prev_ret_pos;
+                escaped = false;
+                scanSccParamAliases(g, m, spec, pi, pty, own_param, sb_body.root, same, same_len, changed, written, resized, escaped, sb_ret_pos, bud);
+                if !changed { break; }
             }
+            ret_pos = sb_ret_pos;
             if !escaped {
                 var vbud: i64 = 1024;
                 if !verifySccParamLoopCarries(m, sb_body.root, same, same_len, vbud) { escaped = true; }
@@ -2052,7 +2089,7 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> squid_direct_emit::WorkerSpec, bo
             if escaped { break; }
         }
         if escaped { continue; }
-        if !written && !resized && ret_pos == -2 {
+        if !written && !resized && (ret_pos == -2 || ret_pos == -4) {
             spec.param_modes[pi] = 1; // Mode R read-only
             any_mode = true;
         } else if own_all && (ret_pos == -1 || ret_pos >= 0) && chosen_drop == 0xff {

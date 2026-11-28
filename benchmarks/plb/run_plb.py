@@ -15,11 +15,13 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -171,6 +173,39 @@ PROBLEMS = [
         "refs": {"go": "1.go"},
         "reps": 3,
     },
+    {
+        "name": "edigits",
+        "squid_file": "edigits.sq",
+        "squid_mode": "u8",
+        "unittests": [(["227"], "227_out"), (["1000"], "1000_out")],
+        "bench_args": ["100000"],
+        "bench_label": "100,000 digits of e (Karatsuba + Newton)",
+        "refs": {"go": "1.go"},
+        "reps": 3,
+    },
+    {
+        "name": "knucleotide",
+        "squid_file": "knucleotide.sq",
+        "squid_mode": "file",
+        "squid_flags": ["--transport-mb", "32"],
+        "unzip_data": "in.zip",
+        "use_work_data_cwd": True,
+        "unittests": [(["25000_in"], "25000_out"), (["250000_in"], "250000_out")],
+        "bench_args": ["2500000_in"],
+        "bench_label": "2.5M DNA (25.4 MB FASTA)",
+        "refs": {"go": "7.go", "c": "1.c"},
+        "reps": 3,
+    },
+    {
+        "name": "secp256k1",
+        "squid_file": "secp256k1.sq",
+        "squid_mode": "u8",
+        "unittests": [(["1"], "1_out"), (["10"], "10_out"), (["100"], "100_out")],
+        "bench_args": ["2000"],
+        "bench_label": "2,000× 256-bit EC mul (GLV 4×U64)",
+        "refs": {"node": "1.js"},
+        "reps": 3,
+    },
 ]
 
 LANG_META = {
@@ -179,6 +214,7 @@ LANG_META = {
     "cpp": ("C++ (-O3)", "#334155"),
     "rust": ("Rust", "#c2592c"),
     "go": ("Go", "#2563eb"),
+    "node": ("Node.js", "#65a30d"),
 }
 
 
@@ -242,7 +278,35 @@ def measure_once(measure_bin: Path, argv: list[str], env: dict | None = None, ca
         metrics_path.unlink(missing_ok=True)
 
 
-def build_all(wtime: Path, selected: set[str] | None) -> tuple[Path, Path, dict[str, dict[str, dict]]]:
+def ensure_problem_data(prob: dict) -> Path | None:
+    if prob.get("unzip_data"):
+        pdir = PLB_ALGO / prob["name"]
+        zpath = pdir / prob["unzip_data"]
+        ddir = WORK_DIR / "data" / prob["name"]
+        ddir.mkdir(parents=True, exist_ok=True)
+        needed = {args[0] for args, _ in prob["unittests"]} | {prob["bench_args"][0]}
+        if any(not (ddir / fname).exists() for fname in needed):
+            with zipfile.ZipFile(zpath) as zf:
+                for fname in needed:
+                    if not (ddir / fname).exists():
+                        zf.extract(fname, ddir)
+        return ddir
+    if prob.get("use_problem_cwd"):
+        return PLB_ALGO / prob["name"]
+    return None
+
+
+def resolve_node() -> str:
+    found = shutil.which("node")
+    if found:
+        return found
+    for p in sorted((Path.home() / ".local" / "share" / "fnm" / "node-versions").glob("*/installation/bin/node"), reverse=True):
+        if p.exists():
+            return str(p)
+    raise FileNotFoundError("node binary not found")
+
+
+def build_all(wtime: Path, selected: set[str] | None, squidc: Path = SQUIDC) -> tuple[Path, Path, dict[str, dict[str, dict]]]:
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     measure_bin = WORK_DIR / "measure_proc"
     run_cmd(["clang", "-O2", str(MEASURE_SRC), "-o", str(measure_bin)])
@@ -254,6 +318,7 @@ def build_all(wtime: Path, selected: set[str] | None) -> tuple[Path, Path, dict[
         name = prob["name"]
         if selected and name not in selected:
             continue
+        ensure_problem_data(prob)
         bins[name] = {}
 
         # Squid
@@ -263,7 +328,7 @@ def build_all(wtime: Path, selected: set[str] | None) -> tuple[Path, Path, dict[
         so = bdir / f"{name}.so"
         t0 = time.perf_counter()
         extra_flags = prob.get("squid_flags", [])
-        run_cmd([str(SQUIDC), "build", str(SQUID_DIR / prob["squid_file"]), str(wasm), "--prelude", str(PRELUDE), "--std-root", str(STD_ROOT), *extra_flags])
+        run_cmd([str(squidc), "build", str(SQUID_DIR / prob["squid_file"]), str(wasm), "--prelude", str(PRELUDE), "--std-root", str(STD_ROOT), *extra_flags])
         squidc_ms = (time.perf_counter() - t0) * 1000.0
         t1 = time.perf_counter()
         run_cmd([str(wtime), "--backend", "x64", "--target-cpu", "native", "--guard-pages", "--blot-cdylib", str(wasm), "-o", str(so)])
@@ -286,14 +351,22 @@ def build_all(wtime: Path, selected: set[str] | None) -> tuple[Path, Path, dict[
             t0 = time.perf_counter()
             if lang == "go":
                 run_cmd(["go", "build", "-o", str(exe), str(src)])
+                argv = [str(exe)]
             elif lang == "rust":
                 run_cmd(["rustc", "-O", "-C", "target-cpu=native", "-C", "lto=fat", "-C", "codegen-units=1", str(src), "-o", str(exe)])
+                argv = [str(exe)]
             elif lang == "c":
                 run_cmd(["clang", "-O3", "-fomit-frame-pointer", "-march=native", "-w", str(src), "-o", str(exe), "-lm"])
+                argv = [str(exe)]
             elif lang == "cpp":
                 run_cmd(["clang++", "-O3", "-std=c++20", "-fomit-frame-pointer", "-march=native", "-w", str(src), "-o", str(exe), "-pthread", "-lm"])
+                argv = [str(exe)]
+            elif lang == "node":
+                argv = [resolve_node(), str(src)]
+            else:
+                raise ValueError(f"Unsupported reference language: {lang}")
             bins[name][lang] = {
-                "argv": [str(exe)],
+                "argv": argv,
                 "compile_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "source": f"PLB/bench/algorithm/{name}/{src_name}",
             }
@@ -306,7 +379,7 @@ def verify_unittests(bins: dict[str, dict[str, dict]], selected: set[str] | None
         if selected and name not in selected:
             continue
         pdir = PLB_ALGO / name
-        run_cwd = pdir if prob.get("use_problem_cwd") else None
+        run_cwd = ensure_problem_data(prob)
         for args, out_file in prob["unittests"]:
             expected = normalize_out((pdir / out_file).read_bytes())
             for lang, info in bins[name].items():
@@ -392,7 +465,10 @@ def render_svg(data: dict, out_path: Path, metric: str) -> None:
     ]
 
     lx = pad_x
-    for key in ["squid", "c", "cpp", "rust", "go"]:
+    present_langs = {l for res in data["results"].values() for l in res}
+    for key in ["squid", "c", "cpp", "rust", "go", "node"]:
+        if key not in present_langs:
+            continue
         label, color = LANG_META[key]
         lines.append(f'<rect x="{lx}" y="82" width="13" height="13" rx="3" fill="{color}"/>')
         lines.append(f'<text class="leg" x="{lx + 19}" y="93">{label}</text>')
@@ -420,16 +496,17 @@ def render_svg(data: dict, out_path: Path, metric: str) -> None:
             items.append((lang, val, txt))
         items.sort(key=lambda x: x[1])
 
-        # Badge comparing Squid vs Go (present on all 9)
+        # Badge comparing Squid vs Go (or Node.js when Go isn't present)
         squid_val = next(v for l, v, _ in items if l == "squid")
-        go_val = next((v for l, v, _ in items if l == "go"), None)
-        if go_val and go_val > 0:
-            ratio = squid_val / go_val
+        ref_key, ref_label = ("go", "Go") if any(l == "go" for l, _, _ in items) else ("node", "Node")
+        ref_val = next((v for l, v, _ in items if l == ref_key), None)
+        if ref_val and ref_val > 0:
+            ratio = squid_val / ref_val
             if ratio < 1.0:
-                badge = f"{go_val / squid_val:.2f}× faster than Go" if not is_mem else f"{go_val / squid_val:.1f}× less RAM vs Go"
+                badge = f"{ref_val / squid_val:.2f}× faster than {ref_label}" if not is_mem else f"{ref_val / squid_val:.1f}× less RAM vs {ref_label}"
                 bcls, tcls = "badge-win", "badge-win-txt"
             else:
-                badge = f"{ratio:.2f}× Go"
+                badge = f"{ratio:.2f}× {ref_label}"
                 bcls, tcls = "badge-bg", "badge-txt"
             bw = max(92, int(len(badge) * 6.4) + 16)
             bx = cx + card_w - bw - 14
@@ -466,13 +543,14 @@ def main() -> None:
     ap.add_argument("--only", nargs="*", help="Subset of problem names to run")
     ap.add_argument("--reps", type=int, default=None, help="Override repetitions per benchmark")
     ap.add_argument("--verify-only", action="store_true", help="Build and verify unittests only")
+    ap.add_argument("--compiler", type=Path, default=SQUIDC, help="Path to squidc compiler binary")
     ap.add_argument("--out-dir", type=Path, default=REPO / "benchmarks" / "evidence" / "measurements" / "2026-11-27-plb")
     args = ap.parse_args()
 
     selected = set(args.only) if args.only else None
     wtime = resolve_wtime_aot()
     print(f"Building PLB binaries ({len(selected) if selected else len(PROBLEMS)} problems)...")
-    measure_bin, _, bins = build_all(wtime, selected)
+    measure_bin, _, bins = build_all(wtime, selected, squidc=args.compiler)
     print("Verifying official PLB unittests...")
     verify_unittests(bins, selected)
     if args.verify_only:
@@ -486,7 +564,7 @@ def main() -> None:
             continue
         reps = args.reps if args.reps is not None else prob["reps"]
         bench_args = prob["bench_args"]
-        run_cwd = (PLB_ALGO / name) if prob.get("use_problem_cwd") else None
+        run_cwd = ensure_problem_data(prob)
         print(f"\nBenchmarking {name} ({' '.join(bench_args)}) x {reps}...")
         samples: dict[str, list[tuple[float, float, int]]] = {l: [] for l in bins[name]}
         hashes: dict[str, str] = {}

@@ -275,6 +275,63 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     lset(g, out_loc);
     return valOf1(g, tv.ty, out_loc), true, squid_direct_types::Error.none;
 }
+// Pure, non-trapping integer/boolean expressions cheap enough to evaluate
+// eagerly on the RHS of `and`/`or` using branchless `i32.and`/`i32.or`.
+fn isPureIntLogicalOp(op_: Op) -> bool {
+    match op_ {
+        equal, not_equal, less, less_equal, greater, greater_equal,
+        add, sub, mul, bit_and, bit_or, bit_xor,
+        shift_left, shift_right, shift_right_signed, bit_not, not_ => { return true; },
+        _ => { return false; },
+    }
+}
+fn isPureIntLogicalTag(t: squid_check_types::Tag) -> bool {
+    return t == squid_check_types::Tag.boolean || t == squid_check_types::Tag.unsigned8 ||
+        t == squid_check_types::Tag.unsigned32 || t == squid_check_types::Tag.signed32 ||
+        t == squid_check_types::Tag.unsigned64 || t == squid_check_types::Tag.signed64;
+}
+fn isPureLogicalLeaf(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
+    if id == 0 { return true; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.constant { return true; }
+    if n.tag == squid_check_core::Tag.reference {
+        let b = localRef(m, id);
+        if b == 0 { return false; }
+        let _, is_cell = withCellType(g, f, b);
+        return !is_cell;
+    }
+    return false;
+}
+fn isPureLogicalAtom(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
+    if isPureLogicalLeaf(g, f, m, id) { return true; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.scalar {
+        if !isPureIntLogicalOp(n.op) { return false; }
+        if n.a != 0 && !isPureIntLogicalTag(m.types.node(m.typeOf(n.a)).tag) { return false; }
+        if n.b != 0 && !isPureIntLogicalTag(m.types.node(m.typeOf(n.b)).tag) { return false; }
+        return isPureLogicalLeaf(g, f, m, n.a) && isPureLogicalLeaf(g, f, m, n.b);
+    }
+    return false;
+}
+fn isPureLogicalTerm(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
+    if isPureLogicalAtom(g, f, m, id) { return true; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.scalar {
+        if !isPureIntLogicalOp(n.op) { return false; }
+        if n.a != 0 && !isPureIntLogicalTag(m.types.node(m.typeOf(n.a)).tag) { return false; }
+        if n.b != 0 && !isPureIntLogicalTag(m.types.node(m.typeOf(n.b)).tag) { return false; }
+        return isPureLogicalAtom(g, f, m, n.a) && isPureLogicalAtom(g, f, m, n.b);
+    }
+    return false;
+}
+fn isPureBranchlessLogicalRhs(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
+    if isPureLogicalTerm(g, f, m, id) { return true; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.logical {
+        return isPureLogicalTerm(g, f, m, n.a) && isPureLogicalTerm(g, f, m, n.b);
+    }
+    return false;
+}
 // 5A: Short-circuit `if (a or b): break` without materializing a temporary Bool local.
 fn tryIfShortCircuitBreak(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     var lhs_id: u32 = 0;
@@ -290,6 +347,9 @@ fn tryIfShortCircuitBreak(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         if !isBreakBody(m, n.b) { return neverVal(), false, squid_direct_types::Error.none; }
         let cn = m.node(n.a);
         if cn.tag != squid_check_core::Tag.logical || cn.op != squid_check_core::Op.or_ {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+        if isPureBranchlessLogicalRhs(g, f, m, cn.b) {
             return neverVal(), false, squid_direct_types::Error.none;
         }
         cond_id = n.a;
@@ -5508,7 +5568,7 @@ fn exprPreservesAt(
     }
     return false;
 }
-fn propagatePatternTuplePreserve(
+recursive fn propagatePatternTuplePreserve(
     g: const Generator&,
     m: const Module&,
     pat_id: u32,
@@ -5790,8 +5850,9 @@ recursive fn scanCarryInPlace(
             return true;
         },
         pattern_bind => {
-            return scanCarryInPlace(g, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) &&
-                scanCarryInPlace(g, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth);
+            if !scanCarryInPlace(g, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) { return false; }
+            propagatePatternTuplePreserve(g, m, n.a, n.b, same, same_len, call_depth);
+            return scanCarryInPlace(g, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth);
         },
         update => {
             let info = m.updateInfo(id);

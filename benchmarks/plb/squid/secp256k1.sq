@@ -1,0 +1,566 @@
+// PLB secp256k1: 256-bit elliptic curve scalar multiplication on y^2 = x^3 + 7
+// over F_p (p = 2^256 - 2^32 - 977) using unboxed 4xU64 field arithmetic
+// accelerated by U64.mul_wide, GLV endomorphism scalar splitting, and
+// 4-bit windowed mixed Jacobian-affine Shamir's trick.
+
+const P0: U64 = 0xfffffffe_fffffc2fu64
+const P1: U64 = 0xffffffff_ffffffffu64
+const P2: U64 = 0xffffffff_ffffffffu64
+const P3: U64 = 0xffffffff_ffffffffu64
+const C_RED: U64 = 0x00000001_000003d1u64 // 2^32 + 977 = 2^256 - p
+
+// Curve order n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141
+const N0: U64 = 0xbfd25e8c_d0364141u64
+const N1: U64 = 0xbaaedce6_af48a03bu64
+const N2: U64 = 0xffffffff_fffffffeu64
+const N3: U64 = 0xffffffff_ffffffffu64
+
+// Generator G = (Gx, Gy)
+const GX0: U64 = 0x59f2815b_16f81798u64
+const GX1: U64 = 0x029bfcdb_2dce28d9u64
+const GX2: U64 = 0x55a06295_ce870b07u64
+const GX3: U64 = 0x79be667e_f9dcbbacu64
+
+const GY0: U64 = 0x9c47d08f_fb10d4b8u64
+const GY1: U64 = 0xfd17b448_a6855419u64
+const GY2: U64 = 0x5da4fbfc_0e1108a8u64
+const GY3: U64 = 0x483ada77_26a3c465u64
+
+// GLV endomorphism beta (beta^3 = 1 mod p, phi(x, y) = (beta*x, y) = lambda*(x, y))
+const BETA0: U64 = 0xc1396c28_719501eeu64
+const BETA1: U64 = 0x9cf04975_12f58995u64
+const BETA2: U64 = 0x6e64479e_ac3434e9u64
+const BETA3: U64 = 0x7ae96a2b_657c0710u64
+
+// PLB benchmark scalar PRIVATE_KEY
+const PK0: U64 = 0xd9132d70_b5bc7693u64
+const PK1: U64 = 0xb64592e3_fe0ab0dau64
+const PK2: U64 = 0x4fca3ef9_70ff4d38u64
+const PK3: U64 = 0x2dee9270_79283c3cu64
+
+// GLV lattice basis constants (libsecp256k1 / PLB 1.js):
+//   g1 = round(2^384 * b2 / n) = 0x3086d221a7d46bcde86c90e49284eb15_3daa8a1471e8ca7fe893209a45dbb031
+//   g2 = round(2^384 * (-b1) / n) = 0xe4437ed6010e88286f547fa90abfe4c4_221208ac9df506c61571b4ae8ac47f71
+//   minus_b1 = 0xe4437ed6010e88286f547fa90abfe4c3
+//   minus_b2 = -0x3086d221a7d46bcde86c90e49284eb15
+//   a1 = b2 = 0x3086d221a7d46bcde86c90e49284eb15
+//   a2 = 0x1_14ca50f7a8e2f3f657c1108d9d44cfd8 (129 bits)
+const G1_0: U64 = 0xe893209a_45dbb031u64
+const G1_1: U64 = 0x3daa8a14_71e8ca7fu64
+const G1_2: U64 = 0xe86c90e4_9284eb15u64
+const G1_3: U64 = 0x3086d221_a7d46bcdu64
+
+const G2_0: U64 = 0x1571b4ae_8ac47f71u64
+const G2_1: U64 = 0x221208ac_9df506c6u64
+const G2_2: U64 = 0x6f547fa9_0abfe4c4u64
+const G2_3: U64 = 0xe4437ed6_010e8828u64
+
+const A1_0: U64 = 0xe86c90e4_9284eb15u64
+const A1_1: U64 = 0x3086d221_a7d46bcdu64
+const MB1_0: U64 = 0x6f547fa9_0abfe4c3u64
+const MB1_1: U64 = 0xe4437ed6_010e8828u64
+const A2_0: U64 = 0x57c1108d_9d44cfd8u64
+const A2_1: U64 = 0x14ca50f7_a8e2f3f6u64
+const A2_2: U64 = 1u64
+
+const HEX: #[U8] = b"0123456789abcdef"
+
+type Fe is data = $Fe { l0: U64, l1: U64, l2: U64, l3: U64 }
+type Aff is data = $Aff { x: Fe, y: Fe }
+type Jac is data = $Jac { x: Fe, y: Fe, z: Fe }
+
+func fe_zero (): Fe => return $Fe { l0: 0u64, l1: 0u64, l2: 0u64, l3: 0u64 }
+func fe_one (): Fe => return $Fe { l0: 1u64, l1: 0u64, l2: 0u64, l3: 0u64 }
+
+func fe_is_zero (a: Fe): Bool =>
+  return (a.l0 | a.l1 | a.l2 | a.l3) == 0u64
+
+func fe_ge_p (l0: U64) -> (l1: U64) -> (l2: U64) -> (l3: U64): Bool =>
+  return l3 == P3 and l2 == P2 and l1 == P1 and l0 >= P0
+
+func fe_add_c (l0: U64) -> (l1: U64) -> (l2: U64) -> (l3: U64): Fe =>
+  let s0 = l0 + C_RED
+  let c0: U64 = if s0 < l0 then 1u64 else 0u64
+  let s1 = l1 + c0
+  let c1: U64 = if s1 < l1 then 1u64 else 0u64
+  let s2 = l2 + c1
+  let c2: U64 = if s2 < l2 then 1u64 else 0u64
+  let s3 = l3 + c2
+  return $Fe { l0: s0, l1: s1, l2: s2, l3: s3 }
+
+func fe_sub_c (l0: U64) -> (l1: U64) -> (l2: U64) -> (l3: U64): Fe =>
+  let d0 = l0 - C_RED
+  let b0: U64 = if l0 < C_RED then 1u64 else 0u64
+  let d1 = l1 - b0
+  let b1: U64 = if l1 < b0 then 1u64 else 0u64
+  let d2 = l2 - b1
+  let b2: U64 = if l2 < b1 then 1u64 else 0u64
+  let d3 = l3 - b2
+  return $Fe { l0: d0, l1: d1, l2: d2, l3: d3 }
+
+func fe_add (a: Fe) -> (b: Fe): Fe =>
+  let s0 = a.l0 + b.l0
+  let c0: U64 = if s0 < a.l0 then 1u64 else 0u64
+  let t1 = a.l1 + b.l1
+  let c1a: U64 = if t1 < a.l1 then 1u64 else 0u64
+  let s1 = t1 + c0
+  let c1 = c1a + (if s1 < t1 then 1u64 else 0u64)
+  let t2 = a.l2 + b.l2
+  let c2a: U64 = if t2 < a.l2 then 1u64 else 0u64
+  let s2 = t2 + c1
+  let c2 = c2a + (if s2 < t2 then 1u64 else 0u64)
+  let t3 = a.l3 + b.l3
+  let c3a: U64 = if t3 < a.l3 then 1u64 else 0u64
+  let s3 = t3 + c2
+  let c3 = c3a + (if s3 < t3 then 1u64 else 0u64)
+  if c3 != 0u64 or fe_ge_p s0 s1 s2 s3:
+    return fe_add_c s0 s1 s2 s3
+  return $Fe { l0: s0, l1: s1, l2: s2, l3: s3 }
+
+func fe_sub (a: Fe) -> (b: Fe): Fe =>
+  let d0 = a.l0 - b.l0
+  let br0: U64 = if a.l0 < b.l0 then 1u64 else 0u64
+  let t1 = a.l1 - b.l1
+  let br1a: U64 = if a.l1 < b.l1 then 1u64 else 0u64
+  let d1 = t1 - br0
+  let br1 = br1a + (if t1 < br0 then 1u64 else 0u64)
+  let t2 = a.l2 - b.l2
+  let br2a: U64 = if a.l2 < b.l2 then 1u64 else 0u64
+  let d2 = t2 - br1
+  let br2 = br2a + (if t2 < br1 then 1u64 else 0u64)
+  let t3 = a.l3 - b.l3
+  let br3a: U64 = if a.l3 < b.l3 then 1u64 else 0u64
+  let d3 = t3 - br2
+  let br3 = br3a + (if t3 < br2 then 1u64 else 0u64)
+  if br3 != 0u64:
+    return fe_sub_c d0 d1 d2 d3
+  return $Fe { l0: d0, l1: d1, l2: d2, l3: d3 }
+
+func fe_neg (a: Fe): Fe =>
+  if fe_is_zero a:
+    return a
+  return fe_sub ($Fe { l0: P0, l1: P1, l2: P2, l3: P3 }) a
+
+func fe_double (a: Fe): Fe => return fe_add a a
+func fe_triple (a: Fe): Fe => return fe_add (fe_add a a) a
+
+// Accumulate (acc + lo, carry_out) for 512-bit product column reduction.
+func mac (acc: U64) -> (a: U64) -> (b: U64) -> (cin: U64): (U64, U64) =>
+  let (lo, hi) = U64.mul_wide a b
+  let s1 = acc + lo
+  let c1: U64 = if s1 < acc then 1u64 else 0u64
+  let s2 = s1 + cin
+  let c2: U64 = if s2 < s1 then 1u64 else 0u64
+  return (s2, hi + c1 + c2)
+
+func fe_reduce_512 (t0: U64) -> (t1: U64) -> (t2: U64) -> (t3: U64) -> (t4: U64) -> (t5: U64) -> (t6: U64) -> (t7: U64): Fe =>
+  let (s0, c0) = mac t0 t4 C_RED 0u64
+  let (s1, c1) = mac t1 t5 C_RED c0
+  let (s2, c2) = mac t2 t6 C_RED c1
+  let (s3, c3) = mac t3 t7 C_RED c2
+  // Fold c3 * C_RED (c3 <= C_RED) into (s0..s3).
+  let (fl, fh) = U64.mul_wide c3 C_RED
+  let r0 = s0 + fl
+  let k0: U64 = if r0 < s0 then 1u64 else 0u64
+  let u1 = s1 + fh
+  let k1a: U64 = if u1 < s1 then 1u64 else 0u64
+  let r1 = u1 + k0
+  let k1 = k1a + (if r1 < u1 then 1u64 else 0u64)
+  let r2 = s2 + k1
+  let k2: U64 = if r2 < s2 then 1u64 else 0u64
+  let r3 = s3 + k2
+  let k3: U64 = if r3 < s3 then 1u64 else 0u64
+  if k3 != 0u64 or fe_ge_p r0 r1 r2 r3:
+    return fe_add_c r0 r1 r2 r3
+  return $Fe { l0: r0, l1: r1, l2: r2, l3: r3 }
+
+func fe_mul (a: Fe) -> (b: Fe): Fe =>
+  let a0 = a.l0
+  let a1 = a.l1
+  let a2 = a.l2
+  let a3 = a.l3
+  let b0 = b.l0
+  let b1 = b.l1
+  let b2 = b.l2
+  let b3 = b.l3
+  // Row 0: a * b0
+  let (t0, c0) = U64.mul_wide a0 b0
+  let (t1, c1) = mac 0u64 a1 b0 c0
+  let (t2, c2) = mac 0u64 a2 b0 c1
+  let (t3, t4) = mac 0u64 a3 b0 c2
+  // Row 1: a * b1
+  let (t1b, d0) = mac t1 a0 b1 0u64
+  let (t2b, d1) = mac t2 a1 b1 d0
+  let (t3b, d2) = mac t3 a2 b1 d1
+  let (t4b, t5) = mac t4 a3 b1 d2
+  // Row 2: a * b2
+  let (t2c, e0) = mac t2b a0 b2 0u64
+  let (t3c, e1) = mac t3b a1 b2 e0
+  let (t4c, e2) = mac t4b a2 b2 e1
+  let (t5b, t6) = mac t5 a3 b2 e2
+  // Row 3: a * b3
+  let (t3d, f0) = mac t3c a0 b3 0u64
+  let (t4d, f1) = mac t4c a1 b3 f0
+  let (t5c, f2) = mac t5b a2 b3 f1
+  let (t6b, t7) = mac t6 a3 b3 f2
+  return fe_reduce_512 t0 t1b t2c t3d t4d t5c t6b t7
+
+func fe_sqr (a: Fe): Fe =>
+  let a0 = a.l0
+  let a1 = a.l1
+  let a2 = a.l2
+  let a3 = a.l3
+  // Off-diagonal products: a0*a1, a0*a2, a0*a3, a1*a2, a1*a3, a2*a3
+  let (p1, c0) = U64.mul_wide a0 a1
+  let (p2, c1) = mac 0u64 a0 a2 c0
+  let (p3, p4) = mac 0u64 a0 a3 c1
+  let (p3b, d0) = mac p3 a1 a2 0u64
+  let (p4b, p5) = mac p4 a1 a3 d0
+  let (p5b, p6) = mac p5 a2 a3 0u64
+  // Double off-diagonals -> (p1..p6, top)
+  let top = p6 >> 63u64
+  let q6 = (p6 << 1u64) | (p5b >> 63u64)
+  let q5 = (p5b << 1u64) | (p4b >> 63u64)
+  let q4 = (p4b << 1u64) | (p3b >> 63u64)
+  let q3 = (p3b << 1u64) | (p2 >> 63u64)
+  let q2 = (p2 << 1u64) | (p1 >> 63u64)
+  let q1 = p1 << 1u64
+  // Add diagonal squares: a0^2, a1^2, a2^2, a3^2
+  let (s0, h0) = U64.mul_wide a0 a0
+  let t1 = q1 + h0
+  let k1: U64 = if t1 < q1 then 1u64 else 0u64
+  let (d1l, d1h) = U64.mul_wide a1 a1
+  let u2 = q2 + d1l
+  let k2a: U64 = if u2 < q2 then 1u64 else 0u64
+  let t2 = u2 + k1
+  let k2 = k2a + (if t2 < u2 then 1u64 else 0u64)
+  let u3 = q3 + d1h
+  let k3a: U64 = if u3 < q3 then 1u64 else 0u64
+  let t3 = u3 + k2
+  let k3 = k3a + (if t3 < u3 then 1u64 else 0u64)
+  let (d2l, d2h) = U64.mul_wide a2 a2
+  let u4 = q4 + d2l
+  let k4a: U64 = if u4 < q4 then 1u64 else 0u64
+  let t4 = u4 + k3
+  let k4 = k4a + (if t4 < u4 then 1u64 else 0u64)
+  let u5 = q5 + d2h
+  let k5a: U64 = if u5 < q5 then 1u64 else 0u64
+  let t5 = u5 + k4
+  let k5 = k5a + (if t5 < u5 then 1u64 else 0u64)
+  let (d3l, d3h) = U64.mul_wide a3 a3
+  let u6 = q6 + d3l
+  let k6a: U64 = if u6 < q6 then 1u64 else 0u64
+  let t6 = u6 + k5
+  let k6 = k6a + (if t6 < u6 then 1u64 else 0u64)
+  let t7 = top + d3h + k6
+  return fe_reduce_512 s0 t1 t2 t3 t4 t5 t6 t7
+
+func fe_sqrn (a: Fe) -> (n: U32): Fe =>
+  let r = a
+  for _ in 0 .. n:
+    r := fe_sqr self
+  return r
+
+// Fermat inversion a^(p-2) mod p using the optimal secp256k1 addition chain.
+func fe_inv (x: Fe): Fe =>
+  let x2 = fe_mul (fe_sqr x) x
+  let x3 = fe_mul (fe_sqr x2) x
+  let x6 = fe_mul (fe_sqrn x3 3) x3
+  let x9 = fe_mul (fe_sqrn x6 3) x3
+  let x11 = fe_mul (fe_sqrn x9 2) x2
+  let x22 = fe_mul (fe_sqrn x11 11) x11
+  let x44 = fe_mul (fe_sqrn x22 22) x22
+  let x88 = fe_mul (fe_sqrn x44 44) x44
+  let x176 = fe_mul (fe_sqrn x88 88) x88
+  let x220 = fe_mul (fe_sqrn x176 44) x44
+  let x223 = fe_mul (fe_sqrn x220 3) x3
+  let t = fe_sqr x223
+  t := fe_mul (fe_sqrn self 22) x22
+  t := fe_sqrn self 4
+  t := fe_mul (fe_sqr self) x
+  t := fe_sqr self
+  t := fe_mul (fe_sqrn self 2) x2
+  t := fe_sqr self
+  return fe_mul (fe_sqr t) x
+
+// --- Jacobian point arithmetic (a = 0 curve y^2 = x^3 + 7) ------------------
+
+func jac_zero (): Jac =>
+  return $Jac { x: fe_zero (), y: fe_one (), z: fe_zero () }
+
+func jac_double (p: Jac): Jac =>
+  if fe_is_zero p.z:
+    return p
+  // dbl-2009-l (a = 0): 2M + 5S
+  let a = fe_sqr p.x
+  let b = fe_sqr p.y
+  let c = fe_sqr b
+  let xb = fe_add p.x b
+  let d0 = fe_sub (fe_sub (fe_sqr xb) a) c
+  let d = fe_double d0
+  let e = fe_triple a
+  let f = fe_sqr e
+  let x3 = fe_sub f (fe_double d)
+  let c2 = fe_double c
+  let c4 = fe_double c2
+  let c8 = fe_double c4
+  let y3 = fe_sub (fe_mul e (fe_sub d x3)) c8
+  let z3 = fe_double (fe_mul p.y p.z)
+  return $Jac { x: x3, y: y3, z: z3 }
+
+func jac_add_mixed (p: Jac) -> (q: Aff): Jac =>
+  if fe_is_zero p.z:
+    return $Jac { x: q.x, y: q.y, z: fe_one () }
+  let z1z1 = fe_sqr p.z
+  let u2 = fe_mul q.x z1z1
+  let s2 = fe_mul (fe_mul q.y p.z) z1z1
+  let h = fe_sub u2 p.x
+  let r = fe_sub s2 p.y
+  if fe_is_zero h:
+    if fe_is_zero r:
+      return jac_double p
+    return jac_zero ()
+  let hh = fe_sqr h
+  let hhh = fe_mul h hh
+  let v = fe_mul p.x hh
+  let x3 = fe_sub (fe_sub (fe_sqr r) hhh) (fe_double v)
+  let y3 = fe_sub (fe_mul r (fe_sub v x3)) (fe_mul p.y hhh)
+  let z3 = fe_mul p.z h
+  return $Jac { x: x3, y: y3, z: z3 }
+
+func jac_add (p: Jac) -> (q: Jac): Jac =>
+  if fe_is_zero q.z:
+    return p
+  if fe_is_zero p.z:
+    return q
+  let z1z1 = fe_sqr p.z
+  let z2z2 = fe_sqr q.z
+  let u1 = fe_mul p.x z2z2
+  let u2 = fe_mul q.x z1z1
+  let s1 = fe_mul (fe_mul p.y q.z) z2z2
+  let s2 = fe_mul (fe_mul q.y p.z) z1z1
+  let h = fe_sub u2 u1
+  let r = fe_sub s2 s1
+  if fe_is_zero h:
+    if fe_is_zero r:
+      return jac_double p
+    return jac_zero ()
+  let hh = fe_sqr h
+  let hhh = fe_mul h hh
+  let v = fe_mul u1 hh
+  let x3 = fe_sub (fe_sub (fe_sqr r) hhh) (fe_double v)
+  let y3 = fe_sub (fe_mul r (fe_sub v x3)) (fe_mul s1 hhh)
+  let z3 = fe_mul (fe_mul p.z q.z) h
+  return $Jac { x: x3, y: y3, z: z3 }
+
+func jac_to_affine (p: Jac): Aff =>
+  let inv_z = fe_inv p.z
+  let inv_z2 = fe_sqr inv_z
+  let inv_z3 = fe_mul inv_z inv_z2
+  return $Aff { x: fe_mul p.x inv_z2, y: fe_mul p.y inv_z3 }
+
+// --- GLV scalar split (mod n) -----------------------------------------------
+
+// Compute round((a * b) / 2^384) for 256-bit a, b (returns 128-bit (lo, hi)).
+func mul_shift_384 (a: Fe) -> (b: Fe): (U64, U64) =>
+  let a0 = a.l0
+  let a1 = a.l1
+  let a2 = a.l2
+  let a3 = a.l3
+  let b0 = b.l0
+  let b1 = b.l1
+  let b2 = b.l2
+  let b3 = b.l3
+  let (_, c0) = U64.mul_wide a0 b0
+  let (t1, c1) = mac 0u64 a1 b0 c0
+  let (t2, c2) = mac 0u64 a2 b0 c1
+  let (t3, t4) = mac 0u64 a3 b0 c2
+  let (_, d0) = mac t1 a0 b1 0u64
+  let (t2b, d1) = mac t2 a1 b1 d0
+  let (t3b, d2) = mac t3 a2 b1 d1
+  let (t4b, t5) = mac t4 a3 b1 d2
+  let (_, e0) = mac t2b a0 b2 0u64
+  let (t3c, e1) = mac t3b a1 b2 e0
+  let (t4c, e2) = mac t4b a2 b2 e1
+  let (t5b, t6) = mac t5 a3 b2 e2
+  let (_, f0) = mac t3c a0 b3 0u64
+  let (t4d, f1) = mac t4c a1 b3 f0
+  let (t5c, f2) = mac t5b a2 b3 f1
+  let (t6b, t7) = mac t6 a3 b3 f2
+  // Round to nearest using bit 383 (MSB of t5c).
+  let rbit = t5c >> 63u64
+  let r0 = t6b + rbit
+  let rc: U64 = if r0 < t6b then 1u64 else 0u64
+  let r1 = t7 + rc
+  return (r0, r1)
+
+// 128 x 128 -> 256-bit unsigned product.
+func mul_128 (a0: U64) -> (a1: U64) -> (b0: U64) -> (b1: U64): Fe =>
+  let (t0, c0) = U64.mul_wide a0 b0
+  let (t1, t2) = mac 0u64 a1 b0 c0
+  let (t1b, d0) = mac t1 a0 b1 0u64
+  let (t2b, t3) = mac t2 a1 b1 d0
+  return $Fe { l0: t0, l1: t1b, l2: t2b, l3: t3 }
+
+func u256_add (a: Fe) -> (b: Fe): Fe =>
+  let s0 = a.l0 + b.l0
+  let c0: U64 = if s0 < a.l0 then 1u64 else 0u64
+  let t1 = a.l1 + b.l1
+  let c1a: U64 = if t1 < a.l1 then 1u64 else 0u64
+  let s1 = t1 + c0
+  let c1 = c1a + (if s1 < t1 then 1u64 else 0u64)
+  let t2 = a.l2 + b.l2
+  let c2a: U64 = if t2 < a.l2 then 1u64 else 0u64
+  let s2 = t2 + c1
+  let c2 = c2a + (if s2 < t2 then 1u64 else 0u64)
+  let s3 = a.l3 + b.l3 + c2
+  return $Fe { l0: s0, l1: s1, l2: s2, l3: s3 }
+
+func u256_sub (a: Fe) -> (b: Fe): (Fe, Bool) =>
+  let d0 = a.l0 - b.l0
+  let br0: U64 = if a.l0 < b.l0 then 1u64 else 0u64
+  let t1 = a.l1 - b.l1
+  let br1a: U64 = if a.l1 < b.l1 then 1u64 else 0u64
+  let d1 = t1 - br0
+  let br1 = br1a + (if t1 < br0 then 1u64 else 0u64)
+  let t2 = a.l2 - b.l2
+  let br2a: U64 = if a.l2 < b.l2 then 1u64 else 0u64
+  let d2 = t2 - br1
+  let br2 = br2a + (if t2 < br1 then 1u64 else 0u64)
+  let t3 = a.l3 - b.l3
+  let br3a: U64 = if a.l3 < b.l3 then 1u64 else 0u64
+  let d3 = t3 - br2
+  let br3 = br3a + (if t3 < br2 then 1u64 else 0u64)
+  return ($Fe { l0: d0, l1: d1, l2: d2, l3: d3 }, br3 != 0u64)
+
+// Split 256-bit scalar k into signed 128-bit (k1, k2) with k = k1 + k2*lambda (mod n).
+// Returns (k1_lo, k1_hi, k1_neg, k2_lo, k2_hi, k2_neg).
+func split_scalar_endo (k: Fe): (U64, U64, Bool, U64, U64, Bool) =>
+  let (c1_0, c1_1) = mul_shift_384 k ($Fe { l0: G1_0, l1: G1_1, l2: G1_2, l3: G1_3 })
+  let (c2_0, c2_1) = mul_shift_384 k ($Fe { l0: G2_0, l1: G2_1, l2: G2_2, l3: G2_3 })
+  // c1 * (-b1) and c2 * a1 (both non-negative; k2 = c1*(-b1) - c2*a1).
+  let p_c1_mb1 = mul_128 c1_0 c1_1 MB1_0 MB1_1
+  let p_c2_a1 = mul_128 c2_0 c2_1 A1_0 A1_1
+  let (d2, neg2) = u256_sub p_c1_mb1 p_c2_a1
+  let k2_lo: U64 = 0u64
+  let k2_hi: U64 = 0u64
+  if neg2:
+    let (r2, _) = u256_sub p_c2_a1 p_c1_mb1
+    k2_lo := r2.l0
+    k2_hi := r2.l1
+  else:
+    k2_lo := d2.l0
+    k2_hi := d2.l1
+  // k1 = k - c1*a1 - c2*a2 (a2 = A2_2*2^128 + A2_1*2^64 + A2_0)
+  let p_c1_a1 = mul_128 c1_0 c1_1 A1_0 A1_1
+  let p_c2_a2_low = mul_128 c2_0 c2_1 A2_0 A2_1
+  let p_c2_a2 = u256_add p_c2_a2_low ($Fe { l0: 0u64, l1: 0u64, l2: c2_0, l3: c2_1 })
+  let sub_tot = u256_add p_c1_a1 p_c2_a2
+  let (d1, neg1) = u256_sub k sub_tot
+  let k1_lo: U64 = 0u64
+  let k1_hi: U64 = 0u64
+  if neg1:
+    let (r1, _) = u256_sub sub_tot k
+    k1_lo := r1.l0
+    k1_hi := r1.l1
+  else:
+    k1_lo := d1.l0
+    k1_hi := d1.l1
+  return (k1_lo, k1_hi, neg1, k2_lo, k2_hi, neg2)
+
+func nibble_128 (lo: U64) -> (hi: U64) -> (win: U32): U32 =>
+  if win < 16:
+    return ((lo >> (win << 2).to_u64) & 15u64).to_u32
+  return ((hi >> ((win - 16) << 2).to_u64) & 15u64).to_u32
+
+// Windowed GLV scalar multiplication (4-bit windows, Shamir's trick,
+// batch-inverted affine precomputed table for fast mixed Jacobian additions).
+func point_multiply (p: Aff) -> (scalar: Fe): Aff =>
+  let (k1_lo, k1_hi, k1_neg, k2_lo, k2_hi, k2_neg) = split_scalar_endo scalar
+  let p1 = if k1_neg then $Aff { x: p.x, y: fe_neg p.y } else p
+  // Precompute [1..15] * p1 in Jacobian, then batch-invert Z to affine.
+  let tx = @array.fill 16 (fe_zero ())
+  let ty = @array.fill 16 (fe_zero ())
+  let tz = @array.fill 16 (fe_one ())
+  tx[1] := p1.x
+  ty[1] := p1.y
+  tz[1] := fe_one ()
+  let cur = $Jac { x: p1.x, y: p1.y, z: fe_one () }
+  for j in 2 .. 16:
+    cur := jac_add_mixed self p1
+    tx[j] := cur.x
+    ty[j] := cur.y
+    tz[j] := cur.z
+  // Montgomery batch inversion of tz[1..16].
+  let prod = @array.fill 16 (fe_one ())
+  prod[1] := tz[1]
+  for j in 2 .. 16:
+    prod[j] := fe_mul prod[j - 1] tz[j]
+  let inv_all = fe_inv prod[15]
+  let j: U32 = 15
+  for ever:
+    if j == 0:
+      break
+    let inv_z = if j > 1 then fe_mul inv_all prod[j - 1] else inv_all
+    inv_all := fe_mul self tz[j]
+    let inv_z2 = fe_sqr inv_z
+    let inv_z3 = fe_mul inv_z inv_z2
+    tx[j] := fe_mul tx[j] inv_z2
+    ty[j] := fe_mul ty[j] inv_z3
+    j := self - 1
+
+  let beta = $Fe { l0: BETA0, l1: BETA1, l2: BETA2, l3: BETA3 }
+  let flip_y2 = k1_neg != k2_neg
+  let acc = jac_zero ()
+  let win: U32 = 32
+  for ever:
+    if win == 0:
+      break
+    win := self - 1
+    if not (fe_is_zero acc.z):
+      acc := jac_double self
+      acc := jac_double self
+      acc := jac_double self
+      acc := jac_double self
+    let w1 = nibble_128 k1_lo k1_hi win
+    if w1 != 0:
+      acc := jac_add_mixed self ($Aff { x: tx[w1], y: ty[w1] })
+    let w2 = nibble_128 k2_lo k2_hi win
+    if w2 != 0:
+      let q2x = fe_mul tx[w2] beta
+      let q2y = if flip_y2 then fe_neg ty[w2] else ty[w2]
+      acc := jac_add_mixed self ($Aff { x: q2x, y: q2y })
+  return jac_to_affine acc
+
+func push_fe_hex (out: own #[U8]) -> (a: Fe): #[U8] =>
+  let started = false
+  for limb_i in 0 .. 4:
+    let w = if limb_i == 0 then a.l3 else if limb_i == 1 then a.l2 else if limb_i == 2 then a.l1 else a.l0
+    let nib: U32 = 16
+    for ever:
+      if nib == 0:
+        break
+      nib := self - 1
+      let d = ((w >> (nib << 2).to_u64) & 15u64).to_u32
+      if started or d != 0:
+        started := true
+        out := self.push HEX[d]
+  if not started:
+    out := self.push '0'
+  return out
+
+io bench (inp: #[U32]): #[U8] =>
+  let n = inp[0]
+  let priv = $Fe { l0: PK0, l1: PK1, l2: PK2, l3: PK3 }
+  let pt = $Aff {
+    x: $Fe { l0: GX0, l1: GX1, l2: GX2, l3: GX3 },
+    y: $Fe { l0: GY0, l1: GY1, l2: GY2, l3: GY3 },
+  }
+  for _ in 0 .. n:
+    pt := point_multiply self priv
+  let out: #[U8] = #[]
+  out := push_fe_hex self pt.x
+  out := self.push ','
+  out := push_fe_hex self pt.y
+  out := self.push '\n'
+  return out

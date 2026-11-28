@@ -32,7 +32,7 @@ fn capture(source:const u8[:],position:u32)->squid_support::Option<Probe>,Error 
   if token.end<=position && token.start!=token.end && token.tag!=squid_parse_token::newline {previous=squid_support::some(token);}
  }
  let prefix=selectedCompletionPrefix(source,prefix_start,prefix_end,has_prefix);var kind=Kind.expression;if intrinsic {kind=Kind.intrinsic;}var original_start=replace.start;
- if !hole && previous.present {let token=previous.value;if token.end==replace.start {if token.tag==squid_parse_token::dot {kind=Kind.member;}else if token.tag==squid_parse_token::selector {kind=Kind.selector;}else if token.tag==squid_parse_token::hash {kind=Kind.constructor;original_start=replace.start;}}}
+ if !hole && previous.present {let token=previous.value;if token.end==replace.start {if token.tag==squid_parse_token::dot {kind=Kind.member;}else if token.tag==squid_parse_token::selector {kind=Kind.selector;}else if (token.tag==squid_parse_token::hash && source[token.start]=='$' as u8) || token.tag==squid_parse_token::dollar {kind=Kind.constructor;original_start=replace.start;}}}
  if kind==Kind.member {var start=replace.start;while start!=0 {let byte=source[start-1];if !alphanumeric(byte) && byte!='_' && byte!='.' {break;}start--;}if start!=0 && source[start-1]=='$' {kind=Kind.constructor;}}
  var closing:u8[8]=[0;8];var depth:i64=0;var recover=true;
  for token in tokens {

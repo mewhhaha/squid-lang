@@ -422,7 +422,7 @@ export class CompletionBridge {
             detail: item.detail ?? undefined,
             insertTextFormat: 1,
             textEdit: { range, newText: item.insertText },
-            filterText: filterPrefix + item.insertText.replace(/^#/, ""),
+            filterText: filterPrefix + item.insertText.replace(/^\$/, ""),
             sortText: String(index).padStart(3, "0"),
           })),
         };

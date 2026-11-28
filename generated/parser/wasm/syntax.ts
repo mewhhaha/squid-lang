@@ -168,13 +168,13 @@ export type LiteralKind =
   | "^"
   | "("
   | ")"
+  | "own"
   | ";"
   | "!"
   | "wherE"
   | "code"
   | "row"
   | "descriptor"
-  | "own"
   | "unique"
   | "shared"
   | "once"
@@ -322,6 +322,7 @@ export type RuleName =
   | "operator_name"
   | "qualified_name"
   | "parameter"
+  | "owned_parameter"
   | "typed_parameter"
   | "type_array"
   | "type_symbol_array"
@@ -791,8 +792,15 @@ export interface QualifiedNameCursor extends RuleCursorBase<"qualified_name"> {
 
 export interface ParameterCursor extends RuleCursorBase<"parameter"> {
   field(name: "name"): SourceIdentifierCursor | null;
+  field(name: "owned"): OwnedParameterCursor | null;
   field(name: "pattern"): PatternCursor | null;
   field(name: "typed"): TypedParameterCursor | null;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: string): readonly CursorFieldValue[];
+}
+
+export interface OwnedParameterCursor extends RuleCursorBase<"owned_parameter"> {
+  field(name: "name"): SourceIdentifierCursor;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -1660,6 +1668,7 @@ export type AnyRuleCursor =
   | OperatorNameCursor
   | QualifiedNameCursor
   | ParameterCursor
+  | OwnedParameterCursor
   | TypedParameterCursor
   | TypeArrayCursor
   | TypeSymbolArrayCursor

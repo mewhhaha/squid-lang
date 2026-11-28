@@ -4,7 +4,19 @@
 
 Recent completed milestones on `origin/main`:
 
-- **Batch C — Real-app Gdev live-frame optimizations & Ink/Gdev codec modernization (this commit + `../ink` `bf7c4ca` + `../gdev` `968dc5d`):**
+- **Batch D — LSP/formatter/parser polish, branch-heavy backend optimizations, Mode-2/3 worker soundness fix & 3 new PLB benchmarks (this commit):**
+  - **LSP, completion & Baba CST parser (`host/parser/{grammar.baba,baba.json}`, `generated/parser/wasm/*`, `host/lsp.ts`, `compiler-goose/src/reuse/{completion_probe,completion_names}.goose`, `compiler-goose/src/check/check.goose`):**
+    - Added `owned_parameter = ("own" name:source_identifier)` to Baba CST grammar + `"root"` island so **404/404** real Squid modules (`std` 18/18, `../ink/lib` 219/219, `../gdev/src` 167/167) parse cleanly without error.
+    - Fixed constructor completion/LSP prefix (`$` vs stale `#`), bare `$<cursor>` trigger (`token.tag == dollar`), and refreshed completion builtin types to all 18 current types (`Unit`, `Bool`, `U8`..`F64`, `Array`, `Packed`, `Seq`, `Shared`, `View`, `Ref`, `Link`, `EffectSet`, `EffectDescriptor`; retired `List`/`Cursor` removed), with regression tests in `tests/host/{format,editor_completion,lsp}.test.ts`.
+  - **Direct backend optimizations & soundness fix (`compiler-goose/src/direct/function{,_control,_entry,_values}.goose`):**
+    - Branchless pure integer/boolean `and`/`or` (`isPureBranchlessLogicalRhs` + `tryIfShortCircuitBreak` guard, preserving short-circuit traps and `never` LHS).
+    - Power-of-two `(1u32 << k) - 1` mask bounds proof (`0 < result` -> `mask < nslots`), eliminating `slots[i & mask]` traps in `lru` and hash tables.
+    - Restored `propagatePatternTuplePreserve` in `scanCarryInPlace` (`pattern_bind` arm), eliminating 30 `runtime.check` calls and 24 traps in `pidigits` (`1.05×` faster).
+    - Allowed scalar `Op.fill` in `bodyOnlyUsesWorkerMOps` and depth-0 `canInlineWorkerHelper` (with explicit lowered unboxed/non-function return guards), promoting `sexp::gen_form` (`runtime.push` `27 -> 20`) and `calc` parser helpers (`runtime.check` `45 -> 42`).
+    - **Mode-2/3 worker return-path soundness fix (`function_entry.goose`):** Fixed `scanSccParamAliases` (`return_`) and `analyzeWorkerSCC` to track non-alias returns (`ret_pos = -4`) and reject mixed own-param/fresh-array return paths (`ret_pos = -3`), fixing a latent bug caught by `edigits.sq` (`bi_trim`) where a Mode-2 worker discarded an alternate fresh-array return path; added `checked_field_vals` pop in `popCheckedArrays`.
+    - Added 5 end-to-end soundness regression tests in `tests/guest/batch_d_backend_opts.test.ts`; all 109 recorded fixtures, 206 uniqueness programs, and `runtime`/`writer` bytes stayed 100% bit-exact.
+  - **PLB expansion (`benchmarks/plb/` — 16/18 problems ported):** Added `edigits.sq` (base-$2^{64}$ zero-alloc Karatsuba + Newton reciprocal + cached power-of-two decimal conversion; `100000` digits verified against Go `1.go` SHA-256 `4fe52206ddccbe39`), `knucleotide.sq` + `file` mode in `squid_plb_runner.c` (fused L1 flat 1..6-mer pass + packed single-array `#[U64]` L3-resident hash table; `2500000_in` 3-way verified with Go `7.go` & C `1.c` SHA-256 `6401f1bd7ea9f530`), and `secp256k1.sq` (unboxed 4×`U64` field arithmetic + Fermat addition chain + GLV 4-bit windowed mixed Jacobian-affine Shamir's trick; `2000` muls verified against Node `1.js` SHA-256 `415ab8a5793866d3`, `8.1×` faster & `16×` less RAM).
+- **Batch C — Real-app Gdev live-frame optimizations & Ink/Gdev codec modernization (`d1cbc64b` + `../ink` `bf7c4ca` + `../gdev` `968dc5d`):**
   - **Profile-driven direct-backend optimizations (`compiler-goose/src/direct/function*.goose` + regenerated adapters):**
     - Pure monomorphic module `const` record/constructor projection folding (`tryProjectConstRecord` in `function_data.goose`, emitting relocations and `g.recordInlined` for 100% Track 5 replay parity while verifying all skipped siblings are pure & non-trapping; cuts Gdev static `named.meshes` calls `851 -> 7` and `named.materials` calls `484 -> 6`).
     - Inline `Tag.view` (`&[T]`) bounds-checked indexing with `CheckedView` caching in `elementAddress` (`function_storage.goose`, cutting Gdev static `runtime.address` calls `2,729 -> 22`).
@@ -54,7 +66,7 @@ Recent completed milestones on `origin/main`:
 
 | Repo | Observed HEAD | Status / Frontier |
 |---|---|---|
-| `squid` | `bc7f1cc2` (+ this commit) | Batch C (const-record projection folding, inline `&[T]` view BCE, `CheckedFieldVal`, batched `@storage.push`; `8,177,042` B Gdev Wasm `-51.2 KB`; `1.55×` faster `maxed-carrying` on live NVIDIA Vulkan with bit-exact traces; Track 5 parity verified; full `squid`/`ink`/`gdev`/Vulkan re-qualified) |
+| `squid` | `d1cbc64b` (+ this commit) | Batch D (LSP/formatter/Baba CST `owned_parameter` 404/404, branchless pure `and`/`or`, `1<<k` mask BCE, tuple-carry preservation, worker helper depth-0/`Op.fill`, Mode-2/3 mixed-return soundness fix, PLB `edigits`/`knucleotide`/`secp256k1` 16/18; `8,172,740` B Gdev Wasm `-4.3 KB`; full `squid`/`ink`/`gdev`/Vulkan re-qualified) |
 | `../pen` | `b301f55` (1 dirty) | Rebranded to Squid (`pen` SHA-256 `d325efba...`); verified on `../ink` (`516/516` Squid + `267/267` Rust), `../gdev` (`1,448/1,448` Squid + `16/16` Rust), and live NVIDIA Vulkan Gdev frame |
 | `../ink` | `bf7c4ca` (pushed) | Flat `#[U8]`/`&[F32]`/`&[U32]` codecs + `require_lanes` in `lib/codec.sq`, 6 Ink flat-lane `decode` migrations, comptime codec tests; **516/516** Squid + **267/267** Rust passing |
 | `../gdev` | `968dc5d` (pushed, 9 pre-existing dirty `src/assets/*.mesh.json`) | `construction.sq` + `salt_reservations.sq` hot-path opts, 15 `require_lanes` decoder migrations, modernized `saved-layouts.ts`/`codec-source.ts` (59/59 contracts); **1,448/1,448** Squid (226 modules) + **16/16** Rust passing; `build_gdev.ts` (`8,177,042` B) + live NVIDIA Vulkan golden frame & A/B verified |
@@ -73,18 +85,18 @@ Recent completed milestones on `origin/main`:
 Historical qualification records below qualify their exact cited revisions, not later edits.
 
 - **Current built `squid` artifacts (this commit, built with `goosew` `v2026.4-8`):**
-  - `compiler-goose/build/squidc-goose`: SHA-256 `85422d0c4ec0bdd22a0bd1542b8a8338742c94f8f0182a445de1af15ee66170e` (`10,116,544` B)
-  - `generated/compiler/squidc.gz`: SHA-256 `00cc88370aa65515737a81d010e14fe33a78fb06413053a55b1c82341d29c935` (`4,458,416` B)
+  - `compiler-goose/build/squidc-goose`: SHA-256 `b5eb9024788f7c91c0c994cb0835eb668f166f813104d394e233bfc7fe3fb076` (`10,120,776` B)
+  - `generated/compiler/squidc.gz`: SHA-256 `c51510cd691858d8c3ae30339aaa54532f86b72f0d8a873920377f01dc033272` (`4,460,951` B)
   - `std/prelude.sq`: SHA-256 `d5670b1e48c9b9ccd8f4aa56c1edd76aa0db23fbfe86592ed9a0f25c433108f9` (`26,986` B)
 - **Qualification gates:**
-  - `squid` (this commit, `goosew` default): `deno task check` (`deno fmt --check` 98 files, `deno check`, `deno task test:editor` 6/6, full `deno task test:compiler` — `harness` 2.54s, `release-build` 135.15s via `goosew`, `reference-direct` 6.45s, `reference-uniqueness` 2.44s, `reference-fixtures` 2.85s 109/109, `pack` 0.19s, `guests` 33.23s — `deno task test:std` 9 modules / 20 tests / 171 assertions), `deno publish --dry-run --allow-dirty`, and `scripts/integration/time_gdev_edits.ts` (100% bit-exact fresh parity, `edit` 59.7 ms vs 1054 ms fresh, `recover` 43.8 ms, `revert` 44.1 ms) all passed.
+  - `squid` (this commit, `goosew` default): `deno task check` (`deno fmt --check` 98 files, `deno check`, `deno task test:editor` 6/6, full `deno task test:compiler` — `harness` 2.55s, `release-build` via `goosew`, `reference-direct` 14.23s, `reference-uniqueness` 3.70s 206/206, `reference-fixtures` 3.44s 109/109 bit-exact, `pack` 0.27s, `guests` 43.77s including `batch_d_backend_opts.test.ts` — `deno task test:std`), `deno publish --dry-run --allow-dirty`, and `scripts/integration/time_gdev_edits.ts` (100% bit-exact fresh parity, `edit` 51.3 ms vs 1123–1180 ms fresh, `recover` 34.1 ms, `revert` 38.4 ms) all passed.
   - `../ink` (`bf7c4ca`) via `../pen` (`b301f55`, binary SHA-256 `d325efba3a6284ab658a4479fdeff7818af8fa239bb2565f064c402d6830149d`): `../pen/target/release/pen test-squid --project ../ink` **516/516** Squid tests (`104` modules) + **267/267** native Rust reference tests.
-  - `../gdev` (`968dc5d`, unmodified checkouts) full suite via `../pen/target/release/pen test-squid --project ../gdev`: **1,448/1,448** Squid tests across `226` modules + **16/16** Rust (`tools/tech`, `0.15 s`), plus 59/59 `saved-layouts.ts` contracts checked.
-  - `../gdev` (`968dc5d`, unmodified) live NVIDIA Vulkan hardware frame: built with `scripts/integration/build_gdev.ts --frontend-workers 8 --profile` (`3,907` functions, `8,177,042` B `.wasm`, SHA-256 `a0d6ec773697e430b760890c9ab8eab2a13a91cb5b1da2e6bda003e2ff0f47c5`) and rendered on `NVIDIA GeForce RTX 4080 SUPER (Vulkan)` via `scripts/integration/run_pen.py --launch --hardware` (`attempt-n66rgbob`, `compile_invoked: true`, `640×480` visually inspected PNG SHA-256 **`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`** — bit-identical to golden; `frames.trace` `0 2a4a73fc5946f6f2 a679663248d91929`, 6/6 runner checks `true`, `compiled_wasm_unchanged: true`).
+  - `../gdev` (`968dc5d`, unmodified checkouts) full suite via `../pen/target/release/pen test-squid --project ../gdev`: **1,448/1,448** Squid tests across `226` modules + **16/16** Rust (`tools/tech`, `0.26 s`).
+  - `../gdev` (`968dc5d`, unmodified) live NVIDIA Vulkan hardware frame: built with `scripts/integration/build_gdev.ts --frontend-workers 8 --profile` (`3,907` functions, `8,172,740` B `.wasm`, SHA-256 `57a487aab35603e21f408ac698be086c9be91923b140c55f2cdc2add5552aa69`) and rendered on `NVIDIA GeForce RTX 4080 SUPER (Vulkan)` via `scripts/integration/run_pen.py --launch --hardware` (`attempt-ctpdkpzx`, `compile_invoked: true`, `640×480` visually inspected PNG SHA-256 **`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`** — bit-identical to golden; `frames.trace` `0 2a4a73fc5946f6f2 a679663248d91929`, 6/6 runner checks `true`, `compiled_wasm_unchanged: true`).
 
 ## Remaining / Optional Next Tracks
 
-1. **Backend/PLB/tooling polish & clean benchmark refresh (Batches D–E):** Fix stale LSP/completion metadata (`$`, `U8`..`F64`, `Packed`/`Seq`/`Shared`) and Baba formatter `(own x)` gap, audit branch-heavy loops (`sexp`/`calc`/`words`/`lru`/`fannkuch-redux`/`pidigits`), expand PLB (`edigits`/`knucleotide`/`secp256k1`), prune safe dead scaffolding, and refresh clean idle-CPU charts across Suites 1, 7, and 8.
+1. **Clean idle-CPU benchmark & SVG chart refresh (Batch E):** Refresh Suites 8 (`collections`), 1 (`goose-suite`), and 7 (`PLB`, all 16 problems) on clean idle CPU and update `BENCHMARK.md`, suite READMEs, and `CONTINUE.md`.
 
 ## Pinned History & References
 

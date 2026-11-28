@@ -700,3 +700,21 @@ io main ():U32=>
   equal(formatted.includes("let y = x `U32.min` (10 + 20)"), true);
   equal(formatted.includes("let z = #[1 `blend` 2, 3 `U32.max` 4]"), true);
 });
+
+Deno.test("formatter preserves unannotated (own name) parameters alongside typed own parameters", async () => {
+  const source = `func step (own access)->(own state)->(x:U32)=>
+  let _=(own access)
+  return access
+func typed (x:own #[U32])->(own:U32):U32=>x[0]+own
+`;
+  const formatted = await formatSource(source);
+  equal(await formatSource(formatted), formatted);
+  equal(
+    formatted.includes("func step (own access) -> (own state) -> (x: U32) =>"),
+    true,
+  );
+  equal(
+    formatted.includes("func typed (x: own #[U32]) -> (own: U32): U32 =>"),
+    true,
+  );
+});
