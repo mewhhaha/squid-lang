@@ -140,16 +140,16 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 
 ## Suite 6: `bddicken/languages` Suite (Squid vs Goose, C, C++ & Rust)
 
-All four workloads from [`bddicken/languages`](https://github.com/bddicken/languages) comparing **Squid** (`squidc-goose` `abb9acaf` + `wtime-aot 0.1.11 --guard-pages`, x64 native) against unmodified official C (`clang -O3`), C++ (`clang++ -O3 -march=native`), Rust (`cargo build --release`), and Goose (`clang -O3`). In-process benchmark loops (`500 ms` warmup, `2,000 ms` run window, best mean across 3 interleaved reps; `hello-world`: median wall ms over 100 launches); **100% verified outputs**.
+All four workloads from [`bddicken/languages`](https://github.com/bddicken/languages) comparing **Squid** (`squidc-goose` + `wtime-aot 0.1.17 --guard-pages`, x64 native, with 2-cycle `iv_rem` `d - 1` induction-variable modulo strength reduction) against unmodified official C (`clang -O3`), C++ (`clang++ -O3 -march=native`), Rust (`cargo build --release`), and Goose (`clang -O3`). In-process benchmark loops (`500 ms` warmup, `2,000 ms` run window, best mean across 3 interleaved reps; `hello-world`: median wall ms over 100 launches); **100% verified outputs** (measured on 28 Nov under moderate background host load; earlier idle baselines preserved in [`2026-11-27-bddicken/`](benchmarks/evidence/measurements/2026-11-27-bddicken/results.json) and [`2026-11-26-bddicken/`](benchmarks/evidence/measurements/2026-11-26-bddicken/results.json)).
 
-- **Details & runner:** [benchmarks/bddicken/README.md](benchmarks/bddicken/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-27-bddicken/results.json) (previous Nov 26 baseline preserved in [`2026-11-26-bddicken/`](benchmarks/evidence/measurements/2026-11-26-bddicken/results.json))
+- **Details & runner:** [benchmarks/bddicken/README.md](benchmarks/bddicken/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-28-bddicken/results.json)
 
-![bddicken/languages Results](benchmarks/evidence/measurements/2026-11-27-bddicken/bddicken_chart.svg)
+![bddicken/languages Results](benchmarks/evidence/measurements/2026-11-28-bddicken/bddicken_chart.svg)
 
-- **`fibonacci(37)`** (`24,157,817`): Rust `44.0 ms`, Goose `44.5 ms`, **Squid `48.1 ms`** (**1.07× faster than C `51.5 ms`**, **1.13× faster than C++ `54.5 ms`**; compile `21.6 ms`, `4.2 KiB` `.wasm`).
-- **`loops(40)`** (`10,000 × 10,000` modulo sum): Goose `35.0 ms`, **Squid `58.8 ms`** (down from `67.6 ms` — **`2.14×` faster than C `126.0 ms`**, **`2.15×` faster than C++ `126.5 ms`**, **`2.15×` faster than Rust `126.5 ms`**; compile `22.3 ms`, `4.6 KiB` `.wasm`).
-- **`levenshtein`** (72 words, `2,556` pairs, sum `554,324`): Rust `41.0 ms`, **Squid `47.5 ms`** (down from `51.3 ms` — **beats Goose `48.8 ms`**, **`1.12×` faster than C++ `53.0 ms`**, **`1.19×` faster than C `56.3 ms`**; compile `23.4 ms`, `7.4 KiB` `.wasm`).
-- **`hello-world`** (100 launches, `Hello, World!`): Rust `0.36 ms`, C `0.36 ms`, Goose `0.43 ms`, **Squid `0.48 ms`** (**1.64× faster than C++ `0.78 ms`**; compile `23.9 ms`, `4.7 KiB` `.wasm`).
+- **`fibonacci(37)`** (`24,157,817`): Rust `48.9 ms`, Goose `49.8 ms`, **Squid `54.8 ms`** (**`1.09×` faster than C `59.6 ms`**, **`1.13×` faster than C++ `62.2 ms`**; compile `45.8 ms`, `4.3 KiB` `.wasm`).
+- **`loops(40)`** (`10,000 × 10,000` modulo sum, 2-cycle `iv_rem` `d - 1` strength reduction): Goose `41.0 ms`, **Squid `45.6 ms` (`42.8 ms` min)** (down from `58.8 ms` on Nov 27 — **`2.93×` faster than C `133.8 ms`**, **`2.92×` faster than C++ `133.2 ms`**, **`2.91×` faster than Rust `132.9 ms`**; compile `52.5 ms` vs Goose `586 ms` & C++ `2.57 s`, `4.8 KiB` `.wasm`).
+- **`levenshtein`** (72 words, `2,556` pairs, sum `554,324`): Rust `49.1 ms`, Goose `51.3 ms`, **Squid `54.1 ms` (`48.6 ms` min)** (**`1.22×` faster than C `66.1 ms`**, **`1.27×` faster than C++ `68.6 ms`**; compile `41.2 ms`, `7.5 KiB` `.wasm`).
+- **`hello-world`** (100 launches, `Hello, World!`): C `0.40 ms`, Rust `0.49 ms`, Goose `0.50 ms`, **Squid `0.52 ms`** (**`1.74×` faster than C++ `0.90 ms`**; compile `37.6 ms`, `4.8 KiB` `.wasm`).
 
 ---
 

@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/goose-to-wasm/build/bin/stdlib"
   },
-  "digest": "f5b4368d94800a4ab6e33b7dc3d4c4293b3635ddf7ec5b66ca6a64b6eefff909",
+  "digest": "cc43b0695b68ed77cbe33fcc7939ccc1a4ff893808488ed116dc0aa98e91853f",
   "goose": "/home/mewhhaha/src/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -455,9 +455,9 @@
       "sha256": "9af42b7c6654202fa509a94c4aa0c7ab47a48903a0c1b10d2b792069e875bda8"
     },
     {
-      "bytes": 671830,
+      "bytes": 672109,
       "path": "src/direct/function_control.goose",
-      "sha256": "59616a7b1b4f253c49fe7b4e3c07d80e01081303cc733c6d49750ffaf0b37d68"
+      "sha256": "bb7c314a47eb2c474150910669921ac365a50cd4018d4435bc773b1f57ddfd23"
     },
     {
       "bytes": 104733,
@@ -935,9 +935,9 @@
       "sha256": "47ad8ea5b560f685f5c9e3656ab943bad12e8823b70b407f7895999172e7609b"
     },
     {
-      "bytes": 365511,
+      "bytes": 364817,
       "path": "src/support/json_adapters.goose",
-      "sha256": "95d1fb9e38bd1c7dbdada74715f83854cf62c246ea47c4cd9b87493e3f887bc0"
+      "sha256": "2b2a3a474590eb28b8115e175133edf98a8deb275c1b999b5b43ccf08b67e9ae"
     },
     {
       "bytes": 8279,
@@ -995,9 +995,9 @@
       "sha256": "2b45b129b1cb8c9a64c4ae5d83ae7b70dab628b3420a4849fac0b25d450721c2"
     },
     {
-      "bytes": 255982,
+      "bytes": 255398,
       "path": "src/support/structural_adapters.goose",
-      "sha256": "2af6bcf3cc7e15c295f93f68e54576629cdbcdf7e61f941b8ecf299bd2b8380c"
+      "sha256": "deba30e134414481cbee1bfefc9eb57b8c9f6fc5ca419e366a838d0f72e2b037"
     },
     {
       "bytes": 265,
@@ -1015,9 +1015,9 @@
       "sha256": "4eb27b2b6f75042bd375d046656186eee50b62cf5400b91f864089965c20ba5c"
     },
     {
-      "bytes": 54402,
+      "bytes": 10907,
       "path": "src/work_counters.goose",
-      "sha256": "c00d0be0a026b25e5062e2c4a88772465fbcc2ae6fd750fefd49343b6347d88a"
+      "sha256": "93e9e76fcc3db330f75aea08062e5a7e366e55f4797693a58cf03d4979f73570"
     }
   ]
 }

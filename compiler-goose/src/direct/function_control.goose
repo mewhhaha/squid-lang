@@ -12091,6 +12091,7 @@ recursive fn emitLoopCore(
     let reciprocal_u64_mark = f.loop_reciprocals_u64_len;
     var iv_rem_carries: u32[8] = [0xffffffff; 8];
     var iv_rem_curs: u32[8] = [0xffffffff; 8];
+    var iv_rem_d_minus_1: u32[8] = [0xffffffff; 8];
     if input_locals != 0 && !has_source {
         var prefix_budget: i64 = 32;
         var mandatory: u32 = 0xffffffff;
@@ -12110,15 +12111,21 @@ recursive fn emitLoopCore(
                 if bodyUsesIndexRem(g, f, m, info.body, iv_binding, f.loop_reciprocals[at].divisor, input_locals, rem_budget) {
                     let carry_loc = local32(g, f);
                     let cur_loc = local32(g, f);
+                    let d_m1_loc = local32(g, f);
                     lget(g, f.loop_reciprocals[at].divisor);
                     open(g, f, OP_if_);
                     lget(g, index);
                     lget(g, f.loop_reciprocals[at].divisor);
                     op(g, OP_i32_rem_u);
                     lset(g, carry_loc);
+                    lget(g, f.loop_reciprocals[at].divisor);
+                    i32Const(g, 1);
+                    op(g, OP_i32_sub);
+                    lset(g, d_m1_loc);
                     close(g, f);
                     iv_rem_carries[at] = carry_loc;
                     iv_rem_curs[at] = cur_loc;
+                    iv_rem_d_minus_1[at] = d_m1_loc;
                 }
             }
         }
@@ -12147,7 +12154,7 @@ recursive fn emitLoopCore(
             if iv_rem_carries[at] != 0xffffffff {
                 let carry_loc = iv_rem_carries[at];
                 let cur_loc = iv_rem_curs[at];
-                let next_loc = local32(g, f);
+                let d_m1_loc = iv_rem_d_minus_1[at];
                 f.loop_reciprocals[at].iv_local = current;
                 f.loop_reciprocals[at].iv_rem = cur_loc;
                 lget(g, carry_loc);
@@ -12156,9 +12163,8 @@ recursive fn emitLoopCore(
                 lget(g, cur_loc);
                 i32Const(g, 1);
                 op(g, OP_i32_add);
-                ltee(g, next_loc);
-                lget(g, next_loc);
-                lget(g, f.loop_reciprocals[at].divisor);
+                lget(g, cur_loc);
+                lget(g, d_m1_loc);
                 op(g, OP_i32_eq);
                 op(g, OP_select);
                 lset(g, carry_loc);

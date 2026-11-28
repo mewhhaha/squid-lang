@@ -53,3 +53,65 @@ jobs:
           key: goosew-${{ runner.os }}-${{ runner.arch }}-v2026.4-8
       - run: deno task check
       - run: deno publish --dry-run --allow-dirty
+
+  native-cli:
+    name: Native CLI (zero-Deno)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: squid-lang
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+      - name: Install native build tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang
+      - name: Cache goosew toolchain
+        uses: actions/cache@v4
+        with:
+          path: squid-lang/compiler-goose/build/goosew
+          key: goosew-${{ runner.os }}-${{ runner.arch }}-v2026.4-8
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            squid-lang/tools/squid-cli/target
+          key: cargo-squid-cli-${{ runner.os }}-${{ hashFiles('squid-lang/tools/squid-cli/Cargo.lock') }}
+          restore-keys: cargo-squid-cli-${{ runner.os }}-
+      - name: Build squidc with goosew and verify references
+        shell: bash
+        run: |
+          sh compiler-goose/build.sh --release
+          python3 compiler-goose/tools/test_direct.py
+          python3 compiler-goose/tools/test_uniqueness.py
+          python3 compiler-goose/tools/test_fixtures.py
+      - name: Build and test native squid CLI
+        shell: bash
+        run: |
+          RUSTFLAGS="-D warnings" cargo test --locked --manifest-path tools/squid-cli/Cargo.toml
+          RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+      - name: Run native stdlib tests and CLI smoke checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          SQUID="./tools/squid-cli/target/release/squid"
+          "$SQUID" --version
+          "$SQUID" guide --list >/dev/null
+          "$SQUID" guide --cheatsheet >/dev/null
+          "$SQUID" guide --idioms >/dev/null
+          "$SQUID" explain SPENT_VALUE >/dev/null
+          "$SQUID" test tests/std
+          printf '/// Adds forty.\nio answer (x: I32): I32 => return x + 40\n' > /tmp/ci_smoke.sq
+          test "$("$SQUID" run /tmp/ci_smoke.sq answer 2)" = "42"
+          "$SQUID" build /tmp/ci_smoke.sq /tmp/ci_smoke.wasm
+          "$SQUID" fmt --check /tmp/ci_smoke.sq
+          "$SQUID" doc /tmp/ci_smoke.sq >/dev/null
+          "$SQUID" pkg --help >/dev/null
+          "$SQUID" lsp --help >/dev/null
+          rm -f /tmp/ci_smoke.sq /tmp/ci_smoke.wasm

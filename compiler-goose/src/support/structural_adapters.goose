@@ -1799,14 +1799,10 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_support_wyhash::Wyhash)
 fn squid_support_wyhash::squidStructuralHash<StructuralSink>(value:squid_support_wyhash::Wyhash,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_support_zigmap::Map)->bool {return equalFields(left,right);}
 fn squid_support_zigmap::squidStructuralHash<StructuralSink>(value:squid_support_zigmap::Map,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
-fn equal<StructuralLeft>(left:StructuralLeft,right:squid_work_counters::Counters)->bool {return equalFields(left,right);}
-fn squid_work_counters::squidStructuralHash<StructuralSink>(value:squid_work_counters::Counters,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_work_counters::Frontend)->bool {return equalFields(left,right);}
 fn squid_work_counters::squidStructuralHash<StructuralSink>(value:squid_work_counters::Frontend,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_work_counters::Normalization)->bool {return equalFields(left,right);}
 fn squid_work_counters::squidStructuralHash<StructuralSink>(value:squid_work_counters::Normalization,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
-fn equal<StructuralLeft>(left:StructuralLeft,right:squid_work_counters::SchemeMembership)->bool {return equalFields(left,right);}
-fn squid_work_counters::squidStructuralHash<StructuralSink>(value:squid_work_counters::SchemeMembership,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_principal_interface::Kind)->bool {return left==right;}
 fn squid_reuse_principal_interface::squidStructuralHash<StructuralSink>(value:squid_reuse_principal_interface::Kind,sink:StructuralSink&) {match value {global=>{squid_structural::hash(sink,0 as u8);},local=>{squid_structural::hash(sink,1 as u8);},parameter=>{squid_structural::hash(sink,2 as u8);},external=>{squid_structural::hash(sink,3 as u8);},}}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_principal_interface::ContractMemberKind)->bool {return left==right;}
