@@ -1,0 +1,328 @@
+{
+  "meta": {
+    "date": "2026-11-28",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "single_threaded": true,
+    "problems": [
+      "nbody",
+      "spectral-norm",
+      "edigits"
+    ],
+    "compiler_commit": "98793741",
+    "compiler_sha256": "d9d96e4d6b2fbfb928c6c3dcea00eeee1ad2bc16ae854247c9669ccea2f3f414"
+  },
+  "results": {
+    "nbody": {
+      "squid": {
+        "cpu_ms": 206.493,
+        "cpu_median_ms": 231.014,
+        "wall_ms": 217.06,
+        "peak_rss_bytes": 4132864,
+        "compile_ms": 46.63,
+        "source": "benchmarks/plb/squid/nbody.sq",
+        "sha256": "55456af5840c81929f30517d84f77674cec04f759f81680abbcf76a0dc8d3b9a",
+        "samples_cpu_ms": [
+          227.171,
+          206.493,
+          228.012,
+          242.421,
+          231.638,
+          231.014,
+          240.096
+        ],
+        "samples_wall_ms": [
+          243.141,
+          217.06,
+          252.531,
+          269.585,
+          258.905,
+          255.631,
+          263.719
+        ],
+        "squidc_ms": 38.62,
+        "aot_ms": 8.01,
+        "wasm_bytes": 14893
+      },
+      "go": {
+        "cpu_ms": 241.568,
+        "cpu_median_ms": 280.139,
+        "wall_ms": 251.022,
+        "peak_rss_bytes": 3768320,
+        "compile_ms": 34.43,
+        "source": "PLB/bench/algorithm/nbody/1.go",
+        "sha256": "55456af5840c81929f30517d84f77674cec04f759f81680abbcf76a0dc8d3b9a",
+        "samples_cpu_ms": [
+          275.501,
+          241.568,
+          306.289,
+          280.139,
+          270.224,
+          285.196,
+          293.795
+        ],
+        "samples_wall_ms": [
+          299.471,
+          251.022,
+          359.787,
+          301.573,
+          287.408,
+          305.083,
+          327.821
+        ]
+      },
+      "rust": {
+        "cpu_ms": 158.411,
+        "cpu_median_ms": 159.934,
+        "wall_ms": 165.701,
+        "peak_rss_bytes": 2359296,
+        "compile_ms": 2430.79,
+        "source": "PLB/bench/algorithm/nbody/1.rs",
+        "sha256": "55456af5840c81929f30517d84f77674cec04f759f81680abbcf76a0dc8d3b9a",
+        "samples_cpu_ms": [
+          159.476,
+          158.411,
+          160.338,
+          160.833,
+          159.934,
+          158.859,
+          160.117
+        ],
+        "samples_wall_ms": [
+          169.778,
+          165.701,
+          177.807,
+          176.832,
+          171.148,
+          166.652,
+          176.821
+        ]
+      },
+      "c": {
+        "cpu_ms": 217.107,
+        "cpu_median_ms": 219.319,
+        "wall_ms": 228.832,
+        "peak_rss_bytes": 2166784,
+        "compile_ms": 106.66,
+        "source": "PLB/bench/algorithm/nbody/2.c",
+        "sha256": "55456af5840c81929f30517d84f77674cec04f759f81680abbcf76a0dc8d3b9a",
+        "samples_cpu_ms": [
+          218.429,
+          219.319,
+          220.908,
+          223.497,
+          217.836,
+          217.107,
+          221.514
+        ],
+        "samples_wall_ms": [
+          235.375,
+          231.076,
+          236.813,
+          262.078,
+          229.196,
+          228.832,
+          250.363
+        ]
+      },
+      "cpp": {
+        "cpu_ms": 127.085,
+        "cpu_median_ms": 128.093,
+        "wall_ms": 134.729,
+        "peak_rss_bytes": 4366336,
+        "compile_ms": 264.34,
+        "source": "PLB/bench/algorithm/nbody/1.cpp",
+        "sha256": "55456af5840c81929f30517d84f77674cec04f759f81680abbcf76a0dc8d3b9a",
+        "samples_cpu_ms": [
+          127.085,
+          129.842,
+          128.941,
+          128.093,
+          129.561,
+          127.467,
+          127.856
+        ],
+        "samples_wall_ms": [
+          134.729,
+          139.987,
+          142.334,
+          137.997,
+          144.505,
+          137.062,
+          136.3
+        ]
+      }
+    },
+    "spectral-norm": {
+      "squid": {
+        "cpu_ms": 400.18,
+        "cpu_median_ms": 425.501,
+        "wall_ms": 437.303,
+        "peak_rss_bytes": 4526080,
+        "compile_ms": 54.15,
+        "source": "benchmarks/plb/squid/spectral_norm.sq",
+        "sha256": "9e4ff69cf46dda0f049f39f7f73f7f87313379d42ac50fba025dfbe4422f4af2",
+        "samples_cpu_ms": [
+          400.18,
+          408.087,
+          473.486,
+          425.501,
+          420.451,
+          499.964,
+          512.793
+        ],
+        "samples_wall_ms": [
+          437.303,
+          467.698,
+          555.884,
+          490.387,
+          481.984,
+          563.519,
+          643.576
+        ],
+        "squidc_ms": 43.54,
+        "aot_ms": 10.6,
+        "wasm_bytes": 11812
+      },
+      "go": {
+        "cpu_ms": 788.563,
+        "cpu_median_ms": 847.444,
+        "wall_ms": 867.63,
+        "peak_rss_bytes": 5865472,
+        "compile_ms": 48.24,
+        "source": "PLB/bench/algorithm/spectral-norm/1.go",
+        "sha256": "9e4ff69cf46dda0f049f39f7f73f7f87313379d42ac50fba025dfbe4422f4af2",
+        "samples_cpu_ms": [
+          831.499,
+          816.465,
+          858.555,
+          788.563,
+          847.444,
+          881.285,
+          878.934
+        ],
+        "samples_wall_ms": [
+          959.132,
+          935.956,
+          961.11,
+          867.63,
+          941.336,
+          1032.119,
+          1125.578
+        ]
+      },
+      "rust": {
+        "cpu_ms": 439.352,
+        "cpu_median_ms": 446.786,
+        "wall_ms": 479.39,
+        "peak_rss_bytes": 2498560,
+        "compile_ms": 2907.1,
+        "source": "PLB/bench/algorithm/spectral-norm/2.rs",
+        "sha256": "9e4ff69cf46dda0f049f39f7f73f7f87313379d42ac50fba025dfbe4422f4af2",
+        "samples_cpu_ms": [
+          440.459,
+          447.807,
+          446.786,
+          439.352,
+          449.985,
+          452.894,
+          446.511
+        ],
+        "samples_wall_ms": [
+          555.836,
+          517.023,
+          557.439,
+          479.39,
+          520.546,
+          529.963,
+          557.967
+        ]
+      },
+      "c": {
+        "cpu_ms": 655.501,
+        "cpu_median_ms": 664.364,
+        "wall_ms": 720.79,
+        "peak_rss_bytes": 2478080,
+        "compile_ms": 155.72,
+        "source": "PLB/bench/algorithm/spectral-norm/3.c",
+        "sha256": "9e4ff69cf46dda0f049f39f7f73f7f87313379d42ac50fba025dfbe4422f4af2",
+        "samples_cpu_ms": [
+          664.364,
+          664.583,
+          655.817,
+          664.827,
+          674.922,
+          664.302,
+          655.501
+        ],
+        "samples_wall_ms": [
+          741.676,
+          736.042,
+          720.79,
+          743.526,
+          800.936,
+          786.1,
+          736.374
+        ]
+      }
+    },
+    "edigits": {
+      "squid": {
+        "cpu_ms": 89.696,
+        "cpu_median_ms": 91.599,
+        "wall_ms": 105.415,
+        "peak_rss_bytes": 21749760,
+        "compile_ms": 77.93,
+        "source": "benchmarks/plb/squid/edigits.sq",
+        "sha256": "4fe52206ddccbe39318e5860ea68a1a8289690bfc4468dbe9c04d24923ec575d",
+        "samples_cpu_ms": [
+          93.4,
+          89.696,
+          91.278,
+          91.373,
+          94.194,
+          94.447,
+          91.599
+        ],
+        "samples_wall_ms": [
+          105.415,
+          107.666,
+          119.633,
+          117.986,
+          135.87,
+          116.054,
+          145.837
+        ],
+        "squidc_ms": 62.77,
+        "aot_ms": 15.16,
+        "wasm_bytes": 45934
+      },
+      "go": {
+        "cpu_ms": 26.941,
+        "cpu_median_ms": 31.435,
+        "wall_ms": 32.335,
+        "peak_rss_bytes": 10686464,
+        "compile_ms": 54.44,
+        "source": "PLB/bench/algorithm/edigits/1.go",
+        "sha256": "4fe52206ddccbe39318e5860ea68a1a8289690bfc4468dbe9c04d24923ec575d",
+        "samples_cpu_ms": [
+          26.941,
+          29.557,
+          33.459,
+          31.435,
+          30.898,
+          32.816,
+          34.337
+        ],
+        "samples_wall_ms": [
+          32.335,
+          33.359,
+          37.063,
+          44.212,
+          50.737,
+          39.433,
+          38.371
+        ]
+      }
+    }
+  }
+}

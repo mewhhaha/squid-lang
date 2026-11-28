@@ -1,7 +1,5 @@
 // PLB nbody: 5-body solar system symplectic integration in F64.
-// Batches all 10 interactions into 3 F32x4 1/sqrt(d2) steps + 5 F64x2
-// Newton-Raphson refinements, precomputes mass*mag once per pair (saving 40
-// f64.mul/tick), and keeps all 5 bodies in Wasm f64 locals.
+// Evaluate two interaction magnitudes per SIMD square root and division.
 import * as simd from "std/simd"
 
 const PI_F64: F64 = 3.141592653589793f64
@@ -45,13 +43,8 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
   out := self.push '\n'
   return out
 
-func refine_mag (d2: simd.F64x2) -> (r0: simd.F64x2): simd.F64x2 =>
-  let half = simd.f64_splat 0.5f64
-  let three_half = simd.f64_splat 1.5f64
-  let dt_v = simd.f64_splat DT
-  let hd2 = simd.f64_mul half d2
-  let r1 = simd.f64_mul r0 (simd.f64_sub three_half (simd.f64_mul hd2 (simd.f64_mul r0 r0)))
-  return simd.f64_mul (simd.f64_mul dt_v r1) (simd.f64_mul r1 r1)
+func magnitude (squared: simd.F64x2): simd.F64x2 =>
+  return simd.f64_div (simd.f64_splat DT) (simd.f64_mul squared (simd.f64_sqrt squared))
 
 func energy (bx: #[F64]) -> (by: #[F64]) -> (bz: #[F64]) -> (vx: #[F64]) -> (vy: #[F64]) -> (vz: #[F64]) -> (bm: #[F64]): F64 =>
   let e: F64 = 0.0f64
@@ -112,7 +105,6 @@ io bench (inp: #[U32]): #[U8] =>
 
   let e0 = energy #[x0, x1, x2, x3, x4] #[y0, y1, y2, y3, y4] #[z0, z1, z2, z3, z4] #[vx0, vx1, vx2, vx3, vx4] #[vy0, vy1, vy2, vy3, vy4] #[vz0, vz1, vz2, vz3, vz4] #[m0, m1, m2, m3, m4]
 
-  let one4 = simd.f32_splat 1.0f32
   for _ in 0 .. steps:
     let dx01 = x0 - x1
     let dy01 = y0 - y1
@@ -156,15 +148,11 @@ io bench (inp: #[U32]): #[U8] =>
     let d24 = dx24 * dx24 + dy24 * dy24 + dz24 * dz24
     let d34 = dx34 * dx34 + dy34 * dy34 + dz34 * dz34
 
-    let (r01, r02, r03, r04) = simd.f32_div one4 (simd.f32_sqrt (d01.to_f32, d02.to_f32, d03.to_f32, d04.to_f32))
-    let (r12, r13, r14, r23) = simd.f32_div one4 (simd.f32_sqrt (d12.to_f32, d13.to_f32, d14.to_f32, d23.to_f32))
-    let (r24, r34, _, _) = simd.f32_div one4 (simd.f32_sqrt (d24.to_f32, d34.to_f32, 1.0f32, 1.0f32))
-
-    let (mag01, mag02) = refine_mag (d01, d02) (r01.to_f64, r02.to_f64)
-    let (mag03, mag04) = refine_mag (d03, d04) (r03.to_f64, r04.to_f64)
-    let (mag12, mag13) = refine_mag (d12, d13) (r12.to_f64, r13.to_f64)
-    let (mag14, mag23) = refine_mag (d14, d23) (r14.to_f64, r23.to_f64)
-    let (mag24, mag34) = refine_mag (d24, d34) (r24.to_f64, r34.to_f64)
+    let (mag01, mag02) = magnitude (d01, d02)
+    let (mag03, mag04) = magnitude (d03, d04)
+    let (mag12, mag13) = magnitude (d12, d13)
+    let (mag14, mag23) = magnitude (d14, d23)
+    let (mag24, mag34) = magnitude (d24, d34)
 
     let s01_b = m1 * mag01
     let s01_a = m0 * mag01

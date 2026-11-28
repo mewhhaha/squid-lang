@@ -584,6 +584,7 @@ still apply.
 | [regex.sq](regex.sq) | Pure-Squid regex engine (`compile`, `compile_bytes`, `is_match`, `find`, `find_all`, `count`, `replace_all`, `replace_all_into`) with Thompson NFA, precompiled flat byte-DFA, and automatic `U8x16` SIMD prefiltering |
 | [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
 | [bitset.sq](bitset.sq) | Fixed-length sets of U32 indices with packed membership, strided insertion and cardinality |
+| [word.sq](word.sq) | Prepare a nonzero `U64` divisor once for repeated exact two-word `div_rem` operations. The high word must be smaller than the divisor. |
 | [bigint.sq](bigint.sq) | Base-2^64 arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul` with Karatsuba via `U64.mul_wide`, `div_rem` via Knuth D, `shl`, `shr`, `pow`, `gcd`, decimal `from_text` / `to_text`) |
 
 ## Constructor spelling

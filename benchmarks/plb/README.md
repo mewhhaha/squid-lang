@@ -10,6 +10,16 @@ Every program passes all official PLB `*_out` unittests (**35/35 fixtures**) and
 
 The subsequent [five-run sieve and digit measurements](../evidence/measurements/2026-11-28-plb-digits-sieve/results.json) use the same upstream references and inputs. The odd-only Eratosthenes sieve uses `std/bitset`, starts marking at each prime's square, and counts the marked bits. It ran in 62.9 ms against C++ at 182.4 ms and Go at 252.5 ms. The pi spigot combines consecutive term transformations and uses `bigint.sum_less_limbs` to test digit stability without constructing a sum. It ran in 311.2 ms against Go at 740.1 ms. Both passed the official fixtures and full-output checks.
 
+In the [seven-run floating-point and digit benchmarks](../evidence/measurements/2026-11-28-plb-arithmetic/results.json),
+`spectral-norm(4000)` took 400.2 ms versus Rust at 439.4 ms. Eight matrix rows
+share the triangular-number table and one tile of coefficients for both parts
+of each power iteration. Working storage remains linear. Direct two-lane F64
+square root and division brought `nbody` to 206.5 ms, ahead of C and Go.
+Prepared word divisors and high-word quotient estimates reduced bignum
+division work in `edigits`. Its median on the same compiler fell from 96.8 ms
+to 72.3 ms in nine alternating runs of the release and revised Squid sources.
+Go remained faster. [Paired source measurements](../evidence/measurements/2026-11-28-plb-arithmetic/paired.json)
+
 ## Methodology & Fairness Notes
 
 - **Measurement**: Exact per-child single-process CPU time (`ru_utime + ru_stime`), wall time, and peak RSS (`ru_maxrss`) via [`../goose-suite/measure_proc.c`](../goose-suite/measure_proc.c) (`posix_spawnp` + `wait4`), best CPU time across 3 interleaved repetitions (`helloworld`: median wall time across 15 launches).
@@ -24,7 +34,7 @@ The subsequent [five-run sieve and digit measurements](../evidence/measurements/
   - `knucleotide`: `knucleotide.sq` extracts `>THREE` from `2500000_in` (`25.4 MB` FASTA via `--transport-mb 32`), fuses all 1/2/3/4/6-mer flat tables into a single L1-cache pass, and counts 12-mers and 18-mers in a reused single-array packed `#[U64]` (`(count << 36) | key`) open-addressed hash table via a zero-rebind `scan_hash_chunk` hot loop (`262.8 ms` vs C `372.2 ms` = **`1.42×` faster**, vs Go `1.01 s` = **`3.83×` faster** — **#1 overall**).
   - `regex-redux`: `regex_redux.sq` runs directly on Squid's pure-Squid `std/regex` general-purpose regex engine (Thompson NFA, precompiled flat byte-DFA, automatic `U8x16` SIMD literal/offset prefiltering, and `replace_all_into` ping-pong buffer reuse) (`353.9 ms` / `103.8 MiB` vs official PLB Go `3.go` `12.62 s` / `149.2 MiB` = **`35.7×` faster, `1.44×` less RAM**).
   - `secp256k1`: `secp256k1.sq` implements unboxed 4×`U64` Solinas field arithmetic mod $p = 2^{256} - 2^{32} - 977$ (`U64.mul_wide`), Fermat's addition-chain inversion, GLV endomorphism scalar splitting, and 4-bit windowed mixed Jacobian-affine Shamir's trick (`161.8 ms` / `3.9 MiB` vs official PLB Node.js `1.js` `1.41 s` / `62.4 MiB` = **`8.71×` faster, `16.0×` less RAM**).
-  - `nsieve`: `nsieve.sq` uses 1-byte `#[U8]` sieve flags (`42.9 MiB` RSS via best-fit stack chunk reuse), matching Go, Rust, and C.
+  - `nsieve` uses an odd-only packed bitset, starts each stride at the square of its prime, and counts marked bits.
   - `nbody`, `spectral-norm`, `mandelbrot`: use unboxed `F64x2`/`F32x4` Wasm `v128` SIMD (`std/simd`) with compiler `F64`/`F64x2` NaN-canonicalization elision on non-escaping loops and return raw `#[U8]` ABI 8 output packets.
   - `json-serde`: parses and serializes `canada.json` (`2.2 MiB`, compiled with `--transport-mb 8`) using flat typed arenas, exact 128-bit `U64.mul_wide` IEEE-754 decimal-to-`F64` conversion, pure-integer Ryu shortest-decimal `F64` formatting, and RFC 1321 MD5 with direct `.rodata` constant tables (`284.4 ms` vs Go `361.1 ms`, `53.0 MiB` RSS vs Go `136.7 MiB`).
   - `rust` / `c` / `cpp` / `node` coverage: Only unmodified official PLB reference files that run without third-party Cargo crates or external libraries (`apr_pools`, GMP, OpenMP, `ibig`, cgo, etc.) are included alongside Go (16 problems) and Node.js (`secp256k1`).

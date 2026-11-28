@@ -1,0 +1,40 @@
+import * as word from "std/word"
+import * as test from "std/test"
+
+private func check_divisor (d: U64): Bool =>
+  let by = word.divisor d
+  let max = 0xffff_ffff_ffff_ffffu64
+  let (qmax, rmax) = word.div_rem by (d - 1u64) max
+  if qmax != max or rmax != d - 1u64:
+    return false
+  let state = d
+  for _ in 0 .. 512:
+    state := self * 6364136223846793005u64 + 1442695040888963407u64
+    let hi = state % d
+    state := self * 6364136223846793005u64 + 1442695040888963407u64
+    let (q, r) = word.div_rem by hi state
+    let (low, high) = U64.mul_wide q d
+    let sum = low + r
+    let carry = if sum < low then 1u64 else 0u64
+    if sum != state or high + carry != hi or r >= d:
+      return false
+  return true
+
+private func divisions (): Unit ! { test.Test } =>
+  use test.holds "unit divisor" (check_divisor 1u64)
+  use test.holds "half-word normalization" (check_divisor 4294967291u64)
+  use test.holds "near half-word boundary" (check_divisor 4294967297u64)
+  use test.holds "decimal group" (check_divisor 1000000000000000000u64)
+  use test.holds "high bit" (check_divisor 0x8000_0000_0000_0000u64)
+  use test.holds "maximum divisor" (check_divisor 0xffff_ffff_ffff_ffffu64)
+  return ()
+
+io test_divisions (): test.Report => test.run divisions
+
+io trap_zero_divisor (): U64 =>
+  let (_, r) = word.div_rem (word.divisor 0u64) 0u64 0u64
+  return r
+
+io trap_overflowing_quotient (): U64 =>
+  let (q, _) = word.div_rem (word.divisor 5u64) 5u64 0u64
+  return q

@@ -1,6 +1,5 @@
-// PLB spectral-norm: F64x2 SIMD matrix-vector products computing 2 rows x 4
-// columns per single f64x2.div (8 terms per vector division) using incremental
-// denominator updates.
+// Each eight-row tile supplies both A*x and its contribution to Aᵀ*(A*x).
+// Store only the current tile and the 2*n diagonal triangle numbers.
 import * as simd from "std/simd"
 
 func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
@@ -39,99 +38,76 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
   out := self.push '\n'
   return out
 
-func times (dst: own #[F64]) -> (src: #[F64]) -> (transposed: Bool): #[F64] =>
+func ata (triangle: #[F64]) -> (src: #[F64]) -> (dst: own #[F64]) -> (tile: own #[F64]): (#[F64], #[F64]) =>
   let n = src.length
-  let four = simd.f64_splat 4.0f64
-  let eight = simd.f64_splat 8.0f64
-  let twelve = simd.f64_splat 12.0f64
-  let sixteen = simd.f64_splat 16.0f64
   let one = simd.f64_splat 1.0f64
-  let s_init = simd.f64_splat src[0]
-
+  for j in 0 .. n:
+    dst[j] := 0.0f64
   let i: U32 = 0
   for ever:
-    if i + 2 > n:
+    if i + 8 > n:
       break
-    let r0 = i.to_f64
-    let r1 = (i + 1).to_f64
-    let a0_init = r0 * (r0 + 1.0f64) * 0.5f64 + 1.0f64 + (if transposed then 0.0f64 else r0)
-    let a1_init = r1 * (r1 + 1.0f64) * 0.5f64 + 1.0f64 + (if transposed then 0.0f64 else r1)
-    let st0 = r0 + (if transposed then 2.0f64 else 1.0f64)
-    let st1 = r1 + (if transposed then 2.0f64 else 1.0f64)
-
-    let a: simd.F64x2 = (a0_init, a1_init)
-    let d0: simd.F64x2 = (st0, st1)
-    let d1: simd.F64x2 = (2.0f64 * st0 + 1.0f64, 2.0f64 * st1 + 1.0f64)
-    let d2: simd.F64x2 = (3.0f64 * st0 + 3.0f64, 3.0f64 * st1 + 3.0f64)
-    let d3: simd.F64x2 = (4.0f64 * st0 + 6.0f64, 4.0f64 * st1 + 6.0f64)
-    let sum = simd.f64_div s_init a
-
-    let j: U32 = 1
-    for ever:
-      if j + 4 > n:
-        break
-      let s0 = simd.f64_splat src[j]
-      let s1 = simd.f64_splat src[j + 1]
-      let s2 = simd.f64_splat src[j + 2]
-      let s3 = simd.f64_splat src[j + 3]
-
-      let av0 = simd.f64_add a d0
-      let av1 = simd.f64_add a d1
-      let av2 = simd.f64_add a d2
-      let av3 = simd.f64_add a d3
-      a := av3
-      d0 := simd.f64_add self four
-      d1 := simd.f64_add self eight
-      d2 := simd.f64_add self twelve
-      d3 := simd.f64_add self sixteen
-
-      // s0/av0 + s1/av1 + s2/av2 + s3/av3 over av0*av1*av2*av3
-      let p01 = simd.f64_mul av0 av1
-      let p012 = simd.f64_mul p01 av2
-      let n01 = simd.f64_add (simd.f64_mul s0 av1) (simd.f64_mul s1 av0)
-      let n012 = simd.f64_add (simd.f64_mul n01 av2) (simd.f64_mul s2 p01)
-      let num = simd.f64_add (simd.f64_mul n012 av3) (simd.f64_mul s3 p012)
-      let den = simd.f64_mul p012 av3
-      sum := simd.f64_add self (simd.f64_div num den)
-      j := self + 4
-
-    for ever:
-      if j >= n:
-        break
-      let sj = simd.f64_splat src[j]
-      a := simd.f64_add self d0
-      d0 := simd.f64_add self one
-      sum := simd.f64_add self (simd.f64_div sj a)
-      j := self + 1
-
-    dst := simd.store_f64x2 i sum self
-    i := self + 2
-
-  // Odd trailing row if n is odd
-  if i < n:
-    let r = i.to_f64
-    let a = r * (r + 1.0f64) * 0.5f64 + 1.0f64 + (if transposed then 0.0f64 else r)
-    let step = r + (if transposed then 2.0f64 else 1.0f64)
-    let sum = src[0] / a
-    for j in 1 .. n:
-      a := self + step
-      step := self + 1.0f64
-      sum := self + src[j] / a
-    dst[i] := sum
-
-  return dst
+    let row0: simd.F64x2 = ((i + 1).to_f64, (i + 2).to_f64)
+    let dot0 = simd.f64_splat 0.0f64
+    let row1: simd.F64x2 = ((i + 3).to_f64, (i + 4).to_f64)
+    let dot1 = simd.f64_splat 0.0f64
+    let row2: simd.F64x2 = ((i + 5).to_f64, (i + 6).to_f64)
+    let dot2 = simd.f64_splat 0.0f64
+    let row3: simd.F64x2 = ((i + 7).to_f64, (i + 8).to_f64)
+    let dot3 = simd.f64_splat 0.0f64
+    for j in 0 .. n:
+      let x = simd.f64_splat src[j]
+      let d0 = simd.f64_add row0 (simd.load_f64x2 (i + j) triangle)
+      let c0 = simd.f64_div one d0
+      tile := simd.store_f64x2 (j * 8) c0 self
+      dot0 := simd.f64_relaxed_madd x c0 self
+      let d1 = simd.f64_add row1 (simd.load_f64x2 (i + j + 2) triangle)
+      let c1 = simd.f64_div one d1
+      tile := simd.store_f64x2 (j * 8 + 2) c1 self
+      dot1 := simd.f64_relaxed_madd x c1 self
+      let d2 = simd.f64_add row2 (simd.load_f64x2 (i + j + 4) triangle)
+      let c2 = simd.f64_div one d2
+      tile := simd.store_f64x2 (j * 8 + 4) c2 self
+      dot2 := simd.f64_relaxed_madd x c2 self
+      let d3 = simd.f64_add row3 (simd.load_f64x2 (i + j + 6) triangle)
+      let c3 = simd.f64_div one d3
+      tile := simd.store_f64x2 (j * 8 + 6) c3 self
+      dot3 := simd.f64_relaxed_madd x c3 self
+    for j in 0 .. n:
+      let sum = simd.f64_mul dot0 (simd.load_f64x2 (j * 8) tile)
+      sum := simd.f64_relaxed_madd dot1 (simd.load_f64x2 (j * 8 + 2) tile) self
+      sum := simd.f64_relaxed_madd dot2 (simd.load_f64x2 (j * 8 + 4) tile) self
+      sum := simd.f64_relaxed_madd dot3 (simd.load_f64x2 (j * 8 + 6) tile) self
+      let (lo, hi) = sum
+      dst[j] := dst[j] + lo + hi
+    i := self + 8
+  for r in i .. n:
+    let scale = 0.0f64
+    for j in 0 .. n:
+      let val = 1.0f64 / (triangle[r + j] + (r + 1).to_f64)
+      tile[j] := val
+      scale := self + val * src[j]
+    for j in 0 .. n:
+      let val = tile[j]
+      dst[j] := dst[j] + scale * val
+  return (dst, tile)
 
 io bench (inp: #[U32]): #[U8] =>
   let n = inp[0]
   let u = @array.fill n 1.0f64
   let v = @array.fill n 0.0f64
-  let tmp = @array.fill n 0.0f64
+  let tile = @array.fill (n * 8) 0.0f64
+  let triangle = @array.fill (n * 2) 0.0f64
+  for k in 0 .. triangle.length:
+    let t = k.to_f64
+    triangle[k] := 0.5f64 * t * (t + 1.0f64)
 
   for _ in 0 .. 10:
-    tmp := times self u false
-    v := times self tmp true
-    tmp := times self v false
-    u := times self tmp true
+    let (next_v, scratch_v) = ata triangle u v tile
+    v := next_v
+    let (next_u, scratch_u) = ata triangle v u scratch_v
+    u := next_u
+    tile := scratch_u
 
   let vbv: F64 = 0.0f64
   let vv: F64 = 0.0f64
