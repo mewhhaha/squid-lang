@@ -156,6 +156,8 @@ struct LoopReciprocal {
     multiplier: u32 = 0,
     shift: u32 = 0,
     check_at_use: bool = true,
+    iv_local: u32 = 0xffffffff,
+    iv_rem: u32 = 0xffffffff,
 }
 struct LoopReciprocalU64 {
     divisor: u32 = 0,

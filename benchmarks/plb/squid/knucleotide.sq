@@ -127,6 +127,32 @@ func grow_u64_table (old: #[U64]) -> (new_bits: U32): #[U64] =>
         h := (self + 1) & nmask
   return tbl
 
+// Hot scan chunk where `tbl` is never rebound, allowing the compiler to hoist
+// `tbl`'s buffer metadata and avoid per-iteration runtime/pool checks.
+func scan_hash_chunk (tbl: own #[U64]) -> (mask: U32) -> (limit: U32) -> (used_in: U32) -> (seq: #[U8]) -> (start: U32) -> (n: U32) -> (k_mask: U64) -> (code_in: U64): (#[U64], U32, U64, U32) =>
+  let key_mask: U64 = 0x0000_000f_ffff_ffffu64
+  let inc: U64 = 1u64 << 36u64
+  let used = used_in
+  let code = code_in
+  let pos = n
+  for i in start .. n:
+    code := ((self << 2u64) & k_mask) | seq[i].to_u64
+    let h = ((code ^ (code >> 17u64) ^ (code >> 7u64)).to_u32) & mask
+    for ever:
+      let slot = tbl[h]
+      if slot == 0u64:
+        tbl[h] := inc | code
+        used := self + 1
+        break
+      if (slot & key_mask) == code:
+        tbl[h] := slot + inc
+        break
+      h := (self + 1) & mask
+    if used >= limit:
+      pos := i + 1
+      break
+  return (tbl, pos, code, used)
+
 // Open-addressing hash table packing (count << 36) | key into a reusable #[U64].
 // Works for any k <= 18 (36-bit key, 28-bit count >= 1; 0u64 = empty slot).
 func count_hash_reuse (tbl: own #[U64]) -> (bits_in: U32) -> (seq: #[U8]) -> (n: U32) -> (k: U32) -> (target: U64): (#[U64], U32, U32) =>
@@ -139,29 +165,23 @@ func count_hash_reuse (tbl: own #[U64]) -> (bits_in: U32) -> (seq: #[U8]) -> (n:
   let used: U32 = 0
   let k_mask: U64 = (1u64 << (k << 1).to_u64) - 1u64
   let key_mask: U64 = 0x0000_000f_ffff_ffffu64
-  let inc: U64 = 1u64 << 36u64
   let code: U64 = 0u64
   for i in 0 .. (k - 1):
     code := (self << 2u64) | seq[i].to_u64
-  for i in (k - 1) .. n:
-    code := ((self << 2u64) & k_mask) | seq[i].to_u64
-    let h = ((code ^ (code >> 17u64) ^ (code >> 7u64)).to_u32) & mask
-    for ever:
-      let slot = tbl[h]
-      if slot == 0u64:
-        tbl[h] := inc | code
-        used := self + 1
-        if used >= limit:
-          bits := self + 1
-          tbl := grow_u64_table self bits
-          cap := 1 << bits
-          mask := cap - 1
-          limit := (cap * 3) >> 2
-        break
-      if (slot & key_mask) == code:
-        tbl[h] := slot + inc
-        break
-      h := (self + 1) & mask
+  let pos = k - 1
+  for ever:
+    let (t1, p1, c1, u1) = scan_hash_chunk tbl mask limit used seq pos n k_mask code
+    tbl := t1
+    pos := p1
+    code := c1
+    used := u1
+    if pos >= n:
+      break
+    bits := self + 1
+    tbl := grow_u64_table self bits
+    cap := 1 << bits
+    mask := cap - 1
+    limit := (cap * 3) >> 2
   let h = ((target ^ (target >> 17u64) ^ (target >> 7u64)).to_u32) & mask
   let res: U32 = 0
   for ever:

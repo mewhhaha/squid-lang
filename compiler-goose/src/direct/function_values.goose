@@ -403,6 +403,10 @@ fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
             op(g, OP_i32_eqz);
             trap(g, f);
         }
+        if remainder && reciprocal.iv_rem != 0xffffffff && left.len == 1 && w(g, left, 0) == reciprocal.iv_local {
+            lget(g, reciprocal.iv_rem);
+            return true;
+        }
         if remainder { pushScalarOperand(g, f, left_id, left); }
         emitReciprocalQuotient(g, f, left_id, left, reciprocal.multiplier, reciprocal.shift, true, true);
         if remainder { lget(g, divisor); op(g, OP_i32_mul); op(g, OP_i32_sub); }
@@ -1138,6 +1142,12 @@ fn wideLaneOpcode(op_: Op, float: bool) -> u32 {
         i8x16_min_u => { return SIMD_i8x16_min_u; },
         i8x16_max_u => { return SIMD_i8x16_max_u; },
         i8x16_eq => { return SIMD_i8x16_eq; },
+        i8x16_ne => { return SIMD_i8x16_ne; },
+        i8x16_lt_u => { return SIMD_i8x16_lt_u; },
+        i8x16_gt_u => { return SIMD_i8x16_gt_u; },
+        i8x16_le_u => { return SIMD_i8x16_le_u; },
+        i8x16_ge_u => { return SIMD_i8x16_ge_u; },
+        i8x16_swizzle => { return SIMD_i8x16_swizzle; },
         i8x16_avgr_u => { return SIMD_i8x16_avgr_u; },
         i8x16_bitmask => { return SIMD_i8x16_bitmask; },
         i8x16_narrow_u => { return SIMD_i8x16_narrow_i16x8_u; },

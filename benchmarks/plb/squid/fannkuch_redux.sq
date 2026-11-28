@@ -1,8 +1,93 @@
-// PLB fannkuch-redux: iterative permutation generator and prefix-reversal counter.
+// PLB fannkuch-redux: paired even/odd U8x16 SIMD (i8x16.swizzle) permutation
+// generator and prefix-reversal counter for n <= 16, with scalar fallback.
 import * as buf from "./buf"
+import * as simd from "std/simd"
 
-io bench (inp: #[U32]): #[U32] =>
-  let n = inp[0]
+func make_tables (): (#[U8], #[U8]) =>
+  let flips = @array.fill 256 0u8
+  let rots = @array.fill 256 0u8
+  for k in 0 .. 16:
+    let base = k << 4
+    for j in 0 .. 16:
+      if j <= k:
+        flips[base + j] := (k - j).to_u8
+      else:
+        flips[base + j] := j.to_u8
+      if j < k:
+        rots[base + j] := (j + 1).to_u8
+      else:
+        if j == k:
+          rots[base + j] := 0u8
+        else:
+          rots[base + j] := j.to_u8
+  return (flips, rots)
+
+func count_flips (perm_in: simd.U8x16) -> (k_in: U32) -> (flip_tbl: #[U8]): U32 =>
+  let perm = perm_in
+  let k = k_in
+  let flips: U32 = 0
+  for ever:
+    let (p_lo, p_hi) = perm
+    let next_k = if k < 8 then ((p_lo >> (k << 3).to_u64) & 15u64).to_u32 else ((p_hi >> ((k - 8) << 3).to_u64) & 15u64).to_u32
+    flips := self + 1
+    if next_k == 0:
+      break
+    perm := simd.u8_swizzle self (simd.load_u8x16 (k << 4) flip_tbl)
+    k := next_k
+  return flips
+
+func fannkuch_simd (n: U32): (U32, U32) =>
+  if n <= 1:
+    return (0, 0)
+  let (flip_tbl, rot_tbl) = make_tables ()
+  let init_bytes = @array.fill 16 0u8
+  for i in 0 .. 16:
+    init_bytes[i] := i.to_u8
+  let perm1 = simd.load_u8x16 0 init_bytes
+  let swap01 = simd.load_u8x16 16 rot_tbl
+  let count = @array.fill 16 0
+  let max_flips: U32 = 0
+  let checksum: U32 = 0
+
+  for ever:
+    // Even permutation: perm1 = [a, b, ...]
+    let (p_lo, _) = perm1
+    let k0 = (p_lo & 15u64).to_u32
+    if k0 != 0:
+      let flips = count_flips perm1 k0 flip_tbl
+      if flips > max_flips:
+        max_flips := flips
+      checksum := self + flips
+
+    // Odd permutation: swap lanes 0 and 1 -> [b, a, ...]
+    let k1 = ((p_lo >> 8u64) & 15u64).to_u32
+    if k1 != 0:
+      let flips = count_flips (simd.u8_swizzle perm1 swap01) k1 flip_tbl
+      if flips > max_flips:
+        max_flips := flips
+      checksum := self - flips
+
+    // Rotating [b, a, ...] by rot_tbl[1] restores perm1 = [a, b, ...],
+    // so advance directly from i = 2 on perm1.
+    let i: U32 = 2
+    let done = false
+    for ever:
+      if i == n:
+        done := true
+        break
+      perm1 := simd.u8_swizzle self (simd.load_u8x16 (i << 4) rot_tbl)
+      let c = count[i] + 1
+      if c <= i:
+        count[i] := c
+        break
+      count[i] := 0
+      i := self + 1
+    if done:
+      break
+
+  return (checksum, max_flips)
+
+func fannkuch_scalar (n: U32): (U32, U32) =>
   let perm = @array.fill n 0
   let perm1 = @array.fill n 0
   let count = @array.fill n 0
@@ -61,13 +146,19 @@ io bench (inp: #[U32]): #[U32] =>
         perm1[i] := perm1[i + 1]
         i := self + 1
       perm1[r] := perm0
-      count[r] := self - 1
-      if count[r] > 0:
+      let c = count[r] - 1
+      count[r] := c
+      if c > 0:
         break
       r := self + 1
     if done:
       break
 
+  return (checksum, max_flips)
+
+io bench (inp: #[U32]): #[U32] =>
+  let n = inp[0]
+  let (checksum, max_flips) = if n <= 16 then fannkuch_simd n else fannkuch_scalar n
   let (w, l, c) = buf.new_buf ()
   let (w1, l1, c1) = buf.push_i32 w l c checksum
   let (w2, l2, c2) = buf.push_text w1 l1 c1 "\nPfannkuchen("

@@ -11724,8 +11724,65 @@ fn emitLoopReciprocal(g: Generator&, f: Fn&, divisor: u32, mandatory: bool, inde
         }
     }
     close(g, f);
-    f.loop_reciprocals[f.loop_reciprocals_len] = LoopReciprocal { divisor, multiplier, shift, !mandatory };
+    f.loop_reciprocals[f.loop_reciprocals_len] = LoopReciprocal { divisor, multiplier, shift, !mandatory, .. };
     f.loop_reciprocals_len += 1;
+}
+
+recursive fn bodyUsesIndexRem(g: const Generator&, f: const Fn&, m: const Module&, id: u32, iv_binding: u32, divisor: u32, input_locals: u32, budget: i64&) -> bool {
+    if id == 0 || budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        scalar => {
+            if n.op == squid_check_core::Op.rem &&
+                localRef(m, n.a) == iv_binding &&
+                invariantDivisor(g, f, m, id, input_locals) == divisor {
+                return true;
+            }
+            return bodyUsesIndexRem(g, f, m, n.a, iv_binding, divisor, input_locals, budget) ||
+                bodyUsesIndexRem(g, f, m, n.b, iv_binding, divisor, input_locals, budget);
+        },
+        suite, block_, product, record, array, array_op, storage, break_ => {
+            for child in m.children(id) {
+                if bodyUsesIndexRem(g, f, m, child, iv_binding, divisor, input_locals, budget) { return true; }
+            }
+            return false;
+        },
+        bind, construct => { return bodyUsesIndexRem(g, f, m, n.b, iv_binding, divisor, input_locals, budget); },
+        return_, project, associated => { return bodyUsesIndexRem(g, f, m, n.a, iv_binding, divisor, input_locals, budget); },
+        if_stmt, if_value, pattern_bind => {
+            if n.tag != squid_check_core::Tag.pattern_bind &&
+                bodyUsesIndexRem(g, f, m, n.a, iv_binding, divisor, input_locals, budget) { return true; }
+            return bodyUsesIndexRem(g, f, m, n.b, iv_binding, divisor, input_locals, budget) ||
+                bodyUsesIndexRem(g, f, m, n.c, iv_binding, divisor, input_locals, budget);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if bodyUsesIndexRem(g, f, m, arg, iv_binding, divisor, input_locals, budget) { return true; }
+            }
+            return false;
+        },
+        match_ => {
+            for input in m.matchInputs(id) {
+                if bodyUsesIndexRem(g, f, m, input, iv_binding, divisor, input_locals, budget) { return true; }
+            }
+            for arm in m.matchArms(id) {
+                if bodyUsesIndexRem(g, f, m, arm.guard_, iv_binding, divisor, input_locals, budget) ||
+                    bodyUsesIndexRem(g, f, m, arm.body, iv_binding, divisor, input_locals, budget) { return true; }
+            }
+            return false;
+        },
+        update => {
+            let ui = m.updateInfo(id);
+            if bodyUsesIndexRem(g, f, m, ui.root, iv_binding, divisor, input_locals, budget) { return true; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index &&
+                    bodyUsesIndexRem(g, f, m, sel.index, iv_binding, divisor, input_locals, budget) { return true; }
+            }
+            return bodyUsesIndexRem(g, f, m, ui.value, iv_binding, divisor, input_locals, budget);
+        },
+        _ => { return false; },
+    }
 }
 
 fn emitLoopReciprocalU64(g: Generator&, f: Fn&, divisor: u32, from_u32: bool) {
@@ -12032,6 +12089,8 @@ recursive fn emitLoopCore(
     if has_index { range.end_local = end_loc; }
     let reciprocal_mark = f.loop_reciprocals_len;
     let reciprocal_u64_mark = f.loop_reciprocals_u64_len;
+    var iv_rem_carries: u32[8] = [0xffffffff; 8];
+    var iv_rem_curs: u32[8] = [0xffffffff; 8];
     if input_locals != 0 && !has_source {
         var prefix_budget: i64 = 32;
         var mandatory: u32 = 0xffffffff;
@@ -12044,6 +12103,25 @@ recursive fn emitLoopCore(
         }
         var budget: i64 = 256;
         collectLoopReciprocals(g, f, info.body, input_locals, mandatory, if has_index { index } else { 0xffffffff }, end_loc, budget);
+        if has_index && info.pattern != 0 && m.pattern(info.pattern).tag == squid_check_core::PatternTag.bind {
+            let iv_binding = m.pattern(info.pattern).a;
+            for at in reciprocal_mark..f.loop_reciprocals_len {
+                var rem_budget: i64 = 256;
+                if bodyUsesIndexRem(g, f, m, info.body, iv_binding, f.loop_reciprocals[at].divisor, input_locals, rem_budget) {
+                    let carry_loc = local32(g, f);
+                    let cur_loc = local32(g, f);
+                    lget(g, f.loop_reciprocals[at].divisor);
+                    open(g, f, OP_if_);
+                    lget(g, index);
+                    lget(g, f.loop_reciprocals[at].divisor);
+                    op(g, OP_i32_rem_u);
+                    lset(g, carry_loc);
+                    close(g, f);
+                    iv_rem_carries[at] = carry_loc;
+                    iv_rem_curs[at] = cur_loc;
+                }
+            }
+        }
     }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
@@ -12065,6 +12143,27 @@ recursive fn emitLoopCore(
         i32Const(g, 1);
         op(g, OP_i32_add);
         lset(g, index);
+        for at in reciprocal_mark..f.loop_reciprocals_len {
+            if iv_rem_carries[at] != 0xffffffff {
+                let carry_loc = iv_rem_carries[at];
+                let cur_loc = iv_rem_curs[at];
+                let next_loc = local32(g, f);
+                f.loop_reciprocals[at].iv_local = current;
+                f.loop_reciprocals[at].iv_rem = cur_loc;
+                lget(g, carry_loc);
+                lset(g, cur_loc);
+                i32Const(g, 0);
+                lget(g, cur_loc);
+                i32Const(g, 1);
+                op(g, OP_i32_add);
+                ltee(g, next_loc);
+                lget(g, next_loc);
+                lget(g, f.loop_reciprocals[at].divisor);
+                op(g, OP_i32_eq);
+                op(g, OP_select);
+                lset(g, carry_loc);
+            }
+        }
         var item = neverVal();
         if has_source {
             if source_view_base != 0xffffffff {

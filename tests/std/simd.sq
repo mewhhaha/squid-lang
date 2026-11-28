@@ -1,0 +1,108 @@
+import * as simd from "std/simd"
+import * as test from "std/test"
+
+private func sum_iv_rem (start: U32) -> (end: U32) -> (d: U32): U32 =>
+  let acc: U32 = 0
+  for j in start .. end:
+    acc := self + (j % d)
+  return acc
+
+private func sum_iv_rem_guarded (start: U32) -> (end: U32) -> (d: U32) -> (take: Bool): U32 =>
+  let acc: U32 = 0
+  for j in start .. end:
+    if take:
+      acc := self + (j % d)
+    else:
+      acc := self + j
+  return acc
+
+private func simd_checks (): Unit ! { test.Test } =>
+  // U8x16 swizzle: reverse first 5 lanes, keep middle, and test OOB index >= 16 -> 0
+  let src = #[
+    10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,
+    18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8,
+  ]
+  let idx = #[
+    4u8, 3u8, 2u8, 1u8, 0u8, 5u8, 15u8, 16u8,
+    255u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 0u8,
+  ]
+  let sv = simd.load_u8x16 0 src
+  let iv = simd.load_u8x16 0 idx
+  let out = simd.store_u8x16 0 (simd.u8_swizzle sv iv) (@array.fill 16 0u8)
+  use test.eq "swizzle lane 0" 14 out[0].to_u32
+  use test.eq "swizzle lane 4" 10 out[4].to_u32
+  use test.eq "swizzle lane 6" 25 out[6].to_u32
+  use test.eq "swizzle lane 7 oob=16 -> 0" 0 out[7].to_u32
+  use test.eq "swizzle lane 8 oob=255 -> 0" 0 out[8].to_u32
+  use test.eq "swizzle lane 15" 10 out[15].to_u32
+
+  // U8x16 unsigned comparisons (including values >= 128 to verify unsigned semantics)
+  let lhs = #[
+    0u8, 1u8, 10u8, 10u8, 127u8, 128u8, 200u8, 255u8,
+    5u8, 5u8, 65u8, 90u8, 97u8, 122u8, 0u8, 255u8,
+  ]
+  let rhs = #[
+    0u8, 2u8, 10u8, 9u8, 128u8, 127u8, 255u8, 200u8,
+    4u8, 6u8, 65u8, 91u8, 96u8, 122u8, 255u8, 0u8,
+  ]
+  let lv = simd.load_u8x16 0 lhs
+  let rv = simd.load_u8x16 0 rhs
+  let ne_mask = simd.u8_bitmask (simd.u8_ne lv rv)
+  let lt_mask = simd.u8_bitmask (simd.u8_lt lv rv)
+  let gt_mask = simd.u8_bitmask (simd.u8_gt lv rv)
+  let le_mask = simd.u8_bitmask (simd.u8_le lv rv)
+  let ge_mask = simd.u8_bitmask (simd.u8_ge lv rv)
+  let eq_mask = simd.u8_bitmask (simd.u8_eq lv rv)
+
+  // Verify every lane bitmask against scalar U8 comparisons
+  let exp_eq: U32 = 0
+  let exp_ne: U32 = 0
+  let exp_lt: U32 = 0
+  let exp_gt: U32 = 0
+  let exp_le: U32 = 0
+  let exp_ge: U32 = 0
+  for i in 0 .. 16:
+    let bit = 1 << i
+    if lhs[i] == rhs[i]:
+      exp_eq := self | bit
+    if lhs[i] != rhs[i]:
+      exp_ne := self | bit
+    if lhs[i] < rhs[i]:
+      exp_lt := self | bit
+    if lhs[i] > rhs[i]:
+      exp_gt := self | bit
+    if lhs[i] <= rhs[i]:
+      exp_le := self | bit
+    if lhs[i] >= rhs[i]:
+      exp_ge := self | bit
+  use test.eq "u8_eq bitmask" exp_eq eq_mask
+  use test.eq "u8_ne bitmask" exp_ne ne_mask
+  use test.eq "u8_lt bitmask" exp_lt lt_mask
+  use test.eq "u8_gt bitmask" exp_gt gt_mask
+  use test.eq "u8_le bitmask" exp_le le_mask
+  use test.eq "u8_ge bitmask" exp_ge ge_mask
+
+  // Induction-variable modulo strength reduction edge cases
+  // start = 0, d = 7: sum_{j=0..20} (j % 7) = 21 + 21 + (0+1+2+3+4+5) = 57
+  use test.eq "iv_rem start=0 d=7" 57 (sum_iv_rem 0 20 7)
+  // start > 0, non-zero initial remainder: 10..20 % 7 = 3,4,5,6,0,1,2,3,4,5 -> 33
+  use test.eq "iv_rem start=10 d=7" 33 (sum_iv_rem 10 20 7)
+  // d = 1: always 0
+  use test.eq "iv_rem d=1" 0 (sum_iv_rem 0 50 1)
+  use test.eq "iv_rem start=13 d=1" 0 (sum_iv_rem 13 50 1)
+  // empty range with d = 0 must not trap
+  use test.eq "iv_rem empty range d=0" 0 (sum_iv_rem 10 10 0)
+  use test.eq "iv_rem inverted range d=0" 0 (sum_iv_rem 20 10 0)
+  // untaken branch with d = 0 must not trap
+  use test.eq "iv_rem untaken branch d=0" 45 (sum_iv_rem_guarded 0 10 0 false)
+  // taken branch with d = 3: 0,1,2,0,1,2,0,1,2,0 -> 9
+  use test.eq "iv_rem taken branch d=3" 9 (sum_iv_rem_guarded 0 10 3 true)
+  // large divisor near U32 max: 0xFFFFFFFD % 0xFFFFFFFF + 0xFFFFFFFE % 0xFFFFFFFF
+  let big_d: U32 = 0xffff_ffff
+  let big_start: U32 = 0xffff_fffd
+  let big_end: U32 = 0xffff_ffff
+  let exp_big: U32 = 0xffff_fffd + 0xffff_fffe
+  use test.eq "iv_rem d=U32_MAX" exp_big (sum_iv_rem big_start big_end big_d)
+  return ()
+
+io test_simd (): test.Report => test.run simd_checks
