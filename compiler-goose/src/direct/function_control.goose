@@ -1563,6 +1563,267 @@ fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]
         }
     }
 }
+fn matchDirectPushStmt(m: const Module&, stmt_id: u32) -> u32, u32, bool, bool {
+    let n = m.node(stmt_id);
+    var storage_id = stmt_id;
+    var is_bind = false;
+    var bind_target: u32 = 0;
+    if n.tag == squid_check_core::Tag.bind && n.c >= 2 {
+        is_bind = true;
+        bind_target = n.a;
+        storage_id = n.b;
+    }
+    let sn = m.node(storage_id);
+    if sn.tag != squid_check_core::Tag.storage { return 0, 0, false, false; }
+    let op_k, ok = squid_check_storage_ops::opFromCode(sn.c);
+    if ok != squid_error::Error.none || op_k != squid_check_storage_ops::Op.push { return 0, 0, false, false; }
+    let ch = m.children(storage_id);
+    if ch.len != 2 { return 0, 0, false, false; }
+    let dest_b = localRef(m, ch[0]);
+    if dest_b == 0 { return 0, 0, false, false; }
+    if is_bind && bind_target != dest_b { return 0, 0, false, false; }
+    return dest_b, ch[1], is_bind, true;
+}
+recursive fn isBatchPushSafeCallee(g: const Generator&, unit: u32, id: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let m .= g.units[unit - 1];
+    let n = m.node(id);
+    match n.tag {
+        constant => { return true; },
+        reference => {
+            let ref = m.reference(id);
+            if ref.unit == 0 || ref.unit == m.unit {
+                let bk = m.binding(ref.binding).kind;
+                if bk == squid_reuse_principal_interface::Kind.local || bk == squid_reuse_principal_interface::Kind.parameter {
+                    return true;
+                }
+            }
+            return isPureNonTrappingConst(g, unit, id, budget, 0);
+        },
+        return_ => { return isBatchPushSafeCallee(g, unit, n.a, budget); },
+        project => {
+            let variants = m.projectionVariants(n.b);
+            if variants.len > 1 { return false; }
+            if variants.len == 0 && m.types.node(m.typeOf(n.a)).tag != squid_check_types::Tag.record { return false; }
+            return isBatchPushSafeCallee(g, unit, n.a, budget);
+        },
+        scalar => {
+            if !isSafeNonTrappingOp(n.op) { return false; }
+            return isBatchPushSafeCallee(g, unit, n.a, budget) && isBatchPushSafeCallee(g, unit, n.b, budget);
+        },
+        logical => {
+            return isBatchPushSafeCallee(g, unit, n.a, budget) && isBatchPushSafeCallee(g, unit, n.b, budget);
+        },
+        if_value => {
+            return isBatchPushSafeCallee(g, unit, n.a, budget)
+                && isBatchPushSafeCallee(g, unit, n.b, budget)
+                && isBatchPushSafeCallee(g, unit, n.c, budget);
+        },
+        record, product, block_, suite => {
+            for child in m.children(id) {
+                if !isBatchPushSafeCallee(g, unit, child, budget) { return false; }
+            }
+            return true;
+        },
+        construct => {
+            return isBatchPushSafeCallee(g, unit, n.b, budget);
+        },
+        bind => {
+            return n.c < 2 && isBatchPushSafeCallee(g, unit, n.b, budget);
+        },
+        _ => { return false; },
+    }
+}
+recursive fn isBatchPushSafeExpr(g: const Generator&, unit: u32, id: u32, dest_b: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let m .= g.units[unit - 1];
+    let n = m.node(id);
+    match n.tag {
+        constant => { return true; },
+        reference => {
+            let lb = localRef(m, id);
+            if lb != 0 { return lb != dest_b; }
+            return isPureNonTrappingConst(g, unit, id, budget, 0);
+        },
+        project => {
+            let variants = m.projectionVariants(n.b);
+            if variants.len > 1 { return false; }
+            if variants.len == 0 && m.types.node(m.typeOf(n.a)).tag != squid_check_types::Tag.record { return false; }
+            if m.node(n.a).tag == squid_check_core::Tag.reference {
+                let lb = localRef(m, n.a);
+                if lb == dest_b { return false; }
+            }
+            return isBatchPushSafeExpr(g, unit, n.a, dest_b, budget);
+        },
+        scalar => {
+            if !isSafeNonTrappingOp(n.op) { return false; }
+            return isBatchPushSafeExpr(g, unit, n.a, dest_b, budget) && isBatchPushSafeExpr(g, unit, n.b, dest_b, budget);
+        },
+        logical => {
+            return isBatchPushSafeExpr(g, unit, n.a, dest_b, budget) && isBatchPushSafeExpr(g, unit, n.b, dest_b, budget);
+        },
+        if_value => {
+            return isBatchPushSafeExpr(g, unit, n.a, dest_b, budget)
+                && isBatchPushSafeExpr(g, unit, n.b, dest_b, budget)
+                && isBatchPushSafeExpr(g, unit, n.c, dest_b, budget);
+        },
+        record, product => {
+            for child in m.children(id) {
+                if !isBatchPushSafeExpr(g, unit, child, dest_b, budget) { return false; }
+            }
+            return true;
+        },
+        construct => {
+            return isBatchPushSafeExpr(g, unit, n.b, dest_b, budget);
+        },
+        call => {
+            let info = m.call(id);
+            let callee_ref = g.resolve(m, info.target);
+            if callee_ref.unit == 0 || !g.hasUnit(callee_ref.unit) { return false; }
+            let ctm .= g.units[callee_ref.unit - 1];
+            let prim, is_prim = primitiveAlias(ctm, callee_ref.binding);
+            if is_prim {
+                let pinfo = ctm.primitive(prim);
+                if pinfo.kind != squid_check_core::PrimitiveKind.scalar || !isSafeNonTrappingOp(pinfo.op) {
+                    return false;
+                }
+            } else {
+                let cbody .= ctm.body(callee_ref.binding);
+                if !cbody || !cbody.is_function || cbody.exported { return false; }
+                var cb: i64 = 16;
+                if !isBatchPushSafeCallee(g, callee_ref.unit, cbody.root, cb) { return false; }
+            }
+            for arg in info.arguments {
+                if !isBatchPushSafeExpr(g, unit, arg, dest_b, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+// Coalesce runs of 2..32 consecutive `@storage.push dest val_j` statements on
+// the same direct `#[T]` array binding into one capacity check + constant-offset
+// stores + one `entry_length` store.
+fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> Val, i64, Error {
+    let rt = g.runtime_();
+    if rt.has_fork || at + 1 >= children.len { return unitVal(), 0, squid_direct_types::Error.none; }
+    let m .= g.units[f.unit - 1];
+    let dest_b, val0, bind0, ok0 = matchDirectPushStmt(m, children[at]);
+    if !ok0 { return unitVal(), 0, squid_direct_types::Error.none; }
+    if findDirectArray(f, dest_b) >= 0 { return unitVal(), 0, squid_direct_types::Error.none; }
+    let dest, has_dest = bindGet(g, f, dest_b);
+    if !has_dest || tagOf(g, dest.ty) != squid_direct_types::Tag.array {
+        return unitVal(), 0, squid_direct_types::Error.none;
+    }
+    let element, eerr = elementOf(g, f, dest.ty, children[at]);
+    if eerr != squid_direct_types::Error.none { g.dropFailure(); return unitVal(), 0, squid_direct_types::Error.none; }
+    let holds, herr = g.contentsHoldMemory(element);
+    if herr != squid_direct_types::Error.none || holds { return unitVal(), 0, squid_direct_types::Error.none; }
+    let step, serr = stride(g, f, element, children[at]);
+    if serr != squid_direct_types::Error.none || step == 0 || step > 64 {
+        return unitVal(), 0, squid_direct_types::Error.none;
+    }
+    var val_nodes: u32[32] = [0; 32];
+    var stmt_ids: u32[32] = [0; 32];
+    var count: i64 = 0;
+    var last_bind = bind0;
+    var max_batch: i64 = 32;
+    if (2048 / (step as i64)) < max_batch { max_batch = 2048 / (step as i64); }
+    if max_batch < 2 { return unitVal(), 0, squid_direct_types::Error.none; }
+    var limit = children.len - at;
+    if limit > max_batch { limit = max_batch; }
+    for k in 0..limit {
+        let sid = children[at + k];
+        let db, vn, is_b, ok = matchDirectPushStmt(m, sid);
+        if !ok || db != dest_b { break; }
+        var eb: i64 = 24;
+        if !isBatchPushSafeExpr(g, f.unit, vn, dest_b, eb) { break; }
+        val_nodes[count] = vn;
+        stmt_ids[count] = sid;
+        last_bind = is_b;
+        count += 1;
+    }
+    if count < 2 { return unitVal(), 0, squid_direct_types::Error.none; }
+    var vals: Val[32] = [Val {}; 32];
+    for j in 0..count {
+        let v, verr = expr(g, f, val_nodes[j]);
+        if verr != squid_direct_types::Error.none { return neverVal(), count, verr; }
+        if v.ty == squid_direct_types::never { return neverVal(), count, squid_direct_types::Error.none; }
+        vals[j] = v;
+    }
+    let entry = ensureCheckedGrow(g, f, dest);
+    let len = local32(g, f);
+    let next_len = local32(g, f);
+    lget(g, entry);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    ltee(g, len);
+    i32Const(g, count as u32);
+    op(g, OP_i32_add);
+    ltee(g, next_len);
+    lget(g, len);
+    op(g, OP_i32_lt_u);
+    trap(g, f);
+    let max_elems = if squid_direct_runtime::capacity_mask / step < 0x04000000 { squid_direct_runtime::capacity_mask / step } else { 0x04000000 };
+    let need_bytes = emitScaledBytes(g, f, next_len, step);
+    let cap = local32(g, f);
+    let wm = findWorkerM(f, w(g, dest, 0), w(g, dest, 1));
+    lget(g, entry);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+    if wm >= 0 || knownMutable(g, f, dest) {
+        i32Const(g, squid_direct_runtime::capacity_mask);
+        op(g, OP_i32_and);
+        lget(g, need_bytes);
+        op(g, OP_i32_lt_u);
+        lget(g, next_len);
+        i32Const(g, max_elems);
+        op(g, OP_i32_gt_u);
+        op(g, OP_i32_or);
+    } else {
+        ltee(g, cap);
+        i32Const(g, squid_direct_runtime::flag_mask ^ squid_direct_runtime::heap_flag);
+        op(g, OP_i32_and);
+        i32Const(g, squid_direct_runtime::live_flag);
+        op(g, OP_i32_eq);
+        lget(g, next_len);
+        i32Const(g, max_elems);
+        op(g, OP_i32_le_u);
+        op(g, OP_i32_and);
+        lget(g, need_bytes);
+        lget(g, cap);
+        i32Const(g, squid_direct_runtime::capacity_mask);
+        op(g, OP_i32_and);
+        op(g, OP_i32_le_u);
+        op(g, OP_i32_and);
+        op(g, OP_i32_eqz);
+    }
+    let need_grow = open(g, f, OP_if_);
+    lget(g, w(g, dest, 0));
+    lget(g, w(g, dest, 1));
+    lget(g, next_len);
+    i32Const(g, step);
+    callf(g, rt.reserve);
+    popCheckedArraysAt(f, need_grow);
+    close(g, f);
+    let base = local32(g, f);
+    lget(g, entry);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    lset(g, base);
+    let ptr = emitOffsetAddress(g, f, base, len, step);
+    for j in 0..count {
+        let werr = writeElement(g, f, ptr, (j as u32) * step, vals[j], stmt_ids[j]);
+        if werr != squid_direct_types::Error.none { return neverVal(), count, werr; }
+    }
+    lget(g, entry);
+    lget(g, next_len);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    invalidateCheckedOwner(g, f, dest);
+    if last_bind { return unitVal(), count, squid_direct_types::Error.none; }
+    return dest, count, squid_direct_types::Error.none;
+}
 recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let result = g.newSlot();
@@ -1576,13 +1837,25 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let saved = f.scratch_cut;
     let saved_skip = f.skip_fill_len;
     scanDeadFills(g, f, m, children);
-    for child, at in children {
+    var at: i64 = 0;
+    while at < children.len {
         // Statements after one that always diverges are unreachable.
         if last.ty == squid_direct_types::never { break; }
-        if id == f.scratch_body { markScratchPair(g, f, children, at); }
-        let value, error = stmt(g, f, child);
+        if id == f.scratch_body {
+            markScratchPair(g, f, children, at);
+        } else {
+            let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
+            if berr != squid_direct_types::Error.none { f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return bval, berr; }
+            if bcount > 0 {
+                last = bval;
+                at += bcount;
+                continue;
+            }
+        }
+        let value, error = stmt(g, f, children[at]);
         if error != squid_direct_types::Error.none { f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return value, error; }
         last = value;
+        at += 1;
     }
     f.skip_fill_len = saved_skip;
     f.scratch_cut = saved;

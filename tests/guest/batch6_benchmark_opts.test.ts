@@ -445,3 +445,69 @@ io test_worker_soundness (idx: U32): #[U32] =>
     },
   );
 });
+
+Deno.test("Batch C: const-record projection folding (with trap preservation), cached &[T] views, and batched @storage.push", async () => {
+  await compileAndRun(
+    `
+type BigCatalog is data = $BigCatalog {
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32, m: U32, n: U32, o: U32, p: U32,
+  q: F32, r: Bool,
+}
+const catalog = $BigCatalog {
+  a: 10, b: 20, c: 30, d: 40, e: 50, f: 60, g: 70, h: 80,
+  i: 90, j: 100, k: 110, l: 120, m: 130, n: 140, o: 150, p: 160,
+  q: -3.5, r: true,
+}
+const nested = { inner: catalog, tag: 777 }
+
+// Impure sibling MUST NOT be folded away when projecting another field!
+const trapping_record = { ok: 42, boom: (func (x: U32): U32 => panic "must trap") 0 }
+
+type ViewPair is data = $ViewPair {
+  a: &[U32], b: &[U32], c: &[U32], d: &[U32],
+}
+
+func read_views (vp: ViewPair) -> (idx: U32): U32 =>
+  let s: U32 = vp.a[idx] + vp.b[idx] + vp.a[idx + 1] + vp.b[idx + 1]
+  // Update boxed struct in place (must invalidate CheckedFieldVal cache!)
+  vp.a := vp.c
+  return s + vp.a[idx] + vp.d[idx]
+
+io test_const_and_views (idx: U32): #[U32] =>
+  let c_sum = catalog.a + catalog.p + nested.inner.h + nested.tag + (if catalog.r then 1 else 0) + F32.to_u32 (abs catalog.q * 2.0)
+  let x = #[10, 20, 30, 40, 50]
+  let y = #[1, 2, 3, 4, 5]
+  let z = #[100, 200, 300, 400, 500]
+  let w = #[7, 8, 9, 10, 11]
+  let vp = $ViewPair { a: &x[1..5], b: &y[0..4], c: &z[1..5], d: &w[0..4] }
+  let v_sum = read_views vp idx
+  // Exercise batched @storage.push across multiple growth boundaries.
+  let out: #[U32] = #[]
+  for rep in 0 .. 10:
+    @storage.push out (rep * 10 + 1)
+    @storage.push out (rep * 10 + 2)
+    @storage.push out (rep * 10 + 3)
+    @storage.push out (rep * 10 + 4)
+    @storage.push out (rep * 10 + 5)
+    @storage.push out (rep * 10 + 6)
+    @storage.push out (rep * 10 + 7)
+    @storage.push out (rep * 10 + 8)
+  return #[c_sum, v_sum, out.length, out[0], out[15], out[79]]
+
+io test_trapping_sibling (_: Unit): U32 =>
+  return trapping_record.ok
+`,
+    (guest) => {
+      // c_sum = 10 + 160 + 80 + 777 + 1 + 7 = 1035
+      // idx=1: vp.a=[20,30,40,50], vp.b=[1,2,3,4], vp.c=[200,300,400,500], vp.d=[7,8,9,10]
+      // s = 30 + 2 + 40 + 3 = 75; after vp.a := vp.c -> 75 + 300 + 8 = 383
+      const res = guest.call("test_const_and_views", 1) as Uint32Array;
+      assert.deepEqual(Array.from(res), [1035, 383, 80, 1, 18, 98]);
+      // Out-of-bounds view index MUST still trap!
+      assert.throws(() => guest.call("test_const_and_views", 3));
+      // Panicking sibling inside const record MUST NOT be eliminated!
+      assert.throws(() => guest.call("test_trapping_sibling", null));
+    },
+  );
+});

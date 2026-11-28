@@ -556,6 +556,7 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
             if nerr != squid_direct_types::Error.none { return neverVal(), nerr; }
         }
         let written = writeFlat(g, f, w(g, value, 0), offset, replacement, id);
+        f.checked_field_vals_len = 0;
         if written != squid_direct_types::Error.none { return neverVal(), written; }
         return value, squid_direct_types::Error.none;
     }
@@ -644,6 +645,7 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
             if nerr != squid_direct_types::Error.none { return neverVal(), nerr; }
         }
         let written = writeFlat(g, f, old_address, 0, replacement, id);
+        f.checked_field_vals_len = 0;
         if written != squid_direct_types::Error.none { return neverVal(), written; }
         return value, squid_direct_types::Error.none;
     }
@@ -1413,7 +1415,36 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     }
     let position = g.types.findField(record.ty, name);
     if position >= 0 {
-        let field_val, error = recordField(g, f, record, position, id);
+        let fty = g.types.recordField(record.ty, position).ty;
+        let ftag = tagOf(g, fty);
+        var cached_hit = false;
+        var cache_ptr: u32 = 0xffffffff;
+        var cache_off: u32 = 0;
+        var field_val = neverVal();
+        var error = squid_direct_types::Error.none;
+        if record.len == 1 && (ftag == squid_direct_types::Tag.array || ftag == squid_direct_types::Tag.view) {
+            let rec_boxed, rberr = isBoxed(g, f, record.ty, id);
+            if rberr == squid_direct_types::Error.none && rec_boxed {
+                let foff, foerr = fieldOffset(g, f, record.ty, position, id);
+                if foerr == squid_direct_types::Error.none {
+                    cache_ptr = w(g, record, 0);
+                    cache_off = foff;
+                    let cf = findCheckedFieldVal(f, cache_ptr, cache_off, fty);
+                    if cf >= 0 {
+                        field_val = f.checked_field_vals[cf].val;
+                        cached_hit = true;
+                    }
+                }
+            }
+        }
+        if !cached_hit {
+            let loaded_val, lerr = recordField(g, f, record, position, id);
+            field_val = loaded_val;
+            error = lerr;
+            if error == squid_direct_types::Error.none && cache_ptr != 0xffffffff {
+                recordCheckedFieldVal(f, cache_ptr, cache_off, field_val);
+            }
+        }
         if error == squid_direct_types::Error.none {
             let ref_b = localRef(m, n.a);
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
@@ -1577,10 +1608,309 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
     let loaded, lerr = loadElement(g, f, target_addr, load_off, cur_ty, id);
     return loaded, true, lerr;
 }
+fn isSafeNonTrappingOp(op_: squid_check_core::Op) -> bool {
+    match op_ {
+        add, sub, mul, equal, not_equal, less, less_equal, greater, greater_equal,
+        bit_and, bit_or, bit_xor, shift_left, shift_right, shift_right_signed,
+        and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_i32_f32,
+        min, max, bit_not, bit_andnot, not_ => { return true; },
+        _ => { return false; },
+    }
+}
+recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, budget: i64&, depth: i64) -> bool {
+    if id == 0 { return true; }
+    if depth > 12 || budget <= 0 { return false; }
+    let m .= g.units[unit - 1];
+    let n = m.node(id);
+    match n.tag {
+        constant => { return true; },
+        return_ => {
+            budget -= 1;
+            return isPureNonTrappingConst(g, unit, n.a, budget, depth + 1);
+        },
+        construct => {
+            if n.b == 0 { return true; }
+            budget -= 1;
+            return isPureNonTrappingConst(g, unit, n.b, budget, depth + 1);
+        },
+        record, product => {
+            budget -= 1;
+            for child in m.children(id) {
+                if !isPureNonTrappingConst(g, unit, child, budget, depth + 1) { return false; }
+            }
+            return true;
+        },
+        scalar => {
+            if !isSafeNonTrappingOp(n.op) { return false; }
+            budget -= 1;
+            if !isPureNonTrappingConst(g, unit, n.a, budget, depth + 1) { return false; }
+            return isPureNonTrappingConst(g, unit, n.b, budget, depth + 1);
+        },
+        logical => {
+            budget -= 1;
+            if !isPureNonTrappingConst(g, unit, n.a, budget, depth + 1) { return false; }
+            return isPureNonTrappingConst(g, unit, n.b, budget, depth + 1);
+        },
+        reference => {
+            let ref = m.reference(id);
+            if ref.unit == 0 || ref.unit == m.unit {
+                let bk = m.binding(ref.binding).kind;
+                if bk == squid_reuse_principal_interface::Kind.local || bk == squid_reuse_principal_interface::Kind.parameter {
+                    return false;
+                }
+            }
+            let target = g.resolve(m, ref);
+            if target.unit == 0 || !g.hasUnit(target.unit) { return false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || body.is_function || body.exported || body.scheme.obligations.len != 0 || body.scheme.variables.len != 0 {
+                return false;
+            }
+            budget -= 1;
+            return isPureNonTrappingConst(g, target.unit, body.root, budget, depth + 1);
+        },
+        _ => { return false; },
+    }
+}
+// Direct field projection from a pure module-level `const` record/constructor
+// (e.g. `catalog.meshes.salt_brick`, `materials.rock`, `shader.origin`) without
+// calling the giant constant-record builder function or stack-allocating its fields.
+fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
+    if f.inline_depth >= 3 { return neverVal(), false, squid_direct_types::Error.none; }
+    if g.s.instances[f.instance_id].key.kind == squid_direct_emit::InstanceKind.partial {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    let m .= g.units[f.unit - 1];
+    var proj_nodes: u32[8] = [0; 8];
+    var proj_len: i64 = 0;
+    var cursor = id;
+    while m.node(cursor).tag == squid_check_core::Tag.project && proj_len < 8 {
+        proj_nodes[proj_len] = cursor;
+        proj_len += 1;
+        cursor = m.node(cursor).a;
+    }
+    if proj_len == 0 || m.node(cursor).tag != squid_check_core::Tag.reference {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    let ref = m.reference(cursor);
+    if ref.unit == 0 || ref.unit == m.unit {
+        let bk = m.binding(ref.binding).kind;
+        if bk == squid_reuse_principal_interface::Kind.local || bk == squid_reuse_principal_interface::Kind.parameter {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+    }
+    let target = g.resolve(m, ref);
+    if target.unit == 0 || !g.hasUnit(target.unit) {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    if evidenceContext(g, f, target, cursor) != 0 {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    var inlined_units: u32[16] = [0; 16];
+    var inlined_bindings: u32[16] = [0; 16];
+    var inlined_len: i64 = 0;
+    var cur_unit = target.unit;
+    var cur_node: u32 = 0;
+    {
+        let tm .= g.units[cur_unit - 1];
+        let body .= tm.body(target.binding);
+        if !body || body.is_function || body.exported || body.scheme.obligations.len != 0 || body.scheme.variables.len != 0 {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+        inlined_units[0] = cur_unit;
+        inlined_bindings[0] = target.binding;
+        inlined_len = 1;
+        cur_node = body.root;
+    }
+    var step = proj_len;
+    var purity_budget: i64 = 1024;
+    while step > 0 {
+        step -= 1;
+        // Follow return_ wrappers and pure monomorphic const aliases.
+        var hops: i64 = 0;
+        while hops < 8 && cur_node != 0 {
+            hops += 1;
+            let ctm .= g.units[cur_unit - 1];
+            let cn = ctm.node(cur_node);
+            if cn.tag == squid_check_core::Tag.return_ {
+                cur_node = cn.a;
+                continue;
+            }
+            if cn.tag == squid_check_core::Tag.reference {
+                let cref = ctm.reference(cur_node);
+                if cref.unit == 0 || cref.unit == ctm.unit {
+                    let cbk = ctm.binding(cref.binding).kind;
+                    if cbk == squid_reuse_principal_interface::Kind.local || cbk == squid_reuse_principal_interface::Kind.parameter {
+                        return neverVal(), false, squid_direct_types::Error.none;
+                    }
+                }
+                let next_target = g.resolve(ctm, cref);
+                if next_target.unit == 0 || !g.hasUnit(next_target.unit) || inlined_len >= 16 {
+                    return neverVal(), false, squid_direct_types::Error.none;
+                }
+                let ntm .= g.units[next_target.unit - 1];
+                let nbody .= ntm.body(next_target.binding);
+                if !nbody || nbody.is_function || nbody.exported || nbody.scheme.obligations.len != 0 || nbody.scheme.variables.len != 0 {
+                    return neverVal(), false, squid_direct_types::Error.none;
+                }
+                inlined_units[inlined_len] = next_target.unit;
+                inlined_bindings[inlined_len] = next_target.binding;
+                inlined_len += 1;
+                cur_unit = next_target.unit;
+                cur_node = nbody.root;
+                continue;
+            }
+            break;
+        }
+        if cur_node == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+        let pid = proj_nodes[step];
+        let pn = m.node(pid);
+        let projection = m.projection(pn.b);
+        let variants = m.projectionVariants(pn.b);
+        if variants.len > 1 { return neverVal(), false, squid_direct_types::Error.none; }
+        if variants.len == 1 && projection.nominal.decl == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+        var name_sym = projection.field;
+        if variants.len == 1 && projection.nominal.decl != 0 {
+            var found = false;
+            for nom, ni in m.nominals {
+                if !sameNominal(nom.identity, projection.nominal) { continue; }
+                for ci in m.nominalConstructors(ni as u32) {
+                    let ctor = m.constructors[ci];
+                    if ctor.tag != variants[0].tag { continue; }
+                    let payload = m.types.node(ctor.payload);
+                    if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return neverVal(), false, squid_direct_types::Error.none; }
+                    name_sym = m.types.recordField(payload, variants[0].field).name;
+                    found = true;
+                    break;
+                }
+                break;
+            }
+            if !found { return neverVal(), false, squid_direct_types::Error.none; }
+        }
+        let want_sp = m.fieldSpelling(name_sym);
+        if !want_sp.present { return neverVal(), false, squid_direct_types::Error.none; }
+        let want_name = want_sp.value;
+        let ctm .= g.units[cur_unit - 1];
+        if ctm.node(cur_node).tag == squid_check_core::Tag.construct {
+            let cn = ctm.node(cur_node);
+            if variants.len == 1 && projection.nominal.decl != 0 {
+                if ctm.constructor(cn.a).tag != variants[0].tag {
+                    return neverVal(), false, squid_direct_types::Error.none;
+                }
+            }
+            cur_node = cn.b;
+            if cur_node == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+        }
+        let rn = ctm.node(cur_node);
+        if rn.tag != squid_check_core::Tag.record && rn.tag != squid_check_core::Tag.product {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+        let rty_node = ctm.types.node(ctm.typeOf(cur_node));
+        if rty_node.tag != squid_check_types::Tag.record {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+        let ch = ctm.children(cur_node);
+        var match_idx: i64 = -1;
+        for ci in 0..ch.len {
+            let dest = if rn.tag == squid_check_core::Tag.record { ctm.recordDestinations(cur_node)[ci] as i64 } else { ci };
+            if dest < 0 || dest >= (rty_node.b as i64) { return neverVal(), false, squid_direct_types::Error.none; }
+            let fsp = ctm.fieldSpelling(ctm.types.recordField(rty_node, dest).name);
+            if fsp.present && fsp.value == want_name {
+                match_idx = ci;
+                break;
+            }
+        }
+        if match_idx < 0 { return neverVal(), false, squid_direct_types::Error.none; }
+        // Soundness: every skipped sibling field must be pure and non-trapping.
+        for ci in 0..ch.len {
+            if ci == match_idx { continue; }
+            if !isPureNonTrappingConst(g, cur_unit, ch[ci], purity_budget, 0) {
+                return neverVal(), false, squid_direct_types::Error.none;
+            }
+        }
+        cur_node = ch[match_idx];
+    }
+    // Unwrap final return_ / pure alias chain on the selected field leaf.
+    var tail_hops: i64 = 0;
+    while tail_hops < 8 && cur_node != 0 {
+        tail_hops += 1;
+        let ctm .= g.units[cur_unit - 1];
+        let cn = ctm.node(cur_node);
+        if cn.tag == squid_check_core::Tag.return_ {
+            cur_node = cn.a;
+            continue;
+        }
+        if cn.tag == squid_check_core::Tag.reference {
+            let cref = ctm.reference(cur_node);
+            if cref.unit == 0 || cref.unit == ctm.unit {
+                let cbk = ctm.binding(cref.binding).kind;
+                if cbk == squid_reuse_principal_interface::Kind.local || cbk == squid_reuse_principal_interface::Kind.parameter {
+                    break;
+                }
+            }
+            let next_target = g.resolve(ctm, cref);
+            if next_target.unit == 0 || !g.hasUnit(next_target.unit) || inlined_len >= 16 { break; }
+            let ntm .= g.units[next_target.unit - 1];
+            let nbody .= ntm.body(next_target.binding);
+            if !nbody || nbody.is_function || nbody.exported || nbody.scheme.obligations.len != 0 || nbody.scheme.variables.len != 0 { break; }
+            inlined_units[inlined_len] = next_target.unit;
+            inlined_bindings[inlined_len] = next_target.binding;
+            inlined_len += 1;
+            cur_unit = next_target.unit;
+            cur_node = nbody.root;
+            continue;
+        }
+        break;
+    }
+    if cur_node == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+    let res_ty, lerr = g.types.lower(m, m.typeOf(id), f.env);
+    if lerr != squid_direct_types::Error.none || !g.types.concrete(res_ty, 0) {
+        g.dropFailure();
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    let ln = g.units[cur_unit - 1].node(cur_node);
+    if ln.tag == squid_check_core::Tag.constant {
+        let ctag = tagOf(g, res_ty);
+        if isScalarTag(ctag) {
+            for k in 0..inlined_len { g.recordInlined(inlined_units[k], inlined_bindings[k]); }
+            squid_direct_relocations::operand(cur_unit, cur_node, g.s.code.len);
+            pushConstant(g, res_ty, ln.a, ln.b);
+            let value, perr = pop(g, f, res_ty, id);
+            if perr == squid_direct_types::Error.none && ctag == squid_direct_types::Tag.u32_ {
+                recordConstU32(f, w(g, value, 0), ln.a, cur_unit, cur_node);
+            } else if perr == squid_direct_types::Error.none && ctag == squid_direct_types::Tag.u64_ {
+                recordConstU64(f, w(g, value, 0), (ln.a as u64) | ((ln.b as u64) << 32), cur_unit, cur_node);
+            }
+            return value, true, perr;
+        }
+    }
+    let res_boxed, berr = g.types.boxed(res_ty);
+    if berr != squid_direct_types::Error.none || res_boxed {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    var leaf_budget: i64 = 24;
+    if !isPureNonTrappingConst(g, cur_unit, cur_node, leaf_budget, 0) {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    for k in 0..inlined_len { g.recordInlined(inlined_units[k], inlined_bindings[k]); }
+    let saved_unit = f.unit;
+    let saved_env = f.env;
+    f.unit = cur_unit;
+    f.env = Env {};
+    f.inline_depth += 1;
+    let val, verr = expr(g, f, cur_node);
+    f.inline_depth -= 1;
+    f.env = saved_env;
+    f.unit = saved_unit;
+    return val, true, verr;
+}
 recursive fn project(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let soa_val, did_soa, soa_err = tryProjectSoaLoopField(g, f, id);
     if soa_err != squid_direct_types::Error.none { return soa_val, soa_err; }
     if did_soa { return soa_val, squid_direct_types::Error.none; }
+    let const_val, did_const, const_err = tryProjectConstRecord(g, f, id);
+    if const_err != squid_direct_types::Error.none { return const_val, const_err; }
+    if did_const { return const_val, squid_direct_types::Error.none; }
     let direct_val, did_direct, direct_err = tryProjectBoxedArrayElement(g, f, id);
     if direct_err != squid_direct_types::Error.none { return direct_val, direct_err; }
     if did_direct { return direct_val, squid_direct_types::Error.none; }

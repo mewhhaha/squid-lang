@@ -1024,15 +1024,53 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
     }
     var position = index;
     if tagOf(g, container.ty) == squid_direct_types::Tag.view {
-        lget(g, index);
-        lget(g, w(g, container, 3));
-        op(g, OP_i32_ge_u);
+        let slot = w(g, container, 0);
+        let gen = w(g, container, 1);
+        let vstart = w(g, container, 2);
+        let vlen = w(g, container, 3);
+        var in_bounds = false;
+        if index == range.index && range.end_local != 0xffffffff && (vlen == range.end_local || findCheckedLe(f, range.end_local, vlen) >= 0) {
+            in_bounds = true;
+        }
+        if !in_bounds && findCheckedBound(f, index, vlen) >= 0 {
+            in_bounds = true;
+        }
+        if !in_bounds {
+            let clen, klen = constU32(f, vlen);
+            if klen {
+                let cpos, kpos = constU32(f, index);
+                if kpos && cpos.value < clen.value {
+                    useConstU32(cpos);
+                    useConstU32(clen);
+                    in_bounds = true;
+                }
+            }
+        }
+        if !in_bounds {
+            lget(g, index);
+            lget(g, vlen);
+            op(g, OP_i32_ge_u);
+            trapBounds(g, f, id);
+            recordCheckedBound(f, index, vlen);
+        }
+        let cv = findCheckedView(f, slot, gen, vstart, vlen);
+        if cv >= 0 {
+            return emitOffsetAddress(g, f, f.checked_views[cv].base, index, step), squid_direct_types::Error.none;
+        }
+        let arr_base, arr_len = ensureCheckedArray(g, f, container);
+        lget(g, vstart);
+        lget(g, arr_len);
+        op(g, OP_i32_gt_u);
+        lget(g, vlen);
+        lget(g, arr_len);
+        lget(g, vstart);
+        op(g, OP_i32_sub);
+        op(g, OP_i32_gt_u);
+        op(g, OP_i32_or);
         trapBounds(g, f, id);
-        position = local32(g, f);
-        lget(g, w(g, container, 2));
-        lget(g, index);
-        op(g, OP_i32_add);
-        lset(g, position);
+        let view_base = emitOffsetAddress(g, f, arr_base, vstart, step);
+        recordCheckedView(f, slot, gen, vstart, vlen, view_base);
+        return emitOffsetAddress(g, f, view_base, index, step), squid_direct_types::Error.none;
     }
     let address = local32(g, f);
     lget(g, w(g, container, 0));

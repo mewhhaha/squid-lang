@@ -87,6 +87,12 @@ struct CheckedElem {
     known_tag: u32 = 0xffffffff,
     depth: u32 = 0
 }
+struct CheckedFieldVal {
+    ptr: u32 = 0xffffffff,
+    offset: u32 = 0,
+    val: Val = Val {},
+    depth: u32 = 0
+}
 struct CheckedBound {
     index: u32 = 0,
     bound: u32 = 0,
@@ -270,6 +276,8 @@ struct Fn {
     checked_views_len: i64 = 0,
     checked_elems: CheckedElem[8] = [CheckedElem {}; 8],
     checked_elems_len: i64 = 0,
+    checked_field_vals: CheckedFieldVal[16] = [CheckedFieldVal {}; 16],
+    checked_field_vals_len: i64 = 0,
     checked_bounds: CheckedBound[32] = [CheckedBound {}; 32],
     checked_bounds_len: i64 = 0,
     checked_le: CheckedLeBound[16] = [CheckedLeBound {}; 16],
@@ -847,6 +855,9 @@ fn popCheckedArraysAt(f: Fn&, depth: u32) {
     while f.checked_elems_len > 0 && f.checked_elems[f.checked_elems_len - 1].depth >= depth {
         f.checked_elems_len -= 1;
     }
+    while f.checked_field_vals_len > 0 && f.checked_field_vals[f.checked_field_vals_len - 1].depth >= depth {
+        f.checked_field_vals_len -= 1;
+    }
     while f.checked_bounds_len > 0 && f.checked_bounds[f.checked_bounds_len - 1].depth >= depth {
         f.checked_bounds_len -= 1;
     }
@@ -988,6 +999,21 @@ fn recordCheckedView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32
     if f.checked_views_len >= 8 { return; }
     f.checked_views[f.checked_views_len] = CheckedView { slot: slot, generation: generation, start: start, length: length, base: base, depth: f.depth };
     f.checked_views_len += 1;
+}
+fn findCheckedFieldVal(f: const Fn&, ptr: u32, offset: u32, ty: Ty) -> i64 {
+    var i = f.checked_field_vals_len;
+    while i > 0 {
+        i -= 1;
+        let entry = f.checked_field_vals[i];
+        if entry.ptr == ptr && entry.offset == offset && entry.val.ty == ty { return i; }
+    }
+    return -1;
+}
+fn recordCheckedFieldVal(f: Fn&, ptr: u32, offset: u32, val: Val) {
+    if findCheckedFieldVal(f, ptr, offset, val.ty) >= 0 { return; }
+    if f.checked_field_vals_len >= 16 { return; }
+    f.checked_field_vals[f.checked_field_vals_len] = CheckedFieldVal { ptr: ptr, offset: offset, val: val, depth: f.depth };
+    f.checked_field_vals_len += 1;
 }
 fn findCheckedElem(f: const Fn&, slot: u32, generation: u32, index: u32, step: u32) -> i64 {
     var i = f.checked_elems_len;
@@ -1135,6 +1161,7 @@ fn invalidateCheckedContainers(f: Fn&) {
     f.checked_arrays_len = 0;
     f.checked_views_len = 0;
     f.checked_elems_len = 0;
+    f.checked_field_vals_len = 0;
     f.checked_bounds_len = 0;
     f.checked_le_len = 0;
     f.checked_affines_len = 0;
@@ -1235,6 +1262,25 @@ fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
             }
         }
         f.checked_elems_len = out;
+    }
+    if f.checked_field_vals_len != 0 {
+        var out: i64 = 0;
+        for i in 0..f.checked_field_vals_len {
+            let entry = f.checked_field_vals[i];
+            var hit = false;
+            for at in 0..(value.len as i64) {
+                let local_id = g.s.words[value.start + at];
+                if local_id == entry.ptr || hasWord(g, entry.val, local_id) {
+                    hit = true;
+                    break;
+                }
+            }
+            if !hit {
+                f.checked_field_vals[out] = entry;
+                out += 1;
+            }
+        }
+        f.checked_field_vals_len = out;
     }
     if f.checked_bounds_len != 0 {
         var out: i64 = 0;
@@ -1614,10 +1660,19 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let saved_skip = f.skip_fill_len;
             scanDeadFills(g, f, m, children);
             var last = unitVal();
-            for child in children {
-                let value, error = stmt(g, f, child);
+            var at: i64 = 0;
+            while at < children.len {
+                let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
+                if berr != squid_direct_types::Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
+                if bcount > 0 {
+                    last = bval;
+                    at += bcount;
+                    continue;
+                }
+                let value, error = stmt(g, f, children[at]);
                 if error != squid_direct_types::Error.none { f.skip_fill_len = saved_skip; return value, error; }
                 last = value;
+                at += 1;
             }
             f.skip_fill_len = saved_skip;
             if last.ty == squid_direct_types::never { return last, squid_direct_types::Error.none; }

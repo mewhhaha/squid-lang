@@ -391,6 +391,18 @@ diffs, 0 frontend/work-counter diffs; 18 non-emitting fixtures are unchanged and
 91 direct-backend fixtures update `emitted_functions` (+1 shared `push_grow`),
 `wasm_bytes`, and `wasm_sha256`.
 
+Batch C Gdev Profile-Driven Compiler Optimizations (28 November 2026) added
+pure monomorphic module `const` record/constructor projection folding
+(`tryProjectConstRecord` with relocation & inlined-binding recording and
+sibling trap preservation), inline `Tag.view` (`&[T]`) bounds-checked
+indexing with `CheckedView` caching in `elementAddress`, `CheckedFieldVal`
+caching for array/view fields of boxed records (invalidated on in-place boxed
+writes), and batched `@storage.push` run coalescing (`tryEmitBatchPush`) on
+direct non-forking `#[T]` arrays. Re-recorded `expected.json`: 0 exit-code
+diffs, 0 diagnostic diffs, 0 frontend/work-counter diffs; 102 of 109 fixtures
+remain bit-for-bit Wasm-identical while 7 direct-backend fixtures update
+`wasm_bytes` and `wasm_sha256` only.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """
