@@ -1,0 +1,29 @@
+io indexed (args: #[U32]): U32 =>
+  let mode = args[0]
+  let count = args[1]
+  let index = args[2]
+  let xs: ~[U32] = Seq.ramp 3 7 300
+  if mode == 1:
+    xs := xs.reverse
+  if mode == 2:
+    xs[4] := 91
+  if mode == 3:
+    xs := ~[]
+  let total: U32 = 0
+  for _ in 0 .. count:
+    total := self + xs[index]
+  return total
+
+io gather (args: #[U32]): U32 =>
+  let count = args[0]
+  let modulus = args[1]
+  let xs: ~[U32] = ~[]
+  for i in 0 .. 257:
+    xs := xs.push (17 + 13 * i)
+  let acc: U32 = 0
+  let state: U32 = 19
+  for _ in 3 .. count:
+    state := self * 1664525 + 1013904223
+    let idx = state % modulus
+    acc := self + xs[idx]
+  return acc

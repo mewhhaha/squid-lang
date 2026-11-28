@@ -4168,7 +4168,13 @@ fn emitSeqReadVal(g: Generator&, f: Fn&, container: Val, index: u32, id: u32) ->
     if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
     let get_fn, gerr = ensureSeqHdrGet(g, sp);
     if gerr != squid_direct_types::Error.none { return neverVal(), gerr; }
-    let hdr_base, _ = ensureCheckedArray(g, f, container);
+    let hdr_base, length = ensureCheckedArray(g, f, container);
+    if elem_ty == squid_direct_types::u32_ && hdr_base == f.read_ramp_base {
+        lget(g, index); lget(g, length); op(g, OP_i32_ge_u); trap(g, f);
+        lget(g, index); lget(g, f.read_ramp_step); op(g, OP_i32_mul);
+        lget(g, f.read_ramp_start); op(g, OP_i32_add);
+        return pop(g, f, elem_ty, id);
+    }
     lget(g, hdr_base);
     lget(g, index);
     callf(g, get_fn);

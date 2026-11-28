@@ -7860,9 +7860,17 @@ recursive fn isPureU32Expr(g: const Generator&, f: const Fn&, m: const Module&, 
             return !is_cell && m.types.node(m.typeOf(id)).tag == squid_check_types::Tag.unsigned32;
         },
         scalar => {
-            if !isPureU32Op(n.op) || m.types.node(m.typeOf(id)).tag != squid_check_types::Tag.unsigned32 { return false; }
+            if (!isPureU32Op(n.op) && !(f.read_ramp_base != 0xffffffff && n.op == squid_check_core::Op.rem)) || m.types.node(m.typeOf(id)).tag != squid_check_types::Tag.unsigned32 { return false; }
             return isPureU32Expr(g, f, m, n.a, forbid_binding, budget) &&
                 isPureU32Expr(g, f, m, n.b, forbid_binding, budget);
+        },
+        array_op, storage => {
+            if f.read_ramp_base == 0xffffffff { return false; }
+            // The enclosing read-only loop has already proved every access
+            // is a U32 read from this same sequence. Preserve index traps.
+            let ch = m.children(id);
+            if ch.len != 2 { return false; }
+            return isPureU32Expr(g, f, m, ch[1], forbid_binding, budget);
         },
         _ => { return false; },
     }
@@ -8051,7 +8059,7 @@ fn tryEmitAffineUnrollLoop(
                 }
             }
         }
-        start_is_zero = m.node(info.first).tag == squid_check_core::Tag.constant && m.node(info.first).a == 0;
+        start_is_zero = f.read_ramp_base == 0xffffffff && m.node(info.first).tag == squid_check_core::Tag.constant && m.node(info.first).a == 0;
         matched = true;
         markUnpatchableExprConstants(m, affine_rhs_id, 0);
         if simd_acc_ok {
@@ -12055,6 +12063,78 @@ recursive fn collectLoopReciprocals(g: Generator&, f: Fn&, id: u32, input_locals
     }
 }
 
+// A small scalar loop may index a single sequence repeatedly. Only hoist the
+// shape for a checked, invariant handle in a body containing no calls or writes.
+recursive fn scalarSequenceReads(m: const Module&, id: u32, binding: u32&, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant => { return m.types.node(m.typeOf(id)).tag == squid_check_types::Tag.unsigned32; },
+        reference => {
+            return localRef(m, id) != 0 && m.types.node(m.typeOf(id)).tag == squid_check_types::Tag.unsigned32;
+        },
+        suite, block_ => {
+            for child in m.children(id) { if !scalarSequenceReads(m, child, binding, budget) { return false; } }
+            return true;
+        },
+        bind => { return scalarSequenceReads(m, n.b, binding, budget); },
+        scalar => {
+            return scalarSequenceReads(m, n.a, binding, budget) && scalarSequenceReads(m, n.b, binding, budget);
+        },
+        storage, array_op => {
+            if n.tag == squid_check_core::Tag.storage {
+                let opk, err = squid_check_storage_ops::opFromCode(n.c);
+                if err != squid_error::Error.none || opk != squid_check_storage_ops::Op.read { return false; }
+            } else if m.arrayOperation(id) != squid_backend_collection_ops::Op.get { return false; }
+            let ch = m.children(id);
+            if ch.len != 2 || m.types.node(m.typeOf(id)).tag != squid_check_types::Tag.unsigned32 { return false; }
+            let b = localRef(m, ch[0]);
+            if b == 0 || (binding != 0 && binding != b) { return false; }
+            binding = b;
+            return scalarSequenceReads(m, ch[1], binding, budget);
+        },
+        _ => { return false; },
+    }
+}
+
+fn hoistSequenceRamp(g: Generator&, f: Fn&, m: const Module&, id: u32, body: u32) -> u32 {
+    var binding: u32 = 0;
+    var budget: i64 = 64;
+    if !scalarSequenceReads(m, body, binding, budget) || binding == 0 { return 0xffffffff; }
+    let seq, found = bindGet(g, f, binding);
+    if !found || tagOf(g, seq.ty) != squid_direct_types::Tag.seq { return 0xffffffff; }
+    let ca = findCheckedArray(f, w(g, seq, 0), w(g, seq, 1));
+    if ca < 0 { return 0xffffffff; }
+    for carry in m.loopCarries(id) {
+        if carry.iteration == binding || carry.backedge == binding { return 0xffffffff; }
+    }
+    let base = f.checked_arrays[ca].base;
+    let root = local32(g, f);
+    let active = local32(g, f);
+    let start = local32(g, f);
+    let step = local32(g, f);
+    i32Const(g, 0); lset(g, active);
+    let done = open(g, f, OP_block);
+    lget(g, base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); ltee(g, root);
+    op(g, OP_i32_eqz); br(g, f, OP_br_if, done);
+    lget(g, root); i32Const(g, 1); op(g, OP_i32_and);
+    lget(g, base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); op(g, OP_i32_or);
+    lget(g, base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); op(g, OP_i32_or);
+    br(g, f, OP_br_if, done);
+    lget(g, root); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META);
+    i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_ne); br(g, f, OP_br_if, done);
+    lget(g, root); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START); lset(g, start);
+    lget(g, root); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP); lset(g, step);
+    i32Const(g, 1); lset(g, active);
+    close(g, f);
+    f.read_ramp_base = base;
+    f.read_ramp_start = start;
+    f.read_ramp_step = step;
+    return active;
+}
+
 recursive fn emitLoopCore(
     g: Generator&,
     f: Fn&,
@@ -12129,6 +12209,10 @@ recursive fn emitLoopCore(
                 }
             }
         }
+    }
+    if f.read_ramp_base != 0xffffffff {
+        let err = tryEmitAffineUnrollLoop(g, f, id, info, iteration, index, end_loc);
+        if err != squid_direct_types::Error.none { return err; }
     }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
@@ -13182,7 +13266,22 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && info.kind == squid_check_core::LoopKind.forever && !has_index {
             do_unroll2 = isPureScalarForeverBody(g, g.units[f.unit - 1], info.body);
         }
+        var ramp_flag: u32 = 0xffffffff;
+        if body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && info.kind == squid_check_core::LoopKind.range {
+            ramp_flag = hoistSequenceRamp(g, f, m, id, info.body);
+        }
+        var ramp_if: u32 = 0;
+        if ramp_flag != 0xffffffff {
+            lget(g, ramp_flag);
+            ramp_if = open(g, f, OP_if_);
+            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs);
+            f.read_ramp_base = 0xffffffff;
+            if fast_err != squid_direct_types::Error.none { return neverVal(), fast_err; }
+            popCheckedArraysAt(f, ramp_if);
+            op(g, OP_else_);
+        }
         let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs);
+        if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
     }
     for sci in 0..saved_ca_count {

@@ -1558,3 +1558,36 @@ io run (n: U32): #[U32] =>
     },
   );
 });
+
+Deno.test("indexed loops check bounds on ramps and read edited and reversed sequences", async () => {
+  await compileAndRun(
+    await Deno.readTextFile(new URL(
+      "../../compiler-goose/tests/fixtures/direct/sequence_ramp_reads.sq",
+      import.meta.url,
+    )),
+    (guest) => {
+      const read = (mode: number, count: number, index: number) =>
+        guest.call("indexed", new Uint32Array([mode, count, index]));
+      assert.equal(read(0, 4, 4), 124);
+      assert.equal(read(1, 4, 4), 4 * (3 + 295 * 7));
+      assert.equal(read(2, 4, 4), 364);
+      assert.equal(read(3, 0, 0), 0);
+      assert.throws(() => read(0, 1, 300));
+      assert.throws(() => read(3, 1, 0));
+      const gather = (n: number, mod: number) =>
+        guest.call("gather", new Uint32Array([n, mod]));
+      for (const count of [0, 3, 4, 10, 11, 12, 102]) {
+        let sum = 0;
+        let state = 19;
+        for (let i = 3; i < count; i++) {
+          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+          sum = (sum + 17 + 13 * (state % 257)) >>> 0;
+        }
+        assert.equal(gather(count, 257), sum);
+      }
+      assert.equal(gather(3, 0), 0);
+      assert.throws(() => gather(20, 0));
+      assert.throws(() => gather(20, 65536));
+    },
+  );
+});
