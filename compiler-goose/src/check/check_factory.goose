@@ -17,8 +17,6 @@ import support.option;
 
 import .check;
 import .check_owners;
-import support.native;
-import std;
 import dictionary;
 fn checkEngine(tree:const squid_parse_ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],unit:u32,allow_imports:bool,options:ModuleOptions,source_validation:bool,execution:PrivateExecution,exhaustion:BudgetExhaustion&)->Checked,squid_error::Error {
 resetWithState();
@@ -269,13 +267,42 @@ fn sameRetainedGlobalName(self_:const Engine&,core:const squid_check_core::Modul
  return false;
 }
 
+recursive fn bindingDependsOnEdited(core:const squid_check_core::Module&,index:u32,edited:const bool[:],state:u8[:],depth:i64)->bool {
+ if index==0 || index>=state.len || depth>=256 {return true;}
+ if state[index]==2 {return false;}
+ if state[index]==3 || state[index]==1 {return true;}
+ let old=core.bindings[index];
+ if old.kind==squid_reuse_principal_interface::Kind.global && edited[index] {
+  state[index]=3;
+  return true;
+ }
+ state[index]=1;
+ let range=old.scheme.obligations;
+ for goal in core.obligations[range.start..range.start+range.len] {
+  if goal.kind!=squid_check_types::ObligationKind.callee_use {continue;}
+  if bindingDependsOnEdited(core,goal.identity.decl,edited,state,depth+1) {
+   state[index]=3;
+   return true;
+  }
+ }
+ state[index]=2;
+ return false;
+}
+
 fn seedRetainedSchemes(self_:Engine&,core:const squid_check_core::Module&,edited:const bool[:],copier:squid_check_check_scheme_import::Copier&)->squid_error::Error {
  var mapped:u32[>..]=[];
  var visiting:bool[>..]=[];
+ var dep_state:u8[>..]=[];
  mapped.resize(core.bindings.len,0);
  visiting.resize(core.bindings.len,false);
+ dep_state.resize(core.bindings.len,0);
  for before,index in core.bindings {
   if before.kind!=squid_reuse_principal_interface::Kind.global || edited[index] {continue;}
+  // Unchanged callers of an edited global do not need to be seeded before
+  // elaborating the edited body; acceptRetainedGlobals proves the edited
+  // global's principal scheme is unchanged (and any mutual-recursion lookup
+  // increments body_elaborations and falls back cleanly).
+  if bindingDependsOnEdited(core,index as u32,edited,dep_state[..],0) {continue;}
   let error=self_.seedRetainedScheme(core,index as u32,self_.bindings[index].declaration,edited,mapped[..],visiting[..],copier,0);
   if error!=squid_error::Error.none {return error;}
  }
@@ -366,10 +393,12 @@ fn acceptRetainedGlobals(self_:Engine&,core:const squid_check_core::Module&,skip
  // types. Those shapes cannot certify a source principal once that
  // principal is observed by the edited body.
  let has_effect_families=self_.effect_families.len>1;
+ var exact_visited:u8[>..]=[];
  if has_effect_families {
+  exact_visited.resize(core.bindings.len,0);
   for binding,i in self_.bindings {
    if binding.kind!=squid_reuse_principal_interface::Kind.global || !binding.read {continue;}
-   if !retainedPrincipalExact(core,i as u32) {return false;}
+   if !retainedPrincipalExact(self_,core,i as u32,exact_visited[..],0) {return false;}
   }
  }
  var copier=squid_check_check_scheme_import::init(retainedTypeSource(core),self_.types,self_.import_tables);
@@ -379,7 +408,7 @@ fn acceptRetainedGlobals(self_:Engine&,core:const squid_check_core::Module&,skip
   if skip_root[index] {continue;}
   count++;
   let binding=self_.resolved[root];
-  if (has_effect_families && !retainedPrincipalExact(core,binding)) ||
+  if (has_effect_families && !retainedPrincipalExact(self_,core,binding,exact_visited[..],0)) ||
      !self_.sameRetainedPrincipal(core,binding,copier) {equal=false;break;}
   copier.reset();
  }
@@ -410,8 +439,8 @@ fn sameRetainedPrincipal(self_:Engine&,core:const squid_check_core::Module&,inde
  let certificates=core.types.list(core.bodies[before.body_id].closed_rows);
  var rows:u32[>..]=[];
  for decision in self_.body_closed_rows {if decision.owner==index {rows.push(decision.variable);}}
- let cert=self_.matchRetainedRows(copier,certificates,rows[..]);
- if !cert || !self_.sameRetainedType(copier,old.root,next.root) {return false;}
+ if !self_.matchRetainedRows(copier,certificates,rows[..]) ||
+    !self_.sameRetainedType(copier,old.root,next.root) {return false;}
  let generative=self_.types.list(next.generative);
  for ty,i in core.types.list(old.generative) {if !self_.sameRetainedType(copier,ty,generative[i]) {return false;}}
  for goal,i in core.obligations[old.obligations.start..old.obligations.start+old.obligations.len] {
@@ -470,43 +499,83 @@ fn sameRetainedType(self_:Engine&,copier:squid_check_check_scheme_import::Copier
  return error==squid_error::Error.none && equal;
 }
 
-// Function arrows introduced by the named lambda are source arrows. Any
-// nested function or raw record is ambiguous in the presence of effects.
-fn retainedPrincipalExact(core:const squid_check_core::Module&,binding:u32)->bool {
- if binding>=core.bindings.len {return false;}
+// Lowering only erases effect-family nominals (to a 0-row single function if
+// callable, or a record of 0-row functions whose field names match the family).
+// Reject only shapes that could collide with an in-scope effect family.
+recursive fn retainedPrincipalExact(self_:const Engine&,core:const squid_check_core::Module&,binding:u32,visited:u8[:],depth:i64)->bool {
+ if depth>=64 || binding>=core.bindings.len {return false;}
+ if visited[binding]!=0 {return visited[binding]==2;}
+ visited[binding]=2;
  let value=core.bindings[binding];
- if value.body_id==0 {return false;}
- let arity=core.bodies[value.body_id].parameters.len;
- if !retainedTypeExact(core,value.scheme.root,arity,0) ||
-    !retainedTypeExact(core,value.ty,arity,0) {return false;}
+ var arity:u32=0;
+ if value.body_id!=0 {arity=core.bodies[value.body_id].parameters.len;}
+ if !retainedTypeExact(self_,core,value.scheme.root,arity,0) ||
+    !retainedTypeExact(self_,core,value.ty,arity,0) {visited[binding]=1;return false;}
  let range=value.scheme.obligations;
  for goal in core.obligations[range.start..range.start+range.len] {
-  if goal.kind==squid_check_types::ObligationKind.callee_use ||
-     !retainedTypeExact(core,goal.ty,0,0) || !retainedTypeExact(core,goal.result,0,0) ||
-     !retainedTypeExact(core,goal.other,0,0) || !retainedTypeExact(core,goal.signature,0,0) {return false;}
+  if goal.kind==squid_check_types::ObligationKind.callee_use {
+   if !retainedPrincipalExact(self_,core,goal.identity.decl,visited,depth+1) {visited[binding]=1;return false;}
+   continue;
+  }
+  if !retainedTypeExact(self_,core,goal.ty,0,0) || !retainedTypeExact(self_,core,goal.result,0,0) ||
+     !retainedTypeExact(self_,core,goal.other,0,0) || !retainedTypeExact(self_,core,goal.signature,0,0) {visited[binding]=1;return false;}
  }
  return true;
 }
 
-recursive fn retainedTypeExact(core:const squid_check_core::Module&,ty:u32,arrows:u32,depth:i64)->bool {
+recursive fn retainedTypeExact(self_:const Engine&,core:const squid_check_core::Module&,ty:u32,arrows:u32,depth:i64)->bool {
  if depth>=64 {return false;}
  let node=core.types.node(ty);
  match node.tag {
   function=>{
-   if arrows==0 || core.types.rowLabels(node.c).len!=0 {return false;}
-   return retainedTypeExact(core,node.a,0,depth+1) && retainedTypeExact(core,node.b,arrows-1,depth+1);
+   if arrows==0 && node.c==0 {
+    for fi in 1..self_.effect_families.len {
+     let fam=self_.effect_families[fi];
+     if fam.callable && self_.types.list(fam.operations).len==1 {return false;}
+    }
+   }
+   for label in core.types.rowLabels(node.c) {
+    let op=core.types.operation(label);
+    for arg in core.types.list(op.arguments) {
+     if !retainedTypeExact(self_,core,arg,0,depth+1) {return false;}
+    }
+   }
+   var next_arrows:u32=0;
+   if arrows>0 {next_arrows=arrows-1;}
+   return retainedTypeExact(self_,core,node.a,0,depth+1) && retainedTypeExact(self_,core,node.b,next_arrows,depth+1);
+  },
+  record=>{
+   for fi in 1..self_.effect_families.len {
+    let fam=self_.effect_families[fi];
+    let ops=self_.types.list(fam.operations);
+    if (fam.callable && ops.len==1) || ops.len!=node.b {continue;}
+    var matches_fam=true;
+    for oi in 0..ops.len {
+     let fname=core.types.extra[node.a+(oi as u32)*2];
+     let fty=core.types.extra[node.a+(oi as u32)*2+1];
+     let fnode=core.types.node(fty);
+     if fname!=self_.effect_templates[ops[oi]].name || fnode.tag!=squid_check_types::Tag.function || fnode.c!=0 {
+      matches_fam=false;break;
+     }
+    }
+    if matches_fam {return false;}
+   }
+   for oi in 0..node.b {
+    let fty=core.types.extra[node.a+oi*2+1];
+    if !retainedTypeExact(self_,core,fty,0,depth+1) {return false;}
+   }
   },
   nominal,projection,instance_selection=>{
-   for arg in core.types.nominalArguments(node) {if !retainedTypeExact(core,arg,0,depth+1) {return false;}}
+   for arg in core.types.nominalArguments(node) {if !retainedTypeExact(self_,core,arg,0,depth+1) {return false;}}
   },
   product=>{
    for item in core.types.list(squid_check_types::List{node.a,node.b,..}) {
-    if !retainedTypeExact(core,item,0,depth+1) {return false;}
+    if !retainedTypeExact(self_,core,item,0,depth+1) {return false;}
    }
   },
-  usage=>{return retainedTypeExact(core,node.a,arrows,depth+1) && retainedTypeExact(core,node.c,0,depth+1);},
-  array,list,cursor,resolver=>{return retainedTypeExact(core,node.a,0,depth+1);},
-  record,provider,state_provider,scoped,forall,existential,rigid,instance_version=>{return false;},
+  usage=>{return retainedTypeExact(self_,core,node.a,arrows,depth+1) && retainedTypeExact(self_,core,node.c,0,depth+1);},
+  array,list,cursor,resolver=>{return retainedTypeExact(self_,core,node.a,0,depth+1);},
+  provider,state_provider,scoped,forall,existential,rigid,instance_version=>{return false;},
   _=>{},
  }
  return arrows==0;

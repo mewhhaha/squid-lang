@@ -241,6 +241,26 @@ fn resolveImportPath(source_filename:const u8[:],raw:const u8[:],options:Options
             if !ends(tail,".sq") {output.append(".sq");}
             return squid_error::Error.none;
         }
+        if isCleanAbsoluteRoot(root) && tail[tail.len-1]!='/' && squid_support_path::validUtf8(tail) {
+            var clean_rel=true;
+            var seg_start:i64=0;
+            for i in 0..tail.len+1 {
+                if i==tail.len || tail[i]=='/' {
+                    let slen=i-seg_start;
+                    if slen==0 || (slen==1 && tail[seg_start]=='.') || (slen==2 && tail[seg_start]=='.' && tail[seg_start+1]=='.') {
+                        clean_rel=false;break;
+                    }
+                    seg_start=i+1;
+                }
+            }
+            if clean_rel {
+                output.append(root);
+                if root.len>1 {output.push('/');}
+                output.append(tail);
+                if !ends(tail,".sq") {output.append(".sq");}
+                return squid_error::Error.none;
+            }
+        }
         if squid_support_path::validUtf8(tail) {
             var joined:u8[>..<]=[];joined.append(root);joined.push('/');joined.append(tail);
             if !ends(tail,".sq") {joined.append(".sq");}
@@ -453,6 +473,11 @@ fn reuseSyntax<P>(loader:Loader<P>&,filename:Symbol,source:const u8[:],tree:squi
             map.items[old_id-1]=actual;
             recorded.push(actual);
         }
+        if tree.lease==0 {
+            let initialized,tree_error=squid_parse_ast::initPooled();
+            if tree_error!=squid_error::Error.none {return false,tree_error;}
+            tree=initialized;
+        }
         let copied=tree.copyParsed(parserTree(old));
         if copied!=squid_error::Error.none {return false,copied;}
         if !squid_reuse_parse_packet::relocate_tree(tree,seed as u32,map.items[seed..]) {return false,squid_error::Error.invalid_artifact;}
@@ -466,9 +491,14 @@ fn reuseSyntax<P>(loader:Loader<P>&,filename:Symbol,source:const u8[:],tree:squi
     if old.parser_tree.lease!=0 {
         let shared,error=old.parser_tree.retainParsed();
         if error!=squid_error::Error.none {return false,error;}
-        tree.deinit();
+        if tree.lease!=0 {tree.deinit();}
         tree=squid_parse_ast::canonical(shared);
     } else {
+        if tree.lease==0 {
+            let initialized,tree_error=squid_parse_ast::initPooled();
+            if tree_error!=squid_error::Error.none {return false,tree_error;}
+            tree=initialized;
+        }
         let error=tree.copyParsed(old.tree);
         if error!=squid_error::Error.none {return false,error;}
     }
@@ -557,8 +587,6 @@ fn readSource<P>(self_:Loader<P>&,filename:Symbol,reserved:squid_support::Option
     var cached=false;var reuse_error=squid_error::Error.none;
     if self_.reading_entry {cached=readEntryPacket(self_,filename,source,tree);}
     else if self_.previous!=null {
-        let initialized,tree_error=squid_parse_ast::initPooled();if tree_error!=squid_error::Error.none {recorded.deinit();return no,tree_error;}
-        tree=initialized;
         cached,reuse_error=self_.reuseSyntax(filename,source,tree,recorded);
     }
     if reuse_error!=squid_error::Error.none {recorded.deinit();tree.deinit();return no,reuse_error;}
@@ -819,7 +847,26 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
         let cerr=project.symbols.appendUniqueSlice(previous.symbols,0,previous.symbols.entries.len);
         if cerr!=squid_error::Error.none {return cerr;}
         var names:u32[>..]=[];names.resize(original.entries.len+1,0);
-        for i in 1..original.entries.len+1 {
+        let prev_ps .= parserSymbols(previous);
+        let old_map=projects[previous.lease-1].checking_ids;
+        var common_ps:i64=0;
+        let max_common=min(min(original.entries.len,prev_ps.entries.len),old_map.len-1);
+        while common_ps<max_common {
+            let ea=original.entries.items[common_ps];
+            let eb=prev_ps.entries.items[common_ps];
+            if ea.offset!=eb.offset || ea.len!=eb.len || ea.hash!=eb.hash {break;}
+            common_ps+=1;
+        }
+        if common_ps>0 {
+            let last_e=original.entries.items[common_ps-1];
+            let byte_end=(last_e.offset as i64)+(last_e.len as i64);
+            if byte_end>original.bytes.len || byte_end>prev_ps.bytes.len ||
+               original.bytes.items[..byte_end]!=prev_ps.bytes.items[..byte_end] {
+                common_ps=0;
+            }
+        }
+        for i in 1..common_ps+1 {names[i]=old_map[i];}
+        for i in common_ps+1..original.entries.len+1 {
             let error=linkSymbol(original,project.symbols,names[..],i as u32);
             if error!=squid_error::Error.none {return error;}
         }
@@ -831,6 +878,7 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
         }
         var ranges:Range[>..]=[];ranges.resize(project.units.len,Range{..});
         var contracts:squid_reuse_project_check::ContractName[>..]=[];
+        var unit_changed:bool[>..]=[];unit_changed.resize(project.units.len,false);
         var order:u32[>..]=[];checkingOrder(project,order);
         for id in order {
             if id==entry {continue;}
@@ -838,6 +886,19 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
             let prev_u .= previous.units.items[id-1];
             let unchanged_tree=prev_u.source==unit.source && prev_u.implicit_prelude==unit.implicit_prelude &&
                 prev_u.filename==unit.filename && prev_u.visible_names!=0 && prev_u.tree.lease!=0;
+            var dep_changed=false;
+            if unchanged_tree {
+                if unit.implicit_prelude && project.prelude_unit!=0 && project.prelude_unit!=id && unit_changed[project.prelude_unit-1] {
+                    dep_changed=true;
+                }
+                if !dep_changed {
+                    for edge in project.unitImports(id) {
+                        if unit_changed[edge.target-1] {dep_changed=true;break;}
+                    }
+                }
+            } else {
+                unit_changed[id-1]=true;
+            }
             var linked=squid_parse_ast::Tree{..};
             var error=squid_error::Error.none;
             var max_vis:i64=prev_u.visible_names;
@@ -859,7 +920,12 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
                 edge.namespace_=unit.tree.import_decl(edge.declaration.node).namespace_;
             }
             let before_prep=project.symbols.entries.len;
-            let prepared=squid_reuse_project_check::prepareUnitNames(project,id,ranges[..],contracts);
+            var prepared=squid_error::Error.none;
+            if unchanged_tree && !dep_changed {
+                prepared=squid_reuse_project_check::collectUnitContractsOnly(project,id,ranges[..],contracts);
+            } else {
+                prepared=squid_reuse_project_check::prepareUnitNames(project,id,ranges[..],contracts);
+            }
             if prepared!=squid_error::Error.none {return prepared;}
             if !unchanged_tree && project.symbols.entries.len>before_prep {max_vis=project.symbols.entries.len;}
             if unchanged_tree {unit.visible_names=prev_u.visible_names;}

@@ -90,3 +90,34 @@ fn prepareUnitNames(source:Project&,unit:u32,ranges:squid_reuse_project::Range[:
     ranges[unit - 1] = squid_reuse_project::Range{start: start as u32, len: (contracts.len - start) as u32, ..};
     return squid_error::Error.none;
 }
+
+fn collectUnitContractsOnly(source: const Project&, unit: u32, ranges: squid_reuse_project::Range[:], contracts: ContractName[>..]&) -> Error {
+    let tree: const squid_parse_ast::Tree& = source.unit(unit).tree;
+    let start = contracts.len;
+    for root in tree.roots.items {
+        let node = tree.node(root);
+        if node.tag != squid_parse_ast::tag_contract_decl {continue;}
+        if !squid_parse_ast::declaration_traits(tree, root).private {
+            contracts.push(ContractName{exported: node.a, unit: unit, declaration: root});
+        }
+    }
+    var forwards: ContractName[>..] = [];
+    for edge in source.unitImports(unit) {
+        if tree.node(edge.declaration.node).tag != squid_parse_ast::tag_export_decl {continue;}
+        let info = tree.import_decl(edge.declaration.node);
+        if info.namespace_ != 0 {continue;}
+        let range = ranges[edge.target - 1];
+        let available = contracts[range.start..range.start + range.len];
+        for binding in tree.list(info.bindings) {
+            let names = tree.import_binding(binding);
+            for contract in available {
+                if names.name != contract.exported {continue;}
+                forwards.push(ContractName{exported: names.alias, unit: contract.unit, declaration: contract.declaration});
+            }
+        }
+    }
+    contracts.append(forwards[..]);
+    if contracts.len > 0xffffffff {return squid_error::Error.symbol_limit;}
+    ranges[unit - 1] = squid_reuse_project::Range{start: start as u32, len: (contracts.len - start) as u32, ..};
+    return squid_error::Error.none;
+}

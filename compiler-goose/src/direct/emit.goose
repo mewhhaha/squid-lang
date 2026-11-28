@@ -326,6 +326,14 @@ root struct State {
     dep_frame_mark: i64 = 0,
     dep_match: bool = true,
     inlined_callees: U64Map = U64Map {},
+    inline_edge_head: U64Map = U64Map {},
+    inline_edges: InlineEdge[>..] = [],
+    replay_lambdas: u32[32] = [0; 32],
+    replay_lambdas_len: i64 = 0,
+    replay_lambda_pos: i64 = 0,
+    replay_lambda_queue: u32[32] = [0; 32],
+    replay_lambda_queue_len: i64 = 0,
+    replay_trap_pos: i64 = 0,
     persist_rec_helpers: U64Map = U64Map {},
     deep_copy_helpers: U64Map = U64Map {},
     kernels: squid_check_wire_schema::KernelInfo[>..] = [],
@@ -339,6 +347,7 @@ root struct State {
     staged_value_digest: u64 = 0xcbf29ce484222325,
     // Recorded runtime trap sites for the optional `squid:traps` v1 custom section.
     traps: TrapEntry[>..] = [],
+    trap_owner: u32[>..] = [],
     trap_text: u8[>..] = [],
     // Direct .rodata constant scalar array tables: (unit, binding) -> 1-based index into rodata_entries.
     rodata_map: U64Map = U64Map {},
@@ -391,10 +400,28 @@ fn recordDep(g: Generator&, id: u32) {
     }
     g.s.dep_scratch.push(DepEntry { id });
 }
+struct InlineEdge { callee: u64, caller_inst: u32, next: u32 = 0 }
+
+fn recordInlineEdge(s: State&, callee: u64, caller_inst: u32) {
+    let head, found = s.inline_edge_head.get(callee);
+    var cur = if found { head } else { 0 };
+    var walk = cur;
+    while walk != 0 {
+        let e = s.inline_edges[(walk - 1) as i64];
+        if e.caller_inst == caller_inst { return; }
+        walk = e.next;
+    }
+    let idx = (s.inline_edges.len as u32) + 1;
+    s.inline_edges.push(InlineEdge { callee: callee, caller_inst: caller_inst, next: cur });
+    s.inline_edge_head.put(callee, idx);
+}
+
 fn recordInlined(g: Generator&, unit: u32, binding: u32) {
     if g.s.track_deps {
-        if g.s.parallel_readonly { parallel_inlined.push(key64(unit, binding)); return; }
-        g.s.inlined_callees.put(key64(unit, binding), 1);
+        let ck = key64(unit, binding);
+        if g.s.parallel_readonly { parallel_inlined.push(ck); return; }
+        g.s.inlined_callees.put(ck, 1);
+        recordInlineEdge(g.s, ck, g.s.active_instance);
     }
 }
 
@@ -2806,6 +2833,7 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
 
 fn replayParallelEvents(
     g: Generator&,
+    owner_inst: u32,
     ev_slice: const u8[:],
     ev_count: i64,
     ev_vals: u32[>..<]&,
@@ -2839,6 +2867,7 @@ fn replayParallelEvents(
             if mlen != 0 { g.s.trap_text.append(ev_slice[pos..pos + mlen]); }
             pos += mlen;
             g.s.traps.push(TrapEntry { kind: kind, unit: unit, start: sp_start, end: sp_end, message_start: msg_start, message_len: mlen as u32 });
+            g.s.trap_owner.push(owner_inst);
             ev_vals.push(g.s.traps.len as u32);
             ev_insts.push(0);
         } else if tag == PAR_EV_NAMED {
@@ -3124,7 +3153,7 @@ fn emitWavePool(
                 let patches_pos = ev_pos + ev_bytes_len;
                 var ev_ok = true;
                 if ev_count != 0 {
-                    let rok, rerr = replayParallelEvents(g, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
+                    let rok, rerr = replayParallelEvents(g, id as u32, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
                     if rerr != squid_direct_types::Error.none { wave_err = rerr; break; }
                     ev_ok = rok;
                 } else {
@@ -3182,7 +3211,9 @@ fn emitWavePool(
                         g.s.instances[id].deps_len = deps_len as u32;
                         var ipos = inl_pos;
                         for ii in 0..inl_len {
-                            g.s.inlined_callees.put(binary::u64le(pkt, ipos), 1);
+                            let ck = binary::u64le(pkt, ipos);
+                            g.s.inlined_callees.put(ck, 1);
+                            recordInlineEdge(g.s, ck, id as u32);
                             ipos += 8;
                         }
                     }

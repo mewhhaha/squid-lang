@@ -971,6 +971,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::HandleCell
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::HandleCell,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::IndexNode)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::IndexNode,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::InlineEdge)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::InlineEdge,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Instance)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Instance,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::InstanceKey)->bool {return equalFields(left,right);}
@@ -1717,6 +1719,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_revision_inputs::
 fn squid_reuse_revision_inputs::squidStructuralHash<StructuralSink>(value:squid_reuse_revision_inputs::Wire,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_source_overlays::Files)->bool {return equalFields(left,right);}
 fn squid_reuse_source_overlays::squidStructuralHash<StructuralSink>(value:squid_reuse_source_overlays::Files,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_source_overlays::PathCache)->bool {return equalFields(left,right);}
+fn squid_reuse_source_overlays::squidStructuralHash<StructuralSink>(value:squid_reuse_source_overlays::PathCache,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_source_overlays::Set)->bool {return equalFields(left,right);}
 fn squid_reuse_source_overlays::squidStructuralHash<StructuralSink>(value:squid_reuse_source_overlays::Set,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_source_overlays::SetState)->bool {return equalFields(left,right);}

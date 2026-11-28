@@ -97,6 +97,7 @@ extern fn wait_success(pid:u32)->bool="squid_wait_success";
 extern fn null_standard_io()="squid_null_standard_io";
 
 extern fn path_kind(path:const u8&)->i32="squid_path_kind";
+extern fn lstat_kind(path:const u8&)->i32="squid_lstat_kind";
 extern fn directory_open(path:const u8&)->i64="squid_directory_open";
 extern fn directory_next(handle:i64,out:u8&,capacity:u64)->i64="squid_directory_next";
 extern fn directory_close(handle:i64)->i32="squid_directory_close";

@@ -1871,6 +1871,20 @@ fn isOpaqueOutsideUnit(g: const Generator&, m: const Module&, ty: Ty) -> bool {
 }
 fn recordTrapEntry(g: Generator&, kind: u8, unit: u32, sp_start: u32, sp_end: u32, message: Chars) -> u32 {
     if g.s.replaying {
+        let owner = g.s.active_instance;
+        if owner != 0xffffffff && g.s.trap_owner.len == g.s.traps.len {
+            for i in g.s.replay_trap_pos..g.s.traps.len {
+                if g.s.trap_owner[i] != owner { continue; }
+                let entry = g.s.traps[i];
+                if entry.kind == kind && entry.unit == unit && entry.start == sp_start && entry.end == sp_end && (entry.message_len as i64) == message.len {
+                    let ms = entry.message_start as i64;
+                    if g.s.trap_text[ms..ms + (entry.message_len as i64)] == message {
+                        g.s.replay_trap_pos = i + 1;
+                        return (i + 1) as u32;
+                    }
+                }
+            }
+        }
         for entry, i in g.s.traps {
             if entry.kind == kind && entry.unit == unit && entry.start == sp_start && entry.end == sp_end && (entry.message_len as i64) == message.len {
                 let ms = entry.message_start as i64;
@@ -1884,6 +1898,7 @@ fn recordTrapEntry(g: Generator&, kind: u8, unit: u32, sp_start: u32, sp_end: u3
     g.s.trap_text.append(message);
     let msg_len = (g.s.trap_text.len as u32) - msg_start;
     g.s.traps.push(squid_direct_emit::TrapEntry { kind: kind, unit: unit, start: sp_start, end: sp_end, message_start: msg_start, message_len: msg_len });
+    g.s.trap_owner.push(g.s.active_instance);
     return g.s.traps.len as u32;
 }
 fn emitTrapSite(g: Generator&, f: Fn&, kind: u8, id: u32, message: Chars) {
@@ -3178,6 +3193,38 @@ recursive fn adapterBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals
         _ => { abort("adapter of another instance kind"); },
     }
 }
+fn tryReplayLambda(g: Generator&, f: const Fn&, m: const Module&, key: InstanceKey, capture_ids: const u32[:], captures: Vals, param_ty: Ty, expected_result: Ty) -> u32, bool {
+    if !g.s.replaying || g.s.replay_lambda_pos >= g.s.replay_lambdas_len || g.s.replay_lambda_queue_len >= 32 { return 0, false; }
+    for binding in capture_ids {
+        let _, bound_here = bindGet(g, f, binding);
+        if bound_here { continue; }
+        let init_node, is_poly = g.s.polymorphic.get(polyKey(f, binding));
+        if is_poly && m.node(init_node).tag == squid_check_core::Tag.closure { return 0, false; }
+    }
+    let cand = g.s.replay_lambdas[g.s.replay_lambda_pos];
+    let inst = g.s.instances[cand];
+    if inst.key.kind != squid_direct_emit::InstanceKind.lambda ||
+       inst.key.unit != key.unit || inst.key.parent != key.parent ||
+       inst.key.evidence_context != key.evidence_context || inst.key.ty != key.ty ||
+       inst.captures.len != captures.len || inst.parameters.len != 1 ||
+       g.s.tys[inst.parameters.start] != param_ty {
+        return 0, false;
+    }
+    if expected_result != squid_direct_types::never && inst.result != expected_result { return 0, false; }
+    for at in 0..(captures.len as i64) {
+        if g.s.tys[inst.captures.start + at] != g.s.vals[captures.start + at].ty { return 0, false; }
+    }
+    g.s.replay_lambda_pos += 1;
+    let id_changed = inst.key.id != key.id;
+    g.s.instances[cand].key.id = key.id;
+    g.s.instances[cand].env = f.env;
+    if id_changed { squid_direct_emit::indexPut(g, key, cand); }
+    squid_direct_emit::recordDep(g, cand);
+    g.s.replay_lambda_queue[g.s.replay_lambda_queue_len] = cand;
+    g.s.replay_lambda_queue_len += 1;
+    return cand, true;
+}
+
 recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let ty, error = g.types.lower(m, m.typeOf(id), f.env);
@@ -3192,7 +3239,14 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         g.s.vals[captures.start + at] = value;
     }
     let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, m.unit, id, ty, f.instance_id, f.evidence_context };
-    var instance, present = g.find(key);
+    var instance: u32 = 0;
+    var present = false;
+    if g.s.replaying {
+        instance, present = tryReplayLambda(g, f, m, key, capture_ids, captures, arrow.a, arrow.b);
+    }
+    if !present {
+        instance, present = g.find(key);
+    }
     if !present {
         let next_instance = g.s.instances.len as u32;
         for binding in capture_ids {
@@ -3264,7 +3318,14 @@ recursive fn inferredClosure(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let marker, error = g.types.function(parameter, squid_direct_types::never);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, m.unit, id, marker, f.instance_id, f.evidence_context };
-    var instance, present = g.find(key);
+    var instance: u32 = 0;
+    var present = false;
+    if g.s.replaying {
+        instance, present = tryReplayLambda(g, f, m, key, capture_ids, captures, parameter, squid_direct_types::never);
+    }
+    if !present {
+        instance, present = g.find(key);
+    }
     if !present {
         let next_instance = g.s.instances.len as u32;
         for binding in capture_ids {

@@ -30,6 +30,7 @@ reusable[] var aliases_pool:Alias[>..]=[];
 reusable[] var entry_pool:Entry[>..]=[];
 reusable[] var resolution_pool:Resolution[>..]=[];
 reusable[] var index_pool:dictionary_slot<const u8[:],u32>[>..]=[];
+reusable[] var text_map_pool:dictionary_slot<const u8[:],const u8[:]>[>..]=[];
 reusable[] var digest_pool:dictionary_slot<u32,Digest>[>..]=[];
 reusable[] var mask_pool:bool[>..]=[];
 fn own(bytes:const u8[:])->const u8[:] {if bytes.len==0 {return default<const u8[:]>();}let result=bytes_pool.alloc_slice(bytes.len);result.move_from(bytes);return result;}
@@ -62,7 +63,7 @@ fn copyOptions(options:Options)->Options {
 fn freeOptions(options:Options) {if options.prelude_path.present {free(options.prelude_path.value);}if options.std_root.present {free(options.std_root.value);}for alias in options.aliases {free(alias.prefix);free(alias.root);}if options.aliases.len!=0 {aliases_pool.free_slice(options.aliases);}}
 struct State {
  live:bool=false,frozen:bool=false,generation:u64=0,options:Options=default<Options>(),paths:squid_support_pooled_buffer::Buffer<Entry> =squid_support_pooled_buffer::Buffer<Entry>{},files:squid_support_pooled_buffer::Buffer<Entry> =squid_support_pooled_buffer::Buffer<Entry>{},imports:squid_support_pooled_buffer::Buffer<Resolution> =squid_support_pooled_buffer::Buffer<Resolution>{},
- path_index:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},file_index:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},import_index:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},digests:squid_support_pooled_map::Map<u32,Digest> =squid_support_pooled_map::Map<u32,Digest>{},counts:Counts=Counts{},sources:squid_support::Option<squid_reuse_source_overlays::Set> =squid_support::none<squid_reuse_source_overlays::Set>(),last_cause:const u8[:]=default<const u8[:]>(),
+ path_index:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},file_index:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},import_index:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},dir_canon:squid_support_pooled_map::Map<const u8[:],const u8[:]> =squid_support_pooled_map::Map<const u8[:],const u8[:]> {},prefetched:squid_support_pooled_map::Map<const u8[:],const u8[:]> =squid_support_pooled_map::Map<const u8[:],const u8[:]> {},digests:squid_support_pooled_map::Map<u32,Digest> =squid_support_pooled_map::Map<u32,Digest>{},counts:Counts=Counts{},sources:squid_support::Option<squid_reuse_source_overlays::Set> =squid_support::none<squid_reuse_source_overlays::Set>(),last_cause:const u8[:]=default<const u8[:]>(),
 }
 reusable var states:State[>..]=[];
 struct Snapshot {slot:u32=0,generation:u64=0}
@@ -74,8 +75,12 @@ fn init(options:Options)->Snapshot,Error {
  if states.len>=0xffffffff {return Snapshot{},squid_error::Error.out_of_memory;}let generation=squid_native::fresh_owner_id();let at=states.alloc_index(State{live:true,generation:generation,options:copyOptions(options)});return Snapshot{(at+1) as u32,generation},squid_error::Error.none;
 }
 fn initWithSources(options:Options,sources:const squid_reuse_source_overlays::Source[:])->Snapshot,Error {let value,error=init(options);if error!=squid_error::Error.none {return Snapshot{},error;}var result=value;if sources.len!=0 {let value,error=squid_reuse_source_overlays::init(sources,options);if error!=squid_error::Error.none {result.deinit();return Snapshot{},error;}result.state().sources=squid_support::Option<squid_reuse_source_overlays::Set>{true,value};}return result,squid_error::Error.none;}
-fn deinitIndexes(self_:Snapshot&) {self_.state().path_index.deinit(index_pool);self_.state().file_index.deinit(index_pool);for slot in self_.state().import_index.slots {if slot.tag!=0 {free(slot.key);}}self_.state().import_index.deinit(index_pool);self_.state().digests.deinit(digest_pool);}
-fn destroy(slot:u32,generation:u64) {assert(slot!=0 && slot-1<states.len && states[slot-1].live && states[slot-1].generation==generation);let at=slot-1;let state:State& =states[at];if state.sources.present {state.sources.value.deinit();}freeOptions(state.options);for entry in state.paths.items {entry.deinit();}for entry in state.files.items {entry.deinit();}for entry in state.imports.items {entry.deinit();}state.paths.deinit(entry_pool);state.files.deinit(entry_pool);state.imports.deinit(resolution_pool);state.path_index.deinit(index_pool);state.file_index.deinit(index_pool);for slot in state.import_index.slots {if slot.tag!=0 {free(slot.key);}}state.import_index.deinit(index_pool);state.digests.deinit(digest_pool);free(state.last_cause);state=State{};states.free(at);}
+fn freeTextMap(map:squid_support_pooled_map::Map<const u8[:],const u8[:]>&) {
+ for slot in map.slots {if slot.tag!=0 {free(slot.key);free(slot.val);}}
+ map.deinit(text_map_pool);
+}
+fn deinitIndexes(self_:Snapshot&) {self_.state().path_index.deinit(index_pool);self_.state().file_index.deinit(index_pool);for slot in self_.state().import_index.slots {if slot.tag!=0 {free(slot.key);}}self_.state().import_index.deinit(index_pool);freeTextMap(self_.state().dir_canon);freeTextMap(self_.state().prefetched);self_.state().digests.deinit(digest_pool);}
+fn destroy(slot:u32,generation:u64) {assert(slot!=0 && slot-1<states.len && states[slot-1].live && states[slot-1].generation==generation);let at=slot-1;let state:State& =states[at];if state.sources.present {state.sources.value.deinit();}freeOptions(state.options);for entry in state.paths.items {entry.deinit();}for entry in state.files.items {entry.deinit();}for entry in state.imports.items {entry.deinit();}state.paths.deinit(entry_pool);state.files.deinit(entry_pool);state.imports.deinit(resolution_pool);state.path_index.deinit(index_pool);state.file_index.deinit(index_pool);for slot in state.import_index.slots {if slot.tag!=0 {free(slot.key);}}state.import_index.deinit(index_pool);freeTextMap(state.dir_canon);freeTextMap(state.prefetched);state.digests.deinit(digest_pool);free(state.last_cause);state=State{};states.free(at);}
 fn deinit(self_:Snapshot&) {if self_.slot==0 {return;}assert(self_.valid());destroy(self_.slot,self_.generation);self_=Snapshot{};}
 fn view(self_:const Snapshot&)->View {assert(self_.valid());return View{self_.state().options,self_.state().paths.items,self_.state().files.items,self_.state().imports.items,self_.state().counts};}
 struct Frozen {slot:u32=0,generation:u64=0}
@@ -96,16 +101,91 @@ fn publish(self_:Snapshot&,entries:squid_support_pooled_buffer::Buffer<Entry>&,i
 fn clearCause(self_:Snapshot&) {free(self_.state().last_cause);self_.state().last_cause=default<const u8[:]>();}
 fn setCause(self_:Snapshot&,cause:const u8[:]) {let owned=own(cause);self_.clearCause();self_.state().last_cause=owned;}
 fn observedValue(self_:Snapshot&,result:Outcome)->const u8[:],Error {match result {failure payload=>{self_.setCause(payload.cause);},_=>{self_.clearCause();}}return value(result);}
+fn tryFastCanonicalAndPrefetch(self_:Snapshot&,path:const u8[:],out_name:u8[>..<]&)->bool {
+ var slash:i64=-1;
+ var i=path.len;
+ while i>0 {i--;if path[i]=='/' {slash=i;break;}}
+ if slash<=0 || slash+1>=path.len {return false;}
+ let dir=path[..slash];
+ let leaf=path[slash+1..];
+ if leaf=="." || leaf==".." {return false;}
+ for b in path {if b==0 {return false;}}
+ let st .= self_.state();
+ var canon_dir=default<const u8[:]>();
+ let cached .= st.dir_canon.get(dir);
+ if cached {
+  canon_dir=cached;
+ } else {
+  var inputs=squid_reuse_project::FileInputs{};
+  var tmp:u8[>..<]=[];
+  if inputs.canonical(dir,tmp)!=squid_error::Error.none || tmp.len==0 {return false;}
+  let k=own(dir);
+  let v=own(tmp[..]);
+  if st.dir_canon.slots.len==0 {st.dir_canon.grow(16,text_map_pool);}
+  else if (st.dir_canon.count+1)*3>st.dir_canon.slots.len*2 {st.dir_canon.grow(st.dir_canon.slots.len*2,text_map_pool);}
+  st.dir_canon.insert(k,v,text_map_pool);
+  canon_dir=v;
+ }
+ out_name.clear();
+ out_name.append(canon_dir);
+ if out_name.len>1 || out_name[0]!='/' {out_name.push('/');}
+ out_name.append(leaf);
+ // If overlaid, canonicalPath already handled it if present; still verify nofollow for disk.
+ if st.sources.present && st.sources.value.files().contains(out_name[..]) {return true;}
+ out_name.push(0);
+ let cap=min(st.options.max_source_bytes,4294967295)+1;
+ var size:i64=0;
+ let fd=squid_native::open_regular_nofollow_sized(out_name[0],cap as u64,size);
+ out_name.resize(out_name.len-1);
+ if fd<0 {out_name.clear();return false;}
+ if size>=0 && size<=cap && !st.prefetched.contains(out_name[..]) {
+  var ok=true;
+  var owned_bytes=default<const u8[:]>();
+  if size>0 {
+   let buf=bytes_pool.alloc_slice(size);
+   var got:i64=0;
+   while got<size {
+    let count=squid_native::read(fd,buf[got],(size-got) as u64);
+    if count<=0 {ok=false;break;}
+    got+=count;
+   }
+   if ok {owned_bytes=buf;} else {bytes_pool.free_slice(buf);}
+  }
+  let closed=squid_native::close(fd);
+  if ok {
+   let pk=own(out_name[..]);
+   if st.prefetched.slots.len==0 {st.prefetched.grow(64,text_map_pool);}
+   else if (st.prefetched.count+1)*3>st.prefetched.slots.len*2 {st.prefetched.grow(st.prefetched.slots.len*2,text_map_pool);}
+   st.prefetched.insert(pk,owned_bytes,text_map_pool);
+  }
+  return true;
+ }
+ let closed=squid_native::close(fd);
+ return true;
+}
+
 fn canonical(self_:Snapshot&,path:const u8[:])->const u8[:],Error {
  if !self_.valid() {return default<const u8[:]>(),squid_error::Error.invalid_artifact;}let old=lookup(self_.state().paths.items,self_.state().path_index,path);if old.present {return self_.observedValue(old.value);}self_.state().counts.canonical_reads++;
  var result=Outcome.inactive;var name:u8[>..<]=[];
- if self_.state().sources.present {let error=squid_reuse_source_overlays::canonicalPath(path,name);if error==squid_error::Error.out_of_memory {return default<const u8[:]>(),error;}if error!=squid_error::Error.none {result=Outcome.failure{error,own(squid_error::error_name(error))};}else if self_.state().sources.value.files().contains(name[..]) {result=Outcome.bytes{own(name[..])};}}
- if result==Outcome.inactive {var inputs=squid_reuse_project::FileInputs{};name.clear();let error=inputs.canonical(path,name);if error==squid_error::Error.out_of_memory {return default<const u8[:]>(),error;}if error!=squid_error::Error.none {result=Outcome.failure{error,own(inputs.cause(error))};}else {result=Outcome.bytes{own(name[..])};}}
+ if self_.tryFastCanonicalAndPrefetch(path,name) {
+  result=Outcome.bytes{own(name[..])};
+ } else {
+  if self_.state().sources.present {let error=squid_reuse_source_overlays::canonicalPath(path,name);if error==squid_error::Error.out_of_memory {return default<const u8[:]>(),error;}if error!=squid_error::Error.none {result=Outcome.failure{error,own(squid_error::error_name(error))};}else if self_.state().sources.value.files().contains(name[..]) {result=Outcome.bytes{own(name[..])};}}
+  if result==Outcome.inactive {var inputs=squid_reuse_project::FileInputs{};name.clear();let error=inputs.canonical(path,name);if error==squid_error::Error.out_of_memory {return default<const u8[:]>(),error;}if error!=squid_error::Error.none {result=Outcome.failure{error,own(inputs.cause(error))};}else {result=Outcome.bytes{own(name[..])};}}
+ }
  let published,error=self_.publish(self_.state().paths,self_.state().path_index,path,result);if error!=squid_error::Error.none {return default<const u8[:]>(),error;}return self_.observedValue(published);
 }
 fn read(self_:Snapshot&,path:const u8[:])->const u8[:],Error {
  if !self_.valid() {return default<const u8[:]>(),squid_error::Error.invalid_artifact;}let old=lookup(self_.state().files.items,self_.state().file_index,path);if old.present {return self_.observedValue(old.value);}self_.state().counts.source_reads++;let cap=min(self_.state().options.max_source_bytes,4294967295)+1;var result=Outcome.inactive;
  if self_.state().sources.present {let found .= self_.state().sources.value.files().get(path);if found {if found.present {result=Outcome.bytes{own(found.value)};}else {result=Outcome.failure{squid_error::Error.file_not_found,own("FileNotFound")};}}}
+ if result==Outcome.inactive {
+  let p_idx = squid_support_pooled_map::probe(self_.state().prefetched, path);
+  if p_idx >= 0 {
+   let bytes:const u8[:]=self_.state().prefetched.slots[p_idx].val;
+   self_.state().prefetched.slots[p_idx].val=default<const u8[:]>();
+   result=Outcome.bytes{bytes};
+  }
+ }
  if result==Outcome.inactive {var inputs=squid_reuse_project::FileInputs{};var bytes:u8[>..<]=[];let error=inputs.read(path,cap,bytes);if error==squid_error::Error.out_of_memory {return default<const u8[:]>(),error;}if error!=squid_error::Error.none {result=Outcome.failure{error,own(inputs.cause(error))};}else {result=Outcome.bytes{own(bytes[..])};}}
  let published,error=self_.publish(self_.state().files,self_.state().file_index,path,result);if error!=squid_error::Error.none {return default<const u8[:]>(),error;}return self_.observedValue(published);
 }

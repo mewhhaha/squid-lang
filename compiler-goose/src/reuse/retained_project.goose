@@ -772,7 +772,7 @@ fn selectiveRoots(old:const Unit&,next:const Unit&,skip_root:bool[>..]&)->bool {
   }
   skip_root.push(same);
  }
- return edited!=0 && unchanged>=4;
+ return edited!=0 && unchanged>=1;
 }
 
 fn trySelectiveRetainedUnit(engine:squid_reuse_project_check::Engine&,unit:u32,old_tree:const Tree&,previous:const Core&,skip_root:const bool[:],ready:Prepared&)->bool,Error {
@@ -789,7 +789,9 @@ fn trySelectiveRetainedUnit(engine:squid_reuse_project_check::Engine&,unit:u32,o
  let check=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  let error=engine.checkModuleBody(unit,previous,skip_root,checked);
  check.exit();
- if error!=squid_error::Error.none {return false,error;}
+ if error!=squid_error::Error.none {
+  return false,error;
+ }
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.lower);
  var shifts:squid_check_core_builder::SourceShift[>..]=[];
  var offset:i64=0;

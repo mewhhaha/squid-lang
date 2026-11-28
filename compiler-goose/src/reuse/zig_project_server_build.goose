@@ -78,20 +78,22 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             // purity, and NonStagedReceipt are identical without re-running.
             var inputs:i64=-1;
             let all_cached = reused && payload.value.cachedCount()==payload.value.units.len;
+            let track=(retainable || reused) && !squid_direct_writer::testModeEnabled();
             if assets {
                 inputs=assets.allocation_index;
                 let previous .= opened.assets.value.last;
-                if previous && all_cached && previous.cached_receipt_valid && assets.reuseStagedWasm(previous) {
+                let external_wasm = track && opened.image.bytes.len!=0;
+                if previous && all_cached && previous.cached_receipt_valid && assets.reuseStagedWasm(previous,external_wasm) {
                     timing.exit();
                     let cached_receipt = previous.cached_receipt;
-                    let result=Emission{result:squid_reuse_dependency_consumer::Result{compiled:squid_reuse_dependency_consumer::Compiled{bytes:squid_reuse_dependency_consumer::ownBytes(previous.cached_wasm),emitted_functions:previous.cached_functions,..},stats:payload.value.stats,..},source_bytes:payload.value.source_bytes,cached_modules:payload.value.units.len,..};
-                    let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,cached_receipt);var owned=result;owned.deinit();return committed,error;
+                    let cached_bytes = if previous.cached_wasm.len!=0 { previous.cached_wasm } else { opened.image.bytes };
+                    let result=Emission{result:squid_reuse_dependency_consumer::Result{compiled:squid_reuse_dependency_consumer::Compiled{bytes:squid_reuse_dependency_consumer::ownBytes(cached_bytes),emitted_functions:previous.cached_functions,..},stats:payload.value.stats,..},source_bytes:payload.value.source_bytes,cached_modules:payload.value.units.len,..};
+                    let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,cached_receipt,-1,!track);var owned=result;owned.deinit();return committed,error;
                 }
             }
-            // The asset evaluator owns its file read set. Projects declaring
-            // compile-time inputs use its normal evaluation and publication.
             // Relocation cannot update the test export list or its custom section.
-            let track=(retainable || reused) && (!assets || !assets.tracks_inputs) && !squid_direct_writer::testModeEnabled();
+            // Projects declaring compile-time inputs may reuse/replay only when
+            // every previously read input file and staged definition unit is unchanged.
             var current_non_staged=squid_check_wire_schema::NonStagedReceipt{};
             var pinfo=squid_check_wire_schema::ProgramInfo{};
             var has_analysis=false;
@@ -124,11 +126,27 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             var operands:i64=-1;
             var replayed=false;
             var pending=squid_direct_relocations::Snapshot{};
-            let can_reuse_image=track && reused && squid_reuse_body_image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
+            var staged_inputs_ok=true;
+            var previous_assets:const squid_backend_native_assets::Candidate?=null;
+            if assets && assets.tracks_inputs {
+                previous_assets .= opened.assets.value.last;
+                staged_inputs_ok = previous_assets!=null && assets.probeStagedInputs(previous_assets,payload.value.borrowed);
+            }
+            let can_reuse_image=track && reused && staged_inputs_ok && squid_reuse_body_image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
             if can_reuse_image {
                 bytes,operands=squid_reuse_body_image::relocate(opened.image,opened.core,payload.value,replay);
                 if operands<0 && replay.valid {
                     replayed=squid_reuse_body_image::replayEdits(opened.image,opened.core,payload.value,replay,bytes,pending);
+                }
+                if (operands>=0 || replayed) && assets && assets.tracks_inputs {
+                    assert(previous_assets!=null);
+                    if !assets.commitStagedInputs(previous_assets) {
+                        squid_reuse_dependency_consumer::freeBytes(bytes);
+                        bytes=default<u8[:]>();
+                        operands=-1;
+                        replayed=false;
+                        pending.deinit();
+                    }
                 }
             }
             var result=Emission{};
@@ -158,7 +176,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             }
             timing.exit();
             if reused && result.result.compiled.failed { if replay.used { replay.valid=false; replay.needs_reset=true; } pending.deinit();result.deinit();retry=true;return false,squid_error::Error.none; }
-            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands);
+            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track);
             if committed {
                 if operands<0 {
                     var preserved_receipt=squid_reuse_body_image::LayoutReceipt{};
@@ -201,7 +219,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
         }
     }
 }
-fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,result:const Emission&,prepared:const squid_reuse_partial_dependency::Prepared&,load:SourceLoad,receipt:squid_check_wire_schema::NonStagedReceipt,operands:i64=-1)->bool,Error {
+fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,result:const Emission&,prepared:const squid_reuse_partial_dependency::Prepared&,load:SourceLoad,receipt:squid_check_wire_schema::NonStagedReceipt,operands:i64=-1,store_staged_wasm:bool=true)->bool,Error {
     if result.result.compiled.failed {let diagnostic,error=issue(result,opened.entry);if error!=squid_error::Error.none {return false,error;}return false,reject(writer,id,opened.revisions,diagnostic);}
     let wasm:const u8[:]=result.result.compiled.bytes;var phases=squid_phase_profile::Record{..};if profile.key.slot!=0 {phases=profile.record();}
     var reads:DefinitionRead[>..]=[];var reused_wasm=false;
@@ -211,7 +229,7 @@ fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_
             let span=prepared.units[use.unit-1].binding(use.binding).span;
             reads.push(DefinitionRead{prepared.paths[use.unit-1],span.start,span.end});
         }
-        let saved=assets.keepStagedWasm(wasm,result.result.compiled.emitted_functions,receipt);if saved!=squid_error::Error.none {return false,saved;}
+        let saved=assets.keepStagedWasm(wasm,result.result.compiled.emitted_functions,receipt,store_staged_wasm);if saved!=squid_error::Error.none {return false,saved;}
     }
     let stats=BuildStats{sourceLoad:load,relocatedOperands:operands,reusedStagedWasm:reused_wasm,stagedDefinitions:reads[..],frontend:result.result.stats,sourceBytes:result.source_bytes,freshModules:result.fresh_modules,cachedModules:result.cached_modules,emittedFunctions:result.result.compiled.emitted_functions,sparksVectorized:result.result.compiled.sparks_vectorized,sparksScalarFallback:result.result.compiled.sparks_scalar_fallback,phaseProfile:phases};
     var ranges:AssetRange[>..]=[];var dependencies:AssetDependency[>..]=[];var payload_size=wasm.len;

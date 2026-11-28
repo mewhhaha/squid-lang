@@ -105,13 +105,61 @@ fn canonicalPath(raw: const u8[:], out: u8[>..<]&) -> Error {
         end = parent;
     }
 }
+struct PathCache { dir_canon: dictionary<const u8[:], const u8[:]> = dictionary<const u8[:], const u8[:]> {} }
+fn deinit(self_: PathCache&) {
+    for slot in self_.dir_canon.slots {
+        if slot.tag != 0 { releaseBytes(slot.key); releaseBytes(slot.val); }
+    }
+    self_.dir_canon.clear();
+}
+fn canonicalPathCached(cache: PathCache&, raw: const u8[:], out: u8[>..<]&) -> Error {
+    if raw.len == 0 || raw[0] != '/' || !utf8_valid(raw) { return squid_error::Error.invalid_source_path; }
+    for byte in raw { if byte == 0 { return squid_error::Error.invalid_source_path; } }
+    var normalized: u8[>..<] = []; normalize(raw, normalized);
+    var slash: i64 = -1;
+    var i = normalized.len;
+    while i > 0 { i--; if normalized[i] == '/' { slash = i; break; } }
+    if slash > 0 && slash + 1 < normalized.len {
+        let dir: const u8[:] = normalized[..slash];
+        let leaf: const u8[:] = normalized[slash + 1..];
+        var canon_dir = default<const u8[:]>();
+        var have_dir = false;
+        let cached .= ::get(cache.dir_canon, dir);
+        if cached {
+            canon_dir = ownedText(cached);
+            have_dir = true;
+        } else {
+            var dir_out: u8[>..<] = [];
+            if canonicalPath(dir, dir_out) == squid_error::Error.none && dir_out.len != 0 {
+                let k = copyBytes(dir);
+                let v = copyBytes(dir_out[..]);
+                cache.dir_canon.insert(k, v);
+                canon_dir = ownedText(v);
+                have_dir = true;
+            }
+        }
+        if have_dir {
+            out.clear();
+            out.append(canon_dir);
+            if out.len > 1 || out[0] != '/' { out.push('/'); }
+            out.append(leaf);
+            out.push(0);
+            let kind = squid_native::lstat_kind(out[0]);
+            out.resize(out.len - 1);
+            if kind == 0 || kind == 1 || kind == 2 { return squid_error::Error.none; }
+            out.clear();
+        }
+    }
+    return canonicalPath(raw, out);
+}
 fn init<O>(sources:const Source[:],options:O)->Set,Error {
  if sets.len>=0xffffffff {return Set{},squid_error::Error.out_of_memory;}let generation=squid_native::fresh_owner_id();let at=sets.alloc_index(SetState{live:true,generation:generation});var result=Set{(at+1) as u32,generation};var published=false;
  if sources.len>options.max_files {let __cleanup_result_1_0: Set = Set{}; let __cleanup_result_1_1: Error = squid_error::Error.source_limit; {if !published {result.deinit();}} return __cleanup_result_1_0, __cleanup_result_1_1;}result.files().allocateFiles(sources.len);var total:i64=0;
+ var path_cache = PathCache {..};
  for source in sources {
-  if source.contents.present {let count=source.contents.value.len;let remaining=max(options.max_total_source_bytes-total,0);if count>options.max_source_bytes || count>remaining {let __cleanup_result_2_0: Set = Set{}; let __cleanup_result_2_1: Error = squid_error::Error.source_limit; {if !published {result.deinit();}} return __cleanup_result_2_0, __cleanup_result_2_1;}total+=count;}
-  var name:u8[>..<]=[];let error=canonicalPath(source.path,name);if error!=squid_error::Error.none {let __cleanup_result_3_0: Set = Set{}; let __cleanup_result_3_1: Error = error; {if !published {result.deinit();}} return __cleanup_result_3_0, __cleanup_result_3_1;}if result.files().contains(name[..]) {let __cleanup_result_4_0: Set = Set{}; let __cleanup_result_4_1: Error = squid_error::Error.duplicate_source_path; {if !published {result.deinit();}} return __cleanup_result_4_0, __cleanup_result_4_1;}
+  if source.contents.present {let count=source.contents.value.len;let remaining=max(options.max_total_source_bytes-total,0);if count>options.max_source_bytes || count>remaining {path_cache.deinit();let __cleanup_result_2_0: Set = Set{}; let __cleanup_result_2_1: Error = squid_error::Error.source_limit; {if !published {result.deinit();}} return __cleanup_result_2_0, __cleanup_result_2_1;}total+=count;}
+  var name:u8[>..<]=[];let error=canonicalPathCached(path_cache,source.path,name);if error!=squid_error::Error.none {path_cache.deinit();let __cleanup_result_3_0: Set = Set{}; let __cleanup_result_3_1: Error = error; {if !published {result.deinit();}} return __cleanup_result_3_0, __cleanup_result_3_1;}if result.files().contains(name[..]) {path_cache.deinit();let __cleanup_result_4_0: Set = Set{}; let __cleanup_result_4_1: Error = squid_error::Error.duplicate_source_path; {if !published {result.deinit();}} return __cleanup_result_4_0, __cleanup_result_4_1;}
   let key=copyBytes(name[..]);var contents=squid_support::none<const u8[:]>();if source.contents.present {contents=squid_support::some<const u8[:]>(copyBytes(source.contents.value));}result.files().insertFile(key,contents);
- }published=true;let __cleanup_result_5_0: Set = result; let __cleanup_result_5_1: Error = squid_error::Error.none; {if !published {result.deinit();}} return __cleanup_result_5_0, __cleanup_result_5_1;
+ }path_cache.deinit();published=true;let __cleanup_result_5_0: Set = result; let __cleanup_result_5_1: Error = squid_error::Error.none; {if !published {result.deinit();}} return __cleanup_result_5_0, __cleanup_result_5_1;
  {if !published {result.deinit();}} }
 fn deinit(self_:Set&) {if self_.slot==0 {return;}assert(self_.valid());let at=self_.slot-1;for slot in self_.files().slots {if slot.tag==0 {continue;}releaseBytes(slot.key);if slot.val.present {releaseBytes(slot.val.value);}}squid_support_pooled_map::deinit(self_.files(),file_slots);sets[at]=SetState{};sets.free(at);self_=Set{};}

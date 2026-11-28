@@ -324,6 +324,17 @@ int32_t squid_path_kind(const uint8_t *path) {
     if (attr & FILE_ATTRIBUTE_DIRECTORY) return 2;
     return 1;
 }
+int32_t squid_lstat_kind(const uint8_t *path) {
+    DWORD attr = GetFileAttributesA((const char *)path);
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return 0;
+        return -1;
+    }
+    if (attr & FILE_ATTRIBUTE_REPARSE_POINT) return 3;
+    if (attr & FILE_ATTRIBUTE_DIRECTORY) return 2;
+    return 1;
+}
 struct squid_win_dir { HANDLE handle; WIN32_FIND_DATAA data; int have_data; int done; };
 int64_t squid_directory_open(const uint8_t *path) {
     size_t len = strlen((const char *)path);
@@ -824,6 +835,16 @@ int32_t squid_path_kind(const uint8_t *path) {
     if (S_ISREG(info.st_mode)) return 1;
     if (S_ISDIR(info.st_mode)) return 2;
     return -1;
+}
+int32_t squid_lstat_kind(const uint8_t *path) {
+    struct stat info;
+    int result;
+    do { result = lstat((const char *)path, &info); } while (result < 0 && errno == EINTR);
+    if (result < 0) { if (errno == ENOENT) return 0; return -1; }
+    if (S_ISLNK(info.st_mode)) return 3;
+    if (S_ISREG(info.st_mode)) return 1;
+    if (S_ISDIR(info.st_mode)) return 2;
+    return 3;
 }
 int64_t squid_directory_open(const uint8_t *path) {
     DIR *stream = opendir((const char *)path);

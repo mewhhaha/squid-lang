@@ -51,9 +51,10 @@ fn own<C>(self_: C&,bytes: const u8[:]) -> const u8[:],Error {if bytes.len == 0 
 fn freeTexts(self_: Texts&) {for bytes in self_.items {if bytes.len == 0 {continue;}text_bytes.free_slice(bytes);}squid_support_pooled_buffer::deinit(self_,text_runs);}
 // Publication reuses only exact text runs already registered to this owner.
 fn registeredText(texts:Texts,text:const u8[:])->const u8[:] {
- if text.len==0 {return default<const u8[:]>();}var index=texts.items.len;
- while index>0 {index--;let owned=texts.items[index];if squid_support::same_slice_identity(owned,text) {let canonical=text_bytes.realloc_slice(owned,owned.len);assert(squid_support::same_slice_identity(canonical,text));return canonical;}}
- abort("native asset text is outside its owner");
+ if text.len==0 {return default<const u8[:]>();}
+ let canonical=text_bytes.realloc_slice(text,text.len);
+ assert(squid_support::same_slice_identity(canonical,text));
+ return canonical;
 }
 fn registeredDefinition(texts:Texts,value:Definition)->Definition {
  var ty=squid_support::none<const u8[:]>();if value.ty.present {ty=squid_support::some<const u8[:]>(registeredText(texts,value.ty.value));}
@@ -103,7 +104,7 @@ fn definitionLess(left: Definition,right: Definition) -> bool {return utf16Less(
 fn dependencyLess(left: Dependency,right: Dependency) -> bool {return utf16Less(left.path,right.path);}
 fn resourceLess(left: Resource,right: Resource) -> bool {return utf16Less(left.key,right.key);}
 fn join<C>(self_: C&,left: const u8[:],right: const u8[:]) -> const u8[:],Error {var joined: u8[>..] = [];joined.append(left);if left.len != 0 && right.len != 0 {if left[left.len - 1] != '/' && right[0] != '/' {joined.push('/');}if left[left.len - 1] == '/' && right[0] == '/' {joined.append(right[1..]);}else {joined.append(right);}}else {joined.append(right);}return self_.own(joined);}
-fn canonical(self_: Candidate&,path: const u8[:]) -> const u8[:],Error {var name: u8[>..<] = [];let error = squid_reuse_source_overlays::canonicalPath(path,name);if error != squid_error::Error.none {return default<const u8[:]>(),error;}return self_.own(name);}
+fn canonical(self_: Candidate&,path_cache: squid_reuse_source_overlays::PathCache&,path: const u8[:]) -> const u8[:],Error {var name: u8[>..<] = [];let error = squid_reuse_source_overlays::canonicalPathCached(path_cache,path,name);if error != squid_error::Error.none {return default<const u8[:]>(),error;}return self_.own(name);}
 fn basename(path: const u8[:]) -> const u8[:] {var first = path.len;while first != 0 && path[first - 1] != '/' {first--;}return path[first..];}
 struct DiscoveredDefinitions {storage: Definition[:] = default<Definition[:]>(),items: Definition[:] = default<Definition[:]>()}
 struct DefinitionOrder {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>()}
@@ -114,18 +115,18 @@ fn deinit(self_:DefinitionOrder&) {squid_support_pooled_buffer::deinit(self_,def
 fn push(self_:DiscoveredDefinitions&,definition:Definition,texts:Texts)->Error {return squid_support_pooled_buffer::push(self_,registeredDefinition(texts,definition),discovered_definition_runs);}
 fn deinit(self_: DiscoveredDefinitions&) {squid_support_pooled_buffer::deinit(self_,discovered_definition_runs);}
 fn appendDiscovered(candidate: Candidate&,definitions: DiscoveredDefinitions&,path: const u8[:],kind: Kind) -> Error {var spelling: u8[>..] = [];format(spelling,path,".sq");for definition in definitions.items {if definition.module == spelling {return squid_error::Error.none;}}if definitions.items.len >= 4096 {return squid_error::Error.asset_limit;}let module,error = candidate.own(spelling);if error != squid_error::Error.none {return error;}return definitions.push(Definition { module: module, path: path, kind: kind, .. },candidate.texts);}
-fn discover(candidate: Candidate&,root: const u8[:],overrides: const squid_reuse_source_overlays::Set&,definitions: DiscoveredDefinitions&) -> Error {
+fn discover(candidate: Candidate&,path_cache: squid_reuse_source_overlays::PathCache&,root: const u8[:],overrides: const squid_reuse_source_overlays::Set&,definitions: DiscoveredDefinitions&) -> Error {
     let paths: const u8[:][3] = ["assets/catalog.json","text.json","tunables.json"];let kinds: Kind[3] = [Kind.catalog,Kind.text,Kind.tunables];
     for known,index in paths {
-        let path,error = candidate.join(root,known);if error != squid_error::Error.none {return error;}let name,name_error = candidate.canonical(path);if name_error != squid_error::Error.none {return name_error;}let overridden .= overrides.files().get(name);if overridden {if overridden.present {let appended = appendDiscovered(candidate,definitions,path,kinds[index]);if appended != squid_error::Error.none {return appended;}}continue;}
+        let path,error = candidate.join(root,known);if error != squid_error::Error.none {return error;}let name,name_error = candidate.canonical(path_cache,path);if name_error != squid_error::Error.none {return name_error;}let overridden .= overrides.files().get(name);if overridden {if overridden.present {let appended = appendDiscovered(candidate,definitions,path,kinds[index]);if appended != squid_error::Error.none {return appended;}}continue;}
         var terminated: u8[>..] = [];terminated.append(path);terminated.push(0);let kind = squid_native::path_kind(terminated[0]);if kind < 0 {return squid_error::Error.io;}if kind == 1 {let appended = appendDiscovered(candidate,definitions,path,kinds[index]);if appended != squid_error::Error.none {return appended;}}
     }
     let asset_path,error = candidate.join(root,"assets");if error != squid_error::Error.none {return error;}var terminated: u8[>..] = [];terminated.append(asset_path);terminated.push(0);let directory = squid_native::directory_open(terminated[0]);if directory < 0 {return squid_error::Error.io;}
     if directory > 0 {
-        fn enumerate() -> Error {var name: u8[>..<] = [];name.resize(256,0);loop {let count = squid_native::directory_next(directory,name[0],name.len as u64);if count < 0 {return squid_error::Error.io;}if count == 0 {return squid_error::Error.none;}if count > name.len {name.resize(count,0);continue;}let entry = name[..count];if !squid_backend_native_asset_readers::ends(entry,".wgsl") {continue;}let path,error = candidate.join(asset_path,entry);if error != squid_error::Error.none {return error;}let canonical,canonical_error = candidate.canonical(path);if canonical_error != squid_error::Error.none {return canonical_error;}let overridden .= overrides.files().get(canonical);if overridden && !overridden.present {continue;}let appended = appendDiscovered(candidate,definitions,path,Kind.wgsl);if appended != squid_error::Error.none {return appended;}}}
+        fn enumerate() -> Error {var name: u8[>..<] = [];name.resize(256,0);loop {let count = squid_native::directory_next(directory,name[0],name.len as u64);if count < 0 {return squid_error::Error.io;}if count == 0 {return squid_error::Error.none;}if count > name.len {name.resize(count,0);continue;}let entry = name[..count];if !squid_backend_native_asset_readers::ends(entry,".wgsl") {continue;}let path,error = candidate.join(asset_path,entry);if error != squid_error::Error.none {return error;}let canonical,canonical_error = candidate.canonical(path_cache,path);if canonical_error != squid_error::Error.none {return canonical_error;}let overridden .= overrides.files().get(canonical);if overridden && !overridden.present {continue;}let appended = appendDiscovered(candidate,definitions,path,Kind.wgsl);if appended != squid_error::Error.none {return appended;}}}
         let discovered = enumerate();squid_native::directory_close(directory);if discovered != squid_error::Error.none {return discovered;}
     }
-    let canonical_assets,canonical_error = candidate.canonical(asset_path);if canonical_error != squid_error::Error.none {return canonical_error;}
+    let canonical_assets,canonical_error = candidate.canonical(path_cache,asset_path);if canonical_error != squid_error::Error.none {return canonical_error;}
     for entry in overrides.files().slots {if entry.tag == 0 || !entry.val.present || !squid_backend_native_asset_readers::ends(entry.key,".wgsl") {continue;}let parent = squid_support_path::dirnameEnd(entry.key);if !parent.present || entry.key[..parent.value] != canonical_assets {continue;}let path,error = candidate.join(asset_path,basename(entry.key));if error != squid_error::Error.none {return error;}let appended = appendDiscovered(candidate,definitions,path,Kind.wgsl);if appended != squid_error::Error.none {return appended;}}
     return squid_error::Error.none;
 }
@@ -137,8 +138,40 @@ fn inputFailure(candidate: Candidate&,filename: const u8[:],errno: i32,reading: 
 fn readInput(candidate: Candidate&,filename: const u8[:],path: const u8[:]) -> const u8[:],bool,Error {
     var terminated: u8[>..] = [];terminated.append(path);terminated.push(0);var fd: i32 = -1;
     loop {fd = squid_native::open_read(terminated[0]);if fd >= 0 {break;}let errno = squid_native::last_errno();if errno == 4 {continue;}let error = inputFailure(candidate,filename,errno,false);return default<const u8[:]>(),false,error;}
-    var bytes: u8[>..<] = [];
     fn capture() -> const u8[:],bool,Error {
+        let size = squid_native::file_size(fd);
+        if size > maximum_file {candidate.fail(filename,"asset_limit","Asset input exceeds 16 MiB");return default<const u8[:]>(),false,squid_error::Error.none;}
+        if size > 0 {
+            let buf = text_bytes.alloc_slice(size);
+            var got: i64 = 0;
+            var ok = true;
+            while got < size {
+                let count = squid_native::read(fd,buf[got],(size - got) as u64);
+                if count < 0 {
+                    let errno = squid_native::last_errno();
+                    if errno == 4 || errno == 110 {continue;}
+                    text_bytes.free_slice(buf);
+                    let error = inputFailure(candidate,filename,errno,true);
+                    return default<const u8[:]>(),false,error;
+                }
+                if count == 0 {ok = false; break;}
+                got += count;
+            }
+            if ok {
+                let text: const u8[:] = buf;
+                let push_err = squid_support_pooled_buffer::push(candidate.texts,text,text_runs);
+                if push_err != squid_error::Error.none {text_bytes.free_slice(buf);return default<const u8[:]>(),false,push_err;}
+                return buf,true,squid_error::Error.none;
+            }
+            if got == 0 {
+                text_bytes.free_slice(buf);
+                return default<const u8[:]>(),true,squid_error::Error.none;
+            }
+            let owned,error = candidate.own(buf[..got]);
+            text_bytes.free_slice(buf);
+            return owned,error == squid_error::Error.none,error;
+        }
+        var bytes: u8[>..<] = [];
         var chunk: u8[65536];
         loop {
             let amount = min(65536,maximum_file + 1 - bytes.len);
@@ -188,11 +221,45 @@ fn stageDefinition(candidate_id:i64,unit:u32,binding:u32) {
     squid_support_pooled_buffer::push(c.read_definitions,DefinitionRead{unit,binding},definition_read_runs);
 }
 
+fn probeStagedInputs(c:Candidate&,last:const Candidate&,borrowed:const bool[:])->bool {
+    if !c.tracks_inputs || c.modules.items.len!=last.modules.items.len {return false;}
+    for use in last.read_definitions.items {
+        if use.unit==0 || (use.unit as i64)>borrowed.len || !borrowed[use.unit-1] {return false;}
+    }
+    for previous,index in last.modules.items {
+        if !previous.read {continue;}
+        let m=c.modules.items[index];
+        if m.definition.kind!=Kind.input || m.canonical!=previous.canonical || m.module!=previous.module || m.hidden {return false;}
+        if !m.overlaid {
+            let bytes,present,error=readInput(c,m.definition.path,m.canonical);
+            if error!=squid_error::Error.none || !present {
+                c.issue=squid_support::none<Issue>();c.modules.items[index].hidden=true;return false;
+            }
+            c.modules.items[index].bytes=registeredText(c.texts,bytes);
+            c.modules.items[index].overlaid=true;
+        }
+        if c.modules.items[index].bytes!=previous.bytes {return false;}
+    }
+    return true;
+}
+
+fn commitStagedInputs(c:Candidate&,last:const Candidate&)->bool {
+    for previous,index in last.modules.items {
+        if previous.read {
+            let ignored,found=readBuildInput(c.allocation_index,(index+1) as u32);
+            if !found {return false;}
+            c.stats.parsed--;c.stats.reused++;
+        }
+    }
+    for use in last.read_definitions.items {squid_support_pooled_buffer::push(c.read_definitions,use,definition_read_runs);}
+    return true;
+}
+
 // All Core in this build came from precisely the preceding source graph. Probe
 // its old file reads before reusing code. On a miss, emission starts a new read
 // set, but uses the same file snapshots as the probe.
-fn reuseStagedWasm(c:Candidate&,last:const Candidate&)->bool {
-    if last.cached_wasm.len==0 || c.modules.items.len!=last.modules.items.len {return false;}
+fn reuseStagedWasm(c:Candidate&,last:const Candidate&,has_external_wasm:bool=false)->bool {
+    if (last.cached_wasm.len==0 && !has_external_wasm) || c.modules.items.len!=last.modules.items.len {return false;}
     for previous,index in last.modules.items {
         if !previous.read {continue;}
         let m=c.modules.items[index];
@@ -208,25 +275,21 @@ fn reuseStagedWasm(c:Candidate&,last:const Candidate&)->bool {
         }
         if c.modules.items[index].bytes!=previous.bytes {return false;}
     }
-    for previous,index in last.modules.items {
-        if previous.read {
-            let ignored,found=readBuildInput(c.allocation_index,(index+1) as u32);
-            if !found {return false;}
-            c.stats.parsed--;c.stats.reused++;
-        }
-    }
-    for use in last.read_definitions.items {squid_support_pooled_buffer::push(c.read_definitions,use,definition_read_runs);}
+    if !commitStagedInputs(c,last) {return false;}
     c.reused_wasm=true;
     return true;
 }
 
-fn keepStagedWasm(c:Candidate&,wasm:const u8[:],functions:i64,receipt:squid_check_wire_schema::NonStagedReceipt)->Error {
+fn keepStagedWasm(c:Candidate&,wasm:const u8[:],functions:i64,receipt:squid_check_wire_schema::NonStagedReceipt,store_bytes:bool=true)->Error {
     if !c.tracks_inputs {return squid_error::Error.none;}
     for m in c.modules.items {
         if !m.read {continue;}
-        let owned,error=c.own(wasm);
-        if error!=squid_error::Error.none {return error;}
-        c.cached_wasm=registeredText(c.texts,owned);c.cached_functions=functions;c.cached_receipt_valid=true;c.cached_receipt=receipt;break;
+        if store_bytes {
+            let owned,error=c.own(wasm);
+            if error!=squid_error::Error.none {return error;}
+            c.cached_wasm=registeredText(c.texts,owned);
+        }
+        c.cached_functions=functions;c.cached_receipt_valid=true;c.cached_receipt=receipt;break;
     }
     return squid_error::Error.none;
 }
@@ -317,20 +380,27 @@ fn runAssetLane(shared: u64, items: const AssetItem[:], jobs: const u32[:]) -> b
     }
 }
 fn prepare(self_: Session&,entry: const u8[:],sources: const Source[:],asset_sources: const Source[:]) -> Candidate?,Error {
-    if candidates.len >= 4294967295 {return null,squid_error::Error.out_of_memory;}let candidate_index=candidates.alloc_index(Candidate {owner_id: squid_native::fresh_owner_id(),..});let candidate:Candidate& =candidates[candidate_index];candidate.allocation_index=candidate_index;let overlay,overlay_error = squid_reuse_source_overlays::init(asset_sources,squid_reuse_project::Options {..});if overlay_error != squid_error::Error.none {candidate.deinit();return null,overlay_error;}var overrides = overlay;var order = DefinitionOrder {..};var discovered = DiscoveredDefinitions {..};
+    if candidates.len >= 4294967295 {return null,squid_error::Error.out_of_memory;}let candidate_index=candidates.alloc_index(Candidate {owner_id: squid_native::fresh_owner_id(),..});let candidate:Candidate& =candidates[candidate_index];candidate.allocation_index=candidate_index;let overlay,overlay_error = squid_reuse_source_overlays::init(asset_sources,squid_reuse_project::Options {..});if overlay_error != squid_error::Error.none {candidate.deinit();return null,overlay_error;}var overrides = overlay;var order = DefinitionOrder {..};var discovered = DiscoveredDefinitions {..};var path_cache = squid_reuse_source_overlays::PathCache {..};
     fn capture() -> Error {
-        let imported = order.appendIndices(0,self_.options.imports.len);if imported != squid_error::Error.none {return imported;}for root in self_.options.roots {let error = discover(candidate,root,overrides,discovered);if error != squid_error::Error.none {return error;}}let appended = order.appendIndices(self_.options.imports.len as u32,discovered.items.len);if appended != squid_error::Error.none {return appended;}if order.items.len > 4096 {return squid_error::Error.asset_limit;}
+        let imported = order.appendIndices(0,self_.options.imports.len);if imported != squid_error::Error.none {return imported;}for root in self_.options.roots {let error = discover(candidate,path_cache,root,overrides,discovered);if error != squid_error::Error.none {return error;}}let appended = order.appendIndices(self_.options.imports.len as u32,discovered.items.len);if appended != squid_error::Error.none {return appended;}if order.items.len > 4096 {return squid_error::Error.asset_limit;}
         let definitions=DefinitionSources{self_.options.imports,discovered.items};
         for position in 0..order.items.len {let definition=definitions.definitionAt(order.items[position]);if !validPath(definition.module) || !validPath(definition.path) {return squid_error::Error.invalid_native_assets;}}
         for index in 1..order.items.len {let item=order.items[index];var at=index;while at>0 && definitionLess(definitions.definitionAt(item),definitions.definitionAt(order.items[at-1])) {order.items[at]=order.items[at-1];at--;}order.items[at]=item;}
-        let canonical_entry,entry_error = candidate.canonical(entry);if entry_error != squid_error::Error.none {return entry_error;}var source_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};for source in sources {let name,error = candidate.canonical(source.path);if error != squid_error::Error.none {return error;}if source_names.get(name) {return squid_error::Error.duplicate_source_path;}source_names.insert(name,true);}var module_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};var loads: dictionary<const u8[:],const u8[:]> = dictionary<const u8[:],const u8[:]> {};
+        let canonical_entry,entry_error = candidate.canonical(path_cache,entry);if entry_error != squid_error::Error.none {return entry_error;}var source_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};for source in sources {let name,error = candidate.canonical(path_cache,source.path);if error != squid_error::Error.none {return error;}if source_names.get(name) {return squid_error::Error.duplicate_source_path;}source_names.insert(name,true);}var module_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};var loads: dictionary<const u8[:],const u8[:]> = dictionary<const u8[:],const u8[:]> {};
+        var prev_by_module: dictionary<const u8[:],i64> = dictionary<const u8[:],i64> {};
+        let prev_last .= self_.last;
+        if prev_last {
+            for old_m,oi in prev_last.modules.items {
+                prev_by_module.insert(old_m.module,oi);
+            }
+        }
         var items: AssetItem[>..<] = [];
         var jobs: u32[>..<] = [];
         var pending_read_issue: squid_support::Option<Issue> = squid_support::none<Issue>();
         for position in 0..order.items.len {
             let borrowed_definition=definitions.definitionAt(order.items[position]);
-            let owned,definition_error = candidate.copyDefinition(borrowed_definition);if definition_error != squid_error::Error.none {return definition_error;}let definition = owned;let module_path,module_error = candidate.canonical(definition.module);if module_error != squid_error::Error.none {return module_error;}if !validPath(module_path) {return squid_error::Error.invalid_native_assets;}if module_names.get(module_path) || source_names.get(module_path) || module_path == canonical_entry {return squid_error::Error.duplicate_asset_module;}module_names.insert(module_path,true);
-            let input_path,input_error = candidate.canonical(definition.path);if input_error != squid_error::Error.none {return input_error;}if !validPath(input_path) {return squid_error::Error.invalid_native_assets;}if definition.kind == Kind.input {
+            let owned,definition_error = candidate.copyDefinition(borrowed_definition);if definition_error != squid_error::Error.none {return definition_error;}let definition = owned;let module_path,module_error = candidate.canonical(path_cache,definition.module);if module_error != squid_error::Error.none {return module_error;}if !validPath(module_path) {return squid_error::Error.invalid_native_assets;}if module_names.get(module_path) || source_names.get(module_path) || module_path == canonical_entry {return squid_error::Error.duplicate_asset_module;}module_names.insert(module_path,true);
+            let input_path,input_error = candidate.canonical(path_cache,definition.path);if input_error != squid_error::Error.none {return input_error;}if !validPath(input_path) {return squid_error::Error.invalid_native_assets;}if definition.kind == Kind.input {
                 candidate.tracks_inputs=true;
                 var text:u8[>..]=[];format(text,"const file: U32 = ",items.len+1,"\n");
                 let source,error=candidate.own(text);if error!=squid_error::Error.none {return error;}
@@ -372,7 +442,16 @@ fn prepare(self_: Session&,entry: const u8[:],sources: const Source[:],asset_sou
                 candidate.issue = squid_support::none<Issue>();
                 break;
             }
-            let old = self_.reusable_(module_path, input_path, definition.kind, loaded_bytes);
+            var old = squid_support::none<Module>();
+            if prev_last {
+                let pi .= prev_by_module.get(module_path);
+                if pi {
+                    let prev_m = prev_last.modules.items[pi];
+                    if prev_m.definition.kind == definition.kind && prev_m.canonical == input_path && prev_m.bytes == loaded_bytes {
+                        old = squid_support::some<Module>(prev_m);
+                    }
+                }
+            }
             if old.present {
                 var reused_source: const u8[:] = default<const u8[:]>();
                 if definition.kind != Kind.reference {
@@ -530,5 +609,5 @@ fn prepare(self_: Session&,entry: const u8[:],sources: const Source[:],asset_sou
         }
         for index in 1..candidate.dependencies.items.len {let item = candidate.dependencies.items[index];var at = index;while at > 0 && dependencyLess(item,candidate.dependencies.items[at - 1]) {candidate.dependencies.items[at] = candidate.dependencies.items[at - 1];at--;}candidate.dependencies.items[at] = item;}return squid_error::Error.none;
     }
-    let error = capture();discovered.deinit();order.deinit();overrides.deinit();if error != squid_error::Error.none {candidate.deinit();return null,error;}return candidate,squid_error::Error.none;
+    let error = capture();path_cache.deinit();discovered.deinit();order.deinit();overrides.deinit();if error != squid_error::Error.none {candidate.deinit();return null,error;}return candidate,squid_error::Error.none;
 }

@@ -1033,3 +1033,129 @@ io answer (n: U32): U32 =>
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("retained replay handles inlined callers, nested curried lambdas, partial adapters, and record signatures with effects", async () => {
+  const dir = await Deno.makeTempDir();
+  const entry = dir + "/main.sq";
+  const leaf = dir + "/leaf.sq";
+  const mid = dir + "/mid.sq";
+  const eff = dir + "/eff.sq";
+  const baseLeaf = [
+    'import * as eff from "./eff"',
+    "type Access is data = $Access { x: U32, y: U32 }",
+    "const base_step: U32 = 10",
+    "func bump_small (v: U32): U32 => v + base_step",
+    "func helper_add (a: Access) -> (d: U32): U32 => a.x + a.y + d",
+    "func compute_record (a: Access) -> (d: U32) -> (k: U32): U32 =>",
+    "  let m = helper_add a d",
+    "  return m + k",
+    "func curried_lambdas (n: U32): U32 =>",
+    "  let combine = func (a: U32) -> b -> c => a + b + c",
+    "  let p1 = combine n 3 4",
+    "  let p2 = combine p1 5 6",
+    "  return p2",
+    "func probe_user (n: U32): U32 ! {eff.Probe.ping} =>",
+    "  use p <- eff.Probe.ping ()",
+    "  return p + n",
+    "",
+  ].join("\n");
+  const baseMid = [
+    'import * as leaf from "./leaf"',
+    "func apply_twice (f: U32 -> U32) -> (x: U32): U32 => f (f x)",
+    "func call_inlined_and_partial (n: U32): U32 =>",
+    "  let acc = $leaf.Access { x: n, y: 2 }",
+    "  let partial = leaf.compute_record acc 3",
+    "  let lam_inlined = apply_twice (func v => leaf.bump_small v) n",
+    "  return partial 4 + lam_inlined + leaf.curried_lambdas n",
+    "",
+  ].join("\n");
+  const effSource = "type Probe is effect = { ping: Unit -> U32 }\n";
+  const imports: string[] = [];
+  for (let i = 0; i < 15; i++) {
+    await Deno.writeTextFile(dir + `/pad${i}.sq`, "const tag: U32 = 1\n");
+    imports.push(`import * as pad${i} from "./pad${i}"`);
+  }
+  const mainSource = [
+    ...imports,
+    'import { call_inlined_and_partial } from "./mid"',
+    "io answer (n: U32): U32 => return call_inlined_and_partial n",
+    "",
+  ].join("\n");
+  await Deno.writeTextFile(eff, effSource);
+  await Deno.writeTextFile(leaf, baseLeaf);
+  await Deno.writeTextFile(mid, baseMid);
+  await Deno.writeTextFile(entry, mainSource);
+  const options = {
+    executable: Deno.args[0],
+    entry,
+    prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,
+    stdRoot: new URL("../../std/", import.meta.url).pathname,
+    frontendWorkers: 8,
+  };
+  const session = await createZigProjectCompiler(options);
+  try {
+    const checkEdit = async (
+      src: string,
+      want: number,
+      expectSelective: boolean,
+    ) => {
+      const actual = await session.build({ sources: { [leaf]: src } });
+      assert(actual.success, JSON.stringify(actual));
+      if (expectSelective) {
+        assert.equal(actual.stats.freshModules, 1);
+        assert.equal(actual.stats.frontend.body_elaborations, 1);
+        assert.equal(actual.stats.frontend.body_lowerings, 1);
+      }
+      const oracle = await createZigProjectCompiler(options);
+      try {
+        const fresh = await oracle.build({ sources: { [leaf]: src } });
+        assert(fresh.success, JSON.stringify(fresh));
+        assert.deepEqual(actual.bytes, fresh.bytes);
+      } finally {
+        await oracle.dispose();
+      }
+      const guest = await instantiateGuest(actual.bytes);
+      try {
+        assert.equal(guest.call("answer", 5), want);
+      } finally {
+        guest.dispose();
+      }
+    };
+    // Initial cold build: partial(4) = 5+2+3+4 = 14; lam_inlined = 5+10+10 = 25; curried = (5+3+4)+5+6 = 23 -> 62.
+    await checkEdit(baseLeaf, 62, false);
+    // 1. Edit inlined constant `base_step`: replays caller lambda in mid.sq, then revert!
+    await checkEdit(
+      baseLeaf.replace("base_step: U32 = 10", "base_step: U32 = 11"),
+      64,
+      false,
+    );
+    await checkEdit(baseLeaf, 62, false);
+    // 2. Edit inlined function body `bump_small`: selective splice + replays caller lambda in mid.sq!
+    await checkEdit(
+      baseLeaf.replace("v + base_step", "v + base_step + 1"),
+      64,
+      true,
+    );
+    await checkEdit(baseLeaf, 62, true);
+    // 3. Edit curried function taking record + calling local helper (with effect family in scope + partial adapter)!
+    await checkEdit(
+      baseLeaf.replace("return m + k", "let z = m + k\n  return z + 7"),
+      69,
+      true,
+    );
+    await checkEdit(baseLeaf, 62, true);
+    // 4. Structural edit in function with 3-level nested curried local lambda (`let combine = func a -> b -> c => ...`)!
+    await checkEdit(
+      baseLeaf.replace(
+        "let p2 = combine p1 5 6",
+        "let p2 = combine (p1 + 3) 5 6",
+      ),
+      65,
+      true,
+    );
+    await checkEdit(baseLeaf, 62, true);
+  } finally {
+    await session.dispose();
+    await Deno.remove(dir, { recursive: true });
+  }
+});

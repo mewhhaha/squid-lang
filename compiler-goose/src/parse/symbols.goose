@@ -125,6 +125,28 @@ fn appendUniqueSlice(dest: Pool&, src: const Pool&, start: i64, end: i64) -> Err
  assert(dest.entries.len == start && end <= src.entries.len);
  if dest.read_only { dest.missing_name = true; return squid_error::Error.symbol_limit; }
  let src_entries = src.entries.items;
+ if start == 0 && end == src.entries.len && dest.entries.len == 0 && dest.bytes.len == 0 && src.buckets.len != 0 {
+  let byte_count = src.bytes.len;
+  if end > 0xffffffff || byte_count > 0xffffffff { return squid_error::Error.symbol_limit; }
+  let e_err = dest.entries.ensure(end);
+  if e_err != squid_error::Error.none { return e_err; }
+  if byte_count > 0 {
+   let s_err = dest.bytes.ensure(byte_count);
+   if s_err != squid_error::Error.none { return s_err; }
+   dest.bytes.append(src.bytes.items[..byte_count]);
+   if dest.bytes.failure != squid_error::Error.none { return dest.bytes.failure; }
+  }
+  dest.entries.storage[..end].move_from(src_entries[..end]);
+  dest.entries.items = dest.entries.storage[..end];
+  dest.entries.len = end;
+  let grown = pool_Buckets.alloc_slice(src.buckets.len);
+  grown.move_from(src.buckets.items[..src.buckets.len]);
+  dest.buckets.deinit();
+  dest.buckets.storage = grown;
+  dest.buckets.items = grown;
+  dest.buckets.len = src.buckets.len;
+  return squid_error::Error.none;
+ }
  let byte_start = src_entries[start].offset as i64;
  let last = src_entries[end - 1];
  let byte_end = (last.offset as i64) + (last.len as i64);

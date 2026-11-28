@@ -117,12 +117,12 @@ fn finish()->Snapshot {
     var snapshot=Snapshot{has_staged:staged_flag,..};
     if sites.len!=0 {
         let owned=site_pool.alloc_slice(sites.len);
-        for site,i in sites { owned[i]=site; }
+        owned.move_from(sites[..]);
         snapshot.sites=owned;
     }
     if committed_bodies.len!=0 {
         let owned_b=body_site_pool.alloc_slice(committed_bodies.len);
-        for rec,i in committed_bodies { owned_b[i]=rec; }
+        owned_b.move_from(committed_bodies[..]);
         snapshot.body_sites=owned_b;
     }
     staged_flag=false; suppressed_unit=0; used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[];
