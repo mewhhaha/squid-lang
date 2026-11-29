@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="922" viewBox="0 0 1056 922" role="img" aria-labelledby="title desc">
+  <title id="title">Where Squid still trails Goose</title>
+  <desc id="desc">Horizontal bars show the percent extra runtime for 12 medium Suite 1 and four bddicken workloads. LRU has the largest gap at 65.7 percent.</desc>
+  <style>
+    text { font-family: Inter, "DejaVu Sans", sans-serif; fill: #182630; font-variant-numeric: tabular-nums; }
+    .title { font-size: 35px; font-weight: 750; letter-spacing: -1.25px; }
+    .section { font-size: 20px; font-weight: 700; letter-spacing: -.35px; }
+    .meta { font-size: 13.5px; fill: #526371; }
+    .label { font: 600 14px "IBM Plex Mono", "DejaVu Sans Mono", monospace; }
+    .value { font-size: 14px; font-weight: 700; }
+    .time { font-size: 14px; }
+    .tick { font-size: 11.5px; fill: #526371; }
+    .column { font-size: 12px; font-weight: 650; fill: #435461; }
+    .kpi { font-size: 31px; font-weight: 750; letter-spacing: -.8px; fill: #9e4235; }
+    .note { font-size: 12px; fill: #526371; }
+  </style>
+  <rect x="0" y="0" width="1056" height="922" fill="#eef2f3" rx="0"/>
+  <text x="42" y="58" class="title" text-anchor="start">Where Squid still trails Goose</text>
+  <text x="44" y="86" class="meta" text-anchor="start">November 29, 2026 · Latest recorded runtime comparisons</text>
+  <text x="1008" y="58" class="kpi" text-anchor="end">+9.1%</text>
+  <text x="1008" y="82" class="meta" text-anchor="end">Suite 1 CPU time across all 16 workloads</text>
+  <rect x="26" y="116" width="1004" height="491.5" fill="#ffffff" rx="16"/>
+  <text x="46" y="142" class="section" text-anchor="start">Suite 1</text>
+  <text x="46" y="165" class="meta" text-anchor="start">12 of 16 medium workloads trail Goose · Median CPU time over 8 interleaved runs</text>
+  <text x="46" y="205" class="column" text-anchor="start">Workload</text>
+  <text x="216" y="187" class="column" text-anchor="start">Extra time relative to Goose</text>
+  <text x="911" y="205" class="column" text-anchor="end">Squid ms</text>
+  <text x="1006" y="205" class="column" text-anchor="end">Goose ms</text>
+  <line x1="216" y1="214" x2="216" y2="599.5" stroke="#aebbc2"/>
+  <text x="216" y="205" class="tick" text-anchor="middle">0%</text>
+  <line x1="296" y1="214" x2="296" y2="599.5" stroke="#e7ecee"/>
+  <text x="296" y="205" class="tick" text-anchor="middle">10%</text>
+  <line x1="376" y1="214" x2="376" y2="599.5" stroke="#e7ecee"/>
+  <text x="376" y="205" class="tick" text-anchor="middle">20%</text>
+  <line x1="456" y1="214" x2="456" y2="599.5" stroke="#e7ecee"/>
+  <text x="456" y="205" class="tick" text-anchor="middle">30%</text>
+  <line x1="536" y1="214" x2="536" y2="599.5" stroke="#e7ecee"/>
+  <text x="536" y="205" class="tick" text-anchor="middle">40%</text>
+  <line x1="616" y1="214" x2="616" y2="599.5" stroke="#e7ecee"/>
+  <text x="616" y="205" class="tick" text-anchor="middle">50%</text>
+  <line x1="696" y1="214" x2="696" y2="599.5" stroke="#e7ecee"/>
+  <text x="696" y="205" class="tick" text-anchor="middle">60%</text>
+  <line x1="776" y1="214" x2="776" y2="599.5" stroke="#e7ecee"/>
+  <text x="776" y="205" class="tick" text-anchor="middle">70%</text>
+  <g><title>lru · Squid 250.978 ms · Goose 151.433 ms</title>
+  <text x="46" y="237" class="label" text-anchor="start">lru</text>
+  <rect x="216" y="224" width="525.89" height="16" fill="#a84638" rx="3"/>
+  <text x="749.89" y="237" class="value" text-anchor="start">+65.7%</text>
+  <text x="911" y="237" class="time" text-anchor="end">250.98</text>
+  <text x="1006" y="237" class="time" text-anchor="end">151.43</text>
+  </g>
+  <g><title>respond · Squid 156.893 ms · Goose 112.105 ms</title>
+  <text x="46" y="267.5" class="label" text-anchor="start">respond</text>
+  <rect x="216" y="254.5" width="319.611" height="16" fill="#a84638" rx="3"/>
+  <text x="543.611" y="267.5" class="value" text-anchor="start">+40.0%</text>
+  <text x="911" y="267.5" class="time" text-anchor="end">156.89</text>
+  <text x="1006" y="267.5" class="time" text-anchor="end">112.11</text>
+  </g>
+  <g><title>scene · Squid 58.5445 ms · Goose 45.5285 ms</title>
+  <text x="46" y="298" class="label" text-anchor="start">scene</text>
+  <rect x="216" y="285" width="228.709" height="16" fill="#cb7359" rx="3"/>
+  <text x="452.709" y="298" class="value" text-anchor="start">+28.6%</text>
+  <text x="911" y="298" class="time" text-anchor="end">58.54</text>
+  <text x="1006" y="298" class="time" text-anchor="end">45.53</text>
+  </g>
+  <g><title>calc · Squid 159.603 ms · Goose 126.053 ms</title>
+  <text x="46" y="328.5" class="label" text-anchor="start">calc</text>
+  <rect x="216" y="315.5" width="212.926" height="16" fill="#cb7359" rx="3"/>
+  <text x="436.926" y="328.5" class="value" text-anchor="start">+26.6%</text>
+  <text x="911" y="328.5" class="time" text-anchor="end">159.60</text>
+  <text x="1006" y="328.5" class="time" text-anchor="end">126.05</text>
+  </g>
+  <g><title>blur · Squid 23.9315 ms · Goose 19.0085 ms</title>
+  <text x="46" y="359" class="label" text-anchor="start">blur</text>
+  <rect x="216" y="346" width="207.192" height="16" fill="#cb7359" rx="3"/>
+  <text x="431.192" y="359" class="value" text-anchor="start">+25.9%</text>
+  <text x="911" y="359" class="time" text-anchor="end">23.93</text>
+  <text x="1006" y="359" class="time" text-anchor="end">19.01</text>
+  </g>
+  <g><title>bintrees · Squid 67.3 ms · Goose 54.269 ms</title>
+  <text x="46" y="389.5" class="label" text-anchor="start">bintrees</text>
+  <rect x="216" y="376.5" width="192.095" height="16" fill="#cb7359" rx="3"/>
+  <text x="416.095" y="389.5" class="value" text-anchor="start">+24.0%</text>
+  <text x="911" y="389.5" class="time" text-anchor="end">67.30</text>
+  <text x="1006" y="389.5" class="time" text-anchor="end">54.27</text>
+  </g>
+  <g><title>words · Squid 181.859 ms · Goose 152.857 ms</title>
+  <text x="46" y="420" class="label" text-anchor="start">words</text>
+  <rect x="216" y="407" width="151.789" height="16" fill="#cb7359" rx="3"/>
+  <text x="375.789" y="420" class="value" text-anchor="start">+19.0%</text>
+  <text x="911" y="420" class="time" text-anchor="end">181.86</text>
+  <text x="1006" y="420" class="time" text-anchor="end">152.86</text>
+  </g>
+  <g><title>sexp · Squid 530.96 ms · Goose 455.553 ms</title>
+  <text x="46" y="450.5" class="label" text-anchor="start">sexp</text>
+  <rect x="216" y="437.5" width="132.422" height="16" fill="#cb7359" rx="3"/>
+  <text x="356.422" y="450.5" class="value" text-anchor="start">+16.6%</text>
+  <text x="911" y="450.5" class="time" text-anchor="end">530.96</text>
+  <text x="1006" y="450.5" class="time" text-anchor="end">455.55</text>
+  </g>
+  <g><title>graph · Squid 93.4475 ms · Goose 80.837 ms</title>
+  <text x="46" y="481" class="label" text-anchor="start">graph</text>
+  <rect x="216" y="468" width="124.799" height="16" fill="#cb7359" rx="3"/>
+  <text x="348.799" y="481" class="value" text-anchor="start">+15.6%</text>
+  <text x="911" y="481" class="time" text-anchor="end">93.45</text>
+  <text x="1006" y="481" class="time" text-anchor="end">80.84</text>
+  </g>
+  <g><title>tree · Squid 29.4445 ms · Goose 26.612 ms</title>
+  <text x="46" y="511.5" class="label" text-anchor="start">tree</text>
+  <rect x="216" y="498.5" width="85.1496" height="16" fill="#cb7359" rx="3"/>
+  <text x="309.15" y="511.5" class="value" text-anchor="start">+10.6%</text>
+  <text x="911" y="511.5" class="time" text-anchor="end">29.44</text>
+  <text x="1006" y="511.5" class="time" text-anchor="end">26.61</text>
+  </g>
+  <g><title>push · Squid 43.4855 ms · Goose 39.5805 ms</title>
+  <text x="46" y="542" class="label" text-anchor="start">push</text>
+  <rect x="216" y="529" width="78.9278" height="16" fill="#cb7359" rx="3"/>
+  <text x="302.928" y="542" class="value" text-anchor="start">+9.9%</text>
+  <text x="911" y="542" class="time" text-anchor="end">43.49</text>
+  <text x="1006" y="542" class="time" text-anchor="end">39.58</text>
+  </g>
+  <g><title>records · Squid 110.677 ms · Goose 105.783 ms</title>
+  <text x="46" y="572.5" class="label" text-anchor="start">records</text>
+  <rect x="216" y="559.5" width="37.0116" height="16" fill="#cb7359" rx="3"/>
+  <text x="261.012" y="572.5" class="value" text-anchor="start">+4.6%</text>
+  <text x="911" y="572.5" class="time" text-anchor="end">110.68</text>
+  <text x="1006" y="572.5" class="time" text-anchor="end">105.78</text>
+  </g>
+  <rect x="26" y="617" width="1004" height="247.5" fill="#ffffff" rx="16"/>
+  <text x="46" y="643" class="section" text-anchor="start">bddicken/languages</text>
+  <text x="46" y="666" class="meta" text-anchor="start">In-process timings, plus wall time for hello-world startup</text>
+  <text x="46" y="706" class="column" text-anchor="start">Workload</text>
+  <text x="216" y="688" class="column" text-anchor="start">Extra time relative to Goose</text>
+  <text x="911" y="706" class="column" text-anchor="end">Squid ms</text>
+  <text x="1006" y="706" class="column" text-anchor="end">Goose ms</text>
+  <line x1="216" y1="715" x2="216" y2="856.5" stroke="#aebbc2"/>
+  <text x="216" y="706" class="tick" text-anchor="middle">0%</text>
+  <line x1="296" y1="715" x2="296" y2="856.5" stroke="#e7ecee"/>
+  <text x="296" y="706" class="tick" text-anchor="middle">10%</text>
+  <line x1="376" y1="715" x2="376" y2="856.5" stroke="#e7ecee"/>
+  <text x="376" y="706" class="tick" text-anchor="middle">20%</text>
+  <line x1="456" y1="715" x2="456" y2="856.5" stroke="#e7ecee"/>
+  <text x="456" y="706" class="tick" text-anchor="middle">30%</text>
+  <line x1="536" y1="715" x2="536" y2="856.5" stroke="#e7ecee"/>
+  <text x="536" y="706" class="tick" text-anchor="middle">40%</text>
+  <line x1="616" y1="715" x2="616" y2="856.5" stroke="#e7ecee"/>
+  <text x="616" y="706" class="tick" text-anchor="middle">50%</text>
+  <line x1="696" y1="715" x2="696" y2="856.5" stroke="#e7ecee"/>
+  <text x="696" y="706" class="tick" text-anchor="middle">60%</text>
+  <line x1="776" y1="715" x2="776" y2="856.5" stroke="#e7ecee"/>
+  <text x="776" y="706" class="tick" text-anchor="middle">70%</text>
+  <g><title>loops(40) · Squid 40.58 ms · Goose 37.2 ms</title>
+  <text x="46" y="738" class="label" text-anchor="start">loops(40)</text>
+  <rect x="216" y="725" width="72.6882" height="16" fill="#4c748a" rx="3"/>
+  <text x="296.688" y="738" class="value" text-anchor="start">+9.1%</text>
+  <text x="911" y="738" class="time" text-anchor="end">40.58</text>
+  <text x="1006" y="738" class="time" text-anchor="end">37.20</text>
+  </g>
+  <g><title>fibonacci · Squid 47.8908 ms · Goose 44.1918 ms</title>
+  <text x="46" y="768.5" class="label" text-anchor="start">fibonacci</text>
+  <rect x="216" y="755.5" width="66.9626" height="16" fill="#4c748a" rx="3"/>
+  <text x="290.963" y="768.5" class="value" text-anchor="start">+8.4%</text>
+  <text x="911" y="768.5" class="time" text-anchor="end">47.89</text>
+  <text x="1006" y="768.5" class="time" text-anchor="end">44.19</text>
+  </g>
+  <g><title>levenshtein · Squid 50.1037 ms · Goose 48.82 ms</title>
+  <text x="46" y="799" class="label" text-anchor="start">levenshtein</text>
+  <rect x="216" y="786" width="21.0356" height="16" fill="#4c748a" rx="3"/>
+  <text x="245.036" y="799" class="value" text-anchor="start">+2.6%</text>
+  <text x="911" y="799" class="time" text-anchor="end">50.10</text>
+  <text x="1006" y="799" class="time" text-anchor="end">48.82</text>
+  </g>
+  <g><title>hello-world · Squid 0.4185 ms · Goose 0.4118 ms</title>
+  <text x="46" y="829.5" class="label" text-anchor="start">hello-world</text>
+  <rect x="216" y="816.5" width="13.016" height="16" fill="#4c748a" rx="3"/>
+  <text x="237.016" y="829.5" class="value" text-anchor="start">+1.6%</text>
+  <text x="911" y="829.5" class="time" text-anchor="end">0.4185</text>
+  <text x="1006" y="829.5" class="time" text-anchor="end">0.4118</text>
+  </g>
+  <text x="46" y="893" class="note" text-anchor="start">The loops(40) result is from the follow-up. The other bddicken results use the previous run.</text>
+  <text x="1006" y="893" class="note" text-anchor="end">Goose = 0% extra time</text>
+</svg>
