@@ -293,7 +293,7 @@ struct Fn {
     checked_adds_len: i64 = 0,
     checked_simd: CheckedSimdWindow[8] = [CheckedSimdWindow {}; 8],
     checked_simd_len: i64 = 0,
-    checked_affines: CheckedAffineBound[8] = [CheckedAffineBound {}; 8],
+    checked_affines: CheckedAffineBound[16] = [CheckedAffineBound {}; 16],
     checked_affines_len: i64 = 0,
     checked_sub1: CheckedSub1[16] = [CheckedSub1 {}; 16],
     checked_sub1_len: i64 = 0,
@@ -602,7 +602,7 @@ fn hasCheckedSimdIdx(f: const Fn&, idx_local: u32) -> bool {
     return false;
 }
 fn recordCheckedAffine(f: Fn&, base: u32, end_local: u32, c: u32, bound: u32) {
-    if f.checked_affines_len >= 8 { return; }
+    if f.checked_affines_len >= 16 { return; }
     f.checked_affines[f.checked_affines_len] = CheckedAffineBound { base, end_local, c, bound, f.depth };
     f.checked_affines_len += 1;
 }
@@ -1575,6 +1575,37 @@ fn pop(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> Val, Error {
     }
     return value, squid_direct_types::Error.none;
 }
+fn isShadowVal(g: const Generator&, value: Val) -> bool {
+    if value.len != 2 && value.len != 4 { return false; }
+    let first = g.s.words[value.start];
+    if !isShadowWord(first) || (first & 3) != 0 { return false; }
+    for i in 1..(value.len as i64) {
+        if g.s.words[value.start + i] != first + (i as u32) { return false; }
+    }
+    return true;
+}
+fn isSimdTupleType(g: const Generator&, ty: Ty) -> bool {
+    let n = g.types.node(ty);
+    if n.tag != squid_direct_types::Tag.tuple { return false; }
+    if n.b == 2 {
+        let e0 = g.types.words[n.a];
+        let e1 = g.types.words[n.a + 1];
+        return e0 == e1 && (e0 == squid_direct_types::f64_ || e0 == squid_direct_types::u64_ || e0 == squid_direct_types::i64_);
+    }
+    if n.b == 4 {
+        let e0 = g.types.words[n.a];
+        if e0 != squid_direct_types::f32_ && e0 != squid_direct_types::u32_ && e0 != squid_direct_types::i32_ { return false; }
+        for i in 1..4 {
+            if g.types.words[n.a + i] != e0 { return false; }
+        }
+        return true;
+    }
+    return false;
+}
+fn freshV128Shadow(g: Generator&, f: const Fn&, ty: Ty) -> Val {
+    let vloc = local(g, f, VT_v128);
+    return shadowV128(g, f, ty, vloc);
+}
 fn copy(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
     if from.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
     if from.len != to.len {
@@ -1589,6 +1620,17 @@ fn copy(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
         g.putNumber(to.len);
         g.put(")");
         return g.failClose();
+    }
+    if isShadowVal(g, to) {
+        let dst_at = shadowIndex(g.s.words[to.start]);
+        let dst_shadow = g.s.v128_shadows[dst_at];
+        let src_vloc = ensureV128(g, f, from);
+        if src_vloc != dst_shadow.vloc {
+            lget(g, src_vloc);
+            lset(g, dst_shadow.vloc);
+            g.s.shadow_epoch += 1;
+        }
+        return squid_direct_types::Error.none;
     }
     for at in 0..(from.len as i64) {
         let source = g.s.words[from.start + at];

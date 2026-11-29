@@ -2,11 +2,33 @@
 
 ## Current frontier (29 November 2026)
 
-The prelude now provides `U64.add_with_carry`. With wtime `9133131`, x64 reuses
+Closed the final two PLB performance gaps via general compiler and standard-library improvements:
+
+- **Compiler (`compiler-goose/src/direct/function{,_control,_spark,_values}.goose`, `backend/simd_intrinsics.goose`, `check/check.goose`):**
+  - Native `V128Shadow` loop carries keep SIMD tuple values (`F64x2`, `U64x2`, etc.) in `v128` locals across loop iterations instead of materializing to scalar lanes, eliminating cross-domain `vpinsrq`/`vmovq` stalls.
+  - Added `@simd.f64x2.shuffle` and `@simd.u64x2.shuffle` (`std/simd.sq` `f64_shuffle`, `u64_shuffle`) emitting `i8x16.shuffle` on 64-bit lanes.
+  - Raised pre-loop affine bounds-check hoisting limits (`max_pre_nodes` `144 → 320`, affine bound tables `4`/`8 → 16`), eliminating all 10 bounds checks per butterfly in fused Radix-4 NTT loops.
+- **Standard library (`std/bigint.sq`, `std/simd.sq`) & PLB (`nbody.sq`, `edigits.sq`):**
+  - `std/bigint.sq` now implements exact 2-prime 60-bit fused Radix-4 Harvey/Shoup NTT (`mul`, `square`, `mul_pair`, reusable `NttPlan`), zero-allocation workspace Karatsuba, wraparound Newton-Raphson reciprocal division (`div_rem`, `fixed_div`), and `bit_slice`. `edigits.sq` runs directly on `std/bigint` with a base-$10^{18}$ fractional binary-to-decimal tree and verified boundary fallback.
+- **Paired CPU-2 PLB evidence (`wtime-aot` `9133131`, [results.json](benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json)):**
+  - All **35 official PLB fixtures** and **17/17 full-input SHA-256s** pass. Squid now leads **15/15** non-startup PLB Go benchmarks and beats C++ `-O3 -march=native` on `nbody` in strict standard Wasm 2.0.
+  - `edigits` (24 alternating runs): Squid **`17.04 ms`** (`16.04 ms` min) vs Go `1.go` **`19.01 ms`** (`18.52 ms` min) — **`1.12×` faster** (`5.2×` speedup from `88.97 ms`).
+  - `nbody` (24 rotating runs): Squid strict standard Wasm 2.0 **`122.95 ms`** (`116.84 ms` min) vs C++ `1.cpp` **`133.30 ms`** (`121.73 ms` min) — **`1.08×` faster** without FMA; `--relaxed-simd` control **`115.73 ms`** (`107.86 ms` min, `1.15×`).
+  - `V128Shadow` loop-carry spillovers (unchanged sources): `spectral-norm` (12 runs) **`225.46 ms`** vs Rust `460.48 ms` (**`2.04×`**), Go `628.16 ms`, C `697.24 ms`; `mandelbrot` (6 runs) **`330.23 ms`** vs Go `1,616.57 ms` (**`4.90×`**).
+- **Qualification & verified identities:**
+  - `compiler-goose/build/squidc-goose`: SHA-256 `b635d1aad95c944a29d245f5f94dfc0ac5618e85ab07520553c9e006769f5e33` (`10,145,680` B); `generated/compiler/squidc.gz`: `9e73d2f1623c3eb6657a36cbe75f0eb5e433b7137601368f9076aeea778f92a4` (`4,469,365` B).
+  - `deno task check` (98 fmt, `deno check`, `test:editor` 6/6, `test:compiler` — `runtime` 8,571 B / `writer` 354 B, `206/206` uniqueness, `111/111` fixtures with `+2` elaborations on `simd_{conversions,lanes}.sq` and zero Wasm byte diffs, all guest & host suites — `test:std` 32/32 tests / 314/314 assertions), `deno publish --dry-run --allow-dirty`, and native `squid test tests/std` (32/32 tests, 314/314 assertions) all passed.
+  - `../ink`: **516/516** Squid (`104` modules) + **267/267** Rust (`pen test-squid`).
+  - `../gdev`: **1,448/1,448** Squid (`226` modules) + **16/16** Rust (`pen test-squid`).
+  - Live NVIDIA Vulkan Gdev frame: `build_gdev.ts --frontend-workers 8 --profile` produced `8,172,740` B `.wasm` (`e0518d834320cb3b`, `3,907` functions, `1,017.8 ms`); `run_pen.py --launch --hardware` (`attempt-783cgvuc`) passed `6/6` checks, `frames.trace` `0 2a4a73fc5946f6f2 a679663248d91929`, visually inspected `frame.png` matching golden SHA-256 `19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`.
+
+### Preceding carry-flag & paired square-root checkpoint (29 November 2026)
+
+The prelude added `U64.add_with_carry`. With wtime `9133131`, x64 reuses
 the carry flag after unsigned addition and packs independent `F64x2` square
 roots on AVX2. Median CPU time fell 6.1% on `edigits` and 8.2% on `nbody`.
-The Go and C++ references still led those workloads. Both native builds passed
-35 official PLB fixtures, and the candidate matched all 17 full-input hashes.
+Both native builds passed 35 official PLB fixtures, and the candidate matched
+all 17 full-input hashes.
 [Measurements](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/results.json)
 
 The rebuilt Squid compiler (`237bbffaf70dbe15`) produced the 8,172,739-byte

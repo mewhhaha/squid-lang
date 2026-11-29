@@ -167,6 +167,26 @@ The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squi
 
 ![PLB post-0.4 runtime](benchmarks/evidence/measurements/2026-11-28-plb-post-04/plb_runtime.svg)
 
+### Native `V128Shadow` loop carries, 64-bit SIMD shuffles, 16-slot affine BCE & 2-prime NTT `std/bigint` (29 November)
+
+On the same Ryzen 7 7800X3D pinned to logical CPU 2 (with `wtime-aot` `9133131`), Squid now leads **15 of 15** non-startup PLB Go benchmarks and beats C++ `-O3 -march=native` on `nbody` even in strict standard Wasm 2.0 (zero `--relaxed-simd` flags, zero FMAs). All **35 official PLB fixtures** and **17/17 full-input stdout SHA-256s** pass. [Paired samples, static loop counts & binary hashes](benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json)
+
+| Workload (CPU-2 paired medians, ms) | Previous Squid (`2026-11-29`) | New Squid | Fastest reference | Speedup vs ref |
+| --- | ---: | ---: | --- | ---: |
+| `edigits`, 100,000 digits (24 alternating runs) | 88.97 | **17.04** (`16.04` min) | Go `1.go` 19.01 (`18.52` min) | **1.12× faster** |
+| `nbody`, 5M steps — strict Wasm 2.0 (24 rotating runs) | 238.40 | **122.95** (`116.84` min) | C++ `1.cpp` 133.30 (`121.73` min) | **1.08× faster** |
+| `nbody`, 5M steps — `--relaxed-simd` control (24 rotating runs) | — | **115.73** (`107.86` min) | C++ `1.cpp` 133.30 (`121.73` min) | **1.15× faster** |
+| `spectral-norm`, `n = 4,000` (12 alternating runs) | 422.0 | **225.46** | Rust `2.rs` 460.48 · Go 628.16 · C 697.24 | **2.04× vs Rust** |
+| `mandelbrot`, `5,000 × 5,000` (6 alternating runs) | 1,077.0 | **330.23** | Go `1.go` 1,616.57 | **4.90× vs Go** |
+
+What changed (all general compiler & standard-library improvements):
+
+- **Native `V128Shadow` loop carries & `@simd.{f64x2,u64x2}.shuffle` (`compiler-goose/src/direct/function*.goose`, `std/simd.sq`):** Loop-carried `F64x2`/`U64x2`/SIMD tuple values stay in `v128` locals across iterations instead of materializing to scalar lanes, and 64-bit lane shuffles emit `i8x16.shuffle` directly. On `nbody`, static hot-loop instructions fell `430 → 216` (`171` with `--relaxed-simd`), stack references fell `260 → 46`, and `vpinsrq`/`vmovq` cross-domain transfers dropped to `0` while keeping paired `vsqrtpd ymm` (6-run all-reference check: Squid `--relaxed-simd` `113.86 ms`, Squid standard `130.51 ms`, C++ `134.51 ms`, Rust `167.40 ms`, C `199.47 ms`, Go `225.79 ms`). The same compiler change automatically cut `spectral-norm` in half (`422 → 225.46 ms`) and `mandelbrot` by `3.26×` (`1,077 → 330.23 ms`) with zero source changes to those benchmarks.
+- **16-slot affine bounds hoisting (`compiler-goose/src/direct/function{,_control}.goose`) & 2-prime 60-bit Harvey/Shoup NTT `std/bigint.sq`:** Raising pre-loop affine BCE limits (`max_pre_nodes` `144 → 320`, affine bound tables `4`/`8 → 16`) eliminates all 10 bounds checks per butterfly in fused Radix-4 NTT loops. `std/bigint.sq` now provides exact 2-prime 60-bit fused Radix-4 Harvey/Shoup NTT (`mul`, `square`, `mul_pair`, reusable `NttPlan`), zero-allocation workspace Karatsuba, wraparound Newton-Raphson reciprocal division (`div_rem`, `fixed_div`), and `bit_slice`; `benchmarks/plb/squid/edigits.sq` uses `std/bigint` directly with a base-$10^{18}$ fractional binary-to-decimal tree and verified rounding-boundary fallback.
+
+<details>
+<summary>Previous 29 November carry-flag & gap-analysis baseline</summary>
+
 ### Carry propagation and paired square roots (29 November)
 
 On the same Ryzen 7 7800X3D, each implementation ran 24 times on the same logical CPU. The order rotated through all six permutations of the two Squid builds and the fastest previous reference. Times below are median process CPU milliseconds. [Samples and binary hashes](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/results.json)
@@ -185,6 +205,8 @@ All 35 official fixtures and 17 full-input outputs passed. Eleven workloads prod
 On 100,000 digits of `edigits`, final big-integer division took 28.4 ms in Squid and 7.5 ms in Go. Converting the resulting integer to decimal digits took another 22.3 and 6.6 ms respectively. Together those stages accounted for about 37 ms of the gap. Both stages repeatedly multiply large integers. In a separate CPU profile, 56% of Squid samples landed in one inner loop that multiplies and adds one 64-bit word at a time. Go's tuned assembly processes several words per loop iteration and uses two hardware carry chains on this CPU. With the library's assembly disabled, the same Go program took 46.9 ms overall, up from 30.5 ms. Compiling Squid's identical Wasm through wasm2c and Clang took 64.2 ms, down from 81.5 ms with wtime. Both the arithmetic library and native code generation contribute. [Phase timings, CPU samples and controls](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/gap-analysis.json)
 
 On five million `nbody` steps, the same C++ source took 130 ms with the usual build, 183 ms with floating-point contraction disabled, 207 ms with automatic vectorization disabled, and 250 ms with both disabled. Clang packs coordinate and velocity updates into vectors and combines multiplies and additions. The Squid loop still contained 125 scalar double multiplies and 260 static instructions referencing the stack, compared with 36 stack references in the C++ loop. Squid's identical Wasm took 159 ms through wasm2c and Clang with contraction disabled and 228 ms through wtime. These controls overlap. In particular, fused arithmetic can change rounding, although every configuration matched both printed energies on the full input. [Build flags, binary hashes and samples](benchmarks/evidence/measurements/2026-11-29-plb-carry-simd/gap-analysis.json)
+
+</details>
 
 <details>
 <summary>Earlier v0.4.0 results and implementation notes</summary>

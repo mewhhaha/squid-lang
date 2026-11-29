@@ -152,6 +152,7 @@ func f64_le (left: F64x2) -> (right: F64x2): U64x2 => @simd.f64x2.le left right
 func f64_gt (left: F64x2) -> (right: F64x2): U64x2 => @simd.f64x2.gt left right
 func f64_ge (left: F64x2) -> (right: F64x2): U64x2 => @simd.f64x2.ge left right
 func f64_select (mask: U64x2) -> (yes: F64x2) -> (no: F64x2): F64x2 => @simd.f64x2.select mask (yes, no)
+func f64_shuffle (lanes: (U32, U32)) -> (left: F64x2) -> (right: F64x2): F64x2 => @simd.f64x2.shuffle lanes (left, right)
 func f64_bits (lanes: F64x2): U64x2 => @simd.f64x2.bits lanes
 func f64_from_bits (lanes: U64x2): F64x2 => @simd.u64x2.from_bits lanes
 func f64_relaxed_madd (a: F64x2) -> (b: F64x2) -> (c: F64x2): F64x2 => @simd.f64x2.relaxed_madd a (b, c)
@@ -169,6 +170,7 @@ func u64_xor (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.bit_xor left 
 func u64_andnot (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.andnot left right
 func u64_not (lanes: U64x2): U64x2 => @simd.u64x2.not lanes
 func u64_select (mask: U64x2) -> (yes: U64x2) -> (no: U64x2): U64x2 => @simd.u64x2.select mask (yes, no)
+func u64_shuffle (lanes: (U32, U32)) -> (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.shuffle lanes (left, right)
 func u64_any_true (mask: U64x2): Bool => @simd.u64x2.any_true mask
 func u64_all_true (mask: U64x2): Bool => @simd.u64x2.all_true mask
 

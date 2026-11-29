@@ -82,6 +82,65 @@ private func simd_checks (): Unit ! { test.Test } =>
   use test.eq "u8_le bitmask" exp_le le_mask
   use test.eq "u8_ge bitmask" exp_ge ge_mask
 
+  // F64x2 and U64x2 lane shuffles (v128.shuffle on 64-bit lanes)
+  let fa: simd.F64x2 = (1.5f64, 2.25f64)
+  let fb: simd.F64x2 = (3.75f64, 4.5f64)
+  let (fs0, fs1) = simd.f64_shuffle (1, 0) fa fa
+  use test.holds "f64_shuffle swap" (fs0 == 2.25f64 and fs1 == 1.5f64)
+  let (fu0, fu1) = simd.f64_shuffle (0, 2) fa fb
+  use test.holds "f64_shuffle unpacklo" (fu0 == 1.5f64 and fu1 == 3.75f64)
+  let (fh0, fh1) = simd.f64_shuffle (1, 3) fa fb
+  use test.holds "f64_shuffle unpackhi" (fh0 == 2.25f64 and fh1 == 4.5f64)
+  let (fc0, fc1) = simd.f64_shuffle (3, 0) fa fb
+  use test.holds "f64_shuffle cross" (fc0 == 4.5f64 and fc1 == 1.5f64)
+
+  let ua: simd.U64x2 = (0xdead_beef_cafe_0001u64, 0x1122_3344_5566_7788u64)
+  let ub: simd.U64x2 = (0x99aa_bbcc_ddee_ff00u64, 0x0123_4567_89ab_cdefu64)
+  let (us0, us1) = simd.u64_shuffle (1, 0) ua ua
+  use test.holds "u64_shuffle swap" (us0 == 0x1122_3344_5566_7788u64 and us1 == 0xdead_beef_cafe_0001u64)
+  let (uu0, uu1) = simd.u64_shuffle (0, 2) ua ub
+  use test.holds "u64_shuffle unpacklo" (uu0 == 0xdead_beef_cafe_0001u64 and uu1 == 0x99aa_bbcc_ddee_ff00u64)
+  let (uh0, uh1) = simd.u64_shuffle (1, 3) ua ub
+  use test.holds "u64_shuffle unpackhi" (uh0 == 0x1122_3344_5566_7788u64 and uh1 == 0x0123_4567_89ab_cdefu64)
+
+  // V128Shadow loop carries: swap/aliasing, conditional updates, zero-trip, and U64x2 carries
+  let carry_a: simd.F64x2 = (1.0f64, 2.0f64)
+  let carry_b: simd.F64x2 = (10.0f64, 20.0f64)
+  for i in 0 .. 5:
+    let next_a = simd.f64_add carry_b (1.0f64, 3.0f64)
+    if (i & 1) == 0:
+      carry_b := simd.f64_shuffle (1, 0) carry_a carry_a
+    else:
+      carry_b := simd.f64_add carry_a (2.0f64, 4.0f64)
+    carry_a := next_a
+  // Trace:
+  // i=0: next_a=(11,23), b=(2,1), a=(11,23)
+  // i=1: next_a=(3,4), b=(13,27), a=(3,4)
+  // i=2: next_a=(14,30), b=(4,3), a=(14,30)
+  // i=3: next_a=(5,6), b=(16,34), a=(5,6)
+  // i=4: next_a=(17,37), b=(6,5), a=(17,37)
+  let (ca0, ca1) = carry_a
+  let (cb0, cb1) = carry_b
+  use test.holds "v128 loop carry a" (ca0 == 17.0f64 and ca1 == 37.0f64)
+  use test.holds "v128 loop carry b" (cb0 == 6.0f64 and cb1 == 5.0f64)
+
+  let zero_trip: simd.F64x2 = (7.5f64, -3.25f64)
+  for _ in 0 .. 0:
+    zero_trip := simd.f64_add self (1.0f64, 1.0f64)
+  let (zt0, zt1) = zero_trip
+  use test.holds "v128 zero-trip carry" (zt0 == 7.5f64 and zt1 == -3.25f64)
+
+  let ucarry: simd.U64x2 = (0x00ff_00ff_00ff_00ffu64, 0x0f0f_0f0f_0f0f_0f0fu64)
+  for _ in 0 .. 4:
+    ucarry := simd.u64_xor (simd.u64_shuffle (1, 0) self self) (1u64, 2u64)
+  // 4 iterations of swap+xor(1,2):
+  // 1: (b^1, a^2)
+  // 2: (a^2^1, b^1^2) = (a^3, b^3)
+  // 3: (b^3^1, a^3^2) = (b^2, a^1)
+  // 4: (a^1^1, b^2^2) = (a, b)
+  let (uc0, uc1) = ucarry
+  use test.holds "v128 u64x2 carry" (uc0 == 0x00ff_00ff_00ff_00ffu64 and uc1 == 0x0f0f_0f0f_0f0f_0f0fu64)
+
   // Induction-variable modulo strength reduction edge cases
   // start = 0, d = 7: sum_{j=0..20} (j % 7) = 21 + 21 + (0+1+2+3+4+5) = 57
   use test.eq "iv_rem start=0 d=7" 57 (sum_iv_rem 0 20 7)

@@ -179,7 +179,7 @@ PROBLEMS = [
         "squid_mode": "u8",
         "unittests": [(["227"], "227_out"), (["1000"], "1000_out")],
         "bench_args": ["100000"],
-        "bench_label": "100,000 digits of e (Karatsuba + Newton)",
+        "bench_label": "100,000 digits of e (std/bigint NTT + Newton)",
         "refs": {"go": "1.go"},
         "reps": 3,
     },

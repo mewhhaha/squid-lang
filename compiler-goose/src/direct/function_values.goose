@@ -1214,12 +1214,51 @@ fn literalLaneSelector(m: const Module&, selectors: u32, broadcast: bool, lane: 
     var source = selectors;
     if !broadcast {
         let node = m.node(selectors);
-        if node.tag != squid_check_core::Tag.product || node.b != 4 { return ConstU32 {}, false; }
+        if node.tag != squid_check_core::Tag.product || (node.b != 4 && node.b != 2) || lane >= (node.b as i64) { return ConstU32 {}, false; }
         source = m.children(selectors)[lane];
     }
     let literal = m.node(source);
     if literal.tag != squid_check_core::Tag.constant { return ConstU32 {}, false; }
     return ConstU32 { value: literal.a, unit: m.unit, node: source }, true;
+}
+fn wideLaneShuffle(g: Generator&, f: Fn&, selectors: Val, candidates: Val, result_ty: Ty, id: u32, selector_node: u32) -> Val, Error {
+    var indices: u32[2] = [0; 2];
+    var facts: ConstU32[2] = [ConstU32 {}; 2];
+    var constant = true;
+    for lane in 0..2 {
+        var fact, known = literalLaneSelector(g.units[f.unit - 1], selector_node, false, lane);
+        if !known { fact, known = constU32(f, w(g, selectors, lane)); }
+        if !known { constant = false; break; }
+        facts[lane] = fact;
+        if fact.value < candidates.len { indices[lane] = fact.value; }
+    }
+    if constant {
+        for fact in facts { useConstU32(fact); }
+        let first = ensureV128(g, f, Val { candidates.ty, candidates.start, 2 });
+        let second = ensureV128(g, f, Val { candidates.ty, candidates.start + 2, 2 });
+        lget(g, first);
+        lget(g, second);
+        emitI64x2Shuffle(g, indices[0], indices[1]);
+        return popV128(g, f, result_ty), squid_direct_types::Error.none;
+    }
+    let result, error = fresh(g, f, result_ty, id);
+    if error != squid_direct_types::Error.none { return result, error; }
+    let chosen = local(g, f, localType(g, f, w(g, candidates, 0)));
+    for lane in 0..2 {
+        let selector = w(g, selectors, lane);
+        lget(g, w(g, candidates, 0));
+        for position in 1..(candidates.len as i64) {
+            lset(g, chosen);
+            lget(g, w(g, candidates, position));
+            lget(g, chosen);
+            lget(g, selector);
+            i32Const(g, position as u32);
+            op(g, OP_i32_eq);
+            op(g, OP_select);
+        }
+        lset(g, w(g, result, lane));
+    }
+    return result, squid_direct_types::Error.none;
 }
 fn lanePermutation(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, id: u32, selector_node: u32) -> Val, Error {
     let broadcast = op_ == squid_check_core::Op.broadcast;
@@ -1276,6 +1315,9 @@ fn lanePermutation(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result
 
 fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, id: u32, elide_nan: bool, selector_node: u32) -> Val, Error {
     if left.len == 2 {
+        if op_ == squid_check_core::Op.shuffle && right.len == 4 {
+            return wideLaneShuffle(g, f, left, right, result_ty, id, selector_node);
+        }
         let a = ensureV128(g, f, left);
         if op_ == squid_check_core::Op.bits || op_ == squid_check_core::Op.from_bits {
             return shadowV128(g, f, result_ty, a), squid_direct_types::Error.none;

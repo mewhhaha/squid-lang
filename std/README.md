@@ -13,7 +13,7 @@ binary search, [regex.sq](regex.sq) for precompiled byte-DFA + SIMD regular
 expressions, [json.sq](json.sq) for flat-arena RFC 8259 JSON parsing and
 serialization, [bigint.sq](bigint.sq) for arbitrary-precision `BigUint` /
 `BigInt`, [simd.sq](simd.sq) for `v128` vector types
-(`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16` including `u8_swizzle` and
+(`F32x4`, `I32x4`, `F64x2` / `U64x2` including `f64_shuffle` and `u64_shuffle`, `U8x16` including `u8_swizzle` and
 unsigned comparisons, `I16x8`),
 [equality.sq](equality.sq) for structural equality contracts, and
 [codec.sq](codec.sq) for explicit numeric-lane codecs; the
@@ -596,7 +596,7 @@ still apply.
 | [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
 | [bitset.sq](bitset.sq) | Fixed-length sets of U32 indices with packed membership, strided insertion and cardinality |
 | [word.sq](word.sq) | Prepare a nonzero `U64` divisor once for repeated exact two-word `div_rem` operations. The high word must be smaller than the divisor. |
-| [bigint.sq](bigint.sq) | Base-2^64 arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul` with Karatsuba via `U64.mul_wide`, `div_rem` via Knuth D, `shl`, `shr`, `pow`, `gcd`, decimal `from_text` / `to_text`) |
+| [bigint.sq](bigint.sq) | Base-2^64 arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul`, `square`, `mul_pair` with schoolbook, workspace Karatsuba, and exact 2-prime 60-bit Harvey/Shoup NTT + reusable `NttPlan`, `div_rem` via Knuth D & wraparound Newton reciprocal, `fixed_div`, `bit_slice`, `shl`, `shr`, `pow`, `gcd`, decimal `from_text` / `to_text`) |
 
 ## Constructor spelling
 

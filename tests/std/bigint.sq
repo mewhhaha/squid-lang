@@ -35,12 +35,54 @@ private func bigint_checks (): Unit ! { test.Test } =>
           use test.holds "div_rem quotient with rem" (bigint.equal q2 a)
           use test.holds "div_rem remainder" (bigint.equal r2 (bigint.from_u64 999999999999u64))
 
-          // Karatsuba path (>= 48 limbs = 3072+ bits): 2^3200 - 1 squared via Karatsuba
+          // Karatsuba path (>= 32 limbs) and Newton division (>= 64 limbs): 2^3200 - 1 squared
           let p3200 = bigint.sub (bigint.shl (bigint.one ()) 3200) (bigint.one ())
           use test.eq "bit_len 2^3200-1" 3200 (bigint.bit_len p3200)
           let sq = bigint.mul p3200 p3200
           let (sq_q, sq_r) = bigint.div_rem sq p3200
           use test.holds "karatsuba * knuth D roundtrip" (bigint.equal sq_q p3200 and bigint.is_zero sq_r)
+
+          // Exact 2-prime Harvey/Shoup NTT path (>= 512 limbs = 32768+ bits) across all limb-count residues mod 3
+          // Check algebraic identities: (2^k - 1)^2 = 2^(2k) - 2^(k+1) + 1,
+          // (2^k - 1)*(2^m - 1) = 2^(k+m) - 2^k - 2^m + 1, square == mul, mul_pair, NttPlan, and Newton div_rem.
+          let m513 = bigint.sub (bigint.shl (bigint.one ()) 32832) (bigint.one ())   // 513 limbs (0 mod 3)
+          let m514 = bigint.sub (bigint.shl (bigint.one ()) 32896) (bigint.one ())   // 514 limbs (1 mod 3)
+          let m515 = bigint.sub (bigint.shl (bigint.one ()) 32960) (bigint.one ())   // 515 limbs (2 mod 3)
+          let plan = bigint.ntt_plan 70000
+          let m513_sq = bigint.square_with_plan plan m513
+          let m513_sq_exp = bigint.add_u64 (bigint.sub (bigint.shl (bigint.one ()) 65664) (bigint.shl (bigint.one ()) 32833)) 1u64
+          use test.holds "ntt square 513 limbs exact" (bigint.equal m513_sq m513_sq_exp)
+          use test.holds "ntt mul == square 513 limbs" (bigint.equal (bigint.mul m513 m513) m513_sq)
+
+          let m514_sq = bigint.square m514
+          let m514_sq_exp = bigint.add_u64 (bigint.sub (bigint.shl (bigint.one ()) 65792) (bigint.shl (bigint.one ()) 32897)) 1u64
+          use test.holds "ntt square 514 limbs exact" (bigint.equal m514_sq m514_sq_exp)
+
+          let (p_513_515, p_514_515) = bigint.mul_pair_with_plan plan m513 m514 m515
+          let exp_513_515 = bigint.add_u64 (bigint.sub (bigint.sub (bigint.shl (bigint.one ()) 65792) (bigint.shl (bigint.one ()) 32832)) (bigint.shl (bigint.one ()) 32960)) 1u64
+          let exp_514_515 = bigint.add_u64 (bigint.sub (bigint.sub (bigint.shl (bigint.one ()) 65856) (bigint.shl (bigint.one ()) 32896)) (bigint.shl (bigint.one ()) 32960)) 1u64
+          use test.holds "ntt mul_pair first exact" (bigint.equal p_513_515 exp_513_515)
+          use test.holds "ntt mul_pair second exact" (bigint.equal p_514_515 exp_514_515)
+
+          // Non-uniform mixed-bit Karatsuba/NTT + Newton division roundtrip: (q * d + r) / d == (q, r)
+          let big_q = bigint.add (bigint.pow (bigint.from_u64 3u64) 4100) (bigint.from_u64 0x1234_5678_9abc_def1u64)
+          let big_d = bigint.add (bigint.pow (bigint.from_u64 5u64) 2800) (bigint.from_u64 0xfedc_ba98_7654_3211u64)
+          let big_r = bigint.add (bigint.pow (bigint.from_u64 7u64) 1500) (bigint.from_u64 17u64)
+          let big_n = bigint.add (bigint.mul big_q big_d) big_r
+          let (got_q, got_r) = bigint.div_rem big_n big_d
+          use test.holds "ntt + newton div_rem quotient" (bigint.equal got_q big_q)
+          use test.holds "ntt + newton div_rem remainder" (bigint.equal got_r big_r)
+
+          // bit_slice and fixed_div (wraparound Newton reciprocal on >= 512 limbs)
+          let bs_val = bigint.add (bigint.shl (bigint.from_u64 0xdead_beef_cafe_babeu64) 70) (bigint.from_u64 0x1234_5678u64)
+          use test.holds "bit_slice unaligned 64 bits" (bigint.equal (bigint.bit_slice bs_val 70 64) (bigint.from_u64 0xdead_beef_cafe_babeu64))
+          use test.holds "bit_slice low 32 bits" (bigint.equal (bigint.bit_slice bs_val 0 32) (bigint.from_u64 0x1234_5678u64))
+          let fd_bits: U32 = 33000
+          let fd_exact = bigint.div (bigint.shl m514 fd_bits) m515
+          let fd_est = bigint.fixed_div_with_plan plan m514 m515 fd_bits
+          let fd_diff = bigint.sub fd_exact fd_est
+          use test.holds "fixed_div <= exact" (bigint.cmp fd_est fd_exact <= 0i32)
+          use test.holds "fixed_div within 2 ulps" (bigint.cmp fd_diff (bigint.from_u64 2u64) <= 0i32)
 
           // Shifts, pow, gcd
           let two100 = bigint.pow (bigint.from_u64 2u64) 100

@@ -1,14 +1,34 @@
 //! Arbitrary-precision unsigned (`BigUint`) and signed (`BigInt`) integers
 //! backed by little-endian base-2^64 `#[U64]` limbs.
 //!
-//! Uses `U64.mul_wide` with schoolbook + Karatsuba multiplication and Knuth
-//! Algorithm D multi-limb division.
+//! Uses `U64.mul_wide` with schoolbook, zero-allocation workspace Karatsuba,
+//! and exact 2-prime 60-bit fused Radix-4 Harvey/Shoup NTT multiplication and
+//! squaring, plus Knuth Algorithm D and wraparound Newton-Raphson division.
 
 import * as word from "./word"
 import * as bytes from "./bytes"
 
 const KARATSUBA_CUTOFF: U32 = 48
+const NTT_CUTOFF: U32 = 384
+const NTT_PLAN_CUTOFF: U32 = 96
+const NEWTON_CUTOFF: U32 = 64
 const BASE18: U64 = 1_000_000_000_000_000_000u64
+const MASK48: U64 = 0x0000_ffff_ffff_ffffu64
+
+// Two 60-bit NTT-friendly primes P1 < P2 < 2^60 with 2^24 | (P - 1) and
+// common primitive root g = 3. 4*P < 2^62 fits cleanly in U64 for lazy
+// Harvey/Shoup butterflies, and P1 * P2 > 2^119 supports exact 48-bit limb
+// convolutions up to length N = 2^23 (> 400M bits).
+const NTT_P1: U64 = 1_152_921_504_204_193_793u64
+const NTT_P2: U64 = 1_152_921_504_556_515_329u64
+const NTT_G: U64 = 3u64
+const NTT_MU1: U64 = 9_223_372_040_076_001_273u64
+const NTT_MU2: U64 = 9_223_372_037_257_428_984u64
+const NTT_K1: U64 = 6_442_450_930u64
+const NTT_K2: U64 = 805_306_352u64
+const NTT_INV_P1: U64 = 1_043_119_459_775_869_904u64
+const NTT_INV_P1_SHOUP: U64 = 16_689_911_357_142_528_975u64
+const NTT_MAX_N: U32 = 8_388_608
 
 type BigUint is data = $BigUint {
   limbs: #[U64],
@@ -19,18 +39,41 @@ type BigInt is data = $BigInt {
   mag: BigUint,
 }
 
+// Reusable precomputed 2-prime NTT twiddle tables supporting any transform
+// size 4 <= n <= max_n without rebuilding roots across repeated large multiplies.
+type NttPlan is data = $NttPlan {
+  max_n: U32,
+  rw1: #[U64],
+  rws1: #[U64],
+  irw1: #[U64],
+  irws1: #[U64],
+  inv1: #[U64],
+  inv1s: #[U64],
+  rw2: #[U64],
+  rws2: #[U64],
+  irw2: #[U64],
+  irws2: #[U64],
+  inv2: #[U64],
+  inv2s: #[U64],
+}
+
 private func trim_limbs (limbs: own #[U64]): #[U64] =>
   let n = limbs.length
   for ever:
     if n == 0 or limbs[n - 1] != 0u64:
       break
     n := self - 1
-  if n == limbs.length:
-    return limbs
-  let out = @array.fill n 0u64
-  for i in 0 .. n:
-    out[i] := limbs[i]
-  return out
+  if n < limbs.length:
+    limbs := self.truncate n
+  return limbs
+
+private func ws_trim_len (ws: #[U64]) -> (off: U32) -> (len: U32): U32 =>
+  let n = len
+  for ever:
+    if n == 0 or ws[off + n - 1] != 0u64:
+      break
+    n := self - 1
+  return n
 
 // --- BigUint constructors & queries ---
 
@@ -58,9 +101,7 @@ func bit_len (x: BigUint): U32 =>
     return 0
   return (n - 1) * 64 + (64 - word.leading_zeros limbs[n - 1])
 
-func cmp (a: BigUint) -> (b: BigUint): I32 =>
-  let $BigUint { limbs: al } = a
-  let $BigUint { limbs: bl } = b
+private func cmp_limbs (al: #[U64]) -> (bl: #[U64]): I32 =>
   if al.length < bl.length:
     return -1i32
   if al.length > bl.length:
@@ -74,6 +115,11 @@ func cmp (a: BigUint) -> (b: BigUint): I32 =>
       return -1i32
     if al[i] > bl[i]:
       return 1i32
+
+func cmp (a: BigUint) -> (b: BigUint): I32 =>
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  return cmp_limbs al bl
 
 func equal (a: BigUint) -> (b: BigUint): Bool => cmp a b == 0i32
 
@@ -106,16 +152,70 @@ func sum_less_limbs (a: &[U64]) -> (b: &[U64]) -> (limit: &[U64]): Bool =>
         return true
       behind := sum < z
 
-// --- BigUint arithmetic ---
+// --- Internal limb arithmetic ---
 
-func add (a: BigUint) -> (b: BigUint): BigUint =>
-  let $BigUint { limbs: al } = a
-  let $BigUint { limbs: bl } = b
+private func slice_limbs_raw (xs: #[U64]) -> (start: U32) -> (end: U32): #[U64] =>
+  if start >= xs.length or start >= end:
+    return #[]
+  let stop = if end > xs.length then xs.length else end
+  let len = stop - start
+  let out = @array.fill len 0u64
+  for i in 0 .. len:
+    out[i] := xs[start + i]
+  return trim_limbs out
+
+private func shl_words_limbs (limbs: #[U64]) -> (words: U32): #[U64] =>
+  if limbs.length == 0 or words == 0:
+    return limbs.copy
+  let out = @array.fill (limbs.length + words) 0u64
+  for i in 0 .. limbs.length:
+    out[i + words] := limbs[i]
+  return out
+
+private func shr_words_limbs (limbs: #[U64]) -> (words: U32): #[U64] =>
+  if words >= limbs.length:
+    return #[]
+  return slice_limbs_raw limbs words limbs.length
+
+private func shl_bits_limbs (limbs: #[U64]) -> (s: U32): #[U64] =>
+  if s == 0 or limbs.length == 0:
+    return limbs.copy
+  let n = limbs.length
+  let lsh = s.to_u64
+  let rsh = (64 - s).to_u64
+  let out = @array.fill (n + 1) 0u64
+  let carry: U64 = 0u64
+  for i in 0 .. n:
+    let v = limbs[i]
+    out[i] := (v << lsh) | carry
+    carry := v >> rsh
+  out[n] := carry
+  return trim_limbs out
+
+private func shr_bits_limbs (limbs: #[U64]) -> (s: U32): #[U64] =>
+  if s == 0 or limbs.length == 0:
+    return limbs.copy
+  let n = limbs.length
+  let rsh = s.to_u64
+  let lsh = (64 - s).to_u64
+  let out = @array.fill n 0u64
+  let carry: U64 = 0u64
+  let i = n
+  for ever:
+    if i == 0:
+      break
+    i := self - 1
+    let v = limbs[i]
+    out[i] := (v >> rsh) | carry
+    carry := v << lsh
+  return trim_limbs out
+
+private func add_limbs (al: #[U64]) -> (bl: #[U64]): #[U64] =>
   let na = al.length
   let nb = bl.length
   let n = if na > nb then na else nb
   if n == 0:
-    return zero ()
+    return #[]
   let out = @array.fill (n + 1) 0u64
   let carry = false
   for i in 0 .. n:
@@ -125,7 +225,33 @@ func add (a: BigUint) -> (b: BigUint): BigUint =>
     out[i] := sum
     carry := next
   out[n] := if carry then 1u64 else 0u64
-  return $BigUint { limbs: trim_limbs out }
+  return trim_limbs out
+
+// Precondition: al >= bl.
+private func sub_limbs (al: #[U64]) -> (bl: #[U64]): #[U64] =>
+  let na = al.length
+  let nb = bl.length
+  if na == 0:
+    return #[]
+  let out = @array.fill na 0u64
+  let borrow: U64 = 0u64
+  for i in 0 .. na:
+    let av = al[i]
+    let bv = if i < nb then bl[i] else 0u64
+    let d1 = av - bv
+    let b1: U64 = if av < bv then 1u64 else 0u64
+    let d2 = d1 - borrow
+    let b2: U64 = if d1 < borrow then 1u64 else 0u64
+    out[i] := d2
+    borrow := b1 + b2
+  return trim_limbs out
+
+// --- BigUint add / sub / mul_u64 ---
+
+func add (a: BigUint) -> (b: BigUint): BigUint =>
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  return $BigUint { limbs: add_limbs al bl }
 
 func add_u64 (a: BigUint) -> (v: U64): BigUint =>
   if v == 0u64:
@@ -138,22 +264,7 @@ func sub_checked (a: BigUint) -> (b: BigUint): Maybe BigUint =>
     return $Nothing
   let $BigUint { limbs: al } = a
   let $BigUint { limbs: bl } = b
-  let na = al.length
-  let nb = bl.length
-  if na == 0:
-    return $Some (zero ())
-  let out = @array.fill na 0u64
-  let borrow: U64 = 0u64
-  for i in 0 .. na:
-    let av = al[i]
-    let bv = if i < nb then bl[i] else 0u64
-    let d1 = av - bv
-    let b1: U64 = if av < bv then 1u64 else 0u64
-    let d2 = d1 - borrow
-    let b2: U64 = if d1 < borrow then 1u64 else 0u64
-    out[i] := d2
-    borrow := b1 + b2
-  return $Some ($BigUint { limbs: trim_limbs out })
+  return $Some ($BigUint { limbs: sub_limbs al bl })
 
 // Saturating subtraction (returns 0 if a < b).
 func sub (a: BigUint) -> (b: BigUint): BigUint =>
@@ -172,12 +283,14 @@ func mul_u64 (a: BigUint) -> (k: U64): BigUint =>
   let carry: U64 = 0u64
   for i in 0 .. na:
     let (lo, hi) = U64.mul_wide al[i] k
-    let s = lo + carry
-    let c: U64 = if s < lo then 1u64 else 0u64
+    let (s, c) = U64.add_with_carry lo carry false
     out[i] := s
-    carry := hi + c
+    let (next, _) = U64.add_with_carry hi 0u64 c
+    carry := next
   out[na] := carry
   return $BigUint { limbs: trim_limbs out }
+
+// --- Schoolbook + Workspace Karatsuba multiplication ---
 
 private func mul_schoolbook (al: #[U64]) -> (bl: #[U64]): #[U64] =>
   let na = al.length
@@ -192,50 +305,962 @@ private func mul_schoolbook (al: #[U64]) -> (bl: #[U64]): #[U64] =>
         let idx = i + j
         let cur = out[idx]
         let (s1, c1) = U64.add_with_carry cur lo false
+        let (h1, _) = U64.add_with_carry hi 0u64 c1
         let (s2, c2) = U64.add_with_carry s1 carry false
         out[idx] := s2
-        carry := hi + (if c1 then 1u64 else 0u64) + (if c2 then 1u64 else 0u64)
+        let (h2, _) = U64.add_with_carry h1 0u64 c2
+        carry := h2
       out[i + nb] := out[i + nb] + carry
   return trim_limbs out
 
-private func slice_limbs (xs: #[U64]) -> (start: U32) -> (end: U32): BigUint =>
-  if start >= xs.length or start >= end:
-    return zero ()
-  let stop = if end > xs.length then xs.length else end
-  let len = stop - start
-  let out = @array.fill len 0u64
-  for i in 0 .. len:
-    out[i] := xs[start + i]
-  return $BigUint { limbs: trim_limbs out }
+private func ws_mul_schoolbook (ws: own #[U64]) -> (aoff: U32) -> (al: U32) -> (boff: U32) -> (bl: U32) -> (doff: U32): #[U64] =>
+  let dlen = al + bl
+  for i in 0 .. dlen:
+    ws[doff + i] := 0u64
+  for i in 0 .. al:
+    let ai = ws[aoff + i]
+    if ai != 0u64:
+      let dst = doff + i
+      let carry: U64 = 0u64
+      for j in 0 .. bl:
+        let (lo, hi) = U64.mul_wide ai ws[boff + j]
+        let cur = ws[dst + j]
+        let (s1, c1) = U64.add_with_carry cur lo false
+        let (h1, _) = U64.add_with_carry hi 0u64 c1
+        let (s2, c2) = U64.add_with_carry s1 carry false
+        ws[dst + j] := s2
+        let (h2, _) = U64.add_with_carry h1 0u64 c2
+        carry := h2
+      ws[dst + bl] := ws[dst + bl] + carry
+  return ws
 
-private func shl_limbs (x: BigUint) -> (words: U32): BigUint =>
-  let $BigUint { limbs } = x
-  if limbs.length == 0 or words == 0:
-    return clone x
-  let out = @array.fill (limbs.length + words) 0u64
-  for i in 0 .. limbs.length:
-    out[i + words] := limbs[i]
-  return $BigUint { limbs: out }
+private func ws_mul_kara (ws: own #[U64]) -> (aoff: U32) -> (alen: U32) -> (boff: U32) -> (blen: U32) -> (doff: U32) -> (sp: U32): #[U64] =>
+  let al = ws_trim_len ws aoff alen
+  let bl = ws_trim_len ws boff blen
+  let dlen = alen + blen
+  if al == 0 or bl == 0:
+    for i in 0 .. dlen:
+      ws[doff + i] := 0u64
+    return ws
+  if al < KARATSUBA_CUTOFF or bl < KARATSUBA_CUTOFF:
+    ws := ws_mul_schoolbook self aoff al boff bl doff
+    for i in (al + bl) .. dlen:
+      ws[doff + i] := 0u64
+    return ws
+  let maxl = if al > bl then al else bl
+  let half = (maxl + 1) >> 1
+  let a0l = if al < half then al else half
+  let a1l = if al > half then al - half else 0
+  let b0l = if bl < half then bl else half
+  let b1l = if bl > half then bl - half else 0
+
+  let s_len = half + 1
+  let sa_off = sp
+  let sb_off = sa_off + s_len
+  let z1_off = sb_off + s_len
+  let next_sp = z1_off + (s_len << 1)
+
+  let carry = false
+  for i in 0 .. half:
+    let av = if i < a0l then ws[aoff + i] else 0u64
+    let bv = if i < a1l then ws[aoff + half + i] else 0u64
+    let (sum, next) = U64.add_with_carry av bv carry
+    ws[sa_off + i] := sum
+    carry := next
+  ws[sa_off + half] := if carry then 1u64 else 0u64
+
+  carry := false
+  for i in 0 .. half:
+    let av = if i < b0l then ws[boff + i] else 0u64
+    let bv = if i < b1l then ws[boff + half + i] else 0u64
+    let (sum, next) = U64.add_with_carry av bv carry
+    ws[sb_off + i] := sum
+    carry := next
+  ws[sb_off + half] := if carry then 1u64 else 0u64
+
+  let sal = ws_trim_len ws sa_off s_len
+  let sbl = ws_trim_len ws sb_off s_len
+  let z1_len = sal + sbl
+
+  ws := ws_mul_kara self sa_off sal sb_off sbl z1_off next_sp
+
+  let z0_len = a0l + b0l
+  ws := ws_mul_kara self aoff a0l boff b0l doff next_sp
+  for i in z0_len .. (half << 1):
+    ws[doff + i] := 0u64
+
+  let z2_off = doff + (half << 1)
+  let z2_len = a1l + b1l
+  if a1l > 0 and b1l > 0:
+    ws := ws_mul_kara self (aoff + half) a1l (boff + half) b1l z2_off next_sp
+  else:
+    for i in 0 .. z2_len:
+      ws[z2_off + i] := 0u64
+  for i in ((half << 1) + z2_len) .. dlen:
+    ws[doff + i] := 0u64
+
+  // z1 -= z0
+  let borrow: U64 = 0u64
+  for i in 0 .. z1_len:
+    let av = ws[z1_off + i]
+    let bv = if i < z0_len then ws[doff + i] else 0u64
+    let d1 = av - bv
+    let b1: U64 = if av < bv then 1u64 else 0u64
+    let d2 = d1 - borrow
+    let b2: U64 = if d1 < borrow then 1u64 else 0u64
+    ws[z1_off + i] := d2
+    borrow := b1 + b2
+
+  // z1 -= z2
+  if a1l > 0 and b1l > 0:
+    borrow := 0u64
+    for i in 0 .. z1_len:
+      let av = ws[z1_off + i]
+      let bv = if i < z2_len then ws[z2_off + i] else 0u64
+      let d1 = av - bv
+      let b1: U64 = if av < bv then 1u64 else 0u64
+      let d2 = d1 - borrow
+      let b2: U64 = if d1 < borrow then 1u64 else 0u64
+      ws[z1_off + i] := d2
+      borrow := b1 + b2
+
+  // doff[half ..] += z1
+  let z1_trim = ws_trim_len ws z1_off z1_len
+  let dst = doff + half
+  carry := false
+  for i in 0 .. z1_trim:
+    let (sum, next) = U64.add_with_carry ws[dst + i] ws[z1_off + i] carry
+    ws[dst + i] := sum
+    carry := next
+  let idx = dst + z1_trim
+  for ever:
+    if not carry or idx >= doff + dlen:
+      break
+    let (sum, next) = U64.add_with_carry ws[idx] 0u64 carry
+    ws[idx] := sum
+    carry := next
+    idx := self + 1
+  return ws
+
+private func mul_karatsuba (al: #[U64]) -> (bl: #[U64]): #[U64] =>
+  let na = al.length
+  let nb = bl.length
+  let maxl = if na > nb then na else nb
+  let dlen = na + nb
+  let ws_len = (dlen << 1) + maxl * 8 + 128
+  let ws = @array.fill ws_len 0u64
+  for i in 0 .. na:
+    ws[i] := al[i]
+  for i in 0 .. nb:
+    ws[na + i] := bl[i]
+  ws := ws_mul_kara self 0 na na nb dlen (dlen << 1)
+  let rlen = ws_trim_len ws dlen dlen
+  let out = @array.fill rlen 0u64
+  for i in 0 .. rlen:
+    out[i] := ws[dlen + i]
+  return out
+
+// --- Exact 2-prime 60-bit Fused Radix-4 Harvey/Shoup NTT ---
+
+private func ntt_mul_mod (a: U64) -> (b: U64) -> (p: U64) -> (mu: U64): U64 =>
+  let (lo, hi) = U64.mul_wide a b
+  let top = (hi << 5u64) | (lo >> 59u64)
+  let (_, q) = U64.mul_wide top mu
+  let r = lo - q * p
+  let p2 = p << 1u64
+  return if r >= p2 then r - p2 else r
+
+private func ntt_pow_mod (base: U64) -> (exp: U64) -> (p: U64) -> (mu: U64): U64 =>
+  let res: U64 = 1u64
+  let b = base
+  let e = exp
+  for ever:
+    if e == 0u64:
+      return if res >= p then res - p else res
+    if (e & 1u64) != 0u64:
+      res := ntt_mul_mod self b p mu
+    e := self >> 1u64
+    if e != 0u64:
+      b := ntt_mul_mod self self p mu
+
+// Exact floor(w * 2^64 / p) for w < p < 2^60 using K = floor(2^124 / p) - 2^64.
+private func ntt_shoup (w: U64) -> (p: U64) -> (k: U64): U64 =>
+  let w4 = w << 4u64
+  let (_, hi) = U64.mul_wide w4 k
+  let q = w4 + hi
+  let r = 0u64 - q * p
+  return if r >= p then q + 1u64 else q
+
+// Build flat radix-2 forward and inverse twiddle tables (size n each) using
+// 1-mul Shoup quotient and W^{-j} = P - W^{half - j} negation.
+private func ntt_build_roots (n: U32) -> (p: U64) -> (mu: U64) -> (k: U64): (#[U64], #[U64], #[U64], #[U64]) =>
+  let half = n >> 1
+  let rw = @array.fill n 0u64
+  let rws = @array.fill n 0u64
+  let irw = @array.fill n 0u64
+  let irws = @array.fill n 0u64
+  let step = ntt_pow_mod NTT_G ((p - 1u64) / n.to_u64) p mu
+  let step_s = ntt_shoup step p k
+  let w: U64 = 1u64
+  for j in 0 .. half:
+    rw[half + j] := w
+    rws[half + j] := ntt_shoup w p k
+    let (_, q) = U64.mul_wide w step_s
+    let nw = w * step - q * p
+    w := if nw >= p then nw - p else nw
+  irw[half] := 1u64
+  irws[half] := rws[half]
+  for j in 1 .. half:
+    let src = half + half - j
+    irw[half + j] := p - rw[src]
+    irws[half + j] := 0xffff_ffff_ffff_ffffu64 - rws[src]
+  let m = half >> 1
+  for ever:
+    if m == 0:
+      break
+    let src = m << 1
+    for j in 0 .. m:
+      let s = src + (j << 1)
+      rw[m + j] := rw[s]
+      rws[m + j] := rws[s]
+      irw[m + j] := irw[s]
+      irws[m + j] := irws[s]
+    m := self >> 1
+  return (rw, rws, irw, irws)
+
+// Fused 2-stage Radix-4 DIF NTT (no bit-reversal, pure stride-1 indexing so
+// every array access in the hot butterfly loop is bounds-check-free).
+private func ntt_dif (a: own #[U64]) -> (n: U32) -> (p: U64) -> (rw: #[U64]) -> (rws: #[U64]): #[U64] =>
+  let p2 = p << 1u64
+  let m = n
+  for ever:
+    if m < 8:
+      break
+    let q = m >> 2
+    let q2 = q << 1
+    let q3 = q + q2
+    let k: U32 = 0
+    for ever:
+      if k >= n:
+        break
+      let k0 = k
+      let k1 = k + q
+      let k2 = k + q2
+      let k3 = k + q3
+      for j in 0 .. q:
+        let x0 = a[k0 + j]
+        let x1 = a[k1 + j]
+        let x2 = a[k2 + j]
+        let x3 = a[k3 + j]
+        let a0_raw = x0 + x2
+        let a0 = if a0_raw >= p2 then a0_raw - p2 else a0_raw
+        let d02 = x0 + p2 - x2
+        let w1l = rw[q2 + j]
+        let w1ls = rws[q2 + j]
+        let (_, q_1l) = U64.mul_wide d02 w1ls
+        let a2 = d02 * w1l - q_1l * p
+
+        let a1_raw = x1 + x3
+        let a1 = if a1_raw >= p2 then a1_raw - p2 else a1_raw
+        let d13 = x1 + p2 - x3
+        let w1h = rw[q3 + j]
+        let w1hs = rws[q3 + j]
+        let (_, q_1h) = U64.mul_wide d13 w1hs
+        let a3 = d13 * w1h - q_1h * p
+
+        let w2 = rw[q + j]
+        let w2s = rws[q + j]
+        let s0 = a0 + a1
+        a[k0 + j] := if s0 >= p2 then s0 - p2 else s0
+        let d01 = a0 + p2 - a1
+        let (_, q_2a) = U64.mul_wide d01 w2s
+        a[k1 + j] := d01 * w2 - q_2a * p
+
+        let s2 = a2 + a3
+        a[k2 + j] := if s2 >= p2 then s2 - p2 else s2
+        let d23 = a2 + p2 - a3
+        let (_, q_2b) = U64.mul_wide d23 w2s
+        a[k3 + j] := d23 * w2 - q_2b * p
+      k := self + m
+    m := self >> 2
+  if m == 4:
+    let w1h = rw[3]
+    let w1hs = rws[3]
+    let k: U32 = 0
+    for ever:
+      if k >= n:
+        break
+      let x0 = a[k]
+      let x1 = a[k + 1]
+      let x2 = a[k + 2]
+      let x3 = a[k + 3]
+      let a0_raw = x0 + x2
+      let a0 = if a0_raw >= p2 then a0_raw - p2 else a0_raw
+      let a2_raw = x0 + p2 - x2
+      let a2 = if a2_raw >= p2 then a2_raw - p2 else a2_raw
+      let a1_raw = x1 + x3
+      let a1 = if a1_raw >= p2 then a1_raw - p2 else a1_raw
+      let d13 = x1 + p2 - x3
+      let (_, q_im) = U64.mul_wide d13 w1hs
+      let a3 = d13 * w1h - q_im * p
+      let s0 = a0 + a1
+      a[k] := if s0 >= p2 then s0 - p2 else s0
+      let d0 = a0 + p2 - a1
+      a[k + 1] := if d0 >= p2 then d0 - p2 else d0
+      let s2 = a2 + a3
+      a[k + 2] := if s2 >= p2 then s2 - p2 else s2
+      let d2 = a2 + p2 - a3
+      a[k + 3] := if d2 >= p2 then d2 - p2 else d2
+      k := self + 4
+  else:
+    if m == 2:
+      let k: U32 = 0
+      for ever:
+        if k >= n:
+          break
+        let u = a[k]
+        let v = a[k + 1]
+        let s = u + v
+        a[k] := if s >= p2 then s - p2 else s
+        let d = u + p2 - v
+        a[k + 1] := if d >= p2 then d - p2 else d
+        k := self + 2
+  return a
+
+// Fused 2-stage Radix-4 DIT inverse NTT (exact transpose of ntt_dif),
+// scaling by precomputed `inv_n = n^{-1} mod p` and `inv_n_s = floor(inv_n * 2^64 / p)`.
+private func ntt_idit_scaled (a: own #[U64]) -> (n: U32) -> (p: U64) -> (inv_n: U64) -> (inv_n_s: U64) -> (irw: #[U64]) -> (irws: #[U64]): #[U64] =>
+  let p2 = p << 1u64
+  let bits = 63 - word.leading_zeros n.to_u64
+  let m: U32 = 4
+  if (bits & 1) != 0:
+    let k: U32 = 0
+    for ever:
+      if k >= n:
+        break
+      let u = a[k]
+      let v = a[k + 1]
+      a[k] := u + v
+      a[k + 1] := u + p2 - v
+      k := self + 2
+    m := 8
+  else:
+    let iw1h = irw[3]
+    let iw1hs = irws[3]
+    let k: U32 = 0
+    for ever:
+      if k >= n:
+        break
+      let y0 = a[k]
+      let y1 = a[k + 1]
+      let y2 = a[k + 2]
+      let y3 = a[k + 3]
+      let b0_raw = y0 + y1
+      let b0 = if b0_raw >= p2 then b0_raw - p2 else b0_raw
+      let b1_raw = y0 + p2 - y1
+      let b1 = if b1_raw >= p2 then b1_raw - p2 else b1_raw
+      let b2_raw = y2 + y3
+      let b2 = if b2_raw >= p2 then b2_raw - p2 else b2_raw
+      let d23 = y2 + p2 - y3
+      let (_, q_im) = U64.mul_wide d23 iw1hs
+      let b3 = d23 * iw1h - q_im * p
+      a[k] := b0 + b2
+      a[k + 2] := b0 + p2 - b2
+      a[k + 1] := b1 + b3
+      a[k + 3] := b1 + p2 - b3
+      k := self + 4
+    m := 16
+  for ever:
+    if m > n:
+      break
+    let q = m >> 2
+    let q2 = q << 1
+    let q3 = q + q2
+    let k: U32 = 0
+    for ever:
+      if k >= n:
+        break
+      let k0 = k
+      let k1 = k + q
+      let k2 = k + q2
+      let k3 = k + q3
+      for j in 0 .. q:
+        let iw2 = irw[q + j]
+        let iw2s = irws[q + j]
+        let y0_raw = a[k0 + j]
+        let y0 = if y0_raw >= p2 then y0_raw - p2 else y0_raw
+        let a1 = a[k1 + j]
+        let (_, q_2a) = U64.mul_wide a1 iw2s
+        let y1 = a1 * iw2 - q_2a * p
+        let y2_raw = a[k2 + j]
+        let y2 = if y2_raw >= p2 then y2_raw - p2 else y2_raw
+        let a3 = a[k3 + j]
+        let (_, q_2b) = U64.mul_wide a3 iw2s
+        let y3 = a3 * iw2 - q_2b * p
+
+        let b0_raw = y0 + y1
+        let b0 = if b0_raw >= p2 then b0_raw - p2 else b0_raw
+        let b1_raw = y0 + p2 - y1
+        let b1 = if b1_raw >= p2 then b1_raw - p2 else b1_raw
+        let s23 = y2 + y3
+        let iw1l = irw[q2 + j]
+        let iw1ls = irws[q2 + j]
+        let (_, q_1l) = U64.mul_wide s23 iw1ls
+        let b2 = s23 * iw1l - q_1l * p
+        let d23 = y2 + p2 - y3
+        let iw1h = irw[q3 + j]
+        let iw1hs = irws[q3 + j]
+        let (_, q_1h) = U64.mul_wide d23 iw1hs
+        let b3 = d23 * iw1h - q_1h * p
+
+        a[k0 + j] := b0 + b2
+        a[k2 + j] := b0 + p2 - b2
+        a[k1 + j] := b1 + b3
+        a[k3 + j] := b1 + p2 - b3
+      k := self + m
+    m := self << 2
+  for i in 0 .. n:
+    let v = a[i]
+    let (_, q) = U64.mul_wide v inv_n_s
+    let r = v * inv_n - q * p
+    a[i] := if r >= p then r - p else r
+  return a
+
+private func ntt_idit (a: own #[U64]) -> (n: U32) -> (p: U64) -> (mu: U64) -> (kp: U64) -> (irw: #[U64]) -> (irws: #[U64]): #[U64] =>
+  let inv_n = ntt_pow_mod n.to_u64 (p - 2u64) p mu
+  let inv_n_s = ntt_shoup inv_n p kp
+  return ntt_idit_scaled a n p inv_n inv_n_s irw irws
+
+private func ntt_pointwise_mul (a: own #[U64]) -> (b: #[U64]) -> (n: U32) -> (p: U64) -> (mu: U64): #[U64] =>
+  let p2 = p << 1u64
+  for i in 0 .. n:
+    let (lo, hi) = U64.mul_wide a[i] b[i]
+    let top = (hi << 5u64) | (lo >> 59u64)
+    let (_, q) = U64.mul_wide top mu
+    let r = lo - q * p
+    a[i] := if r >= p2 then r - p2 else r
+  return a
+
+private func ntt_pointwise_sqr (a: own #[U64]) -> (n: U32) -> (p: U64) -> (mu: U64): #[U64] =>
+  let p2 = p << 1u64
+  for i in 0 .. n:
+    let v = a[i]
+    let (lo, hi) = U64.mul_wide v v
+    let top = (hi << 5u64) | (lo >> 59u64)
+    let (_, q) = U64.mul_wide top mu
+    let r = lo - q * p
+    a[i] := if r >= p2 then r - p2 else r
+  return a
+
+// Unpack base-2^64 `src` into 48-bit limbs inside a zero-padded length-`n` buffer.
+private func pack48 (src: #[U64]) -> (n: U32): #[U64] =>
+  let out = @array.fill n 0u64
+  let len = src.length
+  let i: U32 = 0
+  let o: U32 = 0
+  for ever:
+    if i + 3 > len:
+      break
+    let u0 = src[i]
+    let u1 = src[i + 1]
+    let u2 = src[i + 2]
+    out[o] := u0 & MASK48
+    out[o + 1] := (u0 >> 48u64) | ((u1 & 0xffff_ffffu64) << 16u64)
+    out[o + 2] := (u1 >> 32u64) | ((u2 & 0xffffu64) << 32u64)
+    out[o + 3] := u2 >> 16u64
+    i := self + 3
+    o := self + 4
+  let rem = len - i
+  if rem == 1:
+    let u0 = src[i]
+    out[o] := u0 & MASK48
+    out[o + 1] := u0 >> 48u64
+  else:
+    if rem == 2:
+      let u0 = src[i]
+      let u1 = src[i + 1]
+      out[o] := u0 & MASK48
+      out[o + 1] := (u0 >> 48u64) | ((u1 & 0xffff_ffffu64) << 16u64)
+      out[o + 2] := u1 >> 32u64
+  return out
+
+// Reconstruct exact base-2^64 limbs from 2-prime NTT residues c1 (mod P1) and c2 (mod P2).
+private func crt_unpack64 (c1: #[U64]) -> (c2: #[U64]) -> (conv_len: U32) -> (out_cap: U32): #[U64] =>
+  let out = @array.fill out_cap 0u64
+  let carry_lo: U64 = 0u64
+  let carry_hi: U64 = 0u64
+  let acc: U64 = 0u64
+  let w: U32 = 0
+  let phase: U32 = 0
+  let limit = if conv_len < c1.length then (if conv_len < c2.length then conv_len else c2.length) else (if c1.length < c2.length then c1.length else c2.length)
+  let i: U32 = 0
+  for ever:
+    if i + 4 > limit or w + 3 > out_cap:
+      break
+    let r1_0 = c1[i]
+    let diff0 = c2[i] + NTT_P2 - r1_0
+    let (_, qk0) = U64.mul_wide diff0 NTT_INV_P1_SHOUP
+    let k0_0 = diff0 * NTT_INV_P1 - qk0 * NTT_P2
+    let k0 = if k0_0 >= NTT_P2 then k0_0 - NTT_P2 else k0_0
+    let (p0_lo, p0_hi) = U64.mul_wide k0 NTT_P1
+    let (x0_lo, cx0) = U64.add_with_carry p0_lo r1_0 false
+    let (x0_hi, _) = U64.add_with_carry p0_hi 0u64 cx0
+    let (s0_lo, cs0) = U64.add_with_carry carry_lo x0_lo false
+    let (s0_hi, _) = U64.add_with_carry carry_hi x0_hi cs0
+    let d0 = s0_lo & MASK48
+    carry_lo := (s0_lo >> 48u64) | (s0_hi << 16u64)
+    carry_hi := s0_hi >> 48u64
+
+    let r1_1 = c1[i + 1]
+    let diff1 = c2[i + 1] + NTT_P2 - r1_1
+    let (_, qk1) = U64.mul_wide diff1 NTT_INV_P1_SHOUP
+    let k1_0 = diff1 * NTT_INV_P1 - qk1 * NTT_P2
+    let k1 = if k1_0 >= NTT_P2 then k1_0 - NTT_P2 else k1_0
+    let (p1_lo, p1_hi) = U64.mul_wide k1 NTT_P1
+    let (x1_lo, cx1) = U64.add_with_carry p1_lo r1_1 false
+    let (x1_hi, _) = U64.add_with_carry p1_hi 0u64 cx1
+    let (s1_lo, cs1) = U64.add_with_carry carry_lo x1_lo false
+    let (s1_hi, _) = U64.add_with_carry carry_hi x1_hi cs1
+    let d1 = s1_lo & MASK48
+    carry_lo := (s1_lo >> 48u64) | (s1_hi << 16u64)
+    carry_hi := s1_hi >> 48u64
+
+    let r1_2 = c1[i + 2]
+    let diff2 = c2[i + 2] + NTT_P2 - r1_2
+    let (_, qk2) = U64.mul_wide diff2 NTT_INV_P1_SHOUP
+    let k2_0 = diff2 * NTT_INV_P1 - qk2 * NTT_P2
+    let k2 = if k2_0 >= NTT_P2 then k2_0 - NTT_P2 else k2_0
+    let (p2_lo, p2_hi) = U64.mul_wide k2 NTT_P1
+    let (x2_lo, cx2) = U64.add_with_carry p2_lo r1_2 false
+    let (x2_hi, _) = U64.add_with_carry p2_hi 0u64 cx2
+    let (s2_lo, cs2) = U64.add_with_carry carry_lo x2_lo false
+    let (s2_hi, _) = U64.add_with_carry carry_hi x2_hi cs2
+    let d2 = s2_lo & MASK48
+    carry_lo := (s2_lo >> 48u64) | (s2_hi << 16u64)
+    carry_hi := s2_hi >> 48u64
+
+    let r1_3 = c1[i + 3]
+    let diff3 = c2[i + 3] + NTT_P2 - r1_3
+    let (_, qk3) = U64.mul_wide diff3 NTT_INV_P1_SHOUP
+    let k3_0 = diff3 * NTT_INV_P1 - qk3 * NTT_P2
+    let k3 = if k3_0 >= NTT_P2 then k3_0 - NTT_P2 else k3_0
+    let (p3_lo, p3_hi) = U64.mul_wide k3 NTT_P1
+    let (x3_lo, cx3) = U64.add_with_carry p3_lo r1_3 false
+    let (x3_hi, _) = U64.add_with_carry p3_hi 0u64 cx3
+    let (s3_lo, cs3) = U64.add_with_carry carry_lo x3_lo false
+    let (s3_hi, _) = U64.add_with_carry carry_hi x3_hi cs3
+    let d3 = s3_lo & MASK48
+    carry_lo := (s3_lo >> 48u64) | (s3_hi << 16u64)
+    carry_hi := s3_hi >> 48u64
+
+    out[w] := d0 | (d1 << 48u64)
+    out[w + 1] := (d1 >> 16u64) | (d2 << 32u64)
+    out[w + 2] := (d2 >> 32u64) | (d3 << 16u64)
+    w := self + 3
+    i := self + 4
+
+  for j in i .. limit:
+    let r1 = c1[j]
+    let r2 = c2[j]
+    let diff = r2 + NTT_P2 - r1
+    let (_, qk) = U64.mul_wide diff NTT_INV_P1_SHOUP
+    let k0 = diff * NTT_INV_P1 - qk * NTT_P2
+    let k = if k0 >= NTT_P2 then k0 - NTT_P2 else k0
+    let (p_lo, p_hi) = U64.mul_wide k NTT_P1
+    let (x_lo, cx) = U64.add_with_carry p_lo r1 false
+    let (x_hi, _) = U64.add_with_carry p_hi 0u64 cx
+    let (s_lo, cs) = U64.add_with_carry carry_lo x_lo false
+    let (s_hi, _) = U64.add_with_carry carry_hi x_hi cs
+    let d = s_lo & MASK48
+    carry_lo := (s_lo >> 48u64) | (s_hi << 16u64)
+    carry_hi := s_hi >> 48u64
+    if phase == 0:
+      acc := d
+      phase := 1
+    else:
+      if phase == 1:
+        if w < out_cap:
+          out[w] := acc | (d << 48u64)
+        w := self + 1
+        acc := d >> 16u64
+        phase := 2
+      else:
+        if phase == 2:
+          if w < out_cap:
+            out[w] := acc | (d << 32u64)
+          w := self + 1
+          acc := d >> 32u64
+          phase := 3
+        else:
+          if w < out_cap:
+            out[w] := acc | (d << 16u64)
+          w := self + 1
+          acc := 0u64
+          phase := 0
+  for ever:
+    if carry_lo == 0u64 and carry_hi == 0u64:
+      break
+    let d = carry_lo & MASK48
+    carry_lo := (self >> 48u64) | (carry_hi << 16u64)
+    carry_hi := self >> 48u64
+    if phase == 0:
+      acc := d
+      phase := 1
+    else:
+      if phase == 1:
+        if w < out_cap:
+          out[w] := acc | (d << 48u64)
+        w := self + 1
+        acc := d >> 16u64
+        phase := 2
+      else:
+        if phase == 2:
+          if w < out_cap:
+            out[w] := acc | (d << 32u64)
+          w := self + 1
+          acc := d >> 32u64
+          phase := 3
+        else:
+          if w < out_cap:
+            out[w] := acc | (d << 16u64)
+          w := self + 1
+          acc := 0u64
+          phase := 0
+  if phase != 0 and acc != 0u64 and w < out_cap:
+    out[w] := acc
+  return trim_limbs out
+
+// Cyclic CRT reconstruction modulo 2^(48*n) - 1 (where n >= 4 is a power of 2,
+// so 48*n = 64*words with words = 3*(n/4)). Returns a fixed-length `words` array.
+private func crt_unpack64_mod (c1: #[U64]) -> (c2: #[U64]) -> (n: U32): #[U64] =>
+  let words = (n >> 2) * 3
+  let out = @array.fill words 0u64
+  let carry_lo: U64 = 0u64
+  let carry_hi: U64 = 0u64
+  let w: U32 = 0
+  let i: U32 = 0
+  for ever:
+    if i + 4 > n or w + 3 > words:
+      break
+    let r1_0 = c1[i]
+    let diff0 = c2[i] + NTT_P2 - r1_0
+    let (_, qk0) = U64.mul_wide diff0 NTT_INV_P1_SHOUP
+    let k0_0 = diff0 * NTT_INV_P1 - qk0 * NTT_P2
+    let k0 = if k0_0 >= NTT_P2 then k0_0 - NTT_P2 else k0_0
+    let (p0_lo, p0_hi) = U64.mul_wide k0 NTT_P1
+    let (x0_lo, cx0) = U64.add_with_carry p0_lo r1_0 false
+    let (x0_hi, _) = U64.add_with_carry p0_hi 0u64 cx0
+    let (s0_lo, cs0) = U64.add_with_carry carry_lo x0_lo false
+    let (s0_hi, _) = U64.add_with_carry carry_hi x0_hi cs0
+    let d0 = s0_lo & MASK48
+    carry_lo := (s0_lo >> 48u64) | (s0_hi << 16u64)
+    carry_hi := s0_hi >> 48u64
+
+    let r1_1 = c1[i + 1]
+    let diff1 = c2[i + 1] + NTT_P2 - r1_1
+    let (_, qk1) = U64.mul_wide diff1 NTT_INV_P1_SHOUP
+    let k1_0 = diff1 * NTT_INV_P1 - qk1 * NTT_P2
+    let k1 = if k1_0 >= NTT_P2 then k1_0 - NTT_P2 else k1_0
+    let (p1_lo, p1_hi) = U64.mul_wide k1 NTT_P1
+    let (x1_lo, cx1) = U64.add_with_carry p1_lo r1_1 false
+    let (x1_hi, _) = U64.add_with_carry p1_hi 0u64 cx1
+    let (s1_lo, cs1) = U64.add_with_carry carry_lo x1_lo false
+    let (s1_hi, _) = U64.add_with_carry carry_hi x1_hi cs1
+    let d1 = s1_lo & MASK48
+    carry_lo := (s1_lo >> 48u64) | (s1_hi << 16u64)
+    carry_hi := s1_hi >> 48u64
+
+    let r1_2 = c1[i + 2]
+    let diff2 = c2[i + 2] + NTT_P2 - r1_2
+    let (_, qk2) = U64.mul_wide diff2 NTT_INV_P1_SHOUP
+    let k2_0 = diff2 * NTT_INV_P1 - qk2 * NTT_P2
+    let k2 = if k2_0 >= NTT_P2 then k2_0 - NTT_P2 else k2_0
+    let (p2_lo, p2_hi) = U64.mul_wide k2 NTT_P1
+    let (x2_lo, cx2) = U64.add_with_carry p2_lo r1_2 false
+    let (x2_hi, _) = U64.add_with_carry p2_hi 0u64 cx2
+    let (s2_lo, cs2) = U64.add_with_carry carry_lo x2_lo false
+    let (s2_hi, _) = U64.add_with_carry carry_hi x2_hi cs2
+    let d2 = s2_lo & MASK48
+    carry_lo := (s2_lo >> 48u64) | (s2_hi << 16u64)
+    carry_hi := s2_hi >> 48u64
+
+    let r1_3 = c1[i + 3]
+    let diff3 = c2[i + 3] + NTT_P2 - r1_3
+    let (_, qk3) = U64.mul_wide diff3 NTT_INV_P1_SHOUP
+    let k3_0 = diff3 * NTT_INV_P1 - qk3 * NTT_P2
+    let k3 = if k3_0 >= NTT_P2 then k3_0 - NTT_P2 else k3_0
+    let (p3_lo, p3_hi) = U64.mul_wide k3 NTT_P1
+    let (x3_lo, cx3) = U64.add_with_carry p3_lo r1_3 false
+    let (x3_hi, _) = U64.add_with_carry p3_hi 0u64 cx3
+    let (s3_lo, cs3) = U64.add_with_carry carry_lo x3_lo false
+    let (s3_hi, _) = U64.add_with_carry carry_hi x3_hi cs3
+    let d3 = s3_lo & MASK48
+    carry_lo := (s3_lo >> 48u64) | (s3_hi << 16u64)
+    carry_hi := s3_hi >> 48u64
+
+    out[w] := d0 | (d1 << 48u64)
+    out[w + 1] := (d1 >> 16u64) | (d2 << 32u64)
+    out[w + 2] := (d2 >> 32u64) | (d3 << 16u64)
+    w := self + 3
+    i := self + 4
+  // Wrap overflow carry (carry_lo, carry_hi) back into out[0..] since 2^(64*words) == 1 mod (2^(64*words) - 1).
+  if carry_lo != 0u64 or carry_hi != 0u64:
+    let (s0, c0) = U64.add_with_carry out[0] carry_lo false
+    out[0] := s0
+    let (s1, c1_b) = U64.add_with_carry out[1] carry_hi c0
+    out[1] := s1
+    let carry = c1_b
+    let idx: U32 = 2
+    for ever:
+      if not carry or idx >= words:
+        break
+      let (sv, cn) = U64.add_with_carry out[idx] 0u64 carry
+      out[idx] := sv
+      carry := cn
+      idx := self + 1
+    if carry:
+      let c2_b = true
+      let k: U32 = 0
+      for ever:
+        if not c2_b or k >= words:
+          break
+        let (sv, cn) = U64.add_with_carry out[k] 0u64 c2_b
+        out[k] := sv
+        c2_b := cn
+        k := self + 1
+  return out
+
+private func ntt_size (conv_len: U32): U32 =>
+  let n: U32 = 4
+  for ever:
+    if n >= conv_len:
+      return n
+    n := self << 1
+
+private func ntt_empty_plan (): NttPlan =>
+  return $NttPlan {
+    max_n: 0,
+    rw1: #[],
+    rws1: #[],
+    irw1: #[],
+    irws1: #[],
+    inv1: #[],
+    inv1s: #[],
+    rw2: #[],
+    rws2: #[],
+    irw2: #[],
+    irws2: #[],
+    inv2: #[],
+    inv2s: #[],
+  }
+
+// Precompute reusable 2-prime NTT twiddle tables for products up to `max_product_bits` bits.
+func ntt_plan (max_product_bits: U32): NttPlan =>
+  let max48 = (max_product_bits + 47) / 48 + 2
+  let n = ntt_size max48
+  let capped = if n > NTT_MAX_N then NTT_MAX_N else n
+  let (rw1, rws1, irw1, irws1) = ntt_build_roots capped NTT_P1 NTT_MU1 NTT_K1
+  let (rw2, rws2, irw2, irws2) = ntt_build_roots capped NTT_P2 NTT_MU2 NTT_K2
+  let inv1 = @array.fill 25 0u64
+  let inv1s = @array.fill 25 0u64
+  let inv2 = @array.fill 25 0u64
+  let inv2s = @array.fill 25 0u64
+  let inv2_p1 = (NTT_P1 + 1u64) >> 1u64
+  let inv2_p2 = (NTT_P2 + 1u64) >> 1u64
+  let c1: U64 = 1u64
+  let c2: U64 = 1u64
+  for k in 0 .. 25:
+    inv1[k] := c1
+    inv1s[k] := ntt_shoup c1 NTT_P1 NTT_K1
+    inv2[k] := c2
+    inv2s[k] := ntt_shoup c2 NTT_P2 NTT_K2
+    let n1 = ntt_mul_mod c1 inv2_p1 NTT_P1 NTT_MU1
+    c1 := if n1 >= NTT_P1 then n1 - NTT_P1 else n1
+    let n2 = ntt_mul_mod c2 inv2_p2 NTT_P2 NTT_MU2
+    c2 := if n2 >= NTT_P2 then n2 - NTT_P2 else n2
+  return $NttPlan { max_n: capped, rw1, rws1, irw1, irws1, inv1, inv1s, rw2, rws2, irw2, irws2, inv2, inv2s }
+
+private func mul_ntt_p (plan: NttPlan) -> (al: #[U64]) -> (bl: #[U64]): #[U64] =>
+  let a48 = (al.length * 4 + 2) / 3
+  let b48 = (bl.length * 4 + 2) / 3
+  let conv_len = a48 + b48 - 1
+  let n = ntt_size conv_len
+  if n > NTT_MAX_N:
+    return mul_karatsuba al bl
+  let pa = pack48 al n
+  let pb = pack48 bl n
+  let $NttPlan { max_n, rw1, rws1, irw1, irws1, inv1, inv1s, rw2, rws2, irw2, irws2, inv2, inv2s } = plan
+  if n <= max_n:
+    let lg = 63 - word.leading_zeros n.to_u64
+    let fa1 = ntt_dif pa.copy n NTT_P1 rw1 rws1
+    let fb1 = ntt_dif pb.copy n NTT_P1 rw1 rws1
+    let c1 = ntt_idit_scaled (ntt_pointwise_mul fa1 fb1 n NTT_P1 NTT_MU1) n NTT_P1 inv1[lg] inv1s[lg] irw1 irws1
+    let fa2 = ntt_dif pa n NTT_P2 rw2 rws2
+    let fb2 = ntt_dif pb n NTT_P2 rw2 rws2
+    let c2 = ntt_idit_scaled (ntt_pointwise_mul fa2 fb2 n NTT_P2 NTT_MU2) n NTT_P2 inv2[lg] inv2s[lg] irw2 irws2
+    return crt_unpack64 c1 c2 conv_len (al.length + bl.length)
+  let (trw1, trws1, tirw1, tirws1) = ntt_build_roots n NTT_P1 NTT_MU1 NTT_K1
+  let fa1 = ntt_dif pa.copy n NTT_P1 trw1 trws1
+  let fb1 = ntt_dif pb.copy n NTT_P1 trw1 trws1
+  let c1 = ntt_idit (ntt_pointwise_mul fa1 fb1 n NTT_P1 NTT_MU1) n NTT_P1 NTT_MU1 NTT_K1 tirw1 tirws1
+  let (trw2, trws2, tirw2, tirws2) = ntt_build_roots n NTT_P2 NTT_MU2 NTT_K2
+  let fa2 = ntt_dif pa n NTT_P2 trw2 trws2
+  let fb2 = ntt_dif pb n NTT_P2 trw2 trws2
+  let c2 = ntt_idit (ntt_pointwise_mul fa2 fb2 n NTT_P2 NTT_MU2) n NTT_P2 NTT_MU2 NTT_K2 tirw2 tirws2
+  return crt_unpack64 c1 c2 conv_len (al.length + bl.length)
+
+// Cyclic product of `al` and `bl` modulo 2^(48*n) - 1 using a length-`n` NTT.
+private func mul_ntt_mod_p (plan: NttPlan) -> (al: #[U64]) -> (bl: #[U64]) -> (n: U32): #[U64] =>
+  let pa = pack48 al n
+  let pb = pack48 bl n
+  let $NttPlan { max_n, rw1, rws1, irw1, irws1, inv1, inv1s, rw2, rws2, irw2, irws2, inv2, inv2s } = plan
+  if n <= max_n:
+    let lg = 63 - word.leading_zeros n.to_u64
+    let fa1 = ntt_dif pa.copy n NTT_P1 rw1 rws1
+    let fb1 = ntt_dif pb.copy n NTT_P1 rw1 rws1
+    let c1 = ntt_idit_scaled (ntt_pointwise_mul fa1 fb1 n NTT_P1 NTT_MU1) n NTT_P1 inv1[lg] inv1s[lg] irw1 irws1
+    let fa2 = ntt_dif pa n NTT_P2 rw2 rws2
+    let fb2 = ntt_dif pb n NTT_P2 rw2 rws2
+    let c2 = ntt_idit_scaled (ntt_pointwise_mul fa2 fb2 n NTT_P2 NTT_MU2) n NTT_P2 inv2[lg] inv2s[lg] irw2 irws2
+    return crt_unpack64_mod c1 c2 n
+  let (trw1, trws1, tirw1, tirws1) = ntt_build_roots n NTT_P1 NTT_MU1 NTT_K1
+  let fa1 = ntt_dif pa.copy n NTT_P1 trw1 trws1
+  let fb1 = ntt_dif pb.copy n NTT_P1 trw1 trws1
+  let c1 = ntt_idit (ntt_pointwise_mul fa1 fb1 n NTT_P1 NTT_MU1) n NTT_P1 NTT_MU1 NTT_K1 tirw1 tirws1
+  let (trw2, trws2, tirw2, tirws2) = ntt_build_roots n NTT_P2 NTT_MU2 NTT_K2
+  let fa2 = ntt_dif pa n NTT_P2 trw2 trws2
+  let fb2 = ntt_dif pb n NTT_P2 trw2 trws2
+  let c2 = ntt_idit (ntt_pointwise_mul fa2 fb2 n NTT_P2 NTT_MU2) n NTT_P2 NTT_MU2 NTT_K2 tirw2 tirws2
+  return crt_unpack64_mod c1 c2 n
+
+private func square_ntt_p (plan: NttPlan) -> (al: #[U64]): #[U64] =>
+  let a48 = (al.length * 4 + 2) / 3
+  let conv_len = a48 + a48 - 1
+  let n = ntt_size conv_len
+  if n > NTT_MAX_N:
+    return mul_karatsuba al al
+  let pa = pack48 al n
+  let $NttPlan { max_n, rw1, rws1, irw1, irws1, inv1, inv1s, rw2, rws2, irw2, irws2, inv2, inv2s } = plan
+  if n <= max_n:
+    let lg = 63 - word.leading_zeros n.to_u64
+    let fa1 = ntt_dif pa.copy n NTT_P1 rw1 rws1
+    let c1 = ntt_idit_scaled (ntt_pointwise_sqr fa1 n NTT_P1 NTT_MU1) n NTT_P1 inv1[lg] inv1s[lg] irw1 irws1
+    let fa2 = ntt_dif pa n NTT_P2 rw2 rws2
+    let c2 = ntt_idit_scaled (ntt_pointwise_sqr fa2 n NTT_P2 NTT_MU2) n NTT_P2 inv2[lg] inv2s[lg] irw2 irws2
+    return crt_unpack64 c1 c2 conv_len (al.length + al.length)
+  let (trw1, trws1, tirw1, tirws1) = ntt_build_roots n NTT_P1 NTT_MU1 NTT_K1
+  let fa1 = ntt_dif pa.copy n NTT_P1 trw1 trws1
+  let c1 = ntt_idit (ntt_pointwise_sqr fa1 n NTT_P1 NTT_MU1) n NTT_P1 NTT_MU1 NTT_K1 tirw1 tirws1
+  let (trw2, trws2, tirw2, tirws2) = ntt_build_roots n NTT_P2 NTT_MU2 NTT_K2
+  let fa2 = ntt_dif pa n NTT_P2 trw2 trws2
+  let c2 = ntt_idit (ntt_pointwise_sqr fa2 n NTT_P2 NTT_MU2) n NTT_P2 NTT_MU2 NTT_K2 tirw2 tirws2
+  return crt_unpack64 c1 c2 conv_len (al.length + al.length)
+
+// Compute (a * c, b * c) reusing the forward NTT of `c` and shared twiddle tables.
+private func mul_pair_ntt_p (plan: NttPlan) -> (al: #[U64]) -> (bl: #[U64]) -> (cl: #[U64]): (#[U64], #[U64]) =>
+  let a48 = (al.length * 4 + 2) / 3
+  let b48 = (bl.length * 4 + 2) / 3
+  let c48 = (cl.length * 4 + 2) / 3
+  let conv_ac = a48 + c48 - 1
+  let conv_bc = b48 + c48 - 1
+  let max_conv = if conv_ac > conv_bc then conv_ac else conv_bc
+  let n = ntt_size max_conv
+  if n > NTT_MAX_N:
+    return (mul_karatsuba al cl, mul_karatsuba bl cl)
+  let pa = pack48 al n
+  let pb = pack48 bl n
+  let pc = pack48 cl n
+  let $NttPlan { max_n, rw1, rws1, irw1, irws1, inv1, inv1s, rw2, rws2, irw2, irws2, inv2, inv2s } = plan
+  if n <= max_n:
+    let lg = 63 - word.leading_zeros n.to_u64
+    let fc1 = ntt_dif pc.copy n NTT_P1 rw1 rws1
+    let fa1 = ntt_dif pa.copy n NTT_P1 rw1 rws1
+    let ac1 = ntt_idit_scaled (ntt_pointwise_mul fa1 fc1 n NTT_P1 NTT_MU1) n NTT_P1 inv1[lg] inv1s[lg] irw1 irws1
+    let fb1 = ntt_dif pb.copy n NTT_P1 rw1 rws1
+    let bc1 = ntt_idit_scaled (ntt_pointwise_mul fb1 fc1 n NTT_P1 NTT_MU1) n NTT_P1 inv1[lg] inv1s[lg] irw1 irws1
+    let fc2 = ntt_dif pc n NTT_P2 rw2 rws2
+    let fa2 = ntt_dif pa n NTT_P2 rw2 rws2
+    let ac2 = ntt_idit_scaled (ntt_pointwise_mul fa2 fc2 n NTT_P2 NTT_MU2) n NTT_P2 inv2[lg] inv2s[lg] irw2 irws2
+    let fb2 = ntt_dif pb n NTT_P2 rw2 rws2
+    let bc2 = ntt_idit_scaled (ntt_pointwise_mul fb2 fc2 n NTT_P2 NTT_MU2) n NTT_P2 inv2[lg] inv2s[lg] irw2 irws2
+    return (crt_unpack64 ac1 ac2 conv_ac (al.length + cl.length), crt_unpack64 bc1 bc2 conv_bc (bl.length + cl.length))
+  let (trw1, trws1, tirw1, tirws1) = ntt_build_roots n NTT_P1 NTT_MU1 NTT_K1
+  let fc1 = ntt_dif pc.copy n NTT_P1 trw1 trws1
+  let fa1 = ntt_dif pa.copy n NTT_P1 trw1 trws1
+  let ac1 = ntt_idit (ntt_pointwise_mul fa1 fc1 n NTT_P1 NTT_MU1) n NTT_P1 NTT_MU1 NTT_K1 tirw1 tirws1
+  let fb1 = ntt_dif pb.copy n NTT_P1 trw1 trws1
+  let bc1 = ntt_idit (ntt_pointwise_mul fb1 fc1 n NTT_P1 NTT_MU1) n NTT_P1 NTT_MU1 NTT_K1 tirw1 tirws1
+  let (trw2, trws2, tirw2, tirws2) = ntt_build_roots n NTT_P2 NTT_MU2 NTT_K2
+  let fc2 = ntt_dif pc n NTT_P2 trw2 trws2
+  let fa2 = ntt_dif pa n NTT_P2 trw2 trws2
+  let ac2 = ntt_idit (ntt_pointwise_mul fa2 fc2 n NTT_P2 NTT_MU2) n NTT_P2 NTT_MU2 NTT_K2 tirw2 tirws2
+  let fb2 = ntt_dif pb n NTT_P2 trw2 trws2
+  let bc2 = ntt_idit (ntt_pointwise_mul fb2 fc2 n NTT_P2 NTT_MU2) n NTT_P2 NTT_MU2 NTT_K2 tirw2 tirws2
+  return (crt_unpack64 ac1 ac2 conv_ac (al.length + cl.length), crt_unpack64 bc1 bc2 conv_bc (bl.length + cl.length))
+
+private func mul_limbs_p (plan: NttPlan) -> (al: #[U64]) -> (bl: #[U64]): #[U64] =>
+  let na = al.length
+  let nb = bl.length
+  if na == 0 or nb == 0:
+    return #[]
+  if na < KARATSUBA_CUTOFF or nb < KARATSUBA_CUTOFF:
+    return mul_schoolbook al bl
+  let $NttPlan { max_n } = plan
+  let ntt_cut = if max_n > 0 then NTT_PLAN_CUTOFF else NTT_CUTOFF
+  if na >= ntt_cut and nb >= ntt_cut:
+    return mul_ntt_p plan al bl
+  return mul_karatsuba al bl
+
+private func square_limbs_p (plan: NttPlan) -> (al: #[U64]): #[U64] =>
+  let na = al.length
+  if na == 0:
+    return #[]
+  if na < KARATSUBA_CUTOFF:
+    return mul_schoolbook al al
+  let $NttPlan { max_n } = plan
+  let ntt_cut = if max_n > 0 then NTT_PLAN_CUTOFF else NTT_CUTOFF
+  if na >= ntt_cut:
+    return square_ntt_p plan al
+  return mul_karatsuba al al
+
+private func mul_limbs (al: #[U64]) -> (bl: #[U64]): #[U64] => mul_limbs_p (ntt_empty_plan ()) al bl
+
+private func square_limbs (al: #[U64]): #[U64] => square_limbs_p (ntt_empty_plan ()) al
 
 func mul (a: BigUint) -> (b: BigUint): BigUint =>
   let $BigUint { limbs: al } = a
   let $BigUint { limbs: bl } = b
-  let na = al.length
-  let nb = bl.length
-  if na == 0 or nb == 0:
-    return zero ()
-  if na < KARATSUBA_CUTOFF or nb < KARATSUBA_CUTOFF:
-    return $BigUint { limbs: mul_schoolbook al bl }
-  let half = (if na > nb then na else nb) >> 1
-  let a0 = slice_limbs al 0 half
-  let a1 = slice_limbs al half na
-  let b0 = slice_limbs bl 0 half
-  let b1 = slice_limbs bl half nb
-  let z0 = mul a0 b0
-  let z2 = mul a1 b1
-  let z1_all = mul (add a0 a1) (add b0 b1)
-  let z1 = sub (sub z1_all z2) z0
-  return add (add z0 (shl_limbs z1 half)) (shl_limbs z2 (half * 2))
+  return $BigUint { limbs: mul_limbs al bl }
+
+func mul_with_plan (plan: NttPlan) -> (a: BigUint) -> (b: BigUint): BigUint =>
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  return $BigUint { limbs: mul_limbs_p plan al bl }
+
+func square (a: BigUint): BigUint =>
+  let $BigUint { limbs: al } = a
+  return $BigUint { limbs: square_limbs al }
+
+func square_with_plan (plan: NttPlan) -> (a: BigUint): BigUint =>
+  let $BigUint { limbs: al } = a
+  return $BigUint { limbs: square_limbs_p plan al }
+
+// Compute (a * common, b * common), sharing the forward NTT of `common` for large operands.
+func mul_pair_with_plan (plan: NttPlan) -> (a: BigUint) -> (b: BigUint) -> (common: BigUint): (BigUint, BigUint) =>
+  let $BigUint { limbs: al } = a
+  let $BigUint { limbs: bl } = b
+  let $BigUint { limbs: cl } = common
+  if cl.length == 0:
+    return (zero (), zero ())
+  let $NttPlan { max_n } = plan
+  let ntt_cut = if max_n > 0 then NTT_PLAN_CUTOFF else NTT_CUTOFF
+  if al.length >= ntt_cut and bl.length >= ntt_cut and cl.length >= ntt_cut:
+    let (ac, bc) = mul_pair_ntt_p plan al bl cl
+    return ($BigUint { limbs: ac }, $BigUint { limbs: bc })
+  return ($BigUint { limbs: mul_limbs_p plan al cl }, $BigUint { limbs: mul_limbs_p plan bl cl })
+
+func mul_pair (a: BigUint) -> (b: BigUint) -> (common: BigUint): (BigUint, BigUint) =>
+  return mul_pair_with_plan (ntt_empty_plan ()) a b common
 
 func shl (x: BigUint) -> (bits: U32): BigUint =>
   let $BigUint { limbs } = x
@@ -245,7 +1270,7 @@ func shl (x: BigUint) -> (bits: U32): BigUint =>
   let word_shift = bits >> 6
   let bit_shift = bits & 63
   if bit_shift == 0:
-    return shl_limbs x word_shift
+    return $BigUint { limbs: shl_words_limbs limbs word_shift }
   let out = @array.fill (n + word_shift + 1) 0u64
   let carry: U64 = 0u64
   let rsh = (64 - bit_shift).to_u64
@@ -280,11 +1305,42 @@ func shr (x: BigUint) -> (bits: U32): BigUint =>
     out[i] := lo | hi
   return $BigUint { limbs: trim_limbs out }
 
-func div_rem_u64 (a: BigUint) -> (d: U64): (BigUint, U64) =>
-  let $BigUint { limbs: al } = a
+// Extract `count` bits starting at bit offset `skip`: (x >> skip) & ((1 << count) - 1).
+func bit_slice (x: BigUint) -> (skip: U32) -> (count: U32): BigUint =>
+  if count == 0:
+    return zero ()
+  let $BigUint { limbs } = x
+  let n = limbs.length
+  let start = skip >> 6
+  if start >= n:
+    return zero ()
+  let words = (count + 63) >> 6
+  let avail = n - start
+  let copy_words = if words < avail then words else avail
+  let out = @array.fill copy_words 0u64
+  let shift = skip & 63
+  if shift == 0:
+    for i in 0 .. copy_words:
+      out[i] := limbs[start + i]
+  else:
+    let rsh = shift.to_u64
+    let lsh = (64 - shift).to_u64
+    for i in 0 .. copy_words:
+      let j = start + i
+      let lo = limbs[j] >> rsh
+      let hi = if j + 1 < n then limbs[j + 1] << lsh else 0u64
+      out[i] := lo | hi
+  let tail = count & 63
+  if tail != 0 and copy_words == words:
+    out[words - 1] := out[words - 1] & ((1u64 << tail.to_u64) - 1u64)
+  return $BigUint { limbs: trim_limbs out }
+
+// --- Division: single-limb, Knuth Algorithm D, and Wraparound Newton Reciprocal ---
+
+private func div_rem_u64_limbs (al: #[U64]) -> (d: U64): (#[U64], U64) =>
   let na = al.length
   if na == 0:
-    return (zero (), 0u64)
+    return (#[], 0u64)
   let q = @array.fill na 0u64
   let rem: U64 = 0u64
   let by = word.divisor d
@@ -296,29 +1352,27 @@ func div_rem_u64 (a: BigUint) -> (d: U64): (BigUint, U64) =>
     let (qi, ri) = word.div_rem by rem al[i]
     q[i] := qi
     rem := ri
-  return ($BigUint { limbs: trim_limbs q }, rem)
+  return (trim_limbs q, rem)
 
-// Multi-limb Knuth Algorithm D unsigned division: returns (quotient, remainder).
-func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
-  let $BigUint { limbs: bl } = b
-  let nb = bl.length
-  if nb == 0:
-    // Trap cleanly on division by zero
-    let _ = 1u64 / 0u64
-    return (zero (), zero ())
-  let c = cmp a b
-  if c < 0i32:
-    return (zero (), clone a)
-  if c == 0i32:
-    return (one (), zero ())
-  if nb == 1:
-    let (q, r) = div_rem_u64 a bl[0]
-    return (q, from_u64 r)
-
+func div_rem_u64 (a: BigUint) -> (d: U64): (BigUint, U64) =>
   let $BigUint { limbs: al } = a
+  let (q, r) = div_rem_u64_limbs al d
+  return ($BigUint { limbs: q }, r)
+
+private func div_rem_knuth_limbs (al: #[U64]) -> (bl: #[U64]): (#[U64], #[U64]) =>
   let na = al.length
+  let nb = bl.length
+  let c = cmp_limbs al bl
+  if c < 0i32:
+    return (#[], al.copy)
+  if c == 0i32:
+    return (#[1u64], #[])
+  if nb == 1:
+    let (q, r) = div_rem_u64_limbs al bl[0]
+    let ra: #[U64] = if r == 0u64 then #[] else #[r]
+    return (q, ra)
+
   let shift = word.leading_zeros bl[nb - 1]
-  // Normalize divisor and dividend so top bit of vn[nb-1] is 1.
   let vn = @array.fill nb 0u64
   let un = @array.fill (na + 1) 0u64
   if shift == 0:
@@ -365,7 +1419,6 @@ func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
       let (qh, rh) = word.div_rem by u_hi u_lo
       qhat := qh
       rhat := rh
-    // Refine qhat using second divisor limb vn_next
     let u_next = un[j + nb - 2]
     for ever:
       if rhat_ov:
@@ -378,7 +1431,6 @@ func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
       rhat_ov := nr < rhat
       rhat := nr
 
-    // Multiply and subtract: un[j..j+nb] -= qhat * vn[0..nb]
     let borrow: U64 = 0u64
     for i in 0 .. nb:
       let (p_lo, p_hi) = U64.mul_wide qhat vn[i]
@@ -393,7 +1445,6 @@ func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
     let neg_rem = top_u < borrow
     un[j + nb] := top_u - borrow
     if neg_rem:
-      // qhat was 1 too large: add back vn
       qhat := self - 1u64
       let carry = false
       for i in 0 .. nb:
@@ -404,7 +1455,6 @@ func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
       un[j + nb] := un[j + nb] + (if carry then 1u64 else 0u64)
     q[j] := qhat
 
-  // Unnormalize remainder un[0..nb] >> shift
   let rem = @array.fill nb 0u64
   if shift == 0:
     for i in 0 .. nb:
@@ -416,7 +1466,169 @@ func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
       let lo = un[i] >> rsh
       let hi = if i + 1 < nb then un[i + 1] << lsh else 0u64
       rem[i] := lo | hi
-  return ($BigUint { limbs: trim_limbs q }, $BigUint { limbs: trim_limbs rem })
+  return (trim_limbs q, trim_limbs rem)
+
+// Compute exact (sign, |2^(64*(m+h)) - d * r0|) where sign > 0 iff 2^(64*(m+h)) > d * r0,
+// using half-size cyclic NTT mod 2^(48*N) - 1 whenever 48*N <= 64*(m+h).
+private func recip_residual_p (plan: NttPlan) -> (d: #[U64]) -> (r0: #[U64]) -> (m: U32) -> (h: U32): (I32, #[U64]) =>
+  let need48 = ((m + 3) * 4 + 2) / 3
+  let n = ntt_size need48
+  let words = (n >> 2) * 3
+  let $NttPlan { max_n } = plan
+  let ntt_cut = if max_n > 0 then NTT_PLAN_CUTOFF else NTT_CUTOFF
+  if m >= ntt_cut and r0.length >= ntt_cut and n <= NTT_MAX_N and words <= m + h:
+    let w = mul_ntt_mod_p plan d r0 n
+    let tw = (m + h) - words
+    let t_mod = @array.fill (tw + 1) 0u64
+    t_mod[tw] := 1u64
+    if (w[words - 1] >> 63u64) != 0u64:
+      // w >= 2^(64*words - 1): prod < T, diff = (~w) + T_mod
+      for i in 0 .. words:
+        w[i] := ~w[i]
+      let diff = add_limbs (trim_limbs w) t_mod
+      return (1i32, diff)
+    let w_trim = trim_limbs w
+    let c = cmp_limbs w_trim t_mod
+    if c == 0i32:
+      return (0i32, #[])
+    if c > 0i32:
+      return (-1i32, sub_limbs w_trim t_mod)
+    return (1i32, sub_limbs t_mod w_trim)
+  let prod = mul_limbs_p plan d r0
+  let target = @array.fill (m + h + 1) 0u64
+  target[m + h] := 1u64
+  let c = cmp_limbs target prod
+  if c > 0i32:
+    return (1i32, sub_limbs target prod)
+  if c < 0i32:
+    return (-1i32, sub_limbs prod target)
+  return (0i32, #[])
+
+// Compute approximate floor(2^(64 * 2 * m) / d) within +-2 where d has m limbs and d[m-1] >= 2^63.
+private func recip_limbs_p (plan: NttPlan) -> (d: #[U64]): #[U64] =>
+  let m = d.length
+  if m < NEWTON_CUTOFF:
+    let num = @array.fill (2 * m + 1) 0u64
+    num[2 * m] := 1u64
+    let (q, _) = div_rem_knuth_limbs num d
+    return q
+  let h = (m + 1) >> 1
+  let d_top = slice_limbs_raw d (m - h) m
+  let r0 = recip_limbs_p plan d_top
+  let r = shl_words_limbs r0 (m - h)
+  let (sign, delta) = recip_residual_p plan d r0 m h
+  if sign == 0i32:
+    return r
+  let keep = m - h + 3
+  let r_cut = if r.length > keep then r.length - keep else 0
+  let r_top = shr_words_limbs r r_cut
+  let d_cut = if 2 * m > r_cut + keep then (2 * m) - r_cut - keep else 0
+  let shift_back = (2 * m) - r_cut - d_cut
+  let d_sub = if d_cut >= m - h then shr_words_limbs delta (d_cut - (m - h)) else shl_words_limbs delta ((m - h) - d_cut)
+  let corr = shr_words_limbs (mul_limbs_p plan r_top d_sub) shift_back
+  if sign > 0i32:
+    return add_limbs r corr
+  return sub_limbs r corr
+
+private func recip_limbs (d: #[U64]): #[U64] => recip_limbs_p (ntt_empty_plan ()) d
+
+private func div_rem_newton_limbs (num: #[U64]) -> (den: #[U64]): (#[U64], #[U64]) =>
+  let dl = den.length
+  let s = word.leading_zeros den[dl - 1]
+  let d = shl_bits_limbs den s
+  let recip = recip_limbs d
+  let u = shl_bits_limbs num s
+  let m = d.length
+  let q: #[U64] = #[]
+  let rem = u
+  for ever:
+    if rem.length <= 2 * m:
+      break
+    let shift = rem.length - 2 * m
+    let top_u = shr_words_limbs rem (shift + m - 1)
+    let q_chunk = shr_words_limbs (mul_limbs top_u recip) (m + 1)
+    let sub_val = shl_words_limbs (mul_limbs q_chunk d) shift
+    for ever:
+      if cmp_limbs rem sub_val >= 0i32:
+        break
+      q_chunk := sub_limbs self #[1u64]
+      sub_val := sub_limbs self (shl_words_limbs d shift)
+    rem := sub_limbs self sub_val
+    q := add_limbs self (shl_words_limbs q_chunk shift)
+  if cmp_limbs rem d >= 0i32:
+    let q_lo = shr_words_limbs (mul_limbs (shr_words_limbs rem (m - 1)) recip) (m + 1)
+    let prod = mul_limbs q_lo d
+    for ever:
+      if cmp_limbs rem prod >= 0i32:
+        break
+      q_lo := sub_limbs self #[1u64]
+      prod := sub_limbs self d
+    rem := sub_limbs self prod
+    for ever:
+      if cmp_limbs rem d < 0i32:
+        break
+      q_lo := add_limbs self #[1u64]
+      rem := sub_limbs self d
+    q := add_limbs self q_lo
+  return (q, shr_bits_limbs rem s)
+
+// Multi-limb unsigned division: Knuth Algorithm D for small divisors and
+// Newton-Raphson reciprocal division for large operands.
+func div_rem (a: BigUint) -> (b: BigUint): (BigUint, BigUint) =>
+  let $BigUint { limbs: bl } = b
+  let nb = bl.length
+  if nb == 0:
+    // Trap cleanly on division by zero
+    let _ = 1u64 / 0u64
+    return (zero (), zero ())
+  let $BigUint { limbs: al } = a
+  let c = cmp_limbs al bl
+  if c < 0i32:
+    return (zero (), clone a)
+  if c == 0i32:
+    return (one (), zero ())
+  if nb == 1:
+    let (q, r) = div_rem_u64_limbs al bl[0]
+    return ($BigUint { limbs: q }, from_u64 r)
+  if nb < NEWTON_CUTOFF or al.length < nb + 16:
+    let (q, r) = div_rem_knuth_limbs al bl
+    return ($BigUint { limbs: q }, $BigUint { limbs: r })
+  let (q, r) = div_rem_newton_limbs al bl
+  return ($BigUint { limbs: q }, $BigUint { limbs: r })
+
+// Fixed-point quotient estimate: computes x such that
+// floor((num << frac_bits) / den) - 2 <= x <= floor((num << frac_bits) / den)
+// for 0 <= num < den, avoiding the remainder multiplication of exact div_rem.
+func fixed_div_with_plan (plan: NttPlan) -> (num: BigUint) -> (den: BigUint) -> (frac_bits: U32): BigUint =>
+  let $BigUint { limbs: nl } = num
+  let $BigUint { limbs: dl } = den
+  let m = dl.length
+  if m == 0:
+    let _ = 1u64 / 0u64
+    return zero ()
+  if nl.length == 0:
+    return zero ()
+  if m < NEWTON_CUTOFF or cmp_limbs nl dl >= 0i32:
+    let (q, _) = div_rem (shl num frac_bits) den
+    return q
+  let s = word.leading_zeros dl[m - 1]
+  let d = shl_bits_limbs dl s
+  let u = shl_bits_limbs nl s
+  let dm = d.length
+  let need_bits = frac_bits + 64
+  let dm_bits = dm << 6
+  let extra = if need_bits > dm_bits then ((need_bits - dm_bits + 63) >> 6) else 0
+  let d_pad = if extra > 0 then shl_words_limbs d extra else d
+  let recip = recip_limbs_p plan d_pad
+  let prod = mul_limbs_p plan u recip
+  let total_shift = ((dm + d_pad.length) << 6) - frac_bits
+  let est = shr ($BigUint { limbs: prod }) total_shift
+  // Subtract 1 ulp so est is strictly <= floor((num << frac_bits) / den)
+  // and within 2 ulps below the exact quotient.
+  return sub est (one ())
+
+func fixed_div (num: BigUint) -> (den: BigUint) -> (frac_bits: U32): BigUint =>
+  return fixed_div_with_plan (ntt_empty_plan ()) num den frac_bits
 
 func div (a: BigUint) -> (b: BigUint): BigUint =>
   let (q, _) = div_rem a b
@@ -437,7 +1649,7 @@ func pow (base: BigUint) -> (exp: U32): BigUint =>
       res := mul self b
     e := self >> 1
     if e != 0:
-      b := mul self self
+      b := square self
 
 func gcd (a: BigUint) -> (b: BigUint): BigUint =>
   let x = clone a

@@ -1,9 +1,10 @@
 // PLB nbody: 5-body solar system symplectic integration in F64.
-// Evaluate two interaction magnitudes per SIMD square root and division.
+// Keeps all 5 body positions and scaled velocities in F64x2 SIMD vectors across
+// the step loop, evaluating the 10 pairwise interactions as 5 F64x2 pairs with
+// lane shuffles and paired SIMD square roots.
 import * as simd from "std/simd"
 
 const PI_F64: F64 = 3.141592653589793f64
-const SOLAR_MASS: F64 = 39.47841760435743f64
 const DAYS_PER_YEAR: F64 = 365.24f64
 const DT: F64 = 0.01f64
 
@@ -42,9 +43,6 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
     out := self.push fdigs[i]
   out := self.push '\n'
   return out
-
-func magnitude (squared: simd.F64x2): simd.F64x2 =>
-  return simd.f64_div (simd.f64_splat DT) (simd.f64_mul squared (simd.f64_sqrt squared))
 
 func energy (bx: #[F64]) -> (by: #[F64]) -> (bz: #[F64]) -> (vx: #[F64]) -> (vy: #[F64]) -> (vz: #[F64]) -> (bm: #[F64]): F64 =>
   let e: F64 = 0.0f64
@@ -105,112 +103,165 @@ io bench (inp: #[U32]): #[U8] =>
 
   let e0 = energy #[x0, x1, x2, x3, x4] #[y0, y1, y2, y3, y4] #[z0, z1, z2, z3, z4] #[vx0, vx1, vx2, vx3, vx4] #[vy0, vy1, vy2, vy3, vy4] #[vz0, vz1, vz2, vz3, vz4] #[m0, m1, m2, m3, m4]
 
+  // Pack bodies into F64x2 vectors: s=(0,0), a=(1,2), b=(3,4).
+  // Scale velocities by DT and masses by DT*DT so each position update is one add.
+  let dt_v = simd.f64_splat DT
+  let dt2_v = simd.f64_splat (DT * DT)
+  let one_v: simd.F64x2 = (1.0f64, 1.0f64)
+  let zero_v: simd.F64x2 = (0.0f64, 0.0f64)
+
+  let xa: simd.F64x2 = (x1, x2)
+  let vxa: simd.F64x2 = simd.f64_mul (vx1, vx2) dt_v
+  let ya: simd.F64x2 = (y1, y2)
+  let vya: simd.F64x2 = simd.f64_mul (vy1, vy2) dt_v
+  let za: simd.F64x2 = (z1, z2)
+  let vza: simd.F64x2 = simd.f64_mul (vz1, vz2) dt_v
+
+  let xb: simd.F64x2 = (x3, x4)
+  let vxb: simd.F64x2 = simd.f64_mul (vx3, vx4) dt_v
+  let yb: simd.F64x2 = (y3, y4)
+  let vyb: simd.F64x2 = simd.f64_mul (vy3, vy4) dt_v
+  let zb: simd.F64x2 = (z3, z4)
+  let vzb: simd.F64x2 = simd.f64_mul (vz3, vz4) dt_v
+
+  let xs: simd.F64x2 = simd.f64_splat x0
+  let vxs: simd.F64x2 = simd.f64_mul (simd.f64_splat vx0) dt_v
+  let ys: simd.F64x2 = simd.f64_splat y0
+  let vys: simd.F64x2 = simd.f64_mul (simd.f64_splat vy0) dt_v
+  let zs: simd.F64x2 = simd.f64_splat z0
+  let vzs: simd.F64x2 = simd.f64_mul (simd.f64_splat vz0) dt_v
+
+  let mass_a: simd.F64x2 = simd.f64_mul (m1, m2) dt2_v
+  let mass_b: simd.F64x2 = simd.f64_mul (m3, m4) dt2_v
+  let mass_s: simd.F64x2 = simd.f64_mul (simd.f64_splat m0) dt2_v
+  let mass_r: simd.F64x2 = simd.f64_mul (m4, m3) dt2_v
+  let mass_u: simd.F64x2 = simd.f64_mul (m1, m3) dt2_v
+  let mass_w: simd.F64x2 = simd.f64_mul (m2, m4) dt2_v
+
   for _ in 0 .. steps:
-    let dx01 = x0 - x1
-    let dy01 = y0 - y1
-    let dz01 = z0 - z1
-    let dx02 = x0 - x2
-    let dy02 = y0 - y2
-    let dz02 = z0 - z2
-    let dx03 = x0 - x3
-    let dy03 = y0 - y3
-    let dz03 = z0 - z3
-    let dx04 = x0 - x4
-    let dy04 = y0 - y4
-    let dz04 = z0 - z4
-    let dx12 = x1 - x2
-    let dy12 = y1 - y2
-    let dz12 = z1 - z2
-    let dx13 = x1 - x3
-    let dy13 = y1 - y3
-    let dz13 = z1 - z3
-    let dx14 = x1 - x4
-    let dy14 = y1 - y4
-    let dz14 = z1 - z4
-    let dx23 = x2 - x3
-    let dy23 = y2 - y3
-    let dz23 = z2 - z3
-    let dx24 = x2 - x4
-    let dy24 = y2 - y4
-    let dz24 = z2 - z4
-    let dx34 = x3 - x4
-    let dy34 = y3 - y4
-    let dz34 = z3 - z4
+    let dvxs: simd.F64x2 = zero_v
+    let dvys: simd.F64x2 = zero_v
+    let dvzs: simd.F64x2 = zero_v
 
-    let d01 = dx01 * dx01 + dy01 * dy01 + dz01 * dz01
-    let d02 = dx02 * dx02 + dy02 * dy02 + dz02 * dz02
-    let d03 = dx03 * dx03 + dy03 * dy03 + dz03 * dz03
-    let d04 = dx04 * dx04 + dy04 * dy04 + dz04 * dz04
-    let d12 = dx12 * dx12 + dy12 * dy12 + dz12 * dz12
-    let d13 = dx13 * dx13 + dy13 * dy13 + dz13 * dz13
-    let d14 = dx14 * dx14 + dy14 * dy14 + dz14 * dz14
-    let d23 = dx23 * dx23 + dy23 * dy23 + dz23 * dz23
-    let d24 = dx24 * dx24 + dy24 * dy24 + dz24 * dz24
-    let d34 = dx34 * dx34 + dy34 * dy34 + dz34 * dz34
+    // Pairs: sa=(0-1,0-2), sb=(0-3,0-4), ab=(1-3,2-4), ar=(1-4,2-3), uw=(1-2,3-4).
+    let dxsa = simd.f64_sub xs xa
+    let dysa = simd.f64_sub ys ya
+    let dzsa = simd.f64_sub zs za
+    let sqsa = simd.f64_add (simd.f64_add (simd.f64_mul dxsa dxsa) (simd.f64_mul dysa dysa)) (simd.f64_mul dzsa dzsa)
 
-    let (mag01, mag02) = magnitude (d01, d02)
-    let (mag03, mag04) = magnitude (d03, d04)
-    let (mag12, mag13) = magnitude (d12, d13)
-    let (mag14, mag23) = magnitude (d14, d23)
-    let (mag24, mag34) = magnitude (d24, d34)
+    let dxsb = simd.f64_sub xs xb
+    let dysb = simd.f64_sub ys yb
+    let dzsb = simd.f64_sub zs zb
+    let sqsb = simd.f64_add (simd.f64_add (simd.f64_mul dxsb dxsb) (simd.f64_mul dysb dysb)) (simd.f64_mul dzsb dzsb)
 
-    let s01_b = m1 * mag01
-    let s01_a = m0 * mag01
-    let s02_b = m2 * mag02
-    let s02_a = m0 * mag02
-    let s03_b = m3 * mag03
-    let s03_a = m0 * mag03
-    let s04_b = m4 * mag04
-    let s04_a = m0 * mag04
-    let s12_b = m2 * mag12
-    let s12_a = m1 * mag12
-    let s13_b = m3 * mag13
-    let s13_a = m1 * mag13
-    let s14_b = m4 * mag14
-    let s14_a = m1 * mag14
-    let s23_b = m3 * mag23
-    let s23_a = m2 * mag23
-    let s24_b = m4 * mag24
-    let s24_a = m2 * mag24
-    let s34_b = m4 * mag34
-    let s34_a = m3 * mag34
+    let dxab = simd.f64_sub xa xb
+    let dyab = simd.f64_sub ya yb
+    let dzab = simd.f64_sub za zb
+    let sqab = simd.f64_add (simd.f64_add (simd.f64_mul dxab dxab) (simd.f64_mul dyab dyab)) (simd.f64_mul dzab dzab)
 
-    vx0 := self - dx01 * s01_b - dx02 * s02_b - dx03 * s03_b - dx04 * s04_b
-    vy0 := self - dy01 * s01_b - dy02 * s02_b - dy03 * s03_b - dy04 * s04_b
-    vz0 := self - dz01 * s01_b - dz02 * s02_b - dz03 * s03_b - dz04 * s04_b
+    let dxar = simd.f64_sub xa (simd.f64_shuffle (1, 0) xb xb)
+    let dyar = simd.f64_sub ya (simd.f64_shuffle (1, 0) yb yb)
+    let dzar = simd.f64_sub za (simd.f64_shuffle (1, 0) zb zb)
+    let sqar = simd.f64_add (simd.f64_add (simd.f64_mul dxar dxar) (simd.f64_mul dyar dyar)) (simd.f64_mul dzar dzar)
 
-    vx1 := self + dx01 * s01_a - dx12 * s12_b - dx13 * s13_b - dx14 * s14_b
-    vy1 := self + dy01 * s01_a - dy12 * s12_b - dy13 * s13_b - dy14 * s14_b
-    vz1 := self + dz01 * s01_a - dz12 * s12_b - dz13 * s13_b - dz14 * s14_b
+    let dxuw = simd.f64_sub (simd.f64_shuffle (0, 2) xa xb) (simd.f64_shuffle (1, 3) xa xb)
+    let dyuw = simd.f64_sub (simd.f64_shuffle (0, 2) ya yb) (simd.f64_shuffle (1, 3) ya yb)
+    let dzuw = simd.f64_sub (simd.f64_shuffle (0, 2) za zb) (simd.f64_shuffle (1, 3) za zb)
+    let squw = simd.f64_add (simd.f64_add (simd.f64_mul dxuw dxuw) (simd.f64_mul dyuw dyuw)) (simd.f64_mul dzuw dzuw)
 
-    vx2 := self + dx02 * s02_a + dx12 * s12_a - dx23 * s23_b - dx24 * s24_b
-    vy2 := self + dy02 * s02_a + dy12 * s12_a - dy23 * s23_b - dy24 * s24_b
-    vz2 := self + dz02 * s02_a + dz12 * s12_a - dz23 * s23_b - dz24 * s24_b
+    let magsa = simd.f64_div one_v (simd.f64_mul sqsa (simd.f64_sqrt sqsa))
+    let magsb = simd.f64_div one_v (simd.f64_mul sqsb (simd.f64_sqrt sqsb))
+    let magab = simd.f64_div one_v (simd.f64_mul sqab (simd.f64_sqrt sqab))
+    let magar = simd.f64_div one_v (simd.f64_mul sqar (simd.f64_sqrt sqar))
+    let maguw = simd.f64_div one_v (simd.f64_mul squw (simd.f64_sqrt squw))
 
-    vx3 := self + dx03 * s03_a + dx13 * s13_a + dx23 * s23_a - dx34 * s34_b
-    vy3 := self + dy03 * s03_a + dy13 * s13_a + dy23 * s23_a - dy34 * s34_b
-    vz3 := self + dz03 * s03_a + dz13 * s13_a + dz23 * s23_a - dz34 * s34_b
+    let leftsa = simd.f64_mul magsa mass_a
+    let rightsa = simd.f64_mul magsa mass_s
+    dvxs := simd.f64_sub self (simd.f64_mul dxsa leftsa)
+    vxa := simd.f64_add self (simd.f64_mul dxsa rightsa)
+    dvys := simd.f64_sub self (simd.f64_mul dysa leftsa)
+    vya := simd.f64_add self (simd.f64_mul dysa rightsa)
+    dvzs := simd.f64_sub self (simd.f64_mul dzsa leftsa)
+    vza := simd.f64_add self (simd.f64_mul dzsa rightsa)
 
-    vx4 := self + dx04 * s04_a + dx14 * s14_a + dx24 * s24_a + dx34 * s34_a
-    vy4 := self + dy04 * s04_a + dy14 * s14_a + dy24 * s24_a + dy34 * s34_a
-    vz4 := self + dz04 * s04_a + dz14 * s14_a + dz24 * s24_a + dz34 * s34_a
+    let leftsb = simd.f64_mul magsb mass_b
+    let rightsb = simd.f64_mul magsb mass_s
+    dvxs := simd.f64_sub self (simd.f64_mul dxsb leftsb)
+    vxb := simd.f64_add self (simd.f64_mul dxsb rightsb)
+    dvys := simd.f64_sub self (simd.f64_mul dysb leftsb)
+    vyb := simd.f64_add self (simd.f64_mul dysb rightsb)
+    dvzs := simd.f64_sub self (simd.f64_mul dzsb leftsb)
+    vzb := simd.f64_add self (simd.f64_mul dzsb rightsb)
 
-    x0 := self + DT * vx0
-    y0 := self + DT * vy0
-    z0 := self + DT * vz0
-    x1 := self + DT * vx1
-    y1 := self + DT * vy1
-    z1 := self + DT * vz1
-    x2 := self + DT * vx2
-    y2 := self + DT * vy2
-    z2 := self + DT * vz2
-    x3 := self + DT * vx3
-    y3 := self + DT * vy3
-    z3 := self + DT * vz3
-    x4 := self + DT * vx4
-    y4 := self + DT * vy4
-    z4 := self + DT * vz4
+    let leftab = simd.f64_mul magab mass_b
+    let rightab = simd.f64_mul magab mass_a
+    vxa := simd.f64_sub self (simd.f64_mul dxab leftab)
+    vxb := simd.f64_add self (simd.f64_mul dxab rightab)
+    vya := simd.f64_sub self (simd.f64_mul dyab leftab)
+    vyb := simd.f64_add self (simd.f64_mul dyab rightab)
+    vza := simd.f64_sub self (simd.f64_mul dzab leftab)
+    vzb := simd.f64_add self (simd.f64_mul dzab rightab)
 
+    let leftar = simd.f64_mul magar mass_r
+    let rightar = simd.f64_mul magar mass_a
+    vxa := simd.f64_sub self (simd.f64_mul dxar leftar)
+    let pxar = simd.f64_mul dxar rightar
+    vxb := simd.f64_add self (simd.f64_shuffle (1, 0) pxar pxar)
+    vya := simd.f64_sub self (simd.f64_mul dyar leftar)
+    let pyar = simd.f64_mul dyar rightar
+    vyb := simd.f64_add self (simd.f64_shuffle (1, 0) pyar pyar)
+    vza := simd.f64_sub self (simd.f64_mul dzar leftar)
+    let pzar = simd.f64_mul dzar rightar
+    vzb := simd.f64_add self (simd.f64_shuffle (1, 0) pzar pzar)
+
+    let leftuw = simd.f64_mul maguw mass_w
+    let rightuw = simd.f64_mul maguw mass_u
+    let vxu = simd.f64_sub (simd.f64_shuffle (0, 2) vxa vxb) (simd.f64_mul dxuw leftuw)
+    let vxw = simd.f64_add (simd.f64_shuffle (1, 3) vxa vxb) (simd.f64_mul dxuw rightuw)
+    vxa := simd.f64_shuffle (0, 2) vxu vxw
+    vxb := simd.f64_shuffle (1, 3) vxu vxw
+    let vyu = simd.f64_sub (simd.f64_shuffle (0, 2) vya vyb) (simd.f64_mul dyuw leftuw)
+    let vyw = simd.f64_add (simd.f64_shuffle (1, 3) vya vyb) (simd.f64_mul dyuw rightuw)
+    vya := simd.f64_shuffle (0, 2) vyu vyw
+    vyb := simd.f64_shuffle (1, 3) vyu vyw
+    let vzu = simd.f64_sub (simd.f64_shuffle (0, 2) vza vzb) (simd.f64_mul dzuw leftuw)
+    let vzw = simd.f64_add (simd.f64_shuffle (1, 3) vza vzb) (simd.f64_mul dzuw rightuw)
+    vza := simd.f64_shuffle (0, 2) vzu vzw
+    vzb := simd.f64_shuffle (1, 3) vzu vzw
+
+    vxs := simd.f64_add self (simd.f64_add dvxs (simd.f64_shuffle (1, 0) dvxs dvxs))
+    xs := simd.f64_add self vxs
+    xa := simd.f64_add self vxa
+    xb := simd.f64_add self vxb
+
+    vys := simd.f64_add self (simd.f64_add dvys (simd.f64_shuffle (1, 0) dvys dvys))
+    ys := simd.f64_add self vys
+    ya := simd.f64_add self vya
+    yb := simd.f64_add self vyb
+
+    vzs := simd.f64_add self (simd.f64_add dvzs (simd.f64_shuffle (1, 0) dvzs dvzs))
+    zs := simd.f64_add self vzs
+    za := simd.f64_add self vza
+    zb := simd.f64_add self vzb
+
+  let (x0, _) = xs
+  let (x1, x2) = xa
+  let (x3, x4) = xb
+  let (vx0, _) = simd.f64_div vxs dt_v
+  let (vx1, vx2) = simd.f64_div vxa dt_v
+  let (vx3, vx4) = simd.f64_div vxb dt_v
+  let (y0, _) = ys
+  let (y1, y2) = ya
+  let (y3, y4) = yb
+  let (vy0, _) = simd.f64_div vys dt_v
+  let (vy1, vy2) = simd.f64_div vya dt_v
+  let (vy3, vy4) = simd.f64_div vyb dt_v
+  let (z0, _) = zs
+  let (z1, z2) = za
+  let (z3, z4) = zb
+  let (vz0, _) = simd.f64_div vzs dt_v
+  let (vz1, vz2) = simd.f64_div vza dt_v
+  let (vz3, vz4) = simd.f64_div vzb dt_v
   let e1 = energy #[x0, x1, x2, x3, x4] #[y0, y1, y2, y3, y4] #[z0, z1, z2, z3, z4] #[vx0, vx1, vx2, vx3, vx4] #[vy0, vy1, vy2, vy3, vy4] #[vz0, vz1, vz2, vz3, vz4] #[m0, m1, m2, m3, m4]
 
   let out: #[U8] = Array.with_capacity 40

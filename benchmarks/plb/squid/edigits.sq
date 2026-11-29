@@ -1,13 +1,17 @@
+import * as bigint from "std/bigint"
 import * as word from "std/word"
 
-// PLB edigits: binary splitting for e = 1 + sum_{k=1}^{K-1} 1/k! using base-2^64
-// #[U64] limbs with U64.mul_wide Karatsuba multiplication, Knuth D + Newton-Raphson
-// reciprocal division, and divide-and-conquer base-10^18 formatting.
+// PLB edigits: binary splitting for e = 1 + sum_{k=1}^{K-1} 1/k! backed by
+// std/bigint (2-prime 60-bit Harvey/Shoup NTT multiplication, shared-operand
+// mul_pair, Newton-Raphson reciprocal division) and a base-10^18 fractional
+// binary-to-decimal tree with exact rounding-boundary verification.
 
 const DIGIT_PAIRS: #[U8] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
-const KARATSUBA_MIN: U32 = 40
-const NEWTON_MIN: U32 = 64
 const BASE18: U64 = 1_000_000_000_000_000_000u64
+const FIVE18: U64 = 3_814_697_265_625u64
+const BITS_PER_BLOCK: U32 = 60
+const SHIFT_PER_BLOCK: U32 = 42
+const GUARD_BITS: U32 = 32
 
 func f64_ln (x: F64): F64 =>
   let bits = F64.to_bits x
@@ -48,556 +52,8 @@ func find_k (n: U32): U32 =>
       a := m
   return b
 
-// --- Base-2^64 BigInt primitives --------------------------------------------
-
-func bi_trim (a: own #[U64]): #[U64] =>
-  let n = a.length
-  for ever:
-    if n == 0:
-      break
-    if a[n - 1] != 0u64:
-      break
-    n := self - 1
-  if n < a.length:
-    a := self.truncate n
-  return a
-
-func bi_trim_len (a: #[U64]) -> (off: U32) -> (len: U32): U32 =>
-  let n = len
-  for ever:
-    if n == 0:
-      break
-    if a[off + n - 1] != 0u64:
-      break
-    n := self - 1
-  return n
-
-func bi_slice (a: #[U64]) -> (lo: U32) -> (hi: U32): #[U64] =>
-  let start = if lo > a.length then a.length else lo
-  let end = if hi > a.length then a.length else hi
-  if end <= start:
-    return #[]
-  let len = end - start
-  let out = @array.fill len 0u64
-  for i in 0 .. len:
-    out[i] := a[start + i]
-  return bi_trim out
-
-func bi_cmp (a: #[U64]) -> (b: #[U64]): U32 =>
-  let al = a.length
-  let bl = b.length
-  if al != bl:
-    return if al < bl then 0 else 2
-  let i = al
-  for ever:
-    if i == 0:
-      break
-    i := self - 1
-    let av = a[i]
-    let bv = b[i]
-    if av != bv:
-      return if av < bv then 0 else 2
-  return 1
-
-func bi_add (a: #[U64]) -> (b: #[U64]): #[U64] =>
-  let al = a.length
-  let bl = b.length
-  let maxl = if al > bl then al else bl
-  let out = @array.fill (maxl + 1) 0u64
-  let carry: U64 = 0u64
-  for i in 0 .. maxl:
-    let av = if i < al then a[i] else 0u64
-    let bv = if i < bl then b[i] else 0u64
-    let s1 = av + bv
-    let c1: U64 = if s1 < av then 1u64 else 0u64
-    let s2 = s1 + carry
-    let c2: U64 = if s2 < s1 then 1u64 else 0u64
-    out[i] := s2
-    carry := c1 + c2
-  out[maxl] := carry
-  return bi_trim out
-
-// Precondition: a >= b.
-func bi_sub (a: #[U64]) -> (b: #[U64]): #[U64] =>
-  let al = a.length
-  let bl = b.length
-  let out = @array.fill al 0u64
-  let borrow: U64 = 0u64
-  for i in 0 .. al:
-    let av = a[i]
-    let bv = if i < bl then b[i] else 0u64
-    let sub = bv + borrow
-    let c1: U64 = if sub < bv then 1u64 else 0u64
-    let c2: U64 = if av < sub then 1u64 else 0u64
-    out[i] := av - sub
-    borrow := c1 + c2
-  return bi_trim out
-
-// Trim length of ws[off .. off + len].
-func ws_trim_len (ws: #[U64]) -> (off: U32) -> (len: U32): U32 =>
-  let n = len
-  for ever:
-    if n == 0:
-      break
-    if ws[off + n - 1] != 0u64:
-      break
-    n := self - 1
-  return n
-
-// Zero-allocation schoolbook multiply inside `ws`:
-// writes ws[aoff..aoff+al] * ws[boff..boff+bl] into ws[doff..doff+al+bl] (zeroed first).
-func ws_mul_schoolbook (ws: own #[U64]) -> (aoff: U32) -> (al: U32) -> (boff: U32) -> (bl: U32) -> (doff: U32): #[U64] =>
-  let dlen = al + bl
-  for i in 0 .. dlen:
-    ws[doff + i] := 0u64
-  for i in 0 .. al:
-    let ai = ws[aoff + i]
-    if ai != 0u64:
-      let carry: U64 = 0u64
-      for j in 0 .. bl:
-        let (lo, hi) = U64.mul_wide ai ws[boff + j]
-        let idx = doff + i + j
-        let cur = ws[idx]
-        let (s1, c1) = U64.add_with_carry cur lo false
-        let (s2, c2) = U64.add_with_carry s1 carry false
-        ws[idx] := s2
-        carry := hi + (if c1 then 1u64 else 0u64) + (if c2 then 1u64 else 0u64)
-      ws[doff + i + bl] := ws[doff + i + bl] + carry
-  return ws
-
-// Zero-allocation recursive Karatsuba inside a single flat `ws: own #[U64]` arena.
-// Writes exact product of ws[aoff..aoff+alen] * ws[boff..boff+blen] into
-// ws[doff..doff+alen+blen], using ws[sp..] as scratch space.
-func ws_mul_kara (ws: own #[U64]) -> (aoff: U32) -> (alen: U32) -> (boff: U32) -> (blen: U32) -> (doff: U32) -> (sp: U32): #[U64] =>
-  let al = ws_trim_len ws aoff alen
-  let bl = ws_trim_len ws boff blen
-  let dlen = alen + blen
-  if al == 0 or bl == 0:
-    for i in 0 .. dlen:
-      ws[doff + i] := 0u64
-    return ws
-  if al < KARATSUBA_MIN or bl < KARATSUBA_MIN:
-    ws := ws_mul_schoolbook self aoff al boff bl doff
-    for i in (al + bl) .. dlen:
-      ws[doff + i] := 0u64
-    return ws
-  let maxl = if al > bl then al else bl
-  let half = (maxl + 1) >> 1
-  let a0l = if al < half then al else half
-  let a1l = if al > half then al - half else 0
-  let b0l = if bl < half then bl else half
-  let b1l = if bl > half then bl - half else 0
-
-  // Scratch layout starting at sp:
-  //   sa: [sp .. sp + s_len)             where s_len = half + 1
-  //   sb: [sa + s_len .. + s_len)
-  //   z1: [sb + s_len .. + 2*s_len)
-  //   next_sp = z1 + 2*s_len
-  let s_len = half + 1
-  let sa_off = sp
-  let sb_off = sa_off + s_len
-  let z1_off = sb_off + s_len
-  let next_sp = z1_off + (s_len << 1)
-
-  // sa = a0 + a1
-  let carry: U64 = 0u64
-  for i in 0 .. half:
-    let av = if i < a0l then ws[aoff + i] else 0u64
-    let bv = if i < a1l then ws[aoff + half + i] else 0u64
-    let s1 = av + bv
-    let c1: U64 = if s1 < av then 1u64 else 0u64
-    let s2 = s1 + carry
-    let c2: U64 = if s2 < s1 then 1u64 else 0u64
-    ws[sa_off + i] := s2
-    carry := c1 + c2
-  ws[sa_off + half] := carry
-
-  // sb = b0 + b1
-  carry := 0u64
-  for i in 0 .. half:
-    let av = if i < b0l then ws[boff + i] else 0u64
-    let bv = if i < b1l then ws[boff + half + i] else 0u64
-    let s1 = av + bv
-    let c1: U64 = if s1 < av then 1u64 else 0u64
-    let s2 = s1 + carry
-    let c2: U64 = if s2 < s1 then 1u64 else 0u64
-    ws[sb_off + i] := s2
-    carry := c1 + c2
-  ws[sb_off + half] := carry
-
-  let sal = ws_trim_len ws sa_off s_len
-  let sbl = ws_trim_len ws sb_off s_len
-  let z1_len = sal + sbl
-
-  // Compute z1 = sa * sb into z1_off
-  ws := ws_mul_kara self sa_off sal sb_off sbl z1_off next_sp
-
-  // Compute z0 = a0 * b0 directly into doff[0 .. a0l+b0l]
-  let z0_len = a0l + b0l
-  ws := ws_mul_kara self aoff a0l boff b0l doff next_sp
-  for i in z0_len .. (half << 1):
-    ws[doff + i] := 0u64
-
-  // Compute z2 = a1 * b1 directly into doff[2*half .. 2*half + a1l+b1l]
-  let z2_off = doff + (half << 1)
-  let z2_len = a1l + b1l
-  if a1l > 0 and b1l > 0:
-    ws := ws_mul_kara self (aoff + half) a1l (boff + half) b1l z2_off next_sp
-  else:
-    for i in 0 .. z2_len:
-      ws[z2_off + i] := 0u64
-  for i in ((half << 1) + z2_len) .. dlen:
-    ws[doff + i] := 0u64
-
-  // z1 -= z0 (in place at z1_off)
-  let borrow: U64 = 0u64
-  for i in 0 .. z1_len:
-    let av = ws[z1_off + i]
-    let bv = if i < z0_len then ws[doff + i] else 0u64
-    let sub = bv + borrow
-    let c1: U64 = if sub < bv then 1u64 else 0u64
-    let c2: U64 = if av < sub then 1u64 else 0u64
-    ws[z1_off + i] := av - sub
-    borrow := c1 + c2
-
-  // z1 -= z2 (in place at z1_off)
-  if a1l > 0 and b1l > 0:
-    borrow := 0u64
-    for i in 0 .. z1_len:
-      let av = ws[z1_off + i]
-      let bv = if i < z2_len then ws[z2_off + i] else 0u64
-      let sub = bv + borrow
-      let c1: U64 = if sub < bv then 1u64 else 0u64
-      let c2: U64 = if av < sub then 1u64 else 0u64
-      ws[z1_off + i] := av - sub
-      borrow := c1 + c2
-
-  // Add z1 into doff[half ..]
-  let z1_trim = ws_trim_len ws z1_off z1_len
-  carry := 0u64
-  for i in 0 .. z1_trim:
-    let idx = doff + half + i
-    let dv = ws[idx]
-    let sv = ws[z1_off + i]
-    let s1 = dv + sv
-    let c1: U64 = if s1 < dv then 1u64 else 0u64
-    let s2 = s1 + carry
-    let c2: U64 = if s2 < s1 then 1u64 else 0u64
-    ws[idx] := s2
-    carry := c1 + c2
-  let idx = doff + half + z1_trim
-  for ever:
-    if carry == 0u64 or idx >= doff + dlen:
-      break
-    let dv = ws[idx]
-    let s = dv + carry
-    carry := if s < dv then 1u64 else 0u64
-    ws[idx] := s
-    idx := self + 1
-  return ws
-
-func bi_mul (a: #[U64]) -> (b: #[U64]): #[U64] =>
-  let al = a.length
-  let bl = b.length
-  if al == 0 or bl == 0:
-    return #[]
-  if al < KARATSUBA_MIN or bl < KARATSUBA_MIN:
-    let out = @array.fill (al + bl) 0u64
-    for i in 0 .. al:
-      let ai = a[i]
-      if ai != 0u64:
-        let carry: U64 = 0u64
-        for j in 0 .. bl:
-          let (lo, hi) = U64.mul_wide ai b[j]
-          let idx = i + j
-          let cur = out[idx]
-          let (s1, c1) = U64.add_with_carry cur lo false
-          let (s2, c2) = U64.add_with_carry s1 carry false
-          out[idx] := s2
-          carry := hi + (if c1 then 1u64 else 0u64) + (if c2 then 1u64 else 0u64)
-        out[i + bl] := out[i + bl] + carry
-    return bi_trim out
-  let maxl = if al > bl then al else bl
-  let dlen = al + bl
-  // Single workspace: [0..al) = a, [al..al+bl) = b, [al+bl..2*dlen) = dst, [2*dlen..) = scratch (~6*maxl)
-  let ws_len = (dlen << 1) + maxl * 8 + 128
-  let ws = @array.fill ws_len 0u64
-  for i in 0 .. al:
-    ws[i] := a[i]
-  for i in 0 .. bl:
-    ws[al + i] := b[i]
-  ws := ws_mul_kara self 0 al al bl dlen (dlen << 1)
-  let rlen = ws_trim_len ws dlen dlen
-  let out = @array.fill rlen 0u64
-  for i in 0 .. rlen:
-    out[i] := ws[dlen + i]
-  return out
-
-func bi_shl_bits (a: #[U64]) -> (s: U32): #[U64] =>
-  if s == 0 or a.length == 0:
-    return a.copy
-  let n = a.length
-  let rs = 64 - s
-  let out = @array.fill (n + 1) 0u64
-  let carry: U64 = 0u64
-  for i in 0 .. n:
-    let v = a[i]
-    out[i] := (v << s.to_u64) | carry
-    carry := v >> rs.to_u64
-  out[n] := carry
-  return bi_trim out
-
-func bi_shr_bits (a: #[U64]) -> (s: U32): #[U64] =>
-  if s == 0 or a.length == 0:
-    return a.copy
-  let n = a.length
-  let ls = 64 - s
-  let out = @array.fill n 0u64
-  let carry: U64 = 0u64
-  let i = n
-  for ever:
-    if i == 0:
-      break
-    i := self - 1
-    let v = a[i]
-    out[i] := (v >> s.to_u64) | carry
-    carry := v << ls.to_u64
-  return bi_trim out
-
-func bi_shl_limbs (a: #[U64]) -> (k: U32): #[U64] =>
-  if a.length == 0 or k == 0:
-    return a.copy
-  let n = a.length
-  let out = @array.fill (n + k) 0u64
-  for i in 0 .. n:
-    out[i + k] := a[i]
-  return out
-
-func bi_shr_limbs (a: #[U64]) -> (k: U32): #[U64] =>
-  if k >= a.length:
-    return #[]
-  return bi_slice a k a.length
-
-func bi_divmod_u64 (a: #[U64]) -> (d: U64): (#[U64], U64) =>
-  let n = a.length
-  if n == 0:
-    return (#[], 0u64)
-  let q = @array.fill n 0u64
-  let by = word.divisor d
-  let rem: U64 = 0u64
-  let i = n
-  for ever:
-    if i == 0:
-      break
-    i := self - 1
-    let (qi, ri) = word.div_rem by rem a[i]
-    q[i] := qi
-    rem := ri
-  return (bi_trim q, rem)
-
-// Knuth Algorithm D (base 2^64) for multi-limb division.
-func bi_divmod_knuth (num: #[U64]) -> (den: #[U64]): (#[U64], #[U64]) =>
-  let nl = num.length
-  let dl = den.length
-  if bi_cmp num den == 0:
-    return (#[], num.copy)
-  if dl == 1:
-    let (q, r) = bi_divmod_u64 num den[0]
-    let ra: #[U64] = if r == 0u64 then #[] else #[r]
-    return (q, ra)
-  let s = word.leading_zeros den[dl - 1]
-  let v = bi_shl_bits den s
-  let u_raw = bi_shl_bits num s
-  let m = nl - dl
-  let u = @array.fill (nl + 1) 0u64
-  for i in 0 .. u_raw.length:
-    u[i] := u_raw[i]
-  let q = @array.fill (m + 1) 0u64
-  let v_top = v[dl - 1]
-  let by = word.divisor v_top
-  let v_sec = v[dl - 2]
-
-  let j = m + 1
-  for ever:
-    if j == 0:
-      break
-    j := self - 1
-    let u_hi = u[j + dl]
-    let u_mid = u[j + dl - 1]
-    let u_lo = u[j + dl - 2]
-    let qhat: U64 = 0u64
-    let rhat: U64 = 0u64
-    let rhat_ovf = false
-    if u_hi >= v_top:
-      qhat := 0xffff_ffff_ffff_ffffu64
-      let rsum = u_mid + v_top
-      rhat_ovf := rsum < u_mid
-      rhat := rsum
-    else:
-      let (qq, rr) = word.div_rem by u_hi u_mid
-      qhat := qq
-      rhat := rr
-    // Refine qhat using v_sec
-    for ever:
-      if rhat_ovf:
-        break
-      let (p_lo, p_hi) = U64.mul_wide qhat v_sec
-      if p_hi < rhat or (p_hi == rhat and p_lo <= u_lo):
-        break
-      qhat := self - 1u64
-      let nr = rhat + v_top
-      rhat_ovf := nr < rhat
-      rhat := nr
-    // Subtract qhat * v from u[j .. j + dl + 1]
-    if qhat != 0u64:
-      let borrow: U64 = 0u64
-      for i in 0 .. dl:
-        let (p_lo, p_hi) = U64.mul_wide qhat v[i]
-        let sub = p_lo + borrow
-        let c1: U64 = if sub < p_lo then 1u64 else 0u64
-        let uv = u[j + i]
-        let c2: U64 = if uv < sub then 1u64 else 0u64
-        u[j + i] := uv - sub
-        borrow := p_hi + c1 + c2
-      let u_top = u[j + dl]
-      let under = u_top < borrow
-      u[j + dl] := u_top - borrow
-      if under:
-        // Add back v once
-        qhat := self - 1u64
-        let carry: U64 = 0u64
-        for i in 0 .. dl:
-          let s1 = u[j + i] + v[i]
-          let c1: U64 = if s1 < u[j + i] then 1u64 else 0u64
-          let s2 = s1 + carry
-          let c2: U64 = if s2 < s1 then 1u64 else 0u64
-          u[j + i] := s2
-          carry := c1 + c2
-        u[j + dl] := u[j + dl] + carry
-    q[j] := qhat
-  let rem = bi_shr_bits (bi_slice u 0 dl) s
-  return (bi_trim q, rem)
-
-// Compute approximate floor(2^(64 * 2 * m) / d) within +-2 where d has m limbs and d[m-1] >= 2^63.
-func bi_recip (d: #[U64]): #[U64] =>
-  let m = d.length
-  if m < NEWTON_MIN:
-    let num = @array.fill (2 * m + 1) 0u64
-    num[2 * m] := 1u64
-    let (q, _) = bi_divmod_knuth num d
-    return q
-  let h = (m + 1) >> 1
-  let d_top = bi_slice d (m - h) m
-  let r0 = bi_recip d_top
-  // Scale r0 to 2m-limb reciprocal space: r = r0 << (m - h) limbs.
-  let r = bi_shl_limbs r0 (m - h)
-  // prod = d * r; target = 2^(64 * 2 * m).
-  let prod = bi_shl_limbs (bi_mul d r0) (m - h)
-  let target = @array.fill (2 * m + 1) 0u64
-  target[2 * m] := 1u64
-  let cmp = bi_cmp target prod
-  // Truncate r and diff to top (m - h + 3) limbs for the quadratic correction term
-  // (error is < 2^(-64*(m-h)) so lower limbs contribute < 1 to corr).
-  let keep = m - h + 3
-  let r_cut = if r.length > keep then r.length - keep else 0
-  let r_top = bi_shr_limbs r r_cut
-  let d_cut = if 2 * m > r_cut + keep then (2 * m) - r_cut - keep else 0
-  let shift_back = (2 * m) - r_cut - d_cut
-  if cmp == 2:
-    let diff = bi_sub target prod
-    let d_sub = bi_shr_limbs diff d_cut
-    let corr = bi_shr_limbs (bi_mul r_top d_sub) shift_back
-    r := bi_add self corr
-  else:
-    if cmp == 0:
-      let diff = bi_sub prod target
-      let d_sub = bi_shr_limbs diff d_cut
-      let corr = bi_shr_limbs (bi_mul r_top d_sub) shift_back
-      r := bi_sub self corr
-  return r
-
-// Fast division using a pre-normalized divisor (d, recip, s).
-func bi_divmod_pre (num: #[U64]) -> (den: #[U64]) -> (d: #[U64]) -> (recip: #[U64]) -> (s: U32): (#[U64], #[U64]) =>
-  let dl = den.length
-  if bi_cmp num den == 0:
-    return (#[], num.copy)
-  if dl == 1:
-    let (q, r) = bi_divmod_u64 num den[0]
-    let ra: #[U64] = if r == 0u64 then #[] else #[r]
-    return (q, ra)
-  if dl < NEWTON_MIN or num.length < dl + 16:
-    return bi_divmod_knuth num den
-  let u = bi_shl_bits num s
-  let m = d.length
-  let q: #[U64] = #[]
-  let rem = u
-  for ever:
-    if rem.length <= 2 * m:
-      break
-    let shift = rem.length - 2 * m
-    // Barrett quotient estimate uses only the high m + 1 words. The
-    // correction loops below compare against the full dividend.
-    let top_u = bi_shr_limbs rem (shift + m - 1)
-    let q_chunk = bi_shr_limbs (bi_mul top_u recip) (m + 1)
-    let sub_val = bi_shl_limbs (bi_mul q_chunk d) shift
-    for ever:
-      if bi_cmp rem sub_val != 0:
-        break
-      q_chunk := bi_sub self #[1u64]
-      sub_val := bi_sub self (bi_shl_limbs d shift)
-    rem := bi_sub self sub_val
-    q := bi_add self (bi_shl_limbs q_chunk shift)
-  if bi_cmp rem d != 0:
-    let q_lo = bi_shr_limbs (bi_mul (bi_shr_limbs rem (m - 1)) recip) (m + 1)
-    let prod = bi_mul q_lo d
-    for ever:
-      if bi_cmp rem prod != 0:
-        break
-      q_lo := bi_sub self #[1u64]
-      prod := bi_sub self d
-    rem := bi_sub self prod
-    for ever:
-      if bi_cmp rem d == 0:
-        break
-      q_lo := bi_add self #[1u64]
-      rem := bi_sub self d
-    q := bi_add self q_lo
-  return (q, bi_shr_bits rem s)
-
-// Fast general division using Newton reciprocal for large divisors.
-func bi_divmod (num: #[U64]) -> (den: #[U64]): (#[U64], #[U64]) =>
-  let nl = num.length
-  let dl = den.length
-  if bi_cmp num den == 0:
-    return (#[], num.copy)
-  if dl == 1:
-    let (q, r) = bi_divmod_u64 num den[0]
-    let ra: #[U64] = if r == 0u64 then #[] else #[r]
-    return (q, ra)
-  if dl < NEWTON_MIN or nl < dl + 16:
-    return bi_divmod_knuth num den
-  let s = word.leading_zeros den[dl - 1]
-  let d = bi_shl_bits den s
-  let recip = bi_recip d
-  return bi_divmod_pre num den d recip s
-
-func bi_pow_u64 (base: U64) -> (exp: U32): #[U64] =>
-  let res: #[U64] = #[1u64]
-  let b: #[U64] = #[base]
-  let e = exp
-  for ever:
-    if e == 0:
-      break
-    if (e & 1) != 0:
-      res := bi_mul self b
-    e := self >> 1
-    if e != 0:
-      b := bi_mul self self
-  return res
-
 // Binary splitting for sum_{i=a+1}^{b} 1/i! = P/Q.
-func sum_terms (a: U32) -> (b: U32): (#[U64], #[U64]) =>
-  // Greedily combine small leaf ranges directly in U64 registers.
+func sum_terms (plan: bigint.NttPlan) -> (a: U32) -> (b: U32): (bigint.BigUint, bigint.BigUint) =>
   if b - a <= 18:
     let p: U64 = 1u64
     let q: U64 = (a + 1).to_u64
@@ -610,15 +66,14 @@ func sum_terms (a: U32) -> (b: U32): (#[U64], #[U64]) =>
       p := self * iu + 1u64
       q := self * iu
     if ok:
-      return (#[p], #[q])
+      return (bigint.from_u64 p, bigint.from_u64 q)
   if b == a + 1:
-    return (#[1u64], #[b.to_u64])
+    return (bigint.one (), bigint.from_u64 b.to_u64)
   let mid = (a + b) >> 1
-  let (pl, ql) = sum_terms a mid
-  let (pr, qr) = sum_terms mid b
-  let p = bi_add (bi_mul pl qr) pr
-  let q = bi_mul ql qr
-  return (p, q)
+  let (pl, ql) = sum_terms plan a mid
+  let (pr, qr) = sum_terms plan mid b
+  let (pl_qr, q) = bigint.mul_pair_with_plan plan pl ql qr
+  return (bigint.add pl_qr pr, q)
 
 // Write a U64 < 10^18 as exactly 18 zero-padded ASCII digits into `dst[off..off+18]`.
 func write_18_digits (dst: own #[U8]) -> (off: U32) -> (v: U64): #[U8] =>
@@ -632,94 +87,77 @@ func write_18_digits (dst: own #[U8]) -> (off: U32) -> (v: U64): #[U8] =>
     dst[pos + 1] := DIGIT_PAIRS[(pair << 1) + 1]
   return dst
 
-// Convert `x` (< 10^(18*chunks)) into exactly `18*chunks` ASCII digits at `dst[off..]`,
-// using the odd factors of decimal powers and their cached reciprocals.
-func format_dec_pre (dst: own #[U8]) -> (off: U32) -> (x: #[U64]) -> (chunks: U32) -> (p_data: #[U64]) -> (p_off: #[U32]) -> (p_len: #[U32]) -> (d_data: #[U64]) -> (d_off: #[U32]) -> (d_len: #[U32]) -> (r_data: #[U64]) -> (r_off: #[U32]) -> (r_len: #[U32]) -> (s_arr: #[U32]): #[U8] =>
-  if chunks <= 32:
-    let cur = x
-    let c = chunks
-    for ever:
-      if c == 0:
-        break
-      c := self - 1
-      let (q, r) = bi_divmod_u64 cur BASE18
-      cur := q
-      dst := write_18_digits self (off + c * 18) r
-    return dst
-  // Largest power-of-two split `half = 32 << lvl` strictly < chunks.
-  let lvl: U32 = 0
-  let half: U32 = 32
-  for ever:
-    if (half << 1) >= chunks:
-      break
-    half := self << 1
-    lvl := self + 1
-  let den = bi_slice p_data p_off[lvl] (p_off[lvl] + p_len[lvl])
-  let d_norm = bi_slice d_data d_off[lvl] (d_off[lvl] + d_len[lvl])
-  let recip = bi_slice r_data r_off[lvl] (r_off[lvl] + r_len[lvl])
-  // 10^(18*h) = 2^(18*h) * 5^(18*h). Divide only the high bits by
-  // the odd factor, then put the unchanged low bits back in the remainder.
-  let words = (18 * half) >> 6
-  let head = bi_shr_limbs x words
-  let (hi, rem) = bi_divmod_pre head den d_norm recip s_arr[lvl]
-  // The split is a multiple of 32 groups, hence 18*half is word-aligned.
-  let lo = @array.fill (words + rem.length) 0u64
-  for i in 0 .. (if words < x.length then words else x.length):
-    lo[i] := x[i]
-  for i in 0 .. rem.length:
-    lo[words + i] := rem[i]
-  lo := bi_trim self
-  dst := format_dec_pre self off hi (chunks - half) p_data p_off p_len d_data d_off d_len r_data r_off r_len s_arr
-  dst := format_dec_pre self (off + (chunks - half) * 18) lo half p_data p_off p_len d_data d_off d_len r_data r_off r_len s_arr
-  return dst
+// Convert fixed-point fraction x = floor(f * 2^(60*blocks + 32)) into
+// 18*blocks ASCII decimal digits at dst[off..]. Error stays < 8 ulps across
+// any tree depth because 5^18 / 2^42 < 0.87 < 1; falls back if any leaf is
+// within 2^-28 of an integer boundary.
+func decimal_blocks (plan: bigint.NttPlan) -> (dst: own #[U8]) -> (off: U32) -> (x: bigint.BigUint) -> (blocks: U32) -> (powers: #[bigint.BigUint]): (#[U8], Bool) =>
+  if blocks <= 32:
+    // Word-align binary point at 64*words so each step multiplies in-place by 10^18
+    // and extracts 18 decimal digits directly as the top carry word (zero allocations).
+    let bits = blocks * BITS_PER_BLOCK + GUARD_BITS
+    let words = (bits + 63) >> 6
+    let pad = (words << 6) - bits
+    let shifted = if pad > 0 then bigint.shl x pad else x
+    let $bigint.BigUint { limbs } = shifted
+    let arr = @array.fill words 0u64
+    let copy_len = if limbs.length < words then limbs.length else words
+    for i in 0 .. copy_len:
+      arr[i] := limbs[i]
+    for c in 0 .. blocks:
+      let carry: U64 = 0u64
+      for i in 0 .. words:
+        let (lo, hi) = U64.mul_wide arr[i] BASE18
+        let (s, ov) = U64.add_with_carry lo carry false
+        arr[i] := s
+        let (next, _) = U64.add_with_carry hi 0u64 ov
+        carry := next
+      if (arr[words - 1] >> 36u64) == 0x0fff_ffffu64:
+        return (dst, false)
+      dst := write_18_digits self (off + c * 18) carry
+    return (dst, true)
+  let level = 63 - word.leading_zeros (blocks - 1).to_u64
+  if level > 0 and blocks < (3 << (level - 1)):
+    level := self - 1
+  let left = 1 << level
+  let right = blocks - left
+  let top = bigint.bit_slice x (BITS_PER_BLOCK * right) (BITS_PER_BLOCK * left + GUARD_BITS)
+  let (leading, ok) = decimal_blocks plan dst off top left powers
+  if not ok:
+    return (leading, false)
+  // Bits of `x` above (SHIFT_PER_BLOCK*left + BITS_PER_BLOCK*right + GUARD_BITS)
+  // only affect bits above the extracted window and can be dropped before mul.
+  let keep_bits = SHIFT_PER_BLOCK * left + BITS_PER_BLOCK * right + GUARD_BITS
+  let x_low = bigint.bit_slice x 0 keep_bits
+  let product = bigint.mul_with_plan plan x_low powers[level]
+  let rest = bigint.bit_slice product (SHIFT_PER_BLOCK * left) (BITS_PER_BLOCK * right + GUARD_BITS)
+  return decimal_blocks plan leading (off + 18 * left) rest right powers
 
-func format_dec_chunks (dst: own #[U8]) -> (off: U32) -> (x: #[U64]) -> (chunks: U32): #[U8] =>
-  if chunks <= 32:
-    let cur = x
-    let c = chunks
-    for ever:
-      if c == 0:
-        break
-      c := self - 1
-      let (q, r) = bi_divmod_u64 cur BASE18
-      cur := q
-      dst := write_18_digits self (off + c * 18) r
-    return dst
-  let p_data: #[U64] = #[]
-  let p_off: #[U32] = #[]
-  let p_len: #[U32] = #[]
-  let d_data: #[U64] = #[]
-  let d_off: #[U32] = #[]
-  let d_len: #[U32] = #[]
-  let r_data: #[U64] = #[]
-  let r_off: #[U32] = #[]
-  let r_len: #[U32] = #[]
-  let s_arr: #[U32] = #[]
-  let cur_p = bi_pow_u64 5u64 (18 * 32)
-  let half: U32 = 32
+func fractional_digits (plan: bigint.NttPlan) -> (p: bigint.BigUint) -> (q: bigint.BigUint) -> (n: U32): (#[U8], Bool) =>
+  let blocks = if n <= 1 then 0 else (n - 1 + 17) / 18
+  let raw = @array.fill (1 + blocks * 18) '0'
+  raw[0] := '2'
+  if blocks == 0:
+    return (raw, true)
+  let bits = blocks * BITS_PER_BLOCK + GUARD_BITS
+  let frac = bigint.sub p q
+  let x = bigint.fixed_div_with_plan plan frac q bits
+  let max_left: U32 = 0
+  if blocks > 32:
+    let lvl = 63 - word.leading_zeros (blocks - 1).to_u64
+    let adj = if lvl > 0 and blocks < (3 << (lvl - 1)) then lvl - 1 else lvl
+    max_left := 1 << adj
+  let powers: #[bigint.BigUint] = #[]
+  let current = bigint.from_u64 FIVE18
+  let h: U32 = 1
   for ever:
-    if half >= chunks:
+    if h > max_left:
       break
-    p_off := self.push p_data.length
-    p_len := self.push cur_p.length
-    for i in 0 .. cur_p.length:
-      p_data := self.push cur_p[i]
-    let s = word.leading_zeros cur_p[cur_p.length - 1]
-    s_arr := self.push s
-    let dn = bi_shl_bits cur_p s
-    d_off := self.push d_data.length
-    d_len := self.push dn.length
-    for i in 0 .. dn.length:
-      d_data := self.push dn[i]
-    let rc: #[U64] = if dn.length >= NEWTON_MIN then bi_recip dn else #[]
-    r_off := self.push r_data.length
-    r_len := self.push rc.length
-    for i in 0 .. rc.length:
-      r_data := self.push rc[i]
-    half := self << 1
-    if half < chunks:
-      cur_p := bi_mul self self
-  return format_dec_pre dst off x chunks p_data p_off p_len d_data d_off d_len r_data r_off r_len s_arr
+    powers := self.push (bigint.clone current)
+    h := self << 1
+    if h <= max_left:
+      current := bigint.square_with_plan plan self
+  return decimal_blocks plan raw 1 x blocks powers
 
 func push_u32_dec (out: own #[U8]) -> (v: U32): #[U8] =>
   if v == 0:
@@ -745,30 +183,26 @@ io bench (inp: #[U32]): #[U8] =>
   if n == 0:
     return #[]
   let k = find_k n
-  let (p, q) = sum_terms 0 (k - 1)
-  let pq = bi_add p q
-  let bits = n - 1
-  let odd_scale = bi_pow_u64 5u64 bits
-  let odd_product = bi_mul pq odd_scale
-  let num = bi_shl_limbs (bi_shl_bits odd_product (bits & 63)) (bits >> 6)
-  let (ans, _) = bi_divmod num q
-
-  // Format `ans` (which has exactly `n` decimal digits starting with '2').
-  let chunks = (n + 17) / 18
-  let total_dec = chunks * 18
-  let raw = @array.fill total_dec '0'
-  raw := format_dec_chunks self 0 ans chunks
-  let start = total_dec - n
+  let blocks = if n <= 1 then 0 else (n - 1 + 17) / 18
+  let plan_bits = (blocks * BITS_PER_BLOCK + GUARD_BITS + 256) * 2
+  let plan = bigint.ntt_plan plan_bits
+  let (p, q) = sum_terms plan 0 (k - 1)
+  let (raw, ok) = fractional_digits plan p q n
+  if not ok:
+    let pq = bigint.add p q
+    let scaled = bigint.mul pq (bigint.pow (bigint.from_u64 10u64) (n - 1))
+    let (ans, _) = bigint.div_rem scaled q
+    raw := bigint.to_bytes ans
 
   // Emit PLB format: 10 digits per line + "\t:<count>\n" (padded to 10 on last line).
-  let out: #[U8] = #[]
+  let out: #[U8] = Array.with_capacity (n + (n / 10 + 1) * 10)
   let i: U32 = 0
   for ever:
     if i >= n:
       break
     let take = if i + 10 <= n then 10 else n - i
     for j in 0 .. take:
-      out := self.push raw[start + i + j]
+      out := self.push raw[i + j]
     if take < 10:
       for _ in take .. 10:
         out := self.push ' '

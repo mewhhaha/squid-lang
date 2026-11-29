@@ -168,6 +168,13 @@ fn emitI32x4Shuffle(g: Generator&, l0: u32, l1: u32, l2: u32, l3: u32) {
     emitShuffleLaneBytes(g, l2);
     emitShuffleLaneBytes(g, l3);
 }
+fn emitI64x2Shuffle(g: Generator&, l0: u32, l1: u32) {
+    simdOp(g, SIMD_i8x16_shuffle);
+    emitShuffleLaneBytes(g, l0 * 2);
+    emitShuffleLaneBytes(g, l0 * 2 + 1);
+    emitShuffleLaneBytes(g, l1 * 2);
+    emitShuffleLaneBytes(g, l1 * 2 + 1);
+}
 // Loads 4 byte-packed Bool elements [0|1] at ptr [+ idx] + mem_offset and widens to i32x4 masks [0|0xffffffff].
 fn emitLoadBool4Mask(g: Generator&, ptr_local: u32, idx_local: u32, mem_offset: u32 = 0) {
     lget(g, ptr_local);
