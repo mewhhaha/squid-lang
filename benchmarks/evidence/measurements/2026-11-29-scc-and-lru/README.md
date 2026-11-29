@@ -106,3 +106,14 @@ Apply the [medium ring diff](flat-hash-pack-ring.patch) or
 a scratch copy of the original source. Use
 [`resize-packed.py`](resize-packed.py) for the two- and 32-million-operation
 traces so the packed field widths follow the chosen input.
+
+## Squid 0.6.0 bundle check
+
+The exact Linux x64 wtime `0.1.17` AOT binary pinned for the Squid 0.6.0
+bundle compiled the original and prototype Wasm. All outputs matched in
+12 rotated pairs on CPU 7. The fused `calc` cut paired CPU time by 15.54%
+and ran 2.91% behind the pinned Goose binary. The packed ring cut paired
+LRU CPU time by 40.82% and ran 10.63% behind Goose in this session. The
+packaged toolchain and the local wtime build above have different native
+code, and the samples came from separate sessions.
+[Bundle control samples and binary identities](release-aot-controls.json).

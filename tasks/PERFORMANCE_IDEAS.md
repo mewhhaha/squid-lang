@@ -14,7 +14,7 @@ are targets for experiments. [Prototype benchmark evidence](../benchmarks/eviden
 | Priority | First experiment | Evidence and promotion gate |
 | --- | --- | --- |
 | 1 | Qualify the packed LRU ring (#1, #2, #85) | The bounded layout won all 52 medium pairs across two runs under varying host load, and the small trace improved 12.92%. A reusable version needs lazy overflow storage, safe stamp rollover, sparse and deletion-heavy traces, and a large run under the normal storage budget. Set aside a few days for the reusable prototype and a quiet repeat. |
-| 2 | Build one byte-span scanner for `words` and `sexp` (#5, #25) | Prior matched `words` controls put text construction at 68.81 ms versus Goose's 42.58 ms, and construction plus splitting at 106.81 ms versus 73.81 ms. Run those phases again, then test block delimiter masks and exact scalar tails. Compare hash-table fingerprinting independently against measured probe cost. Require the scanner to pay for itself on both formats and preserve all error offsets. [Phase evidence](../benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md) |
+| 2 | Build one byte-span scanner for `words` and `sexp` (#5, #25) | Prior matched `words` controls put text construction at 68.81 ms versus Goose's 42.58 ms, and construction plus splitting at 106.81 ms versus 73.81 ms. Start by timing the builder and scanner separately, since construction accounted for most of that cumulative gap. Test block delimiter masks with exact scalar tails and separately test direct builder writes. Require the scanner to pay for itself on both formats and preserve all error offsets. [Phase evidence](../benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md) |
 | 3 | Carry checked indices across one real queue and helper boundary (#31, #43) | Eliding six graph bounds sequences saved 12–14% in a closed-program control. Build one owner-scoped proof that covers the real queue, helper and join. Verify shrink and alias invalidation, including wrong-owner indices. Only extend the design after reproducing a meaningful share of the gain on stock graph. [Graph evidence](../benchmarks/evidence/measurements/2026-11-29-suite1-followup/README.md) |
 | 4 | Expose postorder reduction in an arena library (#11) | Fusing `calc`'s AST construction and evaluation saved 13.05%. The AST digest and all three sizes matched. Try one other parser or hierarchical computation that already produces children before parents. Account for the larger rows and error precedence. General compiler fusion is a multi-week project if the library transfers. [Calc evidence](../benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md#calc) |
 | 5 | Tile repeated simulation steps (#23, #24) | Particle state updates offer a cheap register-residency test, and consecutive blur passes are the higher-value transfer target. Screen tiles and halos, account for redundant borders and code size, and compare independent output checkpoints. Particles already beat Goose. Prioritize adoption once the mechanism transfers to blur or a real frame kernel. |
@@ -42,9 +42,11 @@ performed worse in the prior sweep.
 
 Ideas #3 and #4 need a trace where the existing ring fails on memory or
 deletion cost. The measured LRU check and shift reductions (#59) were flat.
-The broad address-copy experiment (#55) saved under 0.5%. Wtime already
+The related post-call address-copy experiment saved under 0.5%. Wtime already
 strength-reduces constant division (#58) and supports guarded indirect-call
-specialization (#67). Decimal pairs (#27) now ship in `std/bytes.append_u32`.
+specialization (#67). The standard library now formats decimal pairs in
+`std/bytes.append_u32`. Test the lookup table in #27 if arithmetic still
+shows up in the serializer profile.
 For product ideas, use a pinned steady-state Gdev replay and separate startup,
 frame CPU, GPU and worker wall time. Qualify retained changes on complete
 outputs, their specific correctness witnesses, and the original benchmark
