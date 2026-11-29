@@ -2,6 +2,8 @@
 
 ## Current frontier (29 November 2026)
 
+wtime `52f073e` forwards incoming integer registers into a direct entry call and extends call-free loop copies through exits that feed the next call. Medium `calc` took 145.96 ms versus 149.43 ms at `b1353ad`, a 2.49% paired reduction, and remains 17.3% behind Goose. The other 15 native binaries matched byte for byte. The native AOT gate passed and Pen reproduced the inspected Gdev frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-29-call-live-ranges/README.md).
+
 wtime `b1353ad` uses direct branches for small Wasm switches. With the same Wasm, medium `calc` improved by 3.1% and `interp` by 3.5% in paired runs. The other 14 native binaries matched. Block-frequency register allocation saved another 3.3% on `calc` in a scratch build and showed mixed results on other workloads. The native AOT gate passed and Pen reproduced the inspected Gdev frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-29-calc-x64/README.md).
 
 The medium LRU byte-offset experiment removed 14 Wasm trap sites and 14 address shifts. It improved median paired CPU time by 0.35% in a 32-round repeat, so the compiler change was reverted. A matched direct-address table control took 143.2 ms in Squid and 95.5 ms in Goose. [Arena and table layout measurements](benchmarks/evidence/measurements/2026-11-29-lru-offsets/README.md).
