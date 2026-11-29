@@ -1,0 +1,1978 @@
+{
+  "cpu": 2,
+  "warmups": 1,
+  "repetitions": 8,
+  "benchmarks": {
+    "sum": {
+      "input": 16000000,
+      "stdout": [
+        "16000000",
+        "63945983872"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp vector",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp vector+reserve",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose grow-only array",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Vec, collect",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "0511ed0d0c745700787ed92cdc204b4a10d72185f344a149f21f49cd41f5bec2",
+        "candidate": "0511ed0d0c745700787ed92cdc204b4a10d72185f344a149f21f49cd41f5bec2",
+        "cpp vector": "3599c161c3a48d33292d0b841bb509eea75b59f6f1ac401bd5306f57fcdf7986",
+        "cpp vector+reserve": "45e9f233c2abf9eb80e5e3f21a7db8683370492144581e018cf7791bceac6dc5",
+        "goose grow-only array": "90ef2ebaccfdf4cd0f9667ed3f57615341ae78fa30f69709a9f3ce0f6d22dfd1",
+        "rust Vec, collect": "20d824e1046a47fd1cdf2cf59a5203ac107c9a253cc6e127771b3701a8b2f30d"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          87.216,
+          63.897,
+          74.998,
+          67.724,
+          64.417,
+          62.689,
+          56.174,
+          69.489
+        ],
+        "candidate": [
+          87.552,
+          57.226,
+          75.87,
+          76.67,
+          56.791,
+          59.592,
+          62.194,
+          76.14
+        ],
+        "cpp vector": [
+          139.063,
+          80.607,
+          78.408,
+          106.651,
+          80.547,
+          77.229,
+          80.2,
+          83.564
+        ],
+        "cpp vector+reserve": [
+          88.948,
+          79.714,
+          77.413,
+          72.521,
+          59.588,
+          63.094,
+          68.891,
+          68.148
+        ],
+        "goose grow-only array": [
+          78.922,
+          80.531,
+          77.573,
+          95.403,
+          72.434,
+          64.354,
+          66.717,
+          63.523
+        ],
+        "rust Vec, collect": [
+          69.076,
+          75.266,
+          76.784,
+          76.585,
+          71.96,
+          62.94,
+          68.938,
+          74.271
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 66.07050000000001,
+        "candidate": 69.03200000000001,
+        "cpp vector": 80.577,
+        "cpp vector+reserve": 70.706,
+        "goose grow-only array": 75.0035,
+        "rust Vec, collect": 73.1155
+      }
+    },
+    "push": {
+      "input": 16000000,
+      "stdout": [
+        "16000000",
+        "250000",
+        "7999220817282",
+        "12000142"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp vector, indices",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp vector+reserve, indices",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose array, typed references",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Vec+reserve, indices",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "ca2cc7db55421f43470d426b08590c70f7788869ae9ebdb766cab253bb07bc21",
+        "candidate": "ca2cc7db55421f43470d426b08590c70f7788869ae9ebdb766cab253bb07bc21",
+        "cpp vector, indices": "88e0b5e178e4636a5720cc062a361a3860ea7519f0ff89f961367ddb4d25e338",
+        "cpp vector+reserve, indices": "74cde13ecbb1437a44a7288308197b28e608b66153def8c3f16a83455e5d2719",
+        "goose array, typed references": "4a8f72b32a7dfb00cc97b9b0a873d3cd622872049526f1133cbf49fe541d7c4c",
+        "rust Vec+reserve, indices": "91668b6da25e36aaa0437654f83e28389c66e187d8b2e67197bf12843215d434"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          106.971,
+          117.717,
+          65.896,
+          88.773,
+          64.729,
+          87.188,
+          78.641,
+          81.676
+        ],
+        "candidate": [
+          115.542,
+          128.653,
+          70.025,
+          75.866,
+          59.006,
+          81.707,
+          100.948,
+          84.221
+        ],
+        "cpp vector, indices": [
+          183.28,
+          193.057,
+          182.988,
+          83.891,
+          77.014,
+          118.781,
+          111.864,
+          97.983
+        ],
+        "cpp vector+reserve, indices": [
+          117.623,
+          120.817,
+          104.775,
+          58.767,
+          63.028,
+          64.337,
+          65.553,
+          75.545
+        ],
+        "goose array, typed references": [
+          109.849,
+          98.251,
+          80.8,
+          54.325,
+          56.12,
+          56.279,
+          59.573,
+          62.981
+        ],
+        "rust Vec+reserve, indices": [
+          106.478,
+          108.929,
+          82.909,
+          62.119,
+          66.477,
+          76.653,
+          76.377,
+          84.839
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 84.432,
+        "candidate": 82.964,
+        "cpp vector, indices": 115.3225,
+        "cpp vector+reserve, indices": 70.549,
+        "goose array, typed references": 61.277,
+        "rust Vec+reserve, indices": 79.781
+      }
+    },
+    "strlist": {
+      "input": 2000000,
+      "stdout": [
+        "2000000",
+        "1843958476"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp vector<string>",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp flat offsets",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose inline strings, owned",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Vec<String>",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Vec<&str>",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "ab93e8174a896bd81fcce158475a1910380cdee1644218594e1fc723a854d260",
+        "candidate": "ab93e8174a896bd81fcce158475a1910380cdee1644218594e1fc723a854d260",
+        "cpp vector<string>": "eb7877c5facafa01112d8595a8ba9f22add938a0795b5c0b9ce40758e351f307",
+        "cpp flat offsets": "5520f616f3b79c8961298ffdfa9ee3f7acbe6c886d2237c9c67050aa926f581c",
+        "goose inline strings, owned": "edc20f71064f2dc5f75d08a9db24c08ad09dc33156c4c19a40058df8a6a44acb",
+        "rust Vec<String>": "d13707a566519e3c682ff822bc4a41952235499a3565dfda72f0642687b45772",
+        "rust Vec<&str>": "9dec9a5fa2404fd3bf67f9119f1344caceaac4d92c7f1beb45c9cf926bcddcf5"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          94.679,
+          95.416,
+          98.215,
+          101.146,
+          86.537,
+          109.738,
+          103.071,
+          99.37
+        ],
+        "candidate": [
+          98.454,
+          90.001,
+          94.188,
+          92.374,
+          87.643,
+          103.366,
+          114.63,
+          98.863
+        ],
+        "cpp vector<string>": [
+          220.502,
+          151.737,
+          159.034,
+          180.783,
+          160.166,
+          192.612,
+          229.049,
+          167.513
+        ],
+        "cpp flat offsets": [
+          120.311,
+          108.423,
+          105.408,
+          111.644,
+          106.559,
+          109.156,
+          148.115,
+          120.668
+        ],
+        "goose inline strings, owned": [
+          83.863,
+          91.567,
+          92.483,
+          106.035,
+          105.453,
+          87.749,
+          112.631,
+          111.201
+        ],
+        "rust Vec<String>": [
+          218.602,
+          211.247,
+          223.595,
+          219.533,
+          241.674,
+          223.155,
+          232.894,
+          256.063
+        ],
+        "rust Vec<&str>": [
+          128.415,
+          120.29,
+          119.146,
+          126.897,
+          138.554,
+          136.977,
+          135.399,
+          154.552
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 98.7925,
+        "candidate": 96.321,
+        "cpp vector<string>": 174.148,
+        "cpp flat offsets": 110.4,
+        "goose inline strings, owned": 98.968,
+        "rust Vec<String>": 223.375,
+        "rust Vec<&str>": 131.90699999999998
+      }
+    },
+    "records": {
+      "input": 4000000,
+      "stdout": [
+        "4000000",
+        "701055136604"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp variant + string",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp variant + buffer",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose variable enum",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust enum + String",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "7dd357e3fb914afc133cdb93ba86e43b8c518612487c69f5b445f77a9970abd6",
+        "candidate": "7dd357e3fb914afc133cdb93ba86e43b8c518612487c69f5b445f77a9970abd6",
+        "cpp variant + string": "618ec9cea8744280e6536fc456204cca8f127b3bb45ad6c8abb7fecf036c01a2",
+        "cpp variant + buffer": "d1d7c0c86ad87a74212969bc23f06cc7e5e0e78d2f84c405a4c6b2067fa4156e",
+        "goose variable enum": "a3185e63a8922ddfb71bf4be7f9b5254210b2e91ad7a4df326d5b307eb9506ee",
+        "rust enum + String": "14c9c5e1a9127c2a919f30fb210ee2d755dd00743b4f43ab775bfafe849770c6"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          139.605,
+          161.483,
+          136.383,
+          132.238,
+          135.446,
+          138.72,
+          144.343,
+          149.996
+        ],
+        "candidate": [
+          129.986,
+          145.921,
+          146.212,
+          142.731,
+          132.386,
+          132.995,
+          133.984,
+          126.487
+        ],
+        "cpp variant + string": [
+          244.325,
+          300.066,
+          273.901,
+          280.767,
+          201.698,
+          242.354,
+          239.838,
+          360.221
+        ],
+        "cpp variant + buffer": [
+          161.412,
+          202.941,
+          155.113,
+          152.818,
+          150.963,
+          151.575,
+          149.248,
+          254.592
+        ],
+        "goose variable enum": [
+          125.595,
+          135.362,
+          126.193,
+          119.959,
+          129.8,
+          124.731,
+          118.578,
+          130.189
+        ],
+        "rust enum + String": [
+          248.243,
+          247.933,
+          201.524,
+          202.402,
+          200.053,
+          225.282,
+          222.122,
+          237.617
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 139.1625,
+        "candidate": 133.48950000000002,
+        "cpp variant + string": 259.113,
+        "cpp variant + buffer": 153.96550000000002,
+        "goose variable enum": 125.894,
+        "rust enum + String": 223.702
+      }
+    },
+    "tree": {
+      "input": 20,
+      "stdout": [
+        "2097151",
+        "8377899684"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp unique_ptr",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp arena + indices",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose pool + typed relative refs",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Box nodes",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust arena + indices",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "b88779739ee2cfb18ed581bb78b4acc815169233e3812b1d3af233b44afafdc6",
+        "candidate": "ad3f4d3e2238fb181661e8d7f7eb04b498ba51a6ed82f95550c262a5f5b90a8b",
+        "cpp unique_ptr": "5276ef6edb259c3e7d8dc3758b921ff1ac5eb5bb78867b99f103934fa2e6cde8",
+        "cpp arena + indices": "b752224a1cb4c1c8b189eece7eaee672ae0d5383f216c3f5055594c8cafac6ea",
+        "goose pool + typed relative refs": "144b5e59e1a4078b0b1aaa2a71e650ae652a187d5b07e0b18b408d771547f6ab",
+        "rust Box nodes": "f8c3700d7940c527b33d0302f2774c301a609e48588f9bf57eb6ac277e780e5b",
+        "rust arena + indices": "ca85a2e895eeed9701169cdf40f1469588290d227d41c8868aed7f2a73e4d917"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          79.466,
+          71.754,
+          166.404,
+          67.787,
+          110.341,
+          167.203,
+          138.936,
+          67.02
+        ],
+        "candidate": [
+          73.021,
+          76.479,
+          60.448,
+          140.467,
+          97.114,
+          158.218,
+          61.492,
+          64.911
+        ],
+        "cpp unique_ptr": [
+          164.237,
+          171.08,
+          164.078,
+          160.986,
+          165.824,
+          178.284,
+          153.496,
+          159.279
+        ],
+        "cpp arena + indices": [
+          46.572,
+          56.133,
+          100.772,
+          54.81,
+          117.92,
+          115.511,
+          41.395,
+          50.683
+        ],
+        "goose pool + typed relative refs": [
+          52.22,
+          61.867,
+          135.76,
+          56.169,
+          66.443,
+          120.822,
+          55.793,
+          44.38
+        ],
+        "rust Box nodes": [
+          125.731,
+          125.461,
+          133.457,
+          113.678,
+          132.738,
+          125.346,
+          113.402,
+          118.26
+        ],
+        "rust arena + indices": [
+          52.862,
+          56.384,
+          113.803,
+          49.226,
+          97.242,
+          119.127,
+          116.582,
+          55.953
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 94.9035,
+        "candidate": 74.75,
+        "cpp unique_ptr": 164.1575,
+        "cpp arena + indices": 55.471500000000006,
+        "goose pool + typed relative refs": 59.018,
+        "rust Box nodes": 125.40350000000001,
+        "rust arena + indices": 76.813
+      }
+    },
+    "interp": {
+      "input": 20,
+      "stdout": [
+        "294997",
+        "950682"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp virtual + unique_ptr",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp tagged union + arena",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose case functions + relative refs",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust enum + Box",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust enum + arena indices",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "c2e9ca95b3947dd0591c64de2c4703126848aef22ee6d04747351269d88228c2",
+        "candidate": "c2e9ca95b3947dd0591c64de2c4703126848aef22ee6d04747351269d88228c2",
+        "cpp virtual + unique_ptr": "ef3de7e64e2a3c992e59de0e8ba570ac963e13bcfb5c06f0ad956e5528ada3fe",
+        "cpp tagged union + arena": "d6a67c01344f5e59e7b647c6ce7969a6931060f13e12d132051c50384b3733d3",
+        "goose case functions + relative refs": "8fbc01aa2fff6e0709a3cdae170a0041e6ab2e642e11cfbcbe87a71f4b263418",
+        "rust enum + Box": "02355bd3d9c86b41ae4b5c3bcbb16c3c85398fb203059edb92d79798b3c957b8",
+        "rust enum + arena indices": "301056705c5d3f4b3ac60118137f2c2b30fa72e7659bf1428d4f2a784aee6f3c"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          10.236,
+          11.576,
+          10.091,
+          11.164,
+          11.877,
+          10.926,
+          10.801,
+          10.471
+        ],
+        "candidate": [
+          9.974,
+          10.648,
+          8.062,
+          10.277,
+          11.47,
+          10.817,
+          8.382,
+          10.813
+        ],
+        "cpp virtual + unique_ptr": [
+          23.647,
+          50.625,
+          32.747,
+          22.47,
+          47.755,
+          25.076,
+          20.668,
+          45.934
+        ],
+        "cpp tagged union + arena": [
+          11.094,
+          10.727,
+          11.111,
+          13.718,
+          8.446,
+          11.078,
+          12.997,
+          10.787
+        ],
+        "goose case functions + relative refs": [
+          10.798,
+          10.269,
+          11.553,
+          12.618,
+          12.676,
+          10.242,
+          12.094,
+          11.88
+        ],
+        "rust enum + Box": [
+          60.406,
+          34.083,
+          35.268,
+          25.741,
+          38.236,
+          44.84,
+          53.338,
+          35.65
+        ],
+        "rust enum + arena indices": [
+          14.986,
+          17.004,
+          14.246,
+          13.882,
+          17.301,
+          23.753,
+          15.275,
+          16.56
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 10.8635,
+        "candidate": 10.462499999999999,
+        "cpp virtual + unique_ptr": 28.9115,
+        "cpp tagged union + arena": 11.085999999999999,
+        "goose case functions + relative refs": 11.7165,
+        "rust enum + Box": 36.943,
+        "rust enum + arena indices": 15.9175
+      }
+    },
+    "graph": {
+      "input": 500000,
+      "stdout": [
+        "4500000",
+        "12991077"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp vector<vector>",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp CSR two-pass",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose CSR two-pass",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Vec<Vec>",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust CSR two-pass",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "4f28be6dd92ff77644e5160f4daecceba5c788bd9a49435bb3a5733d0b14ed7e",
+        "candidate": "4f28be6dd92ff77644e5160f4daecceba5c788bd9a49435bb3a5733d0b14ed7e",
+        "cpp vector<vector>": "a307ff11c7cad79a74dc5bdea7cd88431c12e643332980132bafdfb1b2a80aa2",
+        "cpp CSR two-pass": "fcefffddf588eaf7a131dc5abfa0b5fa8523d9a47ef40d86d0dbd15ae4ca2369",
+        "goose CSR two-pass": "82a59f28bf3df4392c50c680ebb06df8bd1c803d17cd9ae8186375705546509a",
+        "rust Vec<Vec>": "5e40911c30104cd0bba5a5b98e1b789a68d95633e6e3f5445f60a7d31d667df3",
+        "rust CSR two-pass": "9f253e49a14cebff6664a26653c29025aef53f192d379dffae0488289c5f04d2"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          308.647,
+          236.97,
+          278.94,
+          272.411,
+          329.166,
+          316.046,
+          287.909,
+          318.214
+        ],
+        "candidate": [
+          280.004,
+          322.57,
+          274.147,
+          302.67,
+          337.701,
+          299.606,
+          303.663,
+          260.958
+        ],
+        "cpp vector<vector>": [
+          814.353,
+          766.326,
+          791.619,
+          822.258,
+          957.42,
+          821.465,
+          839.707,
+          826.467
+        ],
+        "cpp CSR two-pass": [
+          276.465,
+          247.812,
+          259.769,
+          250.621,
+          258.406,
+          227.058,
+          278.957,
+          282.808
+        ],
+        "goose CSR two-pass": [
+          195.041,
+          177.625,
+          199.496,
+          196.643,
+          192.35,
+          195.569,
+          199.022,
+          180.861
+        ],
+        "rust Vec<Vec>": [
+          731.78,
+          685.812,
+          745.689,
+          688.894,
+          723.679,
+          728.073,
+          795.744,
+          741.691
+        ],
+        "rust CSR two-pass": [
+          227.717,
+          219.553,
+          233.214,
+          296.984,
+          309.661,
+          297.901,
+          310.709,
+          318.884
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 298.278,
+        "candidate": 301.13800000000003,
+        "cpp vector<vector>": 821.8615,
+        "cpp CSR two-pass": 259.0875,
+        "goose CSR two-pass": 195.305,
+        "rust Vec<Vec>": 729.9265,
+        "rust CSR two-pass": 297.4425
+      }
+    },
+    "words": {
+      "input": 4000000,
+      "stdout": [
+        "4000000",
+        "287555",
+        "472050912"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp unordered_map<string>",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp open addressing",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose slices + open addressing",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust HashMap<&str>",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust open addressing",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "57ab795fb06145b272e8c0b52e8c2db54fa5c0c6896e9d1246e2f9f3025944a7",
+        "candidate": "57ab795fb06145b272e8c0b52e8c2db54fa5c0c6896e9d1246e2f9f3025944a7",
+        "cpp unordered_map<string>": "65d23a4015c1e9b54a6c771ef1a24853e9cb1508b9c9678d119ce5a32b80b28f",
+        "cpp open addressing": "d52a74355fe4a0c8dc5f31206a6a021fed780314fd7b0a2c69c2c1e51e3ee2e9",
+        "goose slices + open addressing": "78411cae5e2c8aa37d4b4aaa587d0a95bb50de4330e1c2adaa66c9bca338049c",
+        "rust HashMap<&str>": "7424456c4234a713b30dfe23b57da1779b4e347c3437eb563a74bb25a825a510",
+        "rust open addressing": "19b0d4c0e93447cafc5b8f29acb3636fe5f9e9a9539f5bb3cc16e76e1ac42065"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          612.336,
+          598.424,
+          806.014,
+          754.01,
+          923.682,
+          842.668,
+          823.501,
+          708.429
+        ],
+        "candidate": [
+          470.866,
+          675.515,
+          745.042,
+          789.233,
+          887.572,
+          827.953,
+          857.222,
+          801.521
+        ],
+        "cpp unordered_map<string>": [
+          1334.34,
+          1332.57,
+          1547.905,
+          1497.72,
+          1893.645,
+          1723.911,
+          1778.162,
+          1767.717
+        ],
+        "cpp open addressing": [
+          640.128,
+          616.028,
+          755.931,
+          845.386,
+          934.905,
+          784.321,
+          784.92,
+          748.49
+        ],
+        "goose slices + open addressing": [
+          480.983,
+          438.326,
+          501.497,
+          597.813,
+          507.261,
+          648.357,
+          584.68,
+          444.907
+        ],
+        "rust HashMap<&str>": [
+          1057.716,
+          1132.166,
+          1388.843,
+          1531.12,
+          1490.924,
+          1401.446,
+          1425.044,
+          1479.211
+        ],
+        "rust open addressing": [
+          730.862,
+          762.379,
+          884.386,
+          842.959,
+          930.107,
+          893.316,
+          833.81,
+          914.262
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 780.012,
+        "candidate": 795.377,
+        "cpp unordered_map<string>": 1635.908,
+        "cpp open addressing": 770.126,
+        "goose slices + open addressing": 504.379,
+        "rust HashMap<&str>": 1413.245,
+        "rust open addressing": 863.6724999999999
+      }
+    },
+    "particles": {
+      "input": 1000000,
+      "stdout": [
+        "1000000",
+        "19381529234"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp AoS, elementwise",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp AoS, per component",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose AoS, per component",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust AoS, per component",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "472e1810cc5ce6a2fa787b53647e57382c9c4fa8b13b4ad2a3723bf7650b879d",
+        "candidate": "472e1810cc5ce6a2fa787b53647e57382c9c4fa8b13b4ad2a3723bf7650b879d",
+        "cpp AoS, elementwise": "21852b1d53b14313b2a0bdb1f09af9feab31e0c00f53e0c1c77824201f064899",
+        "cpp AoS, per component": "1250356ebcf2121658f6a245ac4e342c88dcc8363a31411f0229a8cc5e582321",
+        "goose AoS, per component": "59e47ef5f85380dcb2e42d217f69ef9224c2ba7c03f3adc650e1d2c816607c97",
+        "rust AoS, per component": "cad8e729747e9c8edb70593f5d6cf0c129815162d3f913ecc01315791cf7b50c"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          126.379,
+          153.86,
+          148.601,
+          132.952,
+          177.317,
+          179.707,
+          199.562,
+          138.425
+        ],
+        "candidate": [
+          134.063,
+          155.962,
+          129.388,
+          149.236,
+          133.756,
+          197.947,
+          206.724,
+          150.987
+        ],
+        "cpp AoS, elementwise": [
+          291.147,
+          314.05,
+          297.212,
+          295.043,
+          302.042,
+          334.822,
+          361.881,
+          299.987
+        ],
+        "cpp AoS, per component": [
+          278.003,
+          316.32,
+          299.401,
+          269.572,
+          301.729,
+          321.958,
+          333.077,
+          276.338
+        ],
+        "goose AoS, per component": [
+          269.814,
+          320.845,
+          301.413,
+          275.536,
+          304.226,
+          328.799,
+          301.74,
+          292.623
+        ],
+        "rust AoS, per component": [
+          262.232,
+          317.303,
+          296.409,
+          260.916,
+          308.384,
+          335.627,
+          299.793,
+          272.947
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 151.2305,
+        "candidate": 150.11149999999998,
+        "cpp AoS, elementwise": 301.0145,
+        "cpp AoS, per component": 300.565,
+        "goose AoS, per component": 301.5765,
+        "rust AoS, per component": 298.101
+      }
+    },
+    "sexp": {
+      "input": 100000,
+      "stdout": [
+        "47939902",
+        "7609503",
+        "100000",
+        "0",
+        "547350405826"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp unique_ptr + string",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp arena + string_view",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose pool + refs, inline text",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust enum + Box + String",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust arena + &str",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "2903456b30cf8493a68b6dd3e5610f3b63acb0752044c5794b3a524585055537",
+        "candidate": "2903456b30cf8493a68b6dd3e5610f3b63acb0752044c5794b3a524585055537",
+        "cpp unique_ptr + string": "4af4256d8f5a704bfa3cb00f6dff5489be80d5ca40b7e429de46cc41a408e66e",
+        "cpp arena + string_view": "89268c0db4770e9802906cffe12cf2c365a3a807b8c78d1d467eadc687b5e120",
+        "goose pool + refs, inline text": "53563869b91f3bbacfa1e86e0193661c6ff247822cecb19ee29a0fe8de8300fd",
+        "rust enum + Box + String": "e5b638103925548a7b94b0ae9ac035d2d32115cf6012eaad6c2165fe69b7cf47",
+        "rust arena + &str": "e770ae38cbd9c9403c6068bc2a9f9d2eaa17f1b592f128f4d2c11b56e79e3a9a"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          795.433,
+          816.6,
+          838.748,
+          813.586,
+          768.335,
+          801.15,
+          747.91,
+          772.802
+        ],
+        "candidate": [
+          768.701,
+          812.86,
+          832.581,
+          762.805,
+          793.154,
+          829.028,
+          774.245,
+          761.759
+        ],
+        "cpp unique_ptr + string": [
+          2056.794,
+          2029.64,
+          2091.095,
+          2018.601,
+          2028.835,
+          2100.295,
+          2065.452,
+          2160.216
+        ],
+        "cpp arena + string_view": [
+          878.475,
+          881.864,
+          796.952,
+          839.001,
+          855.688,
+          859.168,
+          850.451,
+          839.508
+        ],
+        "goose pool + refs, inline text": [
+          643.931,
+          617.342,
+          607.557,
+          651.937,
+          632.31,
+          644.69,
+          612.456,
+          585.07
+        ],
+        "rust enum + Box + String": [
+          1329.57,
+          1262.334,
+          1293.253,
+          1286.323,
+          1263.289,
+          1284.346,
+          1270.619,
+          1314.687
+        ],
+        "rust arena + &str": [
+          720.422,
+          681.833,
+          771.971,
+          682.894,
+          688.682,
+          706.158,
+          725.26,
+          705.807
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 798.2915,
+        "candidate": 783.6995,
+        "cpp unique_ptr + string": 2061.123,
+        "cpp arena + string_view": 853.0695000000001,
+        "goose pool + refs, inline text": 624.826,
+        "rust enum + Box + String": 1285.3345,
+        "rust arena + &str": 705.9825000000001
+      }
+    },
+    "lru": {
+      "input": 8000000,
+      "stdout": [
+        "4937489",
+        "2561689",
+        "329505",
+        "1000000",
+        "1009107182135619685",
+        "501925078"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp list + unordered_map",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp arena + open addressing",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose reusable pool + pool-relative refs",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust HashMap + arena",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust open addressing + arena",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "7d936578e71092f5c2c11607f03bfb6ab9ae6cf0d3b5ccdec6cc02d3fc6f4e18",
+        "candidate": "7d936578e71092f5c2c11607f03bfb6ab9ae6cf0d3b5ccdec6cc02d3fc6f4e18",
+        "cpp list + unordered_map": "bf5f451efa20f21e894c1817b32a2e640fecc6b96673e3bf36d0e0d911846a5f",
+        "cpp arena + open addressing": "a649a618b4be2d8a2131c0061e6e75f6265ecf6d2a36776d0e7e8ae5b2d50517",
+        "goose reusable pool + pool-relative refs": "23bed61b31b1408ba35116d09b9330fbcd83c7eb36c05bd026517c9794b36aca",
+        "rust HashMap + arena": "e235edbd5b2e7e74409336d9107f151eb276c874d789b765e74b15ba609863fd",
+        "rust open addressing + arena": "46189d0b1099e3aa9afe365dd075cb2c95a4959189900c8e6eb86b436831094c"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          1451.409,
+          1360.385,
+          1481.075,
+          1259.102,
+          1341.478,
+          1065.475,
+          1120.728,
+          908.208
+        ],
+        "candidate": [
+          1493.297,
+          1429.629,
+          1411.711,
+          1378.412,
+          1421.547,
+          1134.083,
+          1081.54,
+          870.938
+        ],
+        "cpp list + unordered_map": [
+          2808.62,
+          2940.923,
+          3052.255,
+          2913.11,
+          2938.962,
+          2516.485,
+          2794.82,
+          2311.076
+        ],
+        "cpp arena + open addressing": [
+          972.41,
+          882.688,
+          998.185,
+          956.678,
+          957.689,
+          801.623,
+          912.768,
+          564.122
+        ],
+        "goose reusable pool + pool-relative refs": [
+          849.413,
+          869.489,
+          985.351,
+          856.895,
+          872.71,
+          787.712,
+          750.007,
+          637.409
+        ],
+        "rust HashMap + arena": [
+          1321.501,
+          1585.057,
+          1841.951,
+          1499.936,
+          1411.528,
+          1632.955,
+          1547.697,
+          1495.547
+        ],
+        "rust open addressing + arena": [
+          985.188,
+          1054.995,
+          1176.326,
+          994.054,
+          998.771,
+          978.549,
+          888.934,
+          840.239
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 1300.29,
+        "candidate": 1395.0615,
+        "cpp list + unordered_map": 2860.865,
+        "cpp arena + open addressing": 934.723,
+        "goose reusable pool + pool-relative refs": 853.154,
+        "rust HashMap + arena": 1523.8165,
+        "rust open addressing + arena": 989.621
+      }
+    },
+    "scene": {
+      "input": 14,
+      "stdout": [
+        "254401",
+        "16563864"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp unique_ptr children",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp arena + child indices",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose pool + inline child refs",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Box children",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust arena + child indices",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "645e93b58dcf511347a78f5fa84cb0a2a357bd4266d82f21accfbea8eed1cf0c",
+        "candidate": "645e93b58dcf511347a78f5fa84cb0a2a357bd4266d82f21accfbea8eed1cf0c",
+        "cpp unique_ptr children": "4c471ea686d4494d87c9f25846db6a4b967b19b6d87fe019384da7325b921b48",
+        "cpp arena + child indices": "669f205da0c2ac50cba6ccb430f3bde4e99a3d8cf4c1d4f1df7b91d013df2bea",
+        "goose pool + inline child refs": "d20bd23c142466f0e446f6e7dfe6718f643ace42ca4582fa0e3b16539a9d952d",
+        "rust Box children": "2c3010d099b7c5c91fd6c1fec5be36af045bedbb8b5d962b1e4beeac4970fc13",
+        "rust arena + child indices": "044d1df26b1efcebf97977879705e29cacec2ab10fe56ea42d4aa316242a4d8d"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          95.321,
+          94.463,
+          87.735,
+          87.348,
+          85.52,
+          104.489,
+          103.29,
+          102.259
+        ],
+        "candidate": [
+          84.395,
+          99.713,
+          87.071,
+          101.457,
+          84.639,
+          90.105,
+          106.026,
+          110.652
+        ],
+        "cpp unique_ptr children": [
+          236.255,
+          304.669,
+          272.603,
+          397.431,
+          275.548,
+          299.129,
+          385.269,
+          345.03
+        ],
+        "cpp arena + child indices": [
+          67.37,
+          88.405,
+          67.881,
+          69.444,
+          87.378,
+          68.669,
+          90.094,
+          77.132
+        ],
+        "goose pool + inline child refs": [
+          73.421,
+          75.563,
+          63.173,
+          67.23,
+          63.697,
+          57.985,
+          76.94,
+          83.593
+        ],
+        "rust Box children": [
+          183.038,
+          148.896,
+          141.626,
+          184.9,
+          185.036,
+          252.802,
+          224.836,
+          254.341
+        ],
+        "rust arena + child indices": [
+          67.633,
+          69.909,
+          61.374,
+          68.578,
+          56.402,
+          69.887,
+          79.467,
+          81.184
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 94.892,
+        "candidate": 94.90899999999999,
+        "cpp unique_ptr children": 301.899,
+        "cpp arena + child indices": 73.28800000000001,
+        "goose pool + inline child refs": 70.3255,
+        "rust Box children": 184.96800000000002,
+        "rust arena + child indices": 69.2325
+      }
+    },
+    "calc": {
+      "input": 400000,
+      "stdout": [
+        "16589727",
+        "6746064",
+        "259281",
+        "5627",
+        "61247",
+        "57752",
+        "16093",
+        "17094074625383217522"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp unique_ptr + exceptions",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp arena + error codes",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose local pool + return from",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Box + Result",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust arena + Result",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "45b2e28795319fc957d4e9c0fe0a94f95dea52c33f1f4ff3989a68d7a69c2da4",
+        "candidate": "8d618ac3718c1b91521c2a2f6473818c45cdc5aa7a5923c21b55999d09f6e71c",
+        "cpp unique_ptr + exceptions": "ed1fb1de59e463b882b23e3ffd9a933c40ff1673be6eec8b37d68d9be77dc173",
+        "cpp arena + error codes": "b3f57492a0599701b7280eda43acdb08f357ca95d5be149b28af16cbcb8ff87d",
+        "goose local pool + return from": "6ddd77d7776265f3b7752305037866a503665c7a69d86acdc39ce07a1cd85e9d",
+        "rust Box + Result": "3ce0b34bd9af3735aaacb37522220dba5281e1312dba14daf911953aa185be2a",
+        "rust arena + Result": "b21f935d8135374be1f34a878c9bd39f11fba4fb966c546fd43f4aa131bb34dd"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          248.602,
+          236.25,
+          238.695,
+          236.51,
+          234.014,
+          228.605,
+          248.696,
+          219.732
+        ],
+        "candidate": [
+          246.206,
+          245.577,
+          228.973,
+          222.046,
+          235.483,
+          229.279,
+          222.853,
+          221.283
+        ],
+        "cpp unique_ptr + exceptions": [
+          594.335,
+          590.115,
+          551.35,
+          573.908,
+          605.721,
+          614.748,
+          579.575,
+          542.598
+        ],
+        "cpp arena + error codes": [
+          164.563,
+          162.214,
+          152.532,
+          175.576,
+          172.211,
+          169.396,
+          167.896,
+          166.205
+        ],
+        "goose local pool + return from": [
+          151.264,
+          162.47,
+          158.81,
+          147.724,
+          157.372,
+          163.215,
+          159.094,
+          154.9
+        ],
+        "rust Box + Result": [
+          299.706,
+          302.004,
+          300.409,
+          294.714,
+          288.763,
+          296.614,
+          282.91,
+          289.033
+        ],
+        "rust arena + Result": [
+          160.139,
+          158.061,
+          161.789,
+          146.736,
+          145.334,
+          159.847,
+          165.929,
+          153.571
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 236.38,
+        "candidate": 229.126,
+        "cpp unique_ptr + exceptions": 584.845,
+        "cpp arena + error codes": 167.0505,
+        "goose local pool + return from": 158.091,
+        "rust Box + Result": 295.664,
+        "rust arena + Result": 158.954
+      }
+    },
+    "bintrees": {
+      "input": 17,
+      "stdout": [
+        "524287",
+        "131072",
+        "4",
+        "4063232",
+        "32768",
+        "6",
+        "4161536",
+        "8192",
+        "8",
+        "4186112",
+        "2048",
+        "10",
+        "4192256",
+        "512",
+        "12",
+        "4193792",
+        "128",
+        "14",
+        "4194176",
+        "32",
+        "16",
+        "4194272",
+        "262143"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp new/delete",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp vector arena",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose local pool per tree",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Box",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust Vec arena",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "1d855aeb202ff2409be6ee4f4abe0533f042be44afb38d24fc46195c5b97862d",
+        "candidate": "ace694dd52983116f43f468ca7c9168ba2ce098252dee36bacb08160214bc240",
+        "cpp new/delete": "ebae6fea9ef50195460327daa741c6ad0f8e0517ca0171d40d9cbf3295751dfb",
+        "cpp vector arena": "262c74f3a8d931b0b1e94505aaec90e3533550bd512931826a79d249318bc4a3",
+        "goose local pool per tree": "783c4d3899ef0844666be8ffd167d56ebb61e3a39b25c704cd9238561314d99f",
+        "rust Box": "4f8a742e1331e2ff0adab6cbbc1d3e627e5a2c70bc32c400272333c2ca27b474",
+        "rust Vec arena": "754eb256a190f595c8037b986e919a5c4a69d67edcb45a0297ffd8b774862a24"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          102.821,
+          113.178,
+          112.517,
+          117.594,
+          114.137,
+          120.659,
+          115.738,
+          125.836
+        ],
+        "candidate": [
+          114.583,
+          125.843,
+          106.731,
+          106.87,
+          108.92,
+          111.08,
+          110.916,
+          119.325
+        ],
+        "cpp new/delete": [
+          803.795,
+          839.291,
+          825.233,
+          775.493,
+          805.743,
+          823.062,
+          831.028,
+          862.433
+        ],
+        "cpp vector arena": [
+          135.069,
+          116.87,
+          131.509,
+          130.263,
+          138.179,
+          139.315,
+          147.645,
+          138.311
+        ],
+        "goose local pool per tree": [
+          108.678,
+          76.346,
+          85.413,
+          87.82,
+          82.015,
+          108.417,
+          96.159,
+          97.916
+        ],
+        "rust Box": [
+          1039.716,
+          932.034,
+          907.979,
+          1011.572,
+          956.472,
+          1072.475,
+          1030.828,
+          1093.221
+        ],
+        "rust Vec arena": [
+          108.819,
+          113.384,
+          117.493,
+          122.102,
+          115.166,
+          116.816,
+          114.547,
+          112.512
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 114.9375,
+        "candidate": 110.99799999999999,
+        "cpp new/delete": 824.1475,
+        "cpp vector arena": 136.624,
+        "goose local pool per tree": 91.98949999999999,
+        "rust Box": 1021.2,
+        "rust Vec arena": 114.8565
+      }
+    },
+    "respond": {
+      "input": 400000,
+      "stdout": [
+        "400000",
+        "91800236",
+        "8685297199210497210"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp DTO + string",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp streaming",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose inline DTO",
+          "tier": null
+        },
+        {
+          "language": "goose",
+          "label": "goose streaming",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust DTO + String",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust streaming",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "85f9533090553f83e45d998125d6dd1b8f744e252633c92288cacaba7c4ef9f9",
+        "candidate": "85f9533090553f83e45d998125d6dd1b8f744e252633c92288cacaba7c4ef9f9",
+        "cpp DTO + string": "e21ff4419bcf5ec00fff6f459004252592b2dc010c4cd4b913602945d96a2465",
+        "cpp streaming": "9e29da81e20bf3769c0d6aacf04b315b12836852691627f5317e152669f58bbd",
+        "goose inline DTO": "b424a3f76bf4fb54fdc1e5fee3b3e3e554bbf1f62286374af4de46c9ec1b2d25",
+        "goose streaming": "8cb8552359669f5566794144815f0082a653861677da71513f3d211993dd8a1e",
+        "rust DTO + String": "a57d357f15b5eeeddd869859f2c172cd3e236a7a2945dadd751c3d2ce9acd6c9",
+        "rust streaming": "135e300676dc06ae5abb0959fbc43c1d4f377c39e986de187f69bba257937f18"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          239.553,
+          224.616,
+          227.053,
+          224.948,
+          228.652,
+          226.2,
+          226.633,
+          214.794
+        ],
+        "candidate": [
+          231.866,
+          229.904,
+          225.534,
+          224.625,
+          229.593,
+          235.274,
+          221.433,
+          229.428
+        ],
+        "cpp DTO + string": [
+          245.662,
+          251.557,
+          254.629,
+          256.744,
+          252.085,
+          251.481,
+          239.824,
+          246.679
+        ],
+        "cpp streaming": [
+          184.562,
+          174.736,
+          183.872,
+          176.119,
+          175.183,
+          184.309,
+          178.734,
+          185.742
+        ],
+        "goose inline DTO": [
+          190.257,
+          187.136,
+          194.831,
+          196.131,
+          184.688,
+          186.575,
+          191.852,
+          194.019
+        ],
+        "goose streaming": [
+          135.514,
+          138.049,
+          138.302,
+          143.192,
+          134.225,
+          146.094,
+          143.374,
+          136.684
+        ],
+        "rust DTO + String": [
+          381.16,
+          379.314,
+          378.665,
+          402.874,
+          385.157,
+          407.131,
+          415.124,
+          405.666
+        ],
+        "rust streaming": [
+          215.872,
+          204.033,
+          227.565,
+          214.206,
+          228.759,
+          219.119,
+          221.301,
+          205.906
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 226.41649999999998,
+        "candidate": 229.51049999999998,
+        "cpp DTO + string": 251.519,
+        "cpp streaming": 181.303,
+        "goose inline DTO": 191.05450000000002,
+        "goose streaming": 138.1755,
+        "rust DTO + String": 394.0155,
+        "rust streaming": 217.4955
+      }
+    },
+    "blur": {
+      "input": 2048,
+      "stdout": [
+        "2048",
+        "502239988"
+      ],
+      "variants": [
+        {
+          "language": "cpp",
+          "label": "cpp flat indexing",
+          "tier": "idiomatic"
+        },
+        {
+          "language": "cpp",
+          "label": "cpp row pointers",
+          "tier": "expert"
+        },
+        {
+          "language": "goose",
+          "label": "goose flat indexing",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust flat indexing",
+          "tier": null
+        },
+        {
+          "language": "rust",
+          "label": "rust row slices",
+          "tier": null
+        }
+      ],
+      "sha256": {
+        "baseline": "bb22467d7c64f75f8013b86136e23044addf94ffb85d72018b60234b35e8ec7d",
+        "candidate": "bb22467d7c64f75f8013b86136e23044addf94ffb85d72018b60234b35e8ec7d",
+        "cpp flat indexing": "fd4430c86d49c22507c07297ccc93e86ac5ede7ec44cdcfbc165713e21e5f724",
+        "cpp row pointers": "2f22ce075271d11967982c763f3290379decea027585ac32dd3a3bbf72af0f23",
+        "goose flat indexing": "2555e975cecd0fc5f57551981487e9a3f0ccfd865c3d97556612449a21eda35c",
+        "rust flat indexing": "7e4f2d5da8a55eb34e5f36327a192d2d9b76fa50cd453db9e13559290c1b6e1b",
+        "rust row slices": "99bd60c596bd8a742c0b52fbf6945b832d564a1214a46cba143019b02f2369ad"
+      },
+      "samples_cpu_ms": {
+        "baseline": [
+          33.938,
+          36.023,
+          31.32,
+          33.984,
+          32.623,
+          32.916,
+          36.846,
+          33.647
+        ],
+        "candidate": [
+          34.007,
+          31.315,
+          29.637,
+          33.612,
+          35.339,
+          32.428,
+          35.429,
+          32.99
+        ],
+        "cpp flat indexing": [
+          32.564,
+          26.472,
+          27.611,
+          29.323,
+          25.727,
+          29.733,
+          26.596,
+          30.009
+        ],
+        "cpp row pointers": [
+          34.187,
+          34.102,
+          32.052,
+          29.035,
+          31.96,
+          30.851,
+          31.497,
+          29.989
+        ],
+        "goose flat indexing": [
+          28.74,
+          27.617,
+          26.112,
+          26.014,
+          27.23,
+          25.192,
+          27.401,
+          26.21
+        ],
+        "rust flat indexing": [
+          34.899,
+          28.891,
+          32.64,
+          30.176,
+          27.782,
+          25.994,
+          29.713,
+          29.598
+        ],
+        "rust row slices": [
+          32.301,
+          26.668,
+          27.08,
+          29.01,
+          27.814,
+          27.123,
+          29.325,
+          26.062
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 33.792500000000004,
+        "candidate": 33.301,
+        "cpp flat indexing": 28.467,
+        "cpp row pointers": 31.7285,
+        "goose flat indexing": 26.72,
+        "rust flat indexing": 29.6555,
+        "rust row slices": 27.4685
+      }
+    }
+  }
+}

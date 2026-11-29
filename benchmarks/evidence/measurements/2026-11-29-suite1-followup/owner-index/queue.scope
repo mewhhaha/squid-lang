@@ -1,0 +1,7 @@
+let nodes = #[10, 20]
+let id = nodes.index 1
+let queue = #[]
+queue := self.push id
+nodes[id] := 42
+nodes := self.push 30
+return nodes[queue[0]]

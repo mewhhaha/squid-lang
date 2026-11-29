@@ -16,6 +16,10 @@ Unified index of all recorded Squid benchmark suites, charts, and exact measurem
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
 
+The compiler follow-up cut median paired CPU time by **7.1% on `tree`**, **5.2% on `bintrees`**, and **2.1% on `calc`** on unchanged sources. The other 13 medium workloads produced identical native binaries. The same-session 16-workload comparison moved from 1.056× to 1.035× expert C++ time. In a separate packed `records` control, four known constructors now append directly to their payload streams, saving 0.9–1.6%. A closed-program graph experiment measured a 12.1–13.9% paired reduction from owner-checked indices. The graph experiment is outside the shipping compiler. [Measurements and scope of the experiments](benchmarks/evidence/measurements/2026-11-29-suite1-followup/README.md).
+
+### Previous 16-workload checkpoint
+
 Across 16 medium workloads, Squid took **1.028× expert C++ time**, down from 1.124× at `598c4524`. The fastest Goose variant for each workload took 0.873×. Squid had the lowest median on 4/16 workloads and beat expert C++ on 7/16. In 15 adjacent old/new pairs per workload, the new compiler reduced CPU time by 9.8% across the suite (geometric mean of the median paired ratios).
 
 Squid `680f0ef1` and baseline `598c4524` compiled identical Squid sources with wtime-aot `9133131`. All 93 current implementations and the 16 baseline binaries produced the reference output in every run. The runtime charts show medians of eight interleaved runs after one warmup on CPU 2 of a shared Ryzen 7 7800X3D. Peak RSS and cold compilation were measured separately on CPU 5. Close finishes varied with system load. Squid used 0.84× expert C++ peak RSS. The geometric mean compile time through native code was 40.9 ms for Squid and 341.2 ms for expert C++.

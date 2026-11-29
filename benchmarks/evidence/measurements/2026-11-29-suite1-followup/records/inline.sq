@@ -1,0 +1,81 @@
+import * as rng from "../../../../goose-suite/squid/rng"
+
+const BENCH_N: U32 = 4000000 // BENCH_N
+
+func emit16 (a: own #[U8]) -> (v: U32): #[U8] =>
+  a := self.push v.to_u8
+  return a.push (v >> 8).to_u8
+
+func emit32 (a: own #[U8]) -> (v: U32): #[U8] =>
+  a := emit16 self v
+  return emit16 a (v >> 16)
+
+func read16 (a: #[U8]) -> (i: U32): U32 =>
+  return a[i].to_u32 | (a[i + 1].to_u32 << 8)
+
+func read32 (a: #[U8]) -> (i: U32): U32 =>
+  return read16 a i | (read16 a (i + 2) << 16)
+
+func signed16 (u: U32): I64 =>
+  return ((u ^ 32768).to_i64 - 32768i64)
+
+io bench (): #[U32] =>
+  let log: #[U8] = Array.with_capacity (BENCH_N * 10)
+
+  let r: U64 = 12345u64
+  for _ in 0 .. BENCH_N:
+    r := rng.xs_next self
+    let k = (r & 7u64).to_u32
+    let id = ((r >> 3u64) % 100000u64).to_u32
+    if k < 4:
+      log := self.push 1
+      log := emit32 self id
+      log := emit16 self (((r >> 20u64) % 201u64).to_u32 - 100)
+      log := emit16 self (((r >> 40u64) % 201u64).to_u32 - 100)
+    else:
+      if k < 6:
+        let wr = rng.xs_next r
+        let n = 4 + (wr % 12u64).to_u32
+        log := self.push 2
+        log := emit32 self id
+        log := self.push n.to_u8
+
+        for _ in 0 .. n:
+          wr := rng.xs_next self
+          log := self.push (97 + (wr % 26u64).to_u32).to_u8
+      else:
+        if k < 7:
+          log := self.push 3
+          log := emit32 self id
+          log := self.push ((r >> 20u64) & 255u64).to_u8
+        else:
+          log := self.push 0
+  let total: I64 = 0
+  let count: U32 = 0
+  for _ in 0 .. 4:
+    let i: U32 = 0
+    count := 0
+    for ever:
+      if i >= log.length:
+        break
+      count := self + 1
+      let tag = log[i]
+      if tag == 0:
+        total := self + 1
+        i := self + 1
+      else:
+        let id = read32 log (i + 1)
+        if tag == 1:
+          total := self + id.to_i64 + signed16 (read16 log (i + 5)) + signed16 (read16 log (i + 7))
+          i := self + 9
+        else:
+          if tag == 2:
+            let n = log[i + 5].to_u32
+            total := self + id.to_i64 + n.to_i64 + log[i + 6].to_i64
+            i := self + 6 + n
+          else:
+            total := self + id.to_i64 + log[i + 5].to_i64
+            i := self + 6
+  let out: #[U32] = #[]
+  out := rng.emit_u32 self count
+  return rng.emit_i64 out total

@@ -1,0 +1,18 @@
+--- inline.sq
++++ side-pool.sq
+@@ -23,2 +23,2 @@
+-  let log: #[U8] = Array.with_capacity (BENCH_N * 10)
+-
++  let log: #[U8] = Array.with_capacity (BENCH_N * 9)
++  let text: #[U8] = Array.with_capacity (BENCH_N * 3)
+@@ -42 +42 @@
+-
++        log := emit32 self text.length
+@@ -45 +45 @@
+-          log := self.push (97 + (wr % 26u64).to_u32).to_u8
++          text := self.push (97 + (wr % 26u64).to_u32).to_u8
+@@ -74,2 +74,2 @@
+-            total := self + id.to_i64 + n.to_i64 + log[i + 6].to_i64
+-            i := self + 6 + n
++            total := self + id.to_i64 + n.to_i64 + text[read32 log (i + 6)].to_i64
++            i := self + 10

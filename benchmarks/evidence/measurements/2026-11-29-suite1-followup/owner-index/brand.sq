@@ -1,0 +1,6 @@
+type Vertex is opaque = U32
+func mint (raw: U32) -> (limit: U32): Vertex =>
+  if raw >= limit:
+    panic "vertex outside owner"
+  return $Vertex raw
+func position ($Vertex raw): U32 => return raw
