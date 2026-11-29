@@ -16,6 +16,8 @@ Unified index of all recorded Squid benchmark suites, charts, and exact measurem
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
 
+The latest paired run reduced Squid CPU time by **2.4%** across 16 medium workloads. The same-session geometric mean relative to Goose moved from **1.103× to 1.073×**. [Runtime follow-up and verification](benchmarks/evidence/measurements/2026-11-29-goose-native-followup/README.md).
+
 The runtime follow-up lowered Squid's paired CPU time by **2.3%** across the 16 medium workloads. The same-session geometric mean relative to Goose moved from **1.114× to 1.091×**. Matched hashes, a compact BFS visitation array, a reusable byte buffer, and strict F32 packing improved six workloads. [Follow-up results and controls](benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md).
 
 The compiler follow-up cut median paired CPU time by **7.1% on `tree`**, **5.2% on `bintrees`**, and **2.1% on `calc`** on unchanged sources. The other 13 medium workloads produced identical native binaries. The same-session 16-workload comparison moved from 1.056× to 1.035× expert C++ time. In a separate packed `records` control, four known constructors now append directly to their payload streams, saving 0.9–1.6%. A closed-program graph experiment measured a 12.1–13.9% paired reduction from owner-checked indices. The graph experiment is outside the shipping compiler. [Measurements and scope of the experiments](benchmarks/evidence/measurements/2026-11-29-suite1-followup/README.md).

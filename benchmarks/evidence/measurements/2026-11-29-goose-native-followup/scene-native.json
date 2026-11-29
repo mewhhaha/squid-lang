@@ -1,0 +1,72 @@
+{
+  "cpu": 5,
+  "warmups": 1,
+  "repetitions": 12,
+  "baseline_wtime": "db6e0e2",
+  "candidate_wtime": "a7df305",
+  "median_cpu_ms": {
+    "baseline": 79.508,
+    "candidate": 69.02,
+    "goose": 59.8565
+  },
+  "median_paired_ratio": 0.8596,
+  "wins": 12,
+  "samples_cpu_ms": {
+    "baseline": [
+      85.798,
+      86.986,
+      75.719,
+      82.134,
+      86.381,
+      80.66,
+      72.873,
+      78.356,
+      73.572,
+      82.794,
+      73.03,
+      75.832
+    ],
+    "candidate": [
+      73.544,
+      71.985,
+      73.708,
+      69.964,
+      60.576,
+      63.399,
+      66.717,
+      68.076,
+      62.551,
+      73.625,
+      70.981,
+      65.37
+    ],
+    "goose": [
+      55.968,
+      61.401,
+      70.89,
+      63.407,
+      61.701,
+      55.551,
+      54.214,
+      61.865,
+      58.312,
+      58.288,
+      61.541,
+      54.348
+    ]
+  },
+  "native_instruction_counts": {
+    "vmovss": {
+      "baseline": 115,
+      "candidate": 103
+    },
+    "vpinsrd": {
+      "baseline": 42,
+      "candidate": 30
+    },
+    "vmovdqu32": {
+      "baseline": 0,
+      "candidate": 3
+    }
+  }
+}
