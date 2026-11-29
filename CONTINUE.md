@@ -2,6 +2,8 @@
 
 ## Current frontier (29 November 2026)
 
+The runtime follow-up reduced paired Suite 1 CPU time by 2.3% across all 16 medium workloads. In the same session Squid moved from 1.114× to 1.091× Goose CPU time. The six changed workloads were `words`, `lru`, `graph`, `respond`, `calc`, and `scene`. The separate bddicken `loops(40)` control saved 5.4%. The full Squid check and native wtime AOT tests passed. The NVIDIA Pen run with the candidate AOT passed all six checks and produced the inspected golden PNG in `attempt-c_fe9nv4`. [Runtime follow-up, remaining gaps, and artifact identities](benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md).
+
 The compiler checkpoint is `e514db54`. Direct branches for small integer matches and terminal returns in recursive array workers cut paired CPU time by 2.1% on `calc`, 7.1% on `tree`, and 5.2% on `bintrees`. All other 13 medium Suite 1 workloads produced identical native executables. Appending a known constructor to `%[Event]` removed four dispatch tables and saved 0.9–1.6% in the packed records control. The same-session full-suite comparison moved from 1.056× to 1.035× expert C++ CPU time.
 
 A scoped index prototype preserves the owner's identity through a queue and permits updates and growth. A closed-program graph experiment removed six emitted bounds checks at four verified source sites, saving 12.1% and 13.9% in two paired runs. Function boundaries, control-flow joins and last use before shrink remain open for a language-wide design. Squid's inline byte-log control saved 5.4% against its side-pool control. The public storage syntax is unchanged. [Full measurements, prototype and remaining gaps](benchmarks/evidence/measurements/2026-11-29-suite1-followup/README.md).
