@@ -4,7 +4,15 @@ import * as rng from "./rng"
 const BENCH_N: U32 = 1000000 // BENCH_N
 const DEG: U32 = 8
 const SOURCES: U32 = 4
-const UNVISITED: U32 = 0xFFFFFFFF
+
+func capacity_shift (n: U32): U32 =>
+  let shift: U32 = 0
+  let remaining = n - 1
+  for ever:
+    if remaining == 0:
+      return shift
+    remaining := self >> 1
+    shift := self + 1
 
 func build_csr (): (#[U32], #[U32]) =>
   let ne = BENCH_N * DEG
@@ -36,35 +44,45 @@ func build_csr (): (#[U32], #[U32]) =>
 
 io bench (): #[U32] =>
   let (start, edges) = build_csr ()
-  let dist = @array.fill BENCH_N UNVISITED
+  // All stored vertices come from a remainder by BENCH_N or the initial zero.
+  // A power-of-two backing length makes the mask an in-bounds index and leaves
+  // every valid vertex unchanged, including values carried through the queue.
+  let vertex_capacity: U32 = 1 << (capacity_shift BENCH_N)
+  let vertex_mask = vertex_capacity - 1
+  let seen = @array.fill vertex_capacity 0u8
   let q = @array.fill BENCH_N 0
   let total: I64 = 0
   let seed: U64 = 999
-  for _ in 0 .. SOURCES:
+  for pass in 0 .. SOURCES:
     seed := rng.xs_next self
+    let stamp = (pass + 1).to_u8
     let src = rng.xs_mod seed BENCH_N
-    for i in 0 .. BENCH_N:
-      dist[i] := UNVISITED
-    dist[src] := 0
+    seen[src & vertex_mask] := stamp
     q[0] := src
     let qlen: U32 = 1
     let qh: U32 = 0
-    let pass_sum: I64 = 0
+    let depth: I64 = 0i64
+    let level_end: U32 = 1
+    let pass_sum: I64 = 0i64
     for ever:
       if qh >= qlen:
         break
       let u = q[qh]
       qh := self + 1
-      let d = dist[u]
-      pass_sum := self + d.to_i64
+      pass_sum := self + depth
       let lo = start[u]
       let hi = start[u + 1]
       for k in lo .. hi:
-        let w = edges[k]
-        if dist[w] == UNVISITED:
-          dist[w] := d + 1
+        let w = edges[k] & vertex_mask
+        if seen[w] != stamp:
+          seen[w] := stamp
           q[qlen] := w
           qlen := self + 1
+      // The queue is FIFO. At the end of a level, every appended vertex is
+      // exactly one edge farther away. The stamp distinguishes the four passes.
+      if qh == level_end:
+        level_end := qlen
+        depth := self + 1i64
     total := self + pass_sum
 
   let out: #[U32] = #[]
