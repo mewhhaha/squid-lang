@@ -1,17 +1,20 @@
 // Streaming JSON response serializer with FNV-1a 64-bit checksum per response.
-// Reuse a pre-sized output buffer and append integer digits directly.
+// Reuse the output and line-item buffers across requests.
 import * as rng from "./rng"
 import * as bytes from "std/bytes"
+import * as simd from "std/simd"
 
 const BENCH_N: U32 = 400000 // BENCH_N
 
 const K_ID: #[U8] = b"{\"id\":"
 const K_USER: #[U8] = b",\"user\":"
 const K_ITEMS: #[U8] = b",\"items\":["
-const K_SKU: #[U8] = b"{\"sku\":"
-const K_QTY: #[U8] = b",\"qty\":"
-const K_PRICE: #[U8] = b",\"price\":"
 const K_TOTAL: #[U8] = b"],\"total\":"
+
+// Eight-byte ASCII fragments in little-endian order.
+const ITEM_SKU_PREFIX: U64 = 0x223a22756b73227bu64 // {"sku":"
+const ITEM_QTY_FIELD: U64 = 0x2c303a2279747122u64 // "qty":0,
+const ITEM_PRICE_PREFIX: U64 = 0x3a22656369727022u64 // "price":
 
 func emit_name (buf: own #[U8]) -> (seed: U64): #[U8] =>
   let r = rng.xs_next seed
@@ -29,16 +32,40 @@ func emit_name (buf: own #[U8]) -> (seed: U64): #[U8] =>
   buf := self.push '\"'
   return buf
 
-func emit_sku (buf: own #[U8]) -> (seed: U64): #[U8] =>
+// A line item has 32 fixed-width bytes before its 3–5-digit price.
+// The generator supplies qty 1–5 and price 100–99,999.
+func write_item (item: own #[U8]) -> (seed: U64) -> (qty: U32) -> (price: U32): (#[U8], U32) =>
   let r = rng.xs_next seed
-  buf := self.push '\"'
-  buf := self.push (65 + (r % 26u64).to_u32).to_u8
-  buf := self.push (65 + ((r >> 8u64) % 26u64).to_u32).to_u8
-  for _ in 0 .. 4:
+  let sku = (65u64 + r % 26u64) | ((65u64 + ((r >> 8u64) % 26u64)) << 8u64)
+  for digit_pos in 2 .. 6:
     r := rng.xs_next self
-    buf := self.push (48 + (r % 10u64).to_u32).to_u8
-  buf := self.push '\"'
-  return buf
+    sku := self | ((48u64 + r % 10u64) << (digit_pos.to_u64 * 8u64))
+  sku := self | (34u64 << 48u64) | (44u64 << 56u64)
+  item := simd.store_u8x16 0 (ITEM_SKU_PREFIX, sku) self
+  let qty_field = ITEM_QTY_FIELD + (qty.to_u64 << 48u64)
+  item := simd.store_u8x16 16 (qty_field, ITEM_PRICE_PREFIX) self
+
+  let at: U32 = 32
+  let value = price
+  if value >= 10000:
+    let digit = value / 10000
+    item[at] := (48 + digit).to_u8
+    at := self + 1
+    value := self - digit * 10000
+  if price >= 1000:
+    let digit = value / 1000
+    item[at] := (48 + digit).to_u8
+    at := self + 1
+    value := self - digit * 1000
+
+  let hundreds = value / 100
+  let tail = value - hundreds * 100
+  let tens = tail / 10
+  item[at] := (48 + hundreds).to_u8
+  item[at + 1] := (48 + tens).to_u8
+  item[at + 2] := (48 + tail - tens * 10).to_u8
+  item[at + 3] := '}'
+  return (item, at + 4)
 
 func fnv_buf (buf: #[U8]): U64 =>
   let h: U64 = rng.FNV_OFFSET
@@ -46,7 +73,7 @@ func fnv_buf (buf: #[U8]): U64 =>
     h := rng.fnv_step self buf[i]
   return h
 
-func handle (buf: own #[U8]) -> (seed: U64): (#[U8], U64, U32) =>
+func handle (buf: own #[U8]) -> (item: own #[U8]) -> (seed: U64): (#[U8], #[U8], U64, U32) =>
   let r0 = rng.xs_next seed
   let n = 1 + (r0 & 7u64).to_u32
   buf := Array.truncate self 0
@@ -64,13 +91,9 @@ func handle (buf: own #[U8]) -> (seed: U64): (#[U8], U64, U32) =>
       buf := self.push ','
     let qty = 1 + ((r >> 8u64) % 5u64).to_u32
     let price = 100 + ((r >> 16u64) % 99900u64).to_u32
-    buf := Array.extend self K_SKU
-    buf := emit_sku self r
-    buf := Array.extend self K_QTY
-    buf := bytes.append_u32 qty self
-    buf := Array.extend self K_PRICE
-    buf := bytes.append_u32 price self
-    buf := self.push '}'
+    let (next_item, item_len) = write_item item r qty price
+    item := next_item
+    buf := Array.extend_view self item[0 .. item_len]
     total := self + qty * price
 
   buf := Array.extend self K_TOTAL
@@ -79,17 +102,19 @@ func handle (buf: own #[U8]) -> (seed: U64): (#[U8], U64, U32) =>
 
   let hash = fnv_buf buf
   let len = buf.length
-  return (buf, hash, len)
+  return (buf, item, hash, len)
 
 io bench (): #[U32] =>
   let seed: U64 = 12345u64
   let h: U64 = 0u64
   let byte_count: I64 = 0i64
   let buf: #[U8] = Array.with_capacity 512
+  let item = @array.fill 38 0u8
   for i in 0 .. BENCH_N:
     seed := rng.xs_next self
-    let (next, hh, len) = handle buf seed
+    let (next, next_item, hh, len) = handle buf item seed
     buf := next
+    item := next_item
     let term = hh * 31u64 + i.to_u64
     h := self ^ term
     byte_count := self + len.to_i64
