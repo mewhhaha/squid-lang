@@ -4,9 +4,20 @@ io loops (arg: U32): U32 =>
   let u = arg >> 16
   let r = arg & 65535
   let a = @array.fill 10000 0
+  let first = 0 % u
+  let second = 1 % u
+  let step = 2 % u
   for i in 0 .. 10000:
-    let acc: U32 = 0
-    for j in 0 .. 10000:
-      acc := self + (j % u)
-    a[i] := acc + r
+    let even = first
+    let odd = second
+    let even_sum: U32 = 0
+    let odd_sum: U32 = 0
+    for _ in 0 .. 5000:
+      even_sum := self + even
+      odd_sum := self + odd
+      let next_even = even + step
+      let next_odd = odd + step
+      even := if next_even < u then next_even else next_even - u
+      odd := if next_odd < u then next_odd else next_odd - u
+    a[i] := even_sum + odd_sum + r
   return a[r]
