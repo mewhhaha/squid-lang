@@ -1495,7 +1495,8 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   // Subprocess startup consumes the same deadline as a turn. Leave room for
   // cold startup, then cross the real deadline before firing a stale callback.
   const childDeadlineMs = 1000;
-  const pastChildDeadline = () => new Promise<void>((r) => setTimeout(r, childDeadlineMs + 25));
+  const pastChildDeadline = () =>
+    new Promise<void>((r) => setTimeout(r, childDeadlineMs + 25));
 
   // 4. Firing A's timer after capturing its result must preserve B's wave.
   const capturedStepTimers = new Map<number, () => void>();

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach assets to (e.g. v0.4.0)"
+        description: "Release tag to build and attach assets to (e.g. v0.5.0)"
         required: true
         type: string
       prerelease:
@@ -400,15 +400,13 @@ jobs:
           - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
-          - `std/` — Squid standard library (`prelude`, `array`, `bigint`, `bytes`, `equality`, `json`, `map`, `regex`, `simd`, `sort`, `test`, `text`, `vector`)
-          - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, `skills/squid-diagnostics/SKILL.md`
+          - `std/` — the Squid standard library
+          - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Highlights
-          - **Complete zero-Deno `squid` CLI via `wtime __WTIME__`:** Added native `squid fmt`, `squid doc`, `squid lsp` (JSON-RPC 2.0 over stdio), `squid pkg` (`init`/`add`/`remove`/`install`/`list`/`check`), and cached native `squid run --aot` (`wtime-aot --blot-cdylib`) alongside `check`/`build`/`run`/`test`/`guide`/`explain` — pure `#![forbid(unsafe_code)]` Rust with zero third-party dependencies beyond `wtime-runtime`.
-          - **Pure-Squid zero-GC standard library expansion:** Added `std/sort` (iterative introsort + binary search), `std/regex` (Thompson NFA + precompiled flat byte-DFA + automatic `U8x16` SIMD prefiltering + `replace_all_into`), `std/json` (flat-arena RFC 8259 parser & serializer), and `std/bigint` (base-2^64 Karatsuba + Knuth Algorithm D), verified by 25/25 stdlib tests (271 assertions).
-          - **Compiler SIMD & loop optimizations:** Added 6 `U8x16` SIMD ops (`i8x16.swizzle`, `ne`, `lt_u`, `gt_u`, `le_u`, `ge_u`) and 2-cycle `iv_rem` (`d - 1`) induction-variable modulo strength reduction (`bddicken/loops` `45.6 ms` mean / `42.8 ms` min — `2.93×` faster than C, `2.92×` faster than C++, `2.91×` faster than Rust).
-          - **17/18 Programming-Language-Benchmarks (`2.54×` faster CPU than Go, `1.50×` less RAM):** Wins 12/15 vs Go; #1 overall vs C/C++/Rust/Go on `binarytrees`, `merkletrees`, `fannkuch-redux` (`984.7 ms`, beating C++ SSE `1.00 s`), `fasta`, and `knucleotide` (`262.8 ms`, `1.42×` faster than C); `regex-redux` on `std/regex` runs in `353.9 ms` / `103.8 MiB` (`35.7×` faster than Go `12.62 s`); `secp256k1` runs `8.71×` faster than Node.js with `16.0×` less RAM.
-          - **Cross-OS releases:** Prebuilt archives for `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, and `windows-x64` (verified zero external MSYS DLL dependencies), each smoke-tested end-to-end with `squid test tests/std`, `fmt`, `doc`, `pkg`, and `lsp`.
+          ### Changes since 0.4.0
+          - `std/bitset` stores 32 indices per word and supports strided insertion. `std/word` reuses a precomputed divisor for repeated division. The prelude adds `U64.add_with_carry` for multiword addition.
+          - `std/bigint` uses an exact number-theoretic transform for large products. SIMD loops can keep vectors in registers across iterations and shuffle 64-bit lanes.
+          - The compiler batches successive integer appends and front removals, compares byte spans in wider chunks, and emits direct branches for small integer matches. In paired runs against the previous compiler checkpoint, the medium Suite 1 `tree` and `bintrees` workloads used 7.1% and 5.2% less CPU time. [Benchmark measurements](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-11-29-suite1-followup/README.md).
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
