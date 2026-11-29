@@ -2816,6 +2816,16 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     if perr != squid_direct_types::Error.none { return neverVal(), perr; }
                     value = peeled;
                 } else {
+                    var leaf_exit: u32 = 0;
+                    var leaf_value = neverVal();
+                    if !external_worker_call && call_peer_idx == f.worker_scc_idx && spec.scc_len == 1 &&
+                        spec.no_scope_alloc && spec.drop_param == 0xff && f.assoc_tco_local != 0xffffffff &&
+                        f.inline_depth == 0 && direct.len <= 8 {
+                        let exit, result, err = openRecordLeafReturn(g, f, spec, direct, id);
+                        if err != squid_direct_types::Error.none { return neverVal(), err; }
+                        leaf_exit = exit;
+                        leaf_value = result;
+                    }
                     for at in 0..(direct.len as i64) {
                         let arg_v = g.s.vals[direct.start + at];
                         let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
@@ -2871,6 +2881,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         let popped, perr = pop(g, f, res_ty, id);
                         if perr != squid_direct_types::Error.none { return neverVal(), perr; }
                         value = popped;
+                    }
+                    if leaf_exit != 0 {
+                        lget(g, w(g, value, 0)); lset(g, w(g, leaf_value, 0));
+                        close(g, f);
+                        value = leaf_value;
                     }
                 }
                 has_value = true;

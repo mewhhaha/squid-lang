@@ -663,11 +663,11 @@
      "syntax_nodes": 4692,
      "type_nodes": 9042,
      "type_versions": 1312,
-     "wasm_bytes": 8647
+     "wasm_bytes": 8655
     }
    ],
-   "wasm_bytes": 8647,
-   "wasm_sha256": "31eb9fad3b12f396b4b665bd47cfb368d72ce075ae6e50ff1822617414b82ba9"
+   "wasm_bytes": 8655,
+   "wasm_sha256": "d76fa330911e1e1eae61980c62f56821892b393f41f0feadd51580b137d32248"
   },
   "dependency-fixtures/prelude.sq": {
    "exit": 1,

@@ -4010,6 +4010,10 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 if !sw_ok { break; }
             }
+            // Two integer tests and a default fit direct conditional branches.
+            // Use the sequential match lowering below for these small switches.
+            if is_int_switch && sw_wild == 2 && arms.len == 3 &&
+                m.armRows(arms[0]).len == 1 && m.armRows(arms[1]).len == 1 { sw_ok = false; }
             if sw_ok && sw_min <= sw_max && (sw_max - sw_min) < 64 {
                 let span = (sw_max - sw_min + 1) as i64;
                 var tbl_arm: i64[64] = [-1; 64];

@@ -2485,6 +2485,90 @@ recursive fn checkTagPeelArm(
     }
 }
 
+// A recursive reduction over an immutable array can return a terminal row in
+// its caller. Only replay the entry test when all preceding work is pure.
+recursive fn pureLeafOperand(g: const Generator&, m: const Module&, id: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        // scanScalarRecursion has already verified the scalar operations, global
+        // constants and immutable reads. Bound the duplicated expression and
+        // exclude recursion or control transfers in the prefix itself.
+        constant, reference => { return true; },
+        scalar, associated => { return pureLeafOperand(g, m, n.a, budget) && pureLeafOperand(g, m, n.b, budget); },
+        project => { return pureLeafOperand(g, m, n.a, budget); },
+        call => {
+            let call = m.call(id);
+            if !scratchScalarCallee(g, m, call) { return false; }
+            for arg in call.arguments { if !pureLeafOperand(g, m, arg, budget) { return false; } }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+recursive fn openRecordLeafReturn(g: Generator&, f: Fn&, spec: const squid_direct_emit::WorkerSpec&, direct: Vals, id: u32) -> u32, Val, Error {
+    let m .= g.units[f.unit - 1];
+    let inst = g.s.instances[f.instance_id];
+    let body .= m.body(inst.key.id);
+    if !body { return 0, neverVal(), squid_direct_types::Error.none; }
+    let root = forwardingRoot(m, body.root);
+    let rn = m.node(root);
+    if rn.tag != squid_check_core::Tag.suite && rn.tag != squid_check_core::Tag.block_ { return 0, neverVal(), squid_direct_types::Error.none; }
+    let ch = m.children(root);
+    if ch.len < 3 || ch.len > 8 { return 0, neverVal(), squid_direct_types::Error.none; }
+    let row = m.node(ch[0]);
+    if row.tag != squid_check_core::Tag.bind || row.c >= 2 { return 0, neverVal(), squid_direct_types::Error.none; }
+    let arr, idx, _, read = resolveLazyVariantArrayRead(g, f, m, row.b);
+    if !read || localRef(m, idx) == 0 { return 0, neverVal(), squid_direct_types::Error.none; }
+    let params = m.bodyParameters(body);
+    var has_pool = false;
+    var has_index = false;
+    for param, pi in params {
+        if param.binding == localRef(m, arr) && spec.param_modes[pi] == 1 { has_pool = true; }
+        else if !isScalarTag(tagOf(g, g.s.vals[direct.start + pi].ty)) { return 0, neverVal(), squid_direct_types::Error.none; }
+        if param.binding == localRef(m, idx) { has_index = true; }
+    }
+    if !has_pool || !has_index || !coreTypeUnboxed(g, f, m, m.typeOf(row.b)) { return 0, neverVal(), squid_direct_types::Error.none; }
+    var pos: i64 = 1;
+    var budget: i64 = 24;
+    while pos < ch.len - 1 && m.node(ch[pos]).tag == squid_check_core::Tag.bind {
+        let b = m.node(ch[pos]);
+        if b.c >= 2 || !pureLeafOperand(g, m, b.b, budget) { return 0, neverVal(), squid_direct_types::Error.none; }
+        pos += 1;
+    }
+    let branch = m.node(ch[pos]);
+    if branch.tag != squid_check_core::Tag.if_stmt || branch.c != 0 || !pureLeafOperand(g, m, branch.a, budget) { return 0, neverVal(), squid_direct_types::Error.none; }
+    let leaf = m.node(unwrapSingleBody(m, branch.b));
+    if leaf.tag != squid_check_core::Tag.return_ || (leaf.b != 0 && leaf.b != f.fn_return_block) || !pureLeafOperand(g, m, leaf.a, budget) { return 0, neverVal(), squid_direct_types::Error.none; }
+
+    let out, err = fresh(g, f, inst.result, id);
+    if err != squid_direct_types::Error.none { return 0, neverVal(), err; }
+    let done = open(g, f, OP_block);
+    let saved = f.bindings;
+    f.bindings = squid_support_zigmap::Map {};
+    for param, pi in params { bindPut(g, f, param.binding, g.s.vals[direct.start + pi]); }
+    for ci in 0..pos {
+        let b = m.node(ch[ci]);
+        let v, err = expr(g, f, b.b);
+        if err != squid_direct_types::Error.none { f.bindings = saved; return 0, neverVal(), err; }
+        bindPut(g, f, b.a, v);
+    }
+    let condition, cerr = expr(g, f, branch.a);
+    if cerr != squid_direct_types::Error.none { f.bindings = saved; return 0, neverVal(), cerr; }
+    lget(g, w(g, condition, 0));
+    let _ = open(g, f, OP_if_);
+    let v, verr = expr(g, f, leaf.a);
+    f.bindings = saved;
+    if verr != squid_direct_types::Error.none { return 0, neverVal(), verr; }
+    lget(g, w(g, v, 0)); lset(g, w(g, out, 0));
+    br(g, f, OP_br, done);
+    close(g, f);
+    return done, out, squid_direct_types::Error.none;
+}
+
 fn tryDetectTagLeafPeel(
     g: Generator&,
     f: Fn&,

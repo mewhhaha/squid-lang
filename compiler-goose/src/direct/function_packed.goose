@@ -644,6 +644,32 @@ fn assembleSoaVal(g: Generator&, f: Fn&, plan: const PackedPlan&, field_vals: Va
     return inner_val, squid_direct_types::Error.none;
 }
 
+// Append the packed tag and its payload for one selected split-sum stream.
+fn emitPackedSplitCase(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base: u32,
+    tag_address: u32, ci: i64, vtag: u32, value: Val, id: u32) -> Error {
+    lget(g, tag_address);
+    i32Const(g, ci as u32);
+    op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+    let s = plan.variant_stream[ci];
+    if s >= 0 {
+        let payload, uerr = unwrapVariant(g, f, value, vtag, id);
+        if uerr != squid_direct_types::Error.none { return uerr; }
+        let step = plan.stream_stride[s];
+        let slen = local32(g, f);
+        lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s)); lset(g, slen);
+        let p_addr = emitPackedSplitStreamPushCached(g, f, plan, h_base, s, slen, step);
+        if holdsContainer(g, payload.ty, 0) {
+            let p_slot = local32(g, f);
+            lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSubOff(plan, s)); lset(g, p_slot);
+            let noted = noteStoreToSlot(g, f, p_slot, payload);
+            if noted != squid_direct_types::Error.none { return noted; }
+        }
+        let werr = writeElement(g, f, p_addr, 0, payload, id);
+        if werr != squid_direct_types::Error.none { return werr; }
+    }
+    return squid_direct_types::Error.none;
+}
+
 fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, selective: bool = false) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
     if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
@@ -843,87 +869,59 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
     // PACKED_SPLIT_SUM
     let cases, cerr = g.types.variants(elem_ty);
     if cerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
-    let tag_loc = local32(g, f);
-    let terr = emitValueTag(g, f, value, id);
-    if terr != squid_direct_types::Error.none { return neverVal(), terr; }
-    lset(g, tag_loc);
     if !rt.has_fork {
-        // Zero-lookup header-cached fast path (with dense `br_table` dispatch when >= 3 variants).
+        let tag, known = findConstTag(f, w(g, value, 0));
+        let boxed, berr = isBoxed(g, f, elem_ty, id);
+        if berr != squid_direct_types::Error.none { return neverVal(), berr; }
+        let niche, _, _, _, nerr = g.types.nullableNiche(elem_ty);
+        if nerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
+        let direct_tag = known && !boxed && !niche;
+        var tag_loc: u32 = 0;
+        if !direct_tag {
+            tag_loc = local32(g, f);
+            let terr = emitValueTag(g, f, value, id);
+            if terr != squid_direct_types::Error.none { return neverVal(), terr; }
+            lset(g, tag_loc);
+        }
         let t_addr = emitPackedSplitStreamPushCached(g, f, plan, h_base, 0, h_len, 1);
-        var dense_tags = plan.variant_count >= 3 && plan.variant_count <= 64;
-        if dense_tags {
-            for ci in 0..plan.variant_count {
-                if g.types.variant_tags[cases.tags + ci] != (ci as u32) { dense_tags = false; break; }
-            }
-        }
-        let done = open(g, f, OP_block);
-        if dense_tags {
-            let nvar = plan.variant_count;
-            for _ in 0..(nvar + 1) { let _ = open(g, f, OP_block); }
-            lget(g, tag_loc);
-            op(g, OP_br_table);
-            uleb(g, nvar as u32);
-            for ci in 0..nvar { uleb(g, ci as u32); }
-            uleb(g, nvar as u32);
-            for ci in 0..nvar {
-                close(g, f);
-                let vtag = g.types.variant_tags[cases.tags + ci];
-                lget(g, t_addr); i32Const(g, ci as u32); op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
-                let s = plan.variant_stream[ci];
-                if s >= 0 {
-                    let payload, uerr = unwrapVariant(g, f, value, vtag, id);
-                    if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
-                    let step = plan.stream_stride[s];
-                    let slen = local32(g, f);
-                    lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s)); lset(g, slen);
-                    let p_addr = emitPackedSplitStreamPushCached(g, f, plan, h_base, s, slen, step);
-                    if holdsContainer(g, payload.ty, 0) {
-                        let p_slot = local32(g, f);
-                        lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSubOff(plan, s)); lset(g, p_slot);
-                        let noted = noteStoreToSlot(g, f, p_slot, payload);
-                        if noted != squid_direct_types::Error.none { return neverVal(), noted; }
-                    }
-                    let werr = writeElement(g, f, p_addr, 0, payload, id);
-                    if werr != squid_direct_types::Error.none { return neverVal(), werr; }
-                }
-                br(g, f, OP_br, done);
-            }
-            close(g, f);
-            op(g, OP_unreachable_);
+        if direct_tag {
+            let ci, err = variantPosition(g, f, cases, tag, id);
+            if err != squid_direct_types::Error.none { return neverVal(), err; }
+            let written = emitPackedSplitCase(g, f, plan, h_base, t_addr, ci as i64, tag, value, id);
+            if written != squid_direct_types::Error.none { return neverVal(), written; }
         } else {
+            var dense = plan.variant_count >= 3 && plan.variant_count <= 64;
+            for ci in 0..plan.variant_count {
+                if g.types.variant_tags[cases.tags + ci] != (ci as u32) { dense = false; break; }
+            }
+            let done = open(g, f, OP_block);
+            if dense {
+                for _ in 0..(plan.variant_count + 1) { let _ = open(g, f, OP_block); }
+                lget(g, tag_loc);
+                op(g, OP_br_table);
+                uleb(g, plan.variant_count as u32);
+                for ci in 0..plan.variant_count { uleb(g, ci as u32); }
+                uleb(g, plan.variant_count as u32);
+            }
             for ci in 0..plan.variant_count {
                 let vtag = g.types.variant_tags[cases.tags + ci];
-                let next = open(g, f, OP_block);
-                lget(g, tag_loc);
-                i32Const(g, vtag);
-                op(g, OP_i32_ne);
-                br(g, f, OP_br_if, next);
-                lget(g, t_addr);
-                i32Const(g, ci as u32);
-                op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
-                let s = plan.variant_stream[ci];
-                if s >= 0 {
-                    let payload, uerr = unwrapVariant(g, f, value, vtag, id);
-                    if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
-                    let step = plan.stream_stride[s];
-                    let slen = local32(g, f);
-                    lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s)); lset(g, slen);
-                    let p_addr = emitPackedSplitStreamPushCached(g, f, plan, h_base, s, slen, step);
-                    if holdsContainer(g, payload.ty, 0) {
-                        let p_slot = local32(g, f);
-                        lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSubOff(plan, s)); lset(g, p_slot);
-                        let noted = noteStoreToSlot(g, f, p_slot, payload);
-                        if noted != squid_direct_types::Error.none { return neverVal(), noted; }
-                    }
-                    let werr = writeElement(g, f, p_addr, 0, payload, id);
-                    if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+                if dense { close(g, f); }
+                else {
+                    let next = open(g, f, OP_block);
+                    lget(g, tag_loc);
+                    i32Const(g, vtag);
+                    op(g, OP_i32_ne);
+                    br(g, f, OP_br_if, next);
                 }
+                let written = emitPackedSplitCase(g, f, plan, h_base, t_addr, ci, vtag, value, id);
+                if written != squid_direct_types::Error.none { return neverVal(), written; }
                 br(g, f, OP_br, done);
-                close(g, f);
+                if !dense { close(g, f); }
             }
+            if dense { close(g, f); }
             op(g, OP_unreachable_);
+            close(g, f);
         }
-        close(g, f);
         lget(g, h_entry);
         lget(g, h_len);
         i32Const(g, 1);
@@ -932,6 +930,10 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return container, squid_direct_types::Error.none;
     }
+    let tag_loc = local32(g, f);
+    let terr = emitValueTag(g, f, value, id);
+    if terr != squid_direct_types::Error.none { return neverVal(), terr; }
+    lset(g, tag_loc);
     let t_slot, t_addr = emitPackedSubPushFast(g, f, h_base, 0, 1);
     recordBeforeWrite(g, f, t_slot, t_addr, 0, 1);
     let done = open(g, f, OP_block);

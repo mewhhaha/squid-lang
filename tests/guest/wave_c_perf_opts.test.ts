@@ -644,3 +644,31 @@ io same (buf: #[U8]): U32 => return compare buf 0 0 buf.length
     ordinary.replace("const U8.ne = @u8.ne", "const U8.ne = @u8.eq"),
   );
 });
+
+Deno.test("recursive record leaf returns preserve child arguments, totals, and bounds traps", async () => {
+  await compileAndRun(
+    `
+type Row is data = $Row { value: U32, left: U32, right: U32 }
+const LEAF: U32 = 0xffffffff
+func total (rows: #[Row]) -> (index: U32) -> (weight: U32): U32 =>
+  let row = rows[index]
+  let score = row.value * weight
+  if row.left == LEAF:
+    return score
+  return score + total rows row.left (weight + 1) + total rows row.right (weight + 2)
+
+io visit (input: U32): U32 =>
+  let root = input >> 8
+  let left = input & 255
+  let rows = #[$Row {value: 3, left: LEAF, right: LEAF}, $Row {value: 5, left: LEAF, right: LEAF}, $Row {value: 7, left: 0, right: 1}, $Row {value: 11, left, right: 0}]
+  return total rows root 1
+`,
+    (guest) => {
+      const visit = (root: number, left: number) => guest.call("visit", (root << 8) | left);
+      assert.equal(visit(0, 99), 3);
+      assert.equal(visit(3, 1), 30);
+      assert.equal(visit(3, 2), 63);
+      assert.throws(() => visit(3, 99));
+    },
+  );
+});
