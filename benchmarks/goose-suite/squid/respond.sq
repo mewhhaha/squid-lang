@@ -1,7 +1,7 @@
 // Streaming JSON response serializer with FNV-1a 64-bit checksum per response.
-// Uses static const byte strings (b"...") with bulk Array.extend, pre-sized
-// Array.with_capacity, and a stack-inlined 10-byte digit buffer.
+// Reuse a pre-sized output buffer and append integer digits directly.
 import * as rng from "./rng"
+import * as bytes from "std/bytes"
 
 const BENCH_N: U32 = 400000 // BENCH_N
 
@@ -12,28 +12,6 @@ const K_SKU: #[U8] = b"{\"sku\":"
 const K_QTY: #[U8] = b",\"qty\":"
 const K_PRICE: #[U8] = b",\"price\":"
 const K_TOTAL: #[U8] = b"],\"total\":"
-
-type HandleRes is data = $HandleRes { hash: U64, len: U32 }
-
-func emit_uint (buf: own #[U8]) -> (v: U32): #[U8] =>
-  if v == 0:
-    buf := self.push '0'
-    return buf
-  let digits = @array.fill 10 0u8
-  let n: U32 = 0
-  let x = v
-  for ever:
-    if x == 0:
-      break
-    digits[n] := (48 + (x % 10)).to_u8
-    n := self + 1
-    x := self / 10
-  for ever:
-    if n == 0:
-      break
-    n := self - 1
-    buf := self.push digits[n]
-  return buf
 
 func emit_name (buf: own #[U8]) -> (seed: U64): #[U8] =>
   let r = rng.xs_next seed
@@ -68,12 +46,12 @@ func fnv_buf (buf: #[U8]): U64 =>
     h := rng.fnv_step self buf[i]
   return h
 
-func handle (seed: U64): HandleRes =>
+func handle (buf: own #[U8]) -> (seed: U64): (#[U8], U64, U32) =>
   let r0 = rng.xs_next seed
   let n = 1 + (r0 & 7u64).to_u32
-  let buf: #[U8] = Array.with_capacity 512
+  buf := Array.truncate self 0
   buf := Array.extend self K_ID
-  buf := emit_uint self (((r0 >> 4u64) % 1000000u64).to_u32)
+  buf := bytes.append_u32 (((r0 >> 4u64) % 1000000u64).to_u32) self
   buf := Array.extend self K_USER
   buf := emit_name self (r0 >> 8u64)
   buf := Array.extend self K_ITEMS
@@ -89,31 +67,35 @@ func handle (seed: U64): HandleRes =>
     buf := Array.extend self K_SKU
     buf := emit_sku self r
     buf := Array.extend self K_QTY
-    buf := emit_uint self qty
+    buf := bytes.append_u32 qty self
     buf := Array.extend self K_PRICE
-    buf := emit_uint self price
+    buf := bytes.append_u32 price self
     buf := self.push '}'
     total := self + qty * price
 
   buf := Array.extend self K_TOTAL
-  buf := emit_uint self total
+  buf := bytes.append_u32 total self
   buf := self.push '}'
 
-  return $HandleRes { hash: fnv_buf buf, len: buf.length }
+  let hash = fnv_buf buf
+  let len = buf.length
+  return (buf, hash, len)
 
 io bench (): #[U32] =>
   let seed: U64 = 12345u64
   let h: U64 = 0u64
-  let bytes: I64 = 0i64
+  let byte_count: I64 = 0i64
+  let buf: #[U8] = Array.with_capacity 512
   for i in 0 .. BENCH_N:
     seed := rng.xs_next self
-    let $HandleRes { hash: hh, len: l } = handle seed
+    let (next, hh, len) = handle buf seed
+    buf := next
     let term = hh * 31u64 + i.to_u64
     h := self ^ term
-    bytes := self + l.to_i64
+    byte_count := self + len.to_i64
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self BENCH_N
-  out := rng.emit_i64 self bytes
+  out := rng.emit_i64 self byte_count
   out := rng.emit_u64 self h
   return out

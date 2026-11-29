@@ -1,6 +1,7 @@
 // Many small arithmetic parses with real error paths (EOF, PAREN, TOKEN, DIV0),
 // a fresh stack-backed AST pool per input, and direct recursive descent + eval.
 import * as rng from "./rng"
+import * as bytes from "std/bytes"
 
 const BENCH_N: U32 = 250000 // BENCH_N
 
@@ -13,32 +14,25 @@ type Expr is data = $Num { v: U32 } | $Neg { inner: U32 } | $Paren { inner: U32 
 type RunRes is data = $RunRes { val: U64, err: U32, nodes: U32 }
 type EvalRes is data = $EvalRes { val: U64, err: U32 }
 
-func push_ch (text: own #[U8]) -> (tlen: U32) -> (ch: U8): (#[U8], U32) =>
-  if tlen < text.length:
-    text[tlen] := ch
-    return (text, tlen + 1)
-  text := self.push ch
-  return (text, tlen + 1)
-
 func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8], U32, U64) =>
   let s = rng.xs_next seed
   let k = (s & 7u64).to_u32
   if d == 0 or k == 0:
     let v = 1 + ((s >> 8u64) % 99u64).to_u32
     if v >= 10:
-      let (t1, l1) = push_ch text tlen (48 + v / 10).to_u8
+      let (t1, l1) = bytes.write_byte_at text tlen (48 + v / 10).to_u8
       text := t1
       tlen := l1
-    let (t2, l2) = push_ch text tlen (48 + v % 10).to_u8
+    let (t2, l2) = bytes.write_byte_at text tlen (48 + v % 10).to_u8
     return (t2, l2, s)
   case k of
     1 => do:
-      let (t1, l1) = push_ch text tlen '-'
+      let (t1, l1) = bytes.write_byte_at text tlen '-'
       return gen_expr t1 l1 (d - 1) s
     2 => do:
-      let (t1, l1) = push_ch text tlen '('
+      let (t1, l1) = bytes.write_byte_at text tlen '('
       let (t2, l2, s2) = gen_expr t1 l1 (d - 1) s
-      let (t3, l3) = push_ch t2 l2 ')'
+      let (t3, l3) = bytes.write_byte_at t2 l2 ')'
       return (t3, l3, s2)
     _ => do:
       let (t1, l1, s1) = gen_expr text tlen (d - 1) s
@@ -49,9 +43,9 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
           1 => '-'
           2 => '*'
           _ => '/'
-      let (t2, l2) = push_ch t1 l1 ' '
-      let (t3, l3) = push_ch t2 l2 op_ch
-      let (t4, l4) = push_ch t3 l3 ' '
+      let (t2, l2) = bytes.write_byte_at t1 l1 ' '
+      let (t3, l3) = bytes.write_byte_at t2 l2 op_ch
+      let (t4, l4) = bytes.write_byte_at t3 l3 ' '
       return gen_expr t4 l4 (d - 1) (rng.xs_next s1)
 
 func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64): (#[U8], U32) =>
@@ -78,10 +72,10 @@ func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64):
     2 => do:
       tlen := self / 2
     3 => do:
-      let (t1, l1) = push_ch text tlen ' '
-      let (t2, l2) = push_ch t1 l1 '/'
-      let (t3, l3) = push_ch t2 l2 ' '
-      let (t4, l4) = push_ch t3 l3 '0'
+      let (t1, l1) = bytes.write_byte_at text tlen ' '
+      let (t2, l2) = bytes.write_byte_at t1 l1 '/'
+      let (t3, l3) = bytes.write_byte_at t2 l2 ' '
+      let (t4, l4) = bytes.write_byte_at t3 l3 '0'
       text := t4
       tlen := l4
     _ => do:
@@ -220,7 +214,8 @@ func run_one (text: #[U8]) -> (tlen: U32): RunRes =>
 
 io bench (): #[U32] =>
   let seed: U64 = 12345u64
-  let text: #[U8] = Array.with_capacity 128
+  // At depth six the longest expression has 317 bytes. Corruption can add four.
+  let text: #[U8] = @array.fill 321 0u8
 
   let ok: U32 = 0
   let e_eof: U32 = 0

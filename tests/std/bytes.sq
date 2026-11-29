@@ -33,6 +33,19 @@ private func bytes_checks (): Unit ! { test.Test } =>
   let expected = bytes.from_text "-42,18446744073709551615,-9223372036854775808,-3.142"
   use test.holds "formatted bytes match" (bytes.equal rendered expected)
 
+  let cursor_buf: #[U8] = @array.fill 4 '.'
+  let (cursor_buf, end) = bytes.write_byte_at cursor_buf 1 '!'
+  use test.eq "bounded writer end" 2 end
+  use test.holds "bounded writer leaves adjacent bytes alone" (bytes.equal cursor_buf b".!..")
+
+  let unsigned = bytes.builder ()
+  unsigned := bytes.append_u32 0 self
+  unsigned := bytes.push ',' self
+  unsigned := bytes.append_u32 1000001 self
+  unsigned := bytes.push ',' self
+  unsigned := bytes.append_u32 4294967295 self
+  use test.holds "decimal zero, internal zeros and maximum" (bytes.equal unsigned b"0,1000001,4294967295")
+
   let n1 = bytes.from_text "-42"
   let want_i32: I32 = -42
   case bytes.parse_i32 n1 0 n1.length of
