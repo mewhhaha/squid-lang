@@ -1,0 +1,147 @@
+{
+  "original-limit": {
+    "max_value": 1051,
+    "max_stamp": 7499178,
+    "overflow_writes": 0,
+    "compactions": 0,
+    "stdout": [
+      "4937489",
+      "2561689",
+      "329505",
+      "1000000",
+      "1009107182135619685",
+      "501925078"
+    ],
+    "sha256_native": "79dad8666ff7b063a7ac8c8f4c0cb2e78e72b2a8d51aecd59d211a88b04c4ad1"
+  },
+  "forced-limit-63": {
+    "max_value": 1051,
+    "max_stamp": 7499178,
+    "overflow_writes": 7016579,
+    "compactions": 0,
+    "stdout": [
+      "4937489",
+      "2561689",
+      "329505",
+      "1000000",
+      "1009107182135619685",
+      "501925078"
+    ],
+    "sha256_native": "75142dd96c454e72d9193b44353d15bf8ed3002d7753eaf03c7da96d728ca79c"
+  },
+  "forced-compaction-and-limit": {
+    "max_value": 1051,
+    "max_stamp": 2295908,
+    "overflow_writes": 7016579,
+    "compactions": 92,
+    "stdout": [
+      "4937489",
+      "2561689",
+      "329505",
+      "1000000",
+      "1009107182135619685",
+      "501925078"
+    ],
+    "sha256_native": "aa8eec2ef090ba1e60e5afe2d9a7d1087285b28117ac6efadff6eaff2e88227d"
+  },
+  "large": {
+    "stock": {
+      "stack_MiB": 384,
+      "stdout_sha256": "dc96024d1a456eb42b9728535012efda78fbd242f5d1a12dbc974220216830e1",
+      "stdout": [
+        "19745198",
+        "10252790",
+        "1316534",
+        "4000000",
+        "10422696209916603086",
+        "2007848176"
+      ],
+      "wasm_sha256": "e451ad47b9edf445fc3842435832784729e5d096b7c7b3b002ad7c575828a5c1",
+      "sha256_native": "906f827620f39dc9d1e622bdeaa5ecdaa917f732e63792537b5d532f0ce355b1"
+    },
+    "flat-hash": {
+      "stack_MiB": 384,
+      "stdout_sha256": "dc96024d1a456eb42b9728535012efda78fbd242f5d1a12dbc974220216830e1",
+      "stdout": [
+        "19745198",
+        "10252790",
+        "1316534",
+        "4000000",
+        "10422696209916603086",
+        "2007848176"
+      ],
+      "wasm_sha256": "e67506090238db2cc9e213991b9fe854b8ec428c944f5d103b010bce0184634c",
+      "sha256_native": "2716302884de2f66257423e66c355604ff8d9e2e096e9cc24661205a73ff2ab2"
+    },
+    "flat-hash-ring": {
+      "stack_MiB": 384,
+      "stdout_sha256": "dc96024d1a456eb42b9728535012efda78fbd242f5d1a12dbc974220216830e1",
+      "stdout": [
+        "19745198",
+        "10252790",
+        "1316534",
+        "4000000",
+        "10422696209916603086",
+        "2007848176"
+      ],
+      "wasm_sha256": "719c1967aca494dc8765881a5d29b71bfb214aba447253303d6b002fab86a9b7",
+      "sha256_native": "ab55bd0e60194975438534d2caf3d288af5d0b58f06721fbfe055b293b1b39f5"
+    },
+    "flat-hash-pack": {
+      "stack_MiB": 384,
+      "stdout_sha256": "dc96024d1a456eb42b9728535012efda78fbd242f5d1a12dbc974220216830e1",
+      "stdout": [
+        "19745198",
+        "10252790",
+        "1316534",
+        "4000000",
+        "10422696209916603086",
+        "2007848176"
+      ],
+      "wasm_sha256": "058d5e3a7af3eb552bf626a9c80923e0800cce0087ea6421605451e402eda7ab",
+      "sha256_native": "bc687c5a0875143375403c7e3258fdfd9a9f50c100494cd4adee294867e29542"
+    },
+    "flat-hash-pack-ring": {
+      "stack_MiB": 384,
+      "stdout_sha256": "dc96024d1a456eb42b9728535012efda78fbd242f5d1a12dbc974220216830e1",
+      "stdout": [
+        "19745198",
+        "10252790",
+        "1316534",
+        "4000000",
+        "10422696209916603086",
+        "2007848176"
+      ],
+      "wasm_sha256": "e2c572e25e59a42ebe9090313f546037dc1336f7d01f6235e782ae34d03df6f1",
+      "sha256_native": "a2f9c13500c320ccd751b5d4418a3276241f57e40d17a6de42f576520717242e"
+    },
+    "keyed-list": {
+      "stack_MiB": 384,
+      "stdout_sha256": "dc96024d1a456eb42b9728535012efda78fbd242f5d1a12dbc974220216830e1",
+      "stdout": [
+        "19745198",
+        "10252790",
+        "1316534",
+        "4000000",
+        "10422696209916603086",
+        "2007848176"
+      ],
+      "wasm_sha256": "6a4e5ea36983e18bab4327ec29afa2b101a8bdd96c0a30a5ed6dde8d314ca21d",
+      "sha256_native": "f83a33ee188f86314a05ddf9063d244b169d1817e0500831559ead0f089f1dde"
+    },
+    "keyed-ring": {
+      "stack_MiB": 384,
+      "stdout_sha256": "dc96024d1a456eb42b9728535012efda78fbd242f5d1a12dbc974220216830e1",
+      "stdout": [
+        "19745198",
+        "10252790",
+        "1316534",
+        "4000000",
+        "10422696209916603086",
+        "2007848176"
+      ],
+      "wasm_sha256": "c53e0773870fbfbde1d5e8b2465b1e0e11f3278f8594a5a678629bfe5a91f425",
+      "sha256_native": "34ad0e32e1c99cb64c70c81764904508453ae89e104be5bd3620ba8bb8db098b"
+    }
+  }
+}

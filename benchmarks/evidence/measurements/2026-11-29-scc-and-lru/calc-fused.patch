@@ -1,0 +1,71 @@
+--- a/benchmarks/goose-suite/squid/calc.sq
++++ b/benchmarks/goose-suite/squid/calc.sq
+@@ -13 +13 @@
+-type Expr is data = $Num { v: U32 } | $Neg { inner: U32 } | $Paren { inner: U32 } | $Bin { op: U8, l: U32, r: U32 }
++type Expr is data = $Expr { tag: U32, a: U32, b: U32, op: U8, value: U64, error: U32 }
+@@ -94,0 +95,16 @@
++func bin_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
++  let left = pool[l]
++  let right = pool[r]
++  let err = if left.error != 0 then left.error else right.error
++  if err != 0:
++    return $Expr { tag: 3, a: l, b: r, op, value: 0u64, error: err }
++  let a = left.value
++  let b = right.value
++  let result =
++    case op of
++      '+' => $Expr { tag: 3, a: l, b: r, op, value: a + b, error: 0 }
++      '-' => $Expr { tag: 3, a: l, b: r, op, value: a - b, error: 0 }
++      '*' => $Expr { tag: 3, a: l, b: r, op, value: a * b, error: 0 }
++      _ => if b == 0u64 then $Expr { tag: 3, a: l, b: r, op, value: 0u64, error: E_DIV0 } else $Expr { tag: 3, a: l, b: r, op, value: a / b, error: 0 }
++  return result
++
+@@ -113 +129 @@
+-    pool := self.push ($Num { v })
++    pool := self.push ($Expr { tag: 0, a: v, b: 0, op: 0u8, value: v.to_u64, error: 0 })
+@@ -120 +136,3 @@
+-    let pool2 = pool1.push ($Neg { inner })
++    let operand = pool1[inner]
++    let value = if operand.error == 0 then 0u64 - operand.value else 0u64
++    let pool2 = pool1.push ($Expr { tag: 1, a: inner, b: 0, op: 0u8, value, error: operand.error })
+@@ -129 +147 @@
+-    let pool2 = pool1.push ($Paren { inner })
++    let pool2 = pool1.push ($Expr { tag: 2, a: inner, b: 0, op: 0u8, value: 0u64, error: 0 })
+@@ -152 +170,2 @@
+-    pool := p1.push ($Bin { op, l: lhs, r: rhs })
++    let node = bin_node p1 op lhs rhs
++    pool := p1.push node
+@@ -175 +194,2 @@
+-    pool := p1.push ($Bin { op, l: lhs, r: rhs })
++    let node = bin_node p1 op lhs rhs
++    pool := p1.push node
+@@ -179,24 +198,0 @@
+-
+-func eval_rec (pool: #[Expr]) -> (idx: U32): EvalRes =>
+-  case pool[idx] of
+-    $Num { v } => $EvalRes { val: v.to_u64, err: 0 }
+-    $Neg { inner } => do:
+-      let r = eval_rec pool inner
+-      if r.err != 0:
+-        return r
+-      return $EvalRes { val: 0u64 - r.val, err: 0 }
+-    $Paren { inner } => eval_rec pool inner
+-    $Bin { op, l, r } => do:
+-      let lr = eval_rec pool l
+-      if lr.err != 0:
+-        return lr
+-      let rr = eval_rec pool r
+-      if rr.err != 0:
+-        return rr
+-      let ev: EvalRes =
+-        case op of
+-          '+' => $EvalRes { val: lr.val + rr.val, err: 0 }
+-          '-' => $EvalRes { val: lr.val - rr.val, err: 0 }
+-          '*' => $EvalRes { val: lr.val * rr.val, err: 0 }
+-          _ => if rr.val == 0u64 then $EvalRes { val: 0u64, err: E_DIV0 } else $EvalRes { val: lr.val / rr.val, err: 0 }
+-      return ev
+@@ -213,2 +209,2 @@
+-  let ev = eval_rec p root
+-  return $RunRes { val: ev.val, err: ev.err, nodes }
++  let ev = p[root]
++  return $RunRes { val: ev.value, err: ev.error, nodes }

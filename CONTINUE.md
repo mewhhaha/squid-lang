@@ -2,6 +2,8 @@
 
 ## Current frontier (29 November 2026)
 
+The latest runtime prototypes saved 4.20% across 16 medium workloads in the same suite run, moving from 1.094× to 1.043× Goose time. A packed hash slot with a bounded recency log cut medium LRU time by 42.50% in a 28-round repeat and beat Goose by 10.40%, with 4.62 MiB more peak RSS than stock Squid. Computing values during AST construction cut `calc` time by 13.05%. The unchanged-Wasm recursive code-generation prototype saved 5.82% and fell short of its 10% gate. [Prototype sources, measurements and qualification](benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md).
+
 wtime `52f073e` forwards incoming integer registers into a direct entry call and extends call-free loop copies through exits that feed the next call. Medium `calc` took 145.96 ms versus 149.43 ms at `b1353ad`, a 2.49% paired reduction, and remains 17.3% behind Goose. The other 15 native binaries matched byte for byte. The native AOT gate passed and Pen reproduced the inspected Gdev frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-29-call-live-ranges/README.md).
 
 wtime `b1353ad` uses direct branches for small Wasm switches. With the same Wasm, medium `calc` improved by 3.1% and `interp` by 3.5% in paired runs. The other 14 native binaries matched. Block-frequency register allocation saved another 3.3% on `calc` in a scratch build and showed mixed results on other workloads. The native AOT gate passed and Pen reproduced the inspected Gdev frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-29-calc-x64/README.md).
