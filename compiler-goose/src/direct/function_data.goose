@@ -1534,18 +1534,40 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
         }
     }
     if arr_node == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+    let arr_ty, aterr = g.types.lower(m, m.typeOf(arr_node), f.env);
+    if aterr != squid_direct_types::Error.none { g.dropFailure(); return neverVal(), false, squid_direct_types::Error.none; }
+    let arr_tag = tagOf(g, arr_ty);
+    if arr_tag != squid_direct_types::Tag.array && arr_tag != squid_direct_types::Tag.view {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
     let elem_ty, eerr = g.types.lower(m, m.typeOf(cursor), f.env);
     if eerr != squid_direct_types::Error.none { g.dropFailure(); return neverVal(), false, squid_direct_types::Error.none; }
     let is_cb, cberr = copiedBox(g, f, elem_ty, cursor);
-    if cberr != squid_direct_types::Error.none || !is_cb { return neverVal(), false, squid_direct_types::Error.none; }
-    // Verify the entire projection chain resolves purely to static record fields
-    // at fixed byte offsets before emitting any code.
+    if cberr != squid_direct_types::Error.none { return neverVal(), false, squid_direct_types::Error.none; }
+    if !is_cb {
+        let is_bx, bxerr = isBoxed(g, f, elem_ty, cursor);
+        if bxerr != squid_direct_types::Error.none || is_bx {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+    }
+    // Verify the entire projection chain resolves purely to static inline record
+    // fields at fixed byte offsets before emitting any code.
     var cur_ty = elem_ty;
     var total_offset: u32 = 0;
     var step = proj_len;
     while step > 0 {
         step -= 1;
         let pid = proj_nodes[step];
+        if cur_ty != elem_ty {
+            let cur_cb, cur_cberr = copiedBox(g, f, cur_ty, pid);
+            if cur_cberr != squid_direct_types::Error.none { return neverVal(), false, squid_direct_types::Error.none; }
+            if !cur_cb {
+                let cur_bx, cur_bxerr = isBoxed(g, f, cur_ty, pid);
+                if cur_bxerr != squid_direct_types::Error.none || cur_bx {
+                    return neverVal(), false, squid_direct_types::Error.none;
+                }
+            }
+        }
         let pn = m.node(pid);
         let projection = m.projection(pn.b);
         let variants = m.projectionVariants(pn.b);

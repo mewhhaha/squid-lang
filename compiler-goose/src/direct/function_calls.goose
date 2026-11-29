@@ -637,6 +637,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_worker_scc_idx = f.worker_scc_idx;
     let saved_peel_active = f.peel_active;
     let saved_peel_force_leaf = f.peel_force_leaf;
+    let saved_tag_peel_active = f.tag_peel_active;
+    let saved_tag_peel_in_progress = f.tag_peel_in_progress;
 
     let slot = g.newSlot();
     let made, merr = fresh(g, f, after_ty, id);
@@ -693,6 +695,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.worker_scc_idx = -1;
     f.peel_active = false;
     f.peel_force_leaf = false;
+    f.tag_peel_active = false;
+    f.tag_peel_in_progress = false;
     f.inline_depth += 1;
 
     if !is_partial_closure && peeled > 1 {
@@ -780,6 +784,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.worker_scc_idx = saved_worker_scc_idx;
     f.peel_active = saved_peel_active;
     f.peel_force_leaf = saved_peel_force_leaf;
+    f.tag_peel_active = saved_tag_peel_active;
+    f.tag_peel_in_progress = saved_tag_peel_in_progress;
 
     if final_err != squid_direct_types::Error.none { return neverVal(), false, final_err; }
     var ret_val = g.s.slots[slot].value;
@@ -2805,6 +2811,10 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     let peeled, perr = emitPeelLeafCall(g, f, direct, id);
                     if perr != squid_direct_types::Error.none { return neverVal(), perr; }
                     value = peeled;
+                } else if !external_worker_call && f.tag_peel_active && !f.tag_peel_in_progress && call_peer_idx == f.worker_scc_idx && spec.scc_len == 1 {
+                    let peeled, perr = emitTagPeelCall(g, f, spec, direct, id);
+                    if perr != squid_direct_types::Error.none { return neverVal(), perr; }
+                    value = peeled;
                 } else {
                     for at in 0..(direct.len as i64) {
                         let arg_v = g.s.vals[direct.start + at];
@@ -2828,6 +2838,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         }
                     }
                     callf(g, spec.scc_fns[call_peer_idx]);
+                    f.checked_field_vals_len = 0;
                     f.checked_elems_len = 0;
                     // Invalidate CheckedArray ONLY for potentially resized `own` args (Mode 3 or
                     // non-worker own params); keep Mode-2 non-resizing arrays and Mode-3 CheckedGrow entries!
@@ -2951,8 +2962,8 @@ fn applyPrimitive(g: Generator&, f: Fn&, primitive: squid_check_core::Primitive,
     if perr == squid_direct_types::Error.none && primitive.op == squid_check_core::Op.numeric_convert &&
         arguments.len == 1 && g.s.vals[arguments.start].ty == squid_direct_types::u32_ && result == squid_direct_types::u64_ {
         let src = g.s.vals[arguments.start];
-        let cf, known = constU32(f, w(g, src, 0));
-        if known { recordConstU64(f, w(g, popped, 0), cf.value as u64, cf.unit, cf.node); }
+        let cf, known = constU32(f, w(g, src, 0), true);
+        if known { recordConstU64(f, w(g, popped, 0), cf.value as u64, cf.unit, cf.node, cf.folded); }
         else {
             if isAnyConstU32(f, w(g, src, 0)) { recordConstU64(f, w(g, popped, 0), 0, 0xffffffff, 0); }
             recordExtU32U64(f, w(g, popped, 0), w(g, src, 0));
@@ -3319,6 +3330,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_worker_scc_idx = f.worker_scc_idx;
     let saved_peel_active = f.peel_active;
     let saved_peel_force_leaf = f.peel_force_leaf;
+    let saved_tag_peel_active = f.tag_peel_active;
+    let saved_tag_peel_in_progress = f.tag_peel_in_progress;
 
     let slot = g.newSlot();
     let made, merr = fresh(g, f, after, id);
@@ -3375,6 +3388,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.worker_scc_idx = -1;
     f.peel_active = false;
     f.peel_force_leaf = false;
+    f.tag_peel_active = false;
+    f.tag_peel_in_progress = false;
     f.inline_depth += 1;
 
     var own_param_mask: u32 = 0;
@@ -3478,6 +3493,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.worker_scc_idx = saved_worker_scc_idx;
     f.peel_active = saved_peel_active;
     f.peel_force_leaf = saved_peel_force_leaf;
+    f.tag_peel_active = saved_tag_peel_active;
+    f.tag_peel_in_progress = saved_tag_peel_in_progress;
 
     if final_err != squid_direct_types::Error.none { return neverVal(), false, final_err; }
     let ret_val = g.s.slots[slot].value;
@@ -3908,8 +3925,8 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false)
         let popped, perr = pop(g, f, popped_ty, id);
         if perr == squid_direct_types::Error.none && machine == squid_check_core::Op.numeric_convert &&
             left.ty == squid_direct_types::u32_ && popped_ty == squid_direct_types::u64_ {
-            let cf, known = constU32(f, w(g, left, 0));
-            if known { recordConstU64(f, w(g, popped, 0), cf.value as u64, cf.unit, cf.node); }
+            let cf, known = constU32(f, w(g, left, 0), true);
+            if known { recordConstU64(f, w(g, popped, 0), cf.value as u64, cf.unit, cf.node, cf.folded); }
             else {
                 if isAnyConstU32(f, w(g, left, 0)) { recordConstU64(f, w(g, popped, 0), 0, 0xffffffff, 0); }
                 recordExtU32U64(f, w(g, popped, 0), w(g, left, 0));

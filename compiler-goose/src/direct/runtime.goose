@@ -169,6 +169,7 @@ struct Runtime {
     alloc_persistent: u32 = 0,
     address: u32 = 0,
     length: u32 = 0,
+    push_grow: u32 = 0,
     push: u32 = 0,
     pop: u32 = 0,
     truncate: u32 = 0,
@@ -1495,6 +1496,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     // Extends in place at `arena_top` only for large blocks (`old_cap >= 8 MiB`) when the
     // target size class free list is empty (preserving small/medium free-list reuse & zero drift).
     let push_grow = helper(module, 6, 0);
+    r.push_grow = push_grow;
     {
         var h = H { parameters: 6, locals: 6, .. };
         let want = temp(h);

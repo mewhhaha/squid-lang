@@ -131,17 +131,23 @@ struct ComptimeFrame {
     loop_node: u32 = 0,
     carry_slots: Vals = Vals {},
 }
+// Literal operands that an emitted instruction depends on through constant folding.
+// Keep ordinary scalar operands relocatable until a code-generation decision uses them.
+struct ConstOrigin { unit: u32 = 0, node: u32 = 0 }
+struct FoldOrigins { literals: ConstOrigin[4] = [ConstOrigin {}; 4], count: i64 = 0 }
 struct ConstU32 {
     local_id: u32 = 0,
     value: u32 = 0,
     unit: u32 = 0,
     node: u32 = 0,
+    folded: FoldOrigins = FoldOrigins {},
 }
 struct ConstU64 {
     local_id: u32 = 0,
     value: u64 = 0,
     unit: u32 = 0,
     node: u32 = 0,
+    folded: FoldOrigins = FoldOrigins {},
 }
 struct ExtU32U64 {
     u64_local: u32 = 0,
@@ -255,11 +261,18 @@ struct KnownClosure {
     depth: u32 = 0,
 }
 struct Fn {
+    // Valid only during emission of a straight-line, pre-sized append loop.
+    append_slot: u32 = 0xffffffff,
+    append_generation: u32 = 0xffffffff,
+    append_entry: u32 = 0,
+    append_base: u32 = 0,
+    append_length: u32 = 0,
+
     // Only stable value locals have facts. Loop-carried copies and mutable
     // counters start out unknown. An in-place array carry keeps its handle.
-    const_u32: ConstU32[32] = [ConstU32 {}; 32],
+    const_u32: ConstU32[48] = [ConstU32 {}; 48],
     const_u32_len: i64 = 0,
-    const_u64: ConstU64[16] = [ConstU64 {}; 16],
+    const_u64: ConstU64[24] = [ConstU64 {}; 24],
     const_u64_len: i64 = 0,
     ext_u32_u64: ExtU32U64[16] = [ExtU32U64 {}; 16],
     ext_u32_u64_len: i64 = 0,
@@ -428,6 +441,17 @@ struct Fn {
     peel_prefix_parent: u32 = 0,
     peel_if_pos: i64 = -1,
     peel_force_leaf: bool = false,
+    // 1-level terminal-arm peeling for non-TCO tagged-sum recursive workers.
+    tag_peel_active: bool = false,
+    tag_peel_in_progress: bool = false,
+    tag_peel_pool_idx: i64 = -1,
+    tag_peel_idx_param: i64 = -1,
+    tag_peel_match_node: u32 = 0,
+    tag_peel_arm_idx: i64 = -1,
+    tag_peel_ctor_tag: u32 = 0,
+    tag_peel_elem_ty: Ty = 0,
+    tag_peel_elem_step: u32 = 0,
+    tag_peel_payload_off: u32 = 0,
 }
 
 fn recordSkipFillNode(f: Fn&, id: u32) {
@@ -497,10 +521,35 @@ fn consumeSkipFillNode(f: Fn&, id: u32) -> bool {
     return false;
 }
 
-fn constU32(f: const Fn&, local_id: u32) -> ConstU32, bool {
+fn addConstOrigin(out: FoldOrigins&, unit: u32, node: u32) -> bool {
+    if node == 0 { return true; }
+    for i in 0..out.count {
+        if out.literals[i].unit == unit && out.literals[i].node == node { return true; }
+    }
+    if out.count == 4 { return false; }
+    out.literals[out.count] = ConstOrigin { unit, node };
+    out.count += 1;
+    return true;
+}
+fn mergeConstOrigins(out: FoldOrigins&, unit: u32, node: u32, folded: const FoldOrigins&) -> bool {
+    if !addConstOrigin(out, unit, node) { return false; }
+    for i in 0..folded.count {
+        let origin = folded.literals[i];
+        if !addConstOrigin(out, origin.unit, origin.node) { return false; }
+    }
+    return true;
+}
+fn useConstOrigins(unit: u32, node: u32, folded: const FoldOrigins&) {
+    if node != 0 { squid_direct_relocations::unpatchableOperand(unit, node); }
+    for i in 0..folded.count {
+        let origin = folded.literals[i];
+        squid_direct_relocations::unpatchableOperand(origin.unit, origin.node);
+    }
+}
+fn constU32(f: const Fn&, local_id: u32, allow_folded: bool = false) -> ConstU32, bool {
     for at in 0..f.const_u32_len {
         let fact = f.const_u32[at];
-        if fact.local_id == local_id && fact.unit != 0xffffffff { return fact, true; }
+        if fact.local_id == local_id && fact.unit != 0xffffffff && (allow_folded || fact.folded.count == 0) { return fact, true; }
     }
     return ConstU32 {}, false;
 }
@@ -510,18 +559,18 @@ fn isAnyConstU32(f: const Fn&, local_id: u32) -> bool {
     }
     return false;
 }
-fn recordConstU32(f: Fn&, local_id: u32, value: u32, unit: u32 = 0, node: u32 = 0) {
-    if f.const_u32_len >= 32 { return; }
-    f.const_u32[f.const_u32_len] = ConstU32 { local_id, value, unit, node };
+fn recordConstU32(f: Fn&, local_id: u32, value: u32, unit: u32 = 0, node: u32 = 0, folded: FoldOrigins = FoldOrigins {}) {
+    if f.const_u32_len >= 48 { return; }
+    f.const_u32[f.const_u32_len] = ConstU32 { local_id, value, unit, node, folded };
     f.const_u32_len += 1;
 }
 fn useConstU32(fact: ConstU32) {
-    if fact.node != 0 { squid_direct_relocations::unpatchableOperand(fact.unit, fact.node); }
+    useConstOrigins(fact.unit, fact.node, fact.folded);
 }
-fn constU64(f: const Fn&, local_id: u32) -> ConstU64, bool {
+fn constU64(f: const Fn&, local_id: u32, allow_folded: bool = false) -> ConstU64, bool {
     for at in 0..f.const_u64_len {
         let fact = f.const_u64[at];
-        if fact.local_id == local_id && fact.unit != 0xffffffff { return fact, true; }
+        if fact.local_id == local_id && fact.unit != 0xffffffff && (allow_folded || fact.folded.count == 0) { return fact, true; }
     }
     return ConstU64 {}, false;
 }
@@ -531,13 +580,13 @@ fn isAnyConstU64(f: const Fn&, local_id: u32) -> bool {
     }
     return false;
 }
-fn recordConstU64(f: Fn&, local_id: u32, value: u64, unit: u32 = 0, node: u32 = 0) {
-    if f.const_u64_len >= 16 { return; }
-    f.const_u64[f.const_u64_len] = ConstU64 { local_id, value, unit, node };
+fn recordConstU64(f: Fn&, local_id: u32, value: u64, unit: u32 = 0, node: u32 = 0, folded: FoldOrigins = FoldOrigins {}) {
+    if f.const_u64_len >= 24 { return; }
+    f.const_u64[f.const_u64_len] = ConstU64 { local_id, value, unit, node, folded };
     f.const_u64_len += 1;
 }
 fn useConstU64(fact: ConstU64) {
-    if fact.node != 0 { squid_direct_relocations::unpatchableOperand(fact.unit, fact.node); }
+    useConstOrigins(fact.unit, fact.node, fact.folded);
 }
 fn recordExtU32U64(f: Fn&, u64_local: u32, u32_local: u32) {
     if f.ext_u32_u64_len >= 16 { return; }
@@ -1186,6 +1235,15 @@ fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
         }
     }
     f.const_u32_len = constants;
+    var constants64: i64 = 0;
+    for at in 0..f.const_u64_len {
+        let fact = f.const_u64[at];
+        if !hasWord(g, value, fact.local_id) {
+            f.const_u64[constants64] = fact;
+            constants64 += 1;
+        }
+    }
+    f.const_u64_len = constants64;
     var owners: i64 = 0;
     for at in 0..f.known_mutable_len {
         let fact = f.known_mutable[at];

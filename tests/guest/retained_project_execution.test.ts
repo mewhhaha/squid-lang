@@ -1159,3 +1159,51 @@ Deno.test("retained replay handles inlined callers, nested curried lambdas, part
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("editing a folded divisor or mask matches a fresh build and preserves bounds", async () => {
+  const dir = await Deno.makeTempDir();
+  const entry = dir + "/main.sq";
+  const options = {
+    executable: Deno.args[0],
+    entry,
+    prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,
+    stdRoot: new URL("../../std/", import.meta.url).pathname,
+  };
+  const client = await createZigProjectCompiler(options);
+  try {
+    for (const k of [2, 6, 2]) {
+      const source = `
+io quotient (n: U32): U32 =>
+  let d: U32 = (1 + ${k}) * 3
+  return n / d
+
+io lookup (n: U32): U32 =>
+  let xs: #[U32] = #[11, 12, 13, 14]
+  let mask: U32 = 1 + ${k}
+  return xs[n & mask]
+`;
+      const request = { sources: { [entry]: source } };
+      const actual = await client.build(request);
+      assert(actual.success, JSON.stringify(actual));
+      const fresh = await createZigProjectCompiler(options);
+      try {
+        const oracle = await fresh.build(request);
+        assert(oracle.success);
+        assert.deepEqual(actual.bytes, oracle.bytes);
+      } finally {
+        await fresh.close();
+      }
+      const guest = await instantiateGuest(actual.bytes);
+      try {
+        assert.equal(guest.call("quotient", 210), Math.floor(210 / ((1 + k) * 3)));
+        if (k === 2) assert.equal(guest.call("lookup", 7), 14);
+        else assert.throws(() => guest.call("lookup", 7));
+      } finally {
+        guest.dispose();
+      }
+    }
+  } finally {
+    await client.close();
+    await Deno.remove(dir, { recursive: true });
+  }
+});

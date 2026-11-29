@@ -2425,6 +2425,311 @@ recursive fn emitPeelLeafCall(g: Generator&, f: Fn&, direct: Vals, id: u32) -> V
     return ret_val, squid_direct_types::Error.none;
 }
 
+recursive fn checkTagPeelArm(
+    g: const Generator&,
+    m: const Module&,
+    id: u32,
+    target: BindingRef,
+    param_count: i64,
+    is_leaf_arm: bool,
+    self_count: i64&,
+    ok: bool&,
+) {
+    if id == 0 || !ok { return; }
+    let n = m.node(id);
+    match n.tag {
+        suite, block_, product, record, break_ => {
+            for c in m.children(id) { checkTagPeelArm(g, m, c, target, param_count, is_leaf_arm, self_count, ok); }
+        },
+        array, array_op, storage, loop_, handle, with_handle, fork_, spark, effect_provider, state_provider, panic => {
+            if is_leaf_arm { ok = false; return; }
+            for c in m.children(id) { checkTagPeelArm(g, m, c, target, param_count, is_leaf_arm, self_count, ok); }
+        },
+        bind, construct => { checkTagPeelArm(g, m, n.b, target, param_count, is_leaf_arm, self_count, ok); },
+        return_, project => { checkTagPeelArm(g, m, n.a, target, param_count, is_leaf_arm, self_count, ok); },
+        scalar, logical, associated => {
+            checkTagPeelArm(g, m, n.a, target, param_count, is_leaf_arm, self_count, ok);
+            checkTagPeelArm(g, m, n.b, target, param_count, is_leaf_arm, self_count, ok);
+        },
+        apply => {
+            if is_leaf_arm { ok = false; return; }
+            checkTagPeelArm(g, m, n.a, target, param_count, is_leaf_arm, self_count, ok);
+            checkTagPeelArm(g, m, n.b, target, param_count, is_leaf_arm, self_count, ok);
+        },
+        pattern_bind => {
+            checkTagPeelArm(g, m, n.b, target, param_count, is_leaf_arm, self_count, ok);
+            checkTagPeelArm(g, m, n.c, target, param_count, is_leaf_arm, self_count, ok);
+        },
+        if_stmt, if_value => {
+            checkTagPeelArm(g, m, n.a, target, param_count, is_leaf_arm, self_count, ok);
+            checkTagPeelArm(g, m, n.b, target, param_count, is_leaf_arm, self_count, ok);
+            checkTagPeelArm(g, m, n.c, target, param_count, is_leaf_arm, self_count, ok);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { checkTagPeelArm(g, m, inp, target, param_count, is_leaf_arm, self_count, ok); }
+            for arm in m.matchArms(id) {
+                checkTagPeelArm(g, m, arm.guard_, target, param_count, is_leaf_arm, self_count, ok);
+                checkTagPeelArm(g, m, arm.body, target, param_count, is_leaf_arm, self_count, ok);
+            }
+        },
+        call => {
+            let info = m.call(id);
+            if is_leaf_arm { ok = false; return; }
+            for arg in info.arguments { checkTagPeelArm(g, m, arg, target, param_count, is_leaf_arm, self_count, ok); }
+            if g.resolve(m, info.target) == target && info.arguments.len == param_count {
+                self_count += 1;
+            }
+        },
+        reference, constant => {},
+        _ => { if is_leaf_arm { ok = false; } },
+    }
+}
+
+fn tryDetectTagLeafPeel(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    root: u32,
+    target: BindingRef,
+    spec: const squid_direct_emit::WorkerSpec&,
+    param_bindings: const u32[8]&,
+    param_tys: const Ty[8]&,
+    param_count: i64,
+) -> bool {
+    if spec.drop_param != 0xff || param_count < 2 || param_count > 8 { return false; }
+    var cur = root;
+    for _ in 0..6 {
+        let n = m.node(cur);
+        if n.tag == squid_check_core::Tag.return_ && n.a != 0 { cur = n.a; }
+        else if (n.tag == squid_check_core::Tag.block_ || n.tag == squid_check_core::Tag.suite) && n.b == 1 { cur = m.children(cur)[0]; }
+        else { break; }
+    }
+    if m.node(cur).tag != squid_check_core::Tag.match_ { return false; }
+    if m.branchMerges(cur).len != 0 { return false; }
+    let inputs = m.matchInputs(cur);
+    if inputs.len != 1 { return false; }
+    let arr_n, idx_n, inl_t, ok_read = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
+    if !ok_read || inl_t.binding != 0 { return false; }
+    let arr_b = localRef(m, arr_n);
+    let idx_b = localRef(m, idx_n);
+    if arr_b == 0 || idx_b == 0 { return false; }
+    var pool_idx: i64 = -1;
+    var idx_param: i64 = -1;
+    for pi in 0..param_count {
+        if param_bindings[pi] == arr_b && spec.param_modes[pi] == 1 { pool_idx = pi; }
+        if param_bindings[pi] == idx_b && param_tys[pi] == squid_direct_types::u32_ { idx_param = pi; }
+    }
+    if pool_idx < 0 || idx_param < 0 { return false; }
+    for pi in 0..param_count {
+        if pi != pool_idx && !isScalarTag(tagOf(g, param_tys[pi])) { return false; }
+    }
+    let elem_ty, eerr = g.types.lower(m, m.typeOf(inputs[0]), f.env);
+    if eerr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+    if tagOf(g, elem_ty) != squid_direct_types::Tag.nominal { return false; }
+    let boxed, berr = isBoxed(g, f, elem_ty, cur);
+    let is_niche, _, _, _, nerr = g.types.nullableNiche(elem_ty);
+    let cases, cerr = g.types.variants(elem_ty);
+    if berr != squid_direct_types::Error.none || boxed || nerr != squid_direct_types::Error.none || is_niche || cerr != squid_direct_types::Error.none || cases.len < 2 {
+        return false;
+    }
+    let elem_step, sterr = stride(g, f, elem_ty, cur);
+    if sterr != squid_direct_types::Error.none || elem_step == 0 { return false; }
+    let _, payload_off, poerr = g.types.sumTagInfo(elem_ty);
+    if poerr != squid_direct_types::Error.none { return false; }
+    var total_nodes: i64 = 0;
+    var has_loop = false;
+    countAstNodesAndLoops(m, cur, total_nodes, has_loop);
+    if has_loop || total_nodes > 96 { return false; }
+    let arms = m.matchArms(cur);
+    if arms.len < 2 { return false; }
+    var leaf_arm: i64 = -1;
+    var leaf_ctor_tag: u32 = 0;
+    var total_self: i64 = 0;
+    for arm, ai in arms {
+        // An earlier guarded or refutable arm has priority even for the same tag.
+        if ai == 0 && arm.guard_ == 0 {
+            let rows = m.armRows(arm);
+            if rows.len == 1 {
+                let pats = m.rowPatterns(rows[0]);
+                if pats.len == 1 {
+                    let pat = m.pattern(pats[0]);
+                    if pat.tag == squid_check_core::PatternTag.constructor && isIrrefutableSubpat(m, pat.b) {
+                        let ctag = m.constructor(pat.a).tag;
+                        let vpos, vperr = variantPosition(g, f, cases, ctag, cur);
+                        if vperr == squid_direct_types::Error.none {
+                            let is_out, voerr = g.types.variantOutlined(elem_ty, vpos);
+                            if voerr == squid_direct_types::Error.none && !is_out {
+                                var an: i64 = 0;
+                                var al = false;
+                                countAstNodesAndLoops(m, arm.body, an, al);
+                                var arm_ok = !al && an <= 40;
+                                var dummy_self: i64 = 0;
+                                if arm_ok {
+                                    checkTagPeelArm(g, m, arm.body, target, param_count, true, dummy_self, arm_ok);
+                                }
+                                if arm_ok {
+                                    leaf_arm = ai;
+                                    leaf_ctor_tag = ctag;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        var nonleaf_ok = true;
+        checkTagPeelArm(g, m, arm.body, target, param_count, false, total_self, nonleaf_ok);
+    }
+    if leaf_arm < 0 || total_self < 1 || total_self > 6 { return false; }
+    f.tag_peel_active = true;
+    f.tag_peel_pool_idx = pool_idx;
+    f.tag_peel_idx_param = idx_param;
+    f.tag_peel_match_node = cur;
+    f.tag_peel_arm_idx = leaf_arm;
+    f.tag_peel_ctor_tag = leaf_ctor_tag;
+    f.tag_peel_elem_ty = elem_ty;
+    f.tag_peel_elem_step = elem_step;
+    f.tag_peel_payload_off = payload_off;
+    return true;
+}
+
+recursive fn emitTagPeelCall(
+    g: Generator&,
+    f: Fn&,
+    spec: const squid_direct_emit::WorkerSpec&,
+    direct: Vals,
+    id: u32,
+) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let key = g.s.instances[f.instance_id].key;
+    let body .= m.body(key.id);
+    if !body { return neverVal(), g.fail(m, id, "tag peel without body"); }
+    let params = m.bodyParameters(body);
+    let res_ty = g.s.instances[f.instance_id].result;
+
+    let pool_val = g.s.vals[direct.start + f.tag_peel_pool_idx];
+    let idx_val = g.s.vals[direct.start + f.tag_peel_idx_param];
+    let base_loc, len_loc = ensureCheckedArray(g, f, pool_val);
+    let child_idx = w(g, idx_val, 0);
+    if findCheckedBound(f, child_idx, len_loc) < 0 {
+        lget(g, child_idx);
+        lget(g, len_loc);
+        op(g, OP_i32_ge_u);
+        trapBounds(g, f, id);
+        recordCheckedBound(f, child_idx, len_loc);
+    }
+    let elem_addr = emitOffsetAddress(g, f, base_loc, child_idx, f.tag_peel_elem_step);
+    let tag_local = local32(g, f);
+    lget(g, elem_addr);
+    let tlerr = emitTagLoad(g, f.tag_peel_elem_ty, 0);
+    if tlerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    lset(g, tag_local);
+
+    let slot = g.newSlot();
+    let made, merr = fresh(g, f, res_ty, id);
+    if merr != squid_direct_types::Error.none { return neverVal(), merr; }
+    g.s.slots[slot] = squid_direct_emit::Slot { true, made };
+
+    lget(g, tag_local);
+    i32Const(g, f.tag_peel_ctor_tag);
+    op(g, OP_i32_eq);
+    let peel_if = open(g, f, OP_if_);
+
+    let saved_bindings = f.bindings;
+    let saved_labels_base = f.labels_base;
+    let saved_fn_ret_block = f.fn_return_block;
+    let saved_direct_returns = f.direct_returns;
+    let saved_tco_inhibit = f.tco_inhibit;
+    let saved_in_prog = f.tag_peel_in_progress;
+
+    let exit = open(g, f, OP_block);
+    let s .= g.s;
+    let labels_mark = s.labels.len;
+    s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
+
+    f.bindings = squid_support_zigmap::Map {};
+    f.labels_base = labels_mark;
+    f.fn_return_block = 0;
+    f.direct_returns = false;
+    f.tco_inhibit = saved_tco_inhibit + 1;
+    f.tag_peel_in_progress = true;
+
+    for param, at in params {
+        bindPut(g, f, param.binding, g.s.vals[direct.start + at]);
+    }
+    var subpat: u32 = 0;
+    var subpat_is_wild = true;
+    var body_id: u32 = 0;
+    {
+        let pm .= g.units[f.unit - 1];
+        let arm = pm.matchArms(f.tag_peel_match_node)[f.tag_peel_arm_idx];
+        body_id = arm.body;
+        let pat = pm.pattern(pm.rowPatterns(pm.armRows(arm)[0])[0]);
+        subpat = pat.b;
+        if subpat != 0 && pm.pattern(subpat).tag != squid_check_core::PatternTag.wildcard {
+            subpat_is_wild = false;
+        }
+    }
+    var final_err = squid_direct_types::Error.none;
+    if !subpat_is_wild {
+        let cases, verr = g.types.variants(f.tag_peel_elem_ty);
+        if verr != squid_direct_types::Error.none { final_err = g.typeFailure(g.units[f.unit - 1], id); }
+        else {
+            let vpos, vperr = variantPosition(g, f, cases, f.tag_peel_ctor_tag, id);
+            if vperr != squid_direct_types::Error.none { final_err = vperr; }
+            else {
+                let payload_ty = g.types.variant_payloads[cases.payloads + vpos];
+                let loaded, lerr = loadAt(g, f, elem_addr, f.tag_peel_payload_off, payload_ty, id);
+                if lerr != squid_direct_types::Error.none { final_err = lerr; }
+                else {
+                    final_err = test_(g, f, subpat, loaded, false, 0, id);
+                }
+            }
+        }
+    }
+    if final_err == squid_direct_types::Error.none {
+        let leaf_val, lerr = stmt(g, f, body_id);
+        if lerr != squid_direct_types::Error.none { final_err = lerr; }
+        else if leaf_val.ty != squid_direct_types::never {
+            final_err = deliver(g, f, leaf_val, slot, id);
+        }
+    }
+    close(g, f);
+    s.labels.resize(labels_mark);
+    f.bindings = saved_bindings;
+    f.labels_base = saved_labels_base;
+    f.fn_return_block = saved_fn_ret_block;
+    f.direct_returns = saved_direct_returns;
+    f.tco_inhibit = saved_tco_inhibit;
+    f.tag_peel_in_progress = saved_in_prog;
+    if final_err != squid_direct_types::Error.none {
+        close(g, f);
+        return neverVal(), final_err;
+    }
+
+    popCheckedArraysAt(f, peel_if);
+    op(g, OP_else_);
+    for at in 0..(direct.len as i64) {
+        let arg_v = g.s.vals[direct.start + at];
+        if at == f.tag_peel_pool_idx {
+            let b_loc, l_loc = ensureCheckedArray(g, f, arg_v);
+            lget(g, b_loc);
+            lget(g, l_loc);
+        } else {
+            push(g, arg_v);
+        }
+    }
+    callf(g, spec.scc_fns[0]);
+    let popped, perr = pop(g, f, res_ty, id);
+    if perr != squid_direct_types::Error.none { close(g, f); return neverVal(), perr; }
+    let derr = deliver(g, f, popped, slot, id);
+    if derr != squid_direct_types::Error.none { close(g, f); return neverVal(), derr; }
+    close(g, f);
+    f.checked_elems_len = 0;
+    return g.s.slots[slot].value, squid_direct_types::Error.none;
+}
+
 // Collects top-level plain-element container owner slots from a function result
 // when the result contains no boxed pointers, closures, or memory-holding sums.
 // If every collected slot predates `owner_mark` (or is persistent) and no store
@@ -2810,6 +3115,8 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
                 s.code.resize(code_mark); s.locals.resize(locals_mark); s.v128_shadows.resize(shadows_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
                 return perr;
             }
+        } else {
+            let _ = tryDetectTagLeafPeel(g, f, m, root, target, spec, param_bindings, param_tys, parameters.len as i64);
         }
     }
     f.scratch_body = scratchBody(m, root);

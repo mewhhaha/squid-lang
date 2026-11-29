@@ -352,8 +352,6 @@ root struct State {
     // Direct .rodata constant scalar array tables: (unit, binding) -> 1-based index into rodata_entries.
     rodata_map: U64Map = U64Map {},
     rodata_entries: RodataEntry[>..] = [],
-    // Lazy push_entry(entry, stride) -> addr helper (0 when unemitted).
-    push_entry_helper: u32 = 0,
     // Lazy Design H Seq (~[T]) runtime globals, slab allocator, and per-type helpers.
     seq_rt_ready: bool = false,
     seq_slab_head: u32 = 0,
@@ -2200,7 +2198,6 @@ struct SharedSnapshot {
     exported_storage: bool = false,
     trap_closures: u32 = 0,
     reloc_staged: bool = false,
-    push_entry_helper: u32 = 0,
     worker_specs_len: i64 = 0,
     closure_specs_len: i64 = 0,
 }
@@ -2228,7 +2225,6 @@ fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
         exported_storage: g.s.exported_storage,
         trap_closures: g.s.trap_closures,
         reloc_staged: squid_direct_relocations::hasStagedFlag(),
-        push_entry_helper: g.s.push_entry_helper,
         worker_specs_len: g.s.worker_specs.len,
         closure_specs_len: g.s.closure_specs.len,
     };
@@ -2256,7 +2252,6 @@ fn sameSnapshot(a: SharedSnapshot, b: SharedSnapshot) -> bool {
         a.exported_storage == b.exported_storage &&
         a.trap_closures == b.trap_closures &&
         a.reloc_staged == b.reloc_staged &&
-        a.push_entry_helper == b.push_entry_helper &&
         a.worker_specs_len == b.worker_specs_len &&
         a.closure_specs_len == b.closure_specs_len;
 }

@@ -13,6 +13,7 @@ async function compileAndRun(
     guest: Awaited<ReturnType<typeof instantiateGuest>>,
     bytes: Uint8Array,
   ) => void | Promise<void>,
+  preludeSource?: string,
 ): Promise<void> {
   const dir = await Deno.makeTempDir({ prefix: "squid-wave-c-" });
   const entry = `${dir}/main.sq`;
@@ -23,7 +24,9 @@ async function compileAndRun(
     stdRoot,
   });
   try {
-    const built = await compiler.build({ sources: { [entry]: source } });
+    const sources = { [entry]: source };
+    if (preludeSource !== undefined) sources[prelude.pathname] = preludeSource;
+    const built = await compiler.build({ sources });
     assert(built.success, JSON.stringify(built));
     assert(WebAssembly.validate(built.bytes), "Invalid Wasm bytes");
     const guest = await instantiateGuest(built.bytes);
@@ -540,5 +543,104 @@ io test_static_and_outline (n: U32): #[U32] =>
       const t3 = Array.from(guest.call("squid:proc_step:outline_proc", 6) as Uint32Array);
       assert.deepEqual(t3, [5, 12, 23, 61]);
     },
+  );
+});
+
+Deno.test("range optimizations preserve ordered matches, short-circuit reads and nonzero starts", async () => {
+  await compileAndRun(
+    `
+type Node is data = $Leaf U32 | $Pair { left: U32, right: U32 }
+
+func walk (nodes: #[Node]) -> (idx: U32): U32 =>
+  case nodes[idx] of
+    $Leaf n if n == 7 => 100
+    $Leaf n => n
+    $Pair { left, right } => walk nodes left + walk nodes right
+
+io walk_tree (): U32 =>
+  let nodes: #[Node] = #[$Leaf 7, $Leaf 2, $Pair { left: 0, right: 1 }]
+  return walk nodes 2
+
+func equal_span (bytes: #[U8]) -> (a: U32) -> (b: U32) -> (n: U32): Bool =>
+  for i in 0 .. n:
+    if bytes[a+i] != bytes[b+i]:
+      return false
+  return true
+
+io compare (args: #[U32]): U32 =>
+  let a = args[0]
+  let b = args[1]
+  let n = args[2]
+  let bytes: #[U8] = #[1u8,2u8,1u8,2u8,1u8,2u8,1u8,2u8,1u8,2u8,1u8,2u8]
+  return if equal_span bytes a b n then 1 else 0
+
+io append_until (args: #[U32]): #[U32] =>
+  let rows: #[U32] = Array.with_capacity args[0]
+  rows := self.push 123
+  for i in 0 .. args[1]:
+    rows := self.push (i + 9)
+    if i == args[2]:
+      break
+  return rows
+
+io switch_owner (n: U32): #[U32] =>
+  let rows: #[U32] = Array.with_capacity n
+  for i in 0 .. n:
+    if i == 3:
+      rows := #[88]
+    rows := self.push i
+  return rows
+
+io residues (args: #[U32]): U32 =>
+  let start = args[0]
+  let end = args[1]
+  let acc: U32 = 0
+  for i in start .. end:
+    acc := self * 3 + i % 7
+  return acc
+`,
+    (guest) => {
+      assert.equal(guest.call("walk_tree", null), 102);
+      for (let n = 1; n <= 10; n++) {
+        assert.equal(guest.call("compare", Uint32Array.of(0, 2, n)), 1);
+        assert.equal(guest.call("compare", Uint32Array.of(0, 1, n)), 0);
+      }
+      assert.equal(guest.call("compare", Uint32Array.of(99, 100, 0)), 1);
+      assert.equal(guest.call("compare", Uint32Array.of(0, 11, 4)), 0);
+      assert.throws(() => guest.call("compare", Uint32Array.of(0, 10, 4)));
+      for (const capacity of [0, 2, 16]) {
+        for (const [n, stop] of [[0, 3], [8, 2], [8, 30]]) {
+          const expected = [123, ...Array.from({ length: Math.min(stop + 1, n) }, (_, i) => i + 9)];
+          assert.deepEqual(guest.call("append_until", Uint32Array.of(capacity, n, stop)), Uint32Array.from(expected));
+        }
+      }
+      assert.deepEqual(guest.call("switch_owner", 7), Uint32Array.of(88, 3, 4, 5, 6));
+      for (const [start, end] of [[0, 0], [8, 29], [100, 50], [4294967280, 4294967295]]) {
+        let expected = 0;
+        for (let i = start; i < end; i++) expected = (expected * 3 + i % 7) >>> 0;
+        assert.equal(Number(guest.call("residues", Uint32Array.of(start, end))) >>> 0, expected);
+      }
+    },
+  );
+});
+
+
+Deno.test("wide spans honor the byte comparison selected by the prelude", async () => {
+  const ordinary = await Deno.readTextFile(prelude);
+  await compileAndRun(
+    `
+func compare (buf: #[U8]) -> (a: U32) -> (b: U32) -> (n: U32): U32 =>
+  for i in 0 .. n:
+    if @type.call "ne" buf[a + i] buf[b + i]:
+      return 0
+  return 1
+
+io same (buf: #[U8]): U32 => return compare buf 0 0 buf.length
+`,
+    (guest) => {
+      assert.equal(guest.call("same", new Uint8Array(16)), 0);
+      assert.equal(guest.call("same", new Uint8Array(0)), 1);
+    },
+    ordinary.replace("const U8.ne = @u8.ne", "const U8.ne = @u8.eq"),
   );
 });

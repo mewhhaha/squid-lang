@@ -299,12 +299,12 @@ fn pushScalarOperand(g: Generator&, f: const Fn&, id: u32, value: Val) {
     let n = m.node(id);
     pushConstant(g, value.ty, n.a, n.b);
 }
-fn u32OperandConstant(g: const Generator&, f: const Fn&, id: u32, value: Val) -> ConstU32, bool {
+fn u32OperandConstant(g: const Generator&, f: const Fn&, id: u32, value: Val, allow_folded: bool = false) -> ConstU32, bool {
     if value.len == 0 {
         let m .= g.units[f.unit - 1];
         return ConstU32 { value: m.node(id).a, unit: m.unit, node: id }, true;
     }
-    return constU32(f, w(g, value, 0));
+    return constU32(f, w(g, value, 0), allow_folded);
 }
 fn floorLog2U32(value: u32) -> u32 {
     var bits = value;
@@ -338,13 +338,13 @@ fn emitReciprocalQuotient(g: Generator&, f: const Fn&, left_id: u32, left: Val, 
 
 fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, left: Val, right_id: u32, right: Val) -> bool {
     if machine != squid_check_core::Op.mul && machine != squid_check_core::Op.div && machine != squid_check_core::Op.rem { return false; }
-    let rhs, rhs_known = u32OperandConstant(g, f, right_id, right);
+    let rhs, rhs_known = u32OperandConstant(g, f, right_id, right, true);
     if machine == squid_check_core::Op.mul {
         var input = left;
         var input_id = left_id;
         var factor = rhs;
         if !rhs_known || (rhs.value != 0 && (rhs.value & (rhs.value - 1)) != 0) {
-            let lhs, lhs_known = u32OperandConstant(g, f, left_id, left);
+            let lhs, lhs_known = u32OperandConstant(g, f, left_id, left, true);
             if !lhs_known || (lhs.value != 0 && (lhs.value & (lhs.value - 1)) != 0) { return false; }
             factor = lhs;
             input = right;
@@ -377,6 +377,16 @@ fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
             if remainder { i32Const(g, d - 1); op(g, OP_i32_and); }
             else { i32Const(g, log); op(g, OP_i32_shr_u); }
             return true;
+        }
+        if remainder && left.len == 1 {
+            let lhs_loc = w(g, left, 0);
+            for at in 0..f.loop_reciprocals_len {
+                let rec = f.loop_reciprocals[at];
+                if rec.divisor == 0xffffffff && rec.multiplier == d && rec.iv_rem != 0xffffffff && rec.iv_local == lhs_loc {
+                    lget(g, rec.iv_rem);
+                    return true;
+                }
+            }
         }
         if remainder { pushScalarOperand(g, f, left_id, left); }
         let scale = (1 as u64) << (32 + log);
@@ -421,13 +431,13 @@ fn floorLog2U64(value: u64) -> u64 {
     while bits > 1 { bits >>= 1; log += 1; }
     return log;
 }
-fn u64OperandConstant(g: const Generator&, f: const Fn&, id: u32, value: Val) -> ConstU64, bool {
+fn u64OperandConstant(g: const Generator&, f: const Fn&, id: u32, value: Val, allow_folded: bool = false) -> ConstU64, bool {
     if value.len == 0 {
         let m .= g.units[f.unit - 1];
         let n = m.node(id);
         return ConstU64 { value: (n.a as u64) | ((n.b as u64) << 32), unit: m.unit, node: id }, true;
     }
-    return constU64(f, w(g, value, 0));
+    return constU64(f, w(g, value, 0), allow_folded);
 }
 // Exact Granlund-Montgomery 64-bit unsigned division parameters for non-pow2 d >= 2.
 // Returns (multiplier, shift, add):
@@ -560,13 +570,13 @@ fn emitMulHi64(g: Generator&, f: const Fn&, xv: u32, m_lo_arg: u64, m_hi_arg: u6
 }
 fn emitU64StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, left: Val, right_id: u32, right: Val) -> bool {
     if machine != squid_check_core::Op.mul && machine != squid_check_core::Op.div && machine != squid_check_core::Op.rem { return false; }
-    let rhs, rhs_known = u64OperandConstant(g, f, right_id, right);
+    let rhs, rhs_known = u64OperandConstant(g, f, right_id, right, true);
     if machine == squid_check_core::Op.mul {
         var input = left;
         var input_id = left_id;
         var factor = rhs;
         if !rhs_known || (rhs.value != 0 && (rhs.value & (rhs.value - 1)) != 0) {
-            let lhs, lhs_known = u64OperandConstant(g, f, left_id, left);
+            let lhs, lhs_known = u64OperandConstant(g, f, left_id, left, true);
             if !lhs_known || (lhs.value != 0 && (lhs.value & (lhs.value - 1)) != 0) { return false; }
             factor = lhs;
             input = right;
@@ -686,6 +696,71 @@ fn emitU64StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
         }
     }
     return false;
+}
+
+fn foldConstU32Op(machine: Op, a: u32, b: u32) -> u32, bool {
+    match machine {
+        add => { return a + b, true; },
+        sub => { return a - b, true; },
+        mul => { return a * b, true; },
+        div => { if b == 0 { return 0, false; } return a / b, true; },
+        rem => { if b == 0 { return 0, false; } return a % b, true; },
+        bit_and => { return a & b, true; },
+        bit_or => { return a | b, true; },
+        bit_xor => { return a ^ b, true; },
+        shift_left => { return a << (b & 31), true; },
+        shift_right => { return a >> (b & 31), true; },
+        _ => { return 0, false; },
+    }
+}
+fn foldConstU64Op(machine: Op, a: u64, b: u64) -> u64, bool {
+    match machine {
+        add => { return a + b, true; },
+        sub => { return a - b, true; },
+        mul => { return a * b, true; },
+        div => { if b == 0 { return 0, false; } return a / b, true; },
+        rem => { if b == 0 { return 0, false; } return a % b, true; },
+        bit_and => { return a & b, true; },
+        bit_or => { return a | b, true; },
+        bit_xor => { return a ^ b, true; },
+        shift_left => { return a << (b & 63), true; },
+        shift_right => { return a >> (b & 63), true; },
+        _ => { return 0, false; },
+    }
+}
+fn recordFoldedU32(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left: Val, right_id: u32, right: Val, out_local: u32) {
+    let m .= g.units[f.unit - 1];
+    let la, lak = u32OperandConstant(g, f, left_id, left, true);
+    let ra, rak = u32OperandConstant(g, f, right_id, right, true);
+    if lak && rak {
+        let folded, ok = foldConstU32Op(machine, la.value, ra.value);
+        var origins = FoldOrigins {};
+        if ok && mergeConstOrigins(origins, la.unit, la.node, la.folded) &&
+            mergeConstOrigins(origins, ra.unit, ra.node, ra.folded) {
+            recordConstU32(f, out_local, folded, 0, 0, origins);
+            return;
+        }
+    }
+    let la_c = m.node(left_id).tag == squid_check_core::Tag.constant || (left.len == 1 && isAnyConstU32(f, w(g, left, 0)));
+    let ra_c = m.node(right_id).tag == squid_check_core::Tag.constant || (right.len == 1 && isAnyConstU32(f, w(g, right, 0)));
+    if la_c && ra_c { recordConstU32(f, out_local, 0, 0xffffffff, 0); }
+}
+fn recordFoldedU64(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left: Val, right_id: u32, right: Val, out_local: u32) {
+    let m .= g.units[f.unit - 1];
+    let la, lak = u64OperandConstant(g, f, left_id, left, true);
+    let ra, rak = u64OperandConstant(g, f, right_id, right, true);
+    if lak && rak {
+        let folded, ok = foldConstU64Op(machine, la.value, ra.value);
+        var origins = FoldOrigins {};
+        if ok && mergeConstOrigins(origins, la.unit, la.node, la.folded) &&
+            mergeConstOrigins(origins, ra.unit, ra.node, ra.folded) {
+            recordConstU64(f, out_local, folded, 0, 0, origins);
+            return;
+        }
+    }
+    let la_c = m.node(left_id).tag == squid_check_core::Tag.constant || (left.len == 1 && isAnyConstU64(f, w(g, left, 0)));
+    let ra_c = m.node(right_id).tag == squid_check_core::Tag.constant || (right.len == 1 && isAnyConstU64(f, w(g, right, 0)));
+    if la_c && ra_c { recordConstU64(f, out_local, 0, 0xffffffff, 0); }
 }
 
 recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, stack_result: bool = false) -> Val, Error {
@@ -860,9 +935,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         emitU32StrengthReduction(g, f, machine, n.a, left, n.b, right) {
         let popped, perr = pop(g, f, result, id);
         if perr == squid_direct_types::Error.none && result == squid_direct_types::u32_ {
-            let la_c = m.node(n.a).tag == squid_check_core::Tag.constant || (left.len == 1 && isAnyConstU32(f, w(g, left, 0)));
-            let ra_c = m.node(n.b).tag == squid_check_core::Tag.constant || (right.len == 1 && isAnyConstU32(f, w(g, right, 0)));
-            if la_c && ra_c { recordConstU32(f, w(g, popped, 0), 0, 0xffffffff, 0); }
+            recordFoldedU32(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
         }
         return popped, perr;
     }
@@ -870,9 +943,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         emitU64StrengthReduction(g, f, machine, n.a, left, n.b, right) {
         let popped, perr = pop(g, f, result, id);
         if perr == squid_direct_types::Error.none && result == squid_direct_types::u64_ {
-            let la_c = m.node(n.a).tag == squid_check_core::Tag.constant || (left.len == 1 && isAnyConstU64(f, w(g, left, 0)));
-            let ra_c = m.node(n.b).tag == squid_check_core::Tag.constant || (right.len == 1 && isAnyConstU64(f, w(g, right, 0)));
-            if la_c && ra_c { recordConstU64(f, w(g, popped, 0), 0, 0xffffffff, 0); }
+            recordFoldedU64(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
         }
         return popped, perr;
     }
@@ -884,20 +955,16 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     let popped, perr = pop(g, f, result, id);
     if perr != squid_direct_types::Error.none { return popped, perr; }
     if machine == squid_check_core::Op.numeric_convert && left.ty == squid_direct_types::u32_ && result == squid_direct_types::u64_ {
-        let cf, known = u32OperandConstant(g, f, n.a, left);
-        if known { recordConstU64(f, w(g, popped, 0), cf.value as u64, cf.unit, cf.node); }
+        let cf, known = u32OperandConstant(g, f, n.a, left, true);
+        if known { recordConstU64(f, w(g, popped, 0), cf.value as u64, cf.unit, cf.node, cf.folded); }
         else if left.len == 1 {
             if isAnyConstU32(f, w(g, left, 0)) { recordConstU64(f, w(g, popped, 0), 0, 0xffffffff, 0); }
             recordExtU32U64(f, w(g, popped, 0), w(g, left, 0));
         }
     } else if has_right && result == squid_direct_types::u64_ && left.ty == squid_direct_types::u64_ {
-        let la_c = m.node(n.a).tag == squid_check_core::Tag.constant || (left.len == 1 && isAnyConstU64(f, w(g, left, 0)));
-        let ra_c = m.node(n.b).tag == squid_check_core::Tag.constant || (right.len == 1 && isAnyConstU64(f, w(g, right, 0)));
-        if la_c && ra_c { recordConstU64(f, w(g, popped, 0), 0, 0xffffffff, 0); }
+        recordFoldedU64(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
     } else if has_right && result == squid_direct_types::u32_ && left.ty == squid_direct_types::u32_ {
-        let la_c = m.node(n.a).tag == squid_check_core::Tag.constant || (left.len == 1 && isAnyConstU32(f, w(g, left, 0)));
-        let ra_c = m.node(n.b).tag == squid_check_core::Tag.constant || (right.len == 1 && isAnyConstU32(f, w(g, right, 0)));
-        if la_c && ra_c { recordConstU32(f, w(g, popped, 0), 0, 0xffffffff, 0); }
+        recordFoldedU32(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
         if machine == squid_check_core::Op.bit_and {
             let rc, rk = u32OperandConstant(g, f, n.b, right);
             if rk {
