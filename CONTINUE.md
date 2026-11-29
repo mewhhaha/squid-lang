@@ -2,6 +2,12 @@
 
 ## Current frontier (29 November 2026)
 
+The Suite 1 compiler checkpoint is `680f0ef1`. Across 16 medium workloads, Squid took **1.028× expert C++ time**, down from 1.124× at `598c4524`. The fastest Goose variant for each workload took 0.873×. Squid had the lowest median on 4/16 workloads and beat expert C++ on 7/16. The `push` paired median ratio was 0.784 and `strlist` was 0.735. [Measurements, remaining gaps and charts](BENCHMARK.md#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c).
+
+The full compiler gate passed (111 fixtures, 1,345 guest/host tests passed, 75 ignored). Fifteen fixture records changed only in Wasm size and hash. The native stdlib passed 32 tests / 314 assertions. Ink passed 516 Squid and 267 Rust tests. Gdev passed 1,448 Squid and 16 Rust tests. The optimized compiler SHA-256 was `f426f2dba1ea22fb56f0c9c54f7cb8da08c06edbfbc6fc8925a2d495cc92d1c7`. Gdev built 3,907 functions into 8,102,004 bytes, SHA-256 `9545ab261d545737549360106098a4da4670031abf0a470db92149d933f07744`. Pen ran that exact module on NVIDIA Vulkan in `attempt-2m51rtqp`. All six checks passed and the inspected 640×480 PNG matched the golden SHA-256 `19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`.
+
+### Previous PLB compiler checkpoint (`598c4524`)
+
 Closed the final two PLB performance gaps via general compiler and standard-library improvements:
 
 - **Compiler (`compiler-goose/src/direct/function{,_control,_spark,_values}.goose`, `backend/simd_intrinsics.goose`, `check/check.goose`):**
@@ -168,7 +174,7 @@ Historical qualification records below qualify their exact cited revisions, not 
 
 ## Remaining / Optional Next Tracks
 
-1. **Idle-host Suite 1 (`goose-suite`) chart refresh (optional):** Re-run `benchmarks/goose-suite/run_suite.py --sizes medium` + `plot_charts.py` once the workstation has no concurrent 3D/`blender` V-Cache workloads so Suite 1's headline SVGs reflect Batch 6 + Batch D's `scene` (`41.5 MiB`), `respond`, `calc`, and `blur` gains without L3 contention.
+1. The default Suite 1 compiler is 2.8% behind expert C++ on the primary sweep. On identical Wasm, changing native code generation recovered most of the parser gap and put the scene update ahead of expert C++ in a separate sweep. The LRU hash and serializer append controls quantify two other sources of extra work. [Controls and raw timings](benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
 2. **Legacy Deno host removal (optional):** Once downstream consumers finish migrating off the deprecated Deno host (`host/`), retire `host/` and switch `.github/workflows/compiler.yml` fully to native `squid` + `wtime`.
 
 ## Pinned History & References

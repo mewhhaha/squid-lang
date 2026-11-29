@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Generate clean editorial SVG bar charts for the 16-benchmark Goose suite + Squid.
 
-Reads `benchmarks/evidence/measurements/2026-11-26-goose-suite/results.json`
+Reads `results.json` from the selected measurement directory
 and writes publication-ready SVG bar charts into the same directory:
   - summary_overview.svg      (geomean runtime, peak RSS, compile speed + 16-bench Squid vs idiomatic C++)
-  - runtime_part1.svg         (wall-clock ms, benchmarks 1-8)
-  - runtime_part2.svg         (wall-clock ms, benchmarks 9-16)
+  - runtime_part1.svg         (child CPU ms, benchmarks 1-8)
+  - runtime_part2.svg         (child CPU ms, benchmarks 9-16)
   - memory_part1.svg          (exact per-process peak RSS MiB, benchmarks 1-8)
   - memory_part2.svg          (exact per-process peak RSS MiB, benchmarks 9-16)
   - compile_and_size.svg      (cold compile ms across all 16 + Squid .wasm sizes)
@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DIR = ROOT / "benchmarks/evidence/measurements/2026-11-27-goose-suite"
+DEFAULT_DIR = ROOT / "benchmarks/evidence/measurements/2026-11-29-goose-suite"
 
 FONT = "'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 
@@ -280,6 +280,14 @@ def pick_tier_rows(rows: dict[str, dict]) -> dict[str, tuple[str, dict]]:
     }
 
 
+def runtime_method(data: dict) -> str:
+    meta = data["meta"]
+    statistic = meta.get("runtime_statistic", "best")
+    warmups = meta["warmups"]
+    unit = "warmup" if warmups == 1 else "warmups"
+    return f"{statistic.capitalize()} child CPU time of {meta['reps']} runs after {warmups} {unit}"
+
+
 def build_summary_overview(data: dict, size: str) -> str:
     benches = data["benchmarks"]
     tiers = ["squid", "goose", "rust_exp", "rust_id", "cpp_exp", "cpp_id"]
@@ -337,7 +345,7 @@ def build_summary_overview(data: dict, size: str) -> str:
             ("Rust expert", geomean(time_ratios["rust_exp"]), C_RUST_EXP, False),
             ("Rust idiomatic", geomean(time_ratios["rust_id"]), C_RUST_ID, False),
             ("C++ idiomatic", geomean(time_ratios["cpp_id"]), C_CPP_ID, False),
-            ("Squid (wtime-aot)", geomean(time_ratios["squid"]), C_SQUID, True),
+            ("Squid AOT", geomean(time_ratios["squid"]), C_SQUID, True),
         ],
         key=lambda x: x[1],
     )
@@ -364,7 +372,7 @@ def build_summary_overview(data: dict, size: str) -> str:
             ("Rust expert", geomean(mem_ratios["rust_exp"]), C_RUST_EXP, False),
             ("Rust idiomatic", geomean(mem_ratios["rust_id"]), C_RUST_ID, False),
             ("C++ idiomatic", geomean(mem_ratios["cpp_id"]), C_CPP_ID, False),
-            ("Squid (wtime-aot)", geomean(mem_ratios["squid"]), C_SQUID, True),
+            ("Squid AOT", geomean(mem_ratios["squid"]), C_SQUID, True),
         ],
         key=lambda x: x[1],
     )
@@ -458,7 +466,7 @@ def build_summary_overview(data: dict, size: str) -> str:
         text(
             28,
             h - 14,
-            "Best single-process CPU time (user+sys) of 3 runs after 2 warmups & exact per-process peak RSS via posix_spawn + wait4. All 16 outputs bit-identical.",
+            f"{runtime_method(data)}. Peak RSS measured with wait4. All outputs verified.",
             size=10.2,
             fill=TEXT_MUTED,
         )
@@ -582,7 +590,7 @@ def build_grid_page(
             )
 
     footer = (
-        "Sorted fastest → slowest per benchmark (linear 0..max scale per card). Best single-process CPU time (user+sys) of 3 runs after 2 warmups."
+        f"Bars start at zero. {runtime_method(data)}."
         if metric == "ms"
         else "Sorted leanest → heaviest per benchmark (linear 0..max scale per card). Exact per-process peak RSS via posix_spawn + wait4."
     )
@@ -712,12 +720,12 @@ def main() -> None:
         "runtime_part1.svg": build_grid_page(
             data, size, part1, "ms",
             "Runtime: Benchmarks 1–8 (CPU ms, lower is better)",
-            f"Medium size · best user+sys CPU ms of {data['meta']['reps']} runs ({data['meta']['warmups']} warmups) · bit-exact parity · {cpu}",
+            f"Medium size · {runtime_method(data)} · all outputs verified · {cpu}",
         ),
         "runtime_part2.svg": build_grid_page(
             data, size, part2, "ms",
             "Runtime: Benchmarks 9–16 (CPU ms, lower is better)",
-            f"Medium size · best user+sys CPU ms of {data['meta']['reps']} runs ({data['meta']['warmups']} warmups) · bit-exact parity · {cpu}",
+            f"Medium size · {runtime_method(data)} · all outputs verified · {cpu}",
         ),
         "memory_part1.svg": build_grid_page(
             data, size, part1, "peak_mb",

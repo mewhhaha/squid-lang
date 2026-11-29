@@ -1,8 +1,15 @@
 # `bddicken/languages` Suite: Squid vs Goose, C, C++ & Rust
 
-Side-by-side results on all four workloads from [`bddicken/languages`](https://github.com/bddicken/languages), running Squid (`squidc-goose` + `wtime-aot 0.1.17 --guard-pages`, x64 native, with 2-cycle `iv_rem` `d - 1` modulo strength reduction) against the unmodified official upstream C (`clang -O3`), C++ (`clang++ -O3 -march=native`), Rust (`cargo build --release`), and Goose (`clang -O3`) implementations on the same AMD Ryzen 7 7800X3D host.
+Compiler `680f0ef1` with wtime-aot `9133131`. Squid beat C on 3/4 and C++ on 4/4 workloads. On `loops(40)` Squid took 42.26 ms, compared with 36.80 ms for Goose and 127.01 ms for C++.
 
-![bddicken/languages benchmark results](../evidence/measurements/2026-11-28-bddicken/bddicken_chart.svg)
+| Workload | Squid (ms) | Goose (ms) | C (ms) | C++ (ms) | Rust (ms) |
+|---|---:|---:|---:|---:|---:|
+| `fibonacci` | 47.89 | 44.19 | 53.58 | 54.22 | 43.95 |
+| `loops` | 42.26 | 36.80 | 128.61 | 127.01 | 126.61 |
+| `levenshtein` | 50.10 | 48.82 | 57.04 | 53.60 | 42.95 |
+| `hello-world` | 0.418 | 0.412 | 0.331 | 0.675 | 0.380 |
+
+![bddicken results](../evidence/measurements/2026-11-29-bddicken/bddicken_chart.svg)
 
 ## Protocol & Verification
 
@@ -15,7 +22,7 @@ Side-by-side results on all four workloads from [`bddicken/languages`](https://g
 - **Reproduce**:
 
 ```bash
-python3 benchmarks/bddicken/run_bddicken.py --run-ms 2000 --warmup-ms 500 --reps 3 --hello-runs 100 --out-dir benchmarks/evidence/measurements/2026-11-28-bddicken
+WTIME_AOT_BIN="$PWD/build/plb-work/wtime-9133131/wtime-aot" taskset -c 2 python3 benchmarks/bddicken/run_bddicken.py --run-ms 2000 --warmup-ms 500 --reps 3 --hello-runs 100 --out-dir build/bddicken-rerun
 ```
 
-- **Raw evidence**: [`results.json`](../evidence/measurements/2026-11-28-bddicken/results.json) (previous Nov 27 & Nov 26 baselines preserved in [`../evidence/measurements/2026-11-27-bddicken/`](../evidence/measurements/2026-11-27-bddicken/results.json) and [`../evidence/measurements/2026-11-26-bddicken/`](../evidence/measurements/2026-11-26-bddicken/results.json))
+[Recorded measurements](../evidence/measurements/2026-11-29-bddicken/results.json) · [Previous November 28 run](../evidence/measurements/2026-11-28-bddicken/results.json).

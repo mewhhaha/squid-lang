@@ -1,0 +1,2717 @@
+{
+  "benchmarks": {
+    "sum": {
+      "what": "Build a flat 32-bit array, then scan it 8 times.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 16000000,
+          "rows": {
+            "squid grow array": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 50.8895,
+              "median_ms": 50.8895,
+              "all_ms": [
+                51.339,
+                49.205,
+                52.571,
+                52.182,
+                51.214,
+                48.316,
+                49.085,
+                50.565
+              ],
+              "peak_bytes": 68063232,
+              "peak_mb": 64.91,
+              "compile_ms": 39.63,
+              "stdout": [
+                "16000000",
+                "63945983872"
+              ],
+              "squidc_ms": 34.12,
+              "aot_ms": 5.51,
+              "wasm_bytes": 6396
+            },
+            "goose grow-only array": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 57.435,
+              "median_ms": 57.435,
+              "all_ms": [
+                56.994,
+                57.602,
+                54.667,
+                57.268,
+                59.238,
+                58.816,
+                60.363,
+                52.93
+              ],
+              "peak_bytes": 68435968,
+              "peak_mb": 65.27,
+              "compile_ms": 160.77,
+              "stdout": [
+                "16000000",
+                "63945983872"
+              ]
+            },
+            "cpp vector": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 62.936,
+              "median_ms": 62.936,
+              "all_ms": [
+                68.548,
+                62.897,
+                62.975,
+                70.263,
+                73.038,
+                62.01,
+                60.918,
+                62.63
+              ],
+              "peak_bytes": 71254016,
+              "peak_mb": 67.95,
+              "compile_ms": 246.89,
+              "stdout": [
+                "16000000",
+                "63945983872"
+              ]
+            },
+            "cpp vector+reserve": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 55.8035,
+              "median_ms": 55.8035,
+              "all_ms": [
+                56.002,
+                58.482,
+                55.924,
+                52.429,
+                55.683,
+                55.344,
+                56.163,
+                54.114
+              ],
+              "peak_bytes": 68112384,
+              "peak_mb": 64.96,
+              "compile_ms": 242.85,
+              "stdout": [
+                "16000000",
+                "63945983872"
+              ]
+            },
+            "rust Vec, collect": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 53.912,
+              "median_ms": 53.912,
+              "all_ms": [
+                54.007,
+                55.997,
+                52.519,
+                55.618,
+                54.224,
+                53.361,
+                53.817,
+                52.475
+              ],
+              "peak_bytes": 66469888,
+              "peak_mb": 63.39,
+              "compile_ms": 221.73,
+              "stdout": [
+                "16000000",
+                "63945983872"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "push": {
+      "what": "Push N records while keeping links/indices to every 64th one.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 16000000,
+          "rows": {
+            "squid array+reserve, indices": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 49.3785,
+              "median_ms": 49.3785,
+              "all_ms": [
+                50.84,
+                50.524,
+                47.919,
+                51.39,
+                48.233,
+                47.436,
+                51.517,
+                45.666
+              ],
+              "peak_bytes": 133013504,
+              "peak_mb": 126.85,
+              "compile_ms": 43.68,
+              "stdout": [
+                "16000000",
+                "250000",
+                "7999220817282",
+                "12000142"
+              ],
+              "squidc_ms": 37.44,
+              "aot_ms": 6.25,
+              "wasm_bytes": 7976
+            },
+            "goose array, typed references": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 42.415499999999994,
+              "median_ms": 42.415499999999994,
+              "all_ms": [
+                41.088,
+                41.76,
+                48.064,
+                42.807,
+                42.258,
+                42.514,
+                42.449,
+                42.382
+              ],
+              "peak_bytes": 133341184,
+              "peak_mb": 127.16,
+              "compile_ms": 168.23,
+              "stdout": [
+                "16000000",
+                "250000",
+                "7999220817282",
+                "12000142"
+              ]
+            },
+            "cpp vector, indices": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 61.400000000000006,
+              "median_ms": 61.400000000000006,
+              "all_ms": [
+                58.497,
+                61.606,
+                61.93,
+                60.486,
+                69.65,
+                61.194,
+                60.234,
+                61.878
+              ],
+              "peak_bytes": 140251136,
+              "peak_mb": 133.75,
+              "compile_ms": 265.04,
+              "stdout": [
+                "16000000",
+                "250000",
+                "7999220817282",
+                "12000142"
+              ]
+            },
+            "cpp vector+reserve, indices": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 48.36,
+              "median_ms": 48.36,
+              "all_ms": [
+                47.369,
+                47.36,
+                51.404,
+                50.299,
+                48.605,
+                48.071,
+                48.115,
+                49.043
+              ],
+              "peak_bytes": 134238208,
+              "peak_mb": 128.02,
+              "compile_ms": 280.03,
+              "stdout": [
+                "16000000",
+                "250000",
+                "7999220817282",
+                "12000142"
+              ]
+            },
+            "rust Vec+reserve, indices": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 46.1335,
+              "median_ms": 46.1335,
+              "all_ms": [
+                47.002,
+                44.277,
+                53.169,
+                45.761,
+                44.916,
+                44.733,
+                59.107,
+                46.506
+              ],
+              "peak_bytes": 132706304,
+              "peak_mb": 126.56,
+              "compile_ms": 104.79,
+              "stdout": [
+                "16000000",
+                "250000",
+                "7999220817282",
+                "12000142"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "strlist": {
+      "what": "Split a text into N words, store them, scan 4 times.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 2000000,
+          "rows": {
+            "squid packed bytes + offsets": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 77.444,
+              "median_ms": 77.444,
+              "all_ms": [
+                81.231,
+                84.692,
+                75.114,
+                77.405,
+                77.483,
+                73.097,
+                74.27,
+                94.533
+              ],
+              "peak_bytes": 43372544,
+              "peak_mb": 41.36,
+              "compile_ms": 41.75,
+              "stdout": [
+                "2000000",
+                "1843958476"
+              ],
+              "squidc_ms": 36.01,
+              "aot_ms": 5.74,
+              "wasm_bytes": 7607
+            },
+            "goose inline strings, owned": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 78.2285,
+              "median_ms": 78.2285,
+              "all_ms": [
+                82.945,
+                79.135,
+                77.212,
+                82.888,
+                75.446,
+                77.322,
+                77.009,
+                87.416
+              ],
+              "peak_bytes": 60002304,
+              "peak_mb": 57.22,
+              "compile_ms": 184.27,
+              "stdout": [
+                "2000000",
+                "1843958476"
+              ]
+            },
+            "cpp vector<string>": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 135.525,
+              "median_ms": 135.525,
+              "all_ms": [
+                137.19,
+                142.353,
+                151.103,
+                132.263,
+                123.154,
+                133.86,
+                121.319,
+                164.245
+              ],
+              "peak_bytes": 112873472,
+              "peak_mb": 107.64,
+              "compile_ms": 384.65,
+              "stdout": [
+                "2000000",
+                "1843958476"
+              ]
+            },
+            "cpp flat offsets": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 88.265,
+              "median_ms": 88.265,
+              "all_ms": [
+                88.782,
+                87.748,
+                102.566,
+                83.363,
+                82.297,
+                89.395,
+                81.203,
+                103.892
+              ],
+              "peak_bytes": 61808640,
+              "peak_mb": 58.95,
+              "compile_ms": 376.9,
+              "stdout": [
+                "2000000",
+                "1843958476"
+              ]
+            },
+            "rust Vec<String>": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 167.9425,
+              "median_ms": 167.9425,
+              "all_ms": [
+                162.234,
+                161.579,
+                188.332,
+                181.11,
+                161.491,
+                160.697,
+                173.651,
+                194.341
+              ],
+              "peak_bytes": 139468800,
+              "peak_mb": 133.01,
+              "compile_ms": 147.31,
+              "stdout": [
+                "2000000",
+                "1843958476"
+              ]
+            },
+            "rust Vec<&str>": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 96.1765,
+              "median_ms": 96.1765,
+              "all_ms": [
+                94.165,
+                97.305,
+                95.048,
+                92.556,
+                100.819,
+                100.073,
+                93.219,
+                110.714
+              ],
+              "peak_bytes": 59510784,
+              "peak_mb": 56.75,
+              "compile_ms": 136.89,
+              "stdout": [
+                "2000000",
+                "1843958476"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "records": {
+      "what": "Build a log of N variant records, aggregate 4 times.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 4000000,
+          "rows": {
+            "squid packed records + text pool": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 133.2045,
+              "median_ms": 133.2045,
+              "all_ms": [
+                132.726,
+                133.683,
+                135.762,
+                126.449,
+                144.94,
+                121.477,
+                114.82,
+                141.622
+              ],
+              "peak_bytes": 75497472,
+              "peak_mb": 72.0,
+              "compile_ms": 39.13,
+              "stdout": [
+                "4000000",
+                "701055136604"
+              ],
+              "squidc_ms": 32.77,
+              "aot_ms": 6.37,
+              "wasm_bytes": 8604
+            },
+            "goose variable enum": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 124.1325,
+              "median_ms": 124.1325,
+              "all_ms": [
+                123.299,
+                111.39,
+                126.747,
+                124.966,
+                125.39,
+                128.674,
+                112.445,
+                120.541
+              ],
+              "peak_bytes": 41218048,
+              "peak_mb": 39.31,
+              "compile_ms": 174.21,
+              "stdout": [
+                "4000000",
+                "701055136604"
+              ]
+            },
+            "cpp variant + string": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 202.3185,
+              "median_ms": 202.3185,
+              "all_ms": [
+                198.25,
+                201.61,
+                203.027,
+                194.823,
+                208.562,
+                206.801,
+                175.409,
+                212.542
+              ],
+              "peak_bytes": 206532608,
+              "peak_mb": 196.96,
+              "compile_ms": 557.59,
+              "stdout": [
+                "4000000",
+                "701055136604"
+              ]
+            },
+            "cpp variant + buffer": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 149.375,
+              "median_ms": 149.375,
+              "all_ms": [
+                148.318,
+                150.432,
+                156.703,
+                145.402,
+                143.801,
+                154.449,
+                133.088,
+                155.183
+              ],
+              "peak_bytes": 105840640,
+              "peak_mb": 100.94,
+              "compile_ms": 531.76,
+              "stdout": [
+                "4000000",
+                "701055136604"
+              ]
+            },
+            "rust enum + String": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 200.013,
+              "median_ms": 200.013,
+              "all_ms": [
+                210.275,
+                189.751,
+                214.132,
+                217.837,
+                213.681,
+                186.805,
+                173.35,
+                182.56
+              ],
+              "peak_bytes": 164483072,
+              "peak_mb": 156.86,
+              "compile_ms": 104.61,
+              "stdout": [
+                "4000000",
+                "701055136604"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "tree": {
+      "what": "Build a complete binary tree of depth D, sum it 8 times.",
+      "param": "depth",
+      "sizes": {
+        "medium": {
+          "n": 20,
+          "rows": {
+            "squid arena + indices": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 74.7465,
+              "median_ms": 74.7465,
+              "all_ms": [
+                79.179,
+                59.389,
+                79.755,
+                86.837,
+                73.41,
+                76.083,
+                63.97,
+                47.059
+              ],
+              "peak_bytes": 29261824,
+              "peak_mb": 27.91,
+              "compile_ms": 39.24,
+              "stdout": [
+                "2097151",
+                "8377899684"
+              ],
+              "squidc_ms": 34.31,
+              "aot_ms": 4.93,
+              "wasm_bytes": 7489
+            },
+            "goose pool + typed relative refs": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 59.709,
+              "median_ms": 59.709,
+              "all_ms": [
+                58.177,
+                38.639,
+                61.478,
+                97.208,
+                70.729,
+                61.241,
+                55.305,
+                27.246
+              ],
+              "peak_bytes": 27525120,
+              "peak_mb": 26.25,
+              "compile_ms": 153.37,
+              "stdout": [
+                "2097151",
+                "8377899684"
+              ]
+            },
+            "cpp unique_ptr": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 153.4565,
+              "median_ms": 153.4565,
+              "all_ms": [
+                160.197,
+                140.825,
+                154.008,
+                164.103,
+                152.905,
+                159.965,
+                148.746,
+                120.136
+              ],
+              "peak_bytes": 71426048,
+              "peak_mb": 68.12,
+              "compile_ms": 446.56,
+              "stdout": [
+                "2097151",
+                "8377899684"
+              ]
+            },
+            "cpp arena + indices": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 46.7385,
+              "median_ms": 46.7385,
+              "all_ms": [
+                53.309,
+                41.797,
+                53.704,
+                68.448,
+                41.397,
+                49.511,
+                43.966,
+                29.295
+              ],
+              "peak_bytes": 29310976,
+              "peak_mb": 27.95,
+              "compile_ms": 495.39,
+              "stdout": [
+                "2097151",
+                "8377899684"
+              ]
+            },
+            "rust Box nodes": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 120.679,
+              "median_ms": 120.679,
+              "all_ms": [
+                121.655,
+                94.376,
+                122.354,
+                130.933,
+                130.998,
+                114.481,
+                119.703,
+                91.285
+              ],
+              "peak_bytes": 69734400,
+              "peak_mb": 66.5,
+              "compile_ms": 89.55,
+              "stdout": [
+                "2097151",
+                "8377899684"
+              ]
+            },
+            "rust arena + indices": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 55.439,
+              "median_ms": 55.439,
+              "all_ms": [
+                54.705,
+                43.465,
+                75.086,
+                82.372,
+                79.743,
+                56.173,
+                51.933,
+                47.705
+              ],
+              "peak_bytes": 27668480,
+              "peak_mb": 26.39,
+              "compile_ms": 88.17,
+              "stdout": [
+                "2097151",
+                "8377899684"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "interp": {
+      "what": "Build an expression tree of depth D, evaluate it 8 times.",
+      "param": "depth",
+      "sizes": {
+        "medium": {
+          "n": 20,
+          "rows": {
+            "squid arena + tag dispatch": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 6.904,
+              "median_ms": 6.904,
+              "all_ms": [
+                7.076,
+                6.952,
+                6.728,
+                7.092,
+                6.753,
+                7.119,
+                6.753,
+                6.856
+              ],
+              "peak_bytes": 8425472,
+              "peak_mb": 8.04,
+              "compile_ms": 39.95,
+              "stdout": [
+                "294997",
+                "950682"
+              ],
+              "squidc_ms": 35.12,
+              "aot_ms": 4.83,
+              "wasm_bytes": 7604
+            },
+            "goose case functions + relative refs": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 8.3835,
+              "median_ms": 8.3835,
+              "all_ms": [
+                8.385,
+                8.019,
+                8.382,
+                8.056,
+                8.759,
+                8.035,
+                8.492,
+                8.555
+              ],
+              "peak_bytes": 4386816,
+              "peak_mb": 4.18,
+              "compile_ms": 167.08,
+              "stdout": [
+                "294997",
+                "950682"
+              ]
+            },
+            "cpp virtual + unique_ptr": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 14.905000000000001,
+              "median_ms": 14.905000000000001,
+              "all_ms": [
+                16.622,
+                15.068,
+                14.045,
+                14.445,
+                14.32,
+                15.015,
+                15.162,
+                14.795
+              ],
+              "peak_bytes": 13713408,
+              "peak_mb": 13.08,
+              "compile_ms": 499.9,
+              "stdout": [
+                "294997",
+                "950682"
+              ]
+            },
+            "cpp tagged union + arena": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 7.9895000000000005,
+              "median_ms": 7.9895000000000005,
+              "all_ms": [
+                8.031,
+                7.932,
+                7.948,
+                8.326,
+                7.832,
+                7.756,
+                8.531,
+                10.269
+              ],
+              "peak_bytes": 11993088,
+              "peak_mb": 11.44,
+              "compile_ms": 461.45,
+              "stdout": [
+                "294997",
+                "950682"
+              ]
+            },
+            "rust enum + Box": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 18.368,
+              "median_ms": 18.368,
+              "all_ms": [
+                17.775,
+                20.901,
+                17.814,
+                18.281,
+                25.104,
+                23.375,
+                17.42,
+                18.455
+              ],
+              "peak_bytes": 12054528,
+              "peak_mb": 11.5,
+              "compile_ms": 84.45,
+              "stdout": [
+                "294997",
+                "950682"
+              ]
+            },
+            "rust enum + arena indices": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 10.8645,
+              "median_ms": 10.8645,
+              "all_ms": [
+                12.449,
+                10.912,
+                11.341,
+                10.817,
+                10.441,
+                11.694,
+                10.029,
+                10.48
+              ],
+              "peak_bytes": 5976064,
+              "peak_mb": 5.7,
+              "compile_ms": 86.33,
+              "stdout": [
+                "294997",
+                "950682"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "graph": {
+      "what": "Build CSR adjacency for V vertices / 8V edges, BFS from 4 sources.",
+      "param": "V",
+      "sizes": {
+        "medium": {
+          "n": 500000,
+          "rows": {
+            "squid CSR two-pass": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 177.68900000000002,
+              "median_ms": 177.68900000000002,
+              "all_ms": [
+                115.312,
+                123.634,
+                133.901,
+                176.853,
+                178.525,
+                186.796,
+                270.875,
+                344.546
+              ],
+              "peak_bytes": 60030976,
+              "peak_mb": 57.25,
+              "compile_ms": 42.31,
+              "stdout": [
+                "4500000",
+                "12991077"
+              ],
+              "squidc_ms": 35.56,
+              "aot_ms": 6.75,
+              "wasm_bytes": 8955
+            },
+            "goose CSR two-pass": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 116.356,
+              "median_ms": 116.356,
+              "all_ms": [
+                95.186,
+                93.092,
+                118.913,
+                113.799,
+                108.19,
+                119.356,
+                152.299,
+                170.415
+              ],
+              "peak_bytes": 61706240,
+              "peak_mb": 58.85,
+              "compile_ms": 179.91,
+              "stdout": [
+                "4500000",
+                "12991077"
+              ]
+            },
+            "cpp vector<vector>": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 514.3135,
+              "median_ms": 514.3135,
+              "all_ms": [
+                411.672,
+                450.141,
+                447.98,
+                518.902,
+                543.962,
+                509.725,
+                731.603,
+                757.209
+              ],
+              "peak_bytes": 54833152,
+              "peak_mb": 52.29,
+              "compile_ms": 886.91,
+              "stdout": [
+                "4500000",
+                "12991077"
+              ]
+            },
+            "cpp CSR two-pass": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 175.948,
+              "median_ms": 175.948,
+              "all_ms": [
+                130.627,
+                129.706,
+                198.397,
+                163.31,
+                148.997,
+                188.586,
+                221.504,
+                263.968
+              ],
+              "peak_bytes": 60047360,
+              "peak_mb": 57.27,
+              "compile_ms": 257.73,
+              "stdout": [
+                "4500000",
+                "12991077"
+              ]
+            },
+            "rust Vec<Vec>": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 462.9815,
+              "median_ms": 462.9815,
+              "all_ms": [
+                367.563,
+                417.204,
+                470.708,
+                455.255,
+                440.308,
+                593.326,
+                636.765,
+                656.309
+              ],
+              "peak_bytes": 53805056,
+              "peak_mb": 51.31,
+              "compile_ms": 113.06,
+              "stdout": [
+                "4500000",
+                "12991077"
+              ]
+            },
+            "rust CSR two-pass": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 147.0875,
+              "median_ms": 147.0875,
+              "all_ms": [
+                131.567,
+                135.688,
+                144.476,
+                141.85,
+                149.699,
+                251.074,
+                191.209,
+                205.179
+              ],
+              "peak_bytes": 58482688,
+              "peak_mb": 55.77,
+              "compile_ms": 111.18,
+              "stdout": [
+                "4500000",
+                "12991077"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "words": {
+      "what": "Count word frequencies over a text of N words.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 4000000,
+          "rows": {
+            "squid packed bytes + open addressing": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 338.0715,
+              "median_ms": 338.0715,
+              "all_ms": [
+                555.747,
+                340.097,
+                286.302,
+                313.262,
+                378.13,
+                324.006,
+                336.046,
+                351.037
+              ],
+              "peak_bytes": 83423232,
+              "peak_mb": 79.56,
+              "compile_ms": 42.01,
+              "stdout": [
+                "4000000",
+                "287555",
+                "472050912"
+              ],
+              "squidc_ms": 35.33,
+              "aot_ms": 6.68,
+              "wasm_bytes": 10647
+            },
+            "goose slices + open addressing": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 230.4875,
+              "median_ms": 230.4875,
+              "all_ms": [
+                275.048,
+                213.792,
+                200.603,
+                225.425,
+                237.289,
+                248.563,
+                222.708,
+                235.55
+              ],
+              "peak_bytes": 145002496,
+              "peak_mb": 138.29,
+              "compile_ms": 189.57,
+              "stdout": [
+                "4000000",
+                "287555",
+                "472050912"
+              ]
+            },
+            "cpp unordered_map<string>": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 669.6615,
+              "median_ms": 669.6615,
+              "all_ms": [
+                1182.862,
+                610.051,
+                622.09,
+                639.075,
+                627.56,
+                700.248,
+                717.125,
+                740.544
+              ],
+              "peak_bytes": 155963392,
+              "peak_mb": 148.74,
+              "compile_ms": 454.35,
+              "stdout": [
+                "4000000",
+                "287555",
+                "472050912"
+              ]
+            },
+            "cpp open addressing": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 338.5525,
+              "median_ms": 338.5525,
+              "all_ms": [
+                472.047,
+                331.636,
+                298.26,
+                357.864,
+                333.801,
+                343.304,
+                330.505,
+                365.318
+              ],
+              "peak_bytes": 204312576,
+              "peak_mb": 194.85,
+              "compile_ms": 418.21,
+              "stdout": [
+                "4000000",
+                "287555",
+                "472050912"
+              ]
+            },
+            "rust HashMap<&str>": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 547.5185,
+              "median_ms": 547.5185,
+              "all_ms": [
+                1359.759,
+                458.769,
+                490.959,
+                628.599,
+                496.784,
+                571.095,
+                523.942,
+                584.755
+              ],
+              "peak_bytes": 148680704,
+              "peak_mb": 141.79,
+              "compile_ms": 200.73,
+              "stdout": [
+                "4000000",
+                "287555",
+                "472050912"
+              ]
+            },
+            "rust open addressing": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 404.584,
+              "median_ms": 404.584,
+              "all_ms": [
+                542.199,
+                342.269,
+                336.143,
+                424.531,
+                364.287,
+                403.419,
+                405.749,
+                406.203
+              ],
+              "peak_bytes": 180146176,
+              "peak_mb": 171.8,
+              "compile_ms": 147.25,
+              "stdout": [
+                "4000000",
+                "287555",
+                "472050912"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "particles": {
+      "what": "Integrate N particles for 200 steps of exact binary32 vector math.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 1000000,
+          "rows": {
+            "squid SoA, 4-wide SIMD": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 102.63149999999999,
+              "median_ms": 102.63149999999999,
+              "all_ms": [
+                103.895,
+                136.405,
+                121.932,
+                99.939,
+                94.769,
+                114.115,
+                97.785,
+                101.368
+              ],
+              "peak_bytes": 28057600,
+              "peak_mb": 26.76,
+              "compile_ms": 46.72,
+              "stdout": [
+                "1000000",
+                "19381529234"
+              ],
+              "squidc_ms": 40.62,
+              "aot_ms": 6.11,
+              "wasm_bytes": 9824
+            },
+            "goose AoS, per component": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 225.525,
+              "median_ms": 225.525,
+              "all_ms": [
+                225.639,
+                279.466,
+                291.678,
+                216.394,
+                214.027,
+                225.411,
+                230.241,
+                216.655
+              ],
+              "peak_bytes": 26492928,
+              "peak_mb": 25.27,
+              "compile_ms": 156.37,
+              "stdout": [
+                "1000000",
+                "19381529234"
+              ]
+            },
+            "cpp AoS, elementwise": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 241.9235,
+              "median_ms": 241.9235,
+              "all_ms": [
+                242.969,
+                306.727,
+                310.566,
+                249.374,
+                238.893,
+                240.878,
+                236.433,
+                237.1
+              ],
+              "peak_bytes": 28135424,
+              "peak_mb": 26.83,
+              "compile_ms": 231.12,
+              "stdout": [
+                "1000000",
+                "19381529234"
+              ]
+            },
+            "cpp AoS, per component": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 214.74599999999998,
+              "median_ms": 214.74599999999998,
+              "all_ms": [
+                216.253,
+                272.926,
+                307.563,
+                205.882,
+                224.024,
+                212.859,
+                213.239,
+                211.299
+              ],
+              "peak_bytes": 28082176,
+              "peak_mb": 26.78,
+              "compile_ms": 236.79,
+              "stdout": [
+                "1000000",
+                "19381529234"
+              ]
+            },
+            "rust AoS, per component": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 211.745,
+              "median_ms": 211.745,
+              "all_ms": [
+                249.039,
+                286.137,
+                294.456,
+                201.022,
+                209.926,
+                209.489,
+                207.741,
+                213.564
+              ],
+              "peak_bytes": 26468352,
+              "peak_mb": 25.24,
+              "compile_ms": 102.56,
+              "stdout": [
+                "1000000",
+                "19381529234"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "sexp": {
+      "what": "Generate N s-expression forms, parse into a tree, walk 4 times.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 100000,
+          "rows": {
+            "squid 8B arena + packed text": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 587.7850000000001,
+              "median_ms": 587.7850000000001,
+              "all_ms": [
+                578.331,
+                590.089,
+                560.004,
+                573.16,
+                585.481,
+                692.325,
+                684.28,
+                652.295
+              ],
+              "peak_bytes": 114503680,
+              "peak_mb": 109.2,
+              "compile_ms": 44.83,
+              "stdout": [
+                "47939902",
+                "7609503",
+                "100000",
+                "0",
+                "547350405826"
+              ],
+              "squidc_ms": 36.59,
+              "aot_ms": 8.25,
+              "wasm_bytes": 12941
+            },
+            "goose pool + refs, inline text": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 497.6005,
+              "median_ms": 497.6005,
+              "all_ms": [
+                580.09,
+                528.794,
+                490.018,
+                493.475,
+                492.556,
+                585.892,
+                488.381,
+                501.726
+              ],
+              "peak_bytes": 134266880,
+              "peak_mb": 128.05,
+              "compile_ms": 210.44,
+              "stdout": [
+                "47939902",
+                "7609503",
+                "100000",
+                "0",
+                "547350405826"
+              ]
+            },
+            "cpp unique_ptr + string": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 1539.0965,
+              "median_ms": 1539.0965,
+              "all_ms": [
+                1566.552,
+                1607.874,
+                1391.091,
+                1389.342,
+                1420.217,
+                1681.27,
+                1511.641,
+                1600.77
+              ],
+              "peak_bytes": 662032384,
+              "peak_mb": 631.36,
+              "compile_ms": 501.95,
+              "stdout": [
+                "47939902",
+                "7609503",
+                "100000",
+                "0",
+                "547350405826"
+              ]
+            },
+            "cpp arena + string_view": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 562.693,
+              "median_ms": 562.693,
+              "all_ms": [
+                635.105,
+                585.238,
+                510.55,
+                529.229,
+                532.403,
+                622.6,
+                542.46,
+                582.926
+              ],
+              "peak_bytes": 304177152,
+              "peak_mb": 290.09,
+              "compile_ms": 486.71,
+              "stdout": [
+                "47939902",
+                "7609503",
+                "100000",
+                "0",
+                "547350405826"
+              ]
+            },
+            "rust enum + Box + String": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 1011.3435,
+              "median_ms": 1011.3435,
+              "all_ms": [
+                1354.199,
+                1058.224,
+                968.594,
+                970.405,
+                976.515,
+                1046.303,
+                1023.382,
+                999.305
+              ],
+              "peak_bytes": 505163776,
+              "peak_mb": 481.76,
+              "compile_ms": 120.81,
+              "stdout": [
+                "47939902",
+                "7609503",
+                "100000",
+                "0",
+                "547350405826"
+              ]
+            },
+            "rust arena + &str": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 513.6975,
+              "median_ms": 513.6975,
+              "all_ms": [
+                628.898,
+                586.742,
+                490.358,
+                502.586,
+                505.05,
+                501.342,
+                677.361,
+                522.345
+              ],
+              "peak_bytes": 235851776,
+              "peak_mb": 224.93,
+              "compile_ms": 120.61,
+              "stdout": [
+                "47939902",
+                "7609503",
+                "100000",
+                "0",
+                "547350405826"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "lru": {
+      "what": "LRU cache of capacity N/8 under N skewed lookups & invalidations.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 8000000,
+          "rows": {
+            "squid open addressing + arena": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 1178.058,
+              "median_ms": 1178.058,
+              "all_ms": [
+                717.328,
+                1126.738,
+                1229.378,
+                1087.615,
+                970.703,
+                1495.325,
+                1475.98,
+                1370.34
+              ],
+              "peak_bytes": 40804352,
+              "peak_mb": 38.91,
+              "compile_ms": 40.95,
+              "stdout": [
+                "4937489",
+                "2561689",
+                "329505",
+                "1000000",
+                "1009107182135619685",
+                "501925078"
+              ],
+              "squidc_ms": 34.1,
+              "aot_ms": 6.86,
+              "wasm_bytes": 11357
+            },
+            "goose reusable pool + pool-relative refs": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 633.3375000000001,
+              "median_ms": 633.3375000000001,
+              "all_ms": [
+                525.151,
+                689.306,
+                577.369,
+                514.558,
+                566.258,
+                770.106,
+                916.62,
+                925.511
+              ],
+              "peak_bytes": 35946496,
+              "peak_mb": 34.28,
+              "compile_ms": 179.41,
+              "stdout": [
+                "4937489",
+                "2561689",
+                "329505",
+                "1000000",
+                "1009107182135619685",
+                "501925078"
+              ]
+            },
+            "cpp list + unordered_map": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 2687.6715000000004,
+              "median_ms": 2687.6715000000004,
+              "all_ms": [
+                2468.79,
+                2672.293,
+                2703.05,
+                2208.715,
+                2573.412,
+                3052.277,
+                3156.211,
+                3379.536
+              ],
+              "peak_bytes": 79654912,
+              "peak_mb": 75.96,
+              "compile_ms": 286.85,
+              "stdout": [
+                "4937489",
+                "2561689",
+                "329505",
+                "1000000",
+                "1009107182135619685",
+                "501925078"
+              ]
+            },
+            "cpp arena + open addressing": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 807.2645,
+              "median_ms": 807.2645,
+              "all_ms": [
+                504.959,
+                761.347,
+                666.151,
+                605.65,
+                853.182,
+                1048.824,
+                1024.644,
+                1033.979
+              ],
+              "peak_bytes": 38694912,
+              "peak_mb": 36.9,
+              "compile_ms": 260.33,
+              "stdout": [
+                "4937489",
+                "2561689",
+                "329505",
+                "1000000",
+                "1009107182135619685",
+                "501925078"
+              ]
+            },
+            "rust HashMap + arena": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 1439.545,
+              "median_ms": 1439.545,
+              "all_ms": [
+                1166.171,
+                1465.648,
+                1413.442,
+                1062.123,
+                1168.794,
+                1848.731,
+                1852.052,
+                1842.02
+              ],
+              "peak_bytes": 46673920,
+              "peak_mb": 44.51,
+              "compile_ms": 199.82,
+              "stdout": [
+                "4937489",
+                "2561689",
+                "329505",
+                "1000000",
+                "1009107182135619685",
+                "501925078"
+              ]
+            },
+            "rust open addressing + arena": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 1010.6165000000001,
+              "median_ms": 1010.6165000000001,
+              "all_ms": [
+                833.459,
+                1039.459,
+                981.774,
+                707.307,
+                737.678,
+                1181.391,
+                1183.131,
+                1152.416
+              ],
+              "peak_bytes": 35196928,
+              "peak_mb": 33.57,
+              "compile_ms": 122.97,
+              "stdout": [
+                "4937489",
+                "2561689",
+                "329505",
+                "1000000",
+                "1009107182135619685",
+                "501925078"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "scene": {
+      "what": "Build a depth-D scene graph, animate & update transforms for 16 frames.",
+      "param": "depth",
+      "sizes": {
+        "medium": {
+          "n": 14,
+          "rows": {
+            "squid arena + inline transforms": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 99.73,
+              "median_ms": 99.73,
+              "all_ms": [
+                111.165,
+                98.314,
+                97.915,
+                99.423,
+                103.834,
+                100.037,
+                100.995,
+                97.233
+              ],
+              "peak_bytes": 43524096,
+              "peak_mb": 41.51,
+              "compile_ms": 40.38,
+              "stdout": [
+                "254401",
+                "16563864"
+              ],
+              "squidc_ms": 33.48,
+              "aot_ms": 6.9,
+              "wasm_bytes": 10270
+            },
+            "goose pool + inline child refs": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 74.9175,
+              "median_ms": 74.9175,
+              "all_ms": [
+                75.602,
+                76.22,
+                72.35,
+                74.233,
+                71.945,
+                79.834,
+                62.089,
+                80.138
+              ],
+              "peak_bytes": 33828864,
+              "peak_mb": 32.26,
+              "compile_ms": 164.0,
+              "stdout": [
+                "254401",
+                "16563864"
+              ]
+            },
+            "cpp unique_ptr children": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 333.156,
+              "median_ms": 333.156,
+              "all_ms": [
+                367.227,
+                360.855,
+                328.336,
+                337.976,
+                351.7,
+                320.674,
+                314.979,
+                312.373
+              ],
+              "peak_bytes": 45133824,
+              "peak_mb": 43.04,
+              "compile_ms": 450.34,
+              "stdout": [
+                "254401",
+                "16563864"
+              ]
+            },
+            "cpp arena + child indices": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 77.088,
+              "median_ms": 77.088,
+              "all_ms": [
+                76.689,
+                74.823,
+                81.727,
+                78.153,
+                77.487,
+                66.393,
+                80.774,
+                72.151
+              ],
+              "peak_bytes": 36724736,
+              "peak_mb": 35.02,
+              "compile_ms": 496.36,
+              "stdout": [
+                "254401",
+                "16563864"
+              ]
+            },
+            "rust Box children": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 198.56,
+              "median_ms": 198.56,
+              "all_ms": [
+                312.906,
+                243.634,
+                195.571,
+                194.652,
+                156.829,
+                183.633,
+                201.549,
+                210.45
+              ],
+              "peak_bytes": 43917312,
+              "peak_mb": 41.88,
+              "compile_ms": 104.69,
+              "stdout": [
+                "254401",
+                "16563864"
+              ]
+            },
+            "rust arena + child indices": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 69.8805,
+              "median_ms": 69.8805,
+              "all_ms": [
+                68.946,
+                74.291,
+                66.312,
+                70.815,
+                64.98,
+                72.613,
+                81.345,
+                63.903
+              ],
+              "peak_bytes": 33091584,
+              "peak_mb": 31.56,
+              "compile_ms": 103.77,
+              "stdout": [
+                "254401",
+                "16563864"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "calc": {
+      "what": "Generate, parse and evaluate N arithmetic expressions (1/3 malformed).",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 400000,
+          "rows": {
+            "squid arena + error codes": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 246.51100000000002,
+              "median_ms": 246.51100000000002,
+              "all_ms": [
+                215.123,
+                239.75,
+                247.472,
+                241.604,
+                249.155,
+                245.55,
+                256.572,
+                253.128
+              ],
+              "peak_bytes": 4071424,
+              "peak_mb": 3.88,
+              "compile_ms": 44.42,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ],
+              "squidc_ms": 35.4,
+              "aot_ms": 9.02,
+              "wasm_bytes": 18093
+            },
+            "goose local pool + return from": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 157.3025,
+              "median_ms": 157.3025,
+              "all_ms": [
+                153.012,
+                153.737,
+                157.255,
+                160.982,
+                151.272,
+                157.35,
+                165.818,
+                161.276
+              ],
+              "peak_bytes": 2367488,
+              "peak_mb": 2.26,
+              "compile_ms": 164.73,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "cpp unique_ptr + exceptions": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 609.2455,
+              "median_ms": 609.2455,
+              "all_ms": [
+                543.439,
+                586.585,
+                586.461,
+                606.793,
+                621.566,
+                617.263,
+                659.353,
+                611.698
+              ],
+              "peak_bytes": 4419584,
+              "peak_mb": 4.21,
+              "compile_ms": 376.65,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "cpp arena + error codes": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 169.02949999999998,
+              "median_ms": 169.02949999999998,
+              "all_ms": [
+                160.825,
+                169.107,
+                164.779,
+                170.375,
+                174.665,
+                168.952,
+                176.26,
+                162.373
+              ],
+              "peak_bytes": 4292608,
+              "peak_mb": 4.09,
+              "compile_ms": 426.82,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "rust Box + Result": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 303.697,
+              "median_ms": 303.697,
+              "all_ms": [
+                284.62,
+                304.624,
+                313.546,
+                302.167,
+                300.191,
+                302.77,
+                317.063,
+                319.433
+              ],
+              "peak_bytes": 2637824,
+              "peak_mb": 2.52,
+              "compile_ms": 125.67,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "rust arena + Result": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 155.78199999999998,
+              "median_ms": 155.78199999999998,
+              "all_ms": [
+                144.149,
+                153.67,
+                161.638,
+                154.519,
+                157.54,
+                151.002,
+                157.045,
+                160.513
+              ],
+              "peak_bytes": 2670592,
+              "peak_mb": 2.55,
+              "compile_ms": 123.35,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "bintrees": {
+      "what": "Benchmarks Game binary-trees: build, check & discard trees up to depth D.",
+      "param": "depth",
+      "sizes": {
+        "medium": {
+          "n": 17,
+          "rows": {
+            "squid arena per tree": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 110.37950000000001,
+              "median_ms": 110.37950000000001,
+              "all_ms": [
+                108.98,
+                111.779,
+                106.09,
+                108.582,
+                108.729,
+                131.342,
+                134.437,
+                115.68
+              ],
+              "peak_bytes": 11698176,
+              "peak_mb": 11.16,
+              "compile_ms": 35.8,
+              "stdout": [
+                "524287",
+                "131072",
+                "4",
+                "4063232",
+                "32768",
+                "6",
+                "4161536",
+                "8192",
+                "8",
+                "4186112",
+                "2048",
+                "10",
+                "4192256",
+                "512",
+                "12",
+                "4193792",
+                "128",
+                "14",
+                "4194176",
+                "32",
+                "16",
+                "4194272",
+                "262143"
+              ],
+              "squidc_ms": 30.71,
+              "aot_ms": 5.08,
+              "wasm_bytes": 8188
+            },
+            "goose local pool per tree": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 89.4965,
+              "median_ms": 89.4965,
+              "all_ms": [
+                75.999,
+                90.878,
+                86.51,
+                91.622,
+                82.114,
+                90.344,
+                90.978,
+                88.649
+              ],
+              "peak_bytes": 8671232,
+              "peak_mb": 8.27,
+              "compile_ms": 157.71,
+              "stdout": [
+                "524287",
+                "131072",
+                "4",
+                "4063232",
+                "32768",
+                "6",
+                "4161536",
+                "8192",
+                "8",
+                "4186112",
+                "2048",
+                "10",
+                "4192256",
+                "512",
+                "12",
+                "4193792",
+                "128",
+                "14",
+                "4194176",
+                "32",
+                "16",
+                "4194272",
+                "262143"
+              ]
+            },
+            "cpp new/delete": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 805.2565,
+              "median_ms": 805.2565,
+              "all_ms": [
+                816.125,
+                758.141,
+                784.679,
+                757.401,
+                828.561,
+                843.798,
+                802.595,
+                807.918
+              ],
+              "peak_bytes": 21061632,
+              "peak_mb": 20.09,
+              "compile_ms": 207.89,
+              "stdout": [
+                "524287",
+                "131072",
+                "4",
+                "4063232",
+                "32768",
+                "6",
+                "4161536",
+                "8192",
+                "8",
+                "4186112",
+                "2048",
+                "10",
+                "4192256",
+                "512",
+                "12",
+                "4193792",
+                "128",
+                "14",
+                "4194176",
+                "32",
+                "16",
+                "4194272",
+                "262143"
+              ]
+            },
+            "cpp vector arena": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 125.9865,
+              "median_ms": 125.9865,
+              "all_ms": [
+                121.785,
+                129.579,
+                122.313,
+                124.856,
+                127.864,
+                127.117,
+                119.222,
+                133.932
+              ],
+              "peak_bytes": 12517376,
+              "peak_mb": 11.94,
+              "compile_ms": 216.44,
+              "stdout": [
+                "524287",
+                "131072",
+                "4",
+                "4063232",
+                "32768",
+                "6",
+                "4161536",
+                "8192",
+                "8",
+                "4186112",
+                "2048",
+                "10",
+                "4192256",
+                "512",
+                "12",
+                "4193792",
+                "128",
+                "14",
+                "4194176",
+                "32",
+                "16",
+                "4194272",
+                "262143"
+              ]
+            },
+            "rust Box": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 964.1315,
+              "median_ms": 964.1315,
+              "all_ms": [
+                963.768,
+                964.495,
+                917.068,
+                930.278,
+                949.235,
+                1001.311,
+                1023.145,
+                1002.605
+              ],
+              "peak_bytes": 18952192,
+              "peak_mb": 18.07,
+              "compile_ms": 87.59,
+              "stdout": [
+                "524287",
+                "131072",
+                "4",
+                "4063232",
+                "32768",
+                "6",
+                "4161536",
+                "8192",
+                "8",
+                "4186112",
+                "2048",
+                "10",
+                "4192256",
+                "512",
+                "12",
+                "4193792",
+                "128",
+                "14",
+                "4194176",
+                "32",
+                "16",
+                "4194272",
+                "262143"
+              ]
+            },
+            "rust Vec arena": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 109.8945,
+              "median_ms": 109.8945,
+              "all_ms": [
+                102.413,
+                103.59,
+                111.938,
+                120.429,
+                99.907,
+                117.997,
+                107.851,
+                116.67
+              ],
+              "peak_bytes": 8826880,
+              "peak_mb": 8.42,
+              "compile_ms": 82.69,
+              "stdout": [
+                "524287",
+                "131072",
+                "4",
+                "4063232",
+                "32768",
+                "6",
+                "4161536",
+                "8192",
+                "8",
+                "4186112",
+                "2048",
+                "10",
+                "4192256",
+                "512",
+                "12",
+                "4193792",
+                "128",
+                "14",
+                "4194176",
+                "32",
+                "16",
+                "4194272",
+                "262143"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "respond": {
+      "what": "Build & render N JSON responses with FNV-1a checksum.",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 400000,
+          "rows": {
+            "squid streaming": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 221.8905,
+              "median_ms": 221.8905,
+              "all_ms": [
+                244.598,
+                217.055,
+                219.326,
+                210.973,
+                224.455,
+                225.824,
+                225.661,
+                218.171
+              ],
+              "peak_bytes": 4096000,
+              "peak_mb": 3.91,
+              "compile_ms": 36.62,
+              "stdout": [
+                "400000",
+                "91800236",
+                "8685297199210497210"
+              ],
+              "squidc_ms": 28.72,
+              "aot_ms": 7.9,
+              "wasm_bytes": 11997
+            },
+            "goose inline DTO": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 187.0935,
+              "median_ms": 187.0935,
+              "all_ms": [
+                189.779,
+                193.341,
+                175.354,
+                191.059,
+                183.998,
+                184.408,
+                190.679,
+                181.483
+              ],
+              "peak_bytes": 2351104,
+              "peak_mb": 2.24,
+              "compile_ms": 230.13,
+              "stdout": [
+                "400000",
+                "91800236",
+                "8685297199210497210"
+              ]
+            },
+            "goose streaming": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 134.6805,
+              "median_ms": 134.6805,
+              "all_ms": [
+                141.116,
+                131.945,
+                137.256,
+                129.001,
+                128.446,
+                138.279,
+                134.957,
+                134.404
+              ],
+              "peak_bytes": 2236416,
+              "peak_mb": 2.13,
+              "compile_ms": 178.38,
+              "stdout": [
+                "400000",
+                "91800236",
+                "8685297199210497210"
+              ]
+            },
+            "cpp DTO + string": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 243.7375,
+              "median_ms": 243.7375,
+              "all_ms": [
+                247.7,
+                224.223,
+                234.211,
+                248.881,
+                255.588,
+                240.941,
+                245.42,
+                242.055
+              ],
+              "peak_bytes": 4276224,
+              "peak_mb": 4.08,
+              "compile_ms": 416.23,
+              "stdout": [
+                "400000",
+                "91800236",
+                "8685297199210497210"
+              ]
+            },
+            "cpp streaming": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 176.917,
+              "median_ms": 176.917,
+              "all_ms": [
+                179.358,
+                184.876,
+                163.381,
+                183.319,
+                176.975,
+                176.859,
+                174.726,
+                174.501
+              ],
+              "peak_bytes": 4308992,
+              "peak_mb": 4.11,
+              "compile_ms": 344.03,
+              "stdout": [
+                "400000",
+                "91800236",
+                "8685297199210497210"
+              ]
+            },
+            "rust DTO + String": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 384.7315,
+              "median_ms": 384.7315,
+              "all_ms": [
+                389.857,
+                384.893,
+                367.09,
+                389.224,
+                384.893,
+                384.57,
+                375.08,
+                376.71
+              ],
+              "peak_bytes": 2617344,
+              "peak_mb": 2.5,
+              "compile_ms": 129.73,
+              "stdout": [
+                "400000",
+                "91800236",
+                "8685297199210497210"
+              ]
+            },
+            "rust streaming": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 220.059,
+              "median_ms": 220.059,
+              "all_ms": [
+                221.521,
+                218.597,
+                207.007,
+                201.409,
+                222.234,
+                225.277,
+                212.655,
+                222.078
+              ],
+              "peak_bytes": 2617344,
+              "peak_mb": 2.5,
+              "compile_ms": 122.94,
+              "stdout": [
+                "400000",
+                "91800236",
+                "8685297199210497210"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "blur": {
+      "what": "16 passes of a 3x3 blur over a WxW 8-bit image.",
+      "param": "W",
+      "sizes": {
+        "medium": {
+          "n": 2048,
+          "rows": {
+            "squid 16-wide U8x16 SIMD": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 35.2765,
+              "median_ms": 35.2765,
+              "all_ms": [
+                35.851,
+                37.315,
+                36.208,
+                37.494,
+                32.536,
+                32.977,
+                34.702,
+                33.643
+              ],
+              "peak_bytes": 12480512,
+              "peak_mb": 11.9,
+              "compile_ms": 38.57,
+              "stdout": [
+                "2048",
+                "502239988"
+              ],
+              "squidc_ms": 33.69,
+              "aot_ms": 4.88,
+              "wasm_bytes": 9517
+            },
+            "goose flat indexing": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 27.847,
+              "median_ms": 27.847,
+              "all_ms": [
+                27.703,
+                29.064,
+                27.917,
+                27.777,
+                27.187,
+                28.745,
+                28.395,
+                26.921
+              ],
+              "peak_bytes": 11862016,
+              "peak_mb": 11.31,
+              "compile_ms": 150.94,
+              "stdout": [
+                "2048",
+                "502239988"
+              ]
+            },
+            "cpp flat indexing": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 30.291,
+              "median_ms": 30.291,
+              "all_ms": [
+                29.653,
+                31.89,
+                30.395,
+                30.921,
+                34.756,
+                29.348,
+                29.472,
+                30.187
+              ],
+              "peak_bytes": 12611584,
+              "peak_mb": 12.03,
+              "compile_ms": 203.33,
+              "stdout": [
+                "2048",
+                "502239988"
+              ]
+            },
+            "cpp row pointers": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 34.6655,
+              "median_ms": 34.6655,
+              "all_ms": [
+                33.52,
+                35.043,
+                34.826,
+                32.461,
+                34.576,
+                36.955,
+                29.546,
+                34.755
+              ],
+              "peak_bytes": 12496896,
+              "peak_mb": 11.92,
+              "compile_ms": 212.5,
+              "stdout": [
+                "2048",
+                "502239988"
+              ]
+            },
+            "rust flat indexing": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 32.754,
+              "median_ms": 32.754,
+              "all_ms": [
+                31.883,
+                35.772,
+                33.561,
+                34.338,
+                31.522,
+                32.602,
+                32.836,
+                32.672
+              ],
+              "peak_bytes": 11124736,
+              "peak_mb": 10.61,
+              "compile_ms": 89.45,
+              "stdout": [
+                "2048",
+                "502239988"
+              ]
+            },
+            "rust row slices": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 30.768,
+              "median_ms": 30.768,
+              "all_ms": [
+                27.949,
+                27.184,
+                31.779,
+                31.88,
+                33.533,
+                29.632,
+                31.183,
+                30.353
+              ],
+              "peak_bytes": 11087872,
+              "peak_mb": 10.57,
+              "compile_ms": 91.05,
+              "stdout": [
+                "2048",
+                "502239988"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "meta": {
+    "generated_at": "2026-11-29T10:43:04.874645+00:00",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "os": "Linux 7.3.5-2-cachyos (x86_64)",
+    "clang": "clang version 23.1.5",
+    "rust": "rustc 1.96.0-nightly (3645249d7 2026-03-16)",
+    "wtime_aot": "/home/mewhhaha/src/squid-lang/build/plb-work/wtime-9133131/wtime-aot",
+    "squidc": "/home/mewhhaha/src/squid-lang/compiler-goose/build/squidc-goose",
+    "goose": "/home/mewhhaha/src/squid-lang/build/goose-port/upstream-d5ae5bb/build-precision/goose",
+    "reps": 8,
+    "warmups": 1,
+    "sizes": [
+      "medium"
+    ],
+    "compiler_commit": "680f0ef13abb0ad8f872e8dd938019237b03d629",
+    "baseline_commit": "598c45245151b82adab2da0cd63a33792f0b3a51",
+    "compiler_sha256": "f426f2dba1ea22fb56f0c9c54f7cb8da08c06edbfbc6fc8925a2d495cc92d1c7",
+    "baseline_compiler_sha256": "b635d1aad95c944a29d245f5f94dfc0ac5618e85ab07520553c9e006769f5e33",
+    "wtime_revision": "9133131",
+    "wtime_aot_sha256": "b0fa19c6bf901c9e910cfa4ae300cae3664f8eadb1151cccdfe75dc3deee54c6",
+    "goose_revision": "d5ae5bb",
+    "squid_runner_sha256": "a1a733d71e598562435977300de8a734f1791a352f810d9ebb86f86083052701",
+    "measure_proc_sha256": "15cd77b8c8b5ec270b874679456838fdd0943857e7d977faf1167ac1f80ccafb",
+    "runtime_statistic": "median",
+    "runtime_cpu": 2,
+    "timing_source": "comparison.json",
+    "build_and_rss_cpu": 5,
+    "build_and_rss_runs": 1,
+    "build_and_rss_warmups": 0
+  }
+}

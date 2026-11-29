@@ -16,53 +16,50 @@ Unified index of all recorded Squid benchmark suites, charts, and exact measurem
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
 
-Full mirror of Goose's 16-benchmark main suite at **medium** size across **88 implementations** (**100% bit-exact stdout parity**): **Squid** (`squidc-goose` `e508d586` with native `U8`/`I32`/`U64`/`I64`/`F64`, `F64x2`/`U64x2`/`U8x16`/`I16x8` unboxed `v128` SIMD, 16-wide `i32` / 8-wide `i64` `for`-in SIMD reductions & fast counted range-push fill, whole-program unobservable-NaN canonicalization elision, Mode-4 `v128` wide-float recursive worker ABI + shared `v128.store` packing, direct `.rodata` constant tables & literal appends, recursive SCC Mode-R/Mode-M descriptor workers with `no_scope_alloc` elision, right-spine associative TCO, 1-level leaf peeling, and external direct worker dispatch, wide-aggregate leaf inlining, hoisted loop `CheckedGrow`/`CheckedArray` checks, masked/2-pointer/affine bounds hoisting with zero-duplication `mask == len - 1` proofs, proven `knownMutable` & non-resizing `own`-helper preservation, stack-backed top-level `Array.with_capacity`, `OP_br_table`, boxed-array direct projection & subfield updates, function-exit reclamation, boxed-return FBIP reuse, cross-function closure specialization, byte/alignment packing, skewed sum outlining, and scalar-packed `DirectArray` stack/register inlining + `wtime-aot 0.1.11` x64 `--guard-pages`), **Goose** (`d5ae5bb` + `clang 23.1.5 -O2`), **C++20** (`clang++ 23.1.5 -O2`, idiomatic & expert), and **Rust** (`rustc 1.96.0-nightly -O -C codegen-units=1`, idiomatic & arena/expert).
+Across 16 medium workloads, Squid took **1.028× expert C++ time**, down from 1.124× at `598c4524`. The fastest Goose variant for each workload took 0.873×. Squid had the lowest median on 4/16 workloads and beat expert C++ on 7/16. In 15 adjacent old/new pairs per workload, the new compiler reduced CPU time by 9.8% across the suite (geometric mean of the median paired ratios).
 
-- **Best of 3 runs** (2 discarded warmups) measuring single-process CPU time (`ru_utime + ru_stime`) and exact per-child peak RSS (`ru_maxrss`) via [`measure_proc.c`](benchmarks/goose-suite/measure_proc.c) (`posix_spawnp` + `wait4`).
-- **Details & diagnosis:** [benchmarks/goose-suite/README.md](benchmarks/goose-suite/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-27-goose-suite/results.json) (previous Nov 26 baseline preserved in [`2026-11-26-goose-suite/`](benchmarks/evidence/measurements/2026-11-26-goose-suite/results.json); later Batch 6 + Batch D check on `8bf76dff` further reduced `scene` peak RSS `57.5 → 41.5 MiB` (`-28%`, `0.834×` RSS geomean), `respond` `183.9 → 169.7 ms`, and `calc` `179.6 → 177.9 ms` — full Suite 1 chart refresh is held for an idle host without concurrent 3D workloads)
+Squid `680f0ef1` and baseline `598c4524` compiled identical Squid sources with wtime-aot `9133131`. All 93 current implementations and the 16 baseline binaries produced the reference output in every run. The runtime charts show medians of eight interleaved runs after one warmup on CPU 2 of a shared Ryzen 7 7800X3D. Peak RSS and cold compilation were measured separately on CPU 5. Close finishes varied with system load. Squid used 0.84× expert C++ peak RSS. The geometric mean compile time through native code was 40.9 ms for Squid and 341.2 ms for expert C++.
 
-![16-Benchmark Suite Summary](benchmarks/evidence/measurements/2026-11-27-goose-suite/summary_overview.svg)
+![Summary overview](benchmarks/evidence/measurements/2026-11-29-goose-suite/summary_overview.svg)
 
-### Geometric Means Across All 16 Benchmarks
+| Workload | Previous Squid (ms) | Current Squid (ms) | Expert C++ (ms) | Fastest Goose (ms) | Fastest language |
+|---|---:|---:|---:|---:|---|
+| `sum` | 58.1 | 50.9 | 55.8 | 57.4 | Squid |
+| `push` | 59.9 | 49.4 | 48.4 | 42.4 | Goose |
+| `strlist` | 104.2 | 77.4 | 88.3 | 78.2 | Squid |
+| `records` | 142.2 | 133.2 | 149.4 | 124.1 | Goose |
+| `tree` | 80.1 | 74.7 | 46.7 | 59.7 | C++ |
+| `interp` | 11.9 | 6.9 | 8.0 | 8.4 | Squid |
+| `graph` | 151.8 | 177.7 | 175.9 | 116.4 | Goose |
+| `words` | 417.0 | 338.1 | 338.6 | 230.5 | Goose |
+| `particles` | 104.2 | 102.6 | 214.7 | 225.5 | Squid |
+| `sexp` | 613.3 | 587.8 | 562.7 | 497.6 | Goose |
+| `lru` | 1,197.1 | 1,178.1 | 807.3 | 633.3 | Goose |
+| `scene` | 94.6 | 99.7 | 77.1 | 74.9 | Rust |
+| `calc` | 248.0 | 246.5 | 169.0 | 157.3 | Rust |
+| `bintrees` | 117.4 | 110.4 | 126.0 | 89.5 | Goose |
+| `respond` | 216.4 | 221.9 | 176.9 | 134.7 | Goose |
+| `blur` | 35.6 | 35.3 | 34.7 | 27.8 | Goose |
 
-- **Runtime (vs C++ expert = `1.00×`, lower is better):** Goose **`0.89×`**, C++ expert **`1.00×`**, Rust expert **`1.03×`**, **Squid (`wtime-aot 0.1.11` x64 `--guard-pages`) `1.07×`** (down from `1.10×`, `2.07×` on Nov 26, and `2.90×` earlier — **`0.56×` of idiomatic C++** at `1.91×` = **`1.79×` faster**, **`0.63×` of idiomatic Rust** at `1.70×` = **`1.60×` faster**, within **`3.4%`** of Rust expert; excluding `particles`, **`1.13×` C++ expert / `1.28×` Goose**). Squid beats idiomatic C++ on **14/16** benchmarks (`sum`, `push`, `strlist`, `records`, `tree`, `interp`, `graph`, `words`, `particles`, `sexp`, `lru`, `scene`, `calc`, `bintrees`), beats idiomatic Rust on **14/16** (`sum`, `strlist`, `records`, `tree`, `interp`, `graph`, `words`, `particles`, `sexp`, `lru`, `scene`, `calc`, `bintrees`, `respond`), beats **Rust expert** on **7/16** (`sum`, `strlist`, `records`, `graph`, `words`, `particles`, `bintrees`), beats **C++ expert** on **5/16** (`sum` `44.1 vs 48.5 ms`, `push` `43.5 vs 43.8 ms`, `records` `110.6 vs 119.0 ms`, `particles` `83.2 vs 186.8 ms`, `bintrees` `65.0 vs 82.7 ms`), beats **Goose** on **2/16** (`sum` `44.1 vs 50.8 ms`, `particles` `83.2 vs 198.0 ms`), and finishes **#1 fastest overall** on **2/16** (`sum`, `particles`).
-- **Peak Memory (exact per-process RSS vs C++ expert = `1.00×`, lower is better):** Goose **`0.73×`**, **Squid `0.87×`** (down from `1.03×` on Nov 26, **#2 lowest peak memory in the suite** — ahead of Rust expert **`0.88×`**, C++ expert **`1.00×`**, Rust idiomatic **`1.13×`**, and C++ idiomatic **`1.32×`**). Squid beats idiomatic C++ on **14/16**, C++ expert on **11/16**, idiomatic Rust on **8/16**, Goose on **6/16**, achieves **#1 lowest RSS of every language** on `strlist` (`43.4 MiB`), `words` (`79.6 MiB`), and `sexp` (`109.2 MiB`), and cuts `sum` (`129.3 → 64.9 MiB`) and `tree` (`61.1 → 27.9 MiB`) peak RSS in half via `Array.with_capacity`.
-- **Cold Compile Time (geomean full build to native binary / `.so`):** **Squid `27.5 ms`** (`18.6 ms` `squidc-goose` + `8.9 ms` `wtime-aot`, `24.6–32.1 ms` range, **`5.6–17.4 KiB`** `.wasm`) — **`8.2×` faster than C++** (`225.9 ms`), **`4.5×` faster than Goose** (`123.7 ms`), and **`3.2×` faster than Rust** (`87.9 ms`).
+Squid can now append to a reserved array in a counted loop with a single capacity check and an immediate length update on every append. Proven in-bounds byte comparisons can read several bytes at once. A recursive evaluator can return a numeric leaf directly at the call site. These changes run the same Squid programs.
 
-### Runtime Charts & Per-Benchmark Results (ms)
+The LRU implementations use different hashes. On 10,464,368 identical lookups, the Squid hash required 4,090,233 extra linear probes versus 1,435,396 with the expert C++ and Goose hash. Using their hash in a temporary Squid build cut the median from 251.4 to 232.7 ms. This source change is excluded from the published compiler comparison. [All samples and executable hashes](benchmarks/evidence/measurements/2026-11-29-goose-suite/comparison.json) · [Paired compiler runs](benchmarks/evidence/measurements/2026-11-29-goose-suite/compiler-pairs.json) · [Focused experiments](benchmarks/evidence/measurements/2026-11-29-goose-suite/experiments.json) · [Build and memory measurements](benchmarks/evidence/measurements/2026-11-29-goose-suite/results.json).
 
-![Runtime: Benchmarks 1–8](benchmarks/evidence/measurements/2026-11-27-goose-suite/runtime_part1.svg)
+Changing how the same Wasm becomes native code closed most of the `calc` gap in a separate nine-run comparison. The default wtime backend took 189.80 ms, wasm2c with Clang took 139.01 ms, and expert C++ took 132.47 ms. On `scene`, Clang brought Squid from 70.96 to 54.42 ms, ahead of expert C++ at 57.77 ms. Clang also increased `strlist` from 79.10 to 112.54 ms. Across that sweep the two native routes took 1.055× and 1.031× expert C++ time respectively. [All 16 native compiler comparisons](benchmarks/evidence/measurements/2026-11-29-goose-suite/native-control.json).
 
-![Runtime: Benchmarks 9–16](benchmarks/evidence/measurements/2026-11-27-goose-suite/runtime_part2.svg)
+The serializer `respond` was 5.2% slower in the paired compiler runs. Restoring the older ordinary append code recovered about 3.5% on that workload but cost 16.6% on `strlist`. The narrower inlining experiment also slowed `push` and `bintrees`. [Append experiments](benchmarks/evidence/measurements/2026-11-29-goose-suite/experiments.json).
 
-### Peak Memory Charts (MiB)
+![Runtime part1](benchmarks/evidence/measurements/2026-11-29-goose-suite/runtime_part1.svg)
 
-![Peak Memory: Benchmarks 1–8](benchmarks/evidence/measurements/2026-11-27-goose-suite/memory_part1.svg)
+![Runtime part2](benchmarks/evidence/measurements/2026-11-29-goose-suite/runtime_part2.svg)
 
-![Peak Memory: Benchmarks 9–16](benchmarks/evidence/measurements/2026-11-27-goose-suite/memory_part2.svg)
+![Memory part1](benchmarks/evidence/measurements/2026-11-29-goose-suite/memory_part1.svg)
 
-### Compile Speed & Squid `.wasm` Size Chart
+![Memory part2](benchmarks/evidence/measurements/2026-11-29-goose-suite/memory_part2.svg)
 
-![Compile Speed & Squid Wasm Size](benchmarks/evidence/measurements/2026-11-27-goose-suite/compile_and_size.svg)
+![Compile and size](benchmarks/evidence/measurements/2026-11-29-goose-suite/compile_and_size.svg)
 
-### Complete Per-Benchmark Numbers (`medium` size)
-
-- **`sum`** (`N = 16,000,000`) — Time: **Squid `44.1 ms` (#1 fastest overall)** (**beats C++ exp `48.5 ms` by `1.10×`**, **Rust `50.1 ms` by `1.14×`**, **Goose `50.8 ms` by `1.15×`**, **C++ id `54.7 ms` by `1.24×`**) · RSS: **Squid `64.9 MiB`** (ties C++ exp `64.9`, beats Goose `65.2` & C++ id `69.0`), Rust `63.5` · Compile: Squid `25.5 ms` (`18.5 + 7.1`, `5.6 KiB` `.wasm`).
-- **`push`** (`N = 16,000,000`) — Time: **Squid `43.5 ms`** (**beats C++ exp `43.8 ms`**, **1.16× vs C++ id `50.4 ms`**), Goose `37.2 ms`, Rust `39.9 ms` · RSS: Squid `126.9 MiB` (beats Goose `127.0`, C++ exp `128.0` & C++ id `134.6`), Rust `126.5` · Compile: Squid `26.9 ms` (`18.6 + 8.2`, `6.9 KiB`).
-- **`strlist`** (`N = 2,000,000`) — Time: **Squid `76.0 ms`** (**beats Rust exp `84.2 ms` by `1.11×`**, **1.45× vs C++ id `110.3 ms`**, **1.87× vs Rust id `141.8 ms`**), C++ exp `74.1 ms`, Goose `75.0 ms` · RSS: **Squid `43.4 MiB` (#1 lowest overall)**, Goose `57.4`, Rust exp `59.2`, C++ exp `59.9`, C++ id `108.3`, Rust id `136.0` · Compile: Squid `25.7 ms` (`17.5 + 8.1`, `6.6 KiB`).
-- **`records`** (`N = 4,000,000`) — Time: **Squid `110.6 ms`** (**beats C++ exp `119.0 ms` by `1.08×`**, **1.48× vs C++ id `163.6 ms`**, **1.42× vs Rust `157.5 ms`**), Goose `105.6 ms` · RSS: Squid `73.8 MiB` (**2.66× vs C++ id**, **2.12× vs Rust**), Goose `39.2`, C++ exp `100.5`, Rust `156.1`, C++ id `196.5` · Compile: Squid `25.2 ms` (`17.2 + 8.0`, `7.2 KiB`).
-- **`tree`** (`depth = 20`) — Time: **Squid `32.0 ms`** (**2.63× vs C++ id `84.2 ms`**, **2.36× vs Rust id `75.5 ms`**), Goose `24.1 ms`, C++ exp `24.3 ms`, Rust exp `25.3 ms` · RSS: **Squid `27.9 MiB`** (ties C++ exp `27.9 MiB`, **2.43× vs C++ id**), Goose `26.2`, Rust exp `26.4`, Rust id `65.9`, C++ id `67.7` · Compile: Squid `26.4 ms` (`18.3 + 8.0`, `6.8 KiB`).
-- **`interp`** (`depth = 20`) — Time: **Squid `10.5 ms`** (**1.17× vs C++ id `12.3 ms`**, **1.44× vs Rust id `15.1 ms`**), Goose `8.0 ms`, C++ exp `8.2 ms`, Rust exp `9.6 ms` · RSS: Squid `8.0 MiB` (beats C++ exp `9.9` & Rust id `11.2`), Goose `4.1`, Rust exp `7.7`, C++ id `13.1` · Compile: Squid `26.6 ms` (`18.8 + 7.8`, `6.8 KiB`).
-- **`graph`** (`V = 500,000`) — Time: **Squid `85.4 ms`** (**beats Rust exp `85.9 ms`**, **2.04× vs C++ id `174.5 ms`**, **1.76× vs Rust id `149.9 ms`**), Goose `73.7 ms`, C++ exp `83.6 ms` · RSS: Squid `57.3 MiB` (ties C++ exp `57.3`, beats Goose `58.6`), Rust exp `55.8`, C++ id `51.7`, Rust id `51.0` · Compile: Squid `24.6 ms` (`16.9 + 7.7`, `8.2 KiB`).
-- **`words`** (`N = 4,000,000`) — Time: **Squid `195.3 ms`** (**beats Rust exp `195.8 ms`**, **1.47× vs C++ id `287.5 ms`**, **1.31× vs Rust `HashMap` `256.5 ms`**), Goose `129.4 ms`, C++ exp `185.8 ms` · RSS: **Squid `79.6 MiB` (#1 lowest overall, 1.86× vs C++ id)**, Goose `138.2`, Rust id `142.4`, C++ id `148.4`, Rust exp `171.5`, C++ exp `194.5` · Compile: Squid `28.3 ms` (`18.4 + 9.9`, `8.9 KiB`).
-- **`particles`** (`N = 1,000,000`) — Time: **Squid SoA 4-wide SIMD `83.2 ms` (#1 fastest overall)** — **`2.25×` faster than C++ exp** `186.8 ms`, **`2.27×` faster than Rust** `188.6 ms`, **`2.38×` faster than Goose** `198.0 ms`, and **`2.66×` faster than C++ id** `220.9 ms` · RSS: Squid `26.5 MiB` (beats C++ `26.8`), Goose `25.4`, Rust `25.4` · Compile: Squid `28.8 ms` (`19.7 + 9.1`, `9.4 KiB`).
-- **`sexp`** (`N = 100,000`) — Time: **Squid `556.1 ms`** (**2.11× vs C++ id `1,173.6 ms`**, **1.57× vs Rust id `872.8 ms`**), Goose `428.1 ms`, Rust exp `459.0 ms`, C++ exp `460.5 ms` · RSS: **Squid `109.2 MiB` (#1 lowest overall, 5.77× vs C++ id)**, Goose `128.0`, Rust exp `225.8`, C++ exp `290.1`, Rust id `481.6`, C++ id `630.5` · Compile: Squid `30.0 ms` (`19.6 + 10.4`, `11.8 KiB`).
-- **`lru`** (`N = 8,000,000`) — Time: **Squid `192.0 ms`** (**4.25× vs C++ id `815.6 ms`**, **1.57× vs Rust id `300.8 ms`**), Goose `127.0 ms`, C++ exp `139.9 ms`, Rust exp `145.4 ms` · RSS: Squid `38.9 MiB` (**1.95× vs C++ id**, beats Rust id `44.6`), Goose `34.1`, Rust exp `34.4`, C++ exp `36.9`, C++ id `75.7` · Compile: Squid `28.0 ms` (`18.2 + 9.8`, `10.9 KiB`).
-- **`scene`** (`depth = 14`) — Time: **Squid `59.9 ms`** (**1.50× vs C++ id `89.6 ms`**, **1.39× vs Rust id `83.4 ms`**), Goose `44.8 ms`, Rust exp `46.3 ms`, C++ exp `49.2 ms` · RSS: Squid `57.5 MiB`, Rust exp `31.6`, Goose `32.2`, C++ exp `34.9`, Rust id `42.0`, C++ id `42.9` · Compile: Squid `27.1 ms` (`18.4 + 8.7`, `9.5 KiB`).
-- **`calc`** (`N = 400,000`) — Time: **Squid `179.6 ms`** (**2.22× vs C++ id `399.5 ms`**, **1.18× vs Rust id `212.8 ms`**), Rust exp `117.0 ms`, C++ exp `123.0 ms`, Goose `127.0 ms` · RSS: Squid `3.9 MiB` (beats C++ `4.1–4.3`), Goose `2.2`, Rust `2.4–2.5` · Compile: Squid `32.1 ms` (`19.9 + 12.2`, `17.4 KiB`).
-- **`bintrees`** (`depth = 17`) — Time: **Squid `65.0 ms`** (**beats C++ exp `82.7 ms` by `1.27×`**, **beats Rust exp `74.0 ms` by `1.14×`**, **7.49× vs C++ id `487.0 ms`**, **8.94× vs Rust id `581.2 ms`**), Goose `51.1 ms` · RSS: Squid `11.2 MiB` (**1.79× vs C++ id**, beats C++ exp `11.8 MiB`), Goose `8.4`, Rust exp `8.6`, Rust id `18.3`, C++ id `20.0` · Compile: Squid `26.6 ms` (`18.2 + 8.4`, `8.0 KiB`).
-- **`respond`** (`N = 400,000`) — Time: **Squid `183.9 ms`** (**1.39× vs Rust DTO `254.8 ms`**), Goose stream `113.2 ms`, C++ stream `132.2 ms`, Rust stream `160.5 ms`, C++ DTO `176.7 ms` · RSS: Squid `4.0 MiB` (beats C++ stream `4.1`), Goose `2.2`, Rust `2.4–2.5` · Compile: Squid `31.5 ms` (`19.6 + 11.9`, `10.8 KiB`).
-- **`blur`** (`W = 2,048`) — Time: **Squid 16-wide `U8x16`/`I16x8` SIMD `29.7 ms`** (down `4.02×` from Nov 26 `119.3 ms`), Goose `18.6 ms`, Rust `20.7–21.6 ms`, C++ `21.0–23.9 ms` · RSS: **Squid `11.9 MiB`** (beats C++ id `12.1`), Rust `10.4–10.5`, Goose `11.3`, C++ exp `11.8` · Compile: Squid `27.9 ms` (`19.2 + 8.6`, `8.1 KiB`).
+The [previous charts](benchmarks/evidence/measurements/2026-11-27-goose-suite/summary_overview.svg) used best-of-three times.
 
 ---
 
@@ -140,16 +137,16 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 
 ## Suite 6: `bddicken/languages` Suite (Squid vs Goose, C, C++ & Rust)
 
-All four workloads from [`bddicken/languages`](https://github.com/bddicken/languages) comparing **Squid** (`squidc-goose` + `wtime-aot 0.1.17 --guard-pages`, x64 native, with 2-cycle `iv_rem` `d - 1` induction-variable modulo strength reduction) against unmodified official C (`clang -O3`), C++ (`clang++ -O3 -march=native`), Rust (`cargo build --release`), and Goose (`clang -O3`). In-process benchmark loops (`500 ms` warmup, `2,000 ms` run window, best mean across 3 interleaved reps; `hello-world`: median wall ms over 100 launches); **100% verified outputs** (measured on 28 Nov under moderate background host load; earlier idle baselines preserved in [`2026-11-27-bddicken/`](benchmarks/evidence/measurements/2026-11-27-bddicken/results.json) and [`2026-11-26-bddicken/`](benchmarks/evidence/measurements/2026-11-26-bddicken/results.json)).
+Squid beat C on 3/4 and C++ on 4/4 workloads. On `loops(40)` Squid took 42.26 ms, compared with 36.80 ms for Goose and 127.01 ms for C++. Three interleaved repetitions used a 500 ms warmup and a two-second measurement window. The table shows the best mean. Hello-world measures 100 process launches. [Protocol](benchmarks/bddicken/README.md) · [Raw results](benchmarks/evidence/measurements/2026-11-29-bddicken/results.json).
 
-- **Details & runner:** [benchmarks/bddicken/README.md](benchmarks/bddicken/README.md) · **Raw JSON:** [`results.json`](benchmarks/evidence/measurements/2026-11-28-bddicken/results.json)
+| Workload | Squid (ms) | Goose (ms) | C (ms) | C++ (ms) | Rust (ms) |
+|---|---:|---:|---:|---:|---:|
+| `fibonacci` | 47.89 | 44.19 | 53.58 | 54.22 | 43.95 |
+| `loops` | 42.26 | 36.80 | 128.61 | 127.01 | 126.61 |
+| `levenshtein` | 50.10 | 48.82 | 57.04 | 53.60 | 42.95 |
+| `hello-world` | 0.418 | 0.412 | 0.331 | 0.675 | 0.380 |
 
-![bddicken/languages Results](benchmarks/evidence/measurements/2026-11-28-bddicken/bddicken_chart.svg)
-
-- **`fibonacci(37)`** (`24,157,817`): Rust `48.9 ms`, Goose `49.8 ms`, **Squid `54.8 ms`** (**`1.09×` faster than C `59.6 ms`**, **`1.13×` faster than C++ `62.2 ms`**; compile `45.8 ms`, `4.3 KiB` `.wasm`).
-- **`loops(40)`** (`10,000 × 10,000` modulo sum, 2-cycle `iv_rem` `d - 1` strength reduction): Goose `41.0 ms`, **Squid `45.6 ms` (`42.8 ms` min)** (down from `58.8 ms` on Nov 27 — **`2.93×` faster than C `133.8 ms`**, **`2.92×` faster than C++ `133.2 ms`**, **`2.91×` faster than Rust `132.9 ms`**; compile `52.5 ms` vs Goose `586 ms` & C++ `2.57 s`, `4.8 KiB` `.wasm`).
-- **`levenshtein`** (72 words, `2,556` pairs, sum `554,324`): Rust `49.1 ms`, Goose `51.3 ms`, **Squid `54.1 ms` (`48.6 ms` min)** (**`1.22×` faster than C `66.1 ms`**, **`1.27×` faster than C++ `68.6 ms`**; compile `41.2 ms`, `7.5 KiB` `.wasm`).
-- **`hello-world`** (100 launches, `Hello, World!`): C `0.40 ms`, Rust `0.49 ms`, Goose `0.50 ms`, **Squid `0.52 ms`** (**`1.74×` faster than C++ `0.90 ms`**; compile `37.6 ms`, `4.8 KiB` `.wasm`).
+![Four bddicken workloads](benchmarks/evidence/measurements/2026-11-29-bddicken/bddicken_chart.svg)
 
 ---
 

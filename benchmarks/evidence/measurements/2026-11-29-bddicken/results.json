@@ -1,0 +1,632 @@
+{
+  "meta": {
+    "generated_at": "2026-11-29T10:47:01.670780+00:00",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "os": "Linux 7.3.5-2-cachyos (x86_64)",
+    "clang": "clang version 23.1.5",
+    "rust": "rustc 1.96.0-nightly (3645249d7 2026-03-16)",
+    "squid_commit": "680f0ef1",
+    "wtime_aot": "/home/mewhhaha/src/squid-lang/build/plb-work/wtime-9133131/wtime-aot (--guard-pages)",
+    "run_ms": 2000,
+    "warmup_ms": 500,
+    "reps": 3,
+    "hello_runs": 100
+  },
+  "benchmarks": {
+    "fibonacci": {
+      "squid": {
+        "best_mean_ms": 47.8908,
+        "best_min_ms": 46.3259,
+        "runs_per_rep": 42,
+        "compile_ms": 33.46,
+        "reps": [
+          {
+            "mean_ms": 52.1841,
+            "std_dev_ms": 5.1054,
+            "min_ms": 47.7963,
+            "max_ms": 72.5168,
+            "runs": 39,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 51.6159,
+            "std_dev_ms": 3.5977,
+            "min_ms": 47.5727,
+            "max_ms": 65.5468,
+            "runs": 39,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 47.8908,
+            "std_dev_ms": 2.8472,
+            "min_ms": 46.3259,
+            "max_ms": 65.406,
+            "runs": 42,
+            "result": "24157817"
+          }
+        ],
+        "squidc_ms": 29.1,
+        "aot_ms": 4.36,
+        "wasm_bytes": 4447
+      },
+      "goose": {
+        "best_mean_ms": 44.1918,
+        "best_min_ms": 42.6406,
+        "runs_per_rep": 46,
+        "compile_ms": 439.12,
+        "reps": [
+          {
+            "mean_ms": 46.8001,
+            "std_dev_ms": 1.3773,
+            "min_ms": 45.4586,
+            "max_ms": 53.058,
+            "runs": 43,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 50.1734,
+            "std_dev_ms": 2.3425,
+            "min_ms": 47.1204,
+            "max_ms": 57.2463,
+            "runs": 40,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 44.1918,
+            "std_dev_ms": 1.7342,
+            "min_ms": 42.6406,
+            "max_ms": 51.4133,
+            "runs": 46,
+            "result": "24157817"
+          }
+        ]
+      },
+      "c": {
+        "best_mean_ms": 53.5764,
+        "best_min_ms": 50.1862,
+        "runs_per_rep": 38,
+        "compile_ms": 123.31,
+        "reps": [
+          {
+            "mean_ms": 58.83,
+            "std_dev_ms": 4.2464,
+            "min_ms": 53.9249,
+            "max_ms": 75.7603,
+            "runs": 34,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 56.2647,
+            "std_dev_ms": 3.6025,
+            "min_ms": 51.8158,
+            "max_ms": 66.9446,
+            "runs": 36,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 53.5764,
+            "std_dev_ms": 5.1245,
+            "min_ms": 50.1862,
+            "max_ms": 75.3016,
+            "runs": 38,
+            "result": "24157817"
+          }
+        ]
+      },
+      "cpp": {
+        "best_mean_ms": 54.217,
+        "best_min_ms": 52.8411,
+        "runs_per_rep": 37,
+        "compile_ms": 2041.14,
+        "reps": [
+          {
+            "mean_ms": 67.7079,
+            "std_dev_ms": 6.2645,
+            "min_ms": 57.7037,
+            "max_ms": 83.2122,
+            "runs": 30,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 65.9493,
+            "std_dev_ms": 7.7785,
+            "min_ms": 59.1851,
+            "max_ms": 94.9234,
+            "runs": 31,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 54.217,
+            "std_dev_ms": 0.8303,
+            "min_ms": 52.8411,
+            "max_ms": 56.6087,
+            "runs": 37,
+            "result": "24157817"
+          }
+        ]
+      },
+      "rust": {
+        "best_mean_ms": 43.9458,
+        "best_min_ms": 42.0751,
+        "runs_per_rep": 46,
+        "compile_ms": 79.38,
+        "reps": [
+          {
+            "mean_ms": 50.9999,
+            "std_dev_ms": 10.9309,
+            "min_ms": 44.5754,
+            "max_ms": 106.8789,
+            "runs": 40,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 46.0456,
+            "std_dev_ms": 2.6233,
+            "min_ms": 44.1608,
+            "max_ms": 59.9829,
+            "runs": 44,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 43.9458,
+            "std_dev_ms": 1.4818,
+            "min_ms": 42.0751,
+            "max_ms": 48.9448,
+            "runs": 46,
+            "result": "24157817"
+          }
+        ]
+      }
+    },
+    "loops": {
+      "squid": {
+        "best_mean_ms": 42.2565,
+        "best_min_ms": 41.0331,
+        "runs_per_rep": 48,
+        "compile_ms": 76.32,
+        "reps": [
+          {
+            "mean_ms": 45.3171,
+            "std_dev_ms": 1.6052,
+            "min_ms": 43.1286,
+            "max_ms": 49.6015,
+            "runs": 45,
+            "result": "203591"
+          },
+          {
+            "mean_ms": 45.8129,
+            "std_dev_ms": 4.6605,
+            "min_ms": 42.4996,
+            "max_ms": 62.7922,
+            "runs": 44,
+            "result": "198236"
+          },
+          {
+            "mean_ms": 42.2565,
+            "std_dev_ms": 1.2918,
+            "min_ms": 41.0331,
+            "max_ms": 47.2485,
+            "runs": 48,
+            "result": "199543"
+          }
+        ],
+        "squidc_ms": 40.48,
+        "aot_ms": 35.84,
+        "wasm_bytes": 4864
+      },
+      "goose": {
+        "best_mean_ms": 36.8036,
+        "best_min_ms": 34.8177,
+        "runs_per_rep": 55,
+        "compile_ms": 649.93,
+        "reps": [
+          {
+            "mean_ms": 40.5632,
+            "std_dev_ms": 4.0565,
+            "min_ms": 36.9266,
+            "max_ms": 60.1431,
+            "runs": 50,
+            "result": "196305"
+          },
+          {
+            "mean_ms": 36.8036,
+            "std_dev_ms": 1.9281,
+            "min_ms": 34.8177,
+            "max_ms": 44.9226,
+            "runs": 55,
+            "result": "199156"
+          },
+          {
+            "mean_ms": 37.1086,
+            "std_dev_ms": 2.0683,
+            "min_ms": 35.2611,
+            "max_ms": 44.7798,
+            "runs": 55,
+            "result": "204654"
+          }
+        ]
+      },
+      "c": {
+        "best_mean_ms": 128.6129,
+        "best_min_ms": 123.6235,
+        "runs_per_rep": 16,
+        "compile_ms": 155.35,
+        "reps": [
+          {
+            "mean_ms": 128.8283,
+            "std_dev_ms": 1.2118,
+            "min_ms": 127.368,
+            "max_ms": 131.2026,
+            "runs": 16,
+            "result": "198905"
+          },
+          {
+            "mean_ms": 128.6129,
+            "std_dev_ms": 8.8025,
+            "min_ms": 123.6235,
+            "max_ms": 156.9808,
+            "runs": 16,
+            "result": "196279"
+          },
+          {
+            "mean_ms": 199.0866,
+            "std_dev_ms": 62.2554,
+            "min_ms": 130.8717,
+            "max_ms": 297.1475,
+            "runs": 11,
+            "result": "202168"
+          }
+        ]
+      },
+      "cpp": {
+        "best_mean_ms": 127.0074,
+        "best_min_ms": 125.2013,
+        "runs_per_rep": 16,
+        "compile_ms": 2037.08,
+        "reps": [
+          {
+            "mean_ms": 135.6603,
+            "std_dev_ms": 5.4208,
+            "min_ms": 128.2878,
+            "max_ms": 146.815,
+            "runs": 15,
+            "result": "195259"
+          },
+          {
+            "mean_ms": 127.0074,
+            "std_dev_ms": 1.8356,
+            "min_ms": 125.2013,
+            "max_ms": 132.4576,
+            "runs": 16,
+            "result": "195623"
+          },
+          {
+            "mean_ms": 247.5916,
+            "std_dev_ms": 24.2758,
+            "min_ms": 216.2071,
+            "max_ms": 285.5494,
+            "runs": 9,
+            "result": "204832"
+          }
+        ]
+      },
+      "rust": {
+        "best_mean_ms": 126.6126,
+        "best_min_ms": 124.1944,
+        "runs_per_rep": 16,
+        "compile_ms": 36.79,
+        "reps": [
+          {
+            "mean_ms": 130.3459,
+            "std_dev_ms": 2.328,
+            "min_ms": 127.7312,
+            "max_ms": 136.3332,
+            "runs": 16,
+            "result": "201286"
+          },
+          {
+            "mean_ms": 126.6126,
+            "std_dev_ms": 1.6218,
+            "min_ms": 124.1944,
+            "max_ms": 130.6129,
+            "runs": 16,
+            "result": "203256"
+          },
+          {
+            "mean_ms": 263.9196,
+            "std_dev_ms": 40.9975,
+            "min_ms": 208.2391,
+            "max_ms": 334.3729,
+            "runs": 8,
+            "result": "203725"
+          }
+        ]
+      }
+    },
+    "levenshtein": {
+      "squid": {
+        "best_mean_ms": 50.1037,
+        "best_min_ms": 47.313,
+        "runs_per_rep": 40,
+        "compile_ms": 32.22,
+        "reps": [
+          {
+            "mean_ms": 51.0388,
+            "std_dev_ms": 3.0936,
+            "min_ms": 47.313,
+            "max_ms": 62.0409,
+            "runs": 40,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 50.1037,
+            "std_dev_ms": 2.1124,
+            "min_ms": 47.4278,
+            "max_ms": 56.724,
+            "runs": 40,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 131.5763,
+            "std_dev_ms": 21.5334,
+            "min_ms": 99.7096,
+            "max_ms": 188.5106,
+            "runs": 16,
+            "result": "554324"
+          }
+        ],
+        "squidc_ms": 26.65,
+        "aot_ms": 5.57,
+        "wasm_bytes": 7665
+      },
+      "goose": {
+        "best_mean_ms": 48.82,
+        "best_min_ms": 47.0519,
+        "runs_per_rep": 41,
+        "compile_ms": 664.3,
+        "reps": [
+          {
+            "mean_ms": 53.5783,
+            "std_dev_ms": 3.3352,
+            "min_ms": 48.96,
+            "max_ms": 61.5022,
+            "runs": 38,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 48.82,
+            "std_dev_ms": 1.2591,
+            "min_ms": 47.0519,
+            "max_ms": 52.5636,
+            "runs": 41,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 147.4235,
+            "std_dev_ms": 27.4363,
+            "min_ms": 92.4743,
+            "max_ms": 205.9879,
+            "runs": 14,
+            "result": "554324"
+          }
+        ]
+      },
+      "c": {
+        "best_mean_ms": 57.0437,
+        "best_min_ms": 55.3399,
+        "runs_per_rep": 36,
+        "compile_ms": 286.31,
+        "reps": [
+          {
+            "mean_ms": 60.3746,
+            "std_dev_ms": 2.2871,
+            "min_ms": 57.8739,
+            "max_ms": 66.6349,
+            "runs": 34,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 57.0437,
+            "std_dev_ms": 1.8697,
+            "min_ms": 55.3399,
+            "max_ms": 63.9146,
+            "runs": 36,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 172.2814,
+            "std_dev_ms": 31.4268,
+            "min_ms": 102.3007,
+            "max_ms": 215.6808,
+            "runs": 12,
+            "result": "554324"
+          }
+        ]
+      },
+      "cpp": {
+        "best_mean_ms": 53.5981,
+        "best_min_ms": 52.1486,
+        "runs_per_rep": 38,
+        "compile_ms": 2118.52,
+        "reps": [
+          {
+            "mean_ms": 59.9711,
+            "std_dev_ms": 2.9823,
+            "min_ms": 55.7638,
+            "max_ms": 66.3831,
+            "runs": 34,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 53.5981,
+            "std_dev_ms": 2.1712,
+            "min_ms": 52.1486,
+            "max_ms": 66.0052,
+            "runs": 38,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 154.1193,
+            "std_dev_ms": 26.8203,
+            "min_ms": 103.7009,
+            "max_ms": 200.4544,
+            "runs": 14,
+            "result": "554324"
+          }
+        ]
+      },
+      "rust": {
+        "best_mean_ms": 42.9472,
+        "best_min_ms": 40.2318,
+        "runs_per_rep": 47,
+        "compile_ms": 29.99,
+        "reps": [
+          {
+            "mean_ms": 45.1791,
+            "std_dev_ms": 2.7446,
+            "min_ms": 41.2717,
+            "max_ms": 54.6757,
+            "runs": 45,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 42.9472,
+            "std_dev_ms": 3.7934,
+            "min_ms": 40.2318,
+            "max_ms": 60.4136,
+            "runs": 47,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 139.4352,
+            "std_dev_ms": 26.4038,
+            "min_ms": 95.0033,
+            "max_ms": 207.6444,
+            "runs": 15,
+            "result": "554324"
+          }
+        ]
+      }
+    },
+    "hello-world": {
+      "squid": {
+        "best_mean_ms": 0.4185,
+        "best_min_ms": 0.3802,
+        "runs_per_rep": 100,
+        "compile_ms": 31.92,
+        "reps": [
+          {
+            "mean_ms": 0.524,
+            "min_ms": 0.4085,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.4185,
+            "min_ms": 0.3802,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.726,
+            "min_ms": 0.511,
+            "runs": 100
+          }
+        ],
+        "squidc_ms": 27.02,
+        "aot_ms": 4.9,
+        "wasm_bytes": 4869
+      },
+      "goose": {
+        "best_mean_ms": 0.4118,
+        "best_min_ms": 0.3745,
+        "runs_per_rep": 100,
+        "compile_ms": 121.85,
+        "reps": [
+          {
+            "mean_ms": 0.4572,
+            "min_ms": 0.3839,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.4118,
+            "min_ms": 0.3745,
+            "runs": 100
+          },
+          {
+            "mean_ms": 1.2831,
+            "min_ms": 0.5386,
+            "runs": 100
+          }
+        ]
+      },
+      "c": {
+        "best_mean_ms": 0.3305,
+        "best_min_ms": 0.3015,
+        "runs_per_rep": 100,
+        "compile_ms": 55.71,
+        "reps": [
+          {
+            "mean_ms": 0.3914,
+            "min_ms": 0.3234,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3305,
+            "min_ms": 0.3015,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.9585,
+            "min_ms": 0.4412,
+            "runs": 100
+          }
+        ]
+      },
+      "cpp": {
+        "best_mean_ms": 0.6747,
+        "best_min_ms": 0.6383,
+        "runs_per_rep": 100,
+        "compile_ms": 1332.05,
+        "reps": [
+          {
+            "mean_ms": 0.7731,
+            "min_ms": 0.6668,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.6747,
+            "min_ms": 0.6383,
+            "runs": 100
+          },
+          {
+            "mean_ms": 1.9958,
+            "min_ms": 0.9007,
+            "runs": 100
+          }
+        ]
+      },
+      "rust": {
+        "best_mean_ms": 0.3795,
+        "best_min_ms": 0.3639,
+        "runs_per_rep": 100,
+        "compile_ms": 14.79,
+        "reps": [
+          {
+            "mean_ms": 0.4475,
+            "min_ms": 0.3873,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3795,
+            "min_ms": 0.3639,
+            "runs": 100
+          },
+          {
+            "mean_ms": 1.0534,
+            "min_ms": 0.5375,
+            "runs": 100
+          }
+        ]
+      }
+    }
+  }
+}

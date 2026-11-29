@@ -227,15 +227,15 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-<sub>Measured on AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc</code> → <code>wtime-aot 0.1.17</code> (Suite 1 on <code>0.1.11</code>) AOT-compiled Wasm · single-process CPU time &amp; exact peak RSS · 100% bit-exact output parity.</sub>
+<sub>Measured on AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc</code> → <code>wtime-aot 0.1.17</code> (Suite 1 on revision <code>9133131</code>) AOT-compiled Wasm · single-process CPU time &amp; exact peak RSS · 100% bit-exact output parity.</sub>
 
-<img src="benchmarks/evidence/measurements/2026-11-27-goose-suite/summary_overview.svg" width="100%" alt="16-benchmark suite runtime, peak memory, and compile speed overview comparing Squid, Goose, Rust, and C++">
+<img src="benchmarks/evidence/measurements/2026-11-29-goose-suite/summary_overview.svg" width="100%" alt="16-benchmark suite runtime, peak memory, and compile speed overview comparing Squid, Goose, Rust, and C++">
 
 | Workload | Squid | Comparison | Result |
 |---|---:|---:|---|
-| `particles` (16-suite) | 83.2 ms | C++ expert 186.8 ms | **#1 overall · 2.25× faster** |
-| `sum` (16-suite) | 44.1 ms | C++ exp 48.5 ms · Rust 50.1 ms | **#1 overall · 1.10× vs C++ exp** |
-| `bintrees` (16-suite) | 65.0 ms | C++ exp 82.7 ms · Rust exp 74.0 ms | **1.27× vs C++ exp · 1.14× vs Rust exp** |
+| `particles` (16-suite) | 102.6 ms | Expert C++ 214.7 ms | Fastest measured |
+| `sum` (16-suite) | 50.9 ms | Expert C++ 55.8 ms | Fastest measured |
+| `bintrees` (16-suite) | 110.4 ms | Expert C++ 126.0 ms | Goose leads |
 | Ink ECS vs Bevy 0.20.1 | 0.230 ms direct · 0.295 ms query | Bevy native 1.246 ms | **5.42× direct · 4.22× query (wins 4/5)** |
 | PLB `binarytrees` | 238.3 ms | Go 2.29 s · Rust 2.70 s | Fastest measured |
 | PLB `fannkuch-redux` | 1.05 s | C++ 1.03 s · Go 1.62 s · Rust 1.95 s | C++ leads |
@@ -245,7 +245,9 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 | PLB `merkletrees` | 647.5 ms | Rust 1.27 s · Go 1.60 s | Fastest measured |
 | `#[T]` / `%[T]` / `~[T]` | 241.2 µs sequence indexing · 1.03 ms packed field scan | Rust `Vec` 334.0 µs · Rust manual SoA 5.03 ms | Fastest collection on 12/12 workloads |
 
-On the separate 16-workload suite, Goose took 0.89× expert C++ runtime and Squid took 1.07×. The post-0.4 PLB run put Squid ahead of Go on 14/15 non-startup workloads. Go retained the lead on `edigits` (29.9 ms versus Squid at 83.5 ms). C++ and Rust retained the lead on `nbody`. [Full measurements](benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
+On the 16-workload suite, Squid took 1.028× expert C++ time and Goose took 0.873×. Squid led on `sum`, `strlist`, `interp`, and `particles`. [Suite 1 measurements](benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
+
+In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus Go’s 19.01 ms and `nbody` in 122.95 ms versus C++’s 133.30 ms. The earlier full run and this follow-up together put Squid ahead of Go on 15/15 non-startup workloads. [PLB measurements](benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json).
 
 | Iteration speed | Time |
 |---|---:|
