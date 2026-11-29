@@ -1492,9 +1492,12 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   equal(retireHost.mailboxBytesReserved, 0);
   equal(retireHost.residentMemoryBytes, 0);
 
-  // 4. 2-child parallel wave: Child A latches onTimeCaptured (short 60ms deadline),
-  //    Child B takes longer (~100ms, 500ms deadline); forcing Child A's timer callback
-  //    after Child A commits MUST NOT abort Child B's wave!
+  // Subprocess startup consumes the same deadline as a turn. Leave room for
+  // cold startup, then cross the real deadline before firing a stale callback.
+  const childDeadlineMs = 1000;
+  const pastChildDeadline = () => new Promise<void>((r) => setTimeout(r, childDeadlineMs + 25));
+
+  // 4. Firing A's timer after capturing its result must preserve B's wave.
   const capturedStepTimers = new Map<number, () => void>();
   let childAResolved = false;
   const latchHost = new Processes(receipt, [
@@ -1502,7 +1505,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
       name: "p_u32",
       initWork: 1,
       stepWork: 1,
-      deadlineMs: 60,
+      deadlineMs: childDeadlineMs,
       mailbox: 2,
       mailboxBytes: 64,
       maxReplyBytes: 4,
@@ -1511,7 +1514,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
       name: "p_work",
       initWork: 1,
       stepWork: 1,
-      deadlineMs: 1000,
+      deadlineMs: 5000,
       mailbox: 2,
       mailboxBytes: 64,
       maxReplyBytes: 4,
@@ -1524,8 +1527,8 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
       onAfterChildWaveResult: async ({ endpoint, kind }) => {
         if (kind === "step" && endpoint === hFast.endpoint) {
           childAResolved = true;
-          // Wait past Child A's 60ms deadline AND fire Child A's timer callback!
-          await new Promise((r) => setTimeout(r, 80));
+          // Wait past Child A's deadline AND fire Child A's timer callback!
+          await pastChildDeadline();
           capturedStepTimers.get(hFast.endpoint)?.();
         }
       },
@@ -1555,7 +1558,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
       name: "p_spin",
       initWork: 1,
       stepWork: 1,
-      deadlineMs: 80,
+      deadlineMs: childDeadlineMs,
       mailbox: 2,
       mailboxBytes: 64,
       maxReplyBytes: 4,
@@ -1583,10 +1586,10 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
     closeMidHost.send(hSpinA, 999); // Spins!
     closeMidHost.send(hGoodB, 50);
     const waveP = closeMidHost.advanceAllParallel(2);
-    // Close hSpinA immediately BEFORE its 80ms deadline!
+    // Close hSpinA immediately BEFORE its deadline!
     await closeMidHost.close(hSpinA);
-    // Wait past hSpinA's original 80ms deadline and fire its captured stale timer callback!
-    await new Promise((r) => setTimeout(r, 100));
+    // Wait past hSpinA's original deadline and fire its captured stale timer callback!
+    await pastChildDeadline();
     staleTimers.get(hSpinA.endpoint)?.();
     await waveP;
     const evB = closeMidHost.poll(hGoodB);
@@ -1605,6 +1608,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   const restoreRetireGate = new Promise<void>((r) => {
     releaseRestoreRetire = r;
   });
+  let holdingRestore = false;
   const raceHost = new Processes(receipt, [
     {
       name: "p_u32",
@@ -1619,7 +1623,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
       name: "p_spin",
       initWork: 1,
       stepWork: 1,
-      deadlineMs: 60,
+      deadlineMs: childDeadlineMs,
       mailbox: 2,
       mailboxBytes: 64,
       maxReplyBytes: 4,
@@ -1627,6 +1631,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   ], {
     _testHooks: {
       onBeforeRetireFinish: async () => {
+        if (!holdingRestore) return;
         restoreEnteredRetire();
         await restoreRetireGate;
       },
@@ -1637,12 +1642,13 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   await raceHost.advanceAllParallel(2);
   raceHost.send(hDone, 7);
   await raceHost.advance(1); // Unpolled Done(17)!
-  raceHost.send(hRaceSpin, 999); // Spins with 60ms deadline!
+  raceHost.send(hRaceSpin, 999); // Spins until its deadline!
+  holdingRestore = true;
   const waveRaceP = raceHost.advanceAllParallel(1);
-  const restoreRaceP = raceHost.restore(); // Claims "restoring" BEFORE 60ms deadline!
+  const restoreRaceP = raceHost.restore(); // Claims "restoring" before the deadline!
   await restoreAtRetire;
-  // Let 60ms deadline elapse while restore() owns #exclusiveTransition!
-  await new Promise((r) => setTimeout(r, 90));
+  // Let the deadline elapse while restore() owns #exclusiveTransition!
+  await pastChildDeadline();
   releaseRestoreRetire();
   const drainedByRestore = await restoreRaceP;
   await waveRaceP; // Must return cleanly (NO ProcessOverrunError)!
@@ -1660,6 +1666,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   const overrunRetireGate = new Promise<void>((r) => {
     releaseOverrunRetire = r;
   });
+  let holdingAbort = false;
   const abortFirstHost = new Processes(receipt, [
     {
       name: "p_u32",
@@ -1674,7 +1681,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
       name: "p_spin",
       initWork: 1,
       stepWork: 1,
-      deadlineMs: 50,
+      deadlineMs: childDeadlineMs,
       mailbox: 2,
       mailboxBytes: 64,
       maxReplyBytes: 4,
@@ -1682,6 +1689,7 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   ], {
     _testHooks: {
       onBeforeRetireFinish: async () => {
+        if (!holdingAbort) return;
         overrunEnteredRetire();
         await overrunRetireGate;
       },
@@ -1693,7 +1701,8 @@ Deno.test("Law #5(f)-(h): spinning init/step preemption, timer-latch honor, neve
   abortFirstHost.send(hDone2, 3);
   await abortFirstHost.advance(5); // Unpolled Done(23)!
   abortFirstHost.send(hDone2, 9); // Queued (stepWork=5 won't run in advanceAllParallel(1))!
-  abortFirstHost.send(hSpin2, 999); // Spins past 50ms!
+  abortFirstHost.send(hSpin2, 999); // Spins past its deadline!
+  holdingAbort = true;
   const abortWaveP = abortFirstHost.advanceAllParallel(1);
   await overrunAtRetire;
   await rejects(
