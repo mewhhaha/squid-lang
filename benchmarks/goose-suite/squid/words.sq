@@ -1,8 +1,11 @@
 // Word frequency counting: generate skewed text into a pre-sized byte buffer
 // via bulk extend_view, split into packed spans, and count in an open-addressed table.
 import * as rng from "./rng"
+import * as simd from "std/simd"
 
 const BENCH_N: U32 = 2000000 // BENCH_N
+const REFERENCE_HASH: Bool = true
+const COUNT_PROBES: Bool = false
 
 type Slot is data = $Slot { packed: U32, count: U32 }
 
@@ -14,11 +17,43 @@ func next_pow2 (v: U32): U32 =>
     p := self << 1
   return p
 
-func hash_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
+func fnv_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
   let h: U64 = rng.FNV_OFFSET
   for i in 0 .. len:
     h := rng.fnv_step self buf[start + i]
   return h
+
+func read_le64 (buf: #[U8]) -> (pos: U32): U64 =>
+  let (low, _) = simd.load_u8x16 pos buf
+  return low
+
+func read_le32 (buf: #[U8]) -> (pos: U32): U32 =>
+  return (read_le64 buf pos).to_u32
+
+// The generator emits 3–14-byte words. Match Goose's short-slice hash.
+func reference_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
+  let prime: U64 = 11400714819323198485u64
+  let h = len.to_u64 * prime
+  let word: U64 = 0
+  if len > 8:
+    h := (self ^ (read_le64 buf start)) * prime
+    h := (self << 29u64) | (self >> 35u64)
+    word := read_le64 buf (start + len - 8)
+  else:
+    if len >= 4:
+      word := (read_le32 buf start).to_u64 |
+        ((read_le32 buf (start + len - 4)).to_u64 << 32u64)
+    else:
+      word := buf[start].to_u64 | (buf[start + (len >> 1)].to_u64 << 8u64) |
+        (buf[start + len - 1].to_u64 << 16u64)
+  h := (self ^ word) * prime
+  h := (self ^ (self >> 32u64)) * 15485907386658061715u64
+  return h ^ (h >> 32u64)
+
+func hash_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
+  if REFERENCE_HASH:
+    return reference_span buf start len
+  return fnv_span buf start len
 
 func eq_span (buf: #[U8]) -> (a: U32) -> (b: U32) -> (len: U32): Bool =>
   for i in 0 .. len:
@@ -69,11 +104,18 @@ io bench (): #[U32] =>
   if text.length > wstart:
     words := self.push ((wstart << 4) | (text.length - wstart))
 
+  // The reference hash uses checked SIMD loads. Pad after splitting so the
+  // final word can be read with the same load as words in the middle.
+  if REFERENCE_HASH:
+    for _ in 0 .. 15:
+      text := self.push 0u8
+
   // Count in an open-addressed hash table referencing spans in text.
   let nslots = next_pow2 (vocab * 4)
   let mask = nslots - 1
   let slots = @array.fill nslots ($Slot { packed: 0, count: 0 })
   let distinct: U32 = 0
+  let probes: U64 = 0u64
 
   for wi in 0 .. words.length:
     let wp = words[wi]
@@ -90,6 +132,8 @@ io bench (): #[U32] =>
       if sl == wl and eq_span text (sp >> 4) ws wl:
         slots[idx].count := sc + 1
         break
+      if COUNT_PROBES:
+        probes := self + 1u64
       idx := (self + 1) & mask
 
   let total: I64 = 0i64
@@ -105,4 +149,6 @@ io bench (): #[U32] =>
   out := rng.emit_u32 self words.length
   out := rng.emit_u32 self distinct
   out := rng.emit_i64 self total
+  if COUNT_PROBES:
+    out := rng.emit_u64 self probes
   return out

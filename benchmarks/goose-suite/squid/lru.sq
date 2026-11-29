@@ -4,6 +4,8 @@ import * as rng from "./rng"
 
 const BENCH_N: U32 = 8000000 // BENCH_N
 const NONE: U32 = 0xFFFFFFFF
+const REFERENCE_HASH: Bool = true
+const COUNT_PROBES: Bool = false
 
 type Slot is data = $Slot { key: U32, node: U32 }
 type Node is data = $Node { key: U32, val: U32, prev: U32, next: U32 }
@@ -17,6 +19,8 @@ func next_pow2 (v: U32): U32 =>
   return p
 
 func home (key: U32) -> (mask: U32): U32 =>
+  if REFERENCE_HASH:
+    return (((key.to_u64 * 0x9E3779B97F4A7C15u64) >> 24).to_u32) & mask
   return ((key * 0x9E3779B1) ^ (key >> 16)) & mask
 
 func find_slot (slots: #[Slot]) -> (mask: U32) -> (key: U32): U32 =>
@@ -63,6 +67,7 @@ io bench (): #[U32] =>
   let hits: U32 = 0
   let misses: U32 = 0
   let removes: U32 = 0
+  let probes: U64 = 0u64
   let r: U64 = 12345u64
   let keys64 = keys.to_u64
 
@@ -72,6 +77,8 @@ io bench (): #[U32] =>
     let wide = a.to_u64
     let key = ((wide * wide) / keys64).to_u32
     let at = find_slot slots mask key
+    if COUNT_PROBES:
+      probes := self + ((at - (home key mask)) & mask).to_u64
     let f = slots[at].node
     let hi = (r >> 32).to_u32
     if ((hi >> 8) & 15) == 0:
@@ -106,11 +113,15 @@ io bench (): #[U32] =>
           nodes[lnd.prev].next := lnd.next
           nodes[lnd.next].prev := lnd.prev
           let lat = find_slot slots mask lnd.key
+          if COUNT_PROBES:
+            probes := self + ((lat - (home lnd.key mask)) & mask).to_u64
           slots := map_remove self mask lat
           free_stack[free_len] := lru
           free_len := self + 1
           count := self - 1
           ins := find_slot slots mask key
+          if COUNT_PROBES:
+            probes := self + ((ins - (home key mask)) & mask).to_u64
         let ni: U32 = 0
         if free_len > 0:
           free_len := self - 1
@@ -143,4 +154,6 @@ io bench (): #[U32] =>
   out := rng.emit_u32 self count
   out := rng.emit_u64 self walk
   out := rng.emit_i64 self vals
+  if COUNT_PROBES:
+    out := rng.emit_u64 self probes
   return out
