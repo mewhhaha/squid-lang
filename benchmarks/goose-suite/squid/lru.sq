@@ -41,7 +41,8 @@ func map_remove (slots: own #[Slot]) -> (mask: U32) -> (at: U32): #[Slot] =>
     if s.node == NONE:
       break
     let h = home s.key mask
-    if (i < j and (h <= i or h > j)) or (i > j and h <= i and h > j):
+    // Move the entry only if the hole comes earlier in its probe sequence.
+    if ((i - h) & mask) < ((j - h) & mask):
       slots[i] := s
       i := j
   slots[i] := $Slot { key: 0, node: NONE }
