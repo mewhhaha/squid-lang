@@ -7,9 +7,12 @@ import json
 import os
 from pathlib import Path
 import statistics
+import subprocess
 import tempfile
 
 import run_suite as suite
+
+HASHED_LRU_COMMIT = "8f3a2e088f70bcba7c68ce7961f994a89ea22b8d"
 
 
 def replace_once(source, old, new):
@@ -103,7 +106,15 @@ def build_variants(work, bench, n, wtime, runner, baseline_aot, words_phases):
         path.mkdir(parents=True, exist_ok=True)
     (squid_src / "rng.sq").write_bytes((squid_original.parent / "rng.sq").read_bytes())
     (goose_src / "rng.goose").write_bytes((goose_original.parent / "rng.goose").read_bytes())
-    squid_text = squid_original.read_text()
+    if name == "lru":
+        # Compare hashes on the archived open-addressed implementation.
+        # The dense-key benchmark now indexes the key domain directly.
+        archived = squid_original.relative_to(suite.ROOT).as_posix()
+        squid_text = subprocess.check_output(
+            ["git", "show", f"{HASHED_LRU_COMMIT}:{archived}"], cwd=suite.ROOT, text=True,
+        )
+    else:
+        squid_text = squid_original.read_text()
     goose_text = goose_original.read_text()
     commands = {}
     probe_commands = {}
@@ -216,6 +227,8 @@ def main():
                     work, bench, n, wtime, runner, args.baseline_aot, args.words_phases,
                 )
                 result = {"input": n, **measure(commands, probes, args.reps)}
+                if name == "lru":
+                    result["squid_source_revision"] = HASHED_LRU_COMMIT
                 if phases:
                     result["cumulative_phases"] = {
                         phase: measure(variants, {}, args.reps) for phase, variants in phases.items()

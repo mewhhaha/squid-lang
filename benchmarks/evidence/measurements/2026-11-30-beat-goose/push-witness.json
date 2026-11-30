@@ -1,0 +1,38 @@
+{
+  "0": {
+    "compared_words": 1,
+    "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+  },
+  "1": {
+    "compared_words": 4,
+    "sha256": "9e78fc09656d7fb1ec68d23c65b365546c0309767542fff5306c5d372ce0c889"
+  },
+  "63": {
+    "compared_words": 128,
+    "sha256": "925ef8becdaedd736e2a39f051caefb5cfbc03584ad7e72560e6fe52011d26c0"
+  },
+  "64": {
+    "compared_words": 130,
+    "sha256": "da049a078544d720103b7a14f427a88676d243d0f738a4a948f33c3ce690acba"
+  },
+  "65": {
+    "compared_words": 133,
+    "sha256": "5f29edffc3abe335951bdfd1f1427555cb97979eb4420c06d3179f362f862031"
+  },
+  "96": {
+    "compared_words": 195,
+    "sha256": "9285cd192ccc11c45f7af5c60d95a2376610256b9443d96186e1df713c980d9c"
+  },
+  "97": {
+    "compared_words": 197,
+    "sha256": "87fcfa773fd560cb5ee821f864d5beaded43e182a833d9520a6339c91b045587"
+  },
+  "98": {
+    "compared_words": 199,
+    "sha256": "2184660c12aae0c7cf33e3aa51db8eaa16d654c58c13344f307f5354023b3e8e"
+  },
+  "1009": {
+    "compared_words": 2035,
+    "sha256": "d7f5ed772009d44535b430886b1912ac1f10ccf239031c2db180010dd9fcbcbf"
+  }
+}

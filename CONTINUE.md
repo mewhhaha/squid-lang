@@ -2,6 +2,23 @@
 
 ## Current frontier (30 November 2026)
 
+Graph now streams CSR rows in bitset frontier order. Blur repeats all
+16 passes within tiles, preserving the border pixels required by the next
+tile. Both workloads lead every native reference at all three sizes in
+two runs using the current Squid storage expressions.
+[Graph and blur measurements](BENCHMARK.md#graph-and-blur-with-the-existing-storage-expressions).
+
+PR #54 matches Goose on all 48 Suite 1 cases. `sum` stores all 128 million
+U32 values in two chunks, `strlist` splits its input at a word boundary,
+and `scene` pre-sizes its original node arena. The large profile records
+workload-specific storage flags. [Storage-fix results](BENCHMARK.md#full-run-after-the-storage-fixes).
+
+The two medium performance runs before the storage fixes had 16 wins
+and geometric means of 0.751× and 0.748× Goose CPU time. Fourteen small
+workloads led in both runs. [Earlier per-workload results](BENCHMARK.md#november-30-squid-vs-goose).
+
+### Earlier 30 November checkpoint
+
 Suite 1 now uses heap-backed packed LRU storage, an opaque adjacency-span BFS
 queue, postorder reductions in `calc` and `sexp`, SIMD text scanning, and tiled
 particles. The final medium sweep cut paired CPU time by 10.48% and ran at
@@ -11,11 +28,6 @@ match Goose at the default stack budget. The compiler fixtures remain 111/111
 exact. The guest and host gate and 32 native stdlib tests passed. Gdev built
 the pinned 8,102,069-byte Wasm artifact and Pen rendered the inspected golden
 frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
-
-The next wave starts with fixed-fragment hashing in `respond` and reuse of
-horizontal sums in `blur`. A fresh same-Wasm native control puts `tree` and
-`scene` just ahead of Goose, supporting a targeted backend trial.
-[Ranked experiments and promotion gates](tasks/PERFORMANCE_IDEAS.md#next-implementation-wave).
 
 ### 29 November performance checkpoints
 

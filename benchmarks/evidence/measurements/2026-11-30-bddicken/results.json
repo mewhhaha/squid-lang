@@ -1,0 +1,667 @@
+{
+  "meta": {
+    "generated_at": "2026-11-30T12:13:42.155925+00:00",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "os": "Linux 7.3.5-2-cachyos (x86_64)",
+    "clang": "clang version 23.1.5",
+    "rust": "rustc 1.96.0-nightly (3645249d7 2026-03-16)",
+    "squid_commit": "affe8601",
+    "wtime_aot": "/home/mewhhaha/src/squid-lang/../wtime/tools/wtime-aot/target/release/wtime-aot (--guard-pages)",
+    "run_ms": 2000,
+    "warmup_ms": 500,
+    "reps": 3,
+    "hello_runs": 100,
+    "logical_cpu": 6,
+    "squid_source": "affe8601d0955c6417504ce6ece67781be379368",
+    "wtime_source": "52f073e236a3b0c64b7d477568048154a22e0d39",
+    "bddicken_source": "48fce55eef1aab3d88cbc969ae0824d6fca31fcc",
+    "goose_source": "d5ae5bb",
+    "sha256": {
+      "squidc": "7406571db235d0da16b6bb2dfd806d16cf11220f00e18635ec85ed5ce62e0924",
+      "wtime_aot": "3c7ad3dafeb97949ae6c24fb1c1729363057572436f28abe053e308fc274cba6",
+      "goose_compiler": "aca75bebaaebd738af8dca79a2bf9c84881dbbd43d2c3a4a746ec264bd5c4999",
+      "squid_runner": "18c677acf74c4dc2d7ee19456f189e2018975f94a2ff22fbcc204e0020fe5f9c"
+    }
+  },
+  "benchmarks": {
+    "fibonacci": {
+      "squid": {
+        "best_mean_ms": 47.2153,
+        "best_min_ms": 45.2489,
+        "runs_per_rep": 43,
+        "compile_ms": 32.47,
+        "reps": [
+          {
+            "mean_ms": 54.134,
+            "std_dev_ms": 5.4163,
+            "min_ms": 45.2489,
+            "max_ms": 64.6974,
+            "runs": 38,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 47.2153,
+            "std_dev_ms": 0.8384,
+            "min_ms": 45.9513,
+            "max_ms": 49.4346,
+            "runs": 43,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 50.8846,
+            "std_dev_ms": 10.9343,
+            "min_ms": 46.0624,
+            "max_ms": 94.907,
+            "runs": 40,
+            "result": "24157817"
+          }
+        ],
+        "squidc_ms": 28.93,
+        "aot_ms": 3.55,
+        "wasm_bytes": 4447,
+        "native_sha256": "e4b2cf211693d4a419da4a8e29dcfe646eeb3539b06601e8c01764d10ff1b0d0",
+        "wasm_sha256": "27fb3a13cb512b866e7ed69dbbd82e8ffa58b00d37927a22e78095b3242ebece"
+      },
+      "goose": {
+        "best_mean_ms": 43.8773,
+        "best_min_ms": 42.2251,
+        "runs_per_rep": 46,
+        "compile_ms": 381.25,
+        "reps": [
+          {
+            "mean_ms": 46.7199,
+            "std_dev_ms": 4.1689,
+            "min_ms": 43.3783,
+            "max_ms": 60.0605,
+            "runs": 43,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 44.4632,
+            "std_dev_ms": 4.6642,
+            "min_ms": 42.2251,
+            "max_ms": 58.3919,
+            "runs": 45,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 43.8773,
+            "std_dev_ms": 3.9699,
+            "min_ms": 42.2582,
+            "max_ms": 60.3917,
+            "runs": 46,
+            "result": "24157817"
+          }
+        ],
+        "native_sha256": "772f82f5711eb8aae190ad1e8a00440017bde7f13e30c0b1945afa361ad2d4bb"
+      },
+      "c": {
+        "best_mean_ms": 49.2342,
+        "best_min_ms": 49.0266,
+        "runs_per_rep": 41,
+        "compile_ms": 100.37,
+        "reps": [
+          {
+            "mean_ms": 52.1593,
+            "std_dev_ms": 3.6304,
+            "min_ms": 49.4766,
+            "max_ms": 65.6621,
+            "runs": 39,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 49.3122,
+            "std_dev_ms": 0.269,
+            "min_ms": 49.0266,
+            "max_ms": 50.2465,
+            "runs": 41,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 49.2342,
+            "std_dev_ms": 0.154,
+            "min_ms": 49.0335,
+            "max_ms": 49.6036,
+            "runs": 41,
+            "result": "24157817"
+          }
+        ],
+        "native_sha256": "9477a3aebdcf595dc2fb383b757ae8de07d69c5974071bfc9444e1a2fc0bcaff"
+      },
+      "cpp": {
+        "best_mean_ms": 52.1388,
+        "best_min_ms": 52.0336,
+        "runs_per_rep": 39,
+        "compile_ms": 1762.2,
+        "reps": [
+          {
+            "mean_ms": 55.9859,
+            "std_dev_ms": 4.844,
+            "min_ms": 52.5628,
+            "max_ms": 77.3892,
+            "runs": 36,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 55.7223,
+            "std_dev_ms": 6.2316,
+            "min_ms": 52.2857,
+            "max_ms": 80.3236,
+            "runs": 36,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 52.1388,
+            "std_dev_ms": 0.1054,
+            "min_ms": 52.0336,
+            "max_ms": 52.5015,
+            "runs": 39,
+            "result": "24157817"
+          }
+        ],
+        "native_sha256": "50ca5aa71bf4f3139d33d767082694bac3bd3a98dd96e5d4c9b248d77376428e"
+      },
+      "rust": {
+        "best_mean_ms": 42.0437,
+        "best_min_ms": 41.6598,
+        "runs_per_rep": 48,
+        "compile_ms": 36.08,
+        "reps": [
+          {
+            "mean_ms": 44.0424,
+            "std_dev_ms": 2.74,
+            "min_ms": 41.8277,
+            "max_ms": 51.6348,
+            "runs": 46,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 43.2285,
+            "std_dev_ms": 2.858,
+            "min_ms": 41.6598,
+            "max_ms": 58.845,
+            "runs": 47,
+            "result": "24157817"
+          },
+          {
+            "mean_ms": 42.0437,
+            "std_dev_ms": 1.054,
+            "min_ms": 41.6796,
+            "max_ms": 47.6535,
+            "runs": 48,
+            "result": "24157817"
+          }
+        ],
+        "native_sha256": "2eea5cadebedaf13b7de7891a8feecdeced771c0efae0ee2a4c1ba0f53d75eaa"
+      }
+    },
+    "loops": {
+      "squid": {
+        "best_mean_ms": 37.8475,
+        "best_min_ms": 37.6323,
+        "runs_per_rep": 53,
+        "compile_ms": 30.26,
+        "reps": [
+          {
+            "mean_ms": 38.5066,
+            "std_dev_ms": 1.0226,
+            "min_ms": 37.6328,
+            "max_ms": 42.7255,
+            "runs": 52,
+            "result": "198852"
+          },
+          {
+            "mean_ms": 38.3205,
+            "std_dev_ms": 0.4267,
+            "min_ms": 37.9897,
+            "max_ms": 40.1901,
+            "runs": 53,
+            "result": "196491"
+          },
+          {
+            "mean_ms": 37.8475,
+            "std_dev_ms": 0.2821,
+            "min_ms": 37.6323,
+            "max_ms": 39.4773,
+            "runs": 53,
+            "result": "200276"
+          }
+        ],
+        "squidc_ms": 25.95,
+        "aot_ms": 4.32,
+        "wasm_bytes": 4898,
+        "native_sha256": "fb30ee34a2cdd323bb996eea36656854d39363014a5eb44a2150daadc2f9a31c",
+        "wasm_sha256": "983d5026a45b477616bb79939196a2a8c503066cd4e3760713ececa6318fcf8b"
+      },
+      "goose": {
+        "best_mean_ms": 34.5329,
+        "best_min_ms": 33.4998,
+        "runs_per_rep": 58,
+        "compile_ms": 337.91,
+        "reps": [
+          {
+            "mean_ms": 35.7304,
+            "std_dev_ms": 3.0527,
+            "min_ms": 33.6444,
+            "max_ms": 48.176,
+            "runs": 57,
+            "result": "203183"
+          },
+          {
+            "mean_ms": 34.5329,
+            "std_dev_ms": 1.6121,
+            "min_ms": 33.6187,
+            "max_ms": 42.4536,
+            "runs": 58,
+            "result": "198708"
+          },
+          {
+            "mean_ms": 37.9574,
+            "std_dev_ms": 4.1434,
+            "min_ms": 33.4998,
+            "max_ms": 43.5629,
+            "runs": 53,
+            "result": "199099"
+          }
+        ],
+        "native_sha256": "dba63d20e8a4ab794db41cc071a2056351b672cbf4bb97caa69e86f65d07bba5"
+      },
+      "c": {
+        "best_mean_ms": 120.0579,
+        "best_min_ms": 119.1636,
+        "runs_per_rep": 17,
+        "compile_ms": 84.4,
+        "reps": [
+          {
+            "mean_ms": 120.5567,
+            "std_dev_ms": 0.7418,
+            "min_ms": 119.4648,
+            "max_ms": 121.8897,
+            "runs": 17,
+            "result": "197587"
+          },
+          {
+            "mean_ms": 120.0579,
+            "std_dev_ms": 0.4933,
+            "min_ms": 119.2182,
+            "max_ms": 120.8132,
+            "runs": 17,
+            "result": "202501"
+          },
+          {
+            "mean_ms": 120.4995,
+            "std_dev_ms": 1.0295,
+            "min_ms": 119.1636,
+            "max_ms": 122.7448,
+            "runs": 17,
+            "result": "201416"
+          }
+        ],
+        "native_sha256": "8d8573dbe066444231abf5dc9deb401e4d690325aa0f8ef3e7d8a3333985a96a"
+      },
+      "cpp": {
+        "best_mean_ms": 119.8298,
+        "best_min_ms": 119.1691,
+        "runs_per_rep": 17,
+        "compile_ms": 2054.55,
+        "reps": [
+          {
+            "mean_ms": 120.4696,
+            "std_dev_ms": 0.482,
+            "min_ms": 119.5804,
+            "max_ms": 121.3934,
+            "runs": 17,
+            "result": "204696"
+          },
+          {
+            "mean_ms": 119.8298,
+            "std_dev_ms": 0.5688,
+            "min_ms": 119.1691,
+            "max_ms": 121.0073,
+            "runs": 17,
+            "result": "199383"
+          },
+          {
+            "mean_ms": 121.9,
+            "std_dev_ms": 0.8882,
+            "min_ms": 120.2179,
+            "max_ms": 122.9242,
+            "runs": 17,
+            "result": "204754"
+          }
+        ],
+        "native_sha256": "ef051acb3dda47e0a255e0a0208f59c9e82c4d9d1cb243b2c085fd8a5a818f06"
+      },
+      "rust": {
+        "best_mean_ms": 119.5838,
+        "best_min_ms": 119.1037,
+        "runs_per_rep": 17,
+        "compile_ms": 26.56,
+        "reps": [
+          {
+            "mean_ms": 120.5344,
+            "std_dev_ms": 0.8661,
+            "min_ms": 119.1673,
+            "max_ms": 122.187,
+            "runs": 17,
+            "result": "195762"
+          },
+          {
+            "mean_ms": 119.5838,
+            "std_dev_ms": 0.4364,
+            "min_ms": 119.1037,
+            "max_ms": 120.9429,
+            "runs": 17,
+            "result": "202718"
+          },
+          {
+            "mean_ms": 121.3202,
+            "std_dev_ms": 1.7121,
+            "min_ms": 119.4997,
+            "max_ms": 125.0333,
+            "runs": 17,
+            "result": "198595"
+          }
+        ],
+        "native_sha256": "29b879b1a1e32adfb434d63c1227d6f26c320c7450a0bcd613346da53ebc1d84"
+      }
+    },
+    "levenshtein": {
+      "squid": {
+        "best_mean_ms": 45.1066,
+        "best_min_ms": 44.7134,
+        "runs_per_rep": 45,
+        "compile_ms": 31.29,
+        "reps": [
+          {
+            "mean_ms": 47.2417,
+            "std_dev_ms": 2.3652,
+            "min_ms": 44.9726,
+            "max_ms": 55.2197,
+            "runs": 43,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 45.1066,
+            "std_dev_ms": 0.971,
+            "min_ms": 44.7286,
+            "max_ms": 51.5039,
+            "runs": 45,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 45.1899,
+            "std_dev_ms": 0.7886,
+            "min_ms": 44.7134,
+            "max_ms": 49.6456,
+            "runs": 45,
+            "result": "554324"
+          }
+        ],
+        "squidc_ms": 25.12,
+        "aot_ms": 6.17,
+        "wasm_bytes": 7665,
+        "native_sha256": "4be7de93b3877524a420f9f23cc4c7053b5e2d423a716bb9a34c10e4c5d2fadd",
+        "wasm_sha256": "2a40723cf2bafb3eff20d09f02d5c6efdd6570fc325a367a24ccd4a7d63d0283"
+      },
+      "goose": {
+        "best_mean_ms": 46.1383,
+        "best_min_ms": 45.8842,
+        "runs_per_rep": 44,
+        "compile_ms": 422.15,
+        "reps": [
+          {
+            "mean_ms": 46.7685,
+            "std_dev_ms": 1.0774,
+            "min_ms": 45.9778,
+            "max_ms": 50.8272,
+            "runs": 43,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 50.9729,
+            "std_dev_ms": 1.0231,
+            "min_ms": 50.2414,
+            "max_ms": 56.5223,
+            "runs": 40,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 46.1383,
+            "std_dev_ms": 0.2479,
+            "min_ms": 45.8842,
+            "max_ms": 47.0611,
+            "runs": 44,
+            "result": "554324"
+          }
+        ],
+        "native_sha256": "29224e9f47ed9543cb033dfcbc52d3a3fdb226397c14d20adbce3c968271580b"
+      },
+      "c": {
+        "best_mean_ms": 54.1772,
+        "best_min_ms": 53.7782,
+        "runs_per_rep": 37,
+        "compile_ms": 115.69,
+        "reps": [
+          {
+            "mean_ms": 54.1772,
+            "std_dev_ms": 0.2416,
+            "min_ms": 53.7782,
+            "max_ms": 55.4226,
+            "runs": 37,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 54.486,
+            "std_dev_ms": 0.6642,
+            "min_ms": 53.9144,
+            "max_ms": 57.6576,
+            "runs": 37,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 54.3005,
+            "std_dev_ms": 0.2028,
+            "min_ms": 53.998,
+            "max_ms": 54.7803,
+            "runs": 37,
+            "result": "554324"
+          }
+        ],
+        "native_sha256": "a03bcb39ec0aa22c0520889acae9abfaba2b41bcc30275d1367e36091bc0d621"
+      },
+      "cpp": {
+        "best_mean_ms": 51.6123,
+        "best_min_ms": 51.3287,
+        "runs_per_rep": 39,
+        "compile_ms": 2403.67,
+        "reps": [
+          {
+            "mean_ms": 52.2202,
+            "std_dev_ms": 1.1552,
+            "min_ms": 51.4595,
+            "max_ms": 58.0962,
+            "runs": 39,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 51.6453,
+            "std_dev_ms": 0.2473,
+            "min_ms": 51.3287,
+            "max_ms": 52.6148,
+            "runs": 39,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 51.6123,
+            "std_dev_ms": 0.179,
+            "min_ms": 51.3814,
+            "max_ms": 52.4333,
+            "runs": 39,
+            "result": "554324"
+          }
+        ],
+        "native_sha256": "e20a67b224495d6290223fefcfc924aebe11bd7a78c428a73accd65e3eefdd22"
+      },
+      "rust": {
+        "best_mean_ms": 39.9379,
+        "best_min_ms": 39.6057,
+        "runs_per_rep": 51,
+        "compile_ms": 20.48,
+        "reps": [
+          {
+            "mean_ms": 40.3597,
+            "std_dev_ms": 1.1946,
+            "min_ms": 39.6725,
+            "max_ms": 45.094,
+            "runs": 50,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 40.0653,
+            "std_dev_ms": 1.0183,
+            "min_ms": 39.6137,
+            "max_ms": 46.3101,
+            "runs": 50,
+            "result": "554324"
+          },
+          {
+            "mean_ms": 39.9379,
+            "std_dev_ms": 0.7659,
+            "min_ms": 39.6057,
+            "max_ms": 45.2543,
+            "runs": 51,
+            "result": "554324"
+          }
+        ],
+        "native_sha256": "6c8104e7ab1f9536c59890926f6aa3a14660a412afe5d5624fbe6eccd5c1ec04"
+      }
+    },
+    "hello-world": {
+      "squid": {
+        "best_mean_ms": 0.3832,
+        "best_min_ms": 0.3509,
+        "runs_per_rep": 100,
+        "compile_ms": 24.67,
+        "reps": [
+          {
+            "mean_ms": 0.3835,
+            "min_ms": 0.3632,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3856,
+            "min_ms": 0.3509,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3832,
+            "min_ms": 0.3511,
+            "runs": 100
+          }
+        ],
+        "squidc_ms": 21.25,
+        "aot_ms": 3.42,
+        "wasm_bytes": 4869,
+        "native_sha256": "16eff0df90dc612451e8c74819fb6ee3ede1fefe322fc020e48eabfe4fde6cfe",
+        "wasm_sha256": "9c10f3787c616b2530ef366bd53ecddf274c42fba223f967a5bd92f500bb2600"
+      },
+      "goose": {
+        "best_mean_ms": 0.3585,
+        "best_min_ms": 0.3513,
+        "runs_per_rep": 100,
+        "compile_ms": 90.02,
+        "reps": [
+          {
+            "mean_ms": 0.3585,
+            "min_ms": 0.3515,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3597,
+            "min_ms": 0.3513,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3696,
+            "min_ms": 0.3585,
+            "runs": 100
+          }
+        ],
+        "native_sha256": "493dcbf88d1dad4bdef8fe2d7815228d5c6f13e4f755dbb80941eb8229bb1320"
+      },
+      "c": {
+        "best_mean_ms": 0.2947,
+        "best_min_ms": 0.2885,
+        "runs_per_rep": 100,
+        "compile_ms": 30.03,
+        "reps": [
+          {
+            "mean_ms": 0.2947,
+            "min_ms": 0.2901,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.2954,
+            "min_ms": 0.2885,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3142,
+            "min_ms": 0.2971,
+            "runs": 100
+          }
+        ],
+        "native_sha256": "7c81c4e902d47b3e84395b3be9316099438a2b7b975ad599e500a6579242abc1"
+      },
+      "cpp": {
+        "best_mean_ms": 0.6417,
+        "best_min_ms": 0.6307,
+        "runs_per_rep": 100,
+        "compile_ms": 1005.7,
+        "reps": [
+          {
+            "mean_ms": 0.6433,
+            "min_ms": 0.6307,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.6417,
+            "min_ms": 0.6318,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.6462,
+            "min_ms": 0.6327,
+            "runs": 100
+          }
+        ],
+        "native_sha256": "8637c956de51d59f08dce7e2e26fb5a26f21a1289547fafaca50a421c3c28806"
+      },
+      "rust": {
+        "best_mean_ms": 0.3612,
+        "best_min_ms": 0.3538,
+        "runs_per_rep": 100,
+        "compile_ms": 10.68,
+        "reps": [
+          {
+            "mean_ms": 0.3647,
+            "min_ms": 0.3538,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3612,
+            "min_ms": 0.3555,
+            "runs": 100
+          },
+          {
+            "mean_ms": 0.3742,
+            "min_ms": 0.3575,
+            "runs": 100
+          }
+        ],
+        "native_sha256": "8094e80a402ec2403343bfbb4081c2e4ddd01f5186b2ae828fa36ea70c0e43e8"
+      }
+    }
+  }
+}

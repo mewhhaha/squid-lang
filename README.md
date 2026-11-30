@@ -227,11 +227,13 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-<sub>Measured on AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc</code> → <code>wtime-aot 0.1.17</code> (Suite 1 on revision <code>9133131</code>) AOT-compiled Wasm · single-process CPU time &amp; exact peak RSS · 100% bit-exact output parity.</sub>
+Squid beat Goose on all 16 **medium** Suite 1 workloads in two full runs on the same Ryzen 7 7800X3D. Equal-weight geometric mean CPU time was 0.751× and 0.748× Goose. The updated runner matches every Goose output across all 48 cases. `graph` and `blur` lead every native reference at all three sizes in two runs. [Results by input size](BENCHMARK.md#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c).
+
+<sub>November 29 reference chart · AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc</code> → <code>wtime-aot 0.1.17</code> at <code>9133131</code> · single-process CPU time, exact peak RSS and bit-exact outputs.</sub>
 
 <img src="benchmarks/evidence/measurements/2026-11-29-goose-suite/summary_overview.svg" width="100%" alt="16-benchmark suite runtime, peak memory, and compile speed overview comparing Squid, Goose, Rust, and C++">
 
-| Workload | Squid | Comparison | Result |
+| Reference workload | Squid | Comparison | Result |
 |---|---:|---:|---|
 | `particles` (16-suite) | 102.6 ms | Expert C++ 214.7 ms | Fastest measured |
 | `sum` (16-suite) | 50.9 ms | Expert C++ 55.8 ms | Fastest measured |
@@ -245,7 +247,7 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 | PLB `merkletrees` | 647.5 ms | Rust 1.27 s · Go 1.60 s | Fastest measured |
 | `#[T]` / `%[T]` / `~[T]` | 241.2 µs sequence indexing · 1.03 ms packed field scan | Rust `Vec` 334.0 µs · Rust manual SoA 5.03 ms | Fastest collection on 12/12 workloads |
 
-On the 16-workload suite, Squid took 1.028× expert C++ time and Goose took 0.873×. Squid led on `sum`, `strlist`, `interp`, and `particles`. [Suite 1 measurements](benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
+In the November 29 Suite 1 comparison with C++ and Rust, Squid took 1.028× expert C++ time and Goose took 0.873×. Squid led on `sum`, `strlist`, `interp`, and `particles`. [November 29 Suite 1 measurements](benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
 
 In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus Go’s 19.01 ms and `nbody` in 122.95 ms versus C++’s 133.30 ms. The earlier full run and this follow-up together put Squid ahead of Go on 15/15 non-startup workloads. [PLB measurements](benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json).
 

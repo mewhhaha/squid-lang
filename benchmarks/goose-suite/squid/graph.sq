@@ -1,16 +1,10 @@
-// Random directed graph built as CSR (two-pass count-then-fill), then 4 BFS runs.
+// Build CSR adjacency in generation order, then run four breadth-first searches.
 import * as rng from "./rng"
+import * as bytes from "std/bytes"
 
 const BENCH_N: U32 = 1000000 // BENCH_N
 const DEG: U32 = 8
 const SOURCES: U32 = 4
-
-// The CSR builder is the only place that constructs nonempty spans. The BFS
-// queue belongs to one traversal and contains only spans from those rows.
-type Neighbors is opaque = U64
-
-private func bounds ($Neighbors pair): (U32, U32) =>
-  return (pair.to_u32, (pair >> 32u64).to_u32)
 
 func capacity_shift (n: U32): U32 =>
   let shift: U32 = 0
@@ -21,9 +15,9 @@ func capacity_shift (n: U32): U32 =>
     remaining := self >> 1
     shift := self + 1
 
-private func build_csr (vertex_capacity: U32): (#[Neighbors], #[U32]) =>
+private func build_csr (vertex_capacity: U32): (#[U32], #[U32]) =>
   let ne = BENCH_N * DEG
-  let start = @array.fill (BENCH_N + 1) 0
+  let start = @array.fill (vertex_capacity + 1) 0
   let r: U64 = 12345u64
   let n64 = BENCH_N.to_u64
   for _ in 0 .. ne:
@@ -31,34 +25,36 @@ private func build_csr (vertex_capacity: U32): (#[Neighbors], #[U32]) =>
     let u = (r % n64).to_u32
     start[u + 1] := self + 1
 
-  for v in 0 .. BENCH_N:
-    start[v + 1] := self + start[v]
+  // Convert counts to starting cursors at index vertex + 1. After
+  // filling the edges, those cursors are the final right boundaries.
+  let prefix: U32 = 0
+  for v in 1 .. BENCH_N + 1:
+    let count = start[v]
+    start[v] := prefix
+    prefix := self + count
 
-  let cursor = copy start
   let edges = @array.fill ne 0
-  // Replay the seed instead of storing two arrays of temporary endpoints.
   r := 12345u64
   for _ in 0 .. ne:
     r := rng.xs_next self
     let s = (r % n64).to_u32
-    let pos = cursor[s]
+    let pos = start[s + 1]
     edges[pos] := ((r >> 24u64) % n64).to_u32
-    cursor[s] := pos + 1
+    start[s + 1] := pos + 1
 
-  let rows = @array.fill vertex_capacity ($Neighbors 0u64)
-  for v in 0 .. BENCH_N:
-    rows[v] := $Neighbors (start[v].to_u64 | (start[v + 1].to_u64 << 32u64))
-  return (rows, edges)
+  return (start, edges)
 
 io bench (): #[U32] =>
-  // All stored vertices come from a remainder by BENCH_N or the initial zero.
-  // A power-of-two backing length makes the mask an in-bounds index and leaves
-  // every valid vertex unchanged, including values carried through the queue.
+  // Every stored vertex is below BENCH_N. Pad the vertex-indexed arrays
+  // so their bounds follow directly from the mask.
   let vertex_capacity: U32 = 1 << (capacity_shift BENCH_N)
   let vertex_mask = vertex_capacity - 1
-  let (rows, edges) = build_csr vertex_capacity
+  let (starts, edges) = build_csr vertex_capacity
   let seen = @array.fill vertex_capacity 0u8
-  let q = @array.fill vertex_capacity ($Neighbors 0u64)
+  let nwords = if vertex_capacity < 32 then 1 else vertex_capacity >> 5
+  // Each half is a bitset for one BFS level. Reading its set bits in
+  // order keeps CSR rows in memory order even when discovery was random.
+  let frontier = @array.fill (2 * nwords) 0
   let total: I64 = 0
   let seed: U64 = 999
   for pass in 0 .. SOURCES:
@@ -66,33 +62,38 @@ io bench (): #[U32] =>
     let stamp = (pass + 1).to_u8
     let src = rng.xs_mod seed BENCH_N
     seen[src & vertex_mask] := stamp
-    q[0] := rows[src & vertex_mask]
-    let qlen: U32 = 1
-    let qh: U32 = 0
-    let depth: I64 = 0i64
-    let level_end: U32 = 1
-    let pass_sum: I64 = 0i64
+    let base: U32 = 0
+    frontier[src >> 5] := 1 << (src & 31)
+    let count: U32 = 1
+    let depth: I64 = 0
     for ever:
-      if qh >= qlen:
+      if count == 0:
         break
-      let span = q[qh & vertex_mask]
-      qh := self + 1
-      pass_sum := self + depth
-      let (lo, hi) = bounds span
-      for k in lo .. hi:
-        let w = edges[k] & vertex_mask
-        if seen[w] != stamp:
-          seen[w] := stamp
-          q[qlen & vertex_mask] := rows[w]
-          qlen := self + 1
-      // Only discovered vertices append a span, and the stamp admits each
-      // vertex once. Both queue cursors fit the padded vertex extent.
-      // The queue is FIFO. At the end of a level, every appended vertex is
-      // exactly one edge farther away. The stamp distinguishes the four passes.
-      if qh == level_end:
-        level_end := qlen
-        depth := self + 1i64
-    total := self + pass_sum
+      total := self + depth * count.to_i64
+      let next_base = base ^ nwords
+      let next_count: U32 = 0
+      for word in 0 .. nwords:
+        let slot = base | word
+        let bits = frontier[slot]
+        if bits != 0:
+          frontier[slot] := 0
+          for ever:
+            if bits == 0:
+              break
+            let u = (word << 5) + bytes.first_mask_bit bits
+            bits := self & (self - 1)
+            let vertex = u & vertex_mask
+            let lo = starts[vertex]
+            let hi = starts[vertex + 1]
+            for k in lo .. hi:
+              let w = edges[k] & vertex_mask
+              if seen[w] != stamp:
+                seen[w] := stamp
+                frontier[next_base | (w >> 5)] := self | (1 << (w & 31))
+                next_count := self + 1
+      depth := self + 1i64
+      base := next_base
+      count := next_count
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self (BENCH_N + BENCH_N * DEG)

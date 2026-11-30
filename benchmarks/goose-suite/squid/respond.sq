@@ -67,9 +67,47 @@ func write_item (item: own #[U8]) -> (seed: U64) -> (qty: U32) -> (price: U32): 
   item[at + 3] := '}'
   return (item, at + 4)
 
-func fnv_buf (buf: #[U8]): U64 =>
-  let h: U64 = rng.FNV_OFFSET
-  for i in 0 .. buf.length:
+// FNV prime powers modulo 2^64, indexed by the fragment byte length.
+const FNV_POW_6: U64 = 0xdc966432edf1c639u64
+const FNV_POW_8: U64 = 0x1efac7090aef4a21u64
+const FNV_POW_9: U64 = 0x936a555d949af613u64
+const FNV_POW_10: U64 = 0x18a5210383502249u64
+
+const HASH_ID: U32 = 0
+const HASH_USER: U32 = 256
+const HASH_ITEMS: U32 = 512
+const HASH_TOTAL: U32 = 768
+const HASH_SKU: U32 = 1024
+const HASH_QTY: U32 = 1280
+const HASH_PRICE: U32 = 1536
+
+// The low byte of FNV evolves independently. A fixed fragment's effect
+// on the remaining bits is one multiplication and a low-byte correction.
+func fragment_offsets (table: own #[U64]) -> (base: U32) -> (fragment: #[U8]) -> (factor: U64): #[U64] =>
+  for initial in 0 .. 256:
+    let h = initial.to_u64
+    for byte in fragment:
+      h := rng.fnv_step self byte
+    table[base + initial] := h - initial.to_u64 * factor
+  return table
+
+const FIXED_DELTAS: #[U64] = do:
+  let table: #[U64] = @array.fill (7 * 256) 0u64
+  table := fragment_offsets self HASH_ID K_ID FNV_POW_6
+  table := fragment_offsets self HASH_USER K_USER FNV_POW_8
+  table := fragment_offsets self HASH_ITEMS K_ITEMS FNV_POW_10
+  table := fragment_offsets self HASH_TOTAL K_TOTAL FNV_POW_10
+  table := fragment_offsets self HASH_SKU b"{\"sku\":\"" FNV_POW_8
+  table := fragment_offsets self HASH_QTY b"\",\"qty\":" FNV_POW_8
+  table := fragment_offsets self HASH_PRICE b",\"price\":" FNV_POW_9
+  break table
+
+func fnv_fixed (h: U64) -> (base: U32) -> (factor: U64): U64 =>
+  return h * factor + FIXED_DELTAS[base + (h.to_u32 & 255)]
+
+func fnv_span (buf: #[U8]) -> (start: U32) -> (stop: U32) -> (state: U64): U64 =>
+  let h = state
+  for i in start .. stop:
     h := rng.fnv_step self buf[i]
   return h
 
@@ -79,9 +117,15 @@ func handle (buf: own #[U8]) -> (item: own #[U8]) -> (seed: U64): (#[U8], #[U8],
   buf := Array.truncate self 0
   buf := Array.extend self K_ID
   buf := bytes.append_u32 (((r0 >> 4u64) % 1000000u64).to_u32) self
+  let hash = fnv_fixed rng.FNV_OFFSET HASH_ID FNV_POW_6
+  hash := fnv_span buf K_ID.length buf.length self
   buf := Array.extend self K_USER
+  hash := fnv_fixed self HASH_USER FNV_POW_8
+  let name_start = buf.length
   buf := emit_name self (r0 >> 8u64)
+  hash := fnv_span buf name_start buf.length self
   buf := Array.extend self K_ITEMS
+  hash := fnv_fixed self HASH_ITEMS FNV_POW_10
 
   let total: U32 = 0
   let r = r0 >> 16u64
@@ -89,18 +133,29 @@ func handle (buf: own #[U8]) -> (item: own #[U8]) -> (seed: U64): (#[U8], #[U8],
     r := rng.xs_next self
     if i > 0:
       buf := self.push ','
+      hash := rng.fnv_step self ','
     let qty = 1 + ((r >> 8u64) % 5u64).to_u32
     let price = 100 + ((r >> 16u64) % 99900u64).to_u32
     let (next_item, item_len) = write_item item r qty price
     item := next_item
+    // The item layout is prefix, six SKU bytes, quantity key, one
+    // quantity digit, price key, then the price and closing brace.
+    hash := fnv_fixed self HASH_SKU FNV_POW_8
+    hash := fnv_span item 8 14 self
+    hash := fnv_fixed self HASH_QTY FNV_POW_8
+    hash := rng.fnv_step self item[22]
+    hash := fnv_fixed self HASH_PRICE FNV_POW_9
+    hash := fnv_span item 32 item_len self
     buf := Array.extend_view self item[0 .. item_len]
     total := self + qty * price
 
   buf := Array.extend self K_TOTAL
+  hash := fnv_fixed self HASH_TOTAL FNV_POW_10
+  let total_start = buf.length
   buf := bytes.append_u32 total self
   buf := self.push '}'
 
-  let hash = fnv_buf buf
+  hash := fnv_span buf total_start buf.length self
   let len = buf.length
   return (buf, item, hash, len)
 

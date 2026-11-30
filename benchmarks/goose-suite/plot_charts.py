@@ -57,12 +57,14 @@ BENCH_ORDER = [
 SHORT_LABELS = {
     # Squid
     "squid grow array": "Squid",
+    "squid flat chunks": "Squid",
     "squid array+reserve, indices": "Squid",
     "squid packed bytes + offsets": "Squid",
     "squid packed records + text pool": "Squid",
     "squid arena + indices": "Squid",
     "squid arena + tag dispatch": "Squid",
     "squid CSR two-pass": "Squid",
+    "squid CSR with bitset frontiers": "Squid",
     "squid packed bytes + open addressing": "Squid",
     "squid AoS, per component": "Squid",
     "squid SoA, 4-wide SIMD": "Squid (SIMD)",
@@ -75,6 +77,7 @@ SHORT_LABELS = {
     "squid sliding 3-col": "Squid",
     "squid sliding 3-col, #[U8]": "Squid",
     "squid 16-wide U8x16 SIMD": "Squid (SIMD)",
+    "squid tiled SIMD stencil": "Squid (SIMD)",
     # Goose
     "goose grow-only array": "Goose",
     "goose array, typed references": "Goose",

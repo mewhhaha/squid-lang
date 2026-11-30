@@ -1,0 +1,56 @@
+{
+  "3": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 144,
+    "sha256": "9675d6d4f7189cc33b97ce20aca83a890c31dcc5b99a6dcffa36c985957e8519"
+  },
+  "4": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 256,
+    "sha256": "2ea186b8d0a6af114d047acd9f8c63c64e92805ed13e9d87496a71dfe97ec846"
+  },
+  "17": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 4624,
+    "sha256": "35baf363c17d14950ba6a461b98ccccd8587a3ff5989c31a757052b611fb8f76"
+  },
+  "18": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 5184,
+    "sha256": "d76b537db0f300cf50b24f60e45c09699c3e903813ad3f7e25d612eb3e006ca0"
+  },
+  "19": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 5776,
+    "sha256": "b87fc8db3fea7168b5ee270c98f4556b9275723743cd1c1d21e8e266361d715a"
+  },
+  "33": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 17424,
+    "sha256": "b916d53ac91d9b1c71f3fc46b922f28cd8859526de0c0931b2bf7364890eaa2f"
+  },
+  "35": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 19600,
+    "sha256": "b17ef7b0b38c6342a116bb8a5a4e9bbe438a6afd4dffbf0330f4cef9073857e5"
+  },
+  "68": {
+    "passes": 16,
+    "all_pixels": true,
+    "lines": 73984,
+    "sha256": "65a8bce8f1d312e9db986c305aeedec9f7e3c4d07e435449dc180bedd3066342"
+  },
+  "2048": {
+    "passes": 16,
+    "all_pixels": false,
+    "lines": 16,
+    "sha256": "f8e190c1366bb1b229a77dccd5a99172f9c18a2749087109339e366df453d1dd"
+  }
+}

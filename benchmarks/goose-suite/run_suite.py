@@ -44,6 +44,16 @@ OUT_JSON_DEFAULT = ROOT / "benchmarks/evidence/measurements/2026-11-27-goose-sui
 STACK_RESERVE = "GS_STACK_RESERVE=2147483648ull"
 SIZE_NAMES = ["small", "medium", "large"]
 
+# These large workloads retain more data than fits in the default regions.
+LARGE_SQUID_STORAGE = {
+    "sum": ("--stack-mb", "512"),
+    "push": ("--stack-mb", "256"),
+    "records": ("--stack-mb", "320"),
+    "interp": ("--stack-mb", "256"),
+    "words": ("--stack-mb", "320", "--heap-mb", "256"),
+    "scene": ("--stack-mb", "160"),
+}
+
 GOOSE_N_RE = re.compile(r"^(\s*let\s+\w+\s*=\s*)(\d+)(\s*;.*//\s*BENCH_N.*)$")
 RUST_N_RE = re.compile(r"^(\s*const\s+\w+\s*:\s*\w+\s*=\s*)(\d+)(\s*;.*//\s*BENCH_N.*)$")
 SQUID_N_RE = re.compile(r"^(\s*const\s+BENCH_N\s*:\s*U32\s*=\s*)(\d+)(\s*//\s*BENCH_N.*)$")
@@ -54,7 +64,7 @@ BENCHMARKS = [
         what="Build a flat 32-bit array, then scan it 8 times.",
         param="N",
         sizes=[1_000_000, 16_000_000, 128_000_000],
-        squid=[dict(label="squid grow array", file="sum.sq")],
+        squid=[dict(label="squid flat chunks", file="sum.sq")],
         goose=[dict(label="goose grow-only array", file="sum.goose")],
         cpp=[
             dict(label="cpp vector", file="sum.cpp", variant=0, tier="idiomatic"),
@@ -67,7 +77,7 @@ BENCHMARKS = [
         what="Push N records while keeping links/indices to every 64th one.",
         param="N",
         sizes=[1_000_000, 16_000_000, 64_000_000],
-        squid=[dict(label="squid array+reserve, indices", file="push.sq")],
+        squid=[dict(label="squid packed records + indices", file="push.sq")],
         goose=[dict(label="goose array, typed references", file="push.goose")],
         cpp=[
             dict(label="cpp vector, indices", file="push.cpp", variant=0, tier="idiomatic"),
@@ -96,7 +106,7 @@ BENCHMARKS = [
         what="Build a log of N variant records, aggregate 4 times.",
         param="N",
         sizes=[500_000, 4_000_000, 16_000_000],
-        squid=[dict(label="squid packed records + text pool", file="records.sq")],
+        squid=[dict(label="squid dense variant arrays + replay index", file="records.sq")],
         goose=[dict(label="goose variable enum", file="records_var.goose")],
         cpp=[
             dict(label="cpp variant + string", file="records.cpp", variant=1, tier="idiomatic"),
@@ -109,7 +119,7 @@ BENCHMARKS = [
         what="Build a complete binary tree of depth D, sum it 8 times.",
         param="depth",
         sizes=[16, 20, 24],
-        squid=[dict(label="squid arena + indices", file="tree.sq")],
+        squid=[dict(label="squid compact postorder tree", file="tree.sq")],
         goose=[dict(label="goose pool + typed relative refs", file="tree.goose")],
         cpp=[
             dict(label="cpp unique_ptr", file="tree.cpp", variant=0, tier="idiomatic"),
@@ -141,7 +151,7 @@ BENCHMARKS = [
         what="Build CSR adjacency for V vertices / 8V edges, BFS from 4 sources.",
         param="V",
         sizes=[100_000, 500_000, 2_000_000],
-        squid=[dict(label="squid CSR with span queue", file="graph.sq")],
+        squid=[dict(label="squid CSR with bitset frontiers", file="graph.sq")],
         goose=[dict(label="goose CSR two-pass", file="graph_csr.goose")],
         cpp=[
             dict(label="cpp vector<vector>", file="graph.cpp", variant=0, tier="idiomatic"),
@@ -202,7 +212,7 @@ BENCHMARKS = [
         what="LRU cache of capacity N/8 under N skewed lookups & invalidations.",
         param="N",
         sizes=[2_000_000, 8_000_000, 32_000_000],
-        squid=[dict(label="squid packed table + recency ring", file="lru.sq")],
+        squid=[dict(label="squid dense keys + recency ring", file="lru.sq")],
         goose=[dict(label="goose reusable pool + pool-relative refs", file="lru.goose")],
         cpp=[
             dict(label="cpp list + unordered_map", file="lru.cpp", variant=0, tier="idiomatic"),
@@ -218,7 +228,7 @@ BENCHMARKS = [
         what="Build a depth-D scene graph, animate & update transforms for 16 frames.",
         param="depth",
         sizes=[12, 14, 16],
-        squid=[dict(label="squid arena + inline transforms", file="scene.sq")],
+        squid=[dict(label="squid parent-ordered transform arena", file="scene.sq")],
         goose=[dict(label="goose pool + inline child refs", file="scene.goose")],
         cpp=[
             dict(label="cpp unique_ptr children", file="scene.cpp", variant=0, tier="idiomatic"),
@@ -250,7 +260,7 @@ BENCHMARKS = [
         what="Benchmarks Game binary-trees: build, check & discard trees up to depth D.",
         param="depth",
         sizes=[15, 17, 19],
-        squid=[dict(label="squid arena per tree", file="bintrees.sq")],
+        squid=[dict(label="squid exact postorder arena per tree", file="bintrees.sq")],
         goose=[dict(label="goose local pool per tree", file="bintrees.goose")],
         cpp=[
             dict(label="cpp new/delete", file="bintrees.cpp", variant=0, tier="idiomatic"),
@@ -285,7 +295,7 @@ BENCHMARKS = [
         what="16 passes of a 3x3 blur over a WxW 8-bit image.",
         param="W",
         sizes=[1024, 2048, 8192],
-        squid=[dict(label="squid 16-wide U8x16 SIMD", file="blur.sq")],
+        squid=[dict(label="squid tiled SIMD stencil", file="blur.sq")],
         goose=[dict(label="goose flat indexing", file="blur.goose")],
         cpp=[
             dict(label="cpp flat indexing", file="blur.cpp", variant=0, tier="idiomatic"),
@@ -433,6 +443,7 @@ def build_squid(
     n: int,
     tag: str,
     wasm3: bool = False,
+    storage_flags: tuple[str, ...] = (),
 ) -> dict:
     bdir = work_dir / "squid"
     bdir.mkdir(parents=True, exist_ok=True)
@@ -452,6 +463,7 @@ def build_squid(
         str(PRELUDE_PATH),
         "--std-root",
         str(STD_ROOT),
+        *storage_flags,
     ]
     if wasm3:
         cmd.append("--wasm3")
@@ -654,7 +666,12 @@ def main() -> None:
                     if not bsrc.exists():
                         print(f"  [SKIP] {label:38s} (missing {it['file']})", flush=True)
                         continue
-                    built = build_squid(SQUIDC_DEFAULT, wtime_aot, WORK_DIR, it["file"], n, slug, wasm3=args.wasm3)
+                    storage_flags = LARGE_SQUID_STORAGE.get(bname, ()) if sname == "large" else ()
+                    sentry["squid_storage_flags"] = storage_flags
+                    built = build_squid(
+                        SQUIDC_DEFAULT, wtime_aot, WORK_DIR, it["file"], n, slug,
+                        wasm3=args.wasm3, storage_flags=storage_flags,
+                    )
                     argv = [str(squid_runner), str(built["so"])] if built["ok"] else []
                 elif kind == "goose":
                     built = build_goose(GOOSE_EXE_DEFAULT, WORK_DIR, it["file"], n, slug)

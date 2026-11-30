@@ -1,0 +1,20 @@
+{
+  "raw_expressions_and_decoded_ast_rows": 2048,
+  "handcrafted_cases": [
+    "",
+    "2 *",
+    "(1 + (2 / 0)",
+    "1 + (8 / 0))",
+    "1 + 2#",
+    "2 / (1-1)",
+    "+7",
+    "- -42",
+    "99*38+",
+    "1/0#",
+    "-(-1/(3-3))",
+    "4294967296",
+    "123abc"
+  ],
+  "copied_values": 306173,
+  "stdout_sha256": "8aae9d7d166c87b2578102eebee0c6efab2405c50831bfa1f18b4ffd20d318b0"
+}

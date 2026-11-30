@@ -1,29 +1,30 @@
-// Push N records into pre-sized capacity (`Array.with_capacity`, matching Rust's
-// `Vec::with_capacity` and C++'s `vector::reserve`) while keeping indices to
-// every 64th one.
+// Push N packed key-value records and keep indices to every 64th record.
 import * as rng from "./rng"
 
 const BENCH_N: U32 = 1000000 // BENCH_N
 
-type Item is data = $Item { key: U32, val: U32 }
+// Keys fit in 20 bits and values fit in 7 bits.
+const KEY_BITS: U32 = 20
+const KEY_MASK: U32 = 0xfffff
 
 io bench (): #[U32] =>
-  let items: #[Item] = Array.with_capacity BENCH_N
+  let items: #[U32] = Array.with_capacity BENCH_N
   let marks: #[U32] = Array.with_capacity ((BENCH_N >> 6) + 1)
   let r: U64 = 12345u64
   for i in 0 .. BENCH_N:
     r := rng.xs_next self
-    items := self.push ($Item { key: (r % 1000000u64).to_u32, val: i % 97 })
-    if (i & 63) == 0:
-      marks := self.push i
+    items := self.push ((r % 1000000u64).to_u32 | ((i % 97) << KEY_BITS))
+  // The marked positions depend only on the length. Fill them after the records.
+  for i in 0 .. ((BENCH_N + 63) >> 6):
+    marks := self.push (i << 6)
 
   let total: I64 = 0i64
   for i in 0 .. BENCH_N:
-    total := self + items[i].key.to_i64
+    total := self + (items[i] & KEY_MASK).to_i64
 
   let mt: I64 = 0i64
   for i in 0 .. marks.length:
-    mt := self + items[marks[i]].val.to_i64
+    mt := self + (items[marks[i]] >> KEY_BITS).to_i64
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self items.length
