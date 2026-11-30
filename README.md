@@ -22,6 +22,8 @@
 
 <sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot 0.1.17</code> AOT-compiled Wasm · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
 
+Squid 0.8.0 compiled all 326 Gdev modules from scratch in a **607 ms** median, down from **901 ms** with 0.7.0 on the Ryzen 7 7800X3D. An opt-in Zen 4 profile-guided build reached **471 ms** in paired runs. [Gdev compile measurements](benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
+
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
 type Action is data = $Add U32 | $Clear
