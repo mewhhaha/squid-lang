@@ -1,7 +1,6 @@
 // Many small arithmetic parses with real error paths (EOF, PAREN, TOKEN, DIV0),
-// a fresh stack-backed AST pool per input, and postorder evaluation.
+// postorder evaluation in a compact AST arena reused across inputs.
 import * as rng from "./rng"
-import * as bytes from "std/bytes"
 
 const BENCH_N: U32 = 250000 // BENCH_N
 
@@ -10,7 +9,13 @@ const E_PAREN: U32 = 2
 const E_TOKEN: U32 = 3
 const E_DIV0: U32 = 4
 
-type Expr is data = $Expr { tag: U32, a: U32, b: U32, op: U8, value: U64, error: U32 }
+// The low 32 bits hold the literal or left child, then 20 bits hold the
+// right child. The upper bits encode kind, operator and division by zero.
+const NEG_SHAPE: U64 = 0x0010000000000000u64
+const GROUP_SHAPE: U64 = 0x0020000000000000u64
+const BIN_SHAPE: U64 = 0x0030000000000000u64
+const DIV_ZERO: U64 = 0x8000000000000000u64
+type Expr is data = $Expr { shape: U64, value: U64 }
 type RunRes is data = $RunRes { val: U64, err: U32, nodes: U32 }
 
 func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8], U32, U64) =>
@@ -19,20 +24,19 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
   if d == 0 or k == 0:
     let v = 1 + ((s >> 8u64) % 99u64).to_u32
     if v >= 10:
-      let (t1, l1) = bytes.write_byte_at text tlen (48 + v / 10).to_u8
-      text := t1
-      tlen := l1
-    let (t2, l2) = bytes.write_byte_at text tlen (48 + v % 10).to_u8
-    return (t2, l2, s)
+      text[tlen] := (48 + v / 10).to_u8
+      tlen := self + 1
+    text[tlen] := (48 + v % 10).to_u8
+    return (text, tlen + 1, s)
   case k of
     1 => do:
-      let (t1, l1) = bytes.write_byte_at text tlen '-'
-      return gen_expr t1 l1 (d - 1) s
+      text[tlen] := '-'
+      return gen_expr text (tlen + 1) (d - 1) s
     2 => do:
-      let (t1, l1) = bytes.write_byte_at text tlen '('
-      let (t2, l2, s2) = gen_expr t1 l1 (d - 1) s
-      let (t3, l3) = bytes.write_byte_at t2 l2 ')'
-      return (t3, l3, s2)
+      text[tlen] := '('
+      let (group, stop, next_seed) = gen_expr text (tlen + 1) (d - 1) s
+      group[stop] := ')'
+      return (group, stop + 1, next_seed)
     _ => do:
       let (t1, l1, s1) = gen_expr text tlen (d - 1) s
       let op = ((s1 >> 16u64) & 3u64).to_u32
@@ -42,10 +46,10 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
           1 => '-'
           2 => '*'
           _ => '/'
-      let (t2, l2) = bytes.write_byte_at t1 l1 ' '
-      let (t3, l3) = bytes.write_byte_at t2 l2 op_ch
-      let (t4, l4) = bytes.write_byte_at t3 l3 ' '
-      return gen_expr t4 l4 (d - 1) (rng.xs_next s1)
+      t1[l1] := ' '
+      t1[l1 + 1] := op_ch
+      t1[l1 + 2] := ' '
+      return gen_expr t1 (l1 + 3) (d - 1) (rng.xs_next s1)
 
 func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64): (#[U8], U32) =>
   let (t0, tlen, seed) = gen_expr text 0 init_depth init_seed
@@ -71,12 +75,11 @@ func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64):
     2 => do:
       tlen := self / 2
     3 => do:
-      let (t1, l1) = bytes.write_byte_at text tlen ' '
-      let (t2, l2) = bytes.write_byte_at t1 l1 '/'
-      let (t3, l3) = bytes.write_byte_at t2 l2 ' '
-      let (t4, l4) = bytes.write_byte_at t3 l3 '0'
-      text := t4
-      tlen := l4
+      text[tlen] := ' '
+      text[tlen + 1] := '/'
+      text[tlen + 2] := ' '
+      text[tlen + 3] := '0'
+      tlen := self + 4
     _ => do:
       tlen := self
   return (text, tlen)
@@ -91,21 +94,30 @@ func skip (text: #[U8]) -> (tlen: U32) -> (pos: U32): U32 =>
     p := self + 1
   return p
 
-func bin_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
+func product_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
   let left = pool[l]
   let right = pool[r]
-  let err = if left.error != 0 then left.error else right.error
-  if err != 0:
-    return $Expr { tag: 3, a: l, b: r, op, value: 0u64, error: err }
+  let shape = BIN_SHAPE | l.to_u64 | (r.to_u64 << 32u64) | (op.to_u64 << 54u64)
+  if ((left.shape | right.shape) & DIV_ZERO) != 0u64:
+    return $Expr { shape: shape | DIV_ZERO, value: 0u64 }
   let a = left.value
   let b = right.value
-  let result =
-    case op of
-      '+' => $Expr { tag: 3, a: l, b: r, op, value: a + b, error: 0 }
-      '-' => $Expr { tag: 3, a: l, b: r, op, value: a - b, error: 0 }
-      '*' => $Expr { tag: 3, a: l, b: r, op, value: a * b, error: 0 }
-      _ => if b == 0u64 then $Expr { tag: 3, a: l, b: r, op, value: 0u64, error: E_DIV0 } else $Expr { tag: 3, a: l, b: r, op, value: a / b, error: 0 }
-  return result
+  if op == '*':
+    return $Expr { shape, value: a * b }
+  if b == 0u64:
+    return $Expr { shape: shape | DIV_ZERO, value: 0u64 }
+  return $Expr { shape, value: a / b }
+
+func sum_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
+  let left = pool[l]
+  let right = pool[r]
+  let shape = BIN_SHAPE | l.to_u64 | (r.to_u64 << 32u64) | (op.to_u64 << 54u64)
+  if ((left.shape | right.shape) & DIV_ZERO) != 0u64:
+    return $Expr { shape: shape | DIV_ZERO, value: 0u64 }
+  let a = left.value
+  let b = right.value
+  let value = if op == '+' then a + b else a - b
+  return $Expr { shape, value }
 
 func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
   let p = skip text tlen pos
@@ -125,7 +137,7 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
       else:
         break
     let idx = pool.length
-    pool := self.push ($Expr { tag: 0, a: v, b: 0, op: 0u8, value: v.to_u64, error: 0 })
+    pool := self.push ($Expr { shape: v.to_u64, value: v.to_u64 })
     return (pool, p, idx, 0)
   if c == '-':
     let (pool1, p1, inner, err) = parse_factor text tlen pool (p + 1)
@@ -133,8 +145,9 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
       return (pool1, p1, 0, err)
     let idx = pool1.length
     let operand = pool1[inner]
-    let value = if operand.error == 0 then 0u64 - operand.value else 0u64
-    let pool2 = pool1.push ($Expr { tag: 1, a: inner, b: 0, op: 0u8, value, error: operand.error })
+    let error = operand.shape & DIV_ZERO
+    let value = if error == 0u64 then 0u64 - operand.value else 0u64
+    let pool2 = pool1.push ($Expr { shape: NEG_SHAPE | inner.to_u64 | error, value })
     return (pool2, p1, idx, 0)
   if c == '(':
     let (pool1, p1, inner, err) = parse_expr text tlen pool (p + 1)
@@ -143,7 +156,7 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
     let p2 = skip text tlen p1
     if p2 >= tlen or text[p2] != ')':
       return (pool1, p2, 0, E_PAREN)
-    let pool2 = pool1.push ($Expr { tag: 2, a: inner, b: 0, op: 0u8, value: 0u64, error: 0 })
+    let pool2 = pool1.push ($Expr { shape: GROUP_SHAPE | inner.to_u64, value: 0u64 })
     // Keep the grouping node in the arena. Its value is the child's value.
     return (pool2, p2 + 1, inner, 0)
   return (pool, p, 0, E_TOKEN)
@@ -166,7 +179,7 @@ func parse_term (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32
     if err1 != 0:
       return (p1, pos1, 0, err1)
     let idx = p1.length
-    let node = bin_node p1 op lhs rhs
+    let node = product_node p1 op lhs rhs
     pool := p1.push node
     lhs := idx
     cur_pos := pos1
@@ -190,28 +203,31 @@ func parse_expr (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32
     if err1 != 0:
       return (p1, pos1, 0, err1)
     let idx = p1.length
-    let node = bin_node p1 op lhs rhs
+    let node = sum_node p1 op lhs rhs
     pool := p1.push node
     lhs := idx
     cur_pos := pos1
   return (pool, cur_pos, lhs, 0)
 
-func run_one (text: #[U8]) -> (tlen: U32): RunRes =>
-  let pool: #[Expr] = Array.with_capacity 64
+func run_one (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]): (#[Expr], RunRes) =>
+  pool := self.truncate 0
   let (p, pos, root, err) = parse_expr text tlen pool 0
   let nodes = p.length
   if err != 0:
-    return $RunRes { val: 0u64, err, nodes }
+    return (p, $RunRes { val: 0u64, err, nodes })
   let end_pos = skip text tlen pos
   if end_pos != tlen:
-    return $RunRes { val: 0u64, err: E_TOKEN, nodes }
+    return (p, $RunRes { val: 0u64, err: E_TOKEN, nodes })
   let ev = p[root]
-  return $RunRes { val: ev.value, err: ev.error, nodes }
+  let err = if (ev.shape & DIV_ZERO) == 0u64 then 0 else E_DIV0
+  return (p, $RunRes { val: ev.value, err, nodes })
 
 io bench (): #[U32] =>
   let seed: U64 = 12345u64
   // At depth six the longest expression has 317 bytes. Corruption can add four.
   let text: #[U8] = @array.fill 321 0u8
+
+  let pool: #[Expr] = Array.with_capacity 64
 
   let ok: U32 = 0
   let e_eof: U32 = 0
@@ -228,7 +244,9 @@ io bench (): #[U32] =>
     let (t1, tlen) = gen_and_corrupt text depth (seed >> 8u64)
     text := t1
     chars := self + tlen.to_i64
-    let $RunRes { val, err, nodes: nn } = run_one text tlen
+    let (arena, result) = run_one text tlen pool
+    pool := arena
+    let $RunRes { val, err, nodes: nn } = result
     nodes := self + nn.to_i64
     case err of
       0 => do:

@@ -31,19 +31,22 @@ private func build_csr (vertex_capacity: U32): (#[Neighbors], #[U32]) =>
     let u = (r % n64).to_u32
     start[u + 1] := self + 1
 
-  for v in 0 .. BENCH_N:
-    start[v + 1] := self + start[v]
+  // Convert counts to starting cursors at index vertex + 1. After
+  // filling the edges, those cursors are the final right boundaries.
+  let prefix: U32 = 0
+  for v in 1 .. BENCH_N + 1:
+    let count = start[v]
+    start[v] := prefix
+    prefix := self + count
 
-  let cursor = copy start
   let edges = @array.fill ne 0
-  // Replay the seed instead of storing two arrays of temporary endpoints.
   r := 12345u64
   for _ in 0 .. ne:
     r := rng.xs_next self
     let s = (r % n64).to_u32
-    let pos = cursor[s]
+    let pos = start[s + 1]
     edges[pos] := ((r >> 24u64) % n64).to_u32
-    cursor[s] := pos + 1
+    start[s + 1] := pos + 1
 
   let rows = @array.fill vertex_capacity ($Neighbors 0u64)
   for v in 0 .. BENCH_N:
