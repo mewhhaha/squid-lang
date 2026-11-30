@@ -4,7 +4,7 @@
 const arena_revision = 0
 io revision (): U32 => arena_revision
 
-const prepare = func (bytes: own Array U32) -> (size: U32): Array U32 => return do:
+func prepare (bytes: own Array U32) -> (size: U32): Array U32 =>
   for index in 0 .. size:
     bytes[index] := 0
   let rng_last = 42
@@ -13,7 +13,7 @@ const prepare = func (bytes: own Array U32) -> (size: U32): Array U32 => return 
     bytes[index] := rng_last * 256 / 139968
   return bytes
 
-const crc32 = func (bytes: Array U32) -> (size: U32): U32 => return do:
+func crc32 (bytes: Array U32) -> (size: U32): U32 =>
   let crc = 0xFFFFFFFF
   for index in 0 .. size:
     crc := self ^ bytes[index]

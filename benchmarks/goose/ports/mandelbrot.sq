@@ -5,11 +5,11 @@
 const arena_revision = 0
 io revision (): U32 => arena_revision
 
-const append_byte = func (image: own Array U32) -> (size: U32) -> (value: U32): (Array U32, U32) => return do:
+func append_byte (image: own Array U32) -> (size: U32) -> (value: U32): (Array U32, U32) =>
   image[size] := value
   return (image, size + 1)
 
-const append_dimension = func (image: own Array U32) -> (size: U32) -> (value: U32): (Array U32, U32) => return do:
+func append_dimension (image: own Array U32) -> (size: U32) -> (value: U32): (Array U32, U32) =>
   let digits: Array U32 = @array.fill 20 0
   let length = 0
   let remaining = value
@@ -28,7 +28,7 @@ const append_dimension = func (image: own Array U32) -> (size: U32) -> (value: U
     state := { image: next_image, result_size: next_size }
   return (state.image, state.result_size)
 
-const run = func (image: own Array U32) -> (size: U32) -> (w: U32) -> (h: U32): (Array U32, U32) => return do:
+func run (image: own Array U32) -> (size: U32) -> (w: U32) -> (h: U32): (Array U32, U32) =>
   let (image, result_size) = append_byte image size 80
   let (image, result_size) = append_byte image result_size 52
   let (image, result_size) = append_byte image result_size 10

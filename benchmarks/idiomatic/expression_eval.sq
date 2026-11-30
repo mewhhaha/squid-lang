@@ -1,11 +1,11 @@
 type Expr is data = $Value U32 | $Add (Expr, Expr) | $Multiply (Expr, Expr)
-const make_expr = func (depth: U32) -> (seed: U32) : Expr => return do:
+func make_expr (depth: U32) -> (seed: U32) : Expr =>
   if depth == 0:
-    break $Value (seed % 16)
+    return $Value (seed % 16)
   let left = make_expr (depth - 1) (seed * 3 + 1)
   let right = make_expr (depth - 1) (seed * 5 + 7)
-  break if seed % 2 == 0 then $Add (left, right) else $Multiply (left, right)
-const evaluate = func (expr: Expr) : U32 => return case expr of
+  return if seed % 2 == 0 then $Add (left, right) else $Multiply (left, right)
+func evaluate (expr: Expr) : U32 => case expr of
   $Value value => value
   $Add (left, right) => evaluate left + evaluate right
   $Multiply (left, right) => evaluate left * evaluate right

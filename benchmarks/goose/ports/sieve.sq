@@ -4,7 +4,7 @@
 const arena_revision = 0
 io revision (): U32 => arena_revision
 
-const run = func (primes: own Array U32) -> (limit: U32): (Array U32, U32) => return do:
+func run (primes: own Array U32) -> (limit: U32): (Array U32, U32) =>
   for index in 0 .. @u32.add limit 1:
     primes[index] := 1
   primes[0] := 0

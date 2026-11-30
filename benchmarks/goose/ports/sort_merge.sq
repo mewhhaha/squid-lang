@@ -10,7 +10,7 @@ io revision (): U32 => arena_revision
 // All RNG states match the official 100000/400000 sizes and prepare maximum.
 // Other Goose-valid sizes can differ at exact-integer F64 rounding boundaries;
 // the entrypoint restricts inputs to those two proven arena profile sizes.
-const next_int = func (rng: own Array U32) -> (maximum: U32): (Array U32, U32) => return do:
+func next_int (rng: own Array U32) -> (maximum: U32): (Array U32, U32) =>
   let next = @u32.rem (@u32.add (@u32.mul rng[0] 3877) 29573) 139968
   rng[0] := next
   let high = @u32.mul next (@u32.div maximum 8192)
@@ -18,14 +18,14 @@ const next_int = func (rng: own Array U32) -> (maximum: U32): (Array U32, U32) =
   let remainder = @u32.add (@u32.mul (@u32.rem high 139968) 8192) low
   return (rng, @u32.add (@u32.mul (@u32.div high 139968) 8192) (@u32.div remainder 139968))
 
-const prepare = func (prepared: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32) => return do:
+func prepare (prepared: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32) =>
   for index in 0 .. size:
     let (next_rng, value) = next_int rng 1000000
     rng := next_rng
     prepared[index] := value
   return (prepared, rng)
 
-const merge = func (arr: own Array U32) -> (temp: own Array U32) -> (left: U32) -> (mid: U32) -> (right: U32): (Array U32, Array U32) => return do:
+func merge (arr: own Array U32) -> (temp: own Array U32) -> (left: U32) -> (mid: U32) -> (right: U32): (Array U32, Array U32) =>
   for index in left .. @u32.add right 1:
     temp[index] := arr[index]
   let i = left
@@ -59,13 +59,13 @@ const merge_sort_helper: own Array U32 -> own Array U32 -> U32 -> U32 -> (Array 
     return merge arr temp left mid right
   return (arr, temp)
 
-const merge_sort_inplace = func (arr: own Array U32) -> (temp: own Array U32) -> (size: U32): (Array U32, Array U32) => return do:
+func merge_sort_inplace (arr: own Array U32) -> (temp: own Array U32) -> (size: U32): (Array U32, Array U32) =>
   // Original temp.resize(arr.len, 0) initializes the active prefix each run.
   for index in 0 .. size:
     temp[index] := 0
   return merge_sort_helper arr temp 0 (@u32.sub size 1)
 
-const run = func (prepared: Array U32) -> (working: own Array U32) -> (temp: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32, Array U32, U32) => return do:
+func run (prepared: Array U32) -> (working: own Array U32) -> (temp: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32, Array U32, U32) =>
   let (rng, first_idx) = next_int rng size
   let before = prepared[first_idx]
   for index in 0 .. size:

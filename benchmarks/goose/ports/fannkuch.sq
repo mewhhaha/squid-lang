@@ -3,7 +3,7 @@
 const arena_revision = 0
 io revision (): U32 => arena_revision
 
-const fannkuchredux = func (n: U32): U32 => return do:
+func fannkuchredux (n: U32): U32 =>
   let perm1: Array U32 = @array.generate 32 (func index => return index)
   let perm: Array U32 = @array.fill 32 0
   let count: Array U32 = @array.fill 32 0

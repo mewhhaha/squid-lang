@@ -1,4 +1,4 @@
-const gcd = func (a: U32) -> (b: U32) : U32 => return do:
+func gcd (a: U32) -> (b: U32) : U32 =>
   let left = a
   let right = b
   for ever:
@@ -7,7 +7,7 @@ const gcd = func (a: U32) -> (b: U32) : U32 => return do:
     let remainder = left % right
     left := right
     right := remainder
-  break left
+  return left
 io run (seed: U32): U32 =>
   let total = 0
   for index in 0..4096:

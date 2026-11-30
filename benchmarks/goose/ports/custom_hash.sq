@@ -5,7 +5,7 @@
 const arena_revision = 0
 io revision (): U32 => arena_revision
 
-const prepare = func (bytes: own Array U32) -> (size: U32): Array U32 => return do:
+func prepare (bytes: own Array U32) -> (size: U32): Array U32 =>
   for index in 0 .. size:
     bytes[index] := 0
   let rng_last = 42
@@ -14,7 +14,7 @@ const prepare = func (bytes: own Array U32) -> (size: U32): Array U32 => return 
     bytes[index] := rng_last * 256 / 139968
   return bytes
 
-const simple_digest = func (bytes: Array U32) -> (size: U32) -> (result: own Array U32): Array U32 => return do:
+func simple_digest (bytes: Array U32) -> (size: U32) -> (result: own Array U32): Array U32 =>
   let hashes: Array U32 = #[0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]
   for index in 0 .. size:
     let hash_idx = index % 8
@@ -30,7 +30,7 @@ const simple_digest = func (bytes: Array U32) -> (size: U32) -> (result: own Arr
     result[index * 4 + 3] := hash & 255
   return result
 
-const run = func (bytes: Array U32) -> (size: U32): U32 => return do:
+func run (bytes: Array U32) -> (size: U32): U32 =>
   let digest: Array U32 = simple_digest bytes size (@array.fill 32 0)
   return digest[0] | (digest[1] << 8) | (digest[2] << 16) | (digest[3] << 24)
 

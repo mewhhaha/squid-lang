@@ -1,4 +1,4 @@
-const transform = func value => return if value % 5 == 0 then $Nothing else $Some (value * 3 + 1)
+func transform value => if value % 5 == 0 then $Nothing else $Some (value * 3 + 1)
 io run (seed: U32): U32 =>
   let total = 0
   for index in 0..16384:
