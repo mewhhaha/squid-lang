@@ -1,14 +1,20 @@
-// Event log of variant records (Tick, Move, Say, Quit) with a packed byte pool
-// for Say strings, scanned 4 times.
+// Event log with a dense array per variant and a byte pool for Say strings.
+// Each ordered entry holds its tag and its index in the corresponding array.
 import * as rng from "./rng"
 
 const BENCH_N: U32 = 2000000 // BENCH_N
 const PASSES: U32 = 4
 
-type Event is data = $Tick | $Move { id: U32, dx: I32, dy: I32 } | $Say { id: U32, start: U32, len: U32 } | $Quit { id: U32, code: U32 }
+type Move is data = $Move { id: U32, dx: I32, dy: I32 }
+type Say is data = $Say { id: U32, start: U32, len: U32 }
+type Quit is data = $Quit { id: U32, code: U32 }
 
 io bench (): #[U32] =>
-  let log: #[Event] = Array.with_capacity BENCH_N
+  // Low two bits select Move, Say, Quit or Tick. Only Tick has no payload.
+  let order: #[U32] = Array.with_capacity BENCH_N
+  let moves: #[Move] = Array.with_capacity (BENCH_N * 9 / 16)
+  let says: #[Say] = Array.with_capacity (BENCH_N * 5 / 16)
+  let quits: #[Quit] = Array.with_capacity (BENCH_N * 3 / 16)
   let text: #[U8] = Array.with_capacity (BENCH_N * 3)
   let r: U64 = 12345u64
 
@@ -19,7 +25,8 @@ io bench (): #[U32] =>
     if k < 4:
       let dx = ((r >> 20u64) % 201u64).to_u32.to_i32 - 100i32
       let dy = ((r >> 40u64) % 201u64).to_u32.to_i32 - 100i32
-      log := self.push ($Move { id, dx, dy })
+      order := self.push (moves.length << 2)
+      moves := self.push ($Move { id, dx, dy })
     else:
       if k < 6:
         let wr = rng.xs_next r
@@ -28,28 +35,30 @@ io bench (): #[U32] =>
         for _ in 0 .. n:
           wr := rng.xs_next self
           text := self.push (97 + (wr % 26u64).to_u32).to_u8
-        log := self.push ($Say { id, start, len: n })
+        order := self.push ((says.length << 2) | 1)
+        says := self.push ($Say { id, start, len: n })
       else:
         if k < 7:
           let code = ((r >> 20u64) & 255u64).to_u32
-          log := self.push ($Quit { id, code })
+          order := self.push ((quits.length << 2) | 2)
+          quits := self.push ($Quit { id, code })
         else:
-          log := self.push $Tick
+          order := self.push 3
 
   let total: I64 = 0i64
+  // The integer sum is order-independent. Each pass reads the original
+  // fields and counts ticks from the ordered index.
   for _ in 0 .. PASSES:
-    for i in 0 .. log.length:
-      case log[i] of
-        $Tick => do:
-          total := self + 1i64
-        $Move { id, dx, dy } => do:
-          total := self + id.to_i64 + dx.to_i64 + dy.to_i64
-        $Say { id, start, len } => do:
-          total := self + id.to_i64 + len.to_i64 + text[start].to_i64
-        $Quit { id, code } => do:
-          total := self + id.to_i64 + code.to_i64
+    for entry in order:
+      total := self + (if entry == 3 then 1i64 else 0i64)
+    for move in moves:
+      total := self + move.id.to_i64 + move.dx.to_i64 + move.dy.to_i64
+    for say in says:
+      total := self + say.id.to_i64 + say.len.to_i64 + text[say.start].to_i64
+    for quit in quits:
+      total := self + quit.id.to_i64 + quit.code.to_i64
 
   let out: #[U32] = #[]
-  out := rng.emit_u32 self log.length
+  out := rng.emit_u32 self order.length
   out := rng.emit_i64 self total
   return out

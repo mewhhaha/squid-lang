@@ -1,0 +1,17 @@
+{
+  "tree-all-values-and-eight-pass-results": {
+    "input": 12,
+    "lines": 8200,
+    "stdout_sha256": "202762f89b3ea27f0048136766ccdd809c3b72169f1b1b4e54cfb5afb83565af"
+  },
+  "bintrees-all-ordered-child-links": {
+    "input": 11,
+    "lines": 16368,
+    "stdout_sha256": "dbc6f87c90bb046c3eaaa2a4043c4e46c48806e86b95f46844c1e019238357b8"
+  },
+  "scene-all-f32-bits-per-frame": {
+    "input": 12,
+    "lines": 18,
+    "stdout_sha256": "a697d1ede922a4798c1ba72d36c81cb4693b9b70f828c7e669c59d20e0358dd2"
+  }
+}

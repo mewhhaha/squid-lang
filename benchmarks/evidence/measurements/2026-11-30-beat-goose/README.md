@@ -22,3 +22,50 @@ the fixed fragments performed better at all three sizes.
 
 [Medium samples](respond-confirm.json) · [Small samples](respond-small.json) ·
 [Large samples](respond-large.json) · [Correctness witness](respond-verify.json).
+
+## Tree construction, transform propagation, and scanning
+
+The binary-trees builder initializes an exact-length postorder arena and
+materializes every child link. The original checks still traverse each tree.
+The complete-tree workload stores two node values per U32. Child indices
+follow from subtree size, and each of the eight passes visits every node in
+the stored order. Scene nodes use a parent index and store both transforms.
+An ordered pass applies the frame's edit, computes the world transform, and
+adds the checksum contribution. The witnesses match all stored small-tree
+values and child links, each tree pass result, and the scene's local and
+world F32 bit patterns across the frames.
+
+The four-row blur reuses unrounded horizontal sums. Two staggered byte
+loads per input row give the even and odd sums in 16-bit lanes. The vertical
+sum rounds once per pass. The output matched byte-for-byte for eight small
+widths, including ragged SIMD tails, and matched a per-pass digest at width
+2048. The strided rolling and helper-based variants were slower. The
+8192-pixel workload runs under the default Squid storage budget by placing
+the second image on the heap.
+
+The event log stores dense variant payloads and a tag and index per ordered
+event. Each of the four aggregations scans the original fields from the
+dense arrays. A separate witness reconstructed all 32,768 events in order
+and compared their payloads and complete string bytes.
+
+| Medium workload | Baseline CPU | Candidate CPU | Goose CPU | Paired CPU reduction |
+| --- | ---: | ---: | ---: | ---: |
+| `bintrees` | 72.09 ms | 44.67 ms | 52.14 ms | 34.1% |
+| `tree` | 81.40 ms | 16.33 ms | 67.42 ms | 80.5% |
+| `scene` | 48.33 ms | 41.83 ms | 43.84 ms | 13.5% |
+| `blur` | 26.99 ms | 20.31 ms | 20.94 ms | 25.3% |
+| `records` | 108.08 ms | 65.01 ms | 105.73 ms | 39.8% |
+
+These focused comparisons came from different sessions. The two suite runs
+below compare every workload in each session. The large complete tree
+and blur matched Goose with the default stack budget. Large records
+matched in four pairs with a common 640 MiB stack and 512 MiB heap.
+The large scene reproduces the baseline trap, including with those
+expanded budgets. This branch's suite target uses the medium workloads.
+
+[Tree and scene focus](trees-scene.json) · [Packed tree focus](tree-pack16.json) ·
+[Tree and scene witnesses](tree-witness.json) · [Blur focus](blur-confirm.json) ·
+[Blur output checks](blur-witness.json) · [Small workloads](small.json) ·
+[Large binary trees](bintrees-large.json) · [Records focus](records-dense.json) ·
+[Small records](records-small.json) · [Large records](records-large.json) ·
+[Ordered record witness](records-witness.json).

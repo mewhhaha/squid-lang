@@ -1,70 +1,125 @@
-// 16 passes of a 3x3 Gaussian blur over a WxW 8-bit image using 16-wide
-// Wasm SIMD128 (U8x16 load/store + I16x8 widen/add/shift/narrow) over
-// byte-packed #[U8] buffers, with an exact scalar tail for the trailing pixels.
+// 16 passes of a 3x3 Gaussian blur over an 8-bit image. Four neighboring
+// output rows share unrounded horizontal SIMD sums. Each 16-bit lane
+// carries the sum for alternating pixels and narrows only after the vertical sum.
 import * as rng from "./rng"
 import * as simd from "std/simd"
 
 const BENCH_N: U32 = 1024 // BENCH_N
 const PASSES: U32 = 16
 
+func scalar_row (src: #[U8]) -> (dst: own #[U8]) -> (w: U32) -> (y: U32) -> (x: U32): #[U8] =>
+  let wm1 = w - 1
+  let row = y * w
+  let up = row - w
+  let dn = row + w
+  if x < wm1:
+    let c0 = src[up + x - 1].to_u32 + (src[row + x - 1].to_u32 << 1) + src[dn + x - 1].to_u32
+    let c1 = src[up + x].to_u32 + (src[row + x].to_u32 << 1) + src[dn + x].to_u32
+    for tx in x .. wm1:
+      let c2 = src[up + tx + 1].to_u32 + (src[row + tx + 1].to_u32 << 1) + src[dn + tx + 1].to_u32
+      dst[row + tx] := ((c0 + (c1 << 1) + c2) >> 4).to_u8
+      c0 := c1
+      c1 := c2
+  return dst
+
 func blur_pass (src: #[U8]) -> (dst: own #[U8]) -> (w: U32): #[U8] =>
   let wm1 = w - 1
-  for y in 1 .. wm1:
+  let y: U32 = 1
+  for ever:
+    if y + 3 >= wm1:
+      break
+    // Each pair of input vectors is staggered by two bytes. Low and high
+    // bytes yield the even and odd output pixels without a shuffle.
     let row = y * w
-    let up = row - w
-    let dn = row + w
     let x: U32 = 1
     for ever:
       if x + 17 > w:
         break
-      // Finish each row before loading the next one to shorten SIMD live ranges.
-      let u0 = simd.load_u8x16 (up + x - 1) src
-      let u1 = simd.load_u8x16 (up + x) src
-      let u2 = simd.load_u8x16 (up + x + 1) src
-      let u1l = simd.i16_extend_low_u u1
-      let hu_l = simd.i16_add (simd.i16_add (simd.i16_extend_low_u u0) (simd.i16_extend_low_u u2)) (simd.i16_add u1l u1l)
-      let u1h = simd.i16_extend_high_u u1
-      let hu_h = simd.i16_add (simd.i16_add (simd.i16_extend_high_u u0) (simd.i16_extend_high_u u2)) (simd.i16_add u1h u1h)
-
-      let m0 = simd.load_u8x16 (row + x - 1) src
-      let m1 = simd.load_u8x16 (row + x) src
-      let m2 = simd.load_u8x16 (row + x + 1) src
-      let m1l = simd.i16_extend_low_u m1
-      let hm_l = simd.i16_add (simd.i16_add (simd.i16_extend_low_u m0) (simd.i16_extend_low_u m2)) (simd.i16_add m1l m1l)
-      let m1h = simd.i16_extend_high_u m1
-      let hm_h = simd.i16_add (simd.i16_add (simd.i16_extend_high_u m0) (simd.i16_extend_high_u m2)) (simd.i16_add m1h m1h)
-      let um_l = simd.i16_add hu_l (simd.i16_add hm_l hm_l)
-      let um_h = simd.i16_add hu_h (simd.i16_add hm_h hm_h)
-
-      let d0 = simd.load_u8x16 (dn + x - 1) src
-      let d1 = simd.load_u8x16 (dn + x) src
-      let d2 = simd.load_u8x16 (dn + x + 1) src
-      let d1l = simd.i16_extend_low_u d1
-      let hd_l = simd.i16_add (simd.i16_add (simd.i16_extend_low_u d0) (simd.i16_extend_low_u d2)) (simd.i16_add d1l d1l)
-      let d1h = simd.i16_extend_high_u d1
-      let hd_h = simd.i16_add (simd.i16_add (simd.i16_extend_high_u d0) (simd.i16_extend_high_u d2)) (simd.i16_add d1h d1h)
-
-      let sum_l = simd.i16_shr_u 4 (simd.i16_add um_l hd_l)
-      let sum_h = simd.i16_shr_u 4 (simd.i16_add um_h hd_h)
-
-      dst := simd.store_u8x16 (row + x) (simd.u8_narrow sum_l sum_h) self
+      let mask = (0x00ff00ff00ff00ffu64, 0x00ff00ff00ff00ffu64)
+      let h0a = simd.load_u8x16 (row - w + x - 1) src
+      let h0c = simd.load_u8x16 (row - w + x + 1) src
+      let h0le = simd.u64_and h0a mask
+      let h0lo = simd.i16_shr_u 8 h0a
+      let h0re = simd.u64_and h0c mask
+      let h0ro = simd.i16_shr_u 8 h0c
+      let r0lo = simd.i16_add (simd.i16_add h0le h0re) (simd.i16_add h0lo h0lo)
+      let r0hi = simd.i16_add (simd.i16_add h0lo h0ro) (simd.i16_add h0re h0re)
+      let h1a = simd.load_u8x16 (row + x - 1) src
+      let h1c = simd.load_u8x16 (row + x + 1) src
+      let h1le = simd.u64_and h1a mask
+      let h1lo = simd.i16_shr_u 8 h1a
+      let h1re = simd.u64_and h1c mask
+      let h1ro = simd.i16_shr_u 8 h1c
+      let r1lo = simd.i16_add (simd.i16_add h1le h1re) (simd.i16_add h1lo h1lo)
+      let r1hi = simd.i16_add (simd.i16_add h1lo h1ro) (simd.i16_add h1re h1re)
+      let h2a = simd.load_u8x16 (row + w + x - 1) src
+      let h2c = simd.load_u8x16 (row + w + x + 1) src
+      let h2le = simd.u64_and h2a mask
+      let h2lo = simd.i16_shr_u 8 h2a
+      let h2re = simd.u64_and h2c mask
+      let h2ro = simd.i16_shr_u 8 h2c
+      let r2lo = simd.i16_add (simd.i16_add h2le h2re) (simd.i16_add h2lo h2lo)
+      let r2hi = simd.i16_add (simd.i16_add h2lo h2ro) (simd.i16_add h2re h2re)
+      let lo0 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r0lo r2lo) (simd.i16_add r1lo r1lo))
+      let hi0 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r0hi r2hi) (simd.i16_add r1hi r1hi))
+      dst := simd.store_u8x16 (row + x) (simd.u64_or lo0 (simd.i16_shl 8 hi0)) self
+      let h3a = simd.load_u8x16 (row + 2 * w + x - 1) src
+      let h3c = simd.load_u8x16 (row + 2 * w + x + 1) src
+      let h3le = simd.u64_and h3a mask
+      let h3lo = simd.i16_shr_u 8 h3a
+      let h3re = simd.u64_and h3c mask
+      let h3ro = simd.i16_shr_u 8 h3c
+      let r3lo = simd.i16_add (simd.i16_add h3le h3re) (simd.i16_add h3lo h3lo)
+      let r3hi = simd.i16_add (simd.i16_add h3lo h3ro) (simd.i16_add h3re h3re)
+      let lo1 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r1lo r3lo) (simd.i16_add r2lo r2lo))
+      let hi1 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r1hi r3hi) (simd.i16_add r2hi r2hi))
+      dst := simd.store_u8x16 (row + 1 * w + x) (simd.u64_or lo1 (simd.i16_shl 8 hi1)) self
+      let h4a = simd.load_u8x16 (row + 3 * w + x - 1) src
+      let h4c = simd.load_u8x16 (row + 3 * w + x + 1) src
+      let h4le = simd.u64_and h4a mask
+      let h4lo = simd.i16_shr_u 8 h4a
+      let h4re = simd.u64_and h4c mask
+      let h4ro = simd.i16_shr_u 8 h4c
+      let r4lo = simd.i16_add (simd.i16_add h4le h4re) (simd.i16_add h4lo h4lo)
+      let r4hi = simd.i16_add (simd.i16_add h4lo h4ro) (simd.i16_add h4re h4re)
+      let lo2 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r2lo r4lo) (simd.i16_add r3lo r3lo))
+      let hi2 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r2hi r4hi) (simd.i16_add r3hi r3hi))
+      dst := simd.store_u8x16 (row + 2 * w + x) (simd.u64_or lo2 (simd.i16_shl 8 hi2)) self
+      let h5a = simd.load_u8x16 (row + 4 * w + x - 1) src
+      let h5c = simd.load_u8x16 (row + 4 * w + x + 1) src
+      let h5le = simd.u64_and h5a mask
+      let h5lo = simd.i16_shr_u 8 h5a
+      let h5re = simd.u64_and h5c mask
+      let h5ro = simd.i16_shr_u 8 h5c
+      let r5lo = simd.i16_add (simd.i16_add h5le h5re) (simd.i16_add h5lo h5lo)
+      let r5hi = simd.i16_add (simd.i16_add h5lo h5ro) (simd.i16_add h5re h5re)
+      let lo3 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r3lo r5lo) (simd.i16_add r4lo r4lo))
+      let hi3 = simd.i16_shr_u 4 (simd.i16_add (simd.i16_add r3hi r5hi) (simd.i16_add r4hi r4hi))
+      dst := simd.store_u8x16 (row + 3 * w + x) (simd.u64_or lo3 (simd.i16_shl 8 hi3)) self
       x := self + 16
-
-    // Exact scalar tail for remaining pixels in [x .. w - 1)
-    if x < wm1:
-      let c0 = src[up + x - 1].to_u32 + (src[row + x - 1].to_u32 << 1) + src[dn + x - 1].to_u32
-      let c1 = src[up + x].to_u32 + (src[row + x].to_u32 << 1) + src[dn + x].to_u32
-      for tx in x .. wm1:
-        let c2 = src[up + tx + 1].to_u32 + (src[row + tx + 1].to_u32 << 1) + src[dn + tx + 1].to_u32
-        dst[row + tx] := ((c0 + (c1 << 1) + c2) >> 4).to_u8
-        c0 := c1
-        c1 := c2
+    for ty in y .. y + 4:
+      dst := scalar_row src self w ty x
+    y := self + 4
+  for ty in y .. wm1:
+    dst := scalar_row src self w ty 1
   return dst
+
+// The largest case fills the stack with two images. Keep just the
+// destination on the heap so the input and bounded zero tile fit.
+func destination (length: U32): #[U8] =>
+  if length < (1 << 26):
+    return @array.fill length 0u8
+  let image: #[U8] = Array.with_capacity 16
+  image := self.reserve length
+  let zeros = @array.fill 8192 0u8
+  for _ in 0 .. (length / 8192):
+    image := self.extend zeros
+  return image.extend_view zeros[0 .. (length % 8192)]
 
 io bench (): #[U32] =>
   let total_px = BENCH_N * BENCH_N
   let a: #[U8] = @array.fill total_px 0u8
-  let b: #[U8] = @array.fill total_px 0u8
+  let b = destination total_px
   let r: U64 = 12345u64
   for i in 0 .. total_px:
     r := rng.xs_next self

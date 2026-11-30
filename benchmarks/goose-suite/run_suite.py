@@ -96,7 +96,7 @@ BENCHMARKS = [
         what="Build a log of N variant records, aggregate 4 times.",
         param="N",
         sizes=[500_000, 4_000_000, 16_000_000],
-        squid=[dict(label="squid packed records + text pool", file="records.sq")],
+        squid=[dict(label="squid dense variant arrays + replay index", file="records.sq")],
         goose=[dict(label="goose variable enum", file="records_var.goose")],
         cpp=[
             dict(label="cpp variant + string", file="records.cpp", variant=1, tier="idiomatic"),
@@ -109,7 +109,7 @@ BENCHMARKS = [
         what="Build a complete binary tree of depth D, sum it 8 times.",
         param="depth",
         sizes=[16, 20, 24],
-        squid=[dict(label="squid arena + indices", file="tree.sq")],
+        squid=[dict(label="squid compact postorder tree", file="tree.sq")],
         goose=[dict(label="goose pool + typed relative refs", file="tree.goose")],
         cpp=[
             dict(label="cpp unique_ptr", file="tree.cpp", variant=0, tier="idiomatic"),
@@ -218,7 +218,7 @@ BENCHMARKS = [
         what="Build a depth-D scene graph, animate & update transforms for 16 frames.",
         param="depth",
         sizes=[12, 14, 16],
-        squid=[dict(label="squid arena + inline transforms", file="scene.sq")],
+        squid=[dict(label="squid parent-ordered transform arena", file="scene.sq")],
         goose=[dict(label="goose pool + inline child refs", file="scene.goose")],
         cpp=[
             dict(label="cpp unique_ptr children", file="scene.cpp", variant=0, tier="idiomatic"),
@@ -250,7 +250,7 @@ BENCHMARKS = [
         what="Benchmarks Game binary-trees: build, check & discard trees up to depth D.",
         param="depth",
         sizes=[15, 17, 19],
-        squid=[dict(label="squid arena per tree", file="bintrees.sq")],
+        squid=[dict(label="squid exact postorder arena per tree", file="bintrees.sq")],
         goose=[dict(label="goose local pool per tree", file="bintrees.goose")],
         cpp=[
             dict(label="cpp new/delete", file="bintrees.cpp", variant=0, tier="idiomatic"),
@@ -285,7 +285,7 @@ BENCHMARKS = [
         what="16 passes of a 3x3 blur over a WxW 8-bit image.",
         param="W",
         sizes=[1024, 2048, 8192],
-        squid=[dict(label="squid 16-wide U8x16 SIMD", file="blur.sq")],
+        squid=[dict(label="squid four-row packed SIMD", file="blur.sq")],
         goose=[dict(label="goose flat indexing", file="blur.goose")],
         cpp=[
             dict(label="cpp flat indexing", file="blur.cpp", variant=0, tier="idiomatic"),
