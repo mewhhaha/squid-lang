@@ -1,14 +1,29 @@
-// LRU cache: open-addressed hash map with backward-shift deletion + doubly-linked
-// recency list in a single 16-byte/node arena with an explicit freelist.
+// Exact LRU with an open-addressed table that also stores the cache state.
+// Moving a live slot during backward-shift deletion repairs its current log entry.
 import * as rng from "./rng"
 
 const BENCH_N: U32 = 8000000 // BENCH_N
-const NONE: U32 = 0xFFFFFFFF
 const REFERENCE_HASH: Bool = true
 const COUNT_PROBES: Bool = false
 
-type Slot is data = $Slot { key: U32, node: U32 }
-type Node is data = $Node { key: U32, val: U32, prev: U32, next: U32 }
+// Enough space for the largest Suite 1 key domain and ring.
+const KEY_MASK: U32 = 0x7fffff
+const KEY_BITS: U64 = 23
+const STAMP_SHIFT: U64 = 40
+const VALUE_ESCAPE: U32 = 0x1ffff
+const PAYLOAD_MASK: U64 = 0xffffffffff
+
+func slot_key (slot: U64): U32 =>
+  return slot.to_u32 & KEY_MASK
+
+func slot_val (slot: U64): U32 =>
+  return (slot >> KEY_BITS).to_u32 & VALUE_ESCAPE
+
+func slot_stamp (slot: U64): U32 =>
+  return (slot >> STAMP_SHIFT).to_u32
+
+func pack_slot (key: U32) -> (val: U32) -> (stamp: U32): U64 =>
+  return key.to_u64 | (val.to_u64 << KEY_BITS) | (stamp.to_u64 << STAMP_SHIFT)
 
 func next_pow2 (v: U32): U32 =>
   let p: U32 = 16
@@ -23,45 +38,50 @@ func home (key: U32) -> (mask: U32): U32 =>
     return (((key.to_u64 * 0x9E3779B97F4A7C15u64) >> 24).to_u32) & mask
   return ((key * 0x9E3779B1) ^ (key >> 16)) & mask
 
-func find_slot (slots: #[Slot]) -> (mask: U32) -> (key: U32): U32 =>
-  let i = home key mask
-  for ever:
-    let $Slot { key: sk, node: sn } = slots[i]
-    if sn == NONE or sk == key:
-      break
-    i := (self + 1) & mask
-  return i
-
-func map_remove (slots: own #[Slot]) -> (mask: U32) -> (at: U32): #[Slot] =>
+func map_remove (slots: own #[U64]) -> (history: own #[U32]) -> (log_mask: U32) -> (mask: U32) -> (at: U32): (#[U64], #[U32], U32) =>
   let i = at
   let j = i
   for ever:
     j := (self + 1) & mask
     let s = slots[j]
-    if s.node == NONE:
+    if s == 0u64:
       break
-    let h = home s.key mask
+    let h = home (slot_key s) mask
     if (i < j and (h <= i or h > j)) or (i > j and h <= i and h > j):
       slots[i] := s
+      history[(slot_stamp s - 1) & log_mask] := i
       i := j
-  slots[i] := $Slot { key: 0, node: NONE }
-  return slots
+  slots[i] := 0u64
+  return (slots, history, i)
 
 io bench (): #[U32] =>
   let cap = BENCH_N / 8
   let keys = cap * 2
   let nslots = next_pow2 (cap * 2)
   let mask = nslots - 1
-  let slots = @array.fill nslots ($Slot { key: 0, node: NONE })
-
-  // Sentinel head (0) and tail (1) in a single 16-byte/node arena.
-  let nodes = @array.fill (cap + 2) ($Node { key: NONE, val: 0, prev: NONE, next: NONE })
-  let pool_used: U32 = 2
-  nodes[0].next := 1
-  nodes[1].prev := 0
-
-  let free_stack = @array.fill cap 0
-  let free_len: U32 = 0
+  // Growing from a small owner places the bulk reservation on the heap.
+  let slots: #[U64] = Array.with_capacity 16
+  slots := self.reserve nslots
+  let slot_chunk = min nslots 1024
+  let empty_slots = @array.fill slot_chunk 0u64
+  for _ in 0 .. (nslots / slot_chunk):
+    slots := self.extend empty_slots
+  let pages = @array.fill ((keys + 255) >> 8) 0
+  // Claim a page on first spill. Each new page costs at least this many
+  // hits since insertion, so this small arena never has to grow.
+  let max_spilled = BENCH_N / (VALUE_ESCAPE - 999)
+  let overflow = @array.fill (max_spilled * 256) 0
+  let pages_used: U32 = 0
+  let log_capacity = if nslots >= (1 << 23) then nslots else nslots * 2
+  let history: #[U32] = Array.with_capacity 16
+  history := self.reserve log_capacity
+  let log_chunk = min log_capacity 2048
+  let empty_history = @array.fill log_chunk 0
+  for _ in 0 .. (log_capacity / log_chunk):
+    history := self.extend empty_history
+  let log_mask = log_capacity - 1
+  let read: U32 = 0
+  let write: U32 = 0
 
   let count: U32 = 0
   let hits: U32 = 0
@@ -76,76 +96,94 @@ io bench (): #[U32] =>
     let a = (r % keys64).to_u32
     let wide = a.to_u64
     let key = ((wide * wide) / keys64).to_u32
-    let at = find_slot slots mask key
+    let origin = home key mask
+    let at = origin
+    let slot = slots[at]
+    for ever:
+      if slot == 0u64 or slot_key slot == key:
+        break
+      at := (self + 1) & mask
+      slot := slots[at]
     if COUNT_PROBES:
-      probes := self + ((at - (home key mask)) & mask).to_u64
-    let f = slots[at].node
+      probes := self + ((at - origin) & mask).to_u64
     let hi = (r >> 32).to_u32
+    // Stamps are one-based physical positions. Compact within the current
+    // window before recycling any position that can still be live.
+    if write - read == log_capacity:
+      let new_write = read
+      for offset in 0 .. log_capacity:
+        let source = (read + offset) & log_mask
+        let at = history[source]
+        let slot = slots[at]
+        if slot_stamp slot == source + 1:
+          let dest = new_write & log_mask
+          history[dest] := at
+          slots[at] := (slot & PAYLOAD_MASK) | ((dest + 1).to_u64 << STAMP_SHIFT)
+          new_write := self + 1
+      write := new_write
     if ((hi >> 8) & 15) == 0:
-      if f != NONE:
-        let p = nodes[f].prev
-        let q = nodes[f].next
-        nodes[p].next := q
-        nodes[q].prev := p
-        slots := map_remove self mask at
-        free_stack[free_len] := f
-        free_len := self + 1
+      if slot != 0u64:
+        let (table, moved, _) = map_remove slots history log_mask mask at
+        slots := table
+        history := moved
         count := self - 1
         removes := self + 1
     else:
-      if f != NONE:
-        let nd = nodes[f]
-        let p = nd.prev
-        let q = nd.next
-        nodes[p].next := q
-        nodes[q].prev := p
-        let fq = nodes[0].next
-        nodes[f] := $Node { key: nd.key, val: nd.val + 1, prev: 0, next: fq }
-        nodes[fq].prev := f
-        nodes[0].next := f
+      let val: U32 = 0
+      if slot != 0u64:
         hits := self + 1
+        let packed = slot_val slot
+        val := if packed == VALUE_ESCAPE then overflow[(pages[key >> 8] - 1) + (key & 255)] + 1 else packed + 1
       else:
         misses := self + 1
-        let ins = at
         if count == cap:
-          let lru = nodes[1].prev
-          let lnd = nodes[lru]
-          nodes[lnd.prev].next := lnd.next
-          nodes[lnd.next].prev := lnd.prev
-          let lat = find_slot slots mask lnd.key
+          let expired = history[(read) & log_mask]
+          read := self + 1
+          for ever:
+            if slot_stamp slots[expired] == ((read - 1) & log_mask) + 1:
+              break
+            expired := history[(read) & log_mask]
+            read := self + 1
           if COUNT_PROBES:
-            probes := self + ((lat - (home lnd.key mask)) & mask).to_u64
-          slots := map_remove self mask lat
-          free_stack[free_len] := lru
-          free_len := self + 1
-          count := self - 1
-          ins := find_slot slots mask key
+            probes := self + ((expired - (home (slot_key slots[expired]) mask)) & mask).to_u64
+          let (table, moved, hole) = map_remove slots history log_mask mask expired
+          slots := table
+          history := moved
+          if ((hole - origin) & mask) < ((at - origin) & mask):
+            at := hole
           if COUNT_PROBES:
-            probes := self + ((ins - (home key mask)) & mask).to_u64
-        let ni: U32 = 0
-        if free_len > 0:
-          free_len := self - 1
-          ni := free_stack[free_len]
+            probes := self + ((at - origin) & mask).to_u64
         else:
-          ni := pool_used
-          pool_used := self + 1
-        let fq = nodes[0].next
-        nodes[ni] := $Node { key, val: key % 1000, prev: 0, next: fq }
-        slots[ins] := $Slot { key, node: ni }
-        nodes[fq].prev := ni
-        nodes[0].next := ni
-        count := self + 1
+          count := self + 1
+        val := key % 1000
+      let pos = write & log_mask
+      history[pos] := at
+      write := self + 1
+      let packed = val
+      if val >= VALUE_ESCAPE:
+        let page = key >> 8
+        let base = pages[page]
+        if base == 0:
+          base := (pages_used << 8) + 1
+          pages[page] := base
+          pages_used := self + 1
+        overflow[(base - 1) + (key & 255)] := val
+        packed := VALUE_ESCAPE
+      slots[at] := pack_slot key packed (pos + 1)
 
   let walk: U64 = 0
   let vals: I64 = 0
-  let cur = nodes[0].next
   for ever:
-    if cur == NONE or cur == 1:
+    if write == read:
       break
-    let nd = nodes[cur]
-    walk := self * 31 + nd.key.to_u64
-    vals := self + nd.val.to_i64
-    cur := nd.next
+    let pos = (write - 1) & log_mask
+    let slot = slots[history[pos]]
+    if slot_stamp slot == pos + 1:
+      let key = slot_key slot
+      let packed = slot_val slot
+      walk := self * 31 + key.to_u64
+      vals := self + (if packed == VALUE_ESCAPE then overflow[(pages[key >> 8] - 1) + (key & 255)] else packed).to_i64
+    write := self - 1
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self hits

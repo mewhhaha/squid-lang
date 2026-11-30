@@ -1,0 +1,75 @@
+{
+  "aot_sha256": "3c7ad3dafeb97949ae6c24fb1c1729363057572436f28abe053e308fc274cba6",
+  "squidc_sha256": "7406571db235d0da16b6bb2dfd806d16cf11220f00e18635ec85ed5ce62e0924",
+  "baseline_source": "244d28cd",
+  "cpu": 6,
+  "repetitions": 4,
+  "size": "large",
+  "cases": {
+    "graph": {
+      "input": 2000000,
+      "stdout": [
+        "18000000",
+        "56916492"
+      ],
+      "sha256": {
+        "baseline": {
+          "wasm": "8c4b05a1b82bc8e7b0978c355bb2ee618ae9fb615b4222581d82ad5d844d3498",
+          "native": "b559854d7cf1f274ab2e610109fda6a5cfbe1f8f71f2b1d69b66863dc69f4cb0"
+        },
+        "candidate": {
+          "wasm": "4bcf3fb34bd7dbf32878b530a26b2d4641bbce314845df86846574c465a5ed73",
+          "native": "f571331323e4ffb010b7688426920fb14f8de29f9664d31720ed7106d131345a"
+        },
+        "goose": "53cb27b905174f834e685ec96bcec0bf2f68465d59ea9a1fa5be6646a7d811cf"
+      },
+      "raw_cpu_ms": {
+        "baseline": [
+          370.042,
+          396.447,
+          394.28,
+          442.063
+        ],
+        "candidate": [
+          348.897,
+          392.274,
+          451.008,
+          358.098
+        ],
+        "goose": [
+          329.544,
+          333.093,
+          339.337,
+          322.893
+        ]
+      },
+      "raw_peak_bytes": {
+        "baseline": [
+          222986240,
+          222986240,
+          222982144,
+          222982144
+        ],
+        "candidate": [
+          119717888,
+          119713792,
+          119713792,
+          119779328
+        ],
+        "goose": [
+          235175936,
+          235225088,
+          235134976,
+          235126784
+        ]
+      },
+      "median_cpu_ms": {
+        "baseline": 395.3635,
+        "candidate": 375.18600000000004,
+        "goose": 331.3185
+      },
+      "paired_ratio": 0.966165920294548,
+      "wins": 3
+    }
+  }
+}

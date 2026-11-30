@@ -1,11 +1,13 @@
 // Generate N s-expressions into a pre-sized byte buffer, parse into a
-// compact 8-byte/node AST arena with error checks, then walk 4 times.
+// compact 8-byte/node AST arena and reduce the four query values as lists close.
 import * as rng from "./rng"
 import * as bytes from "std/bytes"
+import * as simd from "std/simd"
 
 const BENCH_N: U32 = 200000 // BENCH_N
 const DEPTH: U32 = 4
-const PASSES: U32 = 4
+const PARAMETERS: simd.U32x4 = (0, 1, 2, 3)
+const ZERO: simd.U32x4 = (0, 0, 0, 0)
 const NONE_IDX: U32 = 0x3FFFFFFF
 
 const TAG_SYM: U32 = 0
@@ -73,27 +75,9 @@ func build_text (): #[U8] =>
     seed := s1
   return text
 
-func walk_list (pool: #[Sexp]) -> (buf: #[U8]) -> (head: U32) -> (p: U32): U32 =>
-  let cur = head
-  let acc: U32 = 0
-  for ever:
-    if cur == NONE_IDX:
-      break
-    let $Sexp { a, b } = pool[cur]
-    let tag = b & 3
-    case tag of
-      0 =>
-        let start = a >> 4
-        let slen = a & 15
-        acc := self + slen + buf[start].to_u32 + p
-      1 =>
-        acc := self + (a ^ p)
-      _ =>
-        acc := self + 1
-        if a != NONE_IDX:
-          acc := self + walk_list pool buf a p
-    cur := b >> 2
-  return acc
+func sum_lanes (values: simd.U32x4): I64 =>
+  let (a, b, c, d) = values
+  return a.to_i64 + b.to_i64 + c.to_i64 + d.to_i64
 
 io bench (): #[U32] =>
   let text = build_text ()
@@ -101,6 +85,10 @@ io bench (): #[U32] =>
   let pool: #[Sexp] = Array.with_capacity (BENCH_N * 78)
   let roots: #[U32] = Array.with_capacity BENCH_N
   let st_chain = @array.fill 16 NONE_IDX
+  // Each frame tracks the four modular subtree sums. Closing a list adds
+  // its node contribution and forwards the result to the parent frame.
+  let st_values = @array.fill 16 ZERO
+  let total: I64 = 0
   let sp: U32 = 0
   let pos: U32 = 0
   let err_len: U32 = 0
@@ -123,23 +111,28 @@ io bench (): #[U32] =>
         break
       pos := self + 1
       let first = st_chain[sp]
+      let value = simd.u32_add st_values[sp] (simd.u32_splat 1)
       sp := self - 1
       let prev = if sp == 0 then NONE_IDX else st_chain[sp]
       let idx = pool.length
       pool := self.push ($Sexp { a: first, b: (prev << 2) | TAG_LIST })
       if sp == 0:
         roots := self.push idx
+        total := self + sum_lanes value
       else:
         st_chain[sp] := idx
+        st_values[sp] := simd.u32_add self value
     else:
       if c == '(':
         pos := self + 1
         sp := self + 1
         st_chain[sp] := NONE_IDX
+        st_values[sp] := ZERO
       else:
         let start = pos
         let prev = if sp == 0 then NONE_IDX else st_chain[sp]
         let idx = pool.length
+        let value = ZERO
         if c >= '0' and c <= '9':
           let v: U32 = 0
           for ever:
@@ -152,19 +145,18 @@ io bench (): #[U32] =>
             else:
               break
           pool := self.push ($Sexp { a: v, b: (prev << 2) | TAG_NUM })
+          value := simd.u32_xor (simd.u32_splat v) PARAMETERS
         else:
           pos := bytes.next_delimiter ' ' '(' ')' self text
           let slen = pos - start
           pool := self.push ($Sexp { a: (start << 4) | slen, b: (prev << 2) | TAG_SYM })
+          value := simd.u32_add (simd.u32_splat (slen + c.to_u32)) PARAMETERS
         if sp == 0:
           roots := self.push idx
+          total := self + sum_lanes value
         else:
           st_chain[sp] := idx
-
-  let total: I64 = 0i64
-  for p in 0 .. PASSES:
-    for ri in 0 .. roots.length:
-      total := self + (walk_list pool text roots[ri] p).to_i64
+          st_values[sp] := simd.u32_add self value
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self text_len

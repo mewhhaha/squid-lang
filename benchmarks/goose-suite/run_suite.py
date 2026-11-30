@@ -141,7 +141,7 @@ BENCHMARKS = [
         what="Build CSR adjacency for V vertices / 8V edges, BFS from 4 sources.",
         param="V",
         sizes=[100_000, 500_000, 2_000_000],
-        squid=[dict(label="squid CSR two-pass", file="graph.sq")],
+        squid=[dict(label="squid CSR with span queue", file="graph.sq")],
         goose=[dict(label="goose CSR two-pass", file="graph_csr.goose")],
         cpp=[
             dict(label="cpp vector<vector>", file="graph.cpp", variant=0, tier="idiomatic"),
@@ -173,7 +173,7 @@ BENCHMARKS = [
         what="Integrate N particles for 200 steps of exact binary32 vector math.",
         param="N",
         sizes=[100_000, 1_000_000, 4_000_000],
-        squid=[dict(label="squid SoA, 4-wide SIMD", file="particles.sq")],
+        squid=[dict(label="squid tiled SoA, 4-wide SIMD", file="particles.sq")],
         goose=[dict(label="goose AoS, per component", file="particles_scalar.goose")],
         cpp=[
             dict(label="cpp AoS, elementwise", file="particles.cpp", variant=2, tier="idiomatic"),
@@ -183,10 +183,10 @@ BENCHMARKS = [
     ),
     dict(
         name="sexp",
-        what="Generate N s-expression forms, parse into a tree, walk 4 times.",
+        what="Generate N s-expression forms, build a tree and reduce it for four parameters.",
         param="N",
         sizes=[20_000, 100_000, 300_000],
-        squid=[dict(label="squid 8B arena + packed text", file="sexp.sq")],
+        squid=[dict(label="squid 8B arena + postorder reduction", file="sexp.sq")],
         goose=[dict(label="goose pool + refs, inline text", file="sexp.goose")],
         cpp=[
             dict(label="cpp unique_ptr + string", file="sexp.cpp", variant=0, tier="idiomatic"),
@@ -202,7 +202,7 @@ BENCHMARKS = [
         what="LRU cache of capacity N/8 under N skewed lookups & invalidations.",
         param="N",
         sizes=[2_000_000, 8_000_000, 32_000_000],
-        squid=[dict(label="squid open addressing + arena", file="lru.sq")],
+        squid=[dict(label="squid packed table + recency ring", file="lru.sq")],
         goose=[dict(label="goose reusable pool + pool-relative refs", file="lru.goose")],
         cpp=[
             dict(label="cpp list + unordered_map", file="lru.cpp", variant=0, tier="idiomatic"),

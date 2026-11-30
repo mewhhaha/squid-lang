@@ -1,5 +1,5 @@
 // Many small arithmetic parses with real error paths (EOF, PAREN, TOKEN, DIV0),
-// a fresh stack-backed AST pool per input, and direct recursive descent + eval.
+// a fresh stack-backed AST pool per input, and postorder evaluation.
 import * as rng from "./rng"
 import * as bytes from "std/bytes"
 
@@ -10,9 +10,8 @@ const E_PAREN: U32 = 2
 const E_TOKEN: U32 = 3
 const E_DIV0: U32 = 4
 
-type Expr is data = $Num { v: U32 } | $Neg { inner: U32 } | $Paren { inner: U32 } | $Bin { op: U8, l: U32, r: U32 }
+type Expr is data = $Expr { tag: U32, a: U32, b: U32, op: U8, value: U64, error: U32 }
 type RunRes is data = $RunRes { val: U64, err: U32, nodes: U32 }
-type EvalRes is data = $EvalRes { val: U64, err: U32 }
 
 func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8], U32, U64) =>
   let s = rng.xs_next seed
@@ -92,6 +91,22 @@ func skip (text: #[U8]) -> (tlen: U32) -> (pos: U32): U32 =>
     p := self + 1
   return p
 
+func bin_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
+  let left = pool[l]
+  let right = pool[r]
+  let err = if left.error != 0 then left.error else right.error
+  if err != 0:
+    return $Expr { tag: 3, a: l, b: r, op, value: 0u64, error: err }
+  let a = left.value
+  let b = right.value
+  let result =
+    case op of
+      '+' => $Expr { tag: 3, a: l, b: r, op, value: a + b, error: 0 }
+      '-' => $Expr { tag: 3, a: l, b: r, op, value: a - b, error: 0 }
+      '*' => $Expr { tag: 3, a: l, b: r, op, value: a * b, error: 0 }
+      _ => if b == 0u64 then $Expr { tag: 3, a: l, b: r, op, value: 0u64, error: E_DIV0 } else $Expr { tag: 3, a: l, b: r, op, value: a / b, error: 0 }
+  return result
+
 func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
   let p = skip text tlen pos
   if p >= tlen:
@@ -110,14 +125,16 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
       else:
         break
     let idx = pool.length
-    pool := self.push ($Num { v })
+    pool := self.push ($Expr { tag: 0, a: v, b: 0, op: 0u8, value: v.to_u64, error: 0 })
     return (pool, p, idx, 0)
   if c == '-':
     let (pool1, p1, inner, err) = parse_factor text tlen pool (p + 1)
     if err != 0:
       return (pool1, p1, 0, err)
     let idx = pool1.length
-    let pool2 = pool1.push ($Neg { inner })
+    let operand = pool1[inner]
+    let value = if operand.error == 0 then 0u64 - operand.value else 0u64
+    let pool2 = pool1.push ($Expr { tag: 1, a: inner, b: 0, op: 0u8, value, error: operand.error })
     return (pool2, p1, idx, 0)
   if c == '(':
     let (pool1, p1, inner, err) = parse_expr text tlen pool (p + 1)
@@ -126,7 +143,7 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
     let p2 = skip text tlen p1
     if p2 >= tlen or text[p2] != ')':
       return (pool1, p2, 0, E_PAREN)
-    let pool2 = pool1.push ($Paren { inner })
+    let pool2 = pool1.push ($Expr { tag: 2, a: inner, b: 0, op: 0u8, value: 0u64, error: 0 })
     // Keep the grouping node in the arena. Its value is the child's value.
     return (pool2, p2 + 1, inner, 0)
   return (pool, p, 0, E_TOKEN)
@@ -149,7 +166,8 @@ func parse_term (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32
     if err1 != 0:
       return (p1, pos1, 0, err1)
     let idx = p1.length
-    pool := p1.push ($Bin { op, l: lhs, r: rhs })
+    let node = bin_node p1 op lhs rhs
+    pool := p1.push node
     lhs := idx
     cur_pos := pos1
   return (pool, cur_pos, lhs, 0)
@@ -172,34 +190,11 @@ func parse_expr (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32
     if err1 != 0:
       return (p1, pos1, 0, err1)
     let idx = p1.length
-    pool := p1.push ($Bin { op, l: lhs, r: rhs })
+    let node = bin_node p1 op lhs rhs
+    pool := p1.push node
     lhs := idx
     cur_pos := pos1
   return (pool, cur_pos, lhs, 0)
-
-func eval_rec (pool: #[Expr]) -> (idx: U32): EvalRes =>
-  case pool[idx] of
-    $Num { v } => $EvalRes { val: v.to_u64, err: 0 }
-    $Neg { inner } => do:
-      let r = eval_rec pool inner
-      if r.err != 0:
-        return r
-      return $EvalRes { val: 0u64 - r.val, err: 0 }
-    $Paren { inner } => eval_rec pool inner
-    $Bin { op, l, r } => do:
-      let lr = eval_rec pool l
-      if lr.err != 0:
-        return lr
-      let rr = eval_rec pool r
-      if rr.err != 0:
-        return rr
-      let ev: EvalRes =
-        case op of
-          '+' => $EvalRes { val: lr.val + rr.val, err: 0 }
-          '-' => $EvalRes { val: lr.val - rr.val, err: 0 }
-          '*' => $EvalRes { val: lr.val * rr.val, err: 0 }
-          _ => if rr.val == 0u64 then $EvalRes { val: 0u64, err: E_DIV0 } else $EvalRes { val: lr.val / rr.val, err: 0 }
-      return ev
 
 func run_one (text: #[U8]) -> (tlen: U32): RunRes =>
   let pool: #[Expr] = Array.with_capacity 64
@@ -210,8 +205,8 @@ func run_one (text: #[U8]) -> (tlen: U32): RunRes =>
   let end_pos = skip text tlen pos
   if end_pos != tlen:
     return $RunRes { val: 0u64, err: E_TOKEN, nodes }
-  let ev = eval_rec p root
-  return $RunRes { val: ev.val, err: ev.err, nodes }
+  let ev = p[root]
+  return $RunRes { val: ev.value, err: ev.error, nodes }
 
 io bench (): #[U32] =>
   let seed: U64 = 12345u64
