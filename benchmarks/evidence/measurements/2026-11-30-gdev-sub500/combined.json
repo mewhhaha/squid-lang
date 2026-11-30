@@ -1,0 +1,99 @@
+{
+  "gdev_commit": "968dc5dfb6c2381cffccf2fb6413fb559f8a790e",
+  "ink_commit": "bf7c4caae6f9333a797c4419e8a94f5cad737893",
+  "fresh_modules": 326,
+  "cached_modules": 0,
+  "samples": {
+    "6": {
+      "baseline": {
+        "samples_ms": [
+          830.712,
+          876.035,
+          845.249,
+          815.382,
+          832.286,
+          833.399,
+          846.418
+        ],
+        "median_ms": 833.399,
+        "wasm_sha256": "9d61a3899aedb2bb4fd5e43d2e89ac6ba7f40e562533e9655521be6dcea16830",
+        "wasm_bytes": 8102069,
+        "compiler_sha256": "7406571db235d0da16b6bb2dfd806d16cf11220f00e18635ec85ed5ce62e0924"
+      },
+      "combined": {
+        "samples_ms": [
+          702.723,
+          798.025,
+          710.749,
+          708.919,
+          747.452,
+          689.624,
+          695.479
+        ],
+        "median_ms": 708.919,
+        "wasm_sha256": "c226fa994f41490fb46b702fe66f9a4793d1c949e9ccb6cc3fb513eee944d969",
+        "wasm_bytes": 8101896,
+        "compiler_sha256": "e2392d9d9dec65801734e3b773f2b1ea3408a0fbe9ed5bb358e30f17c04ceb0d"
+      },
+      "median_paired_reduction_ms": 127.988
+    },
+    "8": {
+      "baseline": {
+        "samples_ms": [
+          887.175,
+          877.152,
+          867.547,
+          870.195,
+          900.99
+        ],
+        "median_ms": 877.152,
+        "wasm_sha256": "9d61a3899aedb2bb4fd5e43d2e89ac6ba7f40e562533e9655521be6dcea16830",
+        "wasm_bytes": 8102069,
+        "compiler_sha256": "7406571db235d0da16b6bb2dfd806d16cf11220f00e18635ec85ed5ce62e0924"
+      },
+      "combined": {
+        "samples_ms": [
+          757.06,
+          878.084,
+          768.5,
+          771.653,
+          737.022
+        ],
+        "median_ms": 768.5,
+        "wasm_sha256": "c226fa994f41490fb46b702fe66f9a4793d1c949e9ccb6cc3fb513eee944d969",
+        "wasm_bytes": 8101896,
+        "compiler_sha256": "e2392d9d9dec65801734e3b773f2b1ea3408a0fbe9ed5bb358e30f17c04ceb0d"
+      },
+      "native-v3": {
+        "samples_ms": [
+          855.37,
+          748.347,
+          740.788,
+          726.635,
+          739.176
+        ],
+        "median_ms": 740.788,
+        "wasm_sha256": "c226fa994f41490fb46b702fe66f9a4793d1c949e9ccb6cc3fb513eee944d969",
+        "wasm_bytes": 8101896,
+        "compiler_sha256": "426f5dac7347b044f98765505e522b830262e047f1db282de4f0efeb4eb0f5d1"
+      },
+      "median_paired_reduction_ms": 99.047
+    }
+  },
+  "pen": {
+    "pen_sha256": "a1b046523e50b030f61f2050e90a68182eb5f54d27a35d2cbf3e548ca1f5f959",
+    "compiler_sha256": "e2392d9d9dec65801734e3b773f2b1ea3408a0fbe9ed5bb358e30f17c04ceb0d",
+    "compile_invoked": true,
+    "checks": {
+      "exit_zero": true,
+      "one_completed_guest_trace": true,
+      "one_headless_step": true,
+      "first_guest_frame": true,
+      "complete_render": true,
+      "screenshot_640x480": true
+    },
+    "success": true,
+    "png_sha256": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+    "frame_trace": "0 2a4a73fc5946f6f2 a679663248d91929"
+  }
+}

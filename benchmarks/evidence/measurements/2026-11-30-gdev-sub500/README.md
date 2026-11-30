@@ -69,6 +69,17 @@ its first frame from the pinned Wasm on NVIDIA Vulkan. The inspected
 
 [Paired samples, wave counters, and Pen receipt](emit-first-pass.json).
 
+With both changes applied, seven paired runs on pinned Gdev and Ink
+archives took 709 ms median with six workers, down from 833 ms for the
+paired local baseline. Five independent pairs at width eight took 769 ms
+median, down from 877 ms. All candidate runs emitted the same
+8,101,896-byte Wasm. The full compiler gate and all 321 native standard
+library assertions passed. Pen compiled the project and rendered a
+matching 640×480 golden PNG and frame trace on NVIDIA Vulkan. The
+six-worker candidate still needs 210 ms to get below 500 ms.
+
+[Combined measurements and Pen receipt](combined.json).
+
 ## Experiments
 
 The first measurement separates initial serial emission, worker wait,

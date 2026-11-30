@@ -3304,7 +3304,25 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
         return -1, -1;
     }
     if g.s.parallel_readonly {
-        g.s.parallel_aborted = true;
+        // Array-descriptor workers require an array parameter. Check the
+        // full signature too: another member of the same-type SCC may
+        // have registered this instance through a different body shape.
+        let parameters = g.s.instances[id].parameters;
+        for index in 0..(parameters.len as i64) {
+            if tagOf(g, g.s.tys[parameters.start + index]) == squid_direct_types::Tag.array {
+                g.s.parallel_aborted = true;
+                return -1, -1;
+            }
+        }
+        var signature = key.ty;
+        while tagOf(g, signature) == squid_direct_types::Tag.function {
+            let arrow = g.types.node(signature);
+            if tagOf(g, arrow.a) == squid_direct_types::Tag.array {
+                g.s.parallel_aborted = true;
+                return -1, -1;
+            }
+            signature = arrow.b;
+        }
         return -1, -1;
     }
     let existing_w, has_w = g.s.worker_map.get(id as u64);
