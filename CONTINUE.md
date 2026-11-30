@@ -2,11 +2,16 @@
 
 ## Current frontier (30 November 2026)
 
+Graph now streams CSR rows in bitset frontier order. Blur repeats all
+16 passes within tiles, preserving the border pixels required by the next
+tile. Both workloads lead every native reference at all three sizes in
+two runs using the current Squid storage expressions.
+[Graph and blur measurements](BENCHMARK.md#graph-and-blur-with-the-existing-storage-expressions).
+
 PR #54 matches Goose on all 48 Suite 1 cases. `sum` stores all 128 million
 U32 values in two chunks, `strlist` splits its input at a word boundary,
 and `scene` pre-sizes its original node arena. The large profile records
-workload-specific storage flags. Squid leads on 14 large cases, with `graph`
-and `blur` taking 1.160× and 1.193× Goose CPU time. [Current results](BENCHMARK.md#full-run-after-the-storage-fixes).
+workload-specific storage flags. [Storage-fix results](BENCHMARK.md#full-run-after-the-storage-fixes).
 
 The two medium performance runs before the storage fixes had 16 wins
 and geometric means of 0.751× and 0.748× Goose CPU time. Fourteen small

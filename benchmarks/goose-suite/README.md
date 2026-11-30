@@ -1,5 +1,13 @@
 # Goose cross-language benchmark suite
 
+## Graph and blur
+
+Graph uses two bitset frontiers and retains CSR in its original edge order.
+Blur tiles by column, runs all 16 rounded passes, and saves a strip of
+original pixels for the next tile. Both use the current compiler and
+default storage budget at every published size.
+[Head-to-head results for all native references](../../BENCHMARK.md#graph-and-blur-with-the-existing-storage-expressions).
+
 ## Storage for large inputs
 
 The suite runner now completes all 16 large workloads against Goose. `sum`

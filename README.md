@@ -227,7 +227,7 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-Squid beat Goose on all 16 **medium** Suite 1 workloads in two full runs on the same Ryzen 7 7800X3D. Equal-weight geometric mean CPU time was 0.751× and 0.748× Goose. The updated runner matches every Goose output across all 48 small, medium, and large cases. [Results by input size and remaining gaps](BENCHMARK.md#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c).
+Squid beat Goose on all 16 **medium** Suite 1 workloads in two full runs on the same Ryzen 7 7800X3D. Equal-weight geometric mean CPU time was 0.751× and 0.748× Goose. The updated runner matches every Goose output across all 48 cases. `graph` and `blur` lead every native reference at all three sizes in two runs. [Results by input size](BENCHMARK.md#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c).
 
 <sub>November 29 reference chart · AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc</code> → <code>wtime-aot 0.1.17</code> at <code>9133131</code> · single-process CPU time, exact peak RSS and bit-exact outputs.</sub>
 

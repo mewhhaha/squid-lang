@@ -17,6 +17,26 @@ Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, L
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
 
+### Graph and blur with the existing storage expressions
+
+Squid leads every Suite 1 Goose, C++, and Rust reference at all three
+sizes in two rotated runs. Goose was the fastest reference in every
+case. Each cell gives median CPU milliseconds for Squid and Goose.
+
+| Workload | Input | CPU 5 Squid / Goose (ms) | CPU 6 Squid / Goose (ms) |
+| --- | ---: | ---: | ---: |
+| `graph` | 100,000 vertices | 13.12 / 13.84 | 13.13 / 13.70 |
+| `graph` | 500,000 vertices | 63.47 / 72.01 | 63.36 / 70.91 |
+| `graph` | 2,000,000 vertices | 329.51 / 528.17 | 297.69 / 422.12 |
+| `blur` | Width 1,024 | 4.86 / 5.06 | 4.86 / 5.05 |
+| `blur` | Width 2,048 | 16.42 / 18.45 | 16.44 / 18.41 |
+| `blur` | Width 8,192 | 275.03 / 293.27 | 271.34 / 291.98 |
+
+Graph visits bitset frontiers in vertex order and streams CSR rows. Blur
+computes every pass on column tiles and saves the original pixels needed
+by the next tile before writing back. Both changes use the existing
+arrays and operations. [Algorithm checks and reproduction](benchmarks/evidence/measurements/2026-11-30-graph-blur/README.md).
+
 ### Full run after the storage fixes
 
 All **48** small, medium, and large cases match Goose through the standard
@@ -30,8 +50,9 @@ input sizes and beat Goose in all ten paired runs.
 | `strlist` | 232.62 ms | 282.19 ms | Default |
 | `scene` | 261.49 ms | 352.75 ms | 160 MiB stack |
 
-Across all 16 large workloads, Squid wins 14 and uses 0.711× Goose CPU time
-by geometric mean. `graph` takes 1.160× and `blur` takes 1.193× Goose time.
+At the storage-fix checkpoint, Squid won 14 of 16 large workloads and used
+0.711× Goose CPU time by geometric mean. `graph` took 1.160× and `blur` took
+1.193× Goose time.
 [Runner command and budgets](benchmarks/goose-suite/README.md#storage-for-large-inputs) ·
 [Failure diagnoses and measurements](benchmarks/evidence/measurements/2026-11-30-beat-goose/README.md#large-storage-fixes).
 

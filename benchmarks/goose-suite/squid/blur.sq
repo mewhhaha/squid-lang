@@ -6,6 +6,8 @@ import * as simd from "std/simd"
 
 const BENCH_N: U32 = 1024 // BENCH_N
 const PASSES: U32 = 16
+// Budget one tile core for cache locality, plus one halo column per pass.
+const TILE_PIXELS: U32 = 12 * 1024 * 1024
 
 func scalar_row (src: #[U8]) -> (dst: own #[U8]) -> (w: U32) -> (y: U32) -> (x: U32): #[U8] =>
   let wm1 = w - 1
@@ -22,11 +24,11 @@ func scalar_row (src: #[U8]) -> (dst: own #[U8]) -> (w: U32) -> (y: U32) -> (x: 
       c1 := c2
   return dst
 
-func blur_pass (src: #[U8]) -> (dst: own #[U8]) -> (w: U32): #[U8] =>
-  let wm1 = w - 1
+func blur_pass (src: #[U8]) -> (dst: own #[U8]) -> (w: U32) -> (height: U32): #[U8] =>
+  let last_row = height - 1
   let y: U32 = 1
   for ever:
-    if y + 3 >= wm1:
+    if y + 3 >= last_row:
       break
     // Each pair of input vectors is staggered by two bytes. Low and high
     // bytes yield the even and odd output pixels without a shuffle.
@@ -100,38 +102,100 @@ func blur_pass (src: #[U8]) -> (dst: own #[U8]) -> (w: U32): #[U8] =>
     for ty in y .. y + 4:
       dst := scalar_row src self w ty x
     y := self + 4
-  for ty in y .. wm1:
+  for ty in y .. last_row:
     dst := scalar_row src self w ty 1
   return dst
 
-// The largest case fills the stack with two images. Keep just the
-// destination on the heap so the input and bounded zero tile fit.
-func destination (length: U32): #[U8] =>
-  if length < (1 << 26):
-    return @array.fill length 0u8
-  let image: #[U8] = Array.with_capacity 16
-  image := self.reserve length
-  let zeros = @array.fill 8192 0u8
-  for _ in 0 .. (length / 8192):
-    image := self.extend zeros
-  return image.extend_view zeros[0 .. (length % 8192)]
+// Two bytes contribute to each lane per iteration. 128 iterations
+// keep the exact sums under 65536 before widening out of the lanes.
+func sum_bytes (pixels: #[U8]): I64 =>
+  let full = pixels.length & 0xfffffff0
+  let at: U32 = 0
+  let total: I64 = 0i64
+  for ever:
+    if at >= full:
+      break
+    let end = if at + 2048 < full then at + 2048 else full
+    let sums = simd.i16_splat 0
+    for ever:
+      if at >= end:
+        break
+      let pixel = simd.load_u8x16 at pixels
+      let pair = simd.i16_add (simd.i16_extend_low_u pixel) (simd.i16_extend_high_u pixel)
+      sums := simd.i16_add self pair
+      at := self + 16
+    let (low, high) = sums
+    total := self + (low & 65535u64).to_i64 + ((low >> 16u64) & 65535u64).to_i64 +
+      ((low >> 32u64) & 65535u64).to_i64 + (low >> 48u64).to_i64 +
+      (high & 65535u64).to_i64 + ((high >> 16u64) & 65535u64).to_i64 +
+      ((high >> 32u64) & 65535u64).to_i64 + (high >> 48u64).to_i64
+  for i in full .. pixels.length:
+    total := self + pixels[i].to_i64
+  return total
+
+private func blur_image (a: own #[U8]) -> (width: U32): #[U8] =>
+  if a.length <= TILE_PIXELS:
+    let b = @array.fill a.length 0u8
+    for _ in 0 .. (PASSES / 2):
+      b := blur_pass a self width width
+      a := blur_pass b self width width
+    return a
+
+  let columns = (TILE_PIXELS / width) & 0xfffffff0
+  let tile = if columns < 16 then 16 else columns
+  // Save the original pixels along the previous tile's right edge before
+  // writing its result. They supply the next tile's left halo.
+  let halo = @array.fill (PASSES * width) 0u8
+  let x: U32 = 0
+  for ever:
+    if x >= width:
+      break
+    let end = if x + tile < width then x + tile else width
+    let left = if x >= PASSES then x - PASSES else 0
+    let right = if end + PASSES < width then end + PASSES else width
+    let tw = right - left
+    let scratch: #[U8] = Array.with_capacity (tw * width)
+    for row in 0 .. width:
+      let base = row * width
+      if x > 0:
+        let at = row * PASSES
+        scratch := self.extend_view halo[at .. at + PASSES]
+      scratch := self.extend_view a[base + x .. base + right]
+    // Repeat every pass and its rounding. Any artificial tile edge is at
+    // least PASSES columns from the core, so it cannot affect the result.
+    let other = @array.fill (tw * width) 0u8
+    for _ in 0 .. (PASSES / 2):
+      other := blur_pass scratch self tw width
+      scratch := blur_pass other self tw width
+    let count = end - x
+    let full = count & 0xfffffff0
+    for row in 0 .. width:
+      let from = row * tw + (x - left)
+      let to = row * width + x
+      if end < width:
+        halo := simd.store_u8x16 (row * PASSES) (simd.load_u8x16 (to + count - PASSES) a) self
+      let dx: U32 = 0
+      for ever:
+        if dx >= full:
+          break
+        a := simd.store_u8x16 (to + dx) (simd.load_u8x16 (from + dx) scratch) self
+        dx := self + 16
+      for tail in full .. count:
+        a[to + tail] := scratch[from + tail]
+    x := end
+
+  return a
 
 io bench (): #[U32] =>
   let total_px = BENCH_N * BENCH_N
   let a: #[U8] = @array.fill total_px 0u8
-  let b = destination total_px
   let r: U64 = 12345u64
   for i in 0 .. total_px:
     r := rng.xs_next self
     a[i] := r.to_u8
 
-  for _ in 0 .. (PASSES / 2):
-    b := blur_pass a self BENCH_N
-    a := blur_pass b self BENCH_N
-
-  let total: I64 = 0i64
-  for px in a:
-    total := self + px.to_i64
+  a := blur_image self BENCH_N
+  let total = sum_bytes a
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self BENCH_N

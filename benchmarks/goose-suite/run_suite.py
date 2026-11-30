@@ -151,7 +151,7 @@ BENCHMARKS = [
         what="Build CSR adjacency for V vertices / 8V edges, BFS from 4 sources.",
         param="V",
         sizes=[100_000, 500_000, 2_000_000],
-        squid=[dict(label="squid CSR with span queue", file="graph.sq")],
+        squid=[dict(label="squid CSR with bitset frontiers", file="graph.sq")],
         goose=[dict(label="goose CSR two-pass", file="graph_csr.goose")],
         cpp=[
             dict(label="cpp vector<vector>", file="graph.cpp", variant=0, tier="idiomatic"),
@@ -295,7 +295,7 @@ BENCHMARKS = [
         what="16 passes of a 3x3 blur over a WxW 8-bit image.",
         param="W",
         sizes=[1024, 2048, 8192],
-        squid=[dict(label="squid four-row packed SIMD", file="blur.sq")],
+        squid=[dict(label="squid tiled SIMD stencil", file="blur.sq")],
         goose=[dict(label="goose flat indexing", file="blur.goose")],
         cpp=[
             dict(label="cpp flat indexing", file="blur.cpp", variant=0, tier="idiomatic"),
