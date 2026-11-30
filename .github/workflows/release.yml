@@ -403,10 +403,8 @@ jobs:
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Changes since 0.8.0
-          - Active benchmarks use current Squid collection and ownership idioms. The named PLB output buffer keeps the formatter that preserves sieve performance.
-          - The literal-search case study uses grouped SIMD bounds checks and reuses a guest input packet per worker. Squid led both stock ripgrep modes in all six workloads by paired wall time in the recorded run. Mapped ripgrep used less CPU on sparse logs. [Literal-search case study](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/ripgrep/README.md)
-          - The new HTTP case studies compare Squid path handling and an immutable SIMD asset catalog with Static Web Server, native Rust controls and Ferron. [HTTP results](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/http-server/SNAPSHOT.md)
+          ### Changes since 0.8.1
+          - Added Gdev frame and compiler profiles and Ink library measurements, with pinned source revisions, replay hashes and experiments that trace costs to source and generated Wasm. [Profiling report](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-11-30-gdev-ink-profile/README.md)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
