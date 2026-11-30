@@ -202,7 +202,7 @@ BENCHMARKS = [
         what="LRU cache of capacity N/8 under N skewed lookups & invalidations.",
         param="N",
         sizes=[2_000_000, 8_000_000, 32_000_000],
-        squid=[dict(label="squid packed table + recency ring", file="lru.sq")],
+        squid=[dict(label="squid dense keys + recency ring", file="lru.sq")],
         goose=[dict(label="goose reusable pool + pool-relative refs", file="lru.goose")],
         cpp=[
             dict(label="cpp list + unordered_map", file="lru.cpp", variant=0, tier="idiomatic"),

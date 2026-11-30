@@ -24,29 +24,26 @@ func fnv_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
     h := rng.fnv_step self buf[start + i]
   return h
 
-func read_le64 (buf: #[U8]) -> (pos: U32): U64 =>
-  let (low, _) = simd.load_u8x16 pos buf
-  return low
-
-func read_le32 (buf: #[U8]) -> (pos: U32): U32 =>
-  return (read_le64 buf pos).to_u32
-
-// The generator emits 3–14-byte words. Match Goose's short-slice hash.
+// Use one 16-byte load for all slices of the 3–14-byte reference key.
 func reference_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
   let prime: U64 = 11400714819323198485u64
   let h = len.to_u64 * prime
-  let word: U64 = 0
+  let (low, high) = simd.load_u8x16 start buf
+  let word: U64 = 0u64
   if len > 8:
-    h := (self ^ (read_le64 buf start)) * prime
+    let shift = ((len - 8) * 8).to_u64
+    h := (self ^ low) * prime
     h := (self << 29u64) | (self >> 35u64)
-    word := read_le64 buf (start + len - 8)
+    word := (low >> shift) | (high << (64u64 - shift))
   else:
     if len >= 4:
-      word := (read_le32 buf start).to_u64 |
-        ((read_le32 buf (start + len - 4)).to_u64 << 32u64)
+      word := (low & 0xffffffffu64) | ((low >> ((len - 4) * 8).to_u64) << 32u64)
     else:
-      word := buf[start].to_u64 | (buf[start + (len >> 1)].to_u64 << 8u64) |
-        (buf[start + len - 1].to_u64 << 16u64)
+      if len == 3:
+        word := low & 0xffffffu64
+      else:
+        word := buf[start].to_u64 | (buf[start + (len >> 1)].to_u64 << 8u64) |
+          (buf[start + len - 1].to_u64 << 16u64)
   h := (self ^ word) * prime
   h := (self ^ (self >> 32u64)) * 15485907386658061715u64
   return h ^ (h >> 32u64)
@@ -57,10 +54,9 @@ func hash_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
   return fnv_span buf start len
 
 func eq_span (buf: #[U8]) -> (a: U32) -> (b: U32) -> (len: U32): Bool =>
-  for i in 0 .. len:
-    if buf[a + i] != buf[b + i]:
-      return false
-  return true
+  let compared = simd.u8_eq (simd.load_u8x16 a buf) (simd.load_u8x16 b buf)
+  let used = (1 << len) - 1
+  return (simd.u8_bitmask compared & used) == used
 
 func build_text (vocab: U32): #[U8] =>
   let r: U64 = 12345u64
@@ -122,11 +118,10 @@ io bench (): #[U32] =>
   if text.length > wstart:
     words := self.push ((wstart << 4) | (text.length - wstart))
 
-  // The reference hash uses checked SIMD loads. Pad after splitting so the
-  // final word can be read with the same load as words in the middle.
-  if REFERENCE_HASH:
-    for _ in 0 .. 15:
-      text := self.push 0u8
+  // Pad after splitting so both hashing and equality can load the final
+  // word with the same checked 16-byte load as words in the middle.
+  for _ in 0 .. 15:
+    text := self.push 0u8
 
   // Count in an open-addressed hash table referencing spans in text.
   let nslots = next_pow2 (vocab * 4)

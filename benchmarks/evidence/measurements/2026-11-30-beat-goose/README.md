@@ -111,3 +111,29 @@ The median paired reduction was 26.3%, with 14 of 14 pairs faster.
 A separate witness compared every key, value and index around the
 64-record and 97-value boundaries, including the empty input.
 [Medium samples](push-confirm.json) · [Small samples](push-small.json) · [Record and index witness](push-witness.json).
+
+### Words and LRU
+
+The word table computes the reference hash from one checked 16-byte load
+and compares the matching-length prefix with one SIMD byte comparison.
+The text, split spans, equality semantics and both measured hash probe counts
+match the reference. The byte witness covers lengths 1–15 and differences
+both within and after the selected prefix.
+
+The bounded LRU trace indexes its key domain directly. Each stable slot
+holds a full U32 counter and a recency-ring stamp. The ring stores keys, so
+deletion clears the slot and invalidates its old entries without moving
+neighbors. The archived open-addressed implementation remains the pinned
+input for the separate hash-control experiment. An independent ordered-map
+oracle checks normal and heavy deletions, a sparse trace that wraps the U32
+cursor and compacts, and a counter that reaches 190,000. The 32-million
+operation run matches Goose at the default storage budget.
+
+| Medium workload | Baseline CPU | Candidate CPU | Goose CPU | Paired CPU reduction |
+| --- | ---: | ---: | ---: | ---: |
+| `words` | 135.26 ms | 114.51 ms | 131.46 ms | 14.8% |
+| `lru` | 167.35 ms | 99.50 ms | 188.44 ms | 38.3% |
+
+[Words samples](words-confirm.json) · [LRU samples](lru-confirm.json) ·
+[Small words](words-small.json) · [Small LRU](lru-small.json) · [Large LRU](lru-large.json) ·
+[Correctness witnesses](lookup-witness.json) · [Matched hash and probe controls](hash-controls.json).

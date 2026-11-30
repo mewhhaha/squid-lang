@@ -1,29 +1,7 @@
-// Exact LRU with an open-addressed table that also stores the cache state.
-// Moving a live slot during backward-shift deletion repairs its current log entry.
+// Exact LRU over the trace's dense key domain. Each key has a stable slot.
 import * as rng from "./rng"
 
 const BENCH_N: U32 = 8000000 // BENCH_N
-const REFERENCE_HASH: Bool = true
-const COUNT_PROBES: Bool = false
-
-// Enough space for the largest Suite 1 key domain and ring.
-const KEY_MASK: U32 = 0x7fffff
-const KEY_BITS: U64 = 23
-const STAMP_SHIFT: U64 = 40
-const VALUE_ESCAPE: U32 = 0x1ffff
-const PAYLOAD_MASK: U64 = 0xffffffffff
-
-func slot_key (slot: U64): U32 =>
-  return slot.to_u32 & KEY_MASK
-
-func slot_val (slot: U64): U32 =>
-  return (slot >> KEY_BITS).to_u32 & VALUE_ESCAPE
-
-func slot_stamp (slot: U64): U32 =>
-  return (slot >> STAMP_SHIFT).to_u32
-
-func pack_slot (key: U32) -> (val: U32) -> (stamp: U32): U64 =>
-  return key.to_u64 | (val.to_u64 << KEY_BITS) | (stamp.to_u64 << STAMP_SHIFT)
 
 func next_pow2 (v: U32): U32 =>
   let p: U32 = 16
@@ -33,157 +11,96 @@ func next_pow2 (v: U32): U32 =>
     p := self << 1
   return p
 
-func home (key: U32) -> (mask: U32): U32 =>
-  if REFERENCE_HASH:
-    return (((key.to_u64 * 0x9E3779B97F4A7C15u64) >> 24).to_u32) & mask
-  return ((key * 0x9E3779B1) ^ (key >> 16)) & mask
-
-func map_remove (slots: own #[U64]) -> (history: own #[U32]) -> (log_mask: U32) -> (mask: U32) -> (at: U32): (#[U64], #[U32], U32) =>
-  let i = at
-  let j = i
-  for ever:
-    j := (self + 1) & mask
-    let s = slots[j]
-    if s == 0u64:
-      break
-    let h = home (slot_key s) mask
-    if (i < j and (h <= i or h > j)) or (i > j and h <= i and h > j):
-      slots[i] := s
-      history[(slot_stamp s - 1) & log_mask] := i
-      i := j
-  slots[i] := 0u64
-  return (slots, history, i)
-
 io bench (): #[U32] =>
-  let cap = BENCH_N / 8
-  let keys = cap * 2
-  let nslots = next_pow2 (cap * 2)
-  let mask = nslots - 1
-  // Growing from a small owner places the bulk reservation on the heap.
-  let slots: #[U64] = Array.with_capacity 16
-  slots := self.reserve nslots
-  let slot_chunk = min nslots 1024
-  let empty_slots = @array.fill slot_chunk 0u64
-  for _ in 0 .. (nslots / slot_chunk):
-    slots := self.extend empty_slots
-  let pages = @array.fill ((keys + 255) >> 8) 0
-  // Claim a page on first spill. Each new page costs at least this many
-  // hits since insertion, so this small arena never has to grow.
-  let max_spilled = BENCH_N / (VALUE_ESCAPE - 999)
-  let overflow = @array.fill (max_spilled * 256) 0
-  let pages_used: U32 = 0
-  let log_capacity = if nslots >= (1 << 23) then nslots else nslots * 2
+  let capacity = BENCH_N / 8
+  let keys = capacity * 2
+  let key_space = keys.to_u64
+  let nslots = next_pow2 keys
+
+  // The low word is the full counter. The high word is a one-based ring
+  // position, leaving zero as the empty slot even when the count is zero.
+  let state: #[U64] = Array.with_capacity 16
+  state := self.reserve keys
+  let zero_slots = @array.fill 1024 0u64
+  for _ in 0 .. (keys / 1024):
+    state := self.extend zero_slots
+  state := self.extend_view zero_slots[0 .. (keys % 1024)]
+
+  let log_capacity = nslots
   let history: #[U32] = Array.with_capacity 16
   history := self.reserve log_capacity
-  let log_chunk = min log_capacity 2048
-  let empty_history = @array.fill log_chunk 0
-  for _ in 0 .. (log_capacity / log_chunk):
+  let chunk = min log_capacity 2048
+  let empty_history = @array.fill chunk 0
+  for _ in 0 .. (log_capacity / chunk):
     history := self.extend empty_history
-  let log_mask = log_capacity - 1
+  let mask = log_capacity - 1
   let read: U32 = 0
   let write: U32 = 0
-
   let count: U32 = 0
   let hits: U32 = 0
   let misses: U32 = 0
   let removes: U32 = 0
-  let probes: U64 = 0u64
   let r: U64 = 12345u64
-  let keys64 = keys.to_u64
 
   for _ in 0 .. BENCH_N:
     r := rng.xs_next self
-    let a = (r % keys64).to_u32
-    let wide = a.to_u64
-    let key = ((wide * wide) / keys64).to_u32
-    let origin = home key mask
-    let at = origin
-    let slot = slots[at]
-    for ever:
-      if slot == 0u64 or slot_key slot == key:
-        break
-      at := (self + 1) & mask
-      slot := slots[at]
-    if COUNT_PROBES:
-      probes := self + ((at - origin) & mask).to_u64
-    let hi = (r >> 32).to_u32
-    // Stamps are one-based physical positions. Compact within the current
-    // window before recycling any position that can still be live.
-    if write - read == log_capacity:
-      let new_write = read
-      for offset in 0 .. log_capacity:
-        let source = (read + offset) & log_mask
-        let at = history[source]
-        let slot = slots[at]
-        if slot_stamp slot == source + 1:
-          let dest = new_write & log_mask
-          history[dest] := at
-          slots[at] := (slot & PAYLOAD_MASK) | ((dest + 1).to_u64 << STAMP_SHIFT)
-          new_write := self + 1
-      write := new_write
-    if ((hi >> 8) & 15) == 0:
+    let a = r % key_space
+    let key = ((a * a) / key_space).to_u32
+    let slot = state[key]
+    if ((r >> 40u64) & 15u64) == 0u64:
       if slot != 0u64:
-        let (table, moved, _) = map_remove slots history log_mask mask at
-        slots := table
-        history := moved
+        state[key] := 0u64
         count := self - 1
         removes := self + 1
     else:
-      let val: U32 = 0
+      // Rewrite each live stamp before reusing its ring position. Relative
+      // cursors and the physical mask also allow the U32 cursors to wrap.
+      if write - read == log_capacity:
+        let next_write = read
+        for offset in 0 .. log_capacity:
+          let at = (read + offset) & mask
+          let live_key = history[at]
+          let live_slot = state[live_key]
+          if (live_slot >> 32u64).to_u32 == at + 1:
+            let dest = next_write & mask
+            history[dest] := live_key
+            state[live_key] := live_slot.to_u32.to_u64 | ((dest + 1).to_u64 << 32u64)
+            next_write := self + 1
+        write := next_write
+      let value: U32 = 0
       if slot != 0u64:
+        value := slot.to_u32 + 1
         hits := self + 1
-        let packed = slot_val slot
-        val := if packed == VALUE_ESCAPE then overflow[(pages[key >> 8] - 1) + (key & 255)] + 1 else packed + 1
       else:
+        value := key % 1000
         misses := self + 1
-        if count == cap:
-          let expired = history[(read) & log_mask]
-          read := self + 1
+        if count == capacity:
           for ever:
-            if slot_stamp slots[expired] == ((read - 1) & log_mask) + 1:
-              break
-            expired := history[(read) & log_mask]
+            let at = read & mask
+            let expired = history[at]
             read := self + 1
-          if COUNT_PROBES:
-            probes := self + ((expired - (home (slot_key slots[expired]) mask)) & mask).to_u64
-          let (table, moved, hole) = map_remove slots history log_mask mask expired
-          slots := table
-          history := moved
-          if ((hole - origin) & mask) < ((at - origin) & mask):
-            at := hole
-          if COUNT_PROBES:
-            probes := self + ((at - origin) & mask).to_u64
+            if (state[expired] >> 32u64).to_u32 == at + 1:
+              state[expired] := 0u64
+              break
         else:
           count := self + 1
-        val := key % 1000
-      let pos = write & log_mask
-      history[pos] := at
+      let pos = write & mask
+      history[pos] := key
+      state[key] := value.to_u64 | ((pos + 1).to_u64 << 32u64)
       write := self + 1
-      let packed = val
-      if val >= VALUE_ESCAPE:
-        let page = key >> 8
-        let base = pages[page]
-        if base == 0:
-          base := (pages_used << 8) + 1
-          pages[page] := base
-          pages_used := self + 1
-        overflow[(base - 1) + (key & 255)] := val
-        packed := VALUE_ESCAPE
-      slots[at] := pack_slot key packed (pos + 1)
 
-  let walk: U64 = 0
-  let vals: I64 = 0
+  let walk: U64 = 0u64
+  let vals: I64 = 0i64
   for ever:
     if write == read:
       break
-    let pos = (write - 1) & log_mask
-    let slot = slots[history[pos]]
-    if slot_stamp slot == pos + 1:
-      let key = slot_key slot
-      let packed = slot_val slot
-      walk := self * 31 + key.to_u64
-      vals := self + (if packed == VALUE_ESCAPE then overflow[(pages[key >> 8] - 1) + (key & 255)] else packed).to_i64
     write := self - 1
+    let at = write & mask
+    let key = history[at]
+    let slot = state[key]
+    if (slot >> 32u64).to_u32 == at + 1:
+      walk := self * 31u64 + key.to_u64
+      vals := self + slot.to_u32.to_i64
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self hits
@@ -191,7 +108,4 @@ io bench (): #[U32] =>
   out := rng.emit_u32 self removes
   out := rng.emit_u32 self count
   out := rng.emit_u64 self walk
-  out := rng.emit_i64 self vals
-  if COUNT_PROBES:
-    out := rng.emit_u64 self probes
-  return out
+  return rng.emit_i64 out vals
