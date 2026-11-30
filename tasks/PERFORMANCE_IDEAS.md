@@ -22,7 +22,157 @@ are targets for experiments. [Prototype benchmark evidence](../benchmarks/eviden
 
 [Paired results, checksums, and controls](../benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
 
-## Order of work
+## Next implementation wave
+
+GPT-6.2 Astra reviewed the shipped pilots and profiled the six recurring
+losses. The final medium suite ran at **1.008× Goose** under heavier host
+load. In that session, bringing all six recurring losses to parity would
+take the suite to **0.944× Goose**. A **0.95×** suite target therefore needs
+5.8% less CPU time from that baseline. A planning scenario with workload
+reductions of 20% in `blur`, 20% in `bintrees`, 16% in `tree`, 15% in
+`respond`, 13% in `scene`, and 10% in `records` projects **0.945×**. Those
+reductions are estimates. The calculation uses equal benchmark weights and
+assumes the other ten workloads hold their timing ratios.
+[Final suite samples](../benchmarks/evidence/measurements/2026-11-30-high-value-pilots/suite-batched.json).
+
+### Measured native-code headroom
+
+The Squid Wasm at `60f11d9e` ran through wtime and through wasm2c with Clang.
+All packets matched across 14 rotated rounds on CPU 7. The ratio of the two
+measurements of the identical wtime binary ranged from 0.995× to 1.004×.
+
+| Workload | wtime CPU | Clang CPU | Goose CPU | Paired change from wtime |
+| --- | ---: | ---: | ---: | ---: |
+| `blur` | 22.88 ms | 20.54 ms | 18.56 ms | −10.3% |
+| `bintrees` | 63.57 ms | 66.76 ms | 51.99 ms | +4.7% |
+| `tree` | 27.54 ms | 23.97 ms | 24.33 ms | −12.9% |
+| `respond` | 128.76 ms | 127.88 ms | 108.76 ms | −0.1% |
+| `scene` | 47.61 ms | 42.10 ms | 42.61 ms | −12.2% |
+| `records` | 105.27 ms | 126.97 ms | 102.74 ms | +20.6% |
+
+[Current Wasm and native control samples](../benchmarks/evidence/measurements/2026-11-30-high-value-pilots/next-native-control.json).
+
+Astra’s separate CPU 4 screen found about 42% more instructions in `blur`,
+25% more in `bintrees`, and 54% more in `respond` than Goose in four
+alternating medium pairs. The `blur` and tree workloads had very few branch
+misses. Four sampled runs of each pinned Squid binary identified these hot
+regions, with the benchmark packet checked every run.
+
+| Workload | Native region | Share of sampled user cycles |
+| --- | --- | ---: |
+| `respond` | FNV loop and memory copy | 53.1% and 19.2% |
+| `bintrees` | Allocating and building trees | 63.0% |
+| `tree` | Sum worker | 81.2% |
+| `blur` | One copy of the SIMD inner loop | 69.8% |
+| `scene` | Recursive composition and update | 60.6% |
+| `records` | Variant dispatch scan | 57.7% |
+
+At those shares, a 10% `respond` gain needs about a 19% hash-phase reduction
+if the other phases hold steady. A 15% `bintrees` gain needs about a 24% cut
+in construction. The samples indicate where to test changes. The complete
+workload determines whether a change pays off.
+
+### Ranked experiments
+
+1. **Shorten `respond`'s FNV-1a loop** (#28). Start at `fnv_buf` and the
+   item boundaries in `respond.sq`. Time serialization and hashing
+   separately. Race exact fixed-fragment updates against interleaving two
+   or four independent response hashes, each starting from its own FNV
+   offset. For a fixed fragment of `k` bytes and FNV prime `P`,
+   precompute `D[l]` by hashing the fragment from state `l` and subtracting
+   `P^k * l` for each of the 256 possible low bytes. The exact update is
+   `P^k * h + D[h & 255]` modulo 2^64. Seven repeated fragments account for
+   58.55M of 91.80M output bytes in the
+   pinned medium input. The identity matched 14,336 test states. That
+   establishes coverage and correctness of the transform. Include
+   the table and buffering costs in whole-serializer CPU time. Keep writing
+   complete responses and emitting hashes in request order. Compare exact
+   bytes and per-response hashes with escapes and mixed lengths. Test a
+   checked reserved-tail write for the line-item copy independently. A
+   prior whole-buffer scalar-cursor writer cost 24.2%. Estimate **10–20%**
+   workload savings, **0.5–1.5 days** for the first experiment. Advance at
+   **10%** or better on the whole medium workload.
+   [Earlier writer trials](../benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md).
+2. **Reuse horizontal sums in `blur`** (#24). The SIMD body in `blur_pass`
+   loads nine overlapping vectors per output vector. First compute
+   unrounded horizontal sums once into rotating rows of `U16` values,
+   then shift after the vertical sum on every pass. Compare that schedule
+   with a two-pass tile using a two-pixel input halo. Sweep tile widths and
+   include intermediate writes, redundant halo work, and unaligned tails.
+   Compare every output byte after each pass. One buffer retains its seeded
+   borders and the other retains zero borders. Qualify the 8192-pixel width
+   with bounded heap storage. Estimate **15–25%**, **1–2 days** for rolling
+   rows plus **2–4 days** for
+   tiling if the phase data supports it. Advance at **15%** medium savings
+   with a matching large result and no repeatable small regression.
+3. **Reduce `bintrees` construction work** (#16). Separate the time in
+   `build_tree` from `check_tree`. The depth-one builder already writes
+   three nodes, with three capacity checks and length stores. Try one
+   overflow-safe check and one length commit after all three slots are
+   initialized. Keep ordinary appends on the slow path to preserve trap
+   order. Test seven-node batches after the three-node result. The
+   exact-capacity stack arena already rewinds cheaply. Reuse a slab only if
+   allocator or initialization counters explain a meaningful share. The
+   three-node region alone was 33.8% of sampled cycles, so a 40% cut there
+   would save about 13.5% overall. Build and visit every node at every
+   requested depth with the original stretch and long-lived tree schedule.
+   Check the ordered child links and node visits on regular and irregular
+   trees. If the layout transfers, test a compact value array
+   with implicit complete-tree links in `tree` while preserving its eight
+   traversals and RNG values. Estimate **15–22%** in `bintrees`, **1–3 days**.
+   Advance at **15%** medium and **10%** large savings.
+4. **Recover the measured `tree` and `scene` backend gains.** Diff the
+   native loops from the current Wasm control. For `tree`, isolate the sum
+   worker's stack reloads, child bounds check and 12-byte row address. For
+   `scene`, isolate transform loads, spills and recursive owner threading around
+   `compose` and `update_rec`. Test one codegen change at a time. In a
+   separate source control, traverse parents before children and combine
+   animation, composition and checksum accumulation in one linear pass
+   while storing every world transform. Check all eight `tree` results and
+   every per-node F32 transform by bit pattern, including signed zero.
+   Estimate **10–15% per workload**, **1–3 days** for disassembly and source
+   controls. Advance a backend rule at **10%** whole-workload savings with
+   a matching result on a second kernel.
+5. **Measure a scan-oriented `records` layout** (#39). Compare dense
+   per-variant payload arrays with a tag stream in insertion order against
+   the current layout. Test tag masks per block with a dense cursor per
+   variant. Time construction and four independent scans. Keep
+   indexed reads and replay, including payloads and complete string bytes.
+   The fixed source and packed append controls
+   already covered smaller changes. Estimate **5–10%**, **1–2 days**.
+   Advance at **6%** on the complete workload and preserve random access.
+
+### Larger architectural trial
+
+Use `scene` as the first selective native kernel trial (#51), with `tree` as
+the transfer check. Once the binary diff identifies a hot region, measure
+selectively optimizing that region in the same Wasm. The current controls
+establish about **12–13%** headroom for the full binaries. A 12% gain in
+`scene` from the update worker alone would require roughly a 20% cut there.
+Once the selective
+route has a measured ceiling, try direct lowering from typed Squid IR (#98)
+only if a remaining cost can be traced to missing owner, shape or layout facts.
+Keep the stock Wasm as the differential oracle. Charge native codegen,
+startup, call overhead, and any data movement. Preserve ABI 8, F32 operation
+order, bounds and trap behavior, and the original Wasm fallback.
+Budget **3–5 days** for one bounded experiment. Expand after a **10%**
+whole-workload gain and a second kernel win. Before changing the default,
+check the full compiler and AOT gates and a pinned Gdev replay with frame
+CPU, startup and the golden frame measured separately.
+
+Start with `respond` and single-pass `blur`. Run the tree build profile and
+native disassembly while screening those variants. A second planning scenario
+puts the suite at **0.952×** Goose by cutting `respond` and `blur` by 20%
+each, `bintrees` by 18%, `tree` by 13%, and `scene` by 12%. This is a 5.5%
+suite gain if those targets hold. Use a pinned Goose
+reference, an identical-binary noise control, and two rotated measurement
+windows for retained changes. Rerun the full medium suite and repeat the
+memory-pressure comparison. In the final sweep `graph` and `words` were
+1.315× and 1.150× Goose, while both were ahead in the lower-load repeat.
+Profile their build and lookup phases under matched memory pressure if the
+portfolio misses the 0.95× target.
+
+## First-pilot order (historical)
 
 | Priority | First experiment | Evidence and promotion gate |
 | --- | --- | --- |

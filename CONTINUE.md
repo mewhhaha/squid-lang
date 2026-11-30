@@ -12,6 +12,11 @@ exact. The guest and host gate and 32 native stdlib tests passed. Gdev built
 the pinned 8,102,069-byte Wasm artifact and Pen rendered the inspected golden
 frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
 
+The next wave starts with fixed-fragment hashing in `respond` and reuse of
+horizontal sums in `blur`. A fresh same-Wasm native control puts `tree` and
+`scene` just ahead of Goose, supporting a targeted backend trial.
+[Ranked experiments and promotion gates](tasks/PERFORMANCE_IDEAS.md#next-implementation-wave).
+
 ### 29 November performance checkpoints
 
 The latest runtime prototypes saved 4.20% across 16 medium workloads in the same suite run, moving from 1.094× to 1.043× Goose time. A packed hash slot with a bounded recency log cut medium LRU time by 42.50% in a 28-round repeat and beat Goose by 10.40%, with 4.62 MiB more peak RSS than stock Squid. Computing values during AST construction cut `calc` time by 13.05%. The unchanged-Wasm recursive code-generation prototype saved 5.82% and fell short of its 10% gate. [Prototype sources, measurements and qualification](benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md).
