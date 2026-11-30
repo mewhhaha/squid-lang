@@ -2,14 +2,15 @@
 
 ## Current frontier (30 November 2026)
 
-PR #54 beats Goose on all 16 medium Suite 1 workloads, with exact outputs
-in both runs and geometric means of 0.751× and 0.748× Goose CPU time. Fourteen
-small workloads lead in both runs. The order changes for small `graph` and
-`blur`. Their large cases take 1.184× and 1.087× Goose CPU time. Nine large cases
-complete with the default storage budget and four more complete with
-`--stack-mb 640 --heap-mb 512`. Large `sum`, `strlist`, and `scene` trap with
-both tested budgets. [Per-workload results](BENCHMARK.md#november-30-squid-vs-goose) ·
-[Raw evidence](benchmarks/evidence/measurements/2026-11-30-beat-goose/README.md).
+PR #54 matches Goose on all 48 Suite 1 cases. `sum` stores all 128 million
+U32 values in two chunks, `strlist` splits its input at a word boundary,
+and `scene` pre-sizes its original node arena. The large profile records
+workload-specific storage flags. Squid leads on 14 large cases, with `graph`
+and `blur` taking 1.160× and 1.193× Goose CPU time. [Current results](BENCHMARK.md#full-run-after-the-storage-fixes).
+
+The two medium performance runs before the storage fixes had 16 wins
+and geometric means of 0.751× and 0.748× Goose CPU time. Fourteen small
+workloads led in both runs. [Earlier per-workload results](BENCHMARK.md#november-30-squid-vs-goose).
 
 ### Earlier 30 November checkpoint
 

@@ -17,9 +17,27 @@ Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, L
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
 
+### Full run after the storage fixes
+
+All **48** small, medium, and large cases match Goose through the standard
+runner. The large profile sets explicit storage budgets for six workloads.
+The three workloads that previously trapped now complete at their original
+input sizes and beat Goose in all ten paired runs.
+
+| Repaired large workload | Squid median CPU | Goose median CPU | Squid storage |
+| --- | ---: | ---: | --- |
+| `sum` | 345.11 ms | 398.02 ms | 512 MiB stack |
+| `strlist` | 232.62 ms | 282.19 ms | Default |
+| `scene` | 261.49 ms | 352.75 ms | 160 MiB stack |
+
+Across all 16 large workloads, Squid wins 14 and uses 0.711× Goose CPU time
+by geometric mean. `graph` takes 1.160× and `blur` takes 1.193× Goose time.
+[Runner command and budgets](benchmarks/goose-suite/README.md#storage-for-large-inputs) ·
+[Failure diagnoses and measurements](benchmarks/evidence/measurements/2026-11-30-beat-goose/README.md#large-storage-fixes).
+
 ### November 30 Squid vs Goose
 
-Squid beat Goose on **all 16 medium workloads** in both full runs, using **24.9% and 25.2% less CPU time** across the suite. On small inputs, Squid led on 14 workloads in both runs. Small `graph` and `blur` changed order. On large inputs, Squid led on 7 of 9 workloads that ran with default storage and on all 4 that ran after increasing the storage budgets. [Toolchains, protocol, and raw measurements](benchmarks/evidence/measurements/2026-11-30-beat-goose/README.md).
+Before the storage fixes, Squid beat Goose on **all 16 medium workloads** in both full runs, using **24.9% and 25.2% less CPU time** across the suite. On small inputs, Squid led on 14 workloads in both runs. Small `graph` and `blur` changed order. On large inputs, Squid led on 7 of 9 workloads that ran with default storage and on all 4 that ran after increasing the storage budgets. [Toolchains, protocol, and raw measurements](benchmarks/evidence/measurements/2026-11-30-beat-goose/README.md).
 
 | Input size | Exact output matches | Squid leads | Geometric mean CPU time relative to Goose |
 | --- | ---: | ---: | ---: |
@@ -49,7 +67,7 @@ The table below gives Squid median CPU time divided by Goose median CPU time. A 
 | `respond` | 0.822× / 0.818× | 0.786× / 0.790× | 1,600,000 | 0.911× | Default |
 | `blur` | 0.993× / 1.055× | 0.924× / 0.923× | Width 8,192 | **1.087×** | Default |
 
-The largest timed gaps are `graph` at **388.45 ms vs 327.95 ms** and `blur` at **430.44 ms vs 396.05 ms**. `sum`, `strlist`, and `scene` trap with both tested storage settings. The C++ and Rust timings below are from the November 29 cross-language checkpoint.
+The largest timed gaps in that run were `graph` at **388.45 ms vs 327.95 ms** and `blur` at **430.44 ms vs 396.05 ms**. `sum`, `strlist`, and `scene` trapped with both tested storage settings. The C++ and Rust timings below are from the November 29 cross-language checkpoint.
 
 ### November 29 optimization checkpoints
 

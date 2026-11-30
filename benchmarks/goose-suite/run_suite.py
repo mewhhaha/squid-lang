@@ -44,6 +44,16 @@ OUT_JSON_DEFAULT = ROOT / "benchmarks/evidence/measurements/2026-11-27-goose-sui
 STACK_RESERVE = "GS_STACK_RESERVE=2147483648ull"
 SIZE_NAMES = ["small", "medium", "large"]
 
+# These large workloads retain more data than fits in the default regions.
+LARGE_SQUID_STORAGE = {
+    "sum": ("--stack-mb", "512"),
+    "push": ("--stack-mb", "256"),
+    "records": ("--stack-mb", "320"),
+    "interp": ("--stack-mb", "256"),
+    "words": ("--stack-mb", "320", "--heap-mb", "256"),
+    "scene": ("--stack-mb", "160"),
+}
+
 GOOSE_N_RE = re.compile(r"^(\s*let\s+\w+\s*=\s*)(\d+)(\s*;.*//\s*BENCH_N.*)$")
 RUST_N_RE = re.compile(r"^(\s*const\s+\w+\s*:\s*\w+\s*=\s*)(\d+)(\s*;.*//\s*BENCH_N.*)$")
 SQUID_N_RE = re.compile(r"^(\s*const\s+BENCH_N\s*:\s*U32\s*=\s*)(\d+)(\s*//\s*BENCH_N.*)$")
@@ -54,7 +64,7 @@ BENCHMARKS = [
         what="Build a flat 32-bit array, then scan it 8 times.",
         param="N",
         sizes=[1_000_000, 16_000_000, 128_000_000],
-        squid=[dict(label="squid grow array", file="sum.sq")],
+        squid=[dict(label="squid flat chunks", file="sum.sq")],
         goose=[dict(label="goose grow-only array", file="sum.goose")],
         cpp=[
             dict(label="cpp vector", file="sum.cpp", variant=0, tier="idiomatic"),
@@ -433,6 +443,7 @@ def build_squid(
     n: int,
     tag: str,
     wasm3: bool = False,
+    storage_flags: tuple[str, ...] = (),
 ) -> dict:
     bdir = work_dir / "squid"
     bdir.mkdir(parents=True, exist_ok=True)
@@ -452,6 +463,7 @@ def build_squid(
         str(PRELUDE_PATH),
         "--std-root",
         str(STD_ROOT),
+        *storage_flags,
     ]
     if wasm3:
         cmd.append("--wasm3")
@@ -654,7 +666,12 @@ def main() -> None:
                     if not bsrc.exists():
                         print(f"  [SKIP] {label:38s} (missing {it['file']})", flush=True)
                         continue
-                    built = build_squid(SQUIDC_DEFAULT, wtime_aot, WORK_DIR, it["file"], n, slug, wasm3=args.wasm3)
+                    storage_flags = LARGE_SQUID_STORAGE.get(bname, ()) if sname == "large" else ()
+                    sentry["squid_storage_flags"] = storage_flags
+                    built = build_squid(
+                        SQUIDC_DEFAULT, wtime_aot, WORK_DIR, it["file"], n, slug,
+                        wasm3=args.wasm3, storage_flags=storage_flags,
+                    )
                     argv = [str(squid_runner), str(built["so"])] if built["ok"] else []
                 elif kind == "goose":
                     built = build_goose(GOOSE_EXE_DEFAULT, WORK_DIR, it["file"], n, slug)

@@ -1,42 +1,77 @@
-// Generate a byte buffer, split it into word spans, then scan the spans 4 times.
+// Generate space-separated text, split it into spans, and scan the spans four times.
 import * as rng from "./rng"
+import * as bytes from "std/bytes"
+import * as simd from "std/simd"
 
 const BENCH_N: U32 = 400000 // BENCH_N
 const PASSES: U32 = 4
 
 type Span is data = $Span { start: U32, len: U32 }
 
-io bench (): #[U32] =>
-  let text: #[U8] = Array.with_capacity (BENCH_N * 13)
-  let r: U64 = 12345u64
-  for _ in 0 .. BENCH_N:
+func generate_text (count: U32) -> (seed: U64): (#[U8], U64) =>
+  let text: #[U8] = Array.with_capacity (count * 13)
+  let r = seed
+  for _ in 0 .. count:
     r := rng.xs_next self
     let wl = 3 + (r % 18u64).to_u32
     for _ in 0 .. wl:
       r := rng.xs_next self
       text := self.push (97 + (r % 26u64).to_u32).to_u8
     text := self.push ' '
+  return (text, r)
 
-  // Split text on ASCII space into word spans.
-  let words: #[Span] = Array.with_capacity BENCH_N
+func split (text: #[U8]) -> (count: U32) -> (heap: Bool): #[Span] =>
+  let words: #[Span] = if heap then (Array.with_capacity 16).reserve count else Array.with_capacity count
   let wstart: U32 = 0
-  for i in 0 .. text.length:
+  let full = text.length & 0xfffffff0
+  let at: U32 = 0
+  let space = simd.u8_splat ' '
+  for ever:
+    if at >= full:
+      break
+    let mask = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 at text) space)
+    for ever:
+      if mask == 0:
+        break
+      let delimiter = at + bytes.first_mask_bit mask
+      if delimiter > wstart:
+        words := self.push ($Span { start: wstart, len: delimiter - wstart })
+      wstart := delimiter + 1
+      mask := self & (self - 1)
+    at := self + 16
+  for i in full .. text.length:
     if text[i] == ' ':
       if i > wstart:
         words := self.push ($Span { start: wstart, len: i - wstart })
       wstart := i + 1
   if text.length > wstart:
     words := self.push ($Span { start: wstart, len: text.length - wstart })
+  return words
 
+func scan (text: #[U8]) -> (words: #[Span]): I64 =>
+  let total: I64 = 0i64
+  for wi in 0 .. words.length:
+    let $Span { start, len } = words[wi]
+    let first = text[start].to_i64
+    let last = text[start + len - 1].to_i64
+    total := self + len.to_i64 + first + last
+  return total
+
+io bench (): #[U32] =>
+  // Bound each text allocation and keep large span buffers on the heap.
+  // The chunks meet immediately after a delimiter and share one RNG stream.
+  let large = BENCH_N > 4_000_000
+  let first_count = if large then BENCH_N / 2 else BENCH_N
+  let second_count = BENCH_N - first_count
+  let (first, seed) = generate_text first_count 12345u64
+  let (second, _) = generate_text second_count seed
+  let first_words = split first first_count large
+  let second_words = split second second_count large
   let total: I64 = 0i64
   for _ in 0 .. PASSES:
-    for wi in 0 .. words.length:
-      let $Span { start, len } = words[wi]
-      let first = text[start].to_i64
-      let last = text[start + len - 1].to_i64
-      total := self + len.to_i64 + first + last
+    total := self + scan first first_words + scan second second_words
 
   let out: #[U32] = #[]
-  out := rng.emit_u32 self words.length
+  out := rng.emit_u32 self (first_words.length + second_words.length)
   out := rng.emit_i64 self total
   return out

@@ -57,6 +57,7 @@ BENCH_ORDER = [
 SHORT_LABELS = {
     # Squid
     "squid grow array": "Squid",
+    "squid flat chunks": "Squid",
     "squid array+reserve, indices": "Squid",
     "squid packed bytes + offsets": "Squid",
     "squid packed records + text pool": "Squid",

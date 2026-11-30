@@ -1,23 +1,33 @@
-// Control benchmark: build a pre-sized flat U32 array of N values in [0, 1000),
-// then scan it 8 times accumulating sum(x ^ p).
+// Store all N U32 values before scanning them eight times.
 import * as rng from "./rng"
 
 const BENCH_N: U32 = 1000000 // BENCH_N
 const PASSES: U32 = 8
+const CHUNK_LIMIT: U32 = 64_000_000
+
+func build_chunk (count: U32) -> (seed: U64): (#[U32], U64) =>
+  let values: #[U32] = Array.with_capacity count
+  let r = seed
+  for _ in 0 .. count:
+    r := rng.xs_next self
+    values := self.push ((r % 1000u64).to_u32)
+  return (values, r)
+
+func scan_chunk (values: #[U32]) -> (pass: U32): I64 =>
+  let total: I64 = 0i64
+  for i in 0 .. values.length:
+    total := self + (values[i] ^ pass).to_i64
+  return total
 
 io bench (): #[U32] =>
-  let arr: #[U32] = Array.with_capacity BENCH_N
-  let r: U64 = 12345u64
-  for _ in 0 .. BENCH_N:
-    r := rng.xs_next self
-    arr := self.push ((r % 1000u64).to_u32)
-
+  let first_count = if BENCH_N <= CHUNK_LIMIT then BENCH_N else CHUNK_LIMIT
+  let (first, seed) = build_chunk first_count 12345u64
+  let (second, _) = build_chunk (BENCH_N - first_count) seed
   let total: I64 = 0i64
   for p in 0 .. PASSES:
-    for i in 0 .. arr.length:
-      total := self + (arr[i] ^ p).to_i64
+    total := self + scan_chunk first p + scan_chunk second p
 
   let out: #[U32] = #[]
-  out := rng.emit_u32 self arr.length
+  out := rng.emit_u32 self (first.length + second.length)
   out := rng.emit_i64 self total
   return out

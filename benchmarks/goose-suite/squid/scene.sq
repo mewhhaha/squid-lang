@@ -21,6 +21,21 @@ func make_rotation (seed: U64) -> (tx: F32) -> (ty: F32) -> (tz: F32): Xf =>
     return $Xf { m0: c, m1: 0.0, m2: s, m3: 0.0, m4: 1.0, m5: 0.0, m6: 0.0 - s, m7: 0.0, m8: c, tx, ty, tz }
   return $Xf { m0: c, m1: 0.0 - s, m2: 0.0, m3: s, m4: c, m5: 0.0, m6: 0.0, m7: 0.0, m8: 1.0, tx, ty, tz }
 
+func child_count (r: U64): U32 => 1 + ((r >> 40u64) & 3u64).to_u32
+
+func child_seed (r: U64) -> (i: U32): U64 => rng.xs_next (r + i.to_u64)
+
+// Reserve the exact arena at large depth, where geometric growth would
+// require a heap block larger than the finished scene.
+func count_nodes (d: U32) -> (seed: U64): U32 =>
+  if d == 0:
+    return 1
+  let r = rng.xs_next seed
+  let count: U32 = 1
+  for ci in 0 .. child_count r:
+    count := self + count_nodes (d - 1) (child_seed r ci)
+  return count
+
 func build_rec (pool: own #[SNode]) -> (d: U32) -> (seed: U64) -> (ident: Xf) -> (parent: U32): #[SNode] =>
   let r = rng.xs_next seed
   let idx = pool.length
@@ -31,9 +46,8 @@ func build_rec (pool: own #[SNode]) -> (d: U32) -> (seed: U64) -> (ident: Xf) ->
   pool := self.push ($SNode { parent, local: loc, world: ident })
   if d == 0:
     return pool
-  let cn = 1 + ((r >> 40u64) & 3u64).to_u32
-  for ci in 0 .. cn:
-    pool := build_rec self (d - 1) (rng.xs_next (r + ci.to_u64)) ident idx
+  for ci in 0 .. child_count r:
+    pool := build_rec self (d - 1) (child_seed r ci) ident idx
   return pool
 
 func compose (p: Xf) -> (l: Xf): Xf => $Xf {
@@ -53,7 +67,8 @@ func compose (p: Xf) -> (l: Xf): Xf => $Xf {
 
 io bench (): #[U32] =>
   let ident = ident_xf ()
-  let pool = build_rec (Array.with_capacity 65536) BENCH_N 12345u64 ident 0
+  let capacity = if BENCH_N >= 16 then count_nodes BENCH_N 12345u64 else 65536
+  let pool = build_rec (Array.with_capacity capacity) BENCH_N 12345u64 ident 0
   let total: I64 = 0i64
   for f in 0 .. FRAMES:
     let step = U32.to_f32 (f % 5)

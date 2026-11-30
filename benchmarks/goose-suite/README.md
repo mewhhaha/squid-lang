@@ -1,8 +1,36 @@
 # Goose cross-language benchmark suite
 
+## Storage for large inputs
+
+The suite runner now completes all 16 large workloads against Goose. `sum`
+keeps all 128 million U32s across two arrays. `strlist` splits the text at a
+word boundary and uses heap-backed span buffers. `scene` counts its nodes
+before allocating one arena for their full transforms.
+[Current timings and validation](../../BENCHMARK.md#full-run-after-the-storage-fixes).
+
+Squid defaults to a 128 MiB stack region and a 128 MiB heap region. The runner
+applies the following overrides only to large inputs and records them in each
+result under `squid_storage_flags`.
+
+| Workload | Stack (MiB) | Heap (MiB) |
+| --- | ---: | ---: |
+| `sum` | 512 | 128 |
+| `push` | 256 | 128 |
+| `records` | 320 | 128 |
+| `interp` | 256 | 128 |
+| `words` | 320 | 256 |
+| `scene` | 160 | 128 |
+
+```sh
+WTIME_AOT_BIN="$PWD/../wtime/tools/wtime-aot/target/release/wtime-aot" \
+  taskset -c 5 python3 benchmarks/goose-suite/run_suite.py \
+  --sizes small,medium,large --langs squid,goose --reps 3 --warmups 1 \
+  --out build/goose-suite-all-sizes.json
+```
+
 ## November 30 Squid vs Goose
 
-Every medium workload beat Goose twice, at 0.751× and 0.748× CPU time across the suite. Small inputs completed with exact results and produced 14 leads in both runs, with the order changing on `graph` and `blur`. At large size, 7 of the 9 workloads that completed with default storage beat Goose. `push`, `records`, `interp`, and `words` also led after a storage-budget increase. `sum`, `strlist`, and `scene` trapped with both tested budgets. [Per-workload ratios](../../BENCHMARK.md#november-30-squid-vs-goose) · [Raw timings, outputs, and executable hashes](../evidence/measurements/2026-11-30-beat-goose/README.md).
+In the comparison before the storage fixes, every medium workload beat Goose twice, at 0.751× and 0.748× CPU time across the suite. Small inputs completed with exact results and produced 14 leads in both runs, with the order changing on `graph` and `blur`. At large size, 7 of the 9 workloads that completed with default storage beat Goose. `push`, `records`, `interp`, and `words` also led after a storage-budget increase. `sum`, `strlist`, and `scene` trapped with both tested budgets. [Per-workload ratios](../../BENCHMARK.md#november-30-squid-vs-goose) · [Raw timings, outputs, and executable hashes](../evidence/measurements/2026-11-30-beat-goose/README.md).
 
 ## November 29 Squid, Goose, C++ and Rust
 
