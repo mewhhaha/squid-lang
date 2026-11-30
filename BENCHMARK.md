@@ -395,7 +395,7 @@ An immutable asset snapshot indexed by Squid reached 145,158 requests/s on small
 
 ## CLI case study with ripgrep
 
-A Squid SIMD literal scanner read directly into guest packets and finished 23% sooner than buffered ripgrep 16.0.0 on dense Linux source counts and 34% sooner on matching-file lists at four threads. Mapped ripgrep led sparse log search. Matched Rust controls and both file input modes quantify the scan and transport cost. [Case study, reproduction and raw data](benchmarks/ripgrep/README.md)
+A Squid SIMD literal scanner with grouped bounds checks used 5–25% less CPU than its previous implementation with direct reads. It finished ahead of stock ripgrep 16.0.0 in five of six paired workloads. Squid took 8% longer than mapped ripgrep on sparse logs. Matched Rust controls and both file input modes quantify the scan and transport cost. [Case study, reproduction and raw data](benchmarks/ripgrep/README.md)
 
 ## Regression & Boundary Suites
 

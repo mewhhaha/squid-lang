@@ -63,6 +63,8 @@ def edges(out):
     (root / "boundary.log").write_bytes(b"x" * (BLOCK - 3) + b"marker\nlast marker marker")
     (root / "long-line.log").write_bytes(b"marker" + b" " * (2 * BLOCK) + b"marker\r\nlast")
     (root / "long-literal.log").write_bytes(b"x" * (BLOCK - 90) + long + b"\n" + long)
+    (root / "candidate-mask.log").write_bytes(b"m0000r m0000r marker marker" + b"x" * 40 + b"\n")
+    (root / "newline-boundary.log").write_bytes(b"x" * (BLOCK - 6) + b"marker\nmarker\r\n")
     (root / "utf8.log").write_bytes("🌊 marker\r\n🌊 🌊\nlast".encode())
     (root / "binary.log").write_bytes(b"\0marker\0\xff\n\0")
     (root / "empty.log").write_bytes(b"")
