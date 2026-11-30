@@ -122,21 +122,40 @@ the golden frame.
 
 [Emitter timing, ABI comparison, and Pen receipt](ordered-emitter.json).
 
-## Experiments
+## Applying ready body replies
 
-The next emitter experiment overlaps ordered commit with body generation.
-The parent currently waits for every body in a wave before it can apply
-the first result. Early per-body replies could overlap the parent fallback
-and worker generation. Compare exact Wasm and cover failure paths where
-the parent has applied part of a wave.
+Workers now publish each body into an indexed reply slot. The parent reads
+each completed reply in queue order while the workers continue generating
+later bodies. With this overlap, claiming jobs in queue order finished
+faster than sorting a wave by body length.
 
-A larger change would discover function instances and stable indices
-before body emission, then let workers emit complete bodies in parallel.
-Publish verified module interfaces earlier to let importers begin
-checking. The initial engineering budget is 190 ms for the backend,
-200 ms for checking, and 105 ms elsewhere. It is a target allocation
-to test on the combined pipeline. Credit each overlapping interval
-once and verify runtime behavior for intentional Wasm changes.
+The parent previously waited for an entire wave. The production change
+took 594 ms median versus 624 ms in seven paired runs. The earlier
+prototype measured 560 ms versus 608 ms in its own series. The Wasm was
+byte-identical in all these runs. The compiler gate passed and Pen
+rendered the same frame. A native process test also checked reads before
+join and failure after partial reply publication, 25 times each.
+
+A local `-O3 -march=x86-64-v3` build reached a 540 ms median at eight
+workers in a separate sweep. The default worker policy took 597 ms in
+that sweep. These results leave 40 ms to the target in the fastest tested
+configuration and 94 ms in the paired release-flag series.
+
+[Per-body reply timings and worker-width sweep](streamed-emission.json).
+
+## Remaining experiments
+
+Measure checker and emitter widths independently now that both
+coordinators overlap work. Probe repeated type relocation in the checker.
+Both are bounded changes with a few milliseconds to tens of milliseconds
+of potential savings, pending measurements on the combined pipeline.
+
+Before attempting a larger rewrite, measure how much of the check path
+comes from decoding and relocating the same imported interfaces in
+several workers. Sharing sealed interface tables would reduce that work
+but would need explicit ownership across retries and incremental builds.
+Backend discovery with stable instance indices and parallel body
+generation remains a larger option if serial fallback dominates again.
 
 Run the recorded compiler references and full compiler gate for compiler
 changes. Recheck Gdev and the inspected Pen frame where the candidate

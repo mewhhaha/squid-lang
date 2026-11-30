@@ -1007,10 +1007,6 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Val)->bool
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Val,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Vals)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Vals,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
-fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::WaveJob)->bool {return equalFields(left,right);}
-fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::WaveJob,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
-fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::WaveOrder)->bool {return equalFields(left,right);}
-fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::WaveOrder,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Words)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Words,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::WorkerSpec)->bool {return equalFields(left,right);}
