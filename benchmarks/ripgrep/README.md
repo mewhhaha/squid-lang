@@ -23,6 +23,8 @@ Widening the sparse prefilter from 16 to 32 candidate starts was a small source 
 
 ## The scanner
 
+`io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. The original measurements above identify the earlier scanner binary. [Typed scanner comparison](typed-results.json)
+
 Squid compares the first and last needle bytes at up to 32 candidate starts per iteration using two 16-lane SIMD groups. A candidate bit triggers an exact byte comparison. After the first hit on a line, SIMD finds the next newline, so repeated hits on that line do not inflate the count. The filename mode returns after the first hit in the file. Each packet owns a bounded set of candidate starts, carries the previous line's hit state, and includes up to `needle length − 1` bytes of lookahead. This preserves matches and line counts across 256 KiB boundaries. [Squid implementation](scan.sq)
 
 Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** uses `pread` into that packet, which eliminates the application-side copy and avoids mapping and unmapping each file. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](src/main.rs)
