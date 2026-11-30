@@ -143,6 +143,23 @@ configuration and 94 ms in the paired release-flag series.
 
 [Per-body reply timings and worker-width sweep](streamed-emission.json).
 
+## Default worker count
+
+On Linux the automatic width now counts the distinct physical cores in
+the process's allowed CPU set. An explicit worker option still applies
+as requested. The Ryzen host has eight physical cores and sixteen logical
+CPUs. The native checks covered full affinity, one sibling pair, two
+different cores, and one thread per core.
+
+Using default options, seven interleaved pinned builds took 607 ms for
+the checked branch, 633 ms before the worker-count change, and 901 ms for
+the released Squid 0.7.0 compiler. The worker-count change preserved
+exact Wasm. The full compiler gate passed and Pen compiled and rendered
+the recorded frame. A separate 80-module Gdev Devtools build went from
+930 to 892 ms with exact Wasm.
+
+[Default-width samples and Pen receipt](default-workers.json).
+
 ## Remaining experiments
 
 Measure checker and emitter widths independently now that both
@@ -150,12 +167,12 @@ coordinators overlap work. Probe repeated type relocation in the checker.
 Both are bounded changes with a few milliseconds to tens of milliseconds
 of potential savings, pending measurements on the combined pipeline.
 
-Before attempting a larger rewrite, measure how much of the check path
-comes from decoding and relocating the same imported interfaces in
-several workers. Sharing sealed interface tables would reduce that work
-but would need explicit ownership across retries and incremental builds.
-Backend discovery with stable instance indices and parallel body
-generation remains a larger option if serial fallback dominates again.
+The instrumented dependency graph showed a 29-module chain to Main that
+used 311 ms of aggregate check and interface CPU time along the chain.
+The whole worker interval in that run was 325 ms. This limits gains from
+scheduling alone. Measure repeated import relocation on that path before
+attaching shared interface tables. Such tables would need scoped access
+and explicit ownership across retries and incremental builds.
 
 Run the recorded compiler references and full compiler gate for compiler
 changes. Recheck Gdev and the inspected Pen frame where the candidate

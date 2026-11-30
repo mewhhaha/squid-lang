@@ -13,6 +13,8 @@
 #include <linux/futex.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -157,13 +159,53 @@ static void persist_fail_locked(struct persist_queue *queue, int error) {
     persist_notify(queue);
 }
 
+static bool mark_core_threads(cpu_set_t *seen, int cpu) {
+    char path[128];
+    int len = snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu);
+    if (len <= 0 || (size_t)len >= sizeof(path)) return false;
+    FILE *file = fopen(path, "r");
+    if (!file) return false;
+    char list[512];
+    bool complete = fgets(list, sizeof(list), file) != NULL;
+    fclose(file);
+    if (!complete || strchr(list, '\n') == NULL) return false;
+    const char *at = list;
+    for (;;) {
+        char *end;
+        unsigned long first = strtoul(at, &end, 10);
+        if (end == at) return false;
+        unsigned long last = first;
+        if (*end == '-') {
+            at = end + 1;
+            last = strtoul(at, &end, 10);
+            if (end == at || last < first) return false;
+        }
+        if (*end != ',' && *end != '\n') return false;
+        for (unsigned long i = first; i <= last && i < CPU_SETSIZE; ++i)
+            CPU_SET((int)i, seen);
+        if (*end == '\n') return CPU_ISSET(cpu, seen);
+        at = end + 1;
+    }
+}
+
 uint8_t squid_available_workers(void) {
     cpu_set_t cpus;
     if (sched_getaffinity(0, sizeof(cpus), &cpus) < 0) return 1;
     int count = CPU_COUNT(&cpus);
-    if (count < 1) return 1;
-    if (count > 16) return 16;
-    return (uint8_t)count;
+    if (count < 2) return 1;
+    if (count > 16) count = 16;
+    // The coordinator and workers share execution resources. Count each
+    // physical core with a runnable sibling once for the automatic width.
+    // Containers without topology files retain the logical CPU limit.
+    cpu_set_t seen;
+    CPU_ZERO(&seen);
+    int cores = 0;
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, &cpus) || CPU_ISSET(cpu, &seen)) continue;
+        if (!mark_core_threads(&seen, cpu)) return (uint8_t)count;
+        if (++cores == 16) break;
+    }
+    return (uint8_t)cores;
 }
 
 // These unreaped children belong to the current build. Abort all siblings
