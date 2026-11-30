@@ -43,7 +43,7 @@ qualification.
 
 ## Commands
 
-Using the standalone `squid` CLI (powered by `wtime`; zero Deno required):
+The standalone `squid` CLI uses the embedded `wtime` runtime.
 
 ```sh
 squid guide                                 # full language guide
@@ -58,14 +58,12 @@ squid run examples/scalar.sq answer         # compile and execute via wtime
 squid test tests/std                        # run Squid unit tests via wtime
 ```
 
-To build from source without Deno:
+Build the compiler and CLI from source with these commands.
 
 ```sh
 sh compiler-goose/build.sh --release
 cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 ```
-
-(The legacy `deno task squid ...` wrapper is deprecated.)
 
 The host loads the Wasm module and calls the `io`, `io const` and
 `io let` declarations of the compiled file. In the sibling Gdev checkout,

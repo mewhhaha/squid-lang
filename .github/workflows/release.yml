@@ -104,7 +104,7 @@ jobs:
           cp skills/squid-diagnostics/SKILL.md "$STAGE/skills/squid-diagnostics/SKILL.md"
           printf '%s\n' "$GITHUB_SHA" > "$STAGE/source-commit"
 
-          # End-to-end zero-Deno verification using the staged bundle directly.
+          # End-to-end verification using the staged bundle directly.
           "$STAGE/bin/squid" --version
           "$STAGE/bin/squid" guide --list >/dev/null
           "$STAGE/bin/squid" guide --cheatsheet >/dev/null
@@ -187,7 +187,7 @@ jobs:
           cp skills/squid-diagnostics/SKILL.md "$STAGE/skills/squid-diagnostics/SKILL.md"
           printf '%s\n' "$GITHUB_SHA" > "$STAGE/source-commit"
 
-          # End-to-end zero-Deno verification using the staged bundle directly.
+          # End-to-end verification using the staged bundle directly.
           "$STAGE/bin/squid" --version
           "$STAGE/bin/squid" guide --list >/dev/null
           "$STAGE/bin/squid" guide --cheatsheet >/dev/null
@@ -327,7 +327,7 @@ jobs:
           Copy-Item LICENSE, README.md, CHEATSHEET.md, IDIOMS.md $stage
           [System.IO.File]::WriteAllText((Join-Path $stage "source-commit"), "$($env:GITHUB_SHA)`n")
 
-          # End-to-end zero-Deno verification using the staged bundle directly.
+          # End-to-end verification using the staged bundle directly.
           $stagedSquid = Join-Path $stage "bin\squid.exe"
           $stagedWtimeCli = Join-Path $stage "bin\wtime-cli.exe"
           $stagedWtimeAot = Join-Path $stage "bin\wtime-aot.exe"
@@ -394,7 +394,7 @@ jobs:
             > /tmp/release-notes.md
           ## Squid __VER__
 
-          Standalone, zero-Deno cross-OS Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
+          Standalone Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
           ### What's inside every archive
           - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)

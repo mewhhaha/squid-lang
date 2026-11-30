@@ -11,10 +11,10 @@ rewrite scope.
   Goose: it parses, checks, lowers to Core, serves projects and emits
   WebAssembly. It was ported from a Zig compiler that was removed on 15
   November 2026; [tasks/GOOSE_PORT.md](../tasks/GOOSE_PORT.md) has the record.
-- [host/](../host/README.md) contains Deno clients and tools, including the
-  formatter, CLI, package manager, editor integration and guest ABI runtime.
+- [tools/squid-cli/](../tools/squid-cli) contains the native CLI and its embedded
+  guest ABI runtime. [host/](../host/README.md) contains TypeScript clients and tools.
 - [tests/guest](../tests/guest) exercises compiled guest behavior;
-  [tests/host](../tests/host) covers Deno host APIs;
+  [tests/host](../tests/host) covers TypeScript host APIs;
   [tests/tooling](../tests/tooling) covers build, lint and qualification tools.
 - [scripts/integration](../scripts/integration) contains the Gdev and Pen
   integration runners. [generated/parser](../generated/parser) holds generated
@@ -39,7 +39,7 @@ rewrite scope.
 - [Deferred work](compiler/DEFERRED_WORK.md): ordinary callbacks after memoized
   demands were removed. [Packed sequences](compiler/PACKED_SEQUENCES.md): the
   immutable List representation pilot, separate from production support.
-- [Host](host/packages.md): public Deno APIs, packages, assets and guest ABI.
+- [Host](host/packages.md): embedding APIs, packages, assets and guest ABI.
 - [Qualification](qualification/): candidate-specific qualification reports.
 
 The counted-storage and ABI 8 data-stack backends remain live. Task 120 owns the

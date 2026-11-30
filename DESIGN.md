@@ -2,8 +2,8 @@
 
 Squid is a pure, value-semantic, data-oriented language that compiles directly to
 WebAssembly through a single handwritten compiler in Goose
-([compiler-goose/](compiler-goose/README.md)). Deno hosts the CLI, project
-client, formatter, and Wasm runtime adapter.
+([compiler-goose/](compiler-goose/README.md)). The native `squid` CLI embeds
+`wtime` to execute compiled modules.
 
 The authoritative target language is [docs/language/spec.md](docs/language/spec.md).
 [docs/language/guide.md](docs/language/guide.md) documents what the current

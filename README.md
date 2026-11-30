@@ -274,7 +274,7 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 
 ## Getting started
 
-Prebuilt, zero-Deno bundles (shipping `squid`, `squidc`, `wtime-cli`, `wtime-aot`, `std/`, and built-in guides) are published on [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases):
+Prebuilt Squid bundles include `squid`, `squidc`, `wtime-cli`, `wtime-aot`, the standard library, and built-in guides. [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases)
 
 | Platform | Archive |
 |---|---|
@@ -284,7 +284,7 @@ Prebuilt, zero-Deno bundles (shipping `squid`, `squidc`, `wtime-cli`, `wtime-aot
 | macOS Intel (`x86_64`) | `squid-<ver>-macos-x64.tar.gz` |
 | Windows `x86_64` | `squid-<ver>-windows-x64.zip` |
 
-Extract an archive, put `bin/` on your `PATH`, and run directly through `wtime`—no Deno required:
+Extract an archive and put `bin/` on your `PATH` to use the standalone `squid` CLI.
 
 ```sh
 # Type-check, compile to Wasm ABI 8, or AOT-compile to a native binary via wtime-aot
@@ -306,9 +306,9 @@ squid guide --idioms
 squid guide --list
 ```
 
-### Build from source (zero Deno)
+### Build from source
 
-Requires `clang`, `Python 3`, and Rust `1.99` (no `cmake`, `ninja`, or Deno needed—`build.sh` automatically fetches pinned `goosew`):
+Install Clang, Python 3, and Rust 1.99. `build.sh` fetches the pinned `goosew` toolchain.
 
 ```sh
 # Build the Squid compiler (squidc-goose) and the native squid CLI
@@ -318,9 +318,6 @@ cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 # Run the standard library test suite via wtime
 ./tools/squid-cli/target/release/squid test tests/std
 ```
-
-> [!WARNING]
-> **Deno host deprecated:** The legacy Deno CLI and host package (`deno task squid`, `@mewhhaha/squid` on JSR) are deprecated in favor of the standalone `squid` CLI and `wtime` runtime above.
 
 ## Documentation
 
@@ -335,7 +332,7 @@ cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 | Explore the standard library | [Standard Library](std/README.md) |
 | Inspect all benchmark suites & raw data | [Benchmarks](BENCHMARK.md) |
 | Dive into compiler internals | [Compiler README](compiler-goose/README.md) |
-| Inspect the Wasm ABI or legacy Deno host | [Guest ABI](docs/host/guest-abi.md) · [Legacy Deno Host (Deprecated)](host/README.md) |
+| Inspect the Wasm guest ABI | [Guest ABI](docs/host/guest-abi.md) |
 | Contribute or check active priorities | [AGENTS.md](AGENTS.md) · [CONTINUE.md](CONTINUE.md) · [Docs Index](docs/README.md) |
 
 > [!NOTE]

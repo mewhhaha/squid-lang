@@ -128,5 +128,3 @@ squid guide --idioms                          # print idiomatic patterns (IDIOMS
 squid guide --list                            # list focused guide topics
 squid guide ownership                         # print a single focused topic
 ```
-
-> Legacy `deno task squid ...` commands are deprecated in favor of the standalone `squid` CLI powered by `wtime`.
