@@ -7,6 +7,24 @@ reported logical CPU. The samples record build identities, RSS and individual
 CPU times. The Squid 0.6.0 compiler and a local wtime `52f073e` build emit the
 x64 executables with native CPU features and guard pages.
 
+## Full medium suite
+
+| Session | Rounds per workload | Baseline / Goose | Candidate / Goose | Paired CPU reduction | Workloads ahead of Goose |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First sweep | 12 | 1.094× | 0.992× | 8.30% | 5/16 |
+| Lower-load repeat | 16 | 1.047× | 0.921× | 11.39% | 10/16 |
+| Final build with sexp batching, under heavier load | 16 | 1.134× | 1.008× | 10.48% | 5/16 |
+
+All output packets matched. Ten Squid native executables are byte-identical
+to the baseline. The suite gives each workload equal weight in the geometric
+mean. The Goose columns use workload medians, and paired reduction uses the
+median paired ratios. The resident build processes during the final sweep
+shifted the unchanged executables as well. `blur`, `bintrees`, `tree`,
+`respond`, `scene`, and `records` lagged Goose in every sweep. The focused runs
+below estimate the effect on each edited workload under tighter conditions.
+[First sweep](suite-initial.json) · [Lower-load repeat](suite-confirm.json) ·
+[Final build](suite-batched.json).
+
 ## Byte scanning and particle tiling
 
 | Medium workload | Baseline CPU | Candidate CPU | Goose CPU | Median paired reduction |
@@ -103,8 +121,12 @@ the same counts for the ring and linear log, while the measured ring took
 and parallel memory requests. Use it to diagnose large layout differences.
 [Replay counters](replay-cache-small.json) · [Native layout comparison](lru-native-layouts.json).
 
-The guest and host gate passed. The native standard library passed 32 tests
-with 321 assertions. Gdev produced Wasm SHA-256
+The guest and host gate passed, all 111 recorded compiler fixtures matched,
+and the native standard library passed 32 tests with 321 assertions. Both
+table hashes agreed with Goose on the small LRU and words probe counts.
+[Hash controls](hash-controls-small.json).
+
+Gdev produced Wasm SHA-256
 `9d61a3899aedb2bb4fd5e43d2e89ac6ba7f40e562533e9655521be6dcea16830`.
 Pen passed all six checks on NVIDIA Vulkan. The inspected frame matched
 golden SHA-256

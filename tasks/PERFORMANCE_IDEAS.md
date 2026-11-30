@@ -9,6 +9,19 @@ As a planning scenario, cutting `words` by 20%, `sexp` by 15%, `graph` by
 12%, and `blur` by 15% would put that same suite at about parity. These
 are targets for experiments. [Prototype benchmark evidence](../benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md).
 
+## First-pilot results
+
+| Ideas | Result |
+| --- | --- |
+| 1, 2, 85 | The packed LRU uses physical ring stamps, heap-backed bulk storage, and pages claimed on first counter spill from a bounded arena. The large input runs at the default stack budget. |
+| 5 | SIMD control-byte fingerprints saved under 0.08% of span comparisons and increased medium `words` CPU time by 4.21%. The experiment is reproducible from the saved patch. |
+| 11 | `calc` and `sexp` reduce each subtree during parsing. `calc`'s generic reducer trials regressed, so both parsers use specialized reductions. |
+| 23, 25 | Particles use 24 KiB tiles. `words` and `sexp` use SIMD byte masks. The small, medium and 300,000-form `sexp` runs matched the reference. |
+| 31, 43 | The private graph queue carries CSR spans into a pure helper. This proves the scope for the benchmark. Generic owner indices and compiler-inferred storage effects remain open. |
+| 100 | The replay model predicted the coarse split between linked and packed LRU and tied the two packed layouts. Native timing separated the packed layouts by 3.68% on the same trace. |
+
+[Paired results, checksums, and controls](../benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
+
 ## Order of work
 
 | Priority | First experiment | Evidence and promotion gate |

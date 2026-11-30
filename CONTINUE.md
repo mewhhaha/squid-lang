@@ -1,6 +1,18 @@
 # Working on Squid and Gdev
 
-## Current frontier (29 November 2026)
+## Current frontier (30 November 2026)
+
+Suite 1 now uses heap-backed packed LRU storage, an opaque adjacency-span BFS
+queue, postorder reductions in `calc` and `sexp`, SIMD text scanning, and tiled
+particles. The final medium sweep cut paired CPU time by 10.48% and ran at
+1.008× Goose under heavier host load. The lower-load repeat before sexp
+batching ran at 0.921× Goose. The 32-million-operation LRU and 300,000-form S-expression runs
+match Goose at the default stack budget. The compiler fixtures remain 111/111
+exact. The guest and host gate and 32 native stdlib tests passed. Gdev built
+the pinned 8,102,069-byte Wasm artifact and Pen rendered the inspected golden
+frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
+
+### 29 November performance checkpoints
 
 The latest runtime prototypes saved 4.20% across 16 medium workloads in the same suite run, moving from 1.094× to 1.043× Goose time. A packed hash slot with a bounded recency log cut medium LRU time by 42.50% in a 28-round repeat and beat Goose by 10.40%, with 4.62 MiB more peak RSS than stock Squid. Computing values during AST construction cut `calc` time by 13.05%. The unchanged-Wasm recursive code-generation prototype saved 5.82% and fell short of its 10% gate. [Prototype sources, measurements and qualification](benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md).
 
