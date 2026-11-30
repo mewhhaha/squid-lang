@@ -66,6 +66,7 @@ extern fn persist_edge(handle:u64,consumer:u32,producer:u32)->bool="squid_persis
 extern fn persist_claim(handle:u64)->i64="squid_persist_claim";
 extern fn persist_publish(handle:u64,id:u32,kind:u32,first:const u8&,length:u64)->bool="squid_persist_publish";
 extern fn persist_size(handle:u64,id:u32,kind:u32)->i64="squid_persist_size";
+extern fn persist_wait_core(handle:u64,id:u32)->i64="squid_persist_wait_core";
 extern fn persist_read(handle:u64,id:u32,kind:u32,first:u8&,length:u64)->bool="squid_persist_read";
 extern fn persist_read_at(handle:u64,id:u32,kind:u32,offset:u64,first:const u8&,length:u64)->bool="squid_persist_read_at";
 extern fn persist_consumers(handle:u64,id:u32)->u32="squid_persist_consumers";

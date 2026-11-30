@@ -395,6 +395,52 @@ int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind) {
     return ready ? (int64_t)packet->length : 0;
 }
 
+/* The coordinator reads completed Core in source order while workers run.
+ * Only the completion of the current unit can block it. */
+int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!persist_valid_packet(queue, id, 2)) return -EINVAL;
+    const uint64_t started = squid_clock_ns();
+    const uint64_t startup_deadline = started + persist_timeout;
+    const pid_t caller = getpid();
+    uint64_t next_health_check = started + PERSIST_WAIT_NS;
+    for (;;) {
+        int64_t size = squid_persist_size(h, id, 2);
+        if (size != 0) return size;
+        int error = persist_lock(queue);
+        if (error != 0) return -error;
+        size = squid_persist_size(h, id, 2);
+        if (size != 0) {
+            pthread_mutex_unlock(&queue->mutex);
+            return size;
+        }
+        const uint64_t now = squid_clock_ns();
+        const uint64_t deadline = queue->sealed ? queue->deadline : startup_deadline;
+        if (now >= deadline) {
+            persist_fail_locked(queue, ETIMEDOUT);
+            pthread_mutex_unlock(&queue->mutex);
+            return -ETIMEDOUT;
+        }
+        if (now >= next_health_check) {
+            for (uint32_t i = 0; i < queue->count; ++i) {
+                if (!persist_worker_exited(queue->nodes[i].owner, caller)) continue;
+                persist_fail_locked(queue, ECHILD);
+                pthread_mutex_unlock(&queue->mutex);
+                return -ECHILD;
+            }
+            next_health_check = now + PERSIST_WAIT_NS;
+        }
+        const uint32_t generation = atomic_load_explicit(&queue->generation, memory_order_relaxed);
+        atomic_fetch_add_explicit(&queue->waiters, 1, memory_order_acq_rel);
+        uint64_t remaining = deadline - now;
+        if (remaining > PERSIST_WAIT_NS) remaining = PERSIST_WAIT_NS;
+        struct timespec wait = { .tv_nsec = (long)remaining };
+        pthread_mutex_unlock(&queue->mutex);
+        (void)syscall(SYS_futex, &queue->generation, FUTEX_WAIT, generation, &wait, NULL, 0);
+        atomic_fetch_sub_explicit(&queue->waiters, 1, memory_order_release);
+    }
+}
+
 bool squid_persist_read(uint64_t h, uint32_t id, uint32_t kind, uint8_t *bytes, uint64_t len) {
     struct persist_queue *queue = persist_queue(h);
     if (!persist_valid_packet(queue, id, kind) || !bytes || len == 0) return false;
@@ -622,6 +668,9 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
 }
 int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind) {
     (void)h; (void)id; (void)kind; return -ENOTSUP;
+}
+int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
+    (void)h; (void)id; return -ENOTSUP;
 }
 bool squid_persist_read(uint64_t h, uint32_t id, uint32_t kind,
                        uint8_t *bytes, uint64_t len) {

@@ -80,6 +80,30 @@ six-worker candidate still needs 210 ms to get below 500 ms.
 
 [Combined measurements and Pen receipt](combined.json).
 
+## Overlapping checking and Core collection
+
+The persistent frontend already releases interfaces as workers finish them.
+In the instrumented run, checking used 1,322 ms of aggregate worker CPU,
+lowering used 308 ms, and freezing interfaces used 48 ms. After those
+workers finished, the coordinator took 44 ms to gather Core and retained
+interfaces. Core alone accounted for 68 MiB of the replies.
+
+The coordinator now reads completed Core while the check workers are still
+running. It checks budgets in source order and publishes only after all
+workers have joined. In two independent runs at width six, the applied
+change saved 24 ms and 25 ms at the median of the paired differences.
+The sample medians were 676 to 678 ms and 671 to 661 ms during varying
+load. A lower-load prototype run measured 655 to 621 ms. All outputs used
+the same Wasm SHA-256. The full compiler gate passed, and a fresh Pen
+compile rendered the golden frame.
+
+A large-constant data segment reduced Wasm by 183,715 bytes and saved
+about 1 ms in the same series. It remains a size experiment. A CPU-specific
+`-O3 -march=x86-64-v3` build saved 17–20 ms in two series. The checked
+compiler uses the release build flags.
+
+[Core transfer, emitter scheduling, and native build samples](parallel-stages.json).
+
 ## Experiments
 
 The first measurement separates initial serial emission, worker wait,
