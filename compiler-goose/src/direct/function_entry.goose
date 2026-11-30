@@ -3303,12 +3303,12 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     if key.kind != squid_direct_emit::InstanceKind.named || key.parent != 0 || g.s.instances[id].closure || g.s.instances[id].inferring {
         return -1, -1;
     }
-    if g.s.parallel_readonly {
-        g.s.parallel_aborted = true;
-        return -1, -1;
-    }
     let existing_w, has_w = g.s.worker_map.get(id as u64);
     if has_w && existing_w != 0 {
+        if g.s.parallel_readonly {
+            g.s.parallel_aborted = true;
+            return -1, -1;
+        }
         let spec_idx = (existing_w - 1) as i64;
         let sp = g.s.worker_specs[spec_idx];
         for si in 0..(sp.scc_len as i64) {
@@ -3321,6 +3321,12 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     }
     let new_spec, ok_spec = analyzeWorkerSCC(g, id);
     if !ok_spec { return -1, -1; }
+    // Workers can rule out specialization using their own type tables.
+    // The parent alone registers specialized wrappers and functions.
+    if g.s.parallel_readonly {
+        g.s.parallel_aborted = true;
+        return -1, -1;
+    }
     var spec = new_spec;
     let m .= g.units[key.unit - 1];
     var all_ok = true;

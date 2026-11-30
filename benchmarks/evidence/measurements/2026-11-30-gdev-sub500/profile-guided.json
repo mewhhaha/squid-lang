@@ -1,0 +1,183 @@
+{
+  "host": "AMD Ryzen 7 7800X3D",
+  "gdev_commit": "968dc5dfb6c2381cffccf2fb6413fb559f8a790e",
+  "ink_commit": "bf7c4caae6f9333a797c4419e8a94f5cad737893",
+  "goosew": "v2026.4-12",
+  "clang": "23.1.5",
+  "fresh_modules": 326,
+  "cached_modules": 0,
+  "target_cpu": "znver4",
+  "samples": {
+    "pgo-confirm-first": {
+      "mode": "prototype, frontend width 7",
+      "pgo": {
+        "ms": [
+          515.909,
+          481.798,
+          490.356,
+          482.849,
+          478.438,
+          487.025,
+          481.913,
+          494.133,
+          490.018,
+          477.105,
+          478.529
+        ],
+        "median_ms": 482.849,
+        "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+        "wasm_bytes": 8101642,
+        "compiler_sha256": "079c1890637006e5be133aa4a6005b727a3409871c3f7e99fc7c996fd66f39ab"
+      }
+    },
+    "final-pgo-paired": {
+      "mode": "paired Squid 0.7.0 and branch PGO, frontend width 7",
+      "release": {
+        "ms": [
+          814.332,
+          793.448,
+          783.86,
+          790.784,
+          787.302,
+          784.913,
+          785.857,
+          772.488,
+          777.194
+        ],
+        "median_ms": 785.857,
+        "wasm_sha256": "9d61a3899aedb2bb4fd5e43d2e89ac6ba7f40e562533e9655521be6dcea16830",
+        "wasm_bytes": 8102069,
+        "compiler_sha256": "5328ec980d2515e4193f43c39e0c1954c74b942221b3126b47101b0636ead281"
+      },
+      "pgo": {
+        "ms": [
+          486.622,
+          476.068,
+          469.136,
+          467.494,
+          467.506,
+          471.439,
+          470.852,
+          471.528,
+          468.402
+        ],
+        "median_ms": 470.852,
+        "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+        "wasm_bytes": 8101642,
+        "compiler_sha256": "425624524235b70dd26b927f03507b55d6a1d5bad3494da757c241912d05f4c1"
+      }
+    },
+    "final-pgo-repeat": {
+      "mode": "independent branch PGO, frontend width 7",
+      "pgo": {
+        "ms": [
+          470.342,
+          468.249,
+          496.855,
+          495.42,
+          479.762,
+          479.361,
+          502.716,
+          483.69,
+          489.01,
+          524.223,
+          478.954
+        ],
+        "median_ms": 483.69,
+        "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+        "wasm_bytes": 8101642,
+        "compiler_sha256": "425624524235b70dd26b927f03507b55d6a1d5bad3494da757c241912d05f4c1"
+      }
+    },
+    "final-pgo-default": {
+      "mode": "branch PGO with default workers",
+      "pgo": {
+        "ms": [
+          488.435,
+          544.183,
+          481.962,
+          480.1,
+          540.986,
+          495.539,
+          499.598
+        ],
+        "median_ms": 495.539,
+        "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+        "wasm_bytes": 8101642,
+        "compiler_sha256": "425624524235b70dd26b927f03507b55d6a1d5bad3494da757c241912d05f4c1"
+      }
+    }
+  },
+  "source_checkpoint": {
+    "entrySha256": "62dd824d2e9ff31ec928a1108e88644c8e2129049ff0603b891f9f980324c8a1",
+    "preludeSha256": "56e80cc7b37ca208747b6c94e943eb2567191a5b25ca95940c8e9f31123f60de",
+    "penJsonSha256": "3bc5c1e03f97b723576ded5c0be79c0776b7bf6878f31095c5809950e3800b74"
+  },
+  "training_profile_sha256": "d392715f466bfad9f6a5fc701e8fd053be366d455c67940cc4f22f388587a04a",
+  "pen": {
+    "pen_sha256": "a1b046523e50b030f61f2050e90a68182eb5f54d27a35d2cbf3e548ca1f5f959",
+    "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+    "scene_sha256": "156d9f802916ce2bbe1b5d85da494b9da8237282c4f0318bf487c2a3ab67f9af",
+    "checks": {
+      "exit_zero": true,
+      "one_completed_guest_trace": true,
+      "one_headless_step": true,
+      "first_guest_frame": true,
+      "complete_render": true,
+      "screenshot_640x480": true
+    },
+    "success": true,
+    "compiled_wasm_unchanged": true,
+    "png_sha256": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+    "frame_trace": "0 2a4a73fc5946f6f2 a679663248d91929"
+  },
+  "validation": {
+    "wasm_fixtures_passed": 111,
+    "uniqueness_references_passed": 206,
+    "guest_and_host_passed": 1346,
+    "guest_and_host_ignored": 75
+  },
+  "matched_imports_exports_and_abi_metadata": {
+    "imports": {
+      "squid:host/1.call_array_f32_array_f32": "(externref, i32) -> i32"
+    },
+    "exports": {
+      "main": [
+        "func",
+        "(externref) -> i32"
+      ],
+      "squid:memory": [
+        "memory",
+        "pages: initial=1 max=4213"
+      ],
+      "squid:allocate": [
+        "func",
+        "(i32) -> i32"
+      ],
+      "squid:reset": [
+        "func",
+        "(i32) -> i32"
+      ],
+      "squid:kernel_ctx:plan_routes": [
+        "func",
+        "(i32) -> i32"
+      ],
+      "squid:kernel_clear:plan_routes": [
+        "func",
+        "(i32) -> i32"
+      ],
+      "plan_routes": [
+        "func",
+        "(i32) -> i32"
+      ],
+      "squid:finish_invocation": [
+        "func",
+        "() -> i32"
+      ]
+    },
+    "custom": {
+      "squid:abi": "3e552d3e74878b17b14f814b91d97e91a92625baf8054c805b1c2fc0912cf142",
+      "squid:invocation": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"
+    }
+  }
+}

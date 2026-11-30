@@ -13,6 +13,8 @@
 #include <linux/futex.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -157,13 +159,53 @@ static void persist_fail_locked(struct persist_queue *queue, int error) {
     persist_notify(queue);
 }
 
+static bool mark_core_threads(cpu_set_t *seen, int cpu) {
+    char path[128];
+    int len = snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu);
+    if (len <= 0 || (size_t)len >= sizeof(path)) return false;
+    FILE *file = fopen(path, "r");
+    if (!file) return false;
+    char list[512];
+    bool complete = fgets(list, sizeof(list), file) != NULL;
+    fclose(file);
+    if (!complete || strchr(list, '\n') == NULL) return false;
+    const char *at = list;
+    for (;;) {
+        char *end;
+        unsigned long first = strtoul(at, &end, 10);
+        if (end == at) return false;
+        unsigned long last = first;
+        if (*end == '-') {
+            at = end + 1;
+            last = strtoul(at, &end, 10);
+            if (end == at || last < first) return false;
+        }
+        if (*end != ',' && *end != '\n') return false;
+        for (unsigned long i = first; i <= last && i < CPU_SETSIZE; ++i)
+            CPU_SET((int)i, seen);
+        if (*end == '\n') return CPU_ISSET(cpu, seen);
+        at = end + 1;
+    }
+}
+
 uint8_t squid_available_workers(void) {
     cpu_set_t cpus;
     if (sched_getaffinity(0, sizeof(cpus), &cpus) < 0) return 1;
     int count = CPU_COUNT(&cpus);
-    if (count < 1) return 1;
-    if (count > 16) return 16;
-    return (uint8_t)count;
+    if (count < 2) return 1;
+    if (count > 16) count = 16;
+    // The coordinator and workers share execution resources. Count each
+    // physical core with a runnable sibling once for the automatic width.
+    // Containers without topology files retain the logical CPU limit.
+    cpu_set_t seen;
+    CPU_ZERO(&seen);
+    int cores = 0;
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, &cpus) || CPU_ISSET(cpu, &seen)) continue;
+        if (!mark_core_threads(&seen, cpu)) return (uint8_t)count;
+        if (++cores == 16) break;
+    }
+    return (uint8_t)cores;
 }
 
 // These unreaped children belong to the current build. Abort all siblings
@@ -395,6 +437,52 @@ int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind) {
     return ready ? (int64_t)packet->length : 0;
 }
 
+/* The coordinator reads completed Core in source order while workers run.
+ * Only the completion of the current unit can block it. */
+int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!persist_valid_packet(queue, id, 2)) return -EINVAL;
+    const uint64_t started = squid_clock_ns();
+    const uint64_t startup_deadline = started + persist_timeout;
+    const pid_t caller = getpid();
+    uint64_t next_health_check = started + PERSIST_WAIT_NS;
+    for (;;) {
+        int64_t size = squid_persist_size(h, id, 2);
+        if (size != 0) return size;
+        int error = persist_lock(queue);
+        if (error != 0) return -error;
+        size = squid_persist_size(h, id, 2);
+        if (size != 0) {
+            pthread_mutex_unlock(&queue->mutex);
+            return size;
+        }
+        const uint64_t now = squid_clock_ns();
+        const uint64_t deadline = queue->sealed ? queue->deadline : startup_deadline;
+        if (now >= deadline) {
+            persist_fail_locked(queue, ETIMEDOUT);
+            pthread_mutex_unlock(&queue->mutex);
+            return -ETIMEDOUT;
+        }
+        if (now >= next_health_check) {
+            for (uint32_t i = 0; i < queue->count; ++i) {
+                if (!persist_worker_exited(queue->nodes[i].owner, caller)) continue;
+                persist_fail_locked(queue, ECHILD);
+                pthread_mutex_unlock(&queue->mutex);
+                return -ECHILD;
+            }
+            next_health_check = now + PERSIST_WAIT_NS;
+        }
+        const uint32_t generation = atomic_load_explicit(&queue->generation, memory_order_relaxed);
+        atomic_fetch_add_explicit(&queue->waiters, 1, memory_order_acq_rel);
+        uint64_t remaining = deadline - now;
+        if (remaining > PERSIST_WAIT_NS) remaining = PERSIST_WAIT_NS;
+        struct timespec wait = { .tv_nsec = (long)remaining };
+        pthread_mutex_unlock(&queue->mutex);
+        (void)syscall(SYS_futex, &queue->generation, FUTEX_WAIT, generation, &wait, NULL, 0);
+        atomic_fetch_sub_explicit(&queue->waiters, 1, memory_order_release);
+    }
+}
+
 bool squid_persist_read(uint64_t h, uint32_t id, uint32_t kind, uint8_t *bytes, uint64_t len) {
     struct persist_queue *queue = persist_queue(h);
     if (!persist_valid_packet(queue, id, kind) || !bytes || len == 0) return false;
@@ -439,22 +527,30 @@ void squid_persist_close(uint64_t h) {
 
 /* Persistent lock-free shared-memory wave pool for parallel Wasm emission.
  * Forked once per emitAll; waves wake workers with a single futex wake and
- * claim job chunks with a single atomic fetch_add (no mutexes, no per-job
- * syscalls, no per-wave forks). */
+ * claim jobs with a single atomic fetch_add. The parent reads a completed
+ * job as soon as it reaches that job in queue order. */
 enum {
     EMIT_POOL_MAX_WORKERS = 16,
+    EMIT_POOL_MAX_JOBS = 16384,
     EMIT_POOL_SYNC_CAP = 64 * 1024 * 1024,
     EMIT_POOL_LANE_CAP = 64 * 1024 * 1024,
+};
+struct emit_job_reply {
+    uint32_t lane;
+    uint32_t offset;
+    _Atomic uint32_t size_plus_one;
 };
 struct emit_pool {
     _Atomic uint32_t wave_gen;
     _Atomic uint32_t next_job;
     _Atomic uint32_t done_workers;
     _Atomic uint32_t failed;
+    _Atomic uint32_t waiting_job;
+    struct emit_job_reply replies[EMIT_POOL_MAX_JOBS];
     pid_t parent_pid;
     uint32_t worker_count;
     uint32_t job_count;
-    uint32_t chunk_size;
+    uint64_t deadline;
     uint64_t sync_len;
     uint64_t lane_used[EMIT_POOL_MAX_WORKERS];
     size_t map_length;
@@ -499,13 +595,16 @@ void squid_emit_pool_stop(uint64_t h) {
     atomic_store_explicit(&p->wave_gen, UINT32_MAX, memory_order_release);
     (void)syscall(SYS_futex, &p->wave_gen, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
 }
-bool squid_emit_pool_begin_wave(uint64_t h, uint32_t job_count, uint32_t chunk_size,
+bool squid_emit_pool_begin_wave(uint64_t h, uint32_t job_count,
                                const uint8_t *sync_bytes, uint64_t sync_len) {
     struct emit_pool *p = emit_pool_ptr(h);
-    if (!p || sync_len > EMIT_POOL_SYNC_CAP || chunk_size == 0) return false;
+    if (!p || job_count > EMIT_POOL_MAX_JOBS || sync_len > EMIT_POOL_SYNC_CAP) return false;
+    atomic_store_explicit(&p->waiting_job, UINT32_MAX, memory_order_relaxed);
+    for (uint32_t job = 0; job < job_count; ++job)
+        atomic_store_explicit(&p->replies[job].size_plus_one, 0, memory_order_relaxed);
     if (sync_len != 0) memcpy(emit_pool_sync_buf(p), sync_bytes, (size_t)sync_len);
     p->job_count = job_count;
-    p->chunk_size = chunk_size;
+    p->deadline = squid_clock_ns() + persist_timeout;
     p->sync_len = sync_len;
     for (uint32_t i = 0; i < p->worker_count; ++i) p->lane_used[i] = 0;
     atomic_store_explicit(&p->next_job, 0, memory_order_relaxed);
@@ -518,7 +617,7 @@ bool squid_emit_pool_wait_wave(uint64_t h, const uint32_t *pids, uint32_t pid_co
     struct emit_pool *p = emit_pool_ptr(h);
     if (!p) return false;
     pid_t caller = getpid();
-    uint64_t deadline = squid_clock_ns() + persist_timeout;
+    const uint64_t deadline = p->deadline;
     for (;;) {
         uint32_t done = atomic_load_explicit(&p->done_workers, memory_order_acquire);
         if (atomic_load_explicit(&p->failed, memory_order_acquire) != 0) return false;
@@ -563,26 +662,62 @@ bool squid_emit_pool_sync_read(uint64_t h, uint8_t *out, uint64_t len) {
     if (len != 0) memcpy(out, emit_pool_sync_buf(p), (size_t)len);
     return true;
 }
-uint64_t squid_emit_pool_claim_chunk(uint64_t h) {
+int64_t squid_emit_pool_claim_job(uint64_t h) {
     struct emit_pool *p = emit_pool_ptr(h);
-    if (!p) return 0;
-    uint32_t start = atomic_fetch_add_explicit(&p->next_job, p->chunk_size, memory_order_relaxed);
-    if (start >= p->job_count) return 0;
-    uint32_t end = start + p->chunk_size;
-    if (end > p->job_count) end = p->job_count;
-    return ((uint64_t)start << 32) | (uint64_t)end;
+    if (!p || atomic_load_explicit(&p->failed, memory_order_acquire) != 0 ||
+        atomic_load_explicit(&p->wave_gen, memory_order_acquire) == UINT32_MAX) return -1;
+    const uint32_t job = atomic_fetch_add_explicit(&p->next_job, 1, memory_order_relaxed);
+    return job < p->job_count ? (int64_t)job : -1;
 }
-bool squid_emit_pool_lane_append(uint64_t h, uint32_t lane, uint32_t job_idx,
+void squid_emit_pool_publish_job(uint64_t h, uint32_t lane, uint32_t job_idx,
                                 const uint8_t *pkt, uint64_t len) {
     struct emit_pool *p = emit_pool_ptr(h);
-    if (!p || lane >= p->worker_count) return false;
-    uint64_t used = p->lane_used[lane];
-    if (len > EMIT_POOL_LANE_CAP || used + 8 + len > EMIT_POOL_LANE_CAP) return false;
-    uint8_t *dst = emit_pool_lane_buf(p, lane) + used;
-    uint32_t hdr[2] = { job_idx, (uint32_t)len };
-    memcpy(dst, hdr, 8);
-    if (len != 0) memcpy(dst + 8, pkt, (size_t)len);
-    p->lane_used[lane] = used + 8 + len;
+    if (!p || lane >= p->worker_count || job_idx >= p->job_count) return;
+    const uint64_t used = p->lane_used[lane];
+    if (len > EMIT_POOL_LANE_CAP - used) len = 0;
+    if (len != 0) memcpy(emit_pool_lane_buf(p, lane) + used, pkt, (size_t)len);
+    p->lane_used[lane] = used + len;
+    struct emit_job_reply *reply = &p->replies[job_idx];
+    reply->lane = lane;
+    reply->offset = (uint32_t)used;
+    atomic_store_explicit(&reply->size_plus_one, (uint32_t)len + 1, memory_order_release);
+    if (atomic_load_explicit(&p->waiting_job, memory_order_acquire) == job_idx)
+        (void)syscall(SYS_futex, &reply->size_plus_one, FUTEX_WAKE, 1, NULL, NULL, 0);
+}
+int64_t squid_emit_pool_wait_job(uint64_t h, uint32_t job, const uint32_t *pids, uint32_t count) {
+    struct emit_pool *p = emit_pool_ptr(h);
+    if (!p || job >= p->job_count) return -1;
+    struct emit_job_reply *reply = &p->replies[job];
+    uint32_t size = atomic_load_explicit(&reply->size_plus_one, memory_order_acquire);
+    if (size != 0) return size - 1;
+    atomic_store_explicit(&p->waiting_job, job, memory_order_release);
+    const pid_t caller = getpid();
+    const uint64_t deadline = p->deadline;
+    while ((size = atomic_load_explicit(&reply->size_plus_one, memory_order_acquire)) == 0) {
+        if (atomic_load_explicit(&p->failed, memory_order_acquire) != 0 ||
+            atomic_load_explicit(&p->done_workers, memory_order_acquire) == p->worker_count ||
+            squid_clock_ns() >= deadline) break;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (pids[i] && persist_worker_exited((pid_t)pids[i], caller)) {
+                atomic_store_explicit(&p->failed, 1, memory_order_release);
+                atomic_store_explicit(&p->waiting_job, UINT32_MAX, memory_order_release);
+                return -1;
+            }
+        }
+        struct timespec wait = { .tv_nsec = PERSIST_WAIT_NS };
+        (void)syscall(SYS_futex, &reply->size_plus_one, FUTEX_WAIT, 0, &wait, NULL, 0);
+    }
+    atomic_store_explicit(&p->waiting_job, UINT32_MAX, memory_order_release);
+    return size == 0 ? -1 : (int64_t)size - 1;
+}
+bool squid_emit_pool_read_job(uint64_t h, uint32_t job, uint8_t *out, uint64_t len) {
+    struct emit_pool *p = emit_pool_ptr(h);
+    if (!p || job >= p->job_count) return false;
+    const struct emit_job_reply *reply = &p->replies[job];
+    uint32_t size = atomic_load_explicit(&reply->size_plus_one, memory_order_acquire);
+    if (size == 0 || len != size - 1 || reply->lane >= p->worker_count ||
+        reply->offset > EMIT_POOL_LANE_CAP || len > EMIT_POOL_LANE_CAP - reply->offset) return false;
+    memcpy(out, emit_pool_lane_buf(p, reply->lane) + reply->offset, (size_t)len);
     return true;
 }
 void squid_emit_pool_worker_done(uint64_t h, bool ok) {
@@ -592,18 +727,10 @@ void squid_emit_pool_worker_done(uint64_t h, bool ok) {
     uint32_t prev = atomic_fetch_add_explicit(&p->done_workers, 1, memory_order_acq_rel);
     if (prev + 1 >= p->worker_count || !ok) {
         (void)syscall(SYS_futex, &p->done_workers, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+        uint32_t job = atomic_load_explicit(&p->waiting_job, memory_order_acquire);
+        if (job < EMIT_POOL_MAX_JOBS)
+            (void)syscall(SYS_futex, &p->replies[job].size_plus_one, FUTEX_WAKE, 1, NULL, NULL, 0);
     }
-}
-uint64_t squid_emit_pool_lane_size(uint64_t h, uint32_t lane) {
-    struct emit_pool *p = emit_pool_ptr(h);
-    if (!p || lane >= p->worker_count) return 0;
-    return p->lane_used[lane];
-}
-bool squid_emit_pool_lane_read(uint64_t h, uint32_t lane, uint8_t *out, uint64_t len) {
-    struct emit_pool *p = emit_pool_ptr(h);
-    if (!p || lane >= p->worker_count || len > p->lane_used[lane]) return false;
-    if (len != 0) memcpy(out, emit_pool_lane_buf(p, lane), (size_t)len);
-    return true;
 }
 #else
 uint8_t squid_available_workers(void) { return 1; }
@@ -623,6 +750,9 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
 int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind) {
     (void)h; (void)id; (void)kind; return -ENOTSUP;
 }
+int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
+    (void)h; (void)id; return -ENOTSUP;
+}
 bool squid_persist_read(uint64_t h, uint32_t id, uint32_t kind,
                        uint8_t *bytes, uint64_t len) {
     (void)h; (void)id; (void)kind; (void)bytes; (void)len; return false;
@@ -637,9 +767,9 @@ void squid_persist_close(uint64_t h) { (void)h; }
 uint64_t squid_emit_pool_open(uint32_t workers) { (void)workers; return 0; }
 void squid_emit_pool_close(uint64_t h) { (void)h; }
 void squid_emit_pool_stop(uint64_t h) { (void)h; }
-bool squid_emit_pool_begin_wave(uint64_t h, uint32_t job_count, uint32_t chunk_size,
+bool squid_emit_pool_begin_wave(uint64_t h, uint32_t job_count,
                                const uint8_t *sync_bytes, uint64_t sync_len) {
-    (void)h; (void)job_count; (void)chunk_size; (void)sync_bytes; (void)sync_len; return false;
+    (void)h; (void)job_count; (void)sync_bytes; (void)sync_len; return false;
 }
 bool squid_emit_pool_wait_wave(uint64_t h, const uint32_t *pids, uint32_t pid_count) {
     (void)h; (void)pids; (void)pid_count; return false;
@@ -647,14 +777,16 @@ bool squid_emit_pool_wait_wave(uint64_t h, const uint32_t *pids, uint32_t pid_co
 int64_t squid_emit_pool_worker_wait(uint64_t h, uint32_t last_gen) { (void)h; (void)last_gen; return 0; }
 uint64_t squid_emit_pool_sync_len(uint64_t h) { (void)h; return 0; }
 bool squid_emit_pool_sync_read(uint64_t h, uint8_t *out, uint64_t len) { (void)h; (void)out; (void)len; return false; }
-uint64_t squid_emit_pool_claim_chunk(uint64_t h) { (void)h; return 0; }
-bool squid_emit_pool_lane_append(uint64_t h, uint32_t lane, uint32_t job_idx,
+int64_t squid_emit_pool_claim_job(uint64_t h) { (void)h; return -1; }
+void squid_emit_pool_publish_job(uint64_t h, uint32_t lane, uint32_t job_idx,
                                 const uint8_t *pkt, uint64_t len) {
-    (void)h; (void)lane; (void)job_idx; (void)pkt; (void)len; return false;
+    (void)h; (void)lane; (void)job_idx; (void)pkt; (void)len;
+}
+int64_t squid_emit_pool_wait_job(uint64_t h, uint32_t job, const uint32_t *pids, uint32_t count) {
+    (void)h; (void)job; (void)pids; (void)count; return -1;
+}
+bool squid_emit_pool_read_job(uint64_t h, uint32_t job, uint8_t *out, uint64_t len) {
+    (void)h; (void)job; (void)out; (void)len; return false;
 }
 void squid_emit_pool_worker_done(uint64_t h, bool ok) { (void)h; (void)ok; }
-uint64_t squid_emit_pool_lane_size(uint64_t h, uint32_t lane) { (void)h; (void)lane; return 0; }
-bool squid_emit_pool_lane_read(uint64_t h, uint32_t lane, uint8_t *out, uint64_t len) {
-    (void)h; (void)lane; (void)out; (void)len; return false;
-}
 #endif

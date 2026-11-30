@@ -79,10 +79,13 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
  if error!=squid_error::Error.none || !names {return Preparation.inactive,error;}
  let width=min(16,min(source.units.len,source.checking.workers as i64));
  let need_interface=packets.len!=0;
+ let owner,error=squid_reuse_dependency_payload::init();
+ if error!=squid_error::Error.none {return Preparation.inactive,error;}
+ var ready=Prepared{entry:source.entry,source_bytes:source.source_bytes,catalog_owner:owner,..};
  var pids:i64[16]=[0;16];
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  var children:u64=0;
- for index in 1..width {
+ for index in 0..width {
   let pid=squid_native::fork_process();
   if pid==0 {
    squid_phase_profile::installTrace(null);
@@ -92,29 +95,21 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
   }
   if pid>0 {pids[index]=pid;children++;}
  }
- let mine=runPersistentLane(source,handle,need_interface);
- if mine!=squid_error::Error.none {
+ if children==0 {timing.exit();ready.deinit();return Preparation.inactive,squid_error::Error.none;}
+ // Decode in source order as workers publish Core. Budget checks and
+ // publication still follow the same order and require a successful join.
+ let failure=gatherPersistent(source,handle,ready,children,packets,debits);
+ if failure!=squid_error::Error.none {
   squid_native::persist_fail(handle);
   for pid in pids {if pid>0 {squid_native::persist_kill_child(pid as u32);}}
  }
- var valid=mine==squid_error::Error.none;
+ var valid=failure==squid_error::Error.none;
  for pid in pids {
   if pid>0 {if !squid_native::wait_success(pid as u32) {valid=false;}}
  }
  if !valid {squid_phase_profile::recordChecking(squid_work_counters::Frontend{parallel_worker_processes:children,parallel_retries:1,..});}
  timing.exit();
- if !valid {return Preparation.inactive,mine;}
- let owner,error=squid_reuse_dependency_payload::init();
- if error!=squid_error::Error.none {return Preparation.inactive,error;}
- var ready=Prepared{entry:source.entry,source_bytes:source.source_bytes,catalog_owner:owner,..};
- let gather=squid_phase_profile::enter(squid_phase_profile::Phase.lower);
- let failure=gatherPersistent(source,handle,ready,children,packets,debits);
- gather.exit();
- if failure!=squid_error::Error.none {
-  let reporting=squid_phase_profile::enter(squid_phase_profile::Phase.check);
-  squid_phase_profile::recordChecking(squid_work_counters::Frontend{parallel_worker_processes:children,parallel_retries:1,..});
-  reporting.exit();ready.deinit();return Preparation.inactive,failure;
- }
+ if !valid {ready.deinit();return Preparation.inactive,failure;}
  return Preparation.ready{publishPrepared(ready)},squid_error::Error.none;
 }
 
@@ -145,12 +140,12 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
  var bytes:u8[>..]=[];
  var stored=default<(const u8[:])[:]>();
  if packets.len!=0 {stored=retained_packet_tables.realloc_slice(packets,packets.len);}
- var counts=squid_work_counters::Frontend{parallel_batches:1,parallel_worker_slots:children+1,parallel_worker_processes:children,..};
+ var counts=squid_work_counters::Frontend{parallel_batches:1,parallel_worker_slots:children,parallel_worker_processes:children,..};
  for unit in source.order.items {
   let path,error=ready.catalog_owner.copy(source.filename(unit));
   if error!=squid_error::Error.none {return error;}
   ready.paths[unit-1]=path;
-  let size=squid_native::persist_size(handle,unit,2);
+  let size=squid_native::persist_wait_core(handle,unit);
   if size<squid_project_packet::execution_core_header_bytes {return squid_error::Error.invalid_artifact;}
   counts.parallel_worker_reply_bytes+=size as u64;
   let interface_size=squid_native::persist_size(handle,unit,1);
@@ -171,9 +166,7 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   }
   ready.stats.syntax_nodes+=source.unit(unit).tree.nodes.len-1;
  }
- let reporting=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  squid_phase_profile::recordChecking(counts);
- reporting.exit();
  return squid_error::Error.none;
 }
 

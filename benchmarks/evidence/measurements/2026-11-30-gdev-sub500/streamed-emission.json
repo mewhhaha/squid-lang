@@ -1,0 +1,310 @@
+{
+  "emit-overlap-comparison": {
+    "baseline": {
+      "samples_ms": [
+        591.868,
+        614.484,
+        590.246,
+        621.024,
+        616.439,
+        601.959
+      ],
+      "median_ms": 608.222,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "9367e52ec9d01353683e37ffb7f48308a4610e0b56d6ae0948d95851604e77ee"
+    },
+    "fifo": {
+      "samples_ms": [
+        555.796,
+        568.75,
+        548.231,
+        549.124,
+        565.142,
+        563.762
+      ],
+      "median_ms": 559.779,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "499041abccc8abc284e74f5eaaff3a06365d5db69a275d57707df28eb26152ee"
+    },
+    "window": {
+      "samples_ms": [
+        577.517,
+        574.394,
+        603.101,
+        609.578,
+        597.07,
+        615.053
+      ],
+      "median_ms": 600.086,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "79a554c37657a0d2b1006dc1742fdbb325e56f992e55b3ce271a8c65827e70b8"
+    },
+    "global": {
+      "samples_ms": [
+        601.765,
+        603.752,
+        605.019,
+        590.029,
+        584.82,
+        585.234
+      ],
+      "median_ms": 595.897,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "293ed79f6228abbb8549bbd03b506478df881672c4f17227497ded43b5edb887"
+    }
+  },
+  "stream-verified": {
+    "before": {
+      "samples_ms": [
+        630.317,
+        628.164,
+        623.868,
+        624.023,
+        602.284,
+        619.741,
+        612.491
+      ],
+      "median_ms": 623.868,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "9367e52ec9d01353683e37ffb7f48308a4610e0b56d6ae0948d95851604e77ee"
+    },
+    "streamed": {
+      "samples_ms": [
+        587.256,
+        602.629,
+        596.481,
+        594.27,
+        585.745,
+        601.509,
+        592.193
+      ],
+      "median_ms": 594.27,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "b33652f61e6443e4633601feeb6f2b78979daeef484023dc41727fa2218f1017"
+    },
+    "tuned": {
+      "samples_ms": [
+        589.132,
+        574.075,
+        594.815,
+        574.675,
+        582.382,
+        596.477,
+        584.068
+      ],
+      "median_ms": 584.068,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "b6dd51c904100550ea3684a171772b14da4ba97cafad71fcf0564a20120b38e1"
+    }
+  },
+  "graph-priority-comparison": {
+    "syntax": {
+      "samples_ms": [
+        606.315,
+        592.55,
+        585.91,
+        591.257,
+        601.604
+      ],
+      "median_ms": 592.55,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "227b22415a94d5b688a0472197011dd2807fb0cafaf6fa508ef667705b5d61e1"
+    },
+    "depth": {
+      "samples_ms": [
+        590.589,
+        597.813,
+        595.59,
+        610.262,
+        579.278
+      ],
+      "median_ms": 595.59,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "9f097e534f8f09a8065e334a963162f56b3d93fd898aaf6c7a4048baa9852283"
+    },
+    "roots": {
+      "samples_ms": [
+        585.019,
+        585.973,
+        722.223,
+        602.483,
+        560.949
+      ],
+      "median_ms": 585.973,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "f442566fd02b94df8a3b8e1a2145738ea01bea370188ca9367a5d7c4a6cad64c"
+    },
+    "fanout": {
+      "samples_ms": [
+        606.181,
+        593.438,
+        716.147,
+        598.543,
+        566.716
+      ],
+      "median_ms": 598.543,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "fa0d5bc1eee9a5aebab6d56ca4b42037aa9fb86352ca0c1038869f21ae4ced3e"
+    },
+    "small": {
+      "samples_ms": [
+        653.573,
+        670.054,
+        693.202,
+        670.233,
+        619.315
+      ],
+      "median_ms": 670.054,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "3521953b23a8c3c383bc7b9a6a8ce134702251bfa4c3469387139421d75466f5"
+    }
+  },
+  "lower-priority": {
+    "inline": {
+      "samples_ms": [
+        606.678,
+        593.074,
+        583.325,
+        600.551,
+        591.372,
+        616.053
+      ],
+      "median_ms": 596.813,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "70d4f816ba135737f2714e2aadab6d6d48befc5f871f359e1fd7f95a6e5281a5"
+    },
+    "deferred": {
+      "samples_ms": [
+        590.219,
+        578.925,
+        590.877,
+        586.95,
+        588.391,
+        605.724
+      ],
+      "median_ms": 589.305,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "aa78dd2f3eb180acba76d82a8680e7e03de057255ae2ba84764024b1e84ff1e3"
+    },
+    "tuned": {
+      "samples_ms": [
+        564.767,
+        575.798,
+        579.829,
+        581.268,
+        571.097,
+        576.242
+      ],
+      "median_ms": 576.02,
+      "wasm_bytes": 8101642,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de",
+      "compiler_or_wrapper_sha256": "95f63eee44a7854f52ec2bff20237971cc4439504ef67866e7d3848c3d33f92a"
+    }
+  },
+  "stream-native-widths": {
+    "0": {
+      "samples_ms": [
+        611.118,
+        576.226,
+        592.481,
+        601.715
+      ],
+      "median_ms": 597.098,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de"
+    },
+    "5": {
+      "samples_ms": [
+        586.266,
+        567.069,
+        620.737,
+        596.83
+      ],
+      "median_ms": 591.548,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de"
+    },
+    "6": {
+      "samples_ms": [
+        535.264,
+        543.883,
+        557.205,
+        540.251
+      ],
+      "median_ms": 542.067,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de"
+    },
+    "7": {
+      "samples_ms": [
+        566.397,
+        583.423,
+        531.991,
+        546.809
+      ],
+      "median_ms": 556.603,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de"
+    },
+    "8": {
+      "samples_ms": [
+        544.033,
+        536.178,
+        536.364,
+        549.423
+      ],
+      "median_ms": 540.199,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de"
+    },
+    "9": {
+      "samples_ms": [
+        551.265,
+        557.885,
+        575.382,
+        578.919
+      ],
+      "median_ms": 566.634,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de"
+    },
+    "10": {
+      "samples_ms": [
+        590.97,
+        608.452,
+        552.925,
+        550.639
+      ],
+      "median_ms": 571.948,
+      "wasm_sha256": "7950ab9fdfe4fc3ec2e0e148b854a484465a149ef47b19d10b47a5143c7202de"
+    }
+  },
+  "pen": {
+    "pen_sha256": "a1b046523e50b030f61f2050e90a68182eb5f54d27a35d2cbf3e548ca1f5f959",
+    "compiler_sha256": "b33652f61e6443e4633601feeb6f2b78979daeef484023dc41727fa2218f1017",
+    "compile_invoked": true,
+    "checks": {
+      "exit_zero": true,
+      "one_completed_guest_trace": true,
+      "one_headless_step": true,
+      "first_guest_frame": true,
+      "complete_render": true,
+      "screenshot_640x480": true
+    },
+    "success": true,
+    "png_sha256": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+    "frame_trace": "0 2a4a73fc5946f6f2 a679663248d91929"
+  },
+  "native_reply_checks": {
+    "successful_replies_observed_before_join": 25,
+    "worker_exits_after_partial_reply_detected": 25
+  }
+}
