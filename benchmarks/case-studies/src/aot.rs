@@ -101,6 +101,16 @@ impl Guest {
     }
 
     pub fn array(&mut self, export: &str, item_bytes: usize, parts: &[&[u8]]) -> Result<Vec<u8>> {
+        self.with_array(export, item_bytes, parts, |bytes| Ok(bytes.to_vec()))
+    }
+
+    pub fn with_array<T>(
+        &mut self,
+        export: &str,
+        item_bytes: usize,
+        parts: &[&[u8]],
+        consume: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         let input_size = parts.iter().map(|p| p.len()).sum::<usize>();
         ensure!(
             input_size.is_multiple_of(item_bytes),
@@ -113,7 +123,7 @@ impl Guest {
             let length = count
                 .checked_mul(item_bytes)
                 .context("output size overflow")?;
-            Ok(self.range(result + 4, length)?.to_vec())
+            consume(self.range(result + 4, length)?)
         })();
         // An array export can occupy the response transport bank. Read it
         // before clearing the invocation so the next call can reuse that bank.

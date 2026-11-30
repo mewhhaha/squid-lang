@@ -3,19 +3,8 @@ import * as simd from "std/simd"
 func read_word (input: #[U8]) -> (at: U32): U32 =>
   return input[at].to_u32 | (input[at + 1].to_u32 << 8) | (input[at + 2].to_u32 << 16) | (input[at + 3].to_u32 << 24)
 
-// Integer-scale RGB8 box filter. Crop the incomplete bottom/right cells,
-// then round vertically and horizontally, in the reference's RGB8 pass order.
-io thumbnail (input: #[U8]): #[U8] =>
-  let width = read_word input 0
-  let height = read_word input 4
-  let factor = read_word input 8
-  if width > 16384 or height > 16384 or input.length != 12 + 3 * width * height:
-    return panic "invalid RGB8 payload"
-  let shift = case factor of
-    2 => 1
-    4 => 2
-    8 => 3
-    _ => panic "unsupported thumbnail factor"
+// Crop incomplete edge cells. Resize in the reference's RGB8 pass order.
+func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32) -> (shift: U32) -> (offset: U32) -> (result: own #[U8]) =>
   let across = width >> shift
   let down = height >> shift
   let blocks = (across * factor * 3) / 16
@@ -25,9 +14,8 @@ io thumbnail (input: #[U8]): #[U8] =>
   let rounding = simd.i16_splat half
   let zero: U8 = 0
   let vertical: #[U8] = @array.fill crop zero
-  let result: #[U8] = @array.fill (across * down * 3) zero
   for y in 0 .. down:
-    let start = 12 + y * factor * stride
+    let start = 8 + y * factor * stride
     for block in 0 .. blocks:
       let pos = block * 16
       let low = rounding
@@ -53,8 +41,25 @@ io thumbnail (input: #[U8]): #[U8] =>
         red := self + vertical[at].to_u32
         green := self + vertical[at + 1].to_u32
         blue := self + vertical[at + 2].to_u32
-      let pixel = (y * across + x) * 3
+      let pixel = offset + (y * across + x) * 3
       result[pixel] := (red >> shift).to_u8
       result[pixel + 1] := (green >> shift).to_u8
       result[pixel + 2] := (blue >> shift).to_u8
   return result
+
+func size (width: U32) -> (height: U32) -> (shift: U32): U32 =>
+  return 3 * (width >> shift) * (height >> shift)
+
+io thumbnails (input: #[U8]): #[U8] =>
+  let width = read_word input 0
+  let height = read_word input 4
+  if width < 8 or height < 8 or width > 16384 or height > 16384 or input.length != 8 + 3 * width * height:
+    return panic "invalid RGB8 payload"
+  let first = size width height 1
+  let second = size width height 2
+  let third = size width height 3
+  let zero: U8 = 0
+  let result: #[U8] = @array.fill (first + second + third) zero
+  result := resize_into input width height 2 1 0 self
+  result := resize_into input width height 4 2 first self
+  return resize_into input width height 8 3 (first + second) result

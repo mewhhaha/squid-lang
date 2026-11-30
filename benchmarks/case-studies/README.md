@@ -4,7 +4,7 @@ Squid led both CSV references on 200,000 NYC 311 rows. It built the same Git pac
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementation. The replay has a [measured follow-up](#replay-follow-up).
+The table records the initial implementations. The [replay](#replay-follow-up) and [thumbnail pipeline](#thumbnail-follow-up) have measured follow-ups.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -48,7 +48,20 @@ Caching alone saved about 10% of CPU time on the large tape. Most of the gain ca
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Each path uses Rust's `image` crate for decoding and PNG encoding. Squid uses SIMD for the vertical pass and reuses a single row buffer for the horizontal pass. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
 
-The median resize phase, including transport in the Squid arm, took **107.78 ms** versus **31.04 ms** in Rust. Both arms spent roughly 200 ms decoding and 42 ms encoding. Squid's process used **180.52 MiB** peak RSS versus **139.00 MiB** for Rust. A smaller follow-up is to bind one decoded input once and produce all three sizes from that binding. The larger opportunity is to vectorize the horizontal pass or feed both passes from owned planar channels. Keep the two rounding stages and byte comparisons as constraints.
+### Thumbnail follow-up
+
+The host now sends each decoded photo in one call. Squid builds the three sizes in one owned output array. The host encodes each size from a checked borrow of the result, then finishes the guest invocation. All nine PNG hashes match the original run.
+
+| Implementation | Resize and transport | End-to-end wall | End-to-end CPU |
+| --- | ---: | ---: | ---: |
+| Original Squid | 96.31 ms | 330.17 ms | 329.20 ms |
+| Batched Squid, copied result | 89.63 ms | 323.87 ms | 322.87 ms |
+| Batched Squid, borrowed result | 83.91 ms | 318.15 ms | 317.24 ms |
+| Matched native Rust | 29.36 ms | 261.83 ms | 260.99 ms |
+
+Five rotating fresh processes per arm ran on logical CPU 5. Batching and borrowing together saved 12.02 ms and closed 18% of the wall-time gap. The seven-run suite verified all six workload outputs with the revised host and guest. [Samples, phase probes, and hashes](thumbnail-followup.json).
+
+In reduced probes with the original buffer sizes, resize and transport cost 31.13 ms with the filter bypassed and 55.01 ms with the vertical filter alone. The generated horizontal pass does scalar loads and checks inside a strided loop. In a separate paired test, substituting literal factors and shifts in temporary copies of the shared worker cut the resize phase from 86.92 ms to 58.83 ms. Manually expanding the inner loops saved a further 2.16 ms. This estimates the value of specializing ordinary calls with constant arguments. A larger opportunity is vectorizing bounded interleaved byte reductions. Both passes must preserve the reference's separate rounding stages.
 
 ## Git pack indexing
 
