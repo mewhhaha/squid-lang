@@ -4,35 +4,41 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
-The scanner with grouped SIMD bounds checks used **5–25% less CPU** with
-direct reads across the six workloads, a geometric mean reduction of **12.7%**
-against the previous Squid scanner. In this run it finished ahead of the
-faster stock ripgrep mode in **five of six** workloads. It finished **30%
-sooner** on dense source counts and **36% sooner** on source file listings.
-Mapped ripgrep led on sparse logs, where Squid took **8% longer**. These
-changes are medians of ratios within rounds. Matched native Rust's direct
-reader still used less CPU in all six workloads.
+With reusable input packets, Squid led both stock ripgrep modes on
+**all six workloads** by median paired wall time in this run. On sparse
+logs, Squid finished **9.7% sooner** than mapped ripgrep. A 15-round repeat
+on different cores put the lead at **6.8%**. Squid used **13–16% more CPU**
+than mapped ripgrep on sparse logs across the two runs. Matched native
+Rust's direct reader used less CPU in all six workloads.
 
 Median wall time in milliseconds across nine rounds on CPUs 3, 4, 6, and 1.
-The same rounds included the previous Squid scanner in both I/O modes.
-[Timings, CPU and peak RSS](range-proof-results.json)
+The last column reports the smaller Squid lead from the two paired stock
+comparisons. The sparse-log repeat used CPUs 2, 7, 5, and 0.
+[Current timings, CPU and peak RSS](packet-reuse-results.json)
 
-| Workload | Threads | ripgrep mmap | ripgrep buffered | Rust mmap | Rust direct | Squid mmap | Squid direct |
+| Workload | Threads | ripgrep mmap | ripgrep buffered | Rust mmap | Rust direct | Squid mmap | Squid direct | Paired lead |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Source, sparse count | 1 | 157.55 | 119.26 | 141.33 | 112.58 | 160.06 | 102.08 |
-| Source, sparse count | 4 | 55.19 | 26.50 | 45.77 | 22.24 | 51.40 | 23.92 |
-| Source, dense count | 4 | 66.31 | 43.87 | 48.09 | 26.45 | 53.95 | 30.46 |
-| Source, matching filenames | 4 | 54.75 | 33.58 | 39.92 | 20.05 | 45.79 | 20.96 |
-| Logs, sparse count | 4 | 6.38 | 7.17 | 5.62 | 6.05 | 7.33 | 7.00 |
-| Logs, dense count | 4 | 10.93 | 12.00 | 7.56 | 7.72 | 11.48 | 10.34 |
+| Source, sparse count | 1 | 102.89 | 78.14 | 91.74 | 70.63 | 101.92 | 73.45 | 6.5% |
+| Source, sparse count | 4 | 54.36 | 26.72 | 48.54 | 23.25 | 50.28 | 23.43 | 8.9% |
+| Source, dense count | 4 | 64.54 | 44.43 | 48.30 | 27.77 | 51.51 | 29.69 | 31.1% |
+| Source, matching filenames | 4 | 58.95 | 34.66 | 42.28 | 21.39 | 47.18 | 21.08 | 38.7% |
+| Logs, sparse count | 4 | 6.95 | 7.57 | 5.75 | 6.74 | 7.66 | 6.28 | 9.7% |
+| Logs, dense count | 4 | 12.00 | 11.91 | 7.86 | 8.99 | 12.88 | 12.22 | 9.4% |
 
-An instrumented repeat put sparse-log scan CPU at **4.4 ms**, down from
-**10.2 ms** in the previous Squid scanner. Native Rust took **2.1 ms** in
-that stage. Dense-log scan CPU moved from **19.0 ms** to **18.3 ms**,
-against **10.0 ms** for Rust. These timings include the guest export call.
-[Earlier typed scanner run](results-idiomatic.json) · [Original repeat](results.json) · [First series](results-first.json)
+Packet reuse reduced Squid's direct-read CPU time by **3–7%**, with a
+geometric mean reduction of **4.4%**. Each worker overwrites the active
+payload and writes its exact length before scanning. The scalar result
+leaves the transport bank available between calls. Invocation cleanup
+runs after every scan, and the worker resets the bank when it needs a
+larger packet or when a guest call fails. [Host implementation](src/main.rs) · [ABI 8 invocation cleanup](../../docs/host/guest-abi.md#abi-8-invocation-finish)
 
-Widening the sparse prefilter from 16 to 32 candidate starts was a small source change. In nine single-core pairs it reduced median CPU from 28.0 to 23.4 ms on sparse logs and from 101.2 to 92.5 ms on sparse source counts. Dense log CPU stayed around 35 ms. The larger change was reading into guest packets. It saved 25–47% of Squid CPU across the four source workloads by eliminating the mapping and copy path. On logs, the matched direct comparison leaves 10.7–16.1 ms of additional median CPU for the Squid scanner and its packet boundary together. A scoped read-only host span would let a future runtime test bulk matching on the mapped bytes directly. That requires an ABI and lifetime check around the mapping. [SIMD width probe](simd-width.json)
+The preceding SIMD range-check change saved **12.7%** direct-read CPU by
+geometric mean. In an instrumented repeat it lowered sparse-log scan CPU
+from **10.2 ms** to **4.4 ms**, against **2.1 ms** for Rust. Dense-log scan CPU
+moved from **19.0 ms** to **18.3 ms**, against **10.0 ms** for Rust. Those
+stage timings include the guest export call. [SIMD range-check measurements](range-proof-results.json) · [Earlier typed scanner run](results-idiomatic.json) · [Original repeat](results.json) · [First series](results-first.json)
+
+Widening the sparse prefilter from 16 to 32 candidate starts was a small source change. In nine single-core pairs it reduced median CPU from 28.0 to 23.4 ms on sparse logs and from 101.2 to 92.5 ms on sparse source counts. Dense log CPU stayed around 35 ms. The larger change was reading into guest packets. It saved 25–47% of Squid CPU across the four source workloads by eliminating the mapping and copy path. In that series, the Squid scanner and packet boundary together used 10.7–16.1 ms more median CPU on logs than the matched native reader. A scoped read-only host span would let a future runtime test bulk matching on the mapped bytes directly. That requires an ABI and lifetime check around the mapping. [SIMD width probe](simd-width.json)
 
 ## The scanner
 

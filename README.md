@@ -276,7 +276,7 @@ An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web
 
 A follow-up preloaded the document root into an immutable snapshot with a Squid SIMD path index. At 32 clients, it reached **145,158 requests/s** for 1 KiB files and **130,413 requests/s** for mixed traffic, about twice uncached SWS throughput and within **2.4%** of the equivalent Rust snapshot in the paired runs. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
 
-In a CLI case study, a Squid SIMD scanner with direct file reads finished ahead of stock ripgrep 16.0.0 in five of six workloads in the latest paired run. Ripgrep led sparse log search. A matched native Rust scanner used less CPU across all six workloads. [Ripgrep case study](benchmarks/ripgrep/README.md)
+In a CLI case study, a Squid SIMD scanner with direct file reads and reusable input packets finished ahead of stock ripgrep 16.0.0 in all six workloads by paired wall time. Squid finished 7–10% sooner on sparse logs across two runs, where mapped ripgrep used less CPU. A matched native Rust scanner used less CPU across all six workloads. [Ripgrep case study](benchmarks/ripgrep/README.md)
 
 ## Getting started
 

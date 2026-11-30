@@ -60,6 +60,13 @@ impl Module {
 struct Guest<'a> {
     module: &'a Module,
     handle: Handle,
+    transport: Option<TransportPacket>,
+}
+
+#[derive(Clone, Copy)]
+struct TransportPacket {
+    pointer: u64,
+    capacity: usize,
 }
 
 static MODULE: OnceLock<Module> = OnceLock::new();
@@ -87,7 +94,11 @@ impl<'a> Guest<'a> {
                 "cannot instantiate guest: trap {trap}"
             )));
         }
-        Ok(Self { module, handle })
+        Ok(Self {
+            module,
+            handle,
+            transport: None,
+        })
     }
 
     fn call(&mut self, export: &[u8], arg: u64) -> io::Result<u64> {
@@ -122,6 +133,25 @@ impl<'a> Guest<'a> {
         Ok(unsafe { std::slice::from_raw_parts_mut(memory.add(offset), length) })
     }
 
+    fn reset_transport(&mut self) -> io::Result<()> {
+        self.transport = None;
+        self.call(b"squid:reset", 0)?;
+        Ok(())
+    }
+
+    fn reserve_packet(&mut self, length: usize) -> io::Result<u64> {
+        let capacity = length.next_multiple_of(4);
+        if let Some(packet) = self.transport {
+            if packet.capacity >= capacity {
+                return Ok(packet.pointer);
+            }
+            self.reset_transport()?;
+        }
+        let pointer = self.call(b"squid:allocate", capacity as u64)?;
+        self.transport = Some(TransportPacket { pointer, capacity });
+        Ok(pointer)
+    }
+
     fn scan(
         &mut self,
         length: usize,
@@ -132,7 +162,7 @@ impl<'a> Guest<'a> {
         let (mut matches, mut line_hit) = (0, 0);
         for (offset, starts, overlap) in blocks(length, needle.len()) {
             let length = 4 + needle.len() + starts + overlap;
-            let pointer = self.call(b"squid:allocate", (length + 4).next_multiple_of(4) as u64)?;
+            let pointer = self.reserve_packet(length + 4)?;
             let packet = self.packet(pointer as usize, length + 4)?;
             packet[..4].copy_from_slice(&(length as u32).to_le_bytes());
             packet[4..8].copy_from_slice(&[
@@ -144,11 +174,16 @@ impl<'a> Guest<'a> {
             packet[8..8 + needle.len()].copy_from_slice(needle);
             fill(offset, &mut packet[8 + needle.len()..])?;
             let result = self.call(b"scan", pointer);
+            // The scalar result leaves the packet alone. ABI 8 finishes
+            // invocation-local ownership separately from the transport bank.
             let cleanup = self.call(b"squid:finish_invocation", 0);
-            let reset = self.call(b"squid:reset", 0);
-            let result = result?;
-            cleanup?;
-            reset?;
+            let result = match (result, cleanup) {
+                (Ok(result), Ok(_)) => result,
+                (Err(error), _) | (_, Err(error)) => {
+                    let _ = self.reset_transport();
+                    return Err(error);
+                }
+            };
             if first_only && result != 0 {
                 return Ok(1);
             }
