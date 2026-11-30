@@ -37,6 +37,38 @@ of 76,116 bytes before checking identity or relocation constraints.
 
 [Raw samples and code-size measurements](baseline.json).
 
+## First emitter changes
+
+The released compiler and the local optimized compiler both took about
+815 ms in five unprofiled, interleaved width-six runs. They emitted
+identical Wasm. Later runs overlapped other work on the host, so compare
+each candidate with the baseline measured alongside it.
+
+The speculative emitter offered 3,783 bodies to its six workers. They
+returned 1,413 usable bodies. The parent emitted the remaining 2,370 in
+about 320 ms. No returned body was rejected by ordered replay, and
+gathering worker packets took under 1 ms. Pool startup took about 22 ms.
+Disabling the pool in the probe saved 41 ms in emission and changed the
+Wasm. The frontend retained its six workers.
+
+Native CPU sampling attributed 85 of 1,348 parent samples to the inline
+dependency index. It used to scan the callers of a callee before adding
+each new caller. A map keyed by the exact callee and caller pair keeps the
+reverse lists for incremental rebuilds and eliminates the scan. Across
+seven pinned width-six builds, the median was 841 ms versus 895 ms for the
+local baseline. The median of paired reductions was 27 ms. All builds
+emitted identical Wasm. The full compiler gate passed with 1,346 guest
+and host tests and 75 ignored.
+
+A separate emitter probe narrows the fallback for array-descriptor
+specialization. It accepted 3,017 bodies and reduced parent fallback
+to about 131 ms. The median unprofiled reduction within five pairs was
+118 ms. This intentionally changed the Wasm body bytes. Pen rendered
+its first frame from the pinned Wasm on NVIDIA Vulkan. The inspected
+640×480 PNG and trace matched the recorded golden frame.
+
+[Paired samples, wave counters, and Pen receipt](emit-first-pass.json).
+
 ## Experiments
 
 The first measurement separates initial serial emission, worker wait,

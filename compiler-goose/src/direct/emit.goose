@@ -326,6 +326,7 @@ root struct State {
     dep_frame_mark: i64 = 0,
     dep_match: bool = true,
     inlined_callees: U64Map = U64Map {},
+    inline_edge_pairs: U64Map = U64Map {},
     inline_edge_head: U64Map = U64Map {},
     inline_edges: InlineEdge[>..] = [],
     replay_lambdas: u32[32] = [0; 32],
@@ -401,16 +402,17 @@ fn recordDep(g: Generator&, id: u32) {
 struct InlineEdge { callee: u64, caller_inst: u32, next: u32 = 0 }
 
 fn recordInlineEdge(s: State&, callee: u64, caller_inst: u32) {
-    let head, found = s.inline_edge_head.get(callee);
-    var cur = if found { head } else { 0 };
-    var walk = cur;
-    while walk != 0 {
-        let e = s.inline_edges[(walk - 1) as i64];
-        if e.caller_inst == caller_inst { return; }
-        walk = e.next;
+    // Give each callee a dense ID so the exact callee/caller pair fits in
+    // one word, even when the callee has many reverse dependencies.
+    var callee_id, found = s.inlined_callees.get(callee);
+    if !found {
+        callee_id = s.inlined_callees.count;
+        s.inlined_callees.put(callee, callee_id);
     }
+    if !s.inline_edge_pairs.put(key64(callee_id, caller_inst), 1) { return; }
+    let head, _ = s.inline_edge_head.get(callee);
     let idx = (s.inline_edges.len as u32) + 1;
-    s.inline_edges.push(InlineEdge { callee: callee, caller_inst: caller_inst, next: cur });
+    s.inline_edges.push(InlineEdge { callee: callee, caller_inst: caller_inst, next: head });
     s.inline_edge_head.put(callee, idx);
 }
 
@@ -418,7 +420,6 @@ fn recordInlined(g: Generator&, unit: u32, binding: u32) {
     if g.s.track_deps {
         let ck = key64(unit, binding);
         if g.s.parallel_readonly { parallel_inlined.push(ck); return; }
-        g.s.inlined_callees.put(ck, 1);
         recordInlineEdge(g.s, ck, g.s.active_instance);
     }
 }
@@ -3207,7 +3208,6 @@ fn emitWavePool(
                         var ipos = inl_pos;
                         for ii in 0..inl_len {
                             let ck = binary::u64le(pkt, ipos);
-                            g.s.inlined_callees.put(ck, 1);
                             recordInlineEdge(g.s, ck, id as u32);
                             ipos += 8;
                         }
