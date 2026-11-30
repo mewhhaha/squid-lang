@@ -4,6 +4,31 @@ The Squid baseline is `a8caf073`. All timed runs check the complete output
 packet against the pinned Goose reference. Timings are child user and system
 CPU, with baseline, candidate and Goose rotated on the recorded logical core.
 
+## Full medium suite
+
+The tested source checkpoint is `9c90ee36`. Both Squid sources use the
+same compiler and wtime AOT with `--backend x64 --target-cpu native
+--guard-pages --blot-cdylib`. Each round rotates the baseline, branch,
+Goose and an identical copy of the baseline. Every warmup and timed
+run checks the complete output packet. The suite gives each of the 16
+workloads equal weight. The ratios to Goose use the geometric mean of
+per-workload median CPU ratios. The paired reductions use each workload's
+median ratio of runs from the same round.
+
+| Run | Rounds per workload | Baseline / Goose | Branch / Goose | Paired reduction vs baseline | Workloads ahead of Goose |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU 7 | 12 | 0.969× | **0.814×** | 16.7% | 11/16 |
+| CPU 5 | 16 | 0.943× | **0.796×** | 15.7% | 14/16 |
+
+The paired branch-to-Goose ratios were 0.813× and 0.798×. The
+identical-binary controls were 1.001× and 1.003× across the suite. Their
+individual workload ratios ranged from 0.969× to 1.045× in the first run
+and from 0.980× to 1.018× in the second. The six changed workloads beat
+Goose in both runs. The ten other Squid binaries matched the baseline
+byte-for-byte. Of those, `graph` and `push` trailed Goose in both runs.
+
+[CPU 7 raw samples and hashes](suite-cpu7.json) · [CPU 5 raw samples and hashes](suite-cpu5.json).
+
 ## Response serialization
 
 | Requests | Baseline CPU | Candidate CPU | Goose CPU | Paired CPU reduction |
@@ -56,7 +81,8 @@ and compared their payloads and complete string bytes.
 | `blur` | 26.99 ms | 20.31 ms | 20.94 ms | 25.3% |
 | `records` | 108.08 ms | 65.01 ms | 105.73 ms | 39.8% |
 
-These focused comparisons came from different sessions. The two suite runs
+The raw tree and scene focus also contains the unpacked postorder tree
+control. These focused comparisons came from different sessions. The two suite runs
 below compare every workload in each session. The large complete tree
 and blur matched Goose with the default stack budget. Large records
 matched in four pairs with a common 640 MiB stack and 512 MiB heap.
@@ -68,4 +94,4 @@ expanded budgets. This branch's suite target uses the medium workloads.
 [Blur output checks](blur-witness.json) · [Small workloads](small.json) ·
 [Large binary trees](bintrees-large.json) · [Records focus](records-dense.json) ·
 [Small records](records-small.json) · [Large records](records-large.json) ·
-[Ordered record witness](records-witness.json).
+[Ordered record witness](records-witness.json) · [Large default-budget witnesses](large-default-witness.json).
