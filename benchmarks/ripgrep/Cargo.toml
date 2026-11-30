@@ -1,0 +1,17 @@
+[package]
+name = "squid-literal-search"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ignore = "=0.4.35"
+libloading = "=0.8.9"
+memchr = "=2.8.3"
+memmap2 = "=0.9.12"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+strip = "symbols"

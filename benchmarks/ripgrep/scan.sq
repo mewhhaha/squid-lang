@@ -1,0 +1,74 @@
+import * as simd from "std/simd"
+import * as bytes from "std/bytes"
+
+type Packet = #[U8]
+
+func literal_at (packet: Packet) -> (length: U32) -> (cursor: U32): Bool =>
+  if cursor + length > packet.length:
+    return false
+  for i in 0..length:
+    if packet[4 + i] != packet[cursor + i]:
+      return false
+  return true
+
+func candidates16 packet -> cursor -> last -> first_byte -> last_byte =>
+  let begins = simd.load_u8x16 cursor packet
+  let ends = simd.load_u8x16 (cursor + last) packet
+  return simd.u8_bitmask (simd.u8_eq begins first_byte) &
+    simd.u8_bitmask (simd.u8_eq ends last_byte)
+
+// Packet header: needle length, previous line match, lookahead length, first-only.
+// The one-byte lookahead length reserves starts for the next block while letting
+// this block finish testing literals that cross the boundary.
+io scan (packet: Packet): U64 =>
+  let length = packet[0].to_u32
+  let matched = packet[1] != 0
+  let first_only = packet[3] != 0
+  let last = length - 1
+  let limit = packet.length - packet[2].to_u32
+  let first_byte = simd.u8_splat packet[4]
+  let last_byte = simd.u8_splat packet[4 + last]
+  let newline = simd.u8_splat 10
+  let cursor = 4 + length
+  let count: U64 = 0
+  for ever:
+    if cursor >= limit:
+      break
+    if matched:
+      // A second hit on the same line leaves the count unchanged.
+      if limit - cursor >= 16:
+        let chunk = simd.load_u8x16 cursor packet
+        let endings = simd.u8_bitmask (simd.u8_eq chunk newline)
+        if endings == 0:
+          cursor := self + 16
+        else:
+          cursor := self + bytes.first_mask_bit endings + 1
+          count := self + 1
+          matched := false
+      else:
+        if packet[cursor] == 10:
+          count := self + 1
+          matched := false
+        cursor := self + 1
+    else:
+      let hit = false
+      if limit - cursor >= 16 and packet.length - cursor >= 16 + last:
+        let candidates = candidates16 packet cursor last first_byte last_byte
+        let width: U32 = 16
+        if limit - cursor >= 32 and packet.length - cursor >= 32 + last:
+          candidates := self | ((candidates16 packet (cursor + 16) last first_byte last_byte) << 16)
+          width := 32
+        if candidates == 0:
+          cursor := self + width
+        else:
+          cursor := self + bytes.first_mask_bit candidates
+          hit := literal_at packet length cursor
+          cursor := self + 1
+      else:
+        hit := literal_at packet length cursor
+        cursor := self + 1
+      if hit:
+        if first_only:
+          return 2
+        matched := true
+  return (count << 1) | (if matched then 1 else 0)

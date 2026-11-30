@@ -12,6 +12,7 @@ Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, L
 - [Suite 8: Collection Families (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust (`Vec`, `VecDeque`, `imbl::Vector`)](#suite-8-collection-families-t-t-t-vs-c20--rust-vec-vecdeque-imblvector)
 - [LangArena direct Wasm (Squid vs Goose)](#langarena-direct-wasm)
 - [HTTP server case study](#http-server-case-study)
+- [CLI case study with ripgrep](#cli-case-study-with-ripgrep)
 - [Regression & Boundary Suites](#regression--boundary-suites)
 
 ---
@@ -385,6 +386,10 @@ In the November 30 Node/V8 run, Squid led on four of six bounded pairs with defa
 Static Web Server 2.44.0 compiled with Squid URL path handling reached 94,181 requests/s for 1 KiB files at 32 clients, versus 96,129 requests/s for upstream Rust in the repeat. Both reached about 78,900 requests/s on mixed files. The comparison exercises real HTTP/1.1 sockets and file serving, with the same Hyper and Tokio code in both builds. [Case study, source and raw results](benchmarks/http-server/README.md)
 
 An immutable asset snapshot indexed by Squid reached 190,754 requests/s on small files and 153,041 on mixed traffic at 32 clients. The paired rates were 1.86× and 1.53× uncached SWS. The same experiment includes cached SWS, Ferron with and without HTTP caching, and the equivalent native Rust snapshot. [Snapshot case study and measurements](benchmarks/http-server/SNAPSHOT.md)
+
+## CLI case study with ripgrep
+
+A Squid SIMD literal scanner read directly into guest packets and finished 17% sooner than buffered ripgrep 16.0.0 on dense Linux source counts and 31% sooner on matching-file lists at four threads in the paired repeat. Mapped ripgrep led sparse log search. Matched Rust controls and both file input modes quantify the scan and transport cost. [Case study, reproduction and raw data](benchmarks/ripgrep/README.md)
 
 ## Regression & Boundary Suites
 

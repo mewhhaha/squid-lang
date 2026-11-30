@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Measure recursive literal search with published rg and matched host controls."""
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import subprocess
+import tarfile
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+RG_REVISION = "669cb4c755db20b26c3af3d923c042ae224c7496"
+RG_SHA256 = "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
+KERNEL_SHA256 = "b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb"
+RUST = "1.99.0"
+BLOCK = 256 * 1024
+VARIANTS = ["rg-mmap", "rg-buffered", "rust", "rust-direct", "squid-copy", "squid-direct"]
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    root: str
+    needle: str
+    threads: int
+    mode: str = "count"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify(path, expected):
+    if digest(path) != expected:
+        raise ValueError(f"Archive checksum differs from the pinned release: {path}")
+
+
+def generated_logs(out):
+    root = out / "events"
+    root.mkdir(exist_ok=True)
+    for shard in range(16):
+        with (root / f"shard-{shard:02}.jsonl").open("w") as stream:
+            for row in range(65536):
+                ident = (shard << 16) + row
+                rare = ident % 4093 == 17
+                level = "error" if rare else ("warn" if row % 7 == 0 else "info")
+                message = "retry exhausted" if rare else "request completed"
+                stream.write(f'{{"id":{ident},"level":"{level}","component":"api-{ident % 23}",'
+                             f'"message":"{message}","elapsed_us":{(ident * 31337) % 4000000}}}\n')
+    return root
+
+
+def edges(out):
+    root = out / "edges"
+    root.mkdir(exist_ok=True)
+    long = (b"ab" * 127) + b"z"
+    (root / "boundary.log").write_bytes(b"x" * (BLOCK - 3) + b"marker\nlast marker marker")
+    (root / "long-line.log").write_bytes(b"marker" + b" " * (2 * BLOCK) + b"marker\r\nlast")
+    (root / "long-literal.log").write_bytes(b"x" * (BLOCK - 90) + long + b"\n" + long)
+    (root / "utf8.log").write_bytes("🌊 marker\r\n🌊 🌊\nlast".encode())
+    (root / "binary.log").write_bytes(b"\0marker\0\xff\n\0")
+    (root / "empty.log").write_bytes(b"")
+    rng = random.Random(552)
+    for length in range(1, 128):
+        (root / f"sample-{length:03}").write_bytes(bytes(rng.choice(b"xa\n\r\0") for _ in range(length)))
+    return [Case(f"edge-{i}-{mode}", "edges", needle, 2, mode)
+            for i, needle in enumerate(["marker", "a", "🌊", long.decode(), "no such match"])
+            for mode in ("count", "files")]
+
+
+def command(case, variant, out):
+    if variant.startswith("rg-"):
+        return [out / "rg", "--no-config", "--encoding", "none", "--fixed-strings", "--text",
+                "--hidden", "--no-ignore", "--color", "never", "--with-filename", "--null",
+                "--mmap" if variant == "rg-mmap" else "--no-mmap", "--threads", str(case.threads),
+                "--count" if case.mode == "count" else "--files-with-matches", "--", case.needle, case.root]
+    return [out / "cargo/release/squid-literal-search", variant, str(case.threads),
+            case.mode, out / "scan.so", case.needle, case.root]
+
+
+def run_trial(case, variant, out, cpus):
+    metrics = out / f"metrics-{os.getpid()}.txt"
+    mask = ",".join(map(str, cpus[:case.threads]))
+    # A fresh native wrapper keeps the Python launcher's RSS out of wait4.
+    argv = ["taskset", "-c", mask, out / "measure_proc", metrics, *command(case, variant, out)]
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        child = subprocess.run(argv, cwd=out, stdout=stdout, stderr=stderr)
+        returncode = child.returncode
+        try:
+            if returncode not in (0, 1) or not metrics.is_file():
+                stderr.seek(0)
+                raise RuntimeError(f"{case.name}/{variant} failed ({returncode}): {stderr.read()!r}")
+            wall_ms, cpu_ms, rss_bytes = metrics.read_text().split()
+        finally:
+            metrics.unlink(missing_ok=True)
+        stdout.seek(0)
+        data = stdout.read()
+    if case.mode == "count":
+        rows = re.findall(rb"[^\0]+\0[0-9]+\n", data)
+        if b"".join(rows) != data:
+            raise ValueError("Unexpected count output")
+        count = sum(int(row.rsplit(b"\0", 1)[1]) for row in rows)
+    else:
+        rows = data.split(b"\0")[:-1]
+        if data and not data.endswith(b"\0"):
+            raise ValueError("Unexpected file listing output")
+        count = len(rows)
+    assert bool(rows) == (returncode == 0)
+    output = hashlib.sha256(b"\0".join(sorted(rows))).hexdigest()
+    return dict(wall_ms=float(wall_ms), cpu_ms=float(cpu_ms), rss_kib=int(rss_bytes) // 1024,
+                files=len(rows), matches=count, output_sha256=output)
+
+
+def parity(reference, sample, name):
+    keys = ["files", "matches", "output_sha256"]
+    if any(reference[key] != sample[key] for key in keys):
+        raise ValueError(f"Output differs for {name}: {reference} vs {sample}")
+
+
+def prepare(args, out):
+    verify(args.ripgrep_archive, RG_SHA256)
+    verify(args.kernel_archive, KERNEL_SHA256)
+    executable = out / "rg"
+    with tarfile.open(args.ripgrep_archive) as archive:
+        executable.write_bytes(archive.extractfile("ripgrep-16.0.0-x86_64-unknown-linux-musl/rg").read())
+    executable.chmod(0o755)
+    subprocess.run(["tar", "-xJf", args.kernel_archive, "-C", out, "--wildcards",
+                    "linux-6.12/net/*.[ch]", "linux-6.12/drivers/net/*.[ch]", "linux-6.12/fs/*.[ch]"], check=True)
+    generated_logs(out)
+    toolchain = args.toolchain.resolve()
+    env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}
+    subprocess.run([toolchain / "bin/squid", "build", HERE / "scan.sq", out / "scan.wasm"], check=True, env=env)
+    subprocess.run([toolchain / "bin/wtime-aot", "--backend", "x64", "--guard-pages", "--blot-cdylib",
+                    out / "scan.wasm", "-o", out / "scan.so"], check=True)
+    subprocess.run(["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml"],
+                   check=True, env={**env, "CARGO_TARGET_DIR": str(out / "cargo")})
+    subprocess.run(["clang", "-O2", HERE.parent / "goose-suite/measure_proc.c",
+                    "-o", out / "measure_proc"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True, help="scratch and result directory")
+    parser.add_argument("--toolchain", type=Path, required=True, help="extracted Squid 0.8.0 Linux x64 bundle")
+    parser.add_argument("--ripgrep-archive", type=Path, required=True)
+    parser.add_argument("--kernel-archive", type=Path, required=True)
+    parser.add_argument("--cpus", required=True, help="four CPU IDs on distinct physical cores")
+    parser.add_argument("--rounds", type=int, default=7)
+    parser.add_argument("--skip-build", action="store_true", help="reuse inputs and build products from --out")
+    args = parser.parse_args()
+    cpus = [int(cpu) for cpu in args.cpus.split(",")]
+    if args.rounds < 1 or len(cpus) != 4 or not set(cpus) <= os.sched_getaffinity(0):
+        parser.error("expected positive rounds and four available CPUs")
+    cores = {Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text() for cpu in cpus}
+    if len(cores) != 4:
+        parser.error("choose four distinct physical cores")
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if not args.skip_build:
+        prepare(args, out)
+    for case in edges(out):
+        reference = run_trial(case, "rg-mmap", out, cpus)
+        for variant in VARIANTS[1:]:
+            parity(reference, run_trial(case, variant, out, cpus), f"{case.name}/{variant}")
+    print(f"Passed 10 differential edge cases across all {len(VARIANTS)} variants", flush=True)
+
+    cases = [Case("source-sparse-1", "linux-6.12", "NETDEV_TX_BUSY", 1),
+             Case("source-sparse-4", "linux-6.12", "NETDEV_TX_BUSY", 4),
+             Case("source-dense-4", "linux-6.12", "return", 4),
+             Case("source-file-list-4", "linux-6.12", "return", 4, "files"),
+             Case("logs-sparse-4", "events", "retry exhausted", 4),
+             Case("logs-dense-4", "events", '"level":"info"', 4)]
+    corpora = {}
+    for name in sorted({case.root for case in cases}):
+        paths = [path for path in (out / name).rglob("*") if path.is_file()]
+        corpora[name] = dict(files=len(paths), bytes=sum(path.stat().st_size for path in paths))
+    result = dict(ripgrep_revision=RG_REVISION, ripgrep_archive_sha256=RG_SHA256,
+                  kernel_archive_sha256=KERNEL_SHA256, cpus=cpus, block_bytes=BLOCK, corpora=corpora,
+                  rust_version=subprocess.check_output(["rustc", f"+{RUST}", "--version"], text=True).strip(),
+                  artifacts={str(path.relative_to(out)): digest(path) for path in
+                             [out / "rg", out / "scan.wasm", out / "scan.so", out / "measure_proc",
+                              out / "cargo/release/squid-literal-search"]},
+                  cases=[case.__dict__ for case in cases], trials=[])
+    for case in cases:
+        reference = run_trial(case, "rg-mmap", out, cpus)
+        for variant in VARIANTS[1:]:
+            parity(reference, run_trial(case, variant, out, cpus), f"{case.name}/{variant} warm-up")
+        for index in range(args.rounds):
+            rotation = index % len(VARIANTS)
+            order = VARIANTS[rotation:] + VARIANTS[:rotation]
+            if index % 2:
+                order.reverse()
+            for variant in order:
+                sample = run_trial(case, variant, out, cpus)
+                parity(reference, sample, f"{case.name}/{variant}")
+                result["trials"].append(dict(case=case.name, round=index + 1, variant=variant, **sample))
+            print(f"{case.name} round {index+1}/{args.rounds} verified", flush=True)
+    (out / "results.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

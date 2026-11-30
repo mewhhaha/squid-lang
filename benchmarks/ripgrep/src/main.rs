@@ -1,0 +1,378 @@
+//! Linux host for the literal-search case study. Both mmap engines share this
+//! traversal, file input and output path.
+
+use ignore::{DirEntry, WalkBuilder, WalkState};
+use libloading::Library;
+use memchr::{memchr, memmem::Finder};
+use memmap2::MmapOptions;
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const BLOCK: usize = 256 * 1024;
+type Handle = *mut c_void;
+
+fn blocks(length: usize, needle_len: usize) -> impl Iterator<Item = (usize, usize, usize)> {
+    (0..length).step_by(BLOCK).map(move |offset| {
+        let remaining = length - offset;
+        let starts = remaining.min(BLOCK);
+        let overlap = (remaining - starts).min(needle_len - 1);
+        (offset, starts, overlap)
+    })
+}
+
+struct Module {
+    new: unsafe extern "C" fn(Handle, *const c_void, u64, *mut u8) -> Handle,
+    drop: unsafe extern "C" fn(Handle),
+    memory: unsafe extern "C" fn(Handle, *mut *mut u8, *mut usize),
+    call: unsafe extern "C" fn(Handle, *const u8, usize, u64, *mut u64, *mut u8) -> i32,
+    _library: Library,
+}
+
+impl Module {
+    fn load(path: &Path) -> io::Result<Self> {
+        // The caller supplies the locally built wtime module. Keep it loaded
+        // for the lifetime of every instance created from these symbols.
+        unsafe {
+            let library = Library::new(path).map_err(io::Error::other)?;
+            Ok(Self {
+                new: *library.get(b"blot_aot_new").map_err(io::Error::other)?,
+                drop: *library.get(b"blot_aot_drop").map_err(io::Error::other)?,
+                memory: *library
+                    .get(b"blot_aot_mem_data")
+                    .map_err(io::Error::other)?,
+                call: *library
+                    .get(b"blot_aot_call_export")
+                    .map_err(io::Error::other)?,
+                _library: library,
+            })
+        }
+    }
+}
+
+struct Guest<'a> {
+    module: &'a Module,
+    handle: Handle,
+}
+
+static MODULE: OnceLock<Module> = OnceLock::new();
+thread_local! {
+    static GUEST: RefCell<Option<Guest<'static>>> = const { RefCell::new(None) };
+}
+
+fn with_guest<T>(call: impl FnOnce(&mut Guest<'static>) -> io::Result<T>) -> io::Result<T> {
+    GUEST.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(Guest::new(
+                MODULE.get().expect("Squid mode loaded its module"),
+            )?);
+        }
+        call(slot.as_mut().unwrap())
+    })
+}
+
+impl<'a> Guest<'a> {
+    fn new(module: &'a Module) -> io::Result<Self> {
+        let mut trap = 0;
+        let handle = unsafe { (module.new)(null_mut(), null(), 0, &mut trap) };
+        if handle.is_null() {
+            return Err(io::Error::other(format!(
+                "cannot instantiate guest: trap {trap}"
+            )));
+        }
+        Ok(Self { module, handle })
+    }
+
+    fn call(&mut self, export: &[u8], arg: u64) -> io::Result<u64> {
+        let (mut result, mut trap) = (0, 0);
+        let status = unsafe {
+            (self.module.call)(
+                self.handle,
+                export.as_ptr(),
+                export.len(),
+                arg,
+                &mut result,
+                &mut trap,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::other(format!(
+                "{} returned {status}, trap {trap}",
+                String::from_utf8_lossy(export)
+            )));
+        }
+        Ok(result)
+    }
+
+    fn packet(&mut self, offset: usize, length: usize) -> io::Result<&mut [u8]> {
+        let (mut memory, mut capacity) = (null_mut(), 0);
+        unsafe { (self.module.memory)(self.handle, &mut memory, &mut capacity) };
+        if memory.is_null() || offset > capacity || length > capacity - offset {
+            return Err(io::Error::other("invalid guest transport packet"));
+        }
+        // Each instance belongs to this worker. The borrow expires before the
+        // next guest call, which may grow the memory.
+        Ok(unsafe { std::slice::from_raw_parts_mut(memory.add(offset), length) })
+    }
+
+    fn scan(
+        &mut self,
+        length: usize,
+        needle: &[u8],
+        first_only: bool,
+        mut fill: impl FnMut(usize, &mut [u8]) -> io::Result<()>,
+    ) -> io::Result<u64> {
+        let (mut matches, mut line_hit) = (0, 0);
+        for (offset, starts, overlap) in blocks(length, needle.len()) {
+            let length = 4 + needle.len() + starts + overlap;
+            let pointer = self.call(b"squid:allocate", (length + 4).next_multiple_of(4) as u64)?;
+            let packet = self.packet(pointer as usize, length + 4)?;
+            packet[..4].copy_from_slice(&(length as u32).to_le_bytes());
+            packet[4..8].copy_from_slice(&[
+                needle.len() as u8,
+                line_hit,
+                overlap as u8,
+                u8::from(first_only),
+            ]);
+            packet[8..8 + needle.len()].copy_from_slice(needle);
+            fill(offset, &mut packet[8 + needle.len()..])?;
+            let result = self.call(b"scan", pointer);
+            let cleanup = self.call(b"squid:finish_invocation", 0);
+            let reset = self.call(b"squid:reset", 0);
+            let result = result?;
+            cleanup?;
+            reset?;
+            if first_only && result != 0 {
+                return Ok(1);
+            }
+            matches += result >> 1;
+            line_hit = (result & 1) as u8;
+        }
+        Ok(matches + u64::from(line_hit))
+    }
+}
+
+impl Drop for Guest<'_> {
+    fn drop(&mut self) {
+        unsafe { (self.module.drop)(self.handle) };
+    }
+}
+
+fn count_rust(mut bytes: &[u8], finder: &Finder<'_>, needle_len: usize, first_only: bool) -> u64 {
+    let mut count = 0;
+    while let Some(i) = finder.find(bytes) {
+        count += 1;
+        if first_only {
+            break;
+        }
+        let after_match = &bytes[i + needle_len..];
+        let Some(end) = memchr(b'\n', after_match) else {
+            break;
+        };
+        bytes = &after_match[end + 1..];
+    }
+    count
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Rust,
+    RustDirect,
+    SquidCopy,
+    SquidDirect,
+}
+
+struct Search<'a> {
+    mode: Mode,
+    finder: Finder<'a>,
+    needle: &'a [u8],
+    first_only: bool,
+    buffer: Vec<u8>,
+}
+
+impl Search<'_> {
+    fn file(&mut self, path: &Path) -> io::Result<u64> {
+        let file = File::open(path)?;
+        let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
+        if length == 0 {
+            return Ok(0);
+        }
+        if matches!(self.mode, Mode::RustDirect) {
+            return self.rust_direct(&file, length);
+        }
+        if matches!(self.mode, Mode::SquidDirect) {
+            return with_guest(|guest| {
+                guest.scan(length, self.needle, self.first_only, |offset, out| {
+                    file.read_exact_at(out, offset as u64)
+                })
+            });
+        }
+        // The benchmark inputs are immutable for the duration of a search.
+        let bytes = unsafe { MmapOptions::new().len(length).map(&file)? };
+        if matches!(self.mode, Mode::SquidCopy) {
+            return with_guest(|guest| {
+                guest.scan(bytes.len(), self.needle, self.first_only, |offset, out| {
+                    out.copy_from_slice(&bytes[offset..offset + out.len()]);
+                    Ok(())
+                })
+            });
+        }
+        Ok(count_rust(
+            &bytes,
+            &self.finder,
+            self.needle.len(),
+            self.first_only,
+        ))
+    }
+
+    fn rust_direct(&mut self, file: &File, length: usize) -> io::Result<u64> {
+        let (mut count, mut matched) = (0, false);
+        if self.buffer.is_empty() {
+            self.buffer.resize(BLOCK + self.needle.len() - 1, 0);
+        }
+        for (offset, starts, overlap) in blocks(length, self.needle.len()) {
+            let bytes = &mut self.buffer[..starts + overlap];
+            file.read_exact_at(bytes, offset as u64)?;
+            let mut cursor = 0;
+            while cursor < starts {
+                if matched {
+                    let Some(end) = memchr(b'\n', &bytes[cursor..starts]) else {
+                        break;
+                    };
+                    cursor += end + 1;
+                    count += 1;
+                    matched = false;
+                } else {
+                    let Some(hit) = self.finder.find(&bytes[cursor..]) else {
+                        break;
+                    };
+                    if cursor + hit >= starts {
+                        break;
+                    }
+                    if self.first_only {
+                        return Ok(1);
+                    }
+                    cursor += hit + 1;
+                    matched = true;
+                }
+            }
+        }
+        Ok(count + u64::from(matched))
+    }
+
+    fn visit(
+        &mut self,
+        entry: Result<DirEntry, ignore::Error>,
+        found: &AtomicBool,
+    ) -> io::Result<()> {
+        let entry = entry.map_err(io::Error::other)?;
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            return Ok(());
+        }
+        let count = self.file(entry.path())?;
+        if count != 0 {
+            let mut out = io::stdout().lock();
+            out.write_all(entry.path().as_os_str().as_bytes())?;
+            out.write_all(b"\0")?;
+            if !self.first_only {
+                writeln!(out, "{count}")?;
+            }
+            found.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+fn run() -> io::Result<bool> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let usage = || {
+        io::Error::other(
+            "usage: squid-literal-search rust|rust-direct|squid-copy|squid-direct THREADS count|files MODULE NEEDLE ROOT...",
+        )
+    };
+    let [mode, threads, output, module, needle, root, additional @ ..] = args.as_slice() else {
+        return Err(usage());
+    };
+    let mode = match mode.as_bytes() {
+        b"rust" => Mode::Rust,
+        b"rust-direct" => Mode::RustDirect,
+        b"squid-copy" => Mode::SquidCopy,
+        b"squid-direct" => Mode::SquidDirect,
+        _ => return Err(usage()),
+    };
+    let threads: usize = threads
+        .to_str()
+        .ok_or_else(usage)?
+        .parse()
+        .map_err(io::Error::other)?;
+    let first_only = match output.as_bytes() {
+        b"count" => false,
+        b"files" => true,
+        _ => return Err(usage()),
+    };
+    let needle = needle.as_bytes();
+    if needle.is_empty() || needle.len() > 255 || needle.contains(&b'\n') || threads == 0 {
+        return Err(usage());
+    }
+    let root = PathBuf::from(root);
+    let mut walk = WalkBuilder::new(root);
+    for path in additional {
+        walk.add(path);
+    }
+    walk.standard_filters(false).threads(threads);
+    if matches!(mode, Mode::SquidCopy | Mode::SquidDirect) {
+        MODULE
+            .set(Module::load(Path::new(module))?)
+            .map_err(|_| io::Error::other("guest module already loaded"))?;
+    }
+    let create = || Search {
+        mode,
+        finder: Finder::new(needle),
+        needle,
+        first_only,
+        buffer: Vec::new(),
+    };
+    let found = AtomicBool::new(false);
+    if threads == 1 {
+        let mut search = create();
+        for entry in walk.build() {
+            search.visit(entry, &found)?;
+        }
+    } else {
+        let failed = AtomicBool::new(false);
+        walk.build_parallel().run(|| {
+            let mut search = create();
+            let (found, failed) = (&found, &failed);
+            Box::new(move |entry| {
+                if let Err(error) = search.visit(entry, found) {
+                    eprintln!("{error}");
+                    failed.store(true, Ordering::Relaxed);
+                    return WalkState::Quit;
+                }
+                WalkState::Continue
+            })
+        });
+        if failed.load(Ordering::Relaxed) {
+            return Err(io::Error::other("a search worker failed"));
+        }
+    }
+    Ok(found.load(Ordering::Relaxed))
+}
+
+fn main() {
+    std::process::exit(match run() {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(error) => {
+            eprintln!("{error}");
+            2
+        }
+    });
+}
