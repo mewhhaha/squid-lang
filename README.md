@@ -272,6 +272,8 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.
 
+An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. In the repeat, it served 1 KiB files at **94,181 requests/s** versus **96,129 requests/s** upstream, with mixed traffic at about **78,900 requests/s** in both builds. [HTTP server case study](benchmarks/http-server/README.md)
+
 ## Getting started
 
 Prebuilt Squid bundles include `squid`, `squidc`, `wtime-cli`, `wtime-aot`, the standard library, and built-in guides. [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases)

@@ -1,0 +1,41 @@
+# Static Web Server with Squid path normalization
+
+Static Web Server 2.44.0 has 13,494 physical lines across 62 Rust files in `src/` at the pinned revision. This case study ports URL percent decoding and Unix path normalization to a 48-line Squid module. The unmodified server is the Rust reference. The second build replaces its `sanitize_path` function with a call to a native AOT guest. Hyper, Tokio, file lookup, range handling, response generation, and socket I/O are upstream Rust in both builds. [Pinned Rust source](https://github.com/static-web-server/static-web-server/tree/27aa3450b6bf70bd1fa553b2197b53032affcba1) · [Squid port](normalize.sq)
+
+The port accepts bytes, including percent-encoded non-UTF-8 filenames. It removes empty, `.` and `..` components according to the upstream Unix behavior. Each worker lazily creates and reuses one guest instance. The Rust adapter copies the URL path into an ABI 8 packet, uses the result to build a host path, then finishes the invocation and resets the packet arena. Both builds use Rust 1.99.0, the upstream release profile and locked dependencies, with optional Cargo features disabled. The guest uses Squid 0.8.0 and the bundled `wtime-aot 0.1.17` x64 backend with guard pages. [Rust adapter](squid_path.rs)
+
+## Results
+
+The repeat on the Ryzen 7 7800X3D put the Squid path **within 2% of upstream Rust throughput** in all three workloads. Server CPU time per request rose by 1.8% to 3.7% across the three paired medians. The table shows medians across seven trials per build. The throughput change is the median of the seven paired ratios.
+
+| Workload | Clients | Rust req/s | Squid req/s | Paired throughput change | Rust p99 | Squid p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small files | 1 | 33,076 | 32,887 | −1.6% | 47 µs | 44 µs |
+| Small files | 32 | 96,129 | 94,181 | −1.8% | 2.12 ms | 2.08 ms |
+| Mixed files | 32 | 78,903 | 78,904 | +0.1% | 2.29 ms | 2.39 ms |
+
+An initial series ran alongside other CPU-intensive work and showed a 5.3% to 6.3% small-file throughput loss and a 1.0% mixed-file loss. The repeat used different cores and moved the small-file gap below 2%. Both series are included. The results measure a path-handling replacement inside an existing server, including the cost of crossing the guest boundary for every request. [Repeat data](results.json) · [Initial series](results-initial.json)
+
+## Workloads
+
+- **Small files** cycles through 128 different 1 KiB files. URLs include query strings, escaped letters, escaped separators, and dot segments. It runs with one client and with 32 clients.
+- **Mixed files** uses 152 requests per cycle, with 96 small GETs, 24 GETs of 64 KiB files, 16 range GETs of 4 KiB, eight HEAD requests, and eight 404s. It runs with 32 clients.
+
+The load driver makes HTTP/1.1 requests over TCP loopback and drains every response body. Each client keeps one request in flight and reuses connections. Both variants use the same warm document root on tmpfs and two server CPU cores, separate from the load driver. Each pair uses the same request counts and mix. A fresh server is warmed before each trial. Seven pairs per workload alternate which variant runs first. Each series measures 3.64 million requests. Latency runs from sending each request to consuming its body in this closed-loop workload. The client process averaged at most 1.21 CPU cores per trial across its two assigned cores in the repeat.
+
+## Verification
+
+Four upstream filesystem tests and a byte-for-byte comparison against upstream path normalization over 4,096 generated inputs run before the benchmark. The runner also checks 283 HTTP responses, including headers other than `Date`, body hashes, and expected file bytes. It validates every timed response's status and length. The Rust FFI code lives in one benchmark adapter module. The upstream checkout is restored after building and testing the port.
+
+## Reproduce
+
+Use Linux x64, Python 3.11 or later, Go 1.22 or later, Git, `taskset`, Rust 1.99.0, and the extracted Squid 0.8.0 Linux x64 bundle. Choose server and load-driver CPU lists on disjoint physical cores. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.0)
+
+```sh
+python3 benchmarks/http-server/run.py \
+  --out /tmp/squid-http-case-study \
+  --toolchain /path/to/squid-0.8.0-linux-x64 \
+  --server-cpus 6,7 --client-cpus 0,5
+```
+
+The runner writes `results.json`, individual server logs, the request plans, and both builds to the scratch directory.

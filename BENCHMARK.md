@@ -11,6 +11,7 @@ Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, L
 - [Suite 7: Programming-Language-Benchmarks (PLB) Suite (Squid vs Go, Rust, C & C++)](#suite-7-programming-language-benchmarks-plb-suite-squid-vs-go-rust-c--c)
 - [Suite 8: Collection Families (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust (`Vec`, `VecDeque`, `imbl::Vector`)](#suite-8-collection-families-t-t-t-vs-c20--rust-vec-vecdeque-imblvector)
 - [LangArena direct Wasm (Squid vs Goose)](#langarena-direct-wasm)
+- [HTTP server case study](#http-server-case-study)
 - [Regression & Boundary Suites](#regression--boundary-suites)
 
 ---
@@ -379,10 +380,14 @@ In the November 30 Node/V8 run, Squid led on four of six bounded pairs with defa
 
 ---
 
+## HTTP server case study
+
+Static Web Server 2.44.0 compiled with Squid URL path handling reached 94,181 requests/s for 1 KiB files at 32 clients, versus 96,129 requests/s for upstream Rust in the repeat. Both reached about 78,900 requests/s on mixed files. The comparison exercises real HTTP/1.1 sockets and file serving, with the same Hyper and Tokio code in both builds. [Case study, source and raw results](benchmarks/http-server/README.md)
+
 ## Regression & Boundary Suites
 
 Additional specialized suites and historical measurement archives live under [`benchmarks/`](benchmarks/):
 
 - **Checked array & grid workloads (Wasmtime):** [benchmarks/checked-grid/README.md](benchmarks/checked-grid/README.md)
-- **Runtime representation boundaries (Deno/V8, Wasmtime, Firefox):** [benchmarks/runtime-boundaries/README.md](benchmarks/runtime-boundaries/README.md)
+- **WebAssembly runtime representation boundaries:** [benchmarks/runtime-boundaries/README.md](benchmarks/runtime-boundaries/README.md)
 - **Earlier `wtime-aot` baselines & compiler micro-measurements:** [`benchmarks/evidence/measurements/`](benchmarks/evidence/measurements/) (`2026-11-26-rust-and-bevy-ecs-wtime-0.1.7.json`, `2026-11-26-rust-and-bevy-ecs-wtime-0.1.6.json`, `2026-11-25-rust-and-bevy-ecs-wtime-0.1.3.json`, `2026-11-24-rust-and-bevy-ecs.json`).
