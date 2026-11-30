@@ -8,6 +8,50 @@ quicksort ports. Original F64 Mandelbrot and the other 43 catalog tasks remain
 outside paired coverage. The custom eight-lane `Hash::SHA256` task is not
 cryptographic SHA-256.
 
+## November 30, 2026 runtime
+
+Squid source `affe8601` and the local Goose `v2026.4-12` direct compiler ran
+the same inputs in Node 24.12.0 / V8 on logical CPU 6. Each case used one
+checked warmup process and six timed pairs with alternating order. The
+table gives median time inside the guest clocks on the bounded profile.
+The raw data also includes the official test inputs and their timings.
+Every paired run checked the expected checksum and revision.
+
+| Workload | Squid (ms) | Goose (ms) | Squid / Goose |
+| --- | ---: | ---: | ---: |
+| `fannkuch` | 10.18 | 21.21 | 0.480× |
+| `crc32` | 112.20 | 81.33 | **1.380×** |
+| `custom_hash` | 50.76 | 125.49 | 0.405× |
+| `sieve` | 54.63 | 77.78 | 0.702× |
+| `sort_merge` (expanded Goose memory) | 129.71 | 433.27 | 0.299× |
+| `sort_quick` | 78.22 | 164.62 | 0.475× |
+| `mandelbrot_f32` | 31.30 | 31.32 | 0.999× |
+
+Goose merge sort hit its activation-stack limit with the default
+256-page memory maximum on both profiles. The paired row uses
+`--maximum-pages 4096` in the Goose build and default storage in Squid.
+On the official test inputs, Squid also trailed on the F32 Mandelbrot
+control, 0.312 ms vs 0.259 ms. The bounded Mandelbrot run was effectively
+tied. [Raw outputs, build commands, hashes, and samples](../evidence/measurements/2026-11-30-goose-direct-wasm/results.json).
+
+For this runtime rerun, build the Squid ports with `squidc-goose build`
+using `--prelude std/prelude.sq --std-root std`. Build the matching Goose
+ports with its `scripts/goose_wasm.py build --backend direct -O2 --no-cache`
+and set `--goose` and `--stdlib` to the pinned binary and library. The
+F32 Goose control is in `ports/mandelbrot_f32.goose`. Use the JSON
+`input` object for each profile with `runtime.ts`.
+
+```sh
+taskset -c 6 node --experimental-transform-types benchmarks/goose/runtime.ts \
+  squid /path/to/sieve-squid.wasm \
+  '{"parameters":[1000],"iterations":3,"warmups":1,"expected":4660,"revision":0}'
+```
+
+For Goose, pass `goose`, its Wasm artifact, and the same input JSON.
+Append `--goose-runner /absolute/path/to/goose-to-wasm/scripts/run_wasm.mjs`.
+
+## November 4 historical compiler and runtime comparison
+
 [Array engines and local encoding](results/2026-11-04-array-engines.md) records
 fresh all-seven runtime and cold-build comparisons. Creation receipts, guarded
 SIMD lanes and strided reduction improve merge/custom hash/Sieve another
@@ -33,10 +77,10 @@ python3 benchmarks/goose/compare.py \
   --output build/bench/goose-comparison
 ```
 
-Requires installed release `compiler/zig-out/bin/squidc` and
-`../goose-to-wasm/build/bin/goose` with its adjacent `stdlib`. No compiler
-rebuild is performed. Use `--squidc`, `--goose-root`, `--goose`, `--node` and
-`--deno` to select installations. Each output directory must be new or empty.
+The historical driver expects a Zig-era `squidc` installation with its
+`compiler-identity.bin`, plus the matching Goose compiler and adjacent
+`stdlib`. Use `--squidc`, `--goose-root`, `--goose`, `--node` and `--deno`
+to select those installations. Each output directory must be new or empty.
 Reference scripts, catalogs and ports are frozen before measurement. Use
 `--goose-revision REV` to read them from a Git revision matching the installed
 binary while another checkout is under active development. The binary, reference

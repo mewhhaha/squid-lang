@@ -1,6 +1,6 @@
 # Squid Benchmarks
 
-Unified index of all recorded Squid benchmark suites, charts, and exact measurements on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Every cross-language workload verifies **bit-exact checksum parity** across implementations.
+Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
 - [Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)](#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c)
 - [Suite 2: Compute, Memory & Auto-SIMD Kernels (Squid vs Rust `-O3`, Default & `--wasm3`)](#suite-2-compute-memory--auto-simd-kernels-squid-vs-rust--o3-default---wasm3)
@@ -10,13 +10,50 @@ Unified index of all recorded Squid benchmark suites, charts, and exact measurem
 - [Suite 6: `bddicken/languages` Suite (Squid vs Goose, C, C++ & Rust)](#suite-6-bddickenlanguages-suite-squid-vs-goose-c-c--rust)
 - [Suite 7: Programming-Language-Benchmarks (PLB) Suite (Squid vs Go, Rust, C & C++)](#suite-7-programming-language-benchmarks-plb-suite-squid-vs-go-rust-c--c)
 - [Suite 8: Collection Families (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust (`Vec`, `VecDeque`, `imbl::Vector`)](#suite-8-collection-families-t-t-t-vs-c20--rust-vec-vecdeque-imblvector)
+- [LangArena direct Wasm (Squid vs Goose)](#langarena-direct-wasm)
 - [Regression & Boundary Suites](#regression--boundary-suites)
 
 ---
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
 
-The latest paired run reduced Squid CPU time by **2.4%** across 16 medium workloads. The same-session geometric mean relative to Goose moved from **1.103× to 1.073×**. [Runtime follow-up and verification](benchmarks/evidence/measurements/2026-11-29-goose-native-followup/README.md).
+### November 30 Squid vs Goose
+
+Squid beat Goose on **all 16 medium workloads** in both full runs, using **24.9% and 25.2% less CPU time** across the suite. On small inputs, Squid led on 14 workloads in both runs. Small `graph` and `blur` changed order. On large inputs, Squid led on 7 of 9 workloads that ran with default storage and on all 4 that ran after increasing the storage budgets. [Toolchains, protocol, and raw measurements](benchmarks/evidence/measurements/2026-11-30-beat-goose/README.md).
+
+| Input size | Exact output matches | Squid leads | Geometric mean CPU time relative to Goose |
+| --- | ---: | ---: | ---: |
+| Small, default | 16/16 in both runs | 16/16 and 14/16 | 0.754× and 0.765× |
+| Medium, default | 16/16 in both runs | 16/16 in both runs | 0.751× and 0.748× |
+| Large, default | 9/16 | 7/9 | 0.661× over the 9 matches |
+| Large, expanded | 4/7 default failures retested | 4/4 | 0.774× over the 4 matches |
+
+The table below gives Squid median CPU time divided by Goose median CPU time. A ratio below 1.000× favors Squid. Large expanded builds use `--stack-mb 640 --heap-mb 512`. A trap receives no Squid time or ratio.
+
+| Workload | Small runs | Medium runs | Large input | Large Squid / Goose | Large storage |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `sum` | 0.825× / 0.822× | 0.904× / 0.885× | 128,000,000 | Trap | Default and expanded |
+| `push` | 0.683× / 0.741× | 0.813× / 0.812× | 64,000,000 | 0.842× | Expanded |
+| `strlist` | 0.893× / 0.890× | 0.933× / 0.935× | 8,000,000 | Trap | Default and expanded |
+| `records` | 0.577× / 0.579× | 0.609× / 0.610× | 16,000,000 | 0.618× | Expanded |
+| `tree` | 0.396× / 0.389× | 0.377× / 0.381× | Depth 24 | 0.273× | Default |
+| `interp` | 0.928× / 0.915× | 0.802× / 0.799× | Depth 24 | 0.883× | Expanded |
+| `graph` | 0.994× / 1.016× | 0.915× / 0.903× | 2,000,000 | **1.184×** | Default |
+| `words` | 0.889× / 0.791× | 0.871× / 0.863× | 16,000,000 | 0.782× | Expanded |
+| `particles` | 0.411× / 0.485× | 0.409× / 0.410× | 4,000,000 | 0.374× | Default |
+| `sexp` | 0.729× / 0.638× | 0.621× / 0.645× | 300,000 | 0.655× | Default |
+| `lru` | 0.675× / 0.732× | 0.739× / 0.698× | 32,000,000 | 0.388× | Default |
+| `scene` | 0.877× / 0.895× | 0.926× / 0.931× | Depth 16 | Trap | Default and expanded |
+| `calc` | 0.930× / 0.930× | 0.925× / 0.922× | 1,600,000 | 0.927× | Default |
+| `bintrees` | 0.856× / 0.945× | 0.867× / 0.858× | Depth 19 | 0.858× | Default |
+| `respond` | 0.822× / 0.818× | 0.786× / 0.790× | 1,600,000 | 0.911× | Default |
+| `blur` | 0.993× / 1.055× | 0.924× / 0.923× | Width 8,192 | **1.087×** | Default |
+
+The largest timed gaps are `graph` at **388.45 ms vs 327.95 ms** and `blur` at **430.44 ms vs 396.05 ms**. `sum`, `strlist`, and `scene` trap with both tested storage settings. The C++ and Rust timings below are from the November 29 cross-language checkpoint.
+
+### November 29 optimization checkpoints
+
+The native runtime follow-up reduced Squid CPU time by **2.4%** across 16 medium workloads. The same-session geometric mean relative to Goose moved from **1.103× to 1.073×**. [Runtime follow-up and verification](benchmarks/evidence/measurements/2026-11-29-goose-native-followup/README.md).
 
 The runtime follow-up lowered Squid's paired CPU time by **2.3%** across the 16 medium workloads. The same-session geometric mean relative to Goose moved from **1.114× to 1.091×**. Matched hashes, a compact BFS visitation array, a reusable byte buffer, and strict F32 packing improved six workloads. [Follow-up results and controls](benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md).
 
@@ -145,16 +182,16 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 
 ## Suite 6: `bddicken/languages` Suite (Squid vs Goose, C, C++ & Rust)
 
-Squid beat C on 3/4 and C++ on 4/4 workloads. On `loops(40)` Squid took 42.26 ms, compared with 36.80 ms for Goose and 127.01 ms for C++. Three interleaved repetitions used a 500 ms warmup and a two-second measurement window. The table shows the best mean. Hello-world measures 100 process launches. [Protocol](benchmarks/bddicken/README.md) · [Raw results](benchmarks/evidence/measurements/2026-11-29-bddicken/results.json).
+On November 30, Squid beat Goose on `levenshtein` by 2.2%. Squid took 7.6% more time on `fibonacci`, 9.6% more on `loops(40)`, and 6.9% more on `hello-world`. Squid beat C on 3/4 workloads and C++ on 4/4. The table shows the best mean across three runs. For `hello-world` each run records median wall time over 100 launches. [Protocol](benchmarks/bddicken/README.md) · [Raw results](benchmarks/evidence/measurements/2026-11-30-bddicken/results.json).
 
 | Workload | Squid (ms) | Goose (ms) | C (ms) | C++ (ms) | Rust (ms) |
 |---|---:|---:|---:|---:|---:|
-| `fibonacci` | 47.89 | 44.19 | 53.58 | 54.22 | 43.95 |
-| `loops` | 42.26 | 36.80 | 128.61 | 127.01 | 126.61 |
-| `levenshtein` | 50.10 | 48.82 | 57.04 | 53.60 | 42.95 |
-| `hello-world` | 0.418 | 0.412 | 0.331 | 0.675 | 0.380 |
+| `fibonacci` | 47.22 | 43.88 | 49.23 | 52.14 | 42.04 |
+| `loops` | 37.85 | 34.53 | 120.06 | 119.83 | 119.58 |
+| `levenshtein` | 45.11 | 46.14 | 54.18 | 51.61 | 39.94 |
+| `hello-world` | 0.383 | 0.359 | 0.295 | 0.642 | 0.361 |
 
-![Four bddicken workloads](benchmarks/evidence/measurements/2026-11-29-bddicken/bddicken_chart.svg)
+![Four bddicken workloads](benchmarks/evidence/measurements/2026-11-30-bddicken/bddicken_chart.svg)
 
 ---
 
@@ -285,6 +322,12 @@ Twelve workloads comparing Squid's three one-symbol storage families — **`#[T]
 <sub>*C++/Rust manual split-stream & SoA are hand-written multi-vector structures; Squid `%[T]` and `~[T]` generate them automatically from a single type symbol. Squid finishes **#1 fastest overall on 11/12 workloads** (with `front_deque` `~[T]` improved `5.97×` from `37.6 → 6.3 µs`, now beating C++ `std::deque` `8.2 µs` and within `0.1 µs` of Rust `VecDeque` `6.2 µs`), **`%[T]` beats hand-written C++20/Rust manual split-stream (`1.89×–2.03×`) and manual SoA (`4.70×–4.73×`)**, and **`~[T]` sweeps `imbl::Vector` 12/12** (by `1.53×`–`2,341×`).</sub>
 
 </details>
+
+---
+
+## LangArena direct Wasm
+
+In the November 30 Node/V8 run, Squid led on four of six bounded pairs with default builds. `crc32` took **112.20 ms vs 81.33 ms** and the F32 Mandelbrot control was effectively tied at **31.30 ms vs 31.32 ms**. Goose hit its activation-stack limit on merge sort with its default memory setting. With Goose's Wasm memory maximum increased from 16 MiB to 256 MiB, merge sort matched the reference checksum and Squid led at **129.71 ms vs 433.27 ms**. [Bounded timings, test profile, and reproduction](benchmarks/goose/README.md#november-30-2026-runtime).
 
 ---
 

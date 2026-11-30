@@ -199,3 +199,51 @@ Rotate order each round and reverse it after each complete rotation. Check
 the whole output packet on every run. The Goose variant is the streaming
 implementation for `respond`. The other workloads each use their one
 listed Goose reference. [Suite build and comparison commands](../2026-11-29-goose-suite/README.md#reproduce-the-comparison).
+
+## Small and large confirmation
+
+The follow-up uses source `affe8601` with the same compiler and AOT binary
+hashes as the final medium runs. wtime is `52f073e`, native Goose is
+`d5ae5bb`, and Clang is 23.1.5. The native builds use the flags above.
+Each artifact gets one checked warmup. Small inputs use 12 rounds and
+large inputs use 10, rotating the starting executable each round.
+Both Goose `respond` variants were timed, with streaming faster in
+each run. Every Squid timing in the comparison matches the full Goose
+output. The small repeat rebuilt identical native executables for both
+languages. [Per-workload table](../../../../BENCHMARK.md#november-30-squid-vs-goose).
+
+Small `graph` went from 13.24 ms vs 13.33 ms on CPU 5 to 16.17 ms vs
+15.93 ms on CPU 6. Small `blur` went from 4.98 ms vs 5.01 ms to 5.68 ms
+vs 5.38 ms. These two differences were sensitive to the run. Large
+`graph` trailed Goose in all ten pairs and large `blur` trailed in eight.
+
+All 16 large Goose references completed. Nine Squid cases matched at the
+default stack and heap settings. Retesting the seven default failures with
+`--stack-mb 640 --heap-mb 512` recovered `push`, `records`, `interp`, and
+`words`. Large `sum`, `strlist`, and `scene` still trapped at invocation.
+`sum` requests a single 512,000,000-byte U32 array, beyond the current
+268,435,455-byte owner capacity. The measured traps for `strlist` and
+`scene` establish their failure under the tested budgets.
+
+[CPU 5 small and large raw samples](other-sizes-cpu5.json) · [CPU 6 small repeat](other-sizes-cpu6.json).
+
+To stage the default builds and check outputs on the pinned Linux x86-64
+toolchains, run the suite driver from the repository root. The driver times
+each implementation in a block. For a rotated repeat, run the staged
+executables round by round using the [wait4 timing harness](../../../goose-suite/measure_proc.c)
+and pass the Squid library to [the ABI 8 runner](../../../goose-suite/squid_runner.c).
+
+```sh
+WTIME_AOT_BIN="$PWD/../wtime/tools/wtime-aot/target/release/wtime-aot" \
+  taskset -c 5 python3 benchmarks/goose-suite/run_suite.py \
+  --sizes small,large --langs squid,goose --reps 1 --warmups 1 \
+  --out build/goose-suite-small-large.json
+```
+
+The default pass reports the seven large failures and exits with status 1
+after writing the JSON. For the expanded pass,
+use the staged large `.sq` files in `build/goose-suite-work/squid` and
+add `--stack-mb 640 --heap-mb 512` to the Squid build command. AOT-compile
+the result with the same flags and pair it with the original Goose binary
+at the same input size. The JSON records the build mode, output or
+diagnostic, executable hashes, CPU times, wall times and peak RSS.

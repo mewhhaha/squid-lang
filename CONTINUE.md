@@ -2,6 +2,17 @@
 
 ## Current frontier (30 November 2026)
 
+PR #54 beats Goose on all 16 medium Suite 1 workloads, with exact outputs
+in both runs and geometric means of 0.751× and 0.748× Goose CPU time. Fourteen
+small workloads lead in both runs. The order changes for small `graph` and
+`blur`. Their large cases take 1.184× and 1.087× Goose CPU time. Nine large cases
+complete with the default storage budget and four more complete with
+`--stack-mb 640 --heap-mb 512`. Large `sum`, `strlist`, and `scene` trap with
+both tested budgets. [Per-workload results](BENCHMARK.md#november-30-squid-vs-goose) ·
+[Raw evidence](benchmarks/evidence/measurements/2026-11-30-beat-goose/README.md).
+
+### Earlier 30 November checkpoint
+
 Suite 1 now uses heap-backed packed LRU storage, an opaque adjacency-span BFS
 queue, postorder reductions in `calc` and `sexp`, SIMD text scanning, and tiled
 particles. The final medium sweep cut paired CPU time by 10.48% and ran at
@@ -11,11 +22,6 @@ match Goose at the default stack budget. The compiler fixtures remain 111/111
 exact. The guest and host gate and 32 native stdlib tests passed. Gdev built
 the pinned 8,102,069-byte Wasm artifact and Pen rendered the inspected golden
 frame on NVIDIA Vulkan. [Measurements and qualification](benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
-
-The next wave starts with fixed-fragment hashing in `respond` and reuse of
-horizontal sums in `blur`. A fresh same-Wasm native control puts `tree` and
-`scene` just ahead of Goose, supporting a targeted backend trial.
-[Ranked experiments and promotion gates](tasks/PERFORMANCE_IDEAS.md#next-implementation-wave).
 
 ### 29 November performance checkpoints
 
