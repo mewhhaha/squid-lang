@@ -404,6 +404,8 @@ The largest CSV workload took 11.78 ms in Squid, 12.79 ms in matched Rust, and 4
 
 Caching live membership and updating dense Ink rows in place cut CPU time from **13.47 ms to 5.95 ms** on the 3,776-entity replay. Bevy took **3.74 ms** in the paired run. Every checkpoint matched byte for byte. [Replay follow-up](benchmarks/case-studies/README.md#replay-follow-up)
 
+Batching thumbnail requests and specializing calls with constant loop bounds brought the three-photo workload down to **292.84 ms**, compared with **332.98 ms** for the original Squid pipeline and **260.42 ms** for native SIMD Rust in the same run. All nine PNGs matched byte for byte. [Thumbnail follow-up](benchmarks/case-studies/README.md#thumbnail-follow-up)
+
 ## Regression & Boundary Suites
 
 Additional specialized suites and historical measurement archives live under [`benchmarks/`](benchmarks/):

@@ -3505,11 +3505,20 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 }
             }
         }
-        if key.parent != 0 && ((key.parent - 1) as i64) < g.s.closure_specs.len {
-            let cspec = g.s.closure_specs[(key.parent - 1) as i64];
-            f.closure_spec_depth = cspec.depth;
-            for si in 0..(cspec.len as i64) {
-                let sl = cspec.slots[si];
+        if key.parent != 0 && ((key.parent - 1) as i64) < g.s.call_specs.len {
+            let call_spec = g.s.call_specs[(key.parent - 1) as i64];
+            f.call_spec_depth = call_spec.depth;
+            // Keep the call ABI and bind each proven constant to a fresh local.
+            // The caller has already evaluated its arguments in source order.
+            for ci in 0..(call_spec.constants_len as i64) {
+                let argument = call_spec.constants[ci];
+                let loc = constLocal(g, f, argument.value);
+                recordConstU32(f, loc, argument.value);
+                bindPut(g, f, body_parameters[argument.param_idx as i64].binding,
+                    valOf1(g, squid_direct_types::u32_, loc));
+            }
+            for si in 0..(call_spec.len as i64) {
+                let sl = call_spec.slots[si];
                 if (sl.param_idx as i64) >= (inputs.len as i64) { continue; }
                 let pval = g.s.vals[inputs.start + (sl.param_idx as i64)];
                 if ((sl.word_off as u32) + 1) >= pval.len { continue; }

@@ -857,5 +857,459 @@
         }
       }
     ]
+  },
+  "compiler_specialization": {
+    "compiler_sha256": "4a2e5ad5cf32151ed9735ceddb9f2633cb9049862e7c9518844f6df13f954867",
+    "wasm_sha256": "1cd05bb3a416af0433291793045e4afe16671e52d9f64492533566c1721b2c3d",
+    "wasm_bytes": 10147,
+    "native_sha256": "1fb44fe8aec71833dad08eb970b5790e0182acf278952126e992a09419676b10",
+    "paired": {
+      "medians": {
+        "base": {
+          "decode_ms": 193.342,
+          "resize_ms": 98.637,
+          "encode_ms": 39.612,
+          "wall_ms": 332.979961,
+          "cpu_ms": 331.916,
+          "rss_bytes": 189284352
+        },
+        "borrow": {
+          "decode_ms": 190.853,
+          "resize_ms": 86.301,
+          "encode_ms": 40.555,
+          "wall_ms": 318.007392,
+          "cpu_ms": 316.942,
+          "rss_bytes": 186707968
+        },
+        "specialized": {
+          "decode_ms": 190.254,
+          "resize_ms": 60.764,
+          "encode_ms": 40.332,
+          "wall_ms": 292.841741,
+          "cpu_ms": 291.936,
+          "rss_bytes": 186753024
+        },
+        "constant": {
+          "decode_ms": 191.228,
+          "resize_ms": 57.653,
+          "encode_ms": 40.727,
+          "wall_ms": 291.201159,
+          "cpu_ms": 290.264,
+          "rss_bytes": 186781696
+        },
+        "rust": {
+          "decode_ms": 189.949,
+          "resize_ms": 28.962,
+          "encode_ms": 39.127,
+          "wall_ms": 260.415826,
+          "cpu_ms": 259.616,
+          "rss_bytes": 145780736
+        }
+      },
+      "samples": {
+        "base": [
+          {
+            "decode_ms": 192.841,
+            "resize_ms": 98.213,
+            "encode_ms": 39.4,
+            "wall_ms": 332.351164,
+            "cpu_ms": 331.311,
+            "rss_bytes": 189280256
+          },
+          {
+            "decode_ms": 193.342,
+            "resize_ms": 104.127,
+            "encode_ms": 40.055,
+            "wall_ms": 339.65537,
+            "cpu_ms": 338.569,
+            "rss_bytes": 189386752
+          },
+          {
+            "decode_ms": 193.864,
+            "resize_ms": 100.082,
+            "encode_ms": 40.086,
+            "wall_ms": 335.986717,
+            "cpu_ms": 334.871,
+            "rss_bytes": 189411328
+          },
+          {
+            "decode_ms": 194.274,
+            "resize_ms": 97.211,
+            "encode_ms": 39.612,
+            "wall_ms": 332.979961,
+            "cpu_ms": 331.916,
+            "rss_bytes": 189247488
+          },
+          {
+            "decode_ms": 189.691,
+            "resize_ms": 98.637,
+            "encode_ms": 39.25,
+            "wall_ms": 329.428287,
+            "cpu_ms": 328.438,
+            "rss_bytes": 189284352
+          }
+        ],
+        "borrow": [
+          {
+            "decode_ms": 188.756,
+            "resize_ms": 86.432,
+            "encode_ms": 40.555,
+            "wall_ms": 317.318706,
+            "cpu_ms": 316.361,
+            "rss_bytes": 186691584
+          },
+          {
+            "decode_ms": 190.853,
+            "resize_ms": 86.238,
+            "encode_ms": 40.563,
+            "wall_ms": 319.195006,
+            "cpu_ms": 317.956,
+            "rss_bytes": 186707968
+          },
+          {
+            "decode_ms": 192.327,
+            "resize_ms": 81.612,
+            "encode_ms": 40.996,
+            "wall_ms": 316.478809,
+            "cpu_ms": 315.447,
+            "rss_bytes": 186707968
+          },
+          {
+            "decode_ms": 190.072,
+            "resize_ms": 86.301,
+            "encode_ms": 40.11,
+            "wall_ms": 318.007392,
+            "cpu_ms": 316.942,
+            "rss_bytes": 186728448
+          },
+          {
+            "decode_ms": 191.353,
+            "resize_ms": 86.863,
+            "encode_ms": 40.025,
+            "wall_ms": 320.067371,
+            "cpu_ms": 319.115,
+            "rss_bytes": 186703872
+          }
+        ],
+        "specialized": [
+          {
+            "decode_ms": 191.024,
+            "resize_ms": 60.001,
+            "encode_ms": 40.147,
+            "wall_ms": 292.738552,
+            "cpu_ms": 291.792,
+            "rss_bytes": 186769408
+          },
+          {
+            "decode_ms": 188.957,
+            "resize_ms": 60.624,
+            "encode_ms": 40.543,
+            "wall_ms": 291.675227,
+            "cpu_ms": 290.855,
+            "rss_bytes": 186699776
+          },
+          {
+            "decode_ms": 190.254,
+            "resize_ms": 60.764,
+            "encode_ms": 40.296,
+            "wall_ms": 292.841741,
+            "cpu_ms": 291.936,
+            "rss_bytes": 186753024
+          },
+          {
+            "decode_ms": 189.496,
+            "resize_ms": 65.14,
+            "encode_ms": 40.542,
+            "wall_ms": 296.737332,
+            "cpu_ms": 293.981,
+            "rss_bytes": 186568704
+          },
+          {
+            "decode_ms": 191.369,
+            "resize_ms": 60.843,
+            "encode_ms": 40.332,
+            "wall_ms": 294.088735,
+            "cpu_ms": 293.142,
+            "rss_bytes": 186753024
+          }
+        ],
+        "constant": [
+          {
+            "decode_ms": 191.647,
+            "resize_ms": 58.937,
+            "encode_ms": 41.03,
+            "wall_ms": 293.17585,
+            "cpu_ms": 292.324,
+            "rss_bytes": 186810368
+          },
+          {
+            "decode_ms": 189.572,
+            "resize_ms": 58.239,
+            "encode_ms": 40.279,
+            "wall_ms": 289.574457,
+            "cpu_ms": 288.74,
+            "rss_bytes": 186839040
+          },
+          {
+            "decode_ms": 192.617,
+            "resize_ms": 57.257,
+            "encode_ms": 40.703,
+            "wall_ms": 292.178814,
+            "cpu_ms": 291.183,
+            "rss_bytes": 186671104
+          },
+          {
+            "decode_ms": 189.201,
+            "resize_ms": 57.425,
+            "encode_ms": 41.085,
+            "wall_ms": 289.240289,
+            "cpu_ms": 288.174,
+            "rss_bytes": 186679296
+          },
+          {
+            "decode_ms": 191.228,
+            "resize_ms": 57.653,
+            "encode_ms": 40.727,
+            "wall_ms": 291.201159,
+            "cpu_ms": 290.264,
+            "rss_bytes": 186781696
+          }
+        ],
+        "rust": [
+          {
+            "decode_ms": 189.408,
+            "resize_ms": 28.962,
+            "encode_ms": 40.345,
+            "wall_ms": 260.415826,
+            "cpu_ms": 259.616,
+            "rss_bytes": 145862656
+          },
+          {
+            "decode_ms": 192.677,
+            "resize_ms": 32.295,
+            "encode_ms": 39.418,
+            "wall_ms": 266.105378,
+            "cpu_ms": 265.249,
+            "rss_bytes": 145780736
+          },
+          {
+            "decode_ms": 189.949,
+            "resize_ms": 28.828,
+            "encode_ms": 38.722,
+            "wall_ms": 259.131881,
+            "cpu_ms": 258.2,
+            "rss_bytes": 145698816
+          },
+          {
+            "decode_ms": 194.636,
+            "resize_ms": 30.081,
+            "encode_ms": 39.127,
+            "wall_ms": 265.59976,
+            "cpu_ms": 264.508,
+            "rss_bytes": 145776640
+          },
+          {
+            "decode_ms": 188.473,
+            "resize_ms": 28.854,
+            "encode_ms": 38.983,
+            "wall_ms": 257.946037,
+            "cpu_ms": 257.138,
+            "rss_bytes": 145813504
+          }
+        ]
+      }
+    },
+    "full_suite_medians": {
+      "csv-20k": {
+        "squid": {
+          "wall_ms": 1.993211,
+          "cpu_ms": 1.877,
+          "rss_bytes": 6967296
+        },
+        "rust": {
+          "wall_ms": 1.884351,
+          "cpu_ms": 1.798,
+          "rss_bytes": 4120576
+        },
+        "qsv": {
+          "wall_ms": 19.424768,
+          "cpu_ms": 18.32,
+          "rss_bytes": 72437760
+        }
+      },
+      "csv-200k": {
+        "squid": {
+          "wall_ms": 11.001137,
+          "cpu_ms": 10.747,
+          "rss_bytes": 19673088
+        },
+        "rust": {
+          "wall_ms": 12.382291,
+          "cpu_ms": 11.819,
+          "rss_bytes": 10502144
+        },
+        "qsv": {
+          "wall_ms": 40.791375,
+          "cpu_ms": 40.44,
+          "rss_bytes": 90480640
+        }
+      },
+      "replay-118": {
+        "squid": {
+          "wall_ms": 0.948525,
+          "cpu_ms": 0.858,
+          "rss_bytes": 5820416
+        },
+        "rust": {
+          "wall_ms": 0.747527,
+          "cpu_ms": 0.673,
+          "rss_bytes": 3993600
+        }
+      },
+      "replay-3776": {
+        "squid": {
+          "wall_ms": 5.564663,
+          "cpu_ms": 5.437,
+          "rss_bytes": 17080320
+        },
+        "rust": {
+          "wall_ms": 3.864161,
+          "cpu_ms": 3.706,
+          "rss_bytes": 6881280
+        }
+      },
+      "thumbnail": {
+        "squid": {
+          "wall_ms": 306.371897,
+          "cpu_ms": 301.687,
+          "rss_bytes": 186736640
+        },
+        "rust": {
+          "wall_ms": 273.276755,
+          "cpu_ms": 272.218,
+          "rss_bytes": 145850368
+        }
+      },
+      "pack": {
+        "squid": {
+          "wall_ms": 97.060206,
+          "cpu_ms": 96.634,
+          "rss_bytes": 60403712
+        },
+        "rust": {
+          "wall_ms": 91.326113,
+          "cpu_ms": 90.56,
+          "rss_bytes": 57667584
+        },
+        "git": {
+          "wall_ms": 150.180182,
+          "cpu_ms": 140.568,
+          "rss_bytes": 8826880
+        },
+        "gitoxide": {
+          "wall_ms": 88.069269,
+          "cpu_ms": 87.556,
+          "rss_bytes": 25767936
+        }
+      }
+    },
+    "full_suite_modules": {
+      "csv311": "f70f819fdbb40b059925674b82ac84cfd0306e9388b85a0baa674c02b26a1ea7",
+      "pack": "2b4996b0af18ae718bb735a8d3557e232eed12ed2ae3572f3f53b417f417140c",
+      "replay": "490364a4d195127560dd84230ab9dcb05bc96406368dec470ccc6140f4a08f0c",
+      "thumbnail": "1cd05bb3a416af0433291793045e4afe16671e52d9f64492533566c1721b2c3d"
+    },
+    "gdev": {
+      "qualification": "Local Gdev b9d5c3a with its existing asset edits, Ink bf7c4ca. Pen rendered the compiler output on NVIDIA Vulkan.",
+      "wasm_sha256": "64e78e61c0b581f9213a3e66573abf84e256e9c75f47bf14f5ba862912151214",
+      "frame_sha256": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+      "trace": "0 b5f2b261fa1bce8d a679663248d91929",
+      "paired_builds": [
+        {
+          "release": {
+            "wasmBytes": 8090703,
+            "totalCompileMs": 756.234843,
+            "compilerSha256": "efaa4e1dbb20fb91ac746445a2e67ef8e9f8659f65373309044a8c65686070bf",
+            "emittedFunctions": 3910
+          },
+          "specialized": {
+            "wasmBytes": 8094794,
+            "totalCompileMs": 767.967797,
+            "compilerSha256": "4a2e5ad5cf32151ed9735ceddb9f2633cb9049862e7c9518844f6df13f954867",
+            "emittedFunctions": 3914
+          }
+        },
+        {
+          "specialized": {
+            "wasmBytes": 8094794,
+            "totalCompileMs": 725.553709,
+            "compilerSha256": "4a2e5ad5cf32151ed9735ceddb9f2633cb9049862e7c9518844f6df13f954867",
+            "emittedFunctions": 3914
+          },
+          "release": {
+            "wasmBytes": 8090703,
+            "totalCompileMs": 745.2071749999999,
+            "compilerSha256": "efaa4e1dbb20fb91ac746445a2e67ef8e9f8659f65373309044a8c65686070bf",
+            "emittedFunctions": 3910
+          }
+        },
+        {
+          "release": {
+            "wasmBytes": 8090703,
+            "totalCompileMs": 811.272479,
+            "compilerSha256": "efaa4e1dbb20fb91ac746445a2e67ef8e9f8659f65373309044a8c65686070bf",
+            "emittedFunctions": 3910
+          },
+          "specialized": {
+            "wasmBytes": 8094794,
+            "totalCompileMs": 700.182489,
+            "compilerSha256": "4a2e5ad5cf32151ed9735ceddb9f2633cb9049862e7c9518844f6df13f954867",
+            "emittedFunctions": 3914
+          }
+        },
+        {
+          "specialized": {
+            "wasmBytes": 8094794,
+            "totalCompileMs": 691.869109,
+            "compilerSha256": "4a2e5ad5cf32151ed9735ceddb9f2633cb9049862e7c9518844f6df13f954867",
+            "emittedFunctions": 3914
+          },
+          "release": {
+            "wasmBytes": 8090703,
+            "totalCompileMs": 772.2493860000001,
+            "compilerSha256": "efaa4e1dbb20fb91ac746445a2e67ef8e9f8659f65373309044a8c65686070bf",
+            "emittedFunctions": 3910
+          }
+        },
+        {
+          "release": {
+            "wasmBytes": 8090703,
+            "totalCompileMs": 752.3125299999999,
+            "compilerSha256": "efaa4e1dbb20fb91ac746445a2e67ef8e9f8659f65373309044a8c65686070bf",
+            "emittedFunctions": 3910
+          },
+          "specialized": {
+            "wasmBytes": 8094794,
+            "totalCompileMs": 748.988946,
+            "compilerSha256": "4a2e5ad5cf32151ed9735ceddb9f2633cb9049862e7c9518844f6df13f954867",
+            "emittedFunctions": 3914
+          }
+        },
+        {
+          "specialized": {
+            "wasmBytes": 8094794,
+            "totalCompileMs": 749.108975,
+            "compilerSha256": "4a2e5ad5cf32151ed9735ceddb9f2633cb9049862e7c9518844f6df13f954867",
+            "emittedFunctions": 3914
+          },
+          "release": {
+            "wasmBytes": 8090703,
+            "totalCompileMs": 788.359427,
+            "compilerSha256": "efaa4e1dbb20fb91ac746445a2e67ef8e9f8659f65373309044a8c65686070bf",
+            "emittedFunctions": 3910
+          }
+        }
+      ]
+    }
   }
 }

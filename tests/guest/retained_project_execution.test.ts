@@ -1207,3 +1207,62 @@ io lookup (n: U32): U32 =>
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("editing a specialized range argument updates the checked loop", async () => {
+  const dir = await Deno.makeTempDir();
+  const entry = dir + "/main.sq";
+  const options = {
+    executable: Deno.args[0],
+    entry,
+    prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,
+    stdRoot: new URL("../../std/", import.meta.url).pathname,
+  };
+  const client = await createZigProjectCompiler(options);
+  try {
+    for (const count of [2, 4, 2]) {
+      const source = `
+func prefix (xs: #[U32]) -> (end: U32) -> (bias: U32): #[U32] =>
+  let output: #[U32] = @array.fill xs.length 0
+  for i in 0 .. end:
+    output[i] := xs[i] + bias
+  return output
+
+io edited (xs: #[U32]): #[U32] =>
+  return prefix xs (1 + ${count - 1}) 10
+
+io other (xs: #[U32]): #[U32] =>
+  return prefix xs 1 4
+
+io dynamic (xs: #[U32]): #[U32] =>
+  return prefix xs xs[0] 2
+`;
+      const request = { sources: { [entry]: source } };
+      const updated = await client.build(request);
+      assert(updated.success, JSON.stringify(updated));
+      const fresh = await createZigProjectCompiler(options);
+      try {
+        const oracle = await fresh.build(request);
+        assert(oracle.success, JSON.stringify(oracle));
+        assert.deepEqual(updated.bytes, oracle.bytes);
+      } finally {
+        await fresh.close();
+      }
+      const guest = await instantiateGuest(updated.bytes);
+      try {
+        const input = Uint32Array.of(3, 5, 7, 9);
+        assert.deepEqual(
+          guest.call("edited", input),
+          count === 2 ? Uint32Array.of(13, 15, 0, 0) : Uint32Array.of(13, 15, 17, 19),
+        );
+        assert.deepEqual(guest.call("other", input), Uint32Array.of(7, 0, 0, 0));
+        assert.deepEqual(guest.call("dynamic", input), Uint32Array.of(5, 7, 9, 0));
+        assert.throws(() => guest.call("edited", Uint32Array.of(3)));
+      } finally {
+        guest.dispose();
+      }
+    }
+  } finally {
+    await client.close();
+    await Deno.remove(dir, { recursive: true });
+  }
+});

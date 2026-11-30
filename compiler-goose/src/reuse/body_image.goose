@@ -893,8 +893,8 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
             }
         }
     }
-    // Check whether any ClosureSpec depends on an edited named function or edited lambda.
-    for cs in s.closure_specs {
+    // Check whether any specialized closure depends on an edited named function or lambda.
+    for cs in s.call_specs {
         for si in 0..(cs.len as i64) {
             let slot=cs.slots[si];
             if slot.unit!=changed_unit { continue; }

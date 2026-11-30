@@ -2479,31 +2479,44 @@ recursive fn bodyContainsCall(m: const Module&, id: u32, left: i64&) -> bool {
     }
 }
 
-recursive fn bodyContainsLoop(m: const Module&, id: u32, left: i64&) -> bool {
-    if id == 0 || left <= 0 { return true; }
+// With a parameter binding, require positive evidence that it is a range end.
+// The inliner instead uses the conservative answer for unknown bodies.
+recursive fn bodyContainsLoop(m: const Module&, id: u32, left: i64&, range_end: u32 = 0) -> bool {
+    if id == 0 || left <= 0 { return range_end == 0; }
     left -= 1;
     let n = m.node(id);
     match n.tag {
-        loop_, spark => { return true; },
+        loop_ => {
+            if range_end == 0 { return true; }
+            let info = m.loopInfo(id);
+            return (info.kind == squid_check_core::LoopKind.range && localRef(m, info.end) == range_end) ||
+                bodyContainsLoop(m, info.body, left, range_end);
+        },
+        spark => {
+            if range_end == 0 { return true; }
+            let info = m.sparkInfo(id);
+            return (info.is_range && localRef(m, info.end) == range_end) ||
+                bodyContainsLoop(m, info.body, left, range_end);
+        },
         suite, block_, product, record, array, array_op, storage => {
             for child in m.children(id) {
-                if bodyContainsLoop(m, child, left) { return true; }
+                if bodyContainsLoop(m, child, left, range_end) { return true; }
             }
             return false;
         },
         if_stmt, if_value => {
-            return bodyContainsLoop(m, n.a, left) || bodyContainsLoop(m, n.b, left) || bodyContainsLoop(m, n.c, left);
+            return bodyContainsLoop(m, n.a, left, range_end) || bodyContainsLoop(m, n.b, left, range_end) || bodyContainsLoop(m, n.c, left, range_end);
         },
-        bind, construct => { return bodyContainsLoop(m, n.b, left); },
-        pattern_bind => { return bodyContainsLoop(m, n.b, left) || bodyContainsLoop(m, n.c, left); },
-        return_, project => { return bodyContainsLoop(m, n.a, left); },
-        scalar, logical, associated, apply => { return bodyContainsLoop(m, n.a, left) || bodyContainsLoop(m, n.b, left); },
+        bind, construct => { return bodyContainsLoop(m, n.b, left, range_end); },
+        pattern_bind => { return bodyContainsLoop(m, n.b, left, range_end) || bodyContainsLoop(m, n.c, left, range_end); },
+        return_, project => { return bodyContainsLoop(m, n.a, left, range_end); },
+        scalar, logical, associated, apply => { return bodyContainsLoop(m, n.a, left, range_end) || bodyContainsLoop(m, n.b, left, range_end); },
         match_ => {
             for inp in m.matchInputs(id) {
-                if bodyContainsLoop(m, inp, left) { return true; }
+                if bodyContainsLoop(m, inp, left, range_end) { return true; }
             }
             for arm in m.matchArms(id) {
-                if bodyContainsLoop(m, arm.guard_, left) || bodyContainsLoop(m, arm.body, left) { return true; }
+                if bodyContainsLoop(m, arm.guard_, left, range_end) || bodyContainsLoop(m, arm.body, left, range_end) { return true; }
             }
             return false;
         },
@@ -2582,15 +2595,31 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         if !has_value {
             let m .= g.units[f.unit - 1];
             var spec_id: u32 = 0;
-            if !body.exported && evidence_context == 0 && f.closure_spec_depth < 3 &&
-                !g.s.instances[f.instance_id].inferring && f.known_closures_len > 0 {
-                var cspec = squid_direct_emit::ClosureSpec { len: 0, depth: f.closure_spec_depth + 1 };
+            if !body.exported && evidence_context == 0 && f.call_spec_depth < 3 &&
+                !g.s.instances[f.instance_id].inferring &&
+                (f.known_closures_len > 0 || f.const_u32_len > 0) {
+                var call_spec = squid_direct_emit::CallSpec { len: 0, depth: f.call_spec_depth + 1 };
+                var constants: ConstU32[4] = [ConstU32 {}; 4];
+                var small_range = false;
                 for at in 0..(direct.len as i64) {
-                    if at >= 32 || (cspec.len as i64) >= 4 { break; }
+                    if at >= 32 { break; }
                     let arg_v = g.s.vals[direct.start + at];
-                    if arg_v.len < 2 || arg_v.len > 16 { continue; }
+                    if arg_v.ty == squid_direct_types::u32_ && call_spec.constants_len < 4 {
+                        let fact, known = constU32(f, w(g, arg_v, 0), true);
+                        if known && fact.value <= 32 {
+                            let slot = call_spec.constants_len as i64;
+                            constants[slot] = fact;
+                            call_spec.constants[slot] = squid_direct_emit::ConstantArgument { at as u8, fact.value };
+                            call_spec.constants_len += 1;
+                            if !small_range {
+                                var budget: i64 = 256;
+                                small_range = bodyContainsLoop(tm, body.root, budget, parameters[at].binding);
+                            }
+                        }
+                    }
+                    if call_spec.len >= 4 || arg_v.len < 2 || arg_v.len > 16 { continue; }
                     var off: i64 = 0;
-                    while off + 1 < (arg_v.len as i64) && (cspec.len as i64) < 4 {
+                    while off + 1 < (arg_v.len as i64) && (call_spec.len as i64) < 4 {
                         let kci = findKnownClosure(f, w(g, arg_v, off), w(g, arg_v, off + 1));
                         if kci >= 0 {
                             let kc = f.known_closures[kci];
@@ -2618,8 +2647,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                                 }
                             }
                             if slot_ok {
-                                cspec.slots[cspec.len as i64] = sl;
-                                cspec.len += 1;
+                                call_spec.slots[call_spec.len as i64] = sl;
+                                call_spec.len += 1;
                             }
                             off += 2;
                         } else {
@@ -2627,12 +2656,13 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         }
                     }
                 }
-                if cspec.len > 0 {
+                if !small_range { call_spec.constants_len = 0; }
+                if call_spec.len > 0 || call_spec.constants_len > 0 {
                     if g.s.parallel_readonly {
                         g.s.parallel_aborted = true;
                         return neverVal(), squid_direct_types::Error.unsupported;
                     }
-                    let existing_spec = g.findClosureSpec(cspec);
+                    let existing_spec = g.findCallSpec(call_spec);
                     var reused_inst = false;
                     if existing_spec != 0 {
                         let probe_key = squid_direct_emit::InstanceKey {
@@ -2646,11 +2676,15 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     }
                     if !reused_inst {
                         let fn_key = (((target.unit as u64) << 32) | (target.binding as u64));
-                        let cnt, _ = g.s.closure_spec_counts.get(fn_key);
-                        if cnt < 16 {
-                            spec_id = g.internClosureSpec(cspec);
-                            g.s.closure_spec_counts.put(fn_key, cnt + 1);
+                        let cnt, _ = g.s.call_spec_counts.get(fn_key);
+                        let limit: u64 = if call_spec.constants_len > 0 { 4 } else { 16 };
+                        if cnt < limit {
+                            spec_id = g.internCallSpec(call_spec);
+                            g.s.call_spec_counts.put(fn_key, cnt + 1);
                         }
+                    }
+                    if spec_id != 0 {
+                        for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }
                     }
                 }
             }
@@ -2678,8 +2712,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             var tco_ok = is_tail && f.self_tco_loop != 0xffffffff && instance == f.instance_id && direct.len == f.self_tco_inputs.len;
             if tco_ok {
                 let self_spec_id = g.s.instances[f.instance_id].key.parent;
-                if self_spec_id != 0 && ((self_spec_id - 1) as i64) < g.s.closure_specs.len {
-                    let sspec = g.s.closure_specs[(self_spec_id - 1) as i64];
+                if self_spec_id != 0 && ((self_spec_id - 1) as i64) < g.s.call_specs.len {
+                    let sspec = g.s.call_specs[(self_spec_id - 1) as i64];
                     for si in 0..(sspec.len as i64) {
                         let sl = sspec.slots[si];
                         if sl.cap_count > 0 && (sl.param_idx as i64) < (direct.len as i64) {

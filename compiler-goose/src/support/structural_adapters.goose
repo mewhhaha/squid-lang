@@ -951,10 +951,12 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_compile::Result)->bool 
 fn squid_compile::squidStructuralHash<StructuralSink>(value:squid_compile::Result,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct::Result)->bool {return equalFields(left,right);}
 fn squid_direct::squidStructuralHash<StructuralSink>(value:squid_direct::Result,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
-fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ClosureSpec)->bool {return equalFields(left,right);}
-fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ClosureSpec,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::CallSpec)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::CallSpec,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ClosureSpecSlot)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ClosureSpecSlot,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ConstantArgument)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ConstantArgument,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::DepEntry)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::DepEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::DispatchNode)->bool {return equalFields(left,right);}

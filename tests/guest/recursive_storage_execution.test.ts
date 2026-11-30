@@ -69,8 +69,8 @@ async function sortSource(): Promise<string> {
     assert(first >= 0 && last > first, `Missing original helper: ${start}`);
     return source.slice(first, last);
   };
-  return extract(merge, "const merge =", "const merge_sort_inplace =") +
-    extract(quick, "const quick_sort:", "const run =") + `
+  return extract(merge, "func merge (", "\nfunc merge_sort_inplace (") +
+    "\n" + extract(quick, "const quick_sort:", "\nfunc run (") + `
 io const merge_sorted = func (input: Array U32): Array U32 => return do:
   let values = @storage.copy input
   let temp: Array U32 = @array.fill 64 0

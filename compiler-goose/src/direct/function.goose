@@ -325,7 +325,7 @@ struct Fn {
     inlined_uncaptured: u32[8] = [0; 8],
     inlined_uncaptured_len: i64 = 0,
     // Transitive depth of cross-function KnownClosure specialization for this body.
-    closure_spec_depth: u8 = 0,
+    call_spec_depth: u8 = 0,
     // Uniquely-owned local/own-param array/container bindings eligible for in-place spark reuse.
     unique_owned: squid_support_zigmap::Map = squid_support_zigmap::Map {},
     loop_depth: u32 = 0,
