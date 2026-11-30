@@ -402,6 +402,8 @@ A Squid SIMD literal scanner that reuses its guest input packets led both stock 
 
 The largest CSV workload took 11.78 ms in Squid, 12.79 ms in matched Rust, and 41.95 ms in qsv. The Squid-assisted pack index took 96.76 ms against 87.83 ms for Gitoxide and 146.79 ms for Git. Bevy ECS led the replay, and the native SIMD resizer led the thumbnail batch. Each timed arm emitted the same output as its reference. [Case studies, reproduction and raw data](benchmarks/case-studies/README.md)
 
+Caching live membership and updating dense Ink rows in place cut CPU time from **13.47 ms to 5.95 ms** on the 3,776-entity replay. Bevy took **3.74 ms** in the paired run. Every checkpoint matched byte for byte. [Replay follow-up](benchmarks/case-studies/README.md#replay-follow-up)
+
 ## Regression & Boundary Suites
 
 Additional specialized suites and historical measurement archives live under [`benchmarks/`](benchmarks/):

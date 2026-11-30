@@ -4,6 +4,8 @@ Squid led both CSV references on 200,000 NYC 311 rows. It built the same Git pac
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
+The table records the initial implementation. The replay has a [measured follow-up](#replay-follow-up).
+
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
 | NYC 311 CSV, 20,000 rows | 2.02 ms | Rust 1.95 ms · qsv 19.49 ms | Same sorted counts |
@@ -25,9 +27,22 @@ A small source improvement could compare unescaped borrowed spans directly and u
 
 The 118 initial X/Z positions were decoded from Gdev's checked-in `maxed-carrying.bin` using its production save decoder and extracted to fixed-point words. Both arms run a generated event schedule of 240 ticks with movement every tick, two velocity edits per tick, and a despawn and spawn every fourth tick. The larger fixture uses 32 copies of the initial positions. Each arm writes live entity state in application ID order every eight ticks. This measures a Gdev-derived simulation workload with fixed-point arithmetic and checkpointing. The event tape was generated for this study.
 
-Squid uses Ink's named entity and row owners, live ID enumeration, and a flat checkpoint buffer. The Bevy arm uses a single-threaded schedule and a movement query over position and velocity components. The timed replay phase on the larger fixture averaged **54.4 µs per tick** for Squid and **13.6 µs** for Bevy by median run, with checkpoint serialization included. These are amortized averages over each run. Gdev was pinned to `968dc5dfb6c2381cffccf2fb6413fb559f8a790e` and Ink to `bf7c4caae6f9333a797c4419e8a94f5cad737893`. The source save SHA-256 was `548a490e4bfd6d3f1f0e28134d71703e24a105e9a88a4930dd011cf2ab618c53`. [Bevy ECS](https://docs.rs/bevy/latest/bevy/ecs/) · [Seed extraction source](gdev-seeds.sq).
+Squid uses Ink's named entity and row owners, live ID enumeration, and a flat checkpoint buffer. The Bevy arm uses a single-threaded schedule and a movement query over position and velocity components. The initial replay phase on the larger fixture averaged **54.4 µs per tick** for Squid and **13.6 µs** for Bevy by median run, with checkpoint serialization included. These are amortized averages over each run. Gdev was pinned to `968dc5dfb6c2381cffccf2fb6413fb559f8a790e` and Ink to `bf7c4caae6f9333a797c4419e8a94f5cad737893`. The source save SHA-256 was `548a490e4bfd6d3f1f0e28134d71703e24a105e9a88a4930dd011cf2ab618c53`. [Bevy ECS](https://docs.rs/bevy/latest/bevy/ecs/) · [Seed extraction source](gdev-seeds.sq).
 
-The movement loop currently builds a live-ID list and calls the row read and write helpers once per entity. First measure a borrowed live-row iterator on this same tape to size the cost of those repeated lookups. A larger change would expose stable typed component columns to a batched update while retaining logical IDs for events and serialization. That design needs to preserve behavior across despawns, inserts and sparse storage transitions.
+### Replay follow-up
+
+The original movement loop built a live-ID array every tick and called both row helpers for every entity. On the large tape, V8 attributed 47% of its samples to the generated owner-check helper and 17% to the row reader itself. The checks were reached mostly from replay and from that reader. The revised loop caches the ordered selection across payload writes. Spawns and despawns invalidate it. Dense pools use the selected IDs to update positions and serialize checkpoints directly. Sparse pools use the existing row APIs. The retained revision spent 0.5% of V8 samples in the owner-check helper. Native wtime AOT measurements quantify the speedup.
+
+| Live entities | Metric | Original Squid | Revised Squid | Bevy |
+| --- | --- | ---: | ---: | ---: |
+| 118 | End-to-end CPU | 1.03 ms | 0.76 ms | 0.67 ms |
+| 118 | End-to-end wall | 1.33 ms | 1.05 ms | 0.98 ms |
+| 3,776 | End-to-end CPU | 13.47 ms | 5.95 ms | 3.74 ms |
+| 3,776 | End-to-end wall | 16.19 ms | 8.58 ms | 6.19 ms |
+
+Thirteen alternating fresh processes per arm ran on logical CPU 4 with the Squid 0.8.2 Linux x64 package. The original source recompiled to the recorded Wasm from `caa791b0`. Every run emitted the original checkpoint bytes. An independent full-suite run reproduced all six workload hashes and passed the new empty-membership checkpoint witness. On the large tape, the revised code saved 56% of Squid's CPU time and closed 77% of the measured CPU gap to Bevy. [Paired runs, source experiments, profiles and hashes](replay-followup.json).
+
+Caching alone saved about 10% of CPU time on the large tape. Most of the gain came from updating the known dense rows in place. Consecutive-ID ranges yielded a small extra gain in one large-tape comparison while adding another cache to maintain. Selection construction still accounts for 14% of sampled V8 time. A bounded next experiment is to rebuild into the existing selection buffer. Longer term, an Ink operation that couples membership validation with batched typed column updates would let more callers share the fast traversal. It needs coverage across sparse compaction, inserts, and despawns.
 
 ## Batch thumbnails
 

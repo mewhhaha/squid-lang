@@ -175,7 +175,7 @@ def sample(args, binary, modules, timer, study, inputs, arm, where):
 
 
 def verify_boundaries(args, binary, modules):
-    """Cover syntax and delta dependencies missing from the timed inputs."""
+    """Cover syntax, delta dependencies, and empty selections."""
     with tempfile.TemporaryDirectory(prefix="witnesses-", dir=args.work) as temp:
         work = Path(temp)
         input_csv = work / "quoted.csv"
@@ -210,7 +210,32 @@ def verify_boundaries(args, binary, modules):
             run(binary, "pack", arm, module, output, input_pack)
             if output.read_bytes() != index.read_bytes():
                 raise ValueError(f"{arm} forward ref-delta index differs")
-        return {"quoted_csv_sha256": sha(input_csv), "forward_ref_delta_sha256": sha(index)}
+
+        # An empty tick-eight checkpoint must discard cached IDs. A later
+        # spawn has a fresh logical ID and is integrated on tick nine.
+        membership = [
+            0, 9,
+            1, 0, 0, 10, 20,
+            1, 2, 0, 0, 0,
+            1, 0, 1, 100, 200,
+            1, 1, 1, 5, 7,
+            0, 0, 0,
+            1, 2, 1, 0, 0,
+            1, 0, 2, 7, 11,
+        ]
+        input_replay = work / "membership.u32"
+        input_replay.write_bytes(struct.pack(f"<{len(membership)}I", *membership))
+        expected = struct.pack("<9I", 8, 0, 9, 1, 2, 10, 15, 3, 4)
+        output = work / "checkpoints.u32"
+        for arm, module in (("squid", modules / "replay.so"), ("rust", "-")):
+            run(binary, "replay", arm, module, output, input_replay)
+            if output.read_bytes() != expected:
+                raise ValueError(f"{arm} empty membership checkpoint differs")
+        return {
+            "quoted_csv_sha256": sha(input_csv),
+            "forward_ref_delta_sha256": sha(index),
+            "replay_membership_sha256": sha(output),
+        }
 
 
 def measure(args, pack, binary, modules, timer):

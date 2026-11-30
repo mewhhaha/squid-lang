@@ -5,18 +5,43 @@ type Row = { x: U32, z: U32, vx: U32, vz: U32 }
 func spawned (id: U32) -> (x: U32) -> (z: U32): Row =>
   return {x, z, vx: id % 7 + 1, vz: id % 5 + 2}
 
-func checkpoint (alive: ecs.Entities) -> (rows: ecs.Pool Row) -> (tick: U32) -> (output: own #[U32]) =>
-  let ids = ecs.indices alive rows
+// Dense Ink pools, including those with holes, store an existing row at its
+// logical ID. The cached selection supplies liveness and component membership.
+func move_rows (ids: #[U32]) -> (rows: own ecs.Pool Row): ecs.Pool Row =>
+  if rows.flags == 0 or rows.flags == 2:
+    let $ecs.Pool {extent, flags, meta, values} = rows
+    for id in ids:
+      let row = values[id]
+      values[id].x := row.x + row.vx
+      values[id].z := row.z + row.vz
+    return $ecs.Pool {extent, flags, meta, values}
+  for id in ids:
+    let $Some row = ecs.read rows id else:
+      return panic "movement member has no row"
+    rows := ecs.write_row self id {x: row.x + row.vx, z: row.z + row.vz, vx: row.vx, vz: row.vz}
+  return rows
+
+func append_row (id: U32) -> (row: Row) -> (output: own #[U32]) =>
+  @storage.push output id
+  @storage.push output row.x
+  @storage.push output row.z
+  @storage.push output row.vx
+  @storage.push output row.vz
+  return output
+
+func checkpoint (ids: #[U32]) -> (rows: ecs.Pool Row) -> (tick: U32) -> (output: own #[U32]) =>
+  @storage.reserve output (2 + 5 * ids.length)
   @storage.push output tick
   @storage.push output ids.length
+  if rows.flags == 0 or rows.flags == 2:
+    let values = rows.values
+    for id in ids:
+      output := append_row id values[id] self
+    return output
   for id in ids:
     let $Some row = ecs.read rows id else:
       return panic "checkpoint member has no row"
-    @storage.push output id
-    @storage.push output row.x
-    @storage.push output row.z
-    @storage.push output row.vx
-    @storage.push output row.vz
+    output := append_row id row self
   return output
 
 // One binary tape owns the positions and ordered events. A snapshot contains
@@ -32,7 +57,10 @@ io replay (tape: #[U32]): #[U32] =>
     rows := ecs.put_row alive self id (spawned id tape[at] tape[at + 1])
     at := self + 2
   let output: #[U32] = #[]
+  // Payload writes preserve membership. Rebuild only after structural edits.
+  let ids = ecs.indices alive rows
   for tick in 1 .. ticks + 1:
+    let membership_changed = false
     let event_count = tape[at]
     at := self + 1
     for _ in 0 .. event_count:
@@ -46,6 +74,7 @@ io replay (tape: #[U32]): #[U32] =>
           return panic "spawn identity is out of order"
         alive := ecs.spawn_entity self
         rows := ecs.put_row alive self id (spawned id x z)
+        membership_changed := true
       else:
         if not (ecs.live alive id):
           return panic "event targets a dead entity"
@@ -58,13 +87,12 @@ io replay (tape: #[U32]): #[U32] =>
             return panic "unknown replay event"
           alive := ecs.despawn_entity self id
           rows := ecs.remove_row self id
-    let ids = ecs.indices alive rows
-    for id in ids:
-      let $Some row = ecs.read rows id else:
-        return panic "movement member has no row"
-      rows := ecs.write_row self id {x: row.x + row.vx, z: row.z + row.vz, vx: row.vx, vz: row.vz}
+          membership_changed := true
+    if membership_changed:
+      ids := ecs.indices alive rows
+    rows := move_rows ids self
     if tick % 8 == 0 or tick == ticks:
-      output := checkpoint alive rows tick self
+      output := checkpoint ids rows tick self
   if at != tape.length:
     return panic "unexpected trailing replay words"
   return output
