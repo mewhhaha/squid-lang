@@ -19,6 +19,7 @@ under which they were measured.
 - [LangArena direct Wasm (Squid vs Goose)](#langarena-direct-wasm)
 - [HTTP server case study](#http-server-case-study)
 - [CLI case study with ripgrep](#cli-case-study-with-ripgrep)
+- [CSV, game replay, thumbnails, and Git pack case studies](#csv-game-replay-thumbnails-and-git-pack-case-studies)
 - [Regression & Boundary Suites](#regression--boundary-suites)
 
 ---
@@ -396,6 +397,10 @@ An immutable asset snapshot indexed by Squid reached 145,158 requests/s on small
 ## CLI case study with ripgrep
 
 A Squid SIMD literal scanner that reuses its guest input packets led both stock ripgrep 16.0.0 modes on all six workloads by paired wall time. It finished 7–10% sooner than mapped ripgrep on sparse logs across two runs and used 13–16% more CPU there. Matched Rust controls and both file input modes quantify the scan and transport cost. [Case study, reproduction and raw data](benchmarks/ripgrep/README.md)
+
+## CSV, game replay, thumbnails, and Git pack case studies
+
+The largest CSV workload took 11.78 ms in Squid, 12.79 ms in matched Rust, and 41.95 ms in qsv. The Squid-assisted pack index took 96.76 ms against 87.83 ms for Gitoxide and 146.79 ms for Git. Bevy ECS led the replay, and the native SIMD resizer led the thumbnail batch. Each timed arm emitted the same output as its reference. [Case studies, reproduction and raw data](benchmarks/case-studies/README.md)
 
 ## Regression & Boundary Suites
 

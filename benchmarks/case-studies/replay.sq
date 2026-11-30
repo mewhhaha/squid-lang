@@ -1,0 +1,70 @@
+import * as ecs from "ink/ecs"
+
+type Row = { x: U32, z: U32, vx: U32, vz: U32 }
+
+func spawned (id: U32) -> (x: U32) -> (z: U32): Row =>
+  return {x, z, vx: id % 7 + 1, vz: id % 5 + 2}
+
+func checkpoint (alive: ecs.Entities) -> (rows: ecs.Pool Row) -> (tick: U32) -> (output: own #[U32]) =>
+  let ids = ecs.indices alive rows
+  @storage.push output tick
+  @storage.push output ids.length
+  for id in ids:
+    let $Some row = ecs.read rows id else:
+      return panic "checkpoint member has no row"
+    @storage.push output id
+    @storage.push output row.x
+    @storage.push output row.z
+    @storage.push output row.vx
+    @storage.push output row.vz
+  return output
+
+// One binary tape owns the positions and ordered events. A snapshot contains
+// exactly the live rows in logical ID order, with no host object identities.
+io replay (tape: #[U32]): #[U32] =>
+  let initial = tape[0]
+  let ticks = tape[1]
+  let alive = ecs.entities ()
+  let rows: ecs.Pool Row = ecs.pool ()
+  let at: U32 = 2
+  for id in 0 .. initial:
+    alive := ecs.spawn_entity self
+    rows := ecs.put_row alive self id (spawned id tape[at] tape[at + 1])
+    at := self + 2
+  let output: #[U32] = #[]
+  for tick in 1 .. ticks + 1:
+    let event_count = tape[at]
+    at := self + 1
+    for _ in 0 .. event_count:
+      let tag = tape[at]
+      let id = tape[at + 1]
+      let x = tape[at + 2]
+      let z = tape[at + 3]
+      at := self + 4
+      if tag == 0:
+        if id != alive.length:
+          return panic "spawn identity is out of order"
+        alive := ecs.spawn_entity self
+        rows := ecs.put_row alive self id (spawned id x z)
+      else:
+        if not (ecs.live alive id):
+          return panic "event targets a dead entity"
+        if tag == 1:
+          let $Some row = ecs.read rows id else:
+            return panic "velocity update has no row"
+          rows := ecs.write_row self id {x: row.x, z: row.z, vx: x, vz: z}
+        else:
+          if tag != 2:
+            return panic "unknown replay event"
+          alive := ecs.despawn_entity self id
+          rows := ecs.remove_row self id
+    let ids = ecs.indices alive rows
+    for id in ids:
+      let $Some row = ecs.read rows id else:
+        return panic "movement member has no row"
+      rows := ecs.write_row self id {x: row.x + row.vx, z: row.z + row.vz, vx: row.vx, vz: row.vz}
+    if tick % 8 == 0 or tick == ticks:
+      output := checkpoint alive rows tick self
+  if at != tape.length:
+    return panic "unexpected trailing replay words"
+  return output

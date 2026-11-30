@@ -1,0 +1,97 @@
+func next_byte (input: #[U8]) -> (at: U32): U32 =>
+  if at >= input.length:
+    return panic "truncated pack entry"
+  return input[at].to_u32
+
+// The first two bytes carry kind and header length. Two little-endian words
+// hold the inflated size and backward distance for packs up to 4 GiB.
+io header (input: #[U8]): #[U8] =>
+  let first = next_byte input 0
+  let kind = (first >> 4) & 7
+  let size = first & 15
+  let last = first
+  let at: U32 = 1
+  let shift: U32 = 4
+  for ever:
+    if last < 128:
+      break
+    let byte = next_byte input at
+    if shift >= 32 or (byte & 127) > (0xffffffff >> shift):
+      return panic "pack object size overflows"
+    size := self | ((byte & 127) << shift)
+    shift := self + 7
+    at := self + 1
+    last := byte
+  let distance: U32 = 0
+  if kind == 6:
+    let byte = next_byte input at
+    at := self + 1
+    distance := byte & 127
+    for ever:
+      if byte < 128:
+        break
+      byte := next_byte input at
+      at := self + 1
+      if distance >= 0x1ffffff:
+        return panic "pack offset overflows"
+      distance := ((self + 1) << 7) | (byte & 127)
+  return #[kind.to_u8, at.to_u8, size.to_u8, (size >> 8).to_u8, (size >> 16).to_u8, (size >> 24).to_u8,
+    distance.to_u8, (distance >> 8).to_u8, (distance >> 16).to_u8, (distance >> 24).to_u8]
+
+func word (input: #[U8]) -> (at: U32): U32 =>
+  return next_byte input at | (next_byte input (at + 1) << 8) | (next_byte input (at + 2) << 16) | (next_byte input (at + 3) << 24)
+
+func delta_size (input: #[U8]) -> (start: U32): (U32, U32) =>
+  let value: U32 = 0
+  let at = start
+  for bit in 0 .. 5:
+    let byte = next_byte input at
+    at := self + 1
+    if bit == 4 and byte > 15:
+      return panic "delta size overflows"
+    value := self | ((byte & 127) << (bit * 7))
+    if byte < 128:
+      return (value, at)
+  return panic "delta size overflows"
+
+io delta (input: #[U8]): #[U8] =>
+  let base_len = word input 0
+  if base_len > input.length - 4:
+    return panic "truncated delta base"
+  let (declared, offset) = delta_size input (base_len + 4)
+  if declared != base_len:
+    return panic "delta base size differs"
+  let (size, start) = delta_size input offset
+  if size > 33554432:
+    return panic "delta exceeds guest result limit"
+  let result: #[U8] = @storage.with_capacity size
+  let at = start
+  for ever:
+    if at == input.length:
+      break
+    let cmd = next_byte input at
+    at := self + 1
+    if cmd >= 128:
+      let pos = 0
+      let length = 0
+      for i in 0 .. 4:
+        if ((cmd >> i) & 1) != 0:
+          pos := self | (next_byte input at << (8 * i))
+          at := self + 1
+      for i in 0 .. 3:
+        if ((cmd >> (4 + i)) & 1) != 0:
+          length := self | (next_byte input at << (8 * i))
+          at := self + 1
+      if length == 0:
+        length := 65536
+      if pos > base_len or length > base_len - pos or length > size - result.length:
+        return panic "delta copy exceeds bounds"
+      result := Array.extend_view self (&input[4 + pos..4 + pos + length])
+    else:
+      if cmd == 0 or cmd > input.length - at or cmd > size - result.length:
+        return panic "invalid delta insert"
+      result := Array.extend_view self (&input[at..at + cmd])
+      at := self + cmd
+  if result.length != size:
+    return panic "delta output size differs"
+  return result

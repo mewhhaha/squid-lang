@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Build and measure the four Linux x64 case studies."""
+import argparse
+import csv
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import statistics
+import struct
+import subprocess
+import tarfile
+import tempfile
+import urllib.parse
+import zlib
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+PHOTOS = ("4019x4019", "4928x3279", "852x567")
+SQL = """SELECT borough, complaint_type, COUNT(*) AS requests
+FROM nyc311 WHERE agency = 'NYPD' AND borough IS NOT NULL AND borough <> ''
+AND complaint_type IS NOT NULL AND complaint_type <> ''
+GROUP BY borough, complaint_type ORDER BY borough, complaint_type"""
+INK = "bf7c4caae6f9333a797c4419e8a94f5cad737893"
+PEN = "630f25b61dd3137be6329be28387940ffe1637e8"
+
+
+def run(*command, **kwargs):
+    return subprocess.run(command, check=True, **kwargs)
+
+
+def capture(*command):
+    return run(*command, text=True, stdout=subprocess.PIPE).stdout.strip()
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def fetch(url, path):
+    if path.exists():
+        return
+    pending = path.with_suffix(".download")
+    run("curl", "--fail", "--silent", "--show-error", "--retry", "2", "--location", url, "-o", pending)
+    pending.replace(path)
+
+
+def tape(path, copies):
+    with (HERE / "gdev-seeds.tsv").open(newline="") as stream:
+        coords = [(int(r["x"]) & 0xFFFFFFFF, int(r["z"]) & 0xFFFFFFFF)
+                  for r in csv.DictReader(stream, delimiter="\t")]
+    live = list(range(len(coords) * copies))
+    next_id = len(live)
+    ticks = 240
+    words = [next_id, ticks]
+    for x, z in coords * copies:
+        words.extend((x, z))
+    for tick in range(1, ticks + 1):
+        replaced = tick % 4 == 0
+        words.append(4 if replaced else 2)
+        for k in range(2):
+            entity = live[(tick * 17 + k * 13) % len(live)]
+            words.extend((1, entity, tick % 11 + 1, k % 7 + 2))
+        if replaced:
+            slot = (tick * 23) % len(live)
+            words.extend((2, live[slot], 0, 0))
+            x, z = coords[(tick // 4) % len(coords)]
+            words.extend((0, next_id, x, z))
+            live[slot] = next_id
+            next_id += 1
+    path.write_bytes(struct.pack(f"<{len(words)}I", *words))
+
+
+def prepare(args):
+    inputs = args.work / "inputs"
+    inputs.mkdir(parents=True, exist_ok=True)
+    file = inputs / "nyc311.csv"
+    query = urllib.parse.urlencode({
+        "$select": "agency,borough,complaint_type",
+        "$where": "created_date >= '2024-01-01T00:00:00' AND created_date < '2024-03-01T00:00:00'",
+        "$order": "unique_key",
+        "$limit": 200000,
+    })
+    fetch(f"https://data.cityofnewyork.us/resource/erm2-nwe9.csv?{query}", file)
+    # Both files share the same stem so the SQL table name stays constant.
+    small = inputs / "sample"
+    small.mkdir(exist_ok=True)
+    with file.open(newline="") as source, (small / file.name).open("w", newline="") as output:
+        csv.writer(output, lineterminator="\n").writerows(itertools.islice(csv.reader(source), 20001))
+
+    for name in PHOTOS:
+        url = f"https://raw.githubusercontent.com/Cykooz/fast_image_resize/v6.1.0/data/nasa-{name}.png"
+        fetch(url, inputs / f"nasa-{name}.png")
+    for copies in (1, 32):
+        tape(inputs / f"replay-{copies}.u32", copies)
+
+    if args.pack:
+        return args.pack
+    pack = inputs / "pen-generated.pack"
+    if not pack.exists():
+        pen = ROOT.parent / "pen"
+        revision = capture("git", "-C", pen, "rev-parse", PEN)
+        pending = pack.with_suffix(".pending")
+        with pending.open("wb") as stream:
+            run("git", "-C", pen, "pack-objects", "--stdout", "--revs", "--delta-base-offset",
+                "--threads=1", input=(revision + "\n").encode(), stdout=stream)
+        pending.replace(pack)
+    return pack
+
+
+def build(args):
+    compiler = args.toolchain / "bin/squidc"
+    aot = args.toolchain / "bin/wtime-aot"
+    std = args.toolchain / "std"
+    ink = args.work / f"ink-{INK}"
+    if not (ink / "lib/ecs.sq").is_file():
+        ink.mkdir(exist_ok=True)
+        result = run("git", "-C", ROOT.parent / "ink", "archive", INK, stdout=subprocess.PIPE)
+        from io import BytesIO
+        with tarfile.open(fileobj=BytesIO(result.stdout)) as archive:
+            archive.extractall(ink, filter="data")
+    modules = args.work / "modules"
+    modules.mkdir(exist_ok=True)
+    for name in ("csv311", "replay", "thumbnail", "pack"):
+        wasm = modules / f"{name}.wasm"
+        wasm.unlink(missing_ok=True)
+        with (modules / f"{name}.log").open("w") as log:
+            run(compiler, "build-project", HERE / f"{name}.sq", wasm,
+                "--std-root", std, "--prelude", std / "prelude.sq",
+                "--alias", f"ink/={ink / 'lib'}", "--transport-mb", "128", stdout=log)
+        run(aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
+            "-o", modules / f"{name}.so")
+    cargo = args.work / "cargo"
+    run("cargo", "+1.99.0", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
+        env={**os.environ, "CARGO_TARGET_DIR": str(cargo)})
+    timer = args.work / "measure_proc"
+    run("clang", "-O2", HERE.parent / "goose-suite/measure_proc.c", "-o", timer)
+    return cargo / "release/squid-case-studies", modules, timer
+
+
+def signature(output, study, arm):
+    if study == "thumbnail":
+        return {p.name: sha(p) for p in sorted(output.glob("*.png"))}
+    if study == "pack" and arm == "gitoxide":
+        index, = output.glob("*.idx")
+        return {"sha256": sha(index), "bytes": index.stat().st_size}
+    return {"sha256": sha(output), "bytes": output.stat().st_size}
+
+
+def sample(args, binary, modules, timer, study, inputs, arm, where):
+    output = where / "output"
+    if arm == "qsv":
+        command = [args.qsv, "sqlp", inputs[0], SQL, "--output", output]
+    elif arm == "git":
+        command = ["git", "-c", "pack.threads=1", "index-pack", "--index-version=2", "--no-rev-index",
+                   "-o", output, inputs[0]]
+    elif arm == "gitoxide":
+        output.mkdir()
+        command = [args.gix, "--no-verbose", "free", "pack", "index", "create",
+                   "--pack-path", inputs[0], output]
+    else:
+        module = modules / f"{'csv311' if study == 'csv' else study}.so" if arm == "squid" else "-"
+        command = [binary, study, arm, module, output, *inputs]
+    metrics = where / "metrics.txt"
+    measured = run(timer, metrics, *command, text=True, stdout=subprocess.PIPE,
+                   stderr=subprocess.PIPE, env={**os.environ, "POLARS_MAX_THREADS": "1"})
+    wall, cpu, rss = metrics.read_text().split()
+    stages = {k: float(v) for k, v in re.findall(r"([a-z_]+)=([\d.]+)", measured.stderr)}
+    result = {"wall_ms": float(wall), "cpu_ms": float(cpu), "rss_bytes": int(rss), "stages": stages}
+    return result, signature(output, study, arm)
+
+
+def verify_boundaries(args, binary, modules):
+    """Cover syntax and delta dependencies missing from the timed inputs."""
+    with tempfile.TemporaryDirectory(prefix="witnesses-", dir=args.work) as temp:
+        work = Path(temp)
+        input_csv = work / "quoted.csv"
+        input_csv.write_bytes(
+            b'agency,borough,complaint_type\r\n'
+            b'NYPD,"QUEENS","Noise, ""late""\nnight"\r\n'
+            b'NYPD,QUEENS,"Noise, ""late""\nnight"\r\n'
+            b'OTHER,QUEENS,Ignored\r\n'
+            b'NYPD,,Ignored\r\n'
+        )
+        expected = b'borough,complaint_type,requests\nQUEENS,"Noise, ""late""\nnight",2\n'
+        output = work / "output.csv"
+        for arm, module in (("squid", modules / "csv311.so"), ("rust", "-")):
+            run(binary, "csv", arm, module, output, input_csv)
+            if output.read_bytes() != expected:
+                raise ValueError(f"{arm} quoted CSV witness differs")
+
+        # A SHA-1 ref-delta comes before its base. Git supplies the index oracle.
+        base = b"alpha\nbeta\n"
+        suffix = b"next\n"
+        delta = bytes((len(base), len(base) + len(suffix), 0x90, len(base), len(suffix))) + suffix
+        base_oid = hashlib.sha1(f"blob {len(base)}\0".encode() + base).digest()
+        pack = (b"PACK" + struct.pack(">II", 2, 2) +
+                bytes((0x70 | len(delta),)) + base_oid + zlib.compress(delta) +
+                bytes((0x30 | len(base),)) + zlib.compress(base))
+        input_pack = work / "forward.pack"
+        input_pack.write_bytes(pack + hashlib.sha1(pack).digest())
+        index = work / "forward.idx"
+        capture("git", "index-pack", "--index-version=2", "--no-rev-index", "-o", index, input_pack)
+        output = work / "actual.idx"
+        for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
+            run(binary, "pack", arm, module, output, input_pack)
+            if output.read_bytes() != index.read_bytes():
+                raise ValueError(f"{arm} forward ref-delta index differs")
+        return {"quoted_csv_sha256": sha(input_csv), "forward_ref_delta_sha256": sha(index)}
+
+
+def measure(args, pack, binary, modules, timer):
+    inputs = args.work / "inputs"
+    cases = [
+        ("csv-20k", "csv", (inputs / "sample/nyc311.csv",), ("squid", "rust", "qsv")),
+        ("csv-200k", "csv", (inputs / "nyc311.csv",), ("squid", "rust", "qsv")),
+        ("replay-118", "replay", (inputs / "replay-1.u32",), ("squid", "rust")),
+        ("replay-3776", "replay", (inputs / "replay-32.u32",), ("squid", "rust")),
+        ("thumbnail", "thumbnail", tuple(inputs / f"nasa-{name}.png" for name in PHOTOS), ("squid", "rust")),
+        ("pack", "pack", (pack,), ("squid", "rust", "git", "gitoxide")),
+    ]
+    os.sched_setaffinity(0, {args.cpu})
+    results = {}
+    for case, study, files, arms in cases:
+        measurements = {arm: [] for arm in arms}
+        reference = None
+        for trial in range(-1, args.runs):
+            offset = max(trial, 0) % len(arms)
+            order = arms[offset:] + arms[:offset]
+            if trial % (len(arms) * 2) >= len(arms):
+                order = order[::-1]
+            for arm in order:
+                with tempfile.TemporaryDirectory(prefix=f"{case}-{arm}-", dir=args.work) as temp:
+                    try:
+                        metrics, observed = sample(args, binary, modules, timer, study, files, arm, Path(temp))
+                    except subprocess.CalledProcessError as error:
+                        raise RuntimeError(f"{case}/{arm} failed:\n{error.stderr}") from error
+                    if reference is None:
+                        reference = observed
+                    if observed != reference:
+                        raise ValueError(f"{case}/{arm} output differs: {observed} != {reference}")
+                    if trial >= 0:
+                        measurements[arm].append(metrics)
+        summary = {arm: {key: statistics.median(row[key] for row in samples)
+                         for key in ("wall_ms", "cpu_ms", "rss_bytes")}
+                   for arm, samples in measurements.items()}
+        results[case] = {
+            "inputs": [{"name": p.name, "bytes": p.stat().st_size, "sha256": sha(p)} for p in files],
+            "witness": reference,
+            "medians": summary,
+            "samples": measurements,
+        }
+        print(case, json.dumps(summary), flush=True)
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--qsv", type=Path, required=True)
+    parser.add_argument("--gix", type=Path, required=True)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--pack", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--runs", type=int, default=7)
+    parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
+    args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be positive")
+    for name in ("toolchain", "qsv", "gix", "work", "pack", "output"):
+        path = getattr(args, name)
+        if path is not None:
+            setattr(args, name, path.resolve())
+    args.work.mkdir(parents=True, exist_ok=True)
+    pack = prepare(args)
+    binary, modules, timer = build(args)
+    model = next(line.split(":", 1)[1].strip()
+                 for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))
+    result = {
+        "platform": platform.platform(),
+        "cpu_model": model,
+        "affinity_cpu": args.cpu,
+        "runs": args.runs,
+        "compiler_version": capture(args.toolchain / "bin/squid", "--version"),
+        "squidc_sha256": sha(args.toolchain / "bin/squidc"),
+        "wtime_aot_sha256": sha(args.toolchain / "bin/wtime-aot"),
+        "rust_lock_sha256": sha(HERE / "Cargo.lock"),
+        "input_seeds_sha256": sha(HERE / "gdev-seeds.tsv"),
+        "qsv_version": capture(args.qsv, "--version"),
+        "git_version": capture("git", "--version"),
+        "gitoxide_version": capture(args.gix, "--version"),
+        "guest_modules": {p.stem: sha(p) for p in sorted(modules.glob("*.wasm"))},
+        "boundary_witnesses": verify_boundaries(args, binary, modules),
+        "cases": measure(args, pack, binary, modules, timer),
+    }
+    args.output.write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,128 @@
+use anyhow::{Context, Result, ensure};
+use libloading::Library;
+use std::ffi::c_void;
+use std::path::Path;
+use std::ptr::{null, null_mut};
+
+type Handle = *mut c_void;
+type New = unsafe extern "C" fn(Handle, *const c_void, u64, *mut u8) -> Handle;
+type DropInstance = unsafe extern "C" fn(Handle);
+type Memory = unsafe extern "C" fn(Handle, *mut *mut u8, *mut usize);
+type Call = unsafe extern "C" fn(Handle, *const u8, usize, u64, *mut u64, *mut u8) -> i32;
+
+pub struct Guest {
+    handle: Handle,
+    drop_instance: DropInstance,
+    memory: Memory,
+    call: Call,
+    _library: Library,
+}
+
+impl Guest {
+    pub fn load(path: &Path) -> Result<Self> {
+        // Only load the case study's locally built wtime shared objects.
+        unsafe {
+            let library = Library::new(path)?;
+            let new: New = *library.get(b"blot_aot_new")?;
+            let drop_instance = *library.get(b"blot_aot_drop")?;
+            let memory = *library.get(b"blot_aot_mem_data")?;
+            let call = *library.get(b"blot_aot_call_export")?;
+            let mut trap = 0;
+            let handle = new(null_mut(), null(), 0, &mut trap);
+            ensure!(
+                !handle.is_null(),
+                "cannot instantiate {} (trap {trap})",
+                path.display()
+            );
+            Ok(Self {
+                handle,
+                drop_instance,
+                memory,
+                call,
+                _library: library,
+            })
+        }
+    }
+
+    fn call(&mut self, export: &str, arg: u64) -> Result<u64> {
+        let (mut value, mut trap) = (0, 0);
+        let status = unsafe {
+            (self.call)(
+                self.handle,
+                export.as_ptr(),
+                export.len(),
+                arg,
+                &mut value,
+                &mut trap,
+            )
+        };
+        ensure!(
+            status == 0,
+            "{export} failed (status {status}, trap {trap})"
+        );
+        Ok(value)
+    }
+
+    fn range(&mut self, offset: usize, length: usize) -> Result<&mut [u8]> {
+        let (mut memory, mut size) = (null_mut(), 0);
+        unsafe { (self.memory)(self.handle, &mut memory, &mut size) };
+        ensure!(
+            !memory.is_null() && offset <= size && length <= size - offset,
+            "invalid guest range"
+        );
+        // No other call can mutate or grow guest memory while this borrow lives.
+        Ok(unsafe { std::slice::from_raw_parts_mut(memory.add(offset), length) })
+    }
+
+    fn input(&mut self, words: u32, parts: &[&[u8]]) -> Result<u64> {
+        let length = parts
+            .iter()
+            .try_fold(4usize, |total, part| total.checked_add(part.len()))
+            .and_then(|length| length.checked_next_multiple_of(4))
+            .context("input size overflow")?;
+        // A variable-size result can advance the transport arena. Start each
+        // independent call with a fresh arena after copying the previous output.
+        self.call("squid:reset", 0)?;
+        let offset = self.call("squid:allocate", length as u64)? as usize;
+        let packet = self.range(offset, length)?;
+        packet[..4].copy_from_slice(&words.to_le_bytes());
+        let mut at = 4;
+        for part in parts {
+            packet[at..at + part.len()].copy_from_slice(part);
+            at += part.len();
+        }
+        Ok(offset as u64)
+    }
+
+    fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
+        let finished = self.call("squid:finish_invocation", 0);
+        finished?;
+        result
+    }
+
+    pub fn array(&mut self, export: &str, item_bytes: usize, parts: &[&[u8]]) -> Result<Vec<u8>> {
+        let input_size = parts.iter().map(|p| p.len()).sum::<usize>();
+        ensure!(
+            input_size.is_multiple_of(item_bytes),
+            "input has a partial lane"
+        );
+        let pointer = self.input((input_size / item_bytes).try_into()?, parts)?;
+        let result = (|| {
+            let result = self.call(export, pointer)? as usize;
+            let count = u32::from_le_bytes(self.range(result, 4)?.try_into().unwrap()) as usize;
+            let length = count
+                .checked_mul(item_bytes)
+                .context("output size overflow")?;
+            Ok(self.range(result + 4, length)?.to_vec())
+        })();
+        // An array export can occupy the response transport bank. Read it
+        // before clearing the invocation so the next call can reuse that bank.
+        self.finish(result)
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        unsafe { (self.drop_instance)(self.handle) };
+    }
+}

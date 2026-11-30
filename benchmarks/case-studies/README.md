@@ -1,0 +1,57 @@
+# Four Squid case studies
+
+Squid led both CSV references on 200,000 NYC 311 rows. It built the same Git pack index as Git and Gitoxide and finished close to Gitoxide, with higher memory use. Bevy ECS led the game-state replay and Rust's SIMD resizer led the thumbnail pipeline.
+
+All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
+
+| Workload | Squid median wall | Reference median wall | Checked output |
+| --- | ---: | --- | --- |
+| NYC 311 CSV, 20,000 rows | 2.02 ms | Rust 1.95 ms · qsv 19.49 ms | Same sorted counts |
+| NYC 311 CSV, 200,000 rows | **11.78 ms** | Rust 12.79 ms · qsv 41.95 ms | Same 97 groups |
+| Game-state replay, 118 live entities | 1.19 ms | Bevy ECS 0.76 ms | Same 30 checkpoints |
+| Game-state replay, 3,776 live entities | 14.54 ms | Bevy ECS 4.17 ms | Same 2,265,840 checkpoint bytes |
+| Three photos, three sizes each | 359.85 ms | Rust SIMD 271.04 ms | Nine identical PNGs |
+| Pen pack, 2,547 objects | 96.76 ms | Matched Rust 88.98 ms · Gitoxide 87.83 ms · Git 146.79 ms | Same 72,388-byte index |
+
+## CSV analytics
+
+The source is a three-column projection of 2024 NYC 311 records, ordered by unique request key. Both workloads filter to NYPD requests with nonempty borough and complaint type, group by those fields, and emit the same sorted CSV. The larger input is the API's 200,000-row response. The smaller input reserializes its first 20,000 rows. The Squid parser uses the standard library's SIMD delimiter and quote scans, borrows input spans, and copies normalized keys into a stable pool only on insertion. Each match still unescapes its key into reusable scratch. The matched native arm uses Rust's `csv` crate and borrowed map lookups. Stock qsv 30.0.0 runs the equivalent Polars SQL query. A separate correctness witness covers CRLF, embedded newlines, doubled quotes and equivalent quoted and unquoted keys. [NYC Open Data](https://data.cityofnewyork.us/Social-Services/311-Service-Requests-from-2020-to-Present/erm2-nwe9) · [qsv SQL](https://github.com/dathere/qsv/blob/master/docs/help/sqlp.md).
+
+At 200,000 rows, Squid used **11.42 ms CPU** against **12.28 ms** for matched Rust and **41.14 ms** for qsv. Its peak RSS was **18.69 MiB**, compared with **9.97 MiB** and **95.54 MiB**, respectively. The 20,000-row CPU figures for the matched arms were within 0.08 ms. Their ordering by wall time varied between runs at that size.
+
+A small source improvement could compare unescaped borrowed spans directly and use scratch only for fields that contain escapes. A larger streaming design could keep the dictionary across calls and feed bounded chunks into one invocation or reusable guest state. That would address the file-sized input copy and add explicit handling for records that cross chunk boundaries. These are unmeasured opportunities.
+
+## Deterministic game-state replay
+
+The 118 initial X/Z positions were decoded from Gdev's checked-in `maxed-carrying.bin` using its production save decoder and extracted to fixed-point words. Both arms run a generated event schedule of 240 ticks with movement every tick, two velocity edits per tick, and a despawn and spawn every fourth tick. The larger fixture uses 32 copies of the initial positions. Each arm writes live entity state in application ID order every eight ticks. This measures a Gdev-derived simulation workload with fixed-point arithmetic and checkpointing. The event tape was generated for this study.
+
+Squid uses Ink's named entity and row owners, live ID enumeration, and a flat checkpoint buffer. The Bevy arm uses a single-threaded schedule and a movement query over position and velocity components. The timed replay phase on the larger fixture averaged **54.4 µs per tick** for Squid and **13.6 µs** for Bevy by median run, with checkpoint serialization included. These are amortized averages over each run. Gdev was pinned to `968dc5dfb6c2381cffccf2fb6413fb559f8a790e` and Ink to `bf7c4caae6f9333a797c4419e8a94f5cad737893`. The source save SHA-256 was `548a490e4bfd6d3f1f0e28134d71703e24a105e9a88a4930dd011cf2ab618c53`. [Bevy ECS](https://docs.rs/bevy/latest/bevy/ecs/) · [Seed extraction source](gdev-seeds.sq).
+
+The movement loop currently builds a live-ID list and calls the row read and write helpers once per entity. First measure a borrowed live-row iterator on this same tape to size the cost of those repeated lookups. A larger change would expose stable typed component columns to a batched update while retaining logical IDs for events and serialization. That design needs to preserve behavior across despawns, inserts and sparse storage transitions.
+
+## Batch thumbnails
+
+Three photographs produce 2×, 4× and 8× RGB8 downscales. Each path uses Rust's `image` crate for decoding and PNG encoding. Squid uses SIMD for the vertical pass and reuses a single row buffer for the horizontal pass. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
+
+The median resize phase, including transport in the Squid arm, took **107.78 ms** versus **31.04 ms** in Rust. Both arms spent roughly 200 ms decoding and 42 ms encoding. Squid's process used **180.52 MiB** peak RSS versus **139.00 MiB** for Rust. A smaller follow-up is to bind one decoded input once and produce all three sizes from that binding. The larger opportunity is to vectorize the horizontal pass or feed both passes from owned planar channels. Keep the two rounding stages and byte comparisons as constraints.
+
+## Git pack indexing
+
+The timed input was an 11,653,229-byte Pen pack with **2,547 objects and 1,380 deltas**, preserved under the pack checksum `48ed23befd901373895196be60995aa37e10ea9a`. Squid interprets object headers and applies copy/insert deltas to borrowed base spans. Its native host shares zlib inflation, CRC and SHA-1 hashing, dependency resolution, sorting and index publication with the matched Rust arm. Stock Git and Gitoxide use their own pack pipelines. Gitoxide's command also writes a pack copy alongside the index. All four emitted exactly the same Git v2 index. A forward reference-delta has a separate Git-verified witness. The prototypes support complete SHA-1 packs up to 4 GiB and individual entries and reconstructed objects up to 32 MiB. [Git index-pack](https://git-scm.com/docs/git-index-pack) · [Gitoxide pack support](https://github.com/GitoxideLabs/gitoxide/blob/main/crate-status.md).
+
+The matched read phase took around 60 ms in both arms. Resolution and hashing took **32.15 ms** with Squid deltas and **25.98 ms** with Rust deltas. A reusable transport buffer for batched delta instructions can reduce per-object calls and base copies. The current resolver retains every decoded object until indexing finishes. Squid peaked at **57.61 MiB** versus **24.56 MiB** for Gitoxide and **8.47 MiB** for Git. Dependency-counted base retention and streamed metadata would address that larger memory gap. The memory tradeoff matters as pack sizes grow.
+
+## Reproduce
+
+Use the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang, Python 3 and Rust 1.99.0. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds both arms, and verifies all output hashes before accepting times.
+
+```sh
+python3 benchmarks/case-studies/run.py \
+  --toolchain /path/to/squid-0.8.2-linux-x64 \
+  --qsv /path/to/qsv --gix /path/to/gix \
+  --work /var/tmp/squid-case-studies --output /var/tmp/case-study-results.json
+```
+
+Pass `--pack /path/to/pack-48ed23befd901373895196be60995aa37e10ea9a.pack` for the recorded pack. With the option omitted, the runner uses Git to prepare a new pack from the pinned Pen revision `630f25b61dd3137be6329be28387940ffe1637e8`. A new input can change timings and output hashes. The CSV endpoint can also revise historical rows. The report records the actual input digests.
+
+To re-extract the positions, add [gdev-seeds.sq](gdev-seeds.sq) as an entry under the archived Gdev tree's `performance/` directory and build it with the repository's [Gdev integration runner](../../scripts/integration/build_gdev.ts). AOT-compile the resulting Wasm using the same options as `run.py`. Invoke `squid-case-studies gdev-seeds squid <module.so> <output> benchmarks/fixtures/maxed-carrying.bin` with that Gdev fixture. The output has 118 little-endian pairs of I32 fixed-point positions. The binary SHA-256 was `665e4abbc7162704e1b6a145235fc2b3de6ca40c5511ad9fc6a657fe43c1212f`.

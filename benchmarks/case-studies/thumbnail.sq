@@ -1,0 +1,60 @@
+import * as simd from "std/simd"
+
+func read_word (input: #[U8]) -> (at: U32): U32 =>
+  return input[at].to_u32 | (input[at + 1].to_u32 << 8) | (input[at + 2].to_u32 << 16) | (input[at + 3].to_u32 << 24)
+
+// Integer-scale RGB8 box filter. Crop the incomplete bottom/right cells,
+// then round vertically and horizontally, in the reference's RGB8 pass order.
+io thumbnail (input: #[U8]): #[U8] =>
+  let width = read_word input 0
+  let height = read_word input 4
+  let factor = read_word input 8
+  if width > 16384 or height > 16384 or input.length != 12 + 3 * width * height:
+    return panic "invalid RGB8 payload"
+  let shift = case factor of
+    2 => 1
+    4 => 2
+    8 => 3
+    _ => panic "unsupported thumbnail factor"
+  let across = width >> shift
+  let down = height >> shift
+  let blocks = (across * factor * 3) / 16
+  let crop = across * factor * 3
+  let stride = width * 3
+  let half = factor / 2
+  let rounding = simd.i16_splat half
+  let zero: U8 = 0
+  let vertical: #[U8] = @array.fill crop zero
+  let result: #[U8] = @array.fill (across * down * 3) zero
+  for y in 0 .. down:
+    let start = 12 + y * factor * stride
+    for block in 0 .. blocks:
+      let pos = block * 16
+      let low = rounding
+      let high = rounding
+      for row in 0 .. factor:
+        let lanes = simd.load_u8x16 (start + row * stride + pos) input
+        low := simd.i16_add self (simd.i16_extend_low_u lanes)
+        high := simd.i16_add self (simd.i16_extend_high_u lanes)
+      let lanes = simd.u8_narrow (simd.i16_shr_u shift low) (simd.i16_shr_u shift high)
+      vertical := simd.store_u8x16 pos lanes self
+    for pos in blocks * 16 .. crop:
+      let sum = half
+      for row in 0 .. factor:
+        sum := self + input[start + row * stride + pos].to_u32
+      vertical[pos] := (sum >> shift).to_u8
+    for x in 0 .. across:
+      let begin = x * factor * 3
+      let red = half
+      let green = half
+      let blue = half
+      for col in 0 .. factor:
+        let at = begin + col * 3
+        red := self + vertical[at].to_u32
+        green := self + vertical[at + 1].to_u32
+        blue := self + vertical[at + 2].to_u32
+      let pixel = (y * across + x) * 3
+      result[pixel] := (red >> shift).to_u8
+      result[pixel + 1] := (green >> shift).to_u8
+      result[pixel + 2] := (blue >> shift).to_u8
+  return result
