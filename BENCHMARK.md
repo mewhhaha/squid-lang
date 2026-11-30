@@ -389,13 +389,13 @@ In the November 30 Node/V8 run, Squid led on four of six bounded pairs with defa
 
 ## HTTP server case study
 
-Static Web Server 2.44.0 compiled with Squid URL path handling reached 94,181 requests/s for 1 KiB files at 32 clients, versus 96,129 requests/s for upstream Rust in the repeat. Both reached about 78,900 requests/s on mixed files. The comparison exercises real HTTP/1.1 sockets and file serving, with the same Hyper and Tokio code in both builds. [Case study, source and raw results](benchmarks/http-server/README.md)
+Static Web Server 2.44.0 with Squid URL path handling reached 71,737 requests/s for 1 KiB files at 32 clients and 62,766 for mixed files. Upstream Rust reached 73,690 and 63,955. The paired throughput gap stayed within 3% across all three workloads. Both builds use the same Hyper and Tokio code. [Case study, source and raw results](benchmarks/http-server/README.md)
 
-An immutable asset snapshot indexed by Squid reached 190,754 requests/s on small files and 153,041 on mixed traffic at 32 clients. The paired rates were 1.86× and 1.53× uncached SWS. The same experiment includes cached SWS, Ferron with and without HTTP caching, and the equivalent native Rust snapshot. [Snapshot case study and measurements](benchmarks/http-server/SNAPSHOT.md)
+An immutable asset snapshot indexed by Squid reached 145,158 requests/s on small files and 130,413 on mixed traffic at 32 clients. Both workloads ran at 2.02× uncached SWS throughput in the paired comparison. Against the equivalent native Rust snapshot, Squid was 2.1% slower on small files and 2.4% faster on mixed traffic. The experiment also includes cached SWS and Ferron with and without HTTP caching. [Snapshot case study and measurements](benchmarks/http-server/SNAPSHOT.md)
 
 ## CLI case study with ripgrep
 
-A Squid SIMD literal scanner read directly into guest packets and finished 17% sooner than buffered ripgrep 16.0.0 on dense Linux source counts and 31% sooner on matching-file lists at four threads in the paired repeat. Mapped ripgrep led sparse log search. Matched Rust controls and both file input modes quantify the scan and transport cost. [Case study, reproduction and raw data](benchmarks/ripgrep/README.md)
+A Squid SIMD literal scanner read directly into guest packets and finished 23% sooner than buffered ripgrep 16.0.0 on dense Linux source counts and 34% sooner on matching-file lists at four threads. Mapped ripgrep led sparse log search. Matched Rust controls and both file input modes quantify the scan and transport cost. [Case study, reproduction and raw data](benchmarks/ripgrep/README.md)
 
 ## Regression & Boundary Suites
 

@@ -272,11 +272,11 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.
 
-An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. In the repeat, it served 1 KiB files at **94,181 requests/s** versus **96,129 requests/s** upstream, with mixed traffic at about **78,900 requests/s** in both builds. [HTTP server case study](benchmarks/http-server/README.md)
+An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. The current build ran within **3% of upstream throughput** across small and mixed files. [HTTP server case study](benchmarks/http-server/README.md)
 
-A follow-up preloaded the document root into an immutable snapshot with a Squid SIMD path index. It reached **190,754 requests/s** for 1 KiB files and **153,041 requests/s** for mixed traffic at 32 clients. The comparison includes SWS's live cache, Ferron, and an equivalent Rust snapshot. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
+A follow-up preloaded the document root into an immutable snapshot with a Squid SIMD path index. At 32 clients, it reached **145,158 requests/s** for 1 KiB files and **130,413 requests/s** for mixed traffic, about twice uncached SWS throughput and within **2.4%** of the equivalent Rust snapshot in the paired runs. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
 
-In a CLI case study, a Squid SIMD scanner with direct file reads finished 17% sooner than buffered ripgrep 16.0.0 on dense source counts and 31% sooner on file lists. Ripgrep led sparse log search, and a matched native Rust scanner used less CPU across the suite. [Ripgrep case study](benchmarks/ripgrep/README.md)
+In a CLI case study, a Squid SIMD scanner with direct file reads finished 23% sooner than buffered ripgrep 16.0.0 on dense source counts and 34% sooner on file lists. Ripgrep led sparse log search, and a matched native Rust scanner used less CPU across the suite. [Ripgrep case study](benchmarks/ripgrep/README.md)
 
 ## Getting started
 
