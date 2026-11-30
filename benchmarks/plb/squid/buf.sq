@@ -18,30 +18,62 @@ func push_text (out: own Buffer) -> (text: Text): Buffer =>
     out := push_b self (codepoint & 255)
   return out
 
-func decimal_place (value: U32): (U32, U32) =>
-  let place: U32 = 1
-  let digits: U32 = 1
-  let rest = value
+func push_u32 (out: own Buffer) -> (v: U32): Buffer =>
+  if v == 0:
+    return push_b out 48
+  let d0: U32 = 0
+  let d1: U32 = 0
+  let d2: U32 = 0
+  let d3: U32 = 0
+  let d4: U32 = 0
+  let d5: U32 = 0
+  let d6: U32 = 0
+  let d7: U32 = 0
+  let d8: U32 = 0
+  let d9: U32 = 0
+  let n: U32 = 0
+  let x = v
   for ever:
-    if rest < 10:
+    if x == 0:
       break
-    rest := self / 10
-    place := self * 10
-    digits := self + 1
-  return (place, digits)
-
-func push_decimal (out: own Buffer) -> (value: U32) -> (place: U32): Buffer =>
-  let divisor = place
+    let dig = 48 + (x % 10)
+    if n == 0:
+      d0 := dig
+    else:
+      if n == 1:
+        d1 := dig
+      else:
+        if n == 2:
+          d2 := dig
+        else:
+          if n == 3:
+            d3 := dig
+          else:
+            if n == 4:
+              d4 := dig
+            else:
+              if n == 5:
+                d5 := dig
+              else:
+                if n == 6:
+                  d6 := dig
+                else:
+                  if n == 7:
+                    d7 := dig
+                  else:
+                    if n == 8:
+                      d8 := dig
+                    else:
+                      d9 := dig
+    n := self + 1
+    x := self / 10
   for ever:
-    if divisor == 0:
+    if n == 0:
       break
-    out := push_b self (48 + (value / divisor) % 10)
-    divisor := self / 10
+    n := self - 1
+    let ch = if n == 0 then d0 else if n == 1 then d1 else if n == 2 then d2 else if n == 3 then d3 else if n == 4 then d4 else if n == 5 then d5 else if n == 6 then d6 else if n == 7 then d7 else if n == 8 then d8 else d9
+    out := push_b self ch
   return out
-
-func push_u32 (out: own Buffer) -> (value: U32): Buffer =>
-  let (place, _) = decimal_place value
-  return push_decimal out value place
 
 func push_i32 (out: own Buffer) -> (value: U32): Buffer =>
   if value >= 0x80000000:
@@ -49,12 +81,18 @@ func push_i32 (out: own Buffer) -> (value: U32): Buffer =>
     return push_u32 out (0 - value)
   return push_u32 out value
 
-func push_u32_pad (out: own Buffer) -> (value: U32) -> (width: U32): Buffer =>
-  let (place, digits) = decimal_place value
+func push_u32_pad (out: own Buffer) -> (v: U32) -> (width: U32): Buffer =>
+  let digits: U32 = 1
+  let t = v
+  for ever:
+    if t < 10:
+      break
+    t := self / 10
+    digits := self + 1
   if digits < width:
     for _ in 0 .. (width - digits):
       out := push_b self 32
-  return push_decimal out value place
+  return push_u32 out v
 
 func finish_buf (out: own Buffer): #[U32] =>
   if (out.byte_count & 3) != 0:

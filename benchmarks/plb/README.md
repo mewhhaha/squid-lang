@@ -2,6 +2,22 @@
 
 The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squid was faster on 14 of 15 non-startup Go comparisons, with a 3.33× geometric mean speedup. All 35 official fixtures and all 17 full-input output comparisons passed. The table uses best process CPU time in milliseconds. Other CPU-intensive jobs were active on this host. In the separate seven-run check, Squid led Rust on spectral norm and C on n-body. Both rankings reversed in the full run. [Raw measurements](../evidence/measurements/2026-11-28-plb-post-04/results.json)
 
+### Decimal formatter and sieve code generation
+
+The output writer keeps its named `Buffer` and extracts decimal digits with
+remainder and division by ten. The restored formatter brought `nsieve 12`
+from 60.74 to 51.42 ms of median CPU time in 12 matched rounds. The
+pre-refactor implementation took 51.50 ms. All 35 official fixtures passed,
+and the full sieve output matched the C, C++, Go and Rust references.
+
+The four-way control crosses the tuple and record buffer APIs with the two
+formatters. The powers-of-ten formatter raised CPU time for both APIs.
+The marking loop's Wasm instructions were identical before and after the
+formatter change. In the x64 output its register assignment and instruction
+placement differed, and the marking loop took about 98% of sampled CPU time.
+Use `nsieve 12` to check changes in how the backend compiles hot loops
+alongside formatting code. [Four-way comparison and confirmation](../evidence/measurements/2026-11-30-nsieve-formatting.json)
+
 ### Release baseline and focused runs
 
 Seventeen problems (**17/18** of [Programming-Language-Benchmarks (`hanabi1224/Programming-Language-Benchmarks`)](https://github.com/hanabi1224/Programming-Language-Benchmarks)) — adding pure-Squid **`regex-redux`** on `std/regex`, `U8x16` SIMD `fannkuch-redux`, and zero-rebind `knucleotide` — comparing **Squid** (`squidc-goose` `d2e92c0e` + `wtime-aot 0.1.17` `--guard-pages`, x64 native) directly against **unmodified official PLB Go (`go 1.27.4`), Rust (`rustc 1.96.0-nightly -O -C lto=fat`), C (`clang -O3 -march=native`), C++ (`clang++ -O3 -march=native`), and Node.js (`v26.13.1`, for `secp256k1`)** reference implementations on the same AMD Ryzen 7 7800X3D host.
