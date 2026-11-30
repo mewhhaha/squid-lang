@@ -17,6 +17,15 @@ TRAINING = (
     "idiomatic/expression_eval.sq",
     "goose/ports/mandelbrot.sq",
 )
+INK_TRAINING = (
+    "ui_headless.sq",
+    "typed_services.sq",
+    "working_sets.sq",
+    "word-persist.sq",
+    "volumetrics.sq",
+    "ui_controls.sq",
+    "ui_focus.sq",
+)
 
 
 def main():
@@ -24,10 +33,24 @@ def main():
     parser.add_argument("--goose", required=True)
     parser.add_argument("--stdlib", required=True)
     parser.add_argument("--output", type=Path, default=COMPILER / "build/squidc-goose-pgo")
+    parser.add_argument("--ink-root", type=Path,
+                        help="use IR profiling and include this Ink checkout's project tests")
+    parser.add_argument("--target-cpu", help="pass this -march target to Clang")
     args = parser.parse_args()
     profdata = shutil.which("llvm-profdata")
     if not profdata:
         parser.error("llvm-profdata from the Clang toolchain is required")
+    training = [(ROOT / "benchmarks" / source, []) for source in TRAINING]
+    if args.ink_root:
+        ink = args.ink_root.resolve()
+        ink_options = [
+            "--test", "--alias", f"ink/={ink / 'lib'}",
+            "--inference-budget", "20000000",
+        ]
+        training.extend((ink / "tests" / source, ink_options) for source in INK_TRAINING)
+    for source, _ in training:
+        if not source.is_file():
+            parser.error(f"missing training source {source}")
 
     # build.py writes the identity into its source tree. Keep both PGO passes
     # in a private tree so regular builds can run at the same time.
@@ -40,16 +63,30 @@ def main():
         build = [sys.executable, str(work / "build.py"), "--release",
                  "--goose", args.goose, "--stdlib", args.stdlib, "--cc", "clang",
                  "--stage-timeout", "600", "--total-timeout", "780"]
+        if args.target_cpu:
+            build.append(f"--cflag=-march={args.target_cpu}")
         trainer = work / "trainer"
-        subprocess.run([*build, "--cflag=-O0", "--cflag=-fprofile-instr-generate",
-                        "--output", trainer], check=True)
+        if args.ink_root:
+            generation = ["--cflag=-fprofile-generate", "--cflag=-fprofile-update=atomic"]
+            # Clang 23 can crash in jump threading on the compiler's profile.
+            optimization = [
+                "--cflag=-mllvm", "--cflag=-jump-threading-threshold=0",
+                "--cflag=-mllvm", "--cflag=-jump-threading-phi-threshold=0",
+            ]
+            use = "-fprofile-use"
+        else:
+            generation = ["--cflag=-O0", "--cflag=-fprofile-instr-generate"]
+            optimization = []
+            use = "-fprofile-instr-use"
+        subprocess.run([*build, *generation, "--output", trainer], check=True)
         profiles = []
-        for index, source in enumerate(TRAINING):
+        for index, (source, options) in enumerate(training):
             profile = work / f"train-{index}.profraw"
             result = subprocess.run(
-                [trainer, "build-project", ROOT / "benchmarks" / source,
+                [trainer, "build-project", source,
                  work / "training.wasm", "--std-root", ROOT / "std",
-                 "--prelude", ROOT / "std/prelude.sq", "--frontend-workers", "1"],
+                 "--prelude", ROOT / "std/prelude.sq", "--frontend-workers", "1",
+                 *options],
                 timeout=20, capture_output=True, text=True,
                 env={**os.environ, "LLVM_PROFILE_FILE": str(profile)})
             if result.returncode:
@@ -64,7 +101,7 @@ def main():
         profile_name = f"{digest}.profdata"
         merged.rename(work / profile_name)
         print(f"Training profile SHA-256 {digest}", flush=True)
-        subprocess.run([*build, f"--cflag=-fprofile-instr-use=../{profile_name}",
+        subprocess.run([*build, *optimization, f"--cflag={use}=../{profile_name}",
                         "--output", args.output.resolve()], check=True)
 
 

@@ -51,6 +51,19 @@ are declined as stale.
 - Then `build.py` has `goosew` emit C and compiles it with `clang`. It
   regenerates `src/source_identity.goose`.
 
+For a local profile-guided build, use `sh compiler-goose/build.sh --pgo`.
+The `--ink-root DIR` option adds the Ink project tests to the training
+corpus, and `--target-cpu CPU` passes a Clang architecture target to both
+builds. For example, on the Gdev benchmark's Zen 4 host:
+
+```bash
+sh compiler-goose/build.sh --pgo --ink-root ../ink --target-cpu znver4
+```
+
+The artifact is `compiler-goose/build/squidc-goose-pgo`. The [Gdev build
+measurements](../benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
+record the pinned training inputs and the end-to-end timing command.
+
 After a module, a struct or a field is added or removed, regenerate the
 adapters before building:
 

@@ -1,4 +1,4 @@
-# Fresh Gdev compile baseline
+# Fresh Gdev compile measurements
 
 The target is a median below 500 ms from opening a fresh project session
 through receiving the complete Gdev Main Wasm. The workload includes all
@@ -138,8 +138,7 @@ join and failure after partial reply publication, 25 times each.
 
 A local `-O3 -march=x86-64-v3` build reached a 540 ms median at eight
 workers in a separate sweep. The default worker policy took 597 ms in
-that sweep. These results leave 40 ms to the target in the fastest tested
-configuration and 94 ms in the paired release-flag series.
+that sweep. At this checkpoint the tuned build was 40 ms from the target.
 
 [Per-body reply timings and worker-width sweep](streamed-emission.json).
 
@@ -160,7 +159,45 @@ the recorded frame. A separate 80-module Gdev Devtools build went from
 
 [Default-width samples and Pen receipt](default-workers.json).
 
-## Remaining experiments
+## Profile-guided Zen 4 build
+
+The project-training mode uses all five standalone programs and seven
+Ink test projects. Gdev Main is held out from training. The first
+prototype took 483 ms median over 11 fresh width-seven builds, with the
+same Wasm as the checked release-flag build.
+
+Rebuilding through the documented command reproduced the target. Nine
+interleaved runs at seven workers took **471 ms** median, compared with
+**786 ms** for Squid 0.7.0. Eleven independent runs took **484 ms** median.
+Seven more runs with the tuned compiler's default worker count took
+**496 ms** median. The paired measurement cut elapsed time by 40%.
+Every run compiled all 326 modules with zero cached modules. Every tuned
+run produced the same 8,101,642-byte Wasm as the checked branch.
+The tuned compiler passed 111 Wasm fixtures, 206 uniqueness references,
+and 1,346 guest and host tests. The measured artifact preserved the ABI
+and rendered the golden Gdev frame in Pen.
+
+The reproduction uses Clang 23.1.5 and goosew v2026.4-12. Point
+`pinned` at sibling archives of Gdev
+`968dc5dfb6c2381cffccf2fb6413fb559f8a790e` and Ink
+`bf7c4caae6f9333a797c4419e8a94f5cad737893`, in `gdev` and `ink`
+directories. Use the standard library from this Squid checkout.
+
+```bash
+sh compiler-goose/build.sh --pgo --ink-root "$pinned/ink" --target-cpu znver4
+deno run --no-prompt --allow-read --allow-write --allow-run --allow-env \
+  scripts/integration/build_gdev.ts "$results" \
+  --gdev-root "$pinned/gdev" --std-root std \
+  --compiler compiler-goose/build/squidc-goose-pgo \
+  --timeout-ms 30000 --frontend-workers 7
+```
+
+Each run reports `totalCompileMs` through receipt of complete Wasm. Check
+that it reports 326 fresh modules and zero cached modules.
+
+[Independent timings, hashes, and integration receipt](profile-guided.json).
+
+## Evidence for further improvements
 
 Measure checker and emitter widths independently now that both
 coordinators overlap work. Probe repeated type relocation in the checker.
