@@ -109,8 +109,10 @@ The key scan and marked-value scan still read the stored records.
 Medium CPU time fell from 42.10 to 31.31 ms versus 38.41 ms for Goose.
 The median paired reduction was 26.3%, with 14 of 14 pairs faster.
 A separate witness compared every key, value and index around the
-64-record and 97-value boundaries, including the empty input.
-[Medium samples](push-confirm.json) · [Small samples](push-small.json) · [Record and index witness](push-witness.json).
+64-record and 97-value boundaries, including the empty input. The 64-million
+record case matched Goose with a 384 MiB stack.
+[Medium samples](push-confirm.json) · [Small samples](push-small.json) ·
+[Record and index witness](push-witness.json) · [Large output witness](push-large-witness.json).
 
 ### Words and LRU
 
@@ -169,3 +171,31 @@ separate searches. The table uses the same-session variant comparison.
 [Small graph](graph-small.json) · [Large graph](graph-large.json) ·
 [Calc samples](calc-confirm.json) · [Small calc](calc-small.json) ·
 [Large calc](calc-large.json) · [Source, AST and error witness](calc-witness.json).
+
+### Final medium confirmation
+
+The complete comparison uses benchmark source checkpoint `32cec667`
+and the preceding PR checkpoint `8f3a2e08` as baseline. Each round rotates
+the two Squid builds, the same pinned Goose executable and a duplicate
+of the baseline binary. The second run reverses workload order. The
+inputs, outputs and executable hashes match between both runs.
+
+| Run | Rounds per workload | Prior PR / Goose | Final / Goose | Paired savings vs prior PR | Ahead of Goose |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU 5 | 16 | 0.798× | **0.751×** | 5.9% | 16/16 |
+| CPU 6 | 16 | 0.798× | **0.748×** | 6.2% | 16/16 |
+
+Both the ratio of medians and the median of same-round CPU ratios put every
+workload ahead. The overall duplicate-binary ratios were 1.001× and 1.002×.
+Eleven native binaries match the prior PR byte-for-byte.
+
+[CPU 5 raw samples, outputs and hashes](remaining-suite-cpu5.json) · [CPU 6 raw samples, outputs and hashes](remaining-suite-cpu6.json).
+
+Rebuild the named medium inputs from the two source checkpoints with the
+pinned compiler and AOT identities in the samples. Use the runner and
+reference build commands linked below. Run one warmup, then 16 rounds
+of baseline, candidate, Goose and the baseline again on the stated core.
+Rotate order each round and reverse it after each complete rotation. Check
+the whole output packet on every run. The Goose variant is the streaming
+implementation for `respond`. The other workloads each use their one
+listed Goose reference. [Suite build and comparison commands](../2026-11-29-goose-suite/README.md#reproduce-the-comparison).
