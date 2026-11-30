@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid led both CSV references on 200,000 NYC 311 rows. It built the same Git pack index as Git and Gitoxide and finished close to Gitoxide, with higher memory use. Bevy ECS led the game-state replay and Rust's SIMD resizer led the thumbnail pipeline.
+Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows and leads Bevy on the larger ECS replay. Bevy leads the small replay. Gitoxide leads pack indexing, and native SIMD Rust leads batch thumbnails.
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. The [replay](#replay-follow-up) and [thumbnail pipeline](#thumbnail-follow-up) have measured follow-ups.
+The table records the initial implementations. See the [CSV](#csv-follow-up), [replay](#replay-with-live-ranges), and [thumbnail](#thumbnail-follow-up) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -21,7 +21,18 @@ The source is a three-column projection of 2024 NYC 311 records, ordered by uniq
 
 At 200,000 rows, Squid used **11.42 ms CPU** against **12.28 ms** for matched Rust and **41.14 ms** for qsv. Its peak RSS was **18.69 MiB**, compared with **9.97 MiB** and **95.54 MiB**, respectively. The 20,000-row CPU figures for the matched arms were within 0.08 ms. Their ordering by wall time varied between runs at that size.
 
-A small source improvement could compare unescaped borrowed spans directly and use scratch only for fields that contain escapes. A larger streaming design could keep the dictionary across calls and feed bounded chunks into one invocation or reusable guest state. That would address the file-sized input copy and add explicit handling for records that cross chunk boundaries. These are unmeasured opportunities.
+### CSV follow-up
+
+The parser hashes and compares unescaped field spans in the input and copies keys when it inserts a group. Fields with doubled quotes use reusable normalization scratch. The host can read a regular file directly into a checked guest packet and decode counts from a scoped borrow. The streaming input path remains available for nonseekable files.
+
+| Rows | Squid wall | Matched Rust wall | qsv wall |
+| --- | ---: | ---: | ---: |
+| 20,000 | **1.62 ms** | 1.79 ms | 17.54 ms |
+| 200,000 | **8.47 ms** | 12.33 ms | 39.86 ms |
+
+The 13-run suite reproduced the original group counts and all other workload hashes. In 37 separate paired runs, the 20,000-row CPU time fell from 1.69 ms to 1.51 ms. The 200,000-row CPU time fell from 9.88 ms to 8.31 ms, and peak RSS fell from 18.71 MiB to 11.93 MiB. An escape-heavy input also improved from 2.67 ms to 2.54 ms CPU. Matched Rust led that stress input at 2.26 ms CPU. [Samples, hashes, and the escape-heavy input recipe](csv-followup.json).
+
+Processing bounded input chunks could reduce the remaining peak memory further. That would require carrying parser and dictionary state across chunk boundaries, including fields that cross a boundary.
 
 ## Deterministic game-state replay
 
@@ -97,6 +108,6 @@ python3 benchmarks/case-studies/run.py \
 
 Pass `--pack /path/to/pack-48ed23befd901373895196be60995aa37e10ea9a.pack` for the recorded pack. With the option omitted, the runner uses Git to prepare a new pack from the pinned Pen revision `630f25b61dd3137be6329be28387940ffe1637e8`. A new input can change timings and output hashes. The CSV endpoint can also revise historical rows. The report records the actual input digests.
 
-For the compiler specialization measurements, run `sh compiler-goose/build.sh` and substitute `compiler-goose/build/squidc-goose` for `bin/squidc` in a copy of the release toolchain. Keep the same standard library, AOT backend, and workload inputs.
+The runner uses the repository's `std/` for the case study sources. Supply `--std-root` to choose another compatible standard library. For the compiler specialization measurements, run `sh compiler-goose/build.sh` and substitute `compiler-goose/build/squidc-goose` for `bin/squidc` in a copy of the release toolchain. Keep the same standard library, AOT backend, and workload inputs.
 
 To re-extract the positions, add [gdev-seeds.sq](gdev-seeds.sq) as an entry under the archived Gdev tree's `performance/` directory and build it with the repository's [Gdev integration runner](../../scripts/integration/build_gdev.ts). AOT-compile the resulting Wasm using the same options as `run.py`. Invoke `squid-case-studies gdev-seeds squid <module.so> <output> benchmarks/fixtures/maxed-carrying.bin` with that Gdev fixture. The output has 118 little-endian pairs of I32 fixed-point positions. The binary SHA-256 was `665e4abbc7162704e1b6a145235fc2b3de6ca40c5511ad9fc6a657fe43c1212f`.

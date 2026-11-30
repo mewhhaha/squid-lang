@@ -1,34 +1,38 @@
 import * as bytes from "std/bytes"
 import * as map from "std/map"
 
-type Field = { start: U32, end: U32, next: U32, separator: U8, quoted: Bool }
+type Field = { start: U32, end: U32, next: U32, separator: U8, escaped: Bool }
 type Group = { start: U32, split: U32, end: U32, count: U32, next: U32 }
+// The borough occupies first..split and the complaint occupies next..end.
+type Key = { first: U32, split: U32, next: U32, end: U32 }
 
-func after_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (separator_at: U32) -> (quoted: Bool): Field =>
+func after_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (separator_at: U32) -> (escaped: Bool): Field =>
   if separator_at == input.length:
-    return {start, end, next: separator_at, separator: 10, quoted}
+    return {start, end, next: separator_at, separator: 10, escaped}
   let separator = input[separator_at]
   if separator == 44 or separator == 10:
-    return {start, end, next: separator_at + 1, separator, quoted}
+    return {start, end, next: separator_at + 1, separator, escaped}
   if separator == 13 and separator_at + 1 < input.length and input[separator_at + 1] == 10:
-    return {start, end, next: separator_at + 2, separator: 10, quoted}
+    return {start, end, next: separator_at + 2, separator: 10, escaped}
   return panic "invalid CSV separator"
 
 func field (input: #[U8]) -> (at: U32): Field =>
   if at < input.length and input[at] == 34:
     let start = at + 1
     let scan = start
+    let escaped = false
     for ever:
       let $Some end = bytes.index_of_byte 34 scan input else:
         return panic "unterminated quoted CSV field"
       if end + 1 >= input.length or input[end + 1] != 34:
-        return after_field input start end (end + 1) true
+        return after_field input start end (end + 1) escaped
       scan := end + 2
+      escaped := true
   let end = bytes.next_delimiter 44 10 13 at input
   return after_field input at end end false
 
 func key_into (input: #[U8]) -> (span: Field) -> (key: own #[U8]) =>
-  if not span.quoted:
+  if not span.escaped:
     return Array.extend_view key (&input[span.start..span.end])
   let start = span.start
   for ever:
@@ -43,13 +47,55 @@ func key_into (input: #[U8]) -> (span: Field) -> (key: own #[U8]) =>
 func is_nypd (input: #[U8]) -> (span: Field): Bool =>
   return span.end - span.start == 4 and input[span.start] == 78 and input[span.start + 1] == 89 and input[span.start + 2] == 80 and input[span.start + 3] == 68
 
-func matches (keys: #[U8]) -> (group: Group) -> (key: #[U8]) -> (split: U32): Bool =>
-  if group.split - group.start != split or group.end - group.start != key.length:
+// Continue FNV-1a across the gap between two borrowed fields.
+func hash_more (input: #[U8]) -> (first: U32) -> (end: U32) -> (before: U32): U32 =>
+  let hash = before
+  for i in first .. end:
+    hash := (self ^ input[i].to_u32) * 16777619
+  return hash
+
+func matches (keys: #[U8]) -> (group: Group) -> (input: #[U8]) -> (key: Key): Bool =>
+  if group.split - group.start != key.split - key.first or group.end - group.split != key.end - key.next:
     return false
-  for i in 0 .. key.length:
-    if keys[group.start + i] != key[i]:
-      return false
-  return true
+  if key.split == key.next:
+    return bytes.equal_spans keys group.start input key.first (key.end - key.first)
+  return bytes.equal_spans keys group.start input key.first (key.split - key.first) and
+    bytes.equal_spans keys group.split input key.next (key.end - key.next)
+
+func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
+  let split = key.split - key.first
+  let fingerprint = if key.split == key.next then map.hash_bytes_range input key.first key.end else
+    hash_more input key.next key.end (map.hash_bytes_range input key.first key.split)
+  let hash = fingerprint ^ split
+  let head = Maybe.unwrap_or 0 (map.u32_get hash heads)
+  let link = head
+  for ever:
+    if link == 0:
+      break
+    let group = groups[link - 1]
+    if matches keys group input key:
+      break
+    link := group.next
+  if link == 0:
+    let position = keys.length
+    if key.split == key.next:
+      keys := Array.extend_view self (&input[key.first..key.end])
+    else:
+      keys := Array.extend_view self (&input[key.first..key.split])
+      keys := Array.extend_view self (&input[key.next..key.end])
+    @storage.push groups {start: position, split: position + split, end: keys.length, count: 1, next: head}
+    heads := map.u32_insert hash groups.length self
+  else:
+    groups[link - 1].count := self + 1
+  return (keys, groups, heads)
+
+func count_escaped_key (input: #[U8]) -> (borough: Field) -> (complaint: Field) -> (scratch: own #[U8]) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
+  @storage.truncate scratch 0
+  scratch := key_into input borough self
+  let split = scratch.length
+  scratch := key_into input complaint self
+  let (keys, groups, heads) = count_key scratch {first: 0, split, next: split, end: scratch.length} keys groups heads
+  return (scratch, keys, groups, heads)
 
 func word (value: U32) -> (out: own #[U8]) =>
   for shift in 0 .. 4:
@@ -87,27 +133,17 @@ io counts (input: #[U8]): #[U8] =>
     at := complaint.next
     if not (is_nypd input agency) or borough.start == borough.end or complaint.start == complaint.end:
       continue
-    @storage.truncate scratch 0
-    scratch := key_into input borough self
-    let split = scratch.length
-    scratch := key_into input complaint self
-    let hash = (map.hash_bytes scratch) ^ split
-    let head = Maybe.unwrap_or 0 (map.u32_get hash heads)
-    let link = head
-    for ever:
-      if link == 0:
-        break
-      let g = groups[link - 1]
-      if matches keys g scratch split:
-        break
-      link := g.next
-    if link == 0:
-      let position = keys.length
-      keys := Array.extend_view self (&scratch[0..scratch.length])
-      @storage.push groups {start: position, split: position + split, end: keys.length, count: 1, next: head}
-      heads := map.u32_insert hash groups.length self
+    if borough.escaped or complaint.escaped:
+      let (next_scratch, next_keys, next_groups, next_heads) = count_escaped_key input borough complaint scratch keys groups heads
+      scratch := next_scratch
+      keys := next_keys
+      groups := next_groups
+      heads := next_heads
     else:
-      groups[link - 1].count := self + 1
+      let (next_keys, next_groups, next_heads) = count_key input {first: borough.start, split: borough.end, next: complaint.start, end: complaint.end} keys groups heads
+      keys := next_keys
+      groups := next_groups
+      heads := next_heads
   let out: #[U8] = @storage.with_capacity (keys.length + 12 * groups.length)
   for group in groups:
     out := word (group.split - group.start) self

@@ -38,6 +38,23 @@ func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes): B
       return false
   return true
 
+// Compare equal-length intervals in two byte arrays without copying either.
+// An interval outside its array does not match.
+func equal_spans (left: Bytes) -> (left_start: U32) -> (right: Bytes) -> (right_start: U32) -> (length: U32): Bool =>
+  if left_start > left.length or length > left.length - left_start or right_start > right.length or length > right.length - right_start:
+    return false
+  let offset = 0
+  for 0 .. (length >> 4):
+    let a = simd.load_u8x16 (left_start + offset) left
+    let b = simd.load_u8x16 (right_start + offset) right
+    if simd.u8_bitmask (simd.u8_eq a b) != 65535:
+      return false
+    offset := self + 16
+  for i in offset .. length:
+    if left[left_start + i] != right[right_start + i]:
+      return false
+  return true
+
 // Each set bit identifies one matching byte. The first byte is bit zero.
 func match_mask16 (needle: U8) -> (start: U32) -> (buf: Bytes): U32 =>
   return simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 start buf) (simd.u8_splat needle))

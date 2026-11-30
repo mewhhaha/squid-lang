@@ -26,6 +26,14 @@ private func bytes_checks (): Unit ! { test.Test } =>
   use test.eq "delimiter after a split UTF-8 scalar" 21 (bytes.next_delimiter ' ' '(' ')' 15 delimited)
   use test.eq "no delimiter in the tail" delimited.length (bytes.next_delimiter ' ' '(' ')' 22 delimited)
 
+  let shifted = b".0123456789abcdefXY!"
+  use test.holds "equal spans cover a vector and a tail" (bytes.equal_spans haystack 0 shifted 1 18)
+  use test.holds "span comparison sees a tail mismatch" (not (bytes.equal_spans haystack 0 shifted 1 19))
+  use test.holds "span comparison sees a vector mismatch" (not (bytes.equal_spans haystack 0 shifted 0 16))
+  use test.holds "empty spans at the ends match" (bytes.equal_spans haystack haystack.length shifted shifted.length 0)
+  use test.holds "span outside the right buffer fails" (not (bytes.equal_spans haystack 0 shifted 1 20))
+  use test.holds "wrapping span outside the left buffer fails" (not (bytes.equal_spans haystack 0xffffffff shifted 0 2))
+
   // Integer and F64 formatting + parsing
   let b = bytes.builder ()
   b := bytes.append_i32 (-42) self

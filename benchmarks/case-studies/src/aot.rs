@@ -74,24 +74,18 @@ impl Guest {
         Ok(unsafe { std::slice::from_raw_parts_mut(memory.add(offset), length) })
     }
 
-    fn input(&mut self, words: u32, parts: &[&[u8]]) -> Result<u64> {
-        let length = parts
-            .iter()
-            .try_fold(4usize, |total, part| total.checked_add(part.len()))
+    fn input(&mut self, words: u32, length: usize) -> Result<(u64, &mut [u8])> {
+        let packet_size = length
+            .checked_add(4)
             .and_then(|length| length.checked_next_multiple_of(4))
             .context("input size overflow")?;
         // A variable-size result can advance the transport arena. Start each
-        // independent call with a fresh arena after copying the previous output.
+        // independent call with a fresh arena after consuming the previous output.
         self.call("squid:reset", 0)?;
-        let offset = self.call("squid:allocate", length as u64)? as usize;
-        let packet = self.range(offset, length)?;
+        let offset = self.call("squid:allocate", packet_size as u64)?;
+        let packet = self.range(offset as usize, packet_size)?;
         packet[..4].copy_from_slice(&words.to_le_bytes());
-        let mut at = 4;
-        for part in parts {
-            packet[at..at + part.len()].copy_from_slice(part);
-            at += part.len();
-        }
-        Ok(offset as u64)
+        Ok((offset, &mut packet[4..4 + length]))
     }
 
     fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
@@ -111,13 +105,47 @@ impl Guest {
         parts: &[&[u8]],
         consume: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
-        let input_size = parts.iter().map(|p| p.len()).sum::<usize>();
+        let input_size = parts
+            .iter()
+            .try_fold(0usize, |total, part| total.checked_add(part.len()))
+            .context("input size overflow")?;
         ensure!(
-            input_size.is_multiple_of(item_bytes),
+            item_bytes != 0 && input_size.is_multiple_of(item_bytes),
             "input has a partial lane"
         );
-        let pointer = self.input((input_size / item_bytes).try_into()?, parts)?;
+        self.with_array_input(
+            export,
+            item_bytes,
+            input_size / item_bytes,
+            |packet| {
+                let mut at = 0;
+                for part in parts {
+                    packet[at..at + part.len()].copy_from_slice(part);
+                    at += part.len();
+                }
+                Ok(())
+            },
+            consume,
+        )
+    }
+
+    // Let a producer fill the packet's payload before the guest runs.
+    pub fn with_array_input<T>(
+        &mut self,
+        export: &str,
+        item_bytes: usize,
+        count: usize,
+        fill: impl FnOnce(&mut [u8]) -> Result<()>,
+        consume: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
+        ensure!(item_bytes != 0, "input lane size must be positive");
+        let length = count
+            .checked_mul(item_bytes)
+            .context("input size overflow")?;
+        let (pointer, packet) = self.input(count.try_into()?, length)?;
+        let filled = fill(packet);
         let result = (|| {
+            filled?;
             let result = self.call(export, pointer)? as usize;
             let count = u32::from_le_bytes(self.range(result, 4)?.try_into().unwrap()) as usize;
             let length = count

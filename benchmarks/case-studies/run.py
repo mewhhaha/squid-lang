@@ -115,7 +115,7 @@ def prepare(args):
 def build(args):
     compiler = args.toolchain / "bin/squidc"
     aot = args.toolchain / "bin/wtime-aot"
-    std = args.toolchain / "std"
+    std = args.std_root
     ink = args.work / f"ink-{INK}"
     if not (ink / "lib/ecs.sq").is_file():
         ink.mkdir(exist_ok=True)
@@ -286,6 +286,7 @@ def measure(args, pack, binary, modules, timer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--std-root", type=Path, default=ROOT / "std")
     parser.add_argument("--qsv", type=Path, required=True)
     parser.add_argument("--gix", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
@@ -296,7 +297,7 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    for name in ("toolchain", "qsv", "gix", "work", "pack", "output"):
+    for name in ("toolchain", "std_root", "qsv", "gix", "work", "pack", "output"):
         path = getattr(args, name)
         if path is not None:
             setattr(args, name, path.resolve())
