@@ -432,16 +432,15 @@ def build_summary_overview(data: dict, size: str) -> str:
         ("Peak RSS ratio (Squid / Idiomatic C++)", 44, 1, C_SQUID, "#94a3b8"),
         ("CPU runtime ratio (Squid / Idiomatic C++)", 494, 0, C_SQUID, "#d97706"),
     ]
-    # Use log2 scale centered on 1.0× (range 0.125× .. 8.0× -> -3 .. +3)
-    log_min, log_max = -3.0, 3.0
+    # Leave room for ratios below one eighth on the log2 scale.
+    log_min, log_max = -4.0, 3.0
     for ptitle, px, idx_col, win_col, lose_col in panel_specs:
         els.append(text(px, by_card + 48, ptitle, size=11.0, weight="600", fill=TEXT_SUB))
         track_x = px + 76
         track_w = 304.0
         zero_x = track_x + ((0.0 - log_min) / (log_max - log_min)) * track_w
 
-        # Reference grid ticks: 0.25x, 0.5x, 1x, 2x, 4x
-        for tick_v, tick_lbl in [(0.25, "0.25×"), (0.5, "0.5×"), (1.0, "1.0×"), (2.0, "2×"), (4.0, "4×")]:
+        for tick_v, tick_lbl in [(0.125, "0.125×"), (0.25, "0.25×"), (0.5, "0.5×"), (1.0, "1.0×"), (2.0, "2×"), (4.0, "4×")]:
             tx = track_x + ((math.log2(tick_v) - log_min) / (log_max - log_min)) * track_w
             stroke = "#64748b" if tick_v == 1.0 else "#e2e8f0"
             sw = "1.4" if tick_v == 1.0 else "1"
@@ -458,9 +457,13 @@ def build_summary_overview(data: dict, size: str) -> str:
             bx_s = min(zero_x, vx)
             bw = max(2.5, abs(vx - zero_x))
             col = win_col if val <= 1.0 else lose_col
+            if val <= 1.0:
+                bx_s = zero_x - bw
             els.append(f'  <rect x="{bx_s:.1f}" y="{ry + 1.5:.1f}" width="{bw:.1f}" height="12.5" rx="2.5" fill="{col}"/>')
             lbl_s = f"{val:.2f}×" if val < 10 else f"{val:.1f}×"
-            if val <= 1.0:
+            if val <= 1.0 and bx_s < track_x + 32:
+                els.append(text(bx_s + 5, ry + 11.2, lbl_s, size=9.5, weight="600", fill="#fff"))
+            elif val <= 1.0:
                 els.append(text(bx_s - 4, ry + 11.2, lbl_s, size=9.5, weight="600", fill=win_col, anchor="end"))
             else:
                 els.append(text(bx_s + bw + 4, ry + 11.2, lbl_s, size=9.5, weight="500", fill=TEXT_SUB, anchor="start"))

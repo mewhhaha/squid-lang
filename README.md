@@ -18,7 +18,7 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Squid benchmark results. Across 16 benchmarks, Squid takes 1.07× the runtime and uses 0.87× the peak memory of expert C++. On 17/18 PLB problems (15 Go comparisons) it is 3.33× faster than Go. A cold native build takes 28 ms, 8.2× faster than clang++.](benchmarks/readme-overview.svg)
+![Squid 0.7.0 benchmark results. Across the 16 medium Suite 1 workloads, Squid takes 0.76× Goose CPU time and 0.68× expert C++ CPU time, uses 0.68× expert C++ peak memory, and builds to native code in 31 ms.](benchmarks/readme-overview.svg)
 
 <sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot 0.1.17</code> AOT-compiled Wasm · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
 
@@ -227,17 +227,16 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-Squid beat Goose on all 16 **medium** Suite 1 workloads in two full runs on the same Ryzen 7 7800X3D. Equal-weight geometric mean CPU time was 0.751× and 0.748× Goose. The updated runner matches every Goose output across all 48 cases. `graph` and `blur` lead every native reference at all three sizes in two runs. [Results by input size](BENCHMARK.md#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c).
+With the **Squid 0.7.0 bundled AOT**, Squid led 13 of 16 medium Suite 1 workloads and beat Goose on 15 of 16. Across all 16, it used **0.76× Goose CPU time** and **0.68× expert C++ CPU time** by geometric mean. All 48 cases across the three input sizes matched Goose's output. [Release benchmark data](BENCHMARK.md#squid-070-bundle-comparison).
 
-<sub>November 29 reference chart · AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · <code>squidc</code> → <code>wtime-aot 0.1.17</code> at <code>9133131</code> · single-process CPU time, exact peak RSS and bit-exact outputs.</sub>
+<sub>AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · bundled <code>wtime-aot 0.1.17</code> · median child CPU time across eight rotated rounds, exact peak RSS and bit-exact outputs.</sub>
 
-<img src="benchmarks/evidence/measurements/2026-11-29-goose-suite/summary_overview.svg" width="100%" alt="16-benchmark suite runtime, peak memory, and compile speed overview comparing Squid, Goose, Rust, and C++">
+<img src="benchmarks/evidence/measurements/2026-11-30-squid-0.7/summary_overview.svg" width="100%" alt="Squid 0.7.0 Suite 1 runtime, peak memory, and cold build comparison with Goose, Rust, and C++">
+
+In a separate paired sweep with development wtime `52f073e`, `graph` and `blur` led every reference at all three sizes. With the bundled AOT, medium `blur` took 19.72 ms versus Goose's 18.61 ms. [Graph and blur paired measurements](benchmarks/evidence/measurements/2026-11-30-graph-blur/README.md).
 
 | Reference workload | Squid | Comparison | Result |
 |---|---:|---:|---|
-| `particles` (16-suite) | 102.6 ms | Expert C++ 214.7 ms | Fastest measured |
-| `sum` (16-suite) | 50.9 ms | Expert C++ 55.8 ms | Fastest measured |
-| `bintrees` (16-suite) | 110.4 ms | Expert C++ 126.0 ms | Goose leads |
 | Ink ECS vs Bevy 0.20.1 | 0.230 ms direct · 0.295 ms query | Bevy native 1.246 ms | **5.42× direct · 4.22× query (wins 4/5)** |
 | PLB `binarytrees` | 238.3 ms | Go 2.29 s · Rust 2.70 s | Fastest measured |
 | PLB `fannkuch-redux` | 1.05 s | C++ 1.03 s · Go 1.62 s · Rust 1.95 s | C++ leads |
@@ -247,26 +246,24 @@ Squid beat Goose on all 16 **medium** Suite 1 workloads in two full runs on the 
 | PLB `merkletrees` | 647.5 ms | Rust 1.27 s · Go 1.60 s | Fastest measured |
 | `#[T]` / `%[T]` / `~[T]` | 241.2 µs sequence indexing · 1.03 ms packed field scan | Rust `Vec` 334.0 µs · Rust manual SoA 5.03 ms | Fastest collection on 12/12 workloads |
 
-In the November 29 Suite 1 comparison with C++ and Rust, Squid took 1.028× expert C++ time and Goose took 0.873×. Squid led on `sum`, `strlist`, `interp`, and `particles`. [November 29 Suite 1 measurements](benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
-
 In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus Go’s 19.01 ms and `nbody` in 122.95 ms versus C++’s 133.30 ms. The earlier full run and this follow-up together put Squid ahead of Go on 15/15 non-startup workloads. [PLB measurements](benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json).
 
 | Iteration speed | Time |
 |---|---:|
-| 16-suite cold build to native (geomean) | **27.5 ms** (8.2× faster than `clang++ -O2`) |
+| 16-suite cold build to native (geomean) | **31.1 ms** (6.6× faster than `clang++ -O2`) |
 | 69k-LOC 3D game, cold build (325 modules) | **~1.1–1.5 s** |
 | Single-file structural incremental edit | **32–53 ms** (10–16× faster than fresh) |
 | No-op / comment edit | **~21 ms** |
 | 1M-LOC synthetic scaling | **~0.50 s** (~2.0M LOC/s) |
 
 <details>
-<summary>PLB runtime chart (17/18 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
+<summary>November 28 PLB runtime chart (17/18 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
 
 <img src="benchmarks/evidence/measurements/2026-11-28-plb-post-04/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 17 problems for Squid, Go, Rust, C, C++, and Node.js">
 </details>
 
 <details>
-<summary>Collection families chart (Squid <code>#[T]</code> / <code>%[T]</code> / <code>~[T]</code> vs C++20, Rust &amp; <code>imbl::Vector</code>)</summary>
+<summary>November 28 collection families chart (Squid <code>#[T]</code> / <code>%[T]</code> / <code>~[T]</code> vs C++20, Rust &amp; <code>imbl::Vector</code>)</summary>
 
 <img src="benchmarks/evidence/measurements/2026-11-28-collections-deque/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
 </details>

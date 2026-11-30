@@ -17,9 +17,18 @@ Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, L
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
 
+### Squid 0.7.0 bundle comparison
+
+Using the bundled `wtime-aot v0.1.17`, Squid had the lowest median CPU time
+on 13 of 16 medium workloads. Squid's geometric mean was 0.762× Goose CPU
+time and 0.679× expert C++ CPU time. Expert C++ used 1.00× peak RSS and
+Squid used 0.680× on that scale. Squid built to native code in 31.1 ms
+by geometric mean. Rust led `scene` and `calc`, and Goose led `blur`.
+All 48 Suite 1 outputs matched Goose. [Release toolchain, chart and raw samples](benchmarks/evidence/measurements/2026-11-30-squid-0.7/README.md).
+
 ### Graph and blur with the existing storage expressions
 
-Squid leads every Suite 1 Goose, C++, and Rust reference at all three
+With development wtime `52f073e`, Squid leads every Suite 1 Goose, C++, and Rust reference at all three
 sizes in two rotated runs. Goose was the fastest reference in every
 case. Each cell gives median CPU milliseconds for Squid and Goose.
 
@@ -213,7 +222,7 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 ## Suite 5: Compiler Cold Build, Incremental Edit & Scaling
 
 - **6-kernel benchmark app (`squid_kernels.sq`):** `18.2 ms` cold `squidc-goose` (+ `5.7 ms` `wtime-aot`, `20.9 KiB` `.wasm`) vs `95.5 ms` `rustc -O3 wasm32` (**`5.2×` faster**, **`70×` smaller** than `1,468 KiB` `.wasm`) and `86.5 ms` `rustc -O3` native rlib.
-- **16-benchmark Goose suite:** `27.5 ms` geomean cold build (`18.6 ms` `squidc-goose` + `8.9 ms` `wtime-aot`, `5.6–17.4 KiB` `.wasm`) vs `87.9 ms` `rustc -O` (`3.2×`), `123.7 ms` `goose + clang -O2` (`4.5×`), and `225.9 ms` `clang++ -O2` (`8.2×`).
+- **16-benchmark Goose suite:** `31.1 ms` geomean cold build through native AOT with Squid 0.7.0, versus `70.4 ms` for `rustc -O`, `110.9 ms` for `goose + clang -O2`, and `205.7 ms` for `clang++ -O2`. [Release build samples](benchmarks/evidence/measurements/2026-11-30-squid-0.7/results.json).
 - **Anonymous internal 3D game project:** ~**69k LOC** of Squid across **263** source modules + **62** shader/data asset modules (**325 modules / 3,907 functions / `8.17 MB` `.wasm`**) — **~1.1–1.5 s** full cold build, **`32–53 ms`** Track 5 structural incremental edits (`10–16×` faster than fresh, `3.9–11.2 ms` backend replay, `6/6` bit-exact fresh parity), **`20.7 ms`** no-op/comment edit.
 - **Synthetic 1M LOC scaling:** **~0.50 s** (**~2.0M LOC/s**).
 

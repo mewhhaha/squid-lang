@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach assets to (e.g. v0.6.0)"
+        description: "Release tag to build and attach assets to (e.g. v0.7.0)"
         required: true
         type: string
       prerelease:
@@ -403,10 +403,11 @@ jobs:
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Changes since 0.5.0
-          - `std/bytes.write_byte_at` writes a byte into an existing buffer and returns the next cursor position. `std/bytes.append_u32` emits groups of two decimal digits directly into the output builder.
-          - Suite 1 adds matched hash and probe controls, compacts graph visitation state, reuses a serializer buffer, and reduces repeated parser work. [Benchmark measurements](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-11-29-goose-native-followup/README.md).
-          - The source archive includes experimental patches and reproducible measurements for a packed LRU table, evaluation during AST construction, and recursive x64 code generation. The packed LRU and AST prototypes reduced the geometric mean of paired CPU times by 4.20% across the 16 medium workloads in their comparison. The binaries use the pinned `wtime __WTIME__` toolchain. [Prototype results and qualification](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md).
+          ### Changes since 0.6.0
+          - `std/bytes.index_of_byte` scans 16 bytes at a time. `next_delimiter` finds the first of three delimiters, and `match_mask16` and `first_mask_bit` expose the byte mask operations.
+          - Suite 1 completes all 48 cases at their original input sizes. The large profile sets explicit storage budgets where needed. [Storage settings and validation](https://github.com/mewhhaha/squid-lang/blob/v__VER__/BENCHMARK.md#full-run-after-the-storage-fixes).
+          - With bundled `wtime-aot __WTIME__`, Squid had the lowest median CPU time on 13 of 16 medium Suite 1 workloads. It used 0.76× Goose CPU time and 0.68× expert C++ CPU time by geometric mean. [Release benchmarks](https://github.com/mewhhaha/squid-lang/blob/v__VER__/BENCHMARK.md#squid-070-bundle-comparison).
+          - Graph streams adjacency in vertex order within each BFS level. Blur applies all 16 rounded passes per tile. In two paired runs with wtime revision `52f073e`, both led the pinned Goose, C++, and Rust references at every published size. [Timings and correctness checks](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-11-30-graph-blur/README.md).
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
