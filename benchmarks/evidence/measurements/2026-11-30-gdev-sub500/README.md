@@ -104,18 +104,31 @@ compiler uses the release build flags.
 
 [Core transfer, emitter scheduling, and native build samples](parallel-stages.json).
 
+## Ordering emission and checking specialization on workers
+
+Workers can now run the array-descriptor eligibility analysis using their
+private type tables. The parent still registers all specialized functions.
+When an earlier body registers a specialization during a wave, the parent
+emits that specialization itself. The pool also starts longer functions
+first while committing their results in original queue order.
+
+The combined change took 583 ms median across seven pinned builds at
+width six, down from 640 ms. A separate profiled series measured about
+196 ms for the backend, 292 ms for checking including overlapping
+collection, 52 ms for loading, and 15 ms for assets. These changes
+altered body bytes. The Wasm imports, exports, memory, and ABI metadata
+matched. The compiler gate passed, and Pen compiled Gdev and rendered
+the golden frame.
+
+[Emitter timing, ABI comparison, and Pen receipt](ordered-emitter.json).
+
 ## Experiments
 
-The first measurement separates initial serial emission, worker wait,
-parent replay, and re-emission after a worker result is rejected. That
-will show whether reducing speculation can reclaim a meaningful part
-of the 289 ms gap. The same build should measure copies in the largest
-checker reply fields before changing transport.
-
-A data-backed initializer for fixed scalar literals is a small code-size
-experiment. Validate local and owned arrays, repeat invocation, traps,
-and the actual Gdev artifact. Target the measured initializer cohort
-before generalizing.
+The next emitter experiment overlaps ordered commit with body generation.
+The parent currently waits for every body in a wave before it can apply
+the first result. Early per-body replies could overlap the parent fallback
+and worker generation. Compare exact Wasm and cover failure paths where
+the parent has applied part of a wave.
 
 A larger change would discover function instances and stable indices
 before body emission, then let workers emit complete bodies in parallel.

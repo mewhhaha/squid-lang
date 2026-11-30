@@ -14,6 +14,7 @@ import std;
 import binary;
 import support.native;
 import check.core;
+import check.source_sort;
 import check.types;
 import check.diagnostic_code;
 import check.storage_types;
@@ -2328,7 +2329,38 @@ fn closeEmitPool(pool: EmitPool&) {
     par_track_aux = false;
 }
 
-fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end: i64, out: u8[>..<]&) {
+struct WaveJob { offset: u32, weight: u32 }
+struct WaveOrder { jobs: WaveJob[:] }
+
+fn lessThan(self_: WaveOrder, left: i64, right: i64) -> bool {
+    let a = self_.jobs[left];
+    let b = self_.jobs[right];
+    if a.weight != b.weight { return a.weight > b.weight; }
+    return a.offset < b.offset;
+}
+
+fn swap(self_: WaveOrder, left: i64, right: i64) {
+    let saved = self_.jobs[left];
+    self_.jobs[left] = self_.jobs[right];
+    self_.jobs[right] = saved;
+}
+
+fn emitJobWeight(g: const Generator&, id: u32) -> u32 {
+    let key = g.s.instances[id].key;
+    if !g.hasUnit(key.unit) { return 0; }
+    let m .= g.units[key.unit - 1];
+    if key.kind == InstanceKind.named {
+        let body .= m.body(key.id);
+        if body { return body.span.end - body.span.start; }
+    }
+    if key.kind == InstanceKind.lambda && key.id != 0 && key.id < m.spans.len {
+        let span = m.span(key.id);
+        return span.end - span.start;
+    }
+    return 0;
+}
+
+fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, jobs: const WaveJob[:], out: u8[>..<]&) {
     out.clear();
     par_base_types = pool.base_types;
     par_base_spellings = pool.base_spellings;
@@ -2429,10 +2461,9 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
     }
     pool.synced_poly = par_parent_poly.len;
     // 7. Wave job parent instance IDs.
-    let wcount = wave_end - wave_start;
-    packU32(out, wcount as u32);
-    for wi in wave_start..wave_end {
-        packU32(out, g.s.queue[wi]);
+    packU32(out, jobs.len as u32);
+    for job in jobs {
+        packU32(out, g.s.queue[wave_start + job.offset]);
     }
 }
 
@@ -3080,9 +3111,15 @@ fn emitWavePool(
     enc: u8[>..<]&,
 ) -> Error, i64 {
     let count = wave_end - wave_start;
-    packSyncDelta(g, pool, wave_start, wave_end, sync_buf);
-    let chunk_size = max(1, min(8, count / (pool.width * 4))) as u32;
-    if !squid_native::emit_pool_begin_wave(pool.handle, count as u32, chunk_size, sync_buf[0], sync_buf.len as u64) ||
+    // Give the longest bodies to workers first. Replies retain their
+    // original queue offsets so the parent still commits in queue order.
+    var jobs: WaveJob[>..] = [];
+    for offset in 0..count {
+        jobs.push(WaveJob { offset as u32, emitJobWeight(g, g.s.queue[wave_start + offset]) });
+    }
+    squid_check_source_sort::pdqContext(0, count, WaveOrder { jobs[..] });
+    packSyncDelta(g, pool, wave_start, jobs[..], sync_buf);
+    if !squid_native::emit_pool_begin_wave(pool.handle, count as u32, 1, sync_buf[0], sync_buf.len as u64) ||
        !squid_native::emit_pool_wait_wave(pool.handle, pool.pids[0], pool.width as u32) {
         closeEmitPool(pool);
         return emitWaveSerial(g, wave_start, wave_end), 0;
@@ -3114,8 +3151,9 @@ fn emitWavePool(
         scan += 8;
         if scan + plen > total_bytes { break; }
         if jidx >= 0 && jidx < count {
-            job_off[jidx] = scan;
-            job_len[jidx] = plen;
+            let canonical = jobs[jidx].offset;
+            job_off[canonical] = scan;
+            job_len[canonical] = plen;
         }
         scan += plen;
     }
@@ -3128,7 +3166,9 @@ fn emitWavePool(
         let off = job_off[idx];
         let size = job_len[idx];
         var applied = false;
-        if off >= 0 && size >= 45 && all_lanes[off] == 1 {
+        // An earlier serial body can register a specialization after the
+        // workers took their snapshot. Emit its wrapper on the parent.
+        if off >= 0 && size >= 45 && all_lanes[off] == 1 && !g.s.worker_map.contains(id as u64) {
             let pkt = all_lanes[off..off + size];
             let sv = binary::u64le(pkt, 1) as! i64;
             let sf = binary::u64le(pkt, 9) as! i64;
