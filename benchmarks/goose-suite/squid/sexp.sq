@@ -66,24 +66,23 @@ func gen_form (text: own #[U8]) -> (d: U32) -> (seed: U64): (#[U8], U64) =>
   text := self.push ' '
   return (text, cur_seed)
 
-func build_text (): #[U8] =>
-  let text: #[U8] = Array.with_capacity (BENCH_N * 496)
-  let seed: U64 = 12345u64
-  for _ in 0 .. BENCH_N:
+func build_text (count: U32) -> (seed: U64): (#[U8], U64) =>
+  let text: #[U8] = Array.with_capacity (count * 496)
+  for _ in 0 .. count:
     let (t1, s1) = gen_form text DEPTH seed
     text := t1
     seed := s1
-  return text
+  return (text, seed)
 
 func sum_lanes (values: simd.U32x4): I64 =>
   let (a, b, c, d) = values
   return a.to_i64 + b.to_i64 + c.to_i64 + d.to_i64
 
-io bench (): #[U32] =>
-  let text = build_text ()
+func run_batch (count: U32) -> (seed: U64): (U32, U32, U32, U32, I64, U64) =>
+  let (text, next_seed) = build_text count seed
   let text_len = text.length
-  let pool: #[Sexp] = Array.with_capacity (BENCH_N * 78)
-  let roots: #[U32] = Array.with_capacity BENCH_N
+  let pool: #[Sexp] = Array.with_capacity (count * 78)
+  let roots: #[U32] = Array.with_capacity count
   let st_chain = @array.fill 16 NONE_IDX
   // Each frame tracks the four modular subtree sums. Closing a list adds
   // its node contribution and forwards the result to the parent frame.
@@ -158,10 +157,36 @@ io bench (): #[U32] =>
           st_chain[sp] := idx
           st_values[sp] := simd.u32_add self value
 
+  return (text_len, pool.length, roots.length, err_len, total, next_seed)
+
+io bench (): #[U32] =>
+  let seed: U64 = 12345u64
+  let bytes: U32 = 0
+  let nodes: U32 = 0
+  let roots: U32 = 0
+  let error: U32 = 0
+  let sum: I64 = 0
+  let remaining = BENCH_N
+  for ever:
+    if remaining == 0:
+      break
+    // Generated forms are complete before a batch ends. Preserve the RNG
+    // state and keep the text and arena below the flat-storage limits.
+    let count = min remaining 100000
+    let (nb, nn, nr, ne, nt, ns) = run_batch count seed
+    seed := ns
+    bytes := self + nb
+    nodes := self + nn
+    roots := self + nr
+    error := ne
+    sum := self + nt
+    if error != 0:
+      break
+    remaining := self - count
   let out: #[U32] = #[]
-  out := rng.emit_u32 self text_len
-  out := rng.emit_u32 self pool.length
-  out := rng.emit_u32 self roots.length
-  out := rng.emit_u32 self err_len
-  out := rng.emit_i64 self total
+  out := rng.emit_u32 self bytes
+  out := rng.emit_u32 self nodes
+  out := rng.emit_u32 self roots
+  out := rng.emit_u32 self error
+  out := rng.emit_i64 self sum
   return out

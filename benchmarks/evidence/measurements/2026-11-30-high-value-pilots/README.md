@@ -1,9 +1,11 @@
 # High-value performance pilots
 
 The baseline Squid sources are at `244d28cd`. Each timed run checks complete
-stdout against the pinned Goose executable. CPU times cover child user and
-system time. Baseline, candidate and Goose rotate on the reported logical CPU.
-The samples record build identities, RSS and individual CPU times.
+stdout against the corresponding pinned Goose executable. CPU times cover
+child user and system time. Baseline, candidate and Goose rotate on the
+reported logical CPU. The samples record build identities, RSS and individual
+CPU times. The Squid 0.6.0 compiler and a local wtime `52f073e` build emit the
+x64 executables with native CPU features and guard pages.
 
 ## Byte scanning and particle tiling
 
@@ -48,7 +50,7 @@ three overflow pages and compacted once. It and a deletion-heavy trace
 matched the linked reference. The 32-million-operation run matched Goose
 at the default stack setting and used 100.27 MiB peak RSS. With a common
 384 MiB stack budget, the paired CPU reduction versus the linked baseline
-was 56.79%. [Large LRU samples](lru-large.json).
+was 56.79%. [Large LRU samples](lru-large.json) · [Default stack run](default-stack.json).
 
 Graph queues opaque adjacency spans obtained from one immutable CSR graph.
 The helper only unpacks the span, and the queue cannot mix spans from different
@@ -65,17 +67,27 @@ uses the cached result after syntax validation. S-expressions accumulate
 four modular query results in parallel as lists close while constructing the
 same AST. Generic callback and associated-dispatch reducers increased calc
 CPU time by 13.1% and 7.7%, respectively, so the two parsers use specialized
-reductions. The 300,000-form S-expression input exceeds the existing flat
-byte-array limit in both the original and candidate. Small and medium runs,
-including malformed inputs and a separate node-layout checksum, matched.
+reductions. The 300,000-form S-expression input originally exceeded the flat
+byte-array limit. Batches of up to 100,000 complete forms preserve the RNG
+sequence, tree counts and query sums within the default stack budget. Batching
+was within 0.4% of the previous medium implementation in the median pair.
+At 300,000 forms Squid used 40.95% less paired CPU time than Goose and about
+109 MiB peak RSS versus 374 MiB. The small and medium parser witnesses also
+matched on malformed inputs and a separate node-layout checksum.
 [Focused samples](final-focus.json) · [Large calc](calc-large.json) ·
 [Scanner-only versus fused sexp](sexp-stream-reduce.json) ·
+[Medium batching samples](sexp-chunks.json) · [Large batching samples](sexp-large-batches.json) ·
+[Batch boundary checks](sexp-batch-boundaries.json) ·
 [Correctness witnesses](extra-correctness.json).
 
 The words control-byte variant uses a SIMD fingerprint and empty-slot mask
-on collisions. Its output matched, but it was 4.21% slower than the scanner
-version and lost all 16 pairs. The scanner version remains the default.
-[Control-byte implementation](words-fingerprints.patch) · [Samples](fingerprint-final.json).
+on collisions. It was 4.21% slower than the scanner version and lost all 16
+pairs. It saved under 0.08% of full span comparisons on the generated and
+mixed UTF-8 corpora. The high-repetition corpus performed the same comparisons
+and read the same number of input bytes. All three outputs matched. Apply the
+control with `git apply --unidiff-zero` to reproduce the comparison.
+[Control-byte implementation](words-fingerprints.patch) · [Samples](fingerprint-final.json) ·
+[Corpus counters](fingerprint-corpus.json).
 
 ## Trace model
 
@@ -85,10 +97,11 @@ hash, operations and final recency checksum. The model counts serialized field
 references and misses in configurable set-associative data caches. In the
 two-million-operation replay, both packed layouts used 47.7% fewer field
 references and incurred 42.5% fewer modeled L2 misses than the linked layout.
-The measured small LRU moved in the same direction. The model gives the same
-counts for the ring and linear log on that trace. It cannot predict a timing
-order for the packed variants, and it omits instruction costs, prefetching,
-and parallel memory requests. [Replay counters](replay-cache-small.json).
+Both packed layouts beat linked on the matching native run. The model gives
+the same counts for the ring and linear log, while the measured ring took
+3.68% more paired CPU time. The model omits instruction costs, prefetching,
+and parallel memory requests. Use it to diagnose large layout differences.
+[Replay counters](replay-cache-small.json) · [Native layout comparison](lru-native-layouts.json).
 
 The guest and host gate passed. The native standard library passed 32 tests
 with 321 assertions. Gdev produced Wasm SHA-256
