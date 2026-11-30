@@ -1,5 +1,7 @@
 # Static Web Server with Squid path normalization
 
+The follow-up measures an immutable asset catalog with four-way SIMD lookup against upstream SWS, its warm cache, Ferron, and a matching Rust snapshot. [Snapshot case study](SNAPSHOT.md)
+
 Static Web Server 2.44.0 has 13,494 physical lines across 62 Rust files in `src/` at the pinned revision. This case study ports URL percent decoding and Unix path normalization to a 48-line Squid module. The unmodified server is the Rust reference. The second build replaces its `sanitize_path` function with a call to a native AOT guest. Hyper, Tokio, file lookup, range handling, response generation, and socket I/O are upstream Rust in both builds. [Pinned Rust source](https://github.com/static-web-server/static-web-server/tree/27aa3450b6bf70bd1fa553b2197b53032affcba1) · [Squid port](normalize.sq)
 
 The port accepts bytes, including percent-encoded non-UTF-8 filenames. It removes empty, `.` and `..` components according to the upstream Unix behavior. Each worker lazily creates and reuses one guest instance. The Rust adapter copies the URL path into an ABI 8 packet, uses the result to build a host path, then finishes the invocation and resets the packet arena. Both builds use Rust 1.99.0, the upstream release profile and locked dependencies, with optional Cargo features disabled. The guest uses Squid 0.8.0 and the bundled `wtime-aot 0.1.17` x64 backend with guard pages. [Rust adapter](squid_path.rs)

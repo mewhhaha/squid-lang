@@ -1,0 +1,99 @@
+//! Immutable files for the HTTP case study. Unknown paths retain the upstream handler.
+
+use bytes::Bytes;
+use headers::{HeaderValue, LastModified};
+use hyper::StatusCode;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::fs::path::sanitize_path;
+use crate::mem_cache::cache::MemFile;
+use crate::static_files::{HandleOpts, StaticFileResponse};
+
+struct Snapshot {
+    root: PathBuf,
+    files: Vec<(PathBuf, MemFile)>,
+    rust_index: Option<HashMap<String, usize>>,
+}
+
+impl Snapshot {
+    fn load(root: &Path) -> crate::Result<Self> {
+        let selected = std::env::var_os("HTTP_ASSET_MANIFEST")
+            .ok_or_else(|| anyhow::anyhow!("missing HTTP_ASSET_MANIFEST"))?;
+        let text = std::fs::read_to_string(selected)?;
+        let root = root.canonicalize()?;
+        let mut files = Vec::new();
+        let mut rust_index = std::env::var_os("SQUID_HTTP_MODULE")
+            .is_none()
+            .then(HashMap::new);
+        for key in text.lines() {
+            anyhow::ensure!(
+                key.split('/').all(|s| !s.is_empty() && !s.starts_with('.')),
+                "asset keys must be visible relative paths"
+            );
+            let path = root.join(key);
+            anyhow::ensure!(
+                path.canonicalize()? == path,
+                "asset keys must resolve without symlinks"
+            );
+            let metadata = path.metadata()?;
+            anyhow::ensure!(metadata.is_file(), "expected a regular file");
+            let body = Bytes::from(std::fs::read(&path)?);
+            let modified = metadata
+                .modified()
+                .ok()
+                .filter(|&t| t != std::time::UNIX_EPOCH)
+                .map(LastModified::from);
+            let mime = mime_guess::from_path(&path).first_or_octet_stream();
+            let content_type = HeaderValue::from_str(mime.essence_str())?;
+            if let Some(index) = &mut rust_index {
+                index.insert(key.to_owned(), files.len());
+            }
+            files.push((path, MemFile::new(body, content_type, modified)));
+        }
+        Ok(Self {
+            root,
+            files,
+            rust_index,
+        })
+    }
+
+    fn index(&self, path: &str) -> Result<Option<usize>, StatusCode> {
+        let Some(index) = &self.rust_index else {
+            return super::squid_path::catalog_index(path);
+        };
+        if let Some(hit) = index.get(path.trim_start_matches('/')) {
+            return Ok(Some(*hit));
+        }
+        let normalized = sanitize_path(Path::new(""), path)?;
+        Ok(normalized.to_str().and_then(|key| index.get(key).copied()))
+    }
+}
+
+static SNAPSHOT: OnceLock<Result<Snapshot, String>> = OnceLock::new();
+
+pub(crate) fn lookup(opts: &HandleOpts<'_>) -> Result<Option<StaticFileResponse>, StatusCode> {
+    if opts.compression_static {
+        return Ok(None);
+    }
+    let loaded = SNAPSHOT.get_or_init(|| Snapshot::load(opts.base_path).map_err(|e| e.to_string()));
+    let snapshot = loaded.as_ref().map_err(|error| {
+        tracing::error!(%error, "failed to load immutable asset snapshot");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    if opts.base_path != &snapshot.root {
+        return Ok(None);
+    }
+    let Some(index) = snapshot.index(opts.uri_path)? else {
+        return Ok(None);
+    };
+    let (file_path, file) = snapshot
+        .files
+        .get(index)
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Some(StaticFileResponse {
+        resp: file.response_body(opts.headers)?,
+        file_path: file_path.clone(),
+    }))
+}

@@ -384,6 +384,8 @@ In the November 30 Node/V8 run, Squid led on four of six bounded pairs with defa
 
 Static Web Server 2.44.0 compiled with Squid URL path handling reached 94,181 requests/s for 1 KiB files at 32 clients, versus 96,129 requests/s for upstream Rust in the repeat. Both reached about 78,900 requests/s on mixed files. The comparison exercises real HTTP/1.1 sockets and file serving, with the same Hyper and Tokio code in both builds. [Case study, source and raw results](benchmarks/http-server/README.md)
 
+An immutable asset snapshot indexed by Squid reached 190,754 requests/s on small files and 153,041 on mixed traffic at 32 clients. The paired rates were 1.86× and 1.53× uncached SWS. The same experiment includes cached SWS, Ferron with and without HTTP caching, and the equivalent native Rust snapshot. [Snapshot case study and measurements](benchmarks/http-server/SNAPSHOT.md)
+
 ## Regression & Boundary Suites
 
 Additional specialized suites and historical measurement archives live under [`benchmarks/`](benchmarks/):

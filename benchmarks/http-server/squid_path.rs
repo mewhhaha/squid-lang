@@ -2,8 +2,11 @@
 
 use hyper::StatusCode;
 use std::cell::RefCell;
-use std::ffi::{CString, OsStr, c_char, c_int, c_void};
+#[cfg(not(feature = "experimental"))]
+use std::ffi::OsStr;
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::os::unix::ffi::OsStrExt;
+#[cfg(not(feature = "experimental"))]
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -102,7 +105,11 @@ impl Guest {
         Ok(unsafe { std::slice::from_raw_parts_mut(ptr, len) })
     }
 
-    fn normalize(&mut self, base: &Path, tail: &[u8]) -> Result<PathBuf, &'static str> {
+    fn with_packet<T>(
+        &mut self,
+        tail: &[u8],
+        invoke: impl FnOnce(&mut Self, u64) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
         let len = u32::try_from(tail.len()).map_err(|_| "request path too long")?;
         let wire_size = (u64::from(len) + 4).next_multiple_of(4);
         let input = self.call(b"squid:allocate", wire_size)?;
@@ -116,9 +123,19 @@ impl Guest {
         packet[..4].copy_from_slice(&len.to_le_bytes());
         packet[4..].copy_from_slice(tail);
 
-        let result = (|| {
-            let output = self.call(b"normalize", input as u64)?;
-            let packet = self
+        let result = invoke(self, input as u64);
+        let finished = self.call(b"squid:finish_invocation", 0);
+        let reset = self.call(b"squid:reset", 0);
+        finished?;
+        reset?;
+        result
+    }
+
+    #[cfg(not(feature = "experimental"))]
+    fn normalize(&mut self, base: &Path, tail: &[u8]) -> Result<PathBuf, &'static str> {
+        self.with_packet(tail, |guest, input| {
+            let output = guest.call(b"normalize", input)?;
+            let packet = guest
                 .memory()?
                 .get(output..)
                 .ok_or("invalid output pointer")?;
@@ -132,12 +149,7 @@ impl Guest {
                 return Ok(base.to_path_buf());
             }
             Ok(base.join(OsStr::from_bytes(path)))
-        })();
-        let finished = self.call(b"squid:finish_invocation", 0);
-        let reset = self.call(b"squid:reset", 0);
-        finished?;
-        reset?;
-        result
+        })
     }
 }
 
@@ -147,14 +159,16 @@ impl Drop for Guest {
     }
 }
 
-pub(super) fn sanitize_path(base: &Path, tail: &str) -> Result<PathBuf, StatusCode> {
+fn with_guest<T>(
+    invoke: impl FnOnce(&mut Guest) -> Result<T, &'static str>,
+) -> Result<T, StatusCode> {
     GUEST.with(|cell| {
         let mut slot = cell.borrow_mut();
         let result = (|| {
             if slot.is_none() {
                 *slot = Some(Guest::new()?);
             }
-            slot.as_mut().unwrap().normalize(base, tail.as_bytes())
+            invoke(slot.as_mut().unwrap())
         })();
         result.map_err(|message| {
             *slot = None;
@@ -164,7 +178,22 @@ pub(super) fn sanitize_path(base: &Path, tail: &str) -> Result<PathBuf, StatusCo
     })
 }
 
-#[cfg(test)]
+#[cfg(not(feature = "experimental"))]
+pub(super) fn sanitize_path(base: &Path, tail: &str) -> Result<PathBuf, StatusCode> {
+    with_guest(|guest| guest.normalize(base, tail.as_bytes()))
+}
+
+#[cfg(feature = "experimental")]
+pub(super) fn catalog_index(tail: &str) -> Result<Option<usize>, StatusCode> {
+    with_guest(|guest| {
+        guest.with_packet(tail.as_bytes(), |guest, input| {
+            guest.call(b"find_asset", input)
+        })
+    })
+    .map(|asset| asset.checked_sub(1))
+}
+
+#[cfg(all(test, not(feature = "experimental")))]
 #[test]
 fn normalize_matches_upstream_on_unix_paths() {
     let base = Path::new("public");

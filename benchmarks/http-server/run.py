@@ -2,7 +2,7 @@
 """Compare upstream and Squid-backed SWS over loopback HTTP/1.1."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import hashlib
 from http.client import HTTPConnection
 import json
@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import random
 import resource
+import signal
 import socket
 import subprocess
 import time
@@ -85,20 +86,40 @@ def request(port, case):
 
 
 @contextmanager
-def server(binary, module, root, cpus, log):
-    # Use the upstream socket activation interface to reserve a unique loopback port.
+def server(binary, module, root, cpus, log, *, manifest=None, config=None, ferron=None):
     with socket.socket() as listener, log.open("w+") as transcript:
         listener.bind(("127.0.0.1", 0))
         listener.listen(socket.SOMAXCONN)
         port = listener.getsockname()[1]
         fd = listener.fileno()
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("SERVER_", "LISTEN_")) and k != "SQUID_HTTP_MODULE"}
-        env.update(LISTEN_FDS="1", LISTEN_FDS_FIRST_FD=str(fd), SQUID_HTTP_MODULE=str(module))
-        args = ["taskset", "-c", cpus, str(binary), "--fd", "0", "--root", str(root),
-                "--log-level", "error", "--max-blocking-threads", "32"]
-        child = subprocess.Popen(args, pass_fds=(fd,), env=env, cwd=root.parent,
-                                 stdout=transcript, stderr=subprocess.STDOUT)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SERVER_", "LISTEN_"))
+               and k not in {"SQUID_HTTP_MODULE", "HTTP_ASSET_MANIFEST"}}
+        if module is not None:
+            env["SQUID_HTTP_MODULE"] = str(module)
+        if manifest is not None:
+            env["HTTP_ASSET_MANIFEST"] = str(manifest)
+        args = ["taskset", "-c", cpus, str(binary)]
+        if ferron:
+            listener.close()
+            pass_fds = ()
+            ferron_config = log.with_suffix(".conf")
+            cache = '    cache\n    file_cache_control "public, max-age=3600"\n' if ferron == "cache" else ""
+            ferron_config.write_text(
+                '{\n    tcp {\n        listen "127.0.0.1"\n    }\n}\n'
+                f'*:{port} {{\n'
+                f'    root {json.dumps(str(root))}\n'
+                '    compressed false\n' + cache + '}\n'
+            )
+            args += ["run", "--config", str(ferron_config)]
+        else:
+            # SWS socket activation reserves the selected loopback port until startup.
+            pass_fds = (fd,)
+            env.update(LISTEN_FDS="1", LISTEN_FDS_FIRST_FD=str(fd))
+            args += ["--root", str(root), "--fd", "0", "--log-level", "error", "--max-blocking-threads", "32"]
+            if config is not None:
+                args += ["--config-file", str(config)]
+        child = subprocess.Popen(args, pass_fds=pass_fds, env=env, cwd=root.parent,
+                                 stdout=transcript, stderr=subprocess.STDOUT, start_new_session=True)
         listener.close()
         try:
             deadline = time.monotonic() + 10
@@ -112,13 +133,14 @@ def server(binary, module, root, cpus, log):
                 raise RuntimeError(f"Server did not become ready. See {log}")
             yield child, port
         finally:
-            if child.poll() is None:
-                child.terminate()
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait()
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGTERM)
+            try:
+                child.wait(timeout=5)
+            finally:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
 
 
 def validate(out, builds, module, root, cpus, workloads):
@@ -150,13 +172,14 @@ def peak_rss_kib(pid):
     return int(next(line.split()[1] for line in status if line.startswith("VmHWM:")))
 
 
-def trial(out, binary, module, root, case, profile, clients, requests, args):
+def trial(out, binary, module, root, case, profile, clients, requests, args, **server_options):
     def load(port, count):
         return json.loads(output("taskset", "-c", args.client_cpus, out / "http-load",
                                  "-base", f"http://127.0.0.1:{port}", "-plan", out / f"{profile}.json",
                                  "-workers", str(clients), "-count", str(count), timeout=120))
 
-    with server(binary, module, root, args.server_cpus, out / f"{case}.log") as (child, port):
+    with server(binary, module, root, args.server_cpus, out / f"{case}.log",
+                **server_options) as (child, port):
         load(port, max(clients, min(requests // 5, 10000)))
         cpu_before = server_cpu(child.pid)
         usage_before = resource.getrusage(resource.RUSAGE_CHILDREN)

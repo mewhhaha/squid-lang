@@ -33,7 +33,7 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-def build(out, toolchain):
+def checkout(out):
     out.mkdir(parents=True, exist_ok=True)
     source = out / "static-web-server"
     if not source.exists():
@@ -44,7 +44,11 @@ def build(out, toolchain):
         "git", "status", "--porcelain", cwd=source
     ):
         raise ValueError(f"Expected a clean checkout of {REVISION} at {source}")
+    return source
 
+
+def build(out, toolchain):
+    source = checkout(out)
     guest = out / "normalize.so"
     wasm = out / "normalize.wasm"
     env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}

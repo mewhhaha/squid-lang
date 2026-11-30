@@ -1,0 +1,51 @@
+// Immutable document-root index. Fingerprints are tested four at a time;
+// an exact byte comparison decides every hit, including hash collisions.
+func fingerprint (path: #[U8]) -> (start: U32): U32 =>
+  let value: U32 = 2166136261
+  for i in start..path.length:
+    value := (self ^ U8.to_u32 path[i]) * 16777619
+  return value
+
+func matches (id: U32) -> (path: #[U8]) -> (start: U32): Bool =>
+  if id == 0:
+    return false
+  let offset = asset_offsets[id - 1]
+  let length = asset_offsets[id] - offset
+  if path.length - start != length:
+    return false
+  for i in 0..length:
+    if path[start + i] != asset_keys[offset + i]:
+      return false
+  return true
+
+func find (path: #[U8]) -> (start: U32): U32 =>
+  let hash = fingerprint path start
+  let bucket = hash & asset_bucket_mask
+  let needle = simd.u32_splat hash
+  for _ in 0..(asset_bucket_mask + 1):
+    let slot = bucket * 4
+    let (a, b, c, d) = simd.u32_eq needle (simd.load slot asset_hashes)
+    let first = asset_ids[slot]
+    let second = asset_ids[slot + 1]
+    let third = asset_ids[slot + 2]
+    let fourth = asset_ids[slot + 3]
+    if a != 0 and matches first path start:
+      return first
+    if b != 0 and matches second path start:
+      return second
+    if c != 0 and matches third path start:
+      return third
+    if d != 0 and matches fourth path start:
+      return fourth
+    if fourth == 0:
+      return 0
+    bucket := (self + 1) & asset_bucket_mask
+  return 0
+
+io find_asset (path: #[U8]): U32 =>
+  if path.length > 0 and path[0] == 47:
+    let plain = find path 1
+    if plain != 0:
+      return plain
+  let canonical = normalize_path path
+  return find canonical 0

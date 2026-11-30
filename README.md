@@ -274,6 +274,8 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 
 An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. In the repeat, it served 1 KiB files at **94,181 requests/s** versus **96,129 requests/s** upstream, with mixed traffic at about **78,900 requests/s** in both builds. [HTTP server case study](benchmarks/http-server/README.md)
 
+A follow-up preloaded the document root into an immutable snapshot with a Squid SIMD path index. It reached **190,754 requests/s** for 1 KiB files and **153,041 requests/s** for mixed traffic at 32 clients. The comparison includes SWS's live cache, Ferron, and an equivalent Rust snapshot. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
+
 ## Getting started
 
 Prebuilt Squid bundles include `squid`, `squidc`, `wtime-cli`, `wtime-aot`, the standard library, and built-in guides. [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases)

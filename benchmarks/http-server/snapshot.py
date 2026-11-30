@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Test an immutable Squid asset index against native Rust and static servers."""
+
+import argparse
+from itertools import chain
+import json
+import os
+from pathlib import Path
+import shutil
+import tarfile
+
+from prepare import BUILD_FLAGS, CARGO, HERE, REVISION, checkout, output, replace_once, run, sha256
+from run import cores, corpus, request, server, trial
+
+FERRON_SHA256 = "8db96c57ae01e8e8a4a6fe36447953aedaedf8078753c46de6370fb228c5d90c"
+
+
+def fingerprint(key):
+    result = 2166136261
+    for byte in key:
+        result = ((result ^ byte) * 16777619) & 0xFFFFFFFF
+    return result
+
+
+def catalog(root, out, toolchain):
+    keys = []
+    for path in root.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.relative_to(root)
+        if any(part.startswith(".") or "\n" in part for part in relative.parts):
+            continue
+        try:
+            keys.append(relative.as_posix().encode("utf-8"))
+        except UnicodeEncodeError:
+            continue
+    keys.sort()
+    manifest = out / "assets.txt"
+    manifest.write_bytes(b"\n".join(keys) + b"\n")
+
+    # Keep the table at most half full. Fill each bucket consecutively so an
+    # empty lane terminates a miss, then probe subsequent buckets if needed.
+    bucket_count = 1 << max(0, ((len(keys) + 1) // 2 - 1).bit_length())
+    mask = bucket_count - 1
+    hashes = [0] * (bucket_count * 4)
+    ids = hashes.copy()
+    offsets = [0]
+    for asset, key in enumerate(keys, 1):
+        tag = fingerprint(key)
+        bucket = tag & mask
+        while ids[4 * bucket + 3]:
+            bucket = (bucket + 1) & mask
+        slot = next(slot for slot in range(4 * bucket, 4 * bucket + 4) if ids[slot] == 0)
+        hashes[slot] = tag
+        ids[slot] = asset
+        offsets.append(offsets[-1] + len(key))
+
+    def constant(name, kind, values):
+        rows = (", ".join(map(str, values[i:i + 20])) for i in range(0, len(values), 20))
+        return f"const {name}: #[{kind}] = #[\n  " + ",\n  ".join(rows) + "\n]\n"
+
+    normalize = replace_once((HERE / "normalize.sq").read_text(), "io normalize ", "func normalize_path ")
+    generated = out / "snapshot.sq"
+    generated.write_text('import * as simd from "std/simd"\n'
+                         + f"const asset_bucket_mask: U32 = {mask}\n"
+                         + constant("asset_hashes", "U32", hashes)
+                         + constant("asset_ids", "U32", ids)
+                         + constant("asset_offsets", "U32", offsets)
+                         + constant("asset_keys", "U8", list(chain.from_iterable(keys)))
+                         + normalize + (HERE / "catalog.sq").read_text())
+    wasm = out / "snapshot.wasm"
+    module = out / "snapshot.so"
+    env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}
+    run(toolchain / "bin/squid", "build", generated, wasm, env=env)
+    run(toolchain / "bin/wtime-aot", "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm, "-o", module)
+    return manifest, wasm, module
+
+
+def build_servers(out):
+    source = checkout(out)
+    target = out / "snapshot-target"
+    env = {**os.environ, "RUSTFLAGS": "--cfg tokio_unstable", "CARGO_TARGET_DIR": str(target)}
+    command = [*CARGO, "build", *BUILD_FLAGS, "--features", "experimental", "--bin", "static-web-server"]
+    binary = target / "release/static-web-server"
+    reference = out / "server-upstream"
+    snapshot = out / "server-snapshot"
+    run(*command, cwd=source, env=env)
+    shutil.copy2(binary, reference)
+
+    library = source / "src/lib.rs"
+    static_files = source / "src/static_files.rs"
+    filesystem = source / "src/fs/mod.rs"
+    modules = {filesystem.parent / name: HERE / name for name in ["snapshot.rs", "squid_path.rs"]}
+    if any(path.exists() for path in modules):
+        raise ValueError("A benchmark adapter already exists in the upstream checkout")
+    before = {path: path.read_text() for path in (library, static_files, filesystem)}
+    route = "    let uri_path = opts.uri_path;\n    let mut file_path = sanitize_path(opts.base_path, uri_path)?;"
+    after = {
+        library: replace_once(before[library], "#![forbid(unsafe_code)]", "#![deny(unsafe_code)]"),
+        static_files: replace_once(before[static_files], route,
+                                   "    if let Some(hit) = crate::fs::snapshot::lookup(opts)? {\n"
+                                   "        return Ok(hit);\n    }\n\n" + route),
+        filesystem: before[filesystem] + "\n#[allow(unsafe_code)]\nmod squid_path;\npub(crate) mod snapshot;\n",
+    }
+    copied = []
+    try:
+        for destination, origin in modules.items():
+            with destination.open("x") as stream:
+                copied.append(destination)
+                stream.write(origin.read_text())
+        for path, text in after.items():
+            path.write_text(text)
+        run(*command, cwd=source, env=env)
+        shutil.copy2(binary, snapshot)
+    finally:
+        for path, text in before.items():
+            path.write_text(text)
+        for path in copied:
+            path.unlink()
+    return reference, snapshot
+
+
+def validation(out, variants, root, cpus, workloads):
+    reference = {}
+    for name, (binary, module, options) in variants.items():
+        with server(binary, module, root, cpus, out / f"verify-{name}.log", **options) as (_, port):
+            for profile, cases in workloads.items():
+                # These SWS-specific controls exercise its Unix path policy.
+                if name.startswith("ferron") and profile == "controls":
+                    continue
+                responses = [request(port, case) for case in cases]
+                if name == "sws":
+                    reference[profile] = responses
+                elif name.endswith("-snapshot") and responses != reference[profile]:
+                    failures = [case.path for case, a, b in zip(cases, responses, reference[profile], strict=True) if a != b]
+                    raise ValueError(f"HTTP response mismatch for {name}: {failures[:5]}")
+                plan = [case.plan(response["length"]) for case, response in zip(cases, responses, strict=True)]
+                (out / f"{name}-{profile}.json").write_text(json.dumps(plan))
+        print(f"{name}: validated HTTP responses", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--ferron-archive", type=Path, required=True, help="pinned release's Linux x64 tarball")
+    parser.add_argument("--server-cpus", required=True)
+    parser.add_argument("--client-cpus", required=True)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--requests", type=int, default=100000)
+    parser.add_argument("--skip-build", action="store_true")
+    args = parser.parse_args()
+    if args.rounds < 1 or args.requests < 32 or cores(args.server_cpus) & cores(args.client_cpus):
+        parser.error("expected positive rounds, at least 32 requests, and disjoint physical cores")
+
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if sha256(args.ferron_archive) != FERRON_SHA256:
+        parser.error("Ferron archive checksum differs from the pinned release")
+    ferron = out / "ferron"
+    with tarfile.open(args.ferron_archive) as archive:
+        ferron.write_bytes(archive.extractfile("ferron").read())
+    ferron.chmod(0o755)
+    root = out / "docroot"
+    workloads = corpus(root)
+    manifest = out / "assets.txt"
+    wasm = out / "snapshot.wasm"
+    module = out / "snapshot.so"
+    reference = out / "server-upstream"
+    snapshot = out / "server-snapshot"
+    if not args.skip_build:
+        manifest, wasm, module = catalog(root, out, args.toolchain.resolve())
+        reference, snapshot = build_servers(out)
+        run("go", "build", "-trimpath", "-o", out / "http-load", HERE / "load.go")
+    config = out / "sws-cache.toml"
+    config.write_text("[advanced.memory-cache]\ncapacity = 1024\nttl = 3600\ntti = 3600\nmax-file-size = 8\n")
+    variants = {
+        "sws": (reference, None, {}),
+        "sws-cache": (reference, None, {"config": config}),
+        "rust-snapshot": (snapshot, None, {"manifest": manifest}),
+        "squid-snapshot": (snapshot, module, {"manifest": manifest}),
+        "ferron": (ferron, None, {"ferron": "files"}),
+        "ferron-cache": (ferron, None, {"ferron": "cache"}),
+    }
+    validation(out, variants, root, args.server_cpus, workloads)
+    result = dict(revision=REVISION, server_cpus=args.server_cpus, client_cpus=args.client_cpus,
+                  kernel=output("uname", "-sr"), ferron_release="3.0.0-rc.11",
+                  ferron_archive_sha256=FERRON_SHA256, assets=len(manifest.read_text().splitlines()),
+                  sha256={path.name: sha256(path) for path in [reference, snapshot, wasm, module,
+                          manifest, ferron, out / "http-load"]}, trials=[])
+    names = list(variants)
+    for profile, clients in [("small", 1), ("small", 32), ("mixed", 32)]:
+        count = args.requests if clients > 1 else max(1, args.requests // 5)
+        for index in range(args.rounds):
+            order = names[index % len(names):] + names[:index % len(names)]
+            if index % 2:
+                order.reverse()
+            for name in order:
+                binary, guest, options = variants[name]
+                case = f"{profile}-{clients}-{index + 1}-{name}"
+                measured = trial(out, binary, guest, root, case, f"{name}-{profile}", clients,
+                                 count, args, **options)
+                result["trials"].append(dict(profile=profile, clients=clients, round=index + 1,
+                                              variant=name, **measured))
+                print(f"{case}: {measured['requests_per_second']:.0f} req/s", flush=True)
+    (out / "snapshot-results.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
