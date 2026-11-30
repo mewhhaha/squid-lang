@@ -42,7 +42,20 @@ The original movement loop built a live-ID array every tick and called both row 
 
 Thirteen alternating fresh processes per arm ran on logical CPU 4 with the Squid 0.8.2 Linux x64 package. The original source recompiled to the recorded Wasm from `caa791b0`. Every run emitted the original checkpoint bytes. An independent full-suite run reproduced all six workload hashes and passed the new empty-membership checkpoint witness. On the large tape, the revised code saved 56% of Squid's CPU time and closed 77% of the measured CPU gap to Bevy. [Paired runs, source experiments, profiles and hashes](replay-followup.json).
 
-Caching alone saved about 10% of CPU time on the large tape. Most of the gain came from updating the known dense rows in place. Consecutive-ID ranges yielded a small extra gain in one large-tape comparison while adding another cache to maintain. Selection construction still accounts for 14% of sampled V8 time. A bounded next experiment is to rebuild into the existing selection buffer. Longer term, an Ink operation that couples membership validation with batched typed column updates would let more callers share the fast traversal. It needs coverage across sparse compaction, inserts, and despawns.
+Caching alone saved about 10% of CPU time on the large tape. Most of the gain came from updating the known dense rows in place. Converting the IDs to ranges yielded a small extra gain in one large-tape comparison while adding another cache to maintain. Building the ID array still accounted for 14% of sampled V8 time.
+
+### Replay with live ranges
+
+Ink's `ecs.live_ranges` builds an ordered selection directly from the dense presence and entity bitsets. Sparse pools keep their ordered lookup semantics. The replay caches the selection until a membership change and visits each selected row on every tick. The host writes checkpoint bytes through a scoped guest borrow.
+
+| Live entities | Metric | Cached IDs, copied result | Live ranges, borrowed result | Bevy |
+| --- | --- | ---: | ---: | ---: |
+| 118 | End-to-end CPU | 0.716 ms | 0.695 ms | **0.621 ms** |
+| 118 | End-to-end wall | 0.963 ms | 0.948 ms | **0.872 ms** |
+| 3,776 | End-to-end CPU | 5.642 ms | **3.317 ms** | 3.624 ms |
+| 3,776 | End-to-end wall | 7.966 ms | **5.732 ms** | 6.148 ms |
+
+Across 43 alternating runs per arm, the large tape led Bevy by 8.5% on CPU and 6.8% on wall time. It used 17.25 MiB peak RSS against Bevy's 6.55 MiB. The small tape still trailed Bevy by 0.076 ms wall. All checkpoint bytes matched the original outputs. The independent 11-run suite verified all six workload hashes and the empty-membership checkpoint witness. [Samples, hashes, and the Ink revision](replay-ranges.json).
 
 ## Batch thumbnails
 
@@ -73,7 +86,7 @@ The matched read phase took around 60 ms in both arms. Resolution and hashing to
 
 ## Reproduce
 
-Use the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang, Python 3 and Rust 1.99.0. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds both arms, and verifies all output hashes before accepting times.
+Use the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang, Python 3 and Rust 1.99.0. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds both arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
 
 ```sh
 python3 benchmarks/case-studies/run.py \

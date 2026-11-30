@@ -125,17 +125,20 @@ pub fn run(guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Result
         "invalid replay tape"
     );
     let start = Instant::now();
-    let result = match guest {
-        Some(guest) => guest.array("replay", 4, &[&tape])?,
-        None => rust(&tape)?,
+    let write = |bytes: &[u8]| -> Result<_> {
+        let started = Instant::now();
+        fs::write(output, bytes)?;
+        Ok((bytes.len(), started.elapsed()))
     };
+    let (checkpoint_bytes, write_time) = match guest {
+        Some(guest) => guest.with_array("replay", 4, &[&tape], write)?,
+        None => write(&rust(&tape)?)?,
+    };
+    let elapsed = (start.elapsed() - write_time).as_secs_f64() * 1000.0;
     let ticks = words(&tape).nth(1).unwrap();
-    let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-    fs::write(output, &result)?;
     eprintln!(
-        "ticks={ticks} replay_ms={elapsed:.3} ms_per_tick={:.4} checkpoint_bytes={}",
+        "ticks={ticks} replay_ms={elapsed:.3} ms_per_tick={:.4} checkpoint_bytes={checkpoint_bytes}",
         elapsed / f64::from(ticks),
-        result.len()
     );
     Ok(())
 }

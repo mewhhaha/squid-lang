@@ -24,7 +24,7 @@ SQL = """SELECT borough, complaint_type, COUNT(*) AS requests
 FROM nyc311 WHERE agency = 'NYPD' AND borough IS NOT NULL AND borough <> ''
 AND complaint_type IS NOT NULL AND complaint_type <> ''
 GROUP BY borough, complaint_type ORDER BY borough, complaint_type"""
-INK = "bf7c4caae6f9333a797c4419e8a94f5cad737893"
+INK = "98a0bfde8c0c5b5abc41b1514a17e18717141772"
 PEN = "630f25b61dd3137be6329be28387940ffe1637e8"
 
 
