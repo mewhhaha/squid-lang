@@ -95,3 +95,19 @@ expanded budgets. This branch's suite target uses the medium workloads.
 [Large binary trees](bintrees-large.json) · [Records focus](records-dense.json) ·
 [Small records](records-small.json) · [Large records](records-large.json) ·
 [Ordered record witness](records-witness.json) · [Large default-budget witnesses](large-default-witness.json).
+
+## Remaining workload follow-up
+
+The follow-up uses `8f3a2e08` as the Squid baseline. It targets a lead on
+each medium workload while retaining the overall suite lead.
+
+### Push
+
+A 20-bit key and 7-bit value fit in one U32. The append loop builds this
+record stream, followed by a counted pass that writes every 64th index.
+The key scan and marked-value scan still read the stored records.
+Medium CPU time fell from 42.10 to 31.31 ms versus 38.41 ms for Goose.
+The median paired reduction was 26.3%, with 14 of 14 pairs faster.
+A separate witness compared every key, value and index around the
+64-record and 97-value boundaries, including the empty input.
+[Medium samples](push-confirm.json) · [Small samples](push-small.json) · [Record and index witness](push-witness.json).

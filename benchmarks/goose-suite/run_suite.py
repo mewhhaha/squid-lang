@@ -67,7 +67,7 @@ BENCHMARKS = [
         what="Push N records while keeping links/indices to every 64th one.",
         param="N",
         sizes=[1_000_000, 16_000_000, 64_000_000],
-        squid=[dict(label="squid array+reserve, indices", file="push.sq")],
+        squid=[dict(label="squid packed records + indices", file="push.sq")],
         goose=[dict(label="goose array, typed references", file="push.goose")],
         cpp=[
             dict(label="cpp vector, indices", file="push.cpp", variant=0, tier="idiomatic"),
