@@ -8,7 +8,7 @@ rows; record/map/flatten pipelines exercise one-destination construction.
 `acyclic-updates.sq` forces retained copies of nested plain data, reproducing
 the missing acyclic marks found in gdev.
 
-Run with two LLVM release compiler executables:
+Run with two release compiler executables that emit ABI 8.
 
 ```sh
 deno run -A benchmarks/tools/runtime_boundaries.ts \
@@ -17,28 +17,17 @@ deno run -A benchmarks/tools/runtime_boundaries.ts \
   --output build/bench/runtime-boundaries
 ```
 
-The runner checks 28 independent checksums, zero roots and leases at each host
-exit, and the repaired allocation/ownership budgets. It alternates the two
-compilers for three fresh builds, then alternates the resulting Wasm modules for
-31 warmed runtime samples per case (five invocations per sample). It records all
-samples, exact executable and Wasm hashes, source/standard-library/client pins,
-output sizes and production counter deltas. Results are written before work
-starts and marked complete only after the final input checks.
+The runner checks 28 independent checksums. It alternates the two compilers
+for three fresh builds, then alternates the resulting Wasm modules for 31 warm
+runtime samples per case with five invocations per sample. Format 2 records
+individual samples, executable and Wasm hashes, source and library pins, and
+output sizes. It marks the report complete after the last result check.
 
-Runtime measurements include the host ownership boundary and checksum check.
-They use the same Deno/V8 engine for both modules and Squid's optimized codegen
-tier, without an external `wasm-opt` pass. They are distinct from the reporter's
-Node/external-O3 samples. No Wasm bodies are patched or instrumented.
-Retirements and retain/release operations measure traffic, not peak live memory
-or bytes. Compile timings include process startup and project opening. Three
-builds are a local regression screen; application build cost is measured
-separately with `bench:compile` and a frozen workload.
-
-The optimized tier can share an identity-generated immutable array, load an
-indexed scalar field directly, and remove temporary boxes through bounded
-producer and selected-reader paths. Unknown callbacks and escaping values keep
-owned materialization. No public ABI, language syntax or collection semantics
-change. Development-tier semantic tests cover the same inputs.
+Runtime samples include the host call, checksum check and ABI 8 invocation
+cleanup. Both modules use V8 and Squid's optimized code generation. Compile
+timings include process startup and project opening. The flatten workload
+fills a preallocated destination from typed command rows. Its direct control
+generates the same lanes without materializing the rows.
 
 For the same binaries in Wasmtime and Firefox, run the completed output
 directory through the separate engine runners. The Python environment needs
@@ -50,22 +39,11 @@ python benchmarks/tools/runtime_boundaries_wasmtime.py build/bench/runtime-bound
 deno run -A benchmarks/tools/runtime_boundaries_browser.ts build/bench/runtime-boundaries
 ```
 
-Both validate Wasm hashes, checksums and every production counter against the
-Deno run, and alternate baseline/candidate samples. Python/Wasmtime invocation
-overhead is included in that runner; Firefox measures its JavaScript host
-boundary. Do not compare their absolute numbers as engine-only costs. Firefox
-calibrates a shared batch per case to target at least 10 ms on the faster side
-(capped at 100,000 calls), avoiding zero-duration samples from browser clock
-quantization. Every row records that batch; it still uses 31 alternating
-samples.
+Both replay the same module hashes and checksums and alternate the baseline and
+candidate samples. Each engine's measurements include its own host overhead.
+Firefox calibrates a shared batch to target at least 10 ms per sample on the
+faster side, capped at 100,000 calls. Each row records that batch.
 
-The baseline std directory matters: compilers predating `@array.flatten` must
-use their original library. The current wrapper preserves eager flatten behavior
-and allows the bounded pipeline proof to connect its stages. The candidate
-retirement budgets require one Array for both optional generation/scalar reads
-and the fixed rectangular pipeline. Saved intermediates, ragged lengths,
-observable unused fields and unproved callbacks retain ordinary eager storage.
-
-See the language guide for executed memory profiling and the checked
-collector-free mode. Diagnostic profiles reserve their own memory; raw
-uninstrumented timings, traffic and peak live bytes are separate measurements.
+The earlier runner recorded retain and release traffic for the former
+ownership runtime. Use its pinned source and toolchain to reproduce those
+counters. [Historical runner](https://github.com/mewhhaha/squid-lang/blob/8d307f43/benchmarks/tools/runtime_boundaries.ts)

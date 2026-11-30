@@ -2,91 +2,94 @@ import {Row, make_row} from "./rows"
 import * as array from "std/array"
 type Pair is data = $Pair {a: U32, b: U32}
 type Command is data = $Command {lanes: Array U32}
-io const direct = func (steps: U32) : U32 => return do:
+io direct (steps: U32): U32 =>
   let rows = array.generate 2000 make_row
   let total = 0
   for pass in 0..steps:
     for row in rows:
       total := self + row.count
-  break total
-io const selected = func (steps: U32) : U32 => return do:
+  return total
+io selected (steps: U32): U32 =>
   let rows = array.generate 2000 make_row
   let read = if steps % 2 == 0 then (func (row: Row) : U32 => return row.count) else (func (row: Row) : U32 => return row.id)
   let total = 0
   for pass in 0..steps:
     for row in rows:
       total := self + read row
-  break total
-io const indexed = func (steps: U32) : U32 => return do:
+  return total
+io indexed (steps: U32): U32 =>
   let rows = array.generate 2000 make_row
   let total = 0
   for pass in 0..steps:
     for index in 0..rows.length:
       total := self + rows[index].count
-  break total
-io const nominal_generate = func (count: U32) : U32 => return do:
+  return total
+io nominal_generate (count: U32): U32 =>
   let rows = array.generate count (func index => return $Pair {a: index + 1, b: index + 1})
   let total = 0
   for row in rows:
     total := self + row.a
-  break total
-io const wide_generate = func (count: U32) : U32 => return do:
+  return total
+io wide_generate (count: U32): U32 =>
   let rows = array.generate count make_row
   let total = 0
   for row in rows:
     total := self + row.count
-  break total
-io const pair_fixed = func (ignored: U32) : U32 => return do:
+  return total
+io pair_fixed (ignored: U32): U32 =>
   let rows = array.generate 2000 (func index => return $Pair {a: index + 1, b: index + 1})
   let total = 0
   for row in rows:
     total := self + row.a
-  break total
-io const scalar_generate = func (count: U32) : U32 => return do:
+  return total
+io scalar_generate (count: U32): U32 =>
   let rows = array.generate count (func index => return {a: index + 1, b: index + 1})
   let total = 0
   for row in rows:
     total := self + row.a
-  break total
-io const optional_generate = func (count: U32) : U32 => return do:
+  return total
+io optional_generate (count: U32): U32 =>
   let rows = array.generate count (func index => return $Some ($Pair {a: index + 1, b: index + 1}))
   let total = 0
   for row in rows:
     if let $Some value = row:
       total := self + value.a
-  break total
-io const optional_scalar = func (count: U32) : U32 => return do:
+  return total
+io optional_scalar (count: U32): U32 =>
   let rows = array.generate count (func index => return {present: true, a: index + 1, b: index + 1})
   let total = 0
   for row in rows:
     if row.present:
       total := self + row.a
-  break total
-io const pipeline = func (count: U32) : U32 => return do:
+  return total
+func flatten_commands (count: U32): #[U32] =>
   let commands = array.generate count (func index => return $Command {lanes: array.generate 24 (func lane => return index * 24 + lane)})
-  let chunks = array.map (func command => return command.lanes) commands
-  let lanes = array.flatten chunks
-  break array.fold_left (func total -> value => return total + value) 0 lanes
-io const pipeline_values = func (count: U32) : Array U32 => return do:
-  let commands = array.generate count (func index => return $Command {lanes: array.generate 24 (func lane => return index * 24 + lane)})
-  let chunks = array.map (func command => return command.lanes) commands
-  let lanes = array.flatten chunks
-  break lanes
-io const pipeline_direct = func (count: U32) : U32 => return do:
+  let lanes: #[U32] = Array.with_capacity (count * 24)
+  for command in commands:
+    lanes := self.extend command.lanes
+  return lanes
+func sum_lanes (lanes: #[U32]): U32 =>
+  let total: U32 = 0
+  for lane in lanes:
+    total := self + lane
+  return total
+io pipeline (count: U32): U32 => sum_lanes (flatten_commands count)
+io pipeline_values (count: U32): #[U32] => flatten_commands count
+io pipeline_direct (count: U32): U32 =>
   let lanes = array.generate (count * 24) (func index => return index)
-  break array.fold_left (func total -> value => return total + value) 0 lanes
-io const reference_scratch = func (steps: U32) : U32 => return do:
+  return sum_lanes lanes
+io reference_scratch (steps: U32): U32 =>
   let saved = array.generate 512 (func index => return func offset => return index + offset)
   let total = 0
   for step in 0..steps:
     let copied = array.generate saved.length (func index => return saved[index])
     let selected = copied[step % copied.length]
     total := self + selected step
-  break total
-io const numeric_scratch = func (steps: U32) : U32 => return do:
+  return total
+io numeric_scratch (steps: U32): U32 =>
   let saved = array.generate 512 (func index => return index)
   let total = 0
   for step in 0..steps:
     let copied = array.generate saved.length (func index => return saved[index])
     total := self + copied[step % copied.length] + step
-  break total
+  return total

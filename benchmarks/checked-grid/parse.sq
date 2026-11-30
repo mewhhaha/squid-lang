@@ -1,4 +1,4 @@
 import * as grid from "./grid"
-io solve (source: Text): Array U32 => do:
+io solve (source: Text): Array U32 =>
   let map = grid.parse source
   return #[map.width, map.height]

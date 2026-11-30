@@ -1,5 +1,5 @@
 import * as array from "std/array"
-io const run = func (seed: U32) : U32 => return do:
+io run (seed: U32): U32 =>
   let count = 16384 + seed % 1024
   let prime = array.fill count true
   prime[0] := false
@@ -20,4 +20,4 @@ io const run = func (seed: U32) : U32 => return do:
   for index in 0..count:
     if prime[index]:
       total := self + index
-  break total
+  return total

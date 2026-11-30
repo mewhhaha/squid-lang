@@ -104,7 +104,7 @@ io bench (inp: #[U32]): #[U32] =>
   let dlen: U32 = 1
   let k: U64 = 0u64
   let printed: U32 = 0
-  let (w, l, c) = buf.new_buf ()
+  let output = buf.new_buf ()
 
   for ever:
     if printed >= target:
@@ -139,32 +139,20 @@ io bench (inp: #[U32]): #[U32] =>
         rlen := rlen2
         d3 := self + 1u64
     if bigint.sum_less_limbs (Array.view rem 0 rlen) (Array.view num 0 nlen) (Array.view den 0 dlen):
-      let (w1, l1, c1) = buf.push_b w l c (48 + d3.to_u32)
-      w := w1
-      l := l1
-      c := c1
+      output := buf.push_b self (48 + d3.to_u32)
       printed := self + 1
       let rem10 = printed % 10
       if rem10 == 0:
-        let (wa, la, ca) = buf.push_text w l c "\t:"
-        let (wb, lb, cb) = buf.push_u32 wa la ca printed
-        let (wc, lc, cc) = buf.push_b wb lb cb 10
-        w := wc
-        l := lc
-        c := cc
+        output := buf.push_text self "\t:"
+        output := buf.push_u32 self printed
+        output := buf.push_b self 10
       if printed >= target:
         if rem10 != 0:
           for _ in 0 .. (10 - rem10):
-            let (ws, ls, cs) = buf.push_b w l c 32
-            w := ws
-            l := ls
-            c := cs
-          let (wa, la, ca) = buf.push_text w l c "\t:"
-          let (wb, lb, cb) = buf.push_u32 wa la ca printed
-          let (wc, lc, cc) = buf.push_b wb lb cb 10
-          w := wc
-          l := lc
-          c := cc
+            output := buf.push_b self 32
+          output := buf.push_text self "\t:"
+          output := buf.push_u32 self printed
+          output := buf.push_b self 10
         break
       // s = rem * 10, num = num * 10
       for i in 0 .. rlen:
@@ -204,4 +192,4 @@ io bench (inp: #[U32]): #[U32] =>
       num := num1
       nlen := nlen1
 
-  return buf.finish_buf w l c
+  return buf.finish_buf output

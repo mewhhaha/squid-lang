@@ -2,12 +2,12 @@
 // and reference Arrays. Every reachable field is still immutable plain data.
 type Body is data = $Body {position: (U32, U32), lanes: Array U32}
 type World is data = $World {bodies: Array Body}
-io const update_snapshots = func (steps: U32) : U32 => return do:
+io update_snapshots (steps: U32): U32 =>
   let world = $World {bodies: @array.generate 256 (func i => return $Body {position: (i, i + 1), lanes: #[i]})}
   let sum = 0
   for step in 0..steps:
     let index = step % 256
     world.bodies[index].lanes := #[step]
     sum := self + world.bodies[index].lanes[0] + world.bodies[index].lanes[0]
-  break sum
-io const memory = func () : Array U32 => return #[]
+  return sum
+io memory (): Array U32 => #[]

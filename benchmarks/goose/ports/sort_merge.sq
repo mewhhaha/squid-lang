@@ -3,7 +3,7 @@
 // Prepared values are nonnegative and below 1,000,000, so U32 comparisons
 // preserve the Goose I32 ordering. Keep the original recursive algorithm.
 const arena_revision = 0
-io const revision = func (): U32 => return arena_revision
+io revision (): U32 => arena_revision
 
 // Exact floor(next * maximum / 139968) without overflowing U32. Goose uses
 // F64 for this conversion; base-8192 limbs keep each intermediate below 2^32.
@@ -75,7 +75,7 @@ const run = func (prepared: Array U32) -> (working: own Array U32) -> (temp: own
   let after = working[second_idx]
   return (working, temp, rng, @u32.add before after)
 
-io const benchmark = func (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} => return do:
+io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
   let size = inputs[0]
   let iterations = inputs[1]
@@ -110,4 +110,4 @@ io const benchmark = func (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {For
     rng := next_rng
     checksum := @u32.add self answer
   use finished <- host #[2]
-  break checksum
+  return checksum

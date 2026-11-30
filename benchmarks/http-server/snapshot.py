@@ -59,15 +59,16 @@ def catalog(root, out, toolchain):
         rows = (", ".join(map(str, values[i:i + 20])) for i in range(0, len(values), 20))
         return f"const {name}: #[{kind}] = #[\n  " + ",\n  ".join(rows) + "\n]\n"
 
-    normalize = replace_once((HERE / "normalize.sq").read_text(), "io normalize ", "func normalize_path ")
+    shutil.copyfile(HERE / "path.sq", out / "path.sq")
     generated = out / "snapshot.sq"
     generated.write_text('import * as simd from "std/simd"\n'
+                         'import {normalize_path} from "./path"\n'
                          + f"const asset_bucket_mask: U32 = {mask}\n"
                          + constant("asset_hashes", "U32", hashes)
                          + constant("asset_ids", "U32", ids)
                          + constant("asset_offsets", "U32", offsets)
                          + constant("asset_keys", "U8", list(chain.from_iterable(keys)))
-                         + normalize + (HERE / "catalog.sq").read_text())
+                         + (HERE / "catalog.sq").read_text())
     wasm = out / "snapshot.wasm"
     module = out / "snapshot.so"
     env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}

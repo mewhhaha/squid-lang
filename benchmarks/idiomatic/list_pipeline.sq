@@ -1,6 +1,10 @@
-import * as list from "std/list"
-io const run = func (seed: U32) : U32 => return do:
-  let values = list.generate 4096 (func index => return (seed + index) % 1024)
-  let mapped = list.map (func value => return value * 3) values
-  let selected = list.filter (func value => return value % 2 == 0) mapped
-  break list.fold_left (func total -> value => return total + value) 0 selected
+import * as array from "std/array"
+io run (seed: U32): U32 =>
+  let values = array.generate 4096 (func index => (seed + index) % 1024)
+  let selected = array.filter_map (func (value: U32): Maybe U32 =>
+    let mapped = value * 3
+    return if mapped % 2 == 0 then $Some mapped else $Nothing) values
+  let total: U32 = 0
+  for value in selected:
+    total := self + value
+  return total

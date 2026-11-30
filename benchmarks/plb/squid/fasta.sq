@@ -44,12 +44,14 @@ func pick_hs (r: U32): U32 =>
     return 103
   return 116
 
-io bench (inp: #[U32]): #[U32] =>
-  let section = inp[0]
-  let seed = inp[1]
-  let offset = inp[2]
-  let count = inp[3]
-  let emit_header = inp[4]
+type Chunk = { section: U32, seed: U32, offset: U32, count: U32, emit_header: Bool }
+type Generated = { words: #[U32], byte_count: U32, next_seed: U32 }
+
+func generate_chunk (request: Chunk): Generated =>
+  let section = request.section
+  let seed = request.seed
+  let offset = request.offset
+  let count = request.count
 
   // Preallocate exact worst-case packed words: header (<= 32) + count + ceil(count/60) newlines.
   let max_bytes = 40 + count + ((count + 59) / 60)
@@ -58,7 +60,7 @@ io bench (inp: #[U32]): #[U32] =>
   let cur: U32 = 0
   let widx: U32 = 2
 
-  if emit_header != 0:
+  if request.emit_header:
     let hdr = if section == 0 then ">ONE Homo sapiens alu\n" else if section == 1 then ">TWO IUB ambiguity codes\n" else ">THREE Homo sapiens frequency\n"
     for i in 0 .. hdr.length:
       let b = hdr[i] & 255
@@ -142,6 +144,10 @@ io bench (inp: #[U32]): #[U32] =>
 
   if (blen & 3) != 0:
     words[widx] := cur
-  words[0] := blen
-  words[1] := seed
-  return words
+  return { words, byte_count: blen, next_seed: seed }
+
+io bench (packet: #[U32]): #[U32] =>
+  let result = generate_chunk { section: packet[0], seed: packet[1], offset: packet[2], count: packet[3], emit_header: packet[4] != 0 }
+  result.words[0] := result.byte_count
+  result.words[1] := result.next_seed
+  return result.words

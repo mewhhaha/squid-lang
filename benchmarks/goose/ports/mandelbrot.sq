@@ -3,7 +3,7 @@
 // F32 adaptation: the original Goose workload uses F64, so compare with its
 // explicit F32 control. Each retained PBM byte occupies one U32 (four bytes).
 const arena_revision = 0
-io const revision = func (): U32 => return arena_revision
+io revision (): U32 => arena_revision
 
 const append_byte = func (image: own Array U32) -> (size: U32) -> (value: U32): (Array U32, U32) => return do:
   image[size] := value
@@ -74,7 +74,7 @@ const run = func (image: own Array U32) -> (size: U32) -> (w: U32) -> (h: U32): 
           bit_num := 0
   return (state.image, state.result_size)
 
-io const benchmark = func (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} => return do:
+io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
   let w = inputs[0]
   let h = inputs[1]
@@ -97,4 +97,4 @@ io const benchmark = func (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {For
   let checksum = 5381
   for index in 0 .. state.result_size:
     checksum := (self << 5) + self + state.image[index]
-  break checksum
+  return checksum

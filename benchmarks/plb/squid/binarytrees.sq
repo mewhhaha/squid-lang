@@ -32,17 +32,14 @@ func tree_check (depth: U32): U32 =>
 io bench (inp: #[U32]): #[U32] =>
   let n = inp[0]
   let max_depth = if n < MIN_DEPTH + 2 then MIN_DEPTH + 2 else n
-  let (w, l, c) = buf.new_buf ()
+  let output = buf.new_buf ()
 
   let stretch = tree_check (max_depth + 1)
-  let (w1, l1, c1) = buf.push_text w l c "stretch tree of depth "
-  let (w2, l2, c2) = buf.push_u32 w1 l1 c1 (max_depth + 1)
-  let (w3, l3, c3) = buf.push_text w2 l2 c2 "\t check: "
-  let (w4, l4, c4) = buf.push_u32 w3 l3 c3 stretch
-  let (w5, l5, c5) = buf.push_b w4 l4 c4 10
-  w := w5
-  l := l5
-  c := c5
+  output := buf.push_text self "stretch tree of depth "
+  output := buf.push_u32 self (max_depth + 1)
+  output := buf.push_text self "\t check: "
+  output := buf.push_u32 self stretch
+  output := buf.push_b self 10
 
   let long_cap = (1 << (max_depth + 1)) - 1
   let (long_pool, lroot) = build_tree (Array.with_capacity long_cap) max_depth
@@ -55,21 +52,18 @@ io bench (inp: #[U32]): #[U32] =>
     let chk: U32 = 0
     for _ in 0 .. iters:
       chk := self + tree_check d
-    let (wa, la, ca) = buf.push_u32 w l c iters
-    let (wb, lb, cb) = buf.push_text wa la ca "\t trees of depth "
-    let (wc, lc, cc) = buf.push_u32 wb lb cb d
-    let (wd, ld, cd) = buf.push_text wc lc cc "\t check: "
-    let (we, le, ce) = buf.push_u32 wd ld cd chk
-    let (wf, lf, cf) = buf.push_b we le ce 10
-    w := wf
-    l := lf
-    c := cf
+    output := buf.push_u32 self iters
+    output := buf.push_text self "\t trees of depth "
+    output := buf.push_u32 self d
+    output := buf.push_text self "\t check: "
+    output := buf.push_u32 self chk
+    output := buf.push_b self 10
     d := self + 2
 
   let lchk = check_tree long_pool lroot
-  let (wa, la, ca) = buf.push_text w l c "long lived tree of depth "
-  let (wb, lb, cb) = buf.push_u32 wa la ca max_depth
-  let (wc, lc, cc) = buf.push_text wb lb cb "\t check: "
-  let (wd, ld, cd) = buf.push_u32 wc lc cc lchk
-  let (we, le, ce) = buf.push_b wd ld cd 10
-  return buf.finish_buf we le ce
+  output := buf.push_text self "long lived tree of depth "
+  output := buf.push_u32 self max_depth
+  output := buf.push_text self "\t check: "
+  output := buf.push_u32 self lchk
+  output := buf.push_b self 10
+  return buf.finish_buf output

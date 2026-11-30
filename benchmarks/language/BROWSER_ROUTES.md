@@ -17,6 +17,10 @@ Four queries occupy at most four workers. An eight-worker pool still pays startu
 
 The measured module is 43,704 bytes, SHA-256 `02c5435658143507729872b6b6636b1a4e9e479cc7c0e01296b8a59aec2f2a69`. It uses Gdev `54f299a` and Ink `77697fe`. Reproduce from the Squid root with a local Chrome executable.
 
+The current runner installs the prepared context through the ABI 8 kernel
+host. Each browser worker validates and compiles its own module during setup.
+The table above records the earlier runner and module.
+
 ```sh
 SQUID_ROUTE_WASM=build/routes.wasm deno run -A benchmarks/language/spark_spawn.ts ../gdev compiler-goose/build/squidc-goose
 python3 benchmarks/language/bench_browser_routes.py --chrome /path/to/chrome --wasm build/routes.wasm --output build/browser-routes.json.gz

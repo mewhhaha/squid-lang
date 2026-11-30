@@ -108,9 +108,9 @@ io bench (inp: #[U32]): #[U32] =>
     else:
       missed := self + 1
 
-  let (w, l, c) = buf.new_buf ()
-  let (w1, l1, c1) = buf.push_u32 w l c hit
-  let (w2, l2, c2) = buf.push_b w1 l1 c1 10
-  let (w3, l3, c3) = buf.push_u32 w2 l2 c2 missed
-  let (w4, l4, c4) = buf.push_b w3 l3 c3 10
-  return buf.finish_buf w4 l4 c4
+  let output = buf.new_buf ()
+  output := buf.push_u32 self hit
+  output := buf.push_b self 10
+  output := buf.push_u32 self missed
+  output := buf.push_b self 10
+  return buf.finish_buf output

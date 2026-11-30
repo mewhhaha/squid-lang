@@ -159,11 +159,11 @@ func fannkuch_scalar (n: U32): (U32, U32) =>
 io bench (inp: #[U32]): #[U32] =>
   let n = inp[0]
   let (checksum, max_flips) = if n <= 16 then fannkuch_simd n else fannkuch_scalar n
-  let (w, l, c) = buf.new_buf ()
-  let (w1, l1, c1) = buf.push_i32 w l c checksum
-  let (w2, l2, c2) = buf.push_text w1 l1 c1 "\nPfannkuchen("
-  let (w3, l3, c3) = buf.push_u32 w2 l2 c2 n
-  let (w4, l4, c4) = buf.push_text w3 l3 c3 ") = "
-  let (w5, l5, c5) = buf.push_u32 w4 l4 c4 max_flips
-  let (w6, l6, c6) = buf.push_b w5 l5 c5 10
-  return buf.finish_buf w6 l6 c6
+  let output = buf.new_buf ()
+  output := buf.push_i32 self checksum
+  output := buf.push_text self "\nPfannkuchen("
+  output := buf.push_u32 self n
+  output := buf.push_text self ") = "
+  output := buf.push_u32 self max_flips
+  output := buf.push_b self 10
+  return buf.finish_buf output

@@ -1,7 +1,7 @@
 // From LangArena goose/src/fannkuchredux.goose and its Goose arena port.
 // Copyright (c) 2026 'Konstantin Makarchev'. MIT; see LICENSE.
 const arena_revision = 0
-io const revision = func (): U32 => return arena_revision
+io revision (): U32 => arena_revision
 
 const fannkuchredux = func (n: U32): U32 => return do:
   let perm1: Array U32 = @array.generate 32 (func index => return index)
@@ -59,7 +59,7 @@ const fannkuchredux = func (n: U32): U32 => return do:
     perm_count := self + 1
   return 0
 
-io const benchmark = func (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} => return do:
+io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
   let n = inputs[0]
   let iterations = inputs[1]
@@ -71,4 +71,4 @@ io const benchmark = func (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {For
   for index in 0 .. iterations:
     checksum := self + fannkuchredux n
   use finished <- host #[2]
-  break checksum
+  return checksum

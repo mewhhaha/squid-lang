@@ -74,7 +74,7 @@ io bench (inp: #[U32]): #[U32] =>
   let nodes: #[MNode] = Array.with_capacity init_cap
   let freelist: #[U32] = Array.with_capacity init_cap
   let flen: U32 = 0
-  let (w, l, c) = buf.new_buf ()
+  let output = buf.new_buf ()
 
   // Stretch tree
   let (sroot, n0, fl0, fn0) = make_tree (max_depth + 1) nodes freelist flen
@@ -85,14 +85,11 @@ io bench (inp: #[U32]): #[U32] =>
   freelist := fl1
   flen := fn1
 
-  let (w1, l1, c1) = buf.push_text w l c "stretch tree of depth "
-  let (w2, l2, c2) = buf.push_u32 w1 l1 c1 (max_depth + 1)
-  let (w3, l3, c3) = buf.push_text w2 l2 c2 "\t root hash: "
-  let (w4, l4, c4) = buf.push_u32 w3 l3 c3 shash
-  let (w5, l5, c5) = buf.push_text w4 l4 c4 (if sok then " check: true\n" else " check: false\n")
-  w := w5
-  l := l5
-  c := c5
+  output := buf.push_text self "stretch tree of depth "
+  output := buf.push_u32 self (max_depth + 1)
+  output := buf.push_text self "\t root hash: "
+  output := buf.push_u32 self shash
+  output := buf.push_text self (if sok then " check: true\n" else " check: false\n")
 
   // Long-lived tree
   let (lroot, n1, fl2, fn2) = make_tree max_depth nodes freelist flen
@@ -113,22 +110,19 @@ io bench (inp: #[U32]): #[U32] =>
       let (flb, fnb) = free_tree t nodes fla fna
       freelist := flb
       flen := fnb
-    let (wa, la, ca) = buf.push_u32 w l c iters
-    let (wb, lb, cb) = buf.push_text wa la ca "\t trees of depth "
-    let (wc, lc, cc) = buf.push_u32 wb lb cb d
-    let (wd, ld, cd) = buf.push_text wc lc cc "\t root hash sum: "
-    let (we, le, ce) = buf.push_u32 wd ld cd sum
-    let (wf, lf, cf) = buf.push_b we le ce 10
-    w := wf
-    l := lf
-    c := cf
+    output := buf.push_u32 self iters
+    output := buf.push_text self "\t trees of depth "
+    output := buf.push_u32 self d
+    output := buf.push_text self "\t root hash sum: "
+    output := buf.push_u32 self sum
+    output := buf.push_b self 10
     d := self + 2
 
   nodes := cal_hash lroot self
   let lok = check_tree lroot nodes
-  let (wa, la, ca) = buf.push_text w l c "long lived tree of depth "
-  let (wb, lb, cb) = buf.push_u32 wa la ca max_depth
-  let (wc, lc, cc) = buf.push_text wb lb cb "\t root hash: "
-  let (wd, ld, cd) = buf.push_u32 wc lc cc nodes[lroot].hash
-  let (we, le, ce) = buf.push_text wd ld cd (if lok then " check: true\n" else " check: false\n")
-  return buf.finish_buf we le ce
+  output := buf.push_text self "long lived tree of depth "
+  output := buf.push_u32 self max_depth
+  output := buf.push_text self "\t root hash: "
+  output := buf.push_u32 self nodes[lroot].hash
+  output := buf.push_text self (if lok then " check: true\n" else " check: false\n")
+  return buf.finish_buf output

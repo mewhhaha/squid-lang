@@ -1,4 +1,4 @@
-io solve (values: Array U32): Array U32 => do:
+io solve (values: Array U32): Array U32 =>
   let start = values.length / 2
   let slice = values.view start values.length
   let sum = 0

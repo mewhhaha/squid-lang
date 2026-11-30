@@ -22,7 +22,7 @@ export async function captureIntents(root: string, compilerPath: string) {
   let source = insert(
     original,
     "  let output =",
-    "  let events: GrowArray U32 = #[]\n  let output =",
+    "  let events: #[U32] = #[]\n  let output =",
   );
   source = insert(
     source,
@@ -33,7 +33,11 @@ export async function captureIntents(root: string, compilerPath: string) {
             @storage.push events encoded[index]
         output[size + worker] := self + U32.to_f32 got.cargo`,
   );
-  source = insert(source, "  return output", "  return @storage.freeze events");
+  source = insert(
+    source,
+    "  return output\nio positions",
+    "  return events\nio positions",
+  );
   const compiler = await createZigProjectCompiler(project);
   let emitted: Uint8Array<ArrayBuffer>;
   try {

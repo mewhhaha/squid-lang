@@ -1,4 +1,22 @@
-# Packed lists of Gdev intents
+# Collections of Gdev intents
+
+The current Squid benchmark uses Gdev's `plan.Intent` and 288 captured values
+from the pile-handle fixture. A mixed control exercises all four variants.
+It compares indexed arrays, packed arrays, sequences and traversal through
+borrowed chunks. The workloads cover repeated joins, two branches sharing a
+tail and two ways to append selected IDs from a match. Each result is checked
+against an independent checksum over the active payload words in order.
+
+Run from the Squid root with the Ink and Gdev siblings. The last flag runs
+every correctness case once. Omit it for nine rounds with rotated order.
+
+```sh
+deno run -A benchmarks/intent/persistent.ts /path/to/squidc --verify-only
+```
+
+The driver times construction and joining together, then times traversal.
+The source overlay supplies a constructor and scalar projection for Ink's
+opaque handle. It leaves the sibling sources untouched.
 
 ## Isolated Wasm layouts
 
@@ -27,19 +45,15 @@ layout cost. Each timing is the median of nine rotated rounds in V8. Each round
 warms the kernel and checks 100 results. Concatenation copies two spans in
 reverse order and checks the resulting sequence with an order-sensitive hash.
 
-These measurements support a split representation for sequential lists of
-varying-width cases. Squid still emits its existing fixed-stride list layout.
-The following Squid benchmark exercises repeated append and shared tails. [Raw measurements](../evidence/measurements/2026-11-18-intent-layout.json)
+These measurements describe three isolated layouts for sequential traversal of
+varying-width values. [Raw measurements](../evidence/measurements/2026-11-18-intent-layout.json)
 
 
-## Building and sharing lists in Squid
+## Earlier counted-list measurements
 
-The released compiler builds the actual Gdev `plan.Intent` type, including its
-opaque four-word pile handle. The fixture supplies 288 captured intents and a
-second control covers all four alternatives. Run
-`deno run -A benchmarks/intent/persistent.ts` with the Ink and Gdev siblings.
-A source overlay adds a constructor and a scalar projection in the module
-that defines the handle. Timing starts after creating the input array.
+These results use the former `List` storage model and compiler. The fixtures
+used the same Gdev intent type and timed work after creating the input array.
+[Historical runner](https://github.com/mewhhaha/squid-lang/blob/8d307f43/benchmarks/intent/persistent.ts)
 
 | Joining 128 alternating 31- and 33-intent chunks | Bulk bytes copied during join | Build, join and scan |
 | --- | ---: | ---: |
@@ -72,8 +86,8 @@ and took 99.6 µs, down from 116.9 µs for fixed-width shared chunks.
 Fresh 19-module builds of the shared-tail probe emitted 30,529 bytes for
 fixed rows, 33,508 for packed words and 34,051 for grouped payloads. Their
 medians were 162, 158 and 158 ms across 18 fresh builds per layout. All
-three still use Squid's regular List operations. The shipping list layout is
-fixed stride. The main game uses a different planner.
+three used the fixed-stride `List` operations from that compiler. The main
+game uses a different planner.
 
 Each checksum includes every active payload word in order. Small controls
 cover empty inputs, all tag alignments, partial tag words and saved operands.

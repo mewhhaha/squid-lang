@@ -17,7 +17,9 @@ const directory = resolve(positionals[0]);
 const reference = JSON.parse(
   await Deno.readTextFile(`${directory}/results.json`),
 );
-if (!reference.complete) throw new Error("Kernel qualification is incomplete");
+if (!reference.complete || reference.format !== 2) {
+  throw new Error("Provide a complete ABI 8 runtime comparison");
+}
 const samples = Number(values.samples), batch = Number(values.batch);
 if (
   !Number.isSafeInteger(samples) || samples < 3 ||
@@ -45,22 +47,16 @@ try {
     guests[side] = (await WebAssembly.instantiate(bytes)).instance.exports;
   }
   const invoke = (side, row) => {
-    const raw = guests[side]; raw["squid:ownership_enter"]();
-    let outcome = 1;
-    try { check((raw[row.name](row.argument) >>> 0) === (row.expected >>> 0), row.name + " result"); outcome = 0; }
-    finally { raw["squid:ownership_leave"](outcome); }
-    check(raw["squid:rc_roots"].value === 0 and raw["squid:rc_leases"].value === 0, "Owners remain");
+    const raw = guests[side];
+    try { check((raw[row.name](row.argument) >>> 0) === (row.expected >>> 0), row.name + " result"); }
+    finally { raw["squid:finish_invocation"]?.(); }
   };
-  const report = {format: 1, complete: false, engine: navigator.userAgent, scope: "Headless Firefox, isolated profile with timer rounding disabled. Uninstrumented Wasm and ownership enter/leave. Same pinned binaries and counter budgets as the native-host suite.", samples: ${samples}, batch: ${batch}, builds: reference.builds, rows: []};
+  const report = {format: 2, complete: false, engine: navigator.userAgent, scope: "Headless Firefox with the same pinned binaries and ABI 8 invocation cleanup.", samples: ${samples}, batch: ${batch}, builds: reference.builds, rows: []};
   for (const row of reference.rows) {
     const measured = {};
     for (const side of ["baseline", "candidate"]) {
       for (let i = 0; i < 10; i++) invoke(side, row);
-      const before = Object.fromEntries(Object.keys(row[side].counts).map(key => [key, guests[side]["squid:" + key].value]));
-      invoke(side, row);
-      const counts = Object.fromEntries(Object.entries(before).map(([key, value]) => [key, (guests[side]["squid:" + key].value - value) >>> 0]));
-      check(JSON.stringify(counts) === JSON.stringify(row[side].counts), row.name + " counters");
-      measured[side] = {counts, samples_ms: []};
+      measured[side] = {samples_ms: []};
     }
     // Headless browser clocks can still quantize very short samples. Use the
     // same calibrated batch for both sides, targeting 10 ms on the faster one.
@@ -73,7 +69,7 @@ try {
         elapsed.push(performance.now() - start);
       }
       const fastest = Math.min(...elapsed);
-      if (fastest >= 10 or rowBatch >= 100000) break;
+      if (fastest >= 10 || rowBatch >= 100000) break;
       rowBatch = Math.min(100000, Math.max(rowBatch + 1, Math.ceil(rowBatch * Math.min(10, 12 / Math.max(fastest, 0.01)))));
     }
     for (let round = 0; round < ${samples}; round++) {

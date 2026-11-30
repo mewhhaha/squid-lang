@@ -13,7 +13,7 @@ func sight (map: grid.Grid) -> (origin: U32) -> (direction: grid.Direction): (Bo
       break (false, distance)
     position := next
 
-io solve (source: Text): Array U32 => do:
+io solve (source: Text): Array U32 =>
   let map = grid.parse source
   let visible_count = 0
   let best = 0

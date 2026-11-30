@@ -7,7 +7,7 @@ import { KernelPool } from "../../host/kernels.ts";
 import { Processes, type ProcessHandle } from "../../host/processes.ts";
 import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
-import { selectFour } from "./route_result.js";
+import { selectFour, unpackRoutes } from "./route_result.js";
 
 const root = resolve(Deno.args[0] ?? "../gdev");
 const executable = resolve(Deno.args[1] ?? "compiler-goose/build/squidc-goose");
@@ -128,24 +128,6 @@ try {
   const seed = 11;
   const seedBytes = Uint32Array.of(seed);
   const ref = game.call("serial_shared", seed) as Float32Array;
-  const unpackTo392 = (packed: Uint32Array, count: number): Float32Array => {
-    const out = new Float32Array(count * 392);
-    const fview = new Float32Array(
-      packed.buffer,
-      packed.byteOffset,
-      packed.length,
-    );
-    let at = 0;
-    for (let i = 0; i < count; i++) {
-      const len = packed[at++];
-      out[i * 392] = len;
-      if (len > 0) {
-        out.set(fview.subarray(at, at + len), i * 392 + 1);
-        at += len;
-      }
-    }
-    return out;
-  };
   const directRoutePool = await KernelPool.open(route.receipt, "routes", {
     workers: 0,
     defaultChunkItems: 4,
@@ -155,7 +137,7 @@ try {
     const rowsWords = await directRoutePool.runVariable(
       Uint32Array.of(0, 1, 2, 3),
     );
-    const rows = unpackTo392(rowsWords, 4);
+    const rows = unpackRoutes(rowsWords, 4);
     assert.deepEqual(bits(selectFour(rows)), bits(ref));
 
     for (const workers of [1, 2, 4, 8]) {
@@ -196,7 +178,7 @@ try {
                 game.call("serial_shared", seed) as Float32Array,
               workers: async () => {
                 const w = await pool.runVariable(queries);
-                return selectFour(unpackTo392(w, 4));
+                return selectFour(unpackRoutes(w, 4));
               },
             }, ref);
             fullRouteRuns.push({ workers, result: full });

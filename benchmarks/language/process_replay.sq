@@ -34,7 +34,7 @@ io live (start: Array U32 -> U32 ! { Foreign }): Array U32 => return do @effect.
   use refused <- request 500
   return #[a, b, refused]
 
-io apply_tick (input: Array U32): U32 => return do:
+io apply_tick (input: #[U32]): U32 =>
   let world = input[0]
   for index in 1..input.length:
     world := @u32.add (@u32.mul self 33) input[index]

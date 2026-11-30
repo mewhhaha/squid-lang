@@ -1,19 +1,19 @@
 import * as array from "std/array"
-io const run = func (seed: U32) : U32 => return do:
+io run (seed: U32): U32 =>
   let values = array.generate 8192 (func index => return (seed + index / 7) % 16)
-  let output: List (U32, U32) = []
+  let output: %[(U32, U32)] = %[]
   let current = values[0]
   let length = 0
   for value in values:
     if value == current:
       length := self + 1
     else:
-      output := [...self, (current, length)]
+      output := self.push (current, length)
       current := value
       length := 1
-  output := [...self, (current, length)]
+  output := self.push (current, length)
   let total = 0
   for pair in output:
     let (value, count) = pair
     total := self * 31 + value * count
-  break total
+  return total

@@ -1,5 +1,5 @@
 import * as array from "std/array"
-io solve (values: Array U32): Array U32 => do:
+io solve (values: Array U32): Array U32 =>
   let dest = array.fill values.length 0
   for i in 0..dest.length:
     dest[i] := values[i] + i

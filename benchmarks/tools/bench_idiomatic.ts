@@ -150,7 +150,11 @@ const save = () =>
     JSON.stringify(report, null, 2) + "\n",
   );
 await save();
-async function compile(name: string, language: "squid" | "rust", round: number) {
+async function compile(
+  name: string,
+  language: "squid" | "rust",
+  round: number,
+) {
   const wasm = `${output}/${name}-${language}.wasm`;
   const args = language === "squid"
     ? [
@@ -250,22 +254,16 @@ function rawSquid(module: WebAssembly.Module) {
   assert.equal(WebAssembly.Module.imports(module).length, 0);
   const { exports } = new WebAssembly.Instance(module);
   const run = exports.run as (seed: number) => number;
-  const enter = exports["squid:ownership_enter"] as (() => void) | undefined;
-  const leave = exports["squid:ownership_leave"] as
-    | ((outcome: number) => void)
+  const finish = exports["squid:finish_invocation"] as
+    | (() => number)
     | undefined;
   const reset = exports["squid:reset"] as ((mark: number) => void) | undefined;
   return {
     call(seed: number) {
-      enter?.();
-      reset?.(0);
-      let outcome = 1;
       try {
-        const value = run(seed) >>> 0;
-        outcome = 0;
-        return value;
+        return run(seed) >>> 0;
       } finally {
-        leave?.(outcome);
+        finish?.();
         reset?.(0);
       }
     },
@@ -310,7 +308,7 @@ for (const name of names) {
     guest.dispose();
   }
   report.witnesses.push({ name, outputs: expected });
-  const variants = [{ language: "squid", ...sq }, {
+  const variants = [{ language: "squid", ...squid }, {
     language: "rust",
     ...rust,
   }];

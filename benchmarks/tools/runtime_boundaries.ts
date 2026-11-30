@@ -4,8 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
 
-// Production counters are already exported: neither module is instrumented or
-// rewritten. Runtime calls include the same ownership enter/leave host boundary.
+// Scalar calls include the ABI 8 invocation cleanup when the guest exports it.
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({
   options: {
@@ -56,26 +55,15 @@ for (const path of ["std", "host", "benchmarks/runtime-boundaries"]) {
   await tree(resolve(root, path));
 }
 await pin(fileURLToPath(import.meta.url));
-const names = [
-  "rc_retains",
-  "rc_releases",
-  "rc_destroyed",
-  "cycle_passes",
-  "cycle_vertices",
-  "cycle_edges",
-  "cycle_bytes",
-] as const;
 type Side = keyof typeof executable;
-type Counts = Record<typeof names[number], number>;
-type Guest = { exports: WebAssembly.Exports; bytes: Uint8Array<ArrayBuffer> };
-const guests = {} as Record<Side, Guest>;
+const guests = {} as Record<Side, WebAssembly.Exports>;
 const report = {
-  format: 1,
+  format: 2,
   complete: false,
   created_at: new Date().toISOString(),
   engine: Deno.version,
   scope:
-    "Alternating release compiler builds and same-engine Wasm calls. No body instrumentation. Wall times include the host ownership boundary; counters measure traffic, not peak live bytes. Each compiler uses its pinned standard library.",
+    "Alternating release compiler builds and same-engine Wasm calls. No body instrumentation. Wall times include ABI 8 invocation cleanup. Each compiler uses its pinned standard library.",
   samples,
   batch,
   pins,
@@ -92,8 +80,8 @@ const report = {
     name: string;
     argument: number;
     expected: number;
-    baseline: { counts: Counts; samples_ms: number[]; median_ms: number };
-    candidate: { counts: Counts; samples_ms: number[]; median_ms: number };
+    baseline: { samples_ms: number[]; median_ms: number };
+    candidate: { samples_ms: number[]; median_ms: number };
   }[],
 };
 const save = () =>
@@ -136,10 +124,7 @@ for (let round = 0; round < 3; round++) {
       if (!guests[side]) {
         const module = new WebAssembly.Module(built.bytes);
         assert.equal(WebAssembly.Module.imports(module).length, 0);
-        guests[side] = {
-          exports: new WebAssembly.Instance(module).exports,
-          bytes: built.bytes,
-        };
+        guests[side] = new WebAssembly.Instance(module).exports;
         await Deno.writeFile(resolve(output, `${side}.wasm`), built.bytes);
       }
     } finally {
@@ -148,29 +133,19 @@ for (let round = 0; round < 3; round++) {
     await save();
   }
 }
-const count = (guest: Guest, name: string) =>
-  Number((guest.exports[`squid:${name}`] as WebAssembly.Global).value) >>> 0;
-const counts = (guest: Guest) =>
-  Object.fromEntries(names.map((name) => [name, count(guest, name)])) as Counts;
 function invoke(
-  guest: Guest,
+  guest: WebAssembly.Exports,
   name: string,
   argument: number,
   expected: number,
 ) {
-  (guest.exports["squid:ownership_enter"] as CallableFunction)();
-  let outcome = 1;
+  const run = guest[name] as (value: number) => number;
+  const finish = guest["squid:finish_invocation"] as (() => number) | undefined;
   try {
-    assert.equal(
-      (guest.exports[name] as CallableFunction)(argument) >>> 0,
-      expected >>> 0,
-    );
-    outcome = 0;
+    assert.equal(run(argument) >>> 0, expected >>> 0, `${name}(${argument})`);
   } finally {
-    (guest.exports["squid:ownership_leave"] as CallableFunction)(outcome);
+    finish?.();
   }
-  assert.equal(count(guest, "rc_roots"), 0);
-  assert.equal(count(guest, "rc_leases"), 0);
 }
 const triangular = (size: number) => size * (size + 1) / 2;
 const cases: [string, number, number][] = [["pair_fixed", 0, triangular(2000)]];
@@ -210,21 +185,12 @@ for (const steps of [32, 2000]) {
 for (const [name, argument, expected] of cases) {
   const measured = {} as Record<
     Side,
-    { counts: Counts; samples_ms: number[]; median_ms: number }
+    { samples_ms: number[]; median_ms: number }
   >;
   for (const side of order(0)) {
     const guest = guests[side];
     for (let i = 0; i < 5; i++) invoke(guest, name, argument, expected);
-    const before = counts(guest);
-    invoke(guest, name, argument, expected);
-    const after = counts(guest);
-    measured[side] = {
-      counts: Object.fromEntries(
-        names.map((key) => [key, (after[key] - before[key]) >>> 0]),
-      ) as Counts,
-      samples_ms: [],
-      median_ms: 0,
-    };
+    measured[side] = { samples_ms: [], median_ms: 0 };
   }
   for (let round = 0; round < samples; round++) {
     for (const side of order(round)) {
@@ -240,36 +206,12 @@ for (const [name, argument, expected] of cases) {
       a - b
     )[Math.floor(samples / 2)];
   }
-  const c = measured.candidate.counts;
-  if (
-    [
-      "direct",
-      "indexed",
-      "selected",
-      "nominal_generate",
-      "wide_generate",
-      "scalar_generate",
-      "numeric_scratch",
-      "optional_generate",
-      "pipeline",
-    ].includes(name)
-  ) assert.equal(c.rc_destroyed, 1, name);
-  if (name === "reference_scratch") {
-    assert.deepEqual([c.rc_retains, c.rc_releases, c.rc_destroyed], [
-      512,
-      1025,
-      513,
-    ]);
-  }
-  for (const side of order(0)) {
-    assert.equal(measured[side].counts.cycle_passes, 0);
-  }
   report.rows.push({ name, argument, expected, ...measured });
   await save();
   console.log(
     `${name}(${argument}): ${measured.baseline.median_ms.toFixed(4)} -> ${
       measured.candidate.median_ms.toFixed(4)
-    } ms; retired ${measured.baseline.counts.rc_destroyed} -> ${c.rc_destroyed}`,
+    } ms`,
   );
 }
 for (const [path, hash] of Object.entries(pins)) {

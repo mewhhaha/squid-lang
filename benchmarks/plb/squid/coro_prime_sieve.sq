@@ -7,7 +7,7 @@ io bench (inp: #[U32]): #[U32] =>
   let primes = @array.fill n 0
   let plen: U32 = 0
   let gen: U32 = 2
-  let (w, l, c) = buf.new_buf ()
+  let output = buf.new_buf ()
 
   for _ in 0 .. n:
     let found: U32 = 0
@@ -24,10 +24,7 @@ io bench (inp: #[U32]): #[U32] =>
         break
     primes[plen] := found
     plen := self + 1
-    let (w1, l1, c1) = buf.push_u32 w l c found
-    let (w2, l2, c2) = buf.push_b w1 l1 c1 10
-    w := w2
-    l := l2
-    c := c2
+    output := buf.push_u32 self found
+    output := buf.push_b self 10
 
-  return buf.finish_buf w l c
+  return buf.finish_buf output

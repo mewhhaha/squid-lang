@@ -1,33 +1,47 @@
 // The same entry runs in a headless page and in each isolated module Worker.
-import { instantiateGuest } from "../../host/guest.ts";
-import { selectFour } from "./route_result.js";
+import { compileKernelModule, instantiateGuest } from "../../host/guest.ts";
+import { KernelPool } from "../../host/kernels.ts";
+import { selectFour, unpackRoutes } from "./route_result.js";
 
 const seed = 11;
 const width = 392;
-const prefix = Uint32Array.of(seed);
 const queries = Uint32Array.of(0, 1, 2, 3);
 
-function rows(guest, part) {
-  const packet = new Uint32Array(part.length + 1);
-  packet.set(prefix);
-  packet.set(part, 1);
-  return guest.call("routes", packet);
+async function openRoutes(receipt) {
+  const routes = await KernelPool.open(receipt, "routes", { workers: 0 });
+  try {
+    await routes.setContext(1, Uint32Array.of(seed));
+    return routes;
+  } catch (error) {
+    await routes.close();
+    throw error;
+  }
+}
+
+async function rows(routes, part) {
+  return unpackRoutes(await routes.runVariable(part), part.length);
 }
 
 if (typeof document === "undefined") {
   let guest;
+  let routes;
   self.onmessage = async ({ data }) => {
     try {
       if (data.module) {
         guest = await instantiateGuest(data.module);
         self.postMessage({ memory: guest.memoryBytes() });
+      } else if (data.wasm) {
+        routes = await openRoutes(compileKernelModule(data.wasm));
+        self.postMessage({ memory: routes.stats.inlineMemoryBytes });
       } else if (data.load) {
         // Simulate other callers doing useful work on this CPU.
         self.postMessage({ started: true });
         while (true) guest.call("serial_shared", seed);
       } else {
-        const values = rows(guest, data.part);
-        self.postMessage({ values, memory: guest.memoryBytes() }, { transfer: [values.buffer] });
+        const values = await rows(routes, data.part);
+        self.postMessage({ values, memory: routes.stats.inlineMemoryBytes }, {
+          transfer: [values.buffer],
+        });
       }
     } catch (error) {
       self.postMessage({ error: String(error) });
@@ -55,10 +69,13 @@ function message(worker, value, transfer = []) {
   });
 }
 
-async function workerSet(module, n) {
-  const workers = Array.from({ length: n }, () => new Worker(import.meta.url, { type: "module" }));
+async function workerSet(init, n) {
+  const workers = Array.from(
+    { length: n },
+    () => new Worker(import.meta.url, { type: "module" }),
+  );
   try {
-    const ready = await Promise.all(workers.map((w) => message(w, { module })));
+    const ready = await Promise.all(workers.map((w) => message(w, init)));
     return { workers, memory: ready.reduce((sum, x) => sum + x.memory, 0) };
   } catch (error) {
     workers.forEach((worker) => worker.terminate());
@@ -69,28 +86,39 @@ async function workerSet(module, n) {
 function equalBits(a, b) {
   const aa = new Uint32Array(a.buffer, a.byteOffset, a.length);
   const bb = new Uint32Array(b.buffer, b.byteOffset, b.length);
-  if (aa.length !== bb.length || !aa.every((v, i) => v === bb[i])) throw Error("route results differ");
+  if (aa.length !== bb.length || !aa.every((v, i) => v === bb[i])) {
+    throw Error("route results differ");
+  }
 }
 
 async function measure() {
-  const raw = await (await fetch("/routes.wasm")).arrayBuffer();
+  const wasm = new Uint8Array(
+    await (await fetch("/routes.wasm")).arrayBuffer(),
+  );
   const start = performance.now();
-  const module = await WebAssembly.compile(raw);
+  const receipt = compileKernelModule(wasm);
   const compiled = performance.now();
-  const game = await instantiateGuest(module);
+  const game = await instantiateGuest(receipt.module);
   const installed = performance.now();
   const expected = game.call("serial_shared", seed);
   const cold = performance.now() - installed;
-  equalBits(selectFour(rows(game, queries)), expected);
-  const result = { browser: navigator.userAgent, cores: navigator.hardwareConcurrency,
-    compileMs: compiled - start, instantiateMs: installed - compiled, coldGuestMs: cold, runs: [] };
+  const directRoutes = await openRoutes(receipt);
+  equalBits(selectFour(await rows(directRoutes, queries)), expected);
+  const result = {
+    browser: navigator.userAgent,
+    cores: navigator.hardwareConcurrency,
+    compileMs: compiled - start,
+    instantiateMs: installed - compiled,
+    coldGuestMs: cold,
+    runs: [],
+  };
   for (const contention of [0, 2]) {
-    const load = await workerSet(module, contention);
+    const load = await workerSet({ module: receipt.module }, contention);
     try {
       await Promise.all(load.workers.map((w) => message(w, { load: true })));
       for (const count of [1, 2, 4, 8]) {
         const init = performance.now();
-        const pool = await workerSet(module, count);
+        const pool = await workerSet({ wasm }, count);
         const setupMs = performance.now() - init;
         const samples = [];
         const coldMs = {};
@@ -116,12 +144,17 @@ async function measure() {
               if (mode === "serial_shared") {
                 value = game.call(mode, seed);
               } else if (mode === "batched_rows") {
-                value = selectFour(rows(game, queries));
+                value = selectFour(await rows(directRoutes, queries));
               } else {
                 const parts = [];
                 for (let at = 0; at < active; at++) {
-                  const part = queries.slice(Math.floor(at * 4 / active), Math.floor((at + 1) * 4 / active));
-                  parts.push(message(pool.workers[at], { part }, [part.buffer]));
+                  const part = queries.slice(
+                    Math.floor(at * 4 / active),
+                    Math.floor((at + 1) * 4 / active),
+                  );
+                  parts.push(
+                    message(pool.workers[at], { part }, [part.buffer]),
+                  );
                 }
                 const sent = performance.now();
                 const replies = await Promise.all(parts);
@@ -143,14 +176,32 @@ async function measure() {
               equalBits(value, expected);
               if (i === -2) coldMs[mode] = total;
               if (i >= 0) {
-                lastSample = { mode, workMs: total, frameIntervalMs: 0, shardMs, joinMs, applyMs };
+                lastSample = {
+                  mode,
+                  workMs: total,
+                  frameIntervalMs: 0,
+                  shardMs,
+                  joinMs,
+                  applyMs,
+                };
                 samples.push(lastSample);
               }
             }
           }
-          lastSample.frameIntervalMs = (await new Promise(requestAnimationFrame)) - lastFrame;
-          result.runs.push({ contention, count, active, setupMs, coldMs, workerBytes, mainBytes: game.memoryBytes(),
-            workerInitialBytes: pool.memory, loadWorkerInitialBytes: load.memory, samples });
+          lastSample.frameIntervalMs =
+            (await new Promise(requestAnimationFrame)) - lastFrame;
+          result.runs.push({
+            contention,
+            count,
+            active,
+            setupMs,
+            coldMs,
+            workerBytes,
+            mainBytes: game.memoryBytes(),
+            workerInitialBytes: pool.memory,
+            loadWorkerInitialBytes: load.memory,
+            samples,
+          });
         } finally {
           pool.workers.forEach((w) => w.terminate());
         }
@@ -160,5 +211,6 @@ async function measure() {
     }
   }
   game.dispose();
+  await directRoutes.close();
   return result;
 }

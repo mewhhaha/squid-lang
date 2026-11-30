@@ -8,14 +8,15 @@ io serial_shared (seed: U32) => return fixture.direct_shared seed
 type RouteWorld = { storage: ground.Storage, stored: ground.Stored }
 
 func prepare_routes (seed: U32): RouteWorld =>
-  let boxes: #[~ground.Box] = #[]
-  let rounds: #[~ground.Round] = #[]
-  let words: #[~U32] = #[]
-  let shapes: #[~F32] = #[]
+  let boxes: #[ground.Box] = #[]
+  let rounds: #[ground.Round] = #[]
+  let words: #[U32] = #[]
+  let shapes: #[F32] = #[]
   let storage = $ground.Storage { boxes, rounds, words, shapes }
   let empty_boxes: #[ground.Box] = #[]
   let round_arr = #[ground.round_of 0.0 math.zero3 (1.0 + U32.to_f32 (seed % 4) * 0.2)]
-  let stored = Maybe.unwrap_or ground.closed_stored (ground.make_into storage (&empty_boxes[0..0]) (&round_arr[0..round_arr.length]) 20.0)
+  let (found, storage) = ground.make_into storage (&empty_boxes[0..0]) (&round_arr[0..round_arr.length]) 20.0
+  let stored = Maybe.unwrap_or ground.closed_stored found
   return { storage, stored }
 
 func run_one_route (ctx: RouteWorld) -> (query: U32): #[F32] =>

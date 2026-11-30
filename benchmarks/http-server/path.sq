@@ -1,0 +1,48 @@
+// Match the Unix path normalization used by Static Web Server 2.44.0.
+// Keep filenames as bytes so percent escapes can represent non-UTF-8 names.
+func hex_digit (byte: U8): U8 =>
+  if byte >= 48 and byte <= 57:
+    return byte - 48
+  if byte >= 65 and byte <= 70:
+    return byte - 55
+  if byte >= 97 and byte <= 102:
+    return byte - 87
+  return 16
+
+func is_dot_segment (length: U32) -> (dots: U32): Bool =>
+  return length == dots and length <= 2
+
+func normalize_path (path: #[U8]): #[U8] =>
+  let output: #[U8] = Array.with_capacity path.length
+  let cursor: U32 = 0
+  let kept: U32 = 0
+  let length: U32 = 0
+  let dots: U32 = 0
+  for ever:
+    if cursor >= path.length:
+      break
+    let byte = path[cursor]
+    cursor := self + 1
+    if byte == 37 and path.length - cursor >= 2:
+      let hi = hex_digit path[cursor]
+      let lo = hex_digit path[cursor + 1]
+      if hi < 16 and lo < 16:
+        byte := hi * 16 + lo
+        cursor := self + 2
+    if byte == 47:
+      if is_dot_segment length dots:
+        output := Array.truncate self kept
+      else:
+        kept := output.length
+      length := 0
+      dots := 0
+    else:
+      if length == 0 and kept > 0:
+        output := Array.push self 47
+      output := Array.push self byte
+      length := self + 1
+      if byte == 46:
+        dots := self + 1
+  if is_dot_segment length dots:
+    output := Array.truncate self kept
+  return output

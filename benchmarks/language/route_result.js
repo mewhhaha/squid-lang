@@ -1,3 +1,21 @@
+/** @param {Uint32Array} packed @param {number} count */
+export function unpackRoutes(packed, count) {
+  const rows = new Float32Array(count * 392);
+  const values = new Float32Array(
+    packed.buffer,
+    packed.byteOffset,
+    packed.length,
+  );
+  let at = 0;
+  for (let i = 0; i < count; i++) {
+    const length = packed[at++];
+    rows[i * 392] = length;
+    rows.set(values.subarray(at, at + length), i * 392 + 1);
+    at += length;
+  }
+  return rows;
+}
+
 // Reconstruct the existing Gdev return shape, including its stable tie break.
 /** @param {Float32Array | Uint32Array} rows */
 export function selectFour(rows) {

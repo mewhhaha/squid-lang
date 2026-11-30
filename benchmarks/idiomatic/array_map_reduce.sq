@@ -1,5 +1,5 @@
 import * as array from "std/array"
-io const run = func (seed: U32) : U32 => return do:
+io run (seed: U32): U32 =>
   let values = array.generate 8192 (func index => return (seed + index * 7919) % 65536)
   let mapped = array.map (func value => return value * value + 3) values
-  break array.fold_left (func total -> value => return total + value) 0 mapped
+  return array.fold_left (func total -> value => return total + value) 0 mapped

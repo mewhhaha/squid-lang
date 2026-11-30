@@ -1,110 +1,63 @@
-// Compact packed byte-buffer writer (4 little-endian ASCII bytes per U32 word).
-// Word 0 reserves the total byte length; words 1.. hold contiguous bytes so the
-// native C runner can emit stdout with a single zero-copy fwrite().
+// Write four little-endian bytes per word. Only finish encodes the byte count
+// used by the native runner, so callers work with one owned output buffer.
+type Buffer = { words: #[U32], byte_count: U32, partial_word: U32 }
 
-func new_buf (): (#[U32], U32, U32) =>
-  return (#[0], 0, 0)
+func new_buf (): Buffer => { words: #[0], byte_count: 0, partial_word: 0 }
 
-func push_b (words: own #[U32]) -> (len: U32) -> (cur: U32) -> (b: U32): (#[U32], U32, U32) =>
-  let sh = (len & 3) << 3
-  let nc = if sh == 0 then b else cur | (b << sh)
-  let nl = len + 1
-  if (nl & 3) == 0:
-    words := self.push nc
-  return (words, nl, nc)
+func push_b (out: own Buffer) -> (byte: U32): Buffer =>
+  let shift = (out.byte_count & 3) << 3
+  let word = if shift == 0 then byte else out.partial_word | (byte << shift)
+  out.byte_count := self + 1
+  if (out.byte_count & 3) == 0:
+    out.words := self.push word
+  out.partial_word := word
+  return out
 
-func push_text (words: own #[U32]) -> (len: U32) -> (cur: U32) -> (s: Text): (#[U32], U32, U32) =>
-  for i in 0 .. s.length:
-    let (w1, l1, c1) = push_b words len cur (s[i] & 255)
-    words := w1
-    len := l1
-    cur := c1
-  return (words, len, cur)
+func push_text (out: own Buffer) -> (text: Text): Buffer =>
+  for codepoint in text:
+    out := push_b self (codepoint & 255)
+  return out
 
-func push_u32 (words: own #[U32]) -> (len: U32) -> (cur: U32) -> (v: U32): (#[U32], U32, U32) =>
-  if v == 0:
-    return push_b words len cur 48
-  let d0: U32 = 0
-  let d1: U32 = 0
-  let d2: U32 = 0
-  let d3: U32 = 0
-  let d4: U32 = 0
-  let d5: U32 = 0
-  let d6: U32 = 0
-  let d7: U32 = 0
-  let d8: U32 = 0
-  let d9: U32 = 0
-  let n: U32 = 0
-  let x = v
-  for ever:
-    if x == 0:
-      break
-    let dig = 48 + (x % 10)
-    if n == 0:
-      d0 := dig
-    else:
-      if n == 1:
-        d1 := dig
-      else:
-        if n == 2:
-          d2 := dig
-        else:
-          if n == 3:
-            d3 := dig
-          else:
-            if n == 4:
-              d4 := dig
-            else:
-              if n == 5:
-                d5 := dig
-              else:
-                if n == 6:
-                  d6 := dig
-                else:
-                  if n == 7:
-                    d7 := dig
-                  else:
-                    if n == 8:
-                      d8 := dig
-                    else:
-                      d9 := dig
-    n := self + 1
-    x := self / 10
-  for ever:
-    if n == 0:
-      break
-    n := self - 1
-    let ch = if n == 0 then d0 else if n == 1 then d1 else if n == 2 then d2 else if n == 3 then d3 else if n == 4 then d4 else if n == 5 then d5 else if n == 6 then d6 else if n == 7 then d7 else if n == 8 then d8 else d9
-    let (w1, l1, c1) = push_b words len cur ch
-    words := w1
-    len := l1
-    cur := c1
-  return (words, len, cur)
-
-func push_i32 (words: own #[U32]) -> (len: U32) -> (cur: U32) -> (v: U32): (#[U32], U32, U32) =>
-  if v >= 0x80000000:
-    let (w1, l1, c1) = push_b words len cur 45
-    return push_u32 w1 l1 c1 (0 - v)
-  return push_u32 words len cur v
-
-func push_u32_pad (words: own #[U32]) -> (len: U32) -> (cur: U32) -> (v: U32) -> (width: U32): (#[U32], U32, U32) =>
+func decimal_place (value: U32): (U32, U32) =>
+  let place: U32 = 1
   let digits: U32 = 1
-  let t = v
+  let rest = value
   for ever:
-    if t < 10:
+    if rest < 10:
       break
-    t := self / 10
+    rest := self / 10
+    place := self * 10
     digits := self + 1
+  return (place, digits)
+
+func push_decimal (out: own Buffer) -> (value: U32) -> (place: U32): Buffer =>
+  let divisor = place
+  for ever:
+    if divisor == 0:
+      break
+    out := push_b self (48 + (value / divisor) % 10)
+    divisor := self / 10
+  return out
+
+func push_u32 (out: own Buffer) -> (value: U32): Buffer =>
+  let (place, _) = decimal_place value
+  return push_decimal out value place
+
+func push_i32 (out: own Buffer) -> (value: U32): Buffer =>
+  if value >= 0x80000000:
+    out := push_b self 45
+    return push_u32 out (0 - value)
+  return push_u32 out value
+
+func push_u32_pad (out: own Buffer) -> (value: U32) -> (width: U32): Buffer =>
+  let (place, digits) = decimal_place value
   if digits < width:
     for _ in 0 .. (width - digits):
-      let (w1, l1, c1) = push_b words len cur 32
-      words := w1
-      len := l1
-      cur := c1
-  return push_u32 words len cur v
+      out := push_b self 32
+  return push_decimal out value place
 
-func finish_buf (words: own #[U32]) -> (len: U32) -> (cur: U32): #[U32] =>
-  if (len & 3) != 0:
-    words := self.push cur
-  words[0] := len
-  return words
+func finish_buf (out: own Buffer): #[U32] =>
+  if (out.byte_count & 3) != 0:
+    out.words := self.push out.partial_word
+  out.words[0] := out.byte_count
+  return out.words

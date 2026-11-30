@@ -1,5 +1,5 @@
 import * as array from "std/array"
-io const run = func (seed: U32) : U32 => return do:
+io run (seed: U32): U32 =>
   let values = array.generate 8192 (func index => return (seed + index) % 256)
   let sums = array.prefix_sums values
-  break array.fold_left (func total -> value => return total + value) 0 sums
+  return array.fold_left (func total -> value => return total + value) 0 sums

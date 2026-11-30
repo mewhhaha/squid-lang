@@ -148,6 +148,7 @@ export interface KernelPoolStats {
   readonly fixedOutputBytes: number;
   readonly bufferedChunkBytes: number;
   readonly inFlightGrantBytes: number;
+  readonly inlineMemoryBytes: number;
   readonly workerMemoryBytes: number;
   readonly freshRetries: number;
   readonly fallbacks: number;
@@ -1050,6 +1051,7 @@ export class KernelPool {
       fixedOutputBytes: this.#fixedOutputBytes,
       bufferedChunkBytes: this.#bufferedChunkBytes,
       inFlightGrantBytes: this.#inFlightGrantBytes,
+      inlineMemoryBytes: this.#inlineGuest?.memoryBytes() ?? 0,
       workerMemoryBytes: this.#workerMemoryBytes,
       freshRetries: this.#freshRetries,
       fallbacks: this.#fallbacks,

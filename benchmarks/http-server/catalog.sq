@@ -18,7 +18,7 @@ func matches (id: U32) -> (path: #[U8]) -> (start: U32): Bool =>
       return false
   return true
 
-func find (path: #[U8]) -> (start: U32): U32 =>
+func find (path: #[U8]) -> (start: U32): Maybe U32 =>
   let hash = fingerprint path start
   let bucket = hash & asset_bucket_mask
   let needle = simd.u32_splat hash
@@ -30,22 +30,23 @@ func find (path: #[U8]) -> (start: U32): U32 =>
     let third = asset_ids[slot + 2]
     let fourth = asset_ids[slot + 3]
     if a != 0 and matches first path start:
-      return first
+      return $Some first
     if b != 0 and matches second path start:
-      return second
+      return $Some second
     if c != 0 and matches third path start:
-      return third
+      return $Some third
     if d != 0 and matches fourth path start:
-      return fourth
+      return $Some fourth
     if fourth == 0:
-      return 0
+      return $Nothing
     bucket := (self + 1) & asset_bucket_mask
-  return 0
+  return $Nothing
 
-io find_asset (path: #[U8]): U32 =>
+func lookup (path: #[U8]): Maybe U32 =>
   if path.length > 0 and path[0] == 47:
-    let plain = find path 1
-    if plain != 0:
-      return plain
+    if let $Some id = find path 1:
+      return $Some id
   let canonical = normalize_path path
   return find canonical 0
+
+io find_asset (path: #[U8]): U32 => Maybe.unwrap_or 0 (lookup path)
