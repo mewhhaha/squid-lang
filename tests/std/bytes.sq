@@ -19,6 +19,12 @@ private func bytes_checks (): Unit ! { test.Test } =>
   use test.eq "find ! at 19" ($Some 19) (bytes.index_of_byte 33 0 haystack)
   use test.eq "find o in tail" ($Some 24) (bytes.index_of_byte 111 0 haystack)
   use test.eq "missing byte" $Nothing (bytes.index_of_byte 63 0 haystack)
+  use test.eq "start beyond the end" $Nothing (bytes.index_of_byte 'X' 0xffffffff haystack)
+
+  let delimited = b"abcdefghijklmn(éabcd)tail"
+  use test.eq "delimiter at the end of the first block" 14 (bytes.next_delimiter ' ' '(' ')' 0 delimited)
+  use test.eq "delimiter after a split UTF-8 scalar" 21 (bytes.next_delimiter ' ' '(' ')' 15 delimited)
+  use test.eq "no delimiter in the tail" delimited.length (bytes.next_delimiter ' ' '(' ')' 22 delimited)
 
   // Integer and F64 formatting + parsing
   let b = bytes.builder ()

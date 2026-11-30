@@ -1,6 +1,7 @@
 // Generate N s-expressions into a pre-sized byte buffer, parse into a
 // compact 8-byte/node AST arena with error checks, then walk 4 times.
 import * as rng from "./rng"
+import * as bytes from "std/bytes"
 
 const BENCH_N: U32 = 200000 // BENCH_N
 const DEPTH: U32 = 4
@@ -152,14 +153,7 @@ io bench (): #[U32] =>
               break
           pool := self.push ($Sexp { a: v, b: (prev << 2) | TAG_NUM })
         else:
-          for ever:
-            if pos >= text_len:
-              break
-            let ch = text[pos]
-            if ch != ' ' and ch != '(' and ch != ')':
-              pos := self + 1
-            else:
-              break
+          pos := bytes.next_delimiter ' ' '(' ')' self text
           let slen = pos - start
           pool := self.push ($Sexp { a: (start << 4) | slen, b: (prev << 2) | TAG_SYM })
         if sp == 0:

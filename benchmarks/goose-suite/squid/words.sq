@@ -1,6 +1,7 @@
 // Word frequency counting: generate skewed text into a pre-sized byte buffer
-// via bulk extend_view, split into packed spans, and count in an open-addressed table.
+// via fixed-width dictionary copies, then split and count in an open-addressed table.
 import * as rng from "./rng"
+import * as bytes from "std/bytes"
 import * as simd from "std/simd"
 
 const BENCH_N: U32 = 2000000 // BENCH_N
@@ -63,31 +64,33 @@ func eq_span (buf: #[U8]) -> (a: U32) -> (b: U32) -> (len: U32): Bool =>
 
 func build_text (vocab: U32): #[U8] =>
   let r: U64 = 12345u64
-  let dict: #[U8] = Array.with_capacity (vocab * 9)
-  let dict_spans = @array.fill vocab 0
+  let dict = @array.fill (vocab * 16) 0u8
+  let lengths = @array.fill vocab 0u8
 
   for i in 0 .. vocab:
     r := rng.xs_next self
     let n = 3 + (r % 12u64).to_u32
-    let start = dict.length
-    for _ in 0 .. n:
+    let start = i * 16
+    for j in 0 .. n:
       r := rng.xs_next self
-      dict := self.push (97 + (r % 26u64).to_u32).to_u8
-    dict_spans[i] := (start << 4) | n
+      dict[start + j] := (97 + (r % 26u64).to_u32).to_u8
+    dict[start + n] := ' '
+    lengths[i] := (n + 1).to_u8
 
-  let text: #[U8] = Array.with_capacity (BENCH_N * 10)
+  let text = @array.fill (BENCH_N * 10 + 16) 0u8
+  let end: U32 = 0
   let vocab_u64 = vocab.to_u64
   for _ in 0 .. BENCH_N:
     r := rng.xs_next self
     let a = (r % vocab_u64).to_u32
     let a64 = a.to_u64
     let k = ((a64 * a64) / vocab_u64).to_u32
-    let sp = dict_spans[k]
-    let ds = sp >> 4
-    let dl = sp & 15
-    text := Array.extend_view self dict[ds .. ds + dl]
-    text := self.push ' '
-  return text
+    if text.length - end < 16:
+      let extra = @array.fill (text.length / 2 + 16) 0u8
+      text := self.extend extra
+    text := simd.store_u8x16 end (simd.load_u8x16 (k * 16) dict) self
+    end := self + lengths[k].to_u32
+  return text.truncate end
 
 io bench (): #[U32] =>
   let vocab = BENCH_N / 10 + 16
@@ -96,7 +99,22 @@ io bench (): #[U32] =>
   // Split text on spaces into packed (start << 4 | len) spans.
   let words: #[U32] = Array.with_capacity BENCH_N
   let wstart: U32 = 0
-  for ti in 0 .. text.length:
+  let ti: U32 = 0
+  let full = text.length & 0xfffffff0
+  for ever:
+    if ti >= full:
+      break
+    let mask = bytes.match_mask16 ' ' ti text
+    for ever:
+      if mask == 0:
+        break
+      let delimiter = ti + bytes.first_mask_bit mask
+      if delimiter > wstart:
+        words := self.push ((wstart << 4) | (delimiter - wstart))
+      wstart := delimiter + 1
+      mask := self & (self - 1)
+    ti := self + 16
+  for ti in full .. text.length:
     if text[ti] == ' ':
       if ti > wstart:
         words := self.push ((wstart << 4) | (ti - wstart))

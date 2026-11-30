@@ -4,6 +4,8 @@ import * as simd from "std/simd"
 
 const BENCH_N: U32 = 100000 // BENCH_N
 const STEPS: U32 = 200
+// Six four-byte fields for 1,024 particles occupy 24 KiB.
+const TILE_GROUPS: U32 = 256
 
 io bench (): #[U32] =>
   let px = @array.fill BENCH_N 0.0
@@ -32,22 +34,29 @@ io bench (): #[U32] =>
   let zero = simd.load 0 constants
   let gravity = simd.load 4 constants
   let half = simd.load 8 constants
+  let tile_start: U32 = 0
+  for ever:
+    if tile_start == groups:
+      break
+    let tile_end = if groups - tile_start < TILE_GROUPS then groups else tile_start + TILE_GROUPS
+    for _ in 0 .. STEPS:
+      for group in tile_start .. tile_end:
+        let i = group * 4
+        let dx = simd.load i vx
+        let dy = simd.f32_sub (simd.load i vy) gravity
+        let dz = simd.load i vz
+        let x = simd.f32_add (simd.load i px) dx
+        let y = simd.f32_add (simd.load i py) dy
+        let z = simd.f32_add (simd.load i pz) dz
+        let bounce = simd.f32_lt y zero
+        let next_y = simd.f32_select bounce (simd.f32_sub zero y) y
+        let next_vy = simd.f32_select bounce (simd.f32_sub zero (simd.f32_mul dy half)) dy
+        px := simd.store i x self
+        py := simd.store i next_y self
+        pz := simd.store i z self
+        vy := simd.store i next_vy self
+    tile_start := tile_end
   for _ in 0 .. STEPS:
-    for group in 0 .. groups:
-      let i = group * 4
-      let dx = simd.load i vx
-      let dy = simd.f32_sub (simd.load i vy) gravity
-      let dz = simd.load i vz
-      let x = simd.f32_add (simd.load i px) dx
-      let y = simd.f32_add (simd.load i py) dy
-      let z = simd.f32_add (simd.load i pz) dz
-      let bounce = simd.f32_lt y zero
-      let next_y = simd.f32_select bounce (simd.f32_sub zero y) y
-      let next_vy = simd.f32_select bounce (simd.f32_sub zero (simd.f32_mul dy half)) dy
-      px := simd.store i x self
-      py := simd.store i next_y self
-      pz := simd.store i z self
-      vy := simd.store i next_vy self
     for i in (groups * 4) .. BENCH_N:
       let dy = vy[i] - 0.0625
       let y = py[i] + dy
