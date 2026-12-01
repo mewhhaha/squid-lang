@@ -8,6 +8,7 @@ mod fmt;
 mod lint;
 mod lsp;
 mod pkg;
+mod spec_docs;
 mod wasm_abi;
 
 use diag::{JsonValue, byte_to_line_col, format_diagnostics, json_escape, parse_compiler_diagnostics, parse_json};

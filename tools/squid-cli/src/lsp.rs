@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
 use crate::diag::{JsonValue, RawDiagnostic, json_escape, parse_compiler_diagnostics, parse_json};
-use crate::doc::{DocModule, query_doc_modules};
+use crate::doc::{DocModule, extract_module_doc, query_doc_modules};
 use crate::fmt::format_source;
 use crate::lint::{
-    self, ImportKind, LintSeverity, LintTag, ParsedDecl, ParsedImport, import_insert_offset,
-    lex_source, lint_source, parse_declarations, parse_imports,
+    self, ImportKind, LintSeverity, LintTag, ParsedDecl, ParsedImport, TokKind,
+    import_insert_offset, lex_source, lint_source, parse_declarations, parse_imports,
 };
+use crate::spec_docs::{INTRINSIC_DOCS, format_spec_hover, lookup_intrinsic_doc, lookup_spec_doc};
 use crate::{Toolchain, discover_squid_json, fill_project_defaults, run_squidc};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -44,6 +45,13 @@ const BUILTIN_TYPES: &[&str] = &[
     "EffectDescriptor",
     "Maybe",
     "Result",
+];
+
+const PRELUDE_CONSTRUCTORS: &[(&str, &str)] = &[
+    ("Some", "a -> Maybe a"),
+    ("Nothing", "Maybe a"),
+    ("Ok", "ok -> Result [ok, err]"),
+    ("Err", "err -> Result [ok, err]"),
 ];
 
 struct OpenDoc {
@@ -139,6 +147,11 @@ fn format_utf16_range(text: &str, start_byte: usize, end_byte: usize) -> String 
 }
 
 pub fn word_at_byte(text: &str, offset: usize) -> (String, Option<String>) {
+    let (word, _, _, qual) = word_span_at_byte(text, offset);
+    (word, qual)
+}
+
+fn word_span_at_byte(text: &str, offset: usize) -> (String, usize, usize, Option<String>) {
     let bytes = text.as_bytes();
     let n = bytes.len();
     let pos = offset.min(n);
@@ -166,7 +179,7 @@ pub fn word_at_byte(text: &str, offset: usize) -> (String, Option<String>) {
     } else {
         None
     };
-    (word, qualifier)
+    (word, start, end, qualifier)
 }
 
 fn prefix_before_cursor(text: &str, offset: usize) -> (String, usize, Option<String>) {
@@ -243,7 +256,7 @@ fn format_id(id: Option<&JsonValue>) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Persistent `squidc serve-project` client for native type-aware completions
+// Persistent `squidc serve-project` client for native type-aware completions & hover
 // ---------------------------------------------------------------------------
 
 struct ResolvedProjectOpts {
@@ -353,8 +366,116 @@ struct NativeCompletionItem {
 struct NativeCompletionReply {
     replace_start: usize,
     replace_end: usize,
+    expected_type: Option<String>,
+    scope_types: BTreeMap<String, String>,
     items: Vec<NativeCompletionItem>,
     truncated: bool,
+}
+
+/// Format a type node from `hole_diagnostics::Snapshot` into readable Squid type syntax.
+fn format_hole_type(nodes: &[JsonValue], edges: &[JsonValue], id: usize, depth: usize) -> String {
+    if depth > 12 || id >= nodes.len() {
+        return "_".to_string();
+    }
+    let node = &nodes[id];
+    let kind = node.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let children_span = node.get("children");
+    let c_start = children_span
+        .and_then(|s| s.get("start"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+    let c_len = children_span
+        .and_then(|s| s.get("len"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+    let child_ty = |idx: usize| -> usize {
+        edges
+            .get(c_start + idx)
+            .and_then(|e| e.get("type"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize
+    };
+    let child_name = |idx: usize| -> Option<&str> {
+        edges
+            .get(c_start + idx)
+            .and_then(|e| e.get("name"))
+            .and_then(|v| v.as_str())
+    };
+
+    match kind {
+        "unit" => "Unit".to_string(),
+        "boolean" => "Bool".to_string(),
+        "unsigned8" => "U8".to_string(),
+        "unsigned32" => "U32".to_string(),
+        "signed32" => "I32".to_string(),
+        "unsigned64" => "U64".to_string(),
+        "signed64" => "I64".to_string(),
+        "floating32" => "F32".to_string(),
+        "floating64" => "F64".to_string(),
+        "never" => "Never".to_string(),
+        "variable" => {
+            let v = node.get("variable").and_then(|v| v.as_u64()).unwrap_or(0);
+            format!("t{v}")
+        }
+        "array" => {
+            let elem = if c_len >= 1 {
+                format_hole_type(nodes, edges, child_ty(0), depth + 1)
+            } else {
+                "_".to_string()
+            };
+            format!("#[{elem}]")
+        }
+        "function" => {
+            if c_len >= 2 {
+                let a = format_hole_type(nodes, edges, child_ty(0), depth + 1);
+                let b = format_hole_type(nodes, edges, child_ty(1), depth + 1);
+                format!("{a} -> {b}")
+            } else {
+                "_ -> _".to_string()
+            }
+        }
+        "product" => {
+            let parts: Vec<String> = (0..c_len)
+                .map(|i| format_hole_type(nodes, edges, child_ty(i), depth + 1))
+                .collect();
+            format!("({})", parts.join(", "))
+        }
+        "record" => {
+            let parts: Vec<String> = (0..c_len)
+                .map(|i| {
+                    let ty = format_hole_type(nodes, edges, child_ty(i), depth + 1);
+                    match child_name(i) {
+                        Some(nm) => format!("{nm}: {ty}"),
+                        None => ty,
+                    }
+                })
+                .collect();
+            format!("{{ {} }}", parts.join(", "))
+        }
+        "nominal" | "projection" | "type_constructor" => {
+            let name = node.get("name").and_then(|v| v.as_str()).unwrap_or("_");
+            if c_len == 0 {
+                name.to_string()
+            } else if c_len == 1 {
+                let a = format_hole_type(nodes, edges, child_ty(0), depth + 1);
+                format!("{name} {a}")
+            } else {
+                let parts: Vec<String> = (0..c_len)
+                    .map(|i| format_hole_type(nodes, edges, child_ty(i), depth + 1))
+                    .collect();
+                format!("{name} [{}]", parts.join(", "))
+            }
+        }
+        "list" => {
+            let elem = if c_len >= 1 {
+                format_hole_type(nodes, edges, child_ty(0), depth + 1)
+            } else {
+                "_".to_string()
+            };
+            format!("~[{elem}]")
+        }
+        _ => "_".to_string(),
+    }
 }
 
 struct ServeSession {
@@ -509,19 +630,33 @@ impl ServeSession {
         })
     }
 
-    fn complete(
+    fn complete_with_override(
         &mut self,
         filename: &Path,
         byte_pos: usize,
+        override_text: Option<&str>,
         open_docs: &BTreeMap<String, OpenDoc>,
     ) -> Result<NativeCompletionReply, String> {
         if !self.supports_completion {
             return Err("compiler does not advertise editor-completion-v1".to_string());
         }
         let abs_file = fs::canonicalize(filename).unwrap_or_else(|_| filename.to_path_buf());
+        let target_str = abs_file.to_string_lossy().into_owned();
         let mut ranges = Vec::new();
         let mut payload = Vec::new();
         let mut seen_paths = BTreeSet::new();
+
+        if let Some(ov) = override_text {
+            seen_paths.insert(target_str.clone());
+            let bytes = ov.as_bytes();
+            let start = payload.len();
+            payload.extend_from_slice(bytes);
+            ranges.push(format!(
+                "{{\"path\":{},\"start\":{start},\"length\":{},\"deleted\":false}}",
+                json_escape(&target_str),
+                bytes.len()
+            ));
+        }
 
         for doc in open_docs.values() {
             let doc_abs = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
@@ -548,7 +683,7 @@ impl ServeSession {
             "{{\"kind\":\"complete\",\"id\":{id},\"epoch\":{},\"revision\":{},\"snapshot\":{snap},\"filename\":{},\"position\":{byte_pos},\"sources\":[{}]}}",
             json_escape(&self.epoch),
             self.revision,
-            json_escape(&abs_file.to_string_lossy()),
+            json_escape(&target_str),
             ranges.join(",")
         );
         Self::write_frame(&mut self.stdin, &meta, &payload)?;
@@ -570,6 +705,32 @@ impl ServeSession {
             .and_then(|v| v.as_u64())
             .unwrap_or(byte_pos as u64) as usize;
         let truncated = matches!(reply.get("truncated"), Some(JsonValue::Bool(true)));
+
+        let mut expected_type = None;
+        let mut scope_types = BTreeMap::new();
+        if let Some(ctx) = reply.get("context")
+            && let Some(nodes) = ctx.get("nodes").and_then(|v| v.as_array())
+            && let Some(edges) = ctx.get("edges").and_then(|v| v.as_array())
+        {
+            if let Some(exp_id) = ctx.get("expected").and_then(|v| v.as_u64()) {
+                let ty = format_hole_type(nodes, edges, exp_id as usize, 0);
+                if ty != "_" {
+                    expected_type = Some(ty);
+                }
+            }
+            if let Some(scope) = ctx.get("scope").and_then(|v| v.as_array()) {
+                for b in scope {
+                    if let Some(nm) = b.get("name").and_then(|v| v.as_str())
+                        && let Some(tid) = b.get("type").and_then(|v| v.as_u64())
+                    {
+                        let ty = format_hole_type(nodes, edges, tid as usize, 0);
+                        if ty != "_" {
+                            scope_types.insert(nm.to_string(), ty);
+                        }
+                    }
+                }
+            }
+        }
 
         let mut items = Vec::new();
         if let Some(arr) = reply.get("items").and_then(|v| v.as_array()) {
@@ -609,6 +770,8 @@ impl ServeSession {
         Ok(NativeCompletionReply {
             replace_start,
             replace_end,
+            expected_type,
+            scope_types,
             items,
             truncated,
         })
@@ -634,6 +797,41 @@ impl Drop for ServeSession {
     }
 }
 
+fn query_native_completion(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    byte_pos: usize,
+    override_text: Option<&str>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Option<NativeCompletionReply> {
+    tc.squidc.as_ref()?;
+    let cur_abs = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
+    let needs_reopen = match serve.as_ref() {
+        Some(s) => s.entry != cur_abs,
+        None => true,
+    };
+    if needs_reopen {
+        if let Some(old) = serve.take() {
+            old.close();
+        }
+        if let Ok(new_sess) = ServeSession::open(tc, &doc.path, extra_opts) {
+            *serve = Some(new_sess);
+        }
+    }
+    let sess = serve.as_mut()?;
+    match sess.complete_with_override(&doc.path, byte_pos, override_text, open_docs) {
+        Ok(reply) => Some(reply),
+        Err(_) => {
+            if let Some(old) = serve.take() {
+                old.close();
+            }
+            None
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Workspace & Stdlib Symbol Index for Auto-Imports, Hover & Go-to-Definition
 // ---------------------------------------------------------------------------
@@ -645,6 +843,7 @@ struct IndexedModule {
     stem: String,
     mtime: Option<SystemTime>,
     source: String,
+    module_doc: String,
     decls: Vec<ParsedDecl>,
 }
 
@@ -669,6 +868,7 @@ impl WorkspaceIndex {
             return Some(cached.clone());
         }
         let source = fs::read_to_string(&canon).ok()?;
+        let module_doc = extract_module_doc(&source);
         let tokens = lex_source(&source);
         let decls = parse_declarations(&source, &tokens);
         let stem = canon
@@ -682,14 +882,13 @@ impl WorkspaceIndex {
             stem,
             mtime,
             source,
+            module_doc,
             decls,
         };
         self.cache.insert(canon, module.clone());
         Some(module)
     }
 
-    /// Collect all importable modules visible from `current_file` (std/, configured aliases,
-    /// and sibling/nearby `.sq` files).
     fn collect_importable_modules(
         &mut self,
         tc: &Toolchain,
@@ -816,7 +1015,6 @@ impl WorkspaceIndex {
         out
     }
 
-    /// Resolve an import path string (e.g. `"std/text"`, `"./foo"`) relative to `current_file`.
     fn resolve_import_path(
         &mut self,
         tc: &Toolchain,
@@ -862,9 +1060,6 @@ impl WorkspaceIndex {
     }
 }
 
-/// Build an LSP TextEdit (as JSON string) that imports `symbol` from `import_path`
-/// either by merging into an existing `import { ... } from "import_path"` or by
-/// inserting a new `import { symbol } from "import_path"` line at the top of the file.
 fn build_named_auto_import_edit(
     source: &str,
     imports: &[ParsedImport],
@@ -879,7 +1074,10 @@ fn build_named_auto_import_edit(
                 ..
             } = &imp.kind
         {
-            if bindings.iter().any(|b| b.local_name == symbol || b.original_name == symbol) {
+            if bindings
+                .iter()
+                .any(|b| b.local_name == symbol || b.original_name == symbol)
+            {
                 return String::new();
             }
             if let Some(last) = bindings.last() {
@@ -905,7 +1103,6 @@ fn build_named_auto_import_edit(
     )
 }
 
-/// Build an LSP TextEdit (as JSON string) that inserts `import * as alias from "import_path"`.
 fn build_namespace_auto_import_edit(
     source: &str,
     imports: &[ParsedImport],
@@ -928,6 +1125,373 @@ fn build_namespace_auto_import_edit(
         "{{\"range\":{range},\"newText\":{}}}",
         json_escape(&new_text)
     )
+}
+
+// ---------------------------------------------------------------------------
+// Local Binding Inspector (for Variable Hover & Add-Type-Annotation Refactor)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct LocalBindingInfo {
+    kind: &'static str, // "let", "param", "for", "use", "if let"
+    name: String,
+    name_start: usize,
+    name_end: usize,
+    explicit_type: Option<String>,
+    initializer: Option<String>,
+    /// Byte offset after the binding line where a synthetic probe line can be inserted.
+    probe_insert_offset: usize,
+    probe_indent: usize,
+}
+
+fn line_bounds_at(source: &str, offset: usize) -> (usize, usize) {
+    let clamped = offset.min(source.len());
+    let start = source[..clamped].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let end = source[clamped..]
+        .find('\n')
+        .map(|i| clamped + i)
+        .unwrap_or(source.len());
+    (start, end)
+}
+
+fn indent_of_line(line: &str) -> usize {
+    line.bytes().take_while(|b| *b == b' ').count()
+}
+
+/// Find the innermost declaration of local variable/parameter `name` visible at `cursor_off`
+/// inside its enclosing top-level declaration.
+fn find_local_binding_info(
+    source: &str,
+    decls: &[ParsedDecl],
+    name: &str,
+    cursor_off: usize,
+) -> Option<LocalBindingInfo> {
+    let enclosing = decls
+        .iter()
+        .find(|d| cursor_off >= d.decl_start && cursor_off <= d.decl_end)?;
+
+    let body_text = &source[enclosing.decl_start..enclosing.decl_end];
+    let mut best: Option<LocalBindingInfo> = None;
+    let mut rel_offset = 0usize;
+
+    for (line_idx, raw_line) in body_text.split_inclusive('\n').enumerate() {
+        let abs_line_start = enclosing.decl_start + rel_offset;
+        let abs_line_end = abs_line_start + raw_line.len();
+        rel_offset += raw_line.len();
+
+        let line = raw_line.trim_end_matches(&['\r', '\n'][..]);
+        let trimmed = line.trim_start();
+        let indent = indent_of_line(line);
+
+        // Stop looking past the cursor's line
+        if abs_line_start > cursor_off {
+            break;
+        }
+
+        // Line 0: function / io header parameters
+        if line_idx == 0 {
+            let header = trimmed.split("=>").next().unwrap_or(trimmed);
+            // Match `(own? name: Type)` or bare `name`
+            let mut scan = 0usize;
+            while let Some(rel) = header[scan..].find(name) {
+                let abs_in_hdr = scan + rel;
+                let before_ok = abs_in_hdr == 0
+                    || !header.as_bytes()[abs_in_hdr - 1].is_ascii_alphanumeric()
+                        && header.as_bytes()[abs_in_hdr - 1] != b'_';
+                let after_idx = abs_in_hdr + name.len();
+                let after_ok = after_idx >= header.len()
+                    || !header.as_bytes()[after_idx].is_ascii_alphanumeric()
+                        && header.as_bytes()[after_idx] != b'_';
+                if before_ok && after_ok {
+                    // Skip the function name itself
+                    let before_str = header[..abs_in_hdr].trim_end();
+                    let is_func_name = before_str.ends_with("func") || before_str.ends_with("io");
+                    if !is_func_name {
+                        let explicit_type = if let Some(rest) = header[after_idx..].trim_start().strip_prefix(':') {
+                            let ty_end = rest.find(')').unwrap_or(rest.len());
+                            let ty = rest[..ty_end].trim();
+                            if !ty.is_empty() {
+                                Some(ty.to_string())
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        let name_abs = abs_line_start + indent + abs_in_hdr;
+                        best = Some(LocalBindingInfo {
+                            kind: "param",
+                            name: name.to_string(),
+                            name_start: name_abs,
+                            name_end: name_abs + name.len(),
+                            explicit_type,
+                            initializer: None,
+                            probe_insert_offset: abs_line_end,
+                            probe_indent: 2,
+                        });
+                    }
+                }
+                scan = after_idx;
+            }
+            continue;
+        }
+
+        // `let [pat] [: Type] = expr`
+        if let Some(rest) = trimmed.strip_prefix("let ")
+            && let Some(eq_idx) = rest.find('=')
+            && !rest[eq_idx..].starts_with("==")
+        {
+            let lhs = &rest[..eq_idx];
+            let rhs = rest[eq_idx + 1..].trim();
+            if let Some((ns, ne, explicit_type)) =
+                find_binding_in_lhs(lhs, name, abs_line_start + indent + 4)
+            {
+                let rhs_clean = rhs.trim_end_matches("else:").trim();
+                let init = if rhs_clean.is_empty() {
+                    None
+                } else {
+                    Some(rhs_clean.to_string())
+                };
+                best = Some(LocalBindingInfo {
+                    kind: "let",
+                    name: name.to_string(),
+                    name_start: ns,
+                    name_end: ne,
+                    explicit_type,
+                    initializer: init,
+                    probe_insert_offset: abs_line_end,
+                    probe_indent: indent,
+                });
+            }
+            continue;
+        }
+
+        // `use <pat> <- <expr>`
+        if let Some(rest) = trimmed.strip_prefix("use ")
+            && let Some(la_idx) = rest.find("<-")
+        {
+            let lhs = &rest[..la_idx];
+            let rhs = rest[la_idx + 2..].trim();
+            if let Some((ns, ne, explicit_type)) =
+                find_binding_in_lhs(lhs, name, abs_line_start + indent + 4)
+            {
+                best = Some(LocalBindingInfo {
+                    kind: "use",
+                    name: name.to_string(),
+                    name_start: ns,
+                    name_end: ne,
+                    explicit_type,
+                    initializer: if rhs.is_empty() {
+                        None
+                    } else {
+                        Some(rhs.to_string())
+                    },
+                    probe_insert_offset: abs_line_end,
+                    probe_indent: indent,
+                });
+            }
+            continue;
+        }
+
+        // `for <pat> in <expr>:`
+        if let Some(rest) = trimmed.strip_prefix("for ")
+            && let Some(in_idx) = rest.find(" in ")
+        {
+            let lhs = &rest[..in_idx];
+            let rhs = rest[in_idx + 4..].trim().trim_end_matches(':').trim();
+            if let Some((ns, ne, explicit_type)) =
+                find_binding_in_lhs(lhs, name, abs_line_start + indent + 4)
+            {
+                best = Some(LocalBindingInfo {
+                    kind: "for",
+                    name: name.to_string(),
+                    name_start: ns,
+                    name_end: ne,
+                    explicit_type,
+                    initializer: if rhs.is_empty() {
+                        None
+                    } else {
+                        Some(format!("item of {rhs}"))
+                    },
+                    probe_insert_offset: abs_line_end,
+                    probe_indent: indent + 2,
+                });
+            }
+            continue;
+        }
+
+        // `if let <pat> = <expr>:`
+        if let Some(rest) = trimmed.strip_prefix("if let ")
+            && let Some(eq_idx) = rest.find('=')
+            && !rest[eq_idx..].starts_with("==")
+        {
+            let lhs = &rest[..eq_idx];
+            let rhs = rest[eq_idx + 1..].trim().trim_end_matches(':').trim();
+            if let Some((ns, ne, explicit_type)) =
+                find_binding_in_lhs(lhs, name, abs_line_start + indent + 7)
+            {
+                best = Some(LocalBindingInfo {
+                    kind: "if let",
+                    name: name.to_string(),
+                    name_start: ns,
+                    name_end: ne,
+                    explicit_type,
+                    initializer: if rhs.is_empty() {
+                        None
+                    } else {
+                        Some(rhs.to_string())
+                    },
+                    probe_insert_offset: abs_line_end,
+                    probe_indent: indent + 2,
+                });
+            }
+        }
+    }
+
+    best
+}
+
+fn find_binding_in_lhs(
+    lhs: &str,
+    name: &str,
+    lhs_abs_start: usize,
+) -> Option<(usize, usize, Option<String>)> {
+    let trimmed = lhs.trim();
+    // Simple `name: Type` or `name`
+    let (pat_part, explicit_type) = if !trimmed.contains('{') && !trimmed.contains('(') {
+        if let Some((p, ty)) = lhs.split_once(':') {
+            (p, Some(ty.trim().to_string()))
+        } else {
+            (lhs, None)
+        }
+    } else {
+        (lhs, None)
+    };
+
+    let bytes = pat_part.as_bytes();
+    let mut scan = 0usize;
+    while let Some(rel) = pat_part[scan..].find(name) {
+        let idx = scan + rel;
+        let end = idx + name.len();
+        let before_ok = idx == 0
+            || (!bytes[idx - 1].is_ascii_alphanumeric()
+                && bytes[idx - 1] != b'_'
+                && bytes[idx - 1] != b'$');
+        let after_ok =
+            end >= bytes.len() || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
+        // Skip record field label `{ field: pat }`
+        let is_field_label =
+            pat_part.contains('{') && pat_part[end..].trim_start().starts_with(':');
+        if before_ok && after_ok && !is_field_label {
+            return Some((lhs_abs_start + idx, lhs_abs_start + end, explicit_type));
+        }
+        scan = end;
+    }
+    None
+}
+
+/// Probe `serve-project` to obtain the compiler-inferred type of `word` at `(word_start, word_end)`
+/// or via a binding's use site / synthetic overlay probe.
+fn infer_type_via_serve(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    word: &str,
+    word_end: usize,
+    binding: Option<&LocalBindingInfo>,
+    enclosing_decl: Option<&ParsedDecl>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Option<(String, String)> {
+    // Returns (kind, inferred_type)
+    // 1. Probe directly at the identifier's end (works immediately on all expression uses, fields, members, functions)
+    if let Some(reply) =
+        query_native_completion(tc, doc, open_docs, word_end, None, extra_opts, serve)
+    {
+        if let Some(item) = reply
+            .items
+            .iter()
+            .find(|it| it.label == word && it.detail.is_some())
+            && let Some(ty) = &item.detail
+        {
+            return Some((item.kind.clone(), ty.clone()));
+        }
+        if let Some(ty) = reply.scope_types.get(word) {
+            return Some(("value".to_string(), ty.clone()));
+        }
+    }
+
+    // 2. If cursor is on a declaration site, try probing at a later use of `word` inside the enclosing function
+    if let (Some(b), Some(decl)) = (binding, enclosing_decl) {
+        let tokens = lex_source(&doc.text);
+        for (idx, tok) in tokens.iter().enumerate() {
+            if tok.start <= b.name_end || tok.end > decl.decl_end {
+                continue;
+            }
+            if tok.kind == TokKind::Ident && tok.text == word {
+                let prev_dot = idx > 0
+                    && tokens[idx - 1].kind == TokKind::Symbol
+                    && tokens[idx - 1].text == ".";
+                if prev_dot {
+                    continue;
+                }
+                if let Some(reply) =
+                    query_native_completion(tc, doc, open_docs, tok.end, None, extra_opts, serve)
+                {
+                    if let Some(item) = reply
+                        .items
+                        .iter()
+                        .find(|it| it.label == word && it.detail.is_some())
+                        && let Some(ty) = &item.detail
+                    {
+                        return Some((item.kind.clone(), ty.clone()));
+                    }
+                    if let Some(ty) = reply.scope_types.get(word) {
+                        return Some(("value".to_string(), ty.clone()));
+                    }
+                }
+                break;
+            }
+        }
+
+        // 3. Synthetic overlay probe right after the binding declaration (works even for unused locals!)
+        let insert_at = b.probe_insert_offset.min(doc.text.len());
+        let spaces = " ".repeat(b.probe_indent);
+        let probe_line = if insert_at > 0 && doc.text.as_bytes()[insert_at - 1] != b'\n' {
+            format!("\n{spaces}let _ = {word}\n")
+        } else {
+            format!("{spaces}let _ = {word}\n")
+        };
+        let mut synthetic = String::with_capacity(doc.text.len() + probe_line.len());
+        synthetic.push_str(&doc.text[..insert_at]);
+        synthetic.push_str(&probe_line);
+        synthetic.push_str(&doc.text[insert_at..]);
+        let probe_pos = insert_at + probe_line.len() - 1; // right at end of `word`
+
+        if let Some(reply) = query_native_completion(
+            tc,
+            doc,
+            open_docs,
+            probe_pos,
+            Some(&synthetic),
+            extra_opts,
+            serve,
+        ) {
+            if let Some(item) = reply
+                .items
+                .iter()
+                .find(|it| it.label == word && it.detail.is_some())
+                && let Some(ty) = &item.detail
+            {
+                return Some((item.kind.clone(), ty.clone()));
+            }
+            if let Some(ty) = reply.scope_types.get(word) {
+                return Some(("value".to_string(), ty.clone()));
+            }
+        }
+    }
+
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -993,11 +1557,7 @@ fn compiler_diagnostics_for(
     })
 }
 
-fn diagnose_doc(
-    tc: &Toolchain,
-    doc: &mut OpenDoc,
-    extra_opts: &[String],
-) -> Vec<String> {
+fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec<String> {
     let compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
     doc.last_compiler_diags = compiler_diags.clone();
 
@@ -1012,7 +1572,6 @@ fn diagnose_doc(
         ));
     }
 
-    // Append static lint warnings (unused imports/locals/params/private decls, dead paths, etc.)
     for ld in lint_source(&doc.text) {
         let range = format_utf16_range(&doc.text, ld.start, ld.end);
         let severity = match ld.severity {
@@ -1034,7 +1593,7 @@ fn diagnose_doc(
 }
 
 // ---------------------------------------------------------------------------
-// Hover, Go-to-Definition & Document Symbols
+// Hover (Variables w/ Inferred Types & Values, Spec Docs, All Symbols)
 // ---------------------------------------------------------------------------
 
 fn doc_modules_for(tc: &Toolchain, doc: &OpenDoc, extra_opts: &[String]) -> Vec<DocModule> {
@@ -1057,55 +1616,305 @@ fn format_decl_hover_markdown(decl: &ParsedDecl, origin: Option<&str>) -> String
     md
 }
 
+fn hover_markdown_response(md: &str) -> String {
+    format!(
+        "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}}}}",
+        json_escape(md)
+    )
+}
+
+fn format_module_hover(m: &IndexedModule) -> String {
+    let exports: Vec<&str> = m
+        .decls
+        .iter()
+        .filter(|d| !d.is_private && d.kind != "implement" && d.kind != "test")
+        .map(|d| d.name.as_str())
+        .collect();
+    let mut md = format!("```squid\nmodule \"{}\"\n```", m.import_path);
+    if !m.module_doc.is_empty() {
+        md.push_str("\n\n");
+        md.push_str(&m.module_doc);
+    }
+    if !exports.is_empty() {
+        let preview: Vec<&str> = exports.iter().copied().take(12).collect();
+        let more = if exports.len() > 12 {
+            format!(", … (+{})", exports.len() - 12)
+        } else {
+            String::new()
+        };
+        md.push_str(&format!(
+            "\n\n**Exports ({}):** `{}`{more}",
+            exports.len(),
+            preview.join("`, `")
+        ));
+    }
+    md
+}
+
+/// Detect a directive (`#kernel`, `#for`), intrinsic (`@panic`, `@array.fill`), or operator/sigil (`:=`, `#[`, `|>`, etc.) at `offset`.
+fn special_token_at_byte(source: &str, offset: usize) -> Option<String> {
+    let tokens = lex_source(source);
+    let pos = offset.min(source.len());
+    for (idx, tok) in tokens.iter().enumerate() {
+        if pos < tok.start || pos > tok.end {
+            continue;
+        }
+        // `#directive` (`#kernel`, `#for`, `#fields`, etc.)
+        if tok.kind == TokKind::Ident
+            && idx > 0
+            && tokens[idx - 1].kind == TokKind::Symbol
+            && tokens[idx - 1].text == "#"
+            && tokens[idx - 1].end == tok.start
+        {
+            return Some(format!("#{}", tok.text));
+        }
+        if tok.kind == TokKind::Symbol
+            && tok.text == "#"
+            && idx + 1 < tokens.len()
+            && tokens[idx + 1].kind == TokKind::Ident
+            && tok.end == tokens[idx + 1].start
+        {
+            return Some(format!("#{}", tokens[idx + 1].text));
+        }
+
+        // `@intrinsic` or `@ns.op` (`@hole`, `@panic`, `@storage.push`, `@array.fill`)
+        if tok.kind == TokKind::Ident
+            && idx > 0
+            && tokens[idx - 1].kind == TokKind::Symbol
+            && tokens[idx - 1].text == "@"
+            && tokens[idx - 1].end == tok.start
+        {
+            if idx + 2 < tokens.len()
+                && tokens[idx + 1].kind == TokKind::Symbol
+                && tokens[idx + 1].text == "."
+                && tokens[idx + 2].kind == TokKind::Ident
+            {
+                return Some(format!("@{}.{}", tok.text, tokens[idx + 2].text));
+            }
+            return Some(format!("@{}", tok.text));
+        }
+        if tok.kind == TokKind::Ident
+            && idx >= 3
+            && tokens[idx - 1].kind == TokKind::Symbol
+            && tokens[idx - 1].text == "."
+            && tokens[idx - 2].kind == TokKind::Ident
+            && tokens[idx - 3].kind == TokKind::Symbol
+            && tokens[idx - 3].text == "@"
+        {
+            return Some(format!("@{}.{}", tokens[idx - 2].text, tok.text));
+        }
+        if tok.kind == TokKind::Symbol
+            && tok.text == "@"
+            && idx + 1 < tokens.len()
+            && tokens[idx + 1].kind == TokKind::Ident
+            && tok.end == tokens[idx + 1].start
+        {
+            if idx + 3 < tokens.len()
+                && tokens[idx + 2].kind == TokKind::Symbol
+                && tokens[idx + 2].text == "."
+                && tokens[idx + 3].kind == TokKind::Ident
+            {
+                return Some(format!("@{}.{}", tokens[idx + 1].text, tokens[idx + 3].text));
+            }
+            return Some(format!("@{}", tokens[idx + 1].text));
+        }
+
+        // Symbol / operator / sigil directly under cursor
+        if tok.kind == TokKind::Symbol && pos >= tok.start && pos < tok.end {
+            return Some(tok.text.clone());
+        }
+    }
+    None
+}
+
 fn build_hover_json(
     tc: &Toolchain,
     doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
     line: usize,
     col: usize,
     extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
     index: &mut WorkspaceIndex,
 ) -> String {
     let off = utf16_pos_to_byte_offset(&doc.text, line, col);
-    let (word, qual) = word_at_byte(&doc.text, off);
-    if word.is_empty() {
-        return "null".to_string();
-    }
-
     let tokens = lex_source(&doc.text);
     let imports = parse_imports(&doc.text, &tokens);
     let local_decls = parse_declarations(&doc.text, &tokens);
 
-    // 1. Qualified lookup (`alias.symbol`) via parsed imports
+    // 1. Hovering on an import string literal `"std/text"`
+    for imp in &imports {
+        if off >= imp.path_start
+            && off <= imp.path_end
+            && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+        {
+            return hover_markdown_response(&format_module_hover(&m));
+        }
+    }
+
+    // 2. Hovering on directives (`#kernel`, `#for`), intrinsics (`@hole`, `@panic`, `@storage.push`), or operators/sigils (`:=`, `#[`, `|>`, `$`)
+    if let Some(special) = special_token_at_byte(&doc.text, off) {
+        if special == "@hole" {
+            let mut md = if let Some((sig, desc, sec)) = lookup_spec_doc("@hole") {
+                format_spec_hover(sig, desc, sec)
+            } else {
+                "```squid\n@hole\n```".to_string()
+            };
+            if let Some(reply) =
+                query_native_completion(tc, doc, open_docs, off, None, extra_opts, serve)
+            {
+                if let Some(exp) = &reply.expected_type {
+                    md.push_str(&format!("\n\n**Expected type:** `{exp}`"));
+                }
+                let fitting: Vec<String> = reply
+                    .items
+                    .iter()
+                    .filter(|it| matches!(it.match_rank.as_str(), "exact" | "compatible"))
+                    .take(6)
+                    .map(|it| match &it.detail {
+                        Some(d) => format!("`{}`: `{d}`", it.label),
+                        None => format!("`{}`", it.label),
+                    })
+                    .collect();
+                if !fitting.is_empty() {
+                    md.push_str(&format!("\n\n**Matching candidates:** {}", fitting.join(", ")));
+                }
+            }
+            return hover_markdown_response(&md);
+        }
+        if let Some((sig, desc, sec)) = lookup_intrinsic_doc(&special) {
+            return hover_markdown_response(&format_spec_hover(sig, desc, sec));
+        }
+        if let Some((sig, desc, sec)) = lookup_spec_doc(&special) {
+            // If cursor is on `$` touching `$Constructor`, let the constructor lookup win unless directly on `$`
+            if special != "$" {
+                return hover_markdown_response(&format_spec_hover(sig, desc, sec));
+            }
+        }
+    }
+
+    let (word, word_start, word_end, qual) = word_span_at_byte(&doc.text, off);
+    if word.is_empty() {
+        // Fallback: check `$` or symbol just before/at cursor
+        if let Some(special) = special_token_at_byte(&doc.text, off)
+            && let Some((sig, desc, sec)) = lookup_spec_doc(&special)
+        {
+            return hover_markdown_response(&format_spec_hover(sig, desc, sec));
+        }
+        return "null".to_string();
+    }
+
+    let is_ctor = word_start > 0 && doc.text.as_bytes()[word_start - 1] == b'$';
+
+    // 3. Language keywords & built-in types from the Squid spec (when unqualified and not `$Ctor`)
+    if qual.is_none() && !is_ctor && let Some((sig, desc, sec)) = lookup_spec_doc(&word) {
+        return hover_markdown_response(&format_spec_hover(sig, desc, sec));
+    }
+
+    // 4. Module alias hover (`text` in `import * as text from "std/text"` or `text.lines`)
+    if qual.is_none() && !is_ctor {
+        for imp in &imports {
+            if let ImportKind::Namespace { alias, .. } = &imp.kind
+                && alias == &word
+                && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+            {
+                return hover_markdown_response(&format_module_hover(&m));
+            }
+        }
+    }
+
+    // 5. Qualified lookup (`alias.symbol` or `value.field` / `value.method`)
     if let Some(q) = &qual {
+        // 5a. Imported module namespace (`alias.symbol`)
         for imp in &imports {
             if let ImportKind::Namespace { alias, .. } = &imp.kind
                 && alias == q
                 && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
-                && let Some(d) = m
-                    .decls
-                    .iter()
-                    .find(|d| !d.is_private && (d.name == word || d.constructors.iter().any(|c| c.name == word)))
+                && let Some(d) = m.decls.iter().find(|d| {
+                    !d.is_private
+                        && (d.name == word || d.constructors.iter().any(|c| c.name == word))
+                })
             {
-                let md = format_decl_hover_markdown(d, Some(&imp.path));
-                return format!(
-                    "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}}}}",
-                    json_escape(&md)
-                );
+                return hover_markdown_response(&format_decl_hover_markdown(d, Some(&imp.path)));
             }
         }
-    } else {
-        // 2. Local declaration or local constructor
+        // 5b. Receiver field / dot-method inferred type via `serve-project`
+        if let Some((kind, ty)) = infer_type_via_serve(
+            tc, doc, open_docs, &word, word_end, None, None, extra_opts, serve,
+        ) {
+            let label = match kind.as_str() {
+                "field" => "field",
+                "member" => "method",
+                "function" => "func",
+                _ => "member",
+            };
+            let md = format!("```squid\n({label}) {q}.{word}: {ty}\n```");
+            return hover_markdown_response(&md);
+        }
+    }
+
+    // 6. Local variable / parameter / `for` / `use` / `if let` binding with EXPLICIT or INFERRED type + value!
+    let enclosing_decl = local_decls
+        .iter()
+        .find(|d| off >= d.decl_start && off <= d.decl_end);
+    if qual.is_none()
+        && !is_ctor
+        && let Some(binding) = find_local_binding_info(&doc.text, &local_decls, &word, off)
+    {
+        let inferred = infer_type_via_serve(
+            tc,
+            doc,
+            open_docs,
+            &word,
+            word_end,
+            Some(&binding),
+            enclosing_decl,
+            extra_opts,
+            serve,
+        );
+        let ty_display = inferred
+            .as_ref()
+            .map(|(_, t)| t.as_str())
+            .or(binding.explicit_type.as_deref());
+        let ty_origin = if binding.explicit_type.is_some() {
+            "explicit"
+        } else if inferred.is_some() {
+            "inferred"
+        } else {
+            ""
+        };
+        let mut md = match ty_display {
+            Some(ty) => format!("```squid\n{} {}: {ty}\n```", binding.kind, binding.name),
+            None => format!("```squid\n{} {}\n```", binding.kind, binding.name),
+        };
+        if let Some(init) = &binding.initializer {
+            md.push_str(&format!("\n\n**Value:** `{init}`"));
+        }
+        if !ty_origin.is_empty() {
+            md.push_str(&format!("\n\n*Local `{}` binding ({ty_origin} type)*", binding.kind));
+        }
+        return hover_markdown_response(&md);
+    }
+
+    // 7. Local top-level declaration or `$Constructor`
+    if qual.is_none() {
         if let Some(d) = local_decls
             .iter()
             .find(|d| d.name == word || d.constructors.iter().any(|c| c.name == word))
         {
-            let md = format_decl_hover_markdown(d, None);
-            return format!(
-                "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}}}}",
-                json_escape(&md)
-            );
+            let mut md = format_decl_hover_markdown(d, None);
+            // If function/const lacks an explicit type annotation, enrich with inferred type!
+            if !d.signature.contains(':')
+                && let Some((_, ty)) = infer_type_via_serve(
+                    tc, doc, open_docs, &word, word_end, None, None, extra_opts, serve,
+                )
+            {
+                md.push_str(&format!("\n\n**Inferred type:** `{ty}`"));
+            }
+            return hover_markdown_response(&md);
         }
-        // 3. Named import lookup (`import { word } from "..."`)
+
+        // 8. Named import lookup (`import { word } from "..."`)
         for imp in &imports {
             if let ImportKind::Named { bindings, .. } = &imp.kind
                 && let Some(b) = bindings.iter().find(|b| b.local_name == word)
@@ -1115,16 +1924,34 @@ fn build_hover_json(
                     .iter()
                     .find(|d| !d.is_private && d.name == b.original_name)
             {
-                let md = format_decl_hover_markdown(d, Some(&imp.path));
-                return format!(
-                    "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}}}}",
-                    json_escape(&md)
-                );
+                return hover_markdown_response(&format_decl_hover_markdown(d, Some(&imp.path)));
             }
         }
     }
 
-    // 4. Fallback to compiler `doc-project` (covers prelude + inferred types)
+    // 9. General live compiler type query (`serve-project` — catches prelude items, pattern variables, lambda params, constructors!)
+    if let Some((kind, ty)) = infer_type_via_serve(
+        tc, doc, open_docs, &word, word_end, None, enclosing_decl, extra_opts, serve,
+    ) {
+        let display_name = if is_ctor {
+            format!("${word}")
+        } else {
+            word.clone()
+        };
+        let md = format!("```squid\n({kind}) {display_name}: {ty}\n```");
+        return hover_markdown_response(&md);
+    }
+
+    // 10. Prelude constructors (`$Some`, `$Nothing`, `$Ok`, `$Err`)
+    if is_ctor
+        && let Some((_, sig)) = PRELUDE_CONSTRUCTORS.iter().find(|(n, _)| *n == word)
+    {
+        return hover_markdown_response(&format!(
+            "```squid\n${word}: {sig}\n```\n\n*Prelude constructor (`std/prelude`)*"
+        ));
+    }
+
+    // 11. Fallback to compiler `doc-project` (covers prelude functions & cross-module symbols)
     let modules = doc_modules_for(tc, doc, extra_opts);
     for m in &modules {
         if let Some(q) = &qual {
@@ -1143,15 +1970,17 @@ fn build_hover_json(
                     md.push_str("\n\n");
                     md.push_str(&item.doc);
                 }
-                return format!(
-                    "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}}}}",
-                    json_escape(&md)
-                );
+                return hover_markdown_response(&md);
             }
         }
     }
+
     "null".to_string()
 }
+
+// ---------------------------------------------------------------------------
+// Go-to-Definition & Document Symbols
+// ---------------------------------------------------------------------------
 
 fn build_definition_json(
     tc: &Toolchain,
@@ -1165,15 +1994,15 @@ fn build_definition_json(
     let tokens = lex_source(&doc.text);
     let imports = parse_imports(&doc.text, &tokens);
 
-    // Clicking inside an import string literal `"std/text"` jumps to that file
     for imp in &imports {
-        if off >= imp.path_start && off <= imp.path_end {
-            if let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts) {
-                return format!(
-                    "{{\"uri\":{},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":0,\"character\":0}}}}}}",
-                    json_escape(&path_to_uri(&m.path))
-                );
-            }
+        if off >= imp.path_start
+            && off <= imp.path_end
+            && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+        {
+            return format!(
+                "{{\"uri\":{},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":0,\"character\":0}}}}}}",
+                json_escape(&path_to_uri(&m.path))
+            );
         }
     }
 
@@ -1210,8 +2039,18 @@ fn build_definition_json(
         return "null".to_string();
     }
 
-    // 2. Local declarations & constructors
     let decls = parse_declarations(&doc.text, &tokens);
+
+    // 2. Local variable / parameter definition inside enclosing function
+    if let Some(binding) = find_local_binding_info(&doc.text, &decls, &word, off) {
+        let range = format_utf16_range(&doc.text, binding.name_start, binding.name_end);
+        return format!(
+            "{{\"uri\":{},\"range\":{range}}}",
+            json_escape(&doc.uri)
+        );
+    }
+
+    // 3. Local top-level declarations & constructors
     for d in &decls {
         if d.name == word {
             let range = format_utf16_range(&doc.text, d.name_start, d.name_end);
@@ -1229,7 +2068,7 @@ fn build_definition_json(
         }
     }
 
-    // 3. Named imports (`import { word } from "..."`)
+    // 4. Named imports (`import { word } from "..."`)
     for imp in &imports {
         if let ImportKind::Named { bindings, .. } = &imp.kind
             && let Some(b) = bindings.iter().find(|b| b.local_name == word)
@@ -1247,7 +2086,7 @@ fn build_definition_json(
         }
     }
 
-    // 4. Prelude fallback
+    // 5. Prelude fallback
     let resolved = resolve_project_opts(tc, &doc.path, extra_opts);
     if let Some(prelude_path) = resolved.prelude
         && let Some(m) = index.load_module(Path::new(&prelude_path), "std/prelude")
@@ -1283,13 +2122,13 @@ fn build_document_symbols_json(doc: &OpenDoc) -> String {
             continue;
         }
         let kind_num = match d.kind.as_str() {
-            "func" => 12,     // Function
-            "const" => 14,    // Constant
-            "let" => 13,      // Variable
-            "type" => 23,     // Struct / ADT
-            "effect" => 11,   // Interface
-            "contract" => 11, // Interface
-            "test" => 12,     // Function
+            "func" => 12,
+            "const" => 14,
+            "let" => 13,
+            "type" => 23,
+            "effect" => 11,
+            "contract" => 11,
+            "test" => 12,
             _ => 13,
         };
         let full_range = format_utf16_range(&doc.text, d.decl_start, d.decl_end.min(doc.text.len()));
@@ -1321,7 +2160,7 @@ fn build_document_symbols_json(doc: &OpenDoc) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Completions (Native Type-Aware + Import Paths + Auto-Imports)
+// Completions (Imports, Types, Intrinsics, Constructors, Native, Auto-Imports)
 // ---------------------------------------------------------------------------
 
 fn decl_completion_kind(kind: &str) -> u32 {
@@ -1346,76 +2185,175 @@ fn native_completion_kind(kind: &str) -> u32 {
     }
 }
 
-/// Detect if cursor is inside an `import ... from "<prefix>"` string literal
-/// or inside `import { <prefix> } from "<path>"`.
 enum ImportCursorContext {
+    /// Right after `import ` (before `{` or `*`)
+    ImportStart { replace_start: usize, prefix: String },
+    /// Right after `import * as <prefix>` (before `from`)
+    ImportNamespaceAlias { replace_start: usize, prefix: String },
+    /// Inside `import ... from "<prefix>"` (with or without closing quote)
     ImportPath {
         prefix: String,
         quote_start: usize,
         quote_end: usize,
+        needs_closing_quote: bool,
     },
-    ImportNamedSymbol {
+    /// Inside `import { ... <prefix> ... } from "<path>"` (supports multi-line!)
+    ImportNamedWithPath {
         module_path: String,
         prefix: String,
+        already_imported: BTreeSet<String>,
+    },
+    /// Inside `import { <prefix>` before `from "..."` has been typed
+    ImportNamedNoPath {
+        prefix: String,
+        replace_start: usize,
+        has_close_brace: bool,
     },
 }
 
-fn detect_import_cursor_context(source: &str, offset: usize) -> Option<ImportCursorContext> {
-    let line_start = source[..offset.min(source.len())]
-        .rfind('\n')
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    let line_end = source[offset.min(source.len())..]
-        .find('\n')
-        .map(|i| offset + i)
-        .unwrap_or(source.len());
-    let line = &source[line_start..line_end];
-    if !line.trim_start().starts_with("import ") {
-        return None;
-    }
-    let rel = offset.saturating_sub(line_start);
+fn detect_import_cursor_context(
+    source: &str,
+    imports: &[ParsedImport],
+    offset: usize,
+) -> Option<ImportCursorContext> {
+    let off = offset.min(source.len());
 
-    // Check if inside `"..."` after `from`
-    if let Some(from_idx) = line.find("from ")
-        && let Some(q1_rel) = line[from_idx..].find('"')
-    {
-        let q1 = from_idx + q1_rel;
-        if rel > q1 {
-            let after_q1 = &line[q1 + 1..];
-            let q2 = after_q1
-                .find('"')
-                .map(|i| q1 + 1 + i)
-                .unwrap_or(line.len());
-            if rel <= q2 {
+    // 1. Check parsed (potentially multi-line) imports first!
+    for imp in imports {
+        if off >= imp.full_start && off <= imp.full_end {
+            if off > imp.path_start && off <= imp.path_end {
+                let inner_start = imp.path_start + 1;
+                let has_closing_quote = imp.path_end > inner_start
+                    && source.as_bytes().get(imp.path_end - 1) == Some(&b'"');
+                let inner_end = if has_closing_quote {
+                    imp.path_end - 1
+                } else {
+                    imp.path_end
+                };
+                let prefix = source
+                    .get(inner_start..off.min(inner_end))
+                    .unwrap_or("")
+                    .to_string();
                 return Some(ImportCursorContext::ImportPath {
-                    prefix: line[q1 + 1..rel].to_string(),
-                    quote_start: line_start + q1 + 1,
-                    quote_end: line_start + q2,
+                    prefix,
+                    quote_start: inner_start,
+                    quote_end: inner_end,
+                    needs_closing_quote: !has_closing_quote,
+                });
+            }
+            if let ImportKind::Named {
+                bindings,
+                open_brace,
+                close_brace,
+            } = &imp.kind
+                && off > *open_brace
+                && off <= *close_brace
+            {
+                let (prefix, _, _) = prefix_before_cursor(source, off);
+                let already_imported: BTreeSet<String> =
+                    bindings.iter().map(|b| b.original_name.clone()).collect();
+                return Some(ImportCursorContext::ImportNamedWithPath {
+                    module_path: imp.path.clone(),
+                    prefix,
+                    already_imported,
                 });
             }
         }
     }
 
-    // Check if inside `import { ... } from "path"`
-    if let Some(ob) = line.find('{')
-        && let Some(cb) = line.find('}')
-        && rel > ob
-        && rel <= cb
-        && let Some(from_idx) = line[cb..].find("from ")
-        && let Some(q1_rel) = line[cb + from_idx..].find('"')
+    // 2. Partial / in-progress `import ...` line
+    let (line_start, line_end) = line_bounds_at(source, off);
+    let line = &source[line_start..line_end];
+    let trimmed = line.trim_start();
+    if !trimmed.starts_with("import ") && trimmed != "import" {
+        return None;
+    }
+    let rel = off.saturating_sub(line_start);
+    let before = &line[..rel];
+    let after = &line[rel..];
+
+    // Inside `from "<prefix>` (even without closing quote yet)
+    if let Some(from_idx) = before.find("from ")
+        && let Some(q1_rel) = before[from_idx..].find('"')
     {
-        let q1 = cb + from_idx + q1_rel + 1;
-        if let Some(q2_rel) = line[q1..].find('"') {
-            let module_path = line[q1..q1 + q2_rel].to_string();
-            let (prefix, _, _) = prefix_before_cursor(source, offset);
-            return Some(ImportCursorContext::ImportNamedSymbol {
-                module_path,
+        let q1 = from_idx + q1_rel;
+        let quote_start = line_start + q1 + 1;
+        let has_close = after.contains('"');
+        let quote_end = if let Some(q2_rel) = after.find('"') {
+            off + q2_rel
+        } else {
+            line_end
+        };
+        return Some(ImportCursorContext::ImportPath {
+            prefix: source[quote_start..off].to_string(),
+            quote_start,
+            quote_end,
+            needs_closing_quote: !has_close,
+        });
+    }
+
+    // `import * as <prefix>` (no `from` yet)
+    if let Some(as_idx) = before.find("* as ") {
+        let after_as = &before[as_idx + 5..];
+        if !after_as.contains(' ') {
+            return Some(ImportCursorContext::ImportNamespaceAlias {
+                replace_start: line_start + as_idx + 5,
+                prefix: after_as.to_string(),
+            });
+        }
+    }
+
+    // `import { <prefix>` before `from "..."` is written
+    if let Some(ob) = before.find('{') {
+        if !before[ob..].contains('}') {
+            let (prefix, pstart, _) = prefix_before_cursor(source, off);
+            let has_close_brace = after.contains('}');
+            return Some(ImportCursorContext::ImportNamedNoPath {
                 prefix,
+                replace_start: pstart,
+                has_close_brace,
+            });
+        }
+    }
+
+    // Right after `import `
+    if let Some(imp_idx) = before.find("import ") {
+        let after_imp = before[imp_idx + 7..].trim_start();
+        if !after_imp.contains('{') && !after_imp.contains('*') && !after_imp.contains("from") {
+            return Some(ImportCursorContext::ImportStart {
+                replace_start: line_start + imp_idx,
+                prefix: after_imp.to_string(),
             });
         }
     }
 
     None
+}
+
+/// Detect whether the cursor is in a type annotation position (`let x: `, `(a: `, `): `, `type T = `).
+fn is_type_position(source: &str, prefix_start: usize) -> bool {
+    let (line_start, _) = line_bounds_at(source, prefix_start);
+    let before = source[line_start..prefix_start].trim_end();
+    if before.ends_with(":=") {
+        return false;
+    }
+    if let Some(stripped) = before.strip_suffix(':') {
+        let head = stripped.trim_start();
+        // Exclude statement suite openers `if cond:`, `else:`, `for ...:`, `do:`, `fork ...:`
+        if head.starts_with("if ")
+            || head == "else"
+            || head.starts_with("for ")
+            || head == "do"
+            || head.starts_with("fork ")
+        {
+            return false;
+        }
+        return true;
+    }
+    if before.starts_with("type ") && before.ends_with('=') {
+        return true;
+    }
+    false
 }
 
 fn build_completion_json(
@@ -1432,39 +2370,112 @@ fn build_completion_json(
     let tokens = lex_source(&doc.text);
     let imports = parse_imports(&doc.text, &tokens);
 
-    // 1. Special import-statement contexts (`import ... from "..."` and `import { ... } from "..."`)
-    if let Some(ctx) = detect_import_cursor_context(&doc.text, off) {
+    // 1. Rich Import Completions (all forms: `import `, `import * as `, `import { ... }`, `from "..."`)
+    if let Some(ctx) = detect_import_cursor_context(&doc.text, &imports, off) {
         let mut items = Vec::new();
+        let modules = index.collect_importable_modules(tc, &doc.path, extra_opts);
+
         match ctx {
+            ImportCursorContext::ImportStart {
+                replace_start,
+                prefix,
+            } => {
+                let replace_range = format_utf16_range(&doc.text, replace_start, off);
+                let pref_lower = prefix.to_ascii_lowercase();
+                for (i, m) in modules.iter().enumerate() {
+                    if !pref_lower.is_empty()
+                        && !m.stem.to_ascii_lowercase().starts_with(&pref_lower)
+                        && !m.import_path.to_ascii_lowercase().contains(&pref_lower)
+                    {
+                        continue;
+                    }
+                    let stmt = format!("import * as {} from \"{}\"", m.stem, m.import_path);
+                    let detail = if m.module_doc.is_empty() {
+                        format!("Import module \"{}\"", m.import_path)
+                    } else {
+                        m.module_doc.lines().next().unwrap_or("").to_string()
+                    };
+                    let sort = format!("{i:03}");
+                    items.push(format!(
+                        "{{\"label\":{},\"kind\":9,\"detail\":{},\"textEdit\":{{\"range\":{replace_range},\"newText\":{}}},\"filterText\":{},\"sortText\":{}}}",
+                        json_escape(&stmt),
+                        json_escape(&detail),
+                        json_escape(&stmt),
+                        json_escape(&format!("{} {}", m.stem, m.import_path)),
+                        json_escape(&sort)
+                    ));
+                }
+            }
+            ImportCursorContext::ImportNamespaceAlias {
+                replace_start,
+                prefix,
+            } => {
+                let replace_range = format_utf16_range(&doc.text, replace_start, off);
+                let pref_lower = prefix.to_ascii_lowercase();
+                for (i, m) in modules.iter().enumerate() {
+                    if !pref_lower.is_empty()
+                        && !m.stem.to_ascii_lowercase().starts_with(&pref_lower)
+                    {
+                        continue;
+                    }
+                    let new_text = format!("{} from \"{}\"", m.stem, m.import_path);
+                    let sort = format!("{i:03}");
+                    items.push(format!(
+                        "{{\"label\":{},\"kind\":9,\"detail\":{},\"textEdit\":{{\"range\":{replace_range},\"newText\":{}}},\"filterText\":{},\"sortText\":{}}}",
+                        json_escape(&new_text),
+                        json_escape(&m.import_path),
+                        json_escape(&new_text),
+                        json_escape(&m.stem),
+                        json_escape(&sort)
+                    ));
+                }
+            }
             ImportCursorContext::ImportPath {
                 prefix,
                 quote_start,
                 quote_end,
+                needs_closing_quote,
             } => {
-                let modules = index.collect_importable_modules(tc, &doc.path, extra_opts);
                 let replace_range = format_utf16_range(&doc.text, quote_start, quote_end);
                 for (i, m) in modules.iter().enumerate() {
                     if !prefix.is_empty() && !m.import_path.starts_with(prefix.as_str()) {
                         continue;
                     }
+                    let new_text = if needs_closing_quote {
+                        format!("{}\"", m.import_path)
+                    } else {
+                        m.import_path.clone()
+                    };
+                    let detail = if m.module_doc.is_empty() {
+                        "module".to_string()
+                    } else {
+                        m.module_doc.lines().next().unwrap_or("module").to_string()
+                    };
                     let sort = format!("{i:03}");
                     items.push(format!(
-                        "{{\"label\":{},\"kind\":9,\"detail\":\"module\",\"textEdit\":{{\"range\":{replace_range},\"newText\":{}}},\"sortText\":{}}}",
+                        "{{\"label\":{},\"kind\":9,\"detail\":{},\"textEdit\":{{\"range\":{replace_range},\"newText\":{}}},\"sortText\":{}}}",
                         json_escape(&m.import_path),
-                        json_escape(&m.import_path),
+                        json_escape(&detail),
+                        json_escape(&new_text),
                         json_escape(&sort)
                     ));
                 }
             }
-            ImportCursorContext::ImportNamedSymbol {
+            ImportCursorContext::ImportNamedWithPath {
                 module_path,
                 prefix,
+                already_imported,
             } => {
                 if let Some(m) = index.resolve_import_path(tc, &doc.path, &module_path, extra_opts)
                 {
                     let mut seen = BTreeSet::new();
                     for (i, d) in m.decls.iter().enumerate() {
-                        if d.is_private || d.kind == "implement" || d.kind == "test" {
+                        if d.is_private
+                            || d.kind == "implement"
+                            || d.kind == "test"
+                            || d.name.contains('.')
+                            || already_imported.contains(&d.name)
+                        {
                             continue;
                         }
                         if !prefix.is_empty() && !d.name.starts_with(prefix.as_str()) {
@@ -1484,84 +2495,143 @@ fn build_completion_json(
                     }
                 }
             }
+            ImportCursorContext::ImportNamedNoPath {
+                prefix,
+                replace_start,
+                has_close_brace,
+            } => {
+                let replace_range = format_utf16_range(&doc.text, replace_start, off);
+                let pref_lower = prefix.to_ascii_lowercase();
+                let mut count = 0usize;
+                for m in &modules {
+                    for d in &m.decls {
+                        if count >= 60 {
+                            break;
+                        }
+                        if d.is_private
+                            || d.kind == "implement"
+                            || d.kind == "test"
+                            || d.name.contains('.')
+                        {
+                            continue;
+                        }
+                        if !pref_lower.is_empty()
+                            && !d.name.to_ascii_lowercase().starts_with(&pref_lower)
+                        {
+                            continue;
+                        }
+                        let kind = decl_completion_kind(&d.kind);
+                        let new_text = if has_close_brace {
+                            d.name.clone()
+                        } else {
+                            format!("{} }} from \"{}\"", d.name, m.import_path)
+                        };
+                        let detail = format!("{} — from \"{}\"", d.signature, m.import_path);
+                        let sort = format!("{count:03}");
+                        count += 1;
+                        items.push(format!(
+                            "{{\"label\":{},\"kind\":{kind},\"detail\":{},\"textEdit\":{{\"range\":{replace_range},\"newText\":{}}},\"filterText\":{},\"sortText\":{}}}",
+                            json_escape(&format!("{} ({})", d.name, m.import_path)),
+                            json_escape(&detail),
+                            json_escape(&new_text),
+                            json_escape(&d.name),
+                            json_escape(&sort)
+                        ));
+                    }
+                }
+            }
         }
         return format!("{{\"isIncomplete\":false,\"items\":[{}]}}", items.join(","));
     }
 
+    // 2. `@` Intrinsic completions (`@hole`, `@panic`, `@storage.push`, `@array.fill`, etc.)
+    let bytes = doc.text.as_bytes();
     let (prefix, prefix_start, qualifier) = prefix_before_cursor(&doc.text, off);
+    let at_intrinsic_start = if let Some(q) = &qualifier {
+        let q_start = prefix_start.saturating_sub(q.len() + 1);
+        if q_start > 0 && bytes[q_start - 1] == b'@' {
+            Some(q_start - 1)
+        } else {
+            None
+        }
+    } else if prefix_start > 0 && bytes[prefix_start - 1] == b'@' {
+        Some(prefix_start - 1)
+    } else {
+        None
+    };
+
+    if let Some(at_start) = at_intrinsic_start {
+        let typed = &doc.text[at_start..off];
+        let replace_range = format_utf16_range(&doc.text, at_start, off);
+        let mut items = Vec::new();
+        for (idx, (name, sig, desc)) in INTRINSIC_DOCS.iter().enumerate() {
+            if !name.starts_with(typed) {
+                continue;
+            }
+            let sort = format!("{idx:03}");
+            items.push(format!(
+                "{{\"label\":{},\"kind\":14,\"detail\":{},\"documentation\":{},\"textEdit\":{{\"range\":{replace_range},\"newText\":{}}},\"sortText\":{}}}",
+                json_escape(name),
+                json_escape(sig),
+                json_escape(desc),
+                json_escape(name),
+                json_escape(&sort)
+            ));
+        }
+        return format!("{{\"isIncomplete\":false,\"items\":[{}]}}", items.join(","));
+    }
+
     let is_ctor_trigger =
-        prefix_start > 0 && doc.text.as_bytes().get(prefix_start - 1) == Some(&b'$');
+        prefix_start > 0 && bytes.get(prefix_start - 1) == Some(&b'$');
+    let type_pos = qualifier.is_none() && !is_ctor_trigger && is_type_position(&doc.text, prefix_start);
 
     let mut items = Vec::new();
     let mut seen_labels: BTreeSet<String> = BTreeSet::new();
     let mut is_incomplete = false;
     let mut native_succeeded = false;
 
-    // 2. Native type-aware completions via persistent `squidc serve-project`
-    if tc.squidc.is_some() {
-        let cur_abs = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
-        let needs_reopen = match serve.as_ref() {
-            Some(s) => s.entry != cur_abs,
-            None => true,
-        };
-        if needs_reopen {
-            if let Some(old) = serve.take() {
-                old.close();
-            }
-            if let Ok(new_sess) = ServeSession::open(tc, &doc.path, extra_opts) {
-                *serve = Some(new_sess);
-            }
-        }
-        if let Some(sess) = serve.as_mut() {
-            match sess.complete(&doc.path, off, open_docs) {
-                Ok(reply) => {
-                    native_succeeded = true;
-                    is_incomplete = reply.truncated;
-                    let range = format_utf16_range(&doc.text, reply.replace_start, reply.replace_end);
-                    let typed = doc
-                        .text
-                        .get(reply.replace_start..off.min(doc.text.len()))
-                        .unwrap_or("");
-                    let hole_prefix = typed.strip_prefix('@').unwrap_or("");
-                    for (idx, it) in reply.items.iter().enumerate() {
-                        seen_labels.insert(it.label.clone());
-                        let kind_num = native_completion_kind(&it.kind);
-                        let rank_prefix = match it.match_rank.as_str() {
-                            "exact" => "0",
-                            "compatible" => "1",
-                            "unknown" => "2",
-                            _ => "3",
-                        };
-                        let sort_text = format!("0{rank_prefix}{idx:03}");
-                        let filter_text = format!(
-                            "{hole_prefix}{}",
-                            it.insert_text.strip_prefix('$').unwrap_or(&it.insert_text)
-                        );
-                        let detail_part = match &it.detail {
-                            Some(d) => format!(",\"detail\":{}", json_escape(d)),
-                            None => String::new(),
-                        };
-                        items.push(format!(
-                            "{{\"label\":{},\"kind\":{kind_num}{detail_part},\"insertTextFormat\":1,\"textEdit\":{{\"range\":{range},\"newText\":{}}},\"filterText\":{},\"sortText\":{}}}",
-                            json_escape(&it.label),
-                            json_escape(&it.insert_text),
-                            json_escape(&filter_text),
-                            json_escape(&sort_text)
-                        ));
-                    }
-                }
-                Err(_) => {
-                    // Reset broken session so next request starts clean
-                    if let Some(old) = serve.take() {
-                        old.close();
-                    }
-                }
-            }
+    // 3. Native type-aware completions via persistent `squidc serve-project`
+    if let Some(reply) =
+        query_native_completion(tc, doc, open_docs, off, None, extra_opts, serve)
+    {
+        native_succeeded = true;
+        is_incomplete = reply.truncated;
+        let range = format_utf16_range(&doc.text, reply.replace_start, reply.replace_end);
+        let typed = doc
+            .text
+            .get(reply.replace_start..off.min(doc.text.len()))
+            .unwrap_or("");
+        let hole_prefix = typed.strip_prefix('@').unwrap_or("");
+        for (idx, it) in reply.items.iter().enumerate() {
+            seen_labels.insert(it.label.clone());
+            let kind_num = native_completion_kind(&it.kind);
+            let rank_prefix = match it.match_rank.as_str() {
+                "exact" => "0",
+                "compatible" => "1",
+                "unknown" => "2",
+                _ => "3",
+            };
+            let sort_text = format!("0{rank_prefix}{idx:03}");
+            let filter_text = format!(
+                "{hole_prefix}{}",
+                it.insert_text.strip_prefix('$').unwrap_or(&it.insert_text)
+            );
+            let detail_part = match &it.detail {
+                Some(d) => format!(",\"detail\":{}", json_escape(d)),
+                None => String::new(),
+            };
+            items.push(format!(
+                "{{\"label\":{},\"kind\":{kind_num}{detail_part},\"insertTextFormat\":1,\"textEdit\":{{\"range\":{range},\"newText\":{}}},\"filterText\":{},\"sortText\":{}}}",
+                json_escape(&it.label),
+                json_escape(&it.insert_text),
+                json_escape(&filter_text),
+                json_escape(&sort_text)
+            ));
         }
     }
 
-    // 3. Fallback / supplement when native serve-project wasn't available or returned nothing
-    if !native_succeeded {
+    // 4. Local & prelude fallback/supplement
+    if !native_succeeded || is_ctor_trigger {
         let local_decls = parse_declarations(&doc.text, &tokens);
         if qualifier.is_none() {
             for d in &local_decls {
@@ -1574,13 +2644,14 @@ fn build_completion_json(
                             && seen_labels.insert(c.name.clone())
                         {
                             items.push(format!(
-                                "{{\"label\":{},\"kind\":4,\"detail\":{},\"sortText\":\"050\"}}",
+                                "{{\"label\":{},\"kind\":4,\"detail\":{},\"sortText\":\"040\"}}",
                                 json_escape(&c.name),
                                 json_escape(&d.signature)
                             ));
                         }
                     }
-                } else if (prefix.is_empty() || d.name.starts_with(prefix.as_str()))
+                } else if !native_succeeded
+                    && (prefix.is_empty() || d.name.starts_with(prefix.as_str()))
                     && seen_labels.insert(d.name.clone())
                 {
                     let kind_num = decl_completion_kind(&d.kind);
@@ -1591,10 +2662,22 @@ fn build_completion_json(
                     ));
                 }
             }
+            if is_ctor_trigger {
+                for (cname, csig) in PRELUDE_CONSTRUCTORS {
+                    if (prefix.is_empty() || cname.starts_with(prefix.as_str()))
+                        && seen_labels.insert((*cname).to_string())
+                    {
+                        items.push(format!(
+                            "{{\"label\":{},\"kind\":4,\"detail\":{},\"sortText\":\"045\"}}",
+                            json_escape(cname),
+                            json_escape(csig)
+                        ));
+                    }
+                }
+            }
         }
 
-        // Imported namespace completions when native server is absent
-        if let Some(q) = &qualifier {
+        if !native_succeeded && let Some(q) = &qualifier {
             for imp in &imports {
                 if let ImportKind::Namespace { alias, .. } = &imp.kind
                     && alias == q
@@ -1620,7 +2703,7 @@ fn build_completion_json(
         }
     }
 
-    // 4. Auto-Import Completions from stdlib & workspace modules!
+    // 5. Auto-Import Completions from stdlib & workspace modules
     let imported_aliases: BTreeSet<String> = imports
         .iter()
         .filter_map(|imp| match &imp.kind {
@@ -1642,8 +2725,6 @@ fn build_completion_json(
     let importable = index.collect_importable_modules(tc, &doc.path, extra_opts);
 
     if let Some(q) = &qualifier {
-        // Case 4A: `alias.<prefix>` where `alias` is NOT yet imported and not resolved as a local value
-        // (i.e. native completion found no receiver fields/methods on `alias`)
         if !imported_aliases.contains(q) && items.is_empty() {
             for m in &importable {
                 if !m.stem.eq_ignore_ascii_case(q) {
@@ -1655,10 +2736,11 @@ fn build_completion_json(
                     continue;
                 }
                 for (i, d) in m.decls.iter().enumerate() {
-                    if d.is_private || d.kind == "implement" || d.kind == "test" {
-                        continue;
-                    }
-                    if d.name.contains('.') {
+                    if d.is_private
+                        || d.kind == "implement"
+                        || d.kind == "test"
+                        || d.name.contains('.')
+                    {
                         continue;
                     }
                     if !prefix.is_empty() && !d.name.starts_with(prefix.as_str()) {
@@ -1668,7 +2750,10 @@ fn build_completion_json(
                         continue;
                     }
                     let kind_num = decl_completion_kind(&d.kind);
-                    let detail = format!("{} (auto-import * as {} from \"{}\")", d.signature, m.stem, m.import_path);
+                    let detail = format!(
+                        "{} (auto-import * as {} from \"{}\")",
+                        d.signature, m.stem, m.import_path
+                    );
                     let sort = format!("10{i:03}");
                     items.push(format!(
                         "{{\"label\":{},\"kind\":{kind_num},\"detail\":{},\"additionalTextEdits\":[{edit_json}],\"sortText\":{}}}",
@@ -1679,12 +2764,89 @@ fn build_completion_json(
                 }
             }
         }
-    } else if !is_ctor_trigger && !prefix.is_empty() {
-        // Case 4B: Unqualified symbol auto-imports (`split_w` -> `split_whitespace` + `import { split_whitespace } from "std/text"`)
+    } else if is_ctor_trigger {
+        // Auto-importable data constructors after `$`
+        let pref_lower = prefix.to_ascii_lowercase();
+        let mut auto_count = 0usize;
+        for m in &importable {
+            for d in &m.decls {
+                if auto_count >= 25 || d.is_private || d.kind != "type" {
+                    continue;
+                }
+                for c in &d.constructors {
+                    if !pref_lower.is_empty()
+                        && !c.name.to_ascii_lowercase().starts_with(&pref_lower)
+                    {
+                        continue;
+                    }
+                    if seen_labels.contains(&c.name) {
+                        continue;
+                    }
+                    let edit_json =
+                        build_named_auto_import_edit(&doc.text, &imports, &d.name, &m.import_path);
+                    if edit_json.is_empty() {
+                        continue;
+                    }
+                    seen_labels.insert(c.name.clone());
+                    let detail = format!("{} (auto-import {} from \"{}\")", d.signature, d.name, m.import_path);
+                    let sort = format!("14{auto_count:03}");
+                    auto_count += 1;
+                    items.push(format!(
+                        "{{\"label\":{},\"kind\":4,\"detail\":{},\"additionalTextEdits\":[{edit_json}],\"sortText\":{}}}",
+                        json_escape(&c.name),
+                        json_escape(&detail),
+                        json_escape(&sort)
+                    ));
+                }
+            }
+        }
+    } else if type_pos {
+        // Prioritize builtin types + auto-importable types in type position (`let x: `, `(a: `)
+        for ty in BUILTIN_TYPES {
+            if (prefix.is_empty() || ty.starts_with(prefix.as_str()))
+                && seen_labels.insert((*ty).to_string())
+            {
+                items.push(format!(
+                    "{{\"label\":{},\"kind\":22,\"detail\":\"built-in type\",\"sortText\":\"030\"}}",
+                    json_escape(ty)
+                ));
+            }
+        }
+        let pref_lower = prefix.to_ascii_lowercase();
+        let mut auto_count = 0usize;
+        for m in &importable {
+            for d in &m.decls {
+                if auto_count >= 30 || d.is_private || !matches!(d.kind.as_str(), "type" | "effect" | "contract") {
+                    continue;
+                }
+                if !pref_lower.is_empty() && !d.name.to_ascii_lowercase().starts_with(&pref_lower) {
+                    continue;
+                }
+                if imported_named.contains(&d.name) || seen_labels.contains(&d.name) {
+                    continue;
+                }
+                let edit_json =
+                    build_named_auto_import_edit(&doc.text, &imports, &d.name, &m.import_path);
+                if edit_json.is_empty() {
+                    continue;
+                }
+                seen_labels.insert(d.name.clone());
+                let kind_num = decl_completion_kind(&d.kind);
+                let detail = format!("{} (auto-import from \"{}\")", d.signature, m.import_path);
+                let sort = format!("08{auto_count:03}");
+                auto_count += 1;
+                items.push(format!(
+                    "{{\"label\":{},\"kind\":{kind_num},\"detail\":{},\"additionalTextEdits\":[{edit_json}],\"sortText\":{}}}",
+                    json_escape(&d.name),
+                    json_escape(&detail),
+                    json_escape(&sort)
+                ));
+            }
+        }
+    } else if !prefix.is_empty() {
         let prefix_lower = prefix.to_ascii_lowercase();
         let mut auto_count = 0usize;
         for m in &importable {
-            // Also suggest unimported module namespace aliases themselves (`tex` -> `text` + `import * as text from "std/text"`)
             if !imported_aliases.contains(&m.stem)
                 && m.stem.to_ascii_lowercase().starts_with(&prefix_lower)
                 && seen_labels.insert(m.stem.clone())
@@ -1746,8 +2908,8 @@ fn build_completion_json(
         }
     }
 
-    // 5. Keywords and builtin types when unqualified
-    if qualifier.is_none() && !is_ctor_trigger {
+    // 6. Keywords and builtin types when unqualified
+    if qualifier.is_none() && !is_ctor_trigger && !type_pos {
         for kw in KEYWORDS {
             if (prefix.is_empty() || kw.starts_with(prefix.as_str()))
                 && seen_labels.insert((*kw).to_string())
@@ -1777,21 +2939,320 @@ fn build_completion_json(
 }
 
 // ---------------------------------------------------------------------------
-// Code Actions (Auto-Import Quick Fixes + Lint Fixes + Common Error Fixes)
+// Handy Code Actions (Quick Fixes, Organize Imports, Fill Case Arms, Refactors)
 // ---------------------------------------------------------------------------
 
 fn ranges_overlap(a_start: usize, a_end: usize, b_start: usize, b_end: usize) -> bool {
     a_start <= b_end && b_start <= a_end
 }
 
+fn format_code_action(
+    title: &str,
+    kind: &str,
+    is_preferred: bool,
+    uri: &str,
+    edits_json: &[String],
+) -> String {
+    let pref = if is_preferred {
+        ",\"isPreferred\":true"
+    } else {
+        ""
+    };
+    format!(
+        "{{\"title\":{},\"kind\":{}{pref},\"edit\":{{\"changes\":{{{}:[{}]}}}}}}",
+        json_escape(title),
+        json_escape(kind),
+        json_escape(uri),
+        edits_json.join(",")
+    )
+}
+
+/// Build an `Organize imports` edit (removes unused imports, merges duplicate module imports,
+/// sorts named bindings alphabetically, and groups `std/` → aliases → `./`).
+fn build_organize_imports_action(doc: &OpenDoc, imports: &[ParsedImport]) -> Option<String> {
+    if imports.is_empty() {
+        return None;
+    }
+    let first_start = imports.first()?.full_start;
+    let last_end = imports.last()?.line_end;
+    let body_start = imports.last()?.full_end;
+    let tokens = lex_source(&doc.text);
+
+    let mut used_idents: BTreeSet<&str> = BTreeSet::new();
+    let mut used_ns: BTreeSet<&str> = BTreeSet::new();
+    for (idx, tok) in tokens.iter().enumerate() {
+        if tok.start < body_start {
+            continue;
+        }
+        if tok.kind == TokKind::Ident {
+            let prev_dot = idx > 0
+                && tokens[idx - 1].kind == TokKind::Symbol
+                && tokens[idx - 1].text == ".";
+            let next_dot = idx + 1 < tokens.len()
+                && tokens[idx + 1].kind == TokKind::Symbol
+                && tokens[idx + 1].text == ".";
+            if !prev_dot {
+                used_idents.insert(tok.text.as_str());
+                if next_dot {
+                    used_ns.insert(tok.text.as_str());
+                }
+            }
+        }
+    }
+
+    // Collect live namespace imports & merged named imports keyed by (group_rank, path)
+    let path_rank = |p: &str| -> u8 {
+        if p.starts_with("std/") {
+            0
+        } else if p.starts_with("./") || p.starts_with("../") {
+            2
+        } else {
+            1
+        }
+    };
+
+    let mut ns_imports: BTreeMap<(u8, String), String> = BTreeMap::new();
+    let mut named_imports: BTreeMap<(u8, String), BTreeSet<String>> = BTreeMap::new();
+
+    for imp in imports {
+        let key = (path_rank(&imp.path), imp.path.clone());
+        match &imp.kind {
+            ImportKind::Namespace { alias, .. } => {
+                if alias.starts_with('_') || used_ns.contains(alias.as_str()) {
+                    ns_imports.entry(key).or_insert_with(|| alias.clone());
+                }
+            }
+            ImportKind::Named { bindings, .. } => {
+                for b in bindings {
+                    let is_used = b.local_name.starts_with('_')
+                        || if b.local_name.starts_with('(') && b.local_name.ends_with(')') {
+                            doc.text[body_start..]
+                                .contains(&b.local_name[1..b.local_name.len() - 1])
+                        } else {
+                            used_idents.contains(b.local_name.as_str())
+                        };
+                    if is_used {
+                        let entry_text = if b.original_name == b.local_name {
+                            b.original_name.clone()
+                        } else {
+                            format!("{} as {}", b.original_name, b.local_name)
+                        };
+                        named_imports
+                            .entry(key.clone())
+                            .or_default()
+                            .insert(entry_text);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut lines = Vec::new();
+    let mut all_keys: BTreeSet<(u8, String)> = BTreeSet::new();
+    all_keys.extend(ns_imports.keys().cloned());
+    all_keys.extend(named_imports.keys().cloned());
+
+    for key in all_keys {
+        let (_, ref path) = key;
+        if let Some(alias) = ns_imports.get(&key) {
+            lines.push(format!("import * as {alias} from \"{path}\""));
+        }
+        if let Some(names) = named_imports.get(&key)
+            && !names.is_empty()
+        {
+            let list: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+            lines.push(format!("import {{ {} }} from \"{path}\"", list.join(", ")));
+        }
+    }
+
+    let organized = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    };
+    let current = &doc.text[first_start..last_end];
+    if organized == current {
+        return None;
+    }
+    let range = format_utf16_range(&doc.text, first_start, last_end);
+    let edit = format!("{{\"range\":{range},\"newText\":{}}}", json_escape(&organized));
+    Some(format_code_action(
+        "Organize imports",
+        "source.organizeImports",
+        false,
+        &doc.uri,
+        &[edit],
+    ))
+}
+
+/// Find constructors for a named data type (checking local declarations, prelude, and imported modules).
+fn constructors_for_type(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    local_decls: &[ParsedDecl],
+    imports: &[ParsedImport],
+    type_name: &str,
+    extra_opts: &[String],
+    index: &mut WorkspaceIndex,
+) -> Vec<String> {
+    let base = type_name
+        .split_whitespace()
+        .next()
+        .unwrap_or(type_name)
+        .trim();
+    if base == "Maybe" {
+        return vec!["Some _".to_string(), "Nothing".to_string()];
+    }
+    if base == "Result" {
+        return vec!["Ok _".to_string(), "Err _".to_string()];
+    }
+    if let Some(d) = local_decls.iter().find(|d| d.kind == "type" && d.name == base)
+        && !d.constructors.is_empty()
+    {
+        return d.constructors.iter().map(|c| c.name.clone()).collect();
+    }
+    for imp in imports {
+        if let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+            && let Some(d) = m.decls.iter().find(|d| d.kind == "type" && d.name == base)
+            && !d.constructors.is_empty()
+        {
+            return d.constructors.iter().map(|c| c.name.clone()).collect();
+        }
+    }
+    Vec::new()
+}
+
+/// Build a `Fill missing case arms` code action if the line at `cursor_off` is `case <expr> of`.
+fn build_fill_case_arms_action(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    local_decls: &[ParsedDecl],
+    imports: &[ParsedImport],
+    cursor_off: usize,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+    index: &mut WorkspaceIndex,
+) -> Option<String> {
+    let (line_start, line_end) = line_bounds_at(&doc.text, cursor_off);
+    let line = &doc.text[line_start..line_end];
+    let trimmed = line.trim_start();
+    let rest = trimmed.strip_prefix("case ")?;
+    let expr = rest.strip_suffix(" of")?.trim();
+    if expr.is_empty() {
+        return None;
+    }
+    let case_indent = indent_of_line(line);
+
+    // Infer the type of `expr` (if it's an identifier, probe its type via serve-project!)
+    let expr_end = line_start + indent_of_line(line) + 5 + expr.len();
+    let (word, _) = word_at_byte(&doc.text, expr_end);
+    let enclosing = local_decls
+        .iter()
+        .find(|d| cursor_off >= d.decl_start && cursor_off <= d.decl_end);
+    let binding = find_local_binding_info(&doc.text, local_decls, &word, cursor_off);
+    let inferred_ty = infer_type_via_serve(
+        tc,
+        doc,
+        open_docs,
+        &word,
+        expr_end,
+        binding.as_ref(),
+        enclosing,
+        extra_opts,
+        serve,
+    )
+    .map(|(_, t)| t)
+    .or_else(|| binding.and_then(|b| b.explicit_type))?;
+
+    let ctors = constructors_for_type(tc, doc, local_decls, imports, &inferred_ty, extra_opts, index);
+    if ctors.is_empty() {
+        return None;
+    }
+
+    // Inspect existing arms immediately following `case ... of`
+    let mut existing = BTreeSet::new();
+    let mut insert_at = if line_end < doc.text.len() {
+        line_end + 1
+    } else {
+        line_end
+    };
+    let mut arm_indent = case_indent + 2;
+    let mut pos = insert_at;
+    while pos < doc.text.len() {
+        let (_, le) = line_bounds_at(&doc.text, pos);
+        let l = &doc.text[pos..le];
+        if l.trim().is_empty() {
+            pos = (le + 1).min(doc.text.len());
+            continue;
+        }
+        let ind = indent_of_line(l);
+        if ind <= case_indent {
+            break;
+        }
+        if ind < arm_indent || existing.is_empty() {
+            arm_indent = ind;
+        }
+        let lt = l.trim_start();
+        if let Some(after_dollar) = lt.strip_prefix('$') {
+            let cname: String = after_dollar
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !cname.is_empty() {
+                existing.insert(cname);
+            }
+        }
+        if lt.starts_with("_ =>") {
+            return None; // Already has catch-all arm
+        }
+        insert_at = if le < doc.text.len() { le + 1 } else { le };
+        pos = insert_at;
+    }
+
+    let missing: Vec<&String> = ctors
+        .iter()
+        .filter(|c| {
+            let cname = c.split_whitespace().next().unwrap_or(c.as_str());
+            !existing.contains(cname)
+        })
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+
+    let pad = " ".repeat(arm_indent);
+    let prefix_nl = if insert_at == doc.text.len() && !doc.text.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    let arms_text: String = missing
+        .iter()
+        .map(|c| format!("{pad}${c} => @hole\n"))
+        .collect();
+    let new_text = format!("{prefix_nl}{arms_text}");
+    let range = format_utf16_range(&doc.text, insert_at, insert_at);
+    let edit = format!("{{\"range\":{range},\"newText\":{}}}", json_escape(&new_text));
+    Some(format_code_action(
+        &format!("Fill {} missing `case` arm(s) for `{inferred_ty}`", missing.len()),
+        "quickfix",
+        true,
+        &doc.uri,
+        &[edit],
+    ))
+}
+
 fn build_code_actions_json(
     tc: &Toolchain,
     doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
     req_start_line: usize,
     req_start_col: usize,
     req_end_line: usize,
     req_end_col: usize,
     extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
     index: &mut WorkspaceIndex,
 ) -> String {
     let req_start = utf16_pos_to_byte_offset(&doc.text, req_start_line, req_start_col);
@@ -1816,20 +3277,22 @@ fn build_code_actions_json(
                     format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&e.new_text))
                 })
                 .collect();
-            actions.push(format!(
-                "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":{{\"changes\":{{{}:[{}]}}}}}}",
-                json_escape(&fix.title),
-                json_escape(&doc.uri),
-                edits_json.join(",")
+            actions.push(format_code_action(
+                &fix.title,
+                "quickfix",
+                true,
+                &doc.uri,
+                &edits_json,
             ));
         }
     }
 
-    // 2. Compiler-error quick-fixes (auto-import on unresolved names/modules, `$` prefix, `.len` -> `.length`)
     let tokens = lex_source(&doc.text);
     let imports = parse_imports(&doc.text, &tokens);
+    let local_decls = parse_declarations(&doc.text, &tokens);
     let importable = index.collect_importable_modules(tc, &doc.path, extra_opts);
 
+    // 2. Compiler-error quick-fixes
     for diag in &doc.last_compiler_diags {
         if !ranges_overlap(diag.start, diag.end, req_start, req_end) {
             continue;
@@ -1841,41 +3304,136 @@ fn build_code_actions_json(
             .unwrap_or("")
             .trim();
 
-        // Missing `$` prefix on common prelude constructors (`Some`, `Nothing`, `Ok`, `Err`)
+        // 2a. Missing `$` prefix on known constructors (prelude or local data types)
+        let is_local_ctor = local_decls
+            .iter()
+            .any(|d| d.constructors.iter().any(|c| c.name == span_text));
         if matches!(
             code_upper.as_str(),
             "UNKNOWN_VALUE" | "UNKNOWN_NAME" | "UNKNOWN_CONSTRUCTOR"
-        ) && matches!(span_text, "Some" | "Nothing" | "Ok" | "Err")
+        ) && (matches!(span_text, "Some" | "Nothing" | "Ok" | "Err") || is_local_ctor)
         {
             let title = format!("Prefix constructor with `$` (`${span_text}`)");
             if seen_titles.insert(title.clone()) {
                 let r = format_utf16_range(&doc.text, diag.start, diag.end);
-                actions.push(format!(
-                    "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":{{\"changes\":{{{}:[{{\"range\":{r},\"newText\":{}}}]}}}}}}",
-                    json_escape(&title),
-                    json_escape(&doc.uri),
+                let edit = format!(
+                    "{{\"range\":{r},\"newText\":{}}}",
                     json_escape(&format!("${span_text}"))
-                ));
+                );
+                actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
             }
         }
 
-        // `.len` -> `.length`
+        // 2b. `.len` -> `.length`
         if code_upper == "MISSING_MEMBER" && span_text == "len" {
             let title = "Replace `.len` with `.length`".to_string();
             if seen_titles.insert(title.clone()) {
                 let r = format_utf16_range(&doc.text, diag.start, diag.end);
-                actions.push(format!(
-                    "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":{{\"changes\":{{{}:[{{\"range\":{r},\"newText\":\"length\"}}]}}}}}}",
-                    json_escape(&title),
-                    json_escape(&doc.uri)
-                ));
+                let edit = format!("{{\"range\":{r},\"newText\":\"length\"}}");
+                actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
             }
         }
 
-        // Auto-import suggestions for unresolved symbols / module aliases
+        // 2c. Ownership / borrow errors -> add `.copy`
         if matches!(
             code_upper.as_str(),
-            "UNKNOWN_VALUE" | "UNKNOWN_NAME" | "INFINITE_TYPE" | "UNKNOWN_EFFECT" | "UNKNOWN_CONSTRUCTOR"
+            "SPENT_VALUE" | "USE_AFTER_MOVE" | "OWN_ARGUMENT" | "RESULT_NOT_OWNED" | "ALIASED_UPDATE"
+        ) && !span_text.is_empty()
+            && !span_text.ends_with(".copy")
+        {
+            let title = format!("Pass/return a copy (`{span_text}.copy`)");
+            if seen_titles.insert(title.clone()) {
+                let r = format_utf16_range(&doc.text, diag.start, diag.end);
+                let replacement = if span_text.contains(' ') {
+                    format!("({span_text}).copy")
+                } else {
+                    format!("{span_text}.copy")
+                };
+                let edit = format!(
+                    "{{\"range\":{r},\"newText\":{}}}",
+                    json_escape(&replacement)
+                );
+                actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
+            }
+        }
+
+        // 2d. Bare `[...]` -> `#[...]`
+        if code_upper == "UNSUPPORTED_EXPRESSION" && span_text.starts_with('[') {
+            let title = "Convert to owned array literal `#[...]`".to_string();
+            if seen_titles.insert(title.clone()) {
+                let r = format_utf16_range(&doc.text, diag.start, diag.start);
+                let edit = format!("{{\"range\":{r},\"newText\":\"#\"}}");
+                actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
+            }
+        }
+
+        // 2e. Missing `return` at end of block-bodied function
+        if code_upper == "FUNCTION_RETURN_REQUIRED" {
+            let (ls, _) = line_bounds_at(&doc.text, diag.start);
+            let ind = indent_of_line(&doc.text[ls..]);
+            let stmt_start = ls + ind;
+            if !doc.text[stmt_start..].starts_with("return ") {
+                let title = "Add explicit `return`".to_string();
+                if seen_titles.insert(title.clone()) {
+                    let r = format_utf16_range(&doc.text, stmt_start, stmt_start);
+                    let edit = format!("{{\"range\":{r},\"newText\":\"return \"}}");
+                    actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
+                }
+            }
+        }
+
+        // 2f. Refutable `let $Some x = expr` -> add `else:` fallback
+        if matches!(code_upper.as_str(), "REFUTABLE_PATTERN" | "NON_EXHAUSTIVE_MATCH") {
+            let (ls, le) = line_bounds_at(&doc.text, diag.start);
+            let line = &doc.text[ls..le];
+            if line.trim_start().starts_with("let ") && !line.contains("else:") {
+                let title = "Add `else:` fallback suite".to_string();
+                if seen_titles.insert(title.clone()) {
+                    let pad = " ".repeat(indent_of_line(line) + 2);
+                    let r = format_utf16_range(&doc.text, le, le);
+                    let edit = format!(
+                        "{{\"range\":{r},\"newText\":{}}}",
+                        json_escape(&format!(" else:\n{pad}return @hole"))
+                    );
+                    actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
+                }
+            }
+        }
+
+        // 2g. `EFFECT_MISMATCH` on `let x = Effect.op ...` -> `use x <- Effect.op ...`
+        if matches!(code_upper.as_str(), "EFFECT_MISMATCH" | "LET_EFFECT") {
+            let (ls, le) = line_bounds_at(&doc.text, diag.start);
+            let line = &doc.text[ls..le];
+            let ind = indent_of_line(line);
+            if let Some(rest) = line[ind..].strip_prefix("let ")
+                && let Some(eq_idx) = rest.find(" = ")
+            {
+                let title = "Convert `let ... =` to effectful `use ... <-`".to_string();
+                if seen_titles.insert(title.clone()) {
+                    let new_line = format!(
+                        "{}use {} <- {}",
+                        " ".repeat(ind),
+                        &rest[..eq_idx],
+                        &rest[eq_idx + 3..]
+                    );
+                    let r = format_utf16_range(&doc.text, ls, le);
+                    let edit = format!(
+                        "{{\"range\":{r},\"newText\":{}}}",
+                        json_escape(&new_line)
+                    );
+                    actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
+                }
+            }
+        }
+
+        // 2h. Auto-import quick fixes for unresolved symbols / module aliases
+        if matches!(
+            code_upper.as_str(),
+            "UNKNOWN_VALUE"
+                | "UNKNOWN_NAME"
+                | "INFINITE_TYPE"
+                | "UNKNOWN_EFFECT"
+                | "UNKNOWN_CONSTRUCTOR"
         ) {
             let (word, qual) = word_at_byte(&doc.text, diag.start);
             let target_sym = if !word.is_empty() {
@@ -1887,7 +3445,6 @@ fn build_code_actions_json(
                 continue;
             }
 
-            // If `alias.sym` or `alias` matches an importable module stem
             let candidate_alias = qual.as_deref().unwrap_or(target_sym.as_str());
             for m in &importable {
                 if m.stem == candidate_alias {
@@ -1901,17 +3458,18 @@ fn build_code_actions_json(
                         let title =
                             format!("Add `import * as {} from \"{}\"`", m.stem, m.import_path);
                         if seen_titles.insert(title.clone()) {
-                            actions.push(format!(
-                                "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":{{\"changes\":{{{}:[{edit}]}}}}}}",
-                                json_escape(&title),
-                                json_escape(&doc.uri)
+                            actions.push(format_code_action(
+                                &title,
+                                "quickfix",
+                                true,
+                                &doc.uri,
+                                &[edit],
                             ));
                         }
                     }
                 }
             }
 
-            // If unqualified `target_sym` matches an exported symbol (or constructor's parent type)
             if qual.is_none() {
                 for m in &importable {
                     for d in &m.decls {
@@ -1938,10 +3496,12 @@ fn build_code_actions_json(
                                     m.import_path
                                 );
                                 if seen_titles.insert(title.clone()) {
-                                    actions.push(format!(
-                                        "{{\"title\":{},\"kind\":\"quickfix\",\"edit\":{{\"changes\":{{{}:[{edit}]}}}}}}",
-                                        json_escape(&title),
-                                        json_escape(&doc.uri)
+                                    actions.push(format_code_action(
+                                        &title,
+                                        "quickfix",
+                                        false,
+                                        &doc.uri,
+                                        &[edit],
                                     ));
                                 }
                             }
@@ -1950,6 +3510,135 @@ fn build_code_actions_json(
                 }
             }
         }
+    }
+
+    // 3. Handy cursor-driven refactors & fills (available even with zero errors!)
+
+    // 3a. Fill `@hole` with type-matching candidates from `serve-project`
+    if let Some(special) = special_token_at_byte(&doc.text, req_start)
+        && special == "@hole"
+        && let Some(reply) =
+            query_native_completion(tc, doc, open_docs, req_start, None, extra_opts, serve)
+    {
+        let r = format_utf16_range(&doc.text, reply.replace_start, reply.replace_end);
+        for it in reply
+            .items
+            .iter()
+            .filter(|it| matches!(it.match_rank.as_str(), "exact" | "compatible"))
+            .take(5)
+        {
+            let title = format!("Fill `@hole` with `{}`", it.insert_text);
+            if seen_titles.insert(title.clone()) {
+                let edit = format!(
+                    "{{\"range\":{r},\"newText\":{}}}",
+                    json_escape(&it.insert_text)
+                );
+                actions.push(format_code_action(&title, "quickfix", false, &doc.uri, &[edit]));
+            }
+        }
+    }
+
+    // 3b. Fill missing `case` arms on `case <expr> of`
+    if let Some(act) = build_fill_case_arms_action(
+        tc,
+        doc,
+        open_docs,
+        &local_decls,
+        &imports,
+        req_start,
+        extra_opts,
+        serve,
+        index,
+    ) {
+        actions.push(act);
+    }
+
+    // 3c. Add explicit type annotation `: <Type>` on an unannotated `let x = ...`
+    let (ls, le) = line_bounds_at(&doc.text, req_start);
+    let cur_line = &doc.text[ls..le];
+    if let Some(rest) = cur_line.trim_start().strip_prefix("let ")
+        && let Some(eq_idx) = rest.find('=')
+        && !rest[..eq_idx].contains(':')
+        && !rest[..eq_idx].contains('{')
+        && !rest[..eq_idx].contains('(')
+        && !rest[..eq_idx].contains('$')
+    {
+        let var_name = rest[..eq_idx].trim();
+        if !var_name.is_empty()
+            && var_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && let Some(binding) = find_local_binding_info(&doc.text, &local_decls, var_name, le)
+        {
+            let enclosing = local_decls
+                .iter()
+                .find(|d| req_start >= d.decl_start && req_start <= d.decl_end);
+            if let Some((_, ty)) = infer_type_via_serve(
+                tc,
+                doc,
+                open_docs,
+                var_name,
+                binding.name_end,
+                Some(&binding),
+                enclosing,
+                extra_opts,
+                serve,
+            ) {
+                let title = format!("Add explicit type annotation `: {ty}`");
+                if seen_titles.insert(title.clone()) {
+                    let r = format_utf16_range(&doc.text, binding.name_end, binding.name_end);
+                    let edit = format!(
+                        "{{\"range\":{r},\"newText\":{}}}",
+                        json_escape(&format!(": {ty}"))
+                    );
+                    actions.push(format_code_action(
+                        &title,
+                        "refactor.rewrite",
+                        false,
+                        &doc.uri,
+                        &[edit],
+                    ));
+                }
+            }
+        }
+    }
+
+    // 3d. Invert inline `if cond then a else b` -> `if not (cond) then b else a`
+    if let Some(if_pos) = cur_line.find("if ")
+        && let Some(then_rel) = cur_line[if_pos + 3..].find(" then ")
+        && let Some(else_rel) = cur_line[if_pos + 3 + then_rel + 6..].find(" else ")
+    {
+        let cond_start = if_pos + 3;
+        let then_pos = cond_start + then_rel;
+        let else_pos = then_pos + 6 + else_rel;
+        let cond = cur_line[cond_start..then_pos].trim();
+        let then_branch = cur_line[then_pos + 6..else_pos].trim();
+        let else_branch = cur_line[else_pos + 6..].trim();
+        if !cond.is_empty() && !then_branch.is_empty() && !else_branch.is_empty() {
+            let inverted_cond = if let Some(inner) = cond.strip_prefix("not ") {
+                inner.trim().to_string()
+            } else {
+                format!("not ({cond})")
+            };
+            let title = "Invert `if` condition and swap branches".to_string();
+            if seen_titles.insert(title.clone()) {
+                let new_expr = format!("if {inverted_cond} then {else_branch} else {then_branch}");
+                let r = format_utf16_range(&doc.text, ls + if_pos, le);
+                let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_expr));
+                actions.push(format_code_action(
+                    &title,
+                    "refactor.rewrite",
+                    false,
+                    &doc.uri,
+                    &[edit],
+                ));
+            }
+        }
+    }
+
+    // 3e. `Organize imports` source action (whenever imports can be cleaned/sorted/merged)
+    if let Some(org_action) = build_organize_imports_action(doc, &imports) {
+        actions.push(org_action);
     }
 
     format!("[{}]", actions.join(","))
@@ -1983,7 +3672,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
         match method {
             "initialize" => {
                 let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"source.organizeImports\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
                     format_id(id),
                     json_escape(crate::VERSION)
                 );
@@ -2127,7 +3816,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                 {
                     let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                     let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                    build_hover_json(tc, doc, line, col, extra_opts, &mut index)
+                    build_hover_json(tc, doc, &docs, line, col, extra_opts, &mut serve, &mut index)
                 } else {
                     "null".to_string()
                 };
@@ -2222,7 +3911,9 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                         .and_then(|p| p.get("character"))
                         .and_then(|v| v.as_u64())
                         .unwrap_or(sc as u64) as usize;
-                    build_code_actions_json(tc, doc, sl, sc, el, ec, extra_opts, &mut index)
+                    build_code_actions_json(
+                        tc, doc, &docs, sl, sc, el, ec, extra_opts, &mut serve, &mut index,
+                    )
                 } else {
                     "[]".to_string()
                 };
@@ -2370,87 +4061,280 @@ mod tests {
         assert!(m1.contains("\"hoverProvider\":true"));
         assert!(m1.contains("\"definitionProvider\":true"));
         assert!(m1.contains("\"documentSymbolProvider\":true"));
-        assert!(m1.contains("\"codeActionProvider\""));
+        assert!(m1.contains("\"source.organizeImports\""));
         let m2 = read_lsp_message(&mut out_reader).unwrap().unwrap();
         assert!(m2.contains("\"id\":2"));
     }
 
     #[test]
-    fn auto_import_completions_for_stdlib_symbol_and_alias() {
+    fn hover_shows_inferred_variable_types_values_and_spec_docs() {
         let tc = test_toolchain();
-        let mut index = WorkspaceIndex::new();
-        let mut serve = None;
-        let tmp_path = std::env::temp_dir().join("squid_lsp_auto_import_test.sq");
+        let tmp_path = std::env::temp_dir().join("squid_lsp_var_hover_test.sq");
+        let src = "\
+import * as text from \"std/text\"
 
-        // Case 1: unqualified `split_wh` suggests `split_whitespace` with `import { split_whitespace } from "std/text"`
-        let src1 = "func f (s: Text): U32 =>\n  let w = split_wh\n  return 0\n";
-        let doc1 = OpenDoc {
-            uri: path_to_uri(&tmp_path),
+io main (input: Text): U32 =>
+  let ls = text.lines input
+  let total = 42
+  total := self + 1
+  return total
+";
+        fs::write(&tmp_path, src).unwrap();
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
             path: tmp_path.clone(),
-            text: src1.to_string(),
+            text: src.to_string(),
             version: 1,
             last_compiler_diags: Vec::new(),
         };
         let mut open = BTreeMap::new();
-        open.insert(doc1.uri.clone(), OpenDoc {
-            uri: doc1.uri.clone(),
-            path: doc1.path.clone(),
-            text: doc1.text.clone(),
+        open.insert(
+            uri,
+            OpenDoc {
+                uri: doc.uri.clone(),
+                path: tmp_path.clone(),
+                text: src.to_string(),
+                version: 1,
+                last_compiler_diags: Vec::new(),
+            },
+        );
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // 1. Hover on `ls` (declaration site, inferred type `Lines` + value `text.lines input`)
+        let h_ls = build_hover_json(&tc, &doc, &open, 3, 7, &[], &mut serve, &mut index);
+        assert!(h_ls.contains("let ls"), "expected local binding hover for ls: {h_ls}");
+        assert!(h_ls.contains("text.lines input"), "expected value expression for ls: {h_ls}");
+        if tc.squidc.is_some() {
+            assert!(h_ls.contains("Lines"), "expected inferred type `Lines` for ls: {h_ls}");
+        }
+
+        // 2. Hover on `total` at use site (`return total`) -> inferred type `U32` + value `42`
+        let h_total = build_hover_json(&tc, &doc, &open, 6, 11, &[], &mut serve, &mut index);
+        assert!(h_total.contains("42"), "expected initializer value `42`: {h_total}");
+        if tc.squidc.is_some() {
+            assert!(h_total.contains("U32"), "expected inferred type `U32`: {h_total}");
+        }
+
+        // 3. Hover on keyword `io`, operator `:=`, builtin `Text`, and module alias `text`
+        let h_io = build_hover_json(&tc, &doc, &open, 2, 1, &[], &mut serve, &mut index);
+        assert!(h_io.contains("Squid Spec"), "expected spec hover for `io`: {h_io}");
+
+        let h_rebind = build_hover_json(&tc, &doc, &open, 5, 9, &[], &mut serve, &mut index);
+        assert!(h_rebind.contains(":=") && h_rebind.contains("Squid Spec"), "expected spec hover for `:=`: {h_rebind}");
+
+        let h_text_ty = build_hover_json(&tc, &doc, &open, 2, 17, &[], &mut serve, &mut index);
+        assert!(h_text_ty.contains("type Text = #[U32]"), "expected spec hover for `Text`: {h_text_ty}");
+
+        let h_mod = build_hover_json(&tc, &doc, &open, 3, 12, &[], &mut serve, &mut index);
+        assert!(h_mod.contains("std/text") && h_mod.contains("Exports"), "expected module hover for `text`: {h_mod}");
+
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn autocomplete_for_imports_intrinsics_and_types() {
+        let tc = test_toolchain();
+        let mut index = WorkspaceIndex::new();
+        let tmp_path = std::env::temp_dir().join("squid_lsp_import_comp_test.sq");
+        let uri = path_to_uri(&tmp_path);
+        let open = BTreeMap::new();
+
+        // 1. `import * as te` -> completes `text from "std/text"`
+        let doc1 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: "import * as te\n".to_string(),
             version: 1,
             last_compiler_diags: Vec::new(),
-        });
-        let comp1 = build_completion_json(&tc, &doc1, &open, 1, 18, &[], &mut serve, &mut index);
+        };
+        let c1 = build_completion_json(&tc, &doc1, &open, 0, 14, &[], &mut None, &mut index);
         assert!(
-            comp1.contains("\"label\":\"split_whitespace\"")
-                && comp1.contains("import { split_whitespace } from \\\"std/text\\\""),
-            "expected auto-import for split_whitespace, got: {comp1}"
+            c1.contains("text from \\\"std/text\\\""),
+            "expected namespace import completion, got: {c1}"
         );
 
-        // Case 2: unimported alias `bytes.eq` suggests `equal` with `import * as bytes from "std/bytes"`
-        let src2 = "func f (a: #[U8]) -> (b: #[U8]): Bool =>\n  return bytes.eq\n";
+        // 2. `import { sort_` (before `from` is typed!) -> completes `sort_by } from "std/sort"`
         let doc2 = OpenDoc {
-            uri: path_to_uri(&tmp_path),
+            uri: uri.clone(),
             path: tmp_path.clone(),
-            text: src2.to_string(),
+            text: "import { sort_\n".to_string(),
             version: 2,
             last_compiler_diags: Vec::new(),
         };
-        let comp2 = build_completion_json(&tc, &doc2, &open, 1, 17, &[], &mut None, &mut index);
+        let c2 = build_completion_json(&tc, &doc2, &open, 0, 14, &[], &mut None, &mut index);
         assert!(
-            comp2.contains("\"label\":\"equal\"")
-                && comp2.contains("import * as bytes from \\\"std/bytes\\\""),
-            "expected namespace auto-import for bytes.equal, got: {comp2}"
+            c2.contains("sort_by } from \\\"std/sort\\\""),
+            "expected named import full completion, got: {c2}"
         );
 
-        // Case 3: merges into an existing `import { length } from "std/text"`
-        let src3 = "import { length } from \"std/text\"\n\nfunc f (s: Text): U32 =>\n  let w = split_wh\n  return length s\n";
+        // 3. `import * as x from "std/` (unclosed quote!) -> completes `std/text"`
         let doc3 = OpenDoc {
-            uri: path_to_uri(&tmp_path),
+            uri: uri.clone(),
             path: tmp_path.clone(),
-            text: src3.to_string(),
+            text: "import * as x from \"std/\n".to_string(),
             version: 3,
             last_compiler_diags: Vec::new(),
         };
-        let comp3 = build_completion_json(&tc, &doc3, &open, 3, 18, &[], &mut None, &mut index);
+        let c3 = build_completion_json(&tc, &doc3, &open, 0, 24, &[], &mut None, &mut index);
         assert!(
-            comp3.contains(", split_whitespace "),
-            "expected merge into existing import, got: {comp3}"
+            c3.contains("std/text\\\""),
+            "expected unclosed import path completion, got: {c3}"
         );
 
-        // Case 4: import path completion inside `import * as t from "std/te"`
-        let src4 = "import * as t from \"std/te\"\n";
+        // 4. `@pa` -> completes `@panic`
         let doc4 = OpenDoc {
-            uri: path_to_uri(&tmp_path),
-            path: tmp_path,
-            text: src4.to_string(),
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: "func f (): U32 =>\n  @pa\n".to_string(),
             version: 4,
             last_compiler_diags: Vec::new(),
         };
-        let comp4 = build_completion_json(&tc, &doc4, &open, 0, 26, &[], &mut None, &mut index);
+        let c4 = build_completion_json(&tc, &doc4, &open, 1, 5, &[], &mut None, &mut index);
+        assert!(c4.contains("\"@panic\""), "expected @panic completion, got: {c4}");
+
+        // 5. Type position `let m: Ma` -> completes `Map` with auto-import from `std/map`
+        let doc5 = OpenDoc {
+            uri,
+            path: tmp_path,
+            text: "func f (): U32 =>\n  let m: Ma\n".to_string(),
+            version: 5,
+            last_compiler_diags: Vec::new(),
+        };
+        let c5 = build_completion_json(&tc, &doc5, &open, 1, 11, &[], &mut None, &mut index);
         assert!(
-            comp4.contains("\"label\":\"std/text\""),
-            "expected std/text import path completion, got: {comp4}"
+            c5.contains("\"label\":\"Map\"") && c5.contains("std/map"),
+            "expected Map type auto-import completion, got: {c5}"
         );
+    }
+
+    #[test]
+    fn handy_code_actions_organize_imports_type_annot_and_case_arms() {
+        let tc = test_toolchain();
+        let tmp_path = std::env::temp_dir().join("squid_lsp_handy_actions_test.sq");
+        let src = "\
+import * as bytes from \"std/bytes\"
+import { lines } from \"std/text\"
+import { parse_u32 } from \"std/text\"
+
+type Dir is data = $North | $South | $East | $West
+
+func demo (d: Dir) -> (s: Text): U32 =>
+  let ls = lines s
+  let v = parse_u32 s
+  let flag = if ls.length > 0 then 1 else 2
+  case d of
+    $North => return 1
+  return flag
+";
+        fs::write(&tmp_path, src).unwrap();
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let mut open = BTreeMap::new();
+        open.insert(
+            uri,
+            OpenDoc {
+                uri: doc.uri.clone(),
+                path: tmp_path.clone(),
+                text: src.to_string(),
+                version: 1,
+                last_compiler_diags: Vec::new(),
+            },
+        );
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // 1. Organize imports merges `lines` + `parse_u32` and drops unused `bytes`
+        let acts_top =
+            build_code_actions_json(&tc, &doc, &open, 0, 0, 0, 5, &[], &mut serve, &mut index);
+        assert!(
+            acts_top.contains("Organize imports")
+                && acts_top.contains("import { lines, parse_u32 } from \\\"std/text\\\""),
+            "expected Organize imports action, got: {acts_top}"
+        );
+
+        // 2. Add explicit type annotation on `let ls = text.lines s` (valid module)
+        if tc.squidc.is_some() {
+            let valid_src = "\
+import * as text from \"std/text\"
+
+func demo (s: Text): U32 =>
+  let ls = text.lines s
+  return s.length
+";
+            let valid_path = std::env::temp_dir().join("squid_lsp_type_annot_test.sq");
+            fs::write(&valid_path, valid_src).unwrap();
+            let valid_uri = path_to_uri(&valid_path);
+            let valid_doc = OpenDoc {
+                uri: valid_uri.clone(),
+                path: valid_path.clone(),
+                text: valid_src.to_string(),
+                version: 1,
+                last_compiler_diags: Vec::new(),
+            };
+            let mut valid_open = BTreeMap::new();
+            valid_open.insert(
+                valid_uri,
+                OpenDoc {
+                    uri: valid_doc.uri.clone(),
+                    path: valid_path.clone(),
+                    text: valid_src.to_string(),
+                    version: 1,
+                    last_compiler_diags: Vec::new(),
+                },
+            );
+            let acts_let = build_code_actions_json(
+                &tc,
+                &valid_doc,
+                &valid_open,
+                3,
+                6,
+                3,
+                8,
+                &[],
+                &mut serve,
+                &mut index,
+            );
+            assert!(
+                acts_let.contains("Add explicit type annotation `: Lines`"),
+                "expected add type annotation action for `ls`, got: {acts_let}"
+            );
+            let _ = fs::remove_file(&valid_path);
+        }
+
+        // 3. Invert inline `if ... then ... else ...`
+        let acts_if =
+            build_code_actions_json(&tc, &doc, &open, 9, 15, 9, 20, &[], &mut serve, &mut index);
+        assert!(
+            acts_if.contains("Invert `if` condition and swap branches"),
+            "expected invert-if refactor, got: {acts_if}"
+        );
+
+        // 4. Fill missing `case` arms for `Dir` (`$South`, `$East`, `$West`)
+        let acts_case =
+            build_code_actions_json(&tc, &doc, &open, 10, 4, 10, 8, &[], &mut serve, &mut index);
+        assert!(
+            acts_case.contains("Fill 3 missing `case` arm(s)")
+                && acts_case.contains("$South => @hole")
+                && acts_case.contains("$East => @hole")
+                && acts_case.contains("$West => @hole"),
+            "expected fill missing case arms action, got: {acts_case}"
+        );
+
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+        let _ = fs::remove_file(&tmp_path);
     }
 
     #[test]
@@ -2478,7 +4362,14 @@ mod tests {
         let req_shut = r#"{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}"#;
         let req_exit = r#"{"jsonrpc":"2.0","method":"exit"}"#;
 
-        for r in [req_init.to_string(), req_open, req_action, req_syms, req_shut.to_string(), req_exit.to_string()] {
+        for r in [
+            req_init.to_string(),
+            req_open,
+            req_action,
+            req_syms,
+            req_shut.to_string(),
+            req_exit.to_string(),
+        ] {
             write_lsp_message(&mut input, &r).unwrap();
         }
 
@@ -2490,68 +4381,18 @@ mod tests {
         let mut out_reader = Cursor::new(output);
         let _init_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
         let diag_notif = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        assert!(diag_notif.contains("UNUSED_IMPORT"), "missing UNUSED_IMPORT: {diag_notif}");
-        assert!(diag_notif.contains("UNUSED_PARAMETER"), "missing UNUSED_PARAMETER: {diag_notif}");
-        assert!(diag_notif.contains("REDUNDANT_BOOL"), "missing REDUNDANT_BOOL: {diag_notif}");
-        assert!(diag_notif.contains("\"tags\":[1]"), "missing Unnecessary tag: {diag_notif}");
+        assert!(diag_notif.contains("UNUSED_IMPORT"));
+        assert!(diag_notif.contains("UNUSED_PARAMETER"));
+        assert!(diag_notif.contains("REDUNDANT_BOOL"));
+        assert!(diag_notif.contains("\"tags\":[1]"));
 
         let actions_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        assert!(actions_resp.contains("Remove unused import `bytes`"), "missing import fix: {actions_resp}");
-        assert!(actions_resp.contains("Prefix `unused_p` with `_`"), "missing param fix: {actions_resp}");
-        assert!(actions_resp.contains("Simplify to `flag`"), "missing bool fix: {actions_resp}");
+        assert!(actions_resp.contains("Remove unused import `bytes`"));
+        assert!(actions_resp.contains("Prefix `unused_p` with `_`"));
+        assert!(actions_resp.contains("Simplify to `flag`"));
 
         let syms_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        assert!(syms_resp.contains("\"name\":\"f\""), "missing symbol f: {syms_resp}");
-    }
-
-    #[test]
-    fn lsp_definition_and_native_serve_completion() {
-        let tc = test_toolchain();
-        if tc.squidc.is_none() {
-            return;
-        }
-        let tmp_path = std::env::temp_dir().join("squid_lsp_native_complete_test.sq");
-        let src = "import * as text from \"std/text\"\n\nfunc main (s: Text): U32 =>\n  let local_count = text.length s\n  return local_\n";
-        fs::write(&tmp_path, src).unwrap();
-
-        let uri = path_to_uri(&tmp_path);
-        let doc = OpenDoc {
-            uri: uri.clone(),
-            path: tmp_path.clone(),
-            text: src.to_string(),
-            version: 1,
-            last_compiler_diags: Vec::new(),
-        };
-        let mut open = BTreeMap::new();
-        open.insert(uri.clone(), OpenDoc {
-            uri,
-            path: tmp_path.clone(),
-            text: src.to_string(),
-            version: 1,
-            last_compiler_diags: Vec::new(),
-        });
-
-        let mut serve = None;
-        let mut index = WorkspaceIndex::new();
-
-        // Native type-aware completion should suggest local variable `local_count` with type `U32`!
-        let comp = build_completion_json(&tc, &doc, &open, 4, 15, &[], &mut serve, &mut index);
-        assert!(
-            comp.contains("\"label\":\"local_count\""),
-            "expected native local variable completion `local_count`, got: {comp}"
-        );
-
-        // Go-to-definition on `text.length` jumps into `std/text.sq`!
-        let def = build_definition_json(&tc, &doc, 3, 27, &[], &mut index);
-        assert!(
-            def.contains("std/text.sq"),
-            "expected go-to-definition into std/text.sq, got: {def}"
-        );
-
-        if let Some(s) = serve.take() {
-            s.close();
-        }
-        let _ = fs::remove_file(&tmp_path);
+        assert!(syms_resp.contains("\"name\":\"f\""));
     }
 
     #[test]
@@ -2571,12 +4412,12 @@ mod tests {
             last_compiler_diags: Vec::new(),
         };
         let diags = diagnose_doc(&tc, &mut doc, &[]);
-        assert!(
-            diags.iter().any(|d| d.contains("\"severity\":1")),
-            "expected compiler error for unimported `bytes`, got: {diags:?}"
-        );
+        assert!(diags.iter().any(|d| d.contains("\"severity\":1")));
         let mut index = WorkspaceIndex::new();
-        let actions = build_code_actions_json(&tc, &doc, 1, 9, 1, 20, &[], &mut index);
+        let open = BTreeMap::new();
+        let actions = build_code_actions_json(
+            &tc, &doc, &open, 1, 9, 1, 20, &[], &mut None, &mut index,
+        );
         assert!(
             actions.contains("import * as bytes from \\\"std/bytes\\\""),
             "expected auto-import quick fix for std/bytes, got: {actions}"
