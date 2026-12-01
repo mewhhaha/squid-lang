@@ -1,0 +1,806 @@
+{
+  "baseline_source_revision": "39da5307c96330edb8813ca1a7ea140b9cca8807",
+  "guest_wasm_sha256": "b8d1b942909cffd7552d72cb47a69c9da42273f0f14df320b6823126e9b11b26",
+  "guest_library_sha256": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e",
+  "method": {
+    "batch_geometry": "Collect consecutive deltas whose parents refer to at most one earlier external base and to objects within the same batch. Stop at a full object, new external parent, or the cap on decoded and command bytes. Call the existing delta_tree entry for groups of at least two.",
+    "scoring": "Same single-CPU process timer, both original packs, rotating and reversing order. Every output matched Git. The same Wasm and native guest library served every Squid arm.",
+    "copy_profile": "Untimed C guest, using ThinLTO, -gline-tables-only, --wrap=memmove, and --wrap=memcpy. Count byte moves per guest call site. The profile includes base restorations and output witnesses match Git.",
+    "reference": "The unmodified forward resolver with either the Squid or the Rust backend. The Rust range resolver is also included in the first screen."
+  },
+  "model": {
+    "pen": {
+      "128 KiB": {
+        "single_delta_calls": 1380,
+        "single_delta_base_bytes": 24874531,
+        "calls": 666,
+        "output_bytes": 23729949,
+        "packet_base_bytes": 16657267,
+        "max_packet_base_bytes": 190303
+      },
+      "256 KiB": {
+        "single_delta_calls": 1380,
+        "single_delta_base_bytes": 24874531,
+        "calls": 591,
+        "output_bytes": 23729949,
+        "packet_base_bytes": 11583200,
+        "max_packet_base_bytes": 190303
+      },
+      "384 KiB": {
+        "single_delta_calls": 1380,
+        "single_delta_base_bytes": 24874531,
+        "calls": 562,
+        "output_bytes": 23729949,
+        "packet_base_bytes": 8858012,
+        "max_packet_base_bytes": 190303
+      },
+      "512 KiB": {
+        "single_delta_calls": 1380,
+        "single_delta_base_bytes": 24874531,
+        "calls": 550,
+        "output_bytes": 23729949,
+        "packet_base_bytes": 7766712,
+        "max_packet_base_bytes": 190303
+      },
+      "768 KiB": {
+        "single_delta_calls": 1380,
+        "single_delta_base_bytes": 24874531,
+        "calls": 540,
+        "output_bytes": 23729949,
+        "packet_base_bytes": 6659234,
+        "max_packet_base_bytes": 190303
+      },
+      "1024 KiB": {
+        "single_delta_calls": 1380,
+        "single_delta_base_bytes": 24874531,
+        "calls": 532,
+        "output_bytes": 23729949,
+        "packet_base_bytes": 6009441,
+        "max_packet_base_bytes": 190303
+      }
+    },
+    "pen-generated": {
+      "128 KiB": {
+        "single_delta_calls": 4248,
+        "single_delta_base_bytes": 93751836,
+        "calls": 2308,
+        "output_bytes": 88227655,
+        "packet_base_bytes": 60879238,
+        "max_packet_base_bytes": 324967
+      },
+      "256 KiB": {
+        "single_delta_calls": 4248,
+        "single_delta_base_bytes": 93751836,
+        "calls": 1993,
+        "output_bytes": 88227655,
+        "packet_base_bytes": 41848516,
+        "max_packet_base_bytes": 324967
+      },
+      "384 KiB": {
+        "single_delta_calls": 4248,
+        "single_delta_base_bytes": 93751836,
+        "calls": 1872,
+        "output_bytes": 88227655,
+        "packet_base_bytes": 31273474,
+        "max_packet_base_bytes": 324967
+      },
+      "512 KiB": {
+        "single_delta_calls": 4248,
+        "single_delta_base_bytes": 93751836,
+        "calls": 1824,
+        "output_bytes": 88227655,
+        "packet_base_bytes": 26732310,
+        "max_packet_base_bytes": 324967
+      },
+      "768 KiB": {
+        "single_delta_calls": 4248,
+        "single_delta_base_bytes": 93751836,
+        "calls": 1770,
+        "output_bytes": 88227655,
+        "packet_base_bytes": 20927583,
+        "max_packet_base_bytes": 324967
+      },
+      "1024 KiB": {
+        "single_delta_calls": 4248,
+        "single_delta_base_bytes": 93751836,
+        "calls": 1748,
+        "output_bytes": 88227655,
+        "packet_base_bytes": 18615708,
+        "max_packet_base_bytes": 324967
+      }
+    }
+  },
+  "copy_profile": {
+    "library_sha256": "62078d3ef357d4d83ef88d23196ea85e3ce2bcf33c14caf9895c6bef9a823112",
+    "cases": {
+      "pen": {
+        "index_sha256": "877c4973fbfccf8cd5932150854cb44f4a359b25e2fd785e96c573e0101ddab0",
+        "observations": {
+          "publish_entry_header": {
+            "native_function": "f32",
+            "calls": 2547,
+            "bytes": 25470
+          },
+          "append_delta_literal": {
+            "native_function": "f37_body",
+            "calls": 25839,
+            "bytes": 1121964
+          },
+          "append_base_range": {
+            "native_function": "f37_body",
+            "calls": 42356,
+            "bytes": 22869516
+          },
+          "publish_delta_fallback": {
+            "native_function": "f34",
+            "calls": 113,
+            "bytes": 19747
+          }
+        }
+      },
+      "pen-generated": {
+        "index_sha256": "dbf3eb656d9e386aac8145436cf1e68543f9c7ed6717fa0b5f5c27e755e00c1b",
+        "observations": {
+          "publish_entry_header": {
+            "native_function": "f32",
+            "calls": 6413,
+            "bytes": 64130
+          },
+          "append_base_range": {
+            "native_function": "f37_body",
+            "calls": 94665,
+            "bytes": 88084239
+          },
+          "append_delta_literal": {
+            "native_function": "f37_body",
+            "calls": 45974,
+            "bytes": 1628050
+          },
+          "publish_delta_fallback": {
+            "native_function": "f34",
+            "calls": 378,
+            "bytes": 67458
+          }
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "cpu": 5,
+      "rounds": 11,
+      "sample_fields": [
+        "wall_ms",
+        "cpu_ms",
+        "rss_bytes",
+        "read_ms",
+        "resolve_ms"
+      ],
+      "lru_observations": {
+        "pen": {},
+        "pen-generated": {}
+      },
+      "artifacts": {
+        "official:pack": {
+          "runner": "66d7d5ef4f37571f942030a955f493aa3080b9aee79e9eb25a018470e7408261",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "official:rust": {
+          "runner": "66d7d5ef4f37571f942030a955f493aa3080b9aee79e9eb25a018470e7408261",
+          "module": null
+        },
+        "range-reference": {
+          "runner": "50524c500fc9577d6ca6a7a9e16a0aadf05e5bdae08c975f3ba007e3da3ccb58",
+          "module": null
+        },
+        "batch-host:pack": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-128": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-256": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-384": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-512": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-768": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-1024": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "measure_proc": "15cd77b8c8b5ec270b874679456838fdd0943857e7d977faf1167ac1f80ccafb",
+        "no-thp.so": "d1e82aef2d779d88d95ba419d03a811966a5d35a744f1cd97c079b9c0086f519"
+      },
+      "cases": {
+        "pen": {
+          "input_sha256": "5889af7db3b3d8b0bad536d7d9c07ef70d4f1c9ba936947e502128ac077bbcdd",
+          "index_sha256": "877c4973fbfccf8cd5932150854cb44f4a359b25e2fd785e96c573e0101ddab0",
+          "samples": {
+            "official:pack": [
+              [58.747501, 58.479, 7368704, null, null],
+              [60.320582, 59.904, 7270400, null, null],
+              [58.724141, 58.448, 7315456, null, null],
+              [58.484863, 58.198, 7426048, null, null],
+              [58.783871, 58.457, 7241728, null, null],
+              [58.819171, 58.487, 7458816, null, null],
+              [60.363031, 59.942, 7372800, null, null],
+              [58.966329, 58.643, 7344128, null, null],
+              [58.663722, 58.31, 7450624, null, null],
+              [58.787401, 58.493, 7303168, null, null],
+              [58.418183, 58.134, 7409664, null, null]
+            ],
+            "official:rust": [
+              [57.16156, 56.858, 6328320, null, null],
+              [57.694537, 57.323, 6402048, null, null],
+              [57.22805, 56.944, 6316032, null, null],
+              [57.001732, 56.785, 6414336, null, null],
+              [57.18595, 56.865, 6361088, null, null],
+              [57.039252, 56.719, 6422528, null, null],
+              [58.242654, 57.946, 6266880, null, null],
+              [57.22634, 56.895, 6361088, null, null],
+              [58.065345, 57.705, 6348800, null, null],
+              [57.25206, 56.967, 6459392, null, null],
+              [57.28158, 57.015, 6422528, null, null]
+            ],
+            "range-reference": [
+              [62.983546, 62.683, 6348800, 44.475, 17.52],
+              [63.513363, 63.152, 6344704, 44.869, 17.606],
+              [63.716472, 63.36, 6451200, 45.023, 17.604],
+              [63.066806, 62.76, 6356992, 44.553, 17.535],
+              [63.103956, 62.767, 6336512, 44.503, 17.587],
+              [63.166926, 62.837, 6365184, 44.575, 17.571],
+              [63.336785, 62.965, 6324224, 44.705, 17.588],
+              [63.658302, 63.317, 6373376, 44.609, 17.974],
+              [64.331829, 63.996, 6377472, 45.51, 17.725],
+              [63.018717, 62.738, 6369280, 44.465, 17.57],
+              [62.906668, 62.599, 6365184, 44.477, 17.512]
+            ],
+            "batch-host:pack": [
+              [58.518272, 58.218, 7397376, null, null],
+              [59.01531, 58.683, 7323648, null, null],
+              [59.016469, 58.671, 7282688, null, null],
+              [60.70434, 60.333, 7372800, null, null],
+              [58.83602, 58.433, 7405568, null, null],
+              [58.676472, 58.373, 7467008, null, null],
+              [58.96748, 58.676, 7372800, null, null],
+              [66.075329, 65.709, 7380992, null, null],
+              [63.068826, 61.028, 7487488, null, null],
+              [58.82825, 58.522, 7413760, null, null],
+              [58.546242, 58.259, 7266304, null, null]
+            ],
+            "batch-128": [
+              [58.478013, 58.172, 7368704, null, null],
+              [59.398797, 59.126, 7499776, null, null],
+              [59.403998, 59.026, 7516160, null, null],
+              [59.479877, 59.145, 7544832, null, null],
+              [59.850635, 59.499, 7487488, null, null],
+              [58.952569, 58.584, 7458816, null, null],
+              [58.557352, 58.228, 7389184, null, null],
+              [58.438422, 58.182, 7471104, null, null],
+              [59.239078, 58.855, 7516160, null, null],
+              [59.342698, 58.973, 7536640, null, null],
+              [58.143095, 57.885, 7376896, null, null]
+            ],
+            "batch-256": [
+              [58.750351, 58.427, 7471104, null, null],
+              [58.472883, 58.157, 7430144, null, null],
+              [59.051138, 58.687, 7438336, null, null],
+              [58.564513, 58.268, 7479296, null, null],
+              [59.230318, 58.858, 7516160, null, null],
+              [59.732925, 59.371, 7520256, null, null],
+              [58.691302, 58.363, 7561216, null, null],
+              [58.445712, 58.173, 7409664, null, null],
+              [59.525116, 59.135, 7553024, null, null],
+              [59.286708, 58.916, 7565312, null, null],
+              [58.268484, 57.97, 7409664, null, null]
+            ],
+            "batch-384": [
+              [59.02424, 58.655, 7667712, null, null],
+              [58.606881, 58.284, 7684096, null, null],
+              [58.95282, 58.634, 7553024, null, null],
+              [61.507665, 61.103, 7598080, null, null],
+              [58.874321, 58.478, 7606272, null, null],
+              [60.271583, 59.882, 7634944, null, null],
+              [59.991314, 59.583, 7655424, null, null],
+              [58.395553, 58.068, 7659520, null, null],
+              [61.199607, 60.711, 7598080, null, null],
+              [59.398697, 58.993, 7536640, null, null],
+              [58.186154, 57.887, 7553024, null, null]
+            ],
+            "batch-512": [
+              [60.036864, 59.392, 7786496, null, null],
+              [58.666722, 58.324, 7696384, null, null],
+              [58.529992, 58.123, 7790592, null, null],
+              [59.902384, 59.553, 7675904, null, null],
+              [58.587422, 58.249, 7774208, null, null],
+              [58.657571, 58.339, 7712768, null, null],
+              [61.139767, 60.667, 7835648, null, null],
+              [58.402913, 58.078, 7897088, null, null],
+              [60.411391, 59.832, 7729152, null, null],
+              [59.139439, 58.734, 7692288, null, null],
+              [58.611931, 58.293, 7802880, null, null]
+            ],
+            "batch-768": [
+              [59.981454, 59.597, 8151040, null, null],
+              [59.333758, 58.95, 8056832, null, null],
+              [58.345593, 58.041, 8114176, null, null],
+              [59.580707, 59.254, 8093696, null, null],
+              [65.679371, 65.251, 7966720, null, null],
+              [58.239224, 57.929, 8040448, null, null],
+              [58.84975, 58.523, 8069120, null, null],
+              [58.543192, 58.202, 8048640, null, null],
+              [58.861761, 58.527, 7929856, null, null],
+              [59.258548, 58.803, 7946240, null, null],
+              [60.405622, 60.051, 8048640, null, null]
+            ],
+            "batch-1024": [
+              [58.90981, 58.562, 8290304, null, null],
+              [60.963149, 60.568, 8220672, null, null],
+              [58.502683, 58.213, 8261632, null, null],
+              [58.438733, 58.062, 8282112, null, null],
+              [58.768331, 58.409, 8298496, null, null],
+              [58.467852, 58.141, 8376320, null, null],
+              [61.213807, 58.972, 8347648, null, null],
+              [58.521142, 58.201, 8331264, null, null],
+              [58.565342, 58.249, 8372224, null, null],
+              [58.358504, 58.059, 8220672, null, null],
+              [61.471776, 61.095, 8269824, null, null]
+            ]
+          }
+        },
+        "pen-generated": {
+          "input_sha256": "c66bcfdef06132f090a45a70724366ade748776e0a42a2fae2c5009c98be88f3",
+          "index_sha256": "dbf3eb656d9e386aac8145436cf1e68543f9c7ed6717fa0b5f5c27e755e00c1b",
+          "samples": {
+            "official:pack": [
+              [115.125405, 114.678, 8486912, null, null],
+              [115.586813, 115.108, 8523776, null, null],
+              [116.413929, 115.89, 8626176, null, null],
+              [121.661299, 120.941, 8441856, null, null],
+              [116.03025, 115.174, 8474624, null, null],
+              [115.655864, 115.188, 8572928, null, null],
+              [121.389959, 120.437, 8577024, null, null],
+              [120.464805, 119.88, 8634368, null, null],
+              [115.815072, 115.27, 8433664, null, null],
+              [126.261481, 125.526, 8491008, null, null],
+              [117.858611, 117.322, 8597504, null, null]
+            ],
+            "official:rust": [
+              [112.60516, 112.034, 6971392, null, null],
+              [111.392337, 110.893, 7012352, null, null],
+              [111.904115, 111.43, 7053312, null, null],
+              [111.868215, 111.352, 7114752, null, null],
+              [111.221928, 110.705, 7057408, null, null],
+              [114.176611, 113.65, 7061504, null, null],
+              [114.148422, 113.482, 7143424, null, null],
+              [111.724845, 111.195, 6975488, null, null],
+              [111.633176, 111.132, 6987776, null, null],
+              [111.440457, 110.861, 7024640, null, null],
+              [111.569146, 111.114, 6987776, null, null]
+            ],
+            "range-reference": [
+              [128.639968, 128.141, 7913472, 72.899, 54.209],
+              [124.81237, 124.353, 7892992, 69.936, 53.409],
+              [124.586581, 124.121, 7942144, 69.753, 53.36],
+              [125.370357, 124.811, 7966720, 70.265, 53.608],
+              [125.206148, 124.632, 7802880, 70.07, 53.641],
+              [126.158552, 125.586, 7856128, 70.169, 54.544],
+              [126.309011, 125.595, 7860224, 71.213, 53.519],
+              [124.80189, 124.287, 7872512, 69.872, 53.46],
+              [124.307523, 123.854, 7815168, 69.525, 53.321],
+              [124.588421, 124.022, 7983104, 69.843, 53.334],
+              [127.859543, 126.314, 7946240, 69.403, 55.67]
+            ],
+            "batch-host:pack": [
+              [116.12354, 115.661, 8531968, null, null],
+              [121.35274, 120.789, 8519680, null, null],
+              [115.690613, 115.229, 8581120, null, null],
+              [118.001559, 116.306, 8613888, null, null],
+              [115.947311, 115.434, 8491008, null, null],
+              [115.433704, 114.976, 8527872, null, null],
+              [120.836403, 118.354, 8536064, null, null],
+              [115.615373, 115.155, 8458240, null, null],
+              [116.043761, 115.583, 8491008, null, null],
+              [117.130795, 116.369, 8507392, null, null],
+              [120.454945, 119.709, 8638464, null, null]
+            ],
+            "batch-128": [
+              [116.412248, 115.886, 8818688, null, null],
+              [116.514368, 115.971, 8753152, null, null],
+              [114.864908, 114.394, 8859648, null, null],
+              [114.547489, 114.09, 8769536, null, null],
+              [118.439866, 117.614, 8851456, null, null],
+              [114.982107, 114.518, 8888320, null, null],
+              [116.16792, 115.676, 8818688, null, null],
+              [114.698338, 114.176, 8704000, null, null],
+              [114.946357, 114.464, 8761344, null, null],
+              [116.1505, 115.512, 8769536, null, null],
+              [116.012521, 115.494, 8843264, null, null]
+            ],
+            "batch-256": [
+              [114.234551, 113.775, 8683520, null, null],
+              [119.064073, 118.458, 8687616, null, null],
+              [114.968697, 114.441, 8589312, null, null],
+              [114.469519, 114.016, 8687616, null, null],
+              [117.257714, 116.01, 8855552, null, null],
+              [118.007649, 117.444, 8769536, null, null],
+              [114.602619, 114.12, 8683520, null, null],
+              [114.279051, 113.812, 8757248, null, null],
+              [114.227211, 113.763, 8798208, null, null],
+              [116.745096, 116.016, 8613888, null, null],
+              [116.907126, 116.43, 8663040, null, null]
+            ],
+            "batch-384": [
+              [115.567073, 115.022, 8732672, null, null],
+              [116.039451, 115.489, 8699904, null, null],
+              [114.53053, 113.991, 8675328, null, null],
+              [114.140891, 113.668, 8609792, null, null],
+              [116.765326, 116.095, 8716288, null, null],
+              [115.932122, 114.732, 8679424, null, null],
+              [114.39802, 113.834, 8814592, null, null],
+              [114.797078, 114.307, 8728576, null, null],
+              [113.778254, 113.339, 8769536, null, null],
+              [116.682657, 116.108, 8798208, null, null],
+              [116.09709, 115.59, 8736768, null, null]
+            ],
+            "batch-512": [
+              [115.749272, 115.094, 8884224, null, null],
+              [114.36045, 113.829, 8908800, null, null],
+              [114.024732, 113.557, 8851456, null, null],
+              [113.834733, 113.339, 8847360, null, null],
+              [115.162505, 114.611, 8880128, null, null],
+              [117.299693, 116.742, 8998912, null, null],
+              [114.158011, 113.66, 8880128, null, null],
+              [118.128938, 117.571, 8921088, null, null],
+              [113.993403, 113.519, 8880128, null, null],
+              [117.372513, 116.823, 8810496, null, null],
+              [114.999377, 114.459, 8839168, null, null]
+            ],
+            "batch-768": [
+              [115.857132, 115.199, 9207808, null, null],
+              [114.614129, 114.037, 9203712, null, null],
+              [114.576149, 114.033, 9216000, null, null],
+              [114.3704, 113.874, 9199616, null, null],
+              [114.361941, 113.825, 9039872, null, null],
+              [114.832058, 114.32, 9166848, null, null],
+              [114.002872, 113.54, 9093120, null, null],
+              [118.949484, 118.385, 9228288, null, null],
+              [117.213204, 116.642, 9216000, null, null],
+              [118.431697, 117.853, 9125888, null, null],
+              [115.087346, 114.542, 9232384, null, null]
+            ],
+            "batch-1024": [
+              [115.162405, 114.614, 9379840, null, null],
+              [114.30712, 113.837, 9441280, null, null],
+              [119.779079, 119.125, 9371648, null, null],
+              [115.317495, 114.768, 9388032, null, null],
+              [114.204011, 113.765, 9334784, null, null],
+              [115.522414, 114.994, 9469952, null, null],
+              [114.497439, 113.995, 9449472, null, null],
+              [116.796907, 116.224, 9412608, null, null],
+              [114.969677, 114.397, 9396224, null, null],
+              [120.520815, 119.842, 9297920, null, null],
+              [114.828668, 114.235, 9396224, null, null]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "cpu": 7,
+      "rounds": 15,
+      "sample_fields": [
+        "wall_ms",
+        "cpu_ms",
+        "rss_bytes",
+        "read_ms",
+        "resolve_ms"
+      ],
+      "lru_observations": {
+        "pen": {},
+        "pen-generated": {}
+      },
+      "artifacts": {
+        "official:pack": {
+          "runner": "66d7d5ef4f37571f942030a955f493aa3080b9aee79e9eb25a018470e7408261",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "official:rust": {
+          "runner": "66d7d5ef4f37571f942030a955f493aa3080b9aee79e9eb25a018470e7408261",
+          "module": null
+        },
+        "batch-host:pack": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-128": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-256": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-512": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "batch-1024": {
+          "runner": "d1aaddeb9657bdf31a40f13623f82c8e3bf60864e88c097da8348c4c71e722e5",
+          "module": "a0557dc7c02f830b1c2f460d8c595c57c34c66a6e250787723c7e422220e0c1e"
+        },
+        "measure_proc": "15cd77b8c8b5ec270b874679456838fdd0943857e7d977faf1167ac1f80ccafb",
+        "no-thp.so": "d1e82aef2d779d88d95ba419d03a811966a5d35a744f1cd97c079b9c0086f519"
+      },
+      "cases": {
+        "pen": {
+          "input_sha256": "5889af7db3b3d8b0bad536d7d9c07ef70d4f1c9ba936947e502128ac077bbcdd",
+          "index_sha256": "877c4973fbfccf8cd5932150854cb44f4a359b25e2fd785e96c573e0101ddab0",
+          "samples": {
+            "official:pack": [
+              [59.669116, 59.258, 7495680, null, null],
+              [60.330512, 59.937, 7393280, null, null],
+              [60.160563, 59.74, 7348224, null, null],
+              [59.318768, 58.954, 7274496, null, null],
+              [60.580321, 60.055, 7426048, null, null],
+              [59.586346, 59.173, 7254016, null, null],
+              [59.542966, 59.109, 7417856, null, null],
+              [60.71867, 60.231, 7286784, null, null],
+              [59.670186, 59.221, 7467008, null, null],
+              [59.550987, 59.102, 7319552, null, null],
+              [59.385878, 58.987, 7335936, null, null],
+              [63.614853, 60.044, 7245824, null, null],
+              [59.921824, 59.457, 7471104, null, null],
+              [59.251008, 58.886, 7417856, null, null],
+              [59.612536, 59.187, 7340032, null, null]
+            ],
+            "official:rust": [
+              [57.745537, 57.379, 6426624, null, null],
+              [59.879655, 59.367, 6279168, null, null],
+              [57.934586, 57.55, 6479872, null, null],
+              [57.716368, 57.343, 6356992, null, null],
+              [60.362902, 59.755, 6348800, null, null],
+              [57.993336, 57.586, 6262784, null, null],
+              [58.382693, 57.599, 6336512, null, null],
+              [57.792876, 57.411, 6418432, null, null],
+              [59.036, 58.605, 6447104, null, null],
+              [57.873526, 57.468, 6348800, null, null],
+              [57.722028, 57.314, 6336512, null, null],
+              [58.274694, 57.826, 6340608, null, null],
+              [58.458473, 58.036, 6447104, null, null],
+              [59.088909, 58.685, 6316032, null, null],
+              [57.864266, 57.484, 6287360, null, null]
+            ],
+            "batch-host:pack": [
+              [59.532047, 59.129, 7364608, null, null],
+              [60.932319, 60.173, 7368704, null, null],
+              [60.005034, 59.504, 7364608, null, null],
+              [59.396727, 59.043, 7397376, null, null],
+              [60.166153, 59.619, 7319552, null, null],
+              [60.496172, 59.942, 7376896, null, null],
+              [59.431307, 59.024, 7421952, null, null],
+              [59.882895, 59.462, 7348224, null, null],
+              [62.139151, 61.232, 7421952, null, null],
+              [59.296588, 58.905, 7360512, null, null],
+              [59.217889, 58.837, 7421952, null, null],
+              [59.236039, 58.823, 7356416, null, null],
+              [59.629407, 59.222, 7266304, null, null],
+              [59.563277, 59.151, 7385088, null, null],
+              [59.167799, 58.766, 7458816, null, null]
+            ],
+            "batch-128": [
+              [59.195139, 58.831, 7585792, null, null],
+              [60.891889, 60.393, 7409664, null, null],
+              [59.393148, 58.969, 7462912, null, null],
+              [63.023687, 62.571, 7475200, null, null],
+              [59.895905, 59.447, 7475200, null, null],
+              [61.880763, 60.379, 7413760, null, null],
+              [59.140989, 58.73, 7626752, null, null],
+              [59.625726, 59.2, 7409664, null, null],
+              [59.578096, 59.101, 7503872, null, null],
+              [59.10396, 58.706, 7487488, null, null],
+              [59.717036, 59.228, 7507968, null, null],
+              [58.96379, 58.548, 7417856, null, null],
+              [59.675356, 59.244, 7553024, null, null],
+              [59.058759, 58.676, 7495680, null, null],
+              [59.02857, 58.621, 7520256, null, null]
+            ],
+            "batch-256": [
+              [59.244449, 58.663, 7454720, null, null],
+              [61.487465, 59.793, 7495680, null, null],
+              [59.516077, 59.019, 7467008, null, null],
+              [59.622766, 59.188, 7520256, null, null],
+              [59.005, 58.642, 7393280, null, null],
+              [61.149337, 60.639, 7503872, null, null],
+              [59.10362, 58.711, 7491584, null, null],
+              [58.839811, 58.475, 7462912, null, null],
+              [61.220117, 59.389, 7544832, null, null],
+              [59.266428, 58.817, 7454720, null, null],
+              [59.356638, 58.938, 7536640, null, null],
+              [59.864015, 59.348, 7553024, null, null],
+              [59.699646, 59.218, 7495680, null, null],
+              [59.02903, 58.646, 7495680, null, null],
+              [58.88724, 58.514, 7565312, null, null]
+            ],
+            "batch-512": [
+              [59.062129, 58.639, 7680000, null, null],
+              [60.74374, 60.218, 7622656, null, null],
+              [59.800805, 59.331, 7647232, null, null],
+              [59.360808, 58.949, 7725056, null, null],
+              [58.920861, 58.555, 7835648, null, null],
+              [59.401067, 58.964, 7716864, null, null],
+              [59.808235, 59.403, 7749632, null, null],
+              [59.384508, 58.725, 7737344, null, null],
+              [60.566891, 60.025, 7696384, null, null],
+              [59.426797, 59.025, 7749632, null, null],
+              [59.0456, 58.676, 7716864, null, null],
+              [59.492997, 58.977, 7716864, null, null],
+              [60.411752, 59.937, 7737344, null, null],
+              [59.154149, 58.746, 7655424, null, null],
+              [59.784335, 59.286, 7872512, null, null]
+            ],
+            "batch-1024": [
+              [60.014184, 59.504, 8290304, null, null],
+              [63.001147, 62.252, 8204288, null, null],
+              [59.608307, 59.167, 8245248, null, null],
+              [59.237338, 58.87, 8331264, null, null],
+              [60.598241, 59.098, 8376320, null, null],
+              [59.373228, 58.955, 8110080, null, null],
+              [59.161399, 58.799, 8212480, null, null],
+              [59.915785, 59.54, 8228864, null, null],
+              [60.68258, 60.119, 8396800, null, null],
+              [59.582596, 59.14, 8245248, null, null],
+              [59.06359, 58.662, 8323072, null, null],
+              [62.767998, 61.997, 8224768, null, null],
+              [60.64531, 60.19, 8265728, null, null],
+              [59.189768, 58.804, 8409088, null, null],
+              [61.533016, 61.064, 8335360, null, null]
+            ]
+          }
+        },
+        "pen-generated": {
+          "input_sha256": "c66bcfdef06132f090a45a70724366ade748776e0a42a2fae2c5009c98be88f3",
+          "index_sha256": "dbf3eb656d9e386aac8145436cf1e68543f9c7ed6717fa0b5f5c27e755e00c1b",
+          "samples": {
+            "official:pack": [
+              [116.700587, 116.048, 8503296, null, null],
+              [119.093233, 118.278, 8536064, null, null],
+              [117.558422, 116.83, 8581120, null, null],
+              [116.967656, 116.326, 8597504, null, null],
+              [119.033574, 118.221, 8433664, null, null],
+              [116.562528, 115.94, 8671232, null, null],
+              [116.999265, 116.354, 8478720, null, null],
+              [118.513037, 117.774, 8548352, null, null],
+              [116.854677, 116.248, 8638464, null, null],
+              [116.720137, 116.104, 8507392, null, null],
+              [116.861956, 116.203, 8581120, null, null],
+              [119.307563, 118.47, 8531968, null, null],
+              [116.692897, 116.041, 8622080, null, null],
+              [116.763867, 116.143, 8581120, null, null],
+              [116.846317, 116.214, 8491008, null, null]
+            ],
+            "official:rust": [
+              [120.716814, 119.995, 6979584, null, null],
+              [112.400772, 111.773, 7057408, null, null],
+              [112.506052, 111.818, 7057408, null, null],
+              [112.6777, 111.972, 7057408, null, null],
+              [113.139327, 112.442, 6983680, null, null],
+              [112.7597, 112.101, 7045120, null, null],
+              [123.21846, 122.423, 7028736, null, null],
+              [115.300855, 114.53, 7028736, null, null],
+              [113.751635, 112.962, 7028736, null, null],
+              [112.127893, 111.554, 7122944, null, null],
+              [112.029744, 111.451, 7053312, null, null],
+              [113.325387, 112.562, 6979584, null, null],
+              [112.215463, 111.645, 7118848, null, null],
+              [112.328863, 111.708, 6995968, null, null],
+              [112.227253, 111.607, 7077888, null, null]
+            ],
+            "batch-host:pack": [
+              [117.268994, 116.615, 8536064, null, null],
+              [124.207154, 123.562, 8556544, null, null],
+              [116.578887, 115.97, 8642560, null, null],
+              [116.752577, 116.108, 8491008, null, null],
+              [121.56728, 120.891, 8462336, null, null],
+              [117.403883, 116.739, 8544256, null, null],
+              [116.985886, 116.351, 8560640, null, null],
+              [129.910141, 129.058, 8417280, null, null],
+              [117.120725, 116.443, 8462336, null, null],
+              [117.031685, 116.357, 8519680, null, null],
+              [116.631478, 116.044, 8560640, null, null],
+              [121.257941, 119.39, 8503296, null, null],
+              [116.950576, 116.365, 8589312, null, null],
+              [117.274064, 116.61, 8523776, null, null],
+              [117.107195, 116.448, 8581120, null, null]
+            ],
+            "batch-128": [
+              [116.034771, 115.413, 8839168, null, null],
+              [116.179271, 115.503, 8732672, null, null],
+              [116.042861, 115.367, 8765440, null, null],
+              [116.967036, 116.272, 8892416, null, null],
+              [116.665937, 115.99, 8814592, null, null],
+              [119.73298, 119.037, 8826880, null, null],
+              [116.345809, 115.691, 8843264, null, null],
+              [115.904472, 115.272, 8863744, null, null],
+              [116.19786, 115.571, 8798208, null, null],
+              [122.104525, 120.712, 8794112, null, null],
+              [116.16221, 115.536, 8785920, null, null],
+              [117.127845, 116.451, 8790016, null, null],
+              [115.841002, 115.223, 8925184, null, null],
+              [117.536752, 116.749, 8814592, null, null],
+              [115.843063, 115.222, 8732672, null, null]
+            ],
+            "batch-256": [
+              [118.888234, 116.13, 8810496, null, null],
+              [116.731827, 115.918, 8790016, null, null],
+              [116.645747, 115.936, 8671232, null, null],
+              [115.473794, 114.834, 8675328, null, null],
+              [116.845346, 116.141, 8769536, null, null],
+              [119.411371, 118.739, 8667136, null, null],
+              [115.858162, 115.284, 8736768, null, null],
+              [115.507494, 114.883, 8773632, null, null],
+              [115.892071, 115.253, 8642560, null, null],
+              [116.603357, 115.885, 8839168, null, null],
+              [116.885286, 116.214, 8781824, null, null],
+              [115.984622, 115.295, 8765440, null, null],
+              [118.853875, 118.069, 8724480, null, null],
+              [117.422774, 116.689, 8810496, null, null],
+              [117.173784, 116.46, 8654848, null, null]
+            ],
+            "batch-512": [
+              [118.978014, 118.026, 8839168, null, null],
+              [126.124833, 125.27, 8855552, null, null],
+              [118.731096, 117.84, 9023488, null, null],
+              [115.028486, 114.449, 8757248, null, null],
+              [123.739067, 120.522, 8941568, null, null],
+              [117.739141, 116.938, 8810496, null, null],
+              [115.117186, 114.479, 8871936, null, null],
+              [115.267115, 114.531, 8880128, null, null],
+              [115.296535, 114.639, 8806400, null, null],
+              [118.913085, 117.964, 8929280, null, null],
+              [115.288046, 114.68, 8785920, null, null],
+              [115.511374, 114.878, 8933376, null, null],
+              [115.224475, 114.609, 8945664, null, null],
+              [117.305913, 116.565, 8880128, null, null],
+              [120.648265, 119.624, 8953856, null, null]
+            ],
+            "batch-1024": [
+              [116.430019, 115.726, 9408512, null, null],
+              [123.945035, 123.216, 9486336, null, null],
+              [115.719643, 115.041, 9441280, null, null],
+              [115.152946, 114.555, 9465856, null, null],
+              [116.885196, 116.109, 9379840, null, null],
+              [115.366965, 114.72, 9572352, null, null],
+              [120.001028, 118.736, 9474048, null, null],
+              [115.176246, 114.493, 9351168, null, null],
+              [115.266736, 114.652, 9482240, null, null],
+              [116.812497, 116.106, 9379840, null, null],
+              [115.129847, 114.558, 9441280, null, null],
+              [116.506569, 115.81, 9465856, null, null],
+              [116.150441, 115.429, 9555968, null, null],
+              [115.991521, 115.327, 9318400, null, null],
+              [115.520395, 114.874, 9478144, null, null]
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "reproducers": {
+    "forward_batch_patch": "--- a/benchmarks/case-studies/src/pack/stream.rs\n+++ b/benchmarks/case-studies/src/pack/stream.rs\n@@ -223,6 +223,118 @@\n     }\n }\n \n+#[derive(Default)]\n+struct Batch {\n+    root: usize,\n+    decoded: usize,\n+    offsets: Vec<usize>,\n+    commands: Vec<u8>,\n+}\n+\n+impl Batch {\n+    fn accepts(\n+        &self,\n+        parent: usize,\n+        first: usize,\n+        decoded: usize,\n+        commands: usize,\n+        cap: usize,\n+    ) -> bool {\n+        self.offsets.is_empty()\n+            || ((parent == self.root || parent >= first)\n+                && self.decoded + decoded <= cap\n+                && self.commands.len() + commands <= cap)\n+    }\n+\n+    fn append(\n+        &mut self,\n+        parent: usize,\n+        first: usize,\n+        base_len: usize,\n+        out_len: usize,\n+        commands: &[u8],\n+    ) {\n+        let token = if self.offsets.is_empty() {\n+            self.root = parent;\n+            0\n+        } else if parent >= first {\n+            (self.offsets[parent - first] + 1) as u32\n+        } else {\n+            0\n+        };\n+        let start = self.commands.len();\n+        self.commands.resize(start + 12 + commands.len(), 0);\n+        super::write_delta_record(&mut self.commands[start..], token, base_len, commands);\n+        self.offsets.push(self.decoded);\n+        self.decoded += out_len;\n+    }\n+\n+    fn flush(&mut self, resolver: &mut Resolver<'_>, guest: &mut Guest) -> Result<bool> {\n+        if self.offsets.is_empty() {\n+            return Ok(true);\n+        }\n+        let first = resolver.index.len() - self.offsets.len();\n+        let base_len = resolver.index[self.root].decoded_size;\n+        let restored = match resolver.base(self.root, Some(guest))? {\n+            BaseBytes::Cached => None,\n+            BaseBytes::Restored(bytes) => Some(bytes),\n+            BaseBytes::RereadBudget => return Ok(false),\n+        };\n+        let borrowed = restored.as_deref();\n+        if self.offsets.len() == 1 {\n+            resolver.index[first].hash = remember_delta(\n+                &mut resolver.cache,\n+                first,\n+                resolver.index[first].kind,\n+                Some(guest),\n+                self.root,\n+                borrowed,\n+                base_len,\n+                &self.commands[12..],\n+            )?\n+            .0;\n+        } else {\n+            let mut state = (&mut resolver.cache, &mut resolver.index);\n+            guest.with_array_state_input(\n+                \"delta_tree\",\n+                1,\n+                8 + base_len + self.commands.len(),\n+                &mut state,\n+                |(cache, _), packet| {\n+                    let (header, bytes) = packet.split_at_mut(8);\n+                    header[..4].copy_from_slice(&(self.decoded as u32).to_le_bytes());\n+                    header[4..].copy_from_slice(&(base_len as u32).to_le_bytes());\n+                    let (base, commands) = bytes.split_at_mut(base_len);\n+                    base.copy_from_slice(\n+                        borrowed\n+                            .or_else(|| cache.get(self.root))\n+                            .context(\"missing batch base\")?,\n+                    );\n+                    commands.copy_from_slice(&self.commands);\n+                    Ok(())\n+                },\n+                |(cache, objects), output| {\n+                    ensure!(output.len() == self.decoded, \"invalid batch length\");\n+                    for (i, &start) in self.offsets.iter().enumerate() {\n+                        let object = &mut objects[first + i];\n+                        let end = start + object.decoded_size;\n+                        let decoded = output\n+                            .get(start..end)\n+                            .context(\"invalid batch object length\")?;\n+                        object.hash = object_hash(object.kind, decoded);\n+                        cache.insert(first + i, decoded);\n+                    }\n+                    Ok(())\n+                },\n+            )?;\n+        }\n+        self.commands.clear();\n+        self.offsets.clear();\n+        self.decoded = 0;\n+        Ok(true)\n+    }\n+}\n+\n pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {\n     // The scan advances the file cursor. Positional rereads leave it alone.\n     let mut source = file;\n@@ -240,6 +352,15 @@\n         decoded_bytes: 0,\n     };\n     let mut command = Vec::new();\n+    let mut batch = Batch::default();\n+    let cap = std::env::var(\"PACK_FORWARD_BATCH_BYTES\")\n+        .ok()\n+        .and_then(|byte_count| byte_count.parse::<usize>().ok())\n+        .unwrap_or(0);\n+    ensure!(\n+        cap <= 2 * CACHE_BYTES,\n+        \"batch budget exceeds experiment limit\"\n+    );\n     for index in 0..count {\n         let mut guest_header = guest\n             .as_deref_mut()\n@@ -265,12 +386,51 @@\n                 decoded_size: base_len,\n                 ..\n             } = resolver.index[parent];\n+            let (_, decoded_size) = delta_header(&command, base_len)?;\n+            resolver.stats.deltas += 1;\n+            if let Some(guest) = guest.as_deref_mut().filter(|_| cap > 0) {\n+                let batchable = decoded_size <= cap && 12 + command.len() <= cap;\n+                if (!batchable\n+                    || !batch.accepts(\n+                        parent,\n+                        index - batch.offsets.len(),\n+                        decoded_size,\n+                        12 + command.len(),\n+                        cap,\n+                    ))\n+                    && !batch.flush(&mut resolver, guest)?\n+                {\n+                    return Ok(Scan::RereadBudget);\n+                }\n+                if batchable {\n+                    batch.append(\n+                        parent,\n+                        index - batch.offsets.len(),\n+                        base_len,\n+                        decoded_size,\n+                        &command,\n+                    );\n+                    resolver.index.push(Object {\n+                        start,\n+                        crc: crc.finalize(),\n+                        kind,\n+                        parent: Some(parent),\n+                        compressed_start,\n+                        compressed_size: reader.position - compressed_start,\n+                        payload_size: size,\n+                        decoded_size,\n+                        hash: [0; 20],\n+                    });\n+                    resolver.decoded_bytes += decoded_size;\n+                    offsets.insert(start, index);\n+                    continue;\n+                }\n+            }\n             let rebuilt = match resolver.base(parent, guest.as_deref_mut())? {\n                 BaseBytes::Cached => None,\n                 BaseBytes::Restored(bytes) => Some(bytes),\n                 BaseBytes::RereadBudget => return Ok(Scan::RereadBudget),\n             };\n-            resolver.stats.deltas += 1;\n             let (hash, decoded_size) = remember_delta(\n                 &mut resolver.cache,\n                 index,\n@@ -283,6 +443,11 @@\n             )?;\n             (kind, Some(parent), hash, decoded_size)\n         } else {\n+            if let Some(guest) = guest.as_deref_mut()\n+                && !batch.flush(&mut resolver, guest)?\n+            {\n+                return Ok(Scan::RereadBudget);\n+            }\n             resolver.cache.insert(index, &command);\n             (kind, None, object_hash(kind, &command), size)\n         };\n@@ -300,6 +465,11 @@\n         resolver.decoded_bytes += decoded_size;\n         offsets.insert(start, index);\n     }\n+    if let Some(guest) = guest\n+        && !batch.flush(&mut resolver, guest)?\n+    {\n+        return Ok(Scan::RereadBudget);\n+    }\n     let digest = reader.checksum()?;\n     let rows = resolver\n         .index\n",
+    "copy_profile_c": "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n\nstruct Copy {\n    uintptr_t caller;\n    size_t calls;\n    size_t bytes;\n    int move;\n};\nstatic struct Copy copies[128];\nstatic size_t used;\n\nstatic void record(void *pc, size_t count, int move) {\n    uintptr_t address = (uintptr_t)pc;\n    size_t at;\n    for (at = 0; at < used; at++) {\n        if (copies[at].caller == address && copies[at].move == move) {\n            break;\n        }\n    }\n    if (at == used) {\n        if (used == sizeof(copies) / sizeof(copies[0])) {\n            abort();\n        }\n        used++;\n        copies[at].caller = address;\n        copies[at].move = move;\n    }\n    copies[at].calls++;\n    copies[at].bytes += count;\n}\n\nvoid *__real_memmove(void *, const void *, size_t);\nvoid *__real_memcpy(void *, const void *, size_t);\n\n__attribute__((noinline)) void *__wrap_memmove(void *dst, const void *src, size_t length) {\n    record(__builtin_return_address(0), length, 1);\n    return __real_memmove(dst, src, length);\n}\n\n__attribute__((noinline)) void *__wrap_memcpy(void *dst, const void *src, size_t length) {\n    record(__builtin_return_address(0), length, 0);\n    return __real_memcpy(dst, src, length);\n}\n\n__attribute__((destructor)) static void report(void) {\n    Dl_info info;\n    if (dladdr(report, &info) == 0) {\n        abort();\n    }\n    for (size_t i = 0; i < used; i++) {\n        fprintf(stderr, \"COPY %zx %d %zu %zu\\n\", copies[i].caller - (uintptr_t)info.dli_fbase,\n                copies[i].move, copies[i].calls, copies[i].bytes);\n    }\n}\n"
+  }
+}

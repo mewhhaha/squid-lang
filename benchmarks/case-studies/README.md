@@ -934,6 +934,24 @@ compiler support for the borrow lifetime, bounds, and trap cleanup.
 The observed gap to the same Rust scan is the target for a same-input
 prototype. [Borrowed callback reproducer](#last-use-resolver-experiment)
 
+### Batching consecutive deltas in the forward scan
+
+The C guest's delta worker moved **24.0 MB** and **89.7 MB** while
+materializing objects on the two packs. Its result wrapper copied only
+**20 KB** and **67 KB**, respectively, when it could not publish the
+staged result. These byte counts come from an untimed build that
+reproduced both Git indexes. [Guest copy counts and artifact hashes](pack-forward-batch-probe.json)
+
+A prototype sent consecutive deltas that shared one external base
+through the existing `delta_tree` entry. With a 256 KiB batch limit,
+the file-order model reduced base bytes sent from **24.9 MB to 11.6 MB**
+and from **93.8 MB to 41.8 MB**. In eleven- and fifteen-round repeats,
+paired CPU on the recorded pack ranged from 0.5% lower to 0.1% higher.
+On the larger pack the prototype saved **0.8–1.3% CPU**. Peak RSS rose
+**1.4–2.6%** across the two packs. A 1 MiB batch limit increased peak RSS
+by about 10–13%. All scored indexes matched Git. The default continues
+to resolve one delta at a time. [Model, raw samples, and prototype](pack-forward-batch-probe.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and needs the static C library development archives for `-static-pie`. It was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
