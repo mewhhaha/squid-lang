@@ -18,6 +18,62 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Base pages for native guest stacks
+
+Recompiling the same Wasm with Wtime's native-stack base-page change
+removed intermittent 2 MiB page faults in the HTTP guest. After 10,000
+mixed requests, one guest stack occupied a 2 MiB huge page in three of
+five starts with the packaged module. Both stacks used just 4 KiB each
+in all five starts with the updated module. Peak RSS across those five
+starts ranged from 8,796 to 10,912 KiB with the packaged module and
+8,732 to 8,904 KiB with the updated module. The runner can build the main
+catalog and both percent-path test catalogs with the selected Wtime
+binary and records its SHA-256. [Wtime change](https://github.com/mewhhaha/wtime/commit/72c75d25a0bde084027137c09f65a498f6070217) ·
+[Process maps and artifact hashes](runtime-stack-results.json)
+
+The two backend comparisons used the original request plans on two
+core sets with warm Btrfs, followed by a repeat on tmpfs. With the new x64
+guest, mixed CPU was 1.3–2.1% above the Rust hash control on Btrfs and
+0.7% below on tmpfs. Mixed CPU beat cached SWS by 7.6–9.9%, with p99
+between 0.9% lower and 9.3% higher. Peak RSS was still 16.2–18.6% above
+uncached SWS. Single-client CPU changed sign between filesystems. The
+C backend uses the host stack. It cut mixed CPU 1.2–2.5% against the
+released x64 guest, with 6.0% lower throughput on tmpfs. [Paired samples
+including both Ferron modes](runtime-stack-results.json)
+
+On tmpfs, the file-region prototype cut mixed CPU by 3.1% and peak RSS
+by 14.8% with the same x64 module, while p99 rose by 26.5%. Adding a
+bounded short-range cache and a four-slot `writev` fast path saved
+another 3.6% of mixed peak RSS. That build used 3.3% less mixed peak RSS
+than uncached SWS, with 27.9% lower p99. Its mixed p99 was within 0.1%
+of cached SWS on tmpfs and 11.7% higher on Btrfs. On the 32-client
+small-file profile on tmpfs, the combined prototype used 4.5% more
+CPU than the original file-region Rust trie. The short-range cache on
+its own raised mixed p99 by 1.9% and 15.0% on Btrfs. The three file-region
+builds passed the response checks, range-window boundary cases, and an
+8 MiB slow-reader test with pipelined and closing connections. [Source
+patches, socket checks, and measurements](runtime-stack-results.json)
+
+A separate latency trace found similar mixed p99 across small files,
+large files, ranges, `HEAD`, and misses. On the same ready-response
+host, polling Tokio I/O after 31 or 15 scheduler ticks instead of 61
+raised mixed p99 by 3.1% and 10.6%, respectively, in nine rounds.
+Disabling the per-worker LIFO slot raised it by 11.7%. The interval-15
+Rust control also saw a 1.2% p99 increase. These diagnostics used warm
+Btrfs. [Request-class traces and scheduler trials](runtime-stack-results.json)
+
+Using the updated AOT compiler is a build-only change. The file-body
+memory savings have a larger ceiling. The 24 large files account for
+1.5 MiB of cached bodies, and carrying a file region through Hyper can
+avoid those allocations. That approach needs a smaller fast-path cost
+on ordinary responses and continued coverage of backpressure and
+buffered transports. For the Rust CPU gap, the earlier typed-entry
+probe put lookup near 130 ns including packet work. Removing the
+entire lookup would save roughly 2–3% of mixed-request CPU. A checked
+read-only packet entry is the more general compiler and runtime path
+to removing a fraction of that cost. [File-region implementation](integrated-file-region-results.json) ·
+[Typed-entry measurements](native-lookup-probes.json)
+
 ### Returning ready responses and reusing headers
 
 The HTTP service now returns a ready response for immutable file hits with
@@ -445,7 +501,9 @@ records raw timings, server CPU, p99 latency, RSS, and build hashes in
 `snapshot-results.json`. The current trie series supplied
 `--compiler compiler-goose/build/squidc-goose` to use the recorded local
 compiler, with Wtime 0.1.17 from the bundle. The bundled Squid compiler
-also passes the file-ID and HTTP response checks. [Ferron release assets](https://github.com/ferronweb/ferron/releases/tag/3.0.0-rc.11) ·
+also passes the file-ID and HTTP response checks. Pass `--aot /path/to/wtime-aot`
+to build with a different Wtime executable. A fresh build records its
+checksum alongside the guest and host. [Ferron release assets](https://github.com/ferronweb/ferron/releases/tag/3.0.0-rc.11) ·
 [Squid 0.8.2](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2) ·
 [Build identities](compact-catalog-results.json)
 

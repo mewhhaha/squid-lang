@@ -121,7 +121,7 @@ def hash_catalog(keys):
             + (HERE / "catalog.sq").read_text())
 
 
-def catalog(root, out, toolchain, compiler=None, *, force_hash=False):
+def catalog(root, out, toolchain, compiler=None, *, aot=None, force_hash=False):
     keys = []
     for path in root.rglob("*"):
         if not path.is_file() or path.is_symlink():
@@ -150,7 +150,7 @@ def catalog(root, out, toolchain, compiler=None, *, force_hash=False):
         std = HERE.parent.parent / "std"
         run(compiler.resolve(), "build-project", generated, wasm, "--std-root", std,
             "--prelude", std / "prelude.sq", env=env)
-    run(toolchain / "bin/wtime-aot", "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm, "-o", module)
+    run(aot or toolchain / "bin/wtime-aot", "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm, "-o", module)
     return manifest, wasm, module
 
 
@@ -245,7 +245,7 @@ def verify_path_and_options(out, reference, snapshot, args):
         target = root.parent / variant
         target.mkdir(exist_ok=True)
         if not args.skip_build:
-            catalog(root, target, args.toolchain.resolve(), args.compiler, force_hash=force_hash)
+            catalog(root, target, args.toolchain, args.compiler, aot=args.aot, force_hash=force_hash)
         manifest = target / "assets.txt"
         variants[f"squid-{variant}"] = (snapshot, target / "snapshot.so", {"manifest": manifest})
     variants["rust-hash"] = (snapshot, None, {"manifest": root.parent / "hash" / "assets.txt"})
@@ -273,6 +273,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--toolchain", type=Path, required=True)
     parser.add_argument("--compiler", type=Path, help="override the bundled Squid compiler")
+    parser.add_argument("--aot", type=Path, help="override the bundled Wtime AOT compiler")
     parser.add_argument("--ferron-archive", type=Path, required=True, help="pinned release's Linux x64 tarball")
     parser.add_argument("--server-cpus", required=True)
     parser.add_argument("--client-cpus", required=True)
@@ -282,6 +283,8 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1 or args.requests < 32 or cores(args.server_cpus) & cores(args.client_cpus):
         parser.error("expected positive rounds, at least 32 requests, and disjoint physical cores")
+    args.toolchain = args.toolchain.resolve()
+    args.aot = (args.aot or args.toolchain / "bin/wtime-aot").resolve()
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -298,8 +301,10 @@ def main():
     module = out / "snapshot.so"
     reference = out / "server-upstream"
     snapshot = out / "server-snapshot"
+    aot_sha256 = None
     if not args.skip_build:
-        manifest, wasm, module = catalog(root, out, args.toolchain.resolve(), args.compiler)
+        aot_sha256 = sha256(args.aot)
+        manifest, wasm, module = catalog(root, out, args.toolchain, args.compiler, aot=args.aot)
         reference, snapshot = build_servers(out)
         run("go", "build", "-trimpath", "-o", out / "http-load", HERE / "load.go")
     config = out / "sws-cache.toml"
@@ -321,6 +326,8 @@ def main():
                   options_witness=options_response,
                   sha256={path.name: sha256(path) for path in [reference, snapshot, wasm, module,
                           manifest, ferron, out / "http-load"]}, trials=[])
+    if aot_sha256 is not None:
+        result["sha256"]["wtime-aot"] = aot_sha256
     names = list(variants)
     for profile, clients in [("small", 1), ("small", 32), ("mixed", 32)]:
         count = args.requests if clients > 1 else max(1, args.requests // 5)
