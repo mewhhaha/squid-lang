@@ -71,6 +71,48 @@ passing file offsets through range handling and preserving the HTTP
 writer's framing and backpressure. The transfer probe measures the
 socket path in isolation.
 
+### Sending large file ranges from Hyper
+
+A prototype added a file-backed Hyper body for plain HTTP/1 connections.
+The host sends selected ranges of 32 KiB and larger with `sendfile`, and
+uses positional reads for shorter ranges. It retains up to 128 open
+immutable files. The first version attached an extension to the HTTP
+response. The refined version carries the range in the body and
+dispatches ordinary in-memory bodies first. A transport without a direct
+writer reads the file in bounded chunks. [Implementation and paired trials](integrated-file-region-results.json)
+
+In the original mixed plan, the refined build reduced paired CPU per
+request by **2.2–2.5%** and peak RSS by **13–15%** from the ready-response
+snapshot. The table shows both nine-round runs.
+
+| Workload | CPU per request | Throughput | p99 | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | +1.6% to +1.7% | −1.3% to −0.8% | −1.0% to +1.3% | +1.2% |
+| Small, 32 clients | +1.5% to +1.6% | −3.5% to −1.8% | −2.2% to −2.1% | −1.5% to +2.6% |
+| Mixed, 32 clients | −2.5% to −2.2% | −3.7% to +4.6% | 0.0% to +11.4% | −14.9% to −13.0% |
+
+The syscall trace counted **1,581** direct transfers and **1,053**
+short-range reads in 10,000 mixed requests. Process maps showed 2 MiB
+anonymous huge pages in several of the higher-RSS runs. A separate
+base-page comparison put Squid 1.3% below uncached SWS on mixed peak RSS
+and 12.3% above it on mixed p99. The identical Rust trie still led on
+small-file CPU. The small-file CPU cost and mixed p99 variation kept
+file regions as an experiment. [Syscall trace, process maps, and base-page trials](integrated-file-region-results.json)
+
+All 283 original response checks and 54 range and conditional checks
+passed. The socket checks also covered an 8 MiB slow reader, pipelined
+and closing connections, early client reset, and HTTP/1.0. Across 272
+requests to a 135-file catalog, the host retained exactly 128
+descriptors. The buffered transport returned an exact 300,100-byte
+slice. [Response witnesses and artifact identities](integrated-file-region-results.json)
+
+The archive contains ordered source patches for the three builds.
+Start with the recorded SWS checkout and the verified Hyper crate in
+sibling directories named `static-web-server` and `hyper`. Apply each
+pair of patches in order and add the archived Rust trie for the inline
+and refined controls. The release build uses the same Cargo flags as the
+snapshot runner.
+
 ### Snapshot dispatch before filesystem lookup
 
 Two prototypes served snapshot hits before constructing the async
