@@ -19,7 +19,7 @@ typedef void (*Memory)(void *, uint8_t **, size_t *);
 typedef int32_t (*Call)(void *, const uint8_t *, size_t, uint64_t, uint64_t *, uint8_t *);
 typedef int32_t (*Allocate)(void *, int32_t, int32_t *, uint8_t *);
 
-enum { STREAM_HEADER = 5, WINDOW = 4096 };
+enum { STREAM_HEADER = 5, WINDOW = 16384 };
 struct Stream {
     int fd;
     Memory memory;

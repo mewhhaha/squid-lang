@@ -23,14 +23,14 @@ fn rust(input: impl Read) -> Result<Groups> {
             continue;
         }
         // Borrow existing keys. Allocate owned strings only on insertion.
-        if !counts.contains_key(borough) {
-            counts.insert(borough.to_vec(), HashMap::new());
-        }
-        let by_complaint = counts.get_mut(borough).unwrap();
-        if let Some(count) = by_complaint.get_mut(complaint) {
-            *count += 1;
+        if let Some(by_complaint) = counts.get_mut(borough) {
+            if let Some(count) = by_complaint.get_mut(complaint) {
+                *count += 1;
+            } else {
+                by_complaint.insert(complaint.to_vec(), 1);
+            }
         } else {
-            by_complaint.insert(complaint.to_vec(), 1);
+            counts.insert(borough.to_vec(), HashMap::from([(complaint.to_vec(), 1)]));
         }
     }
     Ok(counts

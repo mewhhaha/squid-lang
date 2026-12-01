@@ -5,7 +5,8 @@ import * as bytes from "std/bytes"
 import * as map from "std/map"
 
 type Field = { start: U32, end: U32, next: U32, separator: U8, escaped: Bool }
-type Row = { agency: Field, borough: Field, complaint: Field }
+type Span = { start: U32, end: U32, escaped: Bool }
+type Row = { agency: Span, borough: Span, complaint: Span, next: U32 }
 type Group = { start: U32, split: U32, end: U32, count: U32, next: U32 }
 // The borough occupies first..split and the complaint occupies next..end.
 type Key = { first: U32, split: U32, next: U32, end: U32 }
@@ -71,10 +72,10 @@ func quoted_record (input: #[U8]) -> (at: U32): Maybe Row =>
   let c = first_separator (quotes & (after_open << (b + 2).to_u64))
   if c + 1 >= short_row_bytes or input[at + c + 1] != 10:
     return $Nothing
-  let agency: Field = {start: at + 1, end: at + a, next: at + a + 2, separator: 44, escaped: false}
-  let borough: Field = {start: at + a + 3, end: at + b, next: at + b + 2, separator: 44, escaped: false}
-  let complaint: Field = {start: at + b + 3, end: at + c, next: at + c + 2, separator: 10, escaped: false}
-  let row: Row = {agency, borough, complaint}
+  let agency: Span = {start: at + 1, end: at + a, escaped: false}
+  let borough: Span = {start: at + a + 3, end: at + b, escaped: false}
+  let complaint: Span = {start: at + b + 3, end: at + c, escaped: false}
+  let row: Row = {agency, borough, complaint, next: at + c + 2}
   return $Some row
 
 // A plain row has two commas and a line feed, with no quote or carriage return.
@@ -108,11 +109,14 @@ func unquoted_record (input: #[U8]) -> (at: U32): Maybe Row =>
   let b = first_separator rest
   if b >= c or first_separator (rest & (rest - 1)) < c:
     return $Nothing
-  let agency: Field = {start: at, end: at + a, next: at + a + 1, separator: 44, escaped: false}
-  let borough: Field = {start: at + a + 1, end: at + b, next: at + b + 1, separator: 44, escaped: false}
-  let complaint: Field = {start: at + b + 1, end: at + c, next: at + c + 1, separator: 10, escaped: false}
-  let row: Row = {agency, borough, complaint}
+  let agency: Span = {start: at, end: at + a, escaped: false}
+  let borough: Span = {start: at + a + 1, end: at + b, escaped: false}
+  let complaint: Span = {start: at + b + 1, end: at + c, escaped: false}
+  let row: Row = {agency, borough, complaint, next: at + c + 1}
   return $Some row
+
+func field_span (field: Field): Span =>
+  return {start: field.start, end: field.end, escaped: field.escaped}
 
 func record (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Row =>
   if input[at] == 34:
@@ -133,10 +137,11 @@ func record (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Row =>
     return $Nothing
   if complaint.separator != 10:
     return panic "expected three CSV columns"
-  let value: Row = {agency, borough, complaint}
+  let value: Row = {agency: field_span agency, borough: field_span borough,
+    complaint: field_span complaint, next: complaint.next}
   return $Some value
 
-func key_into (input: #[U8]) -> (span: Field) -> (key: own #[U8]) =>
+func key_into (input: #[U8]) -> (span: Span) -> (key: own #[U8]) =>
   if not span.escaped:
     return Array.extend_view key (&input[span.start..span.end])
   let start = span.start
@@ -149,15 +154,41 @@ func key_into (input: #[U8]) -> (span: Field) -> (key: own #[U8]) =>
     @storage.push key (U32.to_u8 34)
     start := end + 2
 
-func is_nypd (input: #[U8]) -> (span: Field): Bool =>
+func is_nypd (input: #[U8]) -> (span: Span): Bool =>
   return span.end - span.start == 4 and input[span.start] == 78 and input[span.start + 1] == 89 and input[span.start + 2] == 80 and input[span.start + 3] == 68
 
-// Continue FNV-1a across the gap between two borrowed fields.
-func hash_more (input: #[U8]) -> (first: U32) -> (end: U32) -> (before: U32): U32 =>
-  let hash = before
-  for i in first .. end:
-    hash := (self ^ input[i].to_u32) * 16777619
-  return hash
+// Mix full words so short fields avoid a dependency for each byte.
+func hash_word (before: U64) -> (word: U64): U64 =>
+  let value = (before ^ word) * 0x9e3779b185ebca87u64
+  return value ^ (value >> 33)
+
+func hash_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (before: U64): U64 =>
+  let at = start
+  let hash = hash_word before (end - start).to_u64
+  for ever:
+    if end - at < 16:
+      break
+    let (low, high) = simd.load_u8x16 at input
+    hash := hash_word (hash_word self low) high
+    at := self + 16
+  let tail = end - at
+  if tail == 0:
+    return hash
+  let low: U64 = 0
+  let high: U64 = 0
+  if input.length - at >= 16:
+    let (a, b) = simd.load_u8x16 at input
+    if tail < 8:
+      low := a & ((1u64 << (tail * 8).to_u64) - 1)
+    else:
+      low := a
+      high := b & ((1u64 << ((tail - 8) * 8).to_u64) - 1)
+  else:
+    for i in 0 .. min 8 tail:
+      low := self | (input[at + i].to_u64 << (i * 8).to_u64)
+    for i in 8 .. tail:
+      high := self | (input[at + i].to_u64 << ((i - 8) * 8).to_u64)
+  return hash_word (hash_word hash low) high
 
 func matches (keys: #[U8]) -> (group: Group) -> (input: #[U8]) -> (key: Key): Bool =>
   if group.split - group.start != key.split - key.first or group.end - group.split != key.end - key.next:
@@ -169,9 +200,8 @@ func matches (keys: #[U8]) -> (group: Group) -> (input: #[U8]) -> (key: Key): Bo
 
 func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
   let split = key.split - key.first
-  let fingerprint = if key.split == key.next then map.hash_bytes_range input key.first key.end else
-    hash_more input key.next key.end (map.hash_bytes_range input key.first key.split)
-  let hash = fingerprint ^ split
+  let first = hash_field input key.first key.split 0x243f6a8885a308d3u64
+  let hash = (hash_field input key.next key.end first).to_u32
   let head = Maybe.unwrap_or 0 (map.u32_get hash heads)
   let link = head
   for ever:
@@ -197,7 +227,7 @@ func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own
     groups[link - 1].count := count + 1
   return (keys, groups, heads)
 
-func count_escaped_key (input: #[U8]) -> (borough: Field) -> (complaint: Field) -> (scratch: own #[U8]) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
+func count_escaped_key (input: #[U8]) -> (borough: Span) -> (complaint: Span) -> (scratch: own #[U8]) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
   @storage.truncate scratch 0
   scratch := key_into input borough self
   let split = scratch.length
@@ -281,7 +311,7 @@ io stream_counts (read: U32 -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
       let agency = row.agency
       let borough = row.borough
       let complaint = row.complaint
-      at := complaint.next
+      at := row.next
       if not saw_header:
         check_header input row
         saw_header := true

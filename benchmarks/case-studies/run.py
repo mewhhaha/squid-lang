@@ -245,14 +245,35 @@ def verify_boundaries(args, binary, modules):
                     raise ValueError(f"{arm} CSV witness differs for {source.name}")
 
         verify_csv(input_csv, expected)
-        seam_csv = work / "window.csv"
-        prefix = b"agency,borough,complaint_type\r\nOTHER,QUEENS,"
-        field = b'a""b\n' * 1000
-        # Split CRLF at the initial window boundary. The following quoted
-        # record requires refilling and growing the window from an unfinished row.
-        record = b'NYPD,QUEENS,"' + field + b'"'
-        seam_csv.write_bytes(prefix.ljust(4095, b"x") + b"\r\n" + record + b"\r\n" + record)
-        verify_csv(seam_csv, b'borough,complaint_type,requests\nQUEENS,"' + field + b'",2\n')
+
+        def verify_stream_window(name, window, repeats):
+            seam_csv = work / name
+            prefix = b"agency,borough,complaint_type\r\nOTHER,QUEENS,"
+            field = b'a""b\n' * repeats
+            # Split CRLF at the window boundary and follow it with an oversized quoted row.
+            record = b'NYPD,QUEENS,"' + field + b'"'
+            seam_csv.write_bytes(prefix.ljust(window - 1, b"x") + b"\r\n" + record + b"\r\n" + record)
+            verify_csv(seam_csv, b'borough,complaint_type,requests\nQUEENS,"' + field + b'",2\n')
+            return sha(seam_csv)
+
+        narrow_window = verify_stream_window("window.csv", 4096, 1000)
+        wide_window = verify_stream_window("wide-window.csv", 16384, 4000)
+
+        word_fields = work / "word-fields.csv"
+        word_fields.write_bytes(
+            b'agency,borough,complaint_type\n'
+            b'NYPD,NORTH"WEST,abcdefgh\n'
+            b'NYPD,"NORTH""WEST","abcdefgh"\n'
+            b'NYPD,NORTH"WEST,abcdefghijklmnop\n'
+            b'NYPD,"NORTH""WEST",abcdefghijklmnop\n'
+            b'NYPD,ABCDEFGH,0123456789abcdef\n'
+            b'NYPD,"ABCDEFGH","0123456789abcdef"'
+        )
+        verify_csv(
+            word_fields,
+            b'borough,complaint_type,requests\nABCDEFGH,0123456789abcdef,2\n'
+            b'"NORTH""WEST",abcdefgh,2\n"NORTH""WEST",abcdefghijklmnop,2\n',
+        )
 
         short_csv = work / "short-rows.csv"
         short_csv.write_bytes(
@@ -488,7 +509,9 @@ def verify_boundaries(args, binary, modules):
             raise ValueError("partial-batch thumbnails differ")
         return {
             "quoted_csv_sha256": sha(input_csv),
-            "csv_stream_window_sha256": sha(seam_csv),
+            "csv_stream_window_sha256": narrow_window,
+            "csv_wide_stream_window_sha256": wide_window,
+            "csv_hashed_fields_sha256": sha(word_fields),
             "csv_short_rows_sha256": sha(short_csv),
             "forward_ref_delta_sha256": forward_ref_delta,
             "offset_tree_sha256": offset_tree,

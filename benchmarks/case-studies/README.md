@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#linking-the-pack-guest-into-the-runner)
+Squid leads both CSV references on CPU, wall time, and peak RSS at 20,000 and 200,000 NYC 311 rows. It leads Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#linking-the-pack-guest-into-the-runner)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#linking-the-pack-guest-into-the-runner) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#hashing-csv-fields-a-word-at-a-time), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#linking-the-pack-guest-into-the-runner) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -71,7 +71,7 @@ and point `--toolchain` at that copy. [Full suite samples and artifact hashes](c
 
 ### Bounded guest input
 
-Squid reads through a `Foreign` callback using a reusable 4 KiB input window.
+The first bounded reader used a reusable 4 KiB input window through a `Foreign` callback.
 The CSV parser returns the number of bytes it consumed through the last
 complete row. The host carries the remaining bytes into the next read and
 grows the window if one record fills it. The grouping dictionary lives in
@@ -183,6 +183,41 @@ Wtime candidate and a launcher with released Wtime both measured
 **1.92 MiB** in the prototype comparison. C lowering with size optimization
 still used more CPU than streaming Rust on the small file.
 [Runtime and code-generation probes](csv-native-report.json)
+
+### Hashing CSV fields a word at a time
+
+The parser returns the three field spans and one offset for the next row.
+The grouping hash mixes whole words from each field and includes both
+field lengths. Exact byte comparison still distinguishes hash collisions.
+The reader now starts at 16 KiB. In the stage profile, calls to the read
+callback fell from 146 to 37 on the small file and from 1,717 to 428 on
+the large file. The matched Rust reader also improved by looking up each
+existing borough once. [Squid parser](csv311.sq) · [Rust reader](src/csv311.rs)
+
+Two 51-round comparisons with released Wtime measured **11.8–12.2% less
+CPU** at 20,000 rows and **20.1–20.4% less** at 200,000 rows against the
+previous Squid build. Median peak RSS held at **1.95 MiB**. The Rust lookup
+change reduced streaming CPU by **7–8%**. Against that stronger control,
+Squid used **28–31% less CPU** on the smaller file and **38–40% less** on
+the larger file, with about **24.5% less peak RSS** on both. The table shows
+wall-time medians on logical CPU 7. [Paired samples, profiles, and artifacts](csv-word-hash-results.json)
+
+| Rows | Squid | Streaming Rust | Stock qsv |
+| --- | ---: | ---: | ---: |
+| 20,000 | **1.11 ms** | 1.52 ms | 20.48 ms |
+| 200,000 | **6.62 ms** | 10.57 ms | 41.44 ms |
+
+All six existing case-study outputs and boundary witnesses matched.
+The new checks cover a CRLF split at 16 KiB, a quoted row that grows
+the window, equivalent quoted and unquoted keys, and two distinct keys
+with the same hash. The 64 generated inputs and the 12,000-group file
+read from disk and a pipe also matched. [Verification results](csv-word-hash-results.json)
+
+The larger input still sends about 7 MB of callback replies. A scoped
+read-only view could let the scanner consume the native window directly.
+That would require bounds, lifetime, and trap-cleanup support at the host
+boundary, including when a partial row makes the launcher grow its buffer.
+[Borrowed entry reproducer](../ripgrep/README.md#transport-growth-and-file-backed-input)
 
 ## Deterministic game-state replay
 
