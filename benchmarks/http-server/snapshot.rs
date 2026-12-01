@@ -11,9 +11,31 @@ use crate::fs::path::sanitize_path;
 use crate::mem_cache::cache::MemFile;
 use crate::static_files::{HandleOpts, StaticFileResponse};
 
+struct Asset {
+    path: PathBuf,
+    content_type: HeaderValue,
+    modified: Option<LastModified>,
+    cached: OnceLock<std::io::Result<MemFile>>,
+}
+
+impl Asset {
+    fn file(&self) -> Result<&MemFile, &std::io::Error> {
+        self.cached
+            .get_or_init(|| {
+                let bytes = Bytes::from(std::fs::read(&self.path)?);
+                Ok(MemFile::new(
+                    bytes,
+                    self.content_type.clone(),
+                    self.modified,
+                ))
+            })
+            .as_ref()
+    }
+}
+
 struct Snapshot {
     root: PathBuf,
-    files: Vec<(PathBuf, MemFile)>,
+    files: Vec<Asset>,
     rust_index: Option<HashMap<String, usize>>,
 }
 
@@ -39,7 +61,6 @@ impl Snapshot {
             );
             let metadata = path.metadata()?;
             anyhow::ensure!(metadata.is_file(), "expected a regular file");
-            let body = Bytes::from(std::fs::read(&path)?);
             let modified = metadata
                 .modified()
                 .ok()
@@ -50,7 +71,12 @@ impl Snapshot {
             if let Some(index) = &mut rust_index {
                 index.insert(key.to_owned(), files.len());
             }
-            files.push((path, MemFile::new(body, content_type, modified)));
+            files.push(Asset {
+                path,
+                content_type,
+                modified,
+                cached: OnceLock::new(),
+            });
         }
         Ok(Self {
             root,
@@ -63,7 +89,9 @@ impl Snapshot {
         let Some(index) = &self.rust_index else {
             return super::squid_path::catalog_index(path);
         };
-        if let Some(hit) = index.get(path.trim_start_matches('/')) {
+        if !path.as_bytes().contains(&b'%')
+            && let Some(hit) = index.get(path.trim_start_matches('/'))
+        {
             return Ok(Some(*hit));
         }
         let normalized = sanitize_path(Path::new(""), path)?;
@@ -88,12 +116,16 @@ pub(crate) fn lookup(opts: &HandleOpts<'_>) -> Result<Option<StaticFileResponse>
     let Some(index) = snapshot.index(opts.uri_path)? else {
         return Ok(None);
     };
-    let (file_path, file) = snapshot
+    let asset = snapshot
         .files
         .get(index)
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let file = asset.file().map_err(|error| {
+        tracing::error!(path = %asset.path.display(), %error, "failed to load immutable asset");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     Ok(Some(StaticFileResponse {
         resp: file.response_body(opts.headers)?,
-        file_path: file_path.clone(),
+        file_path: asset.path.clone(),
     }))
 }

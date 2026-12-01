@@ -274,7 +274,7 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 
 An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. The current build ran within **2.5% of upstream throughput** across small and mixed files. [HTTP server case study](benchmarks/http-server/README.md)
 
-A follow-up preloaded the document root into an immutable snapshot with a Squid byte trie. It cut direct lookup time on small-file paths by **22%** from the previous Squid hash index. At 32 clients, the Squid snapshot delivered **2.8–4.8% higher throughput** than cached SWS across two runs and trailed Rust using the same trie by **0.9–2.3%**. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
+A follow-up uses an immutable Squid byte trie and loads file bodies on first access. It cut peak RSS by **17–20%** on small files compared with the eager snapshot. Squid used **4–7% less CPU per request** than cached SWS across the recorded workloads. The Rust server using the same trie still led by **1.2–2.3%** on CPU in the nine-round repeat. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
 
 In a CLI case study, starting with a short read cut Squid's matching-filename CPU by **25%** and peak memory by **22%**. Squid used **1.0–2.1% more CPU** than Rust using the same read policy and **69–70% less CPU** than buffered stock ripgrep on that workload. Across all six workloads, the standard Squid scanner led both stock ripgrep modes on wall time in the latest run. Matched native Rust still leads on CPU. [Ripgrep case study](benchmarks/ripgrep/README.md)
 

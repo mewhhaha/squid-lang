@@ -1,21 +1,70 @@
 # Immutable asset lookup in Static Web Server
 
-The first experiment moved URL normalization into Squid and kept the filesystem work on the request path. This experiment builds a Squid catalog for an immutable document root. On a hit, a single guest invocation returns the file ID and the preloaded body goes straight through the upstream Rust response code. This skips per-request file lookup, canonicalization, metadata reads, and opening the file. Misses go through the upstream handler. [Original case study](README.md) · [Snapshot adapter](snapshot.rs)
+The first experiment moved URL normalization into Squid and kept the filesystem work on the request path. This experiment builds a Squid catalog for an immutable document root. On a hit, one guest invocation returns the file ID. The host reads and shares each file body on first access, then serves it through the upstream Rust response code. Later hits reuse the cached body and skip file lookup, canonicalization, metadata reads, and opening the file. Misses go through the upstream handler. [Original case study](README.md) · [Snapshot adapter](snapshot.rs)
 
 The guest decodes percent escapes and handles dot segments as it walks an
 immutable byte trie. Each completed segment advances the path to its next
 state. Empty and dot segments discard their tentative state. The trie
-stores its exact transitions in packed arrays and returns a file ID
-without building a normalized path. Catalogs that exceed the trie's
-16-bit state space use a four-lane SIMD hash table with exact byte
+stores its exact transitions in packed arrays. Each state is the offset of
+its transition row, so walking an edge skips a separate row lookup. The
+guest returns a file ID without building a normalized path. Catalogs whose
+row offsets exceed 16 bits use a four-lane SIMD hash table with exact byte
 comparisons. Only the path packet and file ID cross the guest boundary.
 Both snapshot builds reuse SWS's header, range, and conditional-response
 code and share each body through Rust's `Bytes`. [Trie lookup](trie.sq) ·
 [Catalog generator](snapshot.py) · [Large-catalog lookup](catalog.sq)
 
-The snapshot preloads 153 regular files, with about 1.63 MiB of content. A deployment regenerates the catalog when paths change and restarts to load new content. The warm-cache workloads below assume a read-only document root for each run.
+The recorded catalog covers 153 regular files and about 1.63 MiB of content. The warm-cache workloads assume a read-only document root for each run. A deployment regenerates the catalog when paths change and restarts to pick up new file contents.
 
 ## Results
+
+### Packed state offsets and on-demand file bodies
+
+The state-offset trie shrank the guest from **17,562 to 13,830 Wasm bytes**.
+Direct lookups with ordinary x64 AOT fell from 116 ns to **101–103 ns** on
+the recorded request paths. The released C emitter reached **91–92 ns**
+with the same layout. A C probe that reused input packets through typed
+hooks and used full link-time optimization reached **58–60 ns**. The
+roughly 43 ns saved over the x64 example would account for under 1% of
+measured server CPU per request at 32 clients.
+[Direct samples and artifact hashes](offset-catalog-results.json)
+
+In the seven-round comparison using the same snapshot executable and C
+guest, opening file bodies on first access cut paired peak RSS by
+**19.8%** at one client and **18.8%** at 32 clients on small files. The
+warm mixed workload touches the larger bodies and showed about **1%**
+lower peak RSS. The measured change is in server peak RSS, including
+warmup. [Paired server samples](offset-catalog-results.json)
+
+The nine-round repeat used the maintained x64 build and the same transition
+table and on-demand file bodies in the Rust trie. The table shows median
+paired changes for Squid. Higher throughput and lower values for the other
+three metrics favor Squid.
+
+| Workload | Reference | Throughput | p99 | CPU per request | Peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | Cached SWS | +4.7% | −5.6% | −6.6% | −1.6% |
+| Small, 32 clients | Cached SWS | +0.8% | −12.3% | −4.9% | −2.4% |
+| Mixed, 32 clients | Cached SWS | +0.6% | +4.9% | −6.6% | −3.8% |
+| Small, 1 client | Rust trie | −0.4% | −1.5% | +1.5% | +1.3% |
+| Small, 32 clients | Rust trie | −0.6% | −0.9% | +2.3% | +1.3% |
+| Mixed, 32 clients | Rust trie | −0.4% | +2.7% | +1.2% | +1.2% |
+
+Compared with the preceding eager x64 snapshot, the maintained build used
+**17–20% less peak RSS** on small files. The full stock comparison also
+measured uncached SWS, which kept lower peak RSS, and Ferron, which trailed
+Squid on all four metrics in both its file and cache modes. The full-LTO
+C probe raised mixed throughput by 5.4% and used 0.5% more CPU than the
+Rust trie. Its small-file CPU and throughput still trailed that control.
+[Full suite and repeat](offset-catalog-results.json)
+
+The current hash fallback and the Rust hash control decode escapes before
+accepting a path with a percent sign. The isolated check uses two files
+whose names differ after decoding and verifies each response against SWS.
+File IDs also matched an independent decoder for Unicode names, an empty
+catalog, and long keys. [Response witnesses](offset-catalog-results.json)
+
+### Previous eager snapshot
 
 The compact trie reduced direct lookup time from **150 to 117 ns** on
 small-file paths and from **134 to 119 ns** on mixed paths. Random misses
@@ -200,7 +249,7 @@ existing packet ABI. [Measurement code](run.py)
 HTTP rankings depend on the workload. TechEmpower Round 23 ranks `may-minihttp` first on its generated plaintext responses. Ferron's published comparison reports higher throughput on several of its static-file workloads and puts Static Web Server ahead for small plaintext files. This study measures both servers on the same files. [TechEmpower Round 23](https://www.techempower.com/benchmarks/?section=data-r23) · [Ferron static-file comparison](https://ferron.sh/blog/sws3-vs-ferron3)
 
 - **SWS** uses the same pinned upstream Static Web Server 2.44.0 source, Rust 1.99.0 and release profile throughout. The builds enable its experimental feature to share the upstream in-memory response implementation. **SWS cache** enables that feature's live file cache configured with 1,024 entries and a one-hour TTL and idle timeout.
-- **Rust snapshot** uses the same snapshot server binary and preloaded files as **Squid snapshot**. It resolves paths using a Rust `HashMap` with the upstream normalizer. This controls for the effect of preloading.
+- **Rust snapshot** uses the same snapshot server binary and file-body cache as **Squid snapshot**. It resolves paths using a Rust `HashMap` with the upstream normalizer. The Rust trie control instead walks the same packed transition table as Squid.
 - **Ferron** uses the official Ferron 3.0.0-rc.11 Linux x64 binary. The runner disables compression and tests the standard file handler and the warm HTTP response cache, with a one-hour cache lifetime. [Ferron release](https://github.com/ferronweb/ferron/releases/tag/3.0.0-rc.11) · [HTTP cache configuration](https://ferron.sh/docs/configuration/content/cache)
 
 ## Verification and reproduction

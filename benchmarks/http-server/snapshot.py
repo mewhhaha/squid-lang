@@ -2,6 +2,7 @@
 """Test an immutable Squid asset index against native Rust and static servers."""
 
 import argparse
+import hashlib
 from itertools import chain
 import json
 import os
@@ -10,7 +11,7 @@ import shutil
 import tarfile
 
 from prepare import BUILD_FLAGS, CARGO, HERE, REVISION, checkout, output, replace_once, run, sha256
-from run import cores, corpus, request, server, trial
+from run import Case, cores, corpus, request, server, trial
 
 FERRON_SHA256 = "8db96c57ae01e8e8a4a6fe36447953aedaedf8078753c46de6370fb228c5d90c"
 
@@ -28,9 +29,13 @@ def constant(name, kind, values):
 
 
 def compact_catalog(keys):
-    # State 0 is a miss. State 1 is the root. One word stores each transition's
-    # source and destination, so use the hash catalog if more states are needed.
+    # State 0 is a miss. Each other state is a unique offset in the transition
+    # table. The packed source offset distinguishes a missing edge from a
+    # transition belonging to another row.
+    max_offset = 65535
     symbols = sorted({byte for key in keys for byte in key})
+    if len(symbols) > 255:
+        return None
     classes = [0] * 256
     for symbol, byte in enumerate(symbols, 1):
         classes[byte] = symbol
@@ -41,7 +46,7 @@ def compact_catalog(keys):
         for byte in key:
             symbol = classes[byte]
             if symbol not in edges[state]:
-                if len(edges) == 65536:
+                if len(edges) > max_offset:
                     return None
                 edges[state][symbol] = len(edges)
                 edges.append({})
@@ -49,30 +54,43 @@ def compact_catalog(keys):
             state = edges[state][symbol]
         assets[state] = asset
 
-    # Give each state a base offset. Rows share slots where their symbols do
-    # not overlap. The source stored at each slot distinguishes missing edges.
-    bases = [0] * len(edges)
-    transitions = [0] * len(symbols)
-    first_free = 1
-    for state, children in sorted(enumerate(edges), key=lambda row: -len(row[1])):
-        if not children:
-            break
-        base = max(first_free - min(children), 0)
-        while any(base + symbol < len(transitions) and transitions[base + symbol]
-                  for symbol in children):
-            base += 1
-        bases[state] = base
-        transitions.extend([0] * (base + max(children) + 1 - len(transitions)))
+    offsets = [0] * len(edges)
+    occupied_rows = {0}
+    occupied_slots = {}
+    first_row = 1
+    first_slot = 0
+    for state in sorted(range(1, len(edges)), key=lambda index: -len(edges[index])):
+        children = edges[state]
+        offset = max(first_row, first_slot - min(children, default=first_slot))
+        while offset <= max_offset and (
+            offset in occupied_rows or any(offset + symbol in occupied_slots for symbol in children)
+        ):
+            offset += 1
+        if offset > max_offset:
+            return None
+        occupied_rows.add(offset)
+        offsets[state] = offset
+        while first_row in occupied_rows:
+            first_row += 1
         for symbol, child in children.items():
-            transitions[base + symbol] = (state << 16) | child
-        while first_free < len(transitions) and transitions[first_free]:
-            first_free += 1
+            occupied_slots[offset + symbol] = (offset, child)
+        while first_slot in occupied_slots:
+            first_slot += 1
+
+    last_row = max(occupied_rows)
+    asset_ids = [0] * (last_row + 1)
+    for offset, asset in zip(offsets, assets, strict=True):
+        asset_ids[offset] = asset
+    # Padding makes a lookup valid for every symbol, even at the last row.
+    transitions = [0] * (last_row + len(symbols) + 1)
+    for slot, (parent, child) in occupied_slots.items():
+        transitions[slot] = (parent << 16) | offsets[child]
 
     return ('import {hex_digit, is_dot_segment} from "./path"\n'
             + constant("trie_alphabet", "U8", classes)
-            + constant("trie_asset", "U32", assets)
-            + constant("trie_base", "U32", bases)
+            + constant("trie_asset", "U32", asset_ids)
             + constant("trie_next", "U32", transitions)
+            + f"const trie_root: U32 = {offsets[1]}\n"
             + (HERE / "trie.sq").read_text())
 
 
@@ -93,6 +111,7 @@ def hash_catalog(keys):
         ids[slot] = asset
         offsets.append(offsets[-1] + len(key))
     return ('import * as simd from "std/simd"\n'
+            'import * as bytes from "std/bytes"\n'
             'import {normalize_path} from "./path"\n'
             + f"const asset_bucket_mask: U32 = {mask}\n"
             + constant("asset_hashes", "U32", hashes)
@@ -102,7 +121,7 @@ def hash_catalog(keys):
             + (HERE / "catalog.sq").read_text())
 
 
-def catalog(root, out, toolchain, compiler=None):
+def catalog(root, out, toolchain, compiler=None, *, force_hash=False):
     keys = []
     for path in root.rglob("*"):
         if not path.is_file() or path.is_symlink():
@@ -120,7 +139,8 @@ def catalog(root, out, toolchain, compiler=None):
 
     shutil.copyfile(HERE / "path.sq", out / "path.sq")
     generated = out / "snapshot.sq"
-    generated.write_text(compact_catalog(keys) or hash_catalog(keys))
+    source = None if force_hash else compact_catalog(keys)
+    generated.write_text(source or hash_catalog(keys))
     wasm = out / "snapshot.wasm"
     module = out / "snapshot.so"
     env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}
@@ -197,6 +217,44 @@ def validation(out, variants, root, cpus, workloads):
         print(f"{name}: validated HTTP responses", flush=True)
 
 
+def verify_percent_paths(out, reference, snapshot, args):
+    root = out / "percent-paths" / "docroot"
+    root.mkdir(parents=True, exist_ok=True)
+    for name, body in (
+        ("index.html", b"index"),
+        ("aA.bin", b"decoded"),
+        ("a%41.bin", b"literal"),
+        ("a%4Z.bin", b"invalid escape"),
+    ):
+        path = root / name
+        path.write_bytes(body)
+        os.utime(path, (1660000000, 1660000000))
+    cases = (
+        Case("/aA.bin", b"decoded"),
+        Case("/a%41.bin", b"decoded"),
+        Case("/a%2541.bin", b"literal"),
+        Case("/a%4Z.bin", b"invalid escape"),
+    )
+    variants = {"sws": (reference, None, {})}
+    for variant, force_hash in (("trie", False), ("hash", True)):
+        target = root.parent / variant
+        target.mkdir(exist_ok=True)
+        if not args.skip_build:
+            catalog(root, target, args.toolchain.resolve(), args.compiler, force_hash=force_hash)
+        manifest = target / "assets.txt"
+        variants[f"squid-{variant}"] = (snapshot, target / "snapshot.so", {"manifest": manifest})
+    variants["rust-hash"] = (snapshot, None, {"manifest": root.parent / "hash" / "assets.txt"})
+    expected = None
+    for name, (binary, module, options) in variants.items():
+        with server(binary, module, root, args.server_cpus, root.parent / f"{name}.log", **options) as (_, port):
+            actual = [request(port, case) for case in cases]
+        if expected is None:
+            expected = actual
+        elif actual != expected:
+            raise ValueError(f"{name} returned different responses for percent-escaped filenames")
+    return {"responses": len(cases), "sha256": hashlib.sha256(json.dumps(expected).encode()).hexdigest()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
@@ -242,9 +300,11 @@ def main():
         "ferron-cache": (ferron, None, {"ferron": "cache"}),
     }
     validation(out, variants, root, args.server_cpus, workloads)
+    percent_paths = verify_percent_paths(out, reference, snapshot, args)
     result = dict(revision=REVISION, server_cpus=args.server_cpus, client_cpus=args.client_cpus,
                   kernel=output("uname", "-sr"), ferron_release="3.0.0-rc.11",
                   ferron_archive_sha256=FERRON_SHA256, assets=len(manifest.read_text().splitlines()),
+                  percent_path_witness=percent_paths,
                   sha256={path.name: sha256(path) for path in [reference, snapshot, wasm, module,
                           manifest, ferron, out / "http-load"]}, trials=[])
     names = list(variants)

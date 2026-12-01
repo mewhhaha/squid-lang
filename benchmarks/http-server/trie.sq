@@ -1,18 +1,14 @@
 // Walk the immutable catalog as the path is decoded. Commit a segment only
 // after reaching its end, so empty and dot segments can discard their state.
 func transition (state: U32) -> (byte: U8): U32 =>
-  let symbol = trie_alphabet[byte.to_u32].to_u32
-  let offset = trie_base[state] + symbol
-  if offset >= trie_next.length:
-    return 0
-  let edge = trie_next[offset]
+  let edge = trie_next[state + trie_alphabet[byte.to_u32].to_u32]
   return if edge >> 16 == state then edge & 65535 else 0
 
 func lookup (path: #[U8]): U32 =>
   let length = path.length
   let cursor: U32 = 0
-  let prefix: U32 = 1
-  let state: U32 = 1
+  let prefix = trie_root
+  let state = trie_root
   let kept = false
   let segment: U32 = 0
   let dots: U32 = 0
