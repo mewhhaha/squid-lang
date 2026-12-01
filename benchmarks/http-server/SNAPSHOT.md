@@ -153,6 +153,25 @@ reads, pipelining, HTTP/1.0, connection close, client reset, and long
 headers. On SIGTERM, the C borrowed server drained the exact 8 MiB body
 and exited successfully. [Response and trap witnesses](borrowed-path-results.json)
 
+A follow-up ran the original packet guest and matched Rust trie on
+both server binaries. With the earlier profile, the rebuilt host used
+**6.3% more mixed CPU** with the same guest and **5.3% more** with
+the Rust trie. Fresh profiling used the original separate 130-file
+training corpus and covered both guest inputs and both Rust catalogs.
+It cut the rebuilt host's machine code by **5.1%** and recovered
+**4.9–5.3% CPU** when running the original guest on that host.
+
+With the fresh profile and borrowed C guest, mixed throughput rose
+**6.0%** and p99 fell **8.8–10.7%** against the original profiled
+Squid build in two seven-round repeats. The new build still used
+**1.6–1.9% more CPU** than the original profiled Rust trie. Its p99
+was **7.7% lower to 4.8% higher** than uncached SWS. Against the
+copied C guest on the same fresh host, borrowing changed CPU by
+**−1.4% to +1.4%**. The mixed follow-up confirms that stale host
+profiling accounted for much of the CPU regression. The borrowed
+entry still needs broader compiler and ABI work before adoption.
+[Matched host controls and fresh-profile repeats](borrowed-path-results.json)
+
 Reusing typed packet calls has a smaller implementation scope because
 it can work within ABI 8. Prior direct probes saved about 36 ns, which
 is estimated at under 1% of concurrent server CPU, and the full-server
