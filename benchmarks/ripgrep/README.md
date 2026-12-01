@@ -442,8 +442,8 @@ literal is 14 bytes and starts 8–14 bytes from the line boundary, which
 puts every matching line outside the one-vector predictor. Changing the
 mask operations in the maintained x64 scanner produced mixed results
 across the six workloads. All six scored outputs, ten standard edge
-checks, and an independent
-147-file count and filename suite matched. The independent suite covers
+checks, and an independent 147-file count and filename suite matched.
+The independent suite covers
 every cache-line residue, overlapping file windows, and the 64 KiB
 batch cutoff. [Paired samples, profiles, and reproducers](file-batch-results.json)
 
@@ -458,6 +458,35 @@ profile puts guest creation and packet reservation at about **0.24 ms**.
 The remaining CPU gap also includes scanning and page handling, so the
 view alone has no measured path to parity. ABI 8 still reports
 `entry_type` for the borrowed entry. [Stage profile](resident-file-windows.json) · [Diagnostic](file-batch-results.json)
+
+### One bounds check for adjacent vector loads
+
+Separating candidate discovery from literal confirmation lets Squid
+prove the four array loads in the rare-byte scan together. The Wtime C
+backend can then check each pair of consecutive loads against linear
+memory once. The combined interval uses the existing memory hardening
+and applies when the module's maximum memory is below 4 GiB. Clang
+lowered the mask loop to two 256-bit byte comparisons.
+[Wtime change](https://github.com/mewhhaha/wtime/commit/32aad03)
+
+With identical Wasm and the same retiring 2 MiB windows, the backend
+change saved **2.4–3.5% paired CPU** on sparse logs across a 17-round
+full-suite run and a 23-round log repeat. Together with the scanner
+change, it saved **6.1–8.2% CPU** against the earlier mapped C scanner.
+It used **8.2–18.9% less CPU** than mapped ripgrep. Against Rust with
+the same window size and page retirement, it used **0.4% less to 5.9%
+more CPU**. Prefaulted Rust still used less CPU on both log workloads.
+The Squid prototype used about **10 MiB peak RSS** on both.
+
+Sampling copied packets to choose the same scanner lowered sparse-log
+CPU and raised CPU on the source counts. The paired backend comparison
+also ran all six profiles with the maintained scanner, whose native
+instructions were byte-identical across the two C generators. The full
+native gate, ten standard edge checks, and an independent 163-file count
+and filename suite passed. The extra files exercise nonzero candidate
+masks that contain no actual match. Concurrent build jobs affected
+wall times during parts of the full-suite run.
+[Paired samples, boundary checks, and source patches](vector-load-results.json)
 
 ## The scanner
 
