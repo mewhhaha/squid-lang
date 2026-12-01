@@ -18,6 +18,36 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Snapshot dispatch before filesystem lookup
+
+Two prototypes served snapshot hits before constructing the async
+filesystem handler or collecting the configured directory index names.
+Misses still invoked the same handler. One prototype awaited the miss
+future directly and the other allocated it on the heap. The guest Wasm,
+catalog, response construction, and load driver were identical.
+
+Over nine and eleven rounds on different core sets, direct dispatch used
+**0.3–1.5% less paired CPU per request** than the same host with the
+snapshot inside the filesystem handler. Small-file p99 with one client
+rose **6.5–15.2%**. The boxed fallback reduced one-client CPU by
+**1.8–2.5%**, while small-file p99 at 32 clients rose **4.7–6.0%** and
+mixed traffic used up to **3.5% more CPU**. Both prototypes still used
+more CPU than their matched Rust trie. Other local builds overlapped
+part of the second repeat and coincided with more throughput and latency
+variation. Both prototypes passed the 283 response comparisons and 54
+range and conditional checks. The maintained handler remains in use.
+[Paired samples, witnesses and prototypes](early-dispatch-results.json)
+
+Deferring index-name collection is a small host change. The direct
+dispatch measurements put its combined benefit with the earlier
+snapshot check below 1.6% CPU. A larger change would integrate
+immutable responses with the host's HTTP writer so it can reuse stable
+header bytes across requests and still apply range, date, and middleware
+rules. That would touch the response and protocol layers. The earlier
+metadata experiment measured a 60 ns construction saving and higher
+resident code, so a writer-level design needs an end-to-end memory and
+latency check before adoption.
+
 ### Preformatted response metadata experiment
 
 The candidate formatted `Content-Length` and `Last-Modified` when it first
