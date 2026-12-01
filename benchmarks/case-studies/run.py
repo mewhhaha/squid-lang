@@ -158,9 +158,16 @@ def build(args):
     link_c_guest(aot, replay_wasm, modules / "replay-native", ("-march=x86-64-v3",),
                  (HERE / "replay_native.c",),
                  (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"))
+    run("clang", "-O3", HERE / "byte_stream_native.c", "-ldl", "-o", modules / "byte-stream-native")
     timer = args.work / "measure_proc"
     run("clang", "-O2", HERE.parent / "goose-suite/measure_proc.c", "-o", timer)
     return cargo / "release/squid-case-studies", modules, timer
+
+
+def csv_command(binary, modules, arm, output, source):
+    if arm == "squid":
+        return [modules / "byte-stream-native", modules / "csv311.so", "stream_counts", output, source]
+    return [binary.with_name("csv-rust"), arm, output, source]
 
 
 def signature(output, study, arm):
@@ -185,8 +192,10 @@ def sample(args, binary, modules, timer, study, inputs, arm, where):
                    "--pack-path", inputs[0], output]
     elif study == "replay":
         command = [modules / "replay-native", arm, output, *inputs]
+    elif study == "csv":
+        command = csv_command(binary, modules, arm, output, inputs[0])
     else:
-        module = modules / f"{'csv311' if study == 'csv' else study}.so" if arm == "squid" else "-"
+        module = modules / f"{study}.so" if arm == "squid" else "-"
         command = [binary, study, arm, module, output, *inputs]
     metrics = where / "metrics.txt"
     measured = run(timer, metrics, *command, text=True, stdout=subprocess.PIPE,
@@ -212,8 +221,8 @@ def verify_boundaries(args, binary, modules):
         expected = b'borough,complaint_type,requests\nQUEENS,"Noise, ""late""\nnight",2\n'
         def verify_csv(source, expected):
             output = work / "output.csv"
-            for arm, module in (("squid", modules / "csv311.so"), ("rust", "-"), ("rust-stream", "-")):
-                run(binary, "csv", arm, module, output, source)
+            for arm in ("squid", "rust", "rust-stream"):
+                run(*csv_command(binary, modules, arm, output, source))
                 if output.read_bytes() != expected:
                     raise ValueError(f"{arm} CSV witness differs for {source.name}")
 
@@ -247,8 +256,8 @@ def verify_boundaries(args, binary, modules):
             + b'NYPD,BRONX,Traffic\n' * 3
         )
         rejected_csv = work / "rejected.csv"
-        for arm, module in (("squid", modules / "csv311.so"), ("rust-stream", "-")):
-            failure = subprocess.run([binary, "csv", arm, module, rejected_csv, extra_csv], capture_output=True)
+        for arm in ("squid", "rust-stream"):
+            failure = subprocess.run(csv_command(binary, modules, arm, rejected_csv, extra_csv), capture_output=True)
             if failure.returncode == 0 or rejected_csv.exists():
                 raise ValueError(f"{arm} accepted a CSV row with an extra field")
 
@@ -503,6 +512,11 @@ def main():
         "git_version": capture("git", "--version"),
         "gitoxide_version": capture(args.gix, "--version"),
         "guest_modules": {p.stem: sha(p) for p in sorted(modules.glob("*.wasm"))},
+        "csv_native": {
+            "library_sha256": sha(modules / "csv311.so"),
+            "runner_sha256": sha(modules / "byte-stream-native"),
+            "rust_runner_sha256": sha(binary.with_name("csv-rust")),
+        },
         "pack_native": {
             "library_sha256": sha(modules / "pack.so"),
             "clang_version": capture("clang", "--version").splitlines()[0],

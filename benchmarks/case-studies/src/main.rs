@@ -1,5 +1,4 @@
 mod aot;
-mod csv311;
 mod pack;
 mod thumbnails;
 
@@ -33,19 +32,11 @@ fn seeds(guest: &mut Guest, output: &Path, inputs: &[&Path]) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [study, engine, module, output, inputs @ ..] = args.as_slice() else {
-        bail!("usage: squid-case-studies STUDY squid|rust|rust-stream MODULE|- OUTPUT INPUT...");
+        bail!("usage: squid-case-studies STUDY squid|rust MODULE|- OUTPUT INPUT...");
     };
     let module = Path::new(module);
     let output = Path::new(output);
     let inputs: Vec<_> = inputs.iter().map(Path::new).collect();
-    if study == "csv" {
-        return match engine.to_str() {
-            Some("squid") => csv311::run(Some(module), output, &inputs, false),
-            Some("rust") => csv311::run(None, output, &inputs, false),
-            Some("rust-stream") => csv311::run(None, output, &inputs, true),
-            _ => bail!("expected squid, rust or rust-stream"),
-        };
-    }
     let mut guest = match engine.to_str() {
         Some("squid") => Some(Guest::load(module)?),
         Some("rust") => None,

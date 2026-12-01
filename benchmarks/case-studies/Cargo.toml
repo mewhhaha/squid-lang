@@ -8,6 +8,10 @@ publish = false
 path = "src/replay.rs"
 crate-type = ["staticlib"]
 
+[[bin]]
+name = "csv-rust"
+path = "src/csv_native.rs"
+
 [dependencies]
 anyhow = "=1.0.105"
 bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }

@@ -4,7 +4,7 @@ Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy 
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#simd-row-scanning), [replay](#streaming-checkpoints-through-a-reusable-buffer), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#streaming-checkpoints-through-a-reusable-buffer), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -78,7 +78,7 @@ grows the window if one record fills it. The grouping dictionary lives in
 Squid across reads. The suite checks quoted newlines, doubled quotes, a CRLF
 split at the window boundary, a record larger than the window, and a final
 record without a newline. A named-pipe run matched the same file output.
-[Squid parser](csv311.sq) · [Native adapter](src/aot.rs)
+[Squid parser](csv311.sq) · [Native stream adapter](byte_stream_native.c)
 
 The first prototype still retained roughly a file's worth of copied callback
 replies on the guest data stack. The compiler now applies its existing
@@ -146,6 +146,43 @@ candidate, a **38%** reduction compared with streaming Rust in the shared
 runner. This prototype also matched the generated outputs. The published CSV
 comparison uses the shared runner and released Wtime.
 [Wtime stack change](https://github.com/mewhhaha/wtime/commit/030f60dc3597a9cbd8fda6152a799f5a63a75485) · [Residency and launcher measurements](csv-short-records.json)
+
+### Complete CSV report in Squid
+
+The guest now sorts, quotes, and writes the counts as a complete CSV report.
+A small native launcher reads the input through the existing bounded
+window and writes the returned bytes after the invocation succeeds. The Rust
+references also use a dedicated CSV executable with the same parser and
+grouping as before. [Squid source](csv311.sq) · [Native launcher](byte_stream_native.c)
+
+| Rows | Metric | Previous Squid | Squid | Dedicated streaming Rust | Stock qsv |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 20,000 | Wall | 1.42 ms | **1.19 ms** | 1.58 ms | 18.07 ms |
+| 20,000 | CPU | 1.36 ms | **1.12 ms** | 1.51 ms | 17.54 ms |
+| 20,000 | Peak RSS | 5.06 MiB | **1.92 MiB** | 2.59 MiB | 69.84 MiB |
+| 200,000 | Wall | 8.13 ms | **7.93 ms** | 11.37 ms | 40.81 ms |
+| 200,000 | CPU | 8.00 ms | **7.81 ms** | 11.26 ms | 40.35 ms |
+| 200,000 | Peak RSS | 5.06 MiB | **1.92 MiB** | 2.59 MiB | 86.51 MiB |
+
+Two cores ran 67 paired rounds per workload. The table shows medians
+from CPU 7. Across both cores, Squid used **26% less peak RSS** and
+**26% less CPU** than dedicated streaming Rust on the smaller file. On
+the larger file it used **26% less peak RSS** and **30–31% less CPU**.
+Squid also led both Rust arms and qsv on paired wall time. All six suite
+outputs matched their recorded hashes. The CSV output also matched
+streaming Rust on 64 generated inputs and a 12,000-group file read from
+disk and through a pipe. [Samples and witnesses](csv-native-report.json)
+
+The launcher requests base pages on Linux before creating the released
+x64 Wtime guest. The process-level setting keeps the short-lived guest
+stack from making an entire huge page resident. Giving dedicated Rust
+the same page policy left the paired RSS advantage at **26%** on both
+files. Narrowing the policy to Wtime's stack mapping would preserve
+huge-page eligibility for other guest mappings. The mapping-specific
+Wtime candidate and a launcher with released Wtime both measured
+**1.92 MiB** in the prototype comparison. C lowering with size optimization
+still used more CPU than streaming Rust on the small file.
+[Runtime and code-generation probes](csv-native-report.json)
 
 ## Deterministic game-state replay
 
@@ -273,6 +310,26 @@ Reusing the checkpoint buffer also helped the guarded x64 prototype.
 On the second core, it cut CPU from 0.597 ms to 0.547 ms for 118 entities
 and from 2.607 ms to 2.397 ms for 3,776. That path needs native callback
 binding in the case-study host. [Guarded x64 prototype](replay-streaming-profile.json)
+
+### Replay recheck
+
+The current same-executable comparison ran 151 paired rounds on the
+118-entity tape and 37 on the 3,776-entity tape. Small-tape CPU medians
+were **0.486 ms** for Squid and **0.488 ms** for streaming Bevy.
+Large-tape medians were **1.472 ms** and **3.069 ms**, respectively.
+Both replay outputs matched the recorded checkpoints.
+[Paired recheck](replay-final-recheck.json)
+
+Bulk initialization shortened the measured replay phase on both tapes
+without a repeatable end-to-end gain. Indexed checkpoint writes, loop
+fusion, and Wasm size optimization raised large-tape CPU. Explicit SIMD
+movement stayed near the original on the small tape and offered no
+repeatable gain across both sizes. The small tape measured **81 µs**
+inside the replay phase, including tape parsing and excluding checkpoint
+writes. The complete process used **486 µs** CPU. A mapping or launcher
+change can target startup cost directly. Its benefit needs a cold-process
+comparison because the current score starts a fresh process for every tape.
+[Source and lowering probes](replay-final-recheck.json)
 
 ## Batch thumbnails
 

@@ -1,3 +1,5 @@
+import * as sort from "std/sort"
+import * as text from "std/text"
 import * as simd from "std/simd"
 import * as bytes from "std/bytes"
 import * as map from "std/map"
@@ -203,9 +205,51 @@ func count_escaped_key (input: #[U8]) -> (borough: Field) -> (complaint: Field) 
   let (keys, groups, heads) = count_key scratch {first: 0, split, next: split, end: scratch.length} keys groups heads
   return (scratch, keys, groups, heads)
 
-func word (value: U32) -> (out: own #[U8]) =>
-  for shift in 0 .. 4:
-    @storage.push out (value >> (shift * 8)).to_u8
+func compare_field (keys: #[U8]) -> (a: U32) -> (a_end: U32) -> (b: U32) -> (b_end: U32): I32 =>
+  let length = if a_end - a < b_end - b then a_end - a else b_end - b
+  for i in 0 .. length:
+    let left = keys[a + i].to_i32
+    let right = keys[b + i].to_i32
+    if left != right:
+      return left - right
+  return if a_end - a < b_end - b then -1 else if a_end - a > b_end - b then 1 else 0
+
+func compare_group (keys: #[U8]) -> (a: Group) -> (b: Group): I32 =>
+  let borough = compare_field keys a.start a.split b.start b.split
+  if borough != 0:
+    return borough
+  return compare_field keys a.split a.end b.split b.end
+
+func write_field (keys: #[U8]) -> (start: U32) -> (end: U32) -> (out: own #[U8]): #[U8] =>
+  let quoted = false
+  for i in start .. end:
+    let byte = keys[i]
+    if byte == 44 or byte == 34 or byte == 10 or byte == 13:
+      quoted := true
+      break
+  if not quoted:
+    return Array.extend_view out (&keys[start..end])
+  @storage.push out 34u8
+  for i in start .. end:
+    let byte = keys[i]
+    if byte == 34:
+      @storage.push out byte
+    @storage.push out byte
+  @storage.push out 34u8
+  return out
+
+func publish (keys: #[U8]) -> (groups: own #[Group]): #[U8] =>
+  let compare = func (a: Group) -> (b: Group): I32 => compare_group keys a b
+  let ordered = sort.sort_by compare groups
+  let out = bytes.from_text "borough,complaint_type,requests\n"
+  for group in ordered:
+    out := write_field keys group.start group.split self
+    @storage.push out 44u8
+    out := write_field keys group.split group.end self
+    @storage.push out 44u8
+    let count = bytes.from_text (text.format group.count)
+    out := Array.extend_view self (&count[0..count.length])
+    @storage.push out 10u8
   return out
 
 func check_header (input: #[U8]) -> (row: Row): Unit =>
@@ -217,8 +261,7 @@ func check_header (input: #[U8]) -> (row: Row): Unit =>
   return ()
 
 // A read discards consumed bytes and fills the window after any unfinished record.
-// The reply starts with an EOF flag. The result contains one length-prefixed key
-// pair and count per occupied group.
+// The reply starts with an EOF flag. The result is the sorted CSV report.
 io stream_counts (read: U32 -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
   let heads = map.u32_with_capacity 256
   let keys: #[U8] = #[]
@@ -261,10 +304,4 @@ io stream_counts (read: U32 -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
       break
   if not saw_header:
     return panic "expected CSV header"
-  let out: #[U8] = @storage.with_capacity (keys.length + 12 * groups.length)
-  for group in groups:
-    out := word (group.split - group.start) self
-    out := word (group.end - group.split) self
-    out := word group.count self
-    out := Array.extend_view self (&keys[group.start..group.end])
-  return out
+  return publish keys groups

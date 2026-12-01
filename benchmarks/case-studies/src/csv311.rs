@@ -1,5 +1,4 @@
-use crate::aot::with_byte_stream;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
@@ -44,43 +43,11 @@ fn rust(input: impl Read) -> Result<Groups> {
         .collect())
 }
 
-fn decode_groups(mut records: &[u8]) -> Result<Groups> {
-    let mut groups = Groups::new();
-    while !records.is_empty() {
-        let read = |at| -> Result<u32> {
-            Ok(u32::from_le_bytes(
-                records
-                    .get(at..at + 4)
-                    .context("short group header")?
-                    .try_into()?,
-            ))
-        };
-        let borough = read(0)? as usize;
-        let kind = read(4)? as usize;
-        let count = u64::from(read(8)?);
-        let end = 12 + borough + kind;
-        let keys = records.get(12..end).context("short group keys")?;
-        ensure!(
-            groups
-                .insert((keys[..borough].to_vec(), keys[borough..].to_vec()), count)
-                .is_none(),
-            "duplicate group"
-        );
-        records = &records[end..];
-    }
-    Ok(groups)
-}
-
-pub fn run(module: Option<&Path>, output: &Path, inputs: &[&Path], stream: bool) -> Result<()> {
-    let [input] = inputs else {
-        anyhow::bail!("CSV study expects one input file")
-    };
-    let groups = match module {
-        Some(module) => {
-            with_byte_stream(module, "stream_counts", File::open(input)?, decode_groups)?
-        }
-        None if stream => rust(File::open(input)?)?,
-        None => rust(fs::read(input)?.as_slice())?,
+pub fn run(output: &Path, input: &Path, stream: bool) -> Result<()> {
+    let groups = if stream {
+        rust(File::open(input)?)?
+    } else {
+        rust(fs::read(input)?.as_slice())?
     };
     let mut writer = csv::Writer::from_path(output)?;
     writer.write_record(["borough", "complaint_type", "requests"])?;
