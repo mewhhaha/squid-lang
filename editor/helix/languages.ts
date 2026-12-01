@@ -2,10 +2,14 @@ import { isAbsolute, join } from "node:path";
 
 export function installSquidLanguage(
   existing: string,
-  options: { readonly repository: string; readonly definition: string },
+  options: {
+    readonly repository: string;
+    readonly executable: string;
+    readonly definition: string;
+  },
 ): string {
-  if (!isAbsolute(options.repository)) {
-    throw new Error("Helix requires an absolute repository path.");
+  if (!isAbsolute(options.repository) || !isAbsolute(options.executable)) {
+    throw new Error("Helix requires absolute repository and executable paths.");
   }
   const openingMarkers = [
     ...existing.matchAll(/^# >>> squid \(managed by (.+)\) >>>\r?$/gm),
@@ -47,24 +51,10 @@ export function installSquidLanguage(
   const newline = existing.includes("\r\n") ? "\r\n" : "\n";
   const block = [
     `# >>> squid (managed by ${options.repository}) >>>`,
-    "[language-server.squid]",
-    'command = "deno"',
-    `args = ${
-      JSON.stringify([
-        "run",
-        "--allow-read",
-        "--allow-run",
-        join(options.repository, "host", "lsp.ts"),
-        "--compiler",
-        join(options.repository, "compiler-goose", "build", "squidc-goose"),
-        "--prelude",
-        join(options.repository, "std", "prelude.sq"),
-        "--std-root",
-        join(options.repository, "std"),
-      ])
-    }`,
-    "",
-    options.definition.trimEnd(),
+    options.definition.trimEnd().replace(
+      /^command = "squid"$/m,
+      () => `command = ${JSON.stringify(options.executable)}`,
+    ),
     "",
     "[[grammar]]",
     'name = "squid"',

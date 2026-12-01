@@ -33,6 +33,24 @@ const helixDirectory = join(configDirectory, "helix");
 const languagesPath = join(helixDirectory, "languages.toml");
 const libraryName = `squid.${extension}`;
 const builtLibrary = join(grammarDirectory, libraryName);
+const executableSuffix = Deno.build.os === "windows" ? ".exe" : "";
+const executable = join(
+  repository,
+  "tools",
+  "squid-cli",
+  "target",
+  "release",
+  `squid${executableSuffix}`,
+);
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await Deno.stat(path)).isFile;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return false;
+    throw error;
+  }
+}
 
 let existingLanguages = "";
 try {
@@ -42,8 +60,25 @@ try {
 }
 let installedLanguages = existingLanguages;
 if (!highlightingOnly) {
+  if (!(await isFile(executable))) {
+    throw new Error(
+      "Build the native CLI from tools/squid-cli with cargo build --release --locked.",
+    );
+  }
+  const compilerDirectory = join(repository, "compiler-goose", "build");
+  if (
+    !(await isFile(
+      join(compilerDirectory, `squidc-goose${executableSuffix}`),
+    )) &&
+    !(await isFile(
+      join(compilerDirectory, `squidc-goose-dev${executableSuffix}`),
+    ))
+  ) {
+    throw new Error("Build the compiler with deno task build:compiler.");
+  }
   installedLanguages = installSquidLanguage(existingLanguages, {
     repository,
+    executable,
     definition: await Deno.readTextFile(
       new URL("./languages.toml", import.meta.url),
     ),
@@ -92,16 +127,6 @@ if (!highlightingOnly) {
       relativePath: join("runtime", "queries", "squid", name),
       contents: undefined,
     });
-  }
-  // Retire the separate runtime installed by the initial project-local setup.
-  for (
-    const relativePath of [
-      join("runtime", "grammars", `squid.${extension}`),
-      join("runtime", "queries", "squid", "highlights.scm"),
-      join("runtime", "queries", "squid", "rainbows.scm"),
-    ]
-  ) {
-    replacements.push({ relativePath, contents: undefined });
   }
   replacements.push({
     relativePath: "languages.toml",
@@ -180,11 +205,7 @@ const required = [
   "Rainbow queries: ✓",
 ];
 if (!highlightingOnly) {
-  required.push(
-    "Configured language servers:",
-    "deno",
-    "Configured formatter: None",
-  );
+  required.push(`✓ squid: ${executable}`);
 }
 if (!health.success || required.some((line) => !report.includes(line))) {
   throw new Error(
@@ -198,6 +219,6 @@ if (highlightingOnly) {
   console.log("Restart Helix to load the updated Squid highlighting.");
 } else {
   console.log(
-    "Restart Helix to use Squid completion. In insert mode, Ctrl-x requests suggestions.",
+    "Restart Helix to use Squid diagnostics, completion (Ctrl-x in insert mode), and formatting (:format).",
   );
 }

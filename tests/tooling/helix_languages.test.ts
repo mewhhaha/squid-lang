@@ -4,10 +4,15 @@ import { installSquidLanguage } from "../../editor/helix/languages.ts";
 const definition = await Deno.readTextFile(
   new URL("../../editor/helix/languages.toml", import.meta.url),
 );
-const options = { repository: "/projects/squid-lang", definition };
+const options = {
+  repository: "/projects/squid-lang",
+  executable: "/projects/squid-lang/tools/squid-cli/target/release/squid",
+  definition,
+};
 const legacy = `# >>> squid (managed by /projects/squid) >>>
 [language-server.squid]
-command = "legacy-lsp"
+command = "deno"
+args = ["run", "/projects/squid/host/lsp.ts"]
 
 [[language]]
 name = "squid"
@@ -20,19 +25,15 @@ source = { path = "/projects/squid/tree-sitter-squid" }
 # <<< squid (managed by /projects/squid) <<<
 `;
 
-Deno.test("registers the public squid language and completion server with absolute paths", () => {
+Deno.test("registers the native Squid language server with an absolute path", () => {
   const installed = installSquidLanguage("", options);
   ok(installed.includes('language-id = "squid"'));
   ok(installed.includes('file-types = ["sq"]'));
   ok(installed.includes('grammar = "squid"'));
   ok(installed.includes('language-servers = ["squid"]'));
-  ok(installed.includes("[language-server.squid]"));
-  ok(installed.includes('"/projects/squid-lang/host/lsp.ts"'));
-  ok(
-    installed.includes(
-      '"/projects/squid-lang/compiler-goose/build/squidc-goose"',
-    ),
-  );
+  equal(installed.match(/^\[language-server\.squid\]$/gm)?.length, 1);
+  ok(installed.includes(`command = "${options.executable}"`));
+  ok(installed.includes('args = ["lsp"]'));
   ok(installed.includes("auto-format = false"));
   ok(
     installed.includes(
@@ -46,7 +47,7 @@ Deno.test("replaces the legacy block and preserves neighboring settings exactly"
   const after = '\n[[language]]\nname = "bend2"\n';
   const installed = installSquidLanguage(before + legacy + after, options);
   equal(installed, before + installSquidLanguage("", options) + after);
-  ok(!installed.includes("legacy-lsp"));
+  ok(!installed.includes("host/lsp.ts"));
   ok(!installed.includes("auto-format = true"));
 });
 
