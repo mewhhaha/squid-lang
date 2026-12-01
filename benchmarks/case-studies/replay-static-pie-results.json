@@ -15,6 +15,10 @@
     "libc": "glibc 2.44",
     "kernel": "Linux 7.3.5-2-cachyos",
     "baseline_rust_archive": {
+      "sha256": "44494b36112afaeb4e9ce4041654ec8fb449464ccdc6a778a09935bd216fd41d",
+      "bytes": 9481092
+    },
+    "official_suite_rust_archive": {
       "sha256": "861b58220c48ed2ed9f1a49adeba2afc22c1281a27829bcd245a8a43f1549115",
       "bytes": 9481140
     },
