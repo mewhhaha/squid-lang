@@ -400,6 +400,8 @@ A Squid SIMD literal scanner that reuses its guest input packets led both stock 
 
 Using Wasm trailing-zero counts for byte masks cut dense-log CPU from **29.42 ms to 24.22 ms** in a paired repeat. Matched Rust took **21.94 ms**. In the follow-up wall-time suite, Squid led stock ripgrep on five workloads and trailed it on sparse logs. All six output hashes matched. [Trailing-zero follow-up](benchmarks/ripgrep/README.md#trailing-zero-follow-up)
 
+Proving inferred scanner calls are allocation-free cut sparse-log CPU by **4–5%** across two repeats. Squid still led stock ripgrep on five workloads by paired wall time. Matched Rust's mapped reader led both log workloads. [Allocation-free scan loops](benchmarks/ripgrep/README.md#allocation-free-scan-loops)
+
 ## CSV, game replay, thumbnails, and Git pack case studies
 
 Borrowing CSV keys and reading into the guest packet brought Squid to **1.62 ms** on 20,000 rows and **8.47 ms** on 200,000 rows. Matched Rust took **1.79 ms** and **12.33 ms**, and qsv took **17.54 ms** and **39.86 ms**. All three produced the same groups. [CSV follow-up](benchmarks/case-studies/README.md#csv-follow-up)

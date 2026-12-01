@@ -57,10 +57,49 @@ Matched native Rust led on all six. [Paired samples, compiler and module hashes]
 
 Separate probes combined the matching and newline loops or used a checked SIMD
 span comparison for each candidate. The fused loop used about 20% more CPU
-on sparse logs, and neither variant closed the dense gap. A larger opportunity
-is widening adjacent Wasm vector comparisons and bitmask extraction together
-in native lowering. That requires matching the actual load intervals and
-preserving out-of-bounds behavior.
+on sparse logs, and neither variant closed the dense gap.
+
+### Allocation-free scan loops
+
+The compiler now checks whether a borrowed helper that returns a scalar can
+allocate, using the concrete types at the call site for inferred parameters.
+It also recognizes associated calls that resolve to scalar primitives. The
+scanner calls the shared helper with inferred types. Its candidate loop can
+skip saving, resetting and merging allocation escape state on each iteration.
+Adding explicit scalar parameter types to the original source produced the
+same cleanup reduction.
+
+| Workload | Previous Squid wall | Current Squid wall | Fastest matched Rust wall | Fastest stock ripgrep wall |
+| --- | ---: | ---: | ---: | ---: |
+| Source, sparse count, 1 thread | 66.95 ms | 65.69 ms | **63.90 ms** | 73.44 ms |
+| Source, sparse count, 4 threads | 27.39 ms | 25.49 ms | **24.72 ms** | 29.89 ms |
+| Source, dense count | 32.88 ms | 32.23 ms | **29.98 ms** | 55.90 ms |
+| Source, matching filenames | 26.15 ms | 25.79 ms | **24.28 ms** | 46.54 ms |
+| Logs, sparse count | 7.49 ms | 7.25 ms | **6.18 ms** | 7.03 ms |
+| Logs, dense count | 10.45 ms | 10.96 ms | **8.26 ms** | 13.36 ms |
+
+Each sweep used 13 rotating rounds. The two sweeps put Squid ahead of both
+stock ripgrep modes on five workloads by paired wall time. Sparse-log CPU
+fell by 4–5% in both sweeps. Matched Rust's direct reader was the fastest
+control on source files, and its mapped reader was fastest on both logs.
+All six outputs and the ten differential edge cases matched. [Samples and artifact hashes](allocation-free-results.json)
+
+The hottest recorded sparse-log instructions combine the two 16-bit SIMD
+masks and form their load addresses. A native control that changed only
+candidate mask width from two 128-bit groups to one 256-bit group saved roughly
+2.8% paired CPU on sparse logs and 1.6% on dense logs. Native widening
+would also need to preserve the original load bounds and behavior on hosts
+without AVX2. Wider explicit Squid loops, a shifted view, a vector check before
+extracting the masks, and masked short-literal verification all left the matched
+Rust lead intact. [Instruction samples and source probes](allocation-free-results.json)
+
+The larger measured gap is to Rust's mapped reader. A Linux prototype mapped
+file pages privately into the guest's reserved transport memory, then restored
+anonymous backing after the call. Both log workloads ran slower than with the
+ordinary direct reader. Reading whole files into packets also lost to bounded
+packets. ABI 8 rejects `io` parameters of type `&[U8]`, so offering a scoped
+external mapping directly to an ordinary Squid function would require a host
+and compiler representation for that lifetime. [Transport probe](allocation-free-results.json) · [Borrowed entry reproducer](../case-studies/README.md#pack-boundary-profile)
 
 ## The scanner
 

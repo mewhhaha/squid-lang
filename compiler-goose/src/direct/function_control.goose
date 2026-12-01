@@ -7669,7 +7669,17 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
             return false;
         },
         scalar, associated, logical => {
-            if n.tag == squid_check_core::Tag.associated && n.op == squid_check_core::Op.none { return false; }
+            if n.tag == squid_check_core::Tag.associated && n.op == squid_check_core::Op.none {
+                let receiver, error = g.types.lower(m, m.typeOf(n.a), f.env);
+                if error != squid_direct_types::Error.none { g.dropFailure(); return false; }
+                let identity, identified = g.receiverIdentity(receiver);
+                if !identified { return false; }
+                let target, found = g.dispatchTarget(m, identity, n.c, squid_check_types::Operator.none);
+                if !found { return false; }
+                let operands: u32[2] = [n.a, n.b];
+                let count = if n.b == 0 { 1 } else { 2 };
+                if !scratchScalarCallee(g, m, squid_check_core::Call { target: target, arguments: operands[..count], .. }) { return false; }
+            }
             return bodyNoAlloc(g, f, m, n.a, left, call_depth) && bodyNoAlloc(g, f, m, n.b, left, call_depth);
         },
         call => {
@@ -7696,6 +7706,25 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                             } else if call.arguments.len > 0 && isCheckUnboxedSeq(g, f, m, m.typeOf(call.arguments[0])) &&
                                 isGenericSeqNoAllocWrapper(tm, tbody.root) {
                                 callee_ok = true;
+                            }
+                            // Instantiate a borrowed call returning a scalar
+                            // before checking its locals and loop carries.
+                            if !callee_ok && call.own == 0 {
+                                let callee, error = g.types.lower(m, call.callee_type, f.env);
+                                let result, result_error = g.types.lower(m, m.typeOf(id), f.env);
+                                if error == squid_direct_types::Error.none && result_error == squid_direct_types::Error.none && isScalarTag(tagOf(g, result)) {
+                                    var env = Env {};
+                                    g.types.match_(tm, tm.binding(tbody.binding).ty, callee, env);
+                                    let solved = g.solveObligationsPublic(tm, tbody.scheme.obligations, env);
+                                    if solved == squid_direct_types::Error.none {
+                                        let cf = Fn { unit: target.unit, env: env, .. };
+                                        callee_ok = bodyNoAlloc(g, cf, tm, tbody.root, left, call_depth + 1);
+                                    } else {
+                                        g.dropFailure();
+                                    }
+                                } else if error != squid_direct_types::Error.none || result_error != squid_direct_types::Error.none {
+                                    g.dropFailure();
+                                }
                             }
                         }
                     }
