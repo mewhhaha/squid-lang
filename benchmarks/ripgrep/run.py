@@ -76,9 +76,18 @@ def edges(out):
     rng = random.Random(552)
     for length in range(1, 128):
         (root / f"sample-{length:03}").write_bytes(bytes(rng.choice(b"xa\n\r\0") for _ in range(length)))
-    return [Case(f"edge-{i}-{mode}", "edges", needle, 2, mode)
-            for i, needle in enumerate(["marker", "a", "🌊", long.decode(), "no such match"])
-            for mode in ("count", "files")]
+    cases = [Case(f"edge-{i}-{mode}", "edges", needle, 2, mode)
+             for i, needle in enumerate(["marker", "a", "🌊", long.decode(), "no such match"])
+             for mode in ("count", "files")]
+
+    prediction = out / "prediction-edges"
+    prediction.mkdir(exist_ok=True)
+    # A six-byte prefix can end a short line. A seven-byte prefix can
+    # hold a complete matching line, so the second hit cannot skip it.
+    (prediction / "short-prefix.log").write_bytes(b"xxxxxxmarker\nxxxxx\nmarker\r\n" * 512 + b"marker")
+    (prediction / "long-prefix.log").write_bytes(b"xxxxxxxmarker\nmarker\nmarker\n" * 512)
+    return cases + [Case(f"prediction-{mode}", prediction.name, "marker", 2, mode)
+                    for mode in ("count", "files")]
 
 
 def command(case, variant, out):
@@ -174,11 +183,12 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if not args.skip_build:
         prepare(args, out)
-    for case in edges(out):
+    edge_cases = edges(out)
+    for case in edge_cases:
         reference = run_trial(case, "rg-mmap", out, cpus)
         for variant in VARIANTS[1:]:
             parity(reference, run_trial(case, variant, out, cpus), f"{case.name}/{variant}")
-    print(f"Passed 10 differential edge cases across all {len(VARIANTS)} variants", flush=True)
+    print(f"Passed {len(edge_cases)} differential edge cases across all {len(VARIANTS)} variants", flush=True)
 
     cases = [Case("source-sparse-1", "linux-6.12", "NETDEV_TX_BUSY", 1),
              Case("source-sparse-4", "linux-6.12", "NETDEV_TX_BUSY", 4),

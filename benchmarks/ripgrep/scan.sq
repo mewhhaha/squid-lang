@@ -111,24 +111,29 @@ func scan_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit
       cursor := end + 1
       matched := false
     let hit: U32 = 0
-    // A prior line suggests where to look first. Confirm the full literal
-    // and prove there is no intervening newline before accepting the hit.
+    // A skipped matching line would need room for the literal and its newline.
     if guess >= 0:
       let delta = guess.to_u32
       let pos = cursor + delta
-      if pos < vector_end and cursor + 16 <= input.length and pos + 16 <= input.length:
-        let prefix = simd.load_u8x16 cursor input
-        let endings = simd.u8_bitmask (simd.u8_eq prefix newline)
-        if (endings & ((1 << delta) - 1)) == 0:
-          let chars = simd.load_u8x16 pos input
-          if (simd.u8_bitmask (simd.u8_eq chars expected) & expected_mask) == expected_mask:
+      if pos < vector_end and pos + 16 <= input.length:
+        let chars = simd.load_u8x16 pos input
+        if (simd.u8_bitmask (simd.u8_eq chars expected) & expected_mask) == expected_mask:
+          if delta <= length:
             hit := pos
+          else:
+            let prefix = simd.load_u8x16 cursor input
+            let endings = simd.u8_bitmask (simd.u8_eq prefix newline)
+            if (endings & ((1 << delta) - 1)) == 0:
+              hit := pos
     if hit == 0:
       hit := next_literal input needle_start length vector_end first last cursor
     if hit == 0:
       break
     let delta = hit - cursor
-    guess := if predict and delta < 16 then delta.to_i32 else -1
+    // A long search may have crossed unmatched lines. Keep the last
+    // usable offset and check it again on the next line.
+    if predict and delta < 16:
+      guess := delta.to_i32
     if first_only:
       return { matched_lines: 1, open_line_matched: false }
     // The CLI rejects needles containing a newline.

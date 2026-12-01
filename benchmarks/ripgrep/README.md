@@ -4,10 +4,10 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
-The current scanner uses **6–7% less CPU** on dense logs than the
-preceding Squid run. It leads both stock ripgrep modes on CPU on five
-of the six workloads. Matched mapped Rust leads both log workloads on
-CPU. [Current measurements](#short-literal-confirmation-and-repeated-line-offsets)
+The current scanner uses **9–12% less CPU** on dense logs than the
+preceding Squid scan. It leads both stock ripgrep modes on CPU on five
+of the six workloads. Matched mapped Rust still leads on dense-log
+CPU. [Current measurements](#checking-the-predicted-line-offset)
 
 In the earlier reusable-packet comparison, Squid led both stock ripgrep
 modes on **all six workloads** by median paired wall time. On sparse
@@ -487,6 +487,45 @@ and filename suite passed. The extra files exercise nonzero candidate
 masks that contain no actual match. Concurrent build jobs affected
 wall times during parts of the full-suite run.
 [Paired samples, boundary checks, and source patches](vector-load-results.json)
+
+### Checking the predicted line offset
+
+When a short literal matches at its predicted position, Squid only needs
+to check for an earlier newline if the preceding bytes could contain
+an entire matching line. A prefix no longer than the literal cannot hold
+both the literal and its newline. The scanner also keeps the last useful
+offset when a search crosses unmatched lines. Every prediction still
+checks the complete literal. [Scanner](scan.sq)
+
+In two 19-round sweeps on different core sets, the copied-packet scanner
+used **9.2–11.3% less CPU** and **9.7–11.8% less wall time** on dense logs
+with the packaged Wtime x64 backend. With local Wtime, dense-log CPU fell
+**9.5–11.6%**. The other five packaged CPU results ranged from **1.9%
+lower to 0.8% higher**. The stage profile puts dense scan CPU at **8.23 ms**,
+down from **10.74 ms**, with about **9.5 ms** still spent filling packets.
+All six scored outputs, twelve standard edge checks, and an independent
+165-file count and filename suite matched. The new fixtures exercise hits
+after a short line and predictions that must leave an earlier matching
+line visible. [Samples, stage profile, and witnesses](line-prefix-results.json)
+
+On dense logs, direct Squid used **10.6–15.7% less CPU** than the standard
+direct Rust control and **1.2–3.8% less** than direct Rust with the same
+predictor. With the predictor and cache-line alignment in the retiring
+mapping prototype, Squid used **21.5–23.6% less CPU** than mapped ripgrep
+on sparse logs, within **0.8–1.9%** of prefaulted Rust with the same
+predictor. On dense logs the mapped prototype used **10.9–11.5% more CPU**
+than that Rust control, with **63–64% less peak RSS**. The maintained
+direct scanner still uses more sparse-log CPU than mapped ripgrep.
+[Reference comparisons](line-prefix-results.json)
+
+The predictor changes remove work inside the scanner. On sparse logs
+the direct reader still spends about 9.6 ms filling packets. A scoped
+read-only view could let the guest use the same mapping as the host and
+avoid that copy. The retiring-window probe also spends about 1.8–1.9 ms
+releasing completed pages. A borrowed view would need bounds, lifetime,
+and trap cleanup across the host boundary. ABI 8's borrowed-entry
+diagnostic is recorded with the earlier mapping work. [Stage profile](line-prefix-results.json) ·
+[Borrowed-entry reproducer](line-offset-results.json)
 
 ## The scanner
 
