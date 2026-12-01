@@ -328,6 +328,46 @@ resident pages would still have a cost if the host also needs the
 bounded RSS. The ABI 8 borrowed-entry diagnostic is reproduced in the
 measurement record. [Stage profile and ABI reproducer](line-offset-results.json)
 
+### One file mapping with completed pages released
+
+A second prototype maps each file once, scans successive checked ranges,
+and calls `MADV_DONTNEED` on completed pages. It reserves one packet per
+worker for the largest accepted file. Growing the packet to fit each
+successive file raised CPU and peak RSS in the first experiment.
+
+With 2 MiB windows, the sparse-log stage profile measured **0.13 ms**
+of CPU creating mappings and **1.83 ms** releasing pages. The previous
+prototype spent **2.37 ms** replacing its mappings in that profile.
+The matched Rust control spent **1.91 ms** releasing pages at the same
+window size. A borrowed host view could remove packet management and
+let applications use their existing read-only mappings. The phase
+profile puts guest creation and reservation at **0.24 ms** combined.
+Keeping the same RSS bound still incurs the cost of releasing pages.
+[Stage profile, exact artifact hashes and ABI reproducer](resident-file-windows.json)
+
+One version used 2 MiB windows and sampled up to 1 KiB to choose a
+sparse prefilter or the repeated-line-offset scan. Across two
+23-round repeats it used
+**10–14% less sparse-log CPU** and **41% less dense-log CPU** than mapped
+ripgrep. It used **11% more CPU** than 2 MiB Rust on sparse logs and
+**6–7% more CPU** than whole-file mapped Rust on dense logs. On dense
+logs it was **1–3%** behind 2 MiB Rust on CPU. Peak RSS stayed around
+**10–11 MiB**. A 512 KiB window used about **5.3 MiB** with the existing
+line-offset scanner, close to the equivalent Rust window. The maintained
+copied-packet scanner used about **4 MiB** on both log workloads.
+
+On source counts, the 64 KiB mapping threshold used **10–15% more CPU**
+with the existing scanner than the copied-packet path. The sampled
+scanner increased those losses. Wider vector searches also lost CPU.
+Passing scalar endpoint bytes removed **28** lane extraction and
+insertion instructions from one 64-candidate native module and
+recovered most of the regression. The 32-candidate scanner still led
+that wider loop on both logs. All six timed workload hashes, ten edge
+checks, and a separate 69-file count and filename check matched the
+references. The experiments use an x64 mapping prototype. ABI 8
+reports `entry_type` for the scoped byte view shown above.
+[Paired runs, scanner and host prototypes, and output witnesses](resident-file-windows.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
