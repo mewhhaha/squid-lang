@@ -215,10 +215,31 @@ impl Guest {
         fill: impl FnOnce(&mut S, &mut [u8]) -> Result<()>,
         consume: impl FnOnce(&mut S, &[u8]) -> Result<T>,
     ) -> Result<T> {
-        ensure!(item_bytes != 0, "input lane size must be positive");
-        let length = count
-            .checked_mul(item_bytes)
-            .context("input size overflow")?;
+        self.with_array_lanes_state_input(
+            export,
+            (item_bytes, item_bytes),
+            count,
+            state,
+            fill,
+            consume,
+        )
+    }
+
+    pub fn with_array_lanes_state_input<T, S>(
+        &mut self,
+        export: &str,
+        lanes: (usize, usize),
+        count: usize,
+        state: &mut S,
+        fill: impl FnOnce(&mut S, &mut [u8]) -> Result<()>,
+        consume: impl FnOnce(&mut S, &[u8]) -> Result<T>,
+    ) -> Result<T> {
+        let (in_bytes, out_bytes) = lanes;
+        ensure!(
+            in_bytes != 0 && out_bytes != 0,
+            "lane size must be positive"
+        );
+        let length = count.checked_mul(in_bytes).context("input size overflow")?;
         let (pointer, packet) = self.input(count.try_into()?, length)?;
         let filled = fill(state, packet);
         let result = (|| {
@@ -226,7 +247,7 @@ impl Guest {
             let result = self.call(export, pointer)? as usize;
             let count = u32::from_le_bytes(self.range(result, 4)?.try_into().unwrap()) as usize;
             let length = count
-                .checked_mul(item_bytes)
+                .checked_mul(out_bytes)
                 .context("output size overflow")?;
             consume(state, self.range(result + 4, length)?)
         })();

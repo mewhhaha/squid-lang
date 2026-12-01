@@ -927,9 +927,9 @@ rejected before writing the index. [Verification runs](pack-streaming-results.js
 
 Using the checked result packet directly took about two percentage
 points off CPU versus copying each decoded object through an intermediate
-host allocation in the ring probe. The base still crosses ABI 8 as an
-owned packet. A runtime that lends a checked, read-only host span for
-one invocation could remove that copy. That work requires host and
+host allocation in the ring probe. The materializing decoder sends the
+base across ABI 8 as an owned packet. A runtime that lends a checked,
+read-only host span for one invocation could remove that copy. That work requires host and
 compiler support for the borrow lifetime, bounds, and trap cleanup.
 The observed gap to the same Rust scan is the target for a same-input
 prototype. [Borrowed callback reproducer](#last-use-resolver-experiment)
@@ -951,6 +951,46 @@ On the larger pack the prototype saved **0.8–1.3% CPU**. Peak RSS rose
 **1.4–2.6%** across the two packs. A 1 MiB batch limit increased peak RSS
 by about 10–13%. All scored indexes matched Git. The default continues
 to resolve one delta at a time. [Model, raw samples, and prototype](pack-forward-batch-probe.json)
+
+### Applying checked copy plans directly in the cache
+
+Squid's forward decoder now sends the base length and the delta commands
+to the guest. Squid decodes each instruction and returns checked ranges
+into the base or the literal bytes. The host checks the ranges again
+while copying them into the byte ring, then hashes the reconstructed
+object in place. The matched Rust path uses the same ring writer.
+Overlapping writes use temporary storage. The existing byte decoder
+handles large outputs and plans with more than 4,096 ranges.
+[Squid decoder](pack.sq) · [Cache writer](src/pack/stream.rs)
+
+| Pack | Paired CPU change | Paired wall-time change | Paired peak RSS change |
+| --- | ---: | ---: | ---: |
+| Recorded, 2,547 objects | −5.9% to −1.6% | −6.6% to −2.3% | −5.5% to −4.2% |
+| Larger, 6,413 objects | −4.3% to −4.0% | −5.6% to −4.4% | −9.6% to −9.0% |
+
+Two 15-round runs compare the deployed changes with the preceding Squid
+forward scan. An instrumented build avoided sending **24.9 MB** and
+**93.8 MB** of base bytes and composed **5,627 of 5,628** forward deltas
+directly in the ring. A separate residency trace measured guest pages
+falling from **732 to 376 KiB** and from **1,500 to 632 KiB**. All scored
+indexes matched Git. Squid still led Git and Gitoxide on all three
+metrics. Rust with the same direct ring used less CPU and peak RSS.
+Squid used **1.3–2.1%** and **2.7–3.2% more CPU** on the two packs, with
+**7–11% more peak RSS** across both. Local builds overlapped part of the
+timing runs. [Paired samples, traces, and build identities](pack-forward-plan-results.json)
+
+The full suite matched all six previous output witnesses. Separate
+checks covered both packs on pipes, the 72 MiB tree, a scan that
+exceeded its reread budget, and a corrupt zlib checksum. New fixtures
+exercise a ring wrap that overlaps a live base and a fragmented plan
+that returns to the byte decoder. [Verification results](pack-forward-plan-results.json)
+
+The checked copy plan works within ABI 8. Lending the base and output
+ring slices to the guest for one invocation could remove the remaining
+range packet and host replay. That needs borrow bounds and trap
+cleanup across the host boundary. The guest residency readings and the
+matched ring CPU gap bound the opportunity on these inputs.
+[Borrowed-view reproducer](#pack-boundary-profile)
 
 ## Reproduce
 

@@ -322,8 +322,8 @@ def verify_boundaries(args, binary, modules):
         root = len(bounded_pack)
         bounded_pack.extend(b"\x31" + zlib.compress(b"x"))
 
-        def append_delta(parent, base_size, size, commands):
-            start = len(bounded_pack)
+        def append_delta(pack, parent, base_size, size, commands):
+            start = len(pack)
             distance = start - parent
             encoded = [distance & 127]
             while distance > 127:
@@ -331,23 +331,46 @@ def verify_boundaries(args, binary, modules):
                 encoded.append((distance & 127) | 128)
             delta = seven_bit_size(base_size) + seven_bit_size(size) + commands
             kind = 0xe0 if len(delta) > 15 else 0x60
-            bounded_pack.append(kind | (len(delta) & 15))
+            pack.append(kind | (len(delta) & 15))
             if len(delta) > 15:
-                bounded_pack.extend(seven_bit_size(len(delta) >> 4))
-            bounded_pack.extend(reversed(encoded))
-            bounded_pack.extend(zlib.compress(delta))
+                pack.extend(seven_bit_size(len(delta) >> 4))
+            pack.extend(reversed(encoded))
+            pack.extend(zlib.compress(delta))
             return start
 
         base_size = 800 * 1024
         repeats, tail = divmod(base_size, 127)
         parents = [
-            append_delta(root, 1, base_size, (b"\x7f" + byte * 127) * repeats + bytes((tail,)) + byte * tail)
+            append_delta(bounded_pack, root, 1, base_size, (b"\x7f" + byte * 127) * repeats + bytes((tail,)) + byte * tail)
             for byte in (b"a", b"b")
         ]
         copy_all = b"\xf0" + base_size.to_bytes(3, "little")
         for parent in parents:
-            append_delta(parent, base_size, base_size + 1, copy_all + b"\x01!")
+            append_delta(bounded_pack, parent, base_size, base_size + 1, copy_all + b"\x01!")
         pack_bounded_batches = verify_pack("bounded-batches", bounded_pack)
+
+        # A wrap puts the output on top of its source. Write a literal
+        # first so an in-place copy would read the overwritten base bytes.
+        overlap_pack = bytearray(b"PACK" + struct.pack(">II", 2, 2))
+        root = len(overlap_pack)
+        base_size = 900 * 1024
+        pattern = bytes(range(251))
+        base = (pattern * (base_size // len(pattern) + 1))[:base_size]
+        overlap_pack.append(0xB0 | (len(base) & 15))
+        overlap_pack.extend(seven_bit_size(len(base) >> 4))
+        overlap_pack.extend(zlib.compress(base))
+        size = 300 * 1024
+        literal = bytes((0x7f,)) + b"!" * 127
+        copy = bytes((0xf0,)) + (size - 127).to_bytes(3, "little")
+        append_delta(overlap_pack, root, len(base), size, literal + copy)
+        pack_overlapping_ring = verify_pack("overlapping-ring-plan", overlap_pack)
+
+        # A small delta with more than 4096 ranges uses the byte decoder.
+        fragmented = bytearray(b"PACK" + struct.pack(">II", 2, 2))
+        root = len(fragmented)
+        fragmented.extend(b"\x31" + zlib.compress(b"x"))
+        append_delta(fragmented, root, 1, 4097, b"\x01y" * 4097)
+        pack_fragmented_plan = verify_pack("fragmented-plan", fragmented)
 
         corrupt_pack = work / "bad-checksum.pack"
         corrupt_pack.write_bytes(window_pack + bytes(20))
@@ -429,6 +452,8 @@ def verify_boundaries(args, binary, modules):
             "offset_tree_sha256": offset_tree,
             "pack_reader_window_sha256": pack_reader_window,
             "pack_bounded_batches_sha256": pack_bounded_batches,
+            "pack_overlapping_ring_sha256": pack_overlapping_ring,
+            "pack_fragmented_plan_sha256": pack_fragmented_plan,
             "replay_membership_sha256": sha(output),
             "replay_zero_ticks_sha256": sha(empty_output),
             "thumbnail_partial_batch": thumbnail_witness,

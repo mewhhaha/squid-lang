@@ -70,6 +70,22 @@ func read_delta (input: #[U8]) -> (start: U32) -> (end: U32) -> (base_len: U32):
     return panic "delta exceeds guest result limit"
   return $Delta { start: commands, end, size }
 
+func copy_operand (input: #[U8]) -> (start: U32) -> (cmd: U32): (U32, U32, U32) =>
+  let offset: U32 = 0
+  let length: U32 = 0
+  let at = start
+  for i in 0 .. 4:
+    if ((cmd >> i) & 1) != 0:
+      offset := self | (next_byte input at << (8 * i))
+      at := self + 1
+  for i in 0 .. 3:
+    if ((cmd >> (4 + i)) & 1) != 0:
+      length := self | (next_byte input at << (8 * i))
+      at := self + 1
+  if length == 0:
+    length := 65536
+  return (offset, length, at)
+
 func append_delta (result: own #[U8]) -> (input: #[U8]) -> (base: Base) -> (delta: Delta): #[U8] =>
   let end = delta.end
   let base_len = base.length
@@ -82,18 +98,8 @@ func append_delta (result: own #[U8]) -> (input: #[U8]) -> (base: Base) -> (delt
     let cmd = next_byte input at
     at := self + 1
     if cmd >= 128:
-      let pos = 0
-      let length = 0
-      for i in 0 .. 4:
-        if ((cmd >> i) & 1) != 0:
-          pos := self | (next_byte input at << (8 * i))
-          at := self + 1
-      for i in 0 .. 3:
-        if ((cmd >> (4 + i)) & 1) != 0:
-          length := self | (next_byte input at << (8 * i))
-          at := self + 1
-      if length == 0:
-        length := 65536
+      let (pos, length, next) = copy_operand input at cmd
+      at := next
       if at > end or pos > base_len or length > base_len - pos or length > limit - written:
         return panic "delta copy exceeds bounds"
       let start = base.start + pos
@@ -162,3 +168,42 @@ io delta_tree (input: #[U8]): #[U8] =>
   if result.length != total:
     return panic "delta batch output size differs"
   return result
+
+// Each lane packs the range length and its starting offset. The high bit of
+// the offset selects the command bytes. Other offsets refer to the base.
+io delta_plan (input: #[U8]): #[U64] =>
+  let base_len = word input 0
+  let instructions = read_delta input 4 input.length base_len
+  let spans: #[U64] = @storage.with_capacity 16
+  let at = instructions.start
+  let written: U32 = 0
+  for ever:
+    if at == instructions.end:
+      break
+    let cmd = next_byte input at
+    at := self + 1
+    let offset: U32 = 0
+    let length: U32 = 0
+    if cmd >= 128:
+      let (copy_offset, copy_length, next) = copy_operand input at cmd
+      offset := copy_offset
+      length := copy_length
+      at := next
+      if at > instructions.end or offset > base_len or length > base_len - offset:
+        return panic "delta copy exceeds bounds"
+    else:
+      if cmd == 0 or cmd > instructions.end - at:
+        return panic "invalid delta insert"
+      offset := (at - 4) | 0x80000000
+      length := cmd
+      at := self + cmd
+    if length > instructions.size - written:
+      return panic "delta output exceeds size"
+    // A highly fragmented plan is handled by the materializing decoder.
+    if spans.length == 4096:
+      return #[]
+    spans := @storage.push self ((length.to_u64 << 32) | offset.to_u64)
+    written := self + length
+  if written != instructions.size:
+    return panic "delta output size differs"
+  return spans
