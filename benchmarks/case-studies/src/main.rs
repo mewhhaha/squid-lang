@@ -38,14 +38,20 @@ fn main() -> Result<()> {
     let module = Path::new(module);
     let output = Path::new(output);
     let inputs: Vec<_> = inputs.iter().map(Path::new).collect();
+    if study == "csv" {
+        return match engine.to_str() {
+            Some("squid") => csv311::run(Some(module), output, &inputs, false),
+            Some("rust") => csv311::run(None, output, &inputs, false),
+            Some("rust-stream") => csv311::run(None, output, &inputs, true),
+            _ => bail!("expected squid, rust or rust-stream"),
+        };
+    }
     let mut guest = match engine.to_str() {
         Some("squid") => Some(Guest::load(module)?),
         Some("rust") => None,
-        Some("rust-stream") if study == "csv" => None,
-        _ => bail!("expected squid or rust (CSV also accepts rust-stream)"),
+        _ => bail!("expected squid or rust"),
     };
     match study.to_str() {
-        Some("csv") => csv311::run(guest.as_mut(), output, &inputs, engine == "rust-stream"),
         Some("thumbnail") => thumbnails::run(guest.as_mut(), output, &inputs),
         Some("pack") => pack::run(guest.as_mut(), output, &inputs),
         Some("gdev-seeds") => seeds(

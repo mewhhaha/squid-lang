@@ -17,7 +17,7 @@ import tempfile
 import urllib.parse
 import zlib
 
-import replay_aot
+import wtime_aot
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -143,6 +143,10 @@ def build(args):
                 "--std-root", std, "--prelude", std / "prelude.sq",
                 "--alias", f"ink/={ink / 'lib'}", "--transport-mb", "128", stdout=log)
         if name in ("csv311", "thumbnail"):
+            if name == "csv311":
+                native = modules / "csv311-wtime.wasm"
+                native.write_bytes(wtime_aot.adapt(wasm.read_bytes(), b"call_u32_array_u8"))
+                wasm = native
             run(aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
                 "-o", modules / f"{name}.so")
     link_c_guest(aot, modules / "pack.wasm", modules / "pack.so", ("-shared", "-fPIC"))
@@ -150,7 +154,7 @@ def build(args):
     run("cargo", "+1.99.0", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
         env={**os.environ, "CARGO_TARGET_DIR": str(cargo)})
     replay_wasm = modules / "replay-wtime.wasm"
-    replay_wasm.write_bytes(replay_aot.adapt((modules / "replay.wasm").read_bytes()))
+    replay_wasm.write_bytes(wtime_aot.adapt((modules / "replay.wasm").read_bytes(), b"call_array_u32_array_u32"))
     link_c_guest(aot, replay_wasm, modules / "replay-native", ("-march=x86-64-v3",),
                  (HERE / "replay_native.c",),
                  (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"))
@@ -206,11 +210,22 @@ def verify_boundaries(args, binary, modules):
             b'NYPD,,Ignored\r\n'
         )
         expected = b'borough,complaint_type,requests\nQUEENS,"Noise, ""late""\nnight",2\n'
-        output = work / "output.csv"
-        for arm, module in (("squid", modules / "csv311.so"), ("rust", "-"), ("rust-stream", "-")):
-            run(binary, "csv", arm, module, output, input_csv)
-            if output.read_bytes() != expected:
-                raise ValueError(f"{arm} quoted CSV witness differs")
+        def verify_csv(source, expected):
+            output = work / "output.csv"
+            for arm, module in (("squid", modules / "csv311.so"), ("rust", "-"), ("rust-stream", "-")):
+                run(binary, "csv", arm, module, output, source)
+                if output.read_bytes() != expected:
+                    raise ValueError(f"{arm} CSV witness differs for {source.name}")
+
+        verify_csv(input_csv, expected)
+        seam_csv = work / "window.csv"
+        prefix = b"agency,borough,complaint_type\r\nOTHER,QUEENS,"
+        field = b'a""b\n' * 1000
+        # Split CRLF at the initial window boundary. The following quoted
+        # record requires refilling and growing the window from an unfinished row.
+        record = b'NYPD,QUEENS,"' + field + b'"'
+        seam_csv.write_bytes(prefix.ljust(4095, b"x") + b"\r\n" + record + b"\r\n" + record)
+        verify_csv(seam_csv, b'borough,complaint_type,requests\nQUEENS,"' + field + b'",2\n')
 
         def verify_pack(name, pack):
             input_pack = work / f"{name}.pack"
@@ -304,6 +319,7 @@ def verify_boundaries(args, binary, modules):
             raise ValueError("partial-batch thumbnails differ")
         return {
             "quoted_csv_sha256": sha(input_csv),
+            "csv_stream_window_sha256": sha(seam_csv),
             "forward_ref_delta_sha256": forward_ref_delta,
             "offset_tree_sha256": offset_tree,
             "replay_membership_sha256": sha(output),

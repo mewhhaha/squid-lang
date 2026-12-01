@@ -23,7 +23,7 @@ At 200,000 rows, Squid used **11.42 ms CPU** against **12.28 ms** for matched Ru
 
 ### CSV follow-up
 
-The parser hashes and compares unescaped field spans in the input and copies keys when it inserts a group. Fields with doubled quotes use reusable normalization scratch. The host can read a regular file directly into a checked guest packet and decode counts from a scoped borrow. The streaming input path remains available for nonseekable files.
+The parser hashes and compares unescaped field spans in the input and copies keys when it inserts a group. Fields with doubled quotes use reusable normalization scratch. This first fast path used a whole-file guest packet and decoded counts from a scoped borrow.
 
 | Rows | Squid wall | Matched Rust wall | qsv wall |
 | --- | ---: | ---: | ---: |
@@ -69,13 +69,46 @@ candidate, build `tools/wtime-aot` with Rust 1.99.0 at the linked revision,
 place its binary in the `bin` directory of a copy of the Linux x64 package,
 and point `--toolchain` at that copy. [Full suite samples and artifact hashes](csv-native-stack.json)
 
-The next memory target is the input itself. On these files, replacing the
-whole-file packet with a reusable 64 KiB window could remove roughly 0.5 MiB
-and 6.6 MiB of resident input, before counting buffers and retained state.
-That requires an incremental CSV reader that carries an unfinished field or
-record and the group dictionary across reads. The seams need to preserve
-quoted newlines, doubled quotes, and CRLF, and the extra callback and buffer
-work must fit within the measured CPU lead.
+### Bounded guest input
+
+Squid reads through a `Foreign` callback using a reusable 4 KiB input window.
+The CSV parser returns the number of bytes it consumed through the last
+complete row. The host carries the remaining bytes into the next read and
+grows the window if one record fills it. The grouping dictionary lives in
+Squid across reads. The suite checks quoted newlines, doubled quotes, a CRLF
+split at the window boundary, a record larger than the window, and a final
+record without a newline. A named-pipe run matched the same file output.
+[Squid parser](csv311.sq) · [Native adapter](src/aot.rs)
+
+The first prototype still retained roughly a file's worth of copied callback
+replies on the guest data stack. The compiler now applies its existing
+per-iteration reclamation guards to unboxed single-constructor carries such as
+the standard library's `U32Map`. In the regression test, 128 replies of 16 KiB
+leave **128 KiB** of linear memory versus **2,176 KiB** before the change. The
+test replaces one carried owner mid-loop and checks the accumulated result.
+[Executed Wasm test](../../tests/guest/storage_host_execution.test.ts)
+
+Two 61-round runs with the Wtime stack change put bounded Squid within **1%**
+of streaming Rust's paired peak RSS on both files. Squid used **11% less CPU**
+on the small file and **23% less** on the large file than streaming Rust.
+Compared with the previous whole-file Squid path, paired peak RSS fell
+**13–14%** and **66–67%**, and CPU rose **5%** and **24–25%**, respectively.
+The default released Wtime measured about **5.1 MiB** of peak RSS with the
+same bounded-input Wasm. All six suite outputs and the original witnesses
+matched. Squid and both Rust arms also matched the new window-boundary witness.
+[Paired runs, source probes, and qualification](csv-bounded-input.json)
+
+Both ECS tapes were remeasured because the compiler change altered their
+Wasm. The new replay spent about 1% more CPU than the preceding Squid binary.
+It still used 0.6% less CPU than streaming Bevy on the small tape and about
+52% less on the large tape across two pinned-core comparisons.
+[Replay recheck](csv-bounded-input.json)
+
+An 8–16 KiB window reduced refill work in the prototype. The 4 KiB window
+gave the closest peak-RSS comparison. A scoped host-backed byte view could
+remove one copy per refill across streaming workloads. That requires an ABI
+representation for the view's bounds and lifetime, including trap cleanup.
+[Borrowed entry reproducer](../ripgrep/README.md#transport-growth-and-file-backed-input)
 
 ## Deterministic game-state replay
 
@@ -197,7 +230,7 @@ now uses the same namespace mapping as Pen for the callback and
 transport hooks in the Wtime input. The released emitter can then
 publish live bounds before the callback and refresh them afterwards.
 The adapted module differs at its import and export sections.
-[Build adapter](replay_aot.py) · [Prototype measurements, minimal replay, and compiler diff](replay-streaming-profile.json)
+[Build adapter](wtime_aot.py) · [Prototype measurements, minimal replay, and compiler diff](replay-streaming-profile.json)
 
 Reusing the checkpoint buffer also helped the guarded x64 prototype.
 On the second core, it cut CPU from 0.597 ms to 0.547 ms for 118 entities

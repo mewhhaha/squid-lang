@@ -1,8 +1,8 @@
-use crate::aot::Guest;
+use crate::aot::with_byte_stream;
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read, Seek};
+use std::io::Read;
 use std::path::Path;
 
 type Groups = BTreeMap<(Vec<u8>, Vec<u8>), u64>;
@@ -71,55 +71,14 @@ fn decode_groups(mut records: &[u8]) -> Result<Groups> {
     Ok(groups)
 }
 
-fn read_sized(file: &mut File, packet: &mut [u8]) -> Result<bool> {
-    match file.read_exact(packet) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(false),
-        Err(error) => return Err(error.into()),
-    }
-    match file.read_exact(&mut [0]) {
-        Ok(()) => Ok(false),
-        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(true),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn squid(guest: &mut Guest, input: &Path) -> Result<Groups> {
-    let mut file = File::open(input)?;
-    let size = file
-        .metadata()
-        .ok()
-        .filter(|metadata| metadata.is_file() && metadata.len() > 0)
-        .map(|metadata| metadata.len());
-    if let Some(size) = size {
-        let mut length_changed = false;
-        let result = guest.with_array_input(
-            "counts",
-            1,
-            size.try_into()?,
-            |packet| {
-                length_changed = !read_sized(&mut file, packet)?;
-                ensure!(!length_changed, "CSV size changed during the read");
-                Ok(())
-            },
-            decode_groups,
-        );
-        if !length_changed {
-            return result;
-        }
-        file.rewind()?;
-    }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    guest.with_array("counts", 1, &[&bytes], decode_groups)
-}
-
-pub fn run(guest: Option<&mut Guest>, output: &Path, inputs: &[&Path], stream: bool) -> Result<()> {
+pub fn run(module: Option<&Path>, output: &Path, inputs: &[&Path], stream: bool) -> Result<()> {
     let [input] = inputs else {
         anyhow::bail!("CSV study expects one input file")
     };
-    let groups = match guest {
-        Some(guest) => squid(guest, input)?,
+    let groups = match module {
+        Some(module) => {
+            with_byte_stream(module, "stream_counts", File::open(input)?, decode_groups)?
+        }
         None if stream => rust(File::open(input)?)?,
         None => rust(fs::read(input)?.as_slice())?,
     };

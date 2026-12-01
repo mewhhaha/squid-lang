@@ -2,34 +2,61 @@ import * as bytes from "std/bytes"
 import * as map from "std/map"
 
 type Field = { start: U32, end: U32, next: U32, separator: U8, escaped: Bool }
+type Row = { agency: Field, borough: Field, complaint: Field }
 type Group = { start: U32, split: U32, end: U32, count: U32, next: U32 }
 // The borough occupies first..split and the complaint occupies next..end.
 type Key = { first: U32, split: U32, next: U32, end: U32 }
 
-func after_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (separator_at: U32) -> (escaped: Bool): Field =>
+func after_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (separator_at: U32) -> (escaped: Bool) -> (eof: Bool): Maybe Field =>
   if separator_at == input.length:
-    return {start, end, next: separator_at, separator: 10, escaped}
+    if eof:
+      let value: Field = {start, end, next: separator_at, separator: 10, escaped}
+      return $Some value
+    return $Nothing
   let separator = input[separator_at]
   if separator == 44 or separator == 10:
-    return {start, end, next: separator_at + 1, separator, escaped}
-  if separator == 13 and separator_at + 1 < input.length and input[separator_at + 1] == 10:
-    return {start, end, next: separator_at + 2, separator: 10, escaped}
+    let value: Field = {start, end, next: separator_at + 1, separator, escaped}
+    return $Some value
+  if separator == 13:
+    if separator_at + 1 == input.length and not eof:
+      return $Nothing
+    if separator_at + 1 < input.length and input[separator_at + 1] == 10:
+      let value: Field = {start, end, next: separator_at + 2, separator: 10, escaped}
+      return $Some value
   return panic "invalid CSV separator"
 
-func field (input: #[U8]) -> (at: U32): Field =>
+func field (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Field =>
   if at < input.length and input[at] == 34:
     let start = at + 1
     let scan = start
     let escaped = false
     for ever:
       let $Some end = bytes.index_of_byte 34 scan input else:
-        return panic "unterminated quoted CSV field"
+        if eof:
+          return panic "unterminated quoted CSV field"
+        return $Nothing
       if end + 1 >= input.length or input[end + 1] != 34:
-        return after_field input start end (end + 1) escaped
+        return after_field input start end (end + 1) escaped eof
       scan := end + 2
       escaped := true
   let end = bytes.next_delimiter 44 10 13 at input
-  return after_field input at end end false
+  return after_field input at end end false eof
+
+func record (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Row =>
+  let $Some agency = field input at eof else:
+    return $Nothing
+  if agency.separator != 44:
+    return panic "expected three CSV columns"
+  let $Some borough = field input agency.next eof else:
+    return $Nothing
+  if borough.separator != 44:
+    return panic "expected three CSV columns"
+  let $Some complaint = field input borough.next eof else:
+    return $Nothing
+  if complaint.separator != 10:
+    return panic "expected three CSV columns"
+  let value: Row = {agency, borough, complaint}
+  return $Some value
 
 func key_into (input: #[U8]) -> (span: Field) -> (key: own #[U8]) =>
   if not span.escaped:
@@ -86,7 +113,10 @@ func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own
     @storage.push groups {start: position, split: position + split, end: keys.length, count: 1, next: head}
     heads := map.u32_insert hash groups.length self
   else:
-    groups[link - 1].count := self + 1
+    let count = groups[link - 1].count
+    if count == 0xffffffff:
+      return panic "CSV count exceeds U32"
+    groups[link - 1].count := count + 1
   return (keys, groups, heads)
 
 func count_escaped_key (input: #[U8]) -> (borough: Field) -> (complaint: Field) -> (scratch: own #[U8]) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
@@ -102,48 +132,59 @@ func word (value: U32) -> (out: own #[U8]) =>
     @storage.push out (value >> (shift * 8)).to_u8
   return out
 
-func header_end (input: #[U8]): U32 =>
-  let agency = field input 0
-  let borough = field input agency.next
-  let kind = field input borough.next
-  if agency.separator != 44 or borough.separator != 44 or kind.separator != 10:
-    return panic "expected three CSV columns"
-  let agency_matches = bytes.equal_range input agency.start agency.end (bytes.from_text "agency")
-  let borough_matches = bytes.equal_range input borough.start borough.end (bytes.from_text "borough")
-  let kind_matches = bytes.equal_range input kind.start kind.end (bytes.from_text "complaint_type")
+func check_header (input: #[U8]) -> (row: Row): Unit =>
+  let agency_matches = bytes.equal_range input row.agency.start row.agency.end (bytes.from_text "agency")
+  let borough_matches = bytes.equal_range input row.borough.start row.borough.end (bytes.from_text "borough")
+  let kind_matches = bytes.equal_range input row.complaint.start row.complaint.end (bytes.from_text "complaint_type")
   if not (agency_matches and borough_matches and kind_matches):
     return panic "unexpected CSV columns"
-  return kind.next
+  return ()
 
-// Output one length-prefixed key pair and count per occupied group.
-io counts (input: #[U8]): #[U8] =>
+// A read discards consumed bytes and fills the window after any unfinished record.
+// The reply starts with an EOF flag. The result contains one length-prefixed key
+// pair and count per occupied group.
+io stream_counts (read: U32 -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
   let heads = map.u32_with_capacity 256
   let keys: #[U8] = #[]
   let groups: #[Group] = #[]
   let scratch: #[U8] = #[]
-  let at = header_end input
+  let consumed: U32 = 0
+  let saw_header = false
   for ever:
-    if at == input.length:
+    use input <- read consumed
+    let eof = input[0] != 0
+    let at: U32 = 1
+    for ever:
+      if at == input.length:
+        break
+      let $Some row = record input at eof else:
+        break
+      let agency = row.agency
+      let borough = row.borough
+      let complaint = row.complaint
+      at := complaint.next
+      if not saw_header:
+        check_header input row
+        saw_header := true
+        continue
+      if not (is_nypd input agency) or borough.start == borough.end or complaint.start == complaint.end:
+        continue
+      if borough.escaped or complaint.escaped:
+        let (next_scratch, next_keys, next_groups, next_heads) = count_escaped_key input borough complaint scratch keys groups heads
+        scratch := next_scratch
+        keys := next_keys
+        groups := next_groups
+        heads := next_heads
+      else:
+        let (next_keys, next_groups, next_heads) = count_key input {first: borough.start, split: borough.end, next: complaint.start, end: complaint.end} keys groups heads
+        keys := next_keys
+        groups := next_groups
+        heads := next_heads
+    consumed := at - 1
+    if eof:
       break
-    let agency = field input at
-    let borough = field input agency.next
-    let complaint = field input borough.next
-    if agency.separator != 44 or borough.separator != 44 or complaint.separator != 10:
-      return panic "expected three CSV columns"
-    at := complaint.next
-    if not (is_nypd input agency) or borough.start == borough.end or complaint.start == complaint.end:
-      continue
-    if borough.escaped or complaint.escaped:
-      let (next_scratch, next_keys, next_groups, next_heads) = count_escaped_key input borough complaint scratch keys groups heads
-      scratch := next_scratch
-      keys := next_keys
-      groups := next_groups
-      heads := next_heads
-    else:
-      let (next_keys, next_groups, next_heads) = count_key input {first: borough.start, split: borough.end, next: complaint.start, end: complaint.end} keys groups heads
-      keys := next_keys
-      groups := next_groups
-      heads := next_heads
+  if not saw_header:
+    return panic "expected CSV header"
   let out: #[U8] = @storage.with_capacity (keys.length + 12 * groups.length)
   for group in groups:
     out := word (group.split - group.start) self

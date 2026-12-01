@@ -386,6 +386,54 @@ io const exchange = func (host: Array U32 -> Array U32 ! {Foreign}) => return do
   );
 });
 
+Deno.test("loop cleanup reclaims callback replies carried alongside nominal owners", async () => {
+  await compileAndRun(
+    `
+type Running is data = $Running { values: #[U32], steps: U32 }
+
+func advance (state: own Running) -> (byte: U8): Running =>
+  let $Running { values, steps } = state
+  if steps == 63:
+    let next: #[U32] = #[values[0] + byte.to_u32]
+    return $Running { values: next, steps: steps + 1 }
+  values[0] := self + byte.to_u32
+  return $Running { values, steps: steps + 1 }
+
+io sum (read: U32 -> #[U8] ! {Foreign}): U32 ! {Foreign} =>
+  let state = $Running { values: #[0], steps: 0 }
+  for i in 0 .. 128:
+    use packet <- read i
+    state := advance self packet[packet.length - 1]
+  let $Running { values, steps } = state
+  return values[0] + steps
+`,
+    (_, bytes) => {
+      let pointer = 0;
+      let calls = 0;
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+        "squid:host/1": {
+          call_u32_array_u8: (_token: unknown, index: number) => {
+            assert.equal(index, calls++);
+            return pointer;
+          },
+        },
+      });
+      const memory = exports["squid:memory"] as WebAssembly.Memory;
+      const allocate = exports["squid:allocate"] as (length: number) => number;
+      const sum = exports.sum as (read: object) => number;
+      const length = 16_384;
+      // Reusing the host packet isolates the memory used by guest copies.
+      pointer = allocate(length + 4);
+      new DataView(memory.buffer).setUint32(pointer, length, true);
+      new Uint8Array(memory.buffer, pointer + 4, length)[length - 1] = 7;
+      const before = memory.buffer.byteLength;
+      assert.equal(sum({}), 1024);
+      assert.equal(calls, 128);
+      assert(memory.buffer.byteLength <= before + 3 * 65_536);
+    },
+  );
+});
+
 Deno.test("data-stack ABI identifies scalar-only exports without transport", async () => {
   await compileAndRun(
     `

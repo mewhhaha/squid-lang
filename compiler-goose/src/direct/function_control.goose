@@ -14305,6 +14305,13 @@ recursive fn ownerSlots(g: Generator&, ty: Ty, words: u32) -> bool, Error {
             }
             return true, squid_direct_types::Error.none;
         },
+        nominal => {
+            let cases, error = g.types.variants(ty);
+            if error != squid_direct_types::Error.none { return false, error; }
+            if cases.len != 1 { return false, squid_direct_types::Error.none; }
+            // An unboxed single-constructor value has its payload's word layout.
+            return ownerSlots(g, g.types.variant_payloads[cases.payloads], words);
+        },
         _ => { return false, squid_direct_types::Error.none; },
     }
 }

@@ -1,7 +1,6 @@
-"""Use Wtime's native callback names for the replay module."""
+"""Use Wtime's native callback and transport names for a case study module."""
 
 HOST = b"squid:host/1"
-CALLBACK = b"call_array_u32_array_u32"
 HOOKS = {
     b"squid:allocate": b"blot:allocate",
     b"squid:reset": b"blot:reset",
@@ -39,15 +38,15 @@ def name_bytes(name):
     return u32(len(name)) + name
 
 
-def imports(section):
+def imports(section, callback):
     count, start = read_u32(section, 0)
     namespace, end = read_name(section, start)
     name, kind = read_name(section, end)
-    if count != 1 or namespace != HOST or name != CALLBACK or section[kind:kind + 1] != b"\0":
-        raise ValueError("unexpected replay callback import")
+    if count != 1 or namespace != HOST or name != callback or section[kind:kind + 1] != b"\0":
+        raise ValueError("unexpected callback import")
     _, limit = read_u32(section, kind + 1)
     if limit != len(section):
-        raise ValueError("unexpected replay import data")
+        raise ValueError("unexpected callback import data")
     return section[:start] + name_bytes(b"blot:host/1") + section[end:]
 
 
@@ -60,24 +59,24 @@ def exports(section):
         _, offset = read_u32(section, kind + 1)
         if name in HOOKS:
             if name in found or section[kind] != 0:
-                raise ValueError("invalid replay transport hook")
+                raise ValueError("invalid transport hook")
             found.add(name)
             name = HOOKS[name]
         result.extend(name_bytes(name))
         result.extend(section[kind:offset])
     if offset != len(section) or found != HOOKS.keys():
-        raise ValueError("missing replay transport hooks or extra export data")
+        raise ValueError("missing transport hooks or extra export data")
     return result
 
 
-def adapt(wasm):
+def adapt(wasm, callback):
     """Translate import and export names at the Wtime boundary, as Pen does."""
     header = b"\0asm\x01\0\0\0"
     if not wasm.startswith(header):
         raise ValueError("expected a Wasm module")
     result = bytearray(header)
     offset = len(header)
-    sections = {2: imports, 7: exports}
+    sections = {2: lambda section: imports(section, callback), 7: exports}
     while offset < len(wasm):
         kind = wasm[offset]
         size, start = read_u32(wasm, offset + 1)
