@@ -38,7 +38,44 @@ The CSV program and the sorted output stayed the same. Squid used 49% and 19%
 more peak RSS than matched Rust, respectively, in those comparisons.
 [Paired timings and runtime qualification](../ripgrep/transport-growth-results.json).
 
-Processing bounded input chunks could reduce the remaining peak memory further. That would require carrying parser and dictionary state across chunk boundaries, including fields that cross a boundary.
+### Native guest stack footprint
+
+On Linux with transparent huge pages enabled, Wtime's x64 AOT guest made a
+2 MiB page resident in its native stack at instantiation. Advising Linux to
+use base pages for that mapping brought its initial residency down to 4 KiB.
+Two 61-round comparisons with identical Wasm and host code cut paired peak
+RSS by **34%** on the 20,000-row file and **17%** on the 200,000-row file.
+Both runs kept the CPU and wall-time lead over the whole-file Rust control.
+The thumbnail batch also used about 2 MiB less peak RSS with the same nine
+output PNGs. Lowering the same CSV Wasm through C slowed both workloads and
+raised peak RSS on the larger file. [Wtime change](https://github.com/mewhhaha/wtime/commit/030f60dc3597a9cbd8fda6152a799f5a63a75485) · [Paired runs and residency samples](csv-native-stack.json)
+
+The runner now includes a streaming Rust control that opens the file through
+the same CSV parser and keeps the same grouping and output code. The table
+shows nine-round medians using the Wtime candidate and the original inputs.
+
+| Rows | Metric | Squid | Whole-file Rust | Streaming Rust | Stock qsv |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 20,000 | Wall | **1.43 ms** | 1.80 ms | 1.65 ms | 17.87 ms |
+| 20,000 | CPU | **1.36 ms** | 1.73 ms | 1.58 ms | 16.71 ms |
+| 20,000 | Peak RSS | 3.81 MiB | 3.78 MiB | **3.24 MiB** | 69.31 MiB |
+| 200,000 | Wall | **7.32 ms** | 11.96 ms | 12.10 ms | 41.26 ms |
+| 200,000 | CPU | **7.22 ms** | 11.81 ms | 11.58 ms | 40.89 ms |
+| 200,000 | Peak RSS | 9.87 MiB | 9.88 MiB | **3.31 MiB** | 86.18 MiB |
+
+All six workload outputs and the boundary witnesses matched the preceding
+suite. The quoted CSV witness also matched streaming Rust. To rerun this
+candidate, build `tools/wtime-aot` with Rust 1.99.0 at the linked revision,
+place its binary in the `bin` directory of a copy of the Linux x64 package,
+and point `--toolchain` at that copy. [Full suite samples and artifact hashes](csv-native-stack.json)
+
+The next memory target is the input itself. On these files, replacing the
+whole-file packet with a reusable 64 KiB window could remove roughly 0.5 MiB
+and 6.6 MiB of resident input, before counting buffers and retained state.
+That requires an incremental CSV reader that carries an unfinished field or
+record and the group dictionary across reads. The seams need to preserve
+quoted newlines, doubled quotes, and CRLF, and the extra callback and buffer
+work must fit within the measured CPU lead.
 
 ## Deterministic game-state replay
 

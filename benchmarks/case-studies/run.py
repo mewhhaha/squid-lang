@@ -207,7 +207,7 @@ def verify_boundaries(args, binary, modules):
         )
         expected = b'borough,complaint_type,requests\nQUEENS,"Noise, ""late""\nnight",2\n'
         output = work / "output.csv"
-        for arm, module in (("squid", modules / "csv311.so"), ("rust", "-")):
+        for arm, module in (("squid", modules / "csv311.so"), ("rust", "-"), ("rust-stream", "-")):
             run(binary, "csv", arm, module, output, input_csv)
             if output.read_bytes() != expected:
                 raise ValueError(f"{arm} quoted CSV witness differs")
@@ -315,8 +315,8 @@ def verify_boundaries(args, binary, modules):
 def measure(args, pack, binary, modules, timer):
     inputs = args.work / "inputs"
     cases = [
-        ("csv-20k", "csv", (inputs / "sample/nyc311.csv",), ("squid", "rust", "qsv")),
-        ("csv-200k", "csv", (inputs / "nyc311.csv",), ("squid", "rust", "qsv")),
+        ("csv-20k", "csv", (inputs / "sample/nyc311.csv",), ("squid", "rust", "rust-stream", "qsv")),
+        ("csv-200k", "csv", (inputs / "nyc311.csv",), ("squid", "rust", "rust-stream", "qsv")),
         ("replay-118", "replay", (inputs / "replay-1.u32",), ("squid", "rust")),
         ("replay-3776", "replay", (inputs / "replay-32.u32",), ("squid", "rust")),
         ("thumbnail", "thumbnail", tuple(inputs / f"nasa-{name}.png" for name in PHOTOS), ("squid", "rust")),

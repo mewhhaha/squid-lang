@@ -33,7 +33,7 @@ fn seeds(guest: &mut Guest, output: &Path, inputs: &[&Path]) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [study, engine, module, output, inputs @ ..] = args.as_slice() else {
-        bail!("usage: squid-case-studies STUDY squid|rust MODULE|- OUTPUT INPUT...");
+        bail!("usage: squid-case-studies STUDY squid|rust|rust-stream MODULE|- OUTPUT INPUT...");
     };
     let module = Path::new(module);
     let output = Path::new(output);
@@ -41,10 +41,11 @@ fn main() -> Result<()> {
     let mut guest = match engine.to_str() {
         Some("squid") => Some(Guest::load(module)?),
         Some("rust") => None,
-        _ => bail!("expected squid or rust"),
+        Some("rust-stream") if study == "csv" => None,
+        _ => bail!("expected squid or rust (CSV also accepts rust-stream)"),
     };
     match study.to_str() {
-        Some("csv") => csv311::run(guest.as_mut(), output, &inputs),
+        Some("csv") => csv311::run(guest.as_mut(), output, &inputs, engine == "rust-stream"),
         Some("thumbnail") => thumbnails::run(guest.as_mut(), output, &inputs),
         Some("pack") => pack::run(guest.as_mut(), output, &inputs),
         Some("gdev-seeds") => seeds(

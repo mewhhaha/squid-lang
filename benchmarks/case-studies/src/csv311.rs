@@ -7,7 +7,7 @@ use std::path::Path;
 
 type Groups = BTreeMap<(Vec<u8>, Vec<u8>), u64>;
 
-fn rust(input: &[u8]) -> Result<Groups> {
+fn rust(input: impl Read) -> Result<Groups> {
     let mut reader = csv::Reader::from_reader(input);
     ensure!(
         reader
@@ -114,13 +114,14 @@ fn squid(guest: &mut Guest, input: &Path) -> Result<Groups> {
     guest.with_array("counts", 1, &[&bytes], decode_groups)
 }
 
-pub fn run(guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Result<()> {
+pub fn run(guest: Option<&mut Guest>, output: &Path, inputs: &[&Path], stream: bool) -> Result<()> {
     let [input] = inputs else {
         anyhow::bail!("CSV study expects one input file")
     };
     let groups = match guest {
         Some(guest) => squid(guest, input)?,
-        None => rust(&fs::read(input)?)?,
+        None if stream => rust(File::open(input)?)?,
+        None => rust(fs::read(input)?.as_slice())?,
     };
     let mut writer = csv::Writer::from_path(output)?;
     writer.write_record(["borough", "complaint_type", "requests"])?;
