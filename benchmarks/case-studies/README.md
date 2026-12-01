@@ -1309,6 +1309,45 @@ to the cache. ABI 8's existing copied-array entry rejects a view
 parameter. [Phase samples](pack-operand-packet-results.json) ·
 [Borrowed-entry reproducer](pack-direct-inflate-results.json)
 
+### Decoding directly into an owned ring
+
+An isolated prototype keeps the byte ring inside a reusable Squid
+transport packet. The host inflates bytes into that storage. An `io`
+entry with an owned array decodes commands and writes directly into a
+disjoint cache reservation, then returns its size as a scalar. The host
+hashes the bytes after invocation cleanup. The direct path handled
+**1,298 of 1,380** forward deltas on the recorded pack and **4,157 of
+4,248** on the larger one. Overlaps, oversized results, and restored
+bases use the existing resolver.
+
+A scalar same-owner copy loop lowered to `memory.copy` when the
+intervals were in bounds and the move preserved forward-copy behavior.
+The guarded fallback retained the writes made before a trap and the
+original propagation for rightward overlaps. Fifteen cases tested
+those behaviors in Wtime C and x64. The bulk-copy build used **2.6–5.5%**
+less CPU than the same ring with explicit SIMD copies.
+
+With direct command inflation, the prototype used **0.3–0.8% less
+paired CPU** than maintained Squid across two 19-round repeats. The
+inflation change by itself moved CPU by less than **0.2%** in either
+direction. Matched Rust still used **0.9–1.1% less CPU** and about **2–3%**
+less peak RSS. The prototype led Gitoxide on CPU, wall time, and peak
+RSS on both packs. All index bytes, six suite outputs, 17 boundary
+witnesses, and 14 extra pack path checks matched.
+
+On the larger pack, the calibrated profile put the fused guest call
+at **3.46–3.54 ms**, close to the previous **3.45–3.54 ms** spent
+building and applying the plan. Rust's decode and apply stage used
+**2.73–2.78 ms**. Hashing and command inflation were similar across the
+arms. Combining the copy bounds into one widened check produced mixed
+CPU results, from **0.34% lower to 1.29% higher**. The remaining CPU
+opportunity is in carrying proofs from the decoder's existing guards
+into the generated copy and operand loop. A shared long-lived arena
+would also remove the second guest instance. It would need a lifetime
+that remains valid across ordinary packet resets. The maintained
+reader keeps the plan path.
+[Paired samples, profiles, and reproducible patches](pack-owned-ring-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
