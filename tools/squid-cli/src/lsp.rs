@@ -1133,15 +1133,17 @@ fn build_namespace_auto_import_edit(
 
 #[derive(Clone, Debug)]
 struct LocalBindingInfo {
-    kind: &'static str, // "let", "param", "for", "use", "if let"
+    kind: &'static str, // "let", "param", "for", "use", "if let", "case"
     name: String,
     name_start: usize,
     name_end: usize,
     explicit_type: Option<String>,
     initializer: Option<String>,
-    /// Byte offset after the binding line where a synthetic probe line can be inserted.
+    /// Byte offset after the binding line where a synthetic probe line can be inserted (0 = skip synthetic probe).
     probe_insert_offset: usize,
     probe_indent: usize,
+    /// Upper byte bound for scanning use sites inside the enclosing declaration (0 = decl_end).
+    scope_end: usize,
 }
 
 fn line_bounds_at(source: &str, offset: usize) -> (usize, usize) {
@@ -1158,6 +1160,94 @@ fn indent_of_line(line: &str) -> usize {
     line.bytes().take_while(|b| *b == b' ').count()
 }
 
+fn line_opens_case(trimmed: &str) -> bool {
+    if !trimmed.ends_with(" of") {
+        return false;
+    }
+    let before_of = &trimmed[..trimmed.len() - 3];
+    before_of.starts_with("case ")
+        || before_of.contains(" case ")
+        || before_of.contains("=>case ")
+        || before_of.contains("=case ")
+}
+
+/// Split a `case` arm line (`<pat> [if <guard>] => [body]`) into `(pattern_slice, after_arrow)`.
+fn split_case_arm_line(trimmed: &str) -> Option<(&str, &str)> {
+    if trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("func ")
+        || trimmed.starts_with("private ")
+        || trimmed.starts_with("io ")
+        || trimmed.starts_with("type ")
+        || trimmed.starts_with("data ")
+        || trimmed.starts_with("const ")
+        || trimmed.starts_with("let ")
+        || trimmed.starts_with("if ")
+        || trimmed.starts_with("else")
+        || trimmed.starts_with("for ")
+        || trimmed.starts_with("use ")
+        || trimmed.starts_with("return ")
+        || trimmed.starts_with("break")
+        || trimmed.starts_with("continue")
+        || trimmed.starts_with("handler ")
+        || trimmed.starts_with("impl ")
+        || trimmed.starts_with("implement ")
+    {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let n = bytes.len();
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut i = 0usize;
+    let mut arrow_pos = None;
+    let mut guard_pos = None;
+    while i < n {
+        let b = bytes[i];
+        if in_str {
+            if b == b'\\' && i + 1 < n {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'/' if i + 1 < n && bytes[i + 1] == b'/' => break,
+            b'=' if depth == 0 && i + 1 < n && bytes[i + 1] == b'>' => {
+                arrow_pos = Some(i);
+                break;
+            }
+            b'i' if depth == 0
+                && guard_pos.is_none()
+                && i > 0
+                && bytes[i - 1].is_ascii_whitespace()
+                && i + 2 < n
+                && bytes[i + 1] == b'f'
+                && bytes[i + 2].is_ascii_whitespace() =>
+            {
+                guard_pos = Some(i);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let ap = arrow_pos?;
+    let pat_end = guard_pos.unwrap_or(ap);
+    let pat = &trimmed[..pat_end];
+    if pat.trim().is_empty() {
+        return None;
+    }
+    let after = trimmed[ap + 2..].trim();
+    Some((pat, after))
+}
+
 /// Find the innermost declaration of local variable/parameter `name` visible at `cursor_off`
 /// inside its enclosing top-level declaration.
 fn find_local_binding_info(
@@ -1171,7 +1261,8 @@ fn find_local_binding_info(
         .find(|d| cursor_off >= d.decl_start && cursor_off <= d.decl_end)?;
 
     let body_text = &source[enclosing.decl_start..enclosing.decl_end];
-    let mut best: Option<LocalBindingInfo> = None;
+    let mut bindings_stack: Vec<(usize, LocalBindingInfo)> = Vec::new();
+    let mut case_indents: Vec<usize> = Vec::new();
     let mut rel_offset = 0usize;
 
     for (line_idx, raw_line) in body_text.split_inclusive('\n').enumerate() {
@@ -1219,21 +1310,40 @@ fn find_local_binding_info(
                             None
                         };
                         let name_abs = abs_line_start + indent + abs_in_hdr;
-                        best = Some(LocalBindingInfo {
-                            kind: "param",
-                            name: name.to_string(),
-                            name_start: name_abs,
-                            name_end: name_abs + name.len(),
-                            explicit_type,
-                            initializer: None,
-                            probe_insert_offset: abs_line_end,
-                            probe_indent: 2,
-                        });
+                        bindings_stack.push((
+                            0,
+                            LocalBindingInfo {
+                                kind: "param",
+                                name: name.to_string(),
+                                name_start: name_abs,
+                                name_end: name_abs + name.len(),
+                                explicit_type,
+                                initializer: None,
+                                probe_insert_offset: abs_line_end,
+                                probe_indent: 2,
+                                scope_end: 0,
+                            },
+                        ));
                     }
                 }
                 scan = after_idx;
             }
+            if line_opens_case(trimmed) {
+                case_indents.push(indent);
+            }
             continue;
+        }
+
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+
+        // Pop inner scopes that ended before this line's indentation
+        while bindings_stack.last().is_some_and(|(scope, _)| *scope > indent) {
+            bindings_stack.pop();
+        }
+        while case_indents.last().is_some_and(|ci| indent <= *ci) {
+            case_indents.pop();
         }
 
         // `let [pat] [: Type] = expr`
@@ -1252,16 +1362,23 @@ fn find_local_binding_info(
                 } else {
                     Some(rhs_clean.to_string())
                 };
-                best = Some(LocalBindingInfo {
-                    kind: "let",
-                    name: name.to_string(),
-                    name_start: ns,
-                    name_end: ne,
-                    explicit_type,
-                    initializer: init,
-                    probe_insert_offset: abs_line_end,
-                    probe_indent: indent,
-                });
+                bindings_stack.push((
+                    indent,
+                    LocalBindingInfo {
+                        kind: "let",
+                        name: name.to_string(),
+                        name_start: ns,
+                        name_end: ne,
+                        explicit_type,
+                        initializer: init,
+                        probe_insert_offset: abs_line_end,
+                        probe_indent: indent,
+                        scope_end: 0,
+                    },
+                ));
+            }
+            if line_opens_case(trimmed) {
+                case_indents.push(indent);
             }
             continue;
         }
@@ -1275,20 +1392,24 @@ fn find_local_binding_info(
             if let Some((ns, ne, explicit_type)) =
                 find_binding_in_lhs(lhs, name, abs_line_start + indent + 4)
             {
-                best = Some(LocalBindingInfo {
-                    kind: "use",
-                    name: name.to_string(),
-                    name_start: ns,
-                    name_end: ne,
-                    explicit_type,
-                    initializer: if rhs.is_empty() {
-                        None
-                    } else {
-                        Some(rhs.to_string())
+                bindings_stack.push((
+                    indent,
+                    LocalBindingInfo {
+                        kind: "use",
+                        name: name.to_string(),
+                        name_start: ns,
+                        name_end: ne,
+                        explicit_type,
+                        initializer: if rhs.is_empty() {
+                            None
+                        } else {
+                            Some(rhs.to_string())
+                        },
+                        probe_insert_offset: abs_line_end,
+                        probe_indent: indent,
+                        scope_end: 0,
                     },
-                    probe_insert_offset: abs_line_end,
-                    probe_indent: indent,
-                });
+                ));
             }
             continue;
         }
@@ -1302,20 +1423,24 @@ fn find_local_binding_info(
             if let Some((ns, ne, explicit_type)) =
                 find_binding_in_lhs(lhs, name, abs_line_start + indent + 4)
             {
-                best = Some(LocalBindingInfo {
-                    kind: "for",
-                    name: name.to_string(),
-                    name_start: ns,
-                    name_end: ne,
-                    explicit_type,
-                    initializer: if rhs.is_empty() {
-                        None
-                    } else {
-                        Some(format!("item of {rhs}"))
+                bindings_stack.push((
+                    indent + 1,
+                    LocalBindingInfo {
+                        kind: "for",
+                        name: name.to_string(),
+                        name_start: ns,
+                        name_end: ne,
+                        explicit_type,
+                        initializer: if rhs.is_empty() {
+                            None
+                        } else {
+                            Some(format!("item of {rhs}"))
+                        },
+                        probe_insert_offset: abs_line_end,
+                        probe_indent: indent + 2,
+                        scope_end: 0,
                     },
-                    probe_insert_offset: abs_line_end,
-                    probe_indent: indent + 2,
-                });
+                ));
             }
             continue;
         }
@@ -1330,25 +1455,109 @@ fn find_local_binding_info(
             if let Some((ns, ne, explicit_type)) =
                 find_binding_in_lhs(lhs, name, abs_line_start + indent + 7)
             {
-                best = Some(LocalBindingInfo {
-                    kind: "if let",
-                    name: name.to_string(),
-                    name_start: ns,
-                    name_end: ne,
-                    explicit_type,
-                    initializer: if rhs.is_empty() {
-                        None
-                    } else {
-                        Some(rhs.to_string())
+                bindings_stack.push((
+                    indent + 1,
+                    LocalBindingInfo {
+                        kind: "if let",
+                        name: name.to_string(),
+                        name_start: ns,
+                        name_end: ne,
+                        explicit_type,
+                        initializer: if rhs.is_empty() {
+                            None
+                        } else {
+                            Some(rhs.to_string())
+                        },
+                        probe_insert_offset: abs_line_end,
+                        probe_indent: indent + 2,
+                        scope_end: 0,
                     },
-                    probe_insert_offset: abs_line_end,
-                    probe_indent: indent + 2,
-                });
+                ));
             }
+            continue;
+        }
+
+        // `case` arm pattern: `<pat> [if <guard>] => [expr]`
+        if !case_indents.is_empty()
+            && let Some((pat_lhs, after_arrow)) = split_case_arm_line(trimmed)
+        {
+            let on_cursor_line = cursor_off >= abs_line_start && cursor_off <= abs_line_end;
+            let is_multiline_arm = after_arrow.is_empty() || line_opens_case(after_arrow);
+            if (on_cursor_line || is_multiline_arm)
+                && let Some((ns, ne, explicit_type)) =
+                    find_binding_in_lhs(pat_lhs, name, abs_line_start + indent)
+            {
+                bindings_stack.push((
+                    indent + 1,
+                    LocalBindingInfo {
+                        kind: "case",
+                        name: name.to_string(),
+                        name_start: ns,
+                        name_end: ne,
+                        explicit_type,
+                        initializer: Some(pat_lhs.trim().to_string()),
+                        probe_insert_offset: if after_arrow.is_empty() {
+                            abs_line_end
+                        } else {
+                            0
+                        },
+                        probe_indent: indent + 2,
+                        scope_end: if is_multiline_arm { 0 } else { abs_line_end },
+                    },
+                ));
+            }
+            if line_opens_case(after_arrow) {
+                case_indents.push(indent);
+            }
+            continue;
+        }
+
+        if line_opens_case(trimmed) {
+            case_indents.push(indent);
         }
     }
 
-    best
+    bindings_stack.pop().map(|(_, b)| b)
+}
+
+fn strip_top_level_type_annot(lhs: &str) -> (&str, Option<String>) {
+    let bytes = lhs.as_bytes();
+    let mut depth = 0usize;
+    let mut colon_idx = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 => {
+                colon_idx = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    if let Some(ci) = colon_idx {
+        let pat = &lhs[..ci];
+        let trimmed_pat = pat.trim();
+        let is_simple = !trimmed_pat.contains('{')
+            && !trimmed_pat.contains('(')
+            && !trimmed_pat.contains('[')
+            && !trimmed_pat.contains('$');
+        if is_simple {
+            let ty = lhs[ci + 1..].trim();
+            (
+                pat,
+                if ty.is_empty() {
+                    None
+                } else {
+                    Some(ty.to_string())
+                },
+            )
+        } else {
+            (pat, None)
+        }
+    } else {
+        (lhs, None)
+    }
 }
 
 fn find_binding_in_lhs(
@@ -1356,17 +1565,7 @@ fn find_binding_in_lhs(
     name: &str,
     lhs_abs_start: usize,
 ) -> Option<(usize, usize, Option<String>)> {
-    let trimmed = lhs.trim();
-    // Simple `name: Type` or `name`
-    let (pat_part, explicit_type) = if !trimmed.contains('{') && !trimmed.contains('(') {
-        if let Some((p, ty)) = lhs.split_once(':') {
-            (p, Some(ty.trim().to_string()))
-        } else {
-            (lhs, None)
-        }
-    } else {
-        (lhs, None)
-    };
+    let (pat_part, explicit_type) = strip_top_level_type_annot(lhs);
 
     let bytes = pat_part.as_bytes();
     let mut scan = 0usize;
@@ -1376,7 +1575,8 @@ fn find_binding_in_lhs(
         let before_ok = idx == 0
             || (!bytes[idx - 1].is_ascii_alphanumeric()
                 && bytes[idx - 1] != b'_'
-                && bytes[idx - 1] != b'$');
+                && bytes[idx - 1] != b'$'
+                && bytes[idx - 1] != b'^');
         let after_ok =
             end >= bytes.len() || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
         // Skip record field label `{ field: pat }`
@@ -1604,16 +1804,119 @@ fn doc_modules_for(tc: &Toolchain, doc: &OpenDoc, extra_opts: &[String]) -> Vec<
     })
 }
 
-fn format_decl_hover_markdown(decl: &ParsedDecl, origin: Option<&str>) -> String {
+fn format_decl_hover_markdown(
+    decl: &ParsedDecl,
+    origin: Option<&str>,
+    alias_note: Option<&str>,
+) -> String {
     let mut md = format!("```squid\n{}\n```", decl.signature);
     if let Some(mod_path) = origin {
-        md.push_str(&format!("\n\n*from `{mod_path}`*"));
+        match alias_note {
+            Some(note) => md.push_str(&format!("\n\n**Imported from:** `\"{mod_path}\"` ({note})")),
+            None if mod_path == "std/prelude" => {
+                md.push_str("\n\n**From:** `\"std/prelude\"` (auto-imported)")
+            }
+            None => md.push_str(&format!("\n\n**Imported from:** `\"{mod_path}\"`")),
+        }
     }
     if !decl.doc.is_empty() {
         md.push_str("\n\n");
         md.push_str(&decl.doc);
     }
     md
+}
+
+/// Find which module (imported path or `"std/prelude"`) defines a given symbol, constructor,
+/// or associated method (e.g. `Type.method` or `method`).
+fn find_symbol_origin_module(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    imports: &[ParsedImport],
+    symbol: &str,
+    qualifier: Option<&str>,
+    extra_opts: &[String],
+    index: &mut WorkspaceIndex,
+) -> Option<(String, Option<ParsedDecl>)> {
+    let base_sym = symbol.split_whitespace().next().unwrap_or(symbol).trim();
+    if base_sym.is_empty() {
+        return None;
+    }
+
+    // 1. Explicit namespace qualification (`alias.sym`)
+    if let Some(q) = qualifier {
+        for imp in imports {
+            if let ImportKind::Namespace { alias, .. } = &imp.kind
+                && alias == q
+                && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+            {
+                let decl = m
+                    .decls
+                    .iter()
+                    .find(|d| {
+                        !d.is_private
+                            && (d.name == base_sym
+                                || d.constructors.iter().any(|c| c.name == base_sym))
+                    })
+                    .cloned();
+                return Some((imp.path.clone(), decl));
+            }
+        }
+    }
+
+    // 2. Named import (`import { sym } from "..."`)
+    for imp in imports {
+        if let ImportKind::Named { bindings, .. } = &imp.kind
+            && let Some(b) = bindings.iter().find(|b| b.local_name == base_sym)
+        {
+            let decl = index
+                .resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+                .and_then(|m| {
+                    m.decls
+                        .iter()
+                        .find(|d| !d.is_private && d.name == b.original_name)
+                        .cloned()
+                });
+            return Some((imp.path.clone(), decl));
+        }
+    }
+
+    // 3. Any imported module declaring `base_sym` (e.g. inferred type `Lines` from `std/text` or `Type.method`)
+    for imp in imports {
+        if let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts) {
+            if let Some(d) = m.decls.iter().find(|d| {
+                !d.is_private
+                    && (d.name == base_sym
+                        || d.constructors.iter().any(|c| c.name == base_sym)
+                        || qualifier.is_some_and(|q| d.name == format!("{q}.{base_sym}"))
+                        || (qualifier.is_some()
+                            && d.name
+                                .split_once('.')
+                                .is_some_and(|(_, meth)| meth == base_sym)))
+            }) {
+                return Some((imp.path.clone(), Some(d.clone())));
+            }
+        }
+    }
+
+    // 4. Prelude (`std/prelude`)
+    let resolved = resolve_project_opts(tc, &doc.path, extra_opts);
+    if let Some(prelude_path) = resolved.prelude
+        && let Some(m) = index.load_module(Path::new(&prelude_path), "std/prelude")
+        && let Some(d) = m.decls.iter().find(|d| {
+            !d.is_private
+                && (d.name == base_sym
+                    || d.constructors.iter().any(|c| c.name == base_sym)
+                    || qualifier.is_some_and(|q| d.name == format!("{q}.{base_sym}"))
+                    || (qualifier.is_some()
+                        && d.name
+                            .split_once('.')
+                            .is_some_and(|(_, meth)| meth == base_sym)))
+        })
+    {
+        return Some(("std/prelude".to_string(), Some(d.clone())));
+    }
+
+    None
 }
 
 fn hover_markdown_response(md: &str) -> String {
@@ -1835,7 +2138,12 @@ fn build_hover_json(
                         && (d.name == word || d.constructors.iter().any(|c| c.name == word))
                 })
             {
-                return hover_markdown_response(&format_decl_hover_markdown(d, Some(&imp.path)));
+                let note = format!("via `{alias}`");
+                return hover_markdown_response(&format_decl_hover_markdown(
+                    d,
+                    Some(&imp.path),
+                    Some(&note),
+                ));
             }
         }
         // 5b. Receiver field / dot-method inferred type via `serve-project`
@@ -1848,7 +2156,28 @@ fn build_hover_json(
                 "function" => "func",
                 _ => "member",
             };
-            let md = format!("```squid\n({label}) {q}.{word}: {ty}\n```");
+            let mut md = format!("```squid\n({label}) {q}.{word}: {ty}\n```");
+            if let Some((origin, decl)) = find_symbol_origin_module(
+                tc,
+                doc,
+                &imports,
+                &word,
+                Some(q.as_str()),
+                extra_opts,
+                index,
+            ) {
+                if origin == "std/prelude" {
+                    md.push_str("\n\n**From:** `\"std/prelude\"` (auto-imported)");
+                } else {
+                    md.push_str(&format!("\n\n**Imported from:** `\"{origin}\"`"));
+                }
+                if let Some(d) = decl
+                    && !d.doc.is_empty()
+                {
+                    md.push_str("\n\n");
+                    md.push_str(&d.doc);
+                }
+            }
             return hover_markdown_response(&md);
         }
     }
@@ -1890,8 +2219,24 @@ fn build_hover_json(
         if let Some(init) = &binding.initializer {
             md.push_str(&format!("\n\n**Value:** `{init}`"));
         }
+        if let Some(ty) = ty_display
+            && let Some((ty_mod, _)) =
+                find_symbol_origin_module(tc, doc, &imports, ty, None, extra_opts, index)
+        {
+            let base_ty = ty.split_whitespace().next().unwrap_or(ty);
+            if ty_mod == "std/prelude" {
+                md.push_str(&format!("\n\n**Type `{base_ty}` from:** `\"std/prelude\"`"));
+            } else {
+                md.push_str(&format!(
+                    "\n\n**Type `{base_ty}` imported from:** `\"{ty_mod}\"`"
+                ));
+            }
+        }
         if !ty_origin.is_empty() {
-            md.push_str(&format!("\n\n*Local `{}` binding ({ty_origin} type)*", binding.kind));
+            md.push_str(&format!(
+                "\n\n*Local `{}` binding ({ty_origin} type)*",
+                binding.kind
+            ));
         }
         return hover_markdown_response(&md);
     }
@@ -1902,8 +2247,7 @@ fn build_hover_json(
             .iter()
             .find(|d| d.name == word || d.constructors.iter().any(|c| c.name == word))
         {
-            let mut md = format_decl_hover_markdown(d, None);
-            // If function/const lacks an explicit type annotation, enrich with inferred type!
+            let mut md = format_decl_hover_markdown(d, None, None);
             if !d.signature.contains(':')
                 && let Some((_, ty)) = infer_type_via_serve(
                     tc, doc, open_docs, &word, word_end, None, None, extra_opts, serve,
@@ -1911,20 +2255,42 @@ fn build_hover_json(
             {
                 md.push_str(&format!("\n\n**Inferred type:** `{ty}`"));
             }
+            md.push_str("\n\n*Defined in current module*");
             return hover_markdown_response(&md);
         }
 
-        // 8. Named import lookup (`import { word } from "..."`)
+        // 8. Named import lookup (`import { word } from "..."` or `import { orig as word } from "..."`)
         for imp in &imports {
             if let ImportKind::Named { bindings, .. } = &imp.kind
                 && let Some(b) = bindings.iter().find(|b| b.local_name == word)
-                && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
-                && let Some(d) = m
-                    .decls
-                    .iter()
-                    .find(|d| !d.is_private && d.name == b.original_name)
             {
-                return hover_markdown_response(&format_decl_hover_markdown(d, Some(&imp.path)));
+                let alias_note = if b.original_name != b.local_name {
+                    Some(format!("as `{}`", b.local_name))
+                } else {
+                    None
+                };
+                if let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+                    && let Some(d) = m
+                        .decls
+                        .iter()
+                        .find(|d| !d.is_private && d.name == b.original_name)
+                {
+                    return hover_markdown_response(&format_decl_hover_markdown(
+                        d,
+                        Some(&imp.path),
+                        alias_note.as_deref(),
+                    ));
+                }
+                // Even if the declaration wasn't parsed directly (e.g. re-export), still show its module!
+                let mut md = if let Some((kind, ty)) = infer_type_via_serve(
+                    tc, doc, open_docs, &word, word_end, None, enclosing_decl, extra_opts, serve,
+                ) {
+                    format!("```squid\n({kind}) {word}: {ty}\n```")
+                } else {
+                    format!("```squid\n{}\n```", b.original_name)
+                };
+                md.push_str(&format!("\n\n**Imported from:** `\"{}\"`", imp.path));
+                return hover_markdown_response(&md);
             }
         }
     }
@@ -1938,7 +2304,28 @@ fn build_hover_json(
         } else {
             word.clone()
         };
-        let md = format!("```squid\n({kind}) {display_name}: {ty}\n```");
+        let mut md = format!("```squid\n({kind}) {display_name}: {ty}\n```");
+        if let Some((origin, decl)) = find_symbol_origin_module(
+            tc,
+            doc,
+            &imports,
+            &word,
+            qual.as_deref(),
+            extra_opts,
+            index,
+        ) {
+            if origin == "std/prelude" {
+                md.push_str("\n\n**From:** `\"std/prelude\"` (auto-imported)");
+            } else {
+                md.push_str(&format!("\n\n**Imported from:** `\"{origin}\"`"));
+            }
+            if let Some(d) = decl
+                && !d.doc.is_empty()
+            {
+                md.push_str("\n\n");
+                md.push_str(&d.doc);
+            }
+        }
         return hover_markdown_response(&md);
     }
 
@@ -1947,7 +2334,7 @@ fn build_hover_json(
         && let Some((_, sig)) = PRELUDE_CONSTRUCTORS.iter().find(|(n, _)| *n == word)
     {
         return hover_markdown_response(&format!(
-            "```squid\n${word}: {sig}\n```\n\n*Prelude constructor (`std/prelude`)*"
+            "```squid\n${word}: {sig}\n```\n\n**From:** `\"std/prelude\"` (auto-imported)"
         ));
     }
 
@@ -1966,6 +2353,15 @@ fn build_hover_json(
         for item in &m.items {
             if item.name == word {
                 let mut md = format!("```squid\n{}\n```", item.signature);
+                if m.is_prelude {
+                    md.push_str("\n\n**From:** `\"std/prelude\"` (auto-imported)");
+                } else {
+                    let mod_label = m
+                        .display_name
+                        .strip_suffix(".sq")
+                        .unwrap_or(&m.display_name);
+                    md.push_str(&format!("\n\n**Imported from:** `\"{mod_label}\"`"));
+                }
                 if !item.doc.is_empty() {
                     md.push_str("\n\n");
                     md.push_str(&item.doc);
@@ -4230,13 +4626,26 @@ io main (input: Text): U32 =>
         let mut serve = None;
         let mut index = WorkspaceIndex::new();
 
-        // 1. Hover on `ls` (declaration site, inferred type `Lines` + value `text.lines input`)
+        // 1. Hover on `ls` (declaration site, inferred type `Lines` + value `text.lines input` + imported type module)
         let h_ls = build_hover_json(&tc, &doc, &open, 3, 7, &[], &mut serve, &mut index);
         assert!(h_ls.contains("let ls"), "expected local binding hover for ls: {h_ls}");
         assert!(h_ls.contains("text.lines input"), "expected value expression for ls: {h_ls}");
         if tc.squidc.is_some() {
             assert!(h_ls.contains("Lines"), "expected inferred type `Lines` for ls: {h_ls}");
+            assert!(
+                h_ls.contains("Type `Lines` imported from:") && h_ls.contains("std/text"),
+                "expected module origin for inferred type Lines: {h_ls}"
+            );
         }
+
+        // 1b. Hover on qualified imported function `text.lines` shows imported module + alias
+        let h_lines_fn = build_hover_json(&tc, &doc, &open, 3, 18, &[], &mut serve, &mut index);
+        assert!(
+            h_lines_fn.contains("Imported from:")
+                && h_lines_fn.contains("std/text")
+                && h_lines_fn.contains("via `text`"),
+            "expected imported module origin for text.lines: {h_lines_fn}"
+        );
 
         // 2. Hover on `total` at use site (`return total`) -> inferred type `U32` + value `42`
         let h_total = build_hover_json(&tc, &doc, &open, 6, 11, &[], &mut serve, &mut index);
