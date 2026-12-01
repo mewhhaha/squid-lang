@@ -1232,6 +1232,46 @@ the earlier phase profile. That change requires checked input and
 output borrows across the native entry.
 [Range histogram and prototypes](pack-range-copy-results.json) · [Phase profile and entry reproducer](pack-direct-inflate-results.json)
 
+### Operand decoding and packet reuse
+
+About **99%** of copy commands on both packs encode contiguous low
+bytes in their offset and length fields. Reading those fields directly,
+precomputing their byte masks, and building the shuffle decoder for
+x86-64-v3 gave mixed or higher CPU times on the original packs. Each
+decoder agreed on **1,920** valid operand packets and rejected **1,344**
+truncated packets, covering all 128 masks.
+[Decoder sources, paired samples, and witnesses](pack-operand-packet-results.json)
+
+Keeping a successfully republished packet available for the next
+array call let the probe skip a reset and allocation on **2,558 of
+3,966** requests on the recorded pack and **6,438 of 10,824** on the
+larger pack. Across three paired runs the CPU effects ranged from
+**0.43% lower to 1.00% higher**. A scalar header reply and reuse
+restricted to headers also gave mixed results. The maintained build
+still used **1.4–2.5% more CPU** than matched Rust in these runs.
+Every scored index matched Git.
+[Packet counters and full-pack comparisons](pack-operand-packet-results.json)
+
+The phase probe applied the same thread-CPU timer and sampling interval
+to the Squid and Rust paths, with a separate timer-overhead sample
+beside each measured interval. The columns give the range of median
+estimates across two physical cores.
+
+| Pack | Squid guest plan | Squid host apply | Rust decode and apply |
+| --- | ---: | ---: | ---: |
+| Recorded | 0.60–0.61 ms | 0.94–0.96 ms | 1.24–1.30 ms |
+| Larger | 1.21–1.28 ms | 2.55–2.75 ms | 2.60–2.64 ms |
+
+On the larger pack, producing and applying a separate plan used an
+estimated **1.12–1.43 ms** more CPU than Rust's single pass. The
+standalone lifecycle calls were below the calibrated timer's
+resolution. The operand and packet probes leave the larger opportunity
+at the native entry. A single-pass decoder would need checked borrows
+of the host's commands and ring destination so it can write directly
+to the cache. ABI 8's existing copied-array entry rejects a view
+parameter. [Phase samples](pack-operand-packet-results.json) ·
+[Borrowed-entry reproducer](pack-direct-inflate-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
