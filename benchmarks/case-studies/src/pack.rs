@@ -48,7 +48,7 @@ struct Object {
     hash: Oid,
 }
 
-fn object_hash(kind: u8, bytes: &[u8]) -> Oid {
+fn object_hasher(kind: u8, size: usize) -> Sha1 {
     let name = match kind {
         1 => "commit",
         2 => "tree",
@@ -59,9 +59,14 @@ fn object_hash(kind: u8, bytes: &[u8]) -> Oid {
     let mut hash = Sha1::new();
     let mut buffer = [0; 32];
     let mut into = buffer.as_mut_slice();
-    write!(into, "{name} {}\0", bytes.len()).expect("object header fits");
+    write!(into, "{name} {size}\0").expect("object header fits");
     let remaining = into.len();
     hash.update(&buffer[..buffer.len() - remaining]);
+    hash
+}
+
+fn object_hash(kind: u8, bytes: &[u8]) -> Oid {
+    let mut hash = object_hasher(kind, bytes.len());
     hash.update(bytes);
     hash.finalize().into()
 }

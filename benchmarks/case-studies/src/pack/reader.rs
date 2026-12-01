@@ -1,4 +1,4 @@
-use super::{Base, DeferredRoot, Entry, MAX_OBJECT, Oid, object_hash, rust_header};
+use super::{Base, DeferredRoot, Entry, MAX_OBJECT, Oid, object_hash, object_hasher, rust_header};
 use crate::aot::{FixedBytePackets, Guest};
 use anyhow::{Context, Result, bail, ensure};
 use crc32fast::Hasher as Crc;
@@ -57,18 +57,71 @@ impl Decoder {
     ) -> Result<()> {
         output.clear();
         output.reserve(size + 1);
-        let input = reader.peek(1)?;
-        let spare = &mut output.spare_capacity_mut()[..size + 1];
-        if let Some(consumed) = self.complete(input, &mut spare[..size]) {
-            reader.consume(consumed, Some(crc))?;
-        } else {
-            // A stream can cross the read buffer. The extra output byte lets
-            // zlib consume the trailer after filling the declared object size.
-            inflate(reader, self.streaming(), spare, crc)?;
-        }
+        self.object_bytes(reader, &mut output.spare_capacity_mut()[..size], crc)?;
         // Either inflater has verified that it initialized exactly size bytes.
         unsafe { output.set_len(size) };
         Ok(())
+    }
+
+    pub(super) fn object_into(
+        &mut self,
+        reader: &mut PackReader<'_>,
+        output: &mut [u8],
+        crc: &mut Crc,
+    ) -> Result<()> {
+        // The layout is the same and this borrow is exclusive to the decoder.
+        let output =
+            unsafe { std::slice::from_raw_parts_mut(output.as_mut_ptr().cast(), output.len()) };
+        self.object_bytes(reader, output, crc)
+    }
+
+    fn object_bytes(
+        &mut self,
+        reader: &mut PackReader<'_>,
+        output: &mut [MaybeUninit<u8>],
+        crc: &mut Crc,
+    ) -> Result<()> {
+        let input = reader.peek(1)?;
+        if let Some(consumed) = self.complete(input, output) {
+            reader.consume(consumed, Some(crc))
+        } else {
+            // A stream can cross the read buffer.
+            inflate(reader, self.streaming(), output, crc)
+        }
+    }
+
+    pub(super) fn hash_large_object(
+        &mut self,
+        reader: &mut PackReader<'_>,
+        scratch: &mut Vec<u8>,
+        kind: u8,
+        size: usize,
+        crc: &mut Crc,
+    ) -> Result<Oid> {
+        scratch.clear();
+        scratch.reserve(64 * 1024);
+        let chunk = &mut scratch.spare_capacity_mut()[..64 * 1024];
+        let decoder = self.streaming();
+        let mut hash = object_hasher(kind, size);
+        loop {
+            let (status, written) = inflate_chunk(reader, decoder, chunk, crc)?;
+            ensure!(
+                decoder.total_out() <= size as u64,
+                "invalid compressed object size"
+            );
+            // The decoder reports the prefix it initialized in this chunk.
+            hash.update(unsafe {
+                std::slice::from_raw_parts(chunk.as_ptr().cast::<u8>(), written)
+            });
+            if status == Status::StreamEnd {
+                break;
+            }
+        }
+        ensure!(
+            decoder.total_out() == size as u64,
+            "invalid compressed object size"
+        );
+        Ok(hash.finalize().into())
     }
 
     pub(super) fn base(&mut self, input: &[u8], output: &mut [u8], size: usize) -> Result<()> {
@@ -243,30 +296,53 @@ fn inflate(
     out: &mut [MaybeUninit<u8>],
     crc: &mut Crc,
 ) -> Result<()> {
+    let mut trailer = [MaybeUninit::uninit()];
     loop {
-        let input = reader.peek(1)?;
-        ensure!(!input.is_empty(), "missing zlib stream");
-        let before_in = decoder.total_in();
         let before_out = decoder.total_out() as usize;
-        let status = decoder
-            .decompress_uninit(input, &mut out[before_out..], InflateFlush::NoFlush)
-            .map_err(|error| anyhow::anyhow!("invalid compressed object: {error:?}"))?;
-        let consumed = (decoder.total_in() - before_in) as usize;
-        reader.consume(consumed, Some(crc))?;
+        // The decoder may still need room to consume the trailer after
+        // filling the entire object. Output into this byte signals bad size.
+        let target = if before_out == out.len() {
+            &mut trailer[..]
+        } else {
+            &mut out[before_out..]
+        };
+        let (status, _) = inflate_chunk(reader, decoder, target, crc)?;
+        ensure!(
+            decoder.total_out() <= out.len() as u64,
+            "invalid compressed object size"
+        );
         if status == Status::StreamEnd {
             break;
         }
-        ensure!(
-            decoder.total_out() < out.len() as u64
-                && (consumed != 0 || decoder.total_out() != before_out as u64),
-            "invalid compressed object"
-        );
     }
     ensure!(
-        decoder.total_out() + 1 == out.len() as u64,
+        decoder.total_out() == out.len() as u64,
         "invalid compressed object size"
     );
     Ok(())
+}
+
+fn inflate_chunk(
+    reader: &mut PackReader<'_>,
+    decoder: &mut Inflate,
+    output: &mut [MaybeUninit<u8>],
+    crc: &mut Crc,
+) -> Result<(Status, usize)> {
+    let input = reader.peek(1)?;
+    ensure!(!input.is_empty(), "missing zlib stream");
+    let before_in = decoder.total_in();
+    let before_out = decoder.total_out();
+    let status = decoder
+        .decompress_uninit(input, output, InflateFlush::NoFlush)
+        .map_err(|error| anyhow::anyhow!("invalid compressed object: {error:?}"))?;
+    let consumed = (decoder.total_in() - before_in) as usize;
+    let written = (decoder.total_out() - before_out) as usize;
+    reader.consume(consumed, Some(crc))?;
+    ensure!(
+        status == Status::StreamEnd || consumed != 0 || written != 0,
+        "invalid compressed object"
+    );
+    Ok((status, written))
 }
 
 pub(super) fn read_catalog(

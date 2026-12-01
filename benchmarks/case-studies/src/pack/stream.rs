@@ -2,8 +2,10 @@ use super::reader::{Decoder, Header, PackReader};
 use super::{Base, IndexRow, Oid, delta_header, object_hash, replay_delta, rust_delta};
 use crate::aot::Guest;
 use anyhow::{Context, Result, ensure};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fs::File;
+use std::num::{NonZeroU32, NonZeroU64};
+use std::ops::Range;
 use std::os::unix::fs::FileExt;
 
 const CACHE_BYTES: usize = 1024 * 1024;
@@ -24,86 +26,78 @@ struct Object {
     start: u32,
     crc: u32,
     kind: u8,
-    parent: Option<usize>,
+    parent: Option<NonZeroU32>,
     compressed_start: u32,
     compressed_size: u32,
-    payload_size: usize,
-    decoded_size: usize,
+    payload_size: u32,
+    decoded_size: u32,
+    cached_at: Option<NonZeroU64>,
     hash: Oid,
 }
 
 struct Cache {
-    values: HashMap<usize, (usize, usize)>,
-    sequence: VecDeque<(usize, usize)>,
     arena: Vec<u8>,
-    cursor: usize,
+    cursor: u64,
 }
 
 impl Cache {
     fn new() -> Self {
         Self {
-            values: HashMap::new(),
-            sequence: VecDeque::new(),
             arena: vec![0; CACHE_BYTES],
             cursor: 0,
         }
     }
 
-    fn get(&self, index: usize) -> Option<&[u8]> {
-        let &(start, length) = self.values.get(&index)?;
-        let offset = start % CACHE_BYTES;
-        Some(&self.arena[offset..offset + length])
+    fn range(&self, object: &Object) -> Option<Range<usize>> {
+        let start = object.cached_at?.get() - 1;
+        // The cursor includes the gap at each wrap. A reservation is live
+        // until the cursor has advanced far enough to overwrite its start.
+        if self.cursor - start > CACHE_BYTES as u64 {
+            return None;
+        }
+        let offset = start as usize % CACHE_BYTES;
+        Some(offset..offset + object.decoded_size as usize)
     }
 
-    fn place(&self, len: usize) -> Option<(usize, usize)> {
+    fn get(&self, object: &Object) -> Option<&[u8]> {
+        self.range(object).map(|range| &self.arena[range])
+    }
+
+    fn place(&self, len: usize) -> Option<(u64, usize)> {
         let reservation = len.max(1);
         if reservation > CACHE_BYTES {
             return None;
         }
-        let offset = self.cursor % CACHE_BYTES;
+        let offset = self.cursor as usize % CACHE_BYTES;
         if offset + reservation > CACHE_BYTES {
-            Some((self.cursor + CACHE_BYTES - offset, 0))
+            Some((self.cursor + (CACHE_BYTES - offset) as u64, 0))
         } else {
             Some((self.cursor, offset))
         }
     }
 
-    fn publish(&mut self, index: usize, cursor: usize, length: usize) {
-        let end = cursor + length.max(1);
-        // The cursor includes unused bytes at wraparound. It keeps older
-        // reservations ordered by the point at which writes can overwrite them.
-        while let Some(&(old_start, old_index)) = self.sequence.front() {
-            if old_start + CACHE_BYTES >= end {
-                break;
-            }
-            self.sequence.pop_front();
-            self.values.remove(&old_index);
-        }
-        self.values.insert(index, (cursor, length));
-        self.sequence.push_back((cursor, index));
-        self.cursor = end;
+    fn publish(&mut self, cursor: u64, length: usize) -> Option<NonZeroU64> {
+        self.cursor = cursor + length.max(1) as u64;
+        NonZeroU64::new(cursor + 1)
     }
 
-    fn insert(&mut self, index: usize, object: &[u8]) {
-        if let Some((cursor, offset)) = self.place(object.len()) {
-            self.arena[offset..offset + object.len()].copy_from_slice(object);
-            self.publish(index, cursor, object.len());
-        }
+    fn insert(&mut self, object: &[u8]) -> Option<NonZeroU64> {
+        let (cursor, offset) = self.place(object.len())?;
+        self.arena[offset..offset + object.len()].copy_from_slice(object);
+        self.publish(cursor, object.len())
     }
 
     fn compose(
         &mut self,
-        index: usize,
-        parent: usize,
+        parent: &Object,
         restored: Option<&[u8]>,
         kind: u8,
         length: usize,
         write: impl FnOnce(&[u8], &mut [u8]) -> Result<()>,
-    ) -> Result<Oid> {
+    ) -> Result<(Oid, Option<NonZeroU64>)> {
         let placement = self.place(length);
-        let base_index = if restored.is_none() {
-            let &(cursor, length) = self.values.get(&parent).context("missing delta base")?;
-            Some((cursor % CACHE_BYTES, length))
+        let base_range = if restored.is_none() {
+            Some(self.range(parent).context("missing delta base")?)
         } else {
             None
         };
@@ -111,23 +105,22 @@ impl Cache {
         // overlap the source. Otherwise compose before overwriting the base.
         if let Some((cursor, start)) = placement {
             let end = start + length;
-            let target = match (restored, base_index) {
+            let target = match (restored, base_range) {
                 (Some(base), _) => Some((base, &mut self.arena[start..end])),
-                (_, Some((base, base_len))) if base + base_len <= start => {
+                (_, Some(base)) if base.end <= start => {
                     let (left, right) = self.arena.split_at_mut(start);
-                    Some((&left[base..base + base_len], &mut right[..length]))
+                    Some((&left[base], &mut right[..length]))
                 }
-                (_, Some((base, base_len))) if end <= base => {
-                    let (left, right) = self.arena.split_at_mut(base);
-                    Some((&right[..base_len], &mut left[start..end]))
+                (_, Some(base)) if end <= base.start => {
+                    let (left, right) = self.arena.split_at_mut(base.start);
+                    Some((&right[..base.len()], &mut left[start..end]))
                 }
                 _ => None,
             };
             if let Some((base, output)) = target {
                 write(base, output)?;
                 let hash = object_hash(kind, output);
-                self.publish(index, cursor, length);
-                return Ok(hash);
+                return Ok((hash, self.publish(cursor, length)));
             }
         }
 
@@ -138,8 +131,7 @@ impl Cache {
         let mut output = vec![0; length];
         write(base, &mut output)?;
         let hash = object_hash(kind, &output);
-        self.insert(index, &output);
-        Ok(hash)
+        Ok((hash, self.insert(&output)))
     }
 }
 
@@ -232,23 +224,22 @@ fn decode_delta(guest: Option<&mut Guest>, base: &[u8], delta: &[u8]) -> Result<
 
 fn remember_delta(
     cache: &mut Cache,
-    index: usize,
-    kind: u8,
-    guest: Option<&mut Guest>,
-    parent: usize,
+    parent: &Object,
     uncached: Option<&[u8]>,
-    base_len: usize,
+    guest: Option<&mut Guest>,
     delta: &[u8],
-) -> Result<(Oid, usize)> {
+) -> Result<(Oid, usize, Option<NonZeroU64>)> {
+    let kind = parent.kind;
+    let base_len = parent.decoded_size as usize;
     let (at, expected) = delta_header(delta, base_len)?;
-    let hash = if let Some(guest) = guest {
-        let hash = with_copy_plan(guest, base_len, expected, delta, cache, |cache, spans| {
-            cache.compose(index, parent, uncached, kind, expected, |base, output| {
+    let (hash, cached_at) = if let Some(guest) = guest {
+        let composed = with_copy_plan(guest, base_len, expected, delta, cache, |cache, spans| {
+            cache.compose(parent, uncached, kind, expected, |base, output| {
                 gather(spans, base, delta, output)
             })
         })?;
-        if let Some(hash) = hash {
-            return Ok((hash, expected));
+        if let Some((hash, cached_at)) = composed {
+            return Ok((hash, expected, cached_at));
         }
         let length = u32::try_from(base_len)?.to_le_bytes();
         // Large objects and fragmented plans use the ordinary byte response.
@@ -272,12 +263,11 @@ fn remember_delta(
             |cache, decoded| {
                 ensure!(decoded.len() == expected, "invalid delta output length");
                 let hash = object_hash(kind, decoded);
-                cache.insert(index, decoded);
-                Ok(hash)
+                Ok((hash, cache.insert(decoded)))
             },
         )?
     } else {
-        cache.compose(index, parent, uncached, kind, expected, |base, output| {
+        cache.compose(parent, uncached, kind, expected, |base, output| {
             let mut written = 0;
             replay_delta(base, delta, at, expected, |bytes| {
                 let end = written + bytes.len();
@@ -286,7 +276,7 @@ fn remember_delta(
             })
         })?
     };
-    Ok((hash, expected))
+    Ok((hash, expected, cached_at))
 }
 
 struct Resolver<'a> {
@@ -302,7 +292,7 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     fn base(&mut self, index: usize, mut guest: Option<&mut Guest>) -> Result<BaseBytes> {
-        if self.cache.values.contains_key(&index) {
+        if self.cache.range(&self.index[index]).is_some() {
             self.stats.hits += 1;
             return Ok(BaseBytes::Cached);
         }
@@ -311,21 +301,21 @@ impl Resolver<'_> {
         let budget = 2 * CACHE_BYTES + self.decoded_bytes / 8;
         let mut projected = self.stats.reread_bytes;
         while let Some(node) = anchor {
-            if self.cache.values.contains_key(&node) {
+            let object = &self.index[node];
+            if self.cache.range(object).is_some() {
                 break;
             }
-            let object = &self.index[node];
             // Charge the reconstructed output and the decompressed delta
             // commands. Cap repeated work on packs with distant dependencies.
-            projected += object.decoded_size;
+            projected += object.decoded_size as usize;
             if object.parent.is_some() {
-                projected += object.payload_size;
+                projected += object.payload_size as usize;
             }
             if projected > budget {
                 return Ok(BaseBytes::RereadBudget);
             }
             self.pending.push(node);
-            anchor = object.parent;
+            anchor = object.parent.map(|parent| parent.get() as usize - 1);
         }
         let mut bytes: Option<Vec<u8>> = None;
         while let Some(node) = self.pending.pop() {
@@ -334,16 +324,17 @@ impl Resolver<'_> {
             self.compressed.resize(length, 0);
             self.file
                 .read_exact_at(&mut self.compressed, u64::from(object.compressed_start))?;
-            let mut payload = vec![0; object.payload_size + 1];
+            let payload_size = object.payload_size as usize;
+            let mut payload = vec![0; payload_size + 1];
             self.decoder
-                .base(&self.compressed, &mut payload, object.payload_size)?;
-            payload.truncate(object.payload_size);
+                .base(&self.compressed, &mut payload, payload_size)?;
+            payload.truncate(payload_size);
             let decoded = match object.parent {
                 Some(parent) => decode_delta(
                     guest.as_deref_mut(),
                     bytes
                         .as_deref()
-                        .or_else(|| self.cache.get(parent))
+                        .or_else(|| self.cache.get(&self.index[parent.get() as usize - 1]))
                         .context("missing delta base")?,
                     &payload,
                 )?,
@@ -353,7 +344,7 @@ impl Resolver<'_> {
                 object_hash(object.kind, &decoded) == object.hash,
                 "object changed during indexing"
             );
-            self.cache.insert(node, &decoded);
+            self.index[node].cached_at = self.cache.insert(&decoded);
             self.stats.reread += 1;
             bytes = Some(decoded);
         }
@@ -367,7 +358,7 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
     let mut source = file;
     let mut reader = PackReader::new(&mut source);
     let count = reader.start()?;
-    let mut offsets = HashMap::with_capacity(count.min(4096));
+    let mut offsets: HashMap<u32, NonZeroU32> = HashMap::with_capacity(count.min(4096));
     let mut resolver = Resolver {
         index: Vec::with_capacity(count.min(4096)),
         cache: Cache::new(),
@@ -394,36 +385,43 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
             return Ok(Scan::RefDelta);
         };
         let compressed_start = reader.position;
-        resolver
-            .decoder
-            .object(&mut reader, &mut command, size, &mut crc)?;
-        let (kind, parent, hash, decoded_size) = if let Base::Offset(offset) = base {
+        let (kind, parent, hash, decoded_size, cached_at) = if let Base::Offset(offset) = base {
+            resolver
+                .decoder
+                .object(&mut reader, &mut command, size, &mut crc)?;
             let &parent = offsets.get(&offset).context("missing base offset")?;
-            let Object {
-                kind,
-                decoded_size: base_len,
-                ..
-            } = resolver.index[parent];
-            let rebuilt = match resolver.base(parent, guest.as_deref_mut())? {
+            let parent_index = parent.get() as usize - 1;
+            let rebuilt = match resolver.base(parent_index, guest.as_deref_mut())? {
                 BaseBytes::Cached => None,
                 BaseBytes::Restored(bytes) => Some(bytes),
                 BaseBytes::RereadBudget => return Ok(Scan::RereadBudget),
             };
             resolver.stats.deltas += 1;
-            let (hash, decoded_size) = remember_delta(
+            let base = &resolver.index[parent_index];
+            let (hash, decoded_size, cached_at) = remember_delta(
                 &mut resolver.cache,
-                index,
-                kind,
-                guest.as_deref_mut(),
-                parent,
+                base,
                 rebuilt.as_deref(),
-                base_len,
+                guest.as_deref_mut(),
                 &command,
             )?;
-            (kind, Some(parent), hash, decoded_size)
+            (base.kind, Some(parent), hash, decoded_size, cached_at)
+        } else if let Some((cursor, start)) = resolver.cache.place(size) {
+            let target = &mut resolver.cache.arena[start..start + size];
+            resolver
+                .decoder
+                .object_into(&mut reader, target, &mut crc)?;
+            let hash = object_hash(kind, target);
+            (kind, None, hash, size, resolver.cache.publish(cursor, size))
         } else {
-            resolver.cache.insert(index, &command);
-            (kind, None, object_hash(kind, &command), size)
+            let hash = resolver.decoder.hash_large_object(
+                &mut reader,
+                &mut command,
+                kind,
+                size,
+                &mut crc,
+            )?;
+            (kind, None, hash, size, None)
         };
         resolver.index.push(Object {
             start,
@@ -432,12 +430,15 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
             parent,
             compressed_start,
             compressed_size: reader.position - compressed_start,
-            payload_size: size,
-            decoded_size,
+            // The input reader and the delta decoders cap object sizes at 32 MiB.
+            payload_size: size as u32,
+            decoded_size: decoded_size as u32,
+            cached_at,
             hash,
         });
         resolver.decoded_bytes += decoded_size;
-        offsets.insert(start, index);
+        let object_id = NonZeroU32::new(index as u32 + 1).expect("one-based pack object index");
+        offsets.insert(start, object_id);
     }
     let digest = reader.checksum()?;
     let rows = resolver

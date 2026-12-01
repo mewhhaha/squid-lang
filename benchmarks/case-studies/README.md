@@ -1157,6 +1157,56 @@ the caller's floating-point environment. The estimate puts that change
 below the current pack gap.
 [Paired samples, probe sources, and artifact hashes](pack-cross-lto-results.json)
 
+### Inflating full objects into the cache
+
+The forward reader now stores a cached object's ring position in its
+index record. The current write cursor determines when those bytes
+have been overwritten. This replaces the cache's separate hash table
+and eviction queue. Full objects that fit are inflated directly into
+the ring and hashed there. Larger full objects are inflated and hashed
+in 64 KiB chunks. The reader computes each entry's CRC and verifies
+the exact decoded size and pack checksum. [Forward reader](src/pack/stream.rs) ·
+[Inflater](src/pack/reader.rs)
+
+| Pack | Squid CPU | Squid peak RSS | Paired CPU saved | Paired peak RSS saved |
+| --- | ---: | ---: | ---: | ---: |
+| Recorded, 2,547 objects | 57.34–58.37 ms | 4.98–4.99 MiB | 0.4–1.6% | 21.4–21.8% |
+| Larger, 6,413 objects | 111.28–114.78 ms | 5.56 MiB | 1.1–1.3% | 17.1–17.2% |
+
+Two 19-round runs used pinned logical CPUs 5 and 7. The table compares
+the exact maintained build with its predecessor. The direct ring
+removes **15.4 MB** and **27.2 MB** of full-object copies on the two
+packs. On both, two oversized objects previously occupied the reusable
+decode buffer. Chunked hashing keeps that part of the working set
+bounded. Squid used **27–31% less CPU** and **80–82% less peak RSS**
+than Gitoxide and also led Git in CPU, wall time, and peak RSS. Squid
+used **1.7–2.5% more CPU** and **2.4–3.4% more peak RSS** than
+matched Rust using the same cache.
+[Paired samples and artifact hashes](pack-direct-inflate-results.json)
+
+Both original indexes matched Git. The full suite reproduced all six
+workloads and passed 17 boundary witnesses, including an exact ring
+wrap followed by a reread. It also rejected a compressed object whose
+declared size was too small. Both packs passed through pipes. The
+oversized-tree and reread-budget cases matched Git.
+[Qualification](pack-direct-inflate-results.json)
+
+The object record shrank from **72 to 64 bytes**. The host still
+applies **68,195** and **140,639** checked ranges across the two
+packs. In an instrumented repeat, gathering those ranges took about
+**0.95 ms** and **2.61 ms**, including the copy itself. Simplifying the
+host slice checks gave mixed results. Training the Rust host and
+generated C on separate Ink and Squid packs lowered some absolute
+times. The profiled matched Rust controls still used less CPU.
+[Phase profile and LLVM experiments](pack-direct-inflate-results.json)
+
+A scoped native entry could decode commands and write to the ring in
+one pass. It would still copy the required payload bytes and would
+need bounds, overlap handling, and cleanup when an invocation traps.
+The existing ABI rejects the borrowed command view in the recorded
+reproducer. [Reproducer](pack-direct-inflate-results.json) ·
+[Guest ABI](../../docs/host/guest-abi.md)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.

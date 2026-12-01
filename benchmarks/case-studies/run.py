@@ -424,6 +424,16 @@ def verify_boundaries(args, binary, modules):
             pack.extend(zlib.compress(data))
             return start
 
+        # A base at the exact ring capacity is still readable. The next
+        # write wraps over it, so the second delta must reread the base.
+        exact_ring = bytearray(b"PACK" + struct.pack(">II", 2, 4))
+        base = b"x" * 256
+        root = append_large_blob(exact_ring, base)
+        append_large_blob(exact_ring, b"z" * ((1 << 20) - len(base)))
+        append_delta(exact_ring, root, len(base), 1, b"\x90\x01")
+        append_delta(exact_ring, root, len(base), 2, b"\x90\x02")
+        pack_exact_ring = verify_pack("exact-ring-capacity", exact_ring, rereads=1)
+
         reread_witnesses = {}
         for name, size, instructions in (
             ("reread-plan", 4, b"\x04leaf"),
@@ -445,8 +455,11 @@ def verify_boundaries(args, binary, modules):
         bad_object = b"PACK" + struct.pack(">II", 2, 1) + b"\x36" + bad_stream
         corrupt_object = work / "bad-object.pack"
         corrupt_object.write_bytes(bad_object + hashlib.sha1(bad_object).digest())
+        wrong_size = b"PACK" + struct.pack(">II", 2, 1) + b"\x35" + zlib.compress(b"object")
+        corrupt_size = work / "wrong-object-size.pack"
+        corrupt_size.write_bytes(wrong_size + hashlib.sha1(wrong_size).digest())
         rejected_index = work / "rejected.idx"
-        for malformed_pack in (corrupt_pack, corrupt_object):
+        for malformed_pack in (corrupt_pack, corrupt_object, corrupt_size):
             for arm in ("squid", "rust"):
                 failure = subprocess.run([binary, "pack", arm, "-", rejected_index, malformed_pack], capture_output=True)
                 if failure.returncode == 0 or rejected_index.exists():
@@ -520,6 +533,7 @@ def verify_boundaries(args, binary, modules):
             "pack_reader_window_sha256": pack_reader_window,
             "pack_bounded_batches_sha256": pack_bounded_batches,
             "pack_overlapping_ring_sha256": pack_overlapping_ring,
+            "pack_exact_ring_sha256": pack_exact_ring,
             "pack_fragmented_plan_sha256": pack_fragmented_plan,
             **reread_witnesses,
             "replay_membership_sha256": sha(output),
