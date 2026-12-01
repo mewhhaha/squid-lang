@@ -32,6 +32,12 @@ on small files and **2.4% higher** on mixed traffic, with the same median
 server CPU per request on both. The earlier series reached 190,754 and
 153,041 requests/s on those workloads. [Current samples](snapshot-results-idiomatic.json) · [Earlier samples](snapshot-results.json)
 
+### Request packet reuse probe
+
+The scalar lookup can reuse an input packet until it needs more capacity. A seven-round probe kept the exact Wasm, native module, and request plans. It verified all 283 SWS response cases. Packet reuse changed paired throughput by **+0.7%** on small files with one client, **−1.3%** on small files with 32 clients, and **−1.9%** on mixed traffic. Both adapters measured the same server CPU per request on the small workloads at the sampler's precision. The packet reuse change was reverted after measurement. [Paired samples and artifact hashes](snapshot-packet-probe.json)
+
+A larger compiler opportunity is to lower short-lived read-only numeric entries directly against a checked packet span. The current entry wrapper registers a temporary owner on every call, even when the input only reaches scalar reads. Removing that registration requires proving that no handle escapes and that calls preserve the packet's lifetime. This is separate from reusing host transport memory.
+
 ## Rust references
 
 HTTP rankings depend on the workload. TechEmpower Round 23 ranks `may-minihttp` first on its generated plaintext responses. Ferron's published comparison reports higher throughput on several of its static-file workloads and puts Static Web Server ahead for small plaintext files. This study measures both servers on the same files. [TechEmpower Round 23](https://www.techempower.com/benchmarks/?section=data-r23) · [Ferron static-file comparison](https://ferron.sh/blog/sws3-vs-ferron3)
@@ -58,5 +64,5 @@ python3 benchmarks/http-server/snapshot.py \
   --out /tmp/squid-http-snapshot \
   --toolchain /path/to/squid-0.8.0-linux-x64 \
   --ferron-archive /path/to/ferron-3.0.0-rc.11-x86_64-unknown-linux-gnu.tar.gz \
-  --server-cpus 4,5 --client-cpus 0,1,2,6 +  --rounds 5 --requests 60000
+  --server-cpus 4,5 --client-cpus 0,1,2,6 --rounds 5 --requests 60000
 ```
