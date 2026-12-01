@@ -254,6 +254,7 @@ export async function formatSource(source: string): Promise<string> {
                 "func",
                 "const",
                 "let",
+                "for",
                 "as",
                 "`",
               ]

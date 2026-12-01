@@ -319,6 +319,7 @@ export default grammar({
           $.identifier,
           $.integer,
           $.parenthesized,
+          $.bracketed,
           $.braced,
           $.completion_constructor_pattern,
         )),

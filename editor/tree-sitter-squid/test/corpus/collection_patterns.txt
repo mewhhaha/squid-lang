@@ -1,0 +1,48 @@
+==================
+Collection destructuring patterns across array, packed, and seq families
+==================
+
+func classify (xs: #[U32]): U32 => case xs of
+  [] => 0
+  [^pinned] => 1
+  [first, ...rest, last] => first + rest.length + last
+
+---
+
+(source_file
+  (named_function_header
+    (identifier)
+    (parenthesized
+      (identifier)
+      (separator)
+      (array
+        (type_identifier))))
+  (separator)
+  (type_identifier)
+  (operator)
+  (keyword)
+  (identifier)
+  (keyword)
+  (bracketed)
+  (operator)
+  (integer)
+  (bracketed
+    (operator)
+    (identifier))
+  (operator)
+  (integer)
+  (bracketed
+    (identifier)
+    (separator)
+    (spread)
+    (identifier)
+    (separator)
+    (identifier))
+  (operator)
+  (identifier)
+  (operator)
+  (identifier)
+  (member
+    (identifier))
+  (operator)
+  (identifier))

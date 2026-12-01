@@ -117,8 +117,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §7 — Control Flow",
         )),
         "case" => Some((
-            "case expr of\n  $Pat1 => ...\n  $Pat2 => ...",
-            "Exhaustive pattern matching over algebraic data types, tuples, records, scalars, or characters. Every variant must be covered.",
+            "case expr of\n  $Pat1 => ...\n  [head, ...rest] => ...\n  [] => ...",
+            "Exhaustive pattern matching over algebraic data types, collections (`#[T]`, `#[n; T]`, `&[T]`, `%[T]`, `~[T]`), tuples, records, scalars, or characters. Every variant or length must be covered.",
             "Squid Spec §7 — Pattern Matching",
         )),
         "of" => Some((
@@ -428,9 +428,9 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §3.5 — Ranges",
         )),
         "..." => Some((
-            "#[a, ...rest]  |  #[a, b, ...]",
-            "Spread / rest syntax in array/packed/seq literals and slice patterns.",
-            "Squid Spec §3.5 — Spread & Rest",
+            "[first, ...rest]  |  [first, ..., last]  |  #[a, ...xs]",
+            "Spread in collection literals (`#[...]`, `%[...]`, `~[...]`) and rest binder in `[...]` destructuring patterns. Named `...rest` binds a borrowed `&[T]` view on `#[T]`/`#[n; T]`/`&[T]`/`*#[T]` and a CoW `~[T]` slice on `~[T]`/`*~[T]`; `%[T]`/`*%[T]` allow anonymous `...` or `..._` only.",
+            "Squid Spec §3.5, §7 — Spread & Rest",
         )),
         "#[" => Some((
             "#[a, b, c]  |  #[expr | x <- xs]  |  #[T]  |  #[n; T]",

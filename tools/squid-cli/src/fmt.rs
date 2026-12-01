@@ -349,6 +349,13 @@ pub fn format_source(source: &str) -> String {
                 } else if matches!(pval, "#" | "%" | "~" | "&") && val == "[" && adjacent {
                     // Storage type/literal prefixes: #[T], %[T], ~[T], &[T]
                     false
+                } else if pval == "*"
+                    && adjacent
+                    && matches!(val, "#" | "%" | "~" | "(")
+                    && is_unary_context(prev_prev)
+                {
+                    // Shared storage / frozen closure prefixes: *#[T], *%[T], *~[T], *(A -> B)
+                    false
                 } else if pval == "#" && adjacent && matches!(tok.kind, TokKind::Ident) {
                     // Comptime directives: #for, #if, #fields, #kernel, #process
                     false
@@ -358,7 +365,14 @@ pub fn format_source(source: &str) -> String {
                 } else if pval == "$" && adjacent && matches!(tok.kind, TokKind::Ident) {
                     // Constructor: $Some, $vector.Vec3
                     false
-                } else if pval == "..." && adjacent {
+                } else if pval == "^"
+                    && adjacent
+                    && (is_unary_context(prev_prev) || prev_prev.is_some_and(|pp| pp.end < p.start))
+                {
+                    // Pinned value pattern `^name` / `[^pinned]` / `$Some ^pinned` and link type `^T`
+                    false
+                } else if pval == "..." {
+                    // Rest / spread binder: `...rest`, `..._` (trailing `,` / `]` handled above)
                     false
                 } else if pval == "!" && val == "{" && adjacent {
                     false
@@ -383,6 +397,7 @@ pub fn format_source(source: &str) -> String {
                                 | "func"
                                 | "const"
                                 | "let"
+                                | "for"
                                 | "as"
                                 | "`"
                                 | "if"
@@ -585,5 +600,38 @@ mod tests {
     fn keeps_packed_seq_view_and_comptime_tight() {
         let src = "func g (p: %[U32]) -> (s: ~[U32]) -> (v: &[U32]): #[U32] =>\n  #for f in #fields:\n    let x = @array.fill 4 0u8\n  return #[]\n";
         assert_eq!(format_source(src), src);
+    }
+
+    #[test]
+    fn formats_collection_destructuring_patterns_and_shared_types() {
+        let src = "\
+func classify (xs: *#[U32]) -> (ps: *%[U32]) -> (sq: *~[U32]): U32 =>
+  for[x,y] in rows:
+    acc:=self+x+y
+  if let $Some [first,... rest]=opt:
+    return first+rest.length
+  return case xs of
+    []=>0
+    [^pinned]=>1
+    [a, ... mid, z]=>a+mid.length+z
+    [...,last]=>last
+";
+        let out = format_source(src);
+        assert_eq!(
+            out,
+            "\
+func classify (xs: *#[U32]) -> (ps: *%[U32]) -> (sq: *~[U32]): U32 =>
+  for [x, y] in rows:
+    acc := self + x + y
+  if let $Some [first, ...rest] = opt:
+    return first + rest.length
+  return case xs of
+    [] => 0
+    [^pinned] => 1
+    [a, ...mid, z] => a + mid.length + z
+    [..., last] => last
+"
+        );
+        assert_eq!(format_source(&out), out);
     }
 }

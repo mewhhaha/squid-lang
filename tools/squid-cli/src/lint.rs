@@ -1223,6 +1223,11 @@ fn extract_pattern_bindings(toks: &[Tok]) -> Vec<(String, usize, usize)> {
                     i += 2;
                     continue;
                 }
+                "^" => {
+                    // Skip pinned value pattern `^name` (references outer binding, does not bind)
+                    i += 2;
+                    continue;
+                }
                 "{" => {
                     brace_depth += 1;
                     i += 1;
@@ -1354,6 +1359,26 @@ fn extract_func_params(header: &[Tok]) -> Vec<(String, usize, usize)> {
         i += 1;
     }
     out
+}
+
+/// Mark any pinned value-pattern references (`^name`) inside a pattern slice as read.
+fn mark_pinned_pattern_refs(toks: &[Tok], bindings: &mut [LocalBinding]) {
+    let n = toks.len();
+    let mut i = 0usize;
+    while i + 1 < n {
+        if toks[i].kind == TokKind::Symbol
+            && toks[i].text == "^"
+            && toks[i + 1].kind == TokKind::Ident
+        {
+            let name = toks[i + 1].text.as_str();
+            if let Some(b) = bindings.iter_mut().rev().find(|b| b.name == name) {
+                b.used = true;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
 }
 
 fn mark_references_in_slice(
@@ -1559,8 +1584,10 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
                     .iter()
                     .position(|t| t.kind == TokKind::Symbol && t.text == "=")
                 {
-                    // Evaluate RHS first so `let x = transform x` marks previous `x` as used!
+                    // Evaluate RHS and any pinned `^name` pattern refs first so
+                    // `let x = transform x` and `let [^k, v] = xs else:` mark outer names used!
                     mark_references_in_slice(&line[eq_idx + 1..], &mut bindings, false);
+                    mark_pinned_pattern_refs(&line[1..eq_idx], &mut bindings);
                     let new_pats = extract_pattern_bindings(&line[1..eq_idx]);
                     for (name, start, end) in new_pats {
                         // If shadowing an existing binding in the exact same scope, check/flush it first
@@ -1609,6 +1636,7 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
                     .position(|t| t.kind == TokKind::Symbol && t.text == "<-")
                 {
                     mark_references_in_slice(&line[la_idx + 1..], &mut bindings, false);
+                    mark_pinned_pattern_refs(&line[1..la_idx], &mut bindings);
                     for (name, start, end) in extract_pattern_bindings(&line[1..la_idx]) {
                         bindings.push(LocalBinding {
                             name,
@@ -1628,6 +1656,7 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
                     .position(|t| t.kind == TokKind::Ident && t.text == "in")
                 {
                     mark_references_in_slice(&line[in_idx + 1..], &mut bindings, false);
+                    mark_pinned_pattern_refs(&line[1..in_idx], &mut bindings);
                     for (name, start, end) in extract_pattern_bindings(&line[1..in_idx]) {
                         bindings.push(LocalBinding {
                             name,
@@ -1652,6 +1681,7 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
                     .position(|t| t.kind == TokKind::Symbol && t.text == "=")
                 {
                     mark_references_in_slice(&line[eq_idx + 1..], &mut bindings, false);
+                    mark_pinned_pattern_refs(&line[2..eq_idx], &mut bindings);
                     for (name, start, end) in extract_pattern_bindings(&line[2..eq_idx]) {
                         bindings.push(LocalBinding {
                             name,
@@ -2454,6 +2484,35 @@ func mk (x: U32): Box =>
         assert!(
             !diags.iter().any(|d| d.code == "UNUSED_IMPORT" && d.message.contains("`parse_u32`")),
             "parse_u32 is used, got: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn collection_patterns_track_bindings_and_pinned_refs() {
+        let src = "\
+func demo (xs: #[U32]) -> (rows: #[#[2; U32]]): U32 =>
+  let expected = 7
+  let [first, ...rest] = xs else:
+    return 0
+  let total: U32 = first + rest.length
+  for [x, _] in rows:
+    total := self + x
+  if let [^expected, unused_tail] = xs:
+    return total
+  return total
+";
+        let diags = lint_source(src);
+        assert!(
+            diags.iter().any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`unused_tail`")),
+            "expected unused_tail warning, got: {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| d.message.contains("`expected`")),
+            "pinned ^expected should count as used and not a new local, got: {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| d.message.contains("`first`") || d.message.contains("`rest`") || d.message.contains("`x`")),
+            "used collection bindings should not warn, got: {diags:?}"
         );
     }
 }

@@ -1590,6 +1590,56 @@ fn find_binding_in_lhs(
     None
 }
 
+/// Probe `serve-project` for an identifier ending at `ident_end`.
+/// When the identifier is immediately followed by `.` (e.g. `rest.length`), wrap it
+/// as `(rest).length` in an in-memory overlay so the compiler treats the marker as an
+/// expression receiver rather than a module qualifier.
+fn probe_ident_via_serve(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    word: &str,
+    ident_start: usize,
+    ident_end: usize,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Option<(String, String)> {
+    let reply = if doc.text.as_bytes().get(ident_end) == Some(&b'.')
+        && ident_start < ident_end
+        && ident_end <= doc.text.len()
+    {
+        let mut wrapped = String::with_capacity(doc.text.len() + 2);
+        wrapped.push_str(&doc.text[..ident_start]);
+        wrapped.push('(');
+        wrapped.push_str(&doc.text[ident_start..ident_end]);
+        wrapped.push(')');
+        wrapped.push_str(&doc.text[ident_end..]);
+        query_native_completion(
+            tc,
+            doc,
+            open_docs,
+            ident_end + 1,
+            Some(&wrapped),
+            extra_opts,
+            serve,
+        )
+    } else {
+        query_native_completion(tc, doc, open_docs, ident_end, None, extra_opts, serve)
+    }?;
+    if let Some(item) = reply
+        .items
+        .iter()
+        .find(|it| it.label == word && it.detail.is_some())
+        && let Some(ty) = &item.detail
+    {
+        return Some((item.kind.clone(), ty.clone()));
+    }
+    if let Some(ty) = reply.scope_types.get(word) {
+        return Some(("value".to_string(), ty.clone()));
+    }
+    None
+}
+
 /// Probe `serve-project` to obtain the compiler-inferred type of `word` at `(word_start, word_end)`
 /// or via a binding's use site / synthetic overlay probe.
 fn infer_type_via_serve(
@@ -1605,27 +1655,23 @@ fn infer_type_via_serve(
 ) -> Option<(String, String)> {
     // Returns (kind, inferred_type)
     // 1. Probe directly at the identifier's end (works immediately on all expression uses, fields, members, functions)
-    if let Some(reply) =
-        query_native_completion(tc, doc, open_docs, word_end, None, extra_opts, serve)
-    {
-        if let Some(item) = reply
-            .items
-            .iter()
-            .find(|it| it.label == word && it.detail.is_some())
-            && let Some(ty) = &item.detail
-        {
-            return Some((item.kind.clone(), ty.clone()));
-        }
-        if let Some(ty) = reply.scope_types.get(word) {
-            return Some(("value".to_string(), ty.clone()));
-        }
+    let word_start = word_end.saturating_sub(word.len());
+    if let Some(found) = probe_ident_via_serve(
+        tc, doc, open_docs, word, word_start, word_end, extra_opts, serve,
+    ) {
+        return Some(found);
     }
 
     // 2. If cursor is on a declaration site, try probing at a later use of `word` inside the enclosing function
     if let (Some(b), Some(decl)) = (binding, enclosing_decl) {
+        let scan_end = if b.scope_end > 0 {
+            b.scope_end.min(decl.decl_end)
+        } else {
+            decl.decl_end
+        };
         let tokens = lex_source(&doc.text);
         for (idx, tok) in tokens.iter().enumerate() {
-            if tok.start <= b.name_end || tok.end > decl.decl_end {
+            if tok.start <= b.name_end || tok.end > scan_end {
                 continue;
             }
             if tok.kind == TokKind::Ident && tok.text == word {
@@ -1635,58 +1681,50 @@ fn infer_type_via_serve(
                 if prev_dot {
                     continue;
                 }
-                if let Some(reply) =
-                    query_native_completion(tc, doc, open_docs, tok.end, None, extra_opts, serve)
-                {
-                    if let Some(item) = reply
-                        .items
-                        .iter()
-                        .find(|it| it.label == word && it.detail.is_some())
-                        && let Some(ty) = &item.detail
-                    {
-                        return Some((item.kind.clone(), ty.clone()));
-                    }
-                    if let Some(ty) = reply.scope_types.get(word) {
-                        return Some(("value".to_string(), ty.clone()));
-                    }
+                if let Some(found) = probe_ident_via_serve(
+                    tc, doc, open_docs, word, tok.start, tok.end, extra_opts, serve,
+                ) {
+                    return Some(found);
                 }
                 break;
             }
         }
 
         // 3. Synthetic overlay probe right after the binding declaration (works even for unused locals!)
-        let insert_at = b.probe_insert_offset.min(doc.text.len());
-        let spaces = " ".repeat(b.probe_indent);
-        let probe_line = if insert_at > 0 && doc.text.as_bytes()[insert_at - 1] != b'\n' {
-            format!("\n{spaces}let _ = {word}\n")
-        } else {
-            format!("{spaces}let _ = {word}\n")
-        };
-        let mut synthetic = String::with_capacity(doc.text.len() + probe_line.len());
-        synthetic.push_str(&doc.text[..insert_at]);
-        synthetic.push_str(&probe_line);
-        synthetic.push_str(&doc.text[insert_at..]);
-        let probe_pos = insert_at + probe_line.len() - 1; // right at end of `word`
+        if b.probe_insert_offset > 0 {
+            let insert_at = b.probe_insert_offset.min(doc.text.len());
+            let spaces = " ".repeat(b.probe_indent);
+            let probe_line = if insert_at > 0 && doc.text.as_bytes()[insert_at - 1] != b'\n' {
+                format!("\n{spaces}let _ = {word}\n")
+            } else {
+                format!("{spaces}let _ = {word}\n")
+            };
+            let mut synthetic = String::with_capacity(doc.text.len() + probe_line.len());
+            synthetic.push_str(&doc.text[..insert_at]);
+            synthetic.push_str(&probe_line);
+            synthetic.push_str(&doc.text[insert_at..]);
+            let probe_pos = insert_at + probe_line.len() - 1; // right at end of `word`
 
-        if let Some(reply) = query_native_completion(
-            tc,
-            doc,
-            open_docs,
-            probe_pos,
-            Some(&synthetic),
-            extra_opts,
-            serve,
-        ) {
-            if let Some(item) = reply
-                .items
-                .iter()
-                .find(|it| it.label == word && it.detail.is_some())
-                && let Some(ty) = &item.detail
-            {
-                return Some((item.kind.clone(), ty.clone()));
-            }
-            if let Some(ty) = reply.scope_types.get(word) {
-                return Some(("value".to_string(), ty.clone()));
+            if let Some(reply) = query_native_completion(
+                tc,
+                doc,
+                open_docs,
+                probe_pos,
+                Some(&synthetic),
+                extra_opts,
+                serve,
+            ) {
+                if let Some(item) = reply
+                    .items
+                    .iter()
+                    .find(|it| it.label == word && it.detail.is_some())
+                    && let Some(ty) = &item.detail
+                {
+                    return Some((item.kind.clone(), ty.clone()));
+                }
+                if let Some(ty) = reply.scope_types.get(word) {
+                    return Some(("value".to_string(), ty.clone()));
+                }
             }
         }
     }
@@ -3612,7 +3650,110 @@ fn constructors_for_type(
     Vec::new()
 }
 
-/// Build a `Fill missing case arms` code action if the line at `cursor_off` is `case <expr> of`.
+/// Suggest default exhaustive collection pattern arms for a collection type
+/// (`#[T]`, `#[N; T]`, `&[T]`, `*#[T]`, `%[T]`, `*%[T]`, `~[T]`, `*~[T]`, `Text`).
+/// Returns `(patterns, is_fixed_length)`.
+fn collection_case_arms_for_type(ty: &str) -> (Vec<String>, bool) {
+    let mut s = ty.trim();
+    loop {
+        if let Some(rest) = s.strip_prefix("own ") {
+            s = rest.trim();
+        } else if let Some(rest) = s.strip_prefix("Shared ") {
+            s = rest.trim();
+        } else if let Some(rest) = s.strip_prefix('*') {
+            s = rest.trim();
+        } else if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
+            s = s[1..s.len() - 1].trim();
+        } else {
+            break;
+        }
+    }
+
+    // Fixed-length `#[N; T]`
+    if let Some(inner) = s.strip_prefix("#[").and_then(|r| r.strip_suffix(']')) {
+        let mut depth = 0usize;
+        let mut semi_idx = None;
+        for (i, b) in inner.bytes().enumerate() {
+            match b {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b';' if depth == 0 => {
+                    semi_idx = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if let Some(si) = semi_idx {
+            let len_str = inner[..si].trim();
+            if let Ok(n) = len_str.parse::<usize>() {
+                if n == 0 {
+                    return (vec!["[]".to_string()], true);
+                }
+                if n <= 8 {
+                    let elems: Vec<String> = (0..n).map(|i| format!("x{i}")).collect();
+                    return (vec![format!("[{}]", elems.join(", "))], true);
+                }
+            }
+            return (vec!["[first, ...rest]".to_string()], true);
+        }
+        return (
+            vec!["[]".to_string(), "[head, ...rest]".to_string()],
+            false,
+        );
+    }
+
+    if s.starts_with("%[") || s.starts_with("Packed ") {
+        // `%[T]` rejects named `...rest`; suggest anonymous `...`.
+        return (vec!["[]".to_string(), "[head, ...]".to_string()], false);
+    }
+
+    if s.starts_with("~[")
+        || s.starts_with("Seq ")
+        || s.starts_with("&[")
+        || s.starts_with("Array ")
+        || s.starts_with("View ")
+        || s == "Text"
+    {
+        return (
+            vec!["[]".to_string(), "[head, ...rest]".to_string()],
+            false,
+        );
+    }
+
+    (Vec::new(), false)
+}
+
+/// Extract `(expr, expr_end_in_line)` from a line containing `case <expr> of` (including
+/// `case xs of`, `return case xs of`, `let y = case xs of`, or `func f xs => case xs of`).
+fn extract_case_header(line: &str) -> Option<(&str, usize)> {
+    let trimmed_end = line.trim_end();
+    let without_of = trimmed_end.strip_suffix(" of")?;
+    // Find the last word-bounded `case ` before ` of`
+    let bytes = without_of.as_bytes();
+    let mut best_case_start = None;
+    let mut scan = 0usize;
+    while let Some(rel) = without_of[scan..].find("case ") {
+        let pos = scan + rel;
+        let before_ok = pos == 0
+            || (!bytes[pos - 1].is_ascii_alphanumeric() && bytes[pos - 1] != b'_');
+        if before_ok {
+            best_case_start = Some(pos);
+        }
+        scan = pos + 5;
+    }
+    let case_pos = best_case_start?;
+    let after_case = &without_of[case_pos + 5..];
+    let expr = after_case.trim();
+    if expr.is_empty() {
+        return None;
+    }
+    let leading_ws = after_case.len() - after_case.trim_start().len();
+    let expr_end_in_line = case_pos + 5 + leading_ws + expr.len();
+    Some((expr, expr_end_in_line))
+}
+
+/// Build a `Fill missing case arms` code action if the line at `cursor_off` contains `case <expr> of`.
 fn build_fill_case_arms_action(
     tc: &Toolchain,
     doc: &OpenDoc,
@@ -3626,16 +3767,11 @@ fn build_fill_case_arms_action(
 ) -> Option<String> {
     let (line_start, line_end) = line_bounds_at(&doc.text, cursor_off);
     let line = &doc.text[line_start..line_end];
-    let trimmed = line.trim_start();
-    let rest = trimmed.strip_prefix("case ")?;
-    let expr = rest.strip_suffix(" of")?.trim();
-    if expr.is_empty() {
-        return None;
-    }
+    let (_expr, expr_end_in_line) = extract_case_header(line)?;
     let case_indent = indent_of_line(line);
 
     // Infer the type of `expr` (if it's an identifier, probe its type via serve-project!)
-    let expr_end = line_start + indent_of_line(line) + 5 + expr.len();
+    let expr_end = line_start + expr_end_in_line;
     let (word, _) = word_at_byte(&doc.text, expr_end);
     let enclosing = local_decls
         .iter()
@@ -3656,18 +3792,27 @@ fn build_fill_case_arms_action(
     .or_else(|| binding.and_then(|b| b.explicit_type))?;
 
     let ctors = constructors_for_type(tc, doc, local_decls, imports, &inferred_ty, extra_opts, index);
-    if ctors.is_empty() {
+    let (col_arms, is_fixed_col) = if ctors.is_empty() {
+        collection_case_arms_for_type(&inferred_ty)
+    } else {
+        (Vec::new(), false)
+    };
+    if ctors.is_empty() && col_arms.is_empty() {
         return None;
     }
 
     // Inspect existing arms immediately following `case ... of`
-    let mut existing = BTreeSet::new();
+    let mut existing_ctors = BTreeSet::new();
+    let mut has_empty_col = false;
+    let mut has_rest_col = false;
+    let mut has_any_bracket_arm = false;
     let mut insert_at = if line_end < doc.text.len() {
         line_end + 1
     } else {
         line_end
     };
     let mut arm_indent = case_indent + 2;
+    let mut saw_arm = false;
     let mut pos = insert_at;
     while pos < doc.text.len() {
         let (_, le) = line_bounds_at(&doc.text, pos);
@@ -3680,8 +3825,9 @@ fn build_fill_case_arms_action(
         if ind <= case_indent {
             break;
         }
-        if ind < arm_indent || existing.is_empty() {
+        if !saw_arm || ind < arm_indent {
             arm_indent = ind;
+            saw_arm = true;
         }
         let lt = l.trim_start();
         if let Some(after_dollar) = lt.strip_prefix('$') {
@@ -3690,7 +3836,19 @@ fn build_fill_case_arms_action(
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .collect();
             if !cname.is_empty() {
-                existing.insert(cname);
+                existing_ctors.insert(cname);
+            }
+        }
+        if lt.starts_with('[') && let Some((pat, _)) = split_case_arm_line(lt) {
+            let has_guard = lt.contains(" if ") && !pat.contains(" if ");
+            if !has_guard {
+                let p = pat.trim();
+                has_any_bracket_arm = true;
+                if p == "[]" {
+                    has_empty_col = true;
+                } else if p.contains("...") {
+                    has_rest_col = true;
+                }
             }
         }
         if lt.starts_with("_ =>") {
@@ -3700,14 +3858,35 @@ fn build_fill_case_arms_action(
         pos = insert_at;
     }
 
-    let missing: Vec<&String> = ctors
-        .iter()
-        .filter(|c| {
-            let cname = c.split_whitespace().next().unwrap_or(c.as_str());
-            !existing.contains(cname)
-        })
-        .collect();
-    if missing.is_empty() {
+    let missing_arms: Vec<String> = if !ctors.is_empty() {
+        ctors
+            .iter()
+            .filter(|c| {
+                let cname = c.split_whitespace().next().unwrap_or(c.as_str());
+                !existing_ctors.contains(cname)
+            })
+            .map(|c| format!("${c}"))
+            .collect()
+    } else if is_fixed_col {
+        if has_any_bracket_arm {
+            Vec::new()
+        } else {
+            col_arms
+        }
+    } else {
+        col_arms
+            .into_iter()
+            .filter(|pat| {
+                if pat == "[]" {
+                    !has_empty_col
+                } else {
+                    !has_rest_col
+                }
+            })
+            .collect()
+    };
+
+    if missing_arms.is_empty() {
         return None;
     }
 
@@ -3717,15 +3896,18 @@ fn build_fill_case_arms_action(
     } else {
         ""
     };
-    let arms_text: String = missing
+    let arms_text: String = missing_arms
         .iter()
-        .map(|c| format!("{pad}${c} => @hole\n"))
+        .map(|pat| format!("{pad}{pat} => @hole\n"))
         .collect();
     let new_text = format!("{prefix_nl}{arms_text}");
     let range = format_utf16_range(&doc.text, insert_at, insert_at);
     let edit = format!("{{\"range\":{range},\"newText\":{}}}", json_escape(&new_text));
     Some(format_code_action(
-        &format!("Fill {} missing `case` arm(s) for `{inferred_ty}`", missing.len()),
+        &format!(
+            "Fill {} missing `case` arm(s) for `{inferred_ty}`",
+            missing_arms.len()
+        ),
         "quickfix",
         true,
         &doc.uri,
@@ -4085,6 +4267,7 @@ fn build_code_actions_json(
         && !rest[..eq_idx].contains(':')
         && !rest[..eq_idx].contains('{')
         && !rest[..eq_idx].contains('(')
+        && !rest[..eq_idx].contains('[')
         && !rest[..eq_idx].contains('$')
     {
         let var_name = rest[..eq_idx].trim();
@@ -4964,5 +5147,177 @@ func demo (s: Text): U32 =>
             actions.contains("import * as bytes from \\\"std/bytes\\\""),
             "expected auto-import quick fix for std/bytes, got: {actions}"
         );
+    }
+
+    #[test]
+    fn lsp_collection_destructuring_hover_definition_actions_and_diagnostics() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let tmp_path = std::env::temp_dir().join("squid_lsp_collection_patterns_test.sq");
+        let valid_src = "\
+const pinned: U32 = 7
+
+func arr_demo (xs: #[U32]): U32 => case xs of
+  [] => 0
+  [^pinned] => 1
+  [first, ...rest] => first + rest.length
+
+func seq_demo (sq: ~[U32]): U32 =>
+  case sq of
+    [head, ...tail] =>
+      return head + tail.length
+    [] =>
+      return 0
+
+func fixed_demo (v: #[3; U32]): U32 =>
+  let [x, y, z] = v
+  return x + y + z
+";
+        let _ = fs::write(&tmp_path, valid_src);
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: valid_src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let open = BTreeMap::new();
+        let mut serve: Option<ServeSession> = None;
+        let mut index = WorkspaceIndex::new();
+
+        // 0. Valid collection destructuring compiles with zero errors via LSP diagnostics
+        let mut diag_doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: valid_src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags = diagnose_doc(&tc, &mut diag_doc, &[]);
+        assert!(
+            !diags.iter().any(|d| d.contains("\"severity\":1")),
+            "expected zero compiler errors on valid collection patterns, got: {diags:?}"
+        );
+
+        // 1. Hover on `rest` at both use site (line 5, col 31) and declaration site (line 5, col 14)
+        let h_rest = build_hover_json(&tc, &doc, &open, 5, 31, &[], &mut serve, &mut index);
+        assert!(
+            h_rest.contains("case rest:") && (h_rest.contains("View U32") || h_rest.contains("&[U32]")),
+            "expected View U32 / &[U32] hover for array ...rest, got: {h_rest}"
+        );
+        let h_rest_decl = build_hover_json(&tc, &doc, &open, 5, 14, &[], &mut serve, &mut index);
+        assert!(
+            h_rest_decl.contains("case rest:")
+                && (h_rest_decl.contains("View U32") || h_rest_decl.contains("&[U32]")),
+            "expected View U32 / &[U32] hover at ...rest decl site, got: {h_rest_decl}"
+        );
+
+        // 2. Hover on `...` inside `[first, ...rest]` (line 5, col 11)
+        let h_dots = build_hover_json(&tc, &doc, &open, 5, 11, &[], &mut serve, &mut index);
+        assert!(
+            h_dots.contains("...rest") && h_dots.contains("%[T]"),
+            "expected updated ... hover docs, got: {h_dots}"
+        );
+
+        // 3. Hover on `tail` in multi-line Seq case arm (line 10, col 21)
+        let h_tail = build_hover_json(&tc, &doc, &open, 10, 21, &[], &mut serve, &mut index);
+        assert!(
+            h_tail.contains("case tail:") && (h_tail.contains("~[U32]") || h_tail.contains("Seq U32")),
+            "expected ~[U32] hover for seq ...tail, got: {h_tail}"
+        );
+
+        // 4. Hover on `x` in `let [x, y, z] = v` (line 16, col 9)
+        let h_x = build_hover_json(&tc, &doc, &open, 16, 9, &[], &mut serve, &mut index);
+        assert!(
+            h_x.contains("let x: U32"),
+            "expected element type U32 (not #[3; U32]) for let [x, y, z], got: {h_x}"
+        );
+
+        // 5. Go-to-definition on `rest` in arm body jumps to `...rest` on line 5 col 13
+        let def_rest = build_definition_json(&tc, &doc, 5, 31, &[], &mut index);
+        assert!(
+            def_rest.contains("\"line\":5,\"character\":13"),
+            "expected definition of rest at line 5 col 13, got: {def_rest}"
+        );
+
+        // 6. Go-to-definition on `^pinned` jumps to top-level `const pinned` on line 0
+        let def_pinned = build_definition_json(&tc, &doc, 4, 6, &[], &mut index);
+        assert!(
+            def_pinned.contains("\"line\":0"),
+            "expected definition of ^pinned at line 0, got: {def_pinned}"
+        );
+
+        // 7-9. Fill missing case arms on #[U32], %[U32], and #[3; U32]
+        let fill_src = "\
+func fill_arr (xs: #[U32]): U32 =>
+  case xs of
+
+func fill_packed (ps: %[U32]): U32 =>
+  case ps of
+    [] => 0
+
+func fill_fixed (v: #[3; U32]): U32 =>
+  case v of
+";
+        let _ = fs::write(&tmp_path, fill_src);
+        let fill_doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: fill_src.to_string(),
+            version: 2,
+            last_compiler_diags: Vec::new(),
+        };
+        let act_arr = build_code_actions_json(
+            &tc, &fill_doc, &open, 1, 2, 1, 12, &[], &mut serve, &mut index,
+        );
+        assert!(
+            act_arr.contains("Fill 2 missing `case` arm(s)")
+                && act_arr.contains("[] => @hole")
+                && act_arr.contains("[head, ...rest] => @hole"),
+            "expected [] and [head, ...rest] arms for #[U32], got: {act_arr}"
+        );
+
+        let act_packed = build_code_actions_json(
+            &tc, &fill_doc, &open, 4, 2, 4, 12, &[], &mut serve, &mut index,
+        );
+        assert!(
+            act_packed.contains("Fill 1 missing `case` arm(s)")
+                && act_packed.contains("[head, ...] => @hole")
+                && !act_packed.contains("...rest"),
+            "expected anonymous [head, ...] arm for %[U32], got: {act_packed}"
+        );
+
+        let act_fixed = build_code_actions_json(
+            &tc, &fill_doc, &open, 8, 2, 8, 11, &[], &mut serve, &mut index,
+        );
+        assert!(
+            act_fixed.contains("Fill 1 missing `case` arm(s)")
+                && act_fixed.contains("[x0, x1, x2] => @hole"),
+            "expected [x0, x1, x2] arm for #[3; U32], got: {act_fixed}"
+        );
+
+        // 10. Illegal named `...rest` on `%[U32]` surfaces as an LSP compiler error
+        let bad_packed_src = "func bad (p: %[U32]): U32 => case p of\n  [a, ...rest] => a\n  [] => 0\n";
+        let _ = fs::write(&tmp_path, bad_packed_src);
+        let mut bad_doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: bad_packed_src.to_string(),
+            version: 3,
+            last_compiler_diags: Vec::new(),
+        };
+        let bad_diags = diagnose_doc(&tc, &mut bad_doc, &[]);
+        assert!(
+            bad_diags.iter().any(|d| d.contains("\"severity\":1") && d.contains("%[T]")),
+            "expected %[T] named ...rest diagnostic from LSP, got: {bad_diags:?}"
+        );
+
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+        let _ = fs::remove_file(&tmp_path);
     }
 }
