@@ -452,6 +452,29 @@ allocation would give that allocation base pages and allow the rest of
 the process to keep its normal policy. All output hashes matched.
 [Peak RSS samples, mapping snapshots, and probes](replay-page-recheck-results.json)
 
+Wtime's C backend can now request base pages for a dedicated Linux
+linear-memory mapping. The replay reservation was **389 MiB** and only
+a small part became resident. In 17 snapshots per build, the default
+allocator used a 2 MiB page five times. The dedicated mapping carried
+`MADV_NOHUGEPAGE` and had zero huge pages in all 17 snapshots.
+
+Across 324 paired runs on CPUs 5 and 7, peak RSS reached **2.75 MiB**
+42 times with the default allocator and zero times with the dedicated
+mapping. Paired CPU changed by less than **1.4%**. Full-tape wall time
+rose **4.1%** on CPU 7. Both tapes still beat every tested Bevy build on
+median CPU, wall time, and peak RSS. The full suite reproduced all six
+outputs and 17 boundary witnesses.
+
+To reproduce the base-page run, add `--replay-aot /path/to/wtime-aot
+--replay-base-pages` to the [suite command](#reproduce). Build the replay
+AOT tool from Wtime commit `662df59` or a later revision with
+`WT_LINEAR_MEMORY_NO_THP` support. This policy is opt-in so deployments
+can choose it when peak memory matters. A longer-term policy would
+choose page sizes by the amount of memory a guest actually touches.
+That would require tracking residency or making the allocation policy
+part of the embedder API, along with testing dense and long-lived guests.
+[Paired samples, mapping snapshots, and artifact hashes](replay-linear-memory-pages.json)
+
 ## Batch thumbnails
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).

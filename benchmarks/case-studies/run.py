@@ -29,6 +29,7 @@ GROUP BY borough, complaint_type ORDER BY borough, complaint_type"""
 INK = "98a0bfde8c0c5b5abc41b1514a17e18717141772"
 PEN = "630f25b61dd3137be6329be28387940ffe1637e8"
 REPLAY_LINK_FLAGS = ("-march=x86-64-v3", "-static-pie")
+REPLAY_BASE_PAGES_FLAG = "-DWT_LINEAR_MEMORY_NO_THP"
 MEASURE_LINK_FLAGS = ("-fuse-ld=lld", "-static-pie")
 
 
@@ -120,6 +121,9 @@ def link_c_guest(aot, wasm, output, options, inputs=(), libraries=()):
     with tempfile.TemporaryDirectory(prefix=f"{wasm.stem}-c-", dir=output.parent) as temp:
         generated = Path(temp) / "generated"
         run(aot, "--backend", "c", "--blot-cdylib", wasm, "-o", generated)
+        if (REPLAY_BASE_PAGES_FLAG in options
+                and "WT_LINEAR_MEMORY_NO_THP" not in (generated / "rt_exports.c").read_text()):
+            raise ValueError(f"{aot} does not support base pages for C linear memory")
         run("clang", "-O3", "-flto=thin", "-fuse-ld=lld", *options,
             *inputs, *sorted(generated.glob("*.c")), *libraries, "-o", output)
 
@@ -174,7 +178,7 @@ def build(args):
         env={**os.environ, "CARGO_TARGET_DIR": str(cargo), "SQUID_PACK_GUEST_ARCHIVE": str(pack_archive)})
     replay_wasm = modules / "replay-wtime.wasm"
     replay_wasm.write_bytes(wtime_aot.adapt((modules / "replay.wasm").read_bytes(), b"call_array_u32_array_u32"))
-    link_c_guest(aot, replay_wasm, modules / "replay-native", REPLAY_LINK_FLAGS,
+    link_c_guest(args.replay_aot, replay_wasm, modules / "replay-native", args.replay_link_flags,
                  (HERE / "replay_native.c",),
                  (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"))
     run("clang", "-O3", HERE / "byte_stream_native.c", "-ldl", "-o", modules / "byte-stream-native")
@@ -591,6 +595,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", type=Path, required=True)
     parser.add_argument("--compiler", type=Path)
+    parser.add_argument("--replay-aot", type=Path, help="use this wtime-aot for ECS replay")
+    parser.add_argument("--replay-base-pages", action="store_true",
+                        help="request base pages for ECS replay's Wasm linear memory")
     parser.add_argument("--std-root", type=Path, default=ROOT / "std")
     parser.add_argument("--qsv", type=Path, required=True)
     parser.add_argument("--gix", type=Path, required=True)
@@ -602,12 +609,17 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    for name in ("toolchain", "compiler", "std_root", "qsv", "gix", "work", "pack", "output"):
+    for name in ("toolchain", "compiler", "std_root", "qsv", "gix", "work", "pack", "output", "replay_aot"):
         path = getattr(args, name)
         if path is not None:
             setattr(args, name, path.resolve())
     if args.compiler is None:
         args.compiler = args.toolchain / "bin/squidc"
+    if args.replay_aot is None:
+        args.replay_aot = args.toolchain / "bin/wtime-aot"
+    args.replay_link_flags = REPLAY_LINK_FLAGS
+    if args.replay_base_pages:
+        args.replay_link_flags += (REPLAY_BASE_PAGES_FLAG,)
     args.work.mkdir(parents=True, exist_ok=True)
     pack = prepare(args)
     binary, modules, timer = build(args)
@@ -643,8 +655,9 @@ def main():
         },
         "replay_native": {
             "runner_sha256": sha(modules / "replay-native"),
+            "wtime_aot_sha256": sha(args.replay_aot),
             "clang_version": capture("clang", "--version").splitlines()[0],
-            "link_flags": REPLAY_LINK_FLAGS,
+            "link_flags": args.replay_link_flags,
         },
         "boundary_witnesses": verify_boundaries(args, binary, modules),
         "cases": measure(args, pack, binary, modules, timer),
