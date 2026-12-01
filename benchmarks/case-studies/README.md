@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git and Gitoxide on CPU, wall time and peak memory on both packs. Tuned Rust still leads on CPU and peak memory on the recorded pack. [Latest pack comparison](#base-pages-in-the-pack-launcher)
+Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails in the paired runs. Squid leads Git and Gitoxide on pack-indexing time. On the larger pack, Squid's peak memory is close to Git's. Tuned Rust leads the measured CPU and peak-memory comparisons on both packs. [Latest pack comparison](#last-use-resolver-experiment)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -743,6 +743,65 @@ retaining bases by last use. ABI 8 copies array callback arguments, so
 the extra copies and calls need to be measured with the original packs.
 A scoped view would require new lifetime and cleanup guarantees.
 [Pack layout model](pack-base-pages.json) · [Borrowed-entry reproducer](#pack-boundary-profile)
+
+### Last-use resolver experiment
+
+The per-object candidate planned each tree in dependency order and recorded
+the last child to use each base. It hashed each decoded object, kept bytes
+needed by a later delta, and released a base as soon as its final child
+finished. Both engines used that schedule. Squid inflated single-use
+roots directly into guest packets, eliminating 2.31 MB of copying on
+the recorded pack and 6.18 MB on the larger one according to the input layout.
+
+Two 23-round repeats compared the per-object candidate with the maintained
+batched resolver. The candidate cut peak RSS by **13.3–13.7%** on the
+recorded pack and **10.8–11.0%** on the larger one. It used **1.0–1.2% more
+CPU** on the recorded pack and **2.0% more CPU** on the larger one.
+Squid used **11–12% more peak RSS** than tuned Rust with the same schedule
+on the recorded pack and **17% more** on the larger one. The candidate
+used **4.8–5.6% more CPU** than tuned whole-file Rust on the recorded
+pack and **7.2–8.4% more** on the larger one.
+The full suite, both pack inputs on pipes,
+and the 72 MiB tree produced their prior output witnesses. The candidate
+also rejected a malformed, empty delta after a valid full object.
+[Candidate diff, build hashes and measurements](pack-live-results.json)
+
+In the same repeats, the maintained batched resolver used **3.3–4.5%**
+more CPU than tuned whole-file Rust on the recorded pack and **5.2–6.2%**
+more on the larger one. Tuned Rust using last-use release had the
+lowest peak RSS on both packs. The maintained Squid resolver used
+**29%** and **31–32%** more peak RSS than that control, respectively.
+On the larger pack, Squid's peak RSS ranged from 0.3% below Git to equal.
+[Paired reference results](pack-live-results.json)
+
+Decoding single-child trees through the scalar path saved **0.3%**
+paired CPU on the recorded pack and at most **0.4%** on the larger pack,
+with little change in peak RSS. Using per-object decode only for trees
+over 2 MiB of output raised larger-pack peak RSS by about **14%**.
+[Focused resolver probes](pack-live-results.json)
+
+The probe that grouped siblings saved guest calls and base copies, with
+little change to total CPU and higher peak RSS at several batch sizes.
+A depth-first Squid prototype called the host hash function after each
+decode. It used 17% more peak RSS on the recorded pack and about twice
+the peak RSS on the larger pack. The ABI 8 callback takes a copied
+numeric array. A borrowed callback argument is expressible between
+Squid functions. At an `io` boundary this signature yields `entry_type`
+with `io entry parameters of type function are not supported`.
+
+```squid
+io consume (write: &[U8] -> Unit ! {Foreign}): Unit ! {Foreign} =>
+  let bytes: #[U8] = #[1]
+  use _ <- write (&bytes[0..1])
+  return ()
+```
+
+The per-object input layout still calls for about 22.6 MB and 87.6 MB of
+copied base bytes on the recorded and larger packs, respectively. A
+scoped view with tested bounds and trap cleanup could remove those
+copies. Its end-to-end impact would depend on the host implementation
+and how much of the observed CPU gap the avoided copying accounts for.
+[Packet probes and input model](pack-live-results.json)
 
 ## Reproduce
 
