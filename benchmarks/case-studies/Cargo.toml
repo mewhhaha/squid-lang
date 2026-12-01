@@ -19,6 +19,7 @@ crc32fast = "=1.5.0"
 csv = "=1.4.0"
 fast_image_resize = "=6.1.0"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+libdeflate-sys = "=1.26.1"
 libloading = "=0.8.9"
 png = "=0.18.1"
 sha1 = "=0.10.7"

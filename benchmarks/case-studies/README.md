@@ -803,6 +803,57 @@ copies. Its end-to-end impact would depend on the host implementation
 and how much of the observed CPU gap the avoided copying accounts for.
 [Packet probes and input model](pack-live-results.json)
 
+### Buffered zlib streams
+
+The shared pack reader now tries the pinned libdeflate decoder on bytes
+already in its read buffer. It consumes exactly one stream when the
+decoder verifies the declared output length. Streams that cross a read
+window use the streaming decoder. The resolver also uses libdeflate
+when it rereads a base from a known compressed range. Both decoders
+write directly into the destination, and the reader publishes its
+length after inflation succeeds. [Decoder source](src/pack/reader.rs) ·
+[Pinned libdeflate bindings](https://docs.rs/crate/libdeflate-sys/1.26.1)
+
+Two 23-round repeats used the same compiled Squid guest for the old and
+new hosts. These are the ranges of median paired changes from the old host.
+
+| Pack | CPU | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Recorded, 2,547 objects | −4.4% to −4.3% | −4.4% to −3.9% | −1.2% to −0.7% |
+| Larger, 6,413 objects | −3.6% to −2.9% | −3.7% to −3.1% | +0.4% to +0.6% |
+
+Squid led Git and Gitoxide on all three metrics in both repeats.
+Against the Rust arm of the shared runner, Squid used **0.6–1.2% more
+CPU** on the recorded pack and **0.2–0.7% less** on the larger pack.
+The experimental Rust range resolver with buffered inflation was
+about even with Squid on recorded-pack CPU and **1.1–2.0% ahead** on the
+larger pack. It used the least memory on that pack. The full suite
+matched all six original outputs and the existing boundary witnesses.
+Both engines also matched Git for the two packs read through pipes
+and for the 72 MiB serial-fallback fixture. A corrupt zlib stream with
+a valid outer pack checksum was rejected. [Paired runs, build identities, and witnesses](pack-buffered-inflate.json)
+
+### Returning source ranges from delta replay
+
+A prototype composes copies and literal inserts into ranges that
+reference the root and command bytes. The guest returns the ranges
+once per tree. The host checks them and computes the Git object hash
+over the referenced bytes. The largest modeled range response is
+**170 KiB** on the recorded pack and **315 KiB** on the larger pack.
+About three quarters of its ranges span fewer than 64 bytes.
+
+With buffered inflation, the range prototype used **13.5% less peak RSS**
+on the recorded pack and **18% less** on the larger pack than maintained
+Squid. It added **1.2–1.7% CPU** on the recorded pack and **0.1–1.2%**
+on the larger one. Packing range coordinates into U64 lanes and
+remembering the previous position in the base both left CPU higher.
+The prototype still used **10%** and **15–16%** more peak RSS than the
+corresponding Rust range resolver. A deployed range resolver would
+need to fall back to materialized batches when fragmentation gets too
+large. A combined replay and hashing design would need to avoid
+per-range array growth and small updates to the hasher.
+[Layout model, paired results, and prototype diffs](pack-buffered-inflate.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.

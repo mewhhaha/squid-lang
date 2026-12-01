@@ -10,7 +10,6 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Instant;
-use zlib_rs::{Inflate, InflateFlush, Status};
 
 type Oid = [u8; 20];
 type IndexRow = (Oid, u32, u32);
@@ -546,7 +545,7 @@ fn resolve_offset_trees(
     let mut hashes = vec![[0; 20]; entries.len()];
     let mut packed = Vec::new();
     let mut root_scratch = Vec::new();
-    let mut decoder = Inflate::new(true, 15);
+    let mut decoder = reader::Decoder::new();
     if trees.iter().any(should_split_tree) {
         // Reuse the largest packet storage on subsequent batches.
         trees.sort_by_key(|tree| {
@@ -580,16 +579,7 @@ fn resolve_offset_trees(
         let mut fill_root = |target: &mut [u8]| {
             if let Some(root) = &entry.deferred {
                 let compressed = &packed[..root.compressed_size as usize];
-                decoder.reset(true);
-                let status = decoder
-                    .decompress(compressed, target, InflateFlush::Finish)
-                    .map_err(|error| anyhow::anyhow!("invalid compressed base: {error:?}"))?;
-                ensure!(
-                    status == Status::StreamEnd
-                        && decoder.total_out() == size as u64
-                        && decoder.total_in() == compressed.len() as u64,
-                    "compressed base changed during indexing"
-                );
+                decoder.base(compressed, target, size)?;
                 ensure!(
                     object_hash(kind, &target[..size]) == root.hash,
                     "base hash changed during indexing"

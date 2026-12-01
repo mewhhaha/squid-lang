@@ -350,11 +350,18 @@ def verify_boundaries(args, binary, modules):
 
         corrupt_pack = work / "bad-checksum.pack"
         corrupt_pack.write_bytes(window_pack + bytes(20))
-        rejected_index = work / "bad-checksum.idx"
-        for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
-            failure = subprocess.run([binary, "pack", arm, module, rejected_index, corrupt_pack], capture_output=True)
-            if failure.returncode == 0 or rejected_index.exists():
-                raise ValueError(f"{arm} indexed a pack with an invalid checksum")
+        # A bad zlib checksum must fail even when the pack checksum is valid.
+        bad_stream = bytearray(zlib.compress(b"object"))
+        bad_stream[-1] ^= 1
+        bad_object = b"PACK" + struct.pack(">II", 2, 1) + b"\x36" + bad_stream
+        corrupt_object = work / "bad-object.pack"
+        corrupt_object.write_bytes(bad_object + hashlib.sha1(bad_object).digest())
+        rejected_index = work / "rejected.idx"
+        for malformed_pack in (corrupt_pack, corrupt_object):
+            for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
+                failure = subprocess.run([binary, "pack", arm, module, rejected_index, malformed_pack], capture_output=True)
+                if failure.returncode == 0 or rejected_index.exists():
+                    raise ValueError(f"{arm} indexed {malformed_pack.name}")
 
         # An empty tick-eight checkpoint must discard cached IDs. A later
         # spawn has a fresh logical ID and is integrated on tick nine.

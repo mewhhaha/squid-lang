@@ -2,9 +2,104 @@ use super::{Base, DeferredRoot, Entry, MAX_OBJECT, Oid, object_hash, rust_header
 use crate::aot::Guest;
 use anyhow::{Context, Result, bail, ensure};
 use crc32fast::Hasher as Crc;
+use libdeflate_sys as buffered;
 use sha1::{Digest, Sha1};
 use std::io::{ErrorKind, Read};
+use std::mem::MaybeUninit;
+use std::ptr::{NonNull, null_mut};
 use zlib_rs::{Inflate, InflateFlush, Status};
+
+pub(super) struct Decoder {
+    buffered: Option<NonNull<buffered::libdeflate_decompressor>>,
+    streaming: Option<Inflate>,
+}
+
+impl Decoder {
+    pub(super) fn new() -> Self {
+        Self {
+            // Allocation failure leaves the streaming path available.
+            buffered: NonNull::new(unsafe { buffered::libdeflate_alloc_decompressor() }),
+            streaming: None,
+        }
+    }
+
+    fn complete(&mut self, input: &[u8], output: &mut [MaybeUninit<u8>]) -> Option<usize> {
+        let decoder = self.buffered?;
+        let mut consumed = 0;
+        // The decoder owns its context and may write only into the supplied
+        // output slice. Passing no output count requires an exact fit.
+        let status = unsafe {
+            buffered::libdeflate_zlib_decompress_ex(
+                decoder.as_ptr(),
+                input.as_ptr().cast(),
+                input.len(),
+                output.as_mut_ptr().cast(),
+                output.len(),
+                &mut consumed,
+                null_mut(),
+            )
+        };
+        (status == buffered::libdeflate_result_LIBDEFLATE_SUCCESS).then_some(consumed)
+    }
+
+    fn streaming(&mut self) -> &mut Inflate {
+        let decoder = self.streaming.get_or_insert_with(|| Inflate::new(true, 15));
+        decoder.reset(true);
+        decoder
+    }
+
+    fn object(
+        &mut self,
+        reader: &mut PackReader<'_>,
+        output: &mut Vec<u8>,
+        size: usize,
+        crc: &mut Crc,
+    ) -> Result<()> {
+        output.clear();
+        output.reserve(size + 1);
+        let input = reader.peek(1)?;
+        let spare = &mut output.spare_capacity_mut()[..size + 1];
+        if let Some(consumed) = self.complete(input, &mut spare[..size]) {
+            reader.consume(consumed, Some(crc))?;
+        } else {
+            // A stream can cross the read buffer. The extra output byte lets
+            // zlib consume the trailer after filling the declared object size.
+            inflate(reader, self.streaming(), spare, crc)?;
+        }
+        // Either inflater has verified that it initialized exactly size bytes.
+        unsafe { output.set_len(size) };
+        Ok(())
+    }
+
+    pub(super) fn base(&mut self, input: &[u8], output: &mut [u8], size: usize) -> Result<()> {
+        // The cast preserves the layout of an exclusively borrowed byte slice.
+        let spare =
+            unsafe { std::slice::from_raw_parts_mut(output[..size].as_mut_ptr().cast(), size) };
+        if self.complete(input, spare) == Some(input.len()) {
+            return Ok(());
+        }
+        let decoder = self.streaming();
+        let status = decoder
+            .decompress(input, output, InflateFlush::Finish)
+            .map_err(|error| anyhow::anyhow!("invalid compressed base: {error:?}"))?;
+        ensure!(
+            status == Status::StreamEnd
+                && decoder.total_out() == size as u64
+                && decoder.total_in() == input.len() as u64,
+            "compressed base changed during indexing"
+        );
+        Ok(())
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        if let Some(decoder) = self.buffered {
+            // This is the unique owner of the allocated native context.
+            unsafe { buffered::libdeflate_free_decompressor(decoder.as_ptr()) };
+        }
+    }
+}
 
 struct PackReader<'a> {
     source: &'a mut dyn Read,
@@ -74,17 +169,16 @@ impl<'a> PackReader<'a> {
 fn inflate(
     reader: &mut PackReader<'_>,
     decoder: &mut Inflate,
-    out: &mut [u8],
+    out: &mut [MaybeUninit<u8>],
     crc: &mut Crc,
 ) -> Result<()> {
-    decoder.reset(true);
     loop {
         let input = reader.peek(1)?;
         ensure!(!input.is_empty(), "missing zlib stream");
         let before_in = decoder.total_in();
         let before_out = decoder.total_out() as usize;
         let status = decoder
-            .decompress(input, &mut out[before_out..], InflateFlush::NoFlush)
+            .decompress_uninit(input, &mut out[before_out..], InflateFlush::NoFlush)
             .map_err(|error| anyhow::anyhow!("invalid compressed object: {error:?}"))?;
         let consumed = (decoder.total_in() - before_in) as usize;
         reader.consume(consumed, Some(crc))?;
@@ -121,7 +215,7 @@ pub(super) fn read_catalog(
     let count = u32::from_be_bytes(header[8..12].try_into()?) as usize;
     reader.consume(12, None)?;
     let mut entries = Vec::with_capacity(count.min(4096));
-    let mut decoder = Inflate::new(true, 15);
+    let mut decoder = Decoder::new();
     let mut scratch = Vec::new();
     let mut guest_headers = guest.map(|guest| guest.fixed_byte_packets(12));
     for _ in 0..count {
@@ -165,25 +259,14 @@ pub(super) fn read_catalog(
         let payload_start = reader.position;
         let mut payload = Vec::new();
         let deferred = if defer_bases && matches!(base, Base::Full) {
-            if scratch.len() <= size {
-                scratch.resize(size + 1, 0);
-            }
-            inflate(
-                &mut reader,
-                &mut decoder,
-                &mut scratch[..size + 1],
-                &mut crc,
-            )?;
+            decoder.object(&mut reader, &mut scratch, size, &mut crc)?;
             Some(DeferredRoot {
                 start: payload_start,
                 compressed_size: reader.position - payload_start,
                 hash: object_hash(kind, &scratch[..size]),
             })
         } else {
-            // Spare output byte lets zlib consume the stream trailer at exact size.
-            payload.resize(size + 1, 0);
-            inflate(&mut reader, &mut decoder, &mut payload, &mut crc)?;
-            payload.truncate(size);
+            decoder.object(&mut reader, &mut payload, size, &mut crc)?;
             None
         };
         entries.push(Entry {
