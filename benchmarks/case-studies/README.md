@@ -68,6 +68,14 @@ Ink's `ecs.live_ranges` builds an ordered selection directly from the dense pres
 
 Across 43 alternating runs per arm, the large tape led Bevy by 8.5% on CPU and 6.8% on wall time. It used 17.25 MiB peak RSS against Bevy's 6.55 MiB. The small tape still trailed Bevy by 0.076 ms wall. All checkpoint bytes matched the original outputs. The independent 11-run suite verified all six workload hashes and the empty-membership checkpoint witness. [Samples, hashes, and the Ink revision](replay-ranges.json).
 
+### Replay native lowering profile
+
+Loading the same x64 library at process startup instead of at the first guest call did not help the small tape. Lowering the same Wasm to C and compiling it with Clang reduced CPU on the large tape from **3.52 ms to 2.13 ms** on logical CPU 7. Bevy took **3.84 ms**. With both Clang vectorizers disabled, large-tape CPU was **2.23 ms**. Scalar code generation and runtime differences account for most of the observed gain. The case study still uses the native x64 backend. [Paired timings and artifact hashes](replay-lowering-profile.json)
+
+Statically linking the Clang-generated guest reduced small-tape CPU to **0.682 ms**, compared with **0.751 ms** for the current x64 module and **0.663 ms** for Bevy. Static C remained 2–3% behind Bevy on CPU and 2–4% behind on wall time in paired comparisons across two cores. Every run reproduced the original checkpoint bytes. [Small-tape comparisons and witnesses](replay-lowering-profile.json)
+
+Of 150 samples in the x64 guest, 41 landed on one instruction in the movement loop and 39 on the bulk-copy instruction. The movement loop spills row fields to the native stack and writes all four fields back after changing two. A local load/store analysis could skip unchanged stores once the compiler has proved the addresses and preserved the original traps. Better register allocation across loop backedges could also remove spills in this and other loops. That change would have broader reach and require native-code regression checks across workloads. The Clang-generated guest ran too briefly to obtain a comparable instruction profile at this sampling interval. [Native instruction samples](replay-lowering-profile.json)
+
 ## Batch thumbnails
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
@@ -137,6 +145,20 @@ The ABI also requires a numeric array or a scalar for the decoded entry header. 
 io header_fields (packet: #[U8]): (U32, U32, U32) =>
   return (packet.length, 2, 3)
 ```
+
+### Pack boundary profile
+
+In 35 fresh-process profiles of the response-staging build, **59 of 2,373** samples fell in the guest binary. Of those, 29 landed on the `rep movsb` and `rep stosb` instructions. Replacing the flag loops with packed SIMD or trailing-zero iteration saved under 1% in paired CPU time. A fixed-size builder using the compiler's bulk-copy loop was slightly slower. Reusing the previous response as the next input when it fit and borrowing the decoded header saved 0.17 ms between the CPU medians. Changing the native lowering to C or optimizing the Wasm with Binaryen also left matched Rust ahead. [Profile and individual comparisons](pack-boundary-profile.json)
+
+The recorded pack contains 717 leaf deltas. A prototype sent only their instructions through the guest and hashed the checked base and insert ranges in place. A second prototype used checked spans for every delta and reconstructed only the objects retained as bases. The second version reduced CPU from **72.97 ms to 71.52 ms** across 29 paired runs. Matched Rust took **70.32 ms**. Both prototypes reproduced the original index and a separate forward reference chain where a reconstructed object becomes another delta's base. The case study keeps guest-side delta application. [Paired index timings and witnesses](pack-boundary-profile.json)
+
+The remaining boundary cost includes sending the same host-owned base bytes each time a delta refers to them. The leaf deltas alone send **10.43 MB** of base bytes. ABI 8 has no host-mapped view argument. This entry yields `entry_type` with `io entry parameters of type view are not supported`.
+
+```squid
+io span_length (bytes: &[U8]): U32 => bytes.length
+```
+
+A guest-resident cache could let later deltas refer to already transferred bases by ID while keeping copy/insert application in Squid. It would need to account for the longer owner lifetimes and remeasure the cost of retaining, hashing, and publishing base objects.
 
 ## Reproduce
 
