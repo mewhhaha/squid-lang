@@ -17,6 +17,8 @@ import tempfile
 import urllib.parse
 import zlib
 
+import replay_aot
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PHOTOS = ("4019x4019", "4928x3279", "852x567")
@@ -132,11 +134,21 @@ def build(args):
             run(compiler, "build-project", HERE / f"{name}.sq", wasm,
                 "--std-root", std, "--prelude", std / "prelude.sq",
                 "--alias", f"ink/={ink / 'lib'}", "--transport-mb", "128", stdout=log)
-        run(aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
-            "-o", modules / f"{name}.so")
+        if name != "replay":
+            run(aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
+                "-o", modules / f"{name}.so")
     cargo = args.work / "cargo"
     run("cargo", "+1.99.0", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
         env={**os.environ, "CARGO_TARGET_DIR": str(cargo)})
+    replay_wasm = modules / "replay-wtime.wasm"
+    replay_wasm.write_bytes(replay_aot.adapt((modules / "replay.wasm").read_bytes()))
+    with tempfile.TemporaryDirectory(prefix="replay-c-", dir=modules) as temp:
+        generated = Path(temp) / "generated"
+        run(aot, "--backend", "c", "--blot-cdylib", replay_wasm, "-o", generated)
+        run("clang", "-O3", "-flto=thin", "-fuse-ld=lld", "-march=x86-64-v3",
+            HERE / "replay_native.c", *sorted(generated.glob("*.c")),
+            cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm",
+            "-o", modules / "replay-native")
     timer = args.work / "measure_proc"
     run("clang", "-O2", HERE.parent / "goose-suite/measure_proc.c", "-o", timer)
     return cargo / "release/squid-case-studies", modules, timer
@@ -162,6 +174,8 @@ def sample(args, binary, modules, timer, study, inputs, arm, where):
         output.mkdir()
         command = [args.gix, "--no-verbose", "free", "pack", "index", "create",
                    "--pack-path", inputs[0], output]
+    elif study == "replay":
+        command = [modules / "replay-native", arm, output, *inputs]
     else:
         module = modules / f"{'csv311' if study == 'csv' else study}.so" if arm == "squid" else "-"
         command = [binary, study, arm, module, output, *inputs]
@@ -242,10 +256,27 @@ def verify_boundaries(args, binary, modules):
         input_replay.write_bytes(struct.pack(f"<{len(membership)}I", *membership))
         expected = struct.pack("<9I", 8, 0, 9, 1, 2, 10, 15, 3, 4)
         output = work / "checkpoints.u32"
-        for arm, module in (("squid", modules / "replay.so"), ("rust", "-")):
-            run(binary, "replay", arm, module, output, input_replay)
+        for arm in ("squid", "rust"):
+            run(modules / "replay-native", arm, output, input_replay)
             if output.read_bytes() != expected:
                 raise ValueError(f"{arm} empty membership checkpoint differs")
+
+        zero_ticks = work / "zero-ticks.u32"
+        zero_ticks.write_bytes(struct.pack("<2I", 0, 0))
+        empty_output = work / "zero-ticks.out"
+        truncated = work / "truncated.u32"
+        # A complete checkpoint is followed by a missing ninth tick.
+        truncated.write_bytes(struct.pack("<10I", 0, 9, *([0] * 8)))
+        partial_output = work / "truncated.out"
+        for arm in ("squid", "rust"):
+            run(modules / "replay-native", arm, empty_output, zero_ticks)
+            if empty_output.read_bytes():
+                raise ValueError(f"{arm} zero-tick replay wrote checkpoints")
+            failure = subprocess.run(
+                [modules / "replay-native", arm, partial_output, truncated], capture_output=True
+            )
+            if failure.returncode == 0 or partial_output.exists():
+                raise ValueError(f"{arm} truncated replay left a checkpoint file")
 
         # The final 35-row batch includes the three rows that would follow a cut at row 64.
         # Both dimensions also have incomplete cells at each output scale.
@@ -271,6 +302,7 @@ def verify_boundaries(args, binary, modules):
             "forward_ref_delta_sha256": forward_ref_delta,
             "offset_tree_sha256": offset_tree,
             "replay_membership_sha256": sha(output),
+            "replay_zero_ticks_sha256": sha(empty_output),
             "thumbnail_partial_batch": thumbnail_witness,
         }
 
@@ -360,6 +392,10 @@ def main():
         "git_version": capture("git", "--version"),
         "gitoxide_version": capture(args.gix, "--version"),
         "guest_modules": {p.stem: sha(p) for p in sorted(modules.glob("*.wasm"))},
+        "replay_native": {
+            "runner_sha256": sha(modules / "replay-native"),
+            "clang_version": capture("clang", "--version").splitlines()[0],
+        },
         "boundary_witnesses": verify_boundaries(args, binary, modules),
         "cases": measure(args, pack, binary, modules, timer),
     }

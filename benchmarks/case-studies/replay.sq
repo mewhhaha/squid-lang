@@ -54,7 +54,8 @@ func checkpoint (selection: ecs.LiveRanges) -> (rows: ecs.Pool Row) -> (tick: U3
 
 // One binary tape owns the positions and ordered events. A snapshot contains
 // exactly the live rows in logical ID order, with no host object identities.
-io replay (tape: #[U32]): #[U32] =>
+io replay (exchange: #[U32] -> #[U32] ! {Foreign}): Unit ! {Foreign} =>
+  use tape <- exchange #[]
   let initial = tape[0]
   let ticks = tape[1]
   let alive = ecs.entities ()
@@ -64,7 +65,7 @@ io replay (tape: #[U32]): #[U32] =>
     alive := ecs.spawn_entity self
     rows := ecs.put_row alive self id (spawned id tape[at] tape[at + 1])
     at := self + 2
-  let output: #[U32] = #[]
+  let buffer: #[U32] = #[]
   let selection = ecs.live_ranges alive rows
   for tick in 1 .. ticks + 1:
     let membership_changed = false
@@ -99,7 +100,9 @@ io replay (tape: #[U32]): #[U32] =>
       selection := ecs.live_ranges alive rows
     rows := move_rows selection self
     if tick % 8 == 0 or tick == ticks:
-      output := checkpoint selection rows tick self
+      buffer := checkpoint selection rows tick self
+      use _ <- exchange buffer
+      buffer := Array.truncate self 0
   if at != tape.length:
     return panic "unexpected trailing replay words"
-  return output
+  return ()

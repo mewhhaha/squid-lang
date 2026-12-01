@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on the larger ECS replay, and native SIMD Rust on batch thumbnails. Bevy leads the small replay. Squid leads stock Git and Gitoxide on pack indexing, with matched Rust still ahead.
+Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. Squid leads stock Git and Gitoxide on pack indexing, with matched Rust still ahead.
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#csv-follow-up), [replay](#replay-with-live-ranges), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#csv-follow-up), [replay](#streaming-checkpoints-through-a-reusable-buffer), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -70,7 +70,7 @@ Across 43 alternating runs per arm, the large tape led Bevy by 8.5% on CPU and 6
 
 ### Replay native lowering profile
 
-Loading the same x64 library at process startup instead of at the first guest call did not help the small tape. Lowering the same Wasm to C and compiling it with Clang reduced CPU on the large tape from **3.52 ms to 2.13 ms** on logical CPU 7. Bevy took **3.84 ms**. With both Clang vectorizers disabled, large-tape CPU was **2.23 ms**. Scalar code generation and runtime differences account for most of the observed gain. The case study still uses the native x64 backend. [Paired timings and artifact hashes](replay-lowering-profile.json)
+Loading the same x64 library at process startup instead of at the first guest call did not help the small tape. Lowering the same Wasm to C and compiling it with Clang reduced CPU on the large tape from **3.52 ms to 2.13 ms** on logical CPU 7. Bevy took **3.84 ms**. With both Clang vectorizers disabled, large-tape CPU was **2.23 ms**. Scalar code generation and runtime differences account for most of the observed gain. The study used the native x64 backend at this checkpoint. [Paired timings and artifact hashes](replay-lowering-profile.json)
 
 Statically linking the Clang-generated guest reduced small-tape CPU to **0.682 ms**, compared with **0.751 ms** for the current x64 module and **0.663 ms** for Bevy. Static C remained 2–3% behind Bevy on CPU and 2–4% behind on wall time in paired comparisons across two cores. Every run reproduced the original checkpoint bytes. [Small-tape comparisons and witnesses](replay-lowering-profile.json)
 
@@ -93,30 +93,35 @@ A checkpoint capacity hint reduced small-tape CPU from 0.707 ms to 0.667 ms in a
 
 ### Streaming checkpoints through a reusable buffer
 
-The streaming prototype runs the same movement and applies the same
+The standard runner uses the released Wtime 0.1.17 C backend and Clang
+ThinLTO to statically link the replay guest into the same executable as
+Bevy. The replay runs the same movement and applies the same
 events every tick. It writes each checkpoint through a buffered host
 callback and truncates its guest buffer for reuse. The host reads the
 tape directly into the first callback's reply packet. It acknowledges a
 checkpoint by returning its consumed transport packet with length zero.
 The Bevy control uses the same host executable, writes a checkpoint at
-the same points, and also reuses a single result buffer.
+the same points, and also reuses a single result buffer. [Replay source](replay.sq) · [Native runner](replay_native.c)
 
-| Live entities | Metric | Released x64 Squid | Original Bevy | Static C Squid stream | Static Bevy stream |
+| Live entities | Metric | Previous x64 Squid | Original Bevy | Streaming Squid | Streaming Bevy |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 118 | CPU | 0.708 ms | 0.618 ms | **0.523 ms** | 0.531 ms |
-| 118 | Wall | 0.783 ms | 0.687 ms | **0.593 ms** | 0.598 ms |
-| 118 | Peak RSS | 5.86 MiB | 3.94 MiB | **2.89 MiB** | 3.20 MiB |
-| 3,776 | CPU | 2.906 ms | 3.804 ms | **1.381 ms** | 3.012 ms |
-| 3,776 | Wall | 3.008 ms | 3.909 ms | **1.462 ms** | 3.120 ms |
-| 3,776 | Peak RSS | 17.57 MiB | 6.64 MiB | **3.05 MiB** | 3.57 MiB |
+| 118 | CPU | 0.720 ms | 0.632 ms | **0.534 ms** | 0.540 ms |
+| 118 | Wall | 0.798 ms | 0.704 ms | **0.604 ms** | 0.611 ms |
+| 118 | Peak RSS | 5.85 MiB | 3.92 MiB | **2.90 MiB** | 3.20 MiB |
+| 3,776 | CPU | 3.039 ms | 3.933 ms | **1.457 ms** | 3.140 ms |
+| 3,776 | Wall | 3.184 ms | 4.067 ms | **1.541 ms** | 3.281 ms |
+| 3,776 | Peak RSS | 17.55 MiB | 6.64 MiB | **3.03 MiB** | 3.55 MiB |
 
 These are medians from 251 fresh processes per arm on the small tape
-and 35 on the large tape, pinned to logical CPU 7. A repeat on logical
-CPU 3 agreed. Against streaming Bevy, Squid used **1.5–1.6% less paired
-CPU** on the small tape and **54.3–54.6% less** on the large tape. Both
-tapes and the empty-membership checkpoint matched the original bytes.
-Both streaming arms also accepted the zero-tick tape and rejected a
-truncated tape. [Paired samples, sources, and artifact identities](replay-streaming-profile.json)
+and 35 on the large tape, pinned to logical CPU 3. Across CPUs 3 and 7,
+Squid used **0.8–1.1% less paired CPU** than streaming Bevy on the small
+tape and **53.7–54.3% less** on the large tape. Median wall time and peak
+RSS also favored Squid, with the small-tape wall times within 0.6% on
+CPU 7. Both tapes and the empty-membership
+checkpoint matched the original bytes. Both streaming arms accepted a
+zero-tick tape and rejected a truncated tape without publishing partial
+checkpoints. The full runner reproduced the recorded inputs and outputs
+for all six workloads. [Paired samples, suite witnesses, and artifact identities](replay-native-results.json)
 
 In the original x64 guest, sampling the small replay twice located the
 bulk-copy work in capacity growth and packet serialization. Exact
@@ -137,20 +142,19 @@ io replay (tape: #[U32]) -> (emit: #[U32] -> Unit ! {Foreign}): Unit ! {Foreign}
   return ()
 ```
 
-The C prototype used Clang ThinLTO and a scratch Wtime 0.1.17 build.
-That build bound the `squid:*` transport hooks and included them in
-the call-effect analysis for `squid:host/1`. With only the hook names
-bound, even a callback that returns one array trapped. The C emitter
-restored stale cached packet bounds after the host allocated the reply.
-The revised call graph published live bounds before the callback and
-refreshed them afterwards. [Minimal replay and compiler diff](replay-streaming-profile.json)
+The first C prototype diagnosed a trap after a callback allocated its
+reply. The emitter restored stale cached packet bounds because its
+call-effect analysis recognized the `blot:host/1` spelling. The runner
+now uses the same namespace mapping as Pen for the callback and
+transport hooks in the Wtime input. The released emitter can then
+publish live bounds before the callback and refresh them afterwards.
+The adapted module differs at its import and export sections.
+[Build adapter](replay_aot.py) · [Prototype measurements, minimal replay, and compiler diff](replay-streaming-profile.json)
 
 Reusing the checkpoint buffer also helped the guarded x64 prototype.
 On the second core, it cut CPU from 0.597 ms to 0.547 ms for 118 entities
 and from 2.607 ms to 2.397 ms for 3,776. That path needs native callback
-binding in the case-study host. The static C path adds native linking
-and callback-effect qualification to the build. The standard runner
-still uses the released x64 backend.
+binding in the case-study host. [Guarded x64 prototype](replay-streaming-profile.json)
 
 ## Batch thumbnails
 
@@ -293,7 +297,7 @@ the original per-delta protocol. [Ownership and transport](../../docs/host/guest
 
 ## Reproduce
 
-Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang, Python 3 and Rust 1.99.0. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds both arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
+Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
 
 ```sh
 python3 benchmarks/case-studies/run.py \

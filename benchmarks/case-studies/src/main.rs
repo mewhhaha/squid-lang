@@ -1,12 +1,34 @@
 mod aot;
 mod csv311;
 mod pack;
-mod replay;
 mod thumbnails;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use aot::Guest;
+use std::fs;
 use std::path::Path;
+
+fn seeds(guest: &mut Guest, output: &Path, inputs: &[&Path]) -> Result<()> {
+    let [save] = inputs else {
+        bail!("provide one version-1 Gdev save")
+    };
+    let file = fs::read(save)?;
+    ensure!(
+        file.starts_with(b"GDEVSAVE") && file.get(8..16) == Some(&[1, 0, 0, 0, 26, 0, 0, 0]),
+        "unexpected Gdev save version or schema"
+    );
+    let count = u32::from_le_bytes(file.get(16..20).context("short save")?.try_into()?) as usize;
+    let payload = &file[20..];
+    ensure!(payload.len() == count * 4, "save length mismatch");
+    let output_words = guest.array("positions", 4, &[payload])?;
+    ensure!(
+        !output_words.is_empty() && output_words.len().is_multiple_of(8),
+        "missing seed positions"
+    );
+    fs::write(output, &output_words)?;
+    eprintln!("gdev_seed_positions={}", output_words.len() / 8);
+    Ok(())
+}
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -23,10 +45,9 @@ fn main() -> Result<()> {
     };
     match study.to_str() {
         Some("csv") => csv311::run(guest.as_mut(), output, &inputs),
-        Some("replay") => replay::run(guest.as_mut(), output, &inputs),
         Some("thumbnail") => thumbnails::run(guest.as_mut(), output, &inputs),
         Some("pack") => pack::run(guest.as_mut(), output, &inputs),
-        Some("gdev-seeds") => replay::seeds(
+        Some("gdev-seeds") => seeds(
             guest.as_mut().expect("seed extraction uses the Gdev guest"),
             output,
             &inputs,

@@ -1,9 +1,6 @@
-use crate::aot::Guest;
 use anyhow::{Context, Result, bail, ensure};
 use bevy_ecs::prelude::{Component, Entity, Query, Schedule, World};
-use std::fs;
-use std::path::Path;
-use std::time::Instant;
+use std::ffi::c_void;
 
 #[derive(Component)]
 struct Id(u32);
@@ -38,7 +35,7 @@ fn words(bytes: &[u8]) -> impl Iterator<Item = u32> {
         .map(u32::from_le_bytes)
 }
 
-fn rust(bytes: &[u8]) -> Result<Vec<u8>> {
+fn replay(bytes: &[u8], mut write: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
     let mut tape = words(bytes);
     let mut next = || tape.next().context("truncated replay tape");
     let (initial, ticks) = (next()?, next()?);
@@ -82,63 +79,44 @@ fn rust(bytes: &[u8]) -> Result<Vec<u8>> {
                     .map(|(id, pos, vel)| [id.0, pos.0, pos.1, vel.0, vel.1]),
             );
             snapshot.sort_unstable_by_key(|row| row[0]);
+            result.clear();
             result.extend(tick.to_le_bytes());
             result.extend((snapshot.len() as u32).to_le_bytes());
             for row in &snapshot {
                 result.extend(row.iter().flat_map(|x| x.to_le_bytes()));
             }
+            write(&result)?;
         }
     }
     ensure!(tape.next().is_none(), "unexpected trailing replay words");
-    Ok(result)
-}
-
-pub fn seeds(guest: &mut Guest, output: &Path, inputs: &[&Path]) -> Result<()> {
-    let [save] = inputs else {
-        bail!("provide one version-1 Gdev save")
-    };
-    let file = fs::read(save)?;
-    ensure!(
-        file.starts_with(b"GDEVSAVE") && file.get(8..16) == Some(&[1, 0, 0, 0, 26, 0, 0, 0]),
-        "unexpected Gdev save version or schema"
-    );
-    let count = u32::from_le_bytes(file.get(16..20).context("short save")?.try_into()?) as usize;
-    let payload = &file[20..];
-    ensure!(payload.len() == count * 4, "save length mismatch");
-    let output_words = guest.array("positions", 4, &[payload])?;
-    ensure!(
-        !output_words.is_empty() && output_words.len().is_multiple_of(8),
-        "missing seed positions"
-    );
-    fs::write(output, &output_words)?;
-    eprintln!("gdev_seed_positions={}", output_words.len() / 8);
     Ok(())
 }
 
-pub fn run(guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Result<()> {
-    let [input] = inputs else {
-        bail!("replay study expects one event tape")
-    };
-    let tape = fs::read(input)?;
-    ensure!(
-        tape.len() >= 8 && tape.len().is_multiple_of(4),
-        "invalid replay tape"
-    );
-    let start = Instant::now();
-    let write = |bytes: &[u8]| -> Result<_> {
-        let started = Instant::now();
-        fs::write(output, bytes)?;
-        Ok((bytes.len(), started.elapsed()))
-    };
-    let (checkpoint_bytes, write_time) = match guest {
-        Some(guest) => guest.with_array("replay", 4, &[&tape], write)?,
-        None => write(&rust(&tape)?)?,
-    };
-    let elapsed = (start.elapsed() - write_time).as_secs_f64() * 1000.0;
-    let ticks = words(&tape).nth(1).unwrap();
-    eprintln!(
-        "ticks={ticks} replay_ms={elapsed:.3} ms_per_tick={:.4} checkpoint_bytes={checkpoint_bytes}",
-        elapsed / f64::from(ticks),
-    );
-    Ok(())
+type WriteCheckpoint = extern "C" fn(*mut c_void, *const u8, usize) -> i32;
+
+/// # Safety
+///
+/// The caller supplies an immutable tape of `length` bytes for this call and
+/// a callback that consumes each checkpoint before it returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn replay_bevy(
+    input: *const u8,
+    length: usize,
+    write: WriteCheckpoint,
+    context: *mut c_void,
+) -> i32 {
+    let tape = unsafe { std::slice::from_raw_parts(input, length) };
+    match replay(tape, |bytes| {
+        ensure!(
+            write(context, bytes.as_ptr(), bytes.len()) == 0,
+            "checkpoint write failed"
+        );
+        Ok(())
+    }) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{error}");
+            2
+        }
+    }
 }
