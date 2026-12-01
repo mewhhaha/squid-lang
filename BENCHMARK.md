@@ -396,6 +396,8 @@ Returning immutable snapshot hits directly and reusing the HTTP header map cut S
 
 ## CLI case study with ripgrep
 
+The direct filename reader caps each worker's input window at 64 KiB, cutting peak RSS by **12–13%** on the scored source search. On sparse-log counts, Squid used **1–4% less wall time** and **14–21% more CPU** than mapped ripgrep in two paired repeats. Prefaulted matched Rust led both log workloads on CPU. [Current results and host-span reproducers](benchmarks/ripgrep/README.md#filename-buffer-and-borrowed-input)
+
 Masked SIMD confirmation and repeated line offsets cut dense-log CPU by **6–7%** and wall time by **5–6%** across two 23-round repeats. Squid led direct-read Rust on dense-log CPU by **3–5%**. Mapped Rust still led both log workloads on CPU. A bounded mapping prototype measured **2–7%** lower sparse-log CPU than mapped stock ripgrep and isolated the guest's repeated mapping overhead. [Current results and mapping profile](benchmarks/ripgrep/README.md#short-literal-confirmation-and-repeated-line-offsets)
 
 Native SSE2 byte masks cut C-backend CPU by **18–53%** across the original six literal-search workloads with identical Wasm. With 2 MiB file windows the C prototype came within 1% of ordinary mapped Rust on dense-log CPU. It used about **4% more** than the fastest measured Rust arm on dense logs and **11–14% more** on sparse logs. [C-backend and mapping results](benchmarks/ripgrep/README.md#native-byte-masks-in-the-c-backend)
@@ -410,7 +412,7 @@ Proving inferred scanner calls are allocation-free cut sparse-log CPU by **4–5
 
 Borrowing CSV keys and reading into the guest packet brought Squid to **1.62 ms** on 20,000 rows and **8.47 ms** on 200,000 rows. Matched Rust took **1.79 ms** and **12.33 ms**, and qsv took **17.54 ms** and **39.86 ms**. All three produced the same groups. [CSV follow-up](benchmarks/case-studies/README.md#csv-follow-up)
 
-Applying Squid's checked delta ranges directly in the byte ring cut CPU by **1.6–5.9%** on the recorded Git pack and **4.0–4.3%** on the larger pack. Using the same plans on rereads cut peak RSS a further **3.1–3.2%** and **6.8–7.8%**, respectively. Squid led Git and Gitoxide on CPU, wall time and peak RSS. Squid used **1.8–3.1% more CPU** than Rust with the same cache writer. Every arm emitted the same Git v2 index. [Latest pack measurements](benchmarks/case-studies/README.md#applying-copy-plans-during-rereads)
+Inflating full objects directly into the byte ring or into a fixed-size hashing buffer cut peak RSS by **17–22%** to **4.98–5.56 MiB** across the two Git packs. Squid led Git and Gitoxide on CPU, wall time and peak RSS. Squid used **1.7–2.5% more CPU** than Rust with the same cache. Every arm emitted the same Git v2 index. [Latest pack measurements](benchmarks/case-studies/README.md#inflating-full-objects-into-the-cache)
 
 The statically linked PIE runner brought Squid's replay CPU to **0.321 ms** for 118 entities and **1.326 ms** for 3,776 entities. The same runner took **0.351 ms** and **2.951 ms** with Bevy. Squid also led on wall time, tied small-tape peak RSS and used about 20% less peak RSS on the large tape. Every checkpoint matched byte for byte. [Static PIE replay results](benchmarks/case-studies/README.md#static-pie-replay-launcher)
 

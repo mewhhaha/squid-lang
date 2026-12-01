@@ -17,6 +17,7 @@ use std::sync::{Mutex, OnceLock};
 
 const BLOCK: usize = 256 * 1024;
 const FIRST_BLOCK: usize = 4 * 1024;
+const FIRST_READ_LIMIT: usize = 64 * 1024;
 type Handle = *mut c_void;
 
 fn blocks(length: usize, needle_len: usize) -> impl Iterator<Item = (usize, usize, usize)> {
@@ -28,7 +29,7 @@ fn blocks(length: usize, needle_len: usize) -> impl Iterator<Item = (usize, usiz
     })
 }
 
-// Start with a short read in filename mode and grow toward ordinary blocks.
+// Bound the buffer for searches that can stop as soon as they find a match.
 // Carry just enough bytes to finish a split literal.
 struct FirstWindows {
     overlap: [u8; 254],
@@ -65,7 +66,7 @@ impl FirstWindows {
         self.length = needle_tail.min(total);
         self.overlap[..self.length].copy_from_slice(&window[total - self.length..total]);
         if total == self.capacity {
-            self.capacity = (self.capacity * 8).min(BLOCK);
+            self.capacity = (self.capacity * 8).min(FIRST_READ_LIMIT);
         }
         Ok(Some(total))
     }
@@ -253,7 +254,7 @@ impl<'a> Guest<'a> {
     fn scan_first_window(&mut self, file: &File, needle: &[u8]) -> io::Result<u64> {
         let mut windows = FirstWindows::new();
         let header = 8 + needle.len();
-        let pointer = self.reserve_packet(header + BLOCK)?;
+        let pointer = self.reserve_packet(header + FIRST_READ_LIMIT)?;
         loop {
             let capacity = header + windows.capacity;
             let packet = self.packet(pointer as usize, capacity)?;

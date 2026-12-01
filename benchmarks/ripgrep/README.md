@@ -4,6 +4,13 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+The direct filename reader now caps its buffer at 64 KiB. It uses
+**12–13% less peak RSS** on the scored source filename search. Squid
+uses **6–8% more CPU** than Rust with the same limit on that workload.
+On sparse-log counts, Squid uses **14–21% more CPU** and **1–4% less
+wall time** than mapped ripgrep in the new repeats.
+[Current measurements](#filename-buffer-and-borrowed-input)
+
 Sequential reads and buffered output save **9% CPU** on dense source
 counts and **4–5%** on sparse source counts. The direct reader leads
 both stock ripgrep modes on CPU on five of the six workloads. Stock
@@ -161,8 +168,8 @@ the copied-packet scanner. [Guest ABI](../../docs/host/guest-abi.md)
 
 ### Short reads for matching filenames
 
-The direct readers start at 4 KiB in filename mode and grow through
-32 KiB and 256 KiB as needed. They read until a match or end of file.
+The early direct readers started at 4 KiB in filename mode and grew
+through 32 KiB and 256 KiB as needed. They read until a match or end of file.
 Each refill carries at most `needle length − 1` bytes, so it can find a
 match across a read boundary. Both engines use the same read policy.
 Squid reads each window into its reusable guest packet. [Host code](src/main.rs)
@@ -569,6 +576,51 @@ direct packet filling near **11 ms** of log CPU. A supported read-only
 host span could remove that copy. The ABI needs to carry the bounds
 and end the borrow when the guest returns or traps. [Log comparisons](sequential-input-results.json) ·
 [Borrowed-entry reproducer](line-offset-results.json)
+
+### Filename buffer and borrowed input
+
+The direct filename reader uses at most 64 KiB per worker for its input
+window in both Squid and Rust. The Squid case saves **12.0–12.6% peak
+RSS** on the scored source tree. Paired CPU moves from **1.1% lower to
+0.3% higher**, and wall time from **4.7% lower to 3.5% higher**.
+In a 19-round check on the log shards, the smaller window saves **18.8%
+CPU** for the sparse literal and **17.7% peak RSS** when the literal is
+absent and every byte must be scanned. For the dense literal, both
+windows usually return from the same first read.
+[Host code](src/main.rs) · [Paired samples](filename-buffer-results.json)
+
+The same 64 KiB limit for count searches raised sparse-log CPU by
+**5.7%** in one repeat. A 128 KiB count limit had mixed CPU and wall
+results. The count reader keeps its 256 KiB window. Buffer alignment
+within the packet had mixed results, and combining four SIMD newline
+masks before testing the first match raised dense-log CPU by **11.3%**
+in its nine-round screen. The final host passed all six scored outputs,
+the 13 standard edge cases, and independent checks at the read seams
+with partial reads and interruptions injected.
+[Probe samples and qualification](filename-buffer-results.json)
+
+The maintained reader still spends about **11 ms** of log CPU filling
+packets in the stage profile. Reducing the copy window leaves that work
+in the path. On the same log bytes, the bounded mapping prototype
+neared the strongest sparse Rust CPU result at about **10 MiB** peak
+RSS. The maintained reader uses about **4 MiB**. A scoped read-only
+host span would let a guest scan bytes from an existing mapping. It
+would need an exact byte length, transitive read-only access, and
+cleanup on return or trap. Retiring pages to bound RSS already costs
+about **1.8 ms** of CPU in the mapping prototype, so a borrow alone
+has no demonstrated route to dense-log parity.
+[Packet-fill profile](sequential-input-results.json) · [Mapping profile](resident-file-windows.json)
+
+The current compiler rejects `io scan (input: &[U8])` with
+`entry_type`. A separate WebAssembly module that imports one memory
+and reads a byte compiles when the memory is declared locally, while
+both Wtime Blot backends reject the imported form. Wtime's Store
+memory-view APIs alias Store-owned pages. They provide no public
+attachment for an arbitrary host byte span. A portable implementation
+needs a checked guest view and a runtime-supplied read-only backing
+with an invocation lifetime. The native page-overlay probe depended
+on the specific guarded linear-memory implementation.
+[Both small reproducers and diagnostics](filename-buffer-results.json)
 
 ## The scanner
 
