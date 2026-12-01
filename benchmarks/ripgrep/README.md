@@ -368,6 +368,52 @@ references. The experiments use an x64 mapping prototype. ABI 8
 reports `entry_type` for the scoped byte view shown above.
 [Paired runs, scanner and host prototypes, and output witnesses](resident-file-windows.json)
 
+### Native byte masks in the C backend
+
+Wtime `0f164997` emits `i8x16.bitmask` as an SSE2 byte-mask instruction
+when targeting x86 with SSE2. The C emitter previously expanded the
+operation into per-lane shifts. The Squid source and Wasm are identical
+in the two builds. The table shows median process CPU from eleven paired
+runs with the original copied input packets.
+
+| Workload | Previous C | C with native byte masks | Paired CPU saved |
+| --- | ---: | ---: | ---: |
+| Sparse source, 1 worker | 105.97 ms | 66.04 ms | 38.5% |
+| Sparse source, 4 workers | 107.44 ms | 68.88 ms | 36.0% |
+| Dense source | 135.80 ms | 88.25 ms | 35.2% |
+| Matching filenames | 53.60 ms | 44.09 ms | 18.4% |
+| Sparse logs | 35.00 ms | 16.64 ms | 52.6% |
+| Dense logs | 38.01 ms | 19.61 ms | 48.6% |
+
+The direct-read C build used **6–8% less paired CPU** than maintained
+x64 Squid on dense logs, and **9–11% more** on sparse logs. It used
+**2–7% more CPU** on source workloads in the six-workload run.
+With the same 2 MiB read-only window mapping and dispatch as the x64
+prototype, the C build saved **9–11% dense-log CPU**. It was within 1%
+of ordinary whole-file mapped Rust on dense logs and used **4% more
+CPU** than mapped Rust with `MAP_POPULATE`. On sparse logs it used
+**11–14% more CPU** than the strongest mapped Rust control.
+[Paired samples, sources, and artifact hashes](native-byte-mask-results.json)
+
+Prefaulting just the next mapped window and its literal lookahead saved
+**3–5% CPU** in the first x64 run and changed CPU by **+0.5%** on sparse
+logs and **−1.3%** on dense logs in the repeat. Peak RSS rose **6–8%**.
+Whole-file prefaulting paid more peak RSS. Widening the newline search
+to 32 or 64 bytes added **4–5% CPU** on dense logs in the first direct-read
+run. Sampling long copied packets to select the wider rare-byte scanner
+saved **up to 4%** on sparse logs and raised CPU on dense logs and sparse
+source counts. The source and mapping prototypes remain measurement
+controls. [Input and scanner probes](native-byte-mask-results.json)
+
+All six scored outputs and ten edge checks matched. An independent
+80-file check also covered the sample seam, GCC's native byte-mask
+build, and Clang with the SSE2 path disabled. The strict Wtime native
+gate verified all 65,536 sign-bit patterns. The remaining sparse-log gap
+is about 1 ms even with an immutable mapping. A scoped host view would
+let the same scanner use the host mapping with a checked lifetime and
+trap cleanup. The current compiler rejects the borrowed entry with
+`entry_type`. [Verification and ABI reproducer](native-byte-mask-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
