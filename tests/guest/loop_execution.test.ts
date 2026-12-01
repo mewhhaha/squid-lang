@@ -5,6 +5,7 @@ import {
 } from "./compile_helpers.ts";
 import { loopCases } from "./loop_cases.ts";
 import { strict as assert } from "node:assert";
+import { encodeText } from "../../host/text.ts";
 
 // These source cases and outputs are also run against the unchanged compiler
 // in build/zig-native-core-eval/loop_oracle.ts. No hand-constructed IR bypasses
@@ -28,7 +29,7 @@ for (const item of loopCases) {
   });
 }
 
-Deno.test("native loops reject invalid bounds, refutable iterators and escaped control scopes", async () => {
+Deno.test("native loops reject invalid bounds, sources, and escaped control scopes", async () => {
   for (const item of loopCases) {
     if (!("error" in item)) continue;
     const nativeCode = item.error;
@@ -115,4 +116,47 @@ io const run = func (count: U32) => return do:
       assert.equal(guest.call("run", count), Math.floor(count / 2) ** 2);
     }
   });
+});
+
+Deno.test("for patterns skip nonmatching elements and preserve loop control", async () => {
+  await compileAndRun(`
+import { lines, parse_u32 } from "std/text"
+
+io parsed_ids (input: Text): U32 =>
+  let parsed = #[parse_u32 line | line <- lines input]
+  let total = 0
+  for $Some id in parsed:
+    total := self * 10 + id
+    if id == 3:
+      break
+  return total
+
+io first_digit_of_single_character_lines (input: Text): U32 =>
+  let total = 0
+  for [digit] in lines input:
+    total := self * 10 + digit - 48
+  return total
+
+io packed_matches (): U32 =>
+  let total = 0
+  for (true, value) in %[(false, 9), (true, 2), (false, 8), (true, 4)]:
+    total := self * 10 + value
+  return total
+
+io literal_range (limit: U32): U32 =>
+  let count = 0
+  for 2 in 0..limit:
+    count := self + 1
+  return count
+`, (guest) => {
+    equal(guest.call("parsed_ids", encodeText("bad\n1\nnope\n3\n4")), 13);
+    equal(guest.call("parsed_ids", encodeText("bad\nnope")), 0);
+    equal(
+      guest.call("first_digit_of_single_character_lines", encodeText("20\n1\n\n3\n40")),
+      13,
+    );
+    equal(guest.call("packed_matches", null), 24);
+    equal(guest.call("literal_range", 2), 0);
+    equal(guest.call("literal_range", 5), 1);
+  }, { stdRoot: new URL("../../std/", import.meta.url).pathname });
 });

@@ -698,7 +698,8 @@ let score = fork world:
 ### 9.5 Conditionals, Loops, Leaving & Statements
 
 - `if cond:` / `if let pat = expr:` / `else if` / `else:`.
-- `for ever:`, `for start..end:`, `for pat in range_or_collection:`.
+- `for ever:`, `for start..end:`, `for pat in range_or_collection:`. The
+  pattern binds names for matching elements. A nonmatching element is skipped.
 - `return expr` (or `return use call`) leaves the innermost function (or `fork`
   block). `break` leaves the innermost loop; `continue` starts its next
   iteration.

@@ -1185,8 +1185,41 @@ fn collection_literal(p: Parser&,source: const u8[:],tokens: const Token[:],valu
 fn collection_intrinsic(p: Parser&,source: const u8[:],tokens: const Token[:],name: const u8[:],args: const Id[:],start: u32) -> Id { var result=add(p,source,tokens,a_intrinsic,intern(p,source,tokens,name),0,0,start); for arg in args { result=add(p,source,tokens,a_apply,result,arg,0,start); } return result; }
 fn collection_name(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32) -> Symbol { let spelling=str("$collection.",p.collection_names); p.collection_names++; return intern(p,source,tokens,spelling); }
 fn collection_binding(p: Parser&,source: const u8[:],tokens: const Token[:],name: Symbol,value: Id,start: u32) -> Id { let pat=add(p,source,tokens,a_pattern_name,name,0,0,start); return add(p,source,tokens,a_let_stmt,pat,value,extra(p,source,tokens,[0 as u32,0,0,0,0]),start); }
+recursive fn loop_pattern_can_fail(tree: const squid_parse_ast::Tree&, pat: Id) -> bool {
+ if pat==0 { return false; }
+ let node=tree.node(pat);
+ if node.tag==a_pattern_name { return false; }
+ if node.tag==a_pattern_field { return loop_pattern_can_fail(tree,node.b); }
+ if node.tag==a_pattern_product||node.tag==a_pattern_record {
+  for child in tree.children(pat) {
+   if loop_pattern_can_fail(tree,child) { return true; }
+  }
+  return false;
+ }
+ return true;
+}
+fn loop_pattern_guard(p: Parser&, source: const u8[:], tokens: const Token[:], pat: Id, item: Id, start: u32) -> Id {
+ let skip=add(p,source,tokens,a_continue_stmt,0,0,0,start);
+ let fallback=list_node(p,source,tokens,a_block,[skip],start);
+ return add(p,source,tokens,a_let_stmt,pat,item,extra(p,source,tokens,[0 as u32,0,0,fallback,0]),start);
+}
 fn collection_loop(p: Parser&,source: const u8[:],tokens: const Token[:],pat: Id,value: Id,end: Id,body: Id,explicit: bool,start: u32) -> Id {
+ if p.failure!=squid_error::Error.none { return 0; }
  var expansion: Id=0;
+ let filters=loop_pattern_can_fail(p.tree,pat);
+ var native_pattern=pat;
+ var native_body=body;
+ if filters {
+  let item=collection_name(p,source,tokens,start);
+  native_pattern=add(p,source,tokens,a_pattern_name,item,0,0,start);
+  let item_ref=add(p,source,tokens,a_name,item,0,0,start);
+  let match_item=loop_pattern_guard(p,source,tokens,pat,item_ref,p.tree.span(pat).start);
+  var statements=ScratchIdBuffer {};
+  statements.push(match_item);
+  for child in p.tree.children(body) { statements.push(child); }
+  native_body=list_node(p,source,tokens,a_block,statements.items,start);
+  statements.deinit();
+ }
  if end==0 {
   let cursor=collection_name(p,source,tokens,start); let cursor_ref=add(p,source,tokens,a_name,cursor,0,0,start);
   let iter=add(p,source,tokens,a_field_access,value,intern(p,source,tokens,"iter"),0,start); let initialize=add(p,source,tokens,a_iterator_bind,cursor,iter,0,start);
@@ -1196,11 +1229,14 @@ fn collection_loop(p: Parser&,source: const u8[:],tokens: const Token[:],pat: Id
   let broken=add(p,source,tokens,a_break_stmt,0,0,0,start); let stop=list_node(p,source,tokens,a_block,[broken],start);
   let step_ref=add(p,source,tokens,a_name,step,0,0,start); let unpack=add(p,source,tokens,a_let_stmt,some,step_ref,extra(p,source,tokens,[0 as u32,0,0,stop,0]),start);
   let rest_ref=add(p,source,tokens,a_name,rest,0,0,start); let update=add(p,source,tokens,a_rebind_stmt,cursor_ref,rest_ref,0,start);
-  let item_ref=add(p,source,tokens,a_name,item,0,0,start); let bind=add(p,source,tokens,a_let_stmt,pat,item_ref,extra(p,source,tokens,[0 as u32,0,0,0,0]),start);
+  let item_ref=add(p,source,tokens,a_name,item,0,0,start);
+  var bind: Id=0;
+  if filters { bind=loop_pattern_guard(p,source,tokens,pat,item_ref,p.tree.span(pat).start); }
+  else { bind=add(p,source,tokens,a_let_stmt,pat,item_ref,extra(p,source,tokens,[0 as u32,0,0,0,0]),start); }
   if p.failure!=squid_error::Error.none { return 0; } var statements=ScratchIdBuffer {};  statements.append([next_step,unpack,update,bind]); for child in p.tree.children(body) { statements.push(child); }
   let iteration_body=list_node(p,source,tokens,a_block,statements.items,start); let iteration=add(p,source,tokens,a_forever_stmt,iteration_body,0,0,start); expansion=list_node(p,source,tokens,a_block,[initialize,iteration],start);
   statements.deinit(); }
- var explicit_flag: u32=0; if explicit { explicit_flag=1; } return add(p,source,tokens,a_for_stmt,pat,value,extra(p,source,tokens,[end,body,explicit_flag,expansion]),start);
+ var explicit_flag: u32=0; if explicit { explicit_flag=1; } return add(p,source,tokens,a_for_stmt,native_pattern,value,extra(p,source,tokens,[end,native_body,explicit_flag,expansion]),start);
 }
 recursive fn collection(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32,collection_kind: u32=0) -> Id {
  expect(p,source,tokens,t_l_bracket); var values=ScratchIdBuffer {};  var spread: i64=-1;

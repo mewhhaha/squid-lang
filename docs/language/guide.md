@@ -323,8 +323,9 @@ recursive component remain unsupported. Allocate work arrays in the caller.
 
 Prefer `for` for iteration; reserve recursion for recursive structures and
 algorithms. `for index in start..end:` uses U32 bounds and excludes `end`.
-Reversed/equal bounds run zero iterations. `for pattern in values:` iterates an
-array with an irrefutable pattern. Bounds/the array evaluate once.
+Reversed/equal bounds run zero iterations. `for pattern in values:` runs the
+body only for elements that match the pattern. Matches bind names in the body.
+Bounds or the iteration source evaluate once.
 `for let value in values:` spells the binding explicitly. `for start..end:`
 discards the range index. `for ever:` repeats without a bound; the body must
 eventually suspend through a host callback, finish its enclosing `do` with
@@ -350,17 +351,14 @@ resolver's `Continue` state. A request handler can use `continue` in a loop
 inside that handler, but it cannot continue the enclosing request loop across
 the handler callback boundary.
 
-Use `let pattern = value else: continue` as a flat pattern guard. A successful
-match binds names for the rest of the loop body; a failed match starts the next
-iteration.
+To match each element directly, put the pattern in the loop header. To match a
+value computed inside the body, use `let pattern = value else: continue`.
 
 ```squid
 type Candidate is data = $Keep U32 | $Skip
 io kept_total () => return do:
   let total = 0
-  for candidate in #[$Skip, $Keep 2, $Keep 5]:
-    let $Keep value = candidate else:
-      continue
+  for $Keep value in #[$Skip, $Keep 2, $Keep 5]:
     if value > 3:
       continue
     total := self + value

@@ -338,10 +338,4 @@ io const run = func () => return do:
     source:
       "io const run = func () => return do:\n  for value in 3:\n    use ()\n  break 0\n",
   },
-  {
-    name: "array_refutable",
-    error: "non_exhaustive_match",
-    source:
-      "type Maybe a is data = $Some a | $None\nio const run = func () => return do:\n  for $Some value in #[$Some 42, $None]:\n    use value\n  break 0\n",
-  },
 ] as const;

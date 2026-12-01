@@ -1483,6 +1483,46 @@
    "wasm_bytes": 5486,
    "wasm_sha256": "cbdcb7904d257361387fb26e4450658f219eaafa4740df429b45566f420b5e6c"
   },
+  "direct/loop-pattern-filter.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 383,
+     "body_lowerings": 383,
+     "check_occurs_steps": 2889,
+     "checker": {
+      "associated_steps": 0,
+      "inference_steps": 5559,
+      "instantiations": 387,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 3,
+      "obligations_appended": 56,
+      "pending_peak": 56,
+      "projection_memo_hits": 0,
+      "shared_uses": 3,
+      "use_expansions": 3
+     },
+     "core_nodes": 1670,
+     "effect_rows": 3632,
+     "emitted_functions": 33,
+     "filename": "direct/loop-pattern-filter.sq",
+     "files": 2,
+     "imported_schemes": 26,
+     "kind": "compilation",
+     "row_versions": 864,
+     "source_bytes": 27485,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 4246,
+     "type_nodes": 8792,
+     "type_versions": 1252,
+     "wasm_bytes": 4750
+    }
+   ],
+   "wasm_bytes": 4750,
+   "wasm_sha256": "c78abbbf12a508593cc9c7b012ea675977dc9cfbdc308bc022e9adc66cbdd32d"
+  },
   "direct/miscompiles.sq": {
    "exit": 0,
    "records": [

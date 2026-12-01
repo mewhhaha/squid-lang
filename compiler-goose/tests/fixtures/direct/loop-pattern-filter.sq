@@ -1,0 +1,7 @@
+type Candidate is data = $Keep U32 | $Skip
+
+io kept_total (): U32 =>
+  let total = 0
+  for $Keep value in #[$Skip, $Keep 2, $Skip, $Keep 5]:
+    total := self + value
+  return total
