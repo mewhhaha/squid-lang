@@ -73,8 +73,6 @@ pub struct ImportBinding {
 pub enum ImportKind {
     Namespace {
         alias: String,
-        alias_start: usize,
-        alias_end: usize,
     },
     Named {
         bindings: Vec<ImportBinding>,
@@ -394,14 +392,8 @@ pub fn parse_imports(source: &str, tokens: &[Tok]) -> Vec<ParsedImport> {
             }
             if i < n && tokens[i].kind == TokKind::Ident {
                 let alias = tokens[i].text.clone();
-                let alias_start = tokens[i].start;
-                let alias_end = tokens[i].end;
                 i += 1;
-                ImportKind::Namespace {
-                    alias,
-                    alias_start,
-                    alias_end,
-                }
+                ImportKind::Namespace { alias }
             } else {
                 while i < n && tokens[i].kind != TokKind::Newline {
                     i += 1;
@@ -896,17 +888,41 @@ fn lint_imports(
             continue;
         }
         if tok.kind == TokKind::Ident {
-            let prev_is_dot = idx > 0
-                && tokens[idx - 1].kind == TokKind::Symbol
-                && tokens[idx - 1].text == ".";
-            let next_is_dot = idx + 1 < tokens.len()
-                && tokens[idx + 1].kind == TokKind::Symbol
-                && tokens[idx + 1].text == ".";
-            if !prev_is_dot {
-                used_idents.insert(tok.text.as_str());
-                if next_is_dot {
-                    used_namespace_prefixes.insert(tok.text.as_str());
-                }
+            let prev = if idx > 0 { Some(&tokens[idx - 1]) } else { None };
+            let next = tokens.get(idx + 1);
+            let prev_is_dot = prev.is_some_and(|p| p.kind == TokKind::Symbol && p.text == ".");
+            if prev_is_dot {
+                continue;
+            }
+            // Skip record field key `{ name: val }` or `, name: val`
+            let is_record_field_key = prev
+                .is_some_and(|p| p.kind == TokKind::Symbol && matches!(p.text.as_str(), "{" | ","))
+                && next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ":");
+            if is_record_field_key {
+                continue;
+            }
+            // Skip declaration name (`func foo`, `const foo`, `type Foo`)
+            let is_decl_name = prev.is_some_and(|p| {
+                p.kind == TokKind::Ident && matches!(p.text.as_str(), "func" | "const" | "type")
+            });
+            if is_decl_name {
+                continue;
+            }
+            // Skip local `let foo = ...` / `let foo: T = ...` or parameter `(foo: T)` binding site
+            let is_local_binder = (prev
+                .is_some_and(|p| p.kind == TokKind::Ident && p.text == "let")
+                && next.is_some_and(|n| {
+                    n.kind == TokKind::Symbol && matches!(n.text.as_str(), "=" | ":")
+                }))
+                || (prev.is_some_and(|p| p.kind == TokKind::Symbol && p.text == "(")
+                    && next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ":"));
+            if is_local_binder {
+                continue;
+            }
+            let next_is_dot = next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ".");
+            used_idents.insert(tok.text.as_str());
+            if next_is_dot {
+                used_namespace_prefixes.insert(tok.text.as_str());
             }
         } else if tok.kind == TokKind::Symbol {
             used_ops.insert(format!("({})", tok.text));
@@ -919,11 +935,7 @@ fn lint_imports(
 
     for imp in imports {
         match &imp.kind {
-            ImportKind::Namespace {
-                alias,
-                alias_start,
-                alias_end,
-            } => {
+            ImportKind::Namespace { alias, .. } => {
                 if let Some(prev_alias) = seen_ns_paths.insert(imp.path.as_str(), alias.as_str()) {
                     out.push(LintDiagnostic {
                         code: "DUPLICATE_IMPORT",
@@ -950,8 +962,8 @@ fn lint_imports(
                         code: "UNUSED_IMPORT",
                         severity: LintSeverity::Warning,
                         tag: Some(LintTag::Unnecessary),
-                        start: *alias_start,
-                        end: *alias_end,
+                        start: imp.full_start,
+                        end: imp.full_end,
                         message: format!(
                             "Unused import alias `{alias}` from \"{}\"",
                             imp.path
@@ -968,6 +980,25 @@ fn lint_imports(
                 }
             }
             ImportKind::Named { bindings, .. } => {
+                if bindings.is_empty() {
+                    out.push(LintDiagnostic {
+                        code: "UNUSED_IMPORT",
+                        severity: LintSeverity::Warning,
+                        tag: Some(LintTag::Unnecessary),
+                        start: imp.full_start,
+                        end: imp.full_end,
+                        message: format!("Empty import from \"{}\"", imp.path),
+                        fix: Some(LintFix {
+                            title: format!("Remove empty import from \"{}\"", imp.path),
+                            edits: vec![LintEdit {
+                                start: imp.full_start,
+                                end: imp.line_end,
+                                new_text: String::new(),
+                            }],
+                        }),
+                    });
+                    continue;
+                }
                 let mut unused_indices = Vec::new();
                 for (bi, b) in bindings.iter().enumerate() {
                     if !seen_named.insert((imp.path.as_str(), b.local_name.as_str())) {
@@ -998,7 +1029,7 @@ fn lint_imports(
                         unused_indices.push(bi);
                     }
                 }
-                if !bindings.is_empty() && unused_indices.len() == bindings.len() {
+                if unused_indices.len() == bindings.len() {
                     out.push(LintDiagnostic {
                         code: "UNUSED_IMPORT",
                         severity: LintSeverity::Warning,
@@ -2398,5 +2429,31 @@ func mk (a: U32) -> (b: U32): Pair =>
 ";
         let diags = lint_source(src);
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    }
+
+    #[test]
+    fn unused_imports_not_masked_by_field_names_or_empty_braces() {
+        let src = "\
+import {} from \"std/sort\"
+import { lines, parse_u32 } from \"std/text\"
+
+type Box is data = $Box { lines: U32 }
+func mk (x: U32): Box =>
+  let _ = parse_u32 \"1\"
+  return $Box { lines: x }
+";
+        let diags = lint_source(src);
+        assert!(
+            diags.iter().any(|d| d.code == "UNUSED_IMPORT" && d.message.contains("Empty import")),
+            "expected empty import warning, got: {diags:?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.code == "UNUSED_IMPORT" && d.message.contains("`lines`")),
+            "expected unused import warning for `lines` even though field `lines:` exists, got: {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| d.code == "UNUSED_IMPORT" && d.message.contains("`parse_u32`")),
+            "parse_u32 is used, got: {diags:?}"
+        );
     }
 }

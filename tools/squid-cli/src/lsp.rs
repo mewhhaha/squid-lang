@@ -2967,6 +2967,100 @@ fn format_code_action(
     )
 }
 
+/// Build non-overlapping edits that remove every unused import line or unused named binding
+/// across the file while preserving existing import order.
+fn build_remove_all_unused_imports_edits(
+    doc: &OpenDoc,
+    imports: &[ParsedImport],
+) -> Option<Vec<String>> {
+    if imports.is_empty() {
+        return None;
+    }
+    let body_start = imports.last()?.full_end;
+    let tokens = lex_source(&doc.text);
+    let mut used_idents: BTreeSet<&str> = BTreeSet::new();
+    let mut used_ns: BTreeSet<&str> = BTreeSet::new();
+    for (idx, tok) in tokens.iter().enumerate() {
+        if tok.start < body_start {
+            continue;
+        }
+        if tok.kind == TokKind::Ident {
+            let prev = if idx > 0 { Some(&tokens[idx - 1]) } else { None };
+            let next = tokens.get(idx + 1);
+            if prev.is_some_and(|p| p.kind == TokKind::Symbol && p.text == ".") {
+                continue;
+            }
+            if prev.is_some_and(|p| p.kind == TokKind::Symbol && matches!(p.text.as_str(), "{" | ","))
+                && next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ":")
+            {
+                continue;
+            }
+            if prev.is_some_and(|p| {
+                p.kind == TokKind::Ident && matches!(p.text.as_str(), "func" | "const" | "type")
+            }) {
+                continue;
+            }
+            if (prev.is_some_and(|p| p.kind == TokKind::Ident && p.text == "let")
+                && next.is_some_and(|n| n.kind == TokKind::Symbol && matches!(n.text.as_str(), "=" | ":")))
+                || (prev.is_some_and(|p| p.kind == TokKind::Symbol && p.text == "(")
+                    && next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ":"))
+            {
+                continue;
+            }
+            used_idents.insert(tok.text.as_str());
+            if next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ".") {
+                used_ns.insert(tok.text.as_str());
+            }
+        }
+    }
+
+    let mut edits = Vec::new();
+    for imp in imports {
+        match &imp.kind {
+            ImportKind::Namespace { alias, .. } => {
+                if !alias.starts_with('_') && !used_ns.contains(alias.as_str()) {
+                    let r = format_utf16_range(&doc.text, imp.full_start, imp.line_end);
+                    edits.push(format!("{{\"range\":{r},\"newText\":\"\"}}"));
+                }
+            }
+            ImportKind::Named {
+                bindings,
+                open_brace,
+                close_brace,
+            } => {
+                let kept: Vec<&str> = bindings
+                    .iter()
+                    .filter(|b| {
+                        b.local_name.starts_with('_')
+                            || if b.local_name.starts_with('(') && b.local_name.ends_with(')') {
+                                doc.text[body_start..]
+                                    .contains(&b.local_name[1..b.local_name.len() - 1])
+                            } else {
+                                used_idents.contains(b.local_name.as_str())
+                            }
+                    })
+                    .map(|b| doc.text[b.item_start..b.item_end].trim())
+                    .collect();
+                if kept.len() == bindings.len() && !bindings.is_empty() {
+                    continue;
+                }
+                if kept.is_empty() {
+                    let r = format_utf16_range(&doc.text, imp.full_start, imp.line_end);
+                    edits.push(format!("{{\"range\":{r},\"newText\":\"\"}}"));
+                } else {
+                    let r = format_utf16_range(&doc.text, *open_brace, *close_brace + 1);
+                    let replacement = format!("{{ {} }}", kept.join(", "));
+                    edits.push(format!(
+                        "{{\"range\":{r},\"newText\":{}}}",
+                        json_escape(&replacement)
+                    ));
+                }
+            }
+        }
+    }
+    if edits.is_empty() { None } else { Some(edits) }
+}
+
 /// Build an `Organize imports` edit (removes unused imports, merges duplicate module imports,
 /// sorts named bindings alphabetically, and groups `std/` → aliases → `./`).
 fn build_organize_imports_action(doc: &OpenDoc, imports: &[ParsedImport]) -> Option<String> {
@@ -3261,12 +3355,18 @@ fn build_code_actions_json(
     let mut actions = Vec::new();
     let mut seen_titles = BTreeSet::new();
 
-    // 1. Lint quick-fixes overlapping requested range
-    for ld in lint_source(&doc.text) {
-        if !ranges_overlap(ld.start, ld.end, req_start, req_end) {
+    let (req_line_start, req_line_end) = line_bounds_at(&doc.text, req_start);
+    let all_lints = lint_source(&doc.text);
+
+    // 1. Lint quick-fixes overlapping requested range (or same line for UNUSED_IMPORT / DUPLICATE_IMPORT)
+    for ld in &all_lints {
+        let matches_range = ranges_overlap(ld.start, ld.end, req_start, req_end)
+            || (matches!(ld.code, "UNUSED_IMPORT" | "DUPLICATE_IMPORT")
+                && ranges_overlap(ld.start, ld.end, req_line_start, req_line_end));
+        if !matches_range {
             continue;
         }
-        if let Some(fix) = ld.fix
+        if let Some(fix) = &ld.fix
             && seen_titles.insert(fix.title.clone())
         {
             let edits_json: Vec<String> = fix
@@ -3284,6 +3384,34 @@ fn build_code_actions_json(
                 &doc.uri,
                 &edits_json,
             ));
+        }
+    }
+
+    // 1b. Bulk `Remove all unused imports` quick fix whenever the file has any unused imports
+    let unused_import_count = all_lints
+        .iter()
+        .filter(|ld| ld.code == "UNUSED_IMPORT")
+        .count();
+    if unused_import_count > 0 {
+        let tokens_tmp = lex_source(&doc.text);
+        let imports_tmp = parse_imports(&doc.text, &tokens_tmp);
+        if let Some(remove_all_edits) = build_remove_all_unused_imports_edits(doc, &imports_tmp)
+            && !remove_all_edits.is_empty()
+        {
+            let title = if unused_import_count == 1 {
+                "Remove all unused imports".to_string()
+            } else {
+                format!("Remove all {unused_import_count} unused imports")
+            };
+            if seen_titles.insert(title.clone()) {
+                actions.push(format_code_action(
+                    &title,
+                    "source.fixAll",
+                    false,
+                    &doc.uri,
+                    &remove_all_edits,
+                ));
+            }
         }
     }
 
@@ -3672,7 +3800,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
         match method {
             "initialize" => {
                 let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"source.organizeImports\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"source.organizeImports\",\"source.fixAll\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
                     format_id(id),
                     json_escape(crate::VERSION)
                 );
@@ -4261,6 +4389,11 @@ func demo (d: Dir) -> (s: Text): U32 =>
             acts_top.contains("Organize imports")
                 && acts_top.contains("import { lines, parse_u32 } from \\\"std/text\\\""),
             "expected Organize imports action, got: {acts_top}"
+        );
+        assert!(
+            acts_top.contains("Remove unused import `bytes`")
+                && acts_top.contains("Remove all unused imports"),
+            "expected line-level and bulk unused import quick fixes, got: {acts_top}"
         );
 
         // 2. Add explicit type annotation on `let ls = text.lines s` (valid module)

@@ -521,6 +521,15 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         return 1;
     }
 
+    if command == "check"
+        && let Ok(source) = fs::read_to_string(&entry)
+    {
+        for w in lint::lint_source(&source) {
+            let (line, col, _, _) = byte_to_line_col(&source, w.start);
+            eprintln!("{entry}:{line}:{col}: warning [{}] {}", w.code, w.message);
+        }
+    }
+
     if let Some(dest) = &destination {
         let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
         println!("{dest}: {size} bytes");
