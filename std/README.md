@@ -591,7 +591,7 @@ still apply.
 
 | Module | Highlights |
 | --- | --- |
-| [sort.sq](sort.sq) | In-place introsort (`sort_u32`, `sort_i32`, `sort_u64`, `sort_f64`, `sort_by`), `reverse`, `is_sorted_*`, `lower_bound_u32`, `binary_search_u32`, `binary_search_by` |
+| [sort.sq](sort.sq) | In-place introsort (`sort` through `Ord`, or `sort_by` with a comparator), `compare`, `reverse`, `is_sorted`, `is_sorted_by`, `lower_bound_u32`, `binary_search_u32`, `binary_search_by` |
 | [regex.sq](regex.sq) | Pure-Squid regex engine (`compile`, `compile_bytes`, `is_match`, `find`, `find_all`, `count`, `replace_all`, `replace_all_into`) with Thompson NFA, precompiled flat byte-DFA, and automatic `U8x16` SIMD prefiltering |
 | [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
 | [bitset.sq](bitset.sq) | Fixed-length sets of U32 indices with packed membership, strided insertion and cardinality |
@@ -615,3 +615,21 @@ Primitive Boolean values are `true` and `false`. A type annotation uses the type
 name without `$`; qualified construction puts the marker before the namespace,
 such as `$vector.Vec3 { x: 0.0, y: 0.0, z: 0.0 }`. `:value` is shorthand for the
 source-defined witness `$Type value`.
+
+### Natural ordering and sorting
+
+Import `std/sort` for `sort`, `compare`, and `is_sorted`. These use the
+element type's `Ord` instance. The module defines instances for the fixed-width
+integers and for `F32` and `F64`. Floating-point order puts NaNs last and
+treats the two signed zeros as equivalent.
+
+```squid
+import { sort } from "std/sort"
+
+let ascending = sort #[3u64, 1u64, 2u64]
+```
+
+Define `Type.Ord` for a custom type with a strict `less` function. Two values
+are equivalent when neither is less than the other. Use `sort_by` to supply
+a three-way comparator for a particular call. Both functions take ownership of
+the array and sort it in place.
