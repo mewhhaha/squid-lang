@@ -269,6 +269,10 @@ fn memoryFill(h: H&) {
     squid_direct_writer::uleb(h.code, 11);
     squid_direct_writer::byte(h.code, 0);
 }
+fn memorySize(h: H&) {
+    op(h, squid_direct_writer::OP_memory_size);
+    squid_direct_writer::byte(h.code, 0);
+}
 fn memoryGrow(h: H&) {
     op(h, squid_direct_writer::OP_memory_grow);
     squid_direct_writer::byte(h.code, 0);
@@ -2085,6 +2089,10 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         let new_base = temp(h);
         let new_cap = temp(h);
         let want = temp(h);
+        let old_pages = temp(h);
+        let old_end = temp(h);
+        let clear = temp(h);
+        let old_bytes = temp(h);
         get(h, 0);
         op(h, squid_direct_writer::OP_i32_eqz);
         get(h, 0);
@@ -2102,6 +2110,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         op(h, squid_direct_writer::OP_i32_sub);
         op(h, squid_direct_writer::OP_i32_gt_u);
         trapIf(h);
+        get(h, 0);
+        set(h, clear);
         get(h, used);
         get(h, 0);
         op(h, squid_direct_writer::OP_i32_add);
@@ -2118,6 +2128,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         op(h, squid_direct_writer::OP_i32_gt_u);
         op(h, squid_direct_writer::OP_select);
         set(h, want);
+        memorySize(h);
+        set(h, old_pages);
         get(h, want);
         call(h, r.alloc_transport);
         set(h, new_cap);
@@ -2143,11 +2155,40 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         get(h, used);
         op(h, squid_direct_writer::OP_i32_add);
         gset(h, r.transport_top);
+        // The new Wasm pages are already zero. Only clear the request's
+        // intersection with the pages that were accessible before growth.
+        memorySize(h);
+        get(h, old_pages);
+        op(h, squid_direct_writer::OP_i32_gt_u);
+        open(h, squid_direct_writer::OP_if_);
+        get(h, old_pages);
+        k(h, 16);
+        op(h, squid_direct_writer::OP_i32_shl);
+        tee(h, old_end);
+        gget(h, r.transport_top);
+        op(h, squid_direct_writer::OP_i32_gt_u);
+        open(h, squid_direct_writer::OP_if_);
+        get(h, old_end);
+        gget(h, r.transport_top);
+        op(h, squid_direct_writer::OP_i32_sub);
+        set(h, old_bytes);
+        get(h, old_bytes);
+        get(h, 0);
+        get(h, old_bytes);
+        get(h, 0);
+        op(h, squid_direct_writer::OP_i32_lt_u);
+        op(h, squid_direct_writer::OP_select);
+        set(h, clear);
+        op(h, squid_direct_writer::OP_else_);
+        k(h, 0);
+        set(h, clear);
+        op(h, squid_direct_writer::OP_end);
+        op(h, squid_direct_writer::OP_end);
         op(h, squid_direct_writer::OP_end);
         gget(h, r.transport_top);
         tee(h, address);
         k(h, 0);
-        get(h, 0);
+        get(h, clear);
         memoryFill(h);
         get(h, address);
         get(h, 0);

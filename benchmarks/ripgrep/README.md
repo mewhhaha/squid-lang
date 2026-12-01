@@ -101,6 +101,55 @@ packets. ABI 8 rejects `io` parameters of type `&[U8]`, so offering a scoped
 external mapping directly to an ordinary Squid function would require a host
 and compiler representation for that lifetime. [Transport probe](allocation-free-results.json) · [Borrowed entry reproducer](../case-studies/README.md#pack-boundary-profile)
 
+### Transport growth and file-backed input
+
+Stage timing across four workers attributed **9.78 ms** and **9.46 ms** of
+CPU to reading the sparse and dense logs into guest packets. In the previous
+runtime, growing a bank also cleared the newly available pages. Wasm already
+supplies those pages zeroed. The compiler now clears just the existing part of a
+packet when allocation grows memory, and continues clearing recycled packets.
+The focused regression test covers a moved prefix, pages grown and dirtied by
+the host, and reuse after reset.
+
+A Linux x64 prototype privately mapped each file into a page-aligned window in
+the guest's transport bank. It reserved capacity once per worker and retained
+the mapping until the next file or worker teardown. Both prototype arms ran
+the same Squid scanner and host with different compiler builds.
+
+| Workload | Paired CPU saved vs mapped prototype with old runtime | Paired CPU saved vs normal Squid with old runtime | Paired CPU saved vs mapped ripgrep | Extra paired CPU vs matched mapped Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Sparse logs | 25.8% | 24.9% | 6.8% | 9.8% |
+| Dense logs | 17.6% | 19.2% | 34.6% | 17.1% |
+
+Across 21 rotating rounds, the prototype led both stock ripgrep modes on CPU,
+wall time, and peak RSS for both log workloads. Its peak RSS exceeded matched
+mapped Rust by 7% and 26%. The standard copied-packet scanner's CPU moved
+between 1.8% lower and 0.3% higher across the six original workloads in a
+separate 13-round sweep. It led both stock ripgrep modes on five workloads by
+paired CPU and wall time. On sparse logs it used 20.2% more CPU and took 5.3%
+longer than mapped ripgrep. Both sweeps verified the original output witnesses
+and ten edge cases. [Samples, phase timings and artifact hashes](transport-growth-results.json)
+
+Hoisting short-literal verification saved dense-log CPU and cost sparse-log
+CPU. A single ranked anchor had the opposite tradeoff. The sampled rare-byte
+pair reduced the number of dense-log candidate starts from 2.18 million to
+899,000 before line skipping, but its tested loop still used more CPU than the
+original scan loop. The standard scanner keeps its existing search loop.
+
+The direct file-mapping prototype depends on wtime's guard-mapped x64 memory
+layout. Ordinary Squid cannot ask the host to lend it file-backed bytes for an
+invocation. Compiling this entry with ABI 8 reports `entry_type` with
+`io entry parameters of type view are not supported`.
+
+```squid
+io scan (input: &[U8]): U64 => input.length.to_u64
+```
+
+A scoped read-only host view would require the ABI and runtime to enforce
+bounds, mapping lifetime and trap cleanup. The prototype measures how much
+CPU avoiding the read could save, with a higher RSS cost on these logs than
+the copied-packet scanner. [Guest ABI](../../docs/host/guest-abi.md)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)

@@ -403,6 +403,10 @@ diffs, 0 diagnostic diffs, 0 frontend/work-counter diffs; 102 of 109 fixtures
 remain bit-for-bit Wasm-identical while 7 direct-backend fixtures update
 `wasm_bytes` and `wasm_sha256` only.
 
+On 1 December 2026, transport allocation stopped clearing newly grown Wasm
+pages. The 93 fixtures that emit the transport runtime add 53 bytes. Their
+recorded `wasm_bytes` and `wasm_sha256` change. All other fields match.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

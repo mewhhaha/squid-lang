@@ -32,6 +32,12 @@ The parser hashes and compares unescaped field spans in the input and copies key
 
 The 13-run suite reproduced the original group counts and all other workload hashes. In 37 separate paired runs, the 20,000-row CPU time fell from 1.69 ms to 1.51 ms. The 200,000-row CPU time fell from 9.88 ms to 8.31 ms, and peak RSS fell from 18.71 MiB to 11.93 MiB. An escape-heavy input also improved from 2.67 ms to 2.54 ms CPU. Matched Rust led that stress input at 2.26 ms CPU. [Samples, hashes, and the escape-heavy input recipe](csv-followup.json).
 
+A compiler change that avoids clearing newly grown transport pages saved
+1.8% and 3.0% paired CPU on the 20,000- and 200,000-row inputs over 23 rounds.
+The CSV program and the sorted output stayed the same. Squid used 49% and 19%
+more peak RSS than matched Rust, respectively, in those comparisons.
+[Paired timings and runtime qualification](../ripgrep/transport-growth-results.json).
+
 Processing bounded input chunks could reduce the remaining peak memory further. That would require carrying parser and dictionary state across chunk boundaries, including fields that cross a boundary.
 
 ## Deterministic game-state replay

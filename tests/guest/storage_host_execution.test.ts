@@ -199,6 +199,42 @@ io reply (count: U32): #[U8] =>
   );
 });
 
+Deno.test("transport allocation clears existing pages and preserves the used prefix", async () => {
+  await compileAndRun(
+    `io length (bytes: #[U8]): U32 => bytes.length`,
+    (_, bytes) => {
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+      const memory = exports["squid:memory"] as WebAssembly.Memory;
+      const allocate = exports["squid:allocate"] as (count: number) => number;
+      const reset = exports["squid:reset"] as (ignored: number) => number;
+      const view = (offset: number, count: number) =>
+        new Uint8Array(memory.buffer, offset, count);
+
+      const first = allocate(32);
+      assert(view(first, 32).every((byte) => byte === 0));
+      view(first, 32).fill(0xa5);
+
+      // Bytes supplied by a prior host growth were already accessible when
+      // allocation began. They must be cleared along with any recycled bytes.
+      const previousSize = memory.buffer.byteLength;
+      memory.grow(2);
+      const existingEnd = memory.buffer.byteLength;
+      view(previousSize, existingEnd - previousSize).fill(0x9a);
+      const size = 262144;
+      const next = allocate(size);
+      assert(next < existingEnd && existingEnd < next + size);
+      assert(view(next - 32, 32).every((byte) => byte === 0xa5));
+      assert(view(next, size).every((byte) => byte === 0));
+
+      view(next, size).fill(0x5a);
+      reset(0);
+      const reused = allocate(size + 32);
+      assert.equal(reused, next - 32);
+      assert(view(reused, size + 32).every((byte) => byte === 0));
+    },
+  );
+});
+
 Deno.test("record element updates can keep, move, and replace words from self", async () => {
   await compileAndRun(
     `

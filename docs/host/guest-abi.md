@@ -165,6 +165,9 @@ exporting `squid:memory`/`squid:allocate`/`squid:reset` so existing ABI 8 strict
 export checks continue to accept them. Allocation takes an i32 byte count and
 returns an aligned i32 pointer from the module's transport bank (for host-to-guest
 packets and callback replies without resetting the arena between callbacks).
+The requested bytes start at zero. When allocation grows linear memory, the
+runtime clears the part of the request in existing pages and uses WebAssembly's
+zero initialization for the new pages. Moving a bank preserves its used prefix.
 Reset takes an ignored i32 and releases the transport bank. For modules with
 `squid:kernels` or `squid:processes`, `numericPacketCapacity()` reports the exact
 declared `transport_budget`; for ABI 8 modules without those optional sections,
