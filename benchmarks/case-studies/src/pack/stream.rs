@@ -177,9 +177,49 @@ pub(super) struct Stats {
     pub reread_bytes: usize,
 }
 
+fn with_copy_plan<T, S>(
+    guest: &mut Guest,
+    base_len: usize,
+    expected: usize,
+    delta: &[u8],
+    state: &mut S,
+    apply: impl FnOnce(&mut S, &[u8]) -> Result<T>,
+) -> Result<Option<T>> {
+    if expected > CACHE_BYTES {
+        return Ok(None);
+    }
+    let length = u32::try_from(base_len)?.to_le_bytes();
+    guest.with_array_lanes_state_input(
+        "delta_plan",
+        (1, 8),
+        4 + delta.len(),
+        state,
+        |_, packet| {
+            let (size, commands) = packet.split_at_mut(4);
+            size.copy_from_slice(&length);
+            commands.copy_from_slice(delta);
+            Ok(())
+        },
+        |state, spans| {
+            if spans.is_empty() && expected != 0 {
+                return Ok(None);
+            }
+            apply(state, spans).map(Some)
+        },
+    )
+}
+
 fn decode_delta(guest: Option<&mut Guest>, base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
     if let Some(guest) = guest {
         let (_, expected) = delta_header(delta, base.len())?;
+        let planned = with_copy_plan(guest, base.len(), expected, delta, &mut (), |_, spans| {
+            let mut output = vec![0; expected];
+            gather(spans, base, delta, &mut output)?;
+            Ok(output)
+        })?;
+        if let Some(output) = planned {
+            return Ok(output);
+        }
         let length = u32::try_from(base.len())?.to_le_bytes();
         guest.with_array("delta", 1, &[&length, base, delta], |bytes| {
             ensure!(bytes.len() == expected, "invalid delta output length");
@@ -202,34 +242,15 @@ fn remember_delta(
 ) -> Result<(Oid, usize)> {
     let (at, expected) = delta_header(delta, base_len)?;
     let hash = if let Some(guest) = guest {
-        let length = u32::try_from(base_len)?.to_le_bytes();
-        if expected <= CACHE_BYTES {
-            let hash = guest.with_array_lanes_state_input(
-                "delta_plan",
-                (1, 8),
-                4 + delta.len(),
-                cache,
-                |_, packet| {
-                    let (size, commands) = packet.split_at_mut(4);
-                    size.copy_from_slice(&length);
-                    commands.copy_from_slice(delta);
-                    Ok(())
-                },
-                |cache, spans| {
-                    if spans.is_empty() && expected != 0 {
-                        return Ok(None);
-                    }
-                    cache
-                        .compose(index, parent, uncached, kind, expected, |base, output| {
-                            gather(spans, base, delta, output)
-                        })
-                        .map(Some)
-                },
-            )?;
-            if let Some(hash) = hash {
-                return Ok((hash, expected));
-            }
+        let hash = with_copy_plan(guest, base_len, expected, delta, cache, |cache, spans| {
+            cache.compose(index, parent, uncached, kind, expected, |base, output| {
+                gather(spans, base, delta, output)
+            })
+        })?;
+        if let Some(hash) = hash {
+            return Ok((hash, expected));
         }
+        let length = u32::try_from(base_len)?.to_le_bytes();
         // Large objects and fragmented plans use the ordinary byte response.
         guest.with_array_state_input(
             "delta",

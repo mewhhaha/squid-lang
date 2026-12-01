@@ -262,14 +262,17 @@ def verify_boundaries(args, binary, modules):
             if failure.returncode == 0 or rejected_csv.exists():
                 raise ValueError(f"{arm} accepted a CSV row with an extra field")
 
-        def verify_pack(name, pack):
+        def verify_pack(name, pack, rereads=None):
             input_pack = work / f"{name}.pack"
             input_pack.write_bytes(pack + hashlib.sha1(pack).digest())
             index = work / f"{name}.idx"
             capture("git", "index-pack", "--index-version=2", "--no-rev-index", "-o", index, input_pack)
             output = work / "actual.idx"
             for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
-                run(binary, "pack", arm, module, output, input_pack)
+                result = run(binary, "pack", arm, module, output, input_pack,
+                             stderr=subprocess.PIPE if rereads is not None else None)
+                if rereads is not None and f"reread_objects={rereads}".encode() not in result.stderr.split():
+                    raise ValueError(f"{arm} {name} pack reread count differs")
                 if output.read_bytes() != index.read_bytes():
                     raise ValueError(f"{arm} {name} pack index differs")
             return sha(index)
@@ -372,6 +375,28 @@ def verify_boundaries(args, binary, modules):
         append_delta(fragmented, root, 1, 4097, b"\x01y" * 4097)
         pack_fragmented_plan = verify_pack("fragmented-plan", fragmented)
 
+        # A later full object evicts both the root and its delta. The next
+        # delta must reread the ancestor through either form of the decoder.
+        def append_large_blob(pack, data):
+            start = len(pack)
+            pack.append(0xB0 | (len(data) & 15))
+            pack.extend(seven_bit_size(len(data) >> 4))
+            pack.extend(zlib.compress(data))
+            return start
+
+        reread_witnesses = {}
+        for name, size, instructions in (
+            ("reread-plan", 4, b"\x04leaf"),
+            ("fragmented-reread-plan", 4097, b"\x01y" * 4097),
+        ):
+            reread_pack = bytearray(b"PACK" + struct.pack(">II", 2, 4))
+            base = b"x" * (400 * 1024)
+            root = append_large_blob(reread_pack, base)
+            parent = append_delta(reread_pack, root, len(base), size, instructions)
+            append_large_blob(reread_pack, b"z" * (700 * 1024))
+            append_delta(reread_pack, parent, size, 1, b"\x90\x01")
+            reread_witnesses[f"pack_{name.replace('-', '_')}_sha256"] = verify_pack(name, reread_pack, rereads=2)
+
         corrupt_pack = work / "bad-checksum.pack"
         corrupt_pack.write_bytes(window_pack + bytes(20))
         # A bad zlib checksum must fail even when the pack checksum is valid.
@@ -454,6 +479,7 @@ def verify_boundaries(args, binary, modules):
             "pack_bounded_batches_sha256": pack_bounded_batches,
             "pack_overlapping_ring_sha256": pack_overlapping_ring,
             "pack_fragmented_plan_sha256": pack_fragmented_plan,
+            **reread_witnesses,
             "replay_membership_sha256": sha(output),
             "replay_zero_ticks_sha256": sha(empty_output),
             "thumbnail_partial_batch": thumbnail_witness,

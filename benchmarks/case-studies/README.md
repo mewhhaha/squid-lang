@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#resolving-offset-deltas-during-the-forward-scan)
+Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#applying-copy-plans-during-rereads)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#resolving-offset-deltas-during-the-forward-scan) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#applying-copy-plans-during-rereads) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -991,6 +991,34 @@ range packet and host replay. That needs borrow bounds and trap
 cleanup across the host boundary. The guest residency readings and the
 matched ring CPU gap bound the opportunity on these inputs.
 [Borrowed-view reproducer](#pack-boundary-profile)
+
+### Applying copy plans during rereads
+
+When a needed base has been evicted, the forward indexer follows its
+parent chain and checks each restored object ID. Reread recovery now
+uses the same checked Squid copy plans as the forward cache. The host
+applies the ranges to a temporary output buffer. Oversized outputs
+and fragmented plans still use the byte decoder. [Reread resolver](src/pack/stream.rs)
+
+| Pack | Guest resident memory | Paired peak RSS change | Paired CPU change |
+| --- | ---: | ---: | ---: |
+| Recorded, 2,547 objects | 376 → 136 KiB | −3.2% to −3.1% | −0.1% to +0.2% |
+| Larger, 6,413 objects | 632 → 136 KiB | −7.8% to −6.8% | 0.0% to +1.2% |
+
+The 15- and 19-round comparisons use the same Wasm guest, with three
+additional residency traces per pack and host. The baseline's process
+RSS peaked late in the scan, before index serialization. Against matched
+Rust, Squid used **1.8–3.1% more CPU** and **3.0–3.5% more peak RSS** on
+the recorded pack. On the larger pack it used **1.9–2.1% more CPU** and
+**2.5–3.1% more peak RSS**. Squid led Git and Gitoxide on all three
+metrics in both runs. Concurrent builds increased wall-time variance.
+[Paired samples, residency traces, and artifact hashes](pack-reread-plan-results.json)
+
+Returning headers in one scalar and pre-sizing the plan buffer gave
+small or mixed results. The full case-study gate matched all six outputs
+and added two evicted-ancestor witnesses. Both engines match Git when
+the reread uses a bounded plan and when a fragmented plan falls back to
+the byte decoder. [Qualification](pack-reread-plan-results.json)
 
 ## Reproduce
 
