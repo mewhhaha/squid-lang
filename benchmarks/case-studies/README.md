@@ -475,6 +475,22 @@ That would require tracking residency or making the allocation policy
 part of the embedder API, along with testing dense and long-lived guests.
 [Paired samples, mapping snapshots, and artifact hashes](replay-linear-memory-pages.json)
 
+The same replay Wasm linked with Wtime `69336a9` and base pages still
+beat every tested Bevy build on median CPU, wall time, and peak RSS.
+The table compares Squid with the best Bevy median for each metric on
+each core. The ranges cover CPUs 5 and 7.
+
+| Tape | Less CPU | Less wall time | Less peak RSS |
+| --- | ---: | ---: | ---: |
+| 118 entities | 4.0–4.7% | 0.9–2.9% | 21.4% |
+| 3,776 entities | 55.0–55.5% | 30.9–31.7% | 21.6–21.7% |
+
+Peak RSS reached 2.75 MiB in **45 of 324** default-allocation runs and
+**zero of 324** base-page runs. This recheck used 101 small-tape and 61
+large-tape rounds on each core. The base-page build also reproduced the
+six original suite outputs and all 17 boundary witnesses.
+[Paired samples and full suite witnesses](replay-wtime-recheck.json)
+
 ## Batch thumbnails
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
