@@ -8,7 +8,7 @@ use memmap2::MmapOptions;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const BLOCK: usize = 256 * 1024;
+const FIRST_BLOCK: usize = 4 * 1024;
 type Handle = *mut c_void;
 
 fn blocks(length: usize, needle_len: usize) -> impl Iterator<Item = (usize, usize, usize)> {
@@ -26,6 +27,49 @@ fn blocks(length: usize, needle_len: usize) -> impl Iterator<Item = (usize, usiz
         let overlap = (remaining - starts).min(needle_len - 1);
         (offset, starts, overlap)
     })
+}
+
+// Start with a short read in filename mode and grow toward ordinary blocks.
+// Carry just enough bytes to finish a split literal.
+struct FirstWindows {
+    overlap: [u8; 254],
+    length: usize,
+    capacity: usize,
+}
+
+impl FirstWindows {
+    fn new() -> Self {
+        Self {
+            overlap: [0; 254],
+            length: 0,
+            capacity: FIRST_BLOCK,
+        }
+    }
+
+    fn read(
+        &mut self,
+        mut file: &File,
+        needle_tail: usize,
+        window: &mut [u8],
+    ) -> io::Result<Option<usize>> {
+        window[..self.length].copy_from_slice(&self.overlap[..self.length]);
+        let count = loop {
+            match file.read(&mut window[self.length..]) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => break result?,
+            }
+        };
+        if count == 0 {
+            return Ok(None);
+        }
+        let total = self.length + count;
+        self.length = needle_tail.min(total);
+        self.overlap[..self.length].copy_from_slice(&window[total - self.length..total]);
+        if total == self.capacity {
+            self.capacity = (self.capacity * 8).min(BLOCK);
+        }
+        Ok(Some(total))
+    }
 }
 
 struct Module {
@@ -152,6 +196,39 @@ impl<'a> Guest<'a> {
         Ok(pointer)
     }
 
+    fn scan_packet(&mut self, pointer: u64) -> io::Result<u64> {
+        let result = self.call(b"scan", pointer);
+        // The scalar result leaves the packet alone. ABI 8 finishes
+        // invocation-local ownership separately from the transport bank.
+        let cleanup = self.call(b"squid:finish_invocation", 0);
+        match (result, cleanup) {
+            (Ok(result), Ok(_)) => Ok(result),
+            (Err(error), _) | (_, Err(error)) => {
+                let _ = self.reset_transport();
+                Err(error)
+            }
+        }
+    }
+
+    fn scan_first_window(&mut self, file: &File, needle: &[u8]) -> io::Result<u64> {
+        let mut windows = FirstWindows::new();
+        let header = 8 + needle.len();
+        loop {
+            let capacity = header + windows.capacity;
+            let pointer = self.reserve_packet(capacity)?;
+            let packet = self.packet(pointer as usize, capacity)?;
+            let Some(length) = windows.read(file, needle.len() - 1, &mut packet[header..])? else {
+                return Ok(0);
+            };
+            packet[..4].copy_from_slice(&((header + length - 4) as u32).to_le_bytes());
+            packet[4..8].copy_from_slice(&[needle.len() as u8, 0, 0, 1]);
+            packet[8..header].copy_from_slice(needle);
+            if self.scan_packet(pointer)? != 0 {
+                return Ok(1);
+            }
+        }
+    }
+
     fn scan(
         &mut self,
         length: usize,
@@ -173,17 +250,7 @@ impl<'a> Guest<'a> {
             ]);
             packet[8..8 + needle.len()].copy_from_slice(needle);
             fill(offset, &mut packet[8 + needle.len()..])?;
-            let result = self.call(b"scan", pointer);
-            // The scalar result leaves the packet alone. ABI 8 finishes
-            // invocation-local ownership separately from the transport bank.
-            let cleanup = self.call(b"squid:finish_invocation", 0);
-            let result = match (result, cleanup) {
-                (Ok(result), Ok(_)) => result,
-                (Err(error), _) | (_, Err(error)) => {
-                    let _ = self.reset_transport();
-                    return Err(error);
-                }
-            };
+            let result = self.scan_packet(pointer)?;
             if first_only && result != 0 {
                 return Ok(1);
             }
@@ -235,6 +302,15 @@ struct Search<'a> {
 impl Search<'_> {
     fn file(&mut self, path: &Path) -> io::Result<u64> {
         let file = File::open(path)?;
+        if self.first_only {
+            match self.mode {
+                Mode::SquidDirect => {
+                    return with_guest(|guest| guest.scan_first_window(&file, self.needle));
+                }
+                Mode::RustDirect => return self.rust_first_window(&file),
+                _ => {}
+            }
+        }
         let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
         if length == 0 {
             return Ok(0);
@@ -265,6 +341,19 @@ impl Search<'_> {
             self.needle.len(),
             self.first_only,
         ))
+    }
+
+    fn rust_first_window(&mut self, file: &File) -> io::Result<u64> {
+        let mut windows = FirstWindows::new();
+        loop {
+            self.buffer.resize(windows.capacity, 0);
+            let Some(length) = windows.read(file, self.needle.len() - 1, &mut self.buffer)? else {
+                return Ok(0);
+            };
+            if self.finder.find(&self.buffer[..length]).is_some() {
+                return Ok(1);
+            }
+        }
     }
 
     fn rust_direct(&mut self, file: &File, length: usize) -> io::Result<u64> {

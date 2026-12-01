@@ -150,6 +150,56 @@ bounds, mapping lifetime and trap cleanup. The prototype measures how much
 CPU avoiding the read could save, with a higher RSS cost on these logs than
 the copied-packet scanner. [Guest ABI](../../docs/host/guest-abi.md)
 
+### Short reads for matching filenames
+
+The direct readers start at 4 KiB in filename mode and grow through
+32 KiB and 256 KiB as needed. They read until a match or end of file.
+Each refill carries at most `needle length − 1` bytes, so it can find a
+match across a read boundary. Both engines use the same read policy.
+Squid reads each window into its reusable guest packet. [Host code](src/main.rs)
+
+Of the 7,455 matching source files, 6,108 have a complete match within
+the first 4 KiB. A replay of the read lengths on the preserved corpus
+estimates **84.4 MiB read**, down from **206.8 MiB**, using the
+recorded file sizes and match positions. The table
+shows end-to-end medians from 19 rounds on four physical cores.
+
+| Filename search | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Previous Squid direct reader | 21.45 ms | 73.91 ms | 6,256 KiB |
+| Squid with growing windows | 16.42 ms | 55.00 ms | 4,836 KiB |
+| Matched Rust with growing windows | 15.83 ms | 53.98 ms | 4,560 KiB |
+| Stock ripgrep buffered | 49.08 ms | 179.75 ms | 30,480 KiB |
+| Stock ripgrep mmap | 66.84 ms | 238.03 ms | 32,232 KiB |
+
+Across the 19- and 23-round runs on different cores, Squid's paired
+filename-search CPU fell **25%**, wall time fell **22–25%**, and peak RSS
+fell **22%**. Squid used **1.0–2.1% more CPU** and about **6% more peak RSS**
+than the matched Rust reader. On the five count workloads, paired
+Squid CPU changed by at most 1.7% in either direction. Every timed
+trial matched the original outputs. The preflight also verifies a
+literal spanning the 4 KiB boundary in both count and filename mode.
+[Paired samples, witnesses and builds](first-window-results.json)
+
+### Remaining log-search gaps
+
+In the 15-round stage profile, sparse-log direct search spent **10.93 ms**
+of CPU filling packets and **4.08 ms** scanning, out of **16.94 ms**
+total. Mapped Rust used **11.47 ms** total in the same profile.
+Subtracting the measured scan stage leaves an estimated **12.86 ms**.
+That puts the remaining sparse-log CPU gap beyond what scan-loop
+changes alone can close on this input. [Stage profile](first-window-results.json)
+
+On dense logs, keeping candidate and newline masks for each 32-byte
+window and selecting a rare anchor lowered sampled scan CPU from
+**12.46 ms to 10.98 ms**. The same candidate increased sparse-log scan
+CPU from **4.08 ms to 4.84 ms**. Triggering the switch after two nearby
+hits still raised CPU on dense source files. The Linux read-only
+mapping probes also left matched Rust ahead on CPU on both log
+workloads. Lending the mapped bytes through ordinary Squid requires
+a scoped host view ABI, as the reproducer above shows.
+[Scanner and mapping probes](first-window-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
@@ -161,8 +211,9 @@ combines its comparisons before extracting a mask. The scanner verifies
 the candidate bits in order before moving to the next window. A separate
 loop scans for the next newline after a hit, so repeated hits on one line
 count once. Filename mode returns after the first confirmed hit. Each
-packet owns a bounded set of candidate starts, carries the previous line's
-hit state, and includes up to `needle length − 1` bytes of lookahead. This
+count-mode packet owns a bounded set of candidate starts, carries the
+previous line's hit state, and includes up to `needle length − 1` bytes
+of lookahead. This
 preserves matches and line counts across 256 KiB boundaries. [Squid implementation](scan.sq)
 
 Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** uses `pread` into that packet, which eliminates the application-side copy and avoids mapping and unmapping each file. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](src/main.rs)

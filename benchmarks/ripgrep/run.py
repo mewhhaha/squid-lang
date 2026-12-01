@@ -61,6 +61,7 @@ def edges(out):
     root = out / "edges"
     root.mkdir(exist_ok=True)
     long = (b"ab" * 127) + b"z"
+    (root / "first-window-boundary.log").write_bytes(b"x" * (4096 - 3) + b"marker\n")
     (root / "boundary.log").write_bytes(b"x" * (BLOCK - 3) + b"marker\nlast marker marker")
     (root / "long-line.log").write_bytes(b"marker" + b" " * (2 * BLOCK) + b"marker\r\nlast")
     (root / "long-literal.log").write_bytes(b"x" * (BLOCK - 90) + long + b"\n" + long)
