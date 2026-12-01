@@ -66,6 +66,9 @@ def edges(out):
     (root / "long-line.log").write_bytes(b"marker" + b" " * (2 * BLOCK) + b"marker\r\nlast")
     (root / "long-literal.log").write_bytes(b"x" * (BLOCK - 90) + long + b"\n" + long)
     (root / "candidate-mask.log").write_bytes(b"m0000r m0000r marker marker" + b"x" * 40 + b"\n")
+    # A hit at the expected offset can belong to the following line.
+    shifted_lines = (b"a" * 12 + b"marker\n") * 4 + b"marker\naaaaamarker\n"
+    (root / "shifted-lines.log").write_bytes(shifted_lines * 100 + b"marker")
     (root / "newline-boundary.log").write_bytes(b"x" * (BLOCK - 6) + b"marker\nmarker\r\n")
     (root / "utf8.log").write_bytes("🌊 marker\r\n🌊 🌊\nlast".encode())
     (root / "binary.log").write_bytes(b"\0marker\0\xff\n\0")

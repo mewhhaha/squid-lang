@@ -4,8 +4,13 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
-With reusable input packets, Squid led both stock ripgrep modes on
-**all six workloads** by median paired wall time in this run. On sparse
+The current scanner uses **6–7% less CPU** on dense logs than the
+preceding Squid run. It leads both stock ripgrep modes on CPU on five
+of the six workloads. Matched mapped Rust leads both log workloads on
+CPU. [Current measurements](#short-literal-confirmation-and-repeated-line-offsets)
+
+In the earlier reusable-packet comparison, Squid led both stock ripgrep
+modes on **all six workloads** by median paired wall time. On sparse
 logs, Squid finished **9.7% sooner** than mapped ripgrep. A 15-round repeat
 on different cores put the lead at **6.8%**. Squid used **13–16% more CPU**
 than mapped ripgrep on sparse logs across the two runs. Matched native
@@ -264,6 +269,64 @@ mapping probes also left matched Rust ahead on CPU on both log
 workloads. Lending the mapped bytes through ordinary Squid requires
 a scoped host view ABI, as the reproducer above shows.
 [Scanner and mapping probes](first-window-results.json)
+
+### Short-literal confirmation and repeated line offsets
+
+The scanner confirms a short literal at the first candidate with one
+masked SIMD comparison. On larger count packets, the previous match
+also suggests where to look on the next line. The scanner accepts the
+hint only after confirming the full literal and checking for an
+intervening newline. A miss falls back to the ordinary ordered scan.
+This keeps the count correct when offsets drift, lines have several
+matches, or the next match crosses an input window.
+
+| Workload | Paired CPU change | Paired wall-time change |
+| --- | ---: | ---: |
+| One-thread sparse source count | +1.6% to +2.1% | +1.4% to +2.1% |
+| Four-thread sparse source count | +0.1% to +1.4% | +1.5% to +6.1% |
+| Four-thread dense source count | −0.1% to +1.3% | −0.8% to −0.4% |
+| Matching filenames | −0.9% to −0.6% | −5.9% to −3.1% |
+| Sparse logs | −1.2% to +1.8% | −2.7% to +0.9% |
+| Dense logs | −7.3% to −6.0% | −6.2% to −5.4% |
+
+Two 23-round repeats used different core sets. On dense logs Squid led
+matched direct-read Rust by **3.2–4.9%** on CPU. Squid used **24–26%**
+more CPU than matched mapped Rust on dense logs and **45–48%** more
+on sparse logs. It used **18–21%** more CPU than mapped ripgrep on
+sparse logs and led both stock modes on CPU on the other five
+workloads. All six scored outputs matched. The standard differential
+suite includes a case where accepting the hinted offset across a
+newline would skip a matching line. The fixture has 601 matching lines.
+The control with that check disabled counted 502. A separate 68-file
+check compared both output modes with independently computed counts.
+[Paired samples, witnesses and builds](line-offset-results.json)
+
+### Bounded read-only file mappings
+
+A Linux prototype mapped a read-only window inside each worker's
+exclusively reserved guest packet. Each window carries enough lookahead
+to finish split literals and preserves the pending line state. A 2 MiB
+window cut peak RSS by **61%** from the whole-file Squid mapping, to
+**10.8–11.0 MiB**. With the previous scanner it used **2–7%** less CPU
+and **12–16%** less wall time than mapped ripgrep on sparse logs. It
+still used **12–19%** more CPU than matched mapped Rust. On dense logs,
+adding the line-offset hint to the 2 MiB window brought the CPU gap to
+matched mapped Rust to **9–10%**. The 512 KiB window stayed near
+**5 MiB** peak RSS and paid more to replace the mappings on sparse logs.
+[Window sizes, paired results and prototype source](line-offset-results.json)
+
+The stage profile attributes **11.46 ms** of sparse-log CPU to filling
+copied packets. The bounded prototype spends **2.43 ms** replacing
+mappings, and its scan phase, including page faults, takes **8.92 ms**
+against **7.96 ms** in Rust. Replacing the measured mapping stage with
+Rust's **0.15 ms** mapping cost would remove an estimated **2.28 ms**,
+against a **1.66 ms** observed total CPU gap in that profile. A scoped
+view could lend the host's existing mapping and keep each scan within a
+checked subrange. It would need compiler and host changes to enforce
+read-only access and release the borrow after return or trap. Retiring
+resident pages would still have a cost if the host also needs the
+bounded RSS. The ABI 8 borrowed-entry diagnostic is reproduced in the
+measurement record. [Stage profile and ABI reproducer](line-offset-results.json)
 
 ## The scanner
 
