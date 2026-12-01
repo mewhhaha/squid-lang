@@ -2,6 +2,7 @@ import { default, Default } from "std/default"
 import { from_str, try_from, FromStr, TryFrom } from "std/convert"
 import { collect, FromIterator } from "std/iter"
 import { eq } from "std/equality"
+import * as map from "std/map"
 
 private type Count is data = $Count U32
 private const Count.Default: Default Count = { default: func () => $Count 9 }
@@ -82,8 +83,11 @@ test "collect selects the destination and consumes the cursor in order":
   let values: #[U32] = collect ($Counter 3)
   let packed: %[U32] = collect ($Counter 3)
   let seq: ~[U32] = collect ($Counter 3)
+  let from_seq: #[U32] = collect seq
   let empty: #[U32] = collect ($Counter 0)
+  let table: map.Map [Text, U32] = collect #[("north", 9u32), ("south", 4u32)]
   let $Count custom: Count = collect ($Counter 3) else:
     return false
   return eq values #[3, 2, 1] and eq packed.to_array values and eq seq.to_array values and
-    empty.length == 0 and custom == 3
+    eq from_seq values and empty.length == 0 and custom == 3 and
+    eq (map.get "north" table) ($Some 9u32) and eq (map.get "south" table) ($Some 4u32)

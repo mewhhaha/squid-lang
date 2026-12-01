@@ -221,6 +221,20 @@ func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { 
 func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   return remove_by hash eq key map
 
+private func collect_map (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): Map [k, v] where { Hash k, Eq k } =>
+  let out: Map [k, v] = empty ()
+  let current = source
+  for ever:
+    let $Some ((key, value), rest) = next current else:
+      break
+    out := insert key value self
+    current := rest
+  return out
+
+const Map.FromIterator: FromIterator [Map [k, v], cursor, (k, v)] where { Hash k, Eq k } = {
+  collect: collect_map,
+}
+
 // Unboxed flat U32 -> U32 open-addressed map (zero boxing, zero indirect calls).
 // states: 0 = empty, 1 = occupied, 2 = tombstone.
 type U32Map is data = $U32Map {

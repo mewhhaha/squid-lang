@@ -298,6 +298,56 @@ func View.iter (values: &[a]) => $PoolCursor {values, index: 0}
 func PoolCursor.iter (cursor: PoolCursor a) => cursor
 func PoolCursor.next (cursor: PoolCursor a) => if cursor.index < cursor.values.length then $Some (cursor.values[cursor.index], $PoolCursor {values: cursor.values, index: cursor.index + 1}) else $Nothing
 
+type SeqCursor a is data = $SeqCursor { values: ~[a], index: U32 }
+func Seq.iter (values: ~[a]): SeqCursor a => $SeqCursor { values: Seq.copy values, index: 0 }
+func SeqCursor.iter (cursor: SeqCursor a): SeqCursor a => $SeqCursor { values: Seq.copy cursor.values, index: cursor.index }
+func SeqCursor.next (cursor: SeqCursor a): Maybe (a, SeqCursor a) =>
+  if cursor.index < Seq.length cursor.values:
+    return $Some (@storage.read cursor.values cursor.index, $SeqCursor { values: Seq.copy cursor.values, index: cursor.index + 1 })
+  return $Nothing
+
+// Build a collection from any iterable cursor using the expected result type.
+type FromIterator [collection, cursor, item] is trait = {
+  collect: cursor -> (cursor -> Maybe (item, cursor)) -> collection,
+}
+
+func collect source =>
+  return FromIterator.collect source.iter (func cursor => cursor.next)
+
+private func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor)): #[a] =>
+  let out: #[a] = #[]
+  let current = source
+  for ever:
+    let $Some (item, rest) = next current else:
+      break
+    @storage.push out item
+    current := rest
+  return out
+
+private func collect_packed (source: cursor) -> (next: cursor -> Maybe (a, cursor)): %[a] =>
+  let out: %[a] = %[]
+  let current = source
+  for ever:
+    let $Some (item, rest) = next current else:
+      break
+    out := self.push item
+    current := rest
+  return out
+
+private func collect_seq (source: cursor) -> (next: cursor -> Maybe (a, cursor)): ~[a] =>
+  let out: ~[a] = ~[]
+  let current = source
+  for ever:
+    let $Some (item, rest) = next current else:
+      break
+    out := self.push item
+    current := rest
+  return out
+
+const Array.FromIterator: FromIterator [#[a], cursor, a] = { collect: collect_array }
+const Packed.FromIterator: FromIterator [%[a], cursor, a] = { collect: collect_packed }
+const Seq.FromIterator: FromIterator [~[a], cursor, a] = { collect: collect_seq }
+
 // Mutation dispatch keeps the owner mode explicit in each selected signature.
 func Array.with_capacity (capacity: U32): #[a] => @storage.with_capacity capacity
 func Array.reserve (values: own #[a]) -> (additional: U32): #[a] =>

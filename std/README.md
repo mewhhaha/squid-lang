@@ -594,7 +594,7 @@ still apply.
 | [map.sq](map.sq) | Hash maps with `Hash` and `Eq` key policies, explicit `*_by` operations, and unboxed numeric maps |
 | [default.sq](default.sq) | `Default` and result-directed `default ()` |
 | [convert.sq](convert.sq) | `TryFrom` and `FromStr` for checked conversion and parsing |
-| [iter.sq](iter.sq) | `FromIterator` and result-directed `collect` |
+| [iter.sq](iter.sq) | Compatibility re-export of prelude `FromIterator` and `collect` |
 | [sort.sq](sort.sq) | In-place introsort (`sort` through `Ord`, or `sort_by` with a comparator), `compare`, `reverse`, `is_sorted`, `is_sorted_by`, `lower_bound_u32`, `binary_search_u32`, `binary_search_by` |
 | [regex.sq](regex.sq) | Pure-Squid regex engine (`compile`, `compile_bytes`, `is_match`, `find`, `find_all`, `count`, `replace_all`, `replace_all_into`) with Thompson NFA, precompiled flat byte-DFA, and automatic `U8x16` SIMD prefiltering |
 | [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
@@ -660,7 +660,6 @@ The expected result type selects an instance for these operations.
 ```squid
 import { from_str, try_from } from "std/convert"
 import { default } from "std/default"
-import { collect } from "std/iter"
 
 let empty: #[U32] = default ()
 let parsed: Maybe I64 = from_str "-42"
@@ -675,6 +674,8 @@ boolean, decimal integer, or finite decimal float input. Failed conversions and
 parses return `$Nothing`. Integer parsing accepts a leading minus for signed
 types. The parsers reject leading and trailing whitespace.
 
-`collect` uses the ordinary `iter` and `next` protocol, preserving the
-cursor's order. Arrays, packed arrays, and sequences have `FromIterator`
-instances. A custom instance receives the cursor and a function that advances it.
+`collect` and `FromIterator` live in the bootstrap prelude (and are re-exported
+from `std/iter`). `collect` uses the ordinary `iter` and `next` protocol,
+preserving the cursor's order. Arrays, packed arrays, sequences, and `std/map`'s
+`Map` (from `(key, value)` pairs) have `FromIterator` instances. A custom
+instance receives the cursor and a function that advances it.
