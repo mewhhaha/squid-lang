@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows and leads Bevy on the larger ECS replay. Bevy leads the small replay. Squid leads stock Git and Gitoxide on pack indexing, with matched Rust still ahead. Native SIMD Rust leads batch thumbnails.
+Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on the larger ECS replay, and native SIMD Rust on batch thumbnails. Bevy leads the small replay. Squid leads stock Git and Gitoxide on pack indexing, with matched Rust still ahead.
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -70,11 +70,11 @@ Across 43 alternating runs per arm, the large tape led Bevy by 8.5% on CPU and 6
 
 ## Batch thumbnails
 
-Three photographs produce 2×, 4× and 8× RGB8 downscales. Each path uses Rust's `image` crate for decoding and PNG encoding. Squid uses SIMD for the vertical pass and reuses a single row buffer for the horizontal pass. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
+Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
 
 ### Thumbnail follow-up
 
-The host now sends each decoded photo in one call. Squid builds the three sizes in one owned output array. The host encodes each size from a checked borrow of the result, then finishes the guest invocation. All nine PNG hashes match the original run.
+The first follow-up sent each decoded photo in one call. Squid built the three sizes in one owned output array. The host encoded each size from a checked borrow of the result, then finished the guest invocation. All nine PNG hashes matched the original run.
 
 | Implementation | Resize and transport | End-to-end wall | End-to-end CPU |
 | --- | ---: | ---: | ---: |
@@ -85,11 +85,26 @@ The host now sends each decoded photo in one call. Squid builds the three sizes 
 
 Five rotating fresh processes per arm ran on logical CPU 5. Batching and borrowing together saved 12.02 ms and closed 18% of the wall-time gap. The seven-run suite verified all six workload outputs with the revised host and guest. [Samples, phase probes, and hashes](thumbnail-followup.json).
 
-In reduced probes with the original buffer sizes, resize and transport cost 31.13 ms with the filter bypassed and 55.01 ms with the vertical filter alone. The generated horizontal pass does scalar loads and checks inside a strided loop. In a separate paired test, substituting literal factors and shifts in temporary copies of the shared worker cut the resize phase from 86.92 ms to 58.83 ms. Manually expanding the inner loops saved a further 2.16 ms. This estimates the value of specializing ordinary calls with constant arguments. A larger opportunity is vectorizing bounded interleaved byte reductions. Both passes must preserve the reference's separate rounding stages.
+In reduced probes with the original buffer sizes, resize and transport cost 31.13 ms with the filter bypassed and 55.01 ms with the vertical filter alone. The generated horizontal pass did scalar loads and checks inside a strided loop. In a separate paired test, substituting literal factors and shifts in temporary copies of the shared worker cut the resize phase from 86.92 ms to 58.83 ms. Manually expanding the inner loops saved a further 2.16 ms. This estimated the value of specializing ordinary calls with constant arguments and identified the horizontal filter as the next target.
 
 The compiler can now specialize an ordinary call when a small constant sets the end of a range loop. It reuses a bounded number of compiled variants and propagates other small constants from the same call. The thumbnail source keeps its shared worker. In five paired runs the new compiler cut resize time from **86.30 ms to 60.76 ms** and wall time from **318.01 ms to 292.84 ms**. Native Rust took **28.96 ms** and **260.42 ms**, respectively. Wasm grew from 7,165 to 10,147 bytes. The seven-run suite verified all original outputs, and the same compiler reproduced Gdev's golden frame. [Compiler, Wasm, and native artifact hashes with samples](thumbnail-followup.json).
 
 Constructing the result in reusable transport memory saved another **2.19 ms** in the resize phase over 13 paired runs. The phase took **59.34 ms**, compared with **30.23 ms** in native Rust. End-to-end wall time was **296.26 ms**, versus **297.92 ms** before response staging and **265.16 ms** for Rust in that run. All nine PNGs remained byte-identical. Most of the remaining resize gap is in the filter and input path. [Response staging samples](response-staging.json)
+
+### SIMD filtering and streamed PNG rows
+
+The horizontal pass now reduces groups of interleaved RGB bytes with Squid's existing SIMD operations. It keeps both rounding stages and handles the tail with the scalar loop. With the previous host, the measured resize phase fell from **59.58 ms to 32.48 ms**. Tiling an already decoded frame saved memory and left CPU time close to the native control.
+
+The host now reads compatible RGB and RGBA PNGs with the same row decoder in both arms. Squid fills each 32-row guest packet directly and collects its three output bands. Rust assembles the RGB8 frame and runs the full-frame SIMD resizer. This strengthened the Rust reference from **265.31 ms to 256.98 ms** on the same inputs. Other image formats and interlaced or animated PNGs keep the full-frame decoder. The last Squid batch includes any short remainder, preserving the original crop at every scale.
+
+| Implementation | Resize and transport | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Previous Squid | 59.58 ms | 296.85 ms | 295.59 ms | 177.00 MiB |
+| Squid SIMD with previous host | 32.48 ms | 268.68 ms | 267.72 ms | 176.95 MiB |
+| Squid SIMD with streamed rows | **25.87 ms** | **250.21 ms** | **249.25 ms** | **27.93 MiB** |
+| Native SIMD Rust with row decoder | 31.36 ms | 256.98 ms | 255.97 ms | 90.95 MiB |
+
+These are medians from 13 rotating pairs on logical CPU 5. Squid led by **2.8%** on paired wall time and **2.7%** on CPU. On CPU 7 under higher host load, 21 pairs put the leads at **1.5%** and **2.7%**. The full 11-run suite confirmed the same ranking and all original outputs. An additional 33 inputs covered vector and batch edges, RGB and RGBA, grayscale, palette, JPEG, interlacing and animation. All 99 output PNGs matched the previous implementations, and truncated input was rejected. [Paired samples, probes and exact build identities](thumbnail-streaming.json)
 
 ## Git pack indexing
 
@@ -112,7 +127,7 @@ The original host spent about 6.5 ms copying delta responses. It spent 0.44 ms c
 
 ### Writing results into transport
 
-The compiler can place a pre-sized numeric array in unused space in the current transport bank or in a spare cached bank. It keeps the original stack reservation and publishes the packet in place when the returned array still uses that backing. Growth, alternate results and unavailable transport space use the ordinary copy path. The export and invocation cleanup return any unused bank to the pool. The pack and thumbnail sources are unchanged. [Compiler contract](../../docs/compiler/CONTRACT.md)
+The compiler can place a pre-sized numeric array in unused space in the current transport bank or in a spare cached bank. It keeps the original stack reservation and publishes the packet in place when the returned array still uses that backing. Growth, alternate results and unavailable transport space use the ordinary copy path. The export and invocation cleanup return any unused bank to the pool. This follow-up changed the compiler alone. [Compiler contract](../../docs/compiler/CONTRACT.md)
 
 In 29 same-host pairs, pack indexing fell from **76.81 ms to 72.72 ms** wall and from **76.08 ms to 72.00 ms** CPU. Matched Rust took **71.04 ms** wall and **70.43 ms** CPU. The change closed **71%** of the wall-time gap between the medians. In the nine-run suite, Gitoxide took **85.73 ms**, Git took **146.91 ms**, and Squid took **72.91 ms**. Every index byte matched. The other five workload outputs and all three boundary witnesses matched their original hashes. [Paired samples, suite results and exact build identities](response-staging.json)
 

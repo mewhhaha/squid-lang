@@ -942,6 +942,7 @@ dependencies = [
  "fast_image_resize",
  "image",
  "libloading",
+ "png",
  "sha1",
  "zlib-rs",
 ]

@@ -1,5 +1,11 @@
 import * as simd from "std/simd"
 
+// Select RGB triplets at byte offsets 0, 6, 12 for pairs and 0, 12 for quads.
+// A selector of 16 zeros unused lanes. The last reduction only needs the
+// first three lanes, which are already in order.
+const pair_pixels: simd.U8x16 = (0x0d0c080706020100u64, 0x101010101010100eu64)
+const quad_pixels: simd.U8x16 = (0x10100e0d0c020100u64, 0x1010101010101010u64)
+
 func read_word (input: #[U8]) -> (at: U32): U32 =>
   return input[at].to_u32 | (input[at + 1].to_u32 << 8) | (input[at + 2].to_u32 << 16) | (input[at + 3].to_u32 << 24)
 
@@ -18,20 +24,63 @@ func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32
     let start = 8 + y * factor * stride
     for block in 0 .. blocks:
       let pos = block * 16
-      let low = rounding
-      let high = rounding
-      for row in 0 .. factor:
-        let lanes = simd.load_u8x16 (start + row * stride + pos) input
-        low := simd.i16_add self (simd.i16_extend_low_u lanes)
-        high := simd.i16_add self (simd.i16_extend_high_u lanes)
-      let lanes = simd.u8_narrow (simd.i16_shr_u shift low) (simd.i16_shr_u shift high)
-      vertical := simd.store_u8x16 pos lanes self
+      // A rounded mean of two rows fits in one unsigned byte average.
+      if factor == 2:
+        let a = simd.load_u8x16 (start + pos) input
+        let b = simd.load_u8x16 (start + stride + pos) input
+        vertical := simd.store_u8x16 pos (simd.u8_avgr a b) self
+      else:
+        let low = rounding
+        let high = rounding
+        for row in 0 .. factor:
+          let lanes = simd.load_u8x16 (start + row * stride + pos) input
+          low := simd.i16_add self (simd.i16_extend_low_u lanes)
+          high := simd.i16_add self (simd.i16_extend_high_u lanes)
+        let lanes = simd.u8_narrow (simd.i16_shr_u shift low) (simd.i16_shr_u shift high)
+        vertical := simd.store_u8x16 pos lanes self
     for pos in blocks * 16 .. crop:
       let sum = half
       for row in 0 .. factor:
         sum := self + input[start + row * stride + pos].to_u32
       vertical[pos] := (sum >> shift).to_u8
-    for x in 0 .. across:
+    let row_start = offset + y * across * 3
+    let grouped: U32 = 0
+    // Keep room for a full SIMD store. Inactive lanes are overwritten by
+    // the next group or the scalar tail before any result is consumed.
+    if across >= 6:
+      if factor == 2:
+        let groups = (across - 6) / 3 + 1
+        for group in 0 .. groups:
+          let from = group * 18
+          let a = simd.load_u8x16 from vertical
+          let b = simd.load_u8x16 (from + 3) vertical
+          let reduced = simd.u8_swizzle (simd.u8_avgr a b) pair_pixels
+          result := simd.store_u8x16 (row_start + group * 9) reduced self
+        grouped := groups * 3
+      if factor == 4:
+        let groups = (across - 6) / 2 + 1
+        for group in 0 .. groups:
+          let from = group * 24
+          let low = simd.i16_splat 2
+          let high = simd.i16_splat 2
+          for col in 0 .. 4:
+            let part = simd.load_u8x16 (from + col * 3) vertical
+            low := simd.i16_add self (simd.i16_extend_low_u part)
+            high := simd.i16_add self (simd.i16_extend_high_u part)
+          let lanes = simd.u8_narrow (simd.i16_shr_u 2 low) (simd.i16_shr_u 2 high)
+          result := simd.store_u8x16 (row_start + group * 6) (simd.u8_swizzle lanes quad_pixels) self
+        grouped := groups * 2
+      if factor == 8:
+        let groups = across - 5
+        for group in 0 .. groups:
+          let low = simd.i16_splat 4
+          for col in 0 .. 8:
+            let part = simd.load_u8x16 (group * 24 + col * 3) vertical
+            low := simd.i16_add self (simd.i16_extend_low_u part)
+          let lanes = simd.u8_narrow (simd.i16_shr_u 3 low) (simd.i16_splat 0)
+          result := simd.store_u8x16 (row_start + group * 3) lanes self
+        grouped := groups
+    for x in grouped .. across:
       let begin = x * factor * 3
       let red = half
       let green = half
@@ -41,7 +90,7 @@ func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32
         red := self + vertical[at].to_u32
         green := self + vertical[at + 1].to_u32
         blue := self + vertical[at + 2].to_u32
-      let pixel = offset + (y * across + x) * 3
+      let pixel = row_start + x * 3
       result[pixel] := (red >> shift).to_u8
       result[pixel + 1] := (green >> shift).to_u8
       result[pixel + 2] := (blue >> shift).to_u8

@@ -175,7 +175,7 @@ def sample(args, binary, modules, timer, study, inputs, arm, where):
 
 
 def verify_boundaries(args, binary, modules):
-    """Cover syntax, delta dependencies, and empty selections."""
+    """Cover syntax, delta dependencies, empty selections and image edges."""
     with tempfile.TemporaryDirectory(prefix="witnesses-", dir=args.work) as temp:
         work = Path(temp)
         input_csv = work / "quoted.csv"
@@ -231,10 +231,31 @@ def verify_boundaries(args, binary, modules):
             run(binary, "replay", arm, module, output, input_replay)
             if output.read_bytes() != expected:
                 raise ValueError(f"{arm} empty membership checkpoint differs")
+
+        # The final 35-row batch includes the three rows that would follow a cut at row 64.
+        # Both dimensions also have incomplete cells at each output scale.
+        def chunk(tag, data):
+            return (struct.pack(">I", len(data)) + tag + data +
+                    struct.pack(">I", zlib.crc32(tag + data)))
+
+        width, height = 49, 67
+        rows = [b"\0" + bytes((x * 19 + y * 37 + x * y) % 256 for x in range(width * 4))
+                for y in range(height)]
+        photo = work / "partial-batch.png"
+        photo.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                          chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) +
+                          chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
+        squid_images, rust_images = work / "squid-images", work / "rust-images"
+        run(binary, "thumbnail", "squid", modules / "thumbnail.so", squid_images, photo)
+        run(binary, "thumbnail", "rust", "-", rust_images, photo)
+        thumbnail_witness = signature(squid_images, "thumbnail", "squid")
+        if len(thumbnail_witness) != 3 or thumbnail_witness != signature(rust_images, "thumbnail", "rust"):
+            raise ValueError("partial-batch thumbnails differ")
         return {
             "quoted_csv_sha256": sha(input_csv),
             "forward_ref_delta_sha256": sha(index),
             "replay_membership_sha256": sha(output),
+            "thumbnail_partial_batch": thumbnail_witness,
         }
 
 

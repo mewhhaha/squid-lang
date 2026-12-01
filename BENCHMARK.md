@@ -408,7 +408,7 @@ Constructing the pack result directly in reusable transport memory cut Squid wal
 
 Selecting live ranges in Ink and writing checkpoints through a scoped guest borrow brought the 3,776-entity replay to **5.73 ms wall and 3.32 ms CPU**, ahead of Bevy at **6.15 ms wall and 3.62 ms CPU**. Bevy still led the 118-entity tape. Every checkpoint matched byte for byte. [Replay follow-up](benchmarks/case-studies/README.md#replay-with-live-ranges)
 
-Batching thumbnail requests and specializing calls with constant loop bounds brought the three-photo workload down to **292.84 ms**, compared with **332.98 ms** for the original Squid pipeline and **260.42 ms** for native SIMD Rust in the same run. All nine PNGs matched byte for byte. [Thumbnail follow-up](benchmarks/case-studies/README.md#thumbnail-follow-up)
+SIMD horizontal filtering and decoding rows directly into guest packets brought the three-photo workload to **250.21 ms**. Native SIMD Rust with the same row decoder took **256.98 ms**. Squid used **27.93 MiB** peak RSS versus **90.95 MiB** for Rust. All nine PNGs matched byte for byte. [Thumbnail results](benchmarks/case-studies/README.md#simd-filtering-and-streamed-png-rows)
 
 ## Regression & Boundary Suites
 
