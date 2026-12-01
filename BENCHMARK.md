@@ -18,6 +18,7 @@ under which they were measured.
 - [Suite 8: Collection Families (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust (`Vec`, `VecDeque`, `imbl::Vector`)](#suite-8-collection-families-t-t-t-vs-c20--rust-vec-vecdeque-imblvector)
 - [LangArena direct Wasm (Squid vs Goose)](#langarena-direct-wasm)
 - [HTTP server case study](#http-server-case-study)
+- [SQLite catalog API case study](benchmarks/sqlite-api/README.md)
 - [CLI case study with ripgrep](#cli-case-study-with-ripgrep)
 - [CSV, game replay, thumbnails, and Git pack case studies](#csv-game-replay-thumbnails-and-git-pack-case-studies)
 - [Regression & Boundary Suites](#regression--boundary-suites)

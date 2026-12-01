@@ -1,0 +1,63 @@
+import * as bytes from "std/bytes"
+import * as json from "std/json"
+
+func word (input: #[U8]) -> (at: U32): U32 =>
+  let low = (input.at at).to_u32
+  let mid_low = (input.at (at + 1)).to_u32 << 8
+  let mid_high = (input.at (at + 2)).to_u32 << 16
+  let high = (input.at (at + 3)).to_u32 << 24
+  return low | mid_low | mid_high | high
+
+func packed_word (n: U32): #[U8] =>
+  return #[n.to_u8, (n >> 8).to_u8, (n >> 16).to_u8, (n >> 24).to_u8]
+
+func slug_byte (ch: U8): Bool =>
+  return (ch >= 'a' and ch <= 'z') or (ch >= '0' and ch <= '9') or ch == '-'
+
+// The HTTP host supplies the three URL-decoded fields, separated by NUL.
+// An empty result means the query is invalid. The category needs no rewrite.
+io validate (query: #[U8]): #[U8] =>
+  let $Some end_category = bytes.index_of_byte 0 0 query else:
+    return #[]
+  if end_category == 0 or end_category > 32:
+    return #[]
+  for i in 0 .. end_category:
+    if not (slug_byte (query.at i)):
+      return #[]
+  let start_after = end_category + 1
+  let $Some end_after = bytes.index_of_byte 0 start_after query else:
+    return #[]
+  let $Some after = bytes.parse_u32 query start_after end_after else:
+    return #[]
+  let $Some limit = bytes.parse_u32 query (end_after + 1) query.length else:
+    return #[]
+  if limit == 0 or limit > 100:
+    return #[]
+  return bytes.extend (packed_word limit) (packed_word after)
+
+// Each database row is a little-endian id and name length followed by UTF-8.
+// One call encodes the whole page, borrowing names from the input packet.
+io encode_items (rows: #[U8]): #[U8] =>
+  let out = bytes.with_capacity (rows.length + 2)
+  out := self.push '['
+  let at: U32 = 0
+  for ever:
+    if at == rows.length:
+      break
+    if rows.length - at < 8:
+      return @panic "short catalog row"
+    let id = word rows at
+    let size = word rows (at + 4)
+    let start = at + 8
+    if size > rows.length - start:
+      return @panic "short catalog name"
+    let end = start + size
+    if at > 0:
+      out := self.push ','
+    out := bytes.extend b"{\"id\":" self
+    out := bytes.append_u32 id self
+    out := bytes.extend b",\"name\":" self
+    out := json.append_escaped_range self rows start end
+    out := self.push '}'
+    at := end
+  return bytes.finish (out.push ']')

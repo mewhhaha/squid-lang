@@ -530,7 +530,8 @@ func object_get (doc: JsonDoc) -> (node: U32) -> (key: Text): Maybe U32 =>
 
 const HEX_LOWER: #[U8] = b"0123456789abcdef"
 
-private func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U32): #[U8] =>
+// Append one quoted JSON string from a valid UTF-8 byte range [s, e).
+func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U32): #[U8] =>
   out := self.push '"'
   for i in s .. e:
     let ch = buf[i]
