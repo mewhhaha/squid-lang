@@ -108,10 +108,13 @@ Deno.test("development mode builds the debug compiler and runs the named files o
   assert.deepEqual(smoke[1].guests, smokeFiles);
   assert.deepEqual(smoke[1].command.slice(-2), ["--", developmentCompiler]);
   const named = plan(
-    selection({ mode: "development", files: ["tests/host/lsp.test.ts"] }),
+    selection({
+      mode: "development",
+      files: ["tests/host/editor_completion.test.ts"],
+    }),
     junit,
   );
-  assert.deepEqual(named[1].guests, ["tests/host/lsp.test.ts"]);
+  assert.deepEqual(named[1].guests, ["tests/host/editor_completion.test.ts"]);
 });
 
 Deno.test("the test command passes the compiler after the files", () => {

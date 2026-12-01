@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct DocItem {
+    #[allow(dead_code)]
     pub kind: String,
     pub name: String,
     pub signature: String,

@@ -95,8 +95,6 @@
       "host/packaged_native.ts",
       "host/zig_project_client.ts",
       "host/editor_completion.ts",
-      "host/lsp.ts",
-      "host/lsp_protocol.ts",
       "host/type_diagnostics.ts",
       "host/assets.ts",
       "host/generators.ts",

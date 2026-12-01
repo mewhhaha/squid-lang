@@ -5,6 +5,7 @@ mod diag;
 mod doc;
 mod docs_cmd;
 mod fmt;
+mod lint;
 mod lsp;
 mod pkg;
 mod wasm_abi;
@@ -35,6 +36,7 @@ Usage:
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] <FILE.sq|DIR...>
+  squid lint [--json] [--deny-warnings] <FILE.sq|DIR...>
   squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--json]
   squid lsp [project options]
   squid pkg <init|add|remove|install|list|check> [args...]
@@ -170,15 +172,15 @@ pub(crate) fn find_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-struct ProjectConfig {
-    prelude: Option<String>,
-    std_root: Option<String>,
-    aliases: BTreeMap<String, String>,
+pub(crate) struct ProjectConfig {
+    pub(crate) prelude: Option<String>,
+    pub(crate) std_root: Option<String>,
+    pub(crate) aliases: BTreeMap<String, String>,
     tests_files: Option<Vec<String>>,
-    root: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
-fn discover_squid_json(start_path: &Path) -> Option<ProjectConfig> {
+pub(crate) fn discover_squid_json(start_path: &Path) -> Option<ProjectConfig> {
     let start_dir = if start_path.is_dir() {
         start_path.to_path_buf()
     } else {
@@ -1547,6 +1549,9 @@ fn run_main() -> i32 {
     }
     if command == "validate" {
         return cmd_validate(rest);
+    }
+    if command == "lint" {
+        return lint::cmd_lint(rest);
     }
 
     let tc = match resolve_toolchain() {
