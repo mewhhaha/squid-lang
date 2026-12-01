@@ -1753,5 +1753,96 @@
         }
       }
     }
-  ]
+  ],
+  "fp_mode_probe": {
+    "method": "Run a million integer calls with and without the same MXCSR instructions emitted by Wtime C. Alternate order within 21 measured trials on each core. Both arms call the same volatile thunk and check the same integer output and preservation of the nondefault host MXCSR.",
+    "fields": [
+      "integer_only_ns_per_million_calls",
+      "with_mode_switch_ns_per_million_calls"
+    ],
+    "build": [
+      "clang",
+      "-O3",
+      "-march=x86-64-v3",
+      "-fno-optimize-sibling-calls",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "fp-mode.c",
+      "-o",
+      "fp-mode"
+    ],
+    "probe_sha256": "0246678fc3adf10cfba9e4be6f0c0de413759d5b781a2bd5e009d527465a78f7",
+    "source": "#define _POSIX_C_SOURCE 200809L\n#include <inttypes.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n\nstatic __attribute__((noinline)) uint64_t integer_guest(uint64_t a) {\n    return (a ^ (a >> 25)) * UINT64_C(0x9e3779b97f4a7c15) + 1;\n}\n\nstatic __attribute__((noinline)) uint64_t integer_invoke(uint64_t a) {\n    uint64_t (*volatile callee)(uint64_t) = integer_guest;\n    return callee(a);\n}\n\nstatic inline uint32_t get_fp_mode(void) {\n    uint32_t value = 0;\n    __asm__ __volatile__(\"stmxcsr %0\" : \"=m\"(value) : : \"memory\");\n    return value;\n}\n\nstatic inline void set_fp_mode(uint32_t value) {\n    __asm__ __volatile__(\"ldmxcsr %0\" : : \"m\"(value) : \"memory\");\n}\n\nstatic __attribute__((noinline)) uint64_t wasm_mode_invoke(uint64_t a) {\n    uint32_t saved = get_fp_mode();\n    set_fp_mode(0x1f80);\n    uint64_t (*volatile callee)(uint64_t) = integer_guest;\n    uint64_t b = callee(a);\n    set_fp_mode(saved);\n    return b;\n}\n\nstatic uint64_t ns(void) {\n    struct timespec now;\n    if (clock_gettime(CLOCK_MONOTONIC, &now)) abort();\n    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (unsigned long)now.tv_nsec;\n}\n\nint main(void) {\n    const unsigned calls = 1000000;\n    uint32_t host = get_fp_mode();\n    set_fp_mode(host | 0x8040);\n    for (unsigned trial = 0; trial < 22; ++trial) {\n        uint64_t times[2] = {0}, results[2] = {0};\n        for (unsigned arm = 0; arm < 2; ++arm) {\n            unsigned index = (trial + arm) % 2;\n            uint64_t (*volatile call)(uint64_t) = index ? wasm_mode_invoke : integer_invoke;\n            uint64_t value = trial;\n            uint64_t begin = ns();\n            for (unsigned i = 0; i < calls; ++i) value = call(value);\n            times[index] = ns() - begin;\n            results[index] = value;\n            if (get_fp_mode() != (host | 0x8040)) abort();\n        }\n        if (results[0] != results[1]) abort();\n        if (trial > 0) printf(\"%\" PRIu64 \" %\" PRIu64 \"\\n\", times[0], times[1]);\n    }\n    set_fp_mode(host);\n}\n",
+    "runs": {
+      "5": {
+        "samples": [
+          [1882811, 7564453],
+          [2786547, 7335434],
+          [2999935, 7287725],
+          [1936301, 7257474],
+          [1850921, 7269995],
+          [1838911, 7357874],
+          [1822951, 7226635],
+          [1851451, 7245895],
+          [1929241, 7255575],
+          [1858960, 7352795],
+          [1857881, 7304074],
+          [1834571, 7331635],
+          [1832702, 7261934],
+          [1997440, 7368064],
+          [2484267, 7320055],
+          [2476238, 7265155],
+          [2456758, 7360604],
+          [2437319, 7216465],
+          [2426728, 7163415],
+          [2411658, 7061546],
+          [1812021, 7161745]
+        ],
+        "median_paired_extra_ns_per_call": 5.349724
+      },
+      "7": {
+        "samples": [
+          [1855771, 7310645],
+          [1846121, 7235155],
+          [1873441, 7316525],
+          [1832311, 7211615],
+          [1828461, 7285364],
+          [1852061, 7310865],
+          [1848961, 7269875],
+          [2484678, 7275084],
+          [1824571, 7208455],
+          [2446179, 7221984],
+          [1907991, 7231045],
+          [2488298, 7256365],
+          [1839431, 7261414],
+          [2549328, 7258325],
+          [2222899, 7408484],
+          [2299099, 7343294],
+          [2481988, 7270195],
+          [2454458, 7308774],
+          [1846601, 7294275],
+          [2445328, 7316885],
+          [1858251, 7320394]
+        ],
+        "median_paired_extra_ns_per_call": 5.379304
+      }
+    },
+    "projected_saving_ms": {
+      "pen": {
+        "export_calls": 15864,
+        "by_cpu": {
+          "5": 0.08487,
+          "7": 0.08534
+        }
+      },
+      "pen-generated": {
+        "export_calls": 43296,
+        "by_cpu": {
+          "5": 0.23162,
+          "7": 0.2329
+        }
+      }
+    }
+  }
 }

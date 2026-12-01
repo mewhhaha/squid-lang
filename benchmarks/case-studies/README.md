@@ -1147,7 +1147,15 @@ control. The maintained Squid runner used **1.4–2.0% more CPU** than
 the matched Rust decoder. Every measured run reproduced the complete
 Git indexes. The measured changes are smaller than the gap and the
 experimental build needs compatible LLVM versions for both compilers.
-[Paired samples, source patch, and artifact hashes](pack-cross-lto-results.json)
+
+A separate integer-call probe measured **5.35–5.38 ns** to save, set, and
+restore the x64 floating-point mode. At the profiled export counts,
+removing every switch would save an estimated **0.085 ms** on the
+recorded pack and **0.23 ms** on the larger one. A compiler optimization
+would have to prove that reachable guest code and host callbacks preserve
+the caller's floating-point environment. The estimate puts that change
+below the current pack gap.
+[Paired samples, probe sources, and artifact hashes](pack-cross-lto-results.json)
 
 ## Reproduce
 
