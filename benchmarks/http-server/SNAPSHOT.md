@@ -18,6 +18,51 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Preformatted response metadata experiment
+
+The candidate formatted `Content-Length` and `Last-Modified` when it first
+read each asset. It borrowed response bytes from the global snapshot
+and used the upstream path for range and date validators. The prototype
+reduced sampled response construction from **230 ns to 170 ns** for small files and
+from **260 ns to 200 ns** for mixed traffic. In the independent screen,
+borrowing the file path alongside the body made little difference to
+end-to-end CPU.
+[Candidate source and phase measurements](response-cache-results.json)
+
+The normal server build ran in two nine-round repeats on different core
+sets. The table shows median paired changes from the preceding Squid
+snapshot. Lower values favor the candidate.
+
+| Workload | CPU per request | Peak RSS |
+| --- | ---: | ---: |
+| Small, 1 client | −2.2% to −0.6% | +4.9% to +5.2% |
+| Small, 32 clients | +0.6% to +0.9% | +4.5% to +7.6% |
+| Mixed, 32 clients | −1.1% to +0.2% | +5.0% to +7.0% |
+
+With the same candidate executable and response cache, Squid used
+**1.4–3.1% more CPU per request** than the Rust byte trie across the
+three workloads. All 283 response checks and 54 range and conditional
+checks matched SWS. The standard runner also reproduced the four
+escaped-name responses and exercised both Ferron modes. Separate
+checks covered empty files and files with an epoch timestamp.
+[Paired runs and response witnesses](response-cache-results.json)
+
+After 10,000 small-file requests, five process maps put median resident
+server executable pages at **3,436 KiB** for the baseline and **3,896 KiB**
+for the candidate. Using base pages still left **268 KiB** more resident
+server executable pages in the candidate. Peak memory and concurrent
+small-file CPU led to reverting the application change.
+[Process maps](response-cache-results.json)
+
+The compiler probe passed the checked input packet directly to a
+read-only worker. It saved about **4–5 ns** per lookup, less than
+0.2% of full-server CPU per request. A packed segment table saved up
+to **8 ns** on the original paths in x64 lowering and cost extra time
+on random misses. ABI 8 requires placing the HTTP parser's host
+bytes in a guest packet. A borrowed view would remove that transport
+work and needs bounds and lifetime checks at the boundary.
+[Direct probes](response-cache-results.json) · [Borrowed-entry reproducer](#guest-calls-and-catalog-layout)
+
 ### Packed state offsets and on-demand file bodies
 
 The state-offset trie shrank the guest from **17,562 to 13,830 Wasm bytes**.
