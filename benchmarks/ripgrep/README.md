@@ -739,6 +739,53 @@ checks. Seven native modules also matched independent count and filename
 witnesses on **312** files covering SIMD, page and window boundaries across
 five input modes. [Verification results](vector-reduction-results.json)
 
+### New Wtime backend and checked host spans
+
+With the same adaptive Wasm and linker flags, Wtime `76eaea8` cut
+borrowed C scanner CPU by **2.1–2.2% on sparse logs** and **2.4–6.4%
+on dense logs** against `9e953bb` in two 13-round repeats. The C
+backend keeps the read-only memory descriptor in locals during a
+call. The revised x64 backend also widened one mask operation in
+the copied-packet scanner. [Identical-Wasm backend trials](backend-bound-results.json)
+
+On the existing copied-packet path, the new x64-v3 build used
+**1.5–4.4% less CPU** than direct Rust on the four source workloads
+in two 15-round sweeps. It used **1.3–6.5% less wall time** on
+source counts and **5.3–6.0% more** on the filename search. Peak RSS
+was **1.7% higher** on the four-thread sparse count. The copied
+build's sparse-log CPU remained **1.9–8.6% above** mapped ripgrep.
+The runner accepts `--aot` and `--target-cpu` to reproduce this build
+and records the compiler and AOT binary hashes.
+[Full comparisons and public-runner verification](backend-bound-results.json)
+
+The borrowed x64 scanner emitted no widened masks with an unbounded
+host memory. The isolated Squid compiler now declares a maximum of
+65,535 Wasm pages for the borrowed memory. Wtime `69336a9` enforces
+declared host-memory limits, so the two adjacent 16-byte reads can
+share a 32-byte comparison without changing behavior at the end of
+the address space. The same source with an enforced limit used
+**10.1–11.5% less sparse-log CPU** in two 15-round repeats. It still
+used **16.2–18.9% more CPU** than prefaulted matched Rust and had
+**78–82% lower peak RSS**. The C build remained faster on dense logs.
+[Binding checks, disassembly, and measured workloads](backend-bound-results.json)
+
+One host selected between the ordinary copied scanner and the borrowed
+C scanner. Choosing by file size saved **16.2–22.3% CPU** on logs
+and added **15.1–17.3%** on the three source counts compared with the
+copied path in the same runner. Choosing after the first read cut the
+source-count CPU overhead to **1.9–5.3%**. That mode held both guest
+buffers on large files and raised log peak RSS by **51–53%**. The
+selection experiment passed the original six outputs and 13 edge
+checks. [Host prototypes and paired samples](backend-bound-results.json)
+
+The CPU-target selection is a small build change for compatible
+machines. A production borrowed entry requires the compiler to carry
+the buffer's backing memory through ordinary views. The bounded
+prototype still uses the earlier experimental lowering. The witnessed
+gain on sparse logs comes from widening checked loads, while the
+dense and source comparisons show the limits of that change.
+[Compiler reproducer and runtime qualification](backend-bound-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
@@ -789,3 +836,7 @@ python3 benchmarks/ripgrep/run.py \
   --kernel-archive /path/to/linux-6.12.tar.xz \
   --cpus 3,4,6,1 --rounds 9
 ```
+
+To reproduce the tuned copied-packet build on a compatible CPU, use
+`--aot /path/to/wtime-aot --target-cpu x86-64-v3` in place of
+`--toolchain`. Use Wtime `69336a9` to match the verified build.

@@ -158,23 +158,29 @@ def prepare(args, out):
     subprocess.run(["tar", "-xJf", args.kernel_archive, "-C", out, "--wildcards",
                     "linux-6.12/net/*.[ch]", "linux-6.12/drivers/net/*.[ch]", "linux-6.12/fs/*.[ch]"], check=True)
     generated_logs(out)
-    toolchain = args.toolchain.resolve()
+    compiler = args.compiler.resolve()
+    aot = args.aot.resolve() if args.aot else args.toolchain.resolve() / "bin/wtime-aot"
     env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}
     std = ROOT / "std"
-    subprocess.run([args.compiler.resolve(), "build-project", HERE / "scan.sq", out / "scan.wasm",
+    subprocess.run([compiler, "build-project", HERE / "scan.sq", out / "scan.wasm",
                     "--std-root", std, "--prelude", std / "prelude.sq"], check=True, env=env)
-    subprocess.run([toolchain / "bin/wtime-aot", "--backend", "x64", "--guard-pages", "--blot-cdylib",
-                    out / "scan.wasm", "-o", out / "scan.so"], check=True)
+    aot_flags = ["--backend", "x64", "--guard-pages", "--blot-cdylib"]
+    if args.target_cpu:
+        aot_flags.extend(("--target-cpu", args.target_cpu))
+    subprocess.run([aot, *aot_flags, out / "scan.wasm", "-o", out / "scan.so"], check=True)
     subprocess.run(["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml"],
                    check=True, env={**env, "CARGO_TARGET_DIR": str(out / "cargo")})
     subprocess.run(["clang", "-O2", HERE.parent / "goose-suite/measure_proc.c",
                     "-o", out / "measure_proc"], check=True)
+    return {"compiler_sha256": digest(compiler), "aot_sha256": digest(aot), "aot_flags": aot_flags}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="scratch and result directory")
-    parser.add_argument("--toolchain", type=Path, required=True, help="extracted Linux x64 bundle with wtime-aot")
+    parser.add_argument("--toolchain", type=Path, help="extracted Linux x64 bundle with wtime-aot")
+    parser.add_argument("--aot", type=Path, help="use this wtime-aot executable")
+    parser.add_argument("--target-cpu", help="pass an explicit CPU target to wtime-aot")
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
     parser.add_argument("--ripgrep-archive", type=Path, required=True)
     parser.add_argument("--kernel-archive", type=Path, required=True)
@@ -182,6 +188,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--skip-build", action="store_true", help="reuse inputs and build products from --out")
     args = parser.parse_args()
+    if not args.skip_build and not (args.aot or args.toolchain):
+        parser.error("building requires --toolchain or --aot")
     cpus = [int(cpu) for cpu in args.cpus.split(",")]
     if args.rounds < 1 or len(cpus) != 4 or not set(cpus) <= os.sched_getaffinity(0):
         parser.error("expected positive rounds and four available CPUs")
@@ -190,8 +198,7 @@ def main():
         parser.error("choose four distinct physical cores")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    if not args.skip_build:
-        prepare(args, out)
+    toolchain = None if args.skip_build else prepare(args, out)
     edge_cases = edges(out)
     for case in edge_cases:
         reference = run_trial(case, "rg-mmap", out, cpus)
@@ -211,6 +218,7 @@ def main():
         corpora[name] = dict(files=len(paths), bytes=sum(path.stat().st_size for path in paths))
     result = dict(ripgrep_revision=RG_REVISION, ripgrep_archive_sha256=RG_SHA256,
                   kernel_archive_sha256=KERNEL_SHA256, cpus=cpus, block_bytes=BLOCK, corpora=corpora,
+                  build_toolchain=toolchain,
                   rust_version=subprocess.check_output(["rustc", f"+{RUST}", "--version"], text=True).strip(),
                   artifacts={str(path.relative_to(out)): digest(path) for path in
                              [out / "rg", out / "scan.wasm", out / "scan.so", out / "measure_proc",
