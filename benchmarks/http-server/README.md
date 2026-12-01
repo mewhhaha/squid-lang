@@ -1,28 +1,30 @@
 # Static Web Server with Squid path normalization
 
-The follow-up measures an immutable asset catalog with four-way SIMD lookup against upstream SWS, its warm cache, Ferron, and a matching Rust snapshot. [Snapshot case study](SNAPSHOT.md)
+The follow-up measures an immutable Squid asset catalog against upstream SWS, its warm cache, Ferron, and Rust snapshots using a hash table or the same compact trie. [Snapshot case study](SNAPSHOT.md)
 
 Static Web Server 2.44.0 has 13,494 physical lines across 62 Rust files in `src/` at the pinned revision. This case study ports URL percent decoding and Unix path normalization to Squid. The unmodified server is the Rust reference. The second build replaces its `sanitize_path` function with a call to a native AOT guest. Hyper, Tokio, file lookup, range handling, response generation, and socket I/O are upstream Rust in both builds. [Pinned Rust source](https://github.com/static-web-server/static-web-server/tree/27aa3450b6bf70bd1fa553b2197b53032affcba1) · [Guest entry](normalize.sq) · [Shared normalizer](path.sq)
 
-The port accepts bytes, including percent-encoded non-UTF-8 filenames. It removes empty, `.` and `..` components according to the upstream Unix behavior. Each worker lazily creates and reuses one guest instance. The Rust adapter copies the URL path into an ABI 8 packet, uses the result to build a host path, then finishes the invocation and resets the packet arena. Both builds use Rust 1.99.0, the upstream release profile and locked dependencies, with optional Cargo features disabled. The guest uses Squid 0.8.0 and the bundled `wtime-aot 0.1.17` x64 backend with guard pages. [Rust adapter](squid_path.rs)
+The port accepts bytes, including percent-encoded non-UTF-8 filenames. It removes empty, `.` and `..` components according to the upstream Unix behavior. Each worker lazily creates and reuses one guest instance. The Rust adapter copies the URL path into an ABI 8 packet, uses the result to build a host path, then finishes the invocation and resets the packet arena. Both builds use Rust 1.99.0, the upstream release profile and locked dependencies, with optional Cargo features disabled. The guest uses Squid 0.8.2 and the bundled `wtime-aot 0.1.17` x64 backend with guard pages. [Rust adapter](squid_path.rs)
 
 ## Results
 
-The current path normalizer ran **within 3% of upstream Rust throughput** on
-the Ryzen 7 7800X3D across all three workloads. At 32 clients it used
-2.5–3.2% more server CPU per request. The table shows medians across five
-trials per build. The throughput change is the median of the paired ratios.
+The current path normalizer ran **within 2.5% of upstream Rust throughput**
+on the Ryzen 7 7800X3D across all three workloads. Paired server CPU per
+request was 1.5% higher on small files at 32 clients and 0.3% lower on
+mixed files. The table shows medians across nine trials per build. The
+throughput change is the median of the paired ratios.
 
 | Workload | Clients | Rust req/s | Squid req/s | Paired throughput change | Rust p99 | Squid p99 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Small files | 1 | 31,650 | 30,610 | −0.2% | 50 µs | 49 µs |
-| Small files | 32 | 73,690 | 71,737 | −2.9% | 2.03 ms | 1.96 ms |
-| Mixed files | 32 | 63,955 | 62,766 | −1.9% | 2.01 ms | 2.07 ms |
+| Small files | 1 | 33,632 | 33,770 | +2.4% | 43 µs | 42 µs |
+| Small files | 32 | 77,848 | 75,721 | +0.6% | 1.61 ms | 1.74 ms |
+| Mixed files | 32 | 80,963 | 71,570 | −2.5% | 1.78 ms | 1.92 ms |
 
 The current and earlier series used the same pinned upstream build. Absolute
 throughput varied across runs. The comparison measures a path-handling
 replacement inside an existing server, including the guest call on each
-request. [Current results](results-idiomatic.json) · [Earlier repeat](results.json) · [Initial series](results-initial.json)
+request. [Current results](compact-catalog-results.json) · [Previous idiomatic series](results-idiomatic.json) ·
+[Earlier repeat](results.json) · [Initial series](results-initial.json)
 
 A follow-up checked whether the normalizer could copy the unchanged portion
 of a path as a single slice. The direct probe saved 5 ns on the small-file
@@ -44,8 +46,8 @@ The load driver makes HTTP/1.1 requests over TCP loopback and drains every
 response body. Each client keeps one request in flight and reuses connections.
 Both variants use the same warm document root on tmpfs and two server CPU
 cores, separate from the load driver. Each pair uses the same request counts
-and mix. A fresh server is warmed before each trial. The current five pairs
-per workload alternated which variant ran first and measured 1.55 million
+and mix. A fresh server is warmed before each trial. The current nine pairs
+per workload alternated which variant ran first and measured 2.79 million
 requests in total. Latency runs from sending each request to consuming its body.
 
 ## Verification
@@ -54,14 +56,14 @@ Four upstream filesystem tests and a byte-for-byte comparison against upstream p
 
 ## Reproduce
 
-Use Linux x64, Python 3.11 or later, Go 1.22 or later, Git, `taskset`, Rust 1.99.0, and the extracted Squid 0.8.0 Linux x64 bundle. Choose server and load-driver CPU lists on disjoint physical cores. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.0)
+Use Linux x64, Python 3.11 or later, Go 1.22 or later, Git, `taskset`, Rust 1.99.0, and the extracted Squid 0.8.2 Linux x64 bundle. Choose server and load-driver CPU lists on disjoint physical cores. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
 
 ```sh
 python3 benchmarks/http-server/run.py \
   --out /tmp/squid-http-case-study \
-  --toolchain /path/to/squid-0.8.0-linux-x64 \
-  --server-cpus 6,7 --client-cpus 0,5 \
-  --rounds 5 --serial-requests 15000 --parallel-requests 70000
+  --toolchain /path/to/squid-0.8.2-linux-x64 \
+  --server-cpus 4,5 --client-cpus 0,1,2,6 \
+  --rounds 9 --serial-requests 15000 --parallel-requests 70000
 ```
 
 The runner writes `results.json`, individual server logs, the request plans, and both builds to the scratch directory.

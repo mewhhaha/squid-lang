@@ -2,13 +2,83 @@
 
 The first experiment moved URL normalization into Squid and kept the filesystem work on the request path. This experiment builds a Squid catalog for an immutable document root. On a hit, a single guest invocation returns the file ID and the preloaded body goes straight through the upstream Rust response code. This skips per-request file lookup, canonicalization, metadata reads, and opening the file. Misses go through the upstream handler. [Original case study](README.md) · [Snapshot adapter](snapshot.rs)
 
-The catalog stores path bytes, offsets, and four fingerprints per bucket in immutable Squid arrays. It compares four fingerprints using `U32x4` and verifies every candidate against the original path bytes. The guest normalizes percent escapes and dot segments when the raw path misses. The generated x64 binary contains `vpcmpeqd` for the four-lane comparison. Only the path packet and returned ID cross the guest boundary. Both snapshot builds reuse SWS's header, range, and conditional-response code and share each body through Rust's `Bytes`. [Catalog lookup](catalog.sq)
+The guest decodes percent escapes and handles dot segments as it walks an
+immutable byte trie. Each completed segment advances the path to its next
+state. Empty and dot segments discard their tentative state. The trie
+stores its exact transitions in packed arrays and returns a file ID
+without building a normalized path. Catalogs that exceed the trie's
+16-bit state space use a four-lane SIMD hash table with exact byte
+comparisons. Only the path packet and file ID cross the guest boundary.
+Both snapshot builds reuse SWS's header, range, and conditional-response
+code and share each body through Rust's `Bytes`. [Trie lookup](trie.sq) ·
+[Catalog generator](snapshot.py) · [Large-catalog lookup](catalog.sq)
 
 The snapshot preloads 153 regular files, with about 1.63 MiB of content. A deployment regenerates the catalog when paths change and restarts to load new content. The warm-cache workloads below assume a read-only document root for each run.
 
 ## Results
 
-The current Squid snapshot reached **145,158 requests/s** for small files
+The compact trie reduced direct lookup time from **150 to 117 ns** on
+small-file paths and from **134 to 119 ns** on mixed paths. Random misses
+fell from **210 to 87 ns**. The guest shrank from 22,730 to 17,562 Wasm
+bytes. These measurements include the ABI 8 packet calls. A dense trie
+took 106–108 ns on the small and mixed paths and compiled to 122,767
+Wasm bytes. [Direct samples and artifact hashes](compact-catalog-results.json)
+
+The table gives paired changes in the original server workloads across
+seven- and nine-round runs on different server and driver cores. Each
+number is a median of within-round ratios. Positive values mean Squid
+had higher throughput or used more CPU, respectively.
+
+| Workload | Throughput vs Squid hash | CPU/request vs Squid hash | Throughput vs Rust using the same trie | CPU/request vs Rust using the same trie |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −4.2% / −0.4% | −0.5% / −0.4% | +2.5% / −0.5% | −0.4% / +1.9% |
+| Small, 32 clients | +1.1% / +3.2% | −0.3% / −1.1% | −2.0% / −0.9% | +2.6% / +1.2% |
+| Mixed, 32 clients | +0.5% / +1.6% | +0.1% / −0.5% | −2.3% / −1.1% | +2.5% / +1.0% |
+
+At 32 clients, the compact Squid snapshot used **5.5–7.7% less CPU per
+request** and had **2.8–4.8% higher throughput** than cached SWS. It used
+about **20% more peak RSS** on small files and **4–6% less** on mixed
+files. At one client, the throughput difference ranged from 1.9% lower
+to 2.6% higher. The Rust trie still leads on concurrent throughput and
+CPU. Its scratch server also builds the original Rust hash table, which
+can affect measured peak RSS. Across the two runs, compact Squid's
+concurrent p99 was 0.7–4.6% higher than the Rust trie on small files and
+ranged from 1.4% lower to 5.1% higher on mixed traffic. [Paired server samples](compact-catalog-results.json)
+
+The exact file IDs matched the hash catalog across 5,326 paths and aliases
+for the recorded root and 4,142 inputs for a root with Unicode and escaped
+names. An empty catalog returned misses on all 4,102 inputs. All snapshot
+variants matched the original 283 HTTP responses and an additional 54
+GET and HEAD requests with range and date conditions. [Output witnesses](compact-catalog-results.json)
+
+### Response construction and typed guest calls
+
+Sampling every 256th request attributed about 239 ns to the original
+guest lookup on small files and 198 ns to the trie. Preparing common
+response headers once reduced sampled response construction from about
+216 to 141 ns with the trie. In the nine-round server repeat, the combined
+change saved 1.5% CPU at 32 clients on small files. On mixed traffic it
+used 2.3% more CPU, delivered 12.4% lower throughput, and increased p99 by
+33.8% compared with the original snapshot. The maintained example uses
+the upstream response path. [Stage measurements and repeat](compact-catalog-results.json)
+
+The C backend with typed hooks and packet reuse drove the compact lookup
+down to 93 ns in the direct test. On mixed traffic it still used
+1.3–1.4% more CPU and delivered 1.8–3.0% lower throughput than the native
+Rust trie across the two runs. The maintained compact trie uses the
+standard x64 AOT route. A general typed entry call could save about
+25 ns on this lookup, equivalent to roughly 0.5% of server CPU per request
+at 32 clients. That estimate uses the direct timing and assumes the
+same saving per request. A larger ABI change could let the host lend
+the parser's input bytes for one invocation. It would require runtime
+support for checked bounds, lifetime, and trap cleanup. The direct
+lookup time of 117–119 ns bounds the saving available in this part of
+the request. [Typed-call measurements](compact-catalog-results.json) ·
+[ABI 8 reproducer](#guest-calls-and-catalog-layout)
+
+### Previous hash-catalog results
+
+The previous Squid snapshot reached **145,158 requests/s** for small files
 and **130,413 requests/s** for mixed traffic at 32 clients. Both workloads
 ran at **2.02×** the paired throughput of uncached SWS and used 59–60%
 less server CPU per request. The table shows median requests per second
@@ -30,7 +100,7 @@ At 32 clients, the Squid snapshot's paired throughput was **2–5% higher**
 than cached SWS. Against the equivalent Rust snapshot it was **2.1% lower**
 on small files and **2.4% higher** on mixed traffic, with the same median
 server CPU per request on both. The earlier series reached 190,754 and
-153,041 requests/s on those workloads. [Current samples](snapshot-results-idiomatic.json) · [Earlier samples](snapshot-results.json)
+153,041 requests/s on those workloads. [Hash-catalog samples](snapshot-results-idiomatic.json) · [Earlier samples](snapshot-results.json)
 
 ### Request packet reuse probe
 
@@ -144,12 +214,21 @@ traffic before timing. The six variants rotated order across five rounds
 per workload for 3.96 million timed requests. Absolute throughput and
 latency varied, so relative changes use ratios within rounds. [Workloads](README.md#workloads) · [Raw measurements](snapshot-results-idiomatic.json)
 
-Use the original case study prerequisites and download the `ferron-3.0.0-rc.11-x86_64-unknown-linux-gnu.tar.gz` release archive. The runner verifies its SHA-256 and extracts the benchmark binary. It records raw timings, server CPU, p99 latency, RSS, and build hashes in `snapshot-results.json`. [Ferron release assets](https://github.com/ferronweb/ferron/releases/tag/3.0.0-rc.11) · [Original prerequisites](README.md#reproduce)
+Use the original case study prerequisites, the Squid 0.8.2 Linux x64
+bundle, and the `ferron-3.0.0-rc.11-x86_64-unknown-linux-gnu.tar.gz`
+release archive. The runner verifies the Ferron archive's SHA-256 and
+records raw timings, server CPU, p99 latency, RSS, and build hashes in
+`snapshot-results.json`. The current trie series supplied
+`--compiler compiler-goose/build/squidc-goose` to use the recorded local
+compiler, with Wtime 0.1.17 from the bundle. The bundled Squid compiler
+also passes the file-ID and HTTP response checks. [Ferron release assets](https://github.com/ferronweb/ferron/releases/tag/3.0.0-rc.11) ·
+[Squid 0.8.2](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2) ·
+[Build identities](compact-catalog-results.json)
 
 ```sh
 python3 benchmarks/http-server/snapshot.py \
   --out /tmp/squid-http-snapshot \
-  --toolchain /path/to/squid-0.8.0-linux-x64 \
+  --toolchain /path/to/squid-0.8.2-linux-x64 \
   --ferron-archive /path/to/ferron-3.0.0-rc.11-x86_64-unknown-linux-gnu.tar.gz \
   --server-cpus 4,5 --client-cpus 0,1,2,6 --rounds 5 --requests 60000
 ```

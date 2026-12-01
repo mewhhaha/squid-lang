@@ -272,9 +272,9 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.
 
-An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. The current build ran within **3% of upstream throughput** across small and mixed files. [HTTP server case study](benchmarks/http-server/README.md)
+An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. The current build ran within **2.5% of upstream throughput** across small and mixed files. [HTTP server case study](benchmarks/http-server/README.md)
 
-A follow-up preloaded the document root into an immutable snapshot with a Squid SIMD path index. At 32 clients, it reached **145,158 requests/s** for 1 KiB files and **130,413 requests/s** for mixed traffic, about twice uncached SWS throughput and within **2.4%** of the equivalent Rust snapshot in the paired runs. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
+A follow-up preloaded the document root into an immutable snapshot with a Squid byte trie. It cut direct lookup time on small-file paths by **22%** from the previous Squid hash index. At 32 clients, the Squid snapshot delivered **2.8–4.8% higher throughput** than cached SWS across two runs and trailed Rust using the same trie by **0.9–2.3%**. [Immutable asset snapshot](benchmarks/http-server/SNAPSHOT.md)
 
 In a CLI case study, a Squid SIMD scanner with direct file reads and reusable input packets led both stock ripgrep 16.0.0 modes on five of six workloads by paired CPU and wall time in the latest run. A file-mapping prototype also led both stock ripgrep modes on the two log workloads. Matched native Rust used less CPU on all six workloads with the standard Squid scanner. [Ripgrep case study](benchmarks/ripgrep/README.md)
 

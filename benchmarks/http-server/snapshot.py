@@ -22,7 +22,87 @@ def fingerprint(key):
     return result
 
 
-def catalog(root, out, toolchain):
+def constant(name, kind, values):
+    rows = (", ".join(map(str, values[i:i + 20])) for i in range(0, len(values), 20))
+    return f"const {name}: #[{kind}] = #[\n  " + ",\n  ".join(rows) + "\n]\n"
+
+
+def compact_catalog(keys):
+    # State 0 is a miss. State 1 is the root. One word stores each transition's
+    # source and destination, so use the hash catalog if more states are needed.
+    symbols = sorted({byte for key in keys for byte in key})
+    classes = [0] * 256
+    for symbol, byte in enumerate(symbols, 1):
+        classes[byte] = symbol
+    edges = [{}, {}]
+    assets = [0, 0]
+    for asset, key in enumerate(keys, 1):
+        state = 1
+        for byte in key:
+            symbol = classes[byte]
+            if symbol not in edges[state]:
+                if len(edges) == 65536:
+                    return None
+                edges[state][symbol] = len(edges)
+                edges.append({})
+                assets.append(0)
+            state = edges[state][symbol]
+        assets[state] = asset
+
+    # Give each state a base offset. Rows share slots where their symbols do
+    # not overlap. The source stored at each slot distinguishes missing edges.
+    bases = [0] * len(edges)
+    transitions = [0] * len(symbols)
+    first_free = 1
+    for state, children in sorted(enumerate(edges), key=lambda row: -len(row[1])):
+        if not children:
+            break
+        base = max(first_free - min(children), 0)
+        while any(base + symbol < len(transitions) and transitions[base + symbol]
+                  for symbol in children):
+            base += 1
+        bases[state] = base
+        transitions.extend([0] * (base + max(children) + 1 - len(transitions)))
+        for symbol, child in children.items():
+            transitions[base + symbol] = (state << 16) | child
+        while first_free < len(transitions) and transitions[first_free]:
+            first_free += 1
+
+    return ('import {hex_digit, is_dot_segment} from "./path"\n'
+            + constant("trie_alphabet", "U8", classes)
+            + constant("trie_asset", "U32", assets)
+            + constant("trie_base", "U32", bases)
+            + constant("trie_next", "U32", transitions)
+            + (HERE / "trie.sq").read_text())
+
+
+def hash_catalog(keys):
+    # Fill each bucket consecutively so an empty lane terminates a miss.
+    bucket_count = 1 << max(0, ((len(keys) + 1) // 2 - 1).bit_length())
+    mask = bucket_count - 1
+    hashes = [0] * (bucket_count * 4)
+    ids = hashes.copy()
+    offsets = [0]
+    for asset, key in enumerate(keys, 1):
+        tag = fingerprint(key)
+        bucket = tag & mask
+        while ids[4 * bucket + 3]:
+            bucket = (bucket + 1) & mask
+        slot = next(slot for slot in range(4 * bucket, 4 * bucket + 4) if ids[slot] == 0)
+        hashes[slot] = tag
+        ids[slot] = asset
+        offsets.append(offsets[-1] + len(key))
+    return ('import * as simd from "std/simd"\n'
+            'import {normalize_path} from "./path"\n'
+            + f"const asset_bucket_mask: U32 = {mask}\n"
+            + constant("asset_hashes", "U32", hashes)
+            + constant("asset_ids", "U32", ids)
+            + constant("asset_offsets", "U32", offsets)
+            + constant("asset_keys", "U8", list(chain.from_iterable(keys)))
+            + (HERE / "catalog.sq").read_text())
+
+
+def catalog(root, out, toolchain, compiler=None):
     keys = []
     for path in root.rglob("*"):
         if not path.is_file() or path.is_symlink():
@@ -38,41 +118,18 @@ def catalog(root, out, toolchain):
     manifest = out / "assets.txt"
     manifest.write_bytes(b"\n".join(keys) + b"\n")
 
-    # Keep the table at most half full. Fill each bucket consecutively so an
-    # empty lane terminates a miss, then probe subsequent buckets if needed.
-    bucket_count = 1 << max(0, ((len(keys) + 1) // 2 - 1).bit_length())
-    mask = bucket_count - 1
-    hashes = [0] * (bucket_count * 4)
-    ids = hashes.copy()
-    offsets = [0]
-    for asset, key in enumerate(keys, 1):
-        tag = fingerprint(key)
-        bucket = tag & mask
-        while ids[4 * bucket + 3]:
-            bucket = (bucket + 1) & mask
-        slot = next(slot for slot in range(4 * bucket, 4 * bucket + 4) if ids[slot] == 0)
-        hashes[slot] = tag
-        ids[slot] = asset
-        offsets.append(offsets[-1] + len(key))
-
-    def constant(name, kind, values):
-        rows = (", ".join(map(str, values[i:i + 20])) for i in range(0, len(values), 20))
-        return f"const {name}: #[{kind}] = #[\n  " + ",\n  ".join(rows) + "\n]\n"
-
     shutil.copyfile(HERE / "path.sq", out / "path.sq")
     generated = out / "snapshot.sq"
-    generated.write_text('import * as simd from "std/simd"\n'
-                         'import {normalize_path} from "./path"\n'
-                         + f"const asset_bucket_mask: U32 = {mask}\n"
-                         + constant("asset_hashes", "U32", hashes)
-                         + constant("asset_ids", "U32", ids)
-                         + constant("asset_offsets", "U32", offsets)
-                         + constant("asset_keys", "U8", list(chain.from_iterable(keys)))
-                         + (HERE / "catalog.sq").read_text())
+    generated.write_text(compact_catalog(keys) or hash_catalog(keys))
     wasm = out / "snapshot.wasm"
     module = out / "snapshot.so"
     env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}
-    run(toolchain / "bin/squid", "build", generated, wasm, env=env)
+    if compiler is None:
+        run(toolchain / "bin/squid", "build", generated, wasm, env=env)
+    else:
+        std = HERE.parent.parent / "std"
+        run(compiler.resolve(), "build-project", generated, wasm, "--std-root", std,
+            "--prelude", std / "prelude.sq", env=env)
     run(toolchain / "bin/wtime-aot", "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm, "-o", module)
     return manifest, wasm, module
 
@@ -144,6 +201,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--compiler", type=Path, help="override the bundled Squid compiler")
     parser.add_argument("--ferron-archive", type=Path, required=True, help="pinned release's Linux x64 tarball")
     parser.add_argument("--server-cpus", required=True)
     parser.add_argument("--client-cpus", required=True)
@@ -170,7 +228,7 @@ def main():
     reference = out / "server-upstream"
     snapshot = out / "server-snapshot"
     if not args.skip_build:
-        manifest, wasm, module = catalog(root, out, args.toolchain.resolve())
+        manifest, wasm, module = catalog(root, out, args.toolchain.resolve(), args.compiler)
         reference, snapshot = build_servers(out)
         run("go", "build", "-trimpath", "-o", out / "http-load", HERE / "load.go")
     config = out / "sws-cache.toml"

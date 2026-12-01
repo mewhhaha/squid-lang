@@ -1,0 +1,48 @@
+// Walk the immutable catalog as the path is decoded. Commit a segment only
+// after reaching its end, so empty and dot segments can discard their state.
+func transition (state: U32) -> (byte: U8): U32 =>
+  let symbol = trie_alphabet[byte.to_u32].to_u32
+  let offset = trie_base[state] + symbol
+  if offset >= trie_next.length:
+    return 0
+  let edge = trie_next[offset]
+  return if edge >> 16 == state then edge & 65535 else 0
+
+func lookup (path: #[U8]): U32 =>
+  let length = path.length
+  let cursor: U32 = 0
+  let prefix: U32 = 1
+  let state: U32 = 1
+  let kept = false
+  let segment: U32 = 0
+  let dots: U32 = 0
+  for ever:
+    if cursor == length:
+      break
+    let byte = path[cursor]
+    cursor := self + 1
+    if byte == 37 and length - cursor >= 2:
+      let hi = hex_digit path[cursor]
+      let lo = hex_digit path[cursor + 1]
+      if hi < 16 and lo < 16:
+        byte := hi * 16 + lo
+        cursor := self + 2
+    if byte == 47:
+      if not (is_dot_segment segment dots):
+        if state == 0:
+          return 0
+        prefix := state
+        kept := true
+      segment := 0
+      dots := 0
+    else:
+      if segment == 0:
+        state := if kept then transition prefix 47 else prefix
+      state := transition state byte
+      segment := self + 1
+      if byte == 46:
+        dots := self + 1
+  let final = if is_dot_segment segment dots then prefix else state
+  return trie_asset[final]
+
+io find_asset (path: #[U8]): U32 => lookup path
