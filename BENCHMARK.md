@@ -392,7 +392,7 @@ In the November 30 Node/V8 run, Squid led on four of six bounded pairs with defa
 
 Static Web Server 2.44.0 with Squid URL path handling reached 71,737 requests/s for 1 KiB files at 32 clients and 62,766 for mixed files. Upstream Rust reached 73,690 and 63,955. The paired throughput gap stayed within 3% across all three workloads. Both builds use the same Hyper and Tokio code. [Case study, source and raw results](benchmarks/http-server/README.md)
 
-The profiled file-region snapshot used **19–20% less mixed CPU** than cached SWS and **9.5–9.8% less peak RSS** than uncached SWS in the latest repeats. Uncached SWS kept lower mixed p99, and the matched Rust trie used **0.5–1.2% less CPU** on mixed traffic. Independent reactors raised p99. In a separate trace, most of the slowest requests spent their longest interval after the handler prepared the response. [Snapshot measurements and latency traces](benchmarks/http-server/SNAPSHOT.md#worker-placement-and-response-latency)
+The profiled file-region snapshot used **19–20% less mixed CPU** than cached SWS and **9.5–9.8% less peak RSS** than uncached SWS in the latest repeats. Uncached SWS kept lower mixed p99, and the matched Rust trie used **0.5–1.2% less CPU** on mixed traffic. In the slowest sampled requests under separate diagnostic runs, the server handed off the response in about **5–6 µs** after preparation. Bytes then waited roughly **0.9–1.9 ms** for the client's first read to return. [Scored comparisons](benchmarks/http-server/SNAPSHOT.md#worker-placement-and-response-latency) · [Socket timing](benchmarks/http-server/SNAPSHOT.md#first-write-and-client-receive-timing)
 
 ## CLI case study with ripgrep
 

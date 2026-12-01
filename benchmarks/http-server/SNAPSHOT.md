@@ -75,6 +75,40 @@ transfer, pipelining, client reset, closing connections, HTTP/1.0, and
 long-header checks. On SIGTERM during an 8 MiB response, both drained
 the exact body and exited successfully. [Socket witnesses](worker-placement-results.json)
 
+### First write and client receive timing
+
+The HTTP/1 write probe joined client samples with the server's first
+successful response-header write. For file regions, it also marked the
+first successful `sendfile`, which releases the header sent with
+`MSG_MORE`. Across two seven-round mixed runs, the median time from
+response preparation through that kernel handoff was **5.0–6.5 µs**
+among Squid's slowest sampled 1%. It was the longest interval in at
+most **0.5%** of those requests. After the handoff, the median wait for
+the client's first-byte callback was **1.6–2.8 ms**. The Rust trie
+showed the same pattern. Background work caused substantial load
+variation during these diagnostic runs.
+[Write timestamps and paired controls](socket-timing-results.json)
+
+In two separate repeats, the client read a Linux receive timestamp
+with `recvmsg`. That timestamp was within **10 µs** of the server's
+successful write return in **99.7–99.8%** of joined Squid samples.
+The client took a median **0.95–1.91 ms** to return from its first read
+after the kernel timestamp, followed by another **0.21–0.24 ms**
+before its first-byte callback. These are medians of the corresponding
+intervals in the slowest sampled 1%, computed separately. The
+receive timestamp comes from the first successful read's ancillary
+data and can describe a later segment in that read. It therefore
+gives a lower bound on the time the first bytes waited for the reader.
+The largest measured latency opportunity under this load was after
+arrival at the client. [Joined receive samples and probe source](socket-timing-results.json)
+
+Both probes used the original mixed request plan with extra timestamp
+headers for sampled requests. Their latency measurements are separate
+from the scored comparisons. The instrumented server matched the
+283 response checks, 54 conditional checks, and slow-reader,
+pipelining, long-header, and graceful-shutdown checks.
+[Response and socket witnesses](socket-timing-results.json)
+
 ### Profile-guided file-region build
 
 LLVM's profile-guided optimizer placed the file-region server's hot
