@@ -97,6 +97,8 @@ func pair_tail (n: U32) -> (p: Pair): U32 =>
 func sum_arr_tail (n: U32) -> (arr: #[U32]) -> (acc: U32): U32 =>
   if n == 0:
     return acc
+  if arr.length < 4:
+    return acc
   let idx = n & 3
   return sum_arr_tail (n - 1) arr (acc + arr[idx])
 
@@ -259,9 +261,13 @@ func f32_bits (x: F32): U32 =>
 
 // 1. spark FMA: both relaxed_madd (a*b + c, c + a*b) and relaxed_nmadd (c - a*b) + NaN canonicalization
 io spark_fma (n: U32): #[U32] =>
+  if n > 0x3fffffff:
+    return #[]
   let a = @array.fill n 0.0
   let b = @array.fill n 0.0
   let c = @array.fill n 0.0
+  if a.length < n or b.length < n or c.length < n:
+    return #[]
   let zero = U32.to_f32 (n & 0)
   let inf = 1.0 / zero
   for i in 0 .. n:
@@ -272,9 +278,13 @@ io spark_fma (n: U32): #[U32] =>
   let r1 = spark #[a[i] * b[i] + c[i] | i <- 0 .. n]
   let r2 = spark #[c[i] - a[i] * b[i] | i <- 0 .. n]
   let out = @array.fill (n * 2) 0
+  if r1.length < n or r2.length < n or out.length < n:
+    return out
   for i in 0 .. n:
     out[i] := f32_bits r1[i]
-    out[n + i] := f32_bits r2[i]
+    let j = n + i
+    if j < out.length:
+      out[j] := f32_bits r2[i]
   return out
 
 // 2. matmul FMA across 4x8 (6B-1), 2x16 (5C), and 1x16 (4C)
@@ -285,20 +295,24 @@ io matmul_fma (packed: U32): #[U32] =>
   let a = @array.fill (rows * inner) 0.0
   let b = @array.fill (inner * cols) 0.0
   let c = @array.fill (rows * cols) 0.0
-  for i in 0 .. (rows * inner):
+  for i in 0 .. a.length:
     a[i] := U32.to_f32 ((i % 4) + 1) * 0.25
-  for i in 0 .. (inner * cols):
+  for i in 0 .. b.length:
     b[i] := U32.to_f32 ((i % 3) + 1) * 0.5
   for i in 0 .. rows:
     let ra = i * inner
     let rc = i * cols
-    for k in 0 .. inner:
-      let aik = a[ra + k]
-      let rb = k * cols
-      for j in 0 .. cols:
-        c[rc + j] := self + aik * b[rb + j]
-  let out = @array.fill (rows * cols) 0
-  for i in 0 .. (rows * cols):
+    if ra + inner <= a.length and rc + cols <= c.length:
+      for k in 0 .. inner:
+        let aik = a[ra + k]
+        let rb = k * cols
+        if rb + cols <= b.length:
+          for j in 0 .. cols:
+            c[rc + j] := self + aik * b[rb + j]
+  let out = @array.fill c.length 0
+  if out.length < c.length:
+    return out
+  for i in 0 .. c.length:
     out[i] := f32_bits c[i]
   return out
 

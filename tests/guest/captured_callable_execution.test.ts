@@ -165,8 +165,8 @@ io const memory = func () : Array U32 => return #[]
 Deno.test("single-reference named captures preserve static aliases and later curry stages", async () => {
   await compileAndRun(
     `
-const add = func (values: Array U32) => return func (bias: U32) => return func (index: U32) => return @u32.add values[index] bias
-const first = func (values: Array U32) => return func (index: U32) => return values[index]
+const add = func (values: Array U32) => return func (bias: U32) => return func (index: U32) => return if @u32.lt index (@array.length values) then @u32.add values[index] bias else 0
+const first = func (values: Array U32) => return func (index: U32) => return if @u32.lt index (@array.length values) then values[index] else 0
 const saved = first #[41, 8192]
 io const run = func (count: U32) => return do:
   let original = #[41, 8192]
@@ -175,7 +175,8 @@ io const run = func (count: U32) => return do:
   let changed = @array.set original 0 99
   let later = first changed
   let readers = #[saved, later]
-  let chosen = readers[@u32.rem count 2]
+  let chosen_index = @u32.rem count 2
+  let chosen = if @u32.lt chosen_index (@array.length readers) then readers[chosen_index] else saved
   let total = 0
   for index in 0..count:
     let reader = first (@array.fill 16 index)
@@ -210,19 +211,22 @@ Deno.test("named environment roles keep scalar bits distinct in both tiers and i
   const entry = `${directory}/main.sq`;
   try {
     await Deno.writeTextFile(entry, `
-const read = func (values: Array U32) => return func (index: U32) => return values[index]
+const read = func (values: Array U32) => return func (index: U32) => return if @u32.lt index (@array.length values) then values[index] else 0
 const scalar = func (value: U32) => return func (index: U32) => return @u32.add value index
 const offset = func (value: F32) => return func (other: F32) => return @f32.add value other
 const saved = read #[41, 8192]
 io const run = func (seed: U32) => return do:
   let choices = #[saved, read #[seed, 65536]]
-  let selected = choices[@u32.rem seed 2]
+  let idx = @u32.rem seed 2
+  let selected = if @u32.lt idx (@array.length choices) then choices[idx] else choices[0]
   let arithmetic = #[scalar 8192, scalar seed]
-  let calculate = arithmetic[@u32.rem seed 2]
+  let calculate = if @u32.lt idx (@array.length arithmetic) then arithmetic[idx] else arithmetic[0]
   break @u32.add (selected 0) (calculate 1)
 io const floating = func (values: Array F32) => return do:
-  let choices = #[offset values[0], offset 8192.0]
-  let selected = choices[@u32.rem (@array.length values) 2]
+  let first_value = if @u32.lt 0 (@array.length values) then values[0] else 0.0
+  let choices = #[offset first_value, offset 8192.0]
+  let idx = @u32.rem (@array.length values) 2
+  let selected = if @u32.lt idx (@array.length choices) then choices[idx] else choices[0]
   break selected 1.0
 `);
     {

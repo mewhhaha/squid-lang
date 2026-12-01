@@ -3,11 +3,13 @@
 type Body is data = $Body {position: (U32, U32), lanes: Array U32}
 type World is data = $World {bodies: Array Body}
 io update_snapshots (steps: U32): U32 =>
-  let world = $World {bodies: @array.generate 256 (func i => return $Body {position: (i, i + 1), lanes: #[i]})}
+  let bodies = @array.generate 256 (func i => return $Body {position: (i, i + 1), lanes: #[i]})
   let sum = 0
   for step in 0..steps:
-    let index = step % 256
-    world.bodies[index].lanes := #[step]
-    sum := self + world.bodies[index].lanes[0] + world.bodies[index].lanes[0]
-  return sum
+    let index = step % bodies.length
+    bodies[index].lanes := #[step]
+    let lanes = bodies[index].lanes
+    sum := self + lanes.at 0 + lanes.at 0
+  let world = $World {bodies}
+  return if world.bodies.length > 0 then sum else sum
 io memory (): Array U32 => #[]

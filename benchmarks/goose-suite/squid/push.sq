@@ -19,12 +19,12 @@ io bench (): #[U32] =>
     marks := self.push (i << 6)
 
   let total: I64 = 0i64
-  for i in 0 .. BENCH_N:
+  for i in 0 .. items.length:
     total := self + (items[i] & KEY_MASK).to_i64
 
   let mt: I64 = 0i64
   for i in 0 .. marks.length:
-    mt := self + (items[marks[i]] >> KEY_BITS).to_i64
+    mt := self + ((items.at marks[i]) >> KEY_BITS).to_i64
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self items.length

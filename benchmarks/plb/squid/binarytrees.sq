@@ -19,7 +19,7 @@ func build_tree (pool: own #[Node]) -> (d: U32): (#[Node], U32) =>
   return (p3, idx)
 
 func check_tree (pool: #[Node]) -> (idx: U32): U32 =>
-  let nd = pool[idx]
+  let nd = pool.at idx
   if nd.l == NONE:
     return 1
   return 1 + check_tree pool nd.l + check_tree pool nd.r
@@ -30,7 +30,7 @@ func tree_check (depth: U32): U32 =>
   return check_tree p root
 
 io bench (inp: #[U32]): #[U32] =>
-  let n = inp[0]
+  let n = inp.at 0
   let max_depth = if n < MIN_DEPTH + 2 then MIN_DEPTH + 2 else n
   let output = buf.new_buf ()
 

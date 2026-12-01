@@ -22,7 +22,7 @@ io const nested = func (count: U32) => return do:
   for i in 0..count:
     if i == 2049:
       break
-    store.left[i] := i + 1
+    store.left := self.replace i (i + 1)
   break store.left
 io const forever = func (count: U32) => return do:
   let values = @array.fill count 0
@@ -30,22 +30,30 @@ io const forever = func (count: U32) => return do:
   for ever:
     if i == count:
       break
-    values[i] := i + 1
+    if i < values.length:
+      values[i] := i + 1
     i := i + 1
   break values
 io const versions = func () => return do:
   let store = $Store { left: #[1, 2], right: #[1, 2] }
   for i in 0..2:
-    store.left[i] := 9
+    store.left := self.replace i 9
     if i == 0:
       break
-  store.left[1] := 8
-  break #[store.right[0], store.left[0], store.left[1]]
+  store.left := self.replace 1 8
+  let left = store.left
+  let right = store.right
+  if left.length >= 2 and right.length >= 1:
+    break #[right[0], left[0], left[1]]
+  break #[]
 io const extracted = func () => return do:
   let values = #[#[1], #[2]]
   let first = values[0].copy
-  values[0][0] := 9
-  break #[first[0], values[0][0]]
+  values[0] := self.replace 0 9
+  let inner = values[0]
+  if first.length > 0 and inner.length > 0:
+    break #[first[0], inner[0]]
+  break #[]
 io const after_break = func () => return do:
   let values = #[1, 2]
   let saved = values.copy
@@ -53,7 +61,9 @@ io const after_break = func () => return do:
     values[0] := 8
     break
   values[1] := 9
-  break #[saved[0], saved[1], values[0], values[1]]
+  if saved.length >= 2 and values.length >= 2:
+    break #[saved[0], saved[1], values[0], values[1]]
+  break #[]
 `,
     (guest) => {
       for (const name of ["checked", "nested", "forever"]) {
@@ -185,6 +195,8 @@ Deno.test("staged indexed construction freezes once and preserves owned updates 
   await compileAndRun(
     `
 const build = func (values: own Array U32): Array U32 => return do:
+  if values.length < 4096:
+    break values
   for i in 0..4096:
     values[i] := i + 1
   break values
@@ -195,8 +207,10 @@ const repeated = do:
   for i in 0..4096:
     values[i % 2] := self + 1
   break values
-io const answer = func () => return
-  #[source[0], constructed[0], constructed[4095], repeated[0], repeated[1]]
+io const answer = func () => return do:
+  if source.length > 0 and constructed.length >= 4096 and repeated.length >= 2:
+    break #[source[0], constructed[0], constructed[4095], repeated[0], repeated[1]]
+  break #[]
 `,
     (guest) => {
       assert.deepEqual(
@@ -225,7 +239,7 @@ io const answer = func (): U32 => return primitive[4095]
 Deno.test("staged nested builders and concatenation keep storage proportional to the result", async () => {
   await compileAndRun(
     `
-import * as array from "../../std/array"
+import * as array from "std/array"
 const chunks = @array.generate 2048 (func i => return {start: i * 2, count: 2})
 const payload = @array.generate 4096 (func i => return i / 2 + i % 2)
 const flattened = array.flatten chunks payload
@@ -235,10 +249,16 @@ const custom = do:
   let start = 0
   for chunk in chunks:
     for i in 0..2:
-      output[start + i] := payload[chunk.start + i]
+      let dst = start + i
+      let src = chunk.start + i
+      if dst < output.length and src < payload.length:
+        output[dst] := payload[src]
     start := start + 2
   break output
-io const answers = func () => return #[flattened[4095], joined[8191], custom[4095]]
+io const answers = func () => return do:
+  if flattened.length >= 4096 and joined.length >= 8192 and custom.length >= 4096:
+    break #[flattened[4095], joined[8191], custom[4095]]
+  break #[]
 `,
     (guest) => {
       assert.deepEqual(
@@ -246,5 +266,6 @@ io const answers = func () => return #[flattened[4095], joined[8191], custom[409
         new Uint32Array([2048, 2048, 2048]),
       );
     },
+    { stdRoot: new URL("../../std", import.meta.url).pathname },
   );
 });

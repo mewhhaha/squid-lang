@@ -9,14 +9,14 @@ import {
 Deno.test("generic value interfaces reject before constant bounds while explicit scalar entries trap at instantiation", async () => {
   for (
     const source of [
-      "io const answer = @array.get #[] 0\n",
+      "io const answer = #[].at 0\n",
       'io const answer = @panic "boom"\n',
-      'io const earlier: U32 = @panic "earlier"\nio const answer = @array.get #[] 0\n',
+      'io const earlier: U32 = @panic "earlier"\nio const answer = #[].at 0\n',
     ]
   ) await compileExpectedFailure(source, "entry_type");
   for (const type of ["U32", "F32"]) {
     await assert.rejects(
-      compileAndRun(`io const answer: ${type} = @array.get #[] 0\n`, () => {}),
+      compileAndRun(`io const answer: ${type} = #[].at 0\n`, () => {}),
       WebAssembly.RuntimeError,
     );
   }
@@ -55,7 +55,7 @@ const source =
   `const maker = func captured => return func (value: U32) => return @u32.add captured value
 io const selected = maker 21
 io const answer = if true then 42 else @panic "unreachable"
-io const typed: Unit -> U32 = func () => return @array.get #[] 0
+io const typed: Unit -> U32 = func () => return #[].at 0
 `;
 for (const asynchronous of [false, true]) {
   Deno.test(`interface preflight preserves staged closures and runtime traps (${asynchronous ? "JSPI" : "sync"})`, async () => {

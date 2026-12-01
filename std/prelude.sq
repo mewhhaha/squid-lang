@@ -281,10 +281,17 @@ func Array.length (values: #[a]): U32 => @array.length values
 func View.length (values: &[a]): U32 => @storage.length values
 func Array.at (values: #[a]) -> (index: U32) => @array.get values index
 func View.at (values: &[a]) -> (index: U32) => @storage.read values index
+func Array.replace (values: own #[a]) -> (index: U32) -> (value: a): #[a] =>
+  values[index] := value
+  return values
 func Array.is_empty (values: #[a]): Bool => Array.length values == 0
 func Array.get (values: #[a]) -> (index: U32): Maybe a =>
   if index < Array.length values:
     return $Some (@array.get values index)
+  return $Nothing
+func View.get (values: &[a]) -> (index: U32): Maybe a =>
+  if index < View.length values:
+    return $Some (@storage.read values index)
   return $Nothing
 func Array.set (values: #[a]) -> (index: U32) -> (value: a): Maybe #[a] =>
   if index < Array.length values:
@@ -320,7 +327,7 @@ private func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor
   for ever:
     let $Some (item, rest) = next current else:
       break
-    @storage.push out item
+    out := @storage.push self item
     current := rest
   return out
 
@@ -359,8 +366,7 @@ func Array.extend_view (values: own #[a]) -> (more: &[a]): #[a] =>
 func Array.push (values: own #[a]) -> (value: a): #[a] =>
   return @storage.push values value
 func Array.truncate (values: own #[a]) -> (count: U32): #[a] =>
-  @storage.truncate values count
-  return values
+  return @storage.truncate values count
 func Array.pop (values: own #[a]): (#[a], a) =>
   let value = @storage.pop values
   return (values, value)

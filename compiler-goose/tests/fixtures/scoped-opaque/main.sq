@@ -6,14 +6,16 @@ type Delivery kind is data = $Delivery {target: token.Handle kind, amount: U32}
 
 const select = func (flag: Bool) -> local => return if flag then $Some local else $Nothing
 const word_handle = func (packet: View U32) => return
-  token.make ($WordKind packet[0]) packet[1] packet[2] packet[3] packet[4]
+  if @u32.lt 4 (@storage.length packet) then token.make ($WordKind packet[0]) packet[1] packet[2] packet[3] packet[4] else @panic "bad packet"
 
 io const roundtrip = func (packet: Array U32) : Array U32 => return do:
   let input = &packet[0..@array.length packet]
   if (if @u32.eq (@storage.length input) 5 then false else true):
     return #[0, 0, 0, 0]
-  let local = $Delivery {target: word_handle input, amount: packet[0]}
-  let $Some selected = select (if @u32.eq input[0] 0 then false else true) local else:
+  let amount = if @u32.lt 0 (@array.length packet) then packet[0] else 0
+  let flag_word = if @u32.lt 0 (@storage.length input) then input[0] else 0
+  let local = $Delivery {target: word_handle input, amount: amount}
+  let $Some selected = select (if @u32.eq flag_word 0 then false else true) local else:
     return #[0, 0, 0, 0]
   return token.words selected.target
 
@@ -40,4 +42,5 @@ io const owned = func (value: U32) : U32 => return do:
   let wrapped = token.wrap original
   let $Some kept = select true wrapped else:
     return 0
-  return (token.unwrap kept)[0]
+  let unwrapped = token.unwrap kept
+  return if @u32.lt 0 (@array.length unwrapped) then unwrapped[0] else 0

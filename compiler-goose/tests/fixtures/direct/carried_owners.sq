@@ -1,19 +1,36 @@
 io plain (n: U32): U32 => return do:
   let xs = #[0, 0, 0]
   for i in 0..3:
-    xs := @array.set self i (i + n)
+    xs := do:
+      let cur = self
+      if i < cur.length:
+        break @array.set cur i (i + n)
+      break cur
   let ys = #[7, 7, 7, 7]
-  break xs[0] + xs[1] + xs[2] + ys[0]
+  if 2 < xs.length:
+    break xs[0] + xs[1] + xs[2] + ys[0]
+  break 0
 io callbacks (n: U32): U32 => return do:
   let fs = @array.fill 3 (func () => return 0)
   for index in 0..3:
-    fs := @array.set self index (func () => return index + n)
-  break (@array.get fs 0) () * 100 + (@array.get fs 1) () * 10 + (@array.get fs 2) ()
+    fs := do:
+      let cur = self
+      if index < cur.length:
+        break @array.set cur index (func () => return index + n)
+      break cur
+  if 2 < fs.length:
+    break (@array.get fs 0) () * 100 + (@array.get fs 1) () * 10 + (@array.get fs 2) ()
+  break 0
 func put (rows: own Array (Array U32)) -> (n: U32): Array (Array U32) => return do:
-  rows[0] := #[n, n + 1]
+  if 0 < rows.length:
+    rows[0] := #[n, n + 1]
   return rows
 io stored (n: U32): U32 => return do:
   let rows = #[#[0, 0]]
   rows := put rows n
   let filler = #[9, 9, 9]
-  break rows[0][0] + rows[0][1] + filler[0]
+  if 0 < rows.length:
+    let row = rows[0]
+    if 1 < row.length:
+      break row[0] + row[1] + filler[0]
+  break 0

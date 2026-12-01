@@ -105,7 +105,7 @@ func append_delta (result: own #[U8]) -> (input: #[U8]) -> (base: Base) -> (delt
       let start = base.start + pos
       if base.in_result:
         // The source is in the already written portion of this owner.
-        @storage.extend result (&result[start..start + length])
+        result := @storage.extend self (&result[start..start + length])
       else:
         result := Array.extend_view self (&input[start..start + length])
       written := self + length

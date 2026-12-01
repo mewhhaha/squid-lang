@@ -80,14 +80,16 @@ let semicolon: Tag = 75;
 let kw_spark: Tag = 76;
 let char_literal: Tag = 77;
 let byte_string: Tag = 78;
+let kw_par_spark: Tag = 79;
+let kw_par_reduce: Tag = 80;
 
 struct Token { tag: Tag, start: u32, end: u32 }
 fn text(value: Token, source: const u8[:]) -> const u8[:] { return source[value.start..value.end]; }
 fn keyword(value: const u8[:]) -> Tag {
-    // Every keyword is two to eight lowercase letters. Dispatching on the
-    // first letter eliminates almost all comparisons on identifiers.
+    // Every keyword is two to ten lowercase letters/underscores. Dispatching on
+    // the first letter eliminates almost all comparisons on identifiers.
     let len = value.len;
-    if len < 2 || len > 8 { return identifier; }
+    if len < 2 || len > 10 { return identifier; }
     match value[0] {
         'a' => {
             if value == "as" { return kw_as; }
@@ -124,6 +126,10 @@ fn keyword(value: const u8[:]) -> Tag {
         'o' => {
             if value == "or" { return kw_or; }
             if value == "of" { return kw_of; }
+        },
+        'p' => {
+            if value == "par_spark" { return kw_par_spark; }
+            if value == "par_reduce" { return kw_par_reduce; }
         },
         'r' => { if value == "return" { return kw_return; } },
         's' => { if value == "spark" { return kw_spark; } },

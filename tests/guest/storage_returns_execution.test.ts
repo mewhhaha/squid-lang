@@ -6,13 +6,13 @@ const source = `
 type Event is data = $Down U32 | $Move {x: F32, y: F32} | $None
 const require = func (ok: Bool) => return if ok then () else @panic "invalid"
 const decode = func (input: Array F32) => return func (start: U32) => return do:
-  let tag = @f32.to_u32 input[start]
+  let tag = @f32.to_u32 (input.at start)
   return case tag of
     1 => do:
-      use require (@f32.eq input[start + 1] 0.0)
+      use require (@f32.eq (input.at (start + 1)) 0.0)
       return $Down 7
     2 => do:
-      use require (@f32.eq input[start + 1] 0.0)
+      use require (@f32.eq (input.at (start + 1)) 0.0)
       return $Move {x: 2.0, y: 3.0}
     _ => @panic "invalid"
 io const answer = func (tag: U32) => return do:

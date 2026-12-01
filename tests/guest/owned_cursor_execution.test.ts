@@ -12,14 +12,26 @@ io const lexical = func (seed: U32) => return do:
     let pressure = @array.fill 8192 index
     if pressure[8191] != index:
       @panic "lexical pressure"
-  break #[saved.values[saved.index % 16], cursor.values[cursor.index % 16]]
+  let sv = saved.values
+  let cv = cursor.values
+  let si = saved.index % 16
+  let ci = cursor.index % 16
+  if si < sv.length and ci < cv.length:
+    break #[sv[si], cv[ci]]
+  break #[]
 io const suspend = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
   let cursor = do:
     break { values: #[41, 42], index: 1 }
   let saved = cursor
   use next <- host cursor.values
   cursor := { values: next, index: 0 }
-  break #[saved.values[saved.index], cursor.values[cursor.index]]
+  let sv = saved.values
+  let cv = cursor.values
+  let si = saved.index
+  let ci = cursor.index
+  if si < sv.length and ci < cv.length:
+    break #[sv[si], cv[ci]]
+  break #[]
 `;
 
 Deno.test("owned cursor fields preserve nested-scope snapshots suspension rejection and recovery", async () => {

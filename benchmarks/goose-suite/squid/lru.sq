@@ -1,106 +1,97 @@
 // Exact LRU over the trace's dense key domain. Each key has a stable slot.
 import * as rng from "./rng"
+import * as index from "std/index"
+import * as ring from "std/ring"
 
 const BENCH_N: U32 = 8000000 // BENCH_N
-
-func next_pow2 (v: U32): U32 =>
-  let p: U32 = 16
-  for ever:
-    if p >= v:
-      break
-    p := self << 1
-  return p
 
 io bench (): #[U32] =>
   let capacity = BENCH_N / 8
   let keys = capacity * 2
   let key_space = keys.to_u64
-  let nslots = next_pow2 keys
+  let slot_pow = ring.pow2 (if keys < 16 then 16 else keys)
+  let log_capacity = ring.cap slot_pow
 
   // The low word is the full counter. The high word is a one-based ring
   // position, leaving zero as the empty slot even when the count is zero.
-  let state: #[U64] = Array.with_capacity 16
-  state := self.reserve keys
-  let zero_slots = @array.fill 1024 0u64
-  for _ in 0 .. (keys / 1024):
-    state := self.extend zero_slots
-  state := self.extend_view zero_slots[0 .. (keys % 1024)]
-
-  let log_capacity = nslots
-  let history: #[U32] = Array.with_capacity 16
-  history := self.reserve log_capacity
-  let chunk = min log_capacity 2048
-  let empty_history = @array.fill chunk 0
-  for _ in 0 .. (log_capacity / chunk):
-    history := self.extend empty_history
+  let state_buf: #[U64] = @array.fill keys 0u64
+  if log_capacity == 0 or state_buf.length == 0:
+    @panic "invalid lru capacity"
   let mask = log_capacity - 1
-  let read: U32 = 0
-  let write: U32 = 0
-  let count: U32 = 0
-  let hits: U32 = 0
-  let misses: U32 = 0
-  let removes: U32 = 0
-  let r: U64 = 12345u64
 
-  for _ in 0 .. BENCH_N:
-    r := rng.xs_next self
-    let a = r % key_space
-    let key = ((a * a) / key_space).to_u32
-    let slot = state[key]
-    if ((r >> 40u64) & 15u64) == 0u64:
-      if slot != 0u64:
-        state[key] := 0u64
-        count := self - 1
-        removes := self + 1
-    else:
-      // Rewrite each live stamp before reusing its ring position. Relative
-      // cursors and the physical mask also allow the U32 cursors to wrap.
-      if write - read == log_capacity:
-        let next_write = read
-        for offset in 0 .. log_capacity:
-          let at = (read + offset) & mask
-          let live_key = history[at]
-          let live_slot = state[live_key]
-          if (live_slot >> 32u64).to_u32 == at + 1:
-            let dest = next_write & mask
-            history[dest] := live_key
-            state[live_key] := live_slot.to_u32.to_u64 | ((dest + 1).to_u64 << 32u64)
-            next_write := self + 1
-        write := next_write
-      let value: U32 = 0
-      if slot != 0u64:
-        value := slot.to_u32 + 1
-        hits := self + 1
+  let (hits, misses, removes, count, walk, vals) = @storage.with_indices state_buf (func (own state) => return do:
+    let empty_key = @storage.index state 0
+    let history = @array.fill log_capacity empty_key
+    let read: U32 = 0
+    let write: U32 = 0
+    let count: U32 = 0
+    let hits: U32 = 0
+    let misses: U32 = 0
+    let removes: U32 = 0
+    let r: U64 = 12345u64
+
+    for _ in 0 .. BENCH_N:
+      r := rng.xs_next self
+      let a = r % key_space
+      let key_raw = ((a * a) / key_space).to_u32
+      let key = @storage.index state key_raw
+      let slot = state[key]
+      if ((r >> 40u64) & 15u64) == 0u64:
+        if slot != 0u64:
+          state[key] := 0u64
+          count := self - 1
+          removes := self + 1
       else:
-        value := key % 1000
-        misses := self + 1
-        if count == capacity:
-          for ever:
-            let at = read & mask
-            let expired = history[at]
-            read := self + 1
-            if (state[expired] >> 32u64).to_u32 == at + 1:
-              state[expired] := 0u64
-              break
+        // Rewrite each live stamp before reusing its ring position. Relative
+        // cursors and the physical mask also allow the U32 cursors to wrap.
+        if write - read == log_capacity:
+          let next_write = read
+          for offset in 0 .. log_capacity:
+            let at = (read + offset) & mask
+            let live_key = history[at]
+            let live_slot = state[live_key]
+            if (live_slot >> 32u64).to_u32 == at + 1:
+              let dest = next_write & mask
+              history[dest] := live_key
+              state[live_key] := live_slot.to_u32.to_u64 | ((dest + 1).to_u64 << 32u64)
+              next_write := self + 1
+          write := next_write
+        let value: U32 = 0
+        if slot != 0u64:
+          value := slot.to_u32 + 1
+          hits := self + 1
         else:
-          count := self + 1
-      let pos = write & mask
-      history[pos] := key
-      state[key] := value.to_u64 | ((pos + 1).to_u64 << 32u64)
-      write := self + 1
+          value := key_raw % 1000
+          misses := self + 1
+          if count == capacity:
+            for ever:
+              let at = read & mask
+              let expired = history[at]
+              read := self + 1
+              if (state[expired] >> 32u64).to_u32 == at + 1:
+                state[expired] := 0u64
+                break
+          else:
+            count := self + 1
+        let pos = write & mask
+        history[pos] := key
+        state[key] := value.to_u64 | ((pos + 1).to_u64 << 32u64)
+        write := self + 1
 
-  let walk: U64 = 0u64
-  let vals: I64 = 0i64
-  for ever:
-    if write == read:
-      break
-    write := self - 1
-    let at = write & mask
-    let key = history[at]
-    let slot = state[key]
-    if (slot >> 32u64).to_u32 == at + 1:
-      walk := self * 31u64 + key.to_u64
-      vals := self + slot.to_u32.to_i64
+    let walk: U64 = 0u64
+    let vals: I64 = 0i64
+    for ever:
+      if write == read:
+        break
+      write := self - 1
+      let at = write & mask
+      let key = history[at]
+      let slot = state[key]
+      if (slot >> 32u64).to_u32 == at + 1:
+        walk := self * 31u64 + (index.to_u32 key).to_u64
+        vals := self + slot.to_u32.to_i64
+    break (hits, misses, removes, count, walk, vals)
+  )
 
   let out: #[U32] = #[]
   out := rng.emit_u32 self hits

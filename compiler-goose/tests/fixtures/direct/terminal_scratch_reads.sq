@@ -2,24 +2,34 @@ type World = { rows: Array U32, a: Array U32, b: Array U32, c: Array U32, d: Arr
 func make (): World => return { rows: #[0, 0, 0], a: #[1], b: #[2], c: #[3], d: #[4], e: #[5], f: #[6], g: #[7] }
 func step (world: own World) -> (width: U32) -> (seed: U32): World => return do:
   let scratch = @array.generate width (func (i: U32) => return seed + i)
-  world.rows := #[seed, scratch[0], scratch[width - 1]]
+  let last = width - 1
+  if 0 < scratch.length:
+    if last < scratch.length:
+      world.rows := #[seed, scratch[0], scratch[last]]
   return world
 func reuse (world: own World) -> (width: U32) -> (seed: U32): World => return do:
   let scratch = @array.generate width (func (i: U32) => return seed + i)
-  world.rows[0] := seed
-  world.rows[1] := scratch[0]
-  world.rows[2] := scratch[width - 1]
+  let last = width - 1
+  world.rows := do:
+    let rows = self
+    if 2 < rows.length:
+      if 0 < scratch.length:
+        if last < scratch.length:
+          rows[0] := seed
+          rows[1] := scratch[0]
+          rows[2] := scratch[last]
+    break rows
   return world
 io fresh (width: U32): U32 => return do:
   let world = make ()
   for tick in 0 .. 150:
     world := step world width tick
-  return world.rows[0] + world.rows[1] + world.rows[2] + world.g[0]
+  return world.rows.at 0 + world.rows.at 1 + world.rows.at 2 + world.g.at 0
 io in_place (width: U32): U32 => return do:
   let world = make ()
   for tick in 0 .. 150:
     world := reuse world width tick
-  return world.rows[0] + world.rows[1] + world.rows[2] + world.g[0]
+  return world.rows.at 0 + world.rows.at 1 + world.rows.at 2 + world.g.at 0
 io nested (width: U32): U32 => return do:
   let world = make ()
   for outer in 0 .. 30:
@@ -27,40 +37,51 @@ io nested (width: U32): U32 => return do:
       world := step world width (outer * 5 + inner)
       if inner % 2 == 0:
         continue
-  return world.rows[0] + world.rows[1] + world.rows[2] + world.g[0]
+  return world.rows.at 0 + world.rows.at 1 + world.rows.at 2 + world.g.at 0
 io future_read (width: U32): U32 => return do:
   let scratch = @array.generate width (func (i: U32) => return 9 + i)
-  let copied = #[scratch[0], scratch[width - 1]]
-  return scratch[1] + copied[0] + copied[1]
+  let last = width - 1
+  let copied = if 0 < scratch.length then (if last < scratch.length then #[scratch[0], scratch[last]] else #[]) else #[]
+  return scratch.at 1 + copied.at 0 + copied.at 1
 io later_capture (width: U32): U32 => return do:
   let scratch = @array.generate width (func (i: U32) => return 9 + i)
-  let copied = #[scratch[0], scratch[width - 1]]
-  let read = func (i: U32) => return scratch[i]
-  return read 1 + copied[0] + copied[1]
+  let last = width - 1
+  let copied = if 0 < scratch.length then (if last < scratch.length then #[scratch[0], scratch[last]] else #[]) else #[]
+  let read = func (i: U32) => return scratch.at i
+  return read 1 + copied.at 0 + copied.at 1
 io mapper_publication (width: U32): U32 => return do:
   let destination: Array (Array U32) = #[]
   let scratch = @array.generate width (func (i: U32) => return i + 9)
-  @storage.push destination #[42]
-  let copied = #[scratch[0], scratch[width - 1]]
-  return destination[0][0] + copied[0] + copied[1]
+  destination := @storage.push self #[42]
+  let last = width - 1
+  let copied = if 0 < scratch.length then (if last < scratch.length then #[scratch[0], scratch[last]] else #[]) else #[]
+  return (destination.at 0).at 0 + copied.at 0 + copied.at 1
 io mapper_trap (width: U32): Array U32 => return do:
   let scratch = @array.generate width (func (i: U32) => return 4 / (width - 1) + i)
-  return #[scratch[0], scratch[width - 1]]
+  return #[scratch.at 0, scratch.at (width - 1)]
 func filled_pair (width: U32) -> (seed: U32): Array U32 => return do:
   let scratch: Array U32 = @array.fill width seed
-  return #[scratch[0], scratch[width - 1]]
+  let last = width - 1
+  if 0 < scratch.length:
+    if last < scratch.length:
+      return #[scratch[0], scratch[last]]
+  return #[]
 io nested_fill (width: U32): U32 => return do:
   let sum = 0
   for tick in 0 .. 150:
     if tick % 2 == 0:
       continue
     let rows = filled_pair width tick
-    sum := sum + rows[0] + rows[1]
+    sum := sum + rows.at 0 + rows.at 1
   return sum
 io alias_result (width: U32): U32 => return do:
   let world = make ()
   for tick in 0 .. 150:
     world := step world width tick
-  world.rows[2] := world.rows[2] + 5
+  world.rows := do:
+    let rows = self
+    if 2 < rows.length:
+      rows[2] := rows[2] + 5
+    break rows
   world.a := world.rows.copy
-  return world.rows[2] + world.a[2] + world.g[0]
+  return world.rows.at 2 + world.a.at 2 + world.g.at 0

@@ -476,6 +476,8 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
             let sinfo = m.sparkInfo(id);
             return bindingCapturedInBody(m, sinfo.source, binding, left) ||
                 bindingCapturedInBody(m, sinfo.end, binding, left) ||
+                bindingCapturedInBody(m, sinfo.init, binding, left) ||
+                bindingCapturedInBody(m, sinfo.combine, binding, left) ||
                 bindingCapturedInBody(m, sinfo.body, binding, left);
         },
         _ => { return true; },
@@ -483,7 +485,7 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
 }
 
 recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool) -> Val, bool, Error {
-    if f.inline_depth >= 4 || f.evidence_context != 0 {
+    if f.inline_depth >= 12 || f.evidence_context != 0 {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     if g.s.instances[f.instance_id].key.kind == squid_direct_emit::InstanceKind.partial {
@@ -525,13 +527,13 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
         let unwrapped = forwardingRoot(lm, final_body);
         if lm.node(unwrapped).tag == squid_check_core::Tag.closure {
-            if peeled != (eval_args.len as i64) || f.inline_depth >= 3 {
+            if peeled != (eval_args.len as i64) || f.inline_depth >= 10 {
                 return neverVal(), false, squid_direct_types::Error.none;
             }
             is_partial_closure = true;
         } else {
             var budget: i64 = 192;
-            if !canInlineBody(g, lm, final_body, BindingRef { 0, 0 }, budget) {
+            if !canInlineBody(g, lm, final_body, BindingRef { 0, 0 }, budget, true) {
                 return neverVal(), false, squid_direct_types::Error.none;
             }
         }
@@ -2138,6 +2140,10 @@ recursive fn usesTypeIn(g: Generator&, f: Fn&, id: u32, binding: u32, site: u32,
             if e1 != squid_direct_types::Error.none { return e1; }
             let e2 = usesTypeIn(g, f, info.end, binding, site, chosen, has_chosen, saw_open, depth + 1);
             if e2 != squid_direct_types::Error.none { return e2; }
+            let e3 = usesTypeIn(g, f, info.init, binding, site, chosen, has_chosen, saw_open, depth + 1);
+            if e3 != squid_direct_types::Error.none { return e3; }
+            let e4 = usesTypeIn(g, f, info.combine, binding, site, chosen, has_chosen, saw_open, depth + 1);
+            if e4 != squid_direct_types::Error.none { return e4; }
             return usesTypeIn(g, f, info.body, binding, site, chosen, has_chosen, saw_open, depth + 1);
         },
         flat_op => {
@@ -2303,6 +2309,8 @@ recursive fn nodeReadsBinding(m: const Module&, id: u32, binding: u32, depth: i6
             let sinfo = m.sparkInfo(id);
             return nodeReadsBinding(m, sinfo.source, binding, depth + 1) ||
                 nodeReadsBinding(m, sinfo.end, binding, depth + 1) ||
+                nodeReadsBinding(m, sinfo.init, binding, depth + 1) ||
+                nodeReadsBinding(m, sinfo.combine, binding, depth + 1) ||
                 nodeReadsBinding(m, sinfo.body, binding, depth + 1);
         },
         _ => { return true; },
@@ -2574,7 +2582,10 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             var cbud: i64 = 64;
             if bodyContainsCall(tm, body.root, cbud) { skip_inline_for_tco = true; }
         }
-        if !self_tco_target && !is_scc_peer && f.forward_depth < 8 && evidence_context == 0 {
+        let inline_hint = tm.binding(target.binding).capability_parameters.inline_hint;
+        let is_force_inline = inline_hint == squid_parse_ast::compiler_hint_inline;
+        let is_cold = inline_hint == squid_parse_ast::compiler_hint_cold;
+        if !is_cold && !self_tco_target && !is_scc_peer && f.forward_depth < 8 && evidence_context == 0 {
             f.forward_depth += 1;
             let forwarded, was_forwarded, error = forward(g, f, tm, body, direct, callee, after, id, elide_nan);
             f.forward_depth -= 1;
@@ -2583,8 +2594,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             value = forwarded;
             has_value = was_forwarded;
         }
-        if !has_value && !skip_inline_for_tco && f.inline_depth < 3 && evidence_context == 0 {
-            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan);
+        let max_inline_depth: u32 = if is_force_inline { 12 } else { 3 };
+        if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth && evidence_context == 0 {
+            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, is_force_inline);
             if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
             if was_inlined {
                 g.recordInlined(target.unit, target.binding);
@@ -2595,15 +2607,25 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         if !has_value {
             let m .= g.units[f.unit - 1];
             var spec_id: u32 = 0;
-            if !body.exported && evidence_context == 0 && f.call_spec_depth < 3 &&
+            if !body.exported && evidence_context == 0 &&
                 !g.s.instances[f.instance_id].inferring &&
-                (f.known_closures_len > 0 || f.const_u32_len > 0) {
-                var call_spec = squid_direct_emit::CallSpec { len: 0, depth: f.call_spec_depth + 1 };
+                (g.module.has_host_ro || (f.call_spec_depth < 3 && (f.known_closures_len > 0 || f.const_u32_len > 0))) {
+                var call_spec = squid_direct_emit::CallSpec { len: 0, depth: f.call_spec_depth };
                 var constants: ConstU32[4] = [ConstU32 {}; 4];
                 var small_range = false;
+                let allow_cc = f.call_spec_depth < 3 && (f.known_closures_len > 0 || f.const_u32_len > 0);
                 for at in 0..(direct.len as i64) {
                     if at >= 32 { break; }
                     let arg_v = g.s.vals[direct.start + at];
+                    if g.module.has_host_ro && tagOf(g, arg_v.ty) == squid_direct_types::Tag.view {
+                        let vm = viewMemKind(g, f, arg_v);
+                        if vm == 1 {
+                            call_spec.host_ro_mask |= (1 as u32) << (at as u32);
+                        } else if vm == 0 {
+                            call_spec.guest_view_mask |= (1 as u32) << (at as u32);
+                        }
+                    }
+                    if !allow_cc { continue; }
                     if arg_v.ty == squid_direct_types::u32_ && call_spec.constants_len < 4 {
                         let fact, known = constU32(f, w(g, arg_v, 0), true);
                         if known && fact.value <= 32 {
@@ -2658,6 +2680,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 }
                 if !small_range { call_spec.constants_len = 0; }
                 if call_spec.len > 0 || call_spec.constants_len > 0 {
+                    call_spec.depth = f.call_spec_depth + 1;
+                }
+                if call_spec.len > 0 || call_spec.constants_len > 0 || call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
                     if g.s.parallel_readonly {
                         g.s.parallel_aborted = true;
                         return neverVal(), squid_direct_types::Error.unsupported;
@@ -3034,7 +3059,7 @@ fn restType(g: Generator&, f: const Fn&, ty: Ty, count: i64, id: u32) -> Ty, Err
 // loop-free, closure-free, non-allocating Core bodies so caller CheckedArray/
 // CheckedView descriptors remain live across the call and Cranelift can fold
 // constant arguments and match dispatch.
-recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32, target: BindingRef, budget: i64&, margin: i64&) -> bool {
+recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32, target: BindingRef, budget: i64&, margin: i64&, allow_closures: bool = false) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
@@ -3103,7 +3128,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
         storage => {
             let op_kind, ok = squid_check_storage_ops::opFromCode(n.c);
             if ok != squid_error::Error.none { return false; }
-            if op_kind != squid_check_storage_ops::Op.length && op_kind != squid_check_storage_ops::Op.read && op_kind != squid_check_storage_ops::Op.push && op_kind != squid_check_storage_ops::Op.pop && op_kind != squid_check_storage_ops::Op.push_front && op_kind != squid_check_storage_ops::Op.pop_front && op_kind != squid_check_storage_ops::Op.insert && op_kind != squid_check_storage_ops::Op.remove && op_kind != squid_check_storage_ops::Op.truncate && op_kind != squid_check_storage_ops::Op.with_capacity && op_kind != squid_check_storage_ops::Op.reserve && op_kind != squid_check_storage_ops::Op.extend && op_kind != squid_check_storage_ops::Op.view { return false; }
+            if op_kind != squid_check_storage_ops::Op.length && op_kind != squid_check_storage_ops::Op.read && op_kind != squid_check_storage_ops::Op.push && op_kind != squid_check_storage_ops::Op.pop && op_kind != squid_check_storage_ops::Op.push_front && op_kind != squid_check_storage_ops::Op.pop_front && op_kind != squid_check_storage_ops::Op.insert && op_kind != squid_check_storage_ops::Op.remove && op_kind != squid_check_storage_ops::Op.truncate && op_kind != squid_check_storage_ops::Op.with_capacity && op_kind != squid_check_storage_ops::Op.reserve && op_kind != squid_check_storage_ops::Op.extend && op_kind != squid_check_storage_ops::Op.view && op_kind != squid_check_storage_ops::Op.index && op_kind != squid_check_storage_ops::Op.index_value { return false; }
             for child in tm.children(id) {
                 if !canInlineBodyMargin(g, tm, child, target, budget, margin) { return false; }
             }
@@ -3152,18 +3177,28 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             let sinfo = tm.sparkInfo(id);
             return canInlineBodyMargin(g, tm, sinfo.source, target, budget, margin) &&
                 canInlineBodyMargin(g, tm, sinfo.end, target, budget, margin) &&
+                canInlineBodyMargin(g, tm, sinfo.init, target, budget, margin) &&
+                canInlineBodyMargin(g, tm, sinfo.combine, target, budget, margin) &&
                 canInlineBodyMargin(g, tm, sinfo.body, target, budget, margin);
+        },
+        closure => {
+            if !allow_closures || budget < 8 { return false; }
+            let cinfo = tm.closure(id);
+            return canInlineBodyMargin(g, tm, cinfo.body, target, budget, margin, allow_closures);
         },
         _ => { return false; },
     }
 }
-fn canInlineBody(g: const Generator&, tm: const Module&, id: u32, target: BindingRef, budget: i64&) -> bool {
+fn canInlineBody(g: const Generator&, tm: const Module&, id: u32, target: BindingRef, budget: i64&, allow_closures: bool = false) -> bool {
     var margin: i64 = budget;
-    return canInlineBodyMargin(g, tm, id, target, budget, margin);
+    return canInlineBodyMargin(g, tm, id, target, budget, margin, allow_closures);
 }
 
 fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32) -> bool {
     let uid = (target.unit - 1) as i64;
+    if g.units[uid].binding(target.binding).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold {
+        return false;
+    }
     while g.s.inline_ok_base.len < g.units.len { g.s.inline_ok_base.push(0xffffffff); }
     var base = g.s.inline_ok_base[uid];
     if base == 0xffffffff {
@@ -3178,13 +3213,13 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32) -> bool
         let tm .= g.units[uid];
         let body .= tm.body(target.binding);
         if body && body.is_function && !body.exported {
-            var b168: i64 = 168;
-            var margin: i64 = 168;
-            if canInlineBodyMargin(g, tm, body.root, target, b168, margin) {
+            var b240: i64 = 240;
+            var margin: i64 = 240;
+            if canInlineBodyMargin(g, tm, body.root, target, b240, margin) {
                 mask |= 1;
-                let slack = min(b168, margin);
+                let slack = min(b240, margin);
                 if slack >= 16 { mask |= 2; }
-                if slack >= 136 { mask |= 4; }
+                if slack >= 208 { mask |= 4; }
             }
         }
         g.s.inline_ok_vals[slot] = mask;
@@ -3195,21 +3230,32 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32) -> bool
     return (mask & bit) != 0;
 }
 
-recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false) -> Val, bool, Error {
+recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false) -> Val, bool, Error {
     if g.s.instances[f.instance_id].key.kind == squid_direct_emit::InstanceKind.partial {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     if tagOf(g, after) == squid_direct_types::Tag.never {
         return neverVal(), false, squid_direct_types::Error.none;
     }
+    if f.inlining_targets_len >= 12 {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    for it in 0..f.inlining_targets_len {
+        if f.inlining_targets[it] == target {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+    }
+    if g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
     let fn_ret = tagOf(g, after) == squid_direct_types::Tag.function;
-    if fn_ret && !canInlineTarget(g, target, 2) {
+    if !force_inline && fn_ret && !canInlineTarget(g, target, 2) {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     if !g.types.concrete(callee, 0) || !g.types.concrete(after, 0) {
         return neverVal(), false, squid_direct_types::Error.none;
     }
-    if !canInlineTarget(g, target, f.inline_depth) {
+    if !force_inline && !canInlineTarget(g, target, f.inline_depth) {
         // Pillar 3: Aggregate call-traffic inlining cost model. A non-recursive,
         // call-free, loop-free leaf function passing wide flat aggregates (e.g.
         // 12-field F32 transforms) pays heavy call-boundary spilling/moves, so
@@ -3243,7 +3289,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     if berr != squid_direct_types::Error.none {
         return neverVal(), false, squid_direct_types::Error.none;
     }
-    if boxed_ret && !canInlineTarget(g, target, 2) {
+    if !force_inline && boxed_ret && !canInlineTarget(g, target, 2) {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     var body_root: u32 = 0;
@@ -3254,7 +3300,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     {
         let tm .= g.units[target.unit - 1];
         let body .= tm.body(target.binding);
-        if !body || !body.is_function || body.exported { return neverVal(), false, squid_direct_types::Error.none; }
+        if !body || !body.is_function || (!force_inline && body.exported) { return neverVal(), false, squid_direct_types::Error.none; }
         body_root = body.root;
         g.types.match_(tm, tm.binding(body.binding).ty, callee, env);
         obligations = body.scheme.obligations;
@@ -3439,6 +3485,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.peel_force_leaf = false;
     f.tag_peel_active = false;
     f.tag_peel_in_progress = false;
+    f.inlining_targets[f.inlining_targets_len] = target;
+    f.inlining_targets_len += 1;
     f.inline_depth += 1;
 
     var own_param_mask: u32 = 0;
@@ -3497,6 +3545,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
 
     s.labels.resize(labels_mark);
     f.inline_depth -= 1;
+    f.inlining_targets_len -= 1;
     f.unit = saved_unit;
     f.env = saved_env;
     f.bindings = saved_bindings;
@@ -3791,20 +3840,14 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const squid
                 let is_f64x2 = operation == squid_backend_collection_ops::Op.simd_load_f64x2 || operation == squid_backend_collection_ops::Op.simd_store_f64x2;
                 var lane_count: u32 = 4;
                 if is_u8x16 { lane_count = 16; } else if is_f64x2 { lane_count = 2; }
+                if operation == squid_backend_collection_ops::Op.simd_load ||
+                    operation == squid_backend_collection_ops::Op.simd_load_u8x16 ||
+                    operation == squid_backend_collection_ops::Op.simd_load_f64x2 {
+                    let value, error = emitSimdLoadOp(g, f, operation, container, index, element, step, id, 0, lane_count);
+                    return value, true, error;
+                }
                 let address, error = simdAddress(g, f, container, index, step, id, 0, lane_count);
                 if error != squid_direct_types::Error.none { return neverVal(), true, error; }
-                if operation == squid_backend_collection_ops::Op.simd_load {
-                    let value, error = simdLoadAt(g, f, address, element, step, id);
-                    return value, true, error;
-                }
-                if operation == squid_backend_collection_ops::Op.simd_load_u8x16 {
-                    let value, error = simdLoadWideAt(g, f, address, false, id);
-                    return value, true, error;
-                }
-                if operation == squid_backend_collection_ops::Op.simd_load_f64x2 {
-                    let value, error = simdLoadWideAt(g, f, address, true, id);
-                    return value, true, error;
-                }
                 // Every argument has already run. The wrapper has no RHS
                 // evaluation between the first bounds check and the write.
                 if is_u8x16 || is_f64x2 {
@@ -3861,7 +3904,8 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const squid
                 lget(g, w(g, container, 1));
                 lget(g, count);
                 callf(g, g.runtime_().truncate);
-                return unitVal(), true, squid_direct_types::Error.none;
+                invalidateCheckedContainers(f);
+                return container, true, squid_direct_types::Error.none;
             },
             copy => {
                 if operand_count != 1 || tagOf(g, result) == squid_direct_types::Tag.never { return neverVal(), false, squid_direct_types::Error.none; }

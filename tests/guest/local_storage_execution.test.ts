@@ -28,9 +28,10 @@ io const loop = func (limit: U32) => return do:
   for ever:
     let (state, request) = pending
     if @u32.eq index limit:
+      let first = if @u32.lt 0 (@array.length request) then request[0] else 0
       break case state of
-        $Nothing => request[0]
-        $Just value => @u32.add value request[0]
+        $Nothing => first
+        $Just value => @u32.add value first
     pending := ($Just index, #[@u32.add index 2])
     index := @u32.add self 1
 io const branch = func (value: U32) => return do:
@@ -38,9 +39,10 @@ io const branch = func (value: U32) => return do:
   if @u32.lt 0 value:
     pending := ($Just value, #[2])
   let (state, request) = pending
+  let first = if @u32.lt 0 (@array.length request) then request[0] else 0
   break case state of
-    $Nothing => request[0]
-    $Just item => @u32.add item request[0]
+    $Nothing => first
+    $Just item => @u32.add item first
 `;
       const result = await compiler.build({ sources: { [entry]: source } });
       if (!result.success) throw new Error(JSON.stringify(result.diagnostics));

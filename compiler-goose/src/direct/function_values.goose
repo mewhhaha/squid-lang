@@ -979,7 +979,24 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         } else if machine == squid_check_core::Op.add {
             let rc, rk = u32OperandConstant(g, f, n.b, right);
             let lc, lk = u32OperandConstant(g, f, n.a, left);
-            if rk && rc.value >= 1 && rc.value <= 16 && left.len == 1 {
+            var matched_affine = false;
+            if f.checked_affines_len > 0 && left.len == 1 && right.len == 1 {
+                let ll = w(g, left, 0);
+                let rl = w(g, right, 0);
+                for ai in 0..f.checked_affines_len {
+                    if f.checked_affines[ai].base == ll {
+                        recordCheckedAdd(f, w(g, popped, 0), ll, rl, 0, false);
+                        matched_affine = true;
+                        break;
+                    } else if f.checked_affines[ai].base == rl {
+                        recordCheckedAdd(f, w(g, popped, 0), rl, ll, 0, false);
+                        matched_affine = true;
+                        break;
+                    }
+                }
+            }
+            if matched_affine {
+            } else if rk && rc.value >= 1 && rc.value <= 16 && left.len == 1 {
                 let ll = w(g, left, 0);
                 let prev = findCheckedAdd(f, ll);
                 if prev >= 0 && !f.checked_adds[prev].neg && f.checked_adds[prev].c + rc.value <= 16 {
@@ -1028,13 +1045,19 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                         recordCheckedBound(f, w(g, popped, 0), ll);
                     }
                 }
-                if f.checked_simd_len > 0 && rc.value >= 1 && rc.value <= 16 {
+                var recorded_sub = false;
+                if (f.checked_simd_len > 0 || f.checked_affines_len > 0) && rc.value >= 1 && rc.value <= 16 {
                     let prev = findCheckedAdd(f, ll);
                     if prev >= 0 && !f.checked_adds[prev].neg && f.checked_adds[prev].c == 0 {
                         recordCheckedAdd(f, w(g, popped, 0), f.checked_adds[prev].base, f.checked_adds[prev].idx, rc.value, true);
+                        recorded_sub = true;
                     } else if hasCheckedSimdIdx(f, ll) {
                         recordCheckedAdd(f, w(g, popped, 0), 0xffffffff, ll, rc.value, true);
+                        recorded_sub = true;
                     }
+                }
+                if !recorded_sub && rc.value == 1 && !f.checked_range.is_view && f.checked_range.end_local != 0xffffffff && ll == f.checked_range.index {
+                    recordCheckedAdd(f, w(g, popped, 0), 0xffffffff, ll, 1, true);
                 }
             }
         }

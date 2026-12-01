@@ -29,12 +29,12 @@ private func simd_checks (): Unit ! { test.Test } =>
   let sv = simd.load_u8x16 0 src
   let iv = simd.load_u8x16 0 idx
   let out = simd.store_u8x16 0 (simd.u8_swizzle sv iv) (@array.fill 16 0u8)
-  use test.eq "swizzle lane 0" 14 out[0].to_u32
-  use test.eq "swizzle lane 4" 10 out[4].to_u32
-  use test.eq "swizzle lane 6" 25 out[6].to_u32
-  use test.eq "swizzle lane 7 oob=16 -> 0" 0 out[7].to_u32
-  use test.eq "swizzle lane 8 oob=255 -> 0" 0 out[8].to_u32
-  use test.eq "swizzle lane 15" 10 out[15].to_u32
+  use test.eq "swizzle lane 0" 14 (out.at 0).to_u32
+  use test.eq "swizzle lane 4" 10 (out.at 4).to_u32
+  use test.eq "swizzle lane 6" 25 (out.at 6).to_u32
+  use test.eq "swizzle lane 7 oob=16 -> 0" 0 (out.at 7).to_u32
+  use test.eq "swizzle lane 8 oob=255 -> 0" 0 (out.at 8).to_u32
+  use test.eq "swizzle lane 15" 10 (out.at 15).to_u32
 
   // U8x16 unsigned comparisons (including values >= 128 to verify unsigned semantics)
   let lhs = #[

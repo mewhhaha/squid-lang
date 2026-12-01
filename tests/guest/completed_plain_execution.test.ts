@@ -50,17 +50,24 @@ io const integer = func (input: U32): Array U32 => return do:
   let marker: Array U32 = #[input]
   let a = left.integer marker[0]
   let b = right.integer input
-  return #[a[0],a[1],a[2],a[3],a[4],a[5],a[6],b[0],b[1],b[2],b[3],b[4],b[5],b[6]]
+  if @u32.lt 6 (@array.length a):
+    if @u32.lt 6 (@array.length b):
+      return #[a[0],a[1],a[2],a[3],a[4],a[5],a[6],b[0],b[1],b[2],b[3],b[4],b[5],b[6]]
+  return #[]
 io const floating = func (bits: U32): Array U32 => return do:
   let marker: Array U32 = #[bits]
   let a = left.floating marker[0]
   let b = right.floating bits
-  return #[a[0],a[1],a[2],a[3],a[4],a[5],a[6],b[0],b[1],b[2],b[3],b[4],b[5],b[6]]
+  if @u32.lt 6 (@array.length a):
+    if @u32.lt 6 (@array.length b):
+      return #[a[0],a[1],a[2],a[3],a[4],a[5],a[6],b[0],b[1],b[2],b[3],b[4],b[5],b[6]]
+  return #[]
 `;
 
 const persistentSource = `const pool: Array U32 = #[4, 14]
 const peek = func (value: {x: U32}) -> (index: U32): {x: U32} => return do:
-  value.x := @u32.add self pool[index]
+  if @u32.lt index (@array.length pool):
+    value.x := @u32.add self pool[index]
   return value
 io const answer = func (input: U32): Array U32 => return do:
   let a = peek {x: input} 0

@@ -25,7 +25,7 @@ func build_rec (pool: own #[Expr]) -> (d: U32) -> (seed: U64): (#[Expr], U32) =>
   return (p3, idx)
 
 func eval_rec (pool: #[Expr]) -> (idx: U32) -> (p: U32): U32 =>
-  case pool[idx] of
+  case pool.at idx of
     $Num { v } => (v + p) % MOD
     $Neg { inner } => (MOD - eval_rec pool inner p) % MOD
     $Add { l, r } => (eval_rec pool l p + eval_rec pool r p) % MOD

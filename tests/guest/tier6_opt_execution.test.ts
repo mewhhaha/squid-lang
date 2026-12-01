@@ -70,6 +70,8 @@ io contig_step (packed: U32): #[U32] =>
   let pos: #[Maybe Vec3] = @array.fill n $Nothing
   let vlen = if mode == 3 and n > 0 then n - 1 else n
   let vel: #[Maybe Vec3] = @array.fill vlen $Nothing
+  if pos.length < n or vel.length < vlen:
+    return #[]
   let zero = U32.to_f32 (packed & 0)
   let inf = 1.0 / zero
   for i in 0 .. n:
@@ -82,35 +84,47 @@ io contig_step (packed: U32): #[U32] =>
         let vy0 = if i == 5 and mode != 2 then (if mode == 1 then inf else 0.0 - inf) else 0.5
         vel[i] := $Some ($Vec3 { x: 0.25, y: vy0, z: 0.125 })
   if mode == 1:
-    for _ in 0 .. steps:
-      for i in 0 .. n:
-        if let $Some ($Vec3 { x, y, z }) = pos[i]:
-          if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
-            pos[i] := $Some ($Vec3 { x: x - vx, y: y - vy, z: z - vz })
-  else:
-    if mode == 2:
-      for _ in 0 .. steps:
-        for i in 0 .. n:
-          if let $Some ($Vec3 { x, y, z }) = pos[i]:
-            if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = pos[i]:
-              pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
-    else:
+    if steps > 0:
+      if pos.length < n or vel.length < n:
+        return @panic "oob"
       for _ in 0 .. steps:
         for i in 0 .. n:
           if let $Some ($Vec3 { x, y, z }) = pos[i]:
             if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
-              pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
+              pos[i] := $Some ($Vec3 { x: x - vx, y: y - vy, z: z - vz })
+  else:
+    if mode == 2:
+      if steps > 0:
+        if pos.length < n:
+          return @panic "oob"
+        for _ in 0 .. steps:
+          for i in 0 .. n:
+            if let $Some ($Vec3 { x, y, z }) = pos[i]:
+              if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = pos[i]:
+                pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
+    else:
+      if steps > 0:
+        if pos.length < n or vel.length < n:
+          return @panic "oob"
+        for _ in 0 .. steps:
+          for i in 0 .. n:
+            if let $Some ($Vec3 { x, y, z }) = pos[i]:
+              if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
+                pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
+  if pos.length < n:
+    return out
   for i in 0 .. n:
     let b = i * 4
-    case pos[i] of
-      $Some ($Vec3 { x, y, z }) =>
-        out[b] := 1
-        out[b + 1] := f32_bits x
-        out[b + 2] := f32_bits y
-        out[b + 3] := f32_bits z
-      $Nothing =>
-        out[b] := 0
+    if b < out.length and 4 <= out.length - b:
+      case pos[i] of
+        $Some ($Vec3 { x, y, z }) =>
+          out[b] := 1
+          out[b + 1] := f32_bits x
+          out[b + 2] := f32_bits y
+          out[b + 3] := f32_bits z
+        $Nothing =>
+          out[b] := 0
   return out
 
 io indirect_step (packed: U32): #[U32] =>
@@ -120,6 +134,8 @@ io indirect_step (packed: U32): #[U32] =>
   let mode = (packed >> 20) & 15
   let pos: #[Maybe Vec3] = @array.fill n $Nothing
   let vel: #[Maybe Vec3] = @array.fill n $Nothing
+  if pos.length < n or vel.length < n:
+    return #[]
   let zero = U32.to_f32 (packed & 0)
   let inf = 1.0 / zero
   for i in 0 .. n:
@@ -130,6 +146,8 @@ io indirect_step (packed: U32): #[U32] =>
       pos[i] := $Some ($Vec3 { x: f, y: y0, z: f * 0.25 })
       vel[i] := $Some ($Vec3 { x: 0.25, y: vy0, z: 0.125 })
   let ids = @array.fill m 0
+  if ids.length < m:
+    return #[]
   for k in 0 .. m:
     let id_v = if mode == 0 or mode == 4 then (3 + k)
       else if mode == 1 or mode == 5 then (k * 2)
@@ -141,6 +159,8 @@ io indirect_step (packed: U32): #[U32] =>
     for _ in 0 .. steps:
       for k in 0 .. m:
         let id = ids[k]
+        if id >= pos.length:
+          return @panic "oob"
         if let $Some ($Vec3 { x, y, z }) = pos[id]:
           if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = pos[id]:
             pos[id] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
@@ -148,20 +168,25 @@ io indirect_step (packed: U32): #[U32] =>
     for _ in 0 .. steps:
       for k in 0 .. m:
         let id = ids[k]
+        if id >= pos.length or id >= vel.length:
+          return @panic "oob"
         if let $Some ($Vec3 { x, y, z }) = pos[id]:
           if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[id]:
             pos[id] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
+  if pos.length < n:
+    return out
   for i in 0 .. n:
     let b = i * 4
-    case pos[i] of
-      $Some ($Vec3 { x, y, z }) =>
-        out[b] := 1
-        out[b + 1] := f32_bits x
-        out[b + 2] := f32_bits y
-        out[b + 3] := f32_bits z
-      $Nothing =>
-        out[b] := 0
+    if b < out.length and 4 <= out.length - b:
+      case pos[i] of
+        $Some ($Vec3 { x, y, z }) =>
+          out[b] := 1
+          out[b + 1] := f32_bits x
+          out[b + 2] := f32_bits y
+          out[b + 3] := f32_bits z
+        $Nothing =>
+          out[b] := 0
   return out
 `;
   await withModule("squid-tier6a-", src, (guest, bytes) => {
@@ -319,10 +344,12 @@ io matmul_rect (packed: U32): #[U32] =>
   let inner = (packed >> 6) & 63
   let cols = (packed >> 12) & 63
   let mode = (packed >> 18) & 15
-  let a = @array.fill (rows * inner) 0.0
-  let b = @array.fill (inner * cols) 0.0
-  let c_len = if mode == 3 and rows > 0 and cols > 0 then rows * cols - 1 else rows * cols
-  let c = @array.fill c_len 0.0
+  let a = @array.fill 4096 0.0
+  let b = @array.fill 4096 0.0
+  let c_len = if mode == 3 and rows > 0 and cols > 0 then rows * cols - 1 else 4096
+  if c_len < rows * cols:
+    return @panic "oob"
+  let c = @array.fill 4096 0.0
   let zero = U32.to_f32 (packed & 0)
   let inf = 1.0 / zero
   for i in 0 .. (rows * inner):
@@ -348,8 +375,9 @@ io matmul_rect (packed: U32): #[U32] =>
         for j in 0 .. cols:
           b[row_c + j] := self + aik * b[row_b + j]
     let out = @array.fill (inner * cols) 0
-    for i in 0 .. (inner * cols):
-      out[i] := f32_bits b[i]
+    for i in 0 .. out.length:
+      if i < b.length:
+        out[i] := f32_bits b[i]
     return out
   for i in 0 .. rows:
     let row_a = i * inner
@@ -360,8 +388,9 @@ io matmul_rect (packed: U32): #[U32] =>
       for j in 0 .. cols:
         c[row_c + j] := self + aik * b[row_b + j]
   let out = @array.fill (rows * cols) 0
-  for i in 0 .. (rows * cols):
-    out[i] := f32_bits c[i]
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := f32_bits c[i]
   return out
 `;
   await withModule("squid-tier6b1-", src, (guest, bytes) => {
@@ -483,10 +512,15 @@ io init_u32_1step (packed: U32): #[U32] =>
   let cap = (packed >> 16) & 255
   let a = @array.fill cap 777
   let s: U32 = 98765
-  for i in start .. end:
-    s := self * 1664525 + 1013904223
-    a[i] := s
+  if start < end:
+    if end > a.length:
+      return @panic "oob"
+    for i in start .. end:
+      s := self * 1664525 + 1013904223
+      a[i] := s
   let out = @array.fill (cap + 1) 0
+  if out.length <= cap or a.length < cap:
+    return out
   for i in 0 .. cap:
     out[i] := a[i]
   out[cap] := s
@@ -495,6 +529,8 @@ io init_u32_1step (packed: U32): #[U32] =>
 io init_f32_2step (n: U32): #[U32] =>
   let a = @array.fill n 0.0
   let b = @array.fill n 0.0
+  if a.length < n or b.length < n:
+    return #[]
   let s: U32 = 12345
   for i in 0 .. n:
     s := self * 1664525 + 1013904223
@@ -502,10 +538,13 @@ io init_f32_2step (n: U32): #[U32] =>
     s := self * 1664525 + 1013904223
     b[i] := U32.to_f32 (s & 1023) * 0.0009765625
   let out = @array.fill (n * 2 + 1) 0
+  let n2 = n * 2
+  if out.length <= n2 or n > out.length or n > out.length - n:
+    return out
   for i in 0 .. n:
     out[i] := f32_bits a[i]
     out[n + i] := f32_bits b[i]
-  out[n * 2] := s
+  out[n2] := s
   return out
 `;
   await withModule("squid-tier6b2-", src, (guest, bytes) => {

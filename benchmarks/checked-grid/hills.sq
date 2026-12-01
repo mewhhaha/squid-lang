@@ -18,8 +18,11 @@ func marker (target: U32) -> (cells: Array U32): U32 => do:
 
 // One reverse breadth-first search finds the distance from every reachable cell.
 func distances (map: grid.Grid) -> (finish: U32): Array U32 => do:
-  let steps = array.fill map.cells.length unseen
-  let queue = array.fill map.cells.length 0
+  let cells = map.cells
+  let steps = array.fill cells.length unseen
+  let queue = array.fill cells.length 0
+  if steps.length != cells.length or queue.length != cells.length or finish >= steps.length or queue.length == 0:
+    @panic "grid bounds"
   steps[finish] := 0
   queue[0] := finish
   let head = 0
@@ -27,16 +30,22 @@ func distances (map: grid.Grid) -> (finish: U32): Array U32 => do:
   for ever:
     if head == tail:
       break
-    let here = queue[head]
+    let here = queue.at head
+    if here >= steps.length:
+      @panic "cell index out of bounds"
     head := self + 1
     for direction in grid.directions:
       let $Some next = grid.neighbor map here direction else:
         continue
+      if next >= steps.length:
+        @panic "neighbor index out of bounds"
       if steps[next] != unseen:
         continue
-      if elevation map.cells[next] + 1 < elevation map.cells[here]:
+      if elevation cells[next] + 1 < elevation cells[here]:
         continue
       steps[next] := steps[here] + 1
+      if tail >= queue.length:
+        @panic "queue overflow"
       queue[tail] := next
       tail := self + 1
   return steps
@@ -50,8 +59,11 @@ io solve (source: Text): Array U32 =>
   let start = marker 83 map.cells
   let finish = marker 69 map.cells
   let steps = distances map finish
+  let cells = map.cells
+  if steps.length < cells.length:
+    @panic "steps length"
   let best = unseen
-  for i in 0..map.cells.length:
-    if elevation map.cells[i] == 97:
+  for i in 0..cells.length:
+    if elevation cells[i] == 97:
       best := min self steps[i]
-  return #[steps[start], best]
+  return #[steps.at start, best]

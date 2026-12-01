@@ -6,7 +6,7 @@ const until = func (limit: U32) => return do:
   for index in 0..100:
     if @u32.eq index limit:
       return seen
-    @storage.push seen index
+    seen := @storage.push self index
   break #[0]
 const run = func (n: U32) => return do:
   let rows = until n

@@ -2,7 +2,7 @@ import * as array from "std/array"
 io run (seed: U32): U32 =>
   let values = array.generate 8192 (func index => return (seed + index / 7) % 16)
   let output: %[(U32, U32)] = %[]
-  let current = values[0]
+  let current = values.at 0
   let length = 0
   for value in values:
     if value == current:

@@ -333,9 +333,9 @@ Deno.test("CSV generator embeds typed rows, decimal speed and quoted Unicode nam
         sources: {
           [entry]: `import { UnitSpec, specs } from "./units.csv"
 func hit_points (spec: UnitSpec): U32 => return spec.hp
-io hp () => return hit_points specs[1]
-io speed () => return specs[0].speed
-io name_char () => return specs[0].name[0]
+io hp () => return hit_points (specs.at 1)
+io speed () => return (specs.at 0).speed
+io name_char () => return (specs.at 0).name.at 0
 io rows () => return specs.length
 `,
         },
@@ -387,7 +387,9 @@ Deno.test("Stage 0 supports structural record inputs, alternate names, and the l
       `// 雪🙂
 import * as text from "std/text"
 io reflect (input: { path: Text, text: Text }): Result [Text, Text] =>
-  if text.equal input.path ${JSON.stringify(input)} and input.text[0] == 128578:
+  if text.equal input.path ${
+        JSON.stringify(input)
+      } and input.text.at 0 == 128578:
     return $Ok "const answer: U32 = 42"
   return $Err "Unexpected path or Unicode scalar"
 `,
@@ -424,7 +426,7 @@ io reflect (input: { path: Text, text: Text }): Result [Text, Text] =>
     await Deno.writeTextFile(
       generator,
       `io generate (input: { path: #[U32], bytes: #[U32] }): #[U32] =>
-  if input.path.length > 0 and input.bytes[0] == 255 and input.bytes[1] == 0:
+  if input.path.length > 0 and input.bytes.at 0 == 255 and input.bytes.at 1 == 0:
     return "const answer: U32 = 90"
   return "const answer: U32 = 0"
 `,

@@ -9,12 +9,14 @@ io nested_match_update (n: U32): U32 =>
   let xs: #[Maybe Cell] = @array.fill n ($Some ($Cell { x: 1.0, y: 2.0 }))
   let ys: #[Maybe Cell] = @array.fill n ($Some ($Cell { x: 0.5, y: 0.25 }))
   for _ in 0 .. 4:
+    if xs.length < n or ys.length < n:
+      break
     for i in 0 .. n:
       if let $Some ($Cell { x, y }) = xs[i]:
         if let $Some ($Cell { x: dx, y: dy }) = ys[i]:
           xs[i] := $Some ($Cell { x: x + dx, y: y + dy })
   let sum = 0.0
-  for i in 0 .. n:
+  for i in 0 .. xs.length:
     if let $Some ($Cell { x, y }) = xs[i]:
       sum := self + x + y
   return F32.to_u32 (sum * 10.0)
@@ -28,6 +30,8 @@ io swap_array_carry (steps: U32): U32 =>
   let other = b
   let sum: U32 = 0
   for i in 0 .. steps:
+    if cur.length < 3:
+      break
     sum := self + cur[i % 3]
     let next_cur = other
     let next_other = cur
@@ -41,8 +45,11 @@ io nested_resize_growth (n: U32): U32 =>
   for outer in 0 .. 2:
     for i in 0 .. n:
       if let $Some v = $Some (outer * 100 + i):
-        @storage.push out v
-  return out.length * 1000 + out[out.length - 1]
+        out := @storage.push self v
+  let last = out.length - 1
+  if last < out.length:
+    return out.length * 1000 + out[last]
+  return 0
 
 // 4. Zero-alloc inner \`for ever:\` with \`break\` nested inside an allocating outer loop
 //    (outer loop must still reclaim its per-iteration scratch allocations safely)
@@ -54,7 +61,9 @@ io zero_alloc_inner_forever (rounds: U32): U32 =>
     for ever:
       if idx >= 8:
         break
-      total := self + scratch[idx * 255]
+      let pos = idx * 255
+      if pos < scratch.length:
+        total := self + scratch[pos]
       idx := self + 1
   return total
 
@@ -63,6 +72,8 @@ io spread_and_reuse (seed: U32): U32 =>
   let base = #[seed, seed + 1, seed + 2]
   let expanded = #[99, ...base, 77]
   let dst = expanded.copy
+  if dst.length < 5 or expanded.length < dst.length:
+    return 0
   for i in 0 .. dst.length:
     dst[i] := dst[i] + expanded[i]
   return dst[0] + dst[1] + dst[2] + dst[3] + dst[4]

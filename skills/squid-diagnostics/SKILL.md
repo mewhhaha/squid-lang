@@ -298,12 +298,14 @@ io main (): U32 =>
 ```squid
 // Before
 func set0 (a: #[U32]): #[U32] =>
-  a[0] := 99
+  if a.length > 0:
+    a[0] := 99
   return a
 
 // After
 func set0 (a: own #[U32]): #[U32] =>
-  a[0] := 99
+  if a.length > 0:
+    a[0] := 99
   return a
 ```
 
@@ -340,6 +342,25 @@ func pick (xs: #[U32]): #[U32] => return xs
 
 // After
 func pick (xs: #[U32]): #[U32] => return xs.copy
+```
+
+---
+
+## PARALLEL_MUTABLE_CAPTURE
+
+**Cause:** A `par_spark` or `par_reduce` body captured a mutable owner (`#[T]`, `%[T]`, `~[T]`, or a record owning one).
+
+- Borrow a read-only view (`let v = &xs[0u32..xs.length]`) or `freeze` the owner (`*T`) before capturing it.
+
+```squid
+// Before
+func sq (xs: #[U32]): #[U32] =>
+  return par_spark #[xs[i] * xs[i] | i <- 0u32..xs.length]
+
+// After
+func sq (xs: #[U32]): #[U32] =>
+  let v = &xs[0u32..xs.length]
+  return par_spark #[v[i] * v[i] | i <- 0u32..v.length]
 ```
 
 ---

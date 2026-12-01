@@ -16,7 +16,7 @@ func parse (source: Text): Grid => do:
     if row.length != width:
       @panic "grid must be rectangular"
     for ch in row:
-      @storage.push cells ch
+      cells := @storage.push self ch
     height := self + 1
   if height == 0:
     @panic "empty grid"

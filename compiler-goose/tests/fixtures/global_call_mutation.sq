@@ -1,7 +1,13 @@
 const pool: Array U32 = #[4]
-const top = func (xs: Array U32): U32 => return xs[@u32.sub (@storage.length xs) 1]
+const top = func (xs: Array U32): U32 => return do:
+  let len = @storage.length xs
+  if @u32.lt 0 len:
+    let last = @u32.sub len 1
+    if @u32.lt last (@storage.length xs):
+      return xs[last]
+  return @panic "empty array"
 const append_own = func (xs: own Array U32) -> (value: U32): Array U32 => return do:
-  @storage.push xs (@u32.add (top xs) value)
+  xs := @storage.push self (@u32.add (top xs) value)
   return xs
 const nested = func (xs: own Array U32) -> (value: U32): Array U32 => return append_own xs value
 io const mutate = func (value: U32): Array U32 => return do:
@@ -9,9 +15,9 @@ io const mutate = func (value: U32): Array U32 => return do:
   let before = @storage.length local
   local := nested self value
   let after = @storage.length local
-  @storage.push local (@u32.add (top local) 2)
+  local := @storage.push self (@u32.add (top local) 2)
   return #[before, after, top pool, top local, @storage.length local]
-io const observe = func (index: U32): U32 => return pool[index]
+io const observe = func (index: U32): U32 => return if @u32.lt index (@storage.length pool) then pool[index] else @panic "index out of bounds"
 io const count = func (): U32 => return @storage.length pool
 type Choice is data = $Empty | $Words {values: Array U32}
 const read_mixed = func (first: Array U32): U32 => return @u32.add (top first) (top pool)

@@ -193,7 +193,7 @@ io const main = func (x: U32) => return do:
   let k = func b => return (arr.copy, b)
   let (first, _) = k x
   let (second, _) = k 1.5
-  break first[3] + second.length - 64
+  break first.at 3 + second.length - 64
 io const memory = func () : Array U32 => return #[]
 `, (guest) => {
     equal(guest.call("main", 7), 7);
@@ -211,7 +211,7 @@ io const main = func (x: U32) => return do:
   let k = func b => return (edited.copy, b)
   let (first, _) = k x
   let (second, _) = k 1.5
-  break first[0] * 100 + second[0]
+  break first.at 0 * 100 + second.at 0
 `, (guest) => {
     equal(guest.call("main", 7), 808);
     equal(guest.call("main", 8), 909);

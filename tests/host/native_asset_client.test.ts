@@ -25,7 +25,7 @@ Deno.test("native asset modules execute retained edits rejection recovery and co
   const directory = await Deno.makeTempDir();
   const entry = directory + "/main.sq";
   const source =
-    'import * as config from "./config.json"\nio const answer = func () => return @u32.add (config.value).offset (config.value).items[1].value\n';
+    'import * as config from "./config.json"\nio const answer = func () => return do:\n  let items = (config.value).items\n  break if @u32.lt 1 (@array.length items) then @u32.add (config.value).offset items[1].value else 0\n';
   const original = '{"offset":20,"items":[{"value":10},{"value":22}]}';
   const compiler = await createCompiler({
     executable,
@@ -291,7 +291,7 @@ Deno.test("native roots discover four readers and refresh membership before reta
   );
   await Deno.writeTextFile(
     entry,
-    'import * as catalog from "./assets/catalog.json"\nimport * as words from "./text.json"\nimport * as tunes from "./tunables.json"\nimport * as shader from "./assets/shader.wgsl"\nio const answer = func () => return @u32.add (catalog.meshes).other (words.text).word[0]\nio const tune = func () => return @product.get (tunes.tunables).camera_zoom 1\nio const factor = func () => return shader.factor\n',
+    'import * as catalog from "./assets/catalog.json"\nimport * as words from "./text.json"\nimport * as tunes from "./tunables.json"\nimport * as shader from "./assets/shader.wgsl"\nio const answer = func () => return @u32.add (catalog.meshes).other ((words.text).word.at 0)\nio const tune = func () => return @product.get (tunes.tunables).camera_zoom 1\nio const factor = func () => return shader.factor\n',
   );
   const compiler = await createCompiler({
     executable,

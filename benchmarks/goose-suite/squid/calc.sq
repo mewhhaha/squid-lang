@@ -24,17 +24,27 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
   if d == 0 or k == 0:
     let v = 1 + ((s >> 8u64) % 99u64).to_u32
     if v >= 10:
+      if tlen >= text.length:
+        panic "calc text overflow"
       text[tlen] := (48 + v / 10).to_u8
       tlen := self + 1
+    if tlen >= text.length:
+      panic "calc text overflow"
     text[tlen] := (48 + v % 10).to_u8
     return (text, tlen + 1, s)
   case k of
     1 => do:
+      if tlen >= text.length:
+        panic "calc text overflow"
       text[tlen] := '-'
       return gen_expr text (tlen + 1) (d - 1) s
     2 => do:
+      if tlen >= text.length:
+        panic "calc text overflow"
       text[tlen] := '('
       let (group, stop, next_seed) = gen_expr text (tlen + 1) (d - 1) s
+      if stop >= group.length:
+        panic "calc text overflow"
       group[stop] := ')'
       return (group, stop + 1, next_seed)
     _ => do:
@@ -46,6 +56,8 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
           1 => '-'
           2 => '*'
           _ => '/'
+      if l1 >= t1.length or 3 > t1.length - l1:
+        panic "calc text overflow"
       t1[l1] := ' '
       t1[l1 + 1] := op_ch
       t1[l1 + 2] := ' '
@@ -57,24 +69,29 @@ func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64):
   let kind = (seed & 15u64).to_u32
   case kind of
     0 => do:
+      if tlen > text.length:
+        panic "calc text overflow"
       let i = tlen
       let patched = false
       for ever:
         if i == 0:
           break
         i := self - 1
-        if text[i] == ')':
+        if i < text.length and text[i] == ')':
           text[i] := ' '
           patched := true
           break
-      if not patched:
+      if not patched and text.length > 0:
         text[0] := '#'
     1 => do:
       let idx = ((seed >> 8u64) % tlen.to_u64).to_u32
-      text[idx] := '#'
+      if idx < text.length:
+        text[idx] := '#'
     2 => do:
       tlen := self / 2
     3 => do:
+      if tlen >= text.length or 4 > text.length - tlen:
+        panic "calc text overflow"
       text[tlen] := ' '
       text[tlen + 1] := '/'
       text[tlen + 2] := ' '
@@ -85,6 +102,8 @@ func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64):
   return (text, tlen)
 
 func skip (text: #[U8]) -> (tlen: U32) -> (pos: U32): U32 =>
+  if tlen > text.length:
+    panic "calc tlen out of bounds"
   let p = pos
   for ever:
     if p >= tlen:
@@ -95,8 +114,8 @@ func skip (text: #[U8]) -> (tlen: U32) -> (pos: U32): U32 =>
   return p
 
 func product_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
-  let left = pool[l]
-  let right = pool[r]
+  let left = pool.at l
+  let right = pool.at r
   let shape = BIN_SHAPE | l.to_u64 | (r.to_u64 << 32u64) | (op.to_u64 << 54u64)
   if ((left.shape | right.shape) & DIV_ZERO) != 0u64:
     return $Expr { shape: shape | DIV_ZERO, value: 0u64 }
@@ -109,8 +128,8 @@ func product_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
   return $Expr { shape, value: a / b }
 
 func sum_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
-  let left = pool[l]
-  let right = pool[r]
+  let left = pool.at l
+  let right = pool.at r
   let shape = BIN_SHAPE | l.to_u64 | (r.to_u64 << 32u64) | (op.to_u64 << 54u64)
   if ((left.shape | right.shape) & DIV_ZERO) != 0u64:
     return $Expr { shape: shape | DIV_ZERO, value: 0u64 }
@@ -120,6 +139,8 @@ func sum_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
   return $Expr { shape, value }
 
 func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
+  if tlen > text.length:
+    panic "calc tlen out of bounds"
   let p = skip text tlen pos
   if p >= tlen:
     return (pool, p, 0, E_EOF)
@@ -144,7 +165,7 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
     if err != 0:
       return (pool1, p1, 0, err)
     let idx = pool1.length
-    let operand = pool1[inner]
+    let operand = pool1.at inner
     let error = operand.shape & DIV_ZERO
     let value = if error == 0u64 then 0u64 - operand.value else 0u64
     let pool2 = pool1.push ($Expr { shape: NEG_SHAPE | inner.to_u64 | error, value })
@@ -162,6 +183,8 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
   return (pool, p, 0, E_TOKEN)
 
 func parse_term (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
+  if tlen > text.length:
+    panic "calc tlen out of bounds"
   let (p0, pos0, lhs0, err0) = parse_factor text tlen pool pos
   if err0 != 0:
     return (p0, pos0, 0, err0)
@@ -186,6 +209,8 @@ func parse_term (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32
   return (pool, cur_pos, lhs, 0)
 
 func parse_expr (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
+  if tlen > text.length:
+    panic "calc tlen out of bounds"
   let (p0, pos0, lhs0, err0) = parse_term text tlen pool pos
   if err0 != 0:
     return (p0, pos0, 0, err0)
@@ -218,7 +243,7 @@ func run_one (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]): (#[Expr], RunR
   let end_pos = skip text tlen pos
   if end_pos != tlen:
     return (p, $RunRes { val: 0u64, err: E_TOKEN, nodes })
-  let ev = p[root]
+  let ev = p.at root
   let err = if (ev.shape & DIV_ZERO) == 0u64 then 0 else E_DIV0
   return (p, $RunRes { val: ev.value, err, nodes })
 

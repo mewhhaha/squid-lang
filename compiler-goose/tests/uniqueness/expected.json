@@ -253,8 +253,8 @@
  "b34_grow_push_shared": [
   [
    "aliased_update",
-   408,
-   423,
+   424,
+   439,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -367,30 +367,30 @@
  "c15_storage_ops": [
   [
    "aliased_update",
-   657,
-   672,
+   681,
+   696,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "c16_freeze": [
   [
    "spent_value",
-   457,
-   471,
+   465,
+   479,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ],
   [
    "aliased_update",
-   457,
-   471,
+   465,
+   479,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "c17_resize": [
   [
    "aliased_update",
-   512,
-   526,
+   536,
+   550,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -820,8 +820,8 @@
  "h07_push_keeps_parameter": [
   [
    "result_not_owned",
-   319,
-   322,
+   327,
+   330,
    "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
   ]
  ],
@@ -1134,46 +1134,46 @@
  "o01_push_lent_param": [
   [
    "aliased_update",
-   114,
-   134,
+   122,
+   142,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "o02_push_captured_local": [
   [
    "aliased_update",
-   193,
-   213,
+   201,
+   221,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "o03_push_global": [
   [
    "aliased_update",
-   103,
-   123,
+   111,
+   131,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "o04_push_aliased_local": [
   [
    "aliased_update",
-   135,
-   155,
+   143,
+   163,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "o05_truncate_pop_lent": [
   [
    "aliased_update",
-   106,
-   130,
+   114,
+   138,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "aliased_update",
-   140,
-   157,
+   148,
+   165,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -1181,8 +1181,8 @@
  "o07_push_shell_element": [
   [
    "aliased_update",
-   145,
-   168,
+   156,
+   176,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ]

@@ -8,11 +8,13 @@ io const boxed = func (count: U32) : Array U32 => return #[count, count + 1]
 io const copied = func (count: U32) => return do:
   let values = array.generate count (func index => return index + 1)
   let old = values.copy
+  if values.length == 0 or old.length == 0:
+    break 0
   values[0] := 99
   break old[0] + values[0] + old.length
 io const trapped = func (index: U32) => return do:
   let values = array.generate 8 (func i => return i + 1)
-  break values[index]
+  break values.at index
 `;
 
 const closures = `import * as array from "std/array"

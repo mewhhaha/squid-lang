@@ -1,0 +1,77 @@
+import * as ring from "std/ring"
+import * as test from "std/test"
+
+private func pow2_proofs (): Unit ! { test.Test } =>
+  use test.eq "pow2(0)" 1 (ring.cap (ring.pow2 0))
+  use test.eq "pow2(1)" 1 (ring.cap (ring.pow2 1))
+  use test.eq "pow2(5)" 8 (ring.cap (ring.pow2 5))
+  use test.eq "pow2(8)" 8 (ring.cap (ring.pow2 8))
+  use test.eq "pow2(9)" 16 (ring.cap (ring.pow2 9))
+  use test.eq "mask(16)" 15 (ring.mask (ring.pow2 9))
+  use test.eq "wrap" 3 (ring.wrap (ring.pow2 8) 19)
+  use test.holds "is_pow2 16" (ring.is_pow2 16)
+  use test.holds_not "is_pow2 0" (ring.is_pow2 0)
+  use test.holds_not "is_pow2 12" (ring.is_pow2 12)
+  let exact_ok = case ring.pow2_exact 32 of
+    $Some p => ring.mask p == 31
+    $Nothing => false
+  use test.holds "pow2_exact 32" exact_ok
+  let exact_no = case ring.pow2_exact 18 of
+    $Some _ => false
+    $Nothing => true
+  use test.holds "pow2_exact 18 none" exact_no
+  return ()
+
+private func ring_queue_and_window (): Unit ! { test.Test } =>
+  // Growable queue preserving FIFO order across wrap-around and resize.
+  let q: ring.Ring U32 = ring.new 4 0
+  use test.eq "initial cap" 4 (ring.capacity q)
+  use test.holds "initially empty" (ring.is_empty q)
+  q := ring.push_back self 10
+  q := ring.push_back self 20
+  q := ring.push_back self 30
+  let (first, q1) = ring.pop_front q
+  q := q1
+  let first_val = case first of
+    $Some v => v
+    $Nothing => 0
+  use test.eq "pop 10" 10 first_val
+  q := ring.push_back self 40
+  q := ring.push_back self 50
+  // Now full (4 items, wrapped), next push doubles capacity to 8!
+  use test.holds "full before grow" (ring.is_full q)
+  q := ring.push_back self 60
+  use test.eq "grown cap" 8 (ring.capacity q)
+  use test.eq "length after grow" 5 (ring.length q)
+  let sum = ring.fold q 0 (func acc -> x => acc + x)
+  use test.eq "fold sum" 200 sum
+  let arr = ring.to_array q
+  use test.eq "to_array len" 5 arr.length
+  use test.eq "arr[0]" 20 (if arr.length > 0 then arr[0] else 0)
+  use test.eq "arr[4]" 60 (if arr.length > 4 then arr[4] else 0)
+
+  // Fixed-window overwrite mode never grows.
+  let win: ring.Ring U32 = ring.new 4 0
+  for i in 1..8:
+    win := ring.push_overwrite self i
+  use test.eq "overwrite cap" 4 (ring.capacity win)
+  use test.eq "overwrite len" 4 (ring.length win)
+  let front_val = case ring.peek_front win of
+    $Some v => v
+    $Nothing => 0
+  let back_val = case ring.peek_back win of
+    $Some v => v
+    $Nothing => 0
+  use test.eq "overwrite front" 4 front_val
+  use test.eq "overwrite back" 7 back_val
+
+  // Direct masked access for sliding history buffers.
+  let hist: ring.Ring U32 = ring.new 8 0
+  for i in 0..20:
+    hist := ring.set_wrapped self i (i * 3)
+  use test.eq "wrapped slot 19" 57 (ring.at_wrapped hist 19)
+  use test.eq "wrapped alias 3" 57 (ring.at_wrapped hist 3)
+  return ()
+
+io test_pow2 (): test.Report => test.run pow2_proofs
+io test_ring (): test.Report => test.run ring_queue_and_window

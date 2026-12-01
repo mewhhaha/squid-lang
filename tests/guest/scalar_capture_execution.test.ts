@@ -7,15 +7,19 @@ const executable = Deno.args[0] ??
 const source = `
 io const run = func (host: U32 -> Array U32 ! {Foreign}) => return do:
   use initial <- host 0
-  let seed = initial[0]
-  let count = initial[1]
+  let seed = if 0 < initial.length then initial[0] else 0
+  let count = if 1 < initial.length then initial[1] else 0
   let worker = func (value: U32) => return do:
     use reply <- host (value + 1)
     let local = #[value, value + 1]
     let pressure = @array.fill 8192 value
     if value % 2 == 0:
-      break seed + reply[0] + local[0] + pressure[0] - value
-    break seed + reply[1] + local[1] + pressure[0] - value
+      if 0 < reply.length:
+        break seed + reply[0] + local[0] + pressure[0] - value
+      break 0
+    if 1 < reply.length:
+      break seed + reply[1] + local[1] + pressure[0] - value
+    break 0
   let sum = 0
   for index in 0..count:
     use produced <- worker index
@@ -23,13 +27,15 @@ io const run = func (host: U32 -> Array U32 ! {Foreign}) => return do:
   break sum
 io const floating = func (host: F32 -> Array F32 ! {Foreign}) => return do:
   use initial <- host 0.0
-  let seed = initial[0]
+  let seed = if 0 < initial.length then initial[0] else 0.0
   let worker = func (value: F32) => return do:
     use reply <- host value
     let local = #[value]
     if value == 0.0:
       break seed
-    break local[0] + reply[0]
+    if 0 < reply.length:
+      break local[0] + reply[0]
+    break 0.0
   use answer <- worker (-0.0)
   break answer
 `;

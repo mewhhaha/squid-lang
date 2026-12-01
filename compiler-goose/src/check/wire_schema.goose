@@ -1530,8 +1530,11 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
         spark => {
             let si = m.sparkInfo(id);
             fnvByte(ctx.h, boolByte(si.is_range));
+            fnvByte(ctx.h, boolByte(si.is_parallel));
             hashNode(ctx, shared, units, m, si.source, depth + 1);
             if si.end != 0 { hashNode(ctx, shared, units, m, si.end, depth + 1); }
+            if si.init != 0 { hashNode(ctx, shared, units, m, si.init, depth + 1); }
+            if si.combine != 0 { hashNode(ctx, shared, units, m, si.combine, depth + 1); }
             hashPattern(ctx, shared, units, m, si.pattern, depth + 1);
             hashNode(ctx, shared, units, m, si.body, depth + 1);
         },

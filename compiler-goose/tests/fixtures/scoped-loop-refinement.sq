@@ -17,7 +17,7 @@ io const trace = func (count: U32): Array U32 => return do:
       replace := index < previous
     if replace:
       best := $Some index
-    @storage.push observations (Maybe.unwrap_or 99 best)
+    observations := @storage.push self (Maybe.unwrap_or 99 best)
   return observations
 
 io const nested = func (count: U32): Array U32 => return do:
@@ -28,23 +28,24 @@ io const nested = func (count: U32): Array U32 => return do:
       state.visits := self + 1
     else:
       state.best := $Some index
-    @storage.push observations (Maybe.unwrap_or 99 state.best)
-  @storage.push observations state.visits
+    observations := @storage.push self (Maybe.unwrap_or 99 state.best)
+  observations := @storage.push self state.visits
   return observations
 
 io const alternating = func (count: U32): Array U32 => return do:
   let state: Maybe (Maybe U32) = $Some $Nothing
   let observations: Array U32 = #[]
   for index in 0 .. count:
+    let observed = 100 + index
     if let $Some value = state:
       if let $Some previous = value:
-        @storage.push observations previous
+        observed := previous
         state := $Nothing
-        continue
-      state := $Some ($Some index)
+      else:
+        state := $Some ($Some index)
     else:
       state := $Some $Nothing
-    @storage.push observations (100 + index)
+    observations := @storage.push self observed
   return observations
 
 io const mixed = func (count: U32): Array U32 => return do:
@@ -52,12 +53,12 @@ io const mixed = func (count: U32): Array U32 => return do:
   let observations: Array U32 = #[]
   for index in 0 .. count:
     if let $Left value = state:
-      @storage.push observations value
+      observations := @storage.push self value
       state := $Right 20
     else:
       let $Right value = state else:
         return @panic "borrow variant was never constructed"
-      @storage.push observations value
+      observations := @storage.push self value
       state := $Left 10
   return observations
 
@@ -67,7 +68,7 @@ io const borrowed = func (count: U32): Array U32 => return do:
   let selected: Maybe (&[U32]) = $Some view
   let observations: Array U32 = #[]
   for index in 0 .. count:
-    @storage.push observations (case selected of
+    observations := @storage.push self (case selected of
       $Some values => values.at 0
       $Nothing => 99)
     selected := if index % 2 == 0 then $Nothing else $Some view
@@ -79,7 +80,7 @@ io const borrowed_continue = func (count: U32): Array U32 => return do:
   let selected: Maybe (&[U32]) = $Some view
   let observations: Array U32 = #[]
   for index in 0 .. count:
-    @storage.push observations (case selected of
+    observations := @storage.push self (case selected of
       $Some values => values.at 0
       $Nothing => 99)
     selected := if index % 2 == 0 then $Nothing else $Some view
@@ -97,7 +98,7 @@ const choose = func (forecasts: Array (Maybe Forecast)): Maybe U32 => return do:
       continue
     let replace: Bool = true
     if let $Some previous = best:
-      let $Some old = forecasts[previous] else:
+      let $Some old = forecasts.at previous else:
         return @panic "missing forecast"
       replace := if arrived candidate != arrived old then arrived candidate
         else if arrived candidate then candidate.distance < old.distance

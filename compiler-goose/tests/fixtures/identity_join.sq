@@ -1,23 +1,47 @@
 const joined_hook = func (saved: U32) => return func (argument: U32): U32 => return @u32.add saved argument
-const joined_reader = func (saved: &[U32]) => return func (argument: U32): U32 => return @u32.add saved[0] argument
+const joined_reader = func (saved: &[U32]) => return func (argument: U32): U32 => return if @u32.lt 0 (@storage.length saved) then @u32.add saved[0] argument else @panic "index out of bounds"
 io const joined = func (input: U32): Array U32 => return do:
   let rows: Array U32 = #[input, 1]
   let before = rows[0]
   let access = {rows: rows, hooks: {prior: joined_hook before}, stamp: 17}
   if @u32.eq (@u32.rem input 2) 0:
-    access.rows[0] := @u32.add self 10
+    access.rows := do:
+      let r = self
+      if @u32.lt 0 (@array.length r):
+        r[0] := @u32.add self 10
+      break r
   else:
-    access.rows[0] := @u32.add self 20
+    access.rows := do:
+      let r = self
+      if @u32.lt 0 (@array.length r):
+        r[0] := @u32.add self 20
+      break r
   if @u32.lt 4 input:
     if @u32.eq (@u32.rem input 2) 0:
-      access.rows[1] := @u32.add self 3
+      access.rows := do:
+        let r = self
+        if @u32.lt 1 (@array.length r):
+          r[1] := @u32.add self 3
+        break r
     else:
-      access.rows[1] := @u32.add self 4
+      access.rows := do:
+        let r = self
+        if @u32.lt 1 (@array.length r):
+          r[1] := @u32.add self 4
+        break r
   else:
-    access.rows[1] := @u32.add self 5
+    access.rows := do:
+      let r = self
+      if @u32.lt 1 (@array.length r):
+        r[1] := @u32.add self 5
+      break r
   let view = &access.rows[0..2]
   let reader = joined_reader view
-  return #[before, access.rows[0], view[0], access.rows[1], access.hooks.prior 7, reader 9, access.stamp]
+  let final_rows = access.rows
+  let r0 = if @u32.lt 0 (@array.length final_rows) then final_rows[0] else 0
+  let r1 = if @u32.lt 1 (@array.length final_rows) then final_rows[1] else 0
+  let v0 = if @u32.lt 0 (@storage.length view) then view[0] else 0
+  return #[before, r0, v0, r1, access.hooks.prior 7, reader 9, access.stamp]
 io const changed_capture = func (input: U32): Array U32 => return do:
   let rows: Array U32 = #[input]
   let access = {rows: rows, hook: joined_hook (@u32.add input 1)}
@@ -25,8 +49,14 @@ io const changed_capture = func (input: U32): Array U32 => return do:
   if @u32.eq (@u32.rem input 2) 0:
     access.hook := joined_hook (@u32.add input 100)
   else:
-    access.rows[0] := @u32.add self 2
-  return #[access.hook 7, before 7, access.rows[0]]
+    access.rows := do:
+      let r = self
+      if @u32.lt 0 (@array.length r):
+        r[0] := @u32.add self 2
+      break r
+  let final_rows = access.rows
+  let r0 = if @u32.lt 0 (@array.length final_rows) then final_rows[0] else 0
+  return #[access.hook 7, before 7, r0]
 io const changed_reader = func (input: U32): Array U32 => return do:
   let rows: Array U32 = #[input]
   let other: Array U32 = #[@u32.add input 100]

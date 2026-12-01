@@ -14,6 +14,8 @@ io const flags = func seed => return simd.u32_sum (simd.u32_xor (simd.u32_and (s
 io const snapshot = func seed => return do:
   let before = #[seed, seed + 1, seed + 2, seed + 3, 99]
   let after = simd.store 1 (simd.u32_add (simd.load 0 before) (10, 20, 30, 40)) before.copy
+  if after.length < 5:
+    break #[]
   break #[before[1], after[0], after[1], after[2], after[3], after[4]]
 io const invalid_load = func index => return simd.u32_sum (simd.load index #[1, 2, 3, 4])
 io const invalid_store = func index => return simd.store index (1, 2, 3, 4) #[1, 2, 3, 4]
@@ -51,7 +53,7 @@ io const division = func count => return @array.generate count (func index => re
 io const branching = func count => return @array.generate count (func index => return if index < 3 then index else 0)
 io const captured = func count => return do:
   let values = #[10, 20, 30, 40]
-  break @array.generate count (func index => return values[index])
+  break @array.generate count (func index => return values.at index)
 `, guest => {
     for (const count of [0, 1, 2, 3, 4, 5, 7, 8, 9, 31, 65, 4099]) {
       deepStrictEqual(Array.from(guest.call("integers", count) as Uint32Array), Array.from({ length: count }, (_, i) => (17 - i) >>> 0));
@@ -72,12 +74,17 @@ io const edited = func (index: U32) : Array F32 => return do:
   let values = #[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
   let before = values.copy
   values := simd.store index (simd.f32_mul (simd.load index values) (2.0, 2.0, 2.0, 2.0)) values
-  break #[before[index], values[0], values[1], values[2], values[3], values[4], values[5]]
+  if index < before.length and values.length >= 6:
+    break #[before[index], values[0], values[1], values[2], values[3], values[4], values[5]]
+  break #[]
 io const flags = func (index: U32) : U32 => return do:
   let values = #[true, false, true, true, false]
   let (a, b, c, d) = simd.load index values
   let flipped = simd.store index (d, c, b, a) values.copy
-  break (if flipped[index] then 1 else 0) + (if flipped[index + 3] then 2 else 0) + (if values[index] then 4 else 0)
+  let idx3 = index + 3
+  if index < flipped.length and index < values.length and idx3 < flipped.length:
+    break (if flipped[index] then 1 else 0) + (if flipped[idx3] then 2 else 0) + (if values[index] then 4 else 0)
+  break 0
 `, guest => {
     // `before` is a copy, so it keeps the element the store replaced.
     deepStrictEqual(Array.from(guest.call("edited", 0) as Float32Array), [1, 2, 4, 6, 8, 5, 6]);
@@ -109,7 +116,9 @@ io const kernel = func (reps: U32) : F32 => return do:
     for block in 0..16:
       let i = block * 4
       values := simd.store i (simd.f32_add (simd.f32_mul (simd.load i values) (0.5, 0.5, 0.5, 0.5)) (0.25, 0.25, 0.25, 0.25)) values
-  break values[7]
+  if values.length > 7:
+    break values[7]
+  break 0.0
 io const mixed = func (n: U32) : F32 => return do:
   let state = (1, 2, 3, 4)
   let acc = simd.f32_splat 0.0

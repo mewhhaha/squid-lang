@@ -4,6 +4,8 @@ io run (seed: U32): U32 =>
   let left = array.generate (size * size) (func index => return (seed + index * 17) % 256)
   let right = array.generate (size * size) (func index => return (seed + index * 31) % 256)
   let output = array.fill (size * size) 0
+  if left.length < size * size or right.length < size * size or output.length < size * size:
+    return panic "matrix size"
   for row in 0..size:
     for column in 0..size:
       let total = 0

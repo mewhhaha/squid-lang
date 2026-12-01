@@ -136,14 +136,14 @@ func check_eq (x: a) -> (y: a): Unit ! { Tick } where { Combine a } =>
 
 io const arr_cat = func (): U32 =>
   let out = #[10, 20] ++ #[12]
-  return out[0] + out[1] + out[2]
+  return out.at 0 + out.at 1 + out.at 2
 io const trait_op = func (): U32 =>
   let $Box v = combine3 ($Box 14)
   return v
 io const own_op = func (): U32 =>
   let buf: #[U32] = #[]
   buf := self <<+ 10 <<+ 32
-  return buf[0] + buf[1]
+  return buf.at 0 + buf.at 1
 io const effectful_arg_op = func (): U32 =>
   let count = 0
   handler on_tick: Tick => func (n: U32) =>
@@ -192,7 +192,7 @@ io const b = func (): U32 => 20 +| 21
 io const c = func (): U32 => ops.(++) 4 2
 io const d = func (): U32 =>
   let out = #[10, 20] <+> #[12]
-  return out[0] + out[1] + out[2]
+  return out.at 0 + out.at 1 + out.at 2
 `,
     );
     const output = `${dir}/program.wasm`;
@@ -255,7 +255,7 @@ io const local_closure = func (): U32 =>
 io const own_backtick = func (): U32 =>
   let xs: #[U32] = #[10]
   xs := self \`push_in\` 32
-  return xs[0] + xs[1]
+  return xs.at 0 + xs.at 1
 io const not_backtick = func (): Bool => not 1 \`eq_u\` 2 and true
 io const rhs_lambda = func (): U32 => 21 \`apply_fn\` func x => x * 2
 io const in_array = func (): U32 =>
@@ -317,7 +317,7 @@ Deno.test("polymorphic associated binary operators borrow operands without escap
   await compileAndRun(
     `type Box is data = $Box { xs: #[U32] }
 func push_box (b: own Box): Box =>
-  @storage.push b.xs 1
+  b.xs := @storage.push self 1
   return b
 func step policy -> (own access) =>
   let acc: F32 = 0.0
@@ -347,7 +347,7 @@ io const answer = func (): U32 =>
 func Holder.add (h: Holder a) -> (i: U32): a => h.items[i]
 func bad (own h) -> (v: #[U32]) =>
   let elem = h + 0
-  @storage.push h.items v
+  h.items := @storage.push self v
   return elem
 io const answer = func (): U32 =>
   let h = $Holder { items: #[#[1]] }

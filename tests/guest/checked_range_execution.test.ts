@@ -17,8 +17,10 @@ io suffix (values: Array U32): U32 => do:
   return sum
 io prefix (values: Array U32): U32 => do:
   let sum = 0
-  for i in 0..(half values):
-    sum := self + values[i]
+  let limit = half values
+  if limit <= values.length:
+    for i in 0..limit:
+      sum := self + values[i]
   return sum
 io stop (values: Array U32): U32 => do:
   let sum = 0
@@ -36,7 +38,7 @@ io replace (values: own Array U32): U32 => do:
 io next (values: Array U32): U32 => do:
   let sum = 0
   for i in 0..values.length:
-    sum := self + values[i + 1]
+    sum := self + values.at (i + 1)
   return sum
 `,
     (guest) => {
@@ -92,7 +94,7 @@ Deno.test("an array length member supplied by a prelude keeps its own semantics"
 io scan (values: Array U32): U32 => do:
   let sum = 0
   for i in 0..values.length:
-    sum := self + values[i]
+    sum := self + values.at i
   return sum
 `,
       (guest) =>

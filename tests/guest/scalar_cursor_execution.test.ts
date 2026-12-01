@@ -37,7 +37,13 @@ io const references = func (seed: U32) => return do:
     let pressure = @array.fill 8192 index
     if pressure[8191] != index:
       @panic "pressure"
-  break #[saved.value[saved.index], cursor.value[cursor.index]]
+  let sv = saved.value
+  let cv = cursor.value
+  let si = saved.index
+  let ci = cursor.index
+  if si < sv.length and ci < cv.length:
+    break #[sv[si], cv[ci]]
+  break #[]
 io const suspend = func (host: U32 -> U32 ! {Foreign}) => return do:
   let cursor = { index: 41, limit: 99 }
   let saved = cursor

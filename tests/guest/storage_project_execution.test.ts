@@ -10,7 +10,11 @@ Deno.test("imported generic access projections retain field names without concre
     await Deno.writeTextFile(
       `${directory}/access.sq`,
       `const write = func (own access) -> (value: U32) => return do:
-  access.rows[0] := value
+  access.rows := do:
+    let rows = self
+    if @u32.lt 0 (@array.length rows):
+      rows[0] := value
+    break rows
   return access
 `,
     );
@@ -21,7 +25,10 @@ io const answer = func (value: U32) => return do:
   let marker: Array U32 = #[]
   let rows: Array U32 = #[0]
   let result = access.write {rows} value
-  return result.rows[0]
+  let out = result.rows
+  if @u32.lt 0 (@array.length out):
+    return out[0]
+  return 0
 `,
     );
     const compiler = await createZigProjectCompiler({

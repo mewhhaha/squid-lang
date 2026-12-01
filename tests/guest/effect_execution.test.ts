@@ -58,10 +58,10 @@ const provider = @effect.state (State.get (Array U32)) (State.set (Array U32)) #
 io const answer = func () => return do:
   let (state, old) = do provider:
     use old <- State.get (Array U32) ()
-    let next = @array.set old 0 42
+    let next = if old.length > 0 then @array.set old 0 42 else old.copy
     use State.set (Array U32) next
     break old
-  break @u32.add (@array.get state 0) (@array.get old 0)
+  break @u32.add (state.at 0) (old.at 0)
 `,
     (guest) => {
       for (let i = 0; i < 100; i++) equal(guest.call("answer", null), 83);

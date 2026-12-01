@@ -126,7 +126,7 @@ type SimState is data = $SimState {
 func sim_init (n: U32): SimState =>
   let pos = @array.fill n ($Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 1.0 })
   let vel = @array.fill n ($Vec4 { x: 0.25, y: -0.125, z: 0.0625, w: 0.0 })
-  for i in 0 .. n:
+  for i in 0 .. pos.length:
     let fi = U32.to_f32 (i & 1023)
     pos[i] := $Vec4 { x: fi * 0.1, y: fi * 0.2, z: fi * 0.3, w: 1.0 }
   return $SimState { tick: 0, pos, vel }
@@ -138,8 +138,9 @@ func sim_step (st: own SimState) -> (cmd: U32): (SimState, U32) =>
     // Lightweight tick (measures pure ABI 8 persistent fast-commit overhead)
     return ($SimState { tick: tick + 1, pos, vel }, tick + 1)
   // Physics tick (AoS Vec4 auto-SIMD over persistent owned arrays)
-  let n = pos.length
-  for i in 0 .. n:
+  if pos.length > vel.length:
+    return panic "velocity length mismatch"
+  for i in 0 .. pos.length:
     let $Vec4 { x: px, y: py, z: pz, w: pw } = pos[i]
     let $Vec4 { x: vx, y: vy, z: vz, w: vw } = vel[i]
     pos[i] := $Vec4 {
@@ -148,7 +149,7 @@ func sim_step (st: own SimState) -> (cmd: U32): (SimState, U32) =>
       z: pz + vz * dt,
       w: pw + vw * dt,
     }
-  let $Vec4 { x, y, z, w } = pos[0]
+  let $Vec4 { x, y, z, w } = pos.at 0
   let sample = F32.to_u32 ((x + y + z + w) * 16.0)
   return ($SimState { tick: tick + 1, pos, vel }, sample)
 

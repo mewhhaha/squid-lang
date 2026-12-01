@@ -394,6 +394,9 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
   squid_parse_ast::tag_block => {
    let saved=locals.len; suite(self_,tree,pool,context,locals,id,depth+1); locals.resize(saved); walk(self_,tree,pool,context,locals,n.c,depth+1);
   },
+  squid_parse_ast::tag_region_expr => {
+   let saved=locals.len; let saved_loops=self_.loops; self_.loops=0; suite(self_,tree,pool,context,locals,id,depth+1); locals.resize(saved); self_.loops=saved_loops;
+  },
   squid_parse_ast::tag_fork_expr => {
    let entries=squid_parse_ast::List {n.a,n.b}; let count=tree.list(entries).len;
    for i in 0..count { let entry=tree.node(tree.list(entries)[i]); walk(self_,tree,pool,context,locals,entry.b,depth+1); if stopped(self_,tree,pool,context,locals) { return; } }
@@ -423,6 +426,8 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    if !local(self_,tree,pool,context,locals,n.b) { fail(self_,tree,pool,context,locals,c_unknown_value,id,tree.span(id).start,n.b); }
   },
   squid_parse_ast::tag_spark_expr => {
+   walk(self_,tree,pool,context,locals,tree.spark_init(id),depth+1);
+   walk(self_,tree,pool,context,locals,tree.spark_combine(id),depth+1);
    walk(self_,tree,pool,context,locals,tree.spark_source(id),depth+1);
    walk(self_,tree,pool,context,locals,tree.spark_end(id),depth+1);
    let saved_loops=self_.loops; self_.loops=0;
@@ -515,7 +520,7 @@ fn validate<C>(tree: const Tree&,pool: const Pool&,context: C&,skip_root:const b
     walk(validator,tree,pool,context,locals,decl.first,0);
     if !decl.stateless { walk(validator,tree,pool,context,locals,decl.second,0); }
     var attribute_index=decl.attributes.len;
-    while attribute_index!=0 { attribute_index--; walk(validator,tree,pool,context,locals,tree.node(tree.list(decl.attributes)[attribute_index]).a,0); }
+    while attribute_index!=0 { attribute_index--; let attr_id=tree.list(decl.attributes)[attribute_index]; if squid_parse_ast::compilerHintAttr(tree,pool,attr_id)==squid_parse_ast::compiler_hint_none { walk(validator,tree,pool,context,locals,tree.node(attr_id).a,0); } }
     if !validator.has_issue&&!annotations_stopped(validator,tree,pool,context,locals) { validator.failure=context.source_binding_finish(id); }
    }
    context.source_binding_end(scope);
@@ -532,7 +537,7 @@ fn validate<C>(tree: const Tree&,pool: const Pool&,context: C&,skip_root:const b
     walk(validator,tree,pool,context,locals,decl.init,0);
     walk(validator,tree,pool,context,locals,decl.step,0);
     var attribute_index=decl.attributes.len;
-    while attribute_index!=0 { attribute_index--; walk(validator,tree,pool,context,locals,tree.node(tree.list(decl.attributes)[attribute_index]).a,0); }
+    while attribute_index!=0 { attribute_index--; let attr_id=tree.list(decl.attributes)[attribute_index]; if squid_parse_ast::compilerHintAttr(tree,pool,attr_id)==squid_parse_ast::compiler_hint_none { walk(validator,tree,pool,context,locals,tree.node(attr_id).a,0); } }
     if !validator.has_issue&&!annotations_stopped(validator,tree,pool,context,locals) { validator.failure=context.source_binding_finish(id); }
    }
    context.source_binding_end(scope);
@@ -547,7 +552,7 @@ fn validate<C>(tree: const Tree&,pool: const Pool&,context: C&,skip_root:const b
   validator.failure=context.source_binding_annotation(id);
   if !annotations_stopped(validator,tree,pool,context,locals) {
    walk(validator,tree,pool,context,locals,value.body,0); let attributes=value.attributes;let ast_attributes_count=tree.list(attributes).len; var attribute_index=value.attributes.len;
-   while attribute_index!=0 { attribute_index--; walk(validator,tree,pool,context,locals,tree.node(tree.list(attributes)[attribute_index]).a,0); }
+   while attribute_index!=0 { attribute_index--; let attr_id=tree.list(attributes)[attribute_index]; if squid_parse_ast::compilerHintAttr(tree,pool,attr_id)==squid_parse_ast::compiler_hint_none { walk(validator,tree,pool,context,locals,tree.node(attr_id).a,0); } }
    if !validator.has_issue&&!annotations_stopped(validator,tree,pool,context,locals) { validator.failure=context.source_binding_finish(id); }
   }
   context.source_binding_end(scope);

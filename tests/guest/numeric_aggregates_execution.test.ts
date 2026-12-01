@@ -10,7 +10,19 @@ Deno.test("numeric aggregates preserve imported calls, lane order and writes thr
   const directory = await Deno.makeTempDir({ prefix: "squid-numeric-rows-" });
   const entry = `${directory}/main.sq`, library = `${directory}/shapes.sq`;
   const fixture = numericAggregateSources();
-  const main = fixture.main + numericShapes.map(([shape]) => `
+  let fixtureMain = fixture.main;
+  for (const [shape] of numericShapes) {
+    fixtureMain = fixtureMain
+      .replace(
+        `  values[0] := shape.make_${shape} 1000.0\n  return shape.read_${shape} values[0] + shape.read_${shape} old[0]`,
+        `  if 0 < values.length and 0 < old.length:\n    values[0] := shape.make_${shape} 1000.0\n    return shape.read_${shape} values[0] + shape.read_${shape} old[0]\n  return 0.0`,
+      )
+      .replace(
+        `  return total + shape.read_${shape} old[0]`,
+        `  if 0 < old.length:\n    return total + shape.read_${shape} old[0]\n  return total`,
+      );
+  }
+  const main = fixtureMain + numericShapes.map(([shape]) => `
 io const array_dynamic_${shape} = func (choice: Bool) => return do:
   let read = if choice then shape.read_${shape} else shape.alternate_${shape}
   let values = @array.generate 32 (func index => return shape.make_${shape} (@u32.to_f32 index))
@@ -27,7 +39,10 @@ io const escaped_${shape} = func (count: U32) => return do:
 io const captured_${shape} = func (count: U32) => return do:
   let matrix = shape.make_${shape} 5.0
   let rows = @array.generate count (func index => return matrix)
-  return shape.read_${shape} matrix + shape.read_${shape} rows[count - 1]
+  let last = count - 1
+  if last < rows.length:
+    return shape.read_${shape} matrix + shape.read_${shape} rows[last]
+  return 0.0
 io const interrupted_${shape} = func (count: U32) => return do:
   let rows = @array.generate count (func index => return if index == 1 then @panic "interrupted row" else shape.make_${shape} 0.0)
   return @array.length rows

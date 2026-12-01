@@ -2,39 +2,39 @@
 const packing =
   `const pack = func (vectors: #[math.Vec4]) -> (draws: #[render.Draw]) -> (prefix: &[math.Vec4]): #[F32] => return do:
   let output: #[F32] = #[]
-  @storage.push output (U32.to_f32 vectors.length)
+  output := @storage.push self (U32.to_f32 vectors.length)
   for value in vectors:
-    @storage.push output value.x
-    @storage.push output value.y
-    @storage.push output value.z
-    @storage.push output value.w
-  @storage.push output (U32.to_f32 draws.length)
+    output := @storage.push self value.x
+    output := @storage.push self value.y
+    output := @storage.push self value.z
+    output := @storage.push self value.w
+  output := @storage.push self (U32.to_f32 draws.length)
   for draw in draws:
-    @storage.push output (U32.to_f32 draw.mesh)
-    @storage.push output (U32.to_f32 draw.material)
+    output := @storage.push self (U32.to_f32 draw.mesh)
+    output := @storage.push self (U32.to_f32 draw.material)
     for lane in math.Mat4.lanes draw.matrix:
-      @storage.push output lane
+      output := @storage.push self lane
     case draw.parameters of
       $Nothing => do:
-        @storage.push output 0.0
+        output := @storage.push self 0.0
       $Some value => do:
-        @storage.push output 1.0
-        @storage.push output value.x
-        @storage.push output value.y
-        @storage.push output value.z
-        @storage.push output value.w
-    @storage.push output (U32.to_f32 draw.extra.count)
+        output := @storage.push self 1.0
+        output := @storage.push self value.x
+        output := @storage.push self value.y
+        output := @storage.push self value.z
+        output := @storage.push self value.w
+    output := @storage.push self (U32.to_f32 draw.extra.count)
     for index in 0 .. draw.extra.count:
       let value = vectors[@u32.add draw.extra.start index]
-      @storage.push output value.x
-      @storage.push output value.y
-      @storage.push output value.z
-      @storage.push output value.w
+      output := @storage.push self value.x
+      output := @storage.push self value.y
+      output := @storage.push self value.z
+      output := @storage.push self value.w
   for value in prefix:
-    @storage.push output value.x
-    @storage.push output value.y
-    @storage.push output value.z
-    @storage.push output value.w
+    output := @storage.push self value.x
+    output := @storage.push self value.y
+    output := @storage.push self value.z
+    output := @storage.push self value.w
   return output
 `;
 export function ownedRenderSource(
@@ -46,8 +46,8 @@ import * as math from "ink/math"
 ${packing}
 io const stream = func (input: U32) => return do:
   let access = render.empty_frame ()
-  @storage.push access.vectors (math.vec4 (-1.0) (-0.0) 10.0 11.0)
-  @storage.push access.vectors (math.vec4 (-2.0) 12.0 13.0 14.0)
+  access.vectors := @storage.push self (math.vec4 (-1.0) (-0.0) 10.0 11.0)
+  access.vectors := @storage.push self (math.vec4 (-2.0) 12.0 13.0 14.0)
 `;
   for (let at = 0; at < callers; at++) {
     let parameters = "$Nothing";

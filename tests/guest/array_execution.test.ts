@@ -6,11 +6,11 @@ Deno.test("nested array spreads select inline result-directed conversions", asyn
 io const prefix = func (n: U32) : F32 => return do:
   let rows: Array (Array F32) = #[#[1.0]]
   let xs: Array (Array F32) = #[#[from n], ...rows]
-  break xs[0][0]
+  break (xs.at 0).at 0
 io const suffix = func (n: U32) : F32 => return do:
   let rows: Array (Array F32) = #[#[1.0]]
   let xs: Array (Array F32) = #[...rows, #[from n]]
-  break xs[1][0]
+  break (xs.at 1).at 0
 `, guest => {
     for (const n of [0, 7, 42]) {
       equal(guest.call("prefix", n), n);
@@ -52,13 +52,13 @@ Deno.test("native arrays preserve snapshots through the existing array guest ABI
   await compileAndRun(`
 io const fill = func (count: U32) : Array U32 => return @array.fill count 7
 io const empty = func () : Array U32 => return #[]
-io const replace = func (values: Array U32) : Array U32 => return @array.set values 0 42
-io const first = func (values: Array F32) : F32 => return @array.get values 0
+io const replace = func (values: Array U32) : Array U32 => return values.copy.replace 0 42
+io const first = func (values: Array F32) : F32 => return values.at 0
 io const length = func (values: Array F32) : U32 => return @array.length values
 io const alias = func (value: U32) : U32 => return do:
   let before = #[value, 2]
   let after = @array.set before 0 40
-  break @u32.add (@array.get before 0) (@array.get after 0)
+  break @u32.add (before.at 0) (after.at 0)
 `, guest => {
     for (const count of [0, 1, 32, 16384, 32769, 1]) {
       const filled = guest.call("fill", count) as Uint32Array;

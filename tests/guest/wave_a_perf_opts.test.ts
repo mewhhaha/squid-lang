@@ -52,6 +52,8 @@ const BYTES_16: #[U8] = b"0123456789abcdef"
 const BYTES_25: #[U8] = b"HTTP/1.1 200 OK\\r\\nServer:!"
 
 io read_tables (i: U32): #[U32] =>
+  if i >= U8_TBL.length:
+    return @panic "oob"
   let a = U8_TBL[i].to_u32
   let b = U32_TBL[i & 3]
   let c = (I32_TBL[i & 3] + 200000i32).to_u32
@@ -60,6 +62,8 @@ io read_tables (i: U32): #[U32] =>
   return #[a, b, c, d, e, U8_TBL.length, BYTES_25.length]
 
 io read_oob (i: U32): U32 =>
+  if i >= U8_TBL.length:
+    return @panic "oob"
   return U8_TBL[i].to_u32
 
 io extend_all (init_cap: U32): #[U8] =>
@@ -74,6 +78,8 @@ io extend_all (init_cap: U32): #[U8] =>
   return out
 
 func read_escaped (a: #[U8]) -> (i: U32): U32 =>
+  if i >= a.length:
+    return @panic "oob"
   return a[i].to_u32 + a.length
 
 io read_escaped_const (i: U32): U32 =>
@@ -122,13 +128,15 @@ func build_tree (pool: own #[Node]) -> (d: U32) -> (seed: U32): (#[Node], U32) =
   return (p2, idx)
 
 func check_u32 (pool: #[Node]) -> (idx: U32): U32 =>
+  if idx >= pool.length:
+    return @panic "oob"
   let n = pool[idx]
   if n.left == NONE:
     return 1
   return (1 + check_u32 pool n.left) + check_u32 pool n.right
 
 func sum_i64 (pool: #[Node]) -> (idx: U32): I64 =>
-  if idx == NONE:
+  if idx == NONE or idx >= pool.length:
     return 0i64
   let n = pool[idx]
   return (n.val.to_i64 + sum_i64 pool n.left) + sum_i64 pool n.right
@@ -151,6 +159,8 @@ io check_oob (): U32 =>
 type Expr is data = $Num { v: U32 } | $Add { l: U32, r: U32 } | $Mul { l: U32, r: U32 }
 
 func skip_ws (text: #[U8]) -> (tlen: U32) -> (pos: U32): U32 =>
+  if tlen > text.length:
+    return pos
   let p = pos
   for ever:
     if p >= tlen:
@@ -161,6 +171,8 @@ func skip_ws (text: #[U8]) -> (tlen: U32) -> (pos: U32): U32 =>
   return p
 
 func parse_atom (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
+  if tlen > text.length:
+    return (pool, pos, 0, 1)
   let p = skip_ws text tlen pos
   if p >= tlen:
     return (pool, p, 0, 1)
@@ -190,6 +202,8 @@ func parse_atom (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32
   return (pool, p, 0, 3)
 
 func parse_mul (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
+  if tlen > text.length:
+    return (pool, pos, 0, 1)
   let (p0, pos0, lhs0, err0) = parse_atom text tlen pool pos
   if err0 != 0:
     return (p0, pos0, 0, err0)
@@ -210,6 +224,8 @@ func parse_mul (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32)
   return (pool, cur, lhs, 0)
 
 func parse_add (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
+  if tlen > text.length:
+    return (pool, pos, 0, 1)
   let (p0, pos0, lhs0, err0) = parse_mul text tlen pool pos
   if err0 != 0:
     return (p0, pos0, 0, err0)
@@ -230,7 +246,9 @@ func parse_add (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32)
   return (pool, cur, lhs, 0)
 
 func eval_expr (pool: #[Expr]) -> (idx: U32): U32 =>
-  case pool[idx] of
+  if idx >= pool.length:
+    return 0
+  return case pool[idx] of
     $Num { v } => v
     $Add { l, r } => eval_expr pool l + eval_expr pool r
     $Mul { l, r } => eval_expr pool l * eval_expr pool r
@@ -256,6 +274,8 @@ type BigNode is data = $BigNode {
 }
 
 func update_big (nodes: own #[BigNode]) -> (idx: U32) -> (acc: F32): #[BigNode] =>
+  if idx >= nodes.length:
+    return nodes
   let cur = nodes[idx].a0 + acc
   nodes[idx].b0 := cur
   let ch = nodes[idx].child
@@ -263,6 +283,8 @@ func update_big (nodes: own #[BigNode]) -> (idx: U32) -> (acc: F32): #[BigNode] 
     if ch == NONE:
       break
     nodes := update_big self ch cur
+    if ch >= nodes.length:
+      break
     ch := nodes[ch].sibling
   return nodes
 
@@ -273,6 +295,8 @@ io run_big (): U32 =>
   nodes := self.push ($BigNode { child: NONE, sibling: NONE, a0: 2.0f32, a1: 0.0f32, a2: 0.0f32, a3: 0.0f32, a4: 0.0f32, a5: 0.0f32, a6: 0.0f32, a7: 0.0f32, b0: 0.0f32, b1: 0.0f32, b2: 0.0f32, b3: 0.0f32, b4: 0.0f32, b5: 0.0f32, b6: 0.0f32, b7: 0.0f32 })
   nodes := self.push ($BigNode { child: NONE, sibling: NONE, a0: 7.0f32, a1: 0.0f32, a2: 0.0f32, a3: 0.0f32, a4: 0.0f32, a5: 0.0f32, a6: 0.0f32, a7: 0.0f32, b0: 0.0f32, b1: 0.0f32, b2: 0.0f32, b3: 0.0f32, b4: 0.0f32, b5: 0.0f32, b6: 0.0f32, b7: 0.0f32 })
   nodes := update_big self 0 1.0f32
+  if nodes.length < 4:
+    return 0
   return (nodes[0].b0 + nodes[1].b0 + nodes[2].b0 + nodes[3].b0).to_u32
 `,
     (guest) => {
@@ -336,15 +360,21 @@ io run_compose (n: U32): U32 =>
 func shift_clear (slots: own #[U32]) -> (mask: U32) -> (at: U32): #[U32] =>
   let i = at
   let j = i
+  if i >= slots.length:
+    return slots
   for ever:
     j := (self + 1) & mask
+    if j >= slots.length:
+      break
     let v = slots[j]
     if v == 0:
       break
     if (v & 1) == 1:
-      slots[i] := v
+      if i < slots.length:
+        slots[i] := v
       i := j
-  slots[i] := 0
+  if i < slots.length:
+    slots[i] := 0
   return slots
 
 io run_shift (): U32 =>
@@ -354,9 +384,10 @@ io run_shift (): U32 =>
   for step in 0 .. 8:
     if (step & 1) == 0:
       slots := shift_clear self 15 (step & 7)
-    slots[(step + 4) & 15] := self + 2
+    if slots.length >= 16:
+      slots[(step + 4) & 15] := self + 2
   let sum: U32 = 0
-  for i in 0 .. 16:
+  for i in 0 .. slots.length:
     sum := self + slots[i]
   return sum
 
@@ -367,6 +398,8 @@ io run_scalar_packed (v: U32): #[U32] =>
   let n: U32 = 0
   let x = v
   for ever:
+    if n >= digs.length:
+      break
     digs[n] := (48 + (x % 10)).to_u8
     n := self + 1
     x := self / 10
@@ -386,8 +419,9 @@ io run_scalar_packed (v: U32): #[U32] =>
     if flags[i]:
       fcount := self + 1
   let dsum: U32 = 0
-  for i in 0 .. n:
-    dsum := self + digs[i].to_u32
+  if n <= digs.length:
+    for i in 0 .. n:
+      dsum := self + digs[i].to_u32
   let bsum: U32 = 0
   for i in 0 .. 16:
     bsum := self + buf16[i].to_u32
@@ -395,10 +429,14 @@ io run_scalar_packed (v: U32): #[U32] =>
 
 io scalar_packed_oob_read (idx: U32): U32 =>
   let buf = @array.fill 10 0u8
+  if idx >= buf.length:
+    return @panic "oob"
   return buf[idx].to_u32
 
 io scalar_packed_oob_write (idx: U32): U32 =>
   let buf = @array.fill 16 1u8
+  if idx >= buf.length:
+    return @panic "oob"
   buf[idx] := 2u8
   return buf[0].to_u32
 

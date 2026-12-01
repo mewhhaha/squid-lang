@@ -214,11 +214,11 @@ func make_wide (seed: U32): WideBox =>
   let s1 = #[@u32.add seed 2, @u32.add seed 3]
   let ns: #[#[U32]] = #[s0, s1]
   let g0: #[U32] = #[@u32.add seed 10]
-  @storage.push g0 (@u32.add seed 11)
+  g0 := @storage.push self (@u32.add seed 11)
   let g1: #[U32] = #[@u32.add seed 20]
-  @storage.push g1 (@u32.add seed 21)
+  g1 := @storage.push self (@u32.add seed 21)
   let ng: #[#[U32]] = #[g0]
-  @storage.push ng g1
+  ng := @storage.push self g1
   return $WideBox {
     w0: seed, w1: 1, w2: 2, w3: 3,
     w4: 4, w5: 5, w6: 6, w7: 7,
@@ -248,8 +248,8 @@ func p_init (seed: U32): FullState =>
   let outer = $OuterBox { tag_id: 77, big: wb }
   let tb: #[U32] = #[]
   for i in 0..64:
-    @storage.push tb i
-  @storage.truncate tb 0
+    tb := @storage.push self i
+  tb := @storage.truncate self 0
   return $FullState { chain: c1, outer: outer, trunc_buf: tb, turn: 0 }
 
 func p_step (st: own FullState) -> (cmd: U32): (FullState, #[U32]) =>
@@ -257,15 +257,22 @@ func p_step (st: own FullState) -> (cmd: U32): (FullState, #[U32]) =>
   let $OuterBox { tag_id, big } = outer
   let $WideBox { w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, nested_stack, nested_grow } = big
   // Read & mutate retained child elements across Turn 1, Turn 2, Turn 3!
-  let s_val = @u32.add nested_stack[0][0] nested_stack[1][1]
-  @storage.push nested_grow[0] (@u32.add cmd 100)
-  let g_len = nested_grow[0].length
-  let g_last = nested_grow[0][@u32.sub g_len 1]
+  let s_val = if nested_stack.length >= 2 then (do:
+    let ns0 = nested_stack[0]
+    let ns1 = nested_stack[1]
+    break if ns0.length > 0 and ns1.length > 1 then @u32.add ns0[0] ns1[1] else 0) else 0
+  if nested_grow.length > 0:
+    nested_grow[0] := @storage.push self (@u32.add cmd 100)
+  let g_len = if nested_grow.length > 0 then nested_grow[0].length else 0
+  let g_last = if nested_grow.length > 0 then (do:
+    let ng0 = nested_grow[0]
+    let last = @u32.sub g_len 1
+    break if g_len > 0 and last < ng0.length then ng0[last] else 0) else 0
   // Grow trunc_buf with real @storage.push calls (real heap allocation!) then truncate to 0!
   for i in 0..256:
-    @storage.push trunc_buf (@u32.add turn i)
+    trunc_buf := @storage.push self (@u32.add turn i)
   let peak_len = trunc_buf.length
-  @storage.truncate trunc_buf 0
+  trunc_buf := @storage.truncate self 0
   let chain_sum = sum_chain chain
   let next_chain = $Node { a: cmd, b: turn, c: 1, d: 2, next: chain }
   let next_wb = $WideBox {
@@ -286,19 +293,38 @@ func p_step (st: own FullState) -> (cmd: U32): (FullState, #[U32]) =>
 func proj_init (seed: U32): ProjState =>
   return $ProjState { active: make_wide 1, wrap: $OuterBox { tag_id: 99, big: make_wide seed } }
 
+func push_row0 (ng: own #[#[U32]]) -> (v: U32): #[#[U32]] =>
+  if ng.length > 0:
+    ng[0] := @storage.push self v
+  return ng
+
+func read_stack01 (ns: #[#[U32]]): U32 =>
+  if ns.length > 0:
+    let r0 = ns[0]
+    if r0.length > 1:
+      return r0[1]
+  return 0
+
+func read_grow0_meta (ng: #[#[U32]]): (U32, U32) =>
+  if ng.length > 0:
+    let r0 = ng[0]
+    let n = r0.length
+    let last = @u32.sub n 1
+    if n > 0 and last < r0.length:
+      return (n, r0[last])
+  return (0, 0)
+
 func proj_step (st: own ProjState) -> (cmd: U32): (ProjState, #[U32]) =>
   let $ProjState { active, wrap } = st
   let $OuterBox { tag_id: _, big } = wrap
   // On Turn 1: big is the interior copiedBox from old_blocks (wrap + 4) with seed 5!
   // On Turn 2: active holds the promoted interior copiedBox from Turn 1!
-  let v_big = big.nested_stack[0][1]
-  @storage.push big.nested_grow[0] (@u32.add cmd 50)
-  let blen = big.nested_grow[0].length
-  let blast = big.nested_grow[0][@u32.sub blen 1]
-  let v_act = active.nested_stack[0][1]
-  @storage.push active.nested_grow[0] (@u32.add cmd 80)
-  let alen = active.nested_grow[0].length
-  let alast = active.nested_grow[0][@u32.sub alen 1]
+  let v_big = read_stack01 big.nested_stack
+  big.nested_grow := push_row0 self (@u32.add cmd 50)
+  let (blen, blast) = read_grow0_meta big.nested_grow
+  let v_act = read_stack01 active.nested_stack
+  active.nested_grow := push_row0 self (@u32.add cmd 80)
+  let (alen, alast) = read_grow0_meta active.nested_grow
   return ($ProjState { active: big, wrap: $OuterBox { tag_id: cmd, big: active } }, #[v_big, blen, blast, v_act, alen, alast])
 
 #process const full_proc: Process [U32, U32, #[U32]] = { init: p_init, step: p_step }
@@ -342,7 +368,7 @@ func proj_step (st: own ProjState) -> (cmd: U32): (ProjState, #[U32]) =>
     `func alloc_heap_u32 (n: U32) -> (v: U32): #[U32] =>
   let out: #[U32] = #[]
   for _ in 0..n:
-    @storage.push out v
+    out := @storage.push self v
   return out
 
 func drift_init (_: U32): #[U32] =>
@@ -365,15 +391,17 @@ func drift_step (st: own #[U32]) -> (cmd: U32): (#[U32], #[U32]) =>
     let e2 = alloc_heap_u32 500000 10
     let f1 = alloc_heap_u32 250000 11
     let f2 = alloc_heap_u32 250000 12
-    let s1 = @u32.add (@u32.add a1[0] a2[0]) (@u32.add b1[0] b2[0])
-    let s2 = @u32.add (@u32.add c1[0] c2[0]) (@u32.add d1[0] d2[0])
-    let s3 = @u32.add (@u32.add e1[0] e2[0]) (@u32.add f1[0] f2[0])
-    return (st, #[@u32.add s1 (@u32.add s2 s3), a1.length])
+    if a1.length > 0 and a2.length > 0 and b1.length > 0 and b2.length > 0 and c1.length > 0 and c2.length > 0 and d1.length > 0 and d2.length > 0 and e1.length > 0 and e2.length > 0 and f1.length > 0 and f2.length > 0:
+      let s1 = @u32.add (@u32.add a1[0] a2[0]) (@u32.add b1[0] b2[0])
+      let s2 = @u32.add (@u32.add c1[0] c2[0]) (@u32.add d1[0] d2[0])
+      let s3 = @u32.add (@u32.add e1[0] e2[0]) (@u32.add f1[0] f2[0])
+      return (st, #[@u32.add s1 (@u32.add s2 s3), a1.length])
+    return (st, #[0, 0])
   // Grow a fresh temporary #[U32] via real @storage.push to 256 KiB (65536 words) then truncate to 0!
   let tmp: #[U32] = #[]
   for i in 0..65536:
-    @storage.push tmp i
-  @storage.truncate tmp 0
+    tmp := @storage.push self i
+  tmp := @storage.truncate self 0
   let rep = @array.fill 65536 cmd
   return (tmp, rep)
 
@@ -408,14 +436,17 @@ Deno.test("Phase 3: Page-0 offset 640 arena_oom_flag distinguishes logical OOM (
 func alloc_heap_u32 (n: U32) -> (v: U32): #[U32] =>
   let out: #[U32] = #[]
   for _ in 0..n:
-    @storage.push out v
+    let next = if out.length > 0 then out[0] else v
+    out := @storage.push self next
   return out
 
 io logical_oom (_: #[U32]): #[U32] =>
   // Two 64 MiB blocks during second realloc -> logical heap_live_bytes (64+32+64 = 160 MiB > 128 MiB) -> offset 640 MUST be 0!
   let a = alloc_heap_u32 16000000 1
   let b = alloc_heap_u32 16000000 2
-  return #[a[0], b[0]]
+  if a.length > 0 and b.length > 0:
+    return #[a[0], b[0]]
+  return #[]
 
 io warm_class_a (_: #[U32]): #[U32] =>
   // Carve 4 x 16 MiB blocks (64 MiB total in heap_top, freed to 16 MiB free list on return)
@@ -423,14 +454,18 @@ io warm_class_a (_: #[U32]): #[U32] =>
   let b = alloc_heap_u32 4000000 2
   let c = alloc_heap_u32 4000000 3
   let d = alloc_heap_u32 4000000 4
-  return #[a[0], b[0], c[0], d[0]]
+  if a.length > 0 and b.length > 0 and c.length > 0 and d.length > 0:
+    return #[a[0], b[0], c[0], d[0]]
+  return #[]
 
 io alloc_64m (_: #[U32]): #[U32] =>
   // Fresh: needs 64M+32M+16M+... = 128M -> succeeds!
   // Warm after warm_class_a: 64M already sitting in 16 MiB free list -> logical heap_live_bytes <= 96 MiB passes,
   // yet physical heap_top + 64M > 128M -> traps with Page-0 offset 640 == 1!
   let a = alloc_heap_u32 16000000 7
-  return #[a[0]]
+  if a.length > 0:
+    return #[a[0]]
+  return #[]
 `);
 
   const mod = new WebAssembly.Module(bytes);
@@ -545,12 +580,14 @@ io roundtrip_cb (cb: Array U32 -> Array U32): Array U32 =>
   // 2-word (8B payload + 4B hdr = 12B) fits in 16B bank; host replies with 3 words (16B) and 5 words (24B) without squid:reset!
   let r1 = cb #[11, 22]
   let r2 = cb #[33, 44]
-  return #[r1.length, r1[0], r1[2], r2.length, r2[0], r2[4]]
+  if r1.length >= 3 and r2.length >= 5:
+    return #[r1.length, r1[0], r1[2], r2.length, r2[0], r2[4]]
+  return #[]
 
 func alloc_heap_u32 (n: U32) -> (v: U32): #[U32] =>
   let out: #[U32] = #[]
   for _ in 0..n:
-    @storage.push out v
+    out := @storage.push self v
   return out
 
 io heap_at_limit_packet (xs: #[U32]): #[U32] =>
@@ -565,7 +602,8 @@ io heap_at_limit_packet (xs: #[U32]): #[U32] =>
   let h = alloc_heap_u32 125000 8
   let k = alloc_heap_u32 62500 9
   // Return a 1 MiB (262144-word) packet (> 256 KiB free heap!) proving transport pool is 100% independent of heap_budget!
-  let out = @array.fill 262144 (@u32.add xs[0] (@u32.add a[0] k[0]))
+  let fill_val = if xs.length > 0 and a.length > 0 and k.length > 0 then @u32.add xs[0] (@u32.add a[0] k[0]) else 0
+  let out = @array.fill 262144 fill_val
   return out
 `);
 
@@ -648,7 +686,8 @@ Deno.test("Phase 3: inter-procedural escape_min_slot, box-aware @simd.load/@simd
 
 func helper_store_fresh (dst: own #[#[U32]]) -> (v: U32): #[#[U32]] =>
   let fresh = #[v, @u32.add v 1, @u32.add v 2]
-  dst[0] := fresh
+  if dst.length > 0:
+    dst[0] := fresh
   return dst
 
 func helper_simd_store_fresh (dst: own #[#[U32]]) -> (v: U32): #[#[U32]] =>
@@ -661,10 +700,23 @@ func helper_simd_store_fresh (dst: own #[#[U32]]) -> (v: U32): #[#[U32]] =>
 io test_escape_helpers (x: U32): #[U32] =>
   let holder: #[#[U32]] = #[#[0], #[0], #[0], #[0]]
   holder := helper_store_fresh holder x
-  let a0 = holder[0][0]
-  let a2 = holder[0][2]
+  if holder.length < 1:
+    return #[]
+  let h0 = holder[0]
+  if h0.length < 3:
+    return #[]
+  let a0 = h0[0]
+  let a2 = h0[2]
   holder := helper_simd_store_fresh holder (@u32.add x 10)
-  return #[a0, a2, holder[0][0], holder[1][0], holder[2][0], holder[3][0]]
+  if holder.length < 4:
+    return #[]
+  let r0 = holder[0]
+  let r1 = holder[1]
+  let r2 = holder[2]
+  let r3 = holder[3]
+  if r0.length < 1 or r1.length < 1 or r2.length < 1 or r3.length < 1:
+    return #[]
+  return #[a0, a2, r0[0], r1[0], r2[0], r3[0]]
 
 io test_box_simd_and_fork (x: U32): #[U32] =>
   let mk = func (k: U32): Big5 => return $Big5 { a: k, b: @u32.add k 1, c: @u32.add k 2, d: @u32.add k 3, e: @u32.add k 4 }
@@ -678,9 +730,9 @@ io test_box_simd_and_fork (x: U32): #[U32] =>
   let g: #[U32] = #[1, 2]
   let _ = fork g:
     for i in 0..64:
-      @storage.push g i
+      g := @storage.push self i
     let _ = fork g:
-      @storage.push g 999
+      g := @storage.push self 999
       return 2
     return 3
   return #[b0.e, b1.e, b2.e, b3.e, arr[0].a, arr[3].e, g.length, g[1]]
@@ -731,7 +783,7 @@ func mk_big (v: U32): Big20 => return $Big20 {
   f15: 15, f16: 16, f17: 17, f18: 18, f19: @u32.add v 19
 }
 
-func prep_k (w: #[U32]): KPrep => return $KPrep { scale: w[0], table: @storage.copy w }
+func prep_k (w: #[U32]): KPrep => return $KPrep { scale: if w.length > 0 then w[0] else 0, table: @storage.copy w }
 func run_k (ctx: KPrep) -> (it: KItem): KOut =>
   let s = @u32.add (@u32.mul ctx.scale it.a) (@f32.to_u32 it.c)
   return $KOut { sum: s, ok: it.flag }
@@ -757,7 +809,11 @@ io test_flat_roundtrip (seed: U32): #[U32] =>
   let dec1: Maybe Packet = flat.decode enc
   let dec_sum = case dec1 of
     $Nothing => 0
-    $Some q => @u32.add (@u32.add (if q.flag then 1 else 0) q.grid[1][2]) (@u32.add q.bigs[0].f19 q.bigs[2].f0)
+    $Some q => do:
+      let g = q.grid
+      let g1 = g[1]
+      let bs = q.bigs
+      break @u32.add (@u32.add (if q.flag then 1 else 0) g1[2]) (@u32.add bs[0].f19 bs[2].f0)
   // Verify wrong length returns $Nothing
   let dec2: Maybe Packet = flat.decode #[1, 2, 3]
   let bad_len = case dec2 of
@@ -766,7 +822,8 @@ io test_flat_roundtrip (seed: U32): #[U32] =>
   // Verify non-canonical Bool (> 1) returns $Nothing in @flat.decode!
   // Field order of Packet (UTF-8 sorted!): bigs (60), flag (1 at index 60), grid (6)
   let bad_enc = @storage.copy enc
-  bad_enc[60] := 2
+  if bad_enc.length > 60:
+    bad_enc[60] := 2
   let dec3: Maybe Packet = flat.decode bad_enc
   let bad_bool = case dec3 of
     $Nothing => 1
@@ -1029,7 +1086,11 @@ Deno.test("Phase 3: exact-cap stack monotonicity, squid:processes v1, deeply-imm
 func scope_pair (n1: U32) -> (n2: U32): U32 =>
   let a = @array.fill n1 3
   let b = @array.fill n2 5
-  return @u32.add a[@u32.sub n1 1] b[@u32.sub n2 1]
+  let i1 = @u32.sub n1 1
+  let i2 = @u32.sub n2 1
+  if i1 < a.length and i2 < b.length:
+    return @u32.add a[i1] b[i2]
+  return 0
 
 io fill_60m (_: #[U32]): #[U32] =>
   let a = @array.fill 15000000 7
@@ -1109,12 +1170,13 @@ func fp_step (st: own #[U32]) -> (cmd: U32): (#[U32], #[U32]) =>
     @panic "poison turn"
   // Speculatively mutate persistent State array inside fork and roll back!
   let spec = fork st:
-    st[0] := 777
-    @storage.push st 888
-    return @u32.add st[0] st.length
+    if st.length > 0:
+      st[0] := 777
+    st := @storage.push self 888
+    return if st.length > 0 then @u32.add st[0] st.length else 0
   // Persistent st must be untouched after fork rollback, and STATIC_LUT must stay intact!
-  @storage.push st cmd
-  let s0 = st[0]
+  st := @storage.push self cmd
+  let s0 = if st.length > 0 then st[0] else 0
   let slen = st.length
   return (st, #[spec, s0, slen, STATIC_LUT[2]])
 

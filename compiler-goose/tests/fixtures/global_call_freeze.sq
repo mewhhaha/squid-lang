@@ -1,5 +1,5 @@
 const pool: Array U32 = #[7]
 io const answer = func (): U32 => return do:
   let alias = pool
-  @storage.push alias 1
+  alias := @storage.push self 1
   return pool[0]

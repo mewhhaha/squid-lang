@@ -12,6 +12,12 @@ const source =
       break
     if @u32.lt right j:
       break
+    if i >= src.length:
+      break
+    if j >= src.length:
+      break
+    if k >= dst.length:
+      break
     if @u32.lt src[j] src[i]:
       dst[k] := src[j]
       j := @u32.add self 1
@@ -29,14 +35,14 @@ const merge_logged = func (dst: own Array U32) -> (log: Array U32 -> U32 ! {Fore
       break
     if @u32.lt right j:
       break
-    if @u32.lt one[j] two[i]:
-      let v = one[j]
-      dst[k] := v
+    if @u32.lt (one.at j) (two.at i):
+      let v = one.at j
+      dst := dst.replace k v
       use _ <- log #[k, v]
       j := @u32.add self 1
     else:
-      let v = two[i]
-      dst[k] := v
+      let v = two.at i
+      dst := dst.replace k v
       use _ <- log #[k, v]
       i := @u32.add self 1
     k := @u32.add self 1
@@ -44,7 +50,7 @@ const merge_logged = func (dst: own Array U32) -> (log: Array U32 -> U32 ! {Fore
 const src: Array U32 = #[1, 3, 5, 7, 9, 13, 2, 4, 6, 8, 10, 12]
 io const run = func (bounds: Array U32): Array U32 => return do:
   let target: Array U32 = @array.fill 12 99
-  return merge target src bounds[0] bounds[1] bounds[2]
+  return merge target src (bounds.at 0) (bounds.at 1) (bounds.at 2)
 io const run_trap = func (log: Array U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return do:
   let target: Array U32 = @array.fill 12 99
   use _ <- merge_logged target log src src 0 5 12 0
@@ -71,6 +77,8 @@ const separateMerge = mergeBody.replace(
   "const merge_separate =",
 )
   .replace("(src: Array U32)", "(one: Array U32) -> (two: Array U32)")
+  .replace("i >= src.length", "i >= two.length")
+  .replace("j >= src.length", "j >= one.length")
   .replaceAll("src[j]", "one[j]").replaceAll("src[i]", "two[i]");
 const cursorMerge = offsetMerge.replace(
   "const merge_offset =",
@@ -96,8 +104,8 @@ const right_rows: Array U32 = @array.generate 64 (func index => return do:
     return 0
   return @u32.add (@u32.mul (@u32.sub index 32) 2) 1)
 io const wide = func (bounds: Array U32): Array U32 => return do:
-  let target: Array U32 = @array.fill bounds[3] 99
-  return merge_offset target wide_src bounds[0] bounds[1] bounds[2] bounds[4]
+  let target: Array U32 = @array.fill (bounds.at 3) 99
+  return merge_offset target wide_src (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
 io const wide_store_trap = func (log: Array U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return do:
   let target: Array U32 = @array.fill 48 99
   use offset <- log #[]
@@ -123,15 +131,15 @@ io const separate_trap = func (log: Array U32 -> U32 ! {Foreign}): Unit ! {Forei
   return ()
 io const positions = func (bounds: Array U32): U32 => return do:
   let target: Array U32 = @array.fill 64 99
-  if @u32.eq bounds[5] 1:
-    return merge_positions target late_src bounds[0] bounds[1] bounds[2] bounds[4]
-  if @u32.eq bounds[5] 2:
+  if @u32.eq (bounds.at 5) 1:
+    return merge_positions target late_src (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
+  if @u32.eq (bounds.at 5) 2:
     let equal: Array U32 = @array.fill 48 7
-    return merge_positions target equal bounds[0] bounds[1] bounds[2] bounds[4]
-  if @u32.eq bounds[5] 3:
+    return merge_positions target equal (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
+  if @u32.eq (bounds.at 5) 3:
     let rows = @storage.copy wide_src
-    return merge_positions rows rows.copy bounds[0] bounds[1] bounds[2] bounds[4]
-  return merge_positions target wide_src bounds[0] bounds[1] bounds[2] bounds[4]
+    return merge_positions rows rows.copy (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
+  return merge_positions target wide_src (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
 `;
 
 function expected(

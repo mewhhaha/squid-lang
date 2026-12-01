@@ -5,16 +5,24 @@ const arena_revision = 0
 io revision (): U32 => arena_revision
 
 func run (primes: own Array U32) -> (limit: U32): (Array U32, U32) =>
-  for index in 0 .. @u32.add limit 1:
+  if @u32.lt limit 2 or @u32.le primes.length limit:
+    @panic "sieve limit out of bounds"
+  let size = @u32.add limit 1
+  if @u32.lt primes.length size:
+    @panic "sieve size out of bounds"
+  for index in 0 .. size:
     primes[index] := 1
   primes[0] := 0
   primes[1] := 0
   let sqrt_limit = @f32.to_u32 (@f32.sqrt (@u32.to_f32 limit))
-  for p in 2 .. @u32.add sqrt_limit 1:
+  let p_end = @u32.add sqrt_limit 1
+  if @u32.lt primes.length p_end:
+    @panic "sieve sqrt_limit out of bounds"
+  for p in 2 .. p_end:
     if @u32.eq primes[p] 1:
       let multiple = @u32.mul p p
       for ever:
-        if @u32.lt limit multiple:
+        if @u32.ge multiple size:
           break
         primes[multiple] := 0
         multiple := @u32.add self p
@@ -22,7 +30,7 @@ func run (primes: own Array U32) -> (limit: U32): (Array U32, U32) =>
   let count = 1
   let n = 3
   for ever:
-    if @u32.lt limit n:
+    if @u32.ge n size:
       break
     if @u32.eq primes[n] 1:
       last_prime := n
@@ -32,6 +40,8 @@ func run (primes: own Array U32) -> (limit: U32): (Array U32, U32) =>
 
 io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
+  if inputs.length < 3:
+    @panic "missing benchmark inputs"
   let limit = inputs[0]
   let iterations = inputs[1]
   let warmups = inputs[2]

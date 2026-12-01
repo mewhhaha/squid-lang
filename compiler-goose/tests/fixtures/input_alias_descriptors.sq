@@ -1,19 +1,25 @@
 type Choice is data = $Empty U32 | $Words {values: Array U32}
-const pair = func (first: Array U32) -> (second: Array U32): U32 => return
-  @u32.add (@u32.mul first[0] 10) second[0]
+const pair = func (first: Array U32) -> (second: Array U32): U32 => return do:
+  let f0 = if @u32.lt 0 (@storage.length first) then first[0] else 0
+  let s0 = if @u32.lt 0 (@storage.length second) then second[0] else 0
+  return @u32.add (@u32.mul f0 10) s0
 const variant = func (choice: Choice) -> (live: Array U32): U32 => return do:
   let value = case choice of
     $Empty value => value
-    $Words {values} => values[0]
-  return @u32.add (@u32.mul value 10) live[0]
-const windows = func (first: &[U32]) -> (second: &[U32]): U32 => return
-  @u32.add (@u32.add (@u32.mul (@storage.length first) 1000) (@u32.mul (@storage.length second) 100)) (@u32.add (@u32.mul first[0] 10) second[0])
+    $Words {values} => if @u32.lt 0 (@storage.length values) then values[0] else 0
+  let l0 = if @u32.lt 0 (@storage.length live) then live[0] else 0
+  return @u32.add (@u32.mul value 10) l0
+const windows = func (first: &[U32]) -> (second: &[U32]): U32 => return do:
+  let f0 = if @u32.lt 0 (@storage.length first) then first[0] else 0
+  let s0 = if @u32.lt 0 (@storage.length second) then second[0] else 0
+  return @u32.add (@u32.add (@u32.mul (@storage.length first) 1000) (@u32.mul (@storage.length second) 100)) (@u32.add (@u32.mul f0 10) s0)
 const append = func (first: own Array U32): {rows: Array U32, before: U32, after: U32, last: U32} => return do:
   let before = @storage.length first
-  @storage.push first 99
-  first[0] := @u32.add self 3
+  first := @storage.push self 99
+  if @u32.lt 0 (@storage.length first):
+    first[0] := @u32.add self 3
   let after = @storage.length first
-  let last = first[before]
+  let last = if @u32.lt before (@storage.length first) then first[before] else 0
   return {rows: first, before, after, last}
 io const answer = func (input: U32): Array U32 => return do:
   let left: Array U32 = #[input, @u32.add input 1, @u32.add input 2, @u32.add input 3]
@@ -37,7 +43,8 @@ io const answer = func (input: U32): Array U32 => return do:
   let first = append growing
   let second = append first.rows
   let view = &second.rows[0..1]
+  let v0 = if @u32.lt 0 (@storage.length view) then view[0] else 0
   return #[mixed, inactive, identical, different_offsets, different_lengths, same_windows,
     first.before, first.after, first.last,
     second.before, second.after, second.last,
-    @storage.length second.rows, @storage.length view, view[0]]
+    @storage.length second.rows, @storage.length view, v0]

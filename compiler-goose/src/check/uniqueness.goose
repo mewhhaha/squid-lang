@@ -486,6 +486,7 @@ fn moduleIsPureScalar(module: const Module&) -> bool {
         let n = module.nodes[ni];
         ni += 1;
         if n.ty > squid_check_types::never { return false; }
+        if n.tag == squid_check_core::Tag.block_ && n.c != 0 { return false; }
         match n.tag {
             constant, reference, call, scalar, logical, if_value, if_stmt, block_, suite, bind, return_, match_, loop_, break_, pattern_bind, panic, invalid, comptime_if => {},
             _ => { return false; },
@@ -1045,7 +1046,7 @@ fn isNonUniqueStorage(m: const Module&, ty: u32) -> bool {
     let info = squid_check_storage_types::info(m.types, base);
     if !info.present { return false; }
     return info.value.kind == squid_check_storage_types::shared ||
-           info.value.kind == squid_check_storage_types::view ||
+           squid_check_storage_types::isView(info.value.kind) ||
            info.value.kind == squid_check_storage_types::ref ||
            info.value.kind == squid_check_storage_types::link;
 }
@@ -1409,7 +1410,7 @@ recursive fn holdsInNode(self_: Analyzer&, m: const Module&, ty: u32, variables:
     if squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
     let storage_kind = squid_check_storage_types::identity(n.a, n.b);
     if storage_kind.present {
-        if storage_kind.value == squid_check_storage_types::shared { return false; }
+        if storage_kind.value == squid_check_storage_types::shared || storage_kind.value == squid_check_storage_types::bounded_index { return false; }
         return true;
     }
     if n.a == 0xffffffff { return true; }
@@ -1539,10 +1540,10 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
     if squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
     if squid_check_storage_types::identity(n.a, n.b).present {
         let kind = squid_check_storage_types::identity(n.a, n.b).value;
-        if kind == squid_check_storage_types::shared {
+        if kind == squid_check_storage_types::shared || kind == squid_check_storage_types::bounded_index {
             return false;
         }
-        if kind == squid_check_storage_types::sized_array || kind == squid_check_storage_types::packed || kind == squid_check_storage_types::seq {
+        if squid_check_storage_types::isFixedOrShaped(kind) || kind == squid_check_storage_types::packed || kind == squid_check_storage_types::seq {
             if want == 0 { return true; }
             for argument in m.types.nominalArguments(n) { if partsInMemo(self_, m, argument, want, variables, arguments, depth + 1, memo) { return true; } }
             return false;
@@ -1644,7 +1645,7 @@ recursive fn copyHasUncopiedInner(self_: Analyzer&, m: const Module&, ty: u32, v
             let sk = squid_check_storage_types::identity(n.a, n.b);
             if sk.present {
                 if sk.value == squid_check_storage_types::shared { return false; }
-                if sk.value == squid_check_storage_types::sized_array || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
+                if squid_check_storage_types::isFixedOrShaped(sk.value) || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
                     let inner = element(self_, m, ty);
                     if !inner.present { return true; }
                     var elem = inner.value;
@@ -1707,7 +1708,7 @@ recursive fn copyResultFact(self_: Analyzer&, m: const Module&, ty: u32, depth: 
             if squid_check_storage_types::isLengthLiteral(n.a, n.b) { return deep; }
             let sk = squid_check_storage_types::identity(n.a, n.b);
             if sk.present {
-                if sk.value == squid_check_storage_types::sized_array || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
+                if squid_check_storage_types::isFixedOrShaped(sk.value) || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
                     return freshContainer(self_, m, ty, false);
                 }
                 return none;
@@ -1837,7 +1838,7 @@ fn appendChildren(out: u32[>..<]&, m: const Module&, id: u32) {
     if tag == squid_check_core::Tag.break_ { out.append(m.breakValues(id)); return; }
     if tag == squid_check_core::Tag.update { let update = m.updateInfo(id); out.append([update.root, update.value]); for selector in m.updateSelectors(id) { if selector.kind == squid_check_core::UpdateKind.index { out.push(selector.index); } } return; }
     if tag == squid_check_core::Tag.effect_reflection { if n.a == 2 || n.a == 3 || n.a == 4 { out.push(n.b); } if n.c != 0 { out.push(n.c); } return; }
-    if tag == squid_check_core::Tag.spark { let info = m.sparkInfo(id); out.push(info.source); if info.end != 0 { out.push(info.end); } out.push(info.body); return; }
+    if tag == squid_check_core::Tag.spark { let info = m.sparkInfo(id); out.push(info.source); if info.end != 0 { out.push(info.end); } if info.init != 0 { out.push(info.init); } if info.combine != 0 { out.push(info.combine); } out.push(info.body); return; }
     if tag == squid_check_core::Tag.flat_op { if n.c <= squid_check_core::flat_op_process_binding_hash { out.push(n.a); } return; }
 }
 recursive fn visitChildren(self_: Analyzer&, m: const Module&, id: u32) -> bool {
@@ -2147,6 +2148,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         }
         self_.rebinding_cell_slot = outer_rebind_slot;
         if leaves && n.a != 0 && !result.exits && resultChecked(self_, m, n.b, m.typeOf(n.a)) && !ownedAs(self_, m, fact, m.typeOf(n.a), 0) { rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin); }
+        if leaves && n.a != 0 && !result.exits && m.node(n.b).tag == squid_check_core::Tag.block_ && m.node(n.b).c == 1 && (lends(self_, m, m.typeOf(n.a)) || squid_check_storage_types::isShared(m.types, m.typeOf(n.a))) {
+            rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin);
+        }
         if leaves && !self_.dry && n.a != 0 && !result.exits && m.node(n.a).tag == squid_check_core::Tag.comptime_meta && m.node(n.a).c == 0 && openType(m, m.typeOf(n.a), 0) && fact != deep {
             if self_.exempt_root == 0 || n.b != self_.exempt_root {
                 rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin);
@@ -3915,6 +3919,50 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32) -> bool {
     return exits;
 }
 recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+    let bn = m.node(id);
+    if bn.c == 1 {
+        let loan_mark = self_.loans.len;
+        let outer_owned = self_.owned_result;
+        let outer_exempt = self_.exempt_root;
+        let outer_keeps = self_.keeps_root;
+        let outer_mark = self_.statement_mark;
+        let outer_loops = self_.statement_loops;
+        let outer_roots = self_.statement_roots;
+        let outer_tentative = self_.statement_tentative;
+        self_.owned_result = id;
+        self_.exempt_root = 0;
+        self_.keeps_root = 0;
+        self_.function_roots.push(id);
+        self_.blocks.push(BlockFrame { id: id, .. });
+        let children = m.children(id);
+        for child in children {
+            self_.statement_mark = loan_mark;
+            self_.statement_loops = self_.loops.len;
+            self_.statement_roots = self_.function_roots.len;
+            self_.statement_tentative = self_.tentative;
+            let discarded = m.node(child).tag == squid_check_core::Tag.call || m.node(child).tag == squid_check_core::Tag.apply;
+            let ends = self_.briefs.len;
+            if discarded { self_.brief_node = child; }
+            let step = visit(self_, m, child);
+            self_.brief_node = 0;
+            if discarded { endBriefs(self_, ends); }
+            giveBackLoans(self_, loan_mark, false);
+            if step.exits { break; }
+        }
+        giveBackLoans(self_, loan_mark, true);
+        self_.blocks.resize(self_.blocks.len - 1);
+        self_.function_roots.resize(self_.function_roots.len - 1);
+        self_.owned_result = outer_owned;
+        self_.exempt_root = outer_exempt;
+        self_.keeps_root = outer_keeps;
+        self_.statement_mark = outer_mark;
+        self_.statement_loops = outer_loops;
+        self_.statement_roots = outer_roots;
+        self_.statement_tentative = outer_tentative;
+        var fact: Fact = none;
+        if holds(self_, m, bn.ty) && !isNonUniqueStorage(m, bn.ty) { fact = deep; }
+        return Value { fact: fact, exits: bn.ty == squid_check_types::never, .. };
+    }
     self_.blocks.push(BlockFrame { id: id, .. });
     let exits = statements(self_, m, id);
     let frame = self_.blocks[self_.blocks.len - 1];
@@ -4218,11 +4266,37 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
     let children = m.children(id);
     let operation, unknown = squid_check_storage_ops::opFromCode(n.c);
     if unknown == squid_error::Error.none {
-        if operation == squid_check_storage_ops::Op.length {
+        if operation == squid_check_storage_ops::Op.length || operation == squid_check_storage_ops::Op.index || operation == squid_check_storage_ops::Op.index_value {
             let container = visit(self_, m, children[0]);
             var exits = container.exits;
             for child in children[1..] { let value = visitEscaping(self_, m, child); exits = value.exits || exits; }
             return Value { exits: exits, .. };
+        }
+        if operation == squid_check_storage_ops::Op.with_indices {
+            let callback = children[1];
+            if m.node(callback).tag == squid_check_core::Tag.closure {
+                for capture in m.closureCaptures(callback) {
+                    let ty = m.binding(capture).ty;
+                    let shape = squid_check_storage_types::info(m.types, ty);
+                    let read_only = shape.present && squid_check_storage_types::isView(shape.value.kind);
+                    if !read_only && (holds(self_, m, ty) || lends(self_, m, ty)) {
+                        rejectSubject(self_, m, callback, squid_check_core::Code.kept_value, capture);
+                    }
+                }
+            }
+            if lends(self_, m, n.ty) || calls(self_, m, n.ty) {
+                reject(self_, m, id, squid_check_core::Code.lent_result_value);
+            }
+            let arrow = m.types.node(m.typeOf(callback));
+            let input = m.types.node(arrow.a);
+            let mask: u32 = if input.tag == squid_check_types::Tag.usage && input.b == squid_parse_ast::usagekind_own {1} else {0};
+            let exits = ownArguments(self_, m, children, mask, n.ty, 0, 0, false);
+            let fact = if holds(self_, m, n.ty) {deep} else {none};
+            return Value {fact: fact, exits: exits, ..};
+        }
+        if operation == squid_check_storage_ops::Op.indices {
+            let container = visit(self_, m, children[0]);
+            return Value {fact: freshContainer(self_, m, n.ty, false), exits: container.exits, ..};
         }
         if operation == squid_check_storage_ops::Op.truncate || operation == squid_check_storage_ops::Op.pop || operation == squid_check_storage_ops::Op.pop_front || operation == squid_check_storage_ops::Op.remove {
             let container = visit(self_, m, children[0]);
@@ -4236,8 +4310,20 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             var exits = container.exits;
             for child in children[1..] { let value = visitEscaping(self_, m, child); exits = value.exits || exits; }
             self_.argument_places.resize(place_base);
-            let _, ok = ownedInPlacePath(self_, m, children[0], container.origin);
-            if !ok { rejectSubject(self_, m, id, squid_check_core::Code.aliased_update, container.origin); }
+            let base, ok = ownedInPlacePath(self_, m, children[0], container.origin);
+            if !ok {
+                rejectSubject(self_, m, id, squid_check_core::Code.aliased_update, container.origin);
+                return Value { exits: exits, .. };
+            }
+            if operation == squid_check_storage_ops::Op.truncate {
+                let direct_rebind = rebind && base.len == 0 && local(self_, container.origin) && m.node(children[0]).tag == squid_check_core::Tag.reference;
+                if container.origin != 0 && (direct_rebind || moves(self_, m, children[0], container.origin)) {
+                    let fact = self_.facts[container.origin];
+                    kill(self_, container.origin);
+                    return Value { fact: fact, exits: exits, .. };
+                }
+                return Value { fact: container.fact, origin: container.origin, exits: exits, .. };
+            }
             return Value { exits: exits, .. };
         }
         if operation == squid_check_storage_ops::Op.read {
@@ -5266,6 +5352,7 @@ recursive fn nodeTaint(self_: Analyzer&, m: const Module&, id: u32, depth: i64) 
     if n.tag == squid_check_core::Tag.spark {
         let info = m.sparkInfo(id);
         var best = maxU32(nodeTaint(self_, m, info.source, depth + 1), nodeTaint(self_, m, info.body, depth + 1));
+        if info.init != 0 { best = maxU32(best, nodeTaint(self_, m, info.init, depth + 1)); }
         for captured in m.sparkCaptures(id) { best = maxU32(best, getForkTaint(self_, captured)); }
         return best;
     }
@@ -5430,6 +5517,9 @@ recursive fn sparkNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let last = visitEscaping(self_, m, info.end);
         exits = last.exits || exits;
     } else {
+        if info.is_parallel && owns(self_, m, m.typeOf(info.source)) {
+            reject(self_, m, info.source, squid_check_core::Code.parallel_mutable_capture);
+        }
         aliasing = elementHolds(self_, m, m.typeOf(info.source));
         self_.brief_node = info.source;
         let src = visit(self_, m, info.source);
@@ -5445,7 +5535,16 @@ recursive fn sparkNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
         }
     }
+    if info.init != 0 {
+        let init_v = visitEscaping(self_, m, info.init);
+        exits = init_v.exits || exits;
+        let comb_v = visit(self_, m, info.combine);
+        exits = comb_v.exits || exits;
+    }
     for captured in m.sparkCaptures(id) {
+        if info.is_parallel && captured < m.bindings.len && owns(self_, m, m.bindings[captured].ty) {
+            reject(self_, m, id, squid_check_core::Code.parallel_mutable_capture);
+        }
         read(self_, captured, id);
         if local(self_, captured) && self_.facts[captured] != spent {
             let fact = self_.facts[captured];

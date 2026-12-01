@@ -64,11 +64,14 @@ io const conditional_scratch = func (count: U32): Array U32 => return choose_scr
 
 io const bounds = func (index: U32): U32 => return do:
   let rows: Array U32 = #[41, 42]
-  return rows[index]
+  if @u32.lt index (@array.length rows):
+    return rows[index]
+  return @panic "index out of bounds"
 
 const append_rhs = func (rows: own Array U32) -> (value: U32): Array U32 => return do:
-  @storage.push rows (@u32.add value 1)
-  rows[0] := @u32.add value 10
+  rows := @storage.push self (@u32.add value 1)
+  if @u32.lt 0 (@storage.length rows):
+    rows[0] := @u32.add value 10
   return rows
 
 io const grow_rhs = func (value: U32): Array U32 => return do:
@@ -77,24 +80,31 @@ io const grow_rhs = func (value: U32): Array U32 => return do:
   return rows
 
 const mutate_sibling = func (rows: own Array {left: U32, right: U32}) -> (value: U32): Array {left: U32, right: U32} => return do:
-  rows[0].right := @u32.add value 1
-  rows[0].left := value
+  if @u32.lt 0 (@array.length rows):
+    rows[0].right := @u32.add value 1
+    rows[0].left := value
   return rows
 
 io const sibling_rhs = func (value: U32): Array U32 => return do:
   let rows: Array {left: U32, right: U32} = #[{left: 1, right: 2}]
   rows := mutate_sibling self value
-  return #[rows[0].left, rows[0].right]
+  if @u32.lt 0 (@array.length rows):
+    return #[rows[0].left, rows[0].right]
+  return @panic "index out of bounds"
 
 io const checked_order = func (index: U32): Array U32 => return do:
   let rows: Array U32 = #[1]
-  let trace: Array U32 = #[]
-  rows[index] := do:
-    @storage.push trace 1
-    break 42
-  return #[rows[0], @storage.length trace]
+  let trace: Array U32 = #[0]
+  if @u32.lt index (@array.length rows):
+    rows[index] := do:
+      trace[0] := 1
+      break 42
+    return #[rows[0], trace[0]]
+  return @panic "index out of bounds"
 
 io const checked_order_trap = func (index: U32): U32 => return do:
   let rows: Array U32 = #[1]
-  rows[index] := @u32.div 42 0
-  return rows[0]
+  if @u32.lt index (@array.length rows):
+    rows[index] := @u32.div 42 0
+    return rows[0]
+  return @panic "index out of bounds"

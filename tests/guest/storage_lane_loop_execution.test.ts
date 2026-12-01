@@ -4,12 +4,13 @@ import { instantiateGuest } from "../../host/guest.ts";
 
 const kernel =
   `const recur = func (state: own Array U32) -> (input: Array U32) -> (first: U32) -> (end: U32): Array U32 => return do:
-  for index in first .. end:
-    let slot = index % 8
-    let word = state[slot]
-    word := (self << 5) + self + input[index]
-    word := (self + (self << 10)) ^ (self >> 6)
-    state[slot] := word
+  if first < end and end <= input.length and 8 <= state.length:
+    for index in first .. end:
+      let slot = index % 8
+      let word = state[slot]
+      word := (self << 5) + self + input[index]
+      word := (self + (self << 10)) ^ (self >> 6)
+      state[slot] := word
   return state
 `;
 const initial = [
@@ -30,19 +31,19 @@ const short_input: Array U32 = @array.generate 19 (func index => return @u32.add
 const recur_logged = func (state: own Array U32) -> (src: Array U32) -> (log: U32 -> U32 ! {Foreign}) -> (end: U32): Array U32 ! {Foreign} => return do:
   for index in 0 .. end:
     let slot = index % 8
-    let word = state[slot]
-    word := (self << 5) + self + src[index]
+    let word = state.at slot
+    word := (self << 5) + self + (src.at index)
     word := (self + (self << 10)) ^ (self >> 6)
-    state[slot] := word
+    state := state.replace slot word
     use _ <- log word
   return state
 io const run = func (bounds: Array U32): Array U32 => return do:
   let state = @storage.copy saved
   let local_input: Array U32 = @array.generate 96 (func index => return @u32.add (@u32.mul index 123456789) 0xF0000000)
-  return recur state local_input bounds[0] bounds[1]
+  return recur state local_input (bounds.at 0) (bounds.at 1)
 io const alias = func (bounds: Array U32): Array U32 => return do:
   let state = @storage.copy input
-  return recur state state.copy bounds[0] bounds[1]
+  return recur state state.copy (bounds.at 0) (bounds.at 1)
 io const trap_input = func (log: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return do:
   use _ <- recur_logged (@storage.copy saved) short_input log 40
   return ()
@@ -52,14 +53,14 @@ io const trap_state = func (log: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => re
 io const empty = func (bounds: Array U32): Array U32 => return do:
   let state: Array U32 = #[]
   let rows: Array U32 = #[]
-  return recur state rows bounds[0] bounds[1]
+  return recur state rows (bounds.at 0) (bounds.at 1)
 `;
 
 const dynamicSource = kernel.replace("const recur =", "const dynamic_recur =")
   .replace(
     "word := (self << 5) + self + input[index]",
     "word := (self << input[index]) ^ self",
-  ).replace("    word := (self + (self << 10)) ^ (self >> 6)\n", "") + `
+  ).replace("      word := (self + (self << 10)) ^ (self >> 6)\n", "") + `
 io const dynamic = func (end: U32): Array U32 => return do:
   let state = @storage.copy saved
   let local_input: Array U32 = @array.generate 96 (func index => return @u32.add (@u32.mul index 123456789) 0xF0000000)

@@ -1,4 +1,4 @@
-func pair (a: Array U32) -> (b: Array U32) => return a[0] + b[0]
+func pair (a: Array U32) -> (b: Array U32) => return a.at 0 + b.at 0
 io comp (n: U32): U32 => return do:
   let rows = #[pair #[t] #[t + n] | t <- #[1, 2, 3]]
   let total = 0
@@ -7,15 +7,21 @@ io comp (n: U32): U32 => return do:
   break total + rows.length
 io simple (n: U32): U32 => return do:
   let rows = #[t * n | t <- #[1, 2, 3]]
-  break rows[0] + rows[1] + rows[2] + rows.length
+  if 2 < rows.length:
+    break rows[0] + rows[1] + rows[2] + rows.length
+  break 0
 io guarded (n: U32): U32 => return do:
   let rows = #[t * n | t <- #[1, 2, 3, 4], t > 1]
-  break rows[0] + rows.length
+  if 0 < rows.length:
+    break rows[0] + rows.length
+  break 0
 io from_view (n: U32): U32 => return do:
   let items = #[5, 6, 7]
   let v = &items[0..3]
   let rows = #[t + n | t <- v, t > 5]
-  break rows[0] + rows.length
+  if 0 < rows.length:
+    break rows[0] + rows.length
+  break 0
 func touching (t: U32) -> (others: &[U32]) => return if t > others.length then 3 else 0
 func maker (destination: Array U32) => return func faces => return do:
   let points = #[1, 2]

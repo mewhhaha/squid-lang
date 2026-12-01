@@ -67,6 +67,7 @@ struct Slot {
     mask_has_const: bool = false,
     bound_valid: bool = false,
     bound_len: u32 = 0xffffffff,
+    view_mem: u8 = 0xff,
 }
 
 // named: a function or constant binding; lambda: a closure node of the
@@ -227,6 +228,8 @@ struct CallSpec {
     slots: ClosureSpecSlot[4] = [ClosureSpecSlot {}; 4],
     constants_len: u8 = 0,
     constants: ConstantArgument[4] = [ConstantArgument {}; 4],
+    host_ro_mask: u32 = 0,
+    guest_view_mask: u32 = 0,
 }
 // Four consecutive scalar locals start at w0. A tagged word indexes this
 // entry and encodes its lane in the low two bits.
@@ -238,6 +241,26 @@ struct V128Shadow {
     depth: u32,
     materialized_at: u64 = 0,
 }
+// Outlined pure chunk worker queued for a `par_spark` or `par_reduce`.
+struct ParWorkerTask {
+    unit: u32 = 0,
+    node_id: u32 = 0,
+    function: u32 = 0,
+    slot: u32 = 0,
+    env: Env = Env {},
+    is_range: bool = false,
+    is_reduce: bool = false,
+    source_ty: Ty = 0,
+    elem_ty: Ty = 0,
+    source_is_host_ro: bool = false,
+    source_is_guest_view: bool = false,
+    host_ro_cap_mask: u32 = 0,
+    guest_view_cap_mask: u32 = 0,
+    captures: Tys = Tys {},
+    cap_bindings_start: i64 = 0,
+    cap_bindings_len: i64 = 0,
+}
+
 root struct State {
     instances: Instance[>..] = [],
     // Hash of a key to its newest index node (id + 1).
@@ -273,6 +296,12 @@ root struct State {
     // Host callback imports by (parameter, result) ABI kinds.
     host_imports: U64Map = U64Map {},
     exported_storage: bool = false,
+    exported_host_ro: bool = false,
+    // Deterministic parallel worker dispatch (`squid:par`.`dispatch`) and queued workers.
+    par_dispatch_import: u32 = 0xffffffff,
+    exported_par_table: bool = false,
+    par_workers: ParWorkerTask[>..] = [],
+    par_cap_bindings: u32[>..] = [],
     // Pool instance globals: (slot, generation, state) stored in `pool_words`
     // at Instance.pool_offset; `pool_order` lists instances for direct.goose.
     pool_words: u32[>..] = [],
@@ -1176,7 +1205,10 @@ recursive fn namedWith(g: Generator&, target: BindingRef, ty: Ty, unused_holes: 
     return namedWithSpec(g, target, ty, 0, unused_holes, site, site_id, evidence_context);
 }
 fn sameCallSpec(a: CallSpec, b: CallSpec) -> bool {
-    if a.len != b.len || a.constants_len != b.constants_len { return false; }
+    if a.len != b.len || a.constants_len != b.constants_len ||
+        a.host_ro_mask != b.host_ro_mask || a.guest_view_mask != b.guest_view_mask {
+        return false;
+    }
     for i in 0..(a.constants_len as i64) {
         let ca = a.constants[i];
         let cb = b.constants[i];
@@ -2212,6 +2244,7 @@ struct SharedSnapshot {
     reloc_staged: bool = false,
     worker_specs_len: i64 = 0,
     call_specs_len: i64 = 0,
+    par_workers_len: i64 = 0,
 }
 
 fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
@@ -2239,6 +2272,7 @@ fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
         reloc_staged: squid_direct_relocations::hasStagedFlag(),
         worker_specs_len: g.s.worker_specs.len,
         call_specs_len: g.s.call_specs.len,
+        par_workers_len: g.s.par_workers.len,
     };
 }
 
@@ -2265,7 +2299,8 @@ fn sameSnapshot(a: SharedSnapshot, b: SharedSnapshot) -> bool {
         a.trap_closures == b.trap_closures &&
         a.reloc_staged == b.reloc_staged &&
         a.worker_specs_len == b.worker_specs_len &&
-        a.call_specs_len == b.call_specs_len;
+        a.call_specs_len == b.call_specs_len &&
+        a.par_workers_len == b.par_workers_len;
 }
 
 fn allKindFromCode(code: u8) -> InstanceKind, bool {
@@ -3242,7 +3277,7 @@ fn emitWavePool(
 fn emitAll(g: Generator&) -> Error {
     var next: i64 = 0;
     let workers = squid_direct_writer::emitWorkers();
-    var allow_parallel = workers > 1 && squid_native::platform_is_linux() != 0 && !g.s.replaying;
+    var allow_parallel = workers > 1 && squid_native::platform_is_linux() != 0 && !g.s.replaying && g.s.par_dispatch_import == 0xffffffff;
     var pool_width: i64 = 0;
     if allow_parallel {
         var total_core_nodes: i64 = 0;
@@ -3270,7 +3305,15 @@ fn emitAll(g: Generator&) -> Error {
     var enc: u8[>..<] = [];
     var failed_waves: i64 = 0;
     var result_err = squid_direct_types::Error.none;
-    while next < g.s.queue.len {
+    var next_par: i64 = 0;
+    while next < g.s.queue.len || next_par < g.s.par_workers.len {
+        if next >= g.s.queue.len {
+            let pid = next_par;
+            next_par += 1;
+            let error = squid_direct_function::emitParWorker(g, pid);
+            if error != squid_direct_types::Error.none { result_err = error; break; }
+            continue;
+        }
         if allow_parallel {
             let pending = g.s.queue.len - next;
             let need = if pool.handle != 0 { max(12, pool_width * 2) } else { 64 };

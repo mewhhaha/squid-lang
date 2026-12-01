@@ -13,7 +13,7 @@ Deno.test("Item 1: array length mutations require sole ownership and preserve ex
 io bad (): U32 =>
   let rows: #[U32] = #[1]
   let saved = rows
-  @storage.push rows 2
+  rows := @storage.push self 2
   return @storage.length saved
 `,
     "aliased_update",
@@ -23,7 +23,7 @@ io bad (): U32 =>
 io bad (): U32 =>
   let rows: #[U32] = #[1]
   let saved = rows
-  @storage.truncate rows 0
+  rows := @storage.truncate self 0
   return @storage.length saved
 `,
     "aliased_update",
@@ -65,7 +65,7 @@ io bad (): U32 =>
   await compileExpectedFailure(
     `
 func add_one (xs: #[U32]): Unit =>
-  @storage.push xs 9
+  xs := @storage.push self 9
   return ()
 io bad (): U32 =>
   let rows: #[U32] = #[1]
@@ -78,7 +78,7 @@ io bad (): U32 =>
   await compileExpectedFailure(
     `
 func add_one_owned (xs: own #[U32]): #[U32] =>
-  @storage.push xs 9
+  xs := @storage.push self 9
   return xs
 io bad (): U32 =>
   let rows: #[U32] = #[1]
@@ -91,10 +91,10 @@ io bad (): U32 =>
   await compileAndRun(
     `
 func add_one_owned (xs: own #[U32]): #[U32] =>
-  @storage.push xs 9
+  xs := @storage.push self 9
   return xs
 func shrink_owned (xs: own #[U32]): #[U32] =>
-  @storage.truncate xs 0
+  xs := @storage.truncate self 0
   return xs
 io main (): #[U32] =>
   let rows: #[U32] = #[42]
@@ -103,7 +103,7 @@ io main (): #[U32] =>
   let grown_len = @storage.length rows
   let saved_after_grow = @storage.length saved
   rows := shrink_owned self
-  return #[saved_after_grow, grown_len, @storage.length rows, @storage.length saved, saved[0]]
+  return #[saved_after_grow, grown_len, @storage.length rows, @storage.length saved, saved.at 0]
 `,
     (guest) => {
       assert.deepEqual(
@@ -116,10 +116,10 @@ io main (): #[U32] =>
     `
 type Pools = { draws: #[U32], sounds: #[U32] }
 func fill (draws: own #[U32]) -> (sounds: own #[U32]): (#[U32], #[U32]) =>
-  @storage.truncate draws 0
-  @storage.truncate sounds 0
-  @storage.push draws 7
-  @storage.push sounds 9
+  draws := @storage.truncate self 0
+  sounds := @storage.truncate self 0
+  draws := @storage.push self 7
+  sounds := @storage.push self 9
   return (draws, sounds)
 func run (pools: own Pools): Pools =>
   let (draws, sounds) = fill pools.draws pools.sounds
@@ -129,7 +129,7 @@ io main (): #[U32] =>
   let sounds: #[U32] = #[3]
   let pools: Pools = { draws, sounds }
   pools := run self
-  return #[pools.draws[0], pools.sounds[0]]
+  return #[pools.draws.at 0, pools.sounds.at 0]
 `,
     (guest) => {
       assert.deepEqual(
@@ -142,8 +142,8 @@ io main (): #[U32] =>
     `
 type Pools = { draws: #[U32], sounds: #[U32] }
 func fill (a: own #[U32]) -> (b: own #[U32]): (#[U32], #[U32]) =>
-  @storage.push a 7
-  @storage.push b 9
+  a := @storage.push self 7
+  b := @storage.push self 9
   return (a, b)
 func run (pools: own Pools): Pools =>
   let (a, b) = fill pools.draws pools.draws
@@ -161,7 +161,7 @@ io main (): U32 =>
     `
 type Holder = { rows: #[U32] }
 func append (h: Holder) -> (v: U32): U32 =>
-  @storage.push h.rows v
+  h.rows := @storage.push self v
   return @storage.length h.rows
 io main (): U32 =>
   let base: #[U32] = #[1]
@@ -174,7 +174,7 @@ io main (): U32 =>
     `
 type Holder = { rows: #[U32] }
 func append (h: own Holder) -> (v: U32): Holder =>
-  @storage.push h.rows v
+  h.rows := @storage.push self v
   return h
 io main (): U32 =>
   let base: #[U32] = #[1]
@@ -277,22 +277,22 @@ type Access is data = $Access { a: #[U32], b: #[U32], surface_epoch: State }
 func reset_surface (s: State) -> (v: U32): State => $State { epoch: s.epoch + v }
 
 func dec_a (vals: #[U32]) -> (own access) =>
-  access.a[0] := vals[0]
+  access.a := Array.replace self 0 (vals.at 0)
   access.surface_epoch := reset_surface self 1
   return access
 
 func rst_a (own access) =>
-  access.a[0] := 10
+  access.a := Array.replace self 0 10
   access.surface_epoch := reset_surface self 2
   return access
 
 func dec_b (vals: #[U32]) -> (own access) =>
-  access.b[0] := vals[0]
+  access.b := Array.replace self 0 (vals.at 0)
   access.surface_epoch := reset_surface self 10
   return access
 
 func rst_b (own access) =>
-  access.b[0] := 20
+  access.b := Array.replace self 0 20
   access.surface_epoch := reset_surface self 20
   return access
 
@@ -313,7 +313,7 @@ io main (): #[U32] =>
   access := decode_schema access true false #[3] #[4]
   let access2 = $Access { a: #[0], b: #[0], surface_epoch: $State { epoch: 200 } }
   access2 := decode_schema access2 false true #[3] #[4]
-  return #[access.surface_epoch.epoch, access.a[0], access2.surface_epoch.epoch, access2.b[0]]
+  return #[access.surface_epoch.epoch, access.a.at 0, access2.surface_epoch.epoch, access2.b.at 0]
 `,
     (guest) => {
       assert.deepEqual(
@@ -335,9 +335,9 @@ io main (): #[U32] =>
   for round in 0 .. 4000:
     let local: #[SliceHolder] = #[]
     for i in 0 .. 16:
-      @storage.push local { span: &base[0..4], tag: (round + i) % 4 }
+      local := @storage.push self { span: &base[0..4], tag: (round + i) % 4 }
     let items = #[{ span: &base[0..4], tag: (round + j) % 4 } | j <- base]
-    total := self + local[round % 16].span[local[0].tag] + items[0].span[items[1].tag]
+    total := self + (local.at (round % 16)).span.at (local.at 0).tag + (items.at 0).span.at (items.at 1).tag
   return #[total]
 `,
     (guest, bytes) => {
@@ -361,12 +361,12 @@ io main (): #[U32] =>
 func append_rows (dst: own #[#[U32]]) -> (n: U32): #[#[U32]] =>
   for i in 0 .. n:
     let row = #[i + 1, i + 10]
-    @storage.push dst row
+    dst := @storage.push self row
   return dst
 io main (): #[U32] =>
   let rows: #[#[U32]] = #[]
   rows := append_rows self 4
-  return #[rows[0][0], rows[1][1], rows[2][0], rows[3][1]]
+  return #[(rows.at 0).at 0, (rows.at 1).at 1, (rows.at 2).at 0, (rows.at 3).at 1]
 `,
     (guest) => {
       assert.deepEqual(

@@ -60,7 +60,7 @@ func prep_scale (scale: U32): U32 => scale
 func run_expand (scale: U32) -> (n: U32): #[U32] =>
   let out: #[U32] = #[]
   for i in 0..n:
-    @storage.push out ((i + 1) * scale)
+    out := @storage.push self ((i + 1) * scale)
   return out
 #kernel const expand: Kernel [U32, U32, #[U32]] = {
   prepare: prep_scale,
@@ -119,7 +119,7 @@ io main (host: #[U32] -> #[U32] ! {Foreign}): U32 ! {Foreign} => do (runtime.pro
       last_count := count
 
     // Add squared magnitudes (25 + 5 = 30) and expanded sums ((10+20) + (10+20+30) = 90)
-    let extra = F32.to_u32 mags[0] + F32.to_u32 mags[1]
+    let extra = F32.to_u32 (mags.at 0) + F32.to_u32 (mags.at 1)
     for row in expanded:
       for x in row:
         extra := self + x
@@ -184,10 +184,10 @@ io main (host: #[U32] -> #[U32] ! {Foreign}): U32 ! {Foreign} => do (runtime.pro
     use p2_res <- process.spawn counter 20
     let $Ok p2 = p2_res else:
       break 6
-    use t1_res <- process.send p1 (r1[0] + r1[1])
+    use t1_res <- process.send p1 (r1.at 0 + r1.at 1)
     let $Ok t1 = t1_res else:
       break 7
-    use t2_res <- process.send p2 (r2[0] + r2[1])
+    use t2_res <- process.send p2 (r2.at 0 + r2.at 1)
     let $Ok t2 = t2_res else:
       break 8
     use _ <- process.advance 16
@@ -288,7 +288,7 @@ io main (): U32 => do (@effect.provider runtime.Runtime.call mock_host):
     use vals_res <- kernel.run triple #[10, 20]
     let $Ok vals = vals_res else:
       break 0
-    break vals[0] + vals[1]
+    break vals.at 0 + vals.at 1
 `;
   const wasm = await compileWasm(source);
   const guest = await instantiateGuest(wasm);
@@ -313,7 +313,7 @@ func log_init (_: Unit): LogState => $LogState { items: #[] }
 func log_step (s: own LogState) -> (batch: #[U32]): (LogState, #[U32]) =>
   let $LogState { items } = s
   for x in batch:
-    @storage.push items x
+    items := @storage.push self x
   let snap = items.copy
   return ($LogState { items }, snap)
 
@@ -332,15 +332,15 @@ io main (host: #[U32] -> #[U32] ! {Foreign}): U32 ! {Foreign} => do (runtime.pro
   use pid_res <- process.spawn logger ()
   let $Ok pid = pid_res else:
     break 2
-  use r1_res <- process.call pid #[F32.to_u32 sums[0]]
+  use r1_res <- process.call pid #[F32.to_u32 (sums.at 0)]
   let $Ok _ = r1_res else:
     break 3
-  use r2_res <- process.call pid #[F32.to_u32 sums[1]]
+  use r2_res <- process.call pid #[F32.to_u32 (sums.at 1)]
   let $Ok snap = r2_res else:
     break 4
   use process.close pid
   // snap should be #[10, 100] -> sum = 110
-  break snap[0] + snap[1]
+  break snap.at 0 + snap.at 1
 `;
   const wasm = await compileWasm(source);
   const rt = createRuntime(wasm, { workers: 2 });

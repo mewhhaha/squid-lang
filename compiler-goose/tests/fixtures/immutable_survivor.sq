@@ -7,11 +7,17 @@ io const single = func (input: U32): Array U32 => return do:
   let candidate = if @u32.eq input 0 then $Nothing else $Some input
   if let $Some amount = candidate:
     selected.cold.left := amount
-    selected.rows[0] := @u32.add self 2
-    selected.rows[0] := @u32.add self 1
+    selected.rows := do:
+      let r = self
+      if @u32.lt 0 (@array.length r):
+        r[0] := @u32.add self 2
+        r[0] := @u32.add self 1
+      break r
   else:
     return #[99]
-  return #[selected.rows[0], selected.cold.left, selected.hook 7]
+  let final_rows = selected.rows
+  let r0 = if @u32.lt 0 (@array.length final_rows) then final_rows[0] else 0
+  return #[r0, selected.cold.left, selected.hook 7]
 type Pick is data = $Left U32 | $Right U32 | $Empty
 io const rowed = func (input: U32): Array U32 => return do:
   let observations: Array U32 = #[]

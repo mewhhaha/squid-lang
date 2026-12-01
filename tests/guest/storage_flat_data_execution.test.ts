@@ -33,7 +33,7 @@ io const lengths = func () => return do:
     total := self + value
   let copied: Array U32 = array.map (func (value: U32): U32 => return value + 1) borrowed
   let found = array.any (func (value: U32): Bool => return value == 40) growing
-  return growing.length * 100 + changing.length * 10 + borrowed.length + total + bonus + copied[0] + (if found then 1 else 0) + sum_pool borrowed + sum_pool changing + sum_pool growing
+  return growing.length * 100 + changing.length * 10 + borrowed.length + total + bonus + copied.at 0 + (if found then 1 else 0) + sum_pool borrowed + sum_pool changing + sum_pool growing
 `, guest => equal(guest.call("lengths", null), 521), {stdRoot: new URL("../../std", import.meta.url).pathname});
 });
 
@@ -42,31 +42,36 @@ Deno.test("owned flat Maybe rows preserve nested records guards and F32 payloads
 type Span is data = $Span {start: U32, count: U32}
 const read_optional = func rows -> (id: U32) => return if id < rows.length then rows.at id else $Nothing
 const bump = func (own access) => return do:
-  access.rows[0] := access.rows[0] + 1
+  access.rows := do:
+    let rows = self
+    if 0 < @array.length rows:
+      rows[0] := rows[0] + 1
+    break rows
   return access
 const run_known = func (callback: own {rows: Array U32} -> {rows: Array U32}) -> (access: own {rows: Array U32}) => return callback access
 io const inspect = func (present: Bool) => return do:
-  let calls: Array U32 = #[]
+  let calls: Array U32 = #[0]
   let rows: Array {label: U32, item: Maybe (U32, F32)} = #[
     {label: 7, item: if present then $Some (40, 2.0) else $Nothing}
   ]
   let amount = case rows[0].item of
     $Some (value, scale) if (do:
-      @storage.push calls 1
+      calls[0] := self + 1
       break value > 0) => value + @f32.to_u32 scale
     $Some _ => @panic "unchosen payload"
     $Nothing => 9
-  return amount + @storage.length calls
+  return amount + calls[0]
 io const generic_update = func (chosen: Bool) => return do:
   let rows: Array U32 = #[0]
   let access = run_known bump {rows}
-  let selected = case chosen of
-    true => do:
-      if access.rows[0] == 1:
-        access.rows[0] := 41
-      break true
-    false => false
-  return access.rows[0] + (if selected then 1 else 0)
+  let selected = false
+  case chosen of
+    true =>
+      if access.rows.at 0 == 1:
+        access.rows := self.replace 0 41
+      selected := true
+    false => ()
+  return access.rows.at 0 + (if selected then 1 else 0)
 io const inferred_field = func () => return do:
   let rows: Array (Maybe Span) = #[$Some ($Span {start: 7, count: 11})]
   let $Some found = read_optional rows 0 else:
@@ -89,7 +94,7 @@ io const branch = func (early: Bool) => return do:
   let rows = if early then (do:
     return 7
   ) else #[40, 2]
-  return rows[0] + rows[1]
+  return rows.at 0 + rows.at 1
 io const traverse = func (count: U32) => return do:
   let anchor: Array U32 = #[]
   let state = (1, 2)
@@ -110,11 +115,14 @@ io const sort_three = func () => return do:
   for i in 1..3:
     let j = i
     for 0..3:
-      if j == 0 or rows[j - 1] <= rows[j]:
+      if j == 0 or j >= rows.length:
+        break
+      let prev = j - 1
+      if prev >= rows.length or rows[prev] <= rows[j]:
         break
       let saved = rows[j]
-      rows[j] := rows[j - 1]
-      rows[j - 1] := saved
+      rows[j] := rows[prev]
+      rows[prev] := saved
       j := self - 1
   return rows[0] * 100 + rows[1] * 10 + rows[2]
 io const match_rebind = func () => return do:
@@ -154,7 +162,7 @@ io const repeat = func () => return do:
   let total = 0
   for index in 0..5000:
     let rows = create index
-    total := self + rows[0]
+    total := self + rows.at 0
   return total
 `, guest => equal(guest.call("repeat", null), 12497500));
 });

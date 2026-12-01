@@ -43,12 +43,16 @@ func apply_f32_op (op: U32) -> (a: F32) -> (b: F32) : F32 => return
   else sqrt (a * a + b * b)
 
 // Spark SIMD path: range-affine contiguous streams over 2 inputs.
-func spark_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return
-  spark #[apply_f32_op op xs[i] ys[i] | i <- 0..xs.length]
+func spark_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
+  if ys.length < xs.length:
+    break #[]
+  break spark #[apply_f32_op op xs[i] ys[i] | i <- 0..xs.length]
 
 // Scalar loop path for exact bit-for-bit comparison.
-func scalar_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return
-  @array.generate xs.length (func (i: U32) : F32 => return apply_f32_op op xs[i] ys[i])
+func scalar_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
+  if ys.length < xs.length:
+    break #[]
+  break @array.generate xs.length (func (i: U32) : F32 => return if i < xs.length and i < ys.length then apply_f32_op op xs[i] ys[i] else 0.0)
 
 const sample_a: #[F32] = #[
   0.0, -0.0, 1.5, -2.25,
@@ -100,6 +104,8 @@ io get_spark_nan_checks (unused: U32) : #[F32] => return do:
   let r11 = spark #[if conds[i] then (0.0 / 0.0) else a[4 + i] | i <- 0..4]
   let r12 = spark #[F32.min a[4 + i] b[4 + i] | i <- 0..4]
   let r13 = spark #[F32.min b[4 + i] a[4 + i] | i <- 0..4]
+  if r0.length < 4 or r1.length < 4 or r2.length < 4 or r3.length < 4 or r4.length < 4 or r5.length < 4 or r6.length < 4 or r7.length < 4 or r8.length < 4 or r9.length < 4 or r10.length < 4 or r11.length < 4 or r12.length < 4 or r13.length < 4:
+    break #[]
   break #[
     r0[0], r1[1], r2[2], r3[3],
     r4[0], r5[0], r6[0], r7[0],
@@ -211,22 +217,26 @@ io scalar_u32 (n: U32) : #[U32] => return do:
 io spark_bool_strict (n: U32) : #[U32] => return do:
   let a = spark #[(i & 1) == 0 | i <- 0..n]
   let b = spark #[(i & 2) != 0 | i <- 0..n]
+  if a.length < n or b.length < n:
+    break #[]
   let flag: Bool = (n & 1) == 1
   let c = spark #[if flag then ((Bool.not a[i]) and b[i]) or (a[i] == b[i]) else (a[i] != b[i]) | i <- 0..n]
   break @array.generate n (func (i: U32) : U32 => return
-    if c[i] == true then 1 else if c[i] == false then 0 else 99)
+    if i < c.length then (if c[i] == true then 1 else if c[i] == false then 0 else 99) else 99)
 
 // Range-affine stream with offset + wrapping-safe fallback!
 const table: #[U32] = #[10, 20, 30, 40, 50, 60, 70, 80, 90]
 
-io affine_normal (offset: U32) : #[U32] => return
-  spark #[table[offset + i] + table[i + 1] | i <- 0..6]
+io affine_normal (offset: U32) : #[U32] => return do:
+  if offset > 3:
+    break #[]
+  break spark #[table[offset + i] + table[i + 1] | i <- 0..6]
 
 // Unsigned wrap: offset = 0xfffffffe, start = 2 -> offset + start wraps to 0!
 // Pre-loop proof detects wrap (base_idx < offset) and falls back to scalar loop.
 io affine_wrap_ok (unused: U32) : #[U32] => return do:
   let off: U32 = 0xfffffffe
-  break spark #[table[off + i] | i <- 2..7]
+  break spark #[table.at (off + i) | i <- 2..7]
 
 // Conditional short-array guard: arr.len == 3 < 8 -> pre-loop proof fails,
 // falls back cleanly to scalar loop so out-of-bounds lane NEVER executes!
@@ -237,7 +247,7 @@ io affine_short_guarded (unused: U32) : #[U32] => return do:
 // Array-generator gather falls back to scalar cleanly.
 io gather_fallback (unused: U32) : #[U32] => return do:
   let idxs = #[4, 1, 7, 0, 2]
-  break spark #[table[x] | x <- idxs]
+  break spark #[if x < table.length then table[x] else 0 | x <- idxs]
 
 // Integer division and trapping logical RHS fall back to scalar preserving exact trap order.
 io guarded_div (xs: #[U32]) : #[U32] => return
@@ -253,7 +263,14 @@ io trap_div (xs: #[U32]) : #[U32] => return
 // Nested spark: outer scalar fallback, inner vectorized, escape-safe.
 io nested_spark (unused: U32) : #[U32] => return do:
   let rows = spark #[spark #[r * 10 + c | c <- 0..5] | r <- 0..3]
-  break #[rows[0][0], rows[0][4], rows[1][2], rows[2][4]]
+  if rows.length < 3:
+    break #[]
+  let r0 = rows[0]
+  let r1 = rows[1]
+  let r2 = rows[2]
+  if r0.length < 5 or r1.length < 3 or r2.length < 5:
+    break #[]
+  break #[r0[0], r0[4], r1[2], r2[4]]
 `,
     (guest) => {
       for (const n of [0, 1, 2, 3, 4, 5, 7, 8, 9, 17, 33]) {
@@ -391,10 +408,14 @@ io aos3_add (n: U32): #[F32] =>
   let vs = make_vel n
   let len = min ps.length vs.length
   for _ in 0..4:
+    if ps.length < len or vs.length < len:
+      break
     for i in 0..len:
       let $Pos { x, y, z } = ps[i]
       let $Vel { vx, vy, vz } = vs[i]
       ps[i] := $Pos { x: x + vx, y: y + vy, z: z + vz }
+  if ps.length < len:
+    return #[]
   let out: #[F32] = #[]
   for i in 0..len:
     let $Pos { x, y, z } = ps[i]
@@ -408,6 +429,8 @@ io aos3_fma (n: U32): #[F32] =>
   let vs = make_vel n
   let dt: F32 = 0.5
   let len = min ps.length vs.length
+  if ps.length < len or vs.length < len:
+    return #[]
   for i in 0..len:
     let $Pos { x, y, z } = ps[i]
     let $Vel { vx, vy, vz } = vs[i]
@@ -425,13 +448,16 @@ io aos3_indirect (ids: #[U32]): #[F32] =>
   let n: U32 = 24
   let ps = make_pos n
   let vs = make_vel n
-  let m = ids.length
   for _ in 0..5:
-    for k in 0..m:
+    for k in 0..ids.length:
       let id = ids[k]
+      if id >= ps.length or id >= vs.length:
+        return @panic "oob"
       let $Pos { x, y, z } = ps[id]
       let $Vel { vx, vy, vz } = vs[id]
       ps[id] := $Pos { x: x + vx, y: y + vy, z: z + vz }
+  if ps.length < n:
+    return #[]
   let out: #[F32] = #[]
   for i in 0..n:
     let $Pos { x, y, z } = ps[i]
@@ -443,12 +469,15 @@ io aos3_indirect (ids: #[U32]): #[F32] =>
 // Self-aliasing indirect update (ps[id] += ps[id])
 io aos3_indirect_self_alias (ids: #[U32]): #[F32] =>
   let ps = make_pos 12
-  let m = ids.length
   for _ in 0..3:
-    for k in 0..m:
+    for k in 0..ids.length:
       let id = ids[k]
+      if id >= ps.length:
+        return @panic "oob"
       let $Pos { x, y, z } = ps[id]
       ps[id] := $Pos { x: x + x, y: y + y, z: z + z }
+  if ps.length < 12:
+    return #[]
   let out: #[F32] = #[]
   for i in 0..12:
     let $Pos { x, y, z } = ps[i]
@@ -466,10 +495,14 @@ io aos3_nan_canon (_: U32): #[F32] =>
     ps := self.push ($Pos { x: inf, y: 1.0, z: 0.0 })
     vs := self.push ($Vel { vx: -inf, vy: 2.0, vz: 3.0 })
   for _ in 0..3:
+    if ps.length < 8 or vs.length < 8:
+      break
     for i in 0..8:
       let $Pos { x, y, z } = ps[i]
       let $Vel { vx, vy, vz } = vs[i]
       ps[i] := $Pos { x: x + vx, y: y + vy, z: z + vz }
+  if ps.length < 8:
+    return #[]
   let $Pos { x, y, z } = ps[7]
   return #[x, y, z]
 

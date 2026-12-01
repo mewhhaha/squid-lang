@@ -1,6 +1,8 @@
 import * as array from "std/array"
 io run (seed: U32): U32 =>
   let bins = array.fill 256 0
+  if bins.length < 256:
+    return panic "bins length"
   let state = seed
   for ignored in 0..16384:
     state := self * 1664525 + 1013904223

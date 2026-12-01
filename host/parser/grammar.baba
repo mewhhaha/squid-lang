@@ -68,7 +68,7 @@ parameter = (name:source_identifier | "(" (owned:owned_parameter | typed:typed_p
 owned_parameter = ("own" name:source_identifier) ;
 typed_parameter = (name:source_identifier ":" annotation:type_expression where:where_clause?) ;
 type_array = ("[" (elements:type_expression ("," elements:type_expression)* ","?)? "]") ;
-type_symbol_array = ("#" "[" modifier:("+" | "~")? first:(INTEGER | type_expression) (";" second:type_expression)? "]") ;
+type_symbol_array = ("#" "[" (shape:"?" first:source_identifier ";" second:type_expression | modifier:("+" | "~")? first:(INTEGER | type_expression) (";" second:type_expression)?) "]") ;
 type_record = ("{" LAYOUT_NEWLINE? (fields:type_field (("," LAYOUT_NEWLINE? | LAYOUT_NEWLINE) fields:type_field)* ("," LAYOUT_NEWLINE? | LAYOUT_NEWLINE)?)? "}") ;
 type_field = (attributes:declaration_attribute* name:source_identifier (":" value:type_expression ("=" default:expression)?)?) ;
 type_expression = (head:type_application results:("->" type_application)* effects:effect_row?) ;
@@ -99,18 +99,18 @@ usage_type = (kind:("own" | "unique" | "shared" | "once" | "many" | "cleanup" | 
 type_binder = ("(" name:source_identifier ":" annotation:type_expression ")") ;
 type_group = ("(" (value:type_expression ("," value:type_expression)* ","?)? ")") ;
 
-expression = (value:(package_pack | package_unpack | lambda | do_block | case_expression | if_expression | fork_statement | comptime_for | comptime_if | receive | infix_expression)) ;
+expression = (value:(package_pack | package_unpack | lambda | do_block | region_block | case_expression | if_expression | fork_statement | comptime_for | comptime_if | receive | infix_expression)) ;
 lambda = ("func" parameter:parameter ("->" parameter:parameter)* result:(":" type_expression)? "=>" ("return" body:expression | body:suite | body:rebinding | body:effect_step | body:expression)) ;
 infix_expression = (head:prefix_expression tails:infix_tail*) ;
 // Standalone $, *, and ^ are also reserved by forwarding, imports, and patterns.
-infix_tail = (operator:(backtick_operator | SYMBOL | "+" | "~" | "&" | "$" | "*" | "^" | "|" | "and" | "or") argument:(lambda | do_block | case_expression | if_expression | prefix_expression)) ;
+infix_tail = (operator:(backtick_operator | SYMBOL | "+" | "~" | "&" | "$" | "*" | "^" | "|" | "and" | "or") argument:(lambda | do_block | region_block | case_expression | if_expression | prefix_expression)) ;
 backtick_operator = ("`" name:qualified_name "`") ;
 prefix_expression = (operator:(SYMBOL | "+" | "~" | "&" | "*" | "^")? value:application) ;
 application = (head:atom arguments:(atom | comptime_access | member_access | slice_access)*) ;
 comptime_access = ("·" "(" (name:source_identifier | operator:operator_symbol) ")") ;
 member_access = ("." name:(source_identifier | TYPE_IDENT)) ;
 atom = (boolean | FLOAT | INTEGER | CHAR | BYTE_STRING | STRING | INTRINSIC | PROOF_LENGTH | static_run | static_do | spark_expression | selector | type_witness | constructor_reference | qualified_name | operator_name | group | comprehension | collection_spread | collection_cons | list | array | record_values) ;
-spark_expression = ("spark" "#" "[" body:collection_expression "|" pattern:pattern "<-" source:expression (".." end:expression)? "]") ;
+spark_expression = (("spark" | "par_spark") "#" "[" body:collection_expression "|" pattern:pattern "<-" source:expression (".." end:expression)? "]" | "par_reduce" init:atom combine:atom "#" "[" body:collection_expression "|" pattern:pattern "<-" source:expression (".." end:expression)? "]") ;
 static_run = ("#" "run" value:expression) ;
 static_do = ("#" value:do_block) ;
 receive = ("|" value:(qualified_name | group) "|") ;
@@ -134,6 +134,7 @@ generator = (name:source_identifier "<-" value:expression) ;
 comprehension_binding = ("let" name:source_identifier "=" value:expression) ;
 comprehension_guard = (value:expression) ;
 do_block = ("do" resolver:application? ":" body:suite) ;
+region_block = ("regioN" ":" body:suite) ;
 case_expression = ("case" values:expression ("," values:expression)* "of" body:case_suite) ;
 case_suite = (LAYOUT_NEWLINE LAYOUT_INDENT arms:case_arm* LAYOUT_DEDENT) ;
 case_arm = (alternatives:pattern_row ("|" alternatives:pattern_row)* ("if" guard:expression)? "=>" (body:suite | body:expression) LAYOUT_NEWLINE) ;

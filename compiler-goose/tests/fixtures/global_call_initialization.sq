@@ -1,10 +1,20 @@
 const base: Array U32 = #[10]
-const last_u32 = func (xs: Array U32): U32 => return xs[@u32.sub (@storage.length xs) 1]
+const last_u32 = func (xs: Array U32): U32 => return do:
+  let len = @storage.length xs
+  if @u32.lt 0 len:
+    let last = @u32.sub len 1
+    if @u32.lt last (@storage.length xs):
+      return xs[last]
+  return @panic "empty array"
 const compute = func (value: U32): U32 => return @u32.add (@u32.mul (last_u32 base) 10) value
 const first: Array U32 = #[compute 1]
-const second: Array U32 = #[@u32.add first[0] (compute 2)]
-const read = func (value: U32): U32 => return
-  @u32.add (@u32.add (last_u32 base) first[0]) (@u32.add second[0] value)
-io const answer = func (input: U32): Array U32 => return
-  #[last_u32 base, first[0], second[0], read input, read input]
+const second: Array U32 = #[@u32.add (if @u32.lt 0 (@storage.length first) then first[0] else @panic "empty") (compute 2)]
+const read = func (value: U32): U32 => return do:
+  let f0 = if @u32.lt 0 (@storage.length first) then first[0] else @panic "empty"
+  let s0 = if @u32.lt 0 (@storage.length second) then second[0] else @panic "empty"
+  return @u32.add (@u32.add (last_u32 base) f0) (@u32.add s0 value)
+io const answer = func (input: U32): Array U32 => return do:
+  let f0 = if @u32.lt 0 (@storage.length first) then first[0] else @panic "empty"
+  let s0 = if @u32.lt 0 (@storage.length second) then second[0] else @panic "empty"
+  return #[last_u32 base, f0, s0, read input, read input]
 io const advance = func (value: U32): U32 => return compute value

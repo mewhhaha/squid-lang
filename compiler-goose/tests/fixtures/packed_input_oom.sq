@@ -1,7 +1,7 @@
 const leaf = func state -> (flag: U32): U32 => return if @u32.eq flag 0 then state.tree.a.a.a.a.a.a.a.a.a else state.tree.b.b.b.b.b.b.b.b.b
 const forward = func state -> (flag: U32): U32 => return do:
   let scratch: Array U32 = #[flag]
-  @storage.push scratch 1
+  scratch := @storage.push self 1
   return leaf state flag
 io const answer = func (input: U32): U32 => return do:
   let r0 = {a: input, b: @u32.add input 1}

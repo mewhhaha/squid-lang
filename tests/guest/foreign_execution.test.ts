@@ -118,7 +118,7 @@ io const main = func (host: Array F32 -> Array F32 ! {Foreign}) => return do:
   let retained = @array.fill 70000 9.5
   use first <- invoke host #[1.5, 2.5]
   use second <- invoke host first
-  break #[@array.get retained 69999, @array.get first 0, @array.get second 69999]
+  break #[retained.at 69999, first.at 0, second.at 69999]
 `,
     (guest, bytes) => {
       deepStrictEqual(WebAssembly.Module.imports(new WebAssembly.Module(bytes)), [{ module: "squid:host/1", name: "call_array_f32_array_f32", kind: "function" }]);

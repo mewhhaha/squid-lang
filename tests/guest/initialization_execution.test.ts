@@ -32,8 +32,10 @@ let values = @array.fill 3 first
 type Point is data = $Point { x: U32, y: U32 }
 let point = $Point { y: second, x: first }
 io const run = func (amount: U32) : U32 => return do:
-  let changed = @array.set values 0 amount
-  break @u32.add point.x (@u32.add (@array.get values 0) (@array.get changed 0))
+  if values.length > 0:
+    let changed = @array.set values 0 amount
+    break @u32.add point.x (@u32.add (@array.get values 0) (changed.at 0))
+  break 0
 `, guest => {
     for (let i = 0; i < 2000; i++) equal(guest.call("run", i), 42 + i);
   });

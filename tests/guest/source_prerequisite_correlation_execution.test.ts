@@ -10,7 +10,7 @@ type Codec a is data = $Codec {encode: a -> Array U32}
 type StoredCodec = {encode: Stored -> Array U32}
 const appearance_codec = $Codec {encode: func (value: Appearance) => return #[value.mesh, value.material]}
 const stored_codec = func (offset: Array U32): StoredCodec => return {
-  encode: func (value: Stored) => return #[value.start + offset[0], value.count]}
+  encode: func (value: Stored) => return #[value.start + offset.at 0, value.count]}
 const append_pool = func codec -> pool -> (destination: own Array U32): Array U32 => return do:
   let read: U32 -> Maybe a = pool.at
   let encode: a -> Array U32 = codec.encode
@@ -18,7 +18,7 @@ const append_pool = func codec -> pool -> (destination: own Array U32): Array U3
     if let $Some value = read id:
       let encoded = encode value
       for word in encoded:
-        @storage.push destination word
+        destination := @storage.push self word
   return destination
 const write_component = func codec -> pool -> (destination: own Array U32): Array U32 => return
   append_pool codec pool destination

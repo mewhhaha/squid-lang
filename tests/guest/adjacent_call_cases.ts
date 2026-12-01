@@ -9,7 +9,7 @@ export const cases = [
   {
     name: "returned_array",
     source:
-      "const make = func value => return #[value, @u32.add value 2]\nio const answer = func (value: U32) => return make(value)[1]\n",
+      "const make = func (value: U32) : #[2; U32] => return #[value, @u32.add value 2]\nio const answer = func (value: U32) => return make(value)[1]\n",
     valid: true,
     calls: [["answer", 40, 42]],
   },
@@ -78,7 +78,7 @@ export const cases = [
   {
     name: "call_index_call",
     source:
-      "const make = func () => return #[func value => return @u32.add value 2]\nio const answer = func () => return make()[0](40)\n",
+      "const make = func () : #[1; U32 -> U32] => return #[func value => return @u32.add value 2]\nio const answer = func () => return make()[0](40)\n",
     valid: true,
     calls: [["answer", null, 42]],
   },
@@ -122,7 +122,7 @@ export const cases = [
 
 export const foreignSource = `
 type Box is data = $Box { values: Array U32 }
-const Box.pick = func receiver => return func index => return receiver.values[index]
+const Box.pick = func receiver => return func index => return receiver.values.at index
 const make = func (probe: U32 -> U32 ! {Foreign}) => return do:
   use probe 1
   break $Box { values: #[40, 42] }

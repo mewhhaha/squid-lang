@@ -3,13 +3,12 @@
 import * as buf from "./buf"
 
 io bench (inp: #[U32]): #[U32] =>
-  let n = inp[0]
+  let n = inp.at 0
   let primes = @array.fill n 0
-  let plen: U32 = 0
   let gen: U32 = 2
   let output = buf.new_buf ()
 
-  for _ in 0 .. n:
+  for plen in 0 .. primes.length:
     let found: U32 = 0
     for ever:
       let v = gen
@@ -23,7 +22,6 @@ io bench (inp: #[U32]): #[U32] =>
         found := v
         break
     primes[plen] := found
-    plen := self + 1
     output := buf.push_u32 self found
     output := buf.push_b self 10
 

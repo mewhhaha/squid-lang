@@ -1,0 +1,208 @@
+// Power-of-two capacity proofs and O(1) masked ring buffers.
+//
+// `Pow2` witnesses a non-zero power-of-two capacity (`cap = 1 << shift`,
+// `mask = cap - 1`) so masked indexing (`index & mask`) stays strictly below
+// `cap` without division, modulo, or redundant bounds traps.
+
+type Pow2 is data = $Pow2 { cap: U32, mask: U32 }
+
+// Smallest power of two >= `min_cap` (at least 1, capped at 2^30).
+func pow2 (min_cap: U32): Pow2 =>
+  let c: U32 = 1
+  for ever:
+    if c >= min_cap or c >= 0x4000_0000:
+      break
+    c := self << 1
+  return $Pow2 { cap: c, mask: c - 1 }
+
+func is_pow2 (n: U32): Bool =>
+  return n != 0 and (n & (n - 1)) == 0
+
+func pow2_exact (n: U32): Maybe Pow2 =>
+  if is_pow2 n:
+    return $Some ($Pow2 { cap: n, mask: n - 1 })
+  return $Nothing
+
+@[inline]
+func cap (p: Pow2): U32 =>
+  let $Pow2 { cap: c, mask: _ } = p
+  return c
+
+@[inline]
+func mask (p: Pow2): U32 =>
+  let $Pow2 { cap: _, mask: m } = p
+  return m
+
+@[inline]
+func wrap (p: Pow2) -> (index: U32): U32 =>
+  let $Pow2 { cap: _, mask: m } = p
+  return index & m
+
+// Returns a bounds-proven `Index n` by masking `raw` into `values`'s length,
+// requiring `values.length` to be a non-zero power of two.
+@[inline]
+func masked_index (values: #[n; a]) -> (raw: U32): Index n =>
+  let len = values.length
+  if len == 0:
+    return panic "ring buffer cannot have zero length"
+  let slot = raw & (len - 1)
+  if slot >= len:
+    return panic "ring mask out of bounds"
+  return @storage.index values slot
+
+// O(1) masked circular queue / sliding window backed by a power-of-two array.
+// Invariant: `buf.length` is a non-zero power of two and `ring_mask == buf.length - 1`.
+type Ring a is data = $Ring {
+  buf: #[a],
+  ring_mask: U32,
+  head: U32,
+  count: U32,
+  fill: a,
+}
+
+func new (min_cap: U32) -> (fill: a): Ring a =>
+  let p = pow2 min_cap
+  let c = cap p
+  let buf = @array.fill c fill
+  return $Ring { buf, ring_mask: mask p, head: 0, count: 0, fill }
+
+@[inline]
+func length (r: Ring a): U32 =>
+  let $Ring { buf: _, ring_mask: _, head: _, count, fill: _ } = r
+  return count
+
+@[inline]
+func capacity (r: Ring a): U32 =>
+  let $Ring { buf, ring_mask: _, head: _, count: _, fill: _ } = r
+  return buf.length
+
+@[inline]
+func mask_of (r: Ring a): U32 =>
+  let $Ring { buf: _, ring_mask, head: _, count: _, fill: _ } = r
+  return ring_mask
+
+@[inline]
+func is_empty (r: Ring a): Bool =>
+  return length r == 0
+
+@[inline]
+func is_full (r: Ring a): Bool =>
+  let $Ring { buf, ring_mask: _, head: _, count, fill: _ } = r
+  return count == buf.length
+
+// Direct power-of-two masked read into the underlying ring buffer (no head offset).
+// Ideal for LZ77 sliding windows, rolling caches, and circular history tables.
+@[inline]
+func at_wrapped (r: Ring a) -> (raw_index: U32): a =>
+  let $Ring { buf, ring_mask: _, head: _, count: _, fill: _ } = r
+  let len = buf.length
+  if len == 0:
+    return panic "empty ring backing"
+  let slot = raw_index & (len - 1)
+  return buf[slot]
+
+// Direct power-of-two masked write into the underlying ring buffer.
+@[inline]
+func set_wrapped (r: own Ring a) -> (raw_index: U32) -> (value: a): Ring a =>
+  let $Ring { buf, ring_mask, head, count, fill } = r
+  let len = buf.length
+  if len == 0:
+    return panic "empty ring backing"
+  let slot = raw_index & (len - 1)
+  buf[slot] := value
+  return $Ring { buf, ring_mask, head, count, fill }
+
+// Logical read at `offset` from `head` (`0 <= offset < length r`).
+func get (r: Ring a) -> (offset: U32): Maybe a =>
+  let $Ring { buf, ring_mask: _, head, count, fill: _ } = r
+  if offset >= count or buf.length == 0:
+    return $Nothing
+  let slot = (head + offset) & (buf.length - 1)
+  return $Some buf[slot]
+
+func peek_front (r: Ring a): Maybe a =>
+  return get r 0
+
+func peek_back (r: Ring a): Maybe a =>
+  let $Ring { buf: _, ring_mask: _, head: _, count, fill: _ } = r
+  if count == 0:
+    return $Nothing
+  return get r (count - 1)
+
+// Fixed-window push: overwrites the oldest element if full without allocating.
+func push_overwrite (r: own Ring a) -> (value: a): Ring a =>
+  let $Ring { buf, ring_mask, head, count, fill } = r
+  let len = buf.length
+  if len == 0:
+    return panic "empty ring backing"
+  let m = len - 1
+  let tail = (head + count) & m
+  buf[tail] := value
+  if count == len:
+    return $Ring { buf, ring_mask, head: (head + 1) & m, count, fill }
+  return $Ring { buf, ring_mask, head, count: count + 1, fill }
+
+// Doubles ring capacity while preserving logical element order and power-of-two size.
+@[cold]
+func grow_ring (r: own Ring a): Ring a =>
+  let $Ring { buf, ring_mask: _, head, count, fill } = r
+  let old_len = buf.length
+  let new_len = if old_len == 0 then 1 else old_len << 1
+  let next_buf = @array.fill new_len fill
+  if old_len > 0:
+    let old_m = old_len - 1
+    for i in 0..count:
+      if i < next_buf.length:
+        let src = (head + i) & old_m
+        next_buf[i] := buf[src]
+  return $Ring { buf: next_buf, ring_mask: new_len - 1, head: 0, count, fill }
+
+// Amortized O(1) push to back; doubles power-of-two capacity when full.
+func push_back (r: own Ring a) -> (value: a): Ring a =>
+  if is_full r:
+    r := grow_ring self
+  let $Ring { buf, ring_mask, head, count, fill } = r
+  let len = buf.length
+  if len == 0:
+    return panic "empty ring backing"
+  let tail = (head + count) & (len - 1)
+  buf[tail] := value
+  return $Ring { buf, ring_mask, head, count: count + 1, fill }
+
+func pop_front (r: own Ring a): (Maybe a, Ring a) =>
+  let $Ring { buf, ring_mask, head, count, fill } = r
+  let len = buf.length
+  if count == 0 or len == 0:
+    return ($Nothing, $Ring { buf, ring_mask, head, count, fill })
+  let m = len - 1
+  let slot = head & m
+  let item = buf[slot]
+  let next_head = (head + 1) & m
+  return ($Some item, $Ring { buf, ring_mask, head: next_head, count: count - 1, fill })
+
+func clear (r: own Ring a): Ring a =>
+  let $Ring { buf, ring_mask, head: _, count: _, fill } = r
+  return $Ring { buf, ring_mask, head: 0, count: 0, fill }
+
+func to_array (r: Ring a): #[a] =>
+  let $Ring { buf, ring_mask: _, head, count, fill: _ } = r
+  let len = buf.length
+  let out: #[a] = Array.with_capacity count
+  if len == 0:
+    return out
+  let m = len - 1
+  for i in 0..count:
+    out := Array.push self buf[(head + i) & m]
+  return out
+
+@[inline]
+func fold (r: Ring a) -> (init: b) -> (step: b -> a -> b): b =>
+  let $Ring { buf, ring_mask: _, head, count, fill: _ } = r
+  let len = buf.length
+  if len == 0:
+    return init
+  let m = len - 1
+  let acc = init
+  for i in 0..count:
+    acc := step self buf[(head + i) & m]
+  return acc

@@ -95,7 +95,10 @@ func push_u32_pad (out: own Buffer) -> (v: U32) -> (width: U32): Buffer =>
   return push_u32 out v
 
 func finish_buf (out: own Buffer): #[U32] =>
-  if (out.byte_count & 3) != 0:
-    out.words := self.push out.partial_word
-  out.words[0] := out.byte_count
-  return out.words
+  let { words, byte_count, partial_word } = out
+  if (byte_count & 3) != 0:
+    words := self.push partial_word
+  if words.length == 0:
+    panic "empty buffer"
+  words[0] := byte_count
+  return words

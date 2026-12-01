@@ -1,7 +1,7 @@
 type Row is data = $Row {values: &[U32]}
 const bad = func (rows: own Array Row) -> (input: U32): (Array Row, Array U32) => return do:
   let local: Array U32 = #[input]
-  @storage.push rows ($Row {values: &local[0..1]})
+  rows := @storage.push self ($Row {values: &local[0..1]})
   return (rows, local)
 io const answer = func (input: U32): U32 => return do:
   let seed: Array U32 = #[1]

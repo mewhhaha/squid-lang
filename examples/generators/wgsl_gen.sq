@@ -10,10 +10,10 @@ func tokenize (source: Text): Result [#[Text], Text] =>
   let tokens: #[Text] = #[]
   let i = 0
   for ever:
-    if i == source.length:
+    if i >= source.length:
       return $Ok tokens
     let ch = source[i]
-    let next = if i + 1 < source.length then source[i + 1] else 0
+    let next = if 2 <= source.length - i then source[i + 1] else 0
     if text.is_whitespace ch:
       i := self + 1
       continue
@@ -30,7 +30,7 @@ func tokenize (source: Text): Result [#[Text], Text] =>
       for ever:
         if levels == 0:
           break
-        if i + 1 >= source.length:
+        if i >= source.length or 2 > source.length - i:
           return $Err "Unterminated WGSL block comment"
         let a = source[i]
         let b = source[i + 1]
@@ -44,20 +44,19 @@ func tokenize (source: Text): Result [#[Text], Text] =>
         else:
           i := self + 1
       continue
+    let start = i
+    i := self + 1
     if word_char ch:
-      let start = i
-      i := self + 1
       for j in i..source.length:
         let cur = source[j]
-        let prev = source[j - 1]
+        let prev = if j > 0 then source[j - 1] else 0
         let exp_plus = cur == 43 and (prev == 101 or prev == 69)
         if not (word_char cur or exp_plus):
           break
         i := self + 1
-      @storage.push tokens (@array.generate (i - start) (func j => return source[start + j]))
-      continue
-    @storage.push tokens #[ch]
-    i := self + 1
+    let tok_len = i - start
+    if start <= source.length and tok_len <= source.length - start:
+      tokens := @storage.push self (@array.generate tok_len (func j => return source.at (start + j)))
 
 func token (tokens: #[Text]) -> (i: U32): Text =>
   return if i < tokens.length then copy tokens[i] else ""
@@ -150,8 +149,8 @@ func read_struct (tokens: #[Text]) -> (start: U32): Result [(Text, U32), Text] =
 func float_literal (raw: Text): Maybe Text =>
   if raw.length == 0:
     return $Nothing
-  let end = if raw[raw.length - 1] == 102 then raw.length - 1 else raw.length
-  if end == 0:
+  let end = if raw.at (raw.length - 1) == 102 then raw.length - 1 else raw.length
+  if end == 0 or end > raw.length:
     return $Nothing
   let exp_at = end
   for i in 0..end:
@@ -159,9 +158,9 @@ func float_literal (raw: Text): Maybe Text =>
       exp_at := i
       break
   if exp_at == end:
-    let body = @array.generate end (func i => raw[i])
+    let body = @array.generate end (func i => raw.at i)
     return decimal body
-  let mantissa = @array.generate exp_at (func i => raw[i])
+  let mantissa = @array.generate exp_at (func i => raw.at i)
   let $Some canon = decimal mantissa else:
     return $Nothing
   let exp_start = exp_at + 1
@@ -185,11 +184,11 @@ func constant (raw: Text): Maybe (Text, Text) =>
     return $Some ("Bool", copy raw)
   if raw.length == 0:
     return $Nothing
-  if raw[raw.length - 1] == 117:
+  if raw.at (raw.length - 1) == 117:
     let $Some value = text.parse_u32 (&raw[0..raw.length - 1]) else:
       return $Nothing
     return $Some ("U32", text.from_u32 value)
-  let is_float = raw[raw.length - 1] == 102
+  let is_float = raw.at (raw.length - 1) == 102
   for scalar in raw:
     if scalar == 46 or scalar == 101 or scalar == 69:
       is_float := true

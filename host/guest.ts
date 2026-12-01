@@ -172,6 +172,7 @@ export interface MemoryShape {
   readonly pageSizeLog2: number;
   readonly initialPages: number;
   readonly maximumPages?: number;
+  readonly hostRoMemory?: boolean;
 }
 
 const scalarTypes = [
@@ -200,20 +201,61 @@ export type ArrayType =
   | "Array U64"
   | "Array I64"
   | "Array F64";
-export type ValueType = ScalarType | ArrayType;
-export type ValueOf<T extends ValueType> = T extends "Array U32" ? Uint32Array
-  : T extends "Array F32" ? Float32Array
-  : T extends "Array U8" ? Uint8Array
-  : T extends "Array I32" ? Int32Array
-  : T extends "Array U64" ? BigUint64Array
-  : T extends "Array I64" ? BigInt64Array
-  : T extends "Array F64" ? Float64Array
+export type ViewType =
+  | "View U32"
+  | "View F32"
+  | "View U8"
+  | "View I32"
+  | "View U64"
+  | "View I64"
+  | "View F64";
+export type ValueType = ScalarType | ArrayType | ViewType;
+export type ValueOf<T extends ValueType> = T extends "Array U32" | "View U32"
+  ? Uint32Array
+  : T extends "Array F32" | "View F32" ? Float32Array
+  : T extends "Array U8" | "View U8" ? Uint8Array
+  : T extends "Array I32" | "View I32" ? Int32Array
+  : T extends "Array U64" | "View U64" ? BigUint64Array
+  : T extends "Array I64" | "View I64" ? BigInt64Array
+  : T extends "Array F64" | "View F64" ? Float64Array
   : T extends ScalarType ? ScalarValue<T>
   : never;
 export type GuestValue = ValueOf<ValueType>;
 
-function isArrayType(type: ValueType | OwnerType): type is ArrayType {
+function isArrayType(
+  type: ValueType | OwnerType | HostPairType,
+): type is ArrayType {
   return typeof type === "string" && type.startsWith("Array ");
+}
+
+function isViewType(
+  type: ValueType | OwnerType | HostPairType,
+): type is ViewType {
+  return typeof type === "string" && type.startsWith("View ");
+}
+
+function viewAsArrayType(type: ViewType): ArrayType {
+  switch (type) {
+    case "View U8":
+      return "Array U8";
+    case "View U32":
+      return "Array U32";
+    case "View I32":
+      return "Array I32";
+    case "View F32":
+      return "Array F32";
+    case "View U64":
+      return "Array U64";
+    case "View I64":
+      return "Array I64";
+    case "View F64":
+      return "Array F64";
+  }
+}
+
+function isLow32MetaType(type: ValueType): boolean {
+  return !isViewType(type) && type !== "U64" && type !== "I64" &&
+    type !== "F64";
 }
 
 function scalarTypeFromTag(tag: number): ScalarType | undefined {
@@ -257,6 +299,27 @@ function arrayTypeFromTag(tag: number): ArrayType | undefined {
       return "Array I64";
     case 23:
       return "Array F64";
+    default:
+      return undefined;
+  }
+}
+
+function viewTypeFromTag(tag: number): ViewType | undefined {
+  switch (tag) {
+    case 24:
+      return "View U32";
+    case 25:
+      return "View F32";
+    case 26:
+      return "View U8";
+    case 27:
+      return "View I32";
+    case 28:
+      return "View U64";
+    case 29:
+      return "View I64";
+    case 30:
+      return "View F64";
     default:
       return undefined;
   }
@@ -306,6 +369,11 @@ export interface OwnerType {
   readonly schema: number;
   readonly fresh?: ValueType;
 }
+export interface HostPairType {
+  readonly kind: "host_pair";
+  readonly meta: ValueType;
+  readonly view: ViewType;
+}
 const ownerBrand = Symbol("GuestOwner");
 export interface GuestOwner {
   readonly [ownerBrand]: true;
@@ -314,7 +382,7 @@ export interface GuestOwner {
 export interface GuestFunction {
   readonly name: string;
   readonly multiplicity?: "once";
-  readonly parameter: ValueType | CallbackType | OwnerType;
+  readonly parameter: ValueType | CallbackType | OwnerType | HostPairType;
   readonly result: ValueType | OwnerType;
 }
 
@@ -562,6 +630,7 @@ function enrichGuestTrap(
 class AbiReader {
   #offset = 0;
   tasks = false;
+  hostViews = false;
   constructor(
     readonly bytes: Uint8Array,
     public owners = false,
@@ -619,6 +688,13 @@ class AbiReader {
   }
 
   value(tag = this.byte()): ValueType {
+    const view = viewTypeFromTag(tag);
+    if (view !== undefined) {
+      if (!this.hostViews) {
+        throw new GuestError("invalid_abi", "Host views require ABI 8");
+      }
+      return view;
+    }
     return arrayTypeFromTag(tag) ?? this.scalar(tag);
   }
 
@@ -642,8 +718,22 @@ class AbiReader {
       fresh: this.value(fresh),
     });
   }
-  parameter(): ValueType | CallbackType | OwnerType {
+  parameter(): ValueType | CallbackType | OwnerType | HostPairType {
     const tag = this.byte();
+    if (tag === 31) {
+      if (!this.hostViews) {
+        throw new GuestError("invalid_abi", "Host pairs require ABI 8");
+      }
+      const meta = this.value();
+      const view = this.value();
+      if (!isLow32MetaType(meta) || !isViewType(view)) {
+        throw new GuestError(
+          "invalid_abi",
+          "Host pair requires a 32-bit meta parameter and a borrowed view",
+        );
+      }
+      return Object.freeze({ kind: "host_pair", meta, view });
+    }
     if ((tag === 11 || tag === 12 && this.owners) && this.structured) {
       const schema = this.count();
       if (schema === 0) {
@@ -1063,40 +1153,72 @@ export function readMemoryShape(bytes: Uint8Array): MemoryShape {
       initialPages: 0,
     });
   }
-  if (count > 1) {
+  if (count > 2) {
     throw new GuestError(
       "invalid_abi",
-      `Wasm module defines ${count} linear memories; at most 1 is permitted`,
+      `Wasm module defines ${count} linear memories; at most 2 are permitted`,
     );
   }
-  if (ms.at >= memorySection.length) {
-    throw new GuestError("invalid_abi", "Truncated MemorySection entry");
+  const parseMemLimits = (): {
+    hasMax: boolean;
+    shared: boolean;
+    memory64: boolean;
+    pageSizeLog2: number;
+    initialPages: number;
+    maximumPages?: number;
+  } => {
+    if (ms.at >= memorySection.length) {
+      throw new GuestError("invalid_abi", "Truncated MemorySection entry");
+    }
+    const flags = memorySection[ms.at++];
+    if ((flags & ~0x0f) !== 0) {
+      throw new GuestError(
+        "invalid_abi",
+        `Unknown MemorySection flags 0x${flags.toString(16)}`,
+      );
+    }
+    const hasMax = (flags & 0x01) !== 0;
+    const shared = (flags & 0x02) !== 0;
+    const memory64 = (flags & 0x04) !== 0;
+    const hasPageSize = (flags & 0x08) !== 0;
+    const initialPages = readUleb(memorySection, ms);
+    const maximumPages = hasMax ? readUleb(memorySection, ms) : undefined;
+    const pageSizeLog2 = hasPageSize ? readUleb(memorySection, ms) : 16;
+    return {
+      hasMax,
+      shared,
+      memory64,
+      pageSizeLog2,
+      initialPages,
+      maximumPages,
+    };
+  };
+  const mem0 = parseMemLimits();
+  let hostRoMemory = false;
+  if (count === 2) {
+    const mem1 = parseMemLimits();
+    if (mem1.shared || mem1.memory64 || mem1.pageSizeLog2 !== 16) {
+      throw new GuestError(
+        "invalid_abi",
+        "Extra host read-only linear memory must be non-shared 32-bit with 64 KiB pages",
+      );
+    }
+    hostRoMemory = true;
   }
-  const flags = memorySection[ms.at++];
-  if ((flags & ~0x0f) !== 0) {
-    throw new GuestError(
-      "invalid_abi",
-      `Unknown MemorySection flags 0x${flags.toString(16)}`,
-    );
-  }
-  const hasMax = (flags & 0x01) !== 0;
-  const shared = (flags & 0x02) !== 0;
-  const memory64 = (flags & 0x04) !== 0;
-  const hasPageSize = (flags & 0x08) !== 0;
-  const initialPages = readUleb(memorySection, ms);
-  const maximumPages = hasMax ? readUleb(memorySection, ms) : undefined;
-  const pageSizeLog2 = hasPageSize ? readUleb(memorySection, ms) : 16;
   if (ms.at !== memorySection.length) {
     throw new GuestError("invalid_abi", "Trailing bytes in MemorySection");
   }
   return Object.freeze({
     sectionPresent: true,
     hasMemory: true,
-    memory64,
-    shared,
-    pageSizeLog2,
-    initialPages,
-    ...(maximumPages !== undefined ? { maximumPages } : {}),
+    memory64: mem0.memory64,
+    shared: mem0.shared,
+    pageSizeLog2: mem0.pageSizeLog2,
+    initialPages: mem0.initialPages,
+    ...(mem0.maximumPages !== undefined
+      ? { maximumPages: mem0.maximumPages }
+      : {}),
+    ...(hostRoMemory ? { hostRoMemory: true } : {}),
   });
 }
 
@@ -1236,6 +1358,7 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
   const countedOwnership = version >= 3 && version <= 7;
   reader.owners = version === 6;
   reader.structured = version === 7;
+  reader.hostViews = version === 8;
   let publicOwners = reader.owners;
   let dataSchemas: ReadonlyMap<number, DataNode> | undefined;
   try {
@@ -1253,9 +1376,12 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
   }
   const functions: GuestFunction[] = [];
   const constants: GuestConstant[] = [];
-  const exports = new Map<string, "function" | "global" | "memory">();
+  const exports = new Map<string, "function" | "global" | "memory" | "table">();
   const signatures = new Set<string>();
-  const declare = (name: string, kind: "function" | "global" | "memory") => {
+  const declare = (
+    name: string,
+    kind: "function" | "global" | "memory" | "table",
+  ) => {
     if (exports.has(name)) {
       throw new GuestError("invalid_abi", `Duplicate ABI export ${name}`);
     }
@@ -1318,15 +1444,19 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
     const parameter = reader.parameter();
     if (
       version === 8 && typeof parameter !== "string" &&
+      parameter.kind !== "host_pair" &&
       (parameter.kind !== "callback" || parameter.concurrent ||
         parameter.lifetime !== undefined || parameter.dataSchema !== undefined)
     ) {
       throw new GuestError(
         "invalid_abi",
-        "Data-stack ABI accepts only Foreign callbacks",
+        "Data-stack ABI accepts only Foreign callbacks or host view pairs",
       );
     }
-    if (typeof parameter !== "string" && parameter.kind !== "owner") {
+    if (
+      typeof parameter !== "string" && parameter.kind !== "owner" &&
+      parameter.kind !== "host_pair"
+    ) {
       signatures.add(importKey(parameter));
       if (parameter.lifetime === "owned") {
         let binder = "squid:cleanup_bind/1";
@@ -1337,6 +1467,12 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
       }
     }
     const result = reader.publicValue();
+    if (typeof result === "string" && isViewType(result)) {
+      throw new GuestError(
+        "invalid_abi",
+        "Export results cannot return borrowed views",
+      );
+    }
     if (typeof result !== "string" && result.fresh !== undefined) {
       throw new GuestError(
         "invalid_abi",
@@ -1362,6 +1498,7 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
       functions.flatMap((fn) => {
         if (
           typeof fn.parameter === "string" || fn.parameter.kind === "owner" ||
+          fn.parameter.kind === "host_pair" ||
           fn.parameter.dataSchema === undefined
         ) return [];
         return [fn.parameter.dataSchema];
@@ -1411,15 +1548,30 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
       (typeof fn.result === "string" && isArrayType(fn.result)) ||
       (typeof fn.parameter !== "string" && fn.parameter.kind === "owner" &&
         fn.parameter.fresh !== undefined && isArrayType(fn.parameter.fresh)) ||
+      (typeof fn.parameter !== "string" && fn.parameter.kind === "host_pair" &&
+        isArrayType(fn.parameter.meta)) ||
       (typeof fn.parameter !== "string" && fn.parameter.kind !== "owner" &&
+        fn.parameter.kind !== "host_pair" &&
         (fn.parameter.dataSchema !== undefined ||
           isArrayType(fn.parameter.parameter) ||
-          isArrayType(fn.parameter.result)))
+          isArrayType(fn.parameter.result) ||
+          isViewType(fn.parameter.parameter)))
     )
   ) {
     declare("squid:memory", "memory");
     declare("squid:allocate", "function");
     declare("squid:reset", "function");
+  }
+  if (
+    version === 8 &&
+    functions.some((fn) =>
+      (typeof fn.parameter === "string" && isViewType(fn.parameter)) ||
+      (typeof fn.parameter !== "string" && fn.parameter.kind === "host_pair") ||
+      (typeof fn.parameter !== "string" && fn.parameter.kind === "callback" &&
+        isViewType(fn.parameter.result))
+    )
+  ) {
+    declare("squid:host_ro", "memory");
   }
   if (countedOwnership && (signatures.size !== 0 || taskCount !== undefined)) {
     declare("squid:rc_host_refs", "global");
@@ -1544,13 +1696,27 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
   if (trapsSections.length > 1) {
     throw new GuestError("invalid_abi", "Duplicate traps section");
   }
+  const hasParDispatch = WebAssembly.Module.imports(module).some(
+    (entry) =>
+      entry.module === "squid:par" && entry.name === "dispatch" &&
+      entry.kind === "function",
+  );
   if (
-    trapsSections.length === 1 && !exports.has("squid:memory") &&
+    trapsSections.length === 1 &&
+    !exports.has("squid:memory") &&
     actualExports.some((entry) =>
       entry.name === "squid:memory" && entry.kind === "memory"
     )
   ) {
     declare("squid:memory", "memory");
+  }
+  if (
+    hasParDispatch &&
+    actualExports.some((entry) =>
+      entry.name === "squid:par_run" && entry.kind === "function"
+    )
+  ) {
+    declare("squid:par_run", "function");
   }
   if (
     actualExports.length !== exports.size ||
@@ -1559,6 +1725,10 @@ export function readGuestAbi(module: WebAssembly.Module): GuestAbi {
     throw new GuestError("invalid_abi", "Wasm exports differ from squid:abi");
   }
   for (const entry of WebAssembly.Module.imports(module)) {
+    if (
+      entry.module === "squid:par" && entry.name === "dispatch" &&
+      entry.kind === "function"
+    ) continue;
     if (
       entry.module === "squid:task/1" && entry.kind === "function" &&
       expectedTaskImports.delete(entry.name)
@@ -2325,7 +2495,127 @@ export async function instantiateGuest(
   }
 
   let arena: GuestArena | undefined;
+  let hostRoMemory: WebAssembly.Memory | undefined;
+  const f32BitsBuf = new ArrayBuffer(4);
+  const f32BitsView = new DataView(f32BitsBuf);
+  function writeHostRo(
+    type: ViewType,
+    argument: unknown,
+    name: string,
+    code: "invalid_argument" | "host_result" = "invalid_argument",
+  ): number {
+    const arrType = viewAsArrayType(type);
+    if (!isMatchingTypedArray(arrType, argument)) {
+      throw new GuestError(
+        code,
+        `${name} argument must be ${arrayClassName(arrType)}`,
+      );
+    }
+    if (!hostRoMemory) {
+      throw new GuestError(
+        "invalid_abi",
+        "Host view requires squid:host_ro memory",
+      );
+    }
+    const values = argument;
+    const elemBytes = arrayElementBytes(arrType);
+    const length = values.length;
+    const byteLen = length * elemBytes;
+    if (byteLen > 0xFFFF_0000) {
+      throw new GuestError(
+        code,
+        `${name} host view byte count exceeds the Wasm32 address range`,
+      );
+    }
+    const curBytes = hostRoMemory.buffer.byteLength;
+    if (byteLen > curBytes) {
+      const neededPages = Math.ceil(byteLen / 65536);
+      const curPages = curBytes / 65536;
+      hostRoMemory.grow(neededPages - curPages);
+    }
+    if (byteLen > 0) {
+      const view = new DataView(hostRoMemory.buffer);
+      if (elemBytes === 1) {
+        const bytes = values as Uint8Array;
+        if (bytes.buffer instanceof ArrayBuffer) {
+          new Uint8Array(view.buffer, 0, bytes.length).set(bytes);
+        } else {
+          for (let index = 0; index < bytes.length; index++) {
+            view.setUint8(index, bytes[index]);
+          }
+        }
+      } else if (elemBytes === 4) {
+        const words = values instanceof Uint32Array
+          ? values
+          : new Uint32Array(values.buffer, values.byteOffset, values.length);
+        copyArrayWords(view, 0, words);
+      } else {
+        const words = values instanceof BigUint64Array
+          ? values
+          : new BigUint64Array(values.buffer, values.byteOffset, values.length);
+        copyArrayWords64(view, 0, words);
+      }
+    }
+    return length;
+  }
+  function viewFromWasmCallback(
+    type: ViewType,
+    packed: unknown,
+  ): GuestTypedArray {
+    if (!arena) {
+      throw new GuestError("invalid_abi", "View callback requires an arena");
+    }
+    if (typeof packed !== "bigint") {
+      throw new GuestError(
+        "invalid_abi",
+        "View callback descriptor is not a bigint",
+      );
+    }
+    const unsigned = BigInt.asUintN(64, packed);
+    const ptr = Number(unsigned & 0xFFFF_FFFFn) >>> 0;
+    const length = Number((unsigned >> 32n) & 0xFFFF_FFFFn) >>> 0;
+    const arrType = viewAsArrayType(type);
+    const elemBytes = arrayElementBytes(arrType);
+    const byteLen = length * elemBytes;
+    if (
+      ptr > arena.memory.buffer.byteLength ||
+      byteLen > arena.memory.buffer.byteLength - ptr
+    ) {
+      throw new GuestError(
+        "invalid_abi",
+        "View callback slice lies outside guest memory",
+      );
+    }
+    const values = allocateTypedArray(arrType, length);
+    if (length === 0) return values;
+    const view = new DataView(arena.memory.buffer);
+    if (elemBytes === 1) {
+      (values as Uint8Array).set(
+        new Uint8Array(arena.memory.buffer, ptr, length),
+      );
+    } else if (littleEndian && length > (elemBytes === 8 ? 16 : 32)) {
+      new Uint8Array(values.buffer).set(
+        new Uint8Array(arena.memory.buffer, ptr, byteLen),
+      );
+    } else if (elemBytes === 4) {
+      const output = values instanceof Uint32Array
+        ? values
+        : new Uint32Array(values.buffer);
+      for (let index = 0; index < length; index++) {
+        output[index] = view.getUint32(ptr + index * 4, true);
+      }
+    } else {
+      const output = values instanceof BigUint64Array
+        ? values
+        : new BigUint64Array(values.buffer);
+      for (let index = 0; index < length; index++) {
+        output[index] = view.getBigUint64(ptr + index * 8, true);
+      }
+    }
+    return values;
+  }
   function fromWasm(type: ValueType, value: unknown): GuestValue {
+    if (isViewType(type)) return viewFromWasmCallback(type, value);
     if (!isArrayType(type)) return scalarFromWasm(type, value);
     if (!arena) {
       throw new GuestError("invalid_abi", "Array callback requires an arena");
@@ -2338,6 +2628,9 @@ export async function instantiateGuest(
     name: string,
   ): number | bigint {
     const label = `Host callback result during ${name}`;
+    if (isViewType(type)) {
+      return writeHostRo(type, value, label, "host_result");
+    }
     if (!isArrayType(type)) {
       return scalarToWasm(type, value, "host_result", label);
     }
@@ -2374,7 +2667,10 @@ export async function instantiateGuest(
   const ownedDataCleanupImports: Record<string, WebAssembly.ImportValue> = {};
   const dataBindImports: Record<string, WebAssembly.ImportValue> = {};
   for (const fn of abi.functions) {
-    if (typeof fn.parameter === "string" || fn.parameter.kind === "owner") {
+    if (
+      typeof fn.parameter === "string" || fn.parameter.kind === "owner" ||
+      fn.parameter.kind === "host_pair"
+    ) {
       continue;
     }
     const signature = fn.parameter;
@@ -2715,6 +3011,25 @@ export async function instantiateGuest(
       },
     }, true);
   }
+  const hasParDispatch = WebAssembly.Module.imports(module).some(
+    (entry) =>
+      entry.module === "squid:par" && entry.name === "dispatch" &&
+      entry.kind === "function",
+  );
+  let parRun: ((descPtr: number) => number) | undefined;
+  if (hasParDispatch) {
+    modules["squid:par"] = {
+      dispatch(descPtr: number): number {
+        if (!parRun) {
+          throw new GuestError(
+            "invalid_abi",
+            "Missing squid:par_run helper for parallel dispatch",
+          );
+        }
+        return parRun(descPtr >>> 0) | 0;
+      },
+    };
+  }
   let instance: WebAssembly.Instance;
   try {
     instance = await WebAssembly.instantiate(module, modules);
@@ -2911,6 +3226,12 @@ export async function instantiateGuest(
   const memory = instance.exports["squid:memory"];
   const allocate = instance.exports["squid:allocate"];
   const reset = instance.exports["squid:reset"];
+  if (hasParDispatch) {
+    const rawParRun = instance.exports["squid:par_run"];
+    if (typeof rawParRun === "function") {
+      parRun = rawParRun as (descPtr: number) => number;
+    }
+  }
   const profiling =
     WebAssembly.Module.customSections(module, "squid:memory-profile").length ===
       1;
@@ -2918,7 +3239,8 @@ export async function instantiateGuest(
   if (
     memory !== undefined &&
     (allocate !== undefined || reset !== undefined ||
-      (abi.taskDescriptorCount === undefined && !profiling && !hasTraps))
+      (abi.taskDescriptorCount === undefined && !profiling && !hasTraps &&
+        !hasParDispatch))
   ) {
     if (
       !(memory instanceof WebAssembly.Memory) ||
@@ -2927,6 +3249,17 @@ export async function instantiateGuest(
       throw new GuestError("invalid_abi", "Missing array arena exports");
     }
     arena = { memory, allocate, reset };
+  }
+
+  const rawHostRo = instance.exports["squid:host_ro"];
+  if (rawHostRo !== undefined) {
+    if (!(rawHostRo instanceof WebAssembly.Memory)) {
+      throw new GuestError(
+        "invalid_abi",
+        "squid:host_ro export must be a memory",
+      );
+    }
+    hostRoMemory = rawHostRo;
   }
 
   const valueTypes: readonly ValueType[] = [
@@ -2938,6 +3271,13 @@ export async function instantiateGuest(
     "Array U64",
     "Array I64",
     "Array F64",
+    "View U32",
+    "View F32",
+    "View U8",
+    "View I32",
+    "View U64",
+    "View I64",
+    "View F64",
   ];
   function createCapability<P extends ValueType, R extends ValueType>(
     definition: AsyncHostCallback<P, R>,
@@ -3186,12 +3526,22 @@ export async function instantiateGuest(
     let movedOwner: PublicOwnerState | undefined;
     let argumentType: ValueType | undefined;
     if (typeof fn.parameter === "string") {
-      value = isArrayType(fn.parameter) ? 0 : scalarToWasm(
-        fn.parameter,
-        argument,
-        "invalid_argument",
-        `${name} argument`,
-      );
+      value = isArrayType(fn.parameter) || isViewType(fn.parameter)
+        ? 0
+        : scalarToWasm(
+          fn.parameter,
+          argument,
+          "invalid_argument",
+          `${name} argument`,
+        );
+    } else if (fn.parameter.kind === "host_pair") {
+      if (!Array.isArray(argument) || argument.length !== 2) {
+        throw new GuestError(
+          "invalid_argument",
+          `${name} requires a 2-tuple [meta, view] argument`,
+        );
+      }
+      value = 0n;
     } else if (fn.parameter.kind === "owner") {
       const state = typeof argument === "object" && argument !== null
         ? publicOwnerStates.get(argument)
@@ -3221,7 +3571,7 @@ export async function instantiateGuest(
         }
         argumentType = fn.parameter.fresh;
         value = 0;
-        if (!isArrayType(argumentType)) {
+        if (!isArrayType(argumentType) && !isViewType(argumentType)) {
           value = scalarToWasm(
             argumentType,
             argument,
@@ -3302,6 +3652,51 @@ export async function instantiateGuest(
           name,
           "invalid_argument",
           batch,
+        );
+      } else if (typeof fn.parameter === "string" && isViewType(fn.parameter)) {
+        value = writeHostRo(fn.parameter, argument, name, "invalid_argument");
+      } else if (
+        typeof fn.parameter !== "string" && fn.parameter.kind === "host_pair"
+      ) {
+        const pair = argument as readonly [unknown, unknown];
+        let metaBits: number;
+        if (isArrayType(fn.parameter.meta)) {
+          if (!arena) {
+            throw new Error("Validated host_pair export has no arena");
+          }
+          metaBits = arrayToWasm(
+            arena,
+            fn.parameter.meta,
+            pair[0],
+            name,
+            "invalid_argument",
+          ) >>> 0;
+        } else if (fn.parameter.meta === "F32") {
+          const fv = scalarToWasm(
+            "F32",
+            pair[0],
+            "invalid_argument",
+            `${name} meta argument`,
+          ) as number;
+          f32BitsView.setFloat32(0, fv, true);
+          metaBits = f32BitsView.getUint32(0, true);
+        } else {
+          metaBits = (scalarToWasm(
+            fn.parameter.meta as ScalarType,
+            pair[0],
+            "invalid_argument",
+            `${name} meta argument`,
+          ) as number) >>> 0;
+        }
+        const viewLen = writeHostRo(
+          fn.parameter.view,
+          pair[1],
+          name,
+          "invalid_argument",
+        ) >>> 0;
+        value = BigInt.asIntN(
+          64,
+          BigInt(metaBits) | (BigInt(viewLen) << 32n),
         );
       }
       if (argumentType !== undefined && isArrayType(argumentType)) {

@@ -32,6 +32,8 @@ io soa_deferred_nan (packed: U32): #[F32] =>
   let steps = packed >> 16
   let px = @array.fill n 0.0
   let vx = @array.fill n 0.0
+  if px.length < n or vx.length < n:
+    return px
   let zero = U32.to_f32 (packed & 0)
   let inf = 1.0 / zero
   for i in 0 .. n:
@@ -44,6 +46,8 @@ io soa_deferred_nan (packed: U32): #[F32] =>
     px[5] := 0.0 - inf
     vx[5] := inf
   for _ in 0 .. steps:
+    if px.length < n or vx.length < n:
+      break
     px := spark #[px[i] + vx[i] | i <- 0 .. n]
   return px
 
@@ -53,6 +57,8 @@ io maybe_vec3_deferred_nan (packed: U32): #[U32] =>
   let steps = packed >> 16
   let pos: #[Maybe Vec3] = @array.fill n $Nothing
   let vel: #[Maybe Vec3] = @array.fill n $Nothing
+  if pos.length < n or vel.length < n:
+    return #[]
   let zero = U32.to_f32 (packed & 0)
   let inf = 1.0 / zero
   for i in 0 .. n:
@@ -63,31 +69,40 @@ io maybe_vec3_deferred_nan (packed: U32): #[U32] =>
       pos[i] := $Some ($Vec3 { x: x0, y: f, z: f * 0.25 })
       vel[i] := $Some ($Vec3 { x: vx0, y: 0.5, z: 0.125 })
   for _ in 0 .. steps:
+    if pos.length < n or vel.length < n:
+      break
     for i in 0 .. n:
       if let $Some ($Vec3 { x, y, z }) = pos[i]:
         if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
           pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
+  if pos.length < n:
+    return out
   for i in 0 .. n:
     let base = i * 4
-    case pos[i] of
-      $Some ($Vec3 { x, y, z }) =>
-        out[base] := 1
-        out[base + 1] := f32_bits x
-        out[base + 2] := f32_bits y
-        out[base + 3] := f32_bits z
-      $Nothing =>
-        out[base] := 0
+    if base < out.length and 4 <= out.length - base:
+      case pos[i] of
+        $Some ($Vec3 { x, y, z }) =>
+          out[base] := 1
+          out[base + 1] := f32_bits x
+          out[base + 2] := f32_bits y
+          out[base + 3] := f32_bits z
+        $Nothing =>
+          out[base] := 0
   return out
 
 // 3. Conditional write depending on F32 comparison must NOT skip canonicalization
 io conditional_write_nan (n: U32): #[F32] =>
   let arr = @array.fill n 0.0
+  if arr.length < n:
+    return arr
   let zero = U32.to_f32 (n & 0)
   let inf = 1.0 / zero
   if n > 0:
     arr[0] := inf
   for _ in 0 .. 4:
+    if arr.length < n:
+      break
     for i in 0 .. n:
       if arr[i] == arr[i]:
         arr[i] := arr[i] - arr[i]
@@ -183,6 +198,8 @@ Deno.test("Tier 4B: variant tag-store skip vs tag-change write and CheckedLe bou
 // 4B-1: same-tag overwrite skips tag store; different-tag overwrite MUST still write tag
 io tag_skip_and_change (n: U32): #[U32] =>
   let pool: #[Maybe Vec3] = @array.fill n $Nothing
+  if pool.length < n:
+    return #[]
   for i in 0 .. n:
     let f = U32.to_f32 (i + 1)
     pool[i] := $Some ($Vec3 { x: f, y: f * 2.0, z: f * 3.0 })
@@ -193,6 +210,8 @@ io tag_skip_and_change (n: U32): #[U32] =>
       else:
         pool[i] := $Nothing
   let out = @array.fill n 0
+  if out.length < n:
+    return out
   for i in 0 .. n:
     case pool[i] of
       $Some ($Vec3 { x, y, z }) =>
@@ -207,12 +226,16 @@ io range_pair_sum (packed: U32): U32 =>
   let nb = packed >> 16
   let a = @array.fill na 0
   let b = @array.fill nb 0
+  if a.length < na or b.length < nb:
+    return 0
   for i in 0 .. na:
     a[i] := i + 1
   for i in 0 .. nb:
     b[i] := (i + 1) * 10
   let sum: U32 = 0
   let lim = a.length
+  if lim > a.length or lim > b.length:
+    return @panic "oob"
   for i in 0 .. lim:
     sum := self + a[i] + b[i]
   return sum
@@ -223,6 +246,8 @@ io merge_bounds_check (packed: U32): U32 =>
   let mid = (packed >> 8) & 255
   let hi = (packed >> 16) & 255
   let src = @array.fill n 0
+  if src.length < n:
+    return 0
   for idx in 0 .. n:
     src[idx] := idx * 3 + 1
   let i: U32 = 0
@@ -231,6 +256,8 @@ io merge_bounds_check (packed: U32): U32 =>
   for ever:
     if i >= mid or j >= hi:
       break
+    if i >= src.length or j >= src.length:
+      return @panic "oob"
     if src[i] <= src[j]:
       sum := self + src[i]
       i := self + 1
@@ -270,21 +297,23 @@ Deno.test("Tier 4C: 4x v128 register-blocked matmul k-loop across tails, NaNs, a
   let b = @array.fill (inner * cols) 0.0
   let c = @array.fill (rows * cols) 1.5
   let s: U32 = 12345
-  for i in 0 .. (rows * inner):
+  for i in 0 .. a.length:
     s := self * 1664525 + 1013904223
     a[i] := U32.to_f32 (s & 63) * 0.125
-  for i in 0 .. (inner * cols):
+  for i in 0 .. b.length:
     s := self * 1664525 + 1013904223
     b[i] := U32.to_f32 (s & 63) * 0.125
   for row in 0 .. rows:
     let row_off_a = row * inner
     let row_off_c = row * cols
-    for k in 0 .. inner:
-      let aik = a[row_off_a + k]
-      let k_off = k * cols
-      for col in 0 .. cols:
-        let dst = row_off_c + col
-        c[dst] := c[dst] + aik * b[k_off + col]
+    if row_off_a <= a.length and inner <= a.length - row_off_a and row_off_c <= c.length and cols <= c.length - row_off_c:
+      for k in 0 .. inner:
+        let aik = a[row_off_a + k]
+        let k_off = k * cols
+        if k_off <= b.length and cols <= b.length - k_off:
+          for col in 0 .. cols:
+            let dst = row_off_c + col
+            c[dst] := c[dst] + aik * b[k_off + col]
   return c
 
 // NaN canonicalization at both SIMD tile column (col=5) and scalar tail column (col=17)
@@ -294,36 +323,42 @@ io matmul_nan (m: U32): #[F32] =>
   let c = @array.fill (2 * m) 0.0
   let zero = U32.to_f32 (m & 0)
   let inf = 1.0 / zero
+  if a.length < 4:
+    return c
   a[0] := inf
-  if m > 5:
+  if m > 5 and 5 < b.length:
     b[5] := 0.0
-  if m > 17:
+  if m > 17 and 17 < b.length:
     b[17] := 0.0
   for row in 0 .. 2:
     let row_off_a = row * 2
     let row_off_c = row * m
-    for k in 0 .. 2:
-      let aik = a[row_off_a + k]
-      let k_off = k * m
-      for col in 0 .. m:
-        let dst = row_off_c + col
-        c[dst] := c[dst] + aik * b[k_off + col]
+    if row_off_a <= a.length and 2 <= a.length - row_off_a and row_off_c <= c.length and m <= c.length - row_off_c:
+      for k in 0 .. 2:
+        let aik = a[row_off_a + k]
+        let k_off = k * m
+        if k_off <= b.length and m <= b.length - k_off:
+          for col in 0 .. m:
+            let dst = row_off_c + col
+            c[dst] := c[dst] + aik * b[k_off + col]
   return c
 
 // Aliased c == b MUST fall back to exact sequential semantics
 io matmul_aliased (n: U32): #[F32] =>
   let a = @array.fill (n * n) 0.5
   let c = @array.fill (n * n) 0.0
-  for i in 0 .. (n * n):
+  for i in 0 .. c.length:
     c[i] := U32.to_f32 (i + 1) * 0.25
   for row in 0 .. n:
     let row_off = row * n
-    for k in 0 .. n:
-      let aik = a[row_off + k]
-      let k_off = k * n
-      for col in 0 .. n:
-        let dst = row_off + col
-        c[dst] := c[dst] + aik * c[k_off + col]
+    if row_off <= a.length and n <= a.length - row_off and row_off <= c.length and n <= c.length - row_off:
+      for k in 0 .. n:
+        let aik = a[row_off + k]
+        let k_off = k * n
+        if k_off <= c.length and n <= c.length - k_off:
+          for col in 0 .. n:
+            let dst = row_off + col
+            c[dst] := c[dst] + aik * c[k_off + col]
   return c
 
 // OOB b MUST fall back and trap cleanly
@@ -333,13 +368,14 @@ io matmul_oob (m: U32): F32 =>
   let c = @array.fill (2 * m) 0.0
   for row in 0 .. 2:
     let row_off = row * m
-    for k in 0 .. 2:
-      let aik = a[row * 2 + k]
-      let k_off = k * m
-      for col in 0 .. m:
-        let dst = row_off + col
-        c[dst] := c[dst] + aik * b[k_off + col]
-  return c[0]
+    if row_off <= c.length and m <= c.length - row_off:
+      for k in 0 .. 2:
+        let aik = a.at (row * 2 + k)
+        let k_off = k * m
+        for col in 0 .. m:
+          let dst = row_off + col
+          c[dst] := c[dst] + aik * b.at (k_off + col)
+  return c.at 0
 `;
   try {
     await Deno.writeTextFile(entry, src);
@@ -416,13 +452,14 @@ io matmul_oob (m: U32): F32 =>
 Deno.test("Tier 4D: CheckedGrow reuse, depth-3/spark inlining, and unique_owned reuse vs alias safety", async () => {
   await compileAndRun(
     `func leaf_push (arr: own #[U32]) -> (v: U32): (#[U32], U32) =>
-  @storage.push arr v
+  arr := @storage.push self v
   let n = arr.length
   return (arr, n)
 
 func mid_push (arr: own #[U32]) -> (v: U32): (#[U32], U32) =>
   let (arr2, n) = leaf_push arr v
-  let val = arr2[n - 1] + n
+  let last = n - 1
+  let val = if n > 0 and last < arr2.length then arr2[last] + n else 0
   return (arr2, val)
 
 func top_push (arr: own #[U32]) -> (v: U32): (#[U32], U32) =>
@@ -435,11 +472,12 @@ io nested_grow_ops (n: U32): U32 =>
     let (next_arr, delta) = top_push arr (i + 1)
     arr := next_arr
     acc := self + delta
-    arr[i] := arr[i] + 1
+    if i < arr.length:
+      arr[i] := arr[i] + 1
   if arr.length >= 2:
     let last = @storage.pop arr
     acc := self + last
-    @storage.truncate arr (arr.length - 1)
+    arr := @storage.truncate self (arr.length - 1)
   for i in 0 .. arr.length:
     acc := self + arr[i]
   return acc
@@ -447,17 +485,21 @@ io nested_grow_ops (n: U32): U32 =>
 io nested_grow_oob (n: U32): U32 =>
   let arr: #[U32] = #[]
   for i in 0 .. n:
-    @storage.push arr i
-  @storage.truncate arr (n - 1)
-  return arr[n - 1]
+    arr := @storage.push self i
+  arr := @storage.truncate self (n - 1)
+  return arr.at (n - 1)
 
 func step_spark (px: #[F32]) -> (vx: #[F32]): #[F32] =>
+  if vx.length < px.length:
+    return #[]
   return spark #[px[i] + vx[i] | i <- 0 .. px.length]
 
 // Uniquely-owned array forwarded into inlined spark helper (in-place reuse!)
 io spark_inline_unique (n: U32): #[F32] =>
   let px = @array.fill n 0.0
   let vx = @array.fill n 0.0
+  if px.length < n or vx.length < n:
+    return #[]
   for i in 0 .. n:
     px[i] := U32.to_f32 (i + 1)
     vx[i] := 0.5
@@ -470,6 +512,8 @@ io spark_inline_unique (n: U32): #[F32] =>
 io spark_inline_aliased (n: U32): #[F32] =>
   let px = @array.fill n 0.0
   let vx = @array.fill n 0.0
+  if px.length < n or vx.length < n:
+    return #[]
   for i in 0 .. n:
     px[i] := U32.to_f32 (i + 1)
     vx[i] := 10.0
@@ -478,9 +522,13 @@ io spark_inline_aliased (n: U32): #[F32] =>
   for _ in 0 .. 4:
     out := step_spark out vx
   let res = @array.fill (n * 2) 0.0
+  if saved.length < n or out.length < n or res.length < n:
+    return res
   for i in 0 .. n:
     res[i] := saved[i]
-    res[n + i] := out[i]
+    let j = n + i
+    if j < res.length:
+      res[j] := out[i]
   return res
 
 // Direct spark inside loop referencing outer loop-invariant array MUST NOT overwrite outer array!
@@ -488,6 +536,8 @@ io spark_direct_invariant_safe (n: U32): #[F32] =>
   let vx = @array.fill n 10.0
   let out = @array.fill n 1.0
   for _ in 0 .. 4:
+    if out.length < n or vx.length < n:
+      break
     out := spark #[out[i] + vx[i] | i <- 0 .. n]
   return out
 `,
@@ -556,6 +606,8 @@ io strided_fill_bool (packed: U32): #[U32] =>
   let start = (packed >> 8) & 255
   let stride = (packed >> 16) & 255
   let flags = @array.fill n true
+  if flags.length < n:
+    return #[]
   let m = start
   for ever:
     if m >= n:
@@ -563,6 +615,8 @@ io strided_fill_bool (packed: U32): #[U32] =>
     flags[m] := false
     m := self + stride
   let out = @array.fill n 0
+  if out.length < n:
+    return out
   for i in 0 .. n:
     if flags[i]:
       out[i] := 1
@@ -573,6 +627,8 @@ io strided_fill_u32 (packed: U32): #[U32] =>
   let start = (packed >> 8) & 255
   let stride = (packed >> 16) & 255
   let xs = @array.fill n 7
+  if xs.length < n:
+    return xs
   let m = start
   for ever:
     if m >= n:
@@ -588,7 +644,7 @@ io strided_fill_oob (n: U32): U32 =>
   for ever:
     if m >= limit:
       break
-    flags[m] := false
+    flags := self.replace m false
     m := self + 2
   return 0
 `,

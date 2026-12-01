@@ -78,7 +78,7 @@ fn edge(self_: const Graph&,vertex: i64,slot: i64) -> squid_support::Option<i64>
             if slot == 0 && step.kind == squid_check_core::UpdateKind.index { return self_.to(Kind.node,step.index); }
         },
         loop_ => { let v=m.loops[id]; if slot == 0 { return self_.to(Kind.node,v.first); } if slot == 1 { return self_.to(Kind.node,v.end); } if slot == 2 { return self_.to(Kind.node,v.body); } if slot == 3 && v.pattern != 0 { return self_.to(Kind.pattern,v.pattern); } },
-        spark => { let v=m.sparks[id]; if slot == 0 { return self_.to(Kind.node,v.source); } if slot == 1 { return self_.to(Kind.node,v.end); } if slot == 2 { return self_.to(Kind.node,v.body); } if slot == 3 && v.pattern != 0 { return self_.to(Kind.pattern,v.pattern); } },
+        spark => { let v=m.sparks[id]; if slot == 0 { return self_.to(Kind.node,v.source); } if slot == 1 { return self_.to(Kind.node,v.end); } if slot == 2 { return self_.to(Kind.node,v.body); } if slot == 3 && v.pattern != 0 { return self_.to(Kind.pattern,v.pattern); } if slot == 4 { return self_.to(Kind.node,v.init); } if slot == 5 { return self_.to(Kind.node,v.combine); } },
         operation_value => { if slot == 0 { return self_.to(Kind.node,m.operation_values[id].witness); } if slot == 1 { return self_.to(Kind.node,m.operation_values[id].capability); } },
         scheme => { let list=m.bindings[id].scheme.obligations; if slot < list.len { return self_.to(Kind.obligation,list.start+slot); } },
         obligation => { let value=m.obligations[id]; if slot == 0 && value.kind == squid_check_types::ObligationKind.callee_use { return self_.to(Kind.scheme,value.identity.decl); } },

@@ -1,0 +1,162 @@
+import * as simd from "std/simd"
+import * as bytes from "std/bytes"
+
+type ScanResult = { matched_lines: U64, open_line_matched: Bool }
+
+func literal_at (needle: #[U8]) -> (needle_start: U32) -> (needle_length: U32) -> (hay: &[U8]) -> (cursor: U32): Bool =>
+  if cursor > hay.length or needle_length > hay.length - cursor:
+    return false
+  if needle_start > needle.length or needle_length > needle.length - needle_start:
+    return panic "needle out of bounds"
+  for i in 0..needle_length:
+    let np = needle_start + i
+    let hp = cursor + i
+    if np >= needle.length or hp >= hay.length:
+      return false
+    if needle[np] != hay[hp]:
+      return false
+  return true
+
+func candidate_mask begins -> ends -> first -> last: U32 =>
+  let starts_match = simd.u8_eq begins first
+  let ends_match = simd.u8_eq ends last
+  return simd.u8_bitmask (simd.u8_min starts_match ends_match)
+
+// Returns `limit` (no match) or the 0-based byte offset of the first match in `hay`.
+func first_matching_candidate needle -> needle_start -> length -> hay -> start -> initial_mask -> sentinel: U32 =>
+  let mask = initial_mask
+  for ever:
+    if mask == 0:
+      break
+    let at = start + bytes.first_mask_bit mask
+    if literal_at needle needle_start length hay at:
+      return at
+    mask := self & (self - 1)
+  return sentinel
+
+func next_literal needle -> needle_start -> length -> hay -> vector_end -> first -> last -> from: U32 =>
+  let sentinel = hay.length
+  let at = from
+  let offset = length - 1
+  for ever:
+    if at + 32 > vector_end:
+      break
+    let starts_low = simd.load_u8x16 at hay
+    let ends_low = simd.load_u8x16 (at + offset) hay
+    let starts_high = simd.load_u8x16 (at + 16) hay
+    let ends_high = simd.load_u8x16 (at + offset + 16) hay
+    let low = candidate_mask starts_low ends_low first last
+    let high = candidate_mask starts_high ends_high first last
+    let mask = low | (high << 16)
+    if mask != 0:
+      let pos = at + bytes.first_mask_bit mask
+      if length <= 16 and needle_start + 16 <= needle.length and pos + 16 <= hay.length:
+        let expected = simd.load_u8x16 needle_start needle
+        let actual = simd.load_u8x16 pos hay
+        let valid = (1 << length) - 1
+        if (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid:
+          return pos
+      else:
+        if literal_at needle needle_start length hay pos:
+          return pos
+      if (mask & (mask - 1)) != 0:
+        let hit = first_matching_candidate needle needle_start length hay at (mask & (mask - 1)) sentinel
+        if hit != sentinel:
+          return hit
+    at := self + 32
+  if at + 16 <= vector_end:
+    let begins = simd.load_u8x16 at hay
+    let ends = simd.load_u8x16 (at + offset) hay
+    let hit = first_matching_candidate needle needle_start length hay at (candidate_mask begins ends first last) sentinel
+    if hit != sentinel:
+      return hit
+    at := self + 16
+  for pos in at .. vector_end:
+    if literal_at needle needle_start length hay pos:
+      return pos
+  return sentinel
+
+func next_line_end (hay: &[U8]) -> newline -> (from: U32) -> (limit: U32): U32 =>
+  if limit > hay.length:
+    return panic "line limit out of bounds"
+  let at = from
+  for ever:
+    if at + 16 > limit:
+      break
+    let endings = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 at hay) newline)
+    if endings != 0:
+      return at + bytes.first_mask_bit endings
+    at := self + 16
+  for pos in at .. limit:
+    if pos < hay.length and hay[pos] == 10:
+      return pos
+  return limit
+
+func scan_block (needle: #[U8]) -> (needle_start: U32) -> (length: U32) -> (hay: &[U8]) -> (limit: U32) -> (open_line_matched: Bool) -> (first_only: Bool): ScanResult =>
+  if length == 0 or needle_start + length > needle.length or hay.length < length:
+    return { matched_lines: 0, open_line_matched }
+  let offset = length - 1
+  let vector_end = min limit (hay.length - offset)
+  let first = simd.u8_splat (needle.at needle_start)
+  let last = simd.u8_splat (needle.at (needle_start + offset))
+  let newline = simd.u8_splat 10
+  let cursor: U32 = 0
+  let matched = open_line_matched
+  let predict = length <= 16 and needle_start + 16 <= needle.length and not first_only and limit >= 4096
+  let expected = if predict then simd.load_u8x16 needle_start needle else simd.u8_splat 0
+  let expected_mask = (1 << min length 16) - 1
+  let guess: I32 = -1
+  let count: U64 = 0
+  let sentinel = hay.length
+  for ever:
+    if matched:
+      let end = next_line_end hay newline cursor limit
+      if end >= limit:
+        break
+      count := self + 1
+      cursor := end + 1
+      matched := false
+    let hit = sentinel
+    if guess >= 0:
+      let delta = guess.to_u32
+      let pos = cursor + delta
+      if pos < vector_end and pos + 16 <= hay.length:
+        let chars = simd.load_u8x16 pos hay
+        if (simd.u8_bitmask (simd.u8_eq chars expected) & expected_mask) == expected_mask:
+          if delta <= length:
+            hit := pos
+          else:
+            let prefix = simd.load_u8x16 cursor hay
+            let endings = simd.u8_bitmask (simd.u8_eq prefix newline)
+            if (endings & ((1 << delta) - 1)) == 0:
+              hit := pos
+    if hit == sentinel:
+      hit := next_literal needle needle_start length hay vector_end first last cursor
+    if hit == sentinel:
+      break
+    let delta = hit - cursor
+    if predict and delta < 16:
+      guess := delta.to_i32
+    if first_only:
+      return { matched_lines: 1, open_line_matched: false }
+    cursor := hit + length
+    matched := true
+  return { matched_lines: count, open_line_matched: matched }
+
+// Zero-copy borrowed-view scanner: `meta` carries the 4 header bytes + needle
+// (padded to >=16 bytes when length <= 16 for SIMD compare), while `hay` is a
+// read-only `&[U8]` view mapped directly over the host file buffer (`squid:host_ro`).
+io scan_borrowed (parts: (#[U8], &[U8])): U64 =>
+  let (meta, hay) = parts
+  if meta.length < 4:
+    return panic "short scan metadata"
+  let header_bytes: U32 = 4
+  let needle_length = meta[0].to_u32
+  let open_line_matched = meta[1] != 0
+  let lookahead = meta[2].to_u32
+  if lookahead > hay.length:
+    return panic "lookahead exceeds haystack"
+  let start_limit = hay.length - lookahead
+  let first_only = meta[3] != 0
+  let result = scan_block meta header_bytes needle_length hay start_limit open_line_matched first_only
+  return (result.matched_lines << 1) | (if result.open_line_matched then 1 else 0)

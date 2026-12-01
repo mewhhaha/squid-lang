@@ -41,7 +41,9 @@ io gen_allocating_fallback (n: U32): U32 =>
   let rows = array.generate n (func i => @array.fill 3 (i + 1))
   let total: U32 = 0
   for i in 0 .. rows.length:
-    total := self + rows[i][0] + rows[i][2]
+    let row = rows[i]
+    if row.length >= 3:
+      total := self + row[0] + row[2]
   return total
 
 // 2B: register-only F32 loop vs observable canonical NaN bit boundaries
@@ -73,10 +75,13 @@ func step_owned_pair (st: own SoaPair) -> (steps: U32): (SoaPair, U32) =>
   let $SoaPair { px, vx } = st
   let n = px.length
   for _ in 0 .. steps:
+    if px.length < n or vx.length < n:
+      break
     px := spark #[px[i] + vx[i] | i <- 0 .. n]
   let sum = 0.0
-  for i in 0 .. n:
-    sum := self + px[i]
+  if px.length >= n:
+    for i in 0 .. n:
+      sum := self + px[i]
   return ($SoaPair { px, vx }, F32.to_u32 (sum * 10.0))
 
 io spark_reuse_owned (n: U32): U32 =>
@@ -89,9 +94,13 @@ io spark_reuse_owned (n: U32): U32 =>
 io spark_aliased_no_corrupt (n: U32): U32 =>
   let px = array.generate n (func i => U32.to_f32 (i + 1))
   let saved = px
+  if px.length < n:
+    return 0
   px := spark #[px[i] * 2.0 + 1.0 | i <- 0 .. n]
   let s_old = 0.0
   let s_new = 0.0
+  if saved.length < n or px.length < n:
+    return 0
   for i in 0 .. n:
     s_old := self + saved[i]
     s_new := self + px[i]
@@ -100,9 +109,13 @@ io spark_aliased_no_corrupt (n: U32): U32 =>
 // 2C: non-zero start / mismatched length / shifted offset fall back cleanly
 io spark_reuse_guards (n: U32): U32 =>
   let px = array.generate n (func i => U32.to_f32 (i + 1))
+  if px.length < n or n < 1:
+    return 0
   let shifted = spark #[px[i + 1] + 10.0 | i <- 0 .. (n - 1)]
   let sub = spark #[px[i] * 2.0 | i <- 1 .. n]
   let acc = 0.0
+  if sub.length < shifted.length:
+    return 0
   for i in 0 .. shifted.length:
     acc := self + shifted[i] + sub[i]
   return F32.to_u32 acc
@@ -110,6 +123,8 @@ io spark_reuse_guards (n: U32): U32 =>
 // 2D: length alias + if-merge CheckedArray + guard CheckedBound + OOB trap preservation
 io guard_bounds_ok (n: U32): U32 =>
   let flags = @array.fill n true
+  if flags.length < n:
+    return 0
   if n > 0:
     flags[0] := false
   if n > 1:
@@ -131,7 +146,7 @@ io guard_bounds_trap (n: U32): U32 =>
   let bad = n + 1
   let acc: U32 = 0
   for i in 0 .. bad:
-    acc := self + arr[i]
+    acc := self + arr.at i
   return acc
 `,
     (guest) => {
@@ -170,10 +185,10 @@ type Flagged is data = $Flagged { flag: Bool, val: U32 }
 
 // Byte-packed #[Bool] roundtrip + flat.encode/flat.decode on #[4; Bool]
 io bool_roundtrip (xs: #[U32]): #[U32] =>
-  let bs = @array.generate xs.length (func i => xs[i] != 0)
+  let bs = @array.generate xs.length (func i => if i < xs.length then xs[i] != 0 else false)
   for i in 0 .. bs.length:
     bs[i] := Bool.not self
-  return @array.generate bs.length (func i => if bs[i] then 1 else 0)
+  return @array.generate bs.length (func i => if i < bs.length then (if bs[i] then 1 else 0) else 0)
 
 io bool_flat_roundtrip (mask: U32): U32 =>
   let arr: #[4; Bool] = #[
@@ -196,6 +211,8 @@ io bool_flat_roundtrip (mask: U32): U32 =>
 io bool_ops_checksum (n: U32): U32 =>
   let a = @array.fill n true
   let b = @array.fill n false
+  if a.length < n or b.length < n:
+    return 0
   for i in 0 .. n:
     if (i % 3) == 0:
       a[i] := false
@@ -217,6 +234,8 @@ io bool_ops_checksum (n: U32): U32 =>
 // Record elements containing Bool MUST keep 4-byte flat field layout (not 1-byte!)
 io record_bool_field (n: U32): U32 =>
   let xs = @array.fill n ($Flagged { flag: true, val: 0x12345678 })
+  if xs.length < n:
+    return 0
   for i in 0 .. n:
     if (i & 1) == 0:
       xs[i].flag := Bool.not self
@@ -278,20 +297,25 @@ io saxpy_offset (n: U32): #[F32] =>
   let total = n * 2
   let c = @array.fill total 1.0
   let b = @array.fill total 0.0
+  if b.length < total:
+    return c
   for i in 0 .. total:
     b[i] := U32.to_f32 (i + 1) * 0.5
   let row_off = row * n
   let k_off = (1 - row) * n
   let scale = 2.5
-  for col in 0 .. n:
-    let dst = row_off + col
-    c[dst] := c[dst] + scale * b[k_off + col]
+  if row_off <= c.length and n <= c.length - row_off and k_off <= b.length and n <= b.length - k_off:
+    for col in 0 .. n:
+      let dst = row_off + col
+      c[dst] := c[dst] + scale * b[k_off + col]
   return c
 
 // 2. U32 in-place elementwise for loop with non-zero start
 io u32_subrange (n: U32): #[U32] =>
   let dst = @array.fill n 10
   let src = @array.fill n 0
+  if dst.length < n or src.length < n:
+    return dst
   for i in 0 .. n:
     src[i] := i * 3 + 1
   for i in 2 .. n:
@@ -302,29 +326,33 @@ io u32_subrange (n: U32): #[U32] =>
 //    MUST NOT mis-vectorize; runtime overlap guard must fall back to sequential scalar!
 io overlap_forward (n: U32): #[U32] =>
   let a = @array.fill n 0
-  if n > 0:
+  if a.length > 0:
     a[0] := 1
-  for i in 0 .. (if n > 0 then n - 1 else 0):
-    a[i + 1] := a[i] + 1
+  if a.length > 1:
+    for i in 0 .. (a.length - 1):
+      a[i + 1] := a[i] + 1
   return a
 
 // 4. Loop-carried stride-2 overlap dependency a[i + 2] := a[i] + 10
 io overlap_stride2 (n: U32): #[U32] =>
   let a = @array.fill n 0
-  if n > 0:
+  if a.length > 0:
     a[0] := 1
-  if n > 1:
+  if a.length > 1:
     a[1] := 2
-  for i in 0 .. (if n > 2 then n - 2 else 0):
-    a[i + 2] := a[i] + 10
+  if a.length > 2:
+    for i in 0 .. (a.length - 2):
+      a[i + 2] := a[i] + 10
   return a
 
 // 5. Out-of-bounds stream inside vectorizable for loop must trap cleanly
 io oob_for_simd (n: U32): #[F32] =>
   let dst = @array.fill n 0.0
   let short = @array.fill (if n > 2 then n - 2 else 0) 1.0
+  if dst.length < n:
+    return dst
   for i in 0 .. n:
-    dst[i] := dst[i] + short[i]
+    dst[i] := dst[i] + short.at i
   return dst
 `;
   try {

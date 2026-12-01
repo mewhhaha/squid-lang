@@ -10,8 +10,22 @@ const library = `const identity = func (index: U32) => return do:
   let shifted = @u32.shl masked 32
   let zero = @u32.bit_xor index index
   break @u32.div (@u32.bit_or shifted zero) 1
-const lookup = func (index: U32) => return if @u32.lt index 2 then @array.get #[8, 13] (identity index) else 0
-const guarded = func (index: U32) => return if @u32.lt index 2 then @array.get #[8, 13] (@u32.div index 0) else 0
+const lookup = func (index: U32) => return do:
+  let values = #[8, 13]
+  if @u32.lt index 2:
+    let at = identity index
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
+  break 0
+const guarded = func (index: U32) => return do:
+  let values = #[8, 13]
+  if @u32.lt index 2:
+    let at = @u32.div index 0
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
+  break 0
 `;
 const source = `import {identity, lookup, guarded} from "./logic"
 io const echo = func (index: U32) => return identity index

@@ -1,5 +1,5 @@
 // @storage.push on a lent (non-own) parameter is rejected.
 func append_lent (rows: #[U32]) -> (v: U32): U32 =>
-  @storage.push rows v
+  rows := @storage.push self v
   return @storage.length rows
 io run (): U32 => return append_lent #[1] 2

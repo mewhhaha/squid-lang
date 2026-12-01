@@ -15,10 +15,25 @@ type Bucket is data = $Bucket { points: Array Point }
 const seed = ${seed}
 const update = func (index: U32) : Array U32 => return do:
   let bucket = $Bucket { points: #[$Point { y: #[10], x: ${spine} }, $Point { y: #[20], x: ${spine} }] }
-  bucket.points[index].y[0] := @u32.add self seed
-  break #[bucket.points[index].y[0], bucket.points[index].y[0]]
+  bucket.points := do:
+    let pts = self
+    if @u32.lt index (@array.length pts):
+      pts[index].y := do:
+        let ys = self
+        if @u32.lt 0 (@array.length ys):
+          ys[0] := @u32.add self seed
+        break ys
+      break pts
+    @panic "out of bounds"
+  let pts = bucket.points
+  if @u32.lt index (@array.length pts):
+    let ys = pts[index].y
+    if @u32.lt 0 (@array.length ys):
+      break #[ys[0], ys[0]]
+  @panic "out of bounds"
 const replace = func (own values) => return func index => return func value => return do:
-  values[index] := value
+  if @u32.lt index (@array.length values):
+    values[index] := value
   break values
 io const run = func (index: U32) : Array U32 => return update index
 io const replaced = func (value: U32) : Array U32 => return replace #[seed, 41] 1 value

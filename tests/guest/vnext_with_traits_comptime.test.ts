@@ -29,7 +29,7 @@ const Vec2.Mul: Mul Vec2 { right: U32, out: Vec2 } = { mul: Vec2.scale }
 
 const Array.Collection: Collection #[a] { item: a } = {
   len: func xs => @array.length xs,
-  get: func xs -> i => @array.get xs i,
+  get: func xs -> i => xs.at i,
 }
 
 const Array.Eq: Eq #[a] where { Eq a } = {
@@ -74,7 +74,7 @@ io main (): U32 =>
   let frozen_arr: *#[U32] = freeze grow
   let eq_frozen_arr = if frozen_arr.eq frozen_arr then 1 else 0
   let boxed: #[U32] = Boxer.wrap 9
-  return a + v2.x + v2.y + eq_vec + eq_gen + eq_dict + fl + fi + eq_shared + eq_grow + fl_grow + eq_frozen_arr + boxed[0]
+  return a + v2.x + v2.y + eq_vec + eq_gen + eq_dict + fl + fi + eq_shared + eq_grow + fl_grow + eq_frozen_arr + boxed.at 0
 `,
     (guest) => {
       // 49 + 15 + 20 + 1 + 1 + 1 + 13 + 10 + 1 + 1 + 13 + 1 + 9 = 135
@@ -139,7 +139,7 @@ func bump_state (delta: U32): U32 !{ State U32, Log } =>
   return next
 
 func push_grow (a: own #[U32]) -> (x: U32): #[U32] =>
-  @storage.push a x
+  a := @storage.push self x
   return a
 
 io main (): U32 =>
@@ -202,7 +202,7 @@ io main (): U32 =>
     .run 4
 
   // r1=10, r_env=10, r_triple=7, total=37, n=22, log.length=2, log[0]+log[1]=37, outer_sum=14, acc=10, bumped=24, m=24, log2[0]=24
-  return r1 + r_env + r_triple + total + n + log.length + log[0] + log[1] + outer_sum + acc + bumped + m + log2[0]
+  return r1 + r_env + r_triple + total + n + log.length + log.at 0 + log.at 1 + outer_sum + acc + bumped + m + log2.at 0
 `,
     (guest) => {
       // 10 + 10 + 7 + 37 + 22 + 2 + 15 + 22 + 14 + 10 + 24 + 24 + 24 = 221
@@ -526,11 +526,11 @@ io main (): Bool =>
     a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9,
     j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16, ratio: 2.0, flag: false,
   })
-  let large_rows = #[big]
+  let large_rows: #[1; Large] = #[big]
   #for field in #fields Large:
     large_rows[0].(field) := Bump.bump self
   let outer = { inner: tiny }
-  let rows = #[tiny, tiny]
+  let rows: #[2; Small] = #[tiny, tiny]
   let pair: Pair = { right: $Vec { x: 8, y: 9 }, left: $Vec { x: 6, y: 7 } }
   #for field in #fields Small:
     rows[1].(field) := Bump.bump self
@@ -605,7 +605,7 @@ func encode (value: t): #[F32] =>
     #if not (field.has_tag $Skip):
       let values = LaneEncode.to_lanes value.(field)
       for i in 0..values.length:
-        @storage.push lanes values[i]
+        lanes := @storage.push self values[i]
   return lanes
 
 func decode (values: #[F32]): Maybe t =>
@@ -725,9 +725,9 @@ io main (): Bool =>
   let $Empty = empty ()
   let owned = #for field in #fields { left: #[U32], right: #[U32] }:
     break #[field.index]
-  owned.left[0] := self + 6
+  owned.left := self.replace 0 (self.at 0 + 6)
   let _ = blank ()
-  return owned.left[0] == 6 and owned.right[0] == 1 and
+  return owned.left.at 0 == 6 and owned.right.at 0 == 1 and
     large.f19 == 100 and large.f18 == 1 and large.f0 == 19 and
     flat.f0 == 0 and flat.f19 == 11 and pair 0 == 142 and pair 1 == 241 and unit_field () == 1 and nested_loop () == 9
 `,

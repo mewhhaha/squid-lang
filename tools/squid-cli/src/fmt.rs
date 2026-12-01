@@ -1383,6 +1383,15 @@ pub fn format_source(source: &str) -> String {
                 {
                     // Pinned value pattern `^name` / `[^pinned]` / `$Some ^pinned` and link type `^T`
                     false
+                } else if pval == "?"
+                    && tok.kind == TokKind::Ident
+                    && next.is_some_and(|n| n.text == ";")
+                    && prev_prev.is_some_and(|t| t.text == "[")
+                    && idx >= 3
+                    && tokens[idx - 3].text == "#"
+                {
+                    // Length binder in #[?n; T].
+                    false
                 } else if pval == "..." {
                     // Rest / spread binder: `...rest`, `..._` (trailing `,` / `]` handled above)
                     false
@@ -1606,6 +1615,12 @@ mod tests {
         );
         // Idempotent on second pass.
         assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn keeps_array_length_binders_tight() {
+        let source = "func keep (xs: own #[?n; a]): #[? n; a] => return xs\n";
+        assert_eq!(format_source(source), source.replace("? n", "?n"));
     }
 
     #[test]

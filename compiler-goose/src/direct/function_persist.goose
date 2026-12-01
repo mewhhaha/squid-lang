@@ -811,11 +811,10 @@ fn emitStageRoot(
                     i32Const(g, rt.layout.persistent_split);
                     op(g, OP_i32_ge_u);
                     let p_if = open(g, f, OP_if_);
-                    // Persistent owner: skip static_pool_flag, else verify in old_owners_map and retain.
+                    // Persistent owner: skip state_static, else verify in old_owners_map and retain.
                     lget(g, o_cap);
-                    i32Const(g, squid_direct_runtime::static_pool_flag);
-                    op(g, OP_i32_and);
-                    op(g, OP_i32_eqz);
+                    i32Const(g, 0);
+                    op(g, OP_i32_lt_s);
                     let non_static_if = open(g, f, OP_if_);
                     lget(g, old_owners_map); lget(g, o_slot); lget(g, o_gen); i32Const(g, 0);
                     callf(g, rt.hmap_get);
@@ -874,7 +873,7 @@ fn emitStageRoot(
                     lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
                     lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
                     op(g, OP_else_);
-                    lget(g, o_cap); i32Const(g, squid_direct_runtime::heap_flag); op(g, OP_i32_and);
+                    lget(g, o_cap); i32Const(g, squid_direct_runtime::state_heap); op(g, OP_i32_ge_u);
                     let heap_o_if = open(g, f, OP_if_);
                     // StealHeap: steal_kind = 1, src_slot = o_slot, dst_base = o_base.
                     lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
@@ -949,7 +948,7 @@ fn emitStageRoot(
 
                     lget(g, o_slot); i32Const(g, rt.layout.persistent_split); op(g, OP_i32_ge_u);
                     let p_if = open(g, f, OP_if_);
-                    lget(g, o_cap); i32Const(g, squid_direct_runtime::static_pool_flag); op(g, OP_i32_and); op(g, OP_i32_eqz);
+                    lget(g, o_cap); i32Const(g, 0); op(g, OP_i32_lt_s);
                     let non_static_if = open(g, f, OP_if_);
                     lget(g, old_owners_map); lget(g, o_slot); lget(g, o_gen); i32Const(g, 0); callf(g, rt.hmap_get);
                     lset(g, m_found); op(g, OP_drop);
@@ -1028,7 +1027,7 @@ fn emitStageRoot(
                         lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
                         lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
                         op(g, OP_else_);
-                        lget(g, o_cap); i32Const(g, squid_direct_runtime::heap_flag); op(g, OP_i32_and);
+                        lget(g, o_cap); i32Const(g, squid_direct_runtime::state_heap); op(g, OP_i32_ge_u);
                         let heap_o_if = open(g, f, OP_if_);
                         lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
                         lget(g, dst_tmp); i32Const(g, 1); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
@@ -1372,11 +1371,11 @@ fn emitStageRoot(
         lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); // steal_kind
         op(g, OP_i32_eqz);
         let is_emp = open(g, f, OP_if_);
-        // Empty: open persistent (0, 0, frozen | live_flag) and DO NOT detach src_slot!
+        // Empty: open persistent (0, 0, state_stack) and DO NOT detach src_slot!
         i32Const(g, 0);
         i32Const(g, 0);
         lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 20);
-        i32Const(g, squid_direct_runtime::live_flag);
+        i32Const(g, squid_direct_runtime::state_stack);
         op(g, OP_i32_or);
         callf(g, rt.open_persistent);
         lset(g, o_gen); lset(g, o_slot);
@@ -1387,7 +1386,7 @@ fn emitStageRoot(
         lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 16);
         lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 20);
         op(g, OP_i32_or);
-        i32Const(g, squid_direct_runtime::heap_flag | squid_direct_runtime::live_flag);
+        i32Const(g, squid_direct_runtime::state_heap);
         op(g, OP_i32_or);
         callf(g, rt.open_persistent);
         lset(g, o_gen); lset(g, o_slot);

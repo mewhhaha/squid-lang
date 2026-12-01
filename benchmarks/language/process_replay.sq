@@ -24,7 +24,7 @@ func bad_step_fn (st: own U32) -> (delta: U32): (U32, U32) => return @panic "ste
 
 func request (seed: U32): U32 ! { Start } => return Start #[seed, 112, 108, 97, 110, 110, 101, 114]
 
-io local (seed: U32): U32 => return do @effect.provider Start (func packet => return if packet[0] < 5 then packet[0] else 0):
+io local (seed: U32): U32 => return do @effect.provider Start (func packet => return if packet.at 0 < 5 then packet.at 0 else 0):
   use admission <- request seed
   return admission
 
@@ -35,7 +35,7 @@ io live (start: Array U32 -> U32 ! { Foreign }): Array U32 => return do @effect.
   return #[a, b, refused]
 
 io apply_tick (input: #[U32]): U32 =>
-  let world = input[0]
+  let world = input.at 0
   for index in 1..input.length:
     world := @u32.add (@u32.mul self 33) input[index]
   return world

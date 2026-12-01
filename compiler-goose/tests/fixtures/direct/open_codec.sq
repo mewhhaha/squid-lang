@@ -5,4 +5,6 @@ func restore codec_ -> (n: U32) => return codec_.key + n
 io run (n: U32): U32 => return restore codec n
 io written (n: U32): F32 => return do:
   let lanes = codec.encode ($Rows { items: n, count: 3 })
-  break lanes[0]
+  if 0 < lanes.length:
+    break lanes[0]
+  break 0.0

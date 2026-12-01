@@ -16,6 +16,8 @@ func finish (out: own Builder): Bytes => out
 
 // Write into an already sized byte buffer and return the next position.
 func write_byte_at (out: own Bytes) -> (pos: U32) -> (byte: U8): (Bytes, U32) =>
+  if pos >= out.length:
+    @panic "write_byte_at out of bounds"
   out[pos] := byte
   return (out, pos + 1)
 
@@ -28,10 +30,10 @@ func equal (left: Bytes) -> (right: Bytes): Bool =>
   return true
 
 func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes): Bool =>
-  if end < start or end > buf.length:
+  if start > buf.length or end < start:
     return false
   let n = end - start
-  if n != other.length:
+  if n > buf.length - start or n != other.length:
     return false
   for i in 0..n:
     if buf[start + i] != other[i]:
@@ -152,7 +154,7 @@ func to_text (buf: Bytes): Maybe Text =>
       i := self + 1
     else:
       if b0 >= 0xc2 and b0 <= 0xdf:
-        if i + 1 >= n:
+        if n - i < 2:
           return $Nothing
         let b1 = U8.to_u32 buf[i + 1]
         if (b1 & 0xc0) != 0x80:
@@ -161,7 +163,7 @@ func to_text (buf: Bytes): Maybe Text =>
         i := self + 2
       else:
         if b0 >= 0xe0 and b0 <= 0xef:
-          if i + 2 >= n:
+          if n - i < 3:
             return $Nothing
           let b1 = U8.to_u32 buf[i + 1]
           let b2 = U8.to_u32 buf[i + 2]
@@ -174,7 +176,7 @@ func to_text (buf: Bytes): Maybe Text =>
           i := self + 3
         else:
           if b0 >= 0xf0 and b0 <= 0xf4:
-            if i + 3 >= n:
+            if n - i < 4:
               return $Nothing
             let b1 = U8.to_u32 buf[i + 1]
             let b2 = U8.to_u32 buf[i + 2]
@@ -234,18 +236,21 @@ func append_u64 (value: U64) -> (out: own Builder): Builder =>
   let count: U32 = 0
   let current = value
   for ever:
-    if current == 0:
+    if current == 0 or count >= buf.length:
       break
     buf[count] := U64.to_u8 (48 + current % 10)
     count := self + 1
     current := self / 10
   out := Array.reserve self count
+  if count > buf.length:
+    return out
   let i = count
   for ever:
     if i == 0:
       return out
     i := self - 1
-    out := Array.push self buf[i]
+    if i < buf.length:
+      out := Array.push self buf[i]
 
 func append_i64 (value: I64) -> (out: own Builder): Builder =>
   if value < 0:
@@ -378,11 +383,11 @@ func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
     return $Nothing
   let i = start
   let negative = false
-  if buf[i] == 45:
+  if buf[start] == 45:
     negative := true
     i := self + 1
   else:
-    if buf[i] == 43:
+    if buf[start] == 43:
       i := self + 1
   if i >= end:
     return $Nothing

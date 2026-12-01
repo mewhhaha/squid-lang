@@ -1,1 +1,1 @@
-const index = func values => return @array.get values 0
+const index = func values => return values.first

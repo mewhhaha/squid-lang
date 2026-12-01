@@ -606,10 +606,14 @@ async function compile(
       for (const result of record ? [true, false] : [true]) {
         const annotation = result ? ": Result [#[U32], #[U32]]" : "";
         const unpack = record
-          ? `  let path_size = packet[0]
+          ? `  let path_size = if @u32.lt 0 (@array.length packet) then packet[0] else @panic "empty stage0 packet"
   let offset = @u32.add path_size 1
-  let path = @array.generate path_size (func i => return packet[(@u32.add i 1)])
-  let input_values = @array.generate (@u32.sub packet.length offset) (func i => return packet[(@u32.add i offset)])
+  let path = @array.generate path_size (func i => return do:
+    let idx = @u32.add i 1
+    break if @u32.lt idx (@array.length packet) then packet[idx] else @panic "stage0 path out of bounds")
+  let input_values = @array.generate (@u32.sub (@array.length packet) offset) (func i => return do:
+    let idx = @u32.add i offset
+    break if @u32.lt idx (@array.length packet) then packet[idx] else @panic "stage0 input out of bounds")
   let generated${annotation} = ${name} { path: path, ${field}: input_values }
 `
           : `  let generated${annotation} = ${name} packet\n`;

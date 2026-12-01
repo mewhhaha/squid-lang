@@ -8,8 +8,8 @@ Deno.test("identity array sharing rechecks imported wrapper bodies across retain
   const main = `import {generate} from "./helper"
 io const run = func (seed: U32) => return do:
   let saved = #[seed]
-  let copied = generate saved.length (func index => return saved[index])
-  break copied[0]
+  let copied = generate saved.length (func index => return saved.at index)
+  break copied.at 0
 `;
   const before =
     "const generate = func count => return func callback => return @array.generate count callback\n";

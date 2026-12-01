@@ -318,14 +318,17 @@ Deno.test("#run constructs nested arrays, records and variants across ordinary f
   await compileAndRun(`
 type Catalog is data = $Catalog { ids: Array U32, enabled: Bool }
 func build (n: U32): Catalog => return $Catalog {enabled: true, ids: #[n, @u32.add n 1]}
-func first (value: Catalog): U32 => return @array.get value.ids 0
+func first (value: Catalog): U32 => return do:
+  let ids = value.ids
+  break if @u32.lt 0 (@array.length ids) then @array.get ids 0 else 0
 io answer () => return #run (first (build 42))
 io rows () => return do:
   let value = #run (build 41)
   return value.ids
 io field () => return #do:
   let values = { z: #[40, 42], a: false }
-  break @array.get values.z 1
+  let z = values.z
+  break if @u32.lt 1 (@array.length z) then @array.get z 1 else 0
 `, guest => {
     equal(guest.call("answer", null), 42);
     equal(guest.call("field", null), 42);
@@ -339,7 +342,7 @@ func square (i: U32): U32 => return @u32.mul i i
 func table (bias: U32): Array U32 => return @array.generate 4 (func (i: U32): U32 => return @u32.add (square i) bias)
 func add_table (bias: U32): (U32 -> U32) => return do:
   let rows: Array U32 = table bias
-  return func (index: U32): U32 => return @array.get rows index
+  return func (index: U32): U32 => return if @u32.lt index (@array.length rows) then @array.get rows index else 0
 func choose (flag: Bool): (U32 -> U32) => return if flag then square else (func (n: U32): U32 => return n)
 io rows (): Array U32 => return #run (table 2)
 io generated (i: U32): U32 => return (#run (add_table 2)) i

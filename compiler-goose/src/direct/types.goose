@@ -733,7 +733,17 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     let inner, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
                     result = inner;
-                } else if squid_check_storage_types::isSized(kind.value) {
+                } else if kind.value == squid_check_storage_types::bounded_index {
+                    if arguments.len != 1 { return 0, fail(self_, m, ty, "index type arity"); }
+                    result = u32_;
+                } else if kind.value == squid_check_storage_types::sized_view {
+                    if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
+                    let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
+                    if error != Error.none { return 0, error; }
+                    let made, error = intern(self_, Tag.view, [element]);
+                    if error != Error.none { return 0, error; }
+                    result = made;
+                } else if squid_check_storage_types::isFixedOrShaped(kind.value) {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
@@ -949,7 +959,7 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
             if skind.present {
                 if skind.value == squid_check_storage_types::shared && arguments.len == 1 {
                     matchInner(self_, m, arguments[0], actual, env, sub_open, depth + 1);
-                } else if squid_check_storage_types::isSized(skind.value) && arguments.len == 2 {
+                } else if squid_check_storage_types::arity(skind.value) == 2 && arguments.len == 2 {
                     if isContainer(have.tag) {
                         // Length arg[0] might be a variable or literal; mark conservative if not length literal.
                         let len_node = m.types.node(arguments[0]);

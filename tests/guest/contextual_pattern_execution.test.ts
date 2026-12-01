@@ -31,7 +31,7 @@ Deno.test('record and guarded-pattern errors retain their actual source context'
   ['type Empty is data= $Empty\nio const answer= $Empty {}\n','record_constructor','named fields require a declared record constructor'],
   ['pub const answer=missing\n','unknown_modifier','only `io` may declare an entry point (`io name (...) => ...`, `io const`, or `io let`)'],
   ['io const answer=func()=> return do:\n  let (true,value)=(true,42)\n  break value\n','non_exhaustive_match',undefined],
-  ['io const answer=func()=> return do:\n  let value=42 else:\n    0\n  break value\n','guard_fallthrough','let-else fallback must exit its enclosing do block'],
+  ['io const answer=func()=> return do:\n  let value=42 else:\n    let _ = 0\n  break value\n','guard_fallthrough','let-else fallback must exit its enclosing do block'],
   ['io const answer=func()=> return do:\n  let (x,y,z)=(1,2)\n  break x\n','product_arity','cannot unify products with different element counts'],
  ]as const)await compileExpectedFailure(source,code,message,{prelude:'none'});
 });

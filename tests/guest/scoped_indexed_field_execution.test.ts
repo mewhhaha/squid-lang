@@ -7,19 +7,35 @@ const executable = Deno.args[0] ??
 const source = `
 type Mode is data = $Play | $Edit
 type Editor is data = $Editor {mode: Mode, counter: U32, nested: {mode: Mode}}
+const set_mode_rows = func (own xs) => return do:
+  if 0 < @array.length xs:
+    xs[0].mode := $Edit
+  return xs
 const set_mode = func (own access) => return do:
-  access.editor[0].mode := $Edit
+  access.editor := set_mode_rows self
   return access
+const toggle_rows = func (own xs) => return do:
+  if 0 < @array.length xs:
+    xs[0].mode := case self of
+      $Play => $Edit
+      $Edit => $Play
+  return xs
 const toggle = func (own access) => return do:
-  access.editor[0].mode := case self of
-    $Play => $Edit
-    $Edit => $Play
+  access.editor := toggle_rows self
   return access
+const increment_rows = func (own xs) => return do:
+  if 0 < @array.length xs:
+    xs[0].counter := self + 1
+  return xs
 const increment = func (own access) => return do:
-  access.editor[0].counter := self + 1
+  access.editor := increment_rows self
   return access
+const nested_rows = func (own xs) => return do:
+  if 0 < @array.length xs:
+    xs[0].nested.mode := $Edit
+  return xs
 const nested = func (own access) => return do:
-  access.inner.editor[0].nested.mode := $Edit
+  access.inner.editor := nested_rows self
   return access
 const number = func (mode: Mode): U32 => return case mode of
   $Play => 0
@@ -31,7 +47,10 @@ io const run = func (count: U32): Array U32 => return do:
     state := toggle state
     state := increment state
   let done = nested {inner: state}
-  return #[number done.inner.editor[0].mode, done.inner.editor[0].counter, number done.inner.editor[0].nested.mode, done.inner.editor[0].counter]
+  let ed = done.inner.editor
+  if 0 < @array.length ed:
+    return #[number ed[0].mode, ed[0].counter, number ed[0].nested.mode, ed[0].counter]
+  return #[]
 `;
 
 {

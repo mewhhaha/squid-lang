@@ -2,5 +2,5 @@
 io run (): U32 =>
   let left = #[1]
   let rows = #[left, #[2]]
-  @storage.push rows[0] 9
+  rows[0] := @storage.push self 9
   return left[0]

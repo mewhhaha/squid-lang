@@ -65,8 +65,8 @@ io bound_constant (x: U32): U32 =>
   let d = 19
   let alias = d
   return x / alias
-io discarded_dividend (values: #[U32]): U32 => return values[0] * 0
-io discarded_remainder (values: #[U32]): U32 => return values[0] % 1
+io discarded_dividend (values: #[U32]): U32 => return values.at 0 * 0
+io discarded_remainder (values: #[U32]): U32 => return values.at 0 % 1
 `;
   await compileAndRun(
     [...cases, ...multiply, boundConstant].join("\n"),
@@ -120,6 +120,8 @@ Deno.test("Wave 1 invariant reciprocals preserve empty loops, conditional traps,
   await compileAndRun(
     `
 io range (args: #[U32]): #[U32] =>
+  if args.length < 3:
+    return #[]
   let x = args[0]
   let d = args[1]
   let count = args[2]
@@ -130,6 +132,8 @@ io range (args: #[U32]): #[U32] =>
     r := (x + i) % d
   return #[q, r]
 io guarded (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
   let x = args[0]
   let d = args[1]
   let enabled = args[2]
@@ -139,6 +143,8 @@ io guarded (args: #[U32]): U32 =>
       r := x % d
   return r
 io infinite (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
   let x = args[0]
   let d = args[1]
   let out: U32 = 99
@@ -147,6 +153,8 @@ io infinite (args: #[U32]): U32 =>
     break
   return out
 io early_break (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
   let d = args[0]
   let stop = args[1]
   let out: U32 = 99
@@ -217,35 +225,39 @@ io write_range (input: U32): U32 =>
 io long_range (input: U32): U32 =>
   let rows = @array.fill 8 0
   for i in 0 .. 9:
-    rows[i] := input + i
-  return rows[7]
+    rows := self.replace i (input + i)
+  return rows.at 7
 func nested (words: #[U32]) -> (count: U32): U32 =>
-  let sum = words[0]
+  let sum = words.at 0
   for i in 0 .. 2:
     for j in 0 .. count:
       if i == 0:
-        sum := self + words[j]
+        sum := self + words.at j
       else:
-        sum := self + words[j + 1]
+        sum := self + words.at (j + 1)
   return sum
-io borrowed (words: #[U32]): U32 => return nested words words[0]
+io borrowed (words: #[U32]): U32 => return nested words (words.at 0)
 io grown (value: U32): U32 =>
   let rows = #[10]
   let before = rows[0]
   rows := @storage.push self value
-  return before + rows[1] + rows.length
+  if rows.length > 1:
+    return before + rows[1] + rows.length
+  return 0
 io truncated (choose: U32): U32 =>
   let rows = #[10, 20]
   let before = rows[1]
   if choose == 0:
-    @storage.truncate rows 1
+    rows := @storage.truncate self 1
   else:
     rows[0] := 30
-  return before + rows[1]
+  return before + rows.at 1
 io merged (choose: U32): U32 =>
   let rows = if choose == 0 then #[10] else #[20]
-  rows[0] := self + 1
-  return rows[0]
+  if rows.length > 0:
+    rows[0] := self + 1
+    return rows[0]
+  return 0
 `,
     (guest) => {
       assert.equal(guest.call("write_range", 100), 107);
@@ -361,8 +373,10 @@ Deno.test("Wave 1 freshly allocated arrays are writable but static pool handles 
     `
 const POOL: #[U32] = #[10, 20, 30, 40]
 io get_pool (): #[U32] => return POOL
-io read_pool (index: U32): U32 => return POOL[index]
+io read_pool (index: U32): U32 => return if index < POOL.length then POOL[index] else 0
 io mutate (items: own #[U32]): U32 =>
+  if items.length < 1:
+    return 0
   items[0] := 77
   return items[0]
 `,

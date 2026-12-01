@@ -74,6 +74,8 @@ func never_lhs (flag: Bool) -> (x: U32): Bool =>
   return x == 1
 
 io run_classify (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
   let arr: #[U32] = #[10, 77, 20]
   return classify args[0].to_u8 args[1] arr args[2]
 
@@ -118,15 +120,24 @@ func probe_table (bits: U32) -> (steps: U32) -> (short_len: U32): U32 =>
   let mask = nslots - 1
   let alloc_len = if short_len != 0 then short_len else nslots
   let slots = @array.fill alloc_len 0
-  for i in 0 .. steps:
-    let idx = (i * 2654435761) & mask
-    slots[idx] := slots[idx] + 1
+  if nslots != 0 and nslots <= slots.length:
+    for i in 0 .. steps:
+      let idx = (i * 2654435761) & (nslots - 1)
+      slots[idx] := slots[idx] + 1
+  else:
+    for i in 0 .. steps:
+      let idx = (i * 2654435761) & mask
+      if idx >= slots.length:
+        return @panic "oob"
+      slots[idx] := slots[idx] + 1
   let acc: U32 = 0
   for i in 0 .. slots.length:
     acc := self + slots[i]
   return acc
 
 io run_probe (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
   return probe_table args[0] args[1] args[2]
 `,
     (guest) => {
@@ -162,6 +173,8 @@ func mutate_and_keep_snapshot (n: U32): (U32, U32) =>
   for i in 0 .. snap.length:
     snap_sum := self + snap[i].to_u32
   let cur_sum: U32 = 0
+  if len > cur.length:
+    return (0, 0)
   for i in 0 .. len:
     cur_sum := self + cur[i].to_u32
   return (snap_sum, cur_sum)
@@ -200,7 +213,7 @@ func emit_uint_digits (out: own #[U8]) -> (v: U32): #[U8] =>
   let k: U32 = 0
   let x = v
   for ever:
-    if x == 0:
+    if x == 0 or k >= digits.length:
       break
     digits[k] := (48 + (x % 10)).to_u8
     k := self + 1
@@ -209,7 +222,8 @@ func emit_uint_digits (out: own #[U8]) -> (v: U32): #[U8] =>
     if k == 0:
       break
     k := self - 1
-    out := self.push digits[k]
+    if k < digits.length:
+      out := self.push digits[k]
   return out
 
 func scan_and_emit (text: #[U8]) -> (out: own #[U8]) -> (pos: U32): (#[U8], U32) =>
@@ -249,12 +263,17 @@ func trim_trailing_zeros (a: own #[U64]): #[U64] =>
   for ever:
     if n == 0:
       break
-    if a[n - 1] != 0u64:
+    let last = n - 1
+    if last >= a.length:
+      break
+    if a[last] != 0u64:
       break
     n := self - 1
   if n == a.length:
     return a
   let out = @array.fill n 0u64
+  if out.length < n or a.length < n:
+    return out
   for i in 0 .. n:
     out[i] := a[i]
   return out
@@ -264,14 +283,20 @@ func maybe_replace_tuple (a: own #[U32]) -> (replace: Bool): (#[U32], U32) =>
     let fresh = @array.fill 2 99
     fresh[1] := 100
     return (fresh, 2)
+  if a.length == 0:
+    return (a, 0)
   a[0] := a[0] + 1
   let len = a.length
   return (a, len)
 
 io run_trim (args: #[U32]): #[U32] =>
+  if args.length < 4:
+    return #[]
   let xs: #[U64] = #[args[0].to_u64, args[1].to_u64, args[2].to_u64]
   let trimmed = trim_trailing_zeros xs
   let (t0, l0) = maybe_replace_tuple #[5, 6, 7] (args[3] != 0)
+  if t0.length == 0:
+    return #[]
   let out: #[U32] = #[trimmed.length, l0, t0[0]]
   return out
 `,

@@ -244,14 +244,15 @@ func last_val (xs: ArrList): U32 =>
     $Nil => 0
     $Cons { head, tail } =>
       case tail of
-        $Nil => head[0]
+        $Nil => head.at 0
         $Cons _ => last_val tail
 
 func set_last (xs: own ArrList) -> (v: U32): ArrList =>
   let $Cons { head, tail } = xs else:
     return $Nil
   let $Cons { head: h2, tail: t2 } = tail else:
-    head[0] := v
+    if 0 < head.length:
+      head[0] := v
     return $Cons { head, tail: $Nil }
   let rest = $Cons { head: h2, tail: t2 }
   let next = set_last (own rest) v
@@ -350,12 +351,13 @@ io main (): U32 =>
   let arr = #[10, 20]
   handler h_bump: Bump =>
     step () =>
-      arr[0] := 11
-      arr[1] := 22
+      if 1 < arr.length:
+        arr[0] := 11
+        arr[1] := 22
       return ()
   (func () => use Bump.step ()).handle h_bump
     .run ()
-  return arr[0] * 100 + arr[1]
+  return arr.at 0 * 100 + arr.at 1
 `,
     (guest) => {
       equal(guest.call("main", null), 1122);
@@ -432,8 +434,9 @@ io test_c10c (flag: Bool): U32 =>
     b := @array.append a 99
   else:
     a := #[1, 2]
-  b[0] := 777
-  return a.length * 1000 + a[0]
+  if 0 < b.length:
+    b[0] := 777
+  return a.length * 1000 + a.at 0
 
 io test_c11 (): U32 =>
   let orig = big 1 2
@@ -483,10 +486,12 @@ func bits (x: F32): U32 =>
 
 io test_simd_store (idx: U32): U32 =>
   let a = #[10, 20, 30, 40]
-  let before = a[idx]
-  let _ = @simd.store a idx (99, 88, 77, 66)
-  let after = a[idx]
-  return before * 100 + after
+  if idx < a.length:
+    let before = a[idx]
+    let _ = @simd.store a idx (99, 88, 77, 66)
+    let after = a[idx]
+    return before * 100 + after
+  return 0
 
 io test_defer_nan (zero: F32): #[U32] =>
   let a: #[F32] = #[zero, zero, zero]
@@ -494,7 +499,8 @@ io test_defer_nan (zero: F32): #[U32] =>
   let ctr: #[U32] = #[0]
   for 0..3:
     let k = ctr[0]
-    out[k] := a[k] / a[k]
+    if k < out.length and k < a.length:
+      out[k] := a[k] / a[k]
     ctr[0] := k + 1
   return #[bits out[0], bits out[1], bits out[2]]
 `,
@@ -584,8 +590,8 @@ io test_comptime_misc (): U32 =>
   let total: U32 = 0
   #for f in #fields Pair:
     let xs = spark #[p.(f) + i | i <- 0..4]
-    total := total + xs[3]
-  return (w.items.length + w.count) * 10000 + (ha.xs.length + ha.n) * 1000 + (h.a[0] + h.b[0]) * 100 + total
+    total := total + xs.at 3
+  return (w.items.length + w.count) * 10000 + (ha.xs.length + ha.n) * 1000 + (h.a.at 0 + h.b.at 0) * 100 + total
 `,
     (guest) => {
       // c_negz=1, c_nan=0, c_mod=100, c_gen=1000, if_negz=10000, if_nan=0
@@ -607,18 +613,18 @@ Deno.test("audit: retained SIMD literal edits match cold oracle across all 5 vec
       v1: `io run (n: U32): U32 =>
   let arr = @array.fill n 0
   let s: U32 = 1
-  for i in 0..n:
+  for i in 0..arr.length:
     s := s * 1664525 + 1013904223
     arr[i] := s
-  return arr[0] ^ arr[n - 1]
+  return arr.at 0 ^ arr.at (n - 1)
 `,
       v2: `io run (n: U32): U32 =>
   let arr = @array.fill n 0
   let s: U32 = 1
-  for i in 0..n:
+  for i in 0..arr.length:
     s := s * 1664527 + 1013904223
     arr[i] := s
-  return arr[0] ^ arr[n - 1]
+  return arr.at 0 ^ arr.at (n - 1)
 `,
       arg: 17,
     },
@@ -647,18 +653,18 @@ Deno.test("audit: retained SIMD literal edits match cold oracle across all 5 vec
       v1: `type Vec2 = { x: F32, y: F32 }
 io run (n: U32): U32 =>
   let p = @array.fill n { x: 4.0, y: 8.0 }
-  for i in 0..n:
+  for i in 0..p.length:
     let q = p[i]
     p[i] := { x: q.x * 0.25, y: q.y * 0.25 }
-  return @f32.to_u32 (p[0].x + p[n - 1].x)
+  return @f32.to_u32 ((p.at 0).x + (p.at (n - 1)).x)
 `,
       v2: `type Vec2 = { x: F32, y: F32 }
 io run (n: U32): U32 =>
   let p = @array.fill n { x: 4.0, y: 8.0 }
-  for i in 0..n:
+  for i in 0..p.length:
     let q = p[i]
     p[i] := { x: q.x * 0.50, y: q.y * 0.25 }
-  return @f32.to_u32 (p[0].x + p[n - 1].x)
+  return @f32.to_u32 ((p.at 0).x + (p.at (n - 1)).x)
 `,
       arg: 17,
     },
@@ -780,8 +786,8 @@ type Map [k, v] is data = $Map { rows: #[Entry [k, v]], count: #[U32] }
 type Set k = Map [k, Unit]
 
 func push_key (key: k) -> (table: own Set k): Set k =>
-  @storage.push table.rows ($Entry { key, val: () })
-  table.count[0] := table.rows.length
+  table.rows := @storage.push self ($Entry { key, val: () })
+  table.count := self.replace 0 table.rows.length
   return table
 
 func build_set (values: #[k]) -> (table: own Set k): Set k =>
@@ -795,8 +801,12 @@ func build_set (values: #[k]) -> (table: own Set k): Set k =>
 io main (): U32 =>
   let init: Set U32 = $Map { rows: #[], count: #[0] }
   let out = build_set #[10, 20, 30] init
-  out.count[0] := out.count[0] + 100
-  return out.count[0] * 10 + out.rows.length
+  out.count := do:
+    let counts = self
+    if 0 < counts.length:
+      counts[0] := counts[0] + 100
+    break counts
+  return out.count.at 0 * 10 + out.rows.length
 `,
     (guest) => {
       equal(guest.call("main", null), 1033);
@@ -862,13 +872,13 @@ type BigAccess is data = $BigAccess {
 }
 
 func push_with (entities: #[U32]) -> (xs: own #[U32]) -> (v: U32): #[U32] =>
-  @storage.push xs (v + entities.length)
+  xs := @storage.push self (v + entities.length)
   return xs
 
 func fill_loop (access: own BigAccess) -> (n: U32): BigAccess =>
   for i in 0 .. n:
     let id = access.entities.length
-    @storage.push access.entities id
+    access.entities := @storage.push self id
     access.m0 := self + 1
     access.a := push_with access.entities self i
     access.m1 := self + 1
@@ -877,7 +887,7 @@ func fill_loop (access: own BigAccess) -> (n: U32): BigAccess =>
     access.c := push_with access.entities self (i + 2)
     access.m3 := self + 1
     if access.a.length > 0:
-      access.a[0] := i
+      access.a := self.replace 0 i
     access.m4 := self + 1
   return access
 
@@ -888,7 +898,7 @@ io main (n: U32): U32 =>
     m0: 0, m1: 0, m2: 0, m3: 0, m4: 0, m5: 0, m6: 0, m7: 0,
   }
   acc := fill_loop self n
-  return acc.entities.length + acc.a[0] + acc.m4
+  return acc.entities.length + acc.a.at 0 + acc.m4
 `,
     (guest) => {
       equal(guest.call("main", 25000), 25000 + 24999 + 25000);
@@ -987,7 +997,7 @@ io direct_loop (n: U32): U32 =>
   for i in 0 .. n:
     let scratch = @array.fill 64 i
     w.rows := #[i, scratch[0] + 1, scratch[63] + 2]
-  return w.rows[0] + w.rows[1] + w.rows[2] + w.h[0]
+  return w.rows.at 0 + w.rows.at 1 + w.rows.at 2 + w.h.at 0
 
 io callee_loop (n: U32): U32 =>
   let w: BoxedCarry = {
@@ -997,7 +1007,7 @@ io callee_loop (n: U32): U32 =>
   }
   for i in 0 .. n:
     w := replace_rows w i
-  return w.rows[0] + w.rows[1] + w.rows[2] + w.h[0]
+  return w.rows.at 0 + w.rows.at 1 + w.rows.at 2 + w.h.at 0
 `,
     (guest) => {
       equal(guest.call("direct_loop", 120), 119 + 120 + 121 + 8);
@@ -1025,8 +1035,8 @@ type OuterWorld is data = $OuterWorld {
 }
 
 func reset_frame (fr: own SubFrame) -> (k: U32): SubFrame =>
-  @storage.truncate fr.draws 0
-  @storage.push fr.draws { tag: k, extra: &static_extra[0..2] }
+  fr.draws := @storage.truncate self 0
+  fr.draws := @storage.push self { tag: k, extra: &static_extra[0..2] }
   fr.count := k
   return fr
 
@@ -1049,7 +1059,7 @@ io main (n: U32): U32 =>
     let scratch = @array.fill 16384 i
     w := step_world w i
     acc := acc + (scratch[0] ^ scratch[16383])
-  return w.frame.count + w.frame.draws[0].tag + w.frame.draws[0].extra[1] + acc
+  return w.frame.count + (w.frame.draws.at 0).tag + (w.frame.draws.at 0).extra.at 1 + acc
 `,
     (guest) => {
       // 4000 * 64 KiB = 256 MiB > 128 MiB stack budget: passes ONLY if

@@ -68,26 +68,36 @@ func generate_chunk (request: Chunk): Generated =>
       cur := if sh == 0 then b else self | (b << sh)
       blen := self + 1
       if (blen & 3) == 0:
+        if widx >= words.length:
+          panic "fasta output overflow"
         words[widx] := cur
         widx := self + 1
 
   let rem = count
   if section == 0:
-    let alen = ALU.length
+    let alu = ALU
+    if alu.length == 0:
+      panic "empty alu"
+    let alen = alu.length
     let pos = offset % alen
     for ever:
       if rem == 0:
         break
       let nb = if rem < 60 then rem else 60
       for _ in 0 .. nb:
-        let b = ALU[pos] & 255
-        pos := self + 1
-        if pos == alen:
-          pos := 0
+        let b: U32 = 0
+        if pos < alu.length:
+          b := alu[pos] & 255
+          pos := self + 1
+        else:
+          b := alu[0] & 255
+          pos := 1
         let sh = (blen & 3) << 3
         cur := if sh == 0 then b else self | (b << sh)
         blen := self + 1
         if (blen & 3) == 0:
+          if widx >= words.length:
+            panic "fasta output overflow"
           words[widx] := cur
           widx := self + 1
       // newline
@@ -95,6 +105,8 @@ func generate_chunk (request: Chunk): Generated =>
       cur := if shn == 0 then 10 else self | (10 << shn)
       blen := self + 1
       if (blen & 3) == 0:
+        if widx >= words.length:
+          panic "fasta output overflow"
         words[widx] := cur
         widx := self + 1
       rem := self - nb
@@ -111,12 +123,16 @@ func generate_chunk (request: Chunk): Generated =>
           cur := if sh == 0 then b else self | (b << sh)
           blen := self + 1
           if (blen & 3) == 0:
+            if widx >= words.length:
+              panic "fasta output overflow"
             words[widx] := cur
             widx := self + 1
         let shn = (blen & 3) << 3
         cur := if shn == 0 then 10 else self | (10 << shn)
         blen := self + 1
         if (blen & 3) == 0:
+          if widx >= words.length:
+            panic "fasta output overflow"
           words[widx] := cur
           widx := self + 1
         rem := self - nb
@@ -132,22 +148,31 @@ func generate_chunk (request: Chunk): Generated =>
           cur := if sh == 0 then b else self | (b << sh)
           blen := self + 1
           if (blen & 3) == 0:
+            if widx >= words.length:
+              panic "fasta output overflow"
             words[widx] := cur
             widx := self + 1
         let shn = (blen & 3) << 3
         cur := if shn == 0 then 10 else self | (10 << shn)
         blen := self + 1
         if (blen & 3) == 0:
+          if widx >= words.length:
+            panic "fasta output overflow"
           words[widx] := cur
           widx := self + 1
         rem := self - nb
 
   if (blen & 3) != 0:
+    if widx >= words.length:
+      panic "fasta output overflow"
     words[widx] := cur
   return { words, byte_count: blen, next_seed: seed }
 
 io bench (packet: #[U32]): #[U32] =>
-  let result = generate_chunk { section: packet[0], seed: packet[1], offset: packet[2], count: packet[3], emit_header: packet[4] != 0 }
-  result.words[0] := result.byte_count
-  result.words[1] := result.next_seed
-  return result.words
+  let result = generate_chunk { section: packet.at 0, seed: packet.at 1, offset: packet.at 2, count: packet.at 3, emit_header: (packet.at 4) != 0 }
+  let { words, byte_count, next_seed } = result
+  if words.length < 2:
+    panic "fasta output too short"
+  words[0] := byte_count
+  words[1] := next_seed
+  return words

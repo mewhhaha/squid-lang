@@ -13,7 +13,7 @@ func decimal (value: Text): Maybe Text =>
     if not (digit value[i]):
       break
     end := self + 1
-  if end == start:
+  if end == start or end > value.length:
     return $Nothing
   let out = text.builder ()
   if start == 1:
@@ -25,7 +25,7 @@ func decimal (value: Text): Maybe Text =>
     first := self + 1
   for i in first..end:
     out := text.push value[i] self
-  if end == value.length:
+  if end >= value.length:
     return $Some (text.finish (text.append ".0" out))
   if value[end] != 46 or end + 1 == value.length:
     return $Nothing

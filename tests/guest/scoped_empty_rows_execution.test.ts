@@ -8,7 +8,7 @@ const source = `
 type Row is data = $Row {text: &[U32]}
 type Plain is data = $Plain {amount: U32}
 const append = func (rows: own Array Row) -> (text: &[U32]): Array Row => return do:
-  @storage.push rows ($Row {text})
+  rows := @storage.push self ($Row {text})
   return rows
 const consume = func (row: Row): U32 => return row.text.at 0
 io const empty = func (count: U32): U32 => return do:
@@ -22,7 +22,7 @@ io const seeded = func (count: U32): U32 => return do:
   let labels: Array U32 = #[65]
   let rows: Array Row = #[]
   if count > 0:
-    @storage.push rows ($Row {text: &labels[0..1]})
+    rows := @storage.push self ($Row {text: &labels[0..1]})
   let total = 0
   for row in rows:
     for code in row.text:
@@ -62,32 +62,34 @@ io const skipped = func (index_effect: U32 -> U32 ! {Foreign}): U32 ! {Foreign} 
   let rows: Array Row = #[]
   if false:
     use idx <- index_effect 0
-    let row = rows[idx]
+    let row = rows.at idx
     return row.text.at 0
-  @storage.push rows ($Row {text: &labels[0..1]})
-  return rows[0].text.at 0
+  rows := @storage.push self ($Row {text: &labels[0..1]})
+  if 0 < rows.length:
+    return rows[0].text.at 0
+  return 0
 io const direct = func (index_effect: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => return do:
   let rows: Array Row = #[]
   use idx <- index_effect 0
-  return rows[idx].text.at 0
+  return (rows.at idx).text.at 0
 io const pattern = func (index_effect: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => return do:
   let rows: Array Row = #[]
   use idx <- index_effect 0
-  let $Row {text} = rows[idx]
+  let $Row {text} = rows.at idx
   return text.at 0
 io const argument = func (index_effect: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => return do:
   let rows: Array Row = #[]
   use idx <- index_effect 0
-  return consume rows[idx]
+  return consume (rows.at idx)
 io const record = func (index_effect: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => return do:
   let rows: Array Row = #[]
   use idx <- index_effect 0
-  let stored = {row: rows[idx]}
+  let stored = {row: rows.at idx}
   return stored.row.text.at 0
 io const array = func (index_effect: U32 -> U32 ! {Foreign}): Array U32 ! {Foreign} => return do:
   let rows: Array Row = #[]
   use idx <- index_effect 0
-  return #[rows[idx].text.at 0]
+  return #[(rows.at idx).text.at 0]
 io const copied = func (): U32 => return do:
   let rows: Array Row = #[]
   let copy = @storage.copy rows
@@ -96,9 +98,9 @@ io const plain = func (count: U32): U32 => return do:
   let rows: Array Plain = #[]
   let total = 0
   for index in 0 .. count:
-    if index > 0:
+    if index > 0 and 0 < rows.length:
       total := self + rows[0].amount
-    @storage.push rows ($Plain {amount: index + 1})
+    rows := @storage.push self ($Plain {amount: index + 1})
   return total
 `;
 

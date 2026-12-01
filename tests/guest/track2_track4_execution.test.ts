@@ -103,18 +103,25 @@ io test_indirect_tco (n: U32): U32 =>
 io test_relaxed_ops (n: U32): Array U32 =>
   let a = @array.fill n 0.0
   let b = @array.fill n 0.0
+  if a.length < n or b.length < n:
+    return #[]
   for i in 0 .. n:
     let fi = @u32.to_f32 i
     a[i] := fi * 0.5 + 1.0
     b[i] := 10.0 - fi * 0.25
   let lo = spark #[F32.min a[i] b[i] | i <- 0 .. n]
   let hi = spark #[F32.max a[i] b[i] | i <- 0 .. n]
+  if lo.length < n or hi.length < n:
+    return #[]
   let tr = spark #[@f32.to_u32 (lo[i] + hi[i]) | i <- 0 .. n]
   let out = @array.fill (n * 3) 0
+  let n2 = n * 2
+  if tr.length < n or n > out.length or n > out.length - n or n2 > out.length or n > out.length - n2:
+    return out
   for i in 0 .. n:
     out[i] := f32_bits lo[i]
     out[n + i] := f32_bits hi[i]
-    out[n * 2 + i] := tr[i]
+    out[n2 + i] := tr[i]
   return out
 `;
   // 0x13 = OP_return_call_indirect
@@ -152,15 +159,18 @@ io test_relaxed_ops (n: U32): Array U32 =>
 
 Deno.test("Track 4A: #[n; T] dependent equal-length BCE eliminates redundant bounds checks outside loops", async () => {
   const src = `
+import * as index from "std/index"
+
 func sum_three (a: #[n; U32]) -> (b: #[n; U32]) -> (c: #[n; U32]) -> (idx: U32): U32 =>
-  if idx < a.length:
-    return a[idx] + b[idx] + c[idx]
+  if let $Some proof = index.checked a idx:
+    return a[proof] + b[proof] + c[proof]
   return 0
 
 func sum_post_trap (a: #[n; U32]) -> (b: #[n; U32]) -> (c: #[n; U32]) -> (idx: U32): U32 =>
-  let x = a[idx]
-  let y = b[idx]
-  let z = c[idx]
+  let proof = @storage.index a idx
+  let x = a[proof]
+  let y = b[proof]
+  let z = c[proof]
   return x + y + z
 
 io test_guarded (idx: U32): U32 =>
@@ -201,6 +211,8 @@ type Vec4 is data = $Vec4 { x: F32, y: F32, z: F32, w: F32 }
 io test_vec2_euler (n: U32): Array U32 =>
   let pos = @array.fill n { x: 0.0, y: 0.0 }
   let vel = @array.fill n { x: 0.0, y: 0.0 }
+  if pos.length < n or vel.length < n:
+    return #[]
   for i in 0 .. n:
     let fi = @u32.to_f32 i
     pos[i] := { x: fi, y: fi * 2.0 }
@@ -212,13 +224,17 @@ io test_vec2_euler (n: U32): Array U32 =>
     pos[i] := { x: p.x + v.x * dt, y: p.y + v.y * dt }
   let out = @array.fill (n * 2) 0
   for i in 0 .. n:
-    out[i * 2] := f32_bits pos[i].x
-    out[i * 2 + 1] := f32_bits pos[i].y
+    let base = i * 2
+    if base < out.length and 2 <= out.length - base:
+      out[base] := f32_bits pos[i].x
+      out[base + 1] := f32_bits pos[i].y
   return out
 
 io test_vec4_nominal (n: U32): Array U32 =>
   let pos = @array.fill n ($Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 })
   let vel = @array.fill n ($Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 })
+  if pos.length < n or vel.length < n:
+    return #[]
   for i in 0 .. n:
     let fi = @u32.to_f32 i
     pos[i] := $Vec4 { x: fi, y: fi + 1.0, z: fi + 2.0, w: fi + 3.0 }
@@ -238,10 +254,12 @@ io test_vec4_nominal (n: U32): Array U32 =>
   let out = @array.fill (n * 4) 0
   for i in 0 .. n:
     let $Vec4 { x, y, z, w } = pos[i]
-    out[i * 4] := f32_bits x
-    out[i * 4 + 1] := f32_bits y
-    out[i * 4 + 2] := f32_bits z
-    out[i * 4 + 3] := f32_bits w
+    let base = i * 4
+    if base < out.length and 4 <= out.length - base:
+      out[base] := f32_bits x
+      out[base + 1] := f32_bits y
+      out[base + 2] := f32_bits z
+      out[base + 3] := f32_bits w
   return out
 `;
   const V128_STORE = [0xfd, 0x0b];

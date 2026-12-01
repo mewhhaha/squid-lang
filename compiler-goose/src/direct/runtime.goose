@@ -15,17 +15,19 @@ let entry_base: u32 = 0;
 let entry_length: u32 = 4;
 let entry_capacity: u32 = 8;
 let entry_generation: u32 = 12;
-// Capacity flags:
-// - heap_flag: backing owned by rt.heap (free via heap_free)
-// - static_pool_flag: on persistent slots (>= persistent_split) marks a deeply-immutable
-//   static const pool; on temporary slots (< persistent_split) with heap_flag == 0 marks
-//   a transport pin (free via free_transport)
-// - live_flag: entry is currently live and valid
-let heap_flag: u32 = 0x40000000;
-let static_pool_flag: u32 = 0x20000000;
-let live_flag: u32 = 0x10000000;
-let flag_mask: u32 = 0xf0000000;
-let capacity_mask: u32 = 0x0fffffff;
+// 2-bit top state tag in entry_capacity (bits 30..31); bits 0..29 hold byte capacity up to 1 GiB - 1:
+//   00 (0x00000000) = dead / freed slot
+//   01 (0x40000000) = live immutable static const pool (persistent) or transport pin (temporary)
+//   10 (0x80000000) = live mutable stack-backed / non-heap owner
+//   11 (0xc0000000) = live mutable heap-backed owner (freed via rt.heap_free)
+let state_static: u32 = 0x40000000;
+let state_stack: u32 = 0x80000000;
+let state_heap: u32 = 0xc0000000;
+let mutable_flag: u32 = 0x80000000;
+let flag_mask: u32 = 0xc0000000;
+let capacity_mask: u32 = 0x3fffffff;
+let max_heap_block: u32 = 0x20000000; // 512 MiB (largest power of two <= capacity_mask)
+let max_elements: u32 = 0x10000000;   // 256M elements (further bounded by capacity_mask / stride)
 // Speculative fork undo journal budget (2 MiB, allocated lazily only when a module executes `fork`).
 let undo_bytes: u32 = 2097152;
 // Fixed page-0 layout:
@@ -160,6 +162,7 @@ struct Runtime {
     open: u32 = 0,
     open_persistent: u32 = 0,
     open_heap: u32 = 0,
+    open_array: u32 = 0,
     detach_temp_slot: u32 = 0,
     release: u32 = 0,
     check: u32 = 0,
@@ -461,8 +464,13 @@ fn emitOpen(module: squid_direct_writer::Module&, r: const Runtime&, function: u
     store(h, entry_length);
     get(h, entry);
     get(h, 2);
-    k(h, live_flag);
+    get(h, 2);
+    k(h, state_stack);
     op(h, squid_direct_writer::OP_i32_or);
+    get(h, 2);
+    k(h, flag_mask);
+    op(h, squid_direct_writer::OP_i32_and);
+    op(h, squid_direct_writer::OP_select);
     store(h, entry_capacity);
     get(h, entry);
     load(h, entry_generation);
@@ -531,11 +539,12 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     r.open = helper(module, 3, 2);
     r.open_persistent = helper(module, 3, 2);
     r.open_heap = helper(module, 2, 4);
+    r.open_array = helper(module, 2, 3);
     r.detach_temp_slot = helper(module, 1, 0);
     r.release = helper(module, 1, 0);
     r.check = helper(module, 2, 1);
     r.stack = helper(module, 1, 1);
-    r.stack_slow = helper(module, 1, 1);
+    r.stack_slow = helper(module, 2, 1);
     r.rewind_stack = helper(module, 1, 0);
     r.rewind_stack_slow = helper(module, 1, 0);
     r.heap_alloc = helper(module, 1, 2);
@@ -766,7 +775,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         store(h, entry_length);
         get(h, entry);
         get(h, size);
-        k(h, static_pool_flag | live_flag);
+        k(h, state_static);
         op(h, squid_direct_writer::OP_i32_or);
         store(h, entry_capacity);
         get(h, slot);
@@ -777,7 +786,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     }
 
     // open_heap(bytes, length) -> (slot, gen, base, actual_cap): reserve temp slot FIRST,
-    // then allocate from rt.heap, writing heap_flag | live_flag.
+    // then allocate from rt.heap, writing state_heap.
     {
         var h = H { parameters: 2, locals: 2, .. };
         let slot = temp(h);
@@ -808,7 +817,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         store(h, entry_length);
         get(h, entry);
         get(h, size);
-        k(h, heap_flag | live_flag);
+        k(h, state_heap);
         op(h, squid_direct_writer::OP_i32_or);
         store(h, entry_capacity);
         get(h, slot);
@@ -816,6 +825,109 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         get(h, base);
         get(h, size);
         finish(h, module, r.open_heap);
+    }
+
+    // open_array(bytes, length) -> (slot, gen, base): reserve temp slot FIRST, try exact-size
+    // stack allocation (O(1) bump + O(1) rewind), and automatically spill to rt.heap when
+    // logical or physical stack budget cannot fit `bytes` (freed automatically by rt.release).
+    {
+        var h = H { parameters: 2, locals: 2, .. };
+        let slot = temp(h);
+        let gen = temp(h);
+        let base = temp(h);
+        let cap_word = temp(h);
+        let need = temp(h);
+        let next_live = temp(h);
+        let blk = temp(h);
+        let entry = temp(h);
+        k(h, 0);
+        k(h, 0);
+        k(h, 0);
+        call(h, r.open);
+        set(h, gen);
+        set(h, slot);
+        get(h, 0);
+        op(h, squid_direct_writer::OP_i32_eqz);
+        open(h, squid_direct_writer::OP_if_);
+        k(h, 16);
+        set(h, base);
+        k(h, state_stack);
+        set(h, cap_word);
+        op(h, squid_direct_writer::OP_else_);
+        k(h, 0);
+        set(h, base);
+        get(h, 0);
+        k(h, 15);
+        op(h, squid_direct_writer::OP_i32_add);
+        k(h, 0xfffffff0);
+        op(h, squid_direct_writer::OP_i32_and);
+        tee(h, need);
+        get(h, 0);
+        op(h, squid_direct_writer::OP_i32_ge_u);
+        gget(h, r.stack_live_bytes);
+        get(h, need);
+        op(h, squid_direct_writer::OP_i32_add);
+        tee(h, next_live);
+        gget(h, r.stack_live_bytes);
+        op(h, squid_direct_writer::OP_i32_ge_u);
+        op(h, squid_direct_writer::OP_i32_and);
+        get(h, next_live);
+        k(h, stack_budget);
+        op(h, squid_direct_writer::OP_i32_le_u);
+        op(h, squid_direct_writer::OP_i32_and);
+        open(h, squid_direct_writer::OP_if_);
+        get(h, need);
+        gget(h, r.stack_limit);
+        gget(h, r.stack_pointer);
+        op(h, squid_direct_writer::OP_i32_sub);
+        op(h, squid_direct_writer::OP_i32_le_u);
+        open(h, squid_direct_writer::OP_if_);
+        gget(h, r.stack_pointer);
+        tee(h, base);
+        get(h, need);
+        op(h, squid_direct_writer::OP_i32_add);
+        gset(h, r.stack_pointer);
+        get(h, next_live);
+        gset(h, r.stack_live_bytes);
+        op(h, squid_direct_writer::OP_else_);
+        get(h, need);
+        k(h, 1);
+        call(h, r.stack_slow);
+        set(h, base);
+        op(h, squid_direct_writer::OP_end);
+        op(h, squid_direct_writer::OP_end);
+        get(h, base);
+        open(h, squid_direct_writer::OP_if_);
+        get(h, 0);
+        k(h, state_stack);
+        op(h, squid_direct_writer::OP_i32_or);
+        set(h, cap_word);
+        op(h, squid_direct_writer::OP_else_);
+        get(h, 0);
+        call(h, r.heap_alloc);
+        k(h, state_heap);
+        op(h, squid_direct_writer::OP_i32_or);
+        set(h, cap_word);
+        set(h, base);
+        op(h, squid_direct_writer::OP_end);
+        op(h, squid_direct_writer::OP_end);
+        emitOwnerDirAddr(h, slot, ot);
+        load(h, 0);
+        set(h, blk);
+        emitOwnerEntryFromBlock(h, blk, slot);
+        tee(h, entry);
+        get(h, base);
+        store(h, entry_base);
+        get(h, entry);
+        get(h, 1);
+        store(h, entry_length);
+        get(h, entry);
+        get(h, cap_word);
+        store(h, entry_capacity);
+        get(h, slot);
+        get(h, gen);
+        get(h, base);
+        finish(h, module, r.open_array);
     }
 
     // detach_temp_slot(slot): zero base/length/capacity so release(1) does not free transferred backing.
@@ -892,8 +1004,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         k(h, 0);
         store(h, entry_capacity);
         get(h, capacity);
-        k(h, heap_flag);
-        op(h, squid_direct_writer::OP_i32_and);
+        k(h, state_heap);
+        op(h, squid_direct_writer::OP_i32_ge_u);
         open(h, squid_direct_writer::OP_if_);
         get(h, base);
         get(h, capacity);
@@ -902,8 +1014,10 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         call(h, r.heap_free);
         op(h, squid_direct_writer::OP_else_);
         get(h, capacity);
-        k(h, static_pool_flag);
+        k(h, flag_mask);
         op(h, squid_direct_writer::OP_i32_and);
+        k(h, state_static);
+        op(h, squid_direct_writer::OP_i32_eq);
         open(h, squid_direct_writer::OP_if_);
         get(h, base);
         get(h, capacity);
@@ -944,7 +1058,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         emitOwnerEntryFromBlock(h, blk, 0);
         tee(h, entry);
         load(h, entry_capacity);
-        k(h, live_flag);
+        k(h, flag_mask);
         op(h, squid_direct_writer::OP_i32_and);
         op(h, squid_direct_writer::OP_i32_eqz);
         get(h, entry);
@@ -957,15 +1071,11 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         finish(h, module, r.check);
     }
 
-    // stack_slow(need) -> address: active-only order-independent canonical-cap free lists.
-    // Caller (`rt.stack`) has already checked logical `stack_live_bytes + need <= stack_budget`.
-    // Allocations in `(std_cap .. min(16 MiB, stack_budget / 4)]` use power-of-two physical
-    // chunk capacities (`cur + 12`) so varying frame-to-frame large arrays reuse existing chunks
-    // without unbounded `stack_total` growth, while `cur + 8` (`stack_limit`) is ALWAYS clamped
-    // to `result + need` for `need > std_cap` so warm workers NEVER pack more into a large chunk
-    // than a fresh worker (`warm_memory_bytes(P) >= fresh_memory_bytes(P)`).
+    // stack_slow(need, allow_fail) -> address: active-only order-independent canonical-cap free lists.
+    // Caller (`rt.stack` or `rt.open_array`) has already checked logical `stack_live_bytes + need <= stack_budget`.
+    // When `allow_fail != 0`, returns 0 instead of trapping on physical exhaustion so `open_array` can spill to heap.
     {
-        var h = H { parameters: 1, locals: 1, .. };
+        var h = H { parameters: 2, locals: 2, .. };
         let want_cap = temp(h);
         let tmp_class = temp(h);
         let cur = temp(h);
@@ -1100,7 +1210,17 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         k(h, stack_budget);
         op(h, squid_direct_writer::OP_i32_gt_u);
         op(h, squid_direct_writer::OP_i32_or);
-        trapOomIf(h, layout.arena_oom_offset);
+        open(h, squid_direct_writer::OP_if_);
+        get(h, 1);
+        open(h, squid_direct_writer::OP_if_);
+        k(h, 0);
+        op(h, squid_direct_writer::OP_return_);
+        op(h, squid_direct_writer::OP_end);
+        k(h, layout.arena_oom_offset);
+        k(h, 1);
+        store(h, 0);
+        op(h, squid_direct_writer::OP_unreachable_);
+        op(h, squid_direct_writer::OP_end);
         get(h, chunk_bytes);
         call(h, r.alloc_raw);
         set(h, cur);
@@ -1207,6 +1327,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         op(h, squid_direct_writer::OP_i32_gt_u);
         open(h, squid_direct_writer::OP_if_);
         get(h, need);
+        k(h, 0);
         call(h, r.stack_slow);
         op(h, squid_direct_writer::OP_return_);
         op(h, squid_direct_writer::OP_end);
@@ -1378,6 +1499,10 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         get(h, 0);
         k(h, heap_budget);
         op(h, squid_direct_writer::OP_i32_gt_u);
+        get(h, 0);
+        k(h, max_heap_block);
+        op(h, squid_direct_writer::OP_i32_gt_u);
+        op(h, squid_direct_writer::OP_i32_or);
         trapIf(h);
         emitPow2Class(h, 0, class, size);
         // Logical heap budget check FIRST (history-independent, offset 640 == 0).
@@ -1515,26 +1640,31 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         let size = temp(h);
         let ext_delta = temp(h);
         let fresh = temp(h);
+        let dbl = temp(h);
         get(h, 5);
         k(h, capacity_mask);
         op(h, squid_direct_writer::OP_i32_and);
         set(h, old_cap);
-        get(h, 2);
         get(h, old_cap);
         k(h, 1);
         op(h, squid_direct_writer::OP_i32_shl);
+        tee(h, dbl);
+        k(h, max_heap_block);
+        get(h, dbl);
+        k(h, max_heap_block);
+        op(h, squid_direct_writer::OP_i32_lt_u);
+        op(h, squid_direct_writer::OP_select);
+        set(h, dbl);
         get(h, 2);
-        get(h, old_cap);
-        k(h, 1);
-        op(h, squid_direct_writer::OP_i32_shl);
+        get(h, dbl);
+        get(h, 2);
+        get(h, dbl);
         op(h, squid_direct_writer::OP_i32_gt_u);
         op(h, squid_direct_writer::OP_select);
         set(h, want);
         get(h, 5);
-        k(h, heap_flag);
-        op(h, squid_direct_writer::OP_i32_and);
-        k(h, 0);
-        op(h, squid_direct_writer::OP_i32_ne);
+        k(h, state_heap);
+        op(h, squid_direct_writer::OP_i32_ge_u);
         get(h, old_cap);
         k(h, 8388608);
         op(h, squid_direct_writer::OP_i32_ge_u);
@@ -1548,6 +1678,10 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         op(h, squid_direct_writer::OP_i32_and);
         get(h, want);
         k(h, heap_budget);
+        op(h, squid_direct_writer::OP_i32_le_u);
+        op(h, squid_direct_writer::OP_i32_and);
+        get(h, want);
+        k(h, max_heap_block);
         op(h, squid_direct_writer::OP_i32_le_u);
         op(h, squid_direct_writer::OP_i32_and);
         if has_fork {
@@ -1611,7 +1745,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         gset(h, r.heap_live_bytes);
         get(h, 1);
         get(h, size);
-        k(h, heap_flag | live_flag);
+        k(h, state_heap);
         op(h, squid_direct_writer::OP_i32_or);
         store(h, entry_capacity);
         op(h, squid_direct_writer::OP_return_);
@@ -1649,10 +1783,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         memoryCopy(h);
         op(h, squid_direct_writer::OP_end);
         get(h, 5);
-        k(h, heap_flag);
-        op(h, squid_direct_writer::OP_i32_and);
-        k(h, 0);
-        op(h, squid_direct_writer::OP_i32_ne);
+        k(h, state_heap);
+        op(h, squid_direct_writer::OP_i32_ge_u);
         get(h, old_cap);
         k(h, 0);
         op(h, squid_direct_writer::OP_i32_ne);
@@ -1673,7 +1805,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         store(h, entry_base);
         get(h, 1);
         get(h, size);
-        k(h, heap_flag | live_flag);
+        k(h, state_heap);
         op(h, squid_direct_writer::OP_i32_or);
         store(h, entry_capacity);
         finish(h, module, push_grow);
@@ -1692,8 +1824,9 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         tee(h, entry);
         load(h, entry_capacity);
         tee(h, capacity);
-        k(h, static_pool_flag);
+        k(h, mutable_flag);
         op(h, squid_direct_writer::OP_i32_and);
+        op(h, squid_direct_writer::OP_i32_eqz);
         trapIf(h);
         if has_fork {
             emitMustUndo(h, r, 0);
@@ -1755,8 +1888,9 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         call(h, r.check);
         tee(h, entry);
         load(h, entry_capacity);
-        k(h, static_pool_flag);
+        k(h, mutable_flag);
         op(h, squid_direct_writer::OP_i32_and);
+        op(h, squid_direct_writer::OP_i32_eqz);
         trapIf(h);
         get(h, entry);
         load(h, entry_length);
@@ -1797,8 +1931,9 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         call(h, r.check);
         tee(h, entry);
         load(h, entry_capacity);
-        k(h, static_pool_flag);
+        k(h, mutable_flag);
         op(h, squid_direct_writer::OP_i32_and);
+        op(h, squid_direct_writer::OP_i32_eqz);
         trapIf(h);
         get(h, 2);
         get(h, entry);
@@ -1833,11 +1968,12 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         tee(h, entry);
         load(h, entry_capacity);
         tee(h, capacity);
-        k(h, static_pool_flag);
+        k(h, mutable_flag);
         op(h, squid_direct_writer::OP_i32_and);
+        op(h, squid_direct_writer::OP_i32_eqz);
         trapIf(h);
         get(h, 2);
-        k(h, 0x04000000);
+        k(h, max_elements);
         op(h, squid_direct_writer::OP_i32_gt_u);
         trapIf(h);
         get(h, 3);
@@ -1858,10 +1994,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         op(h, squid_direct_writer::OP_return_);
         op(h, squid_direct_writer::OP_end);
         get(h, capacity);
-        k(h, heap_flag);
-        op(h, squid_direct_writer::OP_i32_and);
-        k(h, 0);
-        op(h, squid_direct_writer::OP_i32_ne);
+        k(h, state_heap);
+        op(h, squid_direct_writer::OP_i32_ge_u);
         get(h, need);
         get(h, capacity);
         k(h, capacity_mask);
@@ -1893,6 +2027,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     }
 
     // create(length, stride, growable) -> (slot, generation), zeroed, reserve-slot-first.
+    // Non-growable creates try stack first and automatically spill to heap via r.open_array.
     {
         var h = H { parameters: 3, locals: 3, .. };
         let bytes = temp(h);
@@ -1900,10 +2035,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         let gen = temp(h);
         let address = temp(h);
         let size = temp(h);
-        let blk = temp(h);
-        let entry = temp(h);
         get(h, 0);
-        k(h, 0x04000000);
+        k(h, max_elements);
         op(h, squid_direct_writer::OP_i32_gt_u);
         trapIf(h);
         get(h, 1);
@@ -1929,30 +2062,12 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         set(h, gen);
         set(h, slot);
         op(h, squid_direct_writer::OP_else_);
-        k(h, 0);
-        k(h, 0);
-        k(h, 0);
-        call(h, r.open);
+        get(h, bytes);
+        get(h, 0);
+        call(h, r.open_array);
+        set(h, address);
         set(h, gen);
         set(h, slot);
-        get(h, bytes);
-        call(h, r.stack);
-        set(h, address);
-        emitOwnerDirAddr(h, slot, ot);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, slot);
-        tee(h, entry);
-        get(h, address);
-        store(h, entry_base);
-        get(h, entry);
-        get(h, 0);
-        store(h, entry_length);
-        get(h, entry);
-        get(h, bytes);
-        k(h, live_flag);
-        op(h, squid_direct_writer::OP_i32_or);
-        store(h, entry_capacity);
         op(h, squid_direct_writer::OP_end);
         get(h, address);
         k(h, 0);
@@ -2034,7 +2149,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         set(h, size);
         set(h, address);
         get(h, size);
-        k(h, heap_flag | live_flag);
+        k(h, state_heap);
         op(h, squid_direct_writer::OP_i32_or);
         set(h, size);
         op(h, squid_direct_writer::OP_else_);
@@ -2046,12 +2161,12 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         op(h, squid_direct_writer::OP_i32_eq);
         open(h, squid_direct_writer::OP_if_);
         get(h, bytes);
-        k(h, static_pool_flag | live_flag);
+        k(h, state_static);
         op(h, squid_direct_writer::OP_i32_or);
         set(h, size);
         op(h, squid_direct_writer::OP_else_);
         get(h, bytes);
-        k(h, live_flag);
+        k(h, state_stack);
         op(h, squid_direct_writer::OP_i32_or);
         set(h, size);
         op(h, squid_direct_writer::OP_end);
@@ -2286,8 +2401,9 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
             tee(h, entry);
             load(h, entry_capacity);
             tee(h, cap);
-            k(h, static_pool_flag);
+            k(h, mutable_flag);
             op(h, squid_direct_writer::OP_i32_and);
+            op(h, squid_direct_writer::OP_i32_eqz);
             trapIf(h);
             get(h, entry);
             load(h, entry_base);
@@ -2302,8 +2418,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
             k(h, 0);
             store(h, entry_capacity);
             get(h, cap);
-            k(h, heap_flag);
-            op(h, squid_direct_writer::OP_i32_and);
+            k(h, state_heap);
+            op(h, squid_direct_writer::OP_i32_ge_u);
             open(h, squid_direct_writer::OP_if_);
             get(h, base);
             get(h, cap);
@@ -2597,7 +2713,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
             store(h, entry_base);
             get(h, entry);
             get(h, new_cap);
-            k(h, heap_flag | live_flag);
+            k(h, state_heap);
             op(h, squid_direct_writer::OP_i32_or);
             store(h, entry_capacity);
             op(h, squid_direct_writer::OP_end);
@@ -2873,7 +2989,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
             store(h, entry_base);
             get(h, entry);
             get(h, new_cap);
-            k(h, heap_flag | live_flag);
+            k(h, state_heap);
             op(h, squid_direct_writer::OP_i32_or);
             store(h, entry_capacity);
             op(h, squid_direct_writer::OP_end);
@@ -3121,6 +3237,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     squid_direct_writer::setName(module, r.open, "runtime.open");
     squid_direct_writer::setName(module, r.open_persistent, "runtime.open_persistent");
     squid_direct_writer::setName(module, r.open_heap, "runtime.open_heap");
+    squid_direct_writer::setName(module, r.open_array, "runtime.open_array");
     squid_direct_writer::setName(module, r.detach_temp_slot, "runtime.detach_temp_slot");
     squid_direct_writer::setName(module, r.release, "runtime.release");
     squid_direct_writer::setName(module, r.check, "runtime.check");

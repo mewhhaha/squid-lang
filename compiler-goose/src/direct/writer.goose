@@ -44,11 +44,16 @@ fn setEmitWorkers(workers: u8) { opt_emit_workers = workers; }
 // Opt-in Wasm 3.0 backend feature toggles (default false: strict deterministic V8 + wtime-aot x64 subset).
 var opt_relaxed_simd: bool = false;
 var opt_tail_calls: bool = false;
+var opt_memory64: bool = false;
 fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }
+fn memory64Enabled() -> bool { return opt_memory64; }
 fn setWasmFeatures(relaxed_simd: bool, tail_calls: bool) {
     opt_relaxed_simd = relaxed_simd;
     opt_tail_calls = tail_calls;
+}
+fn setMemory64(enabled: bool) {
+    opt_memory64 = enabled;
 }
 // Configurable guest linear-memory budgets (defaults: 128 MiB stack, 128 MiB heap, 2 MiB transport).
 let default_stack_bytes: u32 = 134217728;
@@ -288,6 +293,9 @@ root struct Module {
     has_memory: bool = false,
     memory_pages: u32 = 0,
     memory_max_pages: u32 = 0,
+    memory64: bool = false,
+    // Read-only host view memory 1 (`squid:host_ro`), emitted only when used.
+    has_host_ro: bool = false,
     // The start function (exported constants are computed there).
     has_start: bool = false,
     start: u32 = 0,
@@ -418,6 +426,192 @@ fn setName(module: Module&, function: u32, value: const u8[:]) {
     module.names[function as i64] = FunctionName { present: true, text: owned };
 }
 
+// Upgrades a compiled Wasm32 function body to address memory 0 as Wasm `memory64` (i64).
+fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
+    var pos: i64 = 0;
+    var group_count: u64 = 0;
+    var shift: u32 = 0;
+    while pos < body.len { let b = body[pos]; pos += 1; group_count |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+    var decl_locals: u32 = 0;
+    for _ in 0..(group_count as! i64) {
+        var cnt: u64 = 0; shift = 0;
+        while pos < body.len { let b = body[pos]; pos += 1; cnt |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+        decl_locals += cnt as! u32;
+        pos += 1; // ValType byte
+    }
+    let locals_end = pos;
+    let base_tmp = param_count + decl_locals;
+    let tmp_i32_a = base_tmp;
+    let tmp_i32_b = base_tmp + 1;
+    let tmp_i64 = base_tmp + 2;
+    let tmp_f32 = base_tmp + 3;
+    let tmp_f64 = base_tmp + 4;
+    let tmp_v128 = base_tmp + 5;
+    var code_out: u8[>..<] = [];
+    var used_any = false;
+    var used_v128 = false;
+    while pos < body.len {
+        let op_start = pos;
+        let op = body[pos];
+        pos += 1;
+        if op >= 0x28 && op <= 0x3e {
+            var align: u64 = 0; shift = 0;
+            while pos < body.len { let b = body[pos]; pos += 1; align |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+            var memidx: u32 = 0;
+            if (align & 64) != 0 {
+                var mv: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; mv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                memidx = mv as! u32;
+            }
+            var offset: u64 = 0; shift = 0;
+            while pos < body.len { let b = body[pos]; pos += 1; offset |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+            if memidx == 0 {
+                used_any = true;
+                if op <= 0x35 {
+                    byte(code_out, 0xad);
+                } else {
+                    var vloc = tmp_i32_a;
+                    if op == 0x37 || op == 0x3c || op == 0x3d || op == 0x3e { vloc = tmp_i64; }
+                    else if op == 0x38 { vloc = tmp_f32; }
+                    else if op == 0x39 { vloc = tmp_f64; }
+                    byte(code_out, OP_local_set); uleb(code_out, vloc as! u64);
+                    byte(code_out, 0xad);
+                    byte(code_out, OP_local_get); uleb(code_out, vloc as! u64);
+                }
+            }
+            byte(code_out, op);
+            uleb(code_out, align);
+            if (align & 64) != 0 { uleb(code_out, memidx as! u64); }
+            uleb(code_out, offset);
+        } else if op == 0x3f || op == 0x40 {
+            var mv: u64 = 0; shift = 0;
+            while pos < body.len { let b = body[pos]; pos += 1; mv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+            let memidx = mv as! u32;
+            if op == 0x40 && memidx == 0 { used_any = true; byte(code_out, 0xad); }
+            byte(code_out, op); uleb(code_out, memidx as! u64);
+            if memidx == 0 { used_any = true; byte(code_out, 0xa7); }
+        } else if op == 0xfc {
+            var sv: u64 = 0; shift = 0;
+            while pos < body.len { let b = body[pos]; pos += 1; sv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+            let sub = sv as! u32;
+            if sub == 10 {
+                var dv: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; dv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                var srcv: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; srcv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                let dst = dv as! u32;
+                let src = srcv as! u32;
+                if dst == 0 || src == 0 {
+                    used_any = true;
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_b as! u64);
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_a as! u64);
+                    if dst == 0 { byte(code_out, 0xad); }
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_a as! u64);
+                    if src == 0 { byte(code_out, 0xad); }
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_b as! u64);
+                    if dst == 0 && src == 0 { byte(code_out, 0xad); }
+                }
+                byte(code_out, 0xfc); uleb(code_out, 10); uleb(code_out, dst as! u64); uleb(code_out, src as! u64);
+            } else if sub == 11 {
+                var mv: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; mv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                let memidx = mv as! u32;
+                if memidx == 0 {
+                    used_any = true;
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_b as! u64);
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_a as! u64);
+                    byte(code_out, 0xad);
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_a as! u64);
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_b as! u64);
+                    byte(code_out, 0xad);
+                }
+                byte(code_out, 0xfc); uleb(code_out, 11); uleb(code_out, memidx as! u64);
+            } else {
+                var skip_u: i64 = 0;
+                if sub == 8 || sub == 12 || sub == 14 { skip_u = 2; }
+                else if sub == 9 || sub == 13 || sub == 15 || sub == 16 || sub == 17 { skip_u = 1; }
+                for _ in 0..skip_u { while pos < body.len { let b = body[pos]; pos += 1; if (b & 0x80) == 0 { break; } } }
+                raw(code_out, body[op_start..pos]);
+            }
+        } else if op == 0xfd {
+            var sv: u64 = 0; shift = 0;
+            while pos < body.len { let b = body[pos]; pos += 1; sv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+            let sub = sv as! u32;
+            if sub <= 11 || (sub >= 0x54 && sub <= 0x5d) {
+                var align: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; align |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                var memidx: u32 = 0;
+                if (align & 64) != 0 {
+                    var mv: u64 = 0; shift = 0;
+                    while pos < body.len { let b = body[pos]; pos += 1; mv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                    memidx = mv as! u32;
+                }
+                var offset: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; offset |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                var has_lane = sub >= 0x54 && sub <= 0x5b;
+                var lane: u8 = 0;
+                if has_lane { lane = body[pos]; pos += 1; }
+                if memidx == 0 {
+                    used_any = true;
+                    if sub == 11 || has_lane {
+                        used_v128 = true;
+                        byte(code_out, OP_local_set); uleb(code_out, tmp_v128 as! u64);
+                        byte(code_out, 0xad);
+                        byte(code_out, OP_local_get); uleb(code_out, tmp_v128 as! u64);
+                    } else {
+                        byte(code_out, 0xad);
+                    }
+                }
+                byte(code_out, 0xfd); uleb(code_out, sub as! u64);
+                uleb(code_out, align);
+                if (align & 64) != 0 { uleb(code_out, memidx as! u64); }
+                uleb(code_out, offset);
+                if has_lane { byte(code_out, lane); }
+            } else {
+                if sub == 12 || sub == 13 { pos += 16; }
+                else if sub >= 0x15 && sub <= 0x22 { pos += 1; }
+                raw(code_out, body[op_start..pos]);
+            }
+        } else {
+            if op == 0x02 || op == 0x03 || op == 0x04 || op == 0x41 || op == 0x42 || op == 0x0c || op == 0x0d || op == 0x10 || op == 0x12 || (op >= 0x20 && op <= 0x26) || op == 0xd0 || op == 0xd2 {
+                while pos < body.len { let b = body[pos]; pos += 1; if (b & 0x80) == 0 { break; } }
+            } else if op == 0x0e {
+                var nv: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; nv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                for _ in 0..((nv as! i64) + 1) { while pos < body.len { let b = body[pos]; pos += 1; if (b & 0x80) == 0 { break; } } }
+            } else if op == 0x11 || op == 0x13 {
+                while pos < body.len { let b = body[pos]; pos += 1; if (b & 0x80) == 0 { break; } }
+                while pos < body.len { let b = body[pos]; pos += 1; if (b & 0x80) == 0 { break; } }
+            } else if op == 0x1c {
+                var nv: u64 = 0; shift = 0;
+                while pos < body.len { let b = body[pos]; pos += 1; nv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+                pos += nv as! i64;
+            } else if op == 0x43 {
+                pos += 4;
+            } else if op == 0x44 {
+                pos += 8;
+            }
+            raw(code_out, body[op_start..pos]);
+        }
+    }
+    if !used_any {
+        raw(out, body);
+        return;
+    }
+    var extra_groups: u64 = 4;
+    if used_v128 { extra_groups = 5; }
+    var header_pos: i64 = 0;
+    while header_pos < body.len { let b = body[header_pos]; header_pos += 1; if (b & 0x80) == 0 { break; } }
+    uleb(out, group_count + extra_groups);
+    raw(out, body[header_pos..locals_end]);
+    uleb(out, 2); byte(out, VT_i32);
+    uleb(out, 1); byte(out, VT_i64);
+    uleb(out, 1); byte(out, VT_f32);
+    uleb(out, 1); byte(out, VT_f64);
+    if used_v128 { uleb(out, 1); byte(out, VT_v128); }
+    raw(out, code_out[..]);
+}
+
 fn section(out: u8[>..<]&, id: u8, payload: u8[>..<]&) {
     byte(out, id);
     uleb(out, payload.len as! u64);
@@ -466,14 +660,22 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
         uleb(payload, module.host_slots);
         section(out, 4, payload);
     }
-    // 5: memory (min = memory_pages, max = memory_max_pages or memory_pages)
-    if module.has_memory {
-        uleb(payload, 1);
-        byte(payload, 1);
-        uleb(payload, module.memory_pages);
+    // 5: memory (min = memory_pages, max = memory_max_pages or memory_pages;
+    //    optional memory 1 = `squid:host_ro` with min=0, max=65535 when used).
+    if module.has_memory || module.has_host_ro {
+        uleb(payload, if module.has_host_ro { 2 } else { 1 });
+        byte(payload, if module.memory64 { 5 } else { 1 });
+        var min_pages = module.memory_pages;
         var max_pages = module.memory_max_pages;
-        if max_pages == 0 { max_pages = module.memory_pages; }
+        if !module.has_memory { min_pages = 1; max_pages = 1; }
+        if max_pages == 0 { max_pages = min_pages; }
+        uleb(payload, min_pages);
         uleb(payload, max_pages);
+        if module.has_host_ro {
+            byte(payload, 1);
+            uleb(payload, 0);
+            uleb(payload, 65535);
+        }
         section(out, 5, payload);
     }
     // 6: globals
@@ -525,26 +727,44 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
         section(out, 9, payload);
     }
     // 10: code — stream bodies directly into `out` (avoids double-copying multi-MB code sections).
-    var code_size: i64 = ulebLen(module.functions.len as! u64);
-    for function in module.functions {
-        code_size += ulebLen(function.body.len as! u64) + function.body.len;
+    if module.memory64 {
+        uleb(payload, module.functions.len as! u64);
+        var body_buf: u8[>..<] = [];
+        for function in module.functions {
+            body_buf.clear();
+            let param_count = module.signatures[function.signature].params.len as! u32;
+            upgradeBodyToMemory64(text(module, function.body), param_count, body_buf);
+            uleb(payload, body_buf.len as! u64);
+            raw(payload, body_buf[..]);
+        }
+        section(out, 10, payload);
+    } else {
+        var code_size: i64 = ulebLen(module.functions.len as! u64);
+        for function in module.functions {
+            code_size += ulebLen(function.body.len as! u64) + function.body.len;
+        }
+        byte(out, 10);
+        uleb(out, code_size as! u64);
+        let code_start = out.len;
+        uleb(out, module.functions.len as! u64);
+        for function in module.functions {
+            uleb(out, function.body.len as! u64);
+            squid_direct_relocations::linkBody(function.body.start, out.len - code_start);
+            raw(out, text(module, function.body));
+        }
+        squid_direct_relocations::finishCode(code_start);
     }
-    byte(out, 10);
-    uleb(out, code_size as! u64);
-    let code_start = out.len;
-    uleb(out, module.functions.len as! u64);
-    for function in module.functions {
-        uleb(out, function.body.len as! u64);
-        squid_direct_relocations::linkBody(function.body.start, out.len - code_start);
-        raw(out, text(module, function.body));
-    }
-    squid_direct_relocations::finishCode(code_start);
     // 11: data
     if module.data.len != 0 {
         uleb(payload, 1);
         byte(payload, 0);
-        byte(payload, OP_i32_const);
-        sleb(payload, module.data_offset as! i32);
+        if module.memory64 {
+            byte(payload, OP_i64_const);
+            sleb(payload, module.data_offset as! i64);
+        } else {
+            byte(payload, OP_i32_const);
+            sleb(payload, module.data_offset as! i32);
+        }
         byte(payload, OP_end);
         uleb(payload, module.data.len as! u64);
         raw(payload, module.data[..]);

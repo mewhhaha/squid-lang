@@ -2,7 +2,7 @@ type Box is data = $Box (Array U32)
 type World is data = $World { counts: Array U32, other: Array U32 }
 const scaled = func (rows: Array U32) -> (k: U32) => return #[@u32.mul rows[0] k, @u32.mul rows[1] k]
 const keep = func (handlers: own Array (U32 -> U32)) -> (visit: U32 -> U32) => return do:
-  @storage.push handlers visit
+  handlers := @storage.push self visit
   return handlers
 const run = func (n: U32) => return do:
   let handlers: Array (U32 -> U32) = #[]

@@ -22,11 +22,14 @@ io const divide = func (count: U32) => return @array.generate count (func index 
 io const shared = func (count: U32) => return do:
   let original = @array.generate count integer
   let saved = @storage.copy original
-  original[0] := 99
-  break #[saved[0], original[0], saved[@u32.sub count 1]]
+  let last = @u32.sub count 1
+  if @u32.lt 0 (@array.length original) and @u32.lt 0 (@array.length saved) and @u32.lt last (@array.length saved):
+    original[0] := 99
+    break #[saved[0], original[0], saved[last]]
+  break #[]
 io const effectful = func (host: U32 -> U32 ! {Foreign}) => return do:
   let values = @array.fill 9 0
-  for index in 0..9:
+  for index in 0..(@array.length values):
     use value <- host index
     let next = @u32.add value 1
     values[index] := next

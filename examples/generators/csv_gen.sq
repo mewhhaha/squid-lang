@@ -9,12 +9,12 @@ func read_row (line: &[U32]): Result [#[Text], Text] =>
     if i < line.length and line[i] == 34:
       i := self + 1
       for ever:
-        if i == line.length:
+        if i >= line.length:
           return $Err "Unterminated quoted CSV field"
         let ch = line[i]
         i := self + 1
         if ch == 34:
-          if i == line.length or line[i] != 34:
+          if i >= line.length or line[i] != 34:
             break
           i := self + 1
         field := text.push ch self
@@ -27,8 +27,8 @@ func read_row (line: &[U32]): Result [#[Text], Text] =>
           return $Err "Unexpected quote in CSV field"
         field := text.push ch self
         i := self + 1
-    @storage.push fields (text.finish field)
-    if i == line.length:
+    fields := @storage.push self (text.finish field)
+    if i >= line.length:
       return $Ok fields
     if line[i] != 44:
       return $Err "Expected a comma after quoted CSV field"

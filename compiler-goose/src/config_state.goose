@@ -14,12 +14,13 @@ fn refreshIdentity() {
  let limit=squid_inference_limits::configured();
  let relaxed=squid_direct_writer::relaxedSimdEnabled();
  let tails=squid_direct_writer::tailCallsEnabled();
+ let mem64=squid_direct_writer::memory64Enabled();
  let test_mode=squid_direct_writer::testModeEnabled();
  let sb=squid_direct_writer::stackBudget();
  let hb=squid_direct_writer::heapBudget();
  let tb=squid_direct_writer::transportBudget();
  let default_budgets=sb==squid_direct_writer::default_stack_bytes && hb==squid_direct_writer::default_heap_bytes && tb==squid_direct_writer::default_transport_bytes;
- if limit==squid_source_identity::inference_budget && !relaxed && !tails && !test_mode && default_budgets {
+ if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !test_mode && default_budgets {
   configured_identity=squid_source_identity::digest;
   return;
  }
@@ -31,11 +32,12 @@ fn refreshIdentity() {
   squid_bytes::put_u64(bytes,0,limit);
   hash.update(bytes);
  }
- if relaxed || tails {
+ if relaxed || tails || mem64 {
   hash.update("wasm-features");
   var flags:u8[1]=[0];
   if relaxed {flags[0]|=1;}
   if tails {flags[0]|=2;}
+  if mem64 {flags[0]|=4;}
   hash.update(flags);
  }
  if test_mode {hash.update("test-mode");}
@@ -56,6 +58,10 @@ fn configureInferenceBudget(limit:u64)->Error {
 }
 fn configureWasmFeatures(relaxed_simd:bool,tail_calls:bool) {
  squid_direct_writer::setWasmFeatures(relaxed_simd,tail_calls);
+ refreshIdentity();
+}
+fn configureMemory64(enabled:bool) {
+ squid_direct_writer::setMemory64(enabled);
  refreshIdentity();
 }
 fn configureTestMode(enabled:bool) {

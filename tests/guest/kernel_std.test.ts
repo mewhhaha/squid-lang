@@ -4,9 +4,9 @@ Deno.test("std/kernel exposes represented Kernel handles, exact 16-bit lane pack
   await compileAndRun(
     `import * as kernel from "std/kernel"
 
-func prep (ctx: #[F32]) => #[ctx[0]]
-func run_a (ctx: #[F32]) -> (x: U32): U32 => x + F32.to_u32 ctx[0]
-func run_b (ctx: #[F32]) -> (x: U32): U32 => x * 2 + F32.to_u32 ctx[0]
+func prep (ctx: #[F32]) => if ctx.length > 0 then #[ctx[0]] else #[0.0]
+func run_a (ctx: #[F32]) -> (x: U32): U32 => if ctx.length > 0 then x + F32.to_u32 ctx[0] else x
+func run_b (ctx: #[F32]) -> (x: U32): U32 => if ctx.length > 0 then x * 2 + F32.to_u32 ctx[0] else x * 2
 
 #kernel const ka: Kernel [#[F32], U32, U32] = { prepare: prep, run: run_a }
 #kernel const kb: Kernel [#[F32], U32, U32] = { prepare: prep, run: run_b }
@@ -26,6 +26,8 @@ io check_pack_u32 (v: U32): U32 =>
     $Nothing => 0
 
 io check_pack_hash (pair: #[U32]): #[U32] =>
+  if pair.length < 2:
+    return #[0, 0]
   let h = $kernel.Hash64 { lo: pair[0], hi: pair[1] }
   let (w0, w1, w2, w3) = kernel.pack_hash h
   return case kernel.unpack_hash w0 w1 w2 w3 of

@@ -4,9 +4,9 @@ import * as buf from "./buf"
 io bench (inp: #[U32]): #[U32] =>
   let output = buf.new_buf ()
   output := buf.push_text self "Hello world "
-  let alen = inp[0]
+  let alen = inp.at 0
   for i in 0 .. alen:
-    let b = (inp[1 + (i >> 2)] >> ((i & 3) << 3)) & 255
+    let b = ((inp.at (1 + (i >> 2))) >> ((i & 3) << 3)) & 255
     output := buf.push_b self b
   output := buf.push_text self "!"
   return buf.finish_buf output

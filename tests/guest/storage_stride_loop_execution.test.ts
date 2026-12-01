@@ -8,6 +8,8 @@ const marking =
   for ever:
     if @u32.lt last cursor:
       break
+    if cursor >= rows.length:
+      @panic "out of bounds"
     rows[cursor] := 305419896
     cursor := @u32.add self stride
   return (rows, cursor)
@@ -20,6 +22,8 @@ const mark_logged = func (rows: own Array U32) -> (log: Array U32 -> U32 ! {Fore
   for ever:
     if @u32.lt last cursor:
       break
+    if cursor >= rows.length:
+      @panic "out of bounds"
     rows[cursor] := 305419896
     use _ <- log #[cursor]
     cursor := @u32.add self stride
@@ -29,6 +33,8 @@ const mark_odd_logged = func (rows: own Array U32) -> (log: Array U32 -> U32 ! {
   for ever:
     if @u32.lt last cursor:
       break
+    if cursor >= rows.length:
+      @panic "out of bounds"
     rows[cursor] := 305419896
     use _ <- log #[cursor]
     cursor := @u32.add self 2
@@ -49,16 +55,16 @@ io const same_start_and_stride = func (log: Array U32 -> U32 ! {Foreign}): U32 !
   use out <- mark_logged (@array.fill 96 9) log first 95 first
   return out
 io const local_run = func (bounds: Array U32) => return do:
-  let (target, _) = mark (@array.fill 96 9) bounds[0] bounds[1] bounds[2]
+  let (target, _) = mark (@array.fill 96 9) (bounds.at 0) (bounds.at 1) (bounds.at 2)
   return target
 io const local_cursor = func (bounds: Array U32): U32 => return do:
-  let (_, cursor) = mark (@array.fill 96 9) bounds[0] bounds[1] bounds[2]
+  let (_, cursor) = mark (@array.fill 96 9) (bounds.at 0) (bounds.at 1) (bounds.at 2)
   return cursor
 io const local_odd = func (bounds: Array U32) => return do:
-  let (target, _) = mark_odd (@array.fill 96 9) bounds[0] bounds[1] 2
+  let (target, _) = mark_odd (@array.fill 96 9) (bounds.at 0) (bounds.at 1) 2
   return target
 io const local_odd_cursor = func (bounds: Array U32): U32 => return do:
-  let (_, cursor) = mark_odd (@array.fill 96 9) bounds[0] bounds[1] 2
+  let (_, cursor) = mark_odd (@array.fill 96 9) (bounds.at 0) (bounds.at 1) 2
   return cursor
 io const local_same_start_and_stride = func (first: U32) => return do:
   let (target, _) = mark (@array.fill 96 9) first 95 first

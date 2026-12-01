@@ -196,8 +196,9 @@ fn emitCheckPackedHeaderMutable(g: Generator&, f: Fn&, container: Val) -> u32, u
     if !knownMutable(g, f, container) {
         lget(g, h_entry);
         op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
-        i32Const(g, squid_direct_runtime::static_pool_flag);
+        i32Const(g, squid_direct_runtime::mutable_flag);
         op(g, OP_i32_and);
+        op(g, OP_i32_eqz);
         trap(g, f);
     }
     let h_base = local32(g, f);
@@ -487,7 +488,7 @@ fn emitPackedCreateSub(g: Generator&, f: Fn&, cap_local: u32, has_cap: bool, ste
         return sub_slot, sub_gen;
     }
     lget(g, cap_local);
-    i32Const(g, 0x04000000);
+    i32Const(g, squid_direct_runtime::max_elements);
     op(g, OP_i32_gt_u);
     trap(g, f);
     if step != 0 {
@@ -501,10 +502,9 @@ fn emitPackedCreateSub(g: Generator&, f: Fn&, cap_local: u32, has_cap: bool, ste
     let nz = open(g, f, OP_if_);
     if f.inline_depth == 0 && f.loop_depth == 0 {
         lget(g, bytes);
-        callf(g, rt.stack);
         i32Const(g, 0);
-        lget(g, bytes);
-        callf(g, rt.open);
+        callf(g, rt.open_array);
+        op(g, OP_drop);
         lset(g, sub_gen);
         lset(g, sub_slot);
     } else {
@@ -513,10 +513,9 @@ fn emitPackedCreateSub(g: Generator&, f: Fn&, cap_local: u32, has_cap: bool, ste
         op(g, OP_i32_gt_u);
         let lg = open(g, f, OP_if_);
         lget(g, bytes);
-        callf(g, rt.stack);
         i32Const(g, 0);
-        lget(g, bytes);
-        callf(g, rt.open);
+        callf(g, rt.open_array);
+        op(g, OP_drop);
         lset(g, sub_gen);
         lset(g, sub_slot);
         popCheckedArraysAt(f, lg);
@@ -701,10 +700,8 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
                 op(g, OP_i32_ge_u);
             } else {
                 ltee(g, cap);
-                i32Const(g, squid_direct_runtime::flag_mask ^ squid_direct_runtime::heap_flag);
-                op(g, OP_i32_and);
-                i32Const(g, squid_direct_runtime::live_flag);
-                op(g, OP_i32_eq);
+                i32Const(g, 0);
+                op(g, OP_i32_lt_s);
                 lget(g, need);
                 lget(g, cap);
                 i32Const(g, squid_direct_runtime::capacity_mask);
@@ -1745,7 +1742,7 @@ recursive fn emitPackedPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u3
     let p_gen = local32(g, f);
     lget(g, p_h_base);
     lget(g, h_len);
-    i32Const(g, header_bytes | squid_direct_runtime::static_pool_flag);
+    i32Const(g, header_bytes | squid_direct_runtime::state_static);
     callf(g, rt.open_persistent);
     lset(g, p_gen);
     lset(g, p_slot);

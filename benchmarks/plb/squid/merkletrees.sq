@@ -12,7 +12,9 @@ func alloc_node (nodes: own #[MNode]) -> (freelist: own #[U32]) -> (flen: U32) -
   let nd = $MNode { hash: 0, val, l, r, flags }
   if flen > 0:
     let nflen = flen - 1
-    let idx = freelist[nflen]
+    let idx = freelist.at nflen
+    if idx >= nodes.length:
+      panic "freelist index out of bounds"
     nodes[idx] := nd
     return (idx, nodes, freelist, nflen)
   let idx = nodes.length
@@ -27,6 +29,8 @@ func make_tree (depth: U32) -> (nodes: own #[MNode]) -> (freelist: own #[U32]) -
   return alloc_node n2 fl2 fn2 0 l r 0
 
 func cal_hash (idx: U32) -> (nodes: own #[MNode]): #[MNode] =>
+  if idx >= nodes.length:
+    panic "node index out of bounds"
   let nd = nodes[idx]
   if (nd.flags & 1) != 0:
     return nodes
@@ -37,12 +41,14 @@ func cal_hash (idx: U32) -> (nodes: own #[MNode]): #[MNode] =>
     return nodes
   nodes := cal_hash nd.l self
   nodes := cal_hash nd.r self
-  let h = nodes[nd.l].hash + nodes[nd.r].hash
+  let h = (nodes.at nd.l).hash + (nodes.at nd.r).hash
+  if idx >= nodes.length:
+    panic "node index out of bounds"
   nodes[idx] := $MNode { hash: h, val: nd.val, l: nd.l, r: nd.r, flags: nd.flags | 1 }
   return nodes
 
 func check_tree (idx: U32) -> (nodes: #[MNode]): Bool =>
-  let nd = nodes[idx]
+  let nd = nodes.at idx
   if (nd.flags & 1) == 0:
     return false
   if (nd.flags & 2) != 0:
@@ -52,7 +58,7 @@ func check_tree (idx: U32) -> (nodes: #[MNode]): Bool =>
   return check_tree nd.l nodes and check_tree nd.r nodes
 
 func free_tree (idx: U32) -> (nodes: #[MNode]) -> (freelist: own #[U32]) -> (flen: U32): (#[U32], U32) =>
-  let nd = nodes[idx]
+  let nd = nodes.at idx
   if nd.l != NONE:
     let (fl1, fn1) = free_tree nd.l nodes freelist flen
     freelist := fl1
@@ -68,7 +74,7 @@ func free_tree (idx: U32) -> (nodes: #[MNode]) -> (freelist: own #[U32]) -> (fle
   return (freelist, flen + 1)
 
 io bench (inp: #[U32]): #[U32] =>
-  let n = inp[0]
+  let n = inp.at 0
   let max_depth = if n < MIN_DEPTH + 2 then MIN_DEPTH + 2 else n
   let init_cap = (1 << (max_depth + 2))
   let nodes: #[MNode] = Array.with_capacity init_cap
@@ -80,7 +86,7 @@ io bench (inp: #[U32]): #[U32] =>
   let (sroot, n0, fl0, fn0) = make_tree (max_depth + 1) nodes freelist flen
   nodes := cal_hash sroot n0
   let sok = check_tree sroot nodes
-  let shash = nodes[sroot].hash
+  let shash = (nodes.at sroot).hash
   let (fl1, fn1) = free_tree sroot nodes fl0 fn0
   freelist := fl1
   flen := fn1
@@ -106,7 +112,7 @@ io bench (inp: #[U32]): #[U32] =>
     for _ in 0 .. iters:
       let (t, na, fla, fna) = make_tree d nodes freelist flen
       nodes := cal_hash t na
-      sum := self + nodes[t].hash
+      sum := self + (nodes.at t).hash
       let (flb, fnb) = free_tree t nodes fla fna
       freelist := flb
       flen := fnb
@@ -123,6 +129,6 @@ io bench (inp: #[U32]): #[U32] =>
   output := buf.push_text self "long lived tree of depth "
   output := buf.push_u32 self max_depth
   output := buf.push_text self "\t root hash: "
-  output := buf.push_u32 self nodes[lroot].hash
+  output := buf.push_u32 self (nodes.at lroot).hash
   output := buf.push_text self (if lok then " check: true\n" else " check: false\n")
   return buf.finish_buf output

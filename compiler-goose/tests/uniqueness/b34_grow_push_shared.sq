@@ -6,7 +6,7 @@ const keep = func (values: Array U32) => return values[0]
 const run = func (n: U32) => return do:
   let grid: Array (Array U32) = #[]
   let row = #[1, 2]
-  @storage.push grid row
-  @storage.push grid #[3, 4]
+  grid := @storage.push self row
+  grid := @storage.push self #[3, 4]
   grid[1][0] := n
   break row[0]

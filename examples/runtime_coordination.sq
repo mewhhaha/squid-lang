@@ -65,7 +65,7 @@ func run_pipeline (seed: U32): U32 ! { runtime.Runtime } =>
   use tile_res <- kernel.run score_tile #[seed, seed + 1, seed + 2]
   let $Ok tile_scores = tile_res else:
     return 0
-  let tile_sum = tile_scores[0] + tile_scores[1] + tile_scores[2]
+  let tile_sum = tile_scores.at 0 + tile_scores.at 1 + tile_scores.at 2
 
   // B. Prepared-context kernel: prepare once, run a batch, release context.
   use prep_res <- kernel.prepare weighted_score #[2.0, 4.0]
@@ -79,7 +79,7 @@ func run_pipeline (seed: U32): U32 ! { runtime.Runtime } =>
   let $Ok scaled = scaled_res else:
     return 0
   use _ <- kernel.clear prepared
-  let scaled_sum = @f32.to_u32 (scaled[0] + scaled[1])
+  let scaled_sum = @f32.to_u32 (scaled.at 0 + scaled.at 1)
 
   // C. Non-blocking concurrent kernel jobs: submit two, await both.
   use j1_res <- kernel.submit score_tile #[10]
@@ -114,7 +114,7 @@ func run_pipeline (seed: U32): U32 ! { runtime.Runtime } =>
   let $LedgerReply { total: final_total, count: _ } = reply
   use _ <- process.close pid
 
-  return final_total + recorded_total + r1[0] + r2[0]
+  return final_total + recorded_total + r1.at 0 + r2.at 0
 
 // ── 4. Host entry point & zero-host pure-Squid mock ──────────────────────────
 
@@ -125,7 +125,7 @@ io main (host: #[U32] -> #[U32] ! { Foreign }): U32 ! { Foreign } => do runtime.
 
 // Pure-Squid unit test: mock `runtime.Runtime.call` directly with no host.
 func mock_stateless_host (req: #[U32]): #[U32] =>
-  let opcode = req[2]
+  let opcode = req.at 2
   if opcode == runtime.op_kernel_run:
     return #[runtime.magic, runtime.status_ok, 10, 20, 30]
   return #[runtime.magic, runtime.err_host]
@@ -134,7 +134,7 @@ io mocked (): U32 => do @effect.provider runtime.Runtime.call mock_stateless_hos
   use res <- kernel.run score_tile #[1, 2, 3]
   let $Ok out = res else:
     break 0
-  break out[0] + out[1] + out[2]
+  break out.at 0 + out.at 1 + out.at 2
 
 test "mocked runtime coordination requires no host":
   return mocked () == 60

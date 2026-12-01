@@ -572,10 +572,11 @@ io const answer = func () => return @u32.add (lists.read 40) ${offset}
       directory + "/lists.sq",
       `
 const frozen = @array.generate 513 (func index => return index)
-const first = func values => return values[0]
+const first = func values => return if @u32.lt 0 (@array.length values) then values[0] else 0
 const read = func (seed: U32) => return do:
   let values = #[seed, ...#[2, 3], 4]
-  values[1] := frozen[512]
+  if @u32.lt 1 (@array.length values):
+    values[1] := frozen[512]
   let array = #[value | value <- values, @u32.lt 0 value]
   break first array
 `,
@@ -640,7 +641,7 @@ func caller (n: U32): U32 =>
   let xs: #[U32] = #[n, n + 1]
   let alias = keep xs
   xs := self.push 9
-  return xs[0] + alias[0]
+  return xs[0] + alias.at 0
 func editable (x: U32): U32 =>
   if x == 999:
     panic "unreachable guard"

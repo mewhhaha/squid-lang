@@ -52,12 +52,16 @@ async function withModule(
 Deno.test("Tier 5A: branchless merge, memory.copy tails, k<dst_len hoisting, aliasing & OOB traps", async () => {
   const src =
     `func merge_range (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -> (hi: U32): #[U32] =>
+  if mid > src.length or hi > src.length or hi > dst.length or mid > hi:
+    return @panic "oob"
   let i = lo
   let j = mid
   let k = lo
   for ever:
     if i >= mid or j >= hi:
       break
+    if k >= dst.length:
+      return @panic "oob"
     if src[i] <= src[j]:
       dst[k] := src[i]
       i := self + 1
@@ -68,12 +72,16 @@ Deno.test("Tier 5A: branchless merge, memory.copy tails, k<dst_len hoisting, ali
   for ever:
     if i >= mid:
       break
+    if k >= dst.length:
+      return @panic "oob"
     dst[k] := src[i]
     i := self + 1
     k := self + 1
   for ever:
     if j >= hi:
       break
+    if k >= dst.length:
+      return @panic "oob"
     dst[k] := src[j]
     j := self + 1
     k := self + 1
@@ -98,6 +106,8 @@ func merge_pass (src: #[U32]) -> (dst: own #[U32]) -> (width: U32) -> (n: U32): 
 io sort_vec (n: U32): #[U32] =>
   let a = @array.fill n 0
   let b = @array.fill n 0
+  if a.length < n:
+    return a
   let s: U32 = 98765
   for i in 0 .. n:
     s := self * 1664525 + 1013904223
@@ -119,13 +129,17 @@ io sort_vec (n: U32): #[U32] =>
 // Self-overlapping copy-tail (dst == src, k = i + 1) must fall back from memory.copy!
 io aliased_copy_tail (n: U32): #[U32] =>
   let a = @array.fill n 0
+  if a.length < n:
+    return a
   for idx in 0 .. n:
     a[idx] := idx + 1
   let i: U32 = 0
   let k: U32 = 1
   let lim = if n > 0 then n - 1 else 0
+  if lim > a.length:
+    return a
   for ever:
-    if i >= lim:
+    if i >= lim or k >= a.length:
       break
     a[k] := a[i]
     i := self + 1
@@ -139,6 +153,8 @@ io merge_dst_oob (packed: U32): #[U32] =>
   let mid = (packed >> 16) & 255
   let hi = (packed >> 24) & 255
   let src = @array.fill n_src 0
+  if src.length < n_src:
+    return src
   for idx in 0 .. n_src:
     src[idx] := idx * 2 + 1
   let dst = @array.fill n_dst 0
@@ -207,6 +223,8 @@ io vec3_indirect_step (packed: U32): #[U32] =>
   let mode = (packed >> 16) & 255
   let pos: #[Maybe Pos] = @array.fill n $Nothing
   let vel: #[Maybe Vel] = @array.fill n $Nothing
+  if pos.length < n or vel.length < n:
+    return #[]
   let zero = U32.to_f32 (packed & 0)
   let inf = 1.0 / zero
   for i in 0 .. n:
@@ -217,6 +235,8 @@ io vec3_indirect_step (packed: U32): #[U32] =>
       pos[i] := $Some ($Pos { x: f, y: y0, z: f * 0.25 })
       vel[i] := $Some ($Vel { vx: 0.25, vy: vy0, vz: 0.125 })
   let ids = @array.fill n 0
+  if ids.length < n:
+    return #[]
   for i in 0 .. n:
     ids[i] := if mode == 2 and i == (n - 1) then n else (n - 1 - i)
   if mode == 1:
@@ -224,6 +244,8 @@ io vec3_indirect_step (packed: U32): #[U32] =>
     for _ in 0 .. steps:
       for k in 0 .. n:
         let id = ids[k]
+        if id >= pos.length or id >= vel.length:
+          return @panic "oob"
         if let $Some ($Pos { z, x, y }) = pos[id]:
           if let $Some ($Vel { vz, vx, vy }) = vel[id]:
             pos[id] := $Some ($Pos { z: z - vz, y: y - vy, x: x - vx })
@@ -232,25 +254,32 @@ io vec3_indirect_step (packed: U32): #[U32] =>
     for _ in 0 .. steps:
       for k in 0 .. n:
         let id = ids[k]
+        if id >= pos.length or id >= vel.length:
+          return @panic "oob"
         if let $Some ($Pos { x, y, z }) = pos[id]:
           if let $Some ($Vel { vx, vy, vz }) = vel[id]:
             pos[id] := $Some ($Pos { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
+  if pos.length < n:
+    return out
   for i in 0 .. n:
     let base = i * 4
-    case pos[i] of
-      $Some ($Pos { x, y, z }) =>
-        out[base] := 1
-        out[base + 1] := f32_bits x
-        out[base + 2] := f32_bits y
-        out[base + 3] := f32_bits z
-      $Nothing =>
-        out[base] := 0
+    if base < out.length and 4 <= out.length - base:
+      case pos[i] of
+        $Some ($Pos { x, y, z }) =>
+          out[base] := 1
+          out[base + 1] := f32_bits x
+          out[base + 2] := f32_bits y
+          out[base + 3] := f32_bits z
+        $Nothing =>
+          out[base] := 0
   return out
 
 // Self-aliased pos == vel (doubling every lane)
 io vec3_self_alias (n: U32): #[U32] =>
   let pos: #[Maybe Pos] = @array.fill n $Nothing
+  if pos.length < n:
+    return #[]
   for i in 0 .. n:
     let f = U32.to_f32 (i + 1)
     pos[i] := $Some ($Pos { x: f, y: f * 2.0, z: f * 3.0 })
@@ -260,6 +289,8 @@ io vec3_self_alias (n: U32): #[U32] =>
         if let $Some ($Pos { x: vx, y: vy, z: vz }) = pos[i]:
           pos[i] := $Some ($Pos { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill n 0
+  if out.length < n:
+    return out
   for i in 0 .. n:
     case pos[i] of
       $Some ($Pos { x, y, z }) =>
@@ -331,9 +362,11 @@ Deno.test("Tier 5C: 2-row x 16-col matmul across even/odd rows, tails, NaNs, ove
   let rows = packed & 255
   let inner = (packed >> 8) & 255
   let cols = (packed >> 16) & 255
-  let a = @array.fill (rows * inner) 0.0
-  let b = @array.fill (inner * cols) 0.0
-  let c = @array.fill (rows * cols) 0.5
+  if rows > 64 or inner > 64 or cols > 64:
+    return #[]
+  let a = @array.fill 4096 0.0
+  let b = @array.fill 4096 0.0
+  let c = @array.fill 4096 0.5
   let s: U32 = 54321
   for i in 0 .. (rows * inner):
     s := self * 1664525 + 1013904223
@@ -350,13 +383,19 @@ Deno.test("Tier 5C: 2-row x 16-col matmul across even/odd rows, tails, NaNs, ove
       for col in 0 .. cols:
         let dst = row_off_c + col
         c[dst] := c[dst] + aik * b[k_off + col]
-  return c
+  let out = @array.fill (rows * cols) 0.0
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := c[i]
+  return out
 
 // NaN canonicalization in BOTH row 0 and row 1 (SIMD tile col=5 AND scalar tail col=17)
 io matmul_nan_2row (m: U32): #[F32] =>
+  if m > 32:
+    return #[]
   let a = @array.fill 6 1.0
-  let b = @array.fill (2 * m) 1.0
-  let c = @array.fill (3 * m) 0.0
+  let b = @array.fill 64 1.0
+  let c = @array.fill 96 0.0
   let zero = U32.to_f32 (m & 0)
   let inf = 1.0 / zero
   a[0] := inf
@@ -375,13 +414,19 @@ io matmul_nan_2row (m: U32): #[F32] =>
       for col in 0 .. m:
         let dst = row_off_c + col
         c[dst] := c[dst] + aik * b[k_off + col]
-  return c
+  let out = @array.fill (3 * m) 0.0
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := c[i]
+  return out
 
 // Overlapping c_stride < cols MUST fall back to sequential row order!
 io matmul_overlap_c (m: U32): #[F32] =>
+  if m > 32:
+    return #[]
   let a = @array.fill 4 1.0
-  let b = @array.fill (2 * m) 1.0
-  let c = @array.fill (m + 8) 0.0
+  let b = @array.fill 64 1.0
+  let c = @array.fill 40 0.0
   let c_stride: U32 = 4
   for row in 0 .. 2:
     let row_off_a = row * 2
@@ -392,7 +437,11 @@ io matmul_overlap_c (m: U32): #[F32] =>
       for col in 0 .. m:
         let dst = row_off_c + col
         c[dst] := c[dst] + aik * b[k_off + col]
-  return c
+  let out = @array.fill (m + 8) 0.0
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := c[i]
+  return out
 
 // OOB row access must fall back and trap!
 io matmul_oob (m: U32): F32 =>
@@ -402,13 +451,17 @@ io matmul_oob (m: U32): F32 =>
   for row in 0 .. 2:
     let row_off_a = row * 2
     let row_off_c = row * m
+    if row_off_a > a.length or 2 > a.length - row_off_a or row_off_c > c.length or m > c.length - row_off_c:
+      return @panic "oob"
     for k in 0 .. 2:
       let aik = a[row_off_a + k]
       let k_off = k * m
+      if k_off > b.length or m > b.length - k_off:
+        return @panic "oob"
       for col in 0 .. m:
         let dst = row_off_c + col
         c[dst] := c[dst] + aik * b[k_off + col]
-  return c[0]
+  return c.at 0
 `;
   await withModule("squid-tier5c-", src, (guest, bytes) => {
     ok(bytes.includes(0xfd), "Expected v128 SIMD ops in Tier 5C");
@@ -488,16 +541,21 @@ Deno.test("Tier 5D: 16-wide SIMD masked Bool and unmasked U32 reductions with ed
   let len = (packed >> 16) & 255
   let mode = (packed >> 24) & 255
   let flags = @array.fill len false
+  if flags.length < len:
+    return #[]
   for i in 0 .. len:
     flags[i] := if mode == 0 then false
       else if mode == 1 then true
       else ((i % 3) == 0 or (i % 5) == 0)
   let count: U32 = 0
   let sum: U32 = 0
-  for i in start .. end:
-    if flags[i]:
-      count := self + 1
-      sum := self + i
+  if start < end:
+    if end > flags.length:
+      return @panic "oob"
+    for i in start .. end:
+      if flags[i]:
+        count := self + 1
+        sum := self + i
   return #[count, sum]
 
 io unmasked_reduce (packed: U32): #[U32] =>
@@ -505,14 +563,19 @@ io unmasked_reduce (packed: U32): #[U32] =>
   let end = (packed >> 8) & 255
   let len = (packed >> 16) & 255
   let arr = @array.fill len 0
+  if arr.length < len:
+    return #[]
   for i in 0 .. len:
     arr[i] := (i * 17 + 3) ^ (i << 5)
   let sum: U32 = 0
   let xr: U32 = 0
-  for i in start .. end:
-    sum := self + arr[i]
-  for i in start .. end:
-    xr := self ^ arr[i]
+  if start < end:
+    if end > arr.length:
+      return @panic "oob"
+    for i in start .. end:
+      sum := self + arr[i]
+    for i in start .. end:
+      xr := self ^ arr[i]
   return #[sum, xr]
 `;
   await withModule("squid-tier5d-", src, (guest, bytes) => {

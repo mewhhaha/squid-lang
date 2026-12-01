@@ -92,15 +92,16 @@ func move () =>
   let $Column velocities = stored_velocities
   let $Time { seconds } = time
   let next = positions.copy
-  for index in 0..positions.length:
-    next[index] := move_position positions[index] velocities[index] seconds
+  if next.length >= positions.length and velocities.length >= positions.length:
+    for index in 0..positions.length:
+      next[index] := move_position positions[index] velocities[index] seconds
   return use set ($Column next)
 
 func add_ghost () =>
   use stored <- get_column ($Ghost { remaining: 1.0 })
   let $Column ghosts = stored
   let next = ghosts.copy
-  for index in 0..ghosts.length:
+  for index in 0..next.length:
     next[index] := $Some ($Ghost { remaining: 1.0 })
   return use set ($Column next)
 

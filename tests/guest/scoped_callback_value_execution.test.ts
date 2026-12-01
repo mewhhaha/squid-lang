@@ -6,7 +6,7 @@ const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
 const factory = `
 const encode = func (value: F32) => return #[value]
-const decode = func (values: Array F32) => return values[0]
+const decode = func (values: Array F32) => return if 0 < values.length then values[0] else 0.0
 const identity = func (value: U32) => return value
 const wrap = func (value: U32) => return {value}
 const metadata = func (key: U32) => return {key, version: 1, encode, decode, identity, wrap}
@@ -16,11 +16,11 @@ import * as factory from "./forward"
 io const run = func (count: U32): Array F32 => return do:
   let codec = factory.metadata 23
   let output: Array F32 = #[]
-  @storage.push output (U32.to_f32 codec.key)
-  @storage.push output (U32.to_f32 codec.version)
+  output := @storage.push self (U32.to_f32 codec.key)
+  output := @storage.push self (U32.to_f32 codec.version)
   for index in 0 .. count:
     let value = U32.to_f32 (codec.wrap (codec.identity index)).value
-    @storage.push output (codec.decode (codec.encode value))
+    output := @storage.push self (codec.decode (codec.encode value))
   return output
 `;
 

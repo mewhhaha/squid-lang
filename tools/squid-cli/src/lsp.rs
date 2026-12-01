@@ -20,7 +20,7 @@ const KEYWORDS: &[&str] = &[
     "func", "const", "let", "io", "type", "is", "data", "effect", "contract", "opaque", "import",
     "from", "as", "private", "own", "return", "if", "then", "else", "case", "of", "for", "in",
     "ever", "break", "continue", "use", "handler", "true", "false", "and", "or", "not", "self",
-    "where", "implement", "do", "fork", "freeze", "layer", "spark", "test",
+    "where", "implement", "do", "fork", "region", "freeze", "layer", "spark", "par_spark", "par_reduce", "test",
 ];
 
 const BUILTIN_TYPES: &[&str] = &[
@@ -2431,6 +2431,7 @@ fn is_spec_keyword_at_position(tokens: &[crate::lint::Tok], word_start: usize, w
                     Some("=" | ":=")
                 )
         }
+        "region" => next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ":"),
         "freeze" => {
             prev.is_none_or(|p| !matches!(p.text.as_str(), "let" | "const" | "func" | "io" | "type"))
                 && next.is_some_and(|n| {
@@ -3162,11 +3163,12 @@ fn is_type_position(source: &str, prefix_start: usize) -> bool {
     }
     if let Some(stripped) = before.strip_suffix(':') {
         let head = stripped.trim_start();
-        // Exclude statement suite openers `if cond:`, `else:`, `for ...:`, `do:`, `fork ...:`
+        // Exclude statement suite openers `if cond:`, `else:`, `for ...:`, `do:`, `region:`, `fork ...:`
         if head.starts_with("if ")
             || head == "else"
             || head.starts_with("for ")
             || head == "do"
+            || head == "region"
             || head.starts_with("fork ")
         {
             return false;
@@ -6259,6 +6261,8 @@ fn is_valid_squid_ident(name: &str) -> bool {
             | "of"
             | "return"
             | "spark"
+            | "par_spark"
+            | "par_reduce"
             | "true"
             | "then"
             | "type"

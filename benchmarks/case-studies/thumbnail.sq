@@ -7,6 +7,8 @@ const pair_pixels: simd.U8x16 = (0x0d0c080706020100u64, 0x101010101010100eu64)
 const quad_pixels: simd.U8x16 = (0x10100e0d0c020100u64, 0x1010101010101010u64)
 
 func read_word (input: #[U8]) -> (at: U32): U32 =>
+  if at >= input.length or 4 > input.length - at:
+    return panic "short header"
   return input[at].to_u32 | (input[at + 1].to_u32 << 8) | (input[at + 2].to_u32 << 16) | (input[at + 3].to_u32 << 24)
 
 // Crop incomplete edge cells. Resize in the reference's RGB8 pass order.
@@ -20,6 +22,8 @@ func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32
   let rounding = simd.i16_splat half
   let zero: U8 = 0
   let vertical: #[U8] = @array.fill crop zero
+  if crop > vertical.length:
+    return panic "vertical buffer length"
   for y in 0 .. down:
     let start = 8 + y * factor * stride
     for block in 0 .. blocks:
@@ -38,10 +42,12 @@ func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32
           high := simd.i16_add self (simd.i16_extend_high_u lanes)
         let lanes = simd.u8_narrow (simd.i16_shr_u shift low) (simd.i16_shr_u shift high)
         vertical := simd.store_u8x16 pos lanes self
+    if crop > vertical.length:
+      return panic "vertical buffer length"
     for pos in blocks * 16 .. crop:
       let sum = half
       for row in 0 .. factor:
-        sum := self + input[start + row * stride + pos].to_u32
+        sum := self + (input.at (start + row * stride + pos)).to_u32
       vertical[pos] := (sum >> shift).to_u8
     let row_start = offset + y * across * 3
     let grouped: U32 = 0
@@ -87,10 +93,14 @@ func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32
       let blue = half
       for col in 0 .. factor:
         let at = begin + col * 3
+        if at >= vertical.length or 3 > vertical.length - at:
+          return panic "vertical pixel out of bounds"
         red := self + vertical[at].to_u32
         green := self + vertical[at + 1].to_u32
         blue := self + vertical[at + 2].to_u32
       let pixel = row_start + x * 3
+      if pixel >= result.length or 3 > result.length - pixel:
+        return panic "result pixel out of bounds"
       result[pixel] := (red >> shift).to_u8
       result[pixel + 1] := (green >> shift).to_u8
       result[pixel + 2] := (blue >> shift).to_u8

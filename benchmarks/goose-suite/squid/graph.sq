@@ -1,21 +1,15 @@
 // Build CSR adjacency in generation order, then run four breadth-first searches.
 import * as rng from "./rng"
 import * as bytes from "std/bytes"
+import * as ring from "std/ring"
 
 const BENCH_N: U32 = 1000000 // BENCH_N
 const DEG: U32 = 8
 const SOURCES: U32 = 4
 
-func capacity_shift (n: U32): U32 =>
-  let shift: U32 = 0
-  let remaining = n - 1
-  for ever:
-    if remaining == 0:
-      return shift
-    remaining := self >> 1
-    shift := self + 1
-
 private func build_csr (vertex_capacity: U32): (#[U32], #[U32]) =>
+  if vertex_capacity < BENCH_N or vertex_capacity == 0xffffffff:
+    @panic "invalid vertex capacity"
   let ne = BENCH_N * DEG
   let start = @array.fill (vertex_capacity + 1) 0
   let r: U64 = 12345u64
@@ -39,6 +33,8 @@ private func build_csr (vertex_capacity: U32): (#[U32], #[U32]) =>
     r := rng.xs_next self
     let s = (r % n64).to_u32
     let pos = start[s + 1]
+    if pos >= edges.length:
+      @panic "csr cursor out of bounds"
     edges[pos] := ((r >> 24u64) % n64).to_u32
     start[s + 1] := pos + 1
 
@@ -46,8 +42,10 @@ private func build_csr (vertex_capacity: U32): (#[U32], #[U32]) =>
 
 io bench (): #[U32] =>
   // Every stored vertex is below BENCH_N. Pad the vertex-indexed arrays
-  // so their bounds follow directly from the mask.
-  let vertex_capacity: U32 = 1 << (capacity_shift BENCH_N)
+  // so their bounds follow directly from the power-of-two mask.
+  let vertex_capacity = ring.cap (ring.pow2 BENCH_N)
+  if vertex_capacity == 0:
+    @panic "invalid vertex capacity"
   let vertex_mask = vertex_capacity - 1
   let (starts, edges) = build_csr vertex_capacity
   let seen = @array.fill vertex_capacity 0u8
@@ -55,6 +53,8 @@ io bench (): #[U32] =>
   // Each half is a bitset for one BFS level. Reading its set bits in
   // order keeps CSR rows in memory order even when discovery was random.
   let frontier = @array.fill (2 * nwords) 0
+  if starts.length <= vertex_capacity or nwords << 5 != vertex_capacity:
+    @panic "invalid csr layout"
   let total: I64 = 0
   let seed: U64 = 999
   for pass in 0 .. SOURCES:
@@ -63,7 +63,10 @@ io bench (): #[U32] =>
     let src = rng.xs_mod seed BENCH_N
     seen[src & vertex_mask] := stamp
     let base: U32 = 0
-    frontier[src >> 5] := 1 << (src & 31)
+    let src_word = src >> 5
+    if src_word >= frontier.length:
+      @panic "source frontier out of bounds"
+    frontier[src_word] := 1 << (src & 31)
     let count: U32 = 1
     let depth: I64 = 0
     for ever:
@@ -71,9 +74,13 @@ io bench (): #[U32] =>
         break
       total := self + depth * count.to_i64
       let next_base = base ^ nwords
+      if base > frontier.length or nwords > frontier.length - base:
+        @panic "frontier span out of bounds"
+      if next_base > frontier.length or nwords > frontier.length - next_base:
+        @panic "next frontier span out of bounds"
       let next_count: U32 = 0
       for word in 0 .. nwords:
-        let slot = base | word
+        let slot = base + word
         let bits = frontier[slot]
         if bits != 0:
           frontier[slot] := 0
@@ -85,11 +92,13 @@ io bench (): #[U32] =>
             let vertex = u & vertex_mask
             let lo = starts[vertex]
             let hi = starts[vertex + 1]
+            if hi > edges.length:
+              @panic "csr edge span out of bounds"
             for k in lo .. hi:
               let w = edges[k] & vertex_mask
               if seen[w] != stamp:
                 seen[w] := stamp
-                frontier[next_base | (w >> 5)] := self | (1 << (w & 31))
+                frontier[next_base + (w >> 5)] := self | (1 << (w & 31))
                 next_count := self + 1
       depth := self + 1i64
       base := next_base

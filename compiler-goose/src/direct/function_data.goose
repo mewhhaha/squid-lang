@@ -384,7 +384,9 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     var container_core_ty = selectors[at].source_type;
     if at == 0 { container_core_ty = m.typeOf(info.root); }
-    let address, error = elementAddress(g, f, container, index, id, container_core_ty, true);
+    let index_length = squid_check_storage_types::indexLength(m.types, m.typeOf(selectors[at].index));
+    let proven = index_length.present && sameSizedLength(m, coreSizedLength(m, container_core_ty), index_length.value);
+    let address, error = elementAddress(g, f, container, index, id, container_core_ty, true, proven);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     checkMutableOwner(g, f, container);
     var ty, error = elementOf(g, f, container.ty, id);
@@ -486,7 +488,7 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     let rhs_safe = tagOf(g, container.ty) == squid_direct_types::Tag.array &&
         (coreSizedLength(m, container_core_ty) != 0 || noStorageResize(g, m, info.value, rhs_budget));
     if !rhs_safe {
-        let recomputed, error = elementAddress(g, f, container, index, id, container_core_ty);
+        let recomputed, error = elementAddress(g, f, container, index, id, container_core_ty, false, proven);
         if error != squid_direct_types::Error.none { return neverVal(), error; }
         target = recomputed;
     }

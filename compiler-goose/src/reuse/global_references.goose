@@ -38,7 +38,7 @@ fn processNode<C>(self_:Walker<C>&,id:Id)->Error {
  match n.tag {
   squid_parse_ast::tag_name=>{{ let propagated_error = self_.note(Kind.name,n.a,0,id); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_lambda=>{{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }let parameter=self_.tree.parameter(n.a);if !parameter.is_unit&&parameter.name!=0 {{ let propagated_error = self_.push(Event.bind {parameter.name, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
-  squid_parse_ast::tag_block=>{{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.children(id); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.c); if propagated_error != squid_error::Error.none { return propagated_error; } }},
+  squid_parse_ast::tag_block,squid_parse_ast::tag_region_expr=>{{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.children(id); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.c); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_let_stmt=>{let binding=self_.tree.binding(id);{ let propagated_error = self_.push(Event.pattern_bind {binding.pattern, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(binding.fallback); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.push(Event.pattern_read {binding.pattern, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(binding.value); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_use_stmt,squid_parse_ast::tag_iterator_bind=>{if n.a!=0 {{ let propagated_error = self_.push(Event.bind {n.a, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }}{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_field_access=>{
@@ -97,6 +97,8 @@ fn processNode<C>(self_:Walker<C>&,id:Id)->Error {
    { let propagated_error = self_.push(Event.pattern_read {n.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
    { let propagated_error = self_.visit(self_.tree.spark_end(id)); if propagated_error != squid_error::Error.none { return propagated_error; } }
    { let propagated_error = self_.visit(self_.tree.spark_source(id)); if propagated_error != squid_error::Error.none { return propagated_error; } }
+   { let propagated_error = self_.visit(self_.tree.spark_combine(id)); if propagated_error != squid_error::Error.none { return propagated_error; } }
+   { let propagated_error = self_.visit(self_.tree.spark_init(id)); if propagated_error != squid_error::Error.none { return propagated_error; } }
   },
   _=>{},
  }

@@ -709,6 +709,23 @@ values. Fixed-length arrays use `#[N; T]` (or `#[n; T]` to tie equal lengths
 across parameters), read-only borrowed slices use `&[T]` (`View T`), and frozen
 shared handles use `*T` (via `freeze value`).
 
+Use `#[?n; T]` in a function signature to accept either a dynamic array or a
+fixed-length array while preserving the caller's length information. For
+example, `std/sort.sort` takes `own #[?n; a]` and returns `#[?n; a]`. Sorting
+`#[10; U32]` returns `#[10; U32]`, and sorting `#[U32]` returns `#[U32]`.
+The function can update elements of its owned input. Changing the length
+requires a dynamic array. Multiple dynamic arguments with the same `?n`
+have the same type-level length information and may have different runtime
+lengths. Use `#[n; T]` when you need proof of equal lengths.
+
+An explicit fixed-length result type also works with `std/array.generate`
+when the count is an integer literal. The compiler checks that the count
+matches the annotation.
+
+```squid
+let squares: #[4; U32] = array.generate 4 (func i => i * i)
+```
+
 Packed arrays (`%[T]` / `Packed T`) cannot be randomly indexed (`p[i]`),
 sliced (`&p[start..end]`), or linked (`^p[i]`), which allows the direct Wasm
 backend to pick dense sequential layouts automatically:
@@ -1166,7 +1183,7 @@ type comes from the record it is called with:
 ```squid
 func count (own access) => return do:
   access.log[0] := access.log[0] + 1
-  @storage.push access.log 7
+  access.log := @storage.push self 7
   break access
 ```
 
@@ -1180,7 +1197,10 @@ field of such a value is called like any function value: the call only
 borrows its arguments. What it returns is not known either, so a name
 bound to it borrows the arguments unless its type is written (`let
 context: EventContext = stages.route access event`). A call that stands
-as a statement gives back what it was lent when the statement ends.
+as a statement must produce `Unit` and gives back what it was lent when
+the statement ends. Bind or return a collection update to retain its
+result, for example `items := @storage.push self value`. The update reuses
+the owned buffer and can grow it when needed.
 
 Because `own` before a name marks what follows it, `own` itself names
 nothing: a local, a parameter or a constant called `own` is
@@ -2176,9 +2196,9 @@ alternatives, and removes parentheses that do not affect expression grouping.
 `--check` checks without writing. The formatter verifies that the parsed
 structure is unchanged before writing.
 
-## Sparks, kernels and isolated processes
+## Sparks, parallel comprehensions, regions, kernels and isolated processes
 
-Squid provides three orthogonal, compiler-verified concurrency primitives:
+Squid provides composable, compiler-verified concurrency and deterministic memory primitives:
 
 1. **`spark #[expr | pat <- source]`** — synchronous, pure (`! {}`), ordered
    data-parallel map over a single unguarded irrefutable array or `U32` range
@@ -2186,12 +2206,30 @@ Squid provides three orthogonal, compiler-verified concurrency primitives:
    generator source, and module globals, auto-vectorizing eligible scalar
    kernels to 4-wide Wasm SIMD (`v128`) and compiling non-numeric pure maps to
    a preallocated direct loop.
-2. **`#kernel`** — pure, compiler-verified multi-core batch kernels
+2. **`par_spark #[expr | pat <- source]` & `par_reduce init combine #[expr | pat <- source]`** —
+   deterministic shared-memory parallel map and map-reduce. Captures must be
+   immutable (`*T`, `&[T]`, or scalars; mutable owners are rejected statically
+   with `parallel_mutable_capture`). Native AOT hosts (`squid run --aot`) run
+   chunks across an OS thread pool (`SQUID_THREADS=N`) and combine `par_reduce`
+   partials in fixed deterministic order, keeping even `F32`/`F64` reductions
+   bit-exact across thread counts.
+3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary
+   arrays created inside `region:` rewind automatically on exit (while an owned
+   returned array is promoted/detached cleanly), and escaping views, references,
+   closures, or frozen handles are statically rejected.
+4. **Zero-copy host views (`&[T]`) & stdlib scaling structures** — `io` entries
+   can accept read-only `&[U8]`..`&[F64]` views (or `(meta, &[T])`) mapped
+   directly from host memory (`squid:host_ro`, memory 1) without packet copies.
+   Use `std/iter` push `Stream`s, `std/ring` (`Pow2`, `Ring a`), `std/pool`
+   (`Pool a`, `Handle a`), and `@[inline]`/`@[cold]` for zero-allocation hot
+   loops; compile with `--opt=peak` for `wtime-aot` C-backend optimization or
+   `--memory64` for 64-bit Wasm linear memory addressing.
+5. **`#kernel`** — pure, compiler-verified multi-core batch kernels
    (stateless `#kernel func name (x: Item): Out => ...` or prepared-context
    `#kernel const name: Kernel [WireCtx, Item, Out] = { prepare: p, run: r }`),
    binding an opaque entry-module `Kernel [Ctx, Item, Out]` handle and emitting
    schema-validated `squid:kernels` metadata for warm host `KernelPool`s.
-3. **`#process`** — isolated stateful sequential actors
+6. **`#process`** — isolated stateful sequential actors
    (`#process const name: Process [Config, Cmd, Reply] = { init: i, step: s }` where
    `step` takes `own State`), emitting `squid:processes` metadata for
    deterministic host schedulers (`Processes`).

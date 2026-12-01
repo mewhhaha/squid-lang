@@ -114,7 +114,8 @@ struct CheckedRange {
     end_local: u32 = 0xffffffff,
     is_view: bool = false,
     trusted_view: bool = false,
-    view_start: u32 = 0
+    view_start: u32 = 0,
+    host_ro_mem: u8 = 0
 }
 struct ComptimeFrame {
     binder: u32 = 0,
@@ -293,6 +294,11 @@ struct Fn {
     checked_grows_len: i64 = 0,
     checked_views: CheckedView[8] = [CheckedView {}; 8],
     checked_views_len: i64 = 0,
+    // Statically known backing memory of Tag.view locals (by word-0 slot local):
+    // 0 = guest memory 0, 1 = host read-only memory 1, 2 = dynamic (check slot == host_ro_view_slot).
+    view_mem_locals: u32[32] = [0; 32],
+    view_mem_kinds: u8[32] = [0; 32],
+    view_mem_len: i64 = 0,
     checked_elems: CheckedElem[8] = [CheckedElem {}; 8],
     checked_elems_len: i64 = 0,
     checked_field_vals: CheckedFieldVal[16] = [CheckedFieldVal {}; 16],
@@ -399,8 +405,11 @@ struct Fn {
     inlined_body_binding: u32 = 0,
     // Non-zero while emitting an inlined lambda/const body root in `f.unit`.
     inlined_body_root: u32 = 0,
-    known_closures: KnownClosure[16] = [KnownClosure {}; 16],
+    known_closures: KnownClosure[32] = [KnownClosure {}; 32],
     known_closures_len: i64 = 0,
+    // Active targets currently being inlined by `inlineSmall` (cycle guard for `@[inline]`).
+    inlining_targets: BindingRef[12] = [BindingRef { 0, 0 }; 12],
+    inlining_targets_len: i64 = 0,
     // Prevents recursive loop-specialization cloning.
     in_specialized_loop: bool = false,
     spec_loop_depth: u32 = 0,
@@ -661,8 +670,12 @@ fn findCheckedAffine(f: const Fn&, base: u32, end_local: u32, c: u32, bound: u32
     while i > 0 {
         i -= 1;
         let e = f.checked_affines[i];
-        if e.base == base && e.end_local == end_local && c <= e.c &&
-            (e.bound == bound || findCheckedLe(f, e.bound, bound) >= 0) {
+        if e.base != base { continue; }
+        if e.bound != bound && findCheckedLe(f, e.bound, bound) < 0 && findCheckedBound(f, e.bound, bound) < 0 { continue; }
+        if (e.end_local == end_local || findCheckedLe(f, end_local, e.end_local) >= 0 || findCheckedBound(f, end_local, e.end_local) >= 0) && c <= e.c {
+            return i;
+        }
+        if c == 1 && e.c == 0 && findCheckedSub1(f, end_local, e.end_local) >= 0 && findCheckedBound(f, end_local, e.end_local) >= 0 {
             return i;
         }
     }
@@ -961,7 +974,7 @@ fn findKnownClosure(f: const Fn&, fn_local: u32, env_local: u32) -> i64 {
     return -1;
 }
 fn recordKnownClosure(f: Fn&, kc: KnownClosure) {
-    if f.known_closures_len >= 16 { return; }
+    if f.known_closures_len >= 32 { return; }
     f.known_closures[f.known_closures_len] = kc;
     f.known_closures_len += 1;
 }
@@ -1042,6 +1055,60 @@ fn recordCheckedGrow(f: Fn&, slot: u32, generation: u32, entry: u32) {
     if f.checked_grows_len >= 8 { return; }
     f.checked_grows[f.checked_grows_len] = CheckedGrow { slot: slot, generation: generation, entry: entry, depth: f.depth };
     f.checked_grows_len += 1;
+}
+// Sentinel owner slot for read-only host-backed views (`squid:host_ro`, memory 1).
+let host_ro_view_slot: u32 = 0xffffff01;
+
+fn recordViewMem(f: Fn&, slot_loc: u32, kind: u8) {
+    for i in 0..f.view_mem_len {
+        if f.view_mem_locals[i] == slot_loc {
+            f.view_mem_kinds[i] = kind;
+            return;
+        }
+    }
+    if f.view_mem_len >= 32 { return; }
+    f.view_mem_locals[f.view_mem_len] = slot_loc;
+    f.view_mem_kinds[f.view_mem_len] = kind;
+    f.view_mem_len += 1;
+}
+fn mergeViewMem(f: Fn&, slot_loc: u32, kind: u8) {
+    for i in 0..f.view_mem_len {
+        if f.view_mem_locals[i] == slot_loc {
+            if f.view_mem_kinds[i] != kind { f.view_mem_kinds[i] = 2; }
+            return;
+        }
+    }
+    recordViewMem(f, slot_loc, kind);
+}
+// Returns 0 = guest memory 0, 1 = host read-only memory 1, 2 = dynamic.
+fn viewMemKind(g: const Generator&, f: const Fn&, container: Val) -> u8 {
+    if !g.module.has_host_ro || tagOf(g, container.ty) != squid_direct_types::Tag.view { return 0; }
+    let slot_loc = w(g, container, 0);
+    for i in 0..f.view_mem_len {
+        if f.view_mem_locals[i] == slot_loc { return f.view_mem_kinds[i]; }
+    }
+    return 2;
+}
+fn emitMemArg(g: Generator&, align: u32, offset: u32, mem_idx: u32 = 0) {
+    if mem_idx == 0 {
+        uleb(g, align);
+        uleb(g, offset);
+    } else {
+        uleb(g, align | 64);
+        uleb(g, mem_idx);
+        uleb(g, offset);
+    }
+}
+fn memoryCopyMemOp(g: Generator&, dst_mem: u32, src_mem: u32) {
+    op(g, OP_prefix_fc);
+    uleb(g, 10);
+    uleb(g, dst_mem);
+    uleb(g, src_mem);
+}
+fn simdMemOpMem(g: Generator&, sub: u32, align: u32, offset: u32, mem_idx: u32 = 0) {
+    op(g, OP_prefix_fd);
+    uleb(g, sub);
+    emitMemArg(g, align, offset, mem_idx);
 }
 fn findCheckedView(f: const Fn&, slot: u32, generation: u32, start: u32, length: u32) -> i64 {
     var i = f.checked_views_len;

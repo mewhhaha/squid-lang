@@ -1,0 +1,163 @@
+// Idiomatic deterministic multi-core macro benchmarks using `par_spark` and `par_reduce`
+// over frozen `*T` collections and zero-copy `&[U8]` host views (`squid:host_ro`).
+// Produces bit-exact identical checksums across 1, 2, 4, and 8 worker threads.
+
+// 1. Mandelbrot (N x N, 50 iterations per pixel, packed 8 pixels per byte).
+func mandelbrot_byte (size: U32) -> (idx: U32): U8 =>
+  let row_bytes = (size + 7) / 8
+  let y = idx / row_bytes
+  let bx = idx % row_bytes
+  let x0 = bx * 8
+  let inv = 2.0f64 / size.to_f64
+  let ci = y.to_f64 * inv - 1.0f64
+  let bits: U32 = 0
+  for bit in 0 .. 8:
+    let x = x0 + bit
+    if x < size:
+      let cr = x.to_f64 * inv - 1.5f64
+      let zr: F64 = 0.0f64
+      let zi: F64 = 0.0f64
+      let inside: U32 = 1
+      for _ in 0 .. 50:
+        let tr = zr * zr - zi * zi + cr
+        let ti = 2.0f64 * zr * zi + ci
+        zr := tr
+        zi := ti
+        if zr * zr + zi * zi > 4.0f64:
+          inside := 0
+          break
+      bits := (self << 1) | inside
+    else:
+      bits := self << 1
+  return bits.to_u8
+
+io mandelbrot_par (size: U32): U64 =>
+  let row_bytes = (size + 7) / 8
+  let total = size * row_bytes
+  let out = par_spark #[mandelbrot_byte size idx | idx <- 0 .. total]
+  let acc: U64 = 0u64
+  for i in 0 .. out.length:
+    acc := self * 131u64 + out[i].to_u64
+  return acc
+
+// 2. ECS force + symplectic Euler integration over frozen `*#[Body]` (unboxed data records).
+type Body is data = $Body { x: F32, y: F32, z: F32, vx: F32, vy: F32, vz: F32, mass: F32 }
+
+func make_body (i: U32): Body =>
+  let f = (i % 1024).to_f32 * 0.01
+  return $Body {
+    x: f, y: f * 0.5 - 2.0, z: f * 0.25,
+    vx: 0.1 - f * 0.01, vy: 0.2, vz: -0.05,
+    mass: 1.0 + (i % 16).to_f32 * 0.25
+  }
+
+func step_body (b: Body) -> (dt: F32): Body =>
+  let inv_m = 1.0 / b.mass
+  let fx = -0.02 * b.x - 0.005 * b.vx
+  let fy = -9.81 * b.mass - 0.005 * b.vy
+  let fz = -0.02 * b.z - 0.005 * b.vz
+  let nvx = b.vx + fx * inv_m * dt
+  let nvy = b.vy + fy * inv_m * dt
+  let nvz = b.vz + fz * inv_m * dt
+  return $Body {
+    x: b.x + nvx * dt,
+    y: b.y + nvy * dt,
+    z: b.z + nvz * dt,
+    vx: nvx, vy: nvy, vz: nvz,
+    mass: b.mass
+  }
+
+io ecs_tick_par (n: U32): U64 =>
+  let init_bodies = spark #[make_body i | i <- 0 .. n]
+  let cur: *#[Body] = freeze init_bodies
+  let dt: F32 = 0.016
+  for _ in 0 .. 8:
+    let next = par_spark #[step_body b dt | b <- cur]
+    cur := freeze next
+  return par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
+
+// 3. 2x2 Box-filter RGB thumbnail downscale over frozen image `*#[U8]`.
+func downsample_channel (src: *#[U8]) -> (w: U32) -> (out_w: U32) -> (idx: U32): U8 =>
+  let px = idx / 3
+  let ch = idx % 3
+  let oy = px / out_w
+  let ox = px % out_w
+  let sy = oy * 2
+  let sx = ox * 2
+  let row0 = (sy * w + sx) * 3 + ch
+  let row1 = ((sy + 1) * w + sx) * 3 + ch
+  let r0b = row0 + 3
+  let r1b = row1 + 3
+  if row0 < src.length and r0b < src.length and row1 < src.length and r1b < src.length:
+    let sum = src[row0].to_u32 + src[r0b].to_u32 + src[row1].to_u32 + src[r1b].to_u32
+    return ((sum + 2) >> 2).to_u8
+  return 0u8
+
+io thumbnail_par (dim: U32): U64 =>
+  let w = dim
+  let h = dim
+  let src_mut = spark #[((i * 73 + 19) & 255).to_u8 | i <- 0 .. (w * h * 3)]
+  let src: *#[U8] = freeze src_mut
+  let out_w = w / 2
+  let out_h = h / 2
+  let thumb = par_spark #[downsample_channel src w out_w idx | idx <- 0 .. (out_w * out_h * 3)]
+  let checksum: U64 = 0u64
+  for i in 0 .. thumb.length:
+    checksum := self + thumb[i].to_u64
+  return checksum
+
+// 4. Multi-core literal line search over a zero-copy borrowed `&[U8]` host view (`memory 1`).
+func scan_chunk (hay: &[U8]) -> (c: U32) -> (chunks: U32): U64 =>
+  let total = hay.length
+  if chunks == 0 or total == 0:
+    return 0u64
+  let raw_start = ((c.to_u64 * total.to_u64) / chunks.to_u64).to_u32
+  let raw_end = (((c + 1).to_u64 * total.to_u64) / chunks.to_u64).to_u32
+  // Align chunk boundaries to newline ('\n' = 10u8) so every line is scanned by exactly one chunk.
+  let start = raw_start
+  if c > 0:
+    for ever:
+      if start >= total:
+        break
+      let b = hay[start]
+      start := self + 1
+      if b == 10u8:
+        break
+  let end = raw_end
+  if c + 1 < chunks:
+    for ever:
+      if end >= total:
+        break
+      let b = hay[end]
+      end := self + 1
+      if b == 10u8:
+        break
+  let count: U64 = 0u64
+  let i = start
+  // Match literal "ERROR:" (6 bytes: 69, 82, 82, 79, 82, 58)
+  for ever:
+    if i >= end or i + 5 >= hay.length:
+      break
+    let i1 = i + 1
+    let i2 = i + 2
+    let i3 = i + 3
+    let i4 = i + 4
+    let i5 = i + 5
+    if i < hay.length and i1 < hay.length and i2 < hay.length and i3 < hay.length and i4 < hay.length and i5 < hay.length and hay[i] == 69u8 and hay[i1] == 82u8 and hay[i2] == 82u8 and hay[i3] == 79u8 and hay[i4] == 82u8 and hay[i5] == 58u8:
+      count := self + 1u64
+      // Advance to end of line
+      i := self + 6
+      for ever:
+        if i >= end or i >= hay.length:
+          break
+        let cbyte = hay[i]
+        i := self + 1
+        if cbyte == 10u8:
+          break
+    else:
+      i := self + 1
+  return count
+
+io ripgrep_par (hay: &[U8]): U64 =>
+  let chunks: U32 = 32
+  return par_reduce 0u64 (func a -> b => a + b) #[scan_chunk hay c chunks | c <- 0 .. chunks]

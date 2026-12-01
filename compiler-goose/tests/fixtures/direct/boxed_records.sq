@@ -14,7 +14,7 @@ io nested (n: U32): U32 => return do:
   break o.left.a + o.right.a + o.tag + o.left.r
 io stored (n: U32): U32 => return do:
   let items: Array Wide = #[wide 1]
-  @storage.push items (wide n)
+  items := @storage.push self (wide n)
   items[0].a := 77
   let first = items[0]
   let second = items[1]

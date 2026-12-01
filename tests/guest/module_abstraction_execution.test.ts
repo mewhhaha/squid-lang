@@ -63,7 +63,7 @@ io const answer = func (value: U32) => return @u32.add (read (make value)) (fiel
 io const shared = func (value: U32) => return do:
   let original = #[value, 2]
   let copied = unwrap (wrap (@storage.copy original))
-  break @u32.add (@array.get original 0) (@array.get copied 1)
+  break @u32.add (@array.get original 0) (copied.at 1)
 `,
     (guest) => {
       for (let iteration = 0; iteration < 1000; iteration++) {

@@ -10,11 +10,15 @@ const PASSES: U32 = 16
 const TILE_PIXELS: U32 = 12 * 1024 * 1024
 
 func scalar_row (src: #[U8]) -> (dst: own #[U8]) -> (w: U32) -> (y: U32) -> (x: U32): #[U8] =>
+  if w < 2 or x == 0:
+    return dst
   let wm1 = w - 1
   let row = y * w
   let up = row - w
   let dn = row + w
-  if x < wm1:
+  let src_len = src.length
+  let dst_len = dst.length
+  if (x < wm1 and up <= src_len and w <= src_len - up and row <= src_len and w <= src_len - row and dn <= src_len and w <= src_len - dn and row <= dst_len and wm1 <= dst_len - row):
     let c0 = src[up + x - 1].to_u32 + (src[row + x - 1].to_u32 << 1) + src[dn + x - 1].to_u32
     let c1 = src[up + x].to_u32 + (src[row + x].to_u32 << 1) + src[dn + x].to_u32
     for tx in x .. wm1:
@@ -180,8 +184,13 @@ private func blur_image (a: own #[U8]) -> (width: U32): #[U8] =>
           break
         a := simd.store_u8x16 (to + dx) (simd.load_u8x16 (from + dx) scratch) self
         dx := self + 16
-      for tail in full .. count:
-        a[to + tail] := scratch[from + tail]
+      if full < count:
+        if to > a.length or count > a.length - to:
+          @panic "blur tile destination out of bounds"
+        if from > scratch.length or count > scratch.length - from:
+          @panic "blur tile source out of bounds"
+        for tail in full .. count:
+          a[to + tail] := scratch[from + tail]
     x := end
 
   return a

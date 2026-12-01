@@ -4,13 +4,15 @@ import { instantiateGuest } from "../../host/guest.ts";
 
 const scan =
   `const scan = func (rows: Array U32) -> (bounds: Array U32): Array U32 => return do:
-  let cursor = bounds[0]
-  let limit = bounds[1]
-  let last = bounds[2]
-  let count = bounds[3]
+  let cursor = bounds.at 0
+  let limit = bounds.at 1
+  let last = bounds.at 2
+  let count = bounds.at 3
   for ever:
     if @u32.lt limit cursor:
       break
+    if cursor >= rows.length:
+      @panic "out of bounds"
     if @u32.eq rows[cursor] 1:
       last := cursor
       count := @u32.add self 1
@@ -25,9 +27,9 @@ const source = scan + wrap + zero + `
 const persisted: Array U32 = @array.generate 96 (func index => return @u32.rem index 2)
 io const local = func (bounds: Array U32): Array U32 => return do:
   let rows: Array U32 = @array.generate 96 (func index => return do:
-    if @u32.eq bounds[4] 0:
+    if @u32.eq (bounds.at 4) 0:
       return 0
-    if @u32.eq bounds[4] 1:
+    if @u32.eq (bounds.at 4) 1:
       return 1
     if @u32.eq (@u32.rem index 5) 0:
       return 1

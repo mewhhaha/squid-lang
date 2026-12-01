@@ -2,11 +2,13 @@ import * as array from "std/array"
 io run (seed: U32): U32 =>
   let count = 16384 + seed % 1024
   let prime = array.fill count true
+  if prime.length < count or prime.length < 2:
+    return panic "sieve length"
   prime[0] := false
   prime[1] := false
   let factor = 2
   for ever:
-    if Bool.not (factor * factor < count):
+    if Bool.not (factor < count and factor * factor < count):
       break
     if prime[factor]:
       let index = factor * factor

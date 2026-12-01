@@ -332,7 +332,7 @@ Deno.test("native asset wire: all readers and real executed Wasm", async () => {
     for (const [path, , input] of inputs) await peer.write(path, input);
     await peer.write(
       "main.sq",
-      'import * as config from "./data.json"\nimport * as catalog from "./catalog.json"\nimport * as words from "./text.json"\nimport * as shader from "./shader.wgsl"\nio const answer = @u32.add (config.value).answer shader.count\nio const mesh = (catalog.meshes).second\nio const letter = @array.get (words.text).greeting 0\n',
+      'import * as config from "./data.json"\nimport * as catalog from "./catalog.json"\nimport * as words from "./text.json"\nimport * as shader from "./shader.wgsl"\nio const answer = @u32.add (config.value).answer shader.count\nio const mesh = (catalog.meshes).second\nio const letter = do:\n  let greeting = (words.text).greeting\n  break if @u32.lt 0 (@array.length greeting) then @array.get greeting 0 else 0\n',
     );
     await peer.open({
       imports: inputs.map(([path, kind]) => definition(peer, path, kind)),
@@ -886,7 +886,7 @@ Deno.test("native asset wire: explicit aliases share input acquisition with norm
       roots: [peer.directory, peer.directory],
     });
     const source =
-      'import * as normal from "./text.json"\nimport * as alias from "./alias"\nio const answer = @u32.add (@array.get (normal.text).greeting 0) (@array.get (alias.text).greeting 0)\n';
+      'import * as normal from "./text.json"\nimport * as alias from "./alias"\nio const answer = do:\n  let left = (normal.text).greeting\n  let right = (alias.text).greeting\n  break if @u32.lt 0 (@array.length left) then if @u32.lt 0 (@array.length right) then @u32.add (@array.get left 0) (@array.get right 0) else 0 else 0\n';
     const built = await peer.build([[peer.entry, source]]);
     await success(built, { answer: 458 });
     equal(built.metadata.assetStats.parsed, 2);

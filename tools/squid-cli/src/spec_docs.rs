@@ -181,6 +181,11 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Runs speculative in-place mutations on `x` at `O(edits)` cost, rolling back automatically on exit.",
             "Squid Spec §1, §9 — Ownership & Timelines",
         )),
+        "region" => Some((
+            "region:\n  ...\n  return value",
+            "Opens a deterministic scratch region that rewinds all local scratch allocations in O(1) on exit while statically forbidding borrowed views, references, or closures from escaping.",
+            "Squid Spec §7, §9 — Deterministic Scratch Regions",
+        )),
         "freeze" => Some((
             "freeze expr : *T",
             "Converts a uniquely owned value `T` into an immutable, `O(1)`-shareable frozen handle `*T` with zero copying (spends the original owned binding).",
@@ -190,6 +195,16 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "spark #[expr | i <- 0 .. n]",
             "Auto-vectorizes a pure elementwise array comprehension straight to WebAssembly `v128` SIMD.",
             "Squid Spec §11 — Sparks & SIMD",
+        )),
+        "par_spark" => Some((
+            "par_spark #[expr | i <- 0 .. n]",
+            "Executes a pure data-parallel array comprehension across native OS worker threads with deterministic chunking; captured bindings must be immutable (`*T`, `&[T]`, or scalars).",
+            "Squid Spec §11 — Deterministic Parallelism",
+        )),
+        "par_reduce" => Some((
+            "par_reduce init combine #[expr | i <- 0 .. n]",
+            "Executes a deterministic parallel map-reduce across native OS worker threads with fixed chunk-tree reduction order, producing bit-exact results independent of thread count.",
+            "Squid Spec §11 — Deterministic Parallelism",
         )),
         "test" => Some((
             "test \"name\" => suite",

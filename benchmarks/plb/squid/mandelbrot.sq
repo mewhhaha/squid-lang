@@ -25,41 +25,47 @@ const HEX: #[U8] = b"0123456789abcdef"
 func rotl (x: U32) -> (s: U32): U32 => (x << s) | (x >> (32 - s))
 
 func md5_block (h: own #[U32]) -> (blk: #[U8]) -> (off: U32): #[U32] =>
+  if off > blk.length or 64 > blk.length - off:
+    panic "md5_block input out of bounds"
+  if h.length < 4:
+    panic "md5_block state too short"
   let w = @array.fill 16 0
   for i in 0 .. 16:
-    let p = off + (i << 2)
-    w[i] := blk[p].to_u32 | (blk[p + 1].to_u32 << 8) | (blk[p + 2].to_u32 << 16) | (blk[p + 3].to_u32 << 24)
+    let base = i << 2
+    w[i] := blk[off + base].to_u32 | (blk[off + (base + 1)].to_u32 << 8) | (blk[off + (base + 2)].to_u32 << 16) | (blk[off + (base + 3)].to_u32 << 24)
+  let md5_k = MD5_K
+  let md5_s = MD5_S
   let a = h[0]
   let b = h[1]
   let c = h[2]
   let d = h[3]
   for i in 0 .. 16:
-    let t = a + ((b & c) | ((b ^ 0xFFFFFFFF) & d)) + MD5_K[i] + w[i]
+    let t = a + ((b & c) | ((b ^ 0xFFFFFFFF) & d)) + md5_k.at i + w[i]
     let na = d
     d := c
     c := b
-    b := b + rotl t MD5_S[i]
+    b := b + rotl t (md5_s.at i)
     a := na
   for i in 16 .. 32:
-    let t = a + ((d & b) | ((d ^ 0xFFFFFFFF) & c)) + MD5_K[i] + w[(5 * i + 1) & 15]
+    let t = a + ((d & b) | ((d ^ 0xFFFFFFFF) & c)) + md5_k.at i + w[(5 * i + 1) & 15]
     let na = d
     d := c
     c := b
-    b := b + rotl t MD5_S[i]
+    b := b + rotl t (md5_s.at i)
     a := na
   for i in 32 .. 48:
-    let t = a + (b ^ c ^ d) + MD5_K[i] + w[(3 * i + 5) & 15]
+    let t = a + (b ^ c ^ d) + md5_k.at i + w[(3 * i + 5) & 15]
     let na = d
     d := c
     c := b
-    b := b + rotl t MD5_S[i]
+    b := b + rotl t (md5_s.at i)
     a := na
   for i in 48 .. 64:
-    let t = a + (c ^ (b | (d ^ 0xFFFFFFFF))) + MD5_K[i] + w[(7 * i) & 15]
+    let t = a + (c ^ (b | (d ^ 0xFFFFFFFF))) + md5_k.at i + w[(7 * i) & 15]
     let na = d
     d := c
     c := b
-    b := b + rotl t MD5_S[i]
+    b := b + rotl t (md5_s.at i)
     a := na
   h[0] := self + a
   h[1] := self + b
@@ -148,6 +154,8 @@ func push_u32_ascii (out: own #[U8]) -> (v: U32): #[U8] =>
   for ever:
     if t == 0:
       break
+    if n >= d.length:
+      panic "u32 digit overflow"
     d[n] := (48 + (t % 10)).to_u8
     n := self + 1
     t := self / 10
@@ -155,16 +163,16 @@ func push_u32_ascii (out: own #[U8]) -> (v: U32): #[U8] =>
     if n == 0:
       break
     n := self - 1
-    out := self.push d[n]
+    out := self.push (d.at n)
   return out
 
 io bench (inp: #[U32]): #[U8] =>
-  let n = inp[0]
+  let n = inp.at 0
   let size = ((n + 7) >> 3) << 3
   let inv = 2.0f64 / size.to_f64
   let row_bytes = size >> 3
   let xs = @array.fill size 0.0f64
-  for x in 0 .. size:
+  for x in 0 .. xs.length:
     xs[x] := x.to_f64 * inv - 1.5f64
 
   let image = @array.fill (size * row_bytes) 0u8
@@ -172,6 +180,8 @@ io bench (inp: #[U32]): #[U8] =>
   for y in 0 .. size:
     let ci = simd.f64_splat (y.to_f64 * inv - 1.0f64)
     let row_off = y * row_bytes
+    if row_off > image.length or row_bytes > image.length - row_off:
+      panic "mandelbrot row out of bounds"
     for bx in 0 .. row_bytes:
       let px = bx << 3
       let cr0 = simd.load_f64x2 px xs
@@ -192,13 +202,18 @@ io bench (inp: #[U32]): #[U8] =>
     off := self + 64
   let rest = total - full
   let tail = @array.fill 128 0u8
+  if full > image.length or rest > image.length - full or rest >= tail.length:
+    panic "md5 tail out of bounds"
   for k in 0 .. rest:
     tail[k] := image[full + k]
   tail[rest] := 0x80u8
   let end: U32 = if rest < 56 then 64 else 128
+  let pad_off = end - 8
+  if pad_off > tail.length or 8 > tail.length - pad_off:
+    panic "md5 pad out of bounds"
   let bitlen: U64 = total.to_u64 << 3u64
   for k in 0 .. 8:
-    tail[end - 8 + k] := (bitlen >> (k.to_u64 << 3u64)).to_u8
+    tail[pad_off + k] := (bitlen >> (k.to_u64 << 3u64)).to_u8
   h := md5_block self tail 0
   if end == 128:
     h := md5_block self tail 64
@@ -209,11 +224,14 @@ io bench (inp: #[U32]): #[U8] =>
   out := self.push ' '
   out := push_u32_ascii self size
   out := self.push '\n'
+  if h.length < 4:
+    panic "md5 digest too short"
+  let hex = HEX
   for wi in 0 .. 4:
     let word = h[wi]
     for k in 0 .. 4:
       let byte = (word >> (k << 3)) & 255
-      out := self.push HEX[byte >> 4]
-      out := self.push HEX[byte & 15]
+      out := self.push (hex.at (byte >> 4))
+      out := self.push (hex.at (byte & 15))
   out := self.push '\n'
   return out

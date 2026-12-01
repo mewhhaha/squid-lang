@@ -8,15 +8,9 @@ Deno.test("real array library retains generic empty chunks alongside ordinary fi
   });
   try {
     await Deno.writeTextFile(
-      `${dir}/array.sq`,
-      await Deno.readTextFile(
-        new URL("../../std/array.sq", import.meta.url),
-      ),
-    );
-    await Deno.writeTextFile(
       `${dir}/main.sq`,
       `
-import * as array from "./array"
+import * as array from "std/array"
 const numbers = #[1, 2, 3, 4, 5]
 const even = func value => return value % 2 == 0
 const choose = func value => return if even value then $Some (value * 10) else $Nothing
@@ -27,7 +21,7 @@ io const answer = func () => return do:
   let flat = array.flatten #[{start: 0, count: 0}, {start: 0, count: selected.length},
     {start: selected.length, count: 0}, {start: selected.length, count: 1}] payload
   let (left, right) = array.unzip (array.zip flat mapped)
-  break left[0] + right[1]
+  break left.at 0 + right.at 1
 const no_payload: Array U32 = #[]
 io const empties = array.length (array.flatten #[{start: 0, count: 0}, {start: 0, count: 0}] no_payload)
 io const last = array.fold_left add 0 (array.push 6 (array.slice 1 2 numbers))
@@ -41,6 +35,8 @@ io const last = array.fold_left add 0 (array.push 6 (array.slice 1 2 numbers))
         "build",
         `${dir}/main.sq`,
         output,
+        "--std-root",
+        new URL("../../std", import.meta.url).pathname,
         "--prelude",
         new URL("../../std/prelude.sq", import.meta.url).pathname,
       ],

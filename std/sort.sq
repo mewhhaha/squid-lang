@@ -1,8 +1,8 @@
 //! In-place introsort (median-of-3 quicksort with insertion-sort cutoff and
 //! heapsort worst-case fallback), binary search, and slice order checks.
 //!
-//! All sorting functions take ownership of the array (`own #[T]`), sort in
-//! place with O(log n) auxiliary stack space, and return the sorted array.
+//! Sorting functions take ownership, sort in place with O(log n) auxiliary
+//! stack space, and return the array with its original length guarantee.
 
 private func log2_u32 (n: U32): U32 =>
   let r: U32 = 0
@@ -42,7 +42,7 @@ func compare (left: a) -> (right: a): I32 where { Ord a } =>
     return 1i32
   return 0i32
 
-func reverse (xs: own #[a]): #[a] =>
+func reverse (xs: own #[?n; a]): #[?n; a] =>
   let n = xs.length
   if n > 1:
     let lo: U32 = 0
@@ -59,7 +59,7 @@ func reverse (xs: own #[a]): #[a] =>
 
 // --- Generic comparator introsort (cmp a b < 0i32 means a < b) ---
 
-private func sift_down_by (cmp: a -> a -> I32) -> (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[a]): #[a] =>
+private func sift_down_by (cmp: a -> a -> I32) -> (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] =>
   let root = start
   for ever:
     let left = (root << 1) + 1
@@ -79,7 +79,7 @@ private func sift_down_by (cmp: a -> a -> I32) -> (base: U32) -> (len: U32) -> (
     root := best
   return xs
 
-private func heapsort_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[a]): #[a] =>
+private func heapsort_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
   let len = hi - lo + 1
   if len > 1:
     let i = len >> 1
@@ -99,7 +99,7 @@ private func heapsort_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) ->
       end := self - 1
   return xs
 
-private func insertion_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[a]): #[a] =>
+private func insertion_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
   let i = lo + 1
   for ever:
     if i > hi:
@@ -118,7 +118,7 @@ private func insertion_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -
     i := self + 1
   return xs
 
-func sort_by (cmp: a -> a -> I32) -> (xs: own #[a]): #[a] =>
+func sort_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
   let n = xs.length
   if n > 1:
     let lo_st = @array.fill 96 0
@@ -205,7 +205,7 @@ func sort_by (cmp: a -> a -> I32) -> (xs: own #[a]): #[a] =>
 
 // Natural-order introsort resolves Ord at each concrete element type.
 
-private func sift_down (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[a]): #[a] where { Ord a } =>
+private func sift_down (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   let root = start
   for ever:
     let left = (root << 1) + 1
@@ -225,7 +225,7 @@ private func sift_down (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[a
     root := best
   return xs
 
-private func heapsort (lo: U32) -> (hi: U32) -> (xs: own #[a]): #[a] where { Ord a } =>
+private func heapsort (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   let len = hi - lo + 1
   if len > 1:
     let i = len >> 1
@@ -245,7 +245,7 @@ private func heapsort (lo: U32) -> (hi: U32) -> (xs: own #[a]): #[a] where { Ord
       end := self - 1
   return xs
 
-private func insertion (lo: U32) -> (hi: U32) -> (xs: own #[a]): #[a] where { Ord a } =>
+private func insertion (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   let i = lo + 1
   for ever:
     if i > hi:
@@ -265,7 +265,7 @@ private func insertion (lo: U32) -> (hi: U32) -> (xs: own #[a]): #[a] where { Or
   return xs
 
 // Sort using the element type's Ord implementation.
-func sort (xs: own #[a]): #[a] where { Ord a } =>
+func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   let n = xs.length
   if n > 1:
     let lo_st = @array.fill 96 0

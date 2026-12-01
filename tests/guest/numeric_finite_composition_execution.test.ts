@@ -17,10 +17,25 @@ const Probe.foreign = func (unused: Probe) => return func (index: U32) => return
 const lookup = func probe => return func (index: U32) => return do:
   let values = #[8, 13]
   if @u32.lt index 2:
-    break @array.get values ((@type.call "choose" probe index) 0)
+    let at = (@type.call "choose" probe index) 0
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
   break 0
-const lookup_unknown = func probe => return func (index: U32) => return if @u32.lt index 2 then @array.get #[8, 13] ((@type.call "unknown" probe index) (func (value: U32) => return value)) else 0
-const lookup_foreign = func probe => return func (callback: U32 -> U32 ! {Foreign}) => return @array.get #[8, 13] ((@type.call "foreign" probe 1) callback)
+const lookup_unknown = func probe => return func (index: U32) => return do:
+  let values = #[8, 13]
+  if @u32.lt index 2:
+    let at = (@type.call "unknown" probe index) (func (value: U32) => return value)
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
+  break 0
+const lookup_foreign = func probe => return func (callback: U32 -> U32 ! {Foreign}) => return do:
+  let values = #[8, 13]
+  use at <- (@type.call "foreign" probe 1) callback
+  if @u32.lt at (@array.length values):
+    break @array.get values at
+  break @u32.div 1 0
 const run = func (index: U32) => return lookup ($Probe 42) index
 const run_unknown = func (index: U32) => return lookup_unknown ($Probe 42) index
 const run_foreign = func callback => return lookup_foreign ($Probe 42) callback

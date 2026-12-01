@@ -6,17 +6,19 @@ import {
   storageCallSource,
 } from "../../benchmarks/tools/storage_calls.ts";
 
-const witnesses = `const view_leaf = func (rows: &[U32]): U32 => return rows[0]
+const witnesses = `const view_leaf = func (rows: &[U32]): U32 => return rows.at 0
 const view_twice = func (rows: &[U32]): U32 => return @u32.add (view_leaf rows) (view_leaf rows)
 const ref_leaf = func (value: Ref U32): U32 => return @storage.load value
 const ref_twice = func (value: Ref U32): U32 => return @u32.add (ref_leaf value) (ref_leaf value)
 const link_leaf = func (value: Link U32): U32 => return @storage.load value
 const link_twice = func (value: Link U32): U32 => return @u32.add (link_leaf value) (link_leaf value)
-const read_link = func (rows: Array U32) -> (index: U32): U32 => return link_twice (@storage.link rows index)
-const row_value = func (rows: Array U32): U32 => return rows[1]
+const read_link = func (rows: Array U32) -> (index: U32): U32 => return if index < rows.length then link_twice (@storage.link rows index) else 0
+const row_value = func (rows: Array U32): U32 => return rows.at 1
 const mutate_pair = func (left: own Array U32) -> (right: own Array U32) -> (amount: U32): (Array U32, Array U32) => return do:
-  left[1] := @u32.add (row_value left) amount
-  right[1] := @u32.add (row_value right) (@u32.add amount 1)
+  if 1 < left.length:
+    left[1] := @u32.add (row_value left) amount
+  if 1 < right.length:
+    right[1] := @u32.add (row_value right) (@u32.add amount 1)
   return (left, right)
 const invoke = func (callback: own Array U32 -> U32 -> Array U32) -> (rows: own Array U32) -> (amount: U32): Array U32 => return do:
   rows := callback rows amount
@@ -25,7 +27,8 @@ const invoke_twice = func (callback: own Array U32 -> U32 -> Array U32) -> (rows
   rows := invoke callback rows amount
   return invoke callback rows (@u32.add amount 2)
 const add_second = func (rows: own Array U32) -> (amount: U32): Array U32 => return do:
-  rows[1] := @u32.add rows[1] amount
+  if 1 < rows.length:
+    rows[1] := @u32.add rows[1] amount
   return rows
 io const answer = func (input: U32) => return do:
   let first: Array U32 = #[input, @u32.add input 10, @u32.add input 20]
@@ -41,13 +44,14 @@ io const answer = func (input: U32) => return do:
     let (next_first, next_second) = mutate_pair first second index
     first := next_first
     second := next_second
-    total := @u32.add total (@u32.add (view_twice (&first[1..3])) (ref_twice (@storage.at second 1)))
+    total := @u32.add total (@u32.add (view_twice (&first[1..3])) (if 1 < second.length then ref_twice (@storage.at second 1) else 0))
   links[0] := @u32.add links[0] 7
   links[1] := @u32.add links[1] 9
   return #[before, total, view_twice (&first[1..3]), view_twice (&second[1..3]),
-    ref_twice (@storage.at first 1), ref_twice (@storage.at second 1),
+    if 1 < first.length then ref_twice (@storage.at first 1) else 0,
+    if 1 < second.length then ref_twice (@storage.at second 1) else 0,
     link_twice (@storage.link links 0), link_twice (@storage.link links 1),
-    first[0], first[2], second[0], second[2]]
+    first.at 0, first.at 2, second.at 0, second.at 2]
 `;
 
 function witnessExpected(input: number): Uint32Array {
@@ -84,8 +88,9 @@ function witnessExpected(input: number): Uint32Array {
 }
 
 const scratch = `const leaf = func (rows: own Array U32): Array U32 => return do:
-  let temporary: Array U32 = #[rows[0], 3]
-  rows[0] := @u32.add temporary[0] temporary[1]
+  let temporary: Array U32 = #[rows.at 0, 3]
+  if 0 < rows.length:
+    rows[0] := @u32.add temporary[0] temporary[1]
   return rows
 const outer = func (rows: own Array U32): Array U32 => return leaf (leaf rows)
 io const answer = func (input: U32) => return do:
@@ -94,9 +99,37 @@ io const answer = func (input: U32) => return do:
   rows := outer rows
   let live: Array U32 = #[71, 73]
   rows := outer rows
-  @storage.push live 79
-  return #[rows[0], rows[1], live[0], live[1], live[2]]
+  live := @storage.push self 79
+  return #[rows.at 0, rows.at 1, live.at 0, live.at 1, live.at 2]
 `;
+
+function guardedStorageCallSource(
+  kind: "reader" | "writer",
+  repeats: number,
+  depth: number,
+): string {
+  return storageCallSource(kind, repeats, depth)
+    .replace(
+      "return @storage.read rows index",
+      "return if index < rows.length then @storage.read rows index else 0",
+    )
+    .replace(
+      "  rows[0] := @u32.add rows[0] amount",
+      "  if 0 < rows.length:\n    rows[0] := @u32.add rows[0] amount",
+    )
+    .replaceAll(
+      "  first[index] := @u32.add first[index] 3",
+      "  if index < first.length:\n    first[index] := @u32.add first[index] 3",
+    )
+    .replaceAll(
+      "  total := @u32.add total (@u32.add first[0] second[0])",
+      "  total := @u32.add total (@u32.add (first.at 0) (second.at 0))",
+    )
+    .replace(
+      "  return #[total, first[0], first[1], second[0], second[1]]",
+      "  return #[total, first.at 0, first.at 1, second.at 0, second.at 1]",
+    );
+}
 
 for (const kind of ["reader", "writer", "witnesses", "scratch"] as const) {
   Deno.test(`storage descriptor DAGs preserve ${kind} values and owner effects`, async () => {
@@ -117,7 +150,7 @@ for (const kind of ["reader", "writer", "witnesses", "scratch"] as const) {
       let source = witnesses;
       if (kind === "scratch") source = scratch;
       if (kind === "reader" || kind === "writer") {
-        source = storageCallSource(kind, 4, 5);
+        source = guardedStorageCallSource(kind, 4, 5);
       }
       const result = await compiler.build({
         sources: { [entry]: source },

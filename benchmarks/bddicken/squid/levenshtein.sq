@@ -13,10 +13,14 @@ func lev_dist (buf: #[U8]) -> (left_word: WordSpan) -> (right_word: WordSpan): U
   let l_off = long.start
   let m = short.length
   let n = long.length
+  if s_off > buf.length or m > buf.length - s_off or l_off > buf.length or n > buf.length - l_off:
+    @panic "word span out of bounds"
   let row_len = m + 1
   let r0 = @array.fill row_len 0
   let r1 = @array.fill row_len 0
-  for i in 0 .. row_len:
+  if m >= r0.length or m >= r1.length:
+    @panic "row length overflow"
+  for i in 0 .. r0.length:
     r0[i] := i
 
   for j in 0 .. n:
@@ -58,15 +62,19 @@ func all_distances (text: #[U8]) -> (words: #[WordSpan]): #[U32] =>
   for i in 0 .. words.length:
     let word = words[i]
     for j in (i + 1) .. words.length:
+      if idx >= out.length:
+        @panic "distance output overflow"
       out[idx] := lev_dist text word words[j]
       idx := self + 1
   return out
 
 io distances (packet: #[U32]): #[U32] =>
+  if packet.length == 0:
+    @panic "empty packet"
   let word_count = packet[0]
   let text_start = 1 + 2 * word_count
   let words: #[WordSpan] = @array.generate word_count (func i =>
-    { start: packet[1 + i * 2] - text_start, length: packet[2 + i * 2] })
+    { start: packet.at (1 + i * 2) - text_start, length: packet.at (2 + i * 2) })
   let text: #[U8] = @array.generate (packet.length - text_start) (func i =>
-    packet[text_start + i].to_u8)
+    (packet.at (text_start + i)).to_u8)
   return all_distances text words

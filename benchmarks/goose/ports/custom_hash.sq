@@ -6,6 +6,8 @@ const arena_revision = 0
 io revision (): U32 => arena_revision
 
 func prepare (bytes: own Array U32) -> (size: U32): Array U32 =>
+  if size > bytes.length:
+    @panic "prepare size out of bounds"
   for index in 0 .. size:
     bytes[index] := 0
   let rng_last = 42
@@ -15,6 +17,8 @@ func prepare (bytes: own Array U32) -> (size: U32): Array U32 =>
   return bytes
 
 func simple_digest (bytes: Array U32) -> (size: U32) -> (result: own Array U32): Array U32 =>
+  if size > bytes.length or result.length < 32:
+    @panic "digest buffer out of bounds"
   let hashes: Array U32 = #[0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]
   for index in 0 .. size:
     let hash_idx = index % 8
@@ -32,10 +36,14 @@ func simple_digest (bytes: Array U32) -> (size: U32) -> (result: own Array U32):
 
 func run (bytes: Array U32) -> (size: U32): U32 =>
   let digest: Array U32 = simple_digest bytes size (@array.fill 32 0)
+  if digest.length < 4:
+    @panic "digest too short"
   return digest[0] | (digest[1] << 8) | (digest[2] << 16) | (digest[3] << 24)
 
 io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
+  if inputs.length < 3:
+    @panic "missing benchmark inputs"
   let size = inputs[0]
   let iterations = inputs[1]
   let warmups = inputs[2]

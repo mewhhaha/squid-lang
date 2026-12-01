@@ -1,9 +1,12 @@
 const read_if = func (rows: Array U32) -> (enabled: Bool) -> (index: U32): U32 => return
-  if enabled then rows[index] else 0
+  if enabled then (if @u32.lt index (@array.length rows) then rows[index] else @panic "index out of bounds") else 0
 const read_loop = func (rows: Array U32) -> (count: U32): U32 => return do:
   let total = 0
   for index in 0..count:
-    total := @u32.add self rows[0]
+    if @u32.lt 0 (@array.length rows):
+      total := @u32.add self rows[0]
+    else:
+      return @panic "index out of bounds"
   return total
 const fresh_fixed = func (limit: U32): U32 => return do:
   let total = 0
@@ -11,7 +14,9 @@ const fresh_fixed = func (limit: U32): U32 => return do:
     let count = @u32.rem turn 4
     let rows: Array U32 = @array.fill count turn
     if @u32.lt 0 count:
-      total := @u32.add self rows[@u32.sub count 1]
+      let last = @u32.sub count 1
+      if @u32.lt last (@array.length rows):
+        total := @u32.add self rows[last]
   return total
 const fresh_frozen = func (limit: U32): U32 => return do:
   let total = 0
@@ -19,27 +24,39 @@ const fresh_frozen = func (limit: U32): U32 => return do:
     let count = @u32.rem turn 4
     let growing: Array U32 = #[]
     for index in 0..count:
-      @storage.push growing turn
+      growing := @storage.push self turn
     let rows = growing
     if @u32.lt 0 count:
-      total := @u32.add self rows[@u32.sub count 1]
+      let last = @u32.sub count 1
+      if @u32.lt last (@array.length rows):
+        total := @u32.add self rows[last]
   return total
+const bump_rows = func (rows: own Array U32): Array U32 => return do:
+  if @u32.lt 0 (@array.length rows):
+    rows[0] := @u32.add self 1
+  return rows
+const head_u32 = func (rows: Array U32): U32 => return
+  if @u32.lt 0 (@array.length rows) then rows[0] else @panic "index out of bounds"
 const nested = func (rows: own Array U32) -> (limit: U32): Array U32 => return do:
   let state = {nested: {rows: rows}, total: 0}
   for step in 0..limit:
     if @u32.eq step 1:
       continue
-    state.nested.rows[0] := @u32.add self 1
-    state.total := @u32.add self state.nested.rows[0]
+    state.nested.rows := bump_rows self
+    state.total := @u32.add self (head_u32 state.nested.rows)
     if @u32.eq step 3:
       break
-  return #[state.total, state.nested.rows[0]]
+  return #[state.total, head_u32 state.nested.rows]
 const write = func (rows: own Array U32) -> (index: U32): Array U32 => return do:
-  let trace: Array U32 = #[]
-  rows[index] := do:
-    @storage.push trace 99
-    break 42
-  return #[rows[0], @storage.length trace]
+  let trace: Array U32 = #[0]
+  if @u32.lt index (@array.length rows):
+    rows[index] := do:
+      trace[0] := 1
+      break 42
+    if @u32.lt 0 (@array.length rows):
+      return #[rows[0], trace[0]]
+    return @panic "index out of bounds"
+  return @panic "index out of bounds"
 const replaced = func (rows: Array U32) -> (limit: U32): U32 => return do:
   let state = {nested: {rows: rows, stamp: 0}, total: 0}
   for step in 0..limit:
@@ -49,7 +66,9 @@ const replaced = func (rows: Array U32) -> (limit: U32): U32 => return do:
     state.total := @u32.add self state.nested.stamp
     if @u32.eq step 3:
       break
-  return @u32.add state.total state.nested.rows[0]
+  let out = state.nested.rows
+  let head = if @u32.lt 0 (@array.length out) then out[0] else @panic "index out of bounds"
+  return @u32.add state.total head
 io const varying = func (limit: U32): U32 => return do:
   let total = 0
   for turn in 0..limit:
@@ -72,7 +91,9 @@ io const ordered = func (index: U32): Array U32 => return do:
   return write rows index
 io const ordered_trap = func (index: U32): U32 => return do:
   let rows: Array U32 = #[7, 8]
-  rows[index] := @u32.div 42 0
-  return rows[0]
+  if @u32.lt index (@array.length rows):
+    rows[index] := @u32.div 42 0
+    return rows[0]
+  return @panic "index out of bounds"
 io const filtered = func (cutoff: U32): Array U32 => return
   #[value | value <- @array.generate 513 (func index => return index), @u32.lt cutoff value]

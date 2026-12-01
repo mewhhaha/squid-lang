@@ -15,29 +15,31 @@ function source(createdFirst: boolean) {
   if @u32.eq remaining 0:
     return (left, right)
   let index = @u32.sub remaining 1
-  left[index] := @u32.add left[index] right[index]
+  if index < left.length and index < right.length:
+    left[index] := @u32.add left[index] right[index]
   let (left, right) = walk own left own right index
-  right[index] := @u32.add self 1
+  if index < right.length:
+    right[index] := @u32.add self 1
   return (left, right)
 const wrapped = func (left: own Array U32) -> (right: own Array U32) -> (count: U32): (Array U32, Array U32) => return walk left right count
 const bump = func (rows: own Array U32) -> (index: U32): Array U32 => return do:
-  rows[index] := @u32.add self 1
+  rows := rows.replace index (@u32.add (rows.at index) 1)
   return rows
 const forwarded = func (rows: own Array U32) -> (index: U32): Array U32 => return bump rows index
 const read_if = func (rows: Array U32) -> (index: U32) -> (flag: U32): U32 => return do:
   if @u32.eq flag 0:
     return 0
-  return rows[index]
+  return rows.at index
 const global: Array U32 = #[10, 20, 30, 40]
 io const mixed = func (input: own Array U32): Array U32 => return do:
   let local: Array U32 = #[1, 2, 3, 4]
 ${calls("input")}
-  return #[local[0], local[1], local[2], local[3], input[0], input[1], input[2], input[3]]
+  return #[local.at 0, local.at 1, local.at 2, local.at 3, input.at 0, input.at 1, input.at 2, input.at 3]
 io const globals = func (): Array U32 => return do:
   let local: Array U32 = #[1, 2, 3, 4]
   let g: Array U32 = @storage.copy global
 ${calls("g")}
-  return #[local[0], local[1], local[2], local[3], g[0], g[1], g[2], g[3]]
+  return #[local.at 0, local.at 1, local.at 2, local.at 3, g.at 0, g.at 1, g.at 2, g.at 3]
 io const skipped = func (input: own Array U32): U32 => return do:
   let empty: Array U32 = #[]
   let (empty, input) = wrapped empty input 0
@@ -50,7 +52,7 @@ io const varying = func (iterations: U32): U32 => return do:
     if @u32.lt 0 capacity:
       let last = @u32.sub capacity 1
       rows := forwarded rows last
-      total := @u32.add self rows[last]
+      total := @u32.add self (rows.at last)
   return total
 io const varying_oob = func (): Unit => return do:
   for iteration in 0 .. 3:
@@ -69,11 +71,12 @@ io const prefix_trap = func (end: U32): Array U32 => return do:
   let base: Array U32 = #[10, 20, 30, 40]
   let out: Array U32 = #[]
   for index in 0 .. end:
-    @storage.push out (@u32.add base[index] 1)
+    out := @storage.push self (@u32.add (base.at index) 1)
   return out
 io const read_global = func (): Array U32 => return @storage.copy global
 const copy_float = func (dst: own Array F32) -> (src: Array F32) -> (index: U32): Array F32 => return do:
-  dst[index] := src[index]
+  if index < dst.length and index < src.length:
+    dst[index] := src[index]
   return dst
 io const floats = func (input: own Array F32): Array F32 => return do:
   let rows: Array F32 = @array.fill 2 0.0

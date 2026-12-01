@@ -56,6 +56,8 @@ func div_rem_u32_loop (vals: #[U64]) -> (d32: U32): #[U64] =>
   return out
 
 io run_u64 (args: #[U32]): #[U32] =>
+  if args.length < 2:
+    return #[]
   let d = args[0].to_u64 | (args[1].to_u64 << 32u64)
   let vals: #[U64] = #[
     0u64,
@@ -184,14 +186,21 @@ func stencil_pass (src: #[U8]) -> (dst: own #[U8]) -> (w: U32): #[U8] =>
       dst := simd.store_u8x16 (row + x) s self
       x := self + 16
     for tx in x .. wm1:
-      dst[row + tx] := ((src[up + tx - 1].to_u32 + src[row + tx].to_u32 + src[dn + tx + 1].to_u32) & 255).to_u8
+      let dst_i = row + tx
+      if dst_i >= dst.length:
+        return @panic "oob"
+      dst[dst_i] := (((src.at (up + tx - 1)).to_u32 + (src.at (row + tx)).to_u32 + (src.at (dn + tx + 1)).to_u32) & 255).to_u8
   return dst
 
 io run_stencil (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
   let w = args[0]
   let src_len = args[1]
   let dst_len = args[2]
   let src = @array.fill src_len 0u8
+  if src.length < src_len:
+    return 0
   for i in 0 .. src_len:
     src[i] := ((i * 37 + 11) & 63).to_u8
   let dst = @array.fill dst_len 0u8
@@ -234,13 +243,19 @@ Deno.test("Batch 6 Opt 4b: overlapping v128 range-copy, ForeverEqBoundLoop, 0<le
   await compileAndRun(
     `
 io test_copy (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
   let n = args[0]
   let dst_len = args[1]
   let src_len = args[2]
   let src = @array.fill src_len 0
   let dst = @array.fill dst_len 0
+  if src.length < src_len:
+    return 0
   for i in 0 .. src_len:
     src[i] := i * 17 + 3
+  if n > dst.length or n > src.length:
+    return @panic "oob"
   for i in 0 .. n:
     dst[i] := src[i]
   // Self-copy must also work identically.
@@ -252,11 +267,15 @@ io test_copy (args: #[U32]): U32 =>
   return h
 
 io test_eq_bound (args: #[U32]): #[U32] =>
+  if args.length < 3:
+    return #[]
   let n = args[0]
   let r0 = args[1]
   let arr_len = args[2]
   let perm = @array.fill arr_len 0
   let cnt = @array.fill arr_len 2
+  if perm.length < arr_len or cnt.length < arr_len:
+    return #[]
   for i in 0 .. arr_len:
     perm[i] := i + 10
   let r = r0
@@ -265,6 +284,8 @@ io test_eq_bound (args: #[U32]): #[U32] =>
     if r == n:
       done := true
       break
+    if perm.length == 0 or r >= perm.length or r >= cnt.length:
+      return @panic "oob"
     let p0 = perm[0]
     let i: U32 = 0
     for ever:
@@ -278,6 +299,8 @@ io test_eq_bound (args: #[U32]): #[U32] =>
       break
     r := self + 1
   let sum: U32 = if done then 1000 else 0
+  if cnt.length < perm.length:
+    return #[]
   for i in 0 .. perm.length:
     sum := self + perm[i] * (i + 1) + cnt[i]
   return #[r, sum]
@@ -335,7 +358,11 @@ io test_seq_front (n: U32): #[U32] =>
   for i in 0 .. 300:
     snap2 := self.push_front (100000 + i)
   let orig_first: U32 = if snap.length > 0 then snap[0] else 0
-  let orig_last: U32 = if snap.length > 0 then snap[snap.length - 1] else 0
+  let orig_last: U32 = do:
+    let last = snap.length - 1
+    if snap.length > 0 and last < snap.length:
+      break snap[last]
+    break 0
   return #[s.length, snap.length, snap2.length, orig_first, orig_last, drain_sum]
 `,
     (guest) => {
@@ -368,6 +395,8 @@ io test_large_tail_extend (_: Unit): #[U32] =>
   // Initial 2,097,152 * 4B = 8 MiB block at arena_top -> grows 8 MiB -> 16 MiB in place!
   let a: #[U32] = Array.with_capacity 2097152
   a := push_worker self 2200000
+  if a.length < 2200000:
+    return #[]
   return #[a.length, a[0], a[2097151], a[2097152], a[2199999]]
 `,
     (guest) => {
@@ -416,7 +445,7 @@ func valid_span (n: U32) -> xs => n <= xs.length
 func check_spans (xs: #[U32]) -> (n: U32): U32 =>
   let acc: U32 = 0
   for i in 0 .. n:
-    if valid_span (i + 1) xs:
+    if valid_span (i + 1) xs and i < xs.length:
       acc := self + xs[i]
   return acc
 
@@ -433,6 +462,8 @@ io test_worker_soundness (idx: U32): #[U32] =>
   let span_sum = check_spans xs2 6
   let folded1 = fold_with (func v => v * 2) xs2
   let folded2 = fold_with (func v => v + 3) xs2
+  if xs2.length < 3:
+    return #[]
   return #[wb.a, wb.p, xs2[0], xs2[2], if ok then 1 else 0, span_sum, folded1, folded2]
 `,
     (guest) => {
@@ -469,10 +500,10 @@ type ViewPair is data = $ViewPair {
 }
 
 func read_views (vp: ViewPair) -> (idx: U32): U32 =>
-  let s: U32 = vp.a[idx] + vp.b[idx] + vp.a[idx + 1] + vp.b[idx + 1]
+  let s: U32 = vp.a.at idx + vp.b.at idx + vp.a.at (idx + 1) + vp.b.at (idx + 1)
   // Update boxed struct in place (must invalidate CheckedFieldVal cache!)
   vp.a := vp.c
-  return s + vp.a[idx] + vp.d[idx]
+  return s + vp.a.at idx + vp.d.at idx
 
 io test_const_and_views (idx: U32): #[U32] =>
   let c_sum = catalog.a + catalog.p + nested.inner.h + nested.tag + (if catalog.r then 1 else 0) + F32.to_u32 (abs catalog.q * 2.0)
@@ -485,14 +516,16 @@ io test_const_and_views (idx: U32): #[U32] =>
   // Exercise batched @storage.push across multiple growth boundaries.
   let out: #[U32] = #[]
   for rep in 0 .. 10:
-    @storage.push out (rep * 10 + 1)
-    @storage.push out (rep * 10 + 2)
-    @storage.push out (rep * 10 + 3)
-    @storage.push out (rep * 10 + 4)
-    @storage.push out (rep * 10 + 5)
-    @storage.push out (rep * 10 + 6)
-    @storage.push out (rep * 10 + 7)
-    @storage.push out (rep * 10 + 8)
+    out := @storage.push self (rep * 10 + 1)
+    out := @storage.push self (rep * 10 + 2)
+    out := @storage.push self (rep * 10 + 3)
+    out := @storage.push self (rep * 10 + 4)
+    out := @storage.push self (rep * 10 + 5)
+    out := @storage.push self (rep * 10 + 6)
+    out := @storage.push self (rep * 10 + 7)
+    out := @storage.push self (rep * 10 + 8)
+  if out.length < 80:
+    return #[]
   return #[c_sum, v_sum, out.length, out[0], out[15], out[79]]
 
 io test_trapping_sibling (_: Unit): U32 =>

@@ -3,7 +3,11 @@ io const main = func (host: Array F32 -> Array F32 ! {Foreign}) => return do:
   let retained = @array.fill 70000 9.5
   use first <- invoke host #[1.5, 2.5]
   use second <- invoke host first
-  break #[@array.get retained 69999, @array.get first 0, @array.get second 1]
+  if 69999 < retained.length:
+    if 0 < first.length:
+      if 1 < second.length:
+        break #[@array.get retained 69999, @array.get first 0, @array.get second 1]
+  break #[]
 io scalar_host (host: U32 -> U32 ! {Foreign}): U32 => return do:
   use a <- host 20
   use b <- host a

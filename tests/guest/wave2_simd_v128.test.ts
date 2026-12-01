@@ -368,7 +368,7 @@ Deno.test("Wave 2 v128.store traps on a static owner descriptor", async () => {
 func init (seed: U32): #[U32] => #[seed, 123, 456, 789]
 func step (state: own #[U32]) -> (x: U32): (#[U32], U32) =>
   state := simd.store 0 (simd.u32_splat x) state
-  let result = state[3]
+  let result = if state.length > 3 then state[3] else 0
   return (state, result)
 #process const vector_pool: Process [U32, U32, U32] = { init: init, step: step }
 io expose_memory (_: Unit): #[U32] => #[0]
@@ -392,15 +392,16 @@ io expose_memory (_: Unit): #[U32] => #[0]
       const initial = [77, 123, 456, 789];
       const directory = 1024;
       const persistentBlock = 192; // First persistent block with default budgets.
-      const staticFlag = 0x20000000;
-      const liveFlag = 0x10000000;
+      const stateStatic = 0x40000000;
+      const flagMask = 0xc0000000;
+      const capacityMask = 0x3fffffff;
       let owner = 0;
       for (let block = persistentBlock; block < 256; block++) {
         const base = read(directory + block * 4);
         if (base === 0) continue;
         for (let i = 0; i < 256; i++) {
           const entry = base + i * 16;
-          if (read(entry + 4) !== 4 || !(read(entry + 8) & liveFlag)) continue;
+          if (read(entry + 4) !== 4 || (read(entry + 8) & flagMask) === 0) continue;
           if (
             initial.every((value, lane) =>
               value === read(read(entry) + lane * 4)
@@ -413,7 +414,11 @@ io expose_memory (_: Unit): #[U32] => #[0]
         if (owner !== 0) break;
       }
       assert.notEqual(owner, 0, "located the process's persistent state owner");
-      memory.setUint32(owner + 8, read(owner + 8) | staticFlag, true);
+      memory.setUint32(
+        owner + 8,
+        ((read(owner + 8) & capacityMask) | stateStatic) >>> 0,
+        true,
+      );
       assert.throws(() => step(99), WebAssembly.RuntimeError);
       assert.deepEqual(
         initial.map((_, lane) => read(read(owner) + lane * 4)),

@@ -75,9 +75,15 @@ io test_extend_nested (): #[U32] =>
   let src: #[#[U32]] = #[inner1, inner2]
   let dst: #[#[U32]] = #[]
   dst := self.extend src
+  if dst.length < 2 or src.length < 1:
+    return #[]
   // Mutate dst[0] to prove src[0] was deep-copied and stays independent!
-  dst[0][0] := 99
-  return #[src[0][0], dst[0][0], dst[1][1]]
+  dst[0] := do:
+    let row = self
+    if 0 < row.length:
+      row[0] := 99
+    break row
+  return #[src[0].at 0, dst[0].at 0, dst[1].at 1]
 
 io test_fork_rollback (): #[U32] =>
   let out: #[U32] = Array.with_capacity 4
@@ -141,7 +147,9 @@ io test_hist (n: U32): U32 =>
 
 io test_oob (idx: U32): U32 =>
   let small = #[1, 2, 3, 4]
-  return small[idx]
+  if idx < small.length:
+    return small[idx]
+  return @panic "oob"
 `;
   const { guest, cleanup } = await buildGuest(source);
   try {

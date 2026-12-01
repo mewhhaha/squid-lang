@@ -36,6 +36,8 @@ io test_f64x2 (n: U32): Array U32 =>
   let nan_v = simd.f64_div (simd.f64_splat 0.0) (simd.f64_splat 0.0)
   let (nan_lo, nan_hi) = simd.f64_bits nan_v
   let nan_ok: U32 = if nan_lo == 0x7ff8000000000000 and nan_hi == 0x7ff8000000000000 then 1 else 0
+  if out.length < 4:
+    return #[]
   let r0 = F64.to_u32 (out[0] * 100.0)
   let r1 = F64.to_u32 (out[1] * 100.0)
   let r2 = F64.to_u32 (out[2] * 100.0)
@@ -86,6 +88,8 @@ io test_u8_i16 (n: U32): Array U32 =>
   let av = simd.u8_avgr (simd.u8_splat 10) (simd.u8_splat 21)
   let av_buf: #[U8] = @array.fill 16 z8
   av_buf := simd.store_u8x16 0 av self
+  if dst.length < 16 or av_buf.length < 1:
+    return #[]
   return #[mask, U8.to_u32 dst[0], U8.to_u32 dst[7], U8.to_u32 dst[15], U8.to_u32 av_buf[0]]
 `,
     (guest) => {

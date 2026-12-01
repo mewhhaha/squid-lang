@@ -1,6 +1,31 @@
 # Working on Squid and Gdev
 
-## Current frontier (30 November 2026)
+## Current frontier (2 December 2026)
+
+Completed the 6-batch scaling & idiomatic-macro roadmap (excluding deferred `packed(U64)` / `Bits N` bitfields) alongside sibling `../wtime` (`76eaea8`, pushed to `origin/main`):
+
+- **Batch 1 — Auto stack-to-heap spill, `@[inline]`/`@[cold]`, `std/iter`, closure-aware hoisting:**
+  - 2-bit `entry_capacity` state tag (`state_static`/`state_stack`/`state_heap`) automatically spills oversized local arrays from the bounded bump stack to the power-of-two heap and frees them on scope exit (`rt.release`), lifting large-array limits up to 512 MiB without manual `--stack-mb` tuning.
+  - `@[inline]` / `@[cold]` declaration attributes + `squid:cold` custom section; zero-allocation push `std/iter.sq` (`Stream`); `KnownClosure`-aware `noStorageResizeInFn` & view bounds hoisting.
+- **Batch 2 — Scoped read-only host views (`&[T]` via `squid:host_ro` memory 1):**
+  - ABI 8 tags `24..30` (`&[U8]`..`&[F64]`) and `31` (`HostPair` `(meta, &[T])`), `Foreign` view callbacks, `reuse_packet`, `host/guest.ts`, `tools/squid-cli`, and `benchmarks/ripgrep/scan_borrowed.sq` (`1.58 ms` med / `1.43 ms` min = `10.4 GB/s` on 16.56 MB log search vs `1.83 ms` copied packet, default 2 MiB transport).
+- **Batch 3 — `std/ring`, `std/pool` & Suite 1 refactors:**
+  - Added `std/ring.sq` (`Pow2`, `Ring a`, zero hot-loop bounds traps) and `std/pool.sq` (generational dense-sparse `Pool a`/`Handle a` + SoA `to_packed`) with 47 unit assertions (`tests/std/{ring,pool}.sq`) and refactored `benchmarks/goose-suite/squid/{lru,graph}.sq` with bit-exact parity.
+- **Batch 4 — `--opt=fast|peak`, PGO flags & paired AOT benchmarking:**
+  - Wired `--opt=fast|peak`, `--pgo-gen`, `--pgo-use`, `--target-cpu`, `--c-opt` into `tools/squid-cli` (`squid build --aot` / `squid run --aot`); verified `blur` (`7.26 ms`, `1.60×` vs `x64`) and `scene` (`22.36 ms`, `1.19×` vs `x64`) on `--opt=peak`, and qualified the live NVIDIA RTX 4080 SUPER Vulkan Gdev frame (`attempt-t4vyft_t`, 6/6 checks, golden PNG SHA-256 `19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`).
+- **Batch 5 — Deterministic shared-memory parallelism (`par_spark` / `par_reduce`):**
+  - End-to-end `par_spark #[body | pat <- source]` and `par_reduce init combine #[body | pat <- source]` with static `parallel_mutable_capture` rejection, outlined pure workers (`squid:par.dispatch` / `squid:par_run`), reusable native `pthread` pool (`SQUID_THREADS`), and deterministic fixed-chunk tree reduction (`benchmarks/comparison/par_macro_bench.sq`: 8-core `7.54×` on `mandelbrot_par`, `6.86×` on `thumbnail_par`, `7.72×`/`6.20×` on 33 MB `&[U8]` `ripgrep_par`, `4.18×` on 500k `ecs_tick_par`, bit-exact across 1/2/4/8 threads).
+- **Batch 6 — `region:` scratch scopes, `--memory64`, Baba CST, Tree-sitter, LSP & docs:**
+  - Contextual `region:` blocks deterministically rewind local scratch allocations in `O(1)` (including zero-copy heap detach / stack-to-heap promote when returning an owned `#[T]` array) while statically rejecting escaping views, references, closures, or frozen handles.
+  - `--memory64` backend tier (`0x05` 64-bit memory 0 limits, `i64` data offsets, `upgradeBodyToMemory64`) verified bit-exact on both `wtime-aot --opt=fast` (`x64`) and `--opt=peak` (`c`) with 4-thread `par_spark`/`par_reduce`.
+  - Updated Baba CST (`host/parser/grammar.baba` + regenerated `generated/parser/wasm/*`), `host/format.ts`, `host/diagnostics.ts` (`PARALLEL_MUTABLE_CAPTURE`), `tools/squid-cli` (`diag`/`lint`/`lsp`/`spec_docs`/`docs_cmd`), `editor/tree-sitter-squid` (Helix reinstalled), `examples/scaling_and_parallel.sq`, `CHEATSHEET.md`, `IDIOMS.md`, `BENCHMARK.md`, `docs/language/{guide,spec}.md`, `docs/host/guest-abi.md`, and `skills/squid-diagnostics/SKILL.md`.
+- **Qualification & artifact identities:**
+  - `compiler-goose/build/squidc-goose`: SHA-256 `adaa2438f97a08d6f44cc3a1c40e936f1861174b2c822c97baecaf95df7f9ae6` (`11 MiB`).
+  - `tools/squid-cli/target/release/squid` (`~/.local/bin/squid`): SHA-256 `5b34494ecc5b127d3490497a242d394b9396eb2b3829faa820daa83023c308e8`.
+  - `../wtime/tools/wtime-aot/target/release/wtime-aot` (`76eaea8`): SHA-256 `ce21791b53bf685388726d9e02028d5fd20fd76517549cd03d0cea1c63254a75`.
+  - Reference suites: `test_direct.py` (`runtime` 9,157 B, `writer` 354 B), `test_uniqueness.py` (`206/206`), `test_fixtures.py` (`113/113`); `squid test tests/std` (`40/40` tests, `405/405` assertions); `deno task check:editor` (`13/13` parse + `18/18` highlight) & `test:editor` (`6/6`); `tests/host/diagnostics_agent.test.ts` (`9/9`); Batch 1–6 tests (`batch1_spill_inline_stream`, `batch2_host_views`, `batch3_ring_pool`, `batch5_parallel`, `batch6_region_memory64`) 100% passing; full `tests/host` + `tests/guest` sweep `1,390 passed` (only the 3 pre-existing Nov 30 baseline failures in `call_summary_execution`/`compile_budget` remain).
+
+### Previous frontier (30 November 2026)
 
 Graph now streams CSR rows in bitset frontier order. Blur repeats all
 16 passes within tiles, preserving the border pixels required by the next

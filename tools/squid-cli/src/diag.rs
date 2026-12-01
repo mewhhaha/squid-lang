@@ -332,6 +332,7 @@ pub fn canonical_code(raw: &str) -> String {
         "aliased_update" | "borrowed_mutation" => "ALIASED_UPDATE".to_string(),
         "own_argument" => "OWN_ARGUMENT".to_string(),
         "result_not_owned" => "RESULT_NOT_OWNED".to_string(),
+        "parallel_mutable_capture" => "PARALLEL_MUTABLE_CAPTURE".to_string(),
         "type_mismatch" => "TYPE_MISMATCH".to_string(),
         "unknown_value" | "unbound_identifier" => "UNKNOWN_VALUE".to_string(),
         "missing_member" | "unknown_member" => "MISSING_MEMBER".to_string(),

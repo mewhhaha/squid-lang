@@ -22,11 +22,11 @@ func unwrap_or_else candidate -> fallback => case candidate of
 
 io short_circuit () =>
   let empty: #[U32] = #[]
-  return false and (empty[0] > 0)
+  return false and (empty.at 0 > 0)
 
 io lazy_fallback () =>
   let empty: #[U32] = #[]
-  return unwrap_or_else ($Some 42) (func () => empty[0])
+  return unwrap_or_else ($Some 42) (func () => empty.at 0)
 
 io factorial (value: U32): U32 =>
   if value <= 1:
@@ -62,17 +62,20 @@ io vector_example () =>
 io array_snapshot () =>
   let original = #[1, 2, 3]
   let next = original.copy
-  next[1] := 20
-  return original[1] + next[1]
+  if next.length > 1:
+    next[1] := 20
+    return original[1] + next[1]
+  return 0
 
 func set_second (items: own #[U32]) -> (value: U32): #[U32] =>
-  items[1] := value
+  if items.length > 1:
+    items[1] := value
   return items
 
 io array_update () =>
   let original = #[1, 2, 3]
   let updated = set_second original 20
-  return updated[0] + updated[1] + updated[2]
+  return updated.at 0 + updated.at 1 + updated.at 2
 
 type Counter a is effect = { advance: a -> a }
 const local_counter = @effect.provider (Counter.advance U32) (func value => value + 1)

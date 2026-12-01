@@ -27,8 +27,8 @@ import { include } from "std/build"
 func catalog () => return { bytes: include (if alternate then dark else light), version: 7 }
 func make_lookup (): (U32 -> U32) => return do:
   let bytes = (catalog ()).bytes
-  let table = @array.generate (@array.length bytes) (func (i: U32) => return @u32.add i (@array.get bytes i))
-  return func (i: U32): U32 => return @array.get table i
+  let table = @array.generate (@array.length bytes) (func (i: U32) => return @u32.add i (if @u32.lt i (@array.length bytes) then @array.get bytes i else 0))
+  return func (i: U32): U32 => return if @u32.lt i (@array.length table) then @array.get table i else 0
 io read () => return do:
   let asset = #run (catalog ())
   return asset.bytes
@@ -126,8 +126,9 @@ Deno.test("a file can choose the next input and a rejected branch preserves the 
 import { file as left } from "./left"
 import { file as right } from "./right"
 import { include } from "std/build"
-func pick () => return if @u32.eq (@array.get (include mode) 0) 0 then left else right
-io answer () => return #run (@array.get (include (pick ())) 0)
+func first (bytes: Array U32): U32 => return if @u32.lt 0 (@array.length bytes) then @array.get bytes 0 else @panic "index out of bounds"
+func pick () => return if @u32.eq (first (include mode)) 0 then left else right
+io answer () => return #run (first (include (pick ())))
 `;
   async function build(program = source) {
     return await c.build({ sources: { [entry]: program } });

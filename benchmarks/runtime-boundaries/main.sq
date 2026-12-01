@@ -82,7 +82,7 @@ io reference_scratch (steps: U32): U32 =>
   let saved = array.generate 512 (func index => return func offset => return index + offset)
   let total = 0
   for step in 0..steps:
-    let copied = array.generate saved.length (func index => return saved[index])
+    let copied = array.generate saved.length (func index => return saved.at index)
     let selected = copied[step % copied.length]
     total := self + selected step
   return total
@@ -90,6 +90,6 @@ io numeric_scratch (steps: U32): U32 =>
   let saved = array.generate 512 (func index => return index)
   let total = 0
   for step in 0..steps:
-    let copied = array.generate saved.length (func index => return saved[index])
+    let copied = array.generate saved.length (func index => return saved.at index)
     total := self + copied[step % copied.length] + step
   return total

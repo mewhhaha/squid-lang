@@ -34,7 +34,8 @@ fn owner(self_: Bounds, unit: u32) -> squid_support::Option<OwnerBounds> {
 }
 fn identity(self_: Bounds, value: squid_check_types::NominalIdentity, optional: bool) -> Error {
     if value.unit == 0 && value.decl == 0 { return require(optional); } { let propagated_error = require(value.decl != 0); if propagated_error != squid_error::Error.none { return propagated_error; } }
-    if value.unit == 0xffffffff { return require((value.decl >= 1 && value.decl <= 6) || squid_check_storage_types::identity(value.unit,value.decl).present); }
+    if value.unit == 0xffffffff { return require((value.decl >= 1 && value.decl <= 6) || squid_check_storage_types::identity(value.unit,value.decl).present ||
+        squid_check_storage_types::isLengthLiteral(value.unit,value.decl)); }
     { let propagated_error = require(self_.owner(value.unit).present); if propagated_error != squid_error::Error.none { return propagated_error; } }
     if value.unit != 0 && value.decl & squid_check_types::opaque_name_bit != 0 { { let propagated_error = self_.symbol(value.decl & ~squid_check_types::opaque_name_bit,false); if propagated_error != squid_error::Error.none { return propagated_error; } } } return squid_error::Error.none;
 }
@@ -254,6 +255,9 @@ fn executableCatalogs(self_: Bounds) -> Error {
         { let propagated_error = self_.node(value.end,!value.is_range); if propagated_error != squid_error::Error.none { return propagated_error; } }
         { let propagated_error = requiredIndex(m.patterns.len,value.pattern); if propagated_error != squid_error::Error.none { return propagated_error; } }
         { let propagated_error = self_.node(value.body,false); if propagated_error != squid_error::Error.none { return propagated_error; } }
+        { let propagated_error = require((value.init == 0) == (value.combine == 0)); if propagated_error != squid_error::Error.none { return propagated_error; } }
+        { let propagated_error = self_.node(value.init,value.init == 0); if propagated_error != squid_error::Error.none { return propagated_error; } }
+        { let propagated_error = self_.node(value.combine,value.combine == 0); if propagated_error != squid_error::Error.none { return propagated_error; } }
         { let propagated_error = self_.listBindings(value.captures); if propagated_error != squid_error::Error.none { return propagated_error; } }
     }
     for value in m.kernels {
@@ -313,7 +317,20 @@ fn nodes(self_: Bounds) -> Error {
             contract_method => { { let propagated_error = index(m.member_templates.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.listNodes(squid_check_core::List{value.b,value.c, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             call => { { let propagated_error = index(m.calls.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.listNodes(squid_check_core::List{value.b,value.c, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             if_value,if_stmt => { { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.c,value.tag == squid_check_core::Tag.if_stmt); if propagated_error != squid_error::Error.none { return propagated_error; } } },
-            block_,suite,product,array => { { let propagated_error = self_.listNodes(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
+            block_,suite,product => { { let propagated_error = self_.listNodes(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
+            array => {
+                let error = self_.listNodes(squid_check_core::List{value.a,value.b, ..});
+                if error != squid_error::Error.none { return error; }
+                let length = squid_check_storage_types::lengthOf(m.types,value.ty);
+                if length.present {
+                    let extent = m.types.node(length.value);
+                    if extent.tag != squid_check_types::Tag.nominal ||
+                        !squid_check_storage_types::isLengthLiteral(extent.a,extent.b) ||
+                        squid_check_storage_types::lengthLiteralValue(extent.b) != value.b {
+                        return squid_error::Error.invalid_artifact;
+                    }
+                }
+            },
             record => { { let propagated_error = self_.listNodes(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = range(m.extra.len,value.c,value.b); if propagated_error != squid_error::Error.none { return propagated_error; } } for slot in m.extra[value.c..value.c+value.b] { { let propagated_error = require(slot < value.b); if propagated_error != squid_error::Error.none { return propagated_error; } } } },
             bind => { { let propagated_error = self_.binding(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(m.bindings[value.a].initializer == value.b); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             return_ => { { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.control(value.b,false,false); if propagated_error != squid_error::Error.none { return propagated_error; } } },
@@ -330,7 +347,22 @@ fn nodes(self_: Bounds) -> Error {
             comptime_meta => { { let propagated_error = require(value.op == squid_check_core::Op.none); if propagated_error != squid_error::Error.none { return propagated_error; } } if value.c == 0 { { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.binding(value.b,false); if propagated_error != squid_error::Error.none { return propagated_error; } } } else { { let propagated_error = self_.binding(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } if value.c == 3 || value.c == 4 { { let propagated_error = self_.ty(value.b); if propagated_error != squid_error::Error.none { return propagated_error; } } } else if value.c == 6 || value.c == 7 { { let propagated_error = requiredIndex(m.constructors.len,value.b); if propagated_error != squid_error::Error.none { return propagated_error; } } } else if value.c == 8 || value.c == 9 { { let propagated_error = self_.node(value.b,false); if propagated_error != squid_error::Error.none { return propagated_error; } } } } },
             spark => { { let propagated_error = require(value.op == squid_check_core::Op.none); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = index(m.sparks.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             flat_op => { { let propagated_error = require(value.op == squid_check_core::Op.none && value.c <= squid_check_core::flat_op_process_handle); if propagated_error != squid_error::Error.none { return propagated_error; } } if value.c <= squid_check_core::flat_op_process_binding_hash { { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } } if value.c <= squid_check_core::flat_op_schema_hash { { let propagated_error = self_.ty(value.b); if propagated_error != squid_error::Error.none { return propagated_error; } } } if value.c == squid_check_core::flat_op_kernel_handle { { let propagated_error = index(m.kernels.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } } if value.c == squid_check_core::flat_op_process_handle { { let propagated_error = index(m.processes.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } } },
-            array_op => { let op,error=squid_backend_collection_ops::opFromCode(value.c); { let propagated_error = require(error == squid_error::Error.none); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(value.b == squid_backend_collection_ops::arity(op)); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.listNodes(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
+            array_op => {
+                let op,error=squid_backend_collection_ops::opFromCode(value.c);
+                if error!=squid_error::Error.none || value.b!=squid_backend_collection_ops::arity(op) {return squid_error::Error.invalid_artifact;}
+                let error=self_.listNodes(squid_check_core::List{value.a,value.b,..});
+                if error!=squid_error::Error.none {return error;}
+                if op==squid_backend_collection_ops::Op.generate {
+                    let extent=squid_check_storage_types::lengthOf(m.types,value.ty);
+                    if extent.present {
+                        let length=m.types.node(extent.value);
+                        let count=m.node(m.extra[value.a]);
+                        if length.tag!=squid_check_types::Tag.nominal || !squid_check_storage_types::isLengthLiteral(length.a,length.b) ||
+                            count.tag!=squid_check_core::Tag.constant || count.ty!=squid_check_types::u32_type || count.b!=0 ||
+                            count.a!=squid_check_storage_types::lengthLiteralValue(length.b) {return squid_error::Error.invalid_artifact;}
+                    }
+                }
+            },
             closure => { { let propagated_error = index(m.closures.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             apply,associated,type_same,effect_provider,handle => {
                 { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } var optional=false; if value.tag == squid_check_core::Tag.associated && value.op != squid_check_core::Op.none { let arity,error=scalarArity(value.op); { let propagated_error = require(error == squid_error::Error.none); if propagated_error != squid_error::Error.none { return propagated_error; } } optional=arity==1; } { let propagated_error = self_.node(value.b,optional); if propagated_error != squid_error::Error.none { return propagated_error; } }

@@ -689,6 +689,24 @@ func good (xs: own #[U32]): #[U32] => return consume_and_grow xs`,
       "Ensure no other live alias/borrow of the returned local remains.",
     ],
   },
+  PARALLEL_MUTABLE_CAPTURE: {
+    code: "PARALLEL_MUTABLE_CAPTURE",
+    rawCodes: ["parallel_mutable_capture"],
+    title: "Parallel comprehension captures a mutable owner",
+    summary:
+      "`par_spark` and `par_reduce` bodies run across native OS worker threads and may only capture immutable values: frozen handles (`*T`), borrowed views (`&[T]`), or scalars.",
+    why:
+      "Forbidding mutable owners (`#[T]`, `%[T]`, `~[T]`, or records containing them) guarantees data-race freedom and deterministic results across all thread counts at compile time.",
+    before: `func sq (xs: #[U32]): #[U32] =>
+  return par_spark #[xs[i] * xs[i] | i <- 0u32..xs.length]`,
+    after: `func sq (xs: #[U32]): #[U32] =>
+  let v = &xs[0u32..xs.length]
+  return par_spark #[v[i] * v[i] | i <- 0u32..v.length]`,
+    checklist: [
+      "Take a read-only slice view (`let v = &xs[0u32..xs.length]`) and index `v` inside `par_spark` / `par_reduce`.",
+      "Or freeze the owned container (`let f = freeze xs`) before capturing it.",
+    ],
+  },
   ENTRY_TYPE: {
     code: "ENTRY_TYPE",
     rawCodes: ["entry_type"],

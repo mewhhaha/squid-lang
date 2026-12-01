@@ -2107,6 +2107,11 @@
           "direct_op",
           "u8",
           "direct_op"
+        ],
+        [
+          "inline_hint",
+          "u8",
+          "inline_hint"
         ]
       ],
       "unwired": []
@@ -2308,6 +2313,11 @@
           "is_range"
         ],
         [
+          "is_parallel",
+          "bool",
+          "is_parallel"
+        ],
+        [
           "source",
           "u32",
           "source"
@@ -2326,6 +2336,16 @@
           "body",
           "u32",
           "body"
+        ],
+        [
+          "init",
+          "u32",
+          "init"
+        ],
+        [
+          "combine",
+          "u32",
+          "combine"
         ],
         [
           "captures",
@@ -4156,6 +4176,11 @@
           "kept_value",
           11,
           "kept_value"
+        ],
+        [
+          "parallel_mutable_capture",
+          12,
+          "parallel_mutable_capture"
         ]
       ]
     },

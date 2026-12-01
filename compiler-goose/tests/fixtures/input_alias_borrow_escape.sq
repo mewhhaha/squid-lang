@@ -1,8 +1,8 @@
 const select = func (first: &[U32]) -> (second: &[U32]): &[U32] => return first
 io const answer = func (input: U32): U32 => return do:
   let retained: Array (&[U32]) = #[]
-  do:
+  retained := do:
     let owner: Array U32 = #[input]
     let view = &owner[0..1]
-    @storage.push retained (select view view)
+    break @storage.push self (select view view)
   return @storage.length retained

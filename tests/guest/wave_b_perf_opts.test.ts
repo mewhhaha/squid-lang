@@ -113,6 +113,8 @@ func compose (p: Xf) -> (l: Xf): Xf => $Xf {
 }
 
 func update (pool: own #[Node]) -> (idx: U32) -> (parent: Xf): #[Node] =>
+  if idx >= pool.length:
+    return @panic "oob"
   let w = compose parent pool[idx].local
   pool[idx].world := w
   let lc = pool[idx].l
@@ -162,6 +164,8 @@ func home (k: U32) -> (mask: U32): U32 =>
 func find_slot (slots: #[Slot]) -> (mask: U32) -> (key: U32): U32 =>
   let i = home key mask
   for ever:
+    if i >= slots.length:
+      return @panic "oob"
     let $Slot { key: sk, val: sv } = slots[i]
     if sv == NONE or sk == key:
       break
@@ -173,13 +177,19 @@ func map_remove (slots: own #[Slot]) -> (mask: U32) -> (at: U32): #[Slot] =>
   let j = i
   for ever:
     j := (self + 1) & mask
+    if j >= slots.length:
+      return @panic "oob"
     let s = slots[j]
     if s.val == NONE:
       break
     let h = home s.key mask
     if (i < j and (h <= i or h > j)) or (i > j and h <= i and h > j):
+      if i >= slots.length:
+        return @panic "oob"
       slots[i] := s
       i := j
+  if i >= slots.length:
+    return @panic "oob"
   slots[i] := $Slot { key: 0, val: NONE }
   return slots
 
@@ -188,6 +198,8 @@ io hash_test (nslots: U32): U32 =>
   let slots = @array.fill nslots ($Slot { key: 0, val: NONE })
   for k in 1 .. 10:
     let at = find_slot slots mask k
+    if at >= slots.length:
+      return @panic "oob"
     slots[at] := $Slot { key: k, val: k * 10 }
   for k in 1 .. 5:
     let at = find_slot slots mask k
@@ -195,6 +207,8 @@ io hash_test (nslots: U32): U32 =>
   let sum: U32 = 0
   for k in 1 .. 10:
     let at = find_slot slots mask k
+    if at >= slots.length:
+      return @panic "oob"
     if slots[at].val != NONE:
       sum := self + slots[at].val
   return sum
@@ -208,6 +222,8 @@ io rev_prefix (k: U32): #[U32] =>
   for ever:
     if lo >= hi:
       break
+    if hi >= a.length:
+      return @panic "oob"
     let tmp = a[lo]
     a[lo] := a[hi]
     a[hi] := tmp
@@ -222,6 +238,8 @@ io rev_empty_high (lo_init: U32): U32 =>
   for ever:
     if lo >= hi:
       break
+    if hi >= a.length:
+      return @panic "oob"
     a[lo] := a[hi]
     lo := self + 1
     hi := self - 1
@@ -262,7 +280,7 @@ func emit_uint (buf: own #[U8]) -> (v: U32): #[U8] =>
   let n: U32 = 0
   let x = v
   for ever:
-    if x == 0:
+    if x == 0 or n >= digits.length:
       break
     digits[n] := (48 + (x % 10)).to_u8
     n := self + 1
@@ -271,7 +289,8 @@ func emit_uint (buf: own #[U8]) -> (v: U32): #[U8] =>
     if n == 0:
       break
     n := self - 1
-    buf := self.push digits[n]
+    if n < digits.length:
+      buf := self.push digits[n]
   return buf
 
 func gen_list (buf: own #[U8]) -> (d: U32) -> (seed: U32): #[U8] =>
@@ -296,7 +315,9 @@ func build_ast (pool: own #[Expr]) -> (d: U32) -> (seed: U32): (#[Expr], U32) =>
   return (p3, idx)
 
 func eval_ast (pool: #[Expr]) -> (idx: U32): U32 =>
-  case pool[idx] of
+  if idx >= pool.length:
+    return 0
+  return case pool[idx] of
     $Num { v } => v
     $Add { l, r } => eval_ast pool l + eval_ast pool r
     $Mul { l, r } => eval_ast pool l * eval_ast pool r

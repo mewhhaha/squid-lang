@@ -76,6 +76,8 @@ func inlined_mod (x: U64) -> (m: U32): U64 =>
   return x % m.to_u64
 
 io check_const (pair: #[U32]): #[U32] =>
+  if pair.length < 3:
+    return #[0, 0, 0, 0]
   let idx = pair[0]
   let lo = pair[1]
   let hi = pair[2]
@@ -86,22 +88,26 @@ ${
     _ => #[0, 0, 0, 0]
 
 io loop_u64_div (args: #[U32]): #[U32] =>
+  if args.length < 2:
+    return #[0, 0, 0, 0]
   let d_lo = args[0]
   let d_hi = args[1]
   let d: U64 = d_lo.to_u64 | (d_hi.to_u64 << 32)
   let q_sum: U64 = 0
   let r_sum: U64 = 0
   for i in 0..((args.length - 2) / 2):
-    let x: U64 = args[2 + i * 2].to_u64 | (args[3 + i * 2].to_u64 << 32)
+    let x: U64 = (args.at (2 + i * 2)).to_u64 | ((args.at (3 + i * 2)).to_u64 << 32)
     q_sum := self + x / d
     r_sum := self + x % d
   return #[q_sum.to_u32, (q_sum >> 32).to_u32, r_sum.to_u32, (r_sum >> 32).to_u32]
 
 io loop_u32_ext_div (args: #[U32]): #[U32] =>
+  if args.length < 1:
+    return #[0, 0]
   let m: U32 = args[0]
   let r_sum: U64 = 0
   for i in 0..((args.length - 1) / 2):
-    let x: U64 = args[1 + i * 2].to_u64 | (args[2 + i * 2].to_u64 << 32)
+    let x: U64 = (args.at (1 + i * 2)).to_u64 | ((args.at (2 + i * 2)).to_u64 << 32)
     r_sum := self + inlined_mod x m
   return #[r_sum.to_u32, (r_sum >> 32).to_u32]
 `;
@@ -199,6 +205,8 @@ io int_dense (x: U32): U32 =>
 
 io tok_dense (k: U32): U32 =>
   let arr: #[Tok] = #[$A, $B 7, $C { x: 3, y: 4 }, $D (8, 9), $E]
+  if k >= arr.length:
+    return 0
   return case arr[k] of
     $A => 1
     $B n => n * 2
@@ -254,6 +262,8 @@ func mk_xf (v: F32): Xf =>
 io test_boxed (n: U32): #[F32] =>
   let pool = @array.generate n (func i => $Node { parent: i, local: mk_xf (F32.from i), world: mk_xf 1.0 })
   let snap = pool.copy
+  if pool.length < n or snap.length < n:
+    return #[]
   for i in 0..n:
     pool[i].world := mk_xf (pool[i].local.tz + 5.0)
     pool[i].local.tx := pool[i].local.tx + 10.0
@@ -287,6 +297,8 @@ Deno.test("Batch 1: function-exit reclamation with returned own array and large 
 func step_with_scratch (out: own #[U32]) -> (k: U32): #[U32] =>
   // 1 MiB scratch array per call; 200 calls = 200 MiB > 128 MiB stack budget unless reclaimed on exit.
   let scratch = @array.fill 262144 k
+  if out.length == 0 or scratch.length < 262144:
+    return out
   out[0] := self + scratch[0] + scratch[262143]
   return out
 
@@ -294,12 +306,12 @@ io run_reclaim (iters: U32): U32 =>
   let out = #[0]
   for i in 0..iters:
     out := step_with_scratch self 1
-  return out[0]
+  return out.at 0
 
 func alloc_big (n: U32): U32 =>
   let one: U8 = 1
   let buf = @array.fill n one
-  return buf[0].to_u32 + buf[n - 1].to_u32
+  return (buf.at 0).to_u32 + (buf.at (n - 1)).to_u32
 
 io run_large_reuse (base_mb: U32): U32 =>
   // Allocate decreasing sizes (e.g. 24M -> 12M -> 6M) in separate scopes; best-fit reuse avoids 3 separate chunks.
@@ -324,6 +336,8 @@ io sum_masked (n: U32): U32 =>
   let arr = @array.generate 256 (func i => i)
   let total = 0
   let mask: U32 = 255
+  if arr.length < 256:
+    return 0
   for i in 0..n:
     total := self + arr[i & mask]
   return total
@@ -331,6 +345,8 @@ io sum_masked (n: U32): U32 =>
 io sum_affine (n: U32): U32 =>
   let arr = @array.generate (n + 2) (func i => i)
   let total = 0
+  if n > arr.length or arr.length < 2 or n > arr.length - 2:
+    return 0
   for i in 0..n:
     total := self + arr[i] + arr[i + 1] + arr[i + 2]
   return total
@@ -339,14 +355,14 @@ io sum_affine_oob (n: U32): U32 =>
   let arr = @array.generate n (func i => i)
   let total = 0
   for i in 0..n:
-    total := self + arr[i + 1]
+    total := self + arr.at (i + 1)
   return total
 
 io sum_masked_oob (mask: U32): U32 =>
   let arr = @array.generate 16 (func i => i)
   let total = 0
   for i in 0..32:
-    total := self + arr[i & mask]
+    total := self + arr.at (i & mask)
   return total
 `;
   const { guest, cleanup } = await buildGuest(source);

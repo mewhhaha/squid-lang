@@ -2,6 +2,8 @@
 namespace squid_cli;
 import .cli;
 import .cli_diagnostics;
+import .index_proofs;
+import direct.proven;
 import execution_policy;
 import phase_profile;
 import work_counters;
@@ -135,6 +137,26 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
    stats.body_lowerings=prepared.stats.body_lowerings;
    for unit in prepared.units {if unit.nodes.len!=0 {stats.core_nodes+=unit.nodes.len-1;}}
    stats.check_us=elapsed(prep_start);
+   if require_index_proofs {
+    squid_direct_proven::reset();
+    for unit, index in loaded.units.items {
+     let id = (index + 1) as u32;
+     if unit.is_std || id == loaded.prelude_unit { continue; }
+     let failure, ierr = squid_index_proofs::check(prepared.units, prepared.units[index]);
+     if ierr != squid_error::Error.none {
+      let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
+      return false,true,ierr;
+     }
+     if failure.node != 0 {
+      let source = prepared.units[index].span(failure.node);
+      let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
+      let message = if failure.impossible { "Index is outside the collection's bounds" } else { "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor." };
+      let derr = diagnostic(writer, loaded.filename(id), "check-project", code, source.start, source.end, message);
+      let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
+      return false,true,derr;
+     }
+    }
+   }
    if command==Command.check_project {
     let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
     return true,true,squid_error::Error.none;
@@ -558,7 +580,7 @@ fn projectChecked(writer:squid_io::Writer,command:Command,filename:const u8[:],o
   if doc_err!=squid_error::Error.none {return false,doc_err;}
   return checked.diagnostics.len==0,squid_error::Error.none;
  }
- if checked.diagnostics.len!=0 {return false,squid_error::Error.none;}if command==Command.check_project&&check_only {return true,squid_error::Error.none;}
+ if checked.diagnostics.len!=0 {return false,squid_error::Error.none;}if command==Command.check_project&&check_only&&!require_index_proofs {return true,squid_error::Error.none;}
  let lower_start=now();var catalog,error=squid_reuse_dependency_payload::init();if error!=squid_error::Error.none {return false,error;}let units,error=catalog.alloc<Core>(loaded.units.len);if error!=squid_error::Error.none {catalog.deinit();return false,error;}
  var unit_owners:InputOwner[>..<]=[];let accepted,error=projectLowered(writer,command,filename,output,lower_start,stats,loaded,checked,checked_live,units,unit_owners,error_detail);
  let release_start=now();for &owner in unit_owners {owner.release();}catalog.deinit();stats.teardown_us+=elapsed(release_start);return accepted,error;
@@ -568,6 +590,22 @@ fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],o
   var lowered=owned;lowered.value.unit=id;units[index]=lowered.value;unit_owners.push(lowered.owner);stats.core_nodes+=units[index].nodes.len-1;stats.body_lowerings+=units[index].body_lowerings;
   if units[index].diagnostics.len!=0 {let error=lowerDiagnostics(writer,loaded.filename(id),units[index]);stats.lower_us=elapsed(lower_start);return false,error;}
   stats.lower_us=elapsed(lower_start);}
+ if require_index_proofs {
+  squid_direct_proven::reset();
+  for unit, index in loaded.units.items {
+   let id = (index + 1) as u32;
+   if unit.is_std || id == loaded.prelude_unit { continue; }
+   let failure, error = squid_index_proofs::check(units, units[index]);
+   if error != squid_error::Error.none { return false, error; }
+   if failure.node != 0 {
+    let source = units[index].span(failure.node);
+    let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
+    let message = if failure.impossible { "Index is outside the collection's bounds" } else { "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor." };
+    let error = diagnostic(writer, loaded.filename(id), "check-project", code, source.start, source.end, message);
+    return false, error;
+   }
+  }
+ }
  if command==Command.check_project {return true,squid_error::Error.none;}
  // Paths and the tiny import catalog remain for diagnostics; source, syntax
  // and mutable inference state cannot be consulted by emission.

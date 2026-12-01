@@ -27,7 +27,7 @@ io const concatenate = func (count: U32) => return do:
     let leaf = summary.build add 0 #[index]
     tree := summary.concat add self leaf
   break #[summary.query add 0 0 count tree, summary.length tree]
-io const bounds = func (input: Array U32) => return summary.query add 0 input[0] input[1] (summary.build add 0 (range 0 3))
+io const bounds = func (input: Array U32) => return summary.query add 0 (input.at 0) (input.at 1) (summary.build add 0 (range 0 3))
 io const get = func (index: U32) => return summary.get index (summary.build add 0 (range 0 3))
 io const set = func (index: U32) => return summary.length (summary.set add index 99 (summary.build add 0 (range 0 3)))
 `,
@@ -90,12 +90,12 @@ const combine = func (left: {mul: U32, add: U32}) => return func (right: {mul: U
 const identity = {mul: 1, add: 0}
 const measure = func (index: U32) => return {mul: @u32.add index 1, add: index}
 io const query = func (input: Array U32) => return do:
-  let size = input[2]
-  let split = input[3]
+  let size = input.at 2
+  let split = input.at 3
   let left = summary.build combine identity (@array.generate split measure)
   let right = summary.build combine identity (@array.generate (@u32.sub size split) (func i => return measure (@u32.add split i)))
   let tree = summary.concat combine left right
-  let value = summary.query combine identity input[0] input[1] tree
+  let value = summary.query combine identity (input.at 0) (input.at 1) tree
   break #[value.mul, value.add]
 io const references = func (count: U32) => return do:
   let combine = func (left: Array U32) => return func (right: Array U32) => return @array.concat left right
@@ -185,7 +185,7 @@ Deno.test("summary bounds trap before callbacks and fast arrows stay pure", asyn
 import * as summary from "std/summary"
 const add = func (left: U32) => return func (right: U32) => return @u32.add left right
 const bad = func (left: U32) => return func (right: U32) => return @u32.div left right
-io const query = func (input: Array U32) => return summary.query bad 0 input[0] input[1] (summary.build add 0 #[0,0,0])
+io const query = func (input: Array U32) => return summary.query bad 0 (input.at 0) (input.at 1) (summary.build add 0 #[0,0,0])
 io const set = func (index: U32) => return summary.length (summary.set bad index 0 (summary.build add 0 #[0,0,0]))
 `,
     (guest) => {

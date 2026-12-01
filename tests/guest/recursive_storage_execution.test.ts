@@ -99,27 +99,37 @@ const depthSource =
     return values
   let saved = @u32.add remaining 17
   if @u32.eq (@u32.rem remaining 2) 0:
-    values[0] := @u32.add values[0] left
+    if @u32.lt 0 values.length:
+      values[0] := @u32.add values[0] left
     values := descend own values unused (@u32.sub remaining 1) (@u32.add left 1) (@u32.add right 3)
-    values[1] := @u32.add values[1] saved
+    if @u32.lt 1 values.length:
+      values[1] := @u32.add values[1] saved
   else:
-    values[0] := @u32.add values[0] right
+    if @u32.lt 0 values.length:
+      values[0] := @u32.add values[0] right
     values := descend own values unused (@u32.sub remaining 1) (@u32.add left 2) (@u32.add right 1)
-    values[2] := @u32.add values[2] saved
-  values[3] := @u32.add values[3] (@u32.add left right)
+    if @u32.lt 2 values.length:
+      values[2] := @u32.add values[2] saved
+  if @u32.lt 3 values.length:
+    values[3] := @u32.add values[3] (@u32.add left right)
   return values
 const pair: own Array U32 -> own Array U32 -> U32 -> (Array U32, Array U32) = func (left: own Array U32) -> (right: own Array U32) -> (remaining: U32): (Array U32, Array U32) => return do:
-  left[0] := @u32.add left[0] right[0]
+  if @u32.lt 0 left.length and @u32.lt 0 right.length:
+    left[0] := @u32.add left[0] right[0]
   if @u32.lt 0 remaining:
     let (next_left, next_right) = pair own left own right (@u32.sub remaining 1)
     left := next_left
     right := next_right
-  right[0] := @u32.add right[0] 1
+  if @u32.lt 0 right.length:
+    right[0] := @u32.add right[0] 1
   return (left, right)
 const touch: own Array U32 -> U32 -> Array U32 = func (values: own Array U32) -> (remaining: U32): Array U32 => return do:
   if @u32.lt 0 remaining:
     values := touch own values (@u32.sub remaining 1)
-  values[remaining] := remaining
+  if @u32.lt remaining values.length:
+    values[remaining] := remaining
+  else:
+    @panic "oob"
   return values
 io const answer = func (depth: U32): Array U32 => return do:
   let values: Array U32 = #[0, 0, 0, 0]
@@ -127,16 +137,22 @@ io const answer = func (depth: U32): Array U32 => return do:
   let caller = @u32.add depth 900
   values := descend values unused depth 0 0
   values := descend values unused depth depth 3
-  return #[values[0], values[1], values[2], values[3], caller]
+  if @u32.lt 3 values.length:
+    return #[values[0], values[1], values[2], values[3], caller]
+  return #[]
 io const distinct = func (depth: U32): Array U32 => return do:
   let left: Array U32 = #[1]
   let right: Array U32 = #[2]
   let (left, right) = pair left right depth
-  return #[left[0], right[0]]
+  if @u32.lt 0 left.length and @u32.lt 0 right.length:
+    return #[left[0], right[0]]
+  return #[]
 io const checked = func (depth: U32): U32 => return do:
   let values: Array U32 = #[0, 0, 0, 0]
   values := touch values depth
-  return @u32.add (@u32.add values[0] values[1]) (@u32.add values[2] values[3])
+  if @u32.lt 3 values.length:
+    return @u32.add (@u32.add values[0] values[1]) (@u32.add values[2] values[3])
+  return 0
 `;
 
 function depthExpected(depth: number): number[] {
@@ -182,18 +198,22 @@ const recursive: {
     return second own values (@u32.sub n 1)
   return values
 const second: own Array U32 -> U32 -> Array U32 = func (values: own Array U32) -> (n: U32): Array U32 => return do:
-  values[0] := @u32.add values[0] n
+  if @u32.lt 0 values.length:
+    values[0] := @u32.add values[0] n
   return first own values n
 io const bad = func (n: U32) => return do:
   let values: Array U32 = #[0]
   values := first values n
-  return values[0]
+  if @u32.lt 0 values.length:
+    return values[0]
+  return 0
 `,
   },
   {
     name: "captured closure backedge",
     expected: (n) => n,
-    body: `  values[0] := @u32.add values[0] n
+    body: `  if @u32.lt 0 values.length:
+    values[0] := @u32.add values[0] n
   let again = func (vs: own Array U32) -> (next: U32): Array U32 => return walk own vs next
   if @u32.lt 0 n:
     values := again values (@u32.sub n 1)`,
@@ -202,7 +222,8 @@ io const bad = func (n: U32) => return do:
     name: "local allocation",
     expected: (n) => n,
     body: `  let temporary: Array U32 = #[n]
-  values[0] := temporary[0]
+  if @u32.lt 0 values.length:
+    values[0] := temporary[0]
   if @u32.lt 0 n:
     values := walk own values (@u32.sub n 1)`,
   },
@@ -212,7 +233,8 @@ io const bad = func (n: U32) => return do:
     prefix:
       `const allocate = func (values: own Array U32) -> (n: U32): Array U32 => return do:
   let temporary: Array U32 = #[n]
-  values[0] := temporary[0]
+  if @u32.lt 0 values.length:
+    values[0] := temporary[0]
   return values\n`,
     body: `  values := allocate values n
   if @u32.lt 0 n:
@@ -222,7 +244,8 @@ io const bad = func (n: U32) => return do:
     name: "implicit global owner",
     expected: (n) => n,
     prefix: "const hidden: Array U32 = #[42]\n",
-    body: `  values[0] := hidden[0]
+    body: `  if @u32.lt 0 values.length and @u32.lt 0 hidden.length:
+    values[0] := hidden[0]
   if @u32.lt 0 n:
     values := walk own values (@u32.sub n 1)`,
   },
@@ -231,7 +254,8 @@ io const bad = func (n: U32) => return do:
     expected: () => 2,
     source:
       `const walk: own Array U32 -> own Array U32 -> U32 -> (Array U32, Array U32) = func (left: own Array U32) -> (right: own Array U32) -> (n: U32): (Array U32, Array U32) => return do:
-  left[0] := right[0]
+  if @u32.lt 0 left.length and @u32.lt 0 right.length:
+    left[0] := right[0]
   if @u32.lt 0 n:
     let (next_right, next_left) = walk own right own left (@u32.sub n 1)
     return (next_left, next_right)
@@ -240,14 +264,16 @@ io const bad = func (n: U32) => return do:
   let left: Array U32 = #[1]
   let right: Array U32 = #[2]
   let (left, _) = walk left right n
-  return left[0]
+  if @u32.lt 0 left.length:
+    return left[0]
+  return 0
 `,
   },
   {
     name: "resize",
     expected: (n) => n,
     mode: "Array",
-    body: `  @storage.truncate values 0
+    body: `  values := @storage.truncate self 0
   if @u32.lt 0 n:
     values := walk own values (@u32.sub n 1)`,
   },
@@ -263,7 +289,8 @@ io const bad = func (n: U32) => return do:
     name: "borrowed formal",
     expected: (n) => n + 1,
     source: `const walk: &U32 -> own Array U32 -> U32 -> Array U32 = func (value: &U32) -> (sink: own Array U32) -> (n: U32): Array U32 => return do:
-  sink[0] := @u32.add sink[0] (@storage.load value)
+  if @u32.lt 0 sink.length:
+    sink[0] := @u32.add sink[0] (@storage.load value)
   if @u32.lt 0 n:
     return walk value own sink (@u32.sub n 1)
   return sink
@@ -271,7 +298,9 @@ io const bad = func (n: U32) => return do:
   let values: Array U32 = #[1]
   let sink: Array U32 = #[0]
   sink := walk (&values[0]) sink n
-  return sink[0]
+  if @u32.lt 0 sink.length:
+    return sink[0]
+  return 0
 `,
   },
 ];
@@ -299,10 +328,11 @@ const outlineUpdates = 1500;
 const outlineSource =
   `const accumulate: own Array U32 -> U32 -> Array U32 = func (values: own Array U32) -> (remaining: U32): Array U32 => return do:
   if @u32.lt 0 remaining:
-    let saved = values[0]
+    let saved = if @u32.lt 0 values.length then values[0] else 0
     values := accumulate own values (@u32.sub remaining 1)
-    values[0] := @u32.add values[0] remaining
-    values[1] := @u32.add values[1] saved
+    if @u32.lt 1 values.length:
+      values[0] := @u32.add values[0] remaining
+      values[1] := @u32.add values[1] saved
   return values
 const bulky = func (rows: own Array U32) -> (values: own Array U32) -> (input: U32): (Array U32, Array U32, U32) => return do:
   let total = input
@@ -311,15 +341,18 @@ ${
   }  values := accumulate values input
 ${
     "  total := @u32.add total input\n".repeat(outlineUpdates / 2)
-  }  rows[0] := @u32.add rows[0] 1
-  let result = @u32.add total values[0]
+  }  if @u32.lt 0 rows.length:
+    rows[0] := @u32.add rows[0] 1
+  let result = @u32.add total (if @u32.lt 0 values.length then values[0] else 0)
   return (rows, values, result)
 io const answer = func (input: U32): Array U32 => return do:
   let rows: Array U32 = #[input]
   let values: Array U32 = #[input, 0]
   let saved = @u32.add input 333
   let (rows, values, result) = bulky rows values input
-  return #[result, values[0], values[1], rows[0], saved]
+  if @u32.lt 1 values.length and @u32.lt 0 rows.length:
+    return #[result, values[0], values[1], rows[0], saved]
+  return #[]
 `;
 
 Deno.test(`unchanged recursive Goose sorts execute bounded inputs`, async () => {

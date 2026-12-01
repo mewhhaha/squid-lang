@@ -3,4 +3,7 @@ func read (value: Packet) => return @storage.copy value.tail
 io first (n: U32): U32 => return do:
   let a = $Packet {head: 1, tail: #[n, 2]}
   let b = $Alternate {tail: #[30, 40, 50], head: 9}
-  return read(a)[0] + read(b).length * 100 + b.head
+  let ra = read a
+  if 0 < ra.length:
+    return ra[0] + (read b).length * 100 + b.head
+  return 0

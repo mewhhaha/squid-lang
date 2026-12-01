@@ -51,9 +51,9 @@ func provider (host: #[U32] -> #[U32] ! {Foreign}) =>
 func pack_request (op: U32) -> (header: #[U32]) -> (payload: #[U32]): #[U32] =>
   let out: #[U32] = #[magic, version, op]
   for word in header:
-    @storage.push out word
+    out := @storage.push self word
   for word in payload:
-    @storage.push out word
+    out := @storage.push self word
   return out
 
 // Copy a slice `words[start..words.length]` into a fresh `#[U32]`.

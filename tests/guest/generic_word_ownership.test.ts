@@ -46,11 +46,11 @@ io const alias = func (seed: U32) => return do:
     let aliased = forward original
     kept := forward aliased
   let final = forward kept
-  break @array.get final 1023
+  break if @u32.lt 1023 (@array.length final) then @array.get final 1023 else 0
 io const captured = func (seed: U32) => return do:
   let original = @array.fill 1024 seed
   let alias = forward original
-  let read = func () => return @array.get alias 1023
+  let read = func () => return if @u32.lt 1023 (@array.length alias) then @array.get alias 1023 else 0
   break read ()
 `;
       let original: Uint8Array<ArrayBuffer> | undefined;

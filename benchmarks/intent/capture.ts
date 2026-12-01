@@ -30,7 +30,7 @@ export async function captureIntents(root: string, compilerPath: string) {
     `        for value in #[chosen, got]:
           let encoded = plan.encode value
           for index in 5 .. encoded.length:
-            @storage.push events encoded[index]
+            events := @storage.push self encoded[index]
         output[size + worker] := self + U32.to_f32 got.cargo`,
   );
   source = insert(

@@ -66,9 +66,9 @@ private func failure_cases (): Unit ! { test.Test } =>
 private func wire_record (group: Text) -> (label: Text) -> (message: Text) -> (expected: Text) -> (actual: Text): #[U32] =>
   let words: #[U32] = #[]
   for field in #[group, label, message, expected, actual]:
-    @storage.push words field.length
+    words := @storage.push self field.length
     for scalar in field:
-      @storage.push words scalar
+      words := @storage.push self scalar
   return words
 
 private func empty_suite (): Unit ! { test.Test } => ()
@@ -126,16 +126,16 @@ io const test_suite_decorator = func (): Unit ! { test.Test } =>
   let neg_tol = test.run (func () =>
     use test.near "negative tolerance rejected" (-1.0) 1.0 1.0
     return ())
-  use test.eq "negative tolerance fails" 1 neg_tol[3]
+  use test.eq "negative tolerance fails" 1 (neg_tol.at 3)
   let empty_f32: #[F32] = #[]
   let neg_arr_tol = test.run (func () =>
     use test.near_array "neg" (-1.0) empty_f32 empty_f32
     return ())
-  use test.eq "near_array negative tolerance fails on empty arrays" 1 neg_arr_tol[3]
+  use test.eq "near_array negative tolerance fails on empty arrays" 1 (neg_arr_tol.at 3)
   let nan_arr_tol = test.run (func () =>
     use test.near_array "nan" (F32.div 0.0 0.0) empty_f32 empty_f32
     return ())
-  use test.eq "near_array NaN tolerance fails on empty arrays" 1 nan_arr_tol[3]
+  use test.eq "near_array NaN tolerance fails on empty arrays" 1 (nan_arr_tol.at 3)
   use test.near_array "empty arrays with zero tolerance pass" 0.0 empty_f32 empty_f32
   return ()
 

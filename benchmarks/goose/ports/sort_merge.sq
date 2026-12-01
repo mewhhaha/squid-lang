@@ -11,6 +11,8 @@ io revision (): U32 => arena_revision
 // Other Goose-valid sizes can differ at exact-integer F64 rounding boundaries;
 // the entrypoint restricts inputs to those two proven arena profile sizes.
 func next_int (rng: own Array U32) -> (maximum: U32): (Array U32, U32) =>
+  if @u32.eq rng.length 0:
+    @panic "empty rng state"
   let next = @u32.rem (@u32.add (@u32.mul rng[0] 3877) 29573) 139968
   rng[0] := next
   let high = @u32.mul next (@u32.div maximum 8192)
@@ -19,6 +21,8 @@ func next_int (rng: own Array U32) -> (maximum: U32): (Array U32, U32) =>
   return (rng, @u32.add (@u32.mul (@u32.div high 139968) 8192) (@u32.div remainder 139968))
 
 func prepare (prepared: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32) =>
+  if @u32.lt prepared.length size:
+    @panic "prepare size out of bounds"
   for index in 0 .. size:
     let (next_rng, value) = next_int rng 1000000
     rng := next_rng
@@ -26,29 +30,36 @@ func prepare (prepared: own Array U32) -> (rng: own Array U32) -> (size: U32): (
   return (prepared, rng)
 
 func merge (arr: own Array U32) -> (temp: own Array U32) -> (left: U32) -> (mid: U32) -> (right: U32): (Array U32, Array U32) =>
-  for index in left .. @u32.add right 1:
+  if @u32.le arr.length right or @u32.le temp.length right or @u32.lt right mid or @u32.lt mid left:
+    @panic "merge bounds out of range"
+  let end = @u32.add right 1
+  let mid_end = @u32.add mid 1
+  if @u32.lt arr.length end or @u32.lt temp.length end or @u32.lt temp.length mid_end:
+    @panic "merge end out of range"
+  for index in left .. end:
     temp[index] := arr[index]
   let i = left
-  let j = @u32.add mid 1
+  let j = mid_end
   let k = left
-  for ever:
-    if @u32.lt mid i:
+  for k_idx in left .. end:
+    if @u32.ge i mid_end:
       break
-    if @u32.lt right j:
+    if @u32.ge j end:
       break
     if @u32.lt temp[j] temp[i]:
-      arr[k] := temp[j]
+      arr[k_idx] := temp[j]
       j := @u32.add self 1
     else:
-      arr[k] := temp[i]
+      arr[k_idx] := temp[i]
       i := @u32.add self 1
-    k := @u32.add self 1
-  for ever:
-    if @u32.lt mid i:
-      break
-    arr[k] := temp[i]
-    i := @u32.add self 1
-    k := @u32.add self 1
+    k := @u32.add k_idx 1
+  if @u32.lt i mid_end:
+    let rem = @u32.sub mid_end i
+    if @u32.le k arr.length and @u32.le rem (@u32.sub arr.length k) and @u32.le i temp.length and @u32.le rem (@u32.sub temp.length i):
+      for offset in 0 .. rem:
+        arr[@u32.add k offset] := temp[@u32.add i offset]
+    else:
+      @panic "merge tail out of bounds"
   return (arr, temp)
 
 const merge_sort_helper: own Array U32 -> own Array U32 -> U32 -> U32 -> (Array U32, Array U32) = func (arr: own Array U32) -> (temp: own Array U32) -> (left: U32) -> (right: U32): (Array U32, Array U32) => return do:
@@ -60,23 +71,31 @@ const merge_sort_helper: own Array U32 -> own Array U32 -> U32 -> U32 -> (Array 
   return (arr, temp)
 
 func merge_sort_inplace (arr: own Array U32) -> (temp: own Array U32) -> (size: U32): (Array U32, Array U32) =>
+  if @u32.eq size 0:
+    return (arr, temp)
+  if @u32.lt temp.length size or @u32.lt arr.length size:
+    @panic "merge_sort_inplace size out of bounds"
   // Original temp.resize(arr.len, 0) initializes the active prefix each run.
   for index in 0 .. size:
     temp[index] := 0
   return merge_sort_helper arr temp 0 (@u32.sub size 1)
 
 func run (prepared: Array U32) -> (working: own Array U32) -> (temp: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32, Array U32, U32) =>
+  if @u32.lt prepared.length size or @u32.lt working.length size:
+    @panic "sort run size out of bounds"
   let (rng, first_idx) = next_int rng size
-  let before = prepared[first_idx]
+  let before = prepared.at first_idx
   for index in 0 .. size:
     working[index] := prepared[index]
   let (working, temp) = merge_sort_inplace working temp size
   let (rng, second_idx) = next_int rng size
-  let after = working[second_idx]
+  let after = working.at second_idx
   return (working, temp, rng, @u32.add before after)
 
 io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
+  if inputs.length < 3:
+    @panic "missing benchmark inputs"
   let size = inputs[0]
   let iterations = inputs[1]
   let warmups = inputs[2]
@@ -101,6 +120,8 @@ io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
     temp := next_temp
     rng := next_rng
     checksum := @u32.add self answer
+  if @u32.eq rng.length 0:
+    @panic "empty rng state"
   rng[0] := 42
   use started <- host #[1]
   for index in 0 .. iterations:

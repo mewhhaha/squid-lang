@@ -76,7 +76,7 @@ io const fold = func (count: U32) => return do:
 async function replacements(count: number) {
   await compileAndRun(
     `
-import * as array from "../../std/array"
+import * as array from "std/array"
 const replace = array.replace
 io const wrapped = func (count: U32) => return do:
   let values = array.fill count 0
@@ -86,18 +86,24 @@ io const wrapped = func (count: U32) => return do:
 io const direct = func (count: U32) => return do:
   let values = array.fill count 0.0
   for i in 0..count:
-    values := @array.set values i (F32.from i)
+    if i < values.length:
+      values := @array.set values i (F32.from i)
   break values
 io const snapshots = func () => return do:
   let original = #[1, 2, 3]
   let values = original
   let saved = func () => return values[0]
   values := replace 0 99 values
-  break #[original[0], saved (), values[0]]
+  if values.length > 0:
+    break #[original[0], saved (), values[0]]
+  break #[]
 io const nested = func () => return do:
   let original = #[#[1], #[2]]
-  let changed = replace 0 99 original[0]
-  break #[original[0][0], changed[0]]
+  let first = original[0]
+  let changed = replace 0 99 first
+  if first.length > 0 and changed.length > 0:
+    break #[first[0], changed[0]]
+  break #[]
 `,
     (guest) => {
       assert.deepEqual(
@@ -114,6 +120,7 @@ io const nested = func () => return do:
       );
       assert.deepEqual(guest.call("nested", null), new Uint32Array([1, 99]));
     },
+    { stdRoot: new URL("../../std", import.meta.url).pathname },
   );
 }
 
@@ -129,7 +136,7 @@ Deno.test.ignore("direct and wrapped array replacement use linear storage", asyn
 Deno.test("array replacement evaluates written arguments before bounds checks and preserves iterator borrows", async () => {
   await compileAndRun(
     `
-import * as array from "../../std/array"
+import * as array from "std/array"
 io const order = func (host: U32 -> U32 ! {Foreign}) => return
   array.replace (host 0) (host 1) (do:
     use value <- host 2
@@ -144,7 +151,9 @@ io const borrowed = func () => return do:
   for item in values:
     sum := sum + item
     values := array.replace 2 99 values
-  break #[sum, values[2]]
+  if values.length > 2:
+    break #[sum, values[2]]
+  break #[]
 `,
     (guest) => {
       const calls: number[] = [];
@@ -163,27 +172,29 @@ io const borrowed = func () => return do:
       assert.deepEqual(calls, [42]);
       assert.deepEqual(guest.call("borrowed", null), new Uint32Array([6, 99]));
     },
+    { stdRoot: new URL("../../std", import.meta.url).pathname },
   );
 });
 
 async function stagedAppends(count: number) {
   await compileAndRun(
     `
-import * as array from "../../std/array"
+import * as array from "std/array"
 const build = func (count: U32) : Array U32 => return do:
   let packed: Array U32 = #[]
   for i in 0..count:
     packed := array.push i self
   break packed
 const grown = build ${count}
-io const ends = grown[${count - 1}]
+io const ends = if grown.length >= ${count} then grown[${count - 1}] else 0
 const selected = array.filter_map (func x => return if x % 2 == 0 then $Some x else $Nothing) (array.generate 4097 identity)
-io const selected_last = selected[2048]
+io const selected_last = if selected.length > 2048 then selected[2048] else 0
 `,
     (guest) => {
       equal(guest.read("ends"), count - 1);
       equal(guest.read("selected_last"), 4096);
     },
+    { stdRoot: new URL("../../std", import.meta.url).pathname },
   );
 }
 
@@ -210,7 +221,7 @@ io const stop = func (host: U32 -> Bool ! {Foreign}) => return do:
       break $Ok ($Done #[42.0])
     break $Ok ($Continue (i + 1)))
   break case outcome of
-    $Ok value => value[0]
+    $Ok value => if value.length > 0 then value[0] else 0.0
     $Err error => F32.from error
 const keep = func host => return func candidate => return case candidate of
   $Ok value => do:

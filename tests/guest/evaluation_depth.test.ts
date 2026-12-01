@@ -13,7 +13,7 @@ const prelude = `${repo}std/prelude.sq`;
 const registry = (size: number, wanted: number) => {
   const items = Array.from({ length: size }, (_, index) => index).join(", ");
   return `const registry = #[${items}]
-const contains = func (index: U32) => return func (wanted: U32) : Bool => return if index == registry.length then false else if registry[index] == wanted then true else contains (index + 1) wanted
+const contains = func (index: U32) => return func (wanted: U32) : Bool => return if index < registry.length then if registry[index] == wanted then true else contains (index + 1) wanted else false
 const present: Bool = contains 0 ${wanted}
 io const found = func () : Bool => return present
 `;

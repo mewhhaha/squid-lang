@@ -9,10 +9,10 @@ const sources = [{
     `const write = func (destination: own Array F32) -> (input: F32): Array F32 => return do:
   let seed = @array.fill 3 input
   for index in 0 .. 3:
-    @storage.push destination (input + U32.to_f32 index)
-  let generated = @array.generate 3 (func (index: U32) => return seed[index] * 2.0 + U32.to_f32 index)
+    destination := @storage.push self (input + U32.to_f32 index)
+  let generated = @array.generate 3 (func (index: U32) => return (seed.at index) * 2.0 + U32.to_f32 index)
   for value in generated:
-    @storage.push destination value
+    destination := @storage.push self value
   return destination
 io const answer = func (input: F32) => return do:
   let destination: Array F32 = #[]
@@ -82,7 +82,7 @@ Deno.test("generated scratch rejects mutating captured destination or module glo
   await compileExpectedFailure(
     `const write = func (destination: own Array F32) -> (input: F32): Array F32 => return do:
   let _ = @array.generate 3 (func (index: U32) => return do:
-    @storage.push destination (input + U32.to_f32 index)
+    destination := @storage.push self (input + U32.to_f32 index)
     return input)
   return destination
 io const answer = func (input: F32) => return write #[] input
@@ -92,7 +92,7 @@ io const answer = func (input: F32) => return write #[] input
   await compileExpectedFailure(
     `const pool: Array U32 = #[0]
 io const answer = func (input: U32) => return do:
-  @storage.push pool input
+  let _ = @storage.push pool input
   return pool[0]
 `,
     "aliased_update",

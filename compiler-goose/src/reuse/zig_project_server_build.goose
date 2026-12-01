@@ -2,6 +2,8 @@
 namespace squid_reuse_zig_project_server;
 import .zig_project_server;
 import direct.writer;
+import direct.proven;
+import driver.index_proofs;
 struct AssetRange {id:u32,path:const u8[:],mediaType:const u8[:],sha256:const u8[:],start:u32,length:u32}
 struct AssetDependency {path:const u8[:],sha256:Text}
 struct DefinitionRead {filename:const u8[:],start:u32,end:u32}
@@ -78,6 +80,30 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             // purity, and NonStagedReceipt are identical without re-running.
             var inputs:i64=-1;
             let all_cached = reused && payload.value.cachedCount()==payload.value.units.len;
+            if !all_cached {
+                let incremental_splice = reused && payload.value.spliced_unit != 0;
+                if !incremental_splice {
+                    squid_direct_proven::reset();
+                }
+                let opts = opened.options_owner.options();
+                for unit, index in payload.value.units {
+                    if incremental_splice && payload.value.borrowed[index] { continue; }
+                    let path = payload.value.paths[index];
+                    if squid_reuse_project::isStdPath(path, opts) || (opts.prelude_path.present && path == opts.prelude_path.value) { continue; }
+                    let failure, ierr = squid_index_proofs::check(payload.value.units, unit);
+                    if ierr != squid_error::Error.none {
+                        timing.exit();
+                        return false, operationFailure(writer, opened, id, squid_error::error_name(ierr), "Compiler operation failed");
+                    }
+                    if failure.node != 0 {
+                        timing.exit();
+                        let source = unit.span(failure.node);
+                        let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
+                        let message = if failure.impossible { "Index is outside the collection's bounds" } else { "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor." };
+                        return false, reject(writer, id, opened.revisions, Diagnostic{filename: path, stage: "check-project", code: code, start: source.start, end: source.end, message: message, ..});
+                    }
+                }
+            }
             let track=(retainable || reused) && !squid_direct_writer::testModeEnabled();
             if assets {
                 inputs=assets.allocation_index;

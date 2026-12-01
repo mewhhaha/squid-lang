@@ -19,6 +19,8 @@ func next_pow2 (v: U32): U32 =>
   return p
 
 func fnv_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
+  if start > buf.length or len > buf.length - start:
+    panic "fnv_span out of bounds"
   let h: U64 = rng.FNV_OFFSET
   for i in 0 .. len:
     h := rng.fnv_step self buf[start + i]
@@ -42,8 +44,8 @@ func reference_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
       if len == 3:
         word := low & 0xffffffu64
       else:
-        word := buf[start].to_u64 | (buf[start + (len >> 1)].to_u64 << 8u64) |
-          (buf[start + len - 1].to_u64 << 16u64)
+        word := (buf.at start).to_u64 | ((buf.at (start + (len >> 1))).to_u64 << 8u64) |
+          ((buf.at (start + len - 1)).to_u64 << 16u64)
   h := (self ^ word) * prime
   h := (self ^ (self >> 32u64)) * 15485907386658061715u64
   return h ^ (h >> 32u64)
@@ -63,10 +65,12 @@ func build_text (vocab: U32): #[U8] =>
   let dict = @array.fill (vocab * 16) 0u8
   let lengths = @array.fill vocab 0u8
 
-  for i in 0 .. vocab:
+  for i in 0 .. lengths.length:
     r := rng.xs_next self
     let n = 3 + (r % 12u64).to_u32
     let start = i * 16
+    if start > dict.length or 16 > dict.length - start:
+      panic "dict span out of bounds"
     for j in 0 .. n:
       r := rng.xs_next self
       dict[start + j] := (97 + (r % 26u64).to_u32).to_u8
@@ -85,7 +89,7 @@ func build_text (vocab: U32): #[U8] =>
       let extra = @array.fill (text.length / 2 + 16) 0u8
       text := self.extend extra
     text := simd.store_u8x16 end (simd.load_u8x16 (k * 16) dict) self
-    end := self + lengths[k].to_u32
+    end := self + (lengths.at k).to_u32
   return text.truncate end
 
 io bench (): #[U32] =>
@@ -125,8 +129,10 @@ io bench (): #[U32] =>
 
   // Count in an open-addressed hash table referencing spans in text.
   let nslots = next_pow2 (vocab * 4)
-  let mask = nslots - 1
   let slots = @array.fill nslots ($Slot { packed: 0, count: 0 })
+  if slots.length == 0:
+    panic "empty hash table"
+  let mask = slots.length - 1
   let distinct: U32 = 0
   let probes: U64 = 0u64
 
@@ -134,28 +140,29 @@ io bench (): #[U32] =>
     let wp = words[wi]
     let ws = wp >> 4
     let wl = wp & 15
-    let idx = (hash_span text ws wl).to_u32 & mask
+    let idx = (hash_span text ws wl).to_u32
     for ever:
-      let $Slot { packed: sp, count: sc } = slots[idx]
+      let slot = idx & mask
+      let $Slot { packed: sp, count: sc } = slots[slot]
       if sc == 0:
-        slots[idx] := $Slot { packed: wp, count: 1 }
+        slots[slot] := $Slot { packed: wp, count: 1 }
         distinct := self + 1
         break
       let sl = sp & 15
       if sl == wl and eq_span text (sp >> 4) ws wl:
-        slots[idx].count := sc + 1
+        slots[slot].count := sc + 1
         break
       if COUNT_PROBES:
         probes := self + 1u64
-      idx := (self + 1) & mask
+      idx := slot + 1
 
   let total: I64 = 0i64
-  for si in 0 .. nslots:
+  for si in 0 .. slots.length:
     let $Slot { packed: sp, count: sc } = slots[si]
     if sc > 0:
       let ss = sp >> 4
       let sl = sp & 15
-      let contrib = sc.to_i64 * (sl.to_i64 + text[ss].to_i64)
+      let contrib = sc.to_i64 * (sl.to_i64 + (text.at ss).to_i64)
       total := self + contrib
 
   let out: #[U32] = #[]

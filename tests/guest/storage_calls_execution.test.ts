@@ -140,7 +140,7 @@ io const answer = func (input: U32) => return do:
   let mode: Array U32 = #[]
   let first = row input
   let second = row (input + 1)
-  break number first[0] + number second[0] + first[1] + captured input
+  break number (first.at 0) + number (second.at 0) + first.at 1 + captured input
 `,
     (guest) => {
       for (const value of [0, 10, 40, 1, 0]) {
@@ -158,7 +158,11 @@ const run = func (stages: {update: own {rows: Array U32} -> U32 -> {rows: Array 
     access := stages.update access event
   return access
 const update = func (access: own {rows: Array U32}) -> event => return do:
-  access.rows[0] := access.rows[0] + event
+  access.rows := do:
+    let rows = self
+    if 0 < rows.length:
+      rows[0] := rows[0] + event
+    break rows
   return access
 const policy = {update}
 io const answer = func (input: U32) => return do:
@@ -167,7 +171,7 @@ io const answer = func (input: U32) => return do:
   access := run policy access #[1, 2, 3]
   let empty: Array U32 = #[]
   access := run policy access empty
-  return access.rows[0]
+  return access.rows.at 0
 `,
     (guest) => {
       assert.equal(guest.call("answer", 10), 16);
@@ -205,9 +209,9 @@ io const answer = func (input: U32) => return do:
 Deno.test("reusable readers keep caller owners epochs and view offsets", async () => {
   await compileAndRun(
     `
-const read = func (rows: &[U32]) -> (index: U32) => return @storage.read rows index
+const read = func (rows: &[U32]) -> (index: U32) => return if index < rows.length then @storage.read rows index else 0
 const linked = func (value: ^U32) => return @storage.load value
-const owned = func (rows: Array U32) => return @storage.read rows 0
+const owned = func (rows: Array U32) => return if 0 < rows.length then @storage.read rows 0 else 0
 io const answer = func (input: U32) => return do:
   let rows: Array U32 = #[input, 9]
   let other: Array U32 = #[7, 11]
@@ -238,7 +242,7 @@ const group = node 7
 io const answer = func (input: U32) => return do:
   let names: Array U32 = #[input]
   let made = group 2 3 (&names[0..1]) ($Rect {x: 5})
-  return made.role + made.id + made.parent + made.name[0] + made.rect.x
+  return made.role + made.id + made.parent + made.name.at 0 + made.rect.x
 `,
     (guest) => {
       assert.equal(guest.call("answer", 25), 42);
@@ -261,7 +265,7 @@ io const answer = func (input: U32): F32 => return do:
   let empty = array.filter (func value => return value > 10) selected
   let positions = array.generate 3 identity
   let copied = array.map identity floats
-  return U32.to_f32 (selected.length + empty.length + positions[2] - 2) + copied[0] + copied[1]
+  return U32.to_f32 (selected.length + empty.length + positions.at 2 - 2) + copied.at 0 + copied.at 1
 `,
     (guest) => {
       assert.equal(guest.call("answer", 5), 7);
@@ -283,7 +287,7 @@ Deno.test("owned selected bodies have separate bounded syntax and call depths", 
   ).join("\n");
   await compileAndRun(
     `${chain}
-const call44 = func (rows: &[U32]) => return @storage.read rows 0
+const call44 = func (rows: &[U32]) => return rows.at 0
 io const answer = func (input: U32) => return do:
   let rows: Array U32 = #[input]
   return call0 (&rows[0..1])
@@ -307,7 +311,7 @@ Deno.test("owned descriptor callbacks keep runtime owners offsets and fresh cont
   await compileAndRun(
     `
 const reading = func (rows: &[U32]) -> (index: U32) => return do:
-  let callback = func (at: U32) => return @storage.read rows at
+  let callback = func (at: U32) => return rows.at at
   return callback index
 io const answer = func (input: U32) => return do:
   let first: Array U32 = #[input, 9]
@@ -326,7 +330,7 @@ io const answer = func (input: U32) => return do:
   await compileAndRun(
     `
 const reading = func (rows: &[U32]) -> (index: U32) => return do:
-  let callback = func (at: U32) => return @storage.read rows at
+  let callback = func (at: U32) => return rows.at at
   return callback index
 io const answer = func (input: U32) => return do:
   let rows: Array U32 = #[7]
@@ -488,9 +492,10 @@ Deno.test("readonly descriptor records preserve nested owners and independent re
 type Bundle is data = $Bundle {rows: &[U32], bias: U32}
 const folded = func (input: Bundle) => return do:
   let total = input.bias
-  for index in 0..input.rows.length:
-    total := self + input.rows[index]
-  return {total, count: input.rows.length}
+  let rows = input.rows
+  for index in 0..rows.length:
+    total := self + rows[index]
+  return {total, count: rows.length}
 const folded_slice = func (rows: Array U32) -> (start: U32) -> (end: U32) -> (bias: U32) => return
   folded ($Bundle {rows: &rows[start..end], bias})
 io const answer = func (input: U32): U32 => return do:
@@ -509,7 +514,7 @@ io const answer = func (input: U32): U32 => return do:
   );
   await compileAndRun(
     `
-const read = func (rows: &[Maybe U32]): U32 => return case rows[0] of
+const read = func (rows: &[Maybe U32]): U32 => return case rows.at 0 of
   $Some value => value
   $Nothing => 3
 io const answer = func (input: U32): U32 => return do:
@@ -534,7 +539,7 @@ const folded = func transform -> (rows: &[U32]): U32 => return do:
   return total
 const folded_with_bias = func (bias: Array U32) -> (rows: &[U32]): U32 => return do:
   let captured = &bias[0..1]
-  let add = func (value: U32): U32 => return value + captured[0]
+  let add = func (value: U32): U32 => return value + captured.at 0
   return folded add rows
 io const answer = func (input: U32): U32 => return do:
   let first: Array U32 = #[input, 2]
@@ -559,12 +564,13 @@ const apply_callback = func (callback: own Array U32 -> U32 -> (Array U32, U32))
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[1]
   let change = func (rows: own Array U32) -> (value: U32): (Array U32, U32) => return do:
-    rows[0] := rows[0] + value
-    let v = rows[0]
+    if 0 < rows.length:
+      rows[0] := rows[0] + value
+    let v = rows.at 0
     return (rows, v)
   let (rows, first) = apply_callback change rows input
   let (rows, second) = apply_callback change rows 2
-  return first + second + rows[0]
+  return first + second + rows.at 0
 `,
     (guest) => assert.equal(guest.call("answer", 3), 16),
   );
@@ -577,7 +583,7 @@ const window = func (rows: &[U32]) -> (end: U32) => return &rows[1..end]
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[7, 11]
   let returned = window (&rows[0..2]) input
-  return returned[0]
+  return returned.at 0
 `,
     (guest) => {
       assert.equal(guest.call("answer", 2), 11);
@@ -591,8 +597,9 @@ const copied = func (rows: Array U32) => return @storage.copy rows
 io const answer = func (input: U32): U32 => return do:
   let original: Array U32 = #[input]
   let independent = copied original
-  independent[0] := 9
-  return original[0] + independent[0]
+  if 0 < independent.length:
+    independent[0] := 9
+  return original[0] + independent.at 0
 `,
     (guest) => {
       assert.equal(guest.call("answer", 3), 12);
@@ -614,13 +621,13 @@ io const answer = func (input: U32): U32 => return do:
   let second = maybe (&rows[0..1]) (input == 0)
   let a = case empty of
     $Nothing => 1
-    $Some view => view[0]
+    $Some view => view.at 0
   let b = case first of
     $Nothing => 2
-    $Some view => view[0]
+    $Some view => view.at 0
   let c = case second of
     $Nothing => 3
-    $Some view => view[0]
+    $Some view => view.at 0
   return a + b + c
 `,
     (guest) => {
@@ -635,13 +642,13 @@ Deno.test("Unit writers preserve callback aliases growth views and ordered updat
     `
 const execute = func callback -> (rows: Array U32) -> (amount: U32): Unit => return do:
   callback amount
-  @storage.push rows 1
+  rows := @storage.push self 1
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[input]
   let other: Array U32 = #[10]
   let view = &rows[0..1]
   let grow = func (amount: U32): Unit => return do:
-    @storage.push rows amount
+    rows := @storage.push self amount
   execute grow rows 2
   execute grow other 3
   execute grow rows 1
@@ -653,14 +660,15 @@ io const answer = func (input: U32): U32 => return do:
     `
 type Stage is data = $Cold | $Hot U32
 const publish = func (rows: own Array Stage) -> (value: U32): Array Stage => return do:
-  rows[0] := $Hot value
+  if 0 < rows.length:
+    rows[0] := $Hot value
   return rows
 io const answer = func (input: U32): U32 => return do:
   let rows: Array Stage = #[$Cold]
   let total = 0
   for index in 0..3:
     rows := publish rows (input + index)
-    let value = case rows[0] of
+    let value = case rows.at 0 of
       $Cold => 0
       $Hot value => value
     total := self + value
@@ -674,11 +682,11 @@ io const answer = func (input: U32): U32 => return do:
   // Ownership is checked at compile time: shrinking storage while a view borrows it is rejected.
   await compileExpectedFailure(
     `
-const shrink = func (rows: Array U32): Unit => return @storage.truncate rows 0
+const shrink = func (rows: Array U32): Array U32 => return @storage.truncate rows 0
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[input]
   let view = &rows[0..1]
-  shrink rows
+  let _ = shrink rows
   return view[0]
 `,
     "aliased_update",
@@ -712,7 +720,7 @@ type Grid is data = $Grid {values: &[F32]}
 const sample = func (grid: Grid) -> (x: F32) -> (y: F32): F32 => return do:
   let gx = clamp 0.0 1.0 x
   let gy = clamp 0.0 1.0 y
-  return lerp (lerp grid.values[0] grid.values[1] gx) (lerp grid.values[2] grid.values[3] gx) gy
+  return lerp (lerp (grid.values.at 0) (grid.values.at 1) gx) (lerp (grid.values.at 2) (grid.values.at 3) gx) gy
 io const answer = func (input: F32): F32 => return do:
   let values: Array F32 = #[input, 2.0, 4.0, 8.0]
   return sample ($Grid {values: &values[0..4]}) 0.25 0.5

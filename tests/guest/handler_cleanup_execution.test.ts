@@ -6,7 +6,7 @@ Deno.test("private effect frames are released between raw calls without a collec
     `
 type State a is effect = { get: Unit -> a, set: a -> Unit }
 io const exercise = func (input: Array U32) => return do:
-  let seed = input[0]
+  let seed = if input.length > 0 then input[0] else 0
   let provider = @effect.state (State.get U32) (State.set U32) seed
   let (state, value) = do provider:
     use State.set U32 (seed + 1)

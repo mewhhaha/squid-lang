@@ -20,15 +20,17 @@ io const flatten = func (values: Array U32) => return array.flatten
   #[{start: 0, count: 0}, {start: 0, count: values.length}, {start: values.length, count: 0},
     {start: 0, count: values.length}, {start: values.length, count: 0}] values
 io const push = func (values: Array U32) => return array.push 42 values
-io const staged = (array.prefix_sums (array.generate 1025 identity))[1024]
-io const staged_filter = (array.filter_map (func x => return if x == 1 then $Nothing else $Some x) #[1, 42])[0]
+io const staged = (array.prefix_sums (array.generate 1025 identity)).at 1024
+io const staged_filter = (array.filter_map (func x => return if x == 1 then $Nothing else $Some x) #[1, 42]).at 0
 io const snapshots = func () => return do:
   let input = #[1, 2, 3]
   let scan = array.prefix_sums input
-  scan[0] := 99
+  if scan.length > 0:
+    scan[0] := 99
   let filtered = array.filter (func x => return true) input
-  filtered[0] := 7
-  break #[input[0], scan[0], filtered[0]]
+  if filtered.length > 0:
+    filtered[0] := 7
+  break #[input[0], scan.at 0, filtered.at 0]
 `,
     (guest) => {
       equal(guest.read("staged"), 524800);
@@ -262,11 +264,13 @@ io const trig = func (value: F32) => return do:
   let (s, c) = sin_cos value
   break #[sin value, cos value, tan value, s, c]
 io const vector = func (values: Array F32) => return do:
-  let a = $Vec3 { x: values[0], y: values[1], z: values[2] }
-  let b = $Vec3 { x: values[3], y: values[4], z: values[5] }
-  let v = lerp a b values[6]
-  let w = lerp ($Vec2 { x: a.x, y: a.y }) ($Vec2 { x: b.x, y: b.y }) values[6]
-  break #[v.x, v.y, v.z, w.x, w.y]
+  if values.length >= 7:
+    let a = $Vec3 { x: values[0], y: values[1], z: values[2] }
+    let b = $Vec3 { x: values[3], y: values[4], z: values[5] }
+    let v = lerp a b values[6]
+    let w = lerp ($Vec2 { x: a.x, y: a.y }) ($Vec2 { x: b.x, y: b.y }) values[6]
+    break #[v.x, v.y, v.z, w.x, w.y]
+  break #[]
 io const zero = func () => return do:
   let v = ($Vec3 { x: 0.0, y: 0.0, z: 0.0 }).normalized
   break #[v.x, v.y, v.z]

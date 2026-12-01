@@ -51,7 +51,7 @@ Deno.test("Phase 2 strict ownedInPlace on #[T] and SizedArray #[N; T] immutabili
   // Borrowed #[T] parameter cannot be pushed/truncated/popped
   await compileExpectedFailure(
     `func bad (xs: #[U32]) =>
-  @storage.push xs 1
+  xs := @storage.push self 1
   return ()
 io main (): U32 =>
   let a = #[1]
@@ -62,7 +62,7 @@ io main (): U32 =>
   );
   await compileExpectedFailure(
     `func bad (xs: #[U32]) =>
-  @storage.truncate xs 0
+  xs := @storage.truncate self 0
   return ()
 io main (): U32 =>
   let a = #[1]
@@ -75,8 +75,8 @@ io main (): U32 =>
   await compileExpectedFailure(
     `const GLOBAL: #[U32] = #[1, 2]
 io main (): U32 =>
-  @storage.push GLOBAL 3
-  return GLOBAL.length
+  let updated = @storage.push GLOBAL 3
+  return updated.length
 `,
     "aliased_update",
   );
@@ -85,7 +85,7 @@ io main (): U32 =>
     `io main (): U32 =>
   let xs: #[U32] = #[1, 2]
   let ys = xs
-  @storage.push xs 3
+  xs := @storage.push self 3
   return ys[0]
 `,
     "aliased_update",
@@ -95,7 +95,7 @@ io main (): U32 =>
     `io main (): U32 =>
   let xs: #[U32] = #[1, 2]
   let v = &xs[0..2]
-  @storage.push xs 3
+  xs := @storage.push self 3
   return v[0]
 `,
     "aliased_update",
@@ -114,7 +114,7 @@ io main (): U32 =>
   await compileExpectedFailure(
     `io main (): U32 =>
   let xs: #[4; U32] = #[1, 2, 3, 4]
-  @storage.push xs 5
+  xs := @storage.push self 5
   return xs[0]
 `,
     "type_mismatch",
@@ -122,7 +122,7 @@ io main (): U32 =>
   await compileExpectedFailure(
     `io main (): U32 =>
   let xs: #[4; U32] = #[1, 2, 3, 4]
-  @storage.truncate xs 2
+  xs := @storage.truncate self 2
   return xs[0]
 `,
     "type_mismatch",
@@ -144,7 +144,7 @@ Deno.test("Phase 2 backend hardening (S4, S5, S6, S7): loop borrow, range hoisti
   let xs: #[U32] = #[1, 2, 3]
   let total = 0
   for x in xs:
-    @storage.push xs x
+    xs := @storage.push self x
     total := self + x
   return total
 `,
@@ -219,7 +219,7 @@ io sibling_field_loop (): U32 =>
   let p = $Pair { src: #[10, 20, 30], dst: #[] }
   for x in p.src:
     p.dst := self.push (x + 1)
-  return p.dst[0] + p.dst[1] + p.dst[2]
+  return p.dst.at 0 + p.dst.at 1 + p.dst.at 2
 
 io loop_backedge_reloads_base_and_len (): U32 =>
   let xs: #[U32] = #[1, 2, 3]
@@ -227,7 +227,9 @@ io loop_backedge_reloads_base_and_len (): U32 =>
   let sum = before
   for i in 0..4:
     xs := self.push (i + 10)
-    sum := self + xs[xs.length - 1]
+    let last = xs.length - 1
+    if last < xs.length:
+      sum := self + xs[last]
   return sum + xs.length
 
 io range_truncate_must_trap (): U32 =>
@@ -235,23 +237,23 @@ io range_truncate_must_trap (): U32 =>
   let acc = 0
   for i in 0..xs.length:
     xs := self.truncate 0
-    acc := self + xs[i]
+    acc := self + xs.at i
   return acc
 
 io indexed_update_rhs_promotes_to_heap (): U32 =>
   let xs: #[U32] = #[10]
   xs[0] := do:
     for i in 0..64:
-      @storage.push xs i
+      xs := @storage.push self i
     break self + 32
-  return xs[0] + xs.length + xs[64]
+  return xs.at 0 + xs.length + xs.at 64
 
 io indexed_update_rhs_pop_must_trap (): U32 =>
   let xs: #[U32] = #[10]
   xs[0] := do:
     let _ = @storage.pop xs
     break 42
-  return xs[0]
+  return xs.at 0
 `,
     (guest) => {
       equal(guest.call("early_return_scalar_loop_test", null), 103);

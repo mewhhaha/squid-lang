@@ -22,10 +22,14 @@ Deno.test("Tier 3A: 4x unrolled 16-element v128 SIMD across tails, offsets, Bool
 io spark_f32_unroll (n: U32): #[F32] =>
   let px = @array.fill n 0.0
   let vx = @array.fill n 0.0
+  if px.length < n or vx.length < n:
+    return px
   for i in 0 .. n:
     px[i] := U32.to_f32 (i + 1) * 0.5
     vx[i] := U32.to_f32 ((i & 7) + 1) * 0.25
   for _ in 0 .. 3:
+    if px.length < n or vx.length < n:
+      break
     px := spark #[px[i] + vx[i] * 2.0 + px[i] * 0.0 | i <- 0 .. n]
   return px
 
@@ -33,11 +37,15 @@ io spark_f32_unroll (n: U32): #[F32] =>
 io spark_bool_unroll (n: U32): #[U32] =>
   let a = @array.fill n 0
   let b = @array.fill n 0
+  if a.length < n or b.length < n:
+    return #[]
   for i in 0 .. n:
     a[i] := i % 5
     b[i] := (i * 3) % 5
   let mask = spark #[a[i] >= b[i] | i <- 0 .. n]
   let out = @array.fill n 0
+  if mask.length < n or out.length < n:
+    return out
   for i in 0 .. n:
     if mask[i]:
       out[i] := 1
@@ -48,22 +56,26 @@ io for_saxpy_unroll (n: U32): #[F32] =>
   let total = n * 2
   let c = @array.fill total 2.0
   let b = @array.fill total 0.0
+  if b.length < total:
+    return c
   for i in 0 .. total:
     b[i] := U32.to_f32 (i + 1) * 0.5
   let row_off = n
   let k_off: U32 = 0
-  for col in 0 .. n:
-    let dst = row_off + col
-    c[dst] := c[dst] + 3.0 * b[k_off + col]
+  if row_off <= c.length and n <= c.length - row_off and k_off <= b.length and n <= b.length - k_off:
+    for col in 0 .. n:
+      let dst = row_off + col
+      c[dst] := c[dst] + 3.0 * b[k_off + col]
   return c
 
 // 4. Loop-carried forward overlap across >16 elements must still fall back to scalar
 io overlap_large_fallback (n: U32): #[U32] =>
   let a = @array.fill n 0
-  if n > 0:
+  if a.length > 0:
     a[0] := 7
-  for i in 0 .. (if n > 0 then n - 1 else 0):
-    a[i + 1] := a[i] + 3
+  if a.length > 1:
+    for i in 0 .. (a.length - 1):
+      a[i + 1] := a[i] + 3
   return a
 `;
   try {
@@ -140,6 +152,8 @@ func bump_counter (c: Counter): Counter =>
   return $Counter { rev: rev + 1, count: count + 1 }
 
 func small_sum_loop (arr: #[U32]) -> (n: U32): U32 =>
+  if arr.length < n:
+    return 0
   let acc: U32 = 0
   for i in 0 .. n:
     acc := self + arr[i]
@@ -148,6 +162,8 @@ func small_sum_loop (arr: #[U32]) -> (n: U32): U32 =>
 // 3B: branchless if-to-select carry updates (U32, F32, Bool) + cross-loop CheckedArray
 io branchless_carries (n: U32): U32 =>
   let flags = @array.fill n false
+  if flags.length < n:
+    return 0
   for i in 0 .. n:
     flags[i] := (i % 3) != 0
   let count: U32 = 0
@@ -166,6 +182,8 @@ io branchless_carries (n: U32): U32 =>
 // 3B: if-branch bounds (idx < len, idx >= len else, logical and/or, compound or early exit)
 io branch_bounds_checks (n: U32): U32 =>
   let xs = @array.fill n 0
+  if xs.length < n:
+    return 0
   for i in 0 .. n:
     xs[i] := i * 7 + 3
   let acc: U32 = 0
@@ -179,9 +197,8 @@ io branch_bounds_checks (n: U32): U32 =>
   // Compound 'or' early exit guard
   let a: U32 = 0
   let b: U32 = 0
-  let lim = xs.length
   for ever:
-    if a >= lim or b >= lim:
+    if a >= xs.length or b >= xs.length:
       break
     if xs[a] <= xs[b]:
       acc := self + xs[a]
@@ -195,34 +212,40 @@ io branch_bounds_checks (n: U32): U32 =>
 // plus OOB trap preservation after pop/truncate!
 io selective_invalidation (n: U32): U32 =>
   let src = @array.fill n 0
+  if src.length < n:
+    return 0
   for i in 0 .. n:
     src[i] := i + 10
   let dst: #[U32] = #[]
   let meta = $Counter { rev: 0, count: 0 }
   for i in 0 .. n:
-    @storage.push dst (src[i] * 2)
+    dst := @storage.push self (src[i] * 2)
     meta := bump_counter self
   if dst.length > 2:
     let _ = @storage.pop dst
-    @storage.truncate dst (dst.length - 1)
+    dst := @storage.truncate self (dst.length - 1)
   let $Counter { rev, count } = meta
   return small_sum_loop dst dst.length + rev + count
 
 io truncated_oob_trap (n: U32): U32 =>
   let arr = @array.fill n 5
   let last = arr.length - 1
-  let _ = arr[last]
-  @storage.truncate arr (n - 2)
+  if last < arr.length:
+    let _ = arr[last]
+  arr := @storage.truncate self (n - 2)
   // Must NOT reuse stale CheckedArray length or CheckedElem!
-  return arr[last]
+  return arr.at last
 
 // 3C: CheckedElem value cache MUST be invalidated by indexedUpdate and by calls
 func mutate_slot (xs: own #[U32]) -> (idx: U32) -> (v: U32): #[U32] =>
-  xs[idx] := v
+  if idx < xs.length:
+    xs[idx] := v
   return xs
 
 io elem_cache_invalidation (n: U32): U32 =>
   let xs = @array.fill n 10
+  if xs.length < 3:
+    return 0
   let before = xs[2]
   xs[2] := 99
   let after_write = xs[2]
@@ -239,6 +262,8 @@ io elem_cache_invalidation (n: U32): U32 =>
   else:
     pick2 := xs[1] + 500
   xs := mutate_slot self 2 777
+  if xs.length < 3:
+    return 0
   let after_call = xs[2]
   return before + after_write + pick + pick2 + after_call
 
@@ -250,21 +275,25 @@ io nested_update_and_push (max_steps: U32): U32 =>
   for _ in 0 .. max_steps:
     if not stop:
       let pick: U32 = 999999
-      for i in 0 .. vals.length:
-        if not closed[i] and pick == 999999:
-          pick := i
+      if closed.length >= vals.length:
+        for i in 0 .. vals.length:
+          if not closed[i] and pick == 999999:
+            pick := i
       if pick == 999999:
         stop := true
       else:
-        closed[pick] := true
-        for k in 0 .. 2:
-          if vals.length < max_steps:
-            @storage.push vals (vals[pick] + k + 1)
-            @storage.push closed false
+        if pick < closed.length and pick < vals.length:
+          closed[pick] := true
+          let pv = vals[pick]
+          for k in 0 .. 2:
+            if vals.length < max_steps:
+              vals := @storage.push self (pv + k + 1)
+              closed := @storage.push self false
   let sum: U32 = 0
-  for i in 0 .. vals.length:
-    if closed[i]:
-      sum := self + vals[i]
+  if closed.length >= vals.length:
+    for i in 0 .. vals.length:
+      if closed[i]:
+        sum := self + vals[i]
   return sum * 100 + vals.length
 `,
     (guest) => {
@@ -377,6 +406,8 @@ io finite_f32_math (n: U32): #[F32] =>
 // Lazy variant payload load: tag checked before loading payload words; wildcard skips payload; OOB still traps
 io lazy_variant_scan (n: U32): U32 =>
   let pool: #[Maybe Vec3] = @array.fill n $Nothing
+  if pool.length < n:
+    return 0
   for i in 0 .. n:
     if (i % 4) == 0:
       let f = U32.to_f32 (i + 1)
@@ -393,7 +424,7 @@ io lazy_variant_scan (n: U32): U32 =>
 
 io lazy_variant_oob (n: U32): U32 =>
   let pool: #[Maybe Vec3] = @array.fill n $Nothing
-  if let $Some ($Vec3 { x, y, z }) = pool[n]:
+  if let $Some ($Vec3 { x, y, z }) = pool.at n:
     return F32.to_u32 (x + y + z)
   return 0
 `,
@@ -432,12 +463,13 @@ func step_unboxed (st: own UnboxedState) -> (cmd: U32): (UnboxedState, U32) =>
   let $UnboxedState { xs, ys, ticks } = st
   if cmd == 1:
     // Fast-path: in-place mutation + scalar field update (same array handles)
-    for i in 0 .. xs.length:
-      xs[i] := self + ys[i]
+    if ys.length >= xs.length:
+      for i in 0 .. xs.length:
+        xs[i] := self + ys[i]
     ticks := self + 1
   if cmd == 2:
     // Fast-path with in-place growth via @storage.push (same handle slot/gen)
-    @storage.push xs 100
+    xs := @storage.push self 100
     ticks := self + 1
   if cmd == 3:
     // Slow-path fallback: replace xs with a brand-new temporary array!
@@ -470,8 +502,9 @@ func step_boxed (st: own BoxedState) -> (cmd: U32): (BoxedState, U32) =>
   let $BoxedState { a, b, c, d, e, f, g, h, rev, extra } = st
   if cmd == 1:
     // Fast-path: mutate a in-place + bump scalar rev/extra
-    for i in 0 .. a.length:
-      a[i] := self + b[i]
+    if b.length >= a.length:
+      for i in 0 .. a.length:
+        a[i] := self + b[i]
     rev := self + 1
     extra := self + 5
   if cmd == 2:

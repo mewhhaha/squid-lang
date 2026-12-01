@@ -80,7 +80,7 @@ func push_and_sum (xs: own ~[U32]) -> (extra: U32): U32 =>
   let out = xs.push extra
   return sum_seq out
 
-func frozen_head (xs: *~[U32]): U32 => xs[0]
+func frozen_head (xs: *~[U32]): U32 => if xs.length > 0 then xs[0] else 0
 func tight_arrow (): ~[U32] =>~[7, 8, 9]
 
 io test_syntax_and_ops (): #[U32] =>
@@ -174,7 +174,8 @@ io test_deque_and_focus (): #[U32] =>
   let (s2, p_front) = s1.pop_front
   let (s3, p_mid) = s2.remove 2
   // s3 = [1, 5, 10, 20], p_back=99, p_front=0, p_mid=7
-  s3[1] := 55
+  if s3.length > 1:
+    s3[1] := 55
   let g0 = case s3.get 0 of
     $Some v => v
     $Nothing => 9999
@@ -197,6 +198,8 @@ io test_large_tree_and_cursor (): #[U32] =>
   for i in 0..2000:
     s := s.push_front (1999 - i)
   // Now s should be [0, 1, ..., 3999]
+  if s.length < 4000:
+    return #[]
   let mismatch: U32 = 0
   for i in 0..4000:
     if s[i] != i:
@@ -206,6 +209,8 @@ io test_large_tree_and_cursor (): #[U32] =>
     s := s.insert (2000 + k) (100000 + k)
   // Verify length and spot checks
   let len1 = s.length
+  if s.length < 2201:
+    return #[]
   let mid_ok: U32 = 0
   for k in 0..200:
     if s[2000 + k] == 100000 + k:
@@ -218,6 +223,8 @@ io test_large_tree_and_cursor (): #[U32] =>
     s := next_s
     rem_sum := self + v
   let len2 = s.length
+  if s.length < 4000:
+    return #[]
   // Verify exact restoration [0..3999]
   let restore_mismatch: U32 = 0
   for i in 0..4000:
@@ -226,24 +233,36 @@ io test_large_tree_and_cursor (): #[U32] =>
   // Mutate scattered indices across leaves
   for i in 0..100:
     let idx = i * 37
-    s[idx] := idx * 3
+    if idx < s.length:
+      s[idx] := idx * 3
   let mut_mismatch: U32 = 0
   for i in 0..100:
     let idx = i * 37
-    if s[idx] != idx * 3:
+    if idx < s.length and s[idx] != idx * 3:
       mut_mismatch := self + 1
   return #[mismatch, len1, mid_ok, after_mid, rem_sum, len2, restore_mismatch, mut_mismatch]
 
 io test_nested_index_update (): #[U32] =>
   let boxes: ~[Box2] = ~[$Box2 { a: 1, b: 2 }, $Box2 { a: 3, b: 4 }]
+  if boxes.length < 2:
+    return #[]
   boxes[1].b := 40
   let nested: ~[#[U32]] = ~[#[10, 20], #[30, 40]]
-  nested[0][1] := 200
-  return #[boxes[0].a, boxes[1].a, boxes[1].b, nested[0][0], nested[0][1], nested[1][0]]
+  if nested.length < 2:
+    return #[]
+  nested[0] := do:
+    let row = self
+    if 1 < row.length:
+      row[1] := 200
+    break row
+  return #[boxes[0].a, boxes[1].a, boxes[1].b, nested[0].at 0, nested[0].at 1, nested[1].at 0]
 
 io trap_oob_read (): U32 =>
   let s = ~[1, 2, 3]
-  return s[3]
+  let idx: U32 = 3
+  if idx < s.length:
+    return s[idx]
+  return @panic "oob"
 
 io trap_empty_pop (): U32 =>
   let s: ~[U32] = ~[]
@@ -302,15 +321,21 @@ io test_reverse_split_concat_slice (): #[U32] =>
   dirty := dirty.insert 50 999
   let rev_dirty = dirty.reverse
   // dirty[50] == 999, len == 101 => rev_dirty[50] == 999, rev_dirty[0] == 99, rev_dirty[100] == 0
+  if rev_dirty.length < 101:
+    return #[]
   let r_first = rev_dirty[0]
   let r_mid = rev_dirty[50]
   let r_last = rev_dirty[100]
   let rr = rev_dirty.reverse
+  if rr.length < 51:
+    return #[]
   let rr_mid = rr[50]
   let rr_first = rr[0]
 
   // Mutate reversed sequence directly
   let rev_edit = base.reverse
+  if rev_edit.length < 100 or base.length < 100:
+    return #[]
   rev_edit[0] := 777
   rev_edit[99] := 888
   // base must be untouched (CoW!)
@@ -332,6 +357,8 @@ io test_reverse_split_concat_slice (): #[U32] =>
   let (left, right) = big.split 333
   let joined = right.concat left
   // joined = [333..999, 0..332]
+  if joined.length < 1000:
+    return #[]
   let j0 = joined[0]
   let j666 = joined[666]
   let j667 = joined[667]
@@ -341,6 +368,8 @@ io test_reverse_split_concat_slice (): #[U32] =>
   let rev_big = big.reverse
   let (rl, rr2) = rev_big.split 400
   // rev_big = [999..0]; rl = [999..600] (len 400), rr2 = [599..0] (len 600)
+  if rl.length < 400 or rr2.length < 600:
+    return #[]
   let rl_0 = rl[0]
   let rl_last = rl[399]
   let rr2_0 = rr2[0]
@@ -398,6 +427,8 @@ Deno.test("Seq ~[]: O(1) generative repeat, ramp, and zero-copy from_frozen_arra
     `
 io test_generative_and_span (): #[U32] =>
   let rep = Seq.repeat 1_000_000 42
+  if rep.length < 1_000_000:
+    return #[]
   let r0 = rep[0]
   let r_mid = rep[500_000]
   let r_last = rep[999_999]
@@ -407,16 +438,22 @@ io test_generative_and_span (): #[U32] =>
     rep_sub_sum := self + x
   // Edit middle of 1M repeat without materializing whole 1M!
   let rep_ed = rep.copy
+  if rep_ed.length < 500_002:
+    return #[]
   rep_ed[500_000] := 99
   let rep_orig_mid = rep[500_000]
   let rep_ed_mid = rep_ed[500_000]
   let rep_ed_neigh = rep_ed[500_001]
 
   let rmp = Seq.ramp 10 3 1_000_000
+  if rmp.length < 1_000_000:
+    return #[]
   let m0 = rmp[0]
   let m_mid = rmp[500_000]
   let m_last = rmp[999_999]
   let rmp_rev = rmp.reverse
+  if rmp_rev.length < 1_000_000:
+    return #[]
   let mr0 = rmp_rev[0]
   let mr_last = rmp_rev[999_999]
   let rmp_sub = rmp.slice 100 105
@@ -431,6 +468,8 @@ io test_generative_and_span (): #[U32] =>
     sum_rev := self + x
   // Edit middle of small_ramp
   let sr_ed = small_ramp.copy
+  if small_ramp.length < 501 or sr_ed.length < 502:
+    return #[]
   sr_ed[500] := 99999
   let sr_orig = small_ramp[500]
   let sr_new = sr_ed[500]
@@ -442,19 +481,26 @@ io test_generative_and_span (): #[U32] =>
     arr := arr.push (i * 7 + 1)
   let frz = freeze arr
   let sp = Seq.from_frozen_array frz
+  let sp_rev = sp.reverse
+  if sp.length < 5001 or sp_rev.length == 0 or frz.length < 5001:
+    return #[]
   let sp0 = sp[0]
   let sp5000 = sp[5000]
-  let sp_rev0 = sp.reverse[0]
+  let sp_rev0 = sp_rev[0]
   let sp_slice = sp.slice 10 15
   let sp_slice_sum: U32 = 0
   for x in sp_slice:
     sp_slice_sum := self + x
   // Mutate sp copy -> frz stays untouched
   let sp_ed = sp.copy
+  if sp_ed.length < 5001:
+    return #[]
   sp_ed[5000] := 123456
   let frz_still = frz[5000]
   let sp_ed_val = sp_ed[5000]
   let sp_ed_prev = sp_ed[4999]
+  if rmp_sub.length < 5 or rmp_sub_rev.length < 5:
+    return #[]
 
   return #[
     rep.length, r0, r_mid, r_last, rep_sub_sum, rep_orig_mid, rep_ed_mid, rep_ed_neigh,
@@ -528,6 +574,9 @@ io test_packed_sum_seq (): #[U32] =>
       $Big { a, h } =>
         big_rev := self + a + h
   // Random index on Tick and Big (forward & reversed)
+  let evs_rev = evs.reverse
+  if evs.length < 1901 or evs_rev.length < 100:
+    return #[]
   let idx_0 = case evs[0] of
     $Tick => 9999
     $Big { h } => h
@@ -537,7 +586,7 @@ io test_packed_sum_seq (): #[U32] =>
   let idx_1900 = case evs[1900] of
     $Tick => 9999
     $Big { a } => a
-  let rev_idx_99 = case evs.reverse[99] of
+  let rev_idx_99 = case evs_rev[99] of
     $Tick => 9999
     $Big { a } => a
   // Mutate same-variant ($Big -> $Big) and cross-variant ($Tick -> $Big, $Big -> $Tick)
@@ -596,6 +645,8 @@ io test_packed_soa_seq (): #[U32] =>
     sum_id_rev := self + p.id
     sum_hp_rev := self + p.hp
   // Direct field update + random index
+  if ps.length < 751:
+    return #[]
   ps[750].hp := 99999
   let p750_id = ps[750].id
   let p750_hp = ps[750].hp
@@ -603,6 +654,8 @@ io test_packed_soa_seq (): #[U32] =>
   // Split + concat preserves all columns
   let (a, b) = ps.split 750
   let c = b.concat a
+  if c.length < 1:
+    return #[]
   let c0_id = c[0].id
   let c0_hp = c[0].hp
   let c0_y = c[0].y.to_u32
@@ -649,8 +702,11 @@ io test_const_and_freeze (): #[U32] =>
   let sum_c: U32 = 0
   for x in FIXED_SEQ:
     sum_c := self + x
-  let rev_c0 = FIXED_SEQ.reverse[0]
+  let rev_c = FIXED_SEQ.reverse
   let copy_c = FIXED_SEQ.copy
+  if rev_c.length == 0 or copy_c.length == 0 or FIXED_SEQ.length == 0:
+    return #[]
+  let rev_c0 = rev_c[0]
   copy_c[0] := 999
   // Freeze with active dirty focus!
   let s: ~[U32] = ~[]
@@ -658,9 +714,12 @@ io test_const_and_freeze (): #[U32] =>
     s := s.push i
   s := s.insert 100 7777
   let frz: *~[U32] = freeze s
-  let f100 = frz[100]
-  let f_rev0 = frz.reverse[0]
+  let f_rev = frz.reverse
   let f_copy = frz.copy
+  if frz.length < 101 or f_rev.length == 0 or f_copy.length < 101:
+    return #[]
+  let f100 = frz[100]
+  let f_rev0 = f_rev[0]
   f_copy[100] := 8888
   let f_still = frz[100]
   return #[sum_c, FIXED_SEQ[0], copy_c[0], rev_c0, f100, f_rev0, f_copy[100], f_still]
@@ -669,17 +728,23 @@ io test_deep_copy_and_fork (): #[U32] =>
   // Shallow container copy + explicit inner copy preserves outer isolation
   let nested: ~[#[U32]] = ~[#[1, 2], #[3, 4]]
   let nested_copy = nested.copy
+  if nested.length == 0 or nested_copy.length == 0:
+    return #[]
   let inner_copy = nested_copy[0].copy
+  if inner_copy.length == 0:
+    return #[]
   inner_copy[0] := 999
   nested_copy[0] := inner_copy
-  let orig_n = nested[0][0]
-  let copy_n = nested_copy[0][0]
+  let orig_n = nested[0].at 0
+  let copy_n = nested_copy[0].at 0
 
   // Fork rollback on multi-level tree + focus + returning copy out of fork
   let s: ~[U32] = ~[]
   for i in 0..300:
     s := s.push i
   let escaped = fork s:
+    if s.length < 151:
+      return s.copy
     s[0] := 1111
     s[150] := 2222
     s := s.insert 50 3333
@@ -688,6 +753,8 @@ io test_deep_copy_and_fork (): #[U32] =>
     return s.copy
   // Outer s must be completely rolled back!
   let s_len = s.length
+  if s.length < 151 or escaped.length < 52:
+    return #[]
   let s_0 = s[0]
   let s_50 = s[50]
   let s_150 = s[150]
@@ -696,7 +763,10 @@ io test_deep_copy_and_fork (): #[U32] =>
   let e_0 = escaped[0]
   let e_1 = escaped[1]
   let e_51 = escaped[51]
-  let e_last = escaped[escaped.length - 1]
+  let e_last_idx = escaped.length - 1
+  if e_last_idx >= escaped.length:
+    return #[]
+  let e_last = escaped[e_last_idx]
   // Subsequent mutation on outer s must not affect escaped!
   s[0] := 6666
   let e_1_after = escaped[1]
@@ -876,6 +946,8 @@ io test_empty_and_drain (): #[U32] =>
   let drained_len = d.length
   d := d.push_front 111
   d := d.push 222
+  if d.length < 2:
+    return #[]
   return #[
     e_rev.length, el.length, er.length, ec1.length, ec2.length, ec3.length,
     esl.length, err.length, rep0.length, rmp0.length, sp0.length, e_sum,
@@ -904,6 +976,8 @@ io test_heterogeneous_and_height3 (): #[U32] =>
   let s_flat = ~[9001, 9002, 9003]
   let combo = ((s_ramp.concat s_span).concat s_rep).concat s_flat
   // Length = 153: [0..98 even] + [1000..1049] + [777 x 50] + [9001, 9002, 9003]
+  if combo.length < 153:
+    return #[]
   let c0 = combo[0]
   let c49 = combo[49]
   let c50 = combo[50]
@@ -911,9 +985,13 @@ io test_heterogeneous_and_height3 (): #[U32] =>
   let c152 = combo[152]
   // Reverse & mutate across leaf boundaries
   let combo_rev = combo.reverse
+  if combo_rev.length < 153:
+    return #[]
   let cr0 = combo_rev[0]
   let cr152 = combo_rev[152]
   let combo_ed = combo.copy
+  if combo_ed.length < 126:
+    return #[]
   combo_ed[25] := 5555
   combo_ed[75] := 6666
   combo_ed[125] := 7777
@@ -928,7 +1006,11 @@ io test_heterogeneous_and_height3 (): #[U32] =>
   let v2 = base.copy
   v2 := v2.insert 2 99
   let v3 = base.reverse
+  if v3.length < 1:
+    return #[]
   v3[0] := 500
+  if h3_rot.length < 16001 or h3_rev.length < 1 or base.length < 5 or v1.length < 1 or v2.length < 3:
+    return #[]
   return #[
     h3_rot.length, h3_rot[0], h3_rot[16000], h3_rev[0], h3_sum,
     combo.length, c0, c49, c50, c100, c152, cr0, cr152, combo_sum,
@@ -946,6 +1028,8 @@ io test_packed_sum_lazy_upgrade_and_soa_edits (): #[U32] =>
       evs := evs.push $Tick
   // Indices 0..499 are purely $Tick leaves (zero $Big sub-buffers allocated!).
   // Now upgrade index 100 in-place to $Big!
+  if evs.length < 102:
+    return #[]
   evs[100] := $Big { a: 4242u64, b: 0u64, c: 0u64, d: 0u64, e: 0u64, f: 0u64, g: 0u64, h: 8u64 }
   let upgraded = case evs[100] of
     $Tick => 0
@@ -962,6 +1046,8 @@ io test_packed_sum_lazy_upgrade_and_soa_edits (): #[U32] =>
   ps := ps.insert 40 ($Particle { id: 800, x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, hp: 8000 })
   let (ps1, pf) = ps.pop_front
   let (ps2, rm) = ps1.remove 39
+  if ps2.length < 40:
+    return #[]
   return #[upgraded, still_tick, pf.id, pf.hp, rm.id, rm.hp, ps2.length, ps2[39].id]
 `,
     (guest) => {
@@ -1036,7 +1122,7 @@ Deno.test("Seq ~[]: compile-time rejections (views, refs, links, truncate, impli
   await expectReject(
     `io main (): U32 =>
   let s = ~[1, 2, 3]
-  @storage.truncate s 1
+  s := @storage.truncate self 1
   return s.length
 `,
     "truncate on Seq",
@@ -1154,12 +1240,16 @@ io test_two_level_loops_and_radix (): #[U32] =>
     cb_sum := self + x
 
   // Dense radix-16 random lookups, then middle insert (forces non-power-of-2 relaxed fallback) + verify!
+  if xs.length < 5000:
+    return #[]
   let radix_mismatch: U32 = 0
   for i in 0..500:
     let idx = (i * 97) % 5000
     if xs[idx] != idx:
       radix_mismatch := self + 1
   xs := xs.insert 1000 999999
+  if xs.length < 5001:
+    return #[]
   let after_ins_ok = if xs[999] == 999 and xs[1000] == 999999 and xs[1001] == 1000 and xs[4999] == 4998 and xs[5000] == 4999 then 1 else 0
 
   // 2. Wide 72B Entity SoA (leaf_cap = 64 -> >5 leaves) with continue/break across leaf boundaries + dirty focus + frozen repeat scan
@@ -1230,6 +1320,8 @@ io test_two_level_loops_and_radix (): #[U32] =>
   let dq_empty_len = dq.length
   for i in 0..10:
     dq := dq.push_front (100 + i)
+  if dq.length < 10:
+    return #[]
   let dq_head = dq[0]
   let dq_tail = dq[9]
 
@@ -1337,6 +1429,8 @@ io test_seq_simd_and_fast_push (n: U32): #[U32] =>
   rev_base := rev_base.reverse
   for i in 0..10:
     rev_base := self.push (i + 1)
+  if rev_base.length < 13:
+    return #[]
   let rev_first = rev_base[0]
   let rev_mid = rev_base[3]
   let rev_last = rev_base[12]
@@ -1360,8 +1454,12 @@ io test_seq_simd_and_fast_push (n: U32): #[U32] =>
   let fork_len = fork promo:
     for j in 0..300:
       promo := promo.push (j + 500)
+    if promo.length < 11:
+      return promo.length
     promo[10] := 99999
     return promo.length
+  if promo.length < 11 or promo_cp.length < 11:
+    return #[]
   promo_cp[10] := 77777
 
   return #[
@@ -1407,6 +1505,8 @@ io test_seq_sum64_and_deque (n: U32): #[U32] =>
       $Big { a, h } =>
         big_rev := self + a.to_u32 + h.to_u32
   // Verify O(1) 4x v128 + i64.popcnt rank across EVERY element!
+  if evs.length < n:
+    return #[]
   let rank_mismatch: U32 = 0
   for i in 0..n:
     let got = case evs[i] of
@@ -1534,6 +1634,8 @@ io run (n: U32): #[U32] =>
   for i in 7 .. n:
     xs := xs.push (3 - i * 7)
   let saved = xs.copy
+  if xs.length < 3 or saved.length < 3:
+    return #[]
   xs[2] := 81
   let acc: U32 = 17
   for x in saved.reverse:

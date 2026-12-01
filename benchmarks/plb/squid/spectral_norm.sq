@@ -19,6 +19,8 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
     for ever:
       if t == 0u64:
         break
+      if n >= digs.length:
+        panic "digit buffer overflow"
       digs[n] := (48u64 + (t % 10u64)).to_u8
       n := self + 1
       t := self / 10u64
@@ -26,7 +28,7 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
       if n == 0:
         break
       n := self - 1
-      out := self.push digs[n]
+      out := self.push (digs.at n)
   out := self.push '.'
   let fdigs = @array.fill 9 0u8
   let f = frac_part
@@ -40,6 +42,8 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
 
 func ata (triangle: #[F64]) -> (src: #[F64]) -> (dst: own #[F64]) -> (tile: own #[F64]): (#[F64], #[F64]) =>
   let n = src.length
+  if n > src.length or n > dst.length:
+    panic "spectral_norm dst length mismatch"
   let one = simd.f64_splat 1.0f64
   for j in 0 .. n:
     dst[j] := 0.0f64
@@ -81,7 +85,11 @@ func ata (triangle: #[F64]) -> (src: #[F64]) -> (dst: own #[F64]) -> (tile: own 
       let (lo, hi) = sum
       dst[j] := dst[j] + lo + hi
     i := self + 8
+  if n > tile.length:
+    panic "spectral_norm tile length mismatch"
   for r in i .. n:
+    if r > triangle.length or n > triangle.length - r:
+      panic "spectral_norm triangle out of bounds"
     let scale = 0.0f64
     for j in 0 .. n:
       let val = 1.0f64 / (triangle[r + j] + (r + 1).to_f64)
@@ -93,7 +101,7 @@ func ata (triangle: #[F64]) -> (src: #[F64]) -> (dst: own #[F64]) -> (tile: own 
   return (dst, tile)
 
 io bench (inp: #[U32]): #[U8] =>
-  let n = inp[0]
+  let n = inp.at 0
   let u = @array.fill n 1.0f64
   let v = @array.fill n 0.0f64
   let tile = @array.fill (n * 8) 0.0f64
@@ -109,6 +117,8 @@ io bench (inp: #[U32]): #[U8] =>
     u := next_u
     tile := scratch_u
 
+  if n > u.length or n > v.length:
+    panic "spectral_norm vector length mismatch"
   let vbv: F64 = 0.0f64
   let vv: F64 = 0.0f64
   for i in 0 .. n:

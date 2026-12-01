@@ -12,8 +12,8 @@ private func array_checks (): Unit ! { test.Test } =>
   let zipped = array.zip values #[true, false]
   let zipped_count = zipped.length
   use test.eq "zip stops at shorter length" 2 zipped_count
-  let (first_number, first_flag) = zipped[0]
-  let (second_number, second_flag) = zipped[1]
+  let (first_number, first_flag) = zipped.at 0
+  let (second_number, second_flag) = zipped.at 1
   use test.eq "first zipped number" 2 first_number
   use test.holds "first zipped flag" first_flag
   use test.eq "second zipped number" 3 second_number

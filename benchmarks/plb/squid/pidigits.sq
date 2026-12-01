@@ -6,6 +6,8 @@ import * as buf from "./buf"
 func bi_mul (a: own #[U64]) -> (alen: U32) -> (m: U64): (#[U64], U32) =>
   if alen == 0 or m == 0u64:
     return (a, 0)
+  if alen > a.length:
+    panic "bi_mul length out of bounds"
   let carry: U64 = 0u64
   for i in 0 .. alen:
     let (lo, hi) = U64.mul_wide a[i] m
@@ -24,13 +26,15 @@ func bi_mul (a: own #[U64]) -> (alen: U32) -> (m: U64): (#[U64], U32) =>
 func bi_add_scaled (dst: own #[U64]) -> (dlen: U32) -> (src: #[U64]) -> (slen: U32) -> (m: U64): (#[U64], U32) =>
   if slen == 0 or m == 0u64:
     return (dst, dlen)
+  if slen > src.length:
+    panic "bi_add_scaled src out of bounds"
   let maxl = if dlen > slen then dlen else slen
   let carry: U64 = 0u64
   let i: U32 = 0
   for ever:
     if i >= maxl and carry == 0u64:
       break
-    let dv: U64 = if i < dlen then dst[i] else 0u64
+    let dv: U64 = if i < dlen and i < dst.length then dst[i] else 0u64
     let lo: U64 = 0u64
     let hi: U64 = 0u64
     if i < slen:
@@ -52,6 +56,8 @@ func bi_add_scaled (dst: own #[U64]) -> (dlen: U32) -> (src: #[U64]) -> (slen: U
 func bi_sub_scaled (dst: own #[U64]) -> (dlen: U32) -> (src: #[U64]) -> (slen: U32) -> (m: U64): (#[U64], U32) =>
   if m == 0u64 or slen == 0:
     return (dst, dlen)
+  if dlen > dst.length or slen > src.length:
+    panic "bi_sub_scaled length out of bounds"
   let borrow: U64 = 0u64
   for i in 0 .. dlen:
     let dv = dst[i]
@@ -70,7 +76,7 @@ func bi_sub_scaled (dst: own #[U64]) -> (dlen: U32) -> (src: #[U64]) -> (slen: U
   for ever:
     if nl == 0:
       break
-    if dst[nl - 1] != 0u64:
+    if (dst.at (nl - 1)) != 0u64:
       break
     nl := self - 1
   return (dst, nl)
@@ -83,19 +89,21 @@ func bi_cmp (a: #[U64]) -> (alen: U32) -> (b: #[U64]) -> (blen: U32): U32 =>
     if i == 0:
       break
     i := self - 1
-    let av = a[i]
-    let bv = b[i]
+    let av = a.at i
+    let bv = b.at i
     if av != bv:
       return if av < bv then 0 else 2
   return 1
 
 io bench (inp: #[U32]): #[U32] =>
-  let target = inp[0]
+  let target = inp.at 0
   let cap: U32 = (target >> 4) + 64
   let num = @array.fill cap 0u64
   let s = @array.fill cap 0u64
   let den = @array.fill cap 0u64
   let rem = @array.fill cap 0u64
+  if num.length == 0 or s.length == 0 or den.length == 0:
+    panic "pidigits empty buffer"
   num[0] := 1u64
   s[0] := 3u64
   den[0] := 1u64
@@ -112,21 +120,23 @@ io bench (inp: #[U32]): #[U32] =>
     // Try extracting digits while floor(s / den) == floor((s + num) / den).
     let d3: U64 = 0u64
     let rlen: U32 = slen
+    if slen > s.length:
+      panic "pidigits slen out of bounds"
     for i in 0 .. slen:
       if i < rem.length:
         rem[i] := s[i]
       else:
         rem := self.push s[i]
     if rlen >= dlen:
-      let top_d = den[dlen - 1]
+      let top_d = den.at (dlen - 1)
       if rlen > dlen:
         // rem < 10 * den so rem[dlen] <= 9; shift right by 4 fits in U64.
-        let top_r = (rem[dlen] << 60u64) | (rem[dlen - 1] >> 4u64)
+        let top_r = ((rem.at dlen) << 60u64) | ((rem.at (dlen - 1)) >> 4u64)
         let td = (top_d >> 4u64) + 1u64
         d3 := top_r / td
       else:
         if top_d < 0xffff_ffff_ffff_ffffu64:
-          d3 := rem[dlen - 1] / (top_d + 1u64)
+          d3 := (rem.at (dlen - 1)) / (top_d + 1u64)
       if d3 > 0u64:
         let (rem1, rlen1) = bi_sub_scaled rem rlen den dlen d3
         rem := rem1
@@ -155,6 +165,8 @@ io bench (inp: #[U32]): #[U32] =>
           output := buf.push_b self 10
         break
       // s = rem * 10, num = num * 10
+      if rlen > rem.length:
+        panic "pidigits rlen out of bounds"
       for i in 0 .. rlen:
         if i < s.length:
           s[i] := rem[i]

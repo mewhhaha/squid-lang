@@ -1,0 +1,59 @@
+import * as iter from "std/iter"
+import * as ring from "std/ring"
+import * as pool from "std/pool"
+
+// Demonstrate idiomatic scaling primitives:
+// - @[inline] / @[cold] hints
+// - std/iter zero-allocation push Stream
+// - std/ring power-of-two circular buffer
+// - std/pool generational dense-sparse handle pool
+// - region: deterministic O(1) scratch reclamation
+// - par_spark & par_reduce deterministic multi-core parallelism
+
+@[inline]
+func mix32 (x: U32): U32 =>
+  let a = (x ^ (x >> 16u32)) * 0x45d9f3bu32
+  return a ^ (a >> 16u32)
+
+@[cold]
+func empty_fallback (_: U32): U32 => 0u32
+
+// Zero-copy read-only host view (&[U8]) scanned in parallel with deterministic reduction:
+io count_newlines_par (buf: &[U8]): U32 =>
+  if buf.length == 0u32:
+    return empty_fallback 0u32
+  return par_reduce 0u32 (+) #[if buf[i] == 10u8 then 1u32 else 0u32 | i <- 0u32..buf.length]
+
+// End-to-end scaling pipeline combining region:, par_spark, std/iter, std/ring, and std/pool:
+io run_pipeline (n: U32): U32 =>
+  if n == 0u32:
+    return empty_fallback 0u32
+
+  // 1. Deterministic O(1) scratch region returning only an owned summary array:
+  let summary: #[U32] = region:
+    let mixed = par_spark #[mix32 (i + 1u32) | i <- 0u32..n]
+    let mv = &mixed[0u32..mixed.length]
+    let total = par_reduce 0u32 (+) #[mv[i] | i <- 0u32..mv.length]
+    let filtered = iter.from_view mv
+      |> iter.filter (func (x: U32) => (x & 3u32) == 0u32)
+      |> iter.map (func (x: U32) => x >> 2u32)
+      |> iter.fold (func acc -> x => acc + x) 0u32
+    return #[total, filtered]
+
+  // 2. Power-of-two ring buffer (masking replaces modulo):
+  let r = ring.new 16u32 0u32
+  for i in 0u32..summary.length:
+    r := ring.push_overwrite r summary[i]
+  let ring_head = case ring.peek_front r of
+    $Some v => v
+    $Nothing => 0u32
+
+  // 3. Generational dense-sparse pool with O(1) lookup & removal:
+  let p: pool.Pool U32 = pool.new ()
+  let (h0, p1) = pool.alloc p (ring_head + 1u32)
+  let (h1, p2) = pool.alloc p1 (ring_head + 2u32)
+  let (_removed, p3) = pool.remove p2 h0
+  let kept = case pool.get p3 h1 of
+    $Some v => v
+    $Nothing => 0u32
+  return kept

@@ -20,4 +20,4 @@ io loops (arg: U32): U32 =>
       even := if next_even < u then next_even else next_even - u
       odd := if next_odd < u then next_odd else next_odd - u
     a[i] := even_sum + odd_sum + r
-  return a[r]
+  return a.at r

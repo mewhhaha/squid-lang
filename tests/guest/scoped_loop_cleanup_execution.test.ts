@@ -97,7 +97,7 @@ const entry =
         sources: {
           [entry]: await Deno.readTextFile(entry) + `
 const shrink_rhs = func (rows: Array U32): U32 => return do:
-  @storage.truncate rows 0
+  rows := @storage.truncate self 0
   return 42
 io const invalid = func (): U32 => return do:
   let rows: Array U32 = #[1]
@@ -130,7 +130,9 @@ io main (count: U32): U32 =>
     out := self.push (make_row view i)
   let total = 0
   for row in out:
-    total := self + row.a + row.view[0]
+    let rv = row.view
+    if 0 < rv.length:
+      total := self + row.a + rv[0]
   return total
 `;
     const dir = await Deno.makeTempDir();

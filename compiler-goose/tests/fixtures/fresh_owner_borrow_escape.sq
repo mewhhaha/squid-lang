@@ -3,4 +3,7 @@ const bad = func (input: U32): &[U32] => return do:
   return &local[0..1]
 io const answer = func (input: U32): U32 => return do:
   let marker: Array U32 = #[input]
-  return @storage.read (bad marker[0]) 0
+  let view = bad marker[0]
+  if @u32.lt 0 (@storage.length view):
+    return @storage.read view 0
+  return @panic "index out of bounds"

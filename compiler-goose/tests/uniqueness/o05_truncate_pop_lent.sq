@@ -1,5 +1,5 @@
 // @storage.truncate and @storage.pop on lent parameters are rejected.
 func trim (rows: #[U32]): U32 =>
-  @storage.truncate rows 0
+  rows := @storage.truncate self 0
   return @storage.pop rows
 io run (): U32 => return trim #[1, 2]

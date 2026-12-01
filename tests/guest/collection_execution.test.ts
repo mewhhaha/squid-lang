@@ -12,9 +12,9 @@ io const empty = func () : Array U32 => return #[b | a <- #[], b <- #[1 / 0]]
 io const skip = func () : Array U32 => return #[y | x <- #[1, 2], false, let y = 1 / 0]
 io const shadow = func (x: U32) => return do:
   let ys = #[x | x <- #[x, x + 1], let x = x + 10]
-  break #[x, ys[0], ys[1]]
+  break #[x, ys.at 0, ys.at 1]
 io const captured = func (xs: Array U32) => return
-  #[xs[0] + x | x <- xs]
+  #[xs.at 0 + x | x <- xs]
 `, guest => {
     equal([...(guest.call("cartesian", 100) as Uint32Array)].join(","), "113,114,123,124");
     equal([...(guest.call("dependent", 3) as Uint32Array)].join(","), "0,0,1,0,1,2");
@@ -46,20 +46,21 @@ const staged = #[x + 1 | x <- #[40, 41]]
 const large = @array.generate 513 (func i => return i)
 type Item is data = $Item { value: U32 }
 const stored = @array.generate 8193 (func i => return $Item { value: i })
-io const frozen_item = func (index: U32) => return stored[index].value
+io const frozen_item = func (index: U32) => return (stored.at index).value
 io const frozen_edit = func (value: U32) => return do:
   let xs = @storage.copy stored
-  xs[8192].value := value
-  break #[stored[8192].value, xs[8192].value]
-io const answer = staged[1]
-io const frozen_chunks = func (index: U32) => return large[index]
+  if 8192 < xs.length:
+    xs[8192].value := value
+  break #[(stored.at 8192).value, (xs.at 8192).value]
+io const answer = staged.at 1
+io const frozen_chunks = func (index: U32) => return large.at index
 io const floats = func (count: U32) => return
   #[x | x <- @array.generate count (func i => return @f32.add (@u32.to_f32 i) 0.5)]
 io const float_update = func (x: F32) => return do:
   let xs = #[x, 2.5]
   let before = xs.copy
   xs[0] := 4.5
-  break #[before[0], xs[0], #[3.5, ...xs, 5.5][3]]
+  break #[before[0], xs[0], (#[3.5, ...xs, 5.5]).at 3]
 @[func value => return value + 1]
 io const tagged = 41
 `, guest => {

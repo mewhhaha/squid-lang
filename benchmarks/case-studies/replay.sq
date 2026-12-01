@@ -25,17 +25,17 @@ func move_rows (selection: ecs.LiveRanges) -> (rows: own ecs.Pool Row): ecs.Pool
   return rows
 
 func append_row (id: U32) -> (row: Row) -> (output: own #[U32]) =>
-  @storage.push output id
-  @storage.push output row.x
-  @storage.push output row.z
-  @storage.push output row.vx
-  @storage.push output row.vz
+  output := @storage.push self id
+  output := @storage.push self row.x
+  output := @storage.push self row.z
+  output := @storage.push self row.vx
+  output := @storage.push self row.vz
   return output
 
 func checkpoint (selection: ecs.LiveRanges) -> (rows: ecs.Pool Row) -> (tick: U32) -> (output: own #[U32]) =>
-  @storage.reserve output (2 + 5 * selection.count)
-  @storage.push output tick
-  @storage.push output selection.count
+  output := @storage.reserve self (2 + 5 * selection.count)
+  output := @storage.push self tick
+  output := @storage.push self selection.count
   if rows.flags == 0 or rows.flags == 2:
     let values = rows.values
     for run in selection.ranges:

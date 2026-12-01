@@ -386,7 +386,7 @@ fn isSparkLaneTag(tag: squid_direct_types::Tag) -> bool {
 }
 fn isContiguousScalarContainer(g: const Generator&, ty: Ty) -> squid_direct_types::Tag, bool {
     let n = g.types.node(ty);
-    if n.tag != squid_direct_types::Tag.array && n.tag != squid_direct_types::Tag.view {
+    if n.tag != squid_direct_types::Tag.array && (n.tag != squid_direct_types::Tag.view || g.module.has_host_ro) {
         return squid_direct_types::Tag.unit, false;
     }
     let elem = g.types.node(n.a).tag;
@@ -6825,13 +6825,13 @@ recursive fn emitFastPushFlatBackend(
     let entry = ensureCheckedGrow(g, f, dest);
     let cap = local32(g, f);
     lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity); ltee(g, cap);
-    i32Const(g, squid_direct_runtime::static_pool_flag); op(g, OP_i32_and); trap(g, f);
+    i32Const(g, squid_direct_runtime::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz); trap(g, f);
     let old_len = local32(g, f);
     let new_len = local32(g, f);
     lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); ltee(g, old_len);
     lget(g, count); op(g, OP_i32_add); ltee(g, new_len);
     lget(g, old_len); op(g, OP_i32_lt_u);
-    let max_count = (rt.layout.heap_end - rt.layout.heap_base) / plan.elem_step;
+    let max_count = if squid_direct_runtime::capacity_mask / plan.elem_step < squid_direct_runtime::max_elements { squid_direct_runtime::capacity_mask / plan.elem_step } else { squid_direct_runtime::max_elements };
     lget(g, new_len); i32Const(g, max_count); op(g, OP_i32_gt_u); op(g, OP_i32_or); trap(g, f);
     let need_bytes = emitScaledBytes(g, f, new_len, plan.elem_step);
     let cap_bytes = local32(g, f);

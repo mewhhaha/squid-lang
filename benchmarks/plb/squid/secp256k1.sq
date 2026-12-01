@@ -497,17 +497,14 @@ func point_multiply (p: Aff) -> (scalar: Fe): Aff =>
   for j in 2 .. 16:
     prod[j] := fe_mul prod[j - 1] tz[j]
   let inv_all = fe_inv prod[15]
-  let j: U32 = 15
-  for ever:
-    if j == 0:
-      break
-    let inv_z = if j > 1 then fe_mul inv_all prod[j - 1] else inv_all
+  for step in 0 .. 15:
+    let j = 15 - step
+    let inv_z = if step < 14 then fe_mul inv_all prod[14 - step] else inv_all
     inv_all := fe_mul self tz[j]
     let inv_z2 = fe_sqr inv_z
     let inv_z3 = fe_mul inv_z inv_z2
     tx[j] := fe_mul tx[j] inv_z2
     ty[j] := fe_mul ty[j] inv_z3
-    j := self - 1
 
   let beta = $Fe { l0: BETA0, l1: BETA1, l2: BETA2, l3: BETA3 }
   let flip_y2 = k1_neg != k2_neg
@@ -522,10 +519,10 @@ func point_multiply (p: Aff) -> (scalar: Fe): Aff =>
       acc := jac_double self
       acc := jac_double self
       acc := jac_double self
-    let w1 = nibble_128 k1_lo k1_hi win
+    let w1 = (nibble_128 k1_lo k1_hi win) & 15
     if w1 != 0:
       acc := jac_add_mixed self ($Aff { x: tx[w1], y: ty[w1] })
-    let w2 = nibble_128 k2_lo k2_hi win
+    let w2 = (nibble_128 k2_lo k2_hi win) & 15
     if w2 != 0:
       let q2x = fe_mul tx[w2] beta
       let q2y = if flip_y2 then fe_neg ty[w2] else ty[w2]
@@ -533,6 +530,7 @@ func point_multiply (p: Aff) -> (scalar: Fe): Aff =>
   return jac_to_affine acc
 
 func push_fe_hex (out: own #[U8]) -> (a: Fe): #[U8] =>
+  let hex = HEX
   let started = false
   for limb_i in 0 .. 4:
     let w = if limb_i == 0 then a.l3 else if limb_i == 1 then a.l2 else if limb_i == 2 then a.l1 else a.l0
@@ -544,13 +542,13 @@ func push_fe_hex (out: own #[U8]) -> (a: Fe): #[U8] =>
       let d = ((w >> (nib << 2).to_u64) & 15u64).to_u32
       if started or d != 0:
         started := true
-        out := self.push HEX[d]
+        out := self.push (hex.at d)
   if not started:
     out := self.push '0'
   return out
 
 io bench (inp: #[U32]): #[U8] =>
-  let n = inp[0]
+  let n = inp.at 0
   let priv = $Fe { l0: PK0, l1: PK1, l2: PK2, l3: PK3 }
   let pt = $Aff {
     x: $Fe { l0: GX0, l1: GX1, l2: GX2, l3: GX3 },

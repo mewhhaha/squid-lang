@@ -19,8 +19,9 @@ overflow guard and Page-0 offset `772` `trap_site_offset` zeroing in `r.reset`;
 28 November 2026 for Batch 6 (extracted shared cold `push_grow` helper used by
 `r.push`/`r.reserve` with gated `>= 8 MiB` in-place tail extension at
 `arena_top`), and on 1 December 2026 for `r.allocate` clearing only the existing
-pages when it grows linear memory. The two recorded Wasm modules are 4255 and
-4251 bytes.
+pages when it grows linear memory, and for Batch 1A (2-bit `entry_capacity`
+flags lifting single-array capacity to 1 GiB - 1 / 256M elements and
+`r.open_array` automatic stack-to-heap spill; `runtime.expected` is 9157 bytes).
 The output must equal the record, and Goose must not warn.
 
 Usage: python3 compiler-goose/tools/test_direct.py [--goose EXE] [--stdlib DIR] [NAME ...]

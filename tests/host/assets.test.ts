@@ -58,9 +58,13 @@ Deno.test("typed JSON modules execute, reuse, edit, reject, and recover without 
     },
   });
   const source = `import * as config from "./config.json"
-const read = func (config_value: config.Data) => return @u32.add config_value.offset config_value.items[1].value
+const read = func (config_value: config.Data) => return do:
+  let items = config_value.items
+  break if @u32.lt 1 (@array.length items) then @u32.add config_value.offset items[1].value else 0
 io const answer = func () => return read config.value
-io const text = func () => return (config.value).title.bytes[0]
+io const text = func () => return do:
+  let bytes = (config.value).title.bytes
+  break if @u32.lt 0 (@array.length bytes) then bytes[0] else 0
 io const fraction = func () => return (config.value).scale
 `;
   const original =

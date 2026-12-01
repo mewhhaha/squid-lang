@@ -8,7 +8,8 @@ Deno.test("vNext Checkpoint 2: speculative fork with arrays, grow/resize, seal, 
   await compileAndRun(
     `
 func bump_first (xs: own #[U32]) -> (delta: U32): #[U32] =>
-  xs[0] := xs[0] + delta
+  if xs.length > 0:
+    xs[0] := xs[0] + delta
   return xs
 
 func test_basic_fork (): U32 =>
@@ -25,23 +26,24 @@ func test_grow_fork (): U32 =>
   let buf: #[U32] = #[1, 2]
   let spec = fork buf:
     for i in 0..20:
-      @storage.push buf (i + 10)
-    buf[0] := 999
-    return buf.length * 10000 + buf[0] + buf[21]
+      buf := @storage.push self (i + 10)
+    if buf.length > 0:
+      buf[0] := 999
+    return buf.length * 10000 + buf.at 0 + buf.at 21
   // After rollback, buf still has length 2 and values [1, 2], and can still grow!
-  @storage.push buf 3
-  return spec + buf.length * 100 + buf[0] + buf[1] + buf[2]
+  buf := @storage.push self 3
+  return spec + buf.length * 100 + buf.at 0 + buf.at 1 + buf.at 2
 
 func test_resize_and_seal_fork (): U32 =>
   let buf: #[U32] = #[5, 10, 15, 20]
   let spec = fork buf:
     let p = @storage.pop buf
-    @storage.truncate buf 2
-    @storage.push buf 77
-    return p + buf.length * 100 + buf[0] + buf[2]
+    buf := @storage.truncate self 2
+    buf := @storage.push self 77
+    return p + buf.length * 100 + buf.at 0 + buf.at 2
   // After rollback, buf is still #[5, 10, 15, 20] and push still works!
-  @storage.push buf 25
-  return spec * 1000 + buf.length * 100 + buf[0] + buf[1] + buf[2] + buf[3] + buf[4]
+  buf := @storage.push self 25
+  return spec * 1000 + buf.length * 100 + buf.at 0 + buf.at 1 + buf.at 2 + buf.at 3 + buf.at 4
 
 func test_nested_and_own_fork (): U32 =>
   let a = #[1, 2]
@@ -50,10 +52,11 @@ func test_nested_and_own_fork (): U32 =>
     a := bump_first a 100
     b[1] := 50
     let inner_res = fork a:
-      a[0] := 999
-      return a[0] + b[1]
+      if a.length > 0:
+        a[0] := 999
+      return a.at 0 + b[1]
     // After inner fork, a[0] is back to 101 (outer fork's mutation), NOT 999!
-    return inner_res * 1000 + a[0] + b[1]
+    return inner_res * 1000 + a.at 0 + b[1]
   // After outer fork, a is [1, 2] and b is [10, 20]
   return outer_res + a[0] + b[1]
 
@@ -68,7 +71,7 @@ func test_fork_returns_fresh_and_copy (): U32 =>
     xs[1] := 88
     return copy xs
   // xs is still [3, 4, 5]; fresh is [50, 4, 77]; snap is [3, 88, 5]
-  return fresh[0] + fresh[1] + fresh[2] + snap[0] + snap[1] + snap[2] + xs[0] + xs[1] + xs[2]
+  return fresh.at 0 + fresh.at 1 + fresh.at 2 + snap.at 0 + snap.at 1 + snap.at 2 + xs[0] + xs[1] + xs[2]
 
 io run_basic (): U32 => test_basic_fork ()
 io run_grow (): U32 => test_grow_fork ()
@@ -177,7 +180,7 @@ func make_adder (scale: U32): *(U32 -> U32) =>
 
 func make_lookup (): *(U32 -> U32) =>
   let table: *#[U32] = freeze #[10, 20, 30, 40]
-  return freeze (func i => table[i])
+  return freeze (func i => table.at i)
 
 func make_pipeline (offset: U32): Pipeline =>
   return $Pipeline { step: freeze (add offset) }
@@ -251,13 +254,15 @@ type BigRec is data = $BigRec {
 func dot_linked (a: #[n; U32]) -> (b: #[n; U32]): U32 =>
   let acc = 0
   for i in 0..a.length:
-    acc := self + a[i] * b[i]
+    let p = @storage.index a i
+    acc := self + a[p] * b[p]
   return acc
 
 func dot_shared_linked (a: *#[n; U32]) -> (b: *#[n; U32]): U32 =>
   let acc = 0
   for i in 0..a.length:
-    acc := self + a[i] * b[i]
+    let p = @storage.index a i
+    acc := self + a[p] * b[p]
   return acc
 
 func tree_value (t: Tree): U32 =>
@@ -480,7 +485,7 @@ io main (): U32 =>
 func dot (a: #[U32]) -> (b: #[U32]): U32 =>
   let acc = 0
   for i in 0..a.length:
-    acc := self + a[i] * b[i]
+    acc := self + a[i] * b.at i
   return acc
 io main (): U32 =>
   let a = #[1, 2, 3, 4]

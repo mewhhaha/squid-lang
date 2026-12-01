@@ -13,14 +13,20 @@ const model = `const make = func (value: U32) => return {${fields}}
 const run = func (value: U32) => return do:
   let object = make value
   let before = object
-  let read = func () => return before.f033[0] + before.f032
-  object.f033 := #[self[0] + 1]
+  let read = func () => return do:
+    let arr = before.f033
+    break (if 0 < arr.length then arr[0] else 0) + before.f032
+  object.f033 := if 0 < self.length then #[self[0] + 1] else #[]
   object.f032 := self + 2
   for index in 0..32:
     let pressure = @array.fill 8192 index
     if pressure[8191] != index:
       break #[0]
-  break #[before.f033[0], object.f033[0], before.f032, object.f032, read ()]
+  let b33 = before.f033
+  let o33 = object.f033
+  if 0 < b33.length and 0 < o33.length:
+    break #[b33[0], o33[0], before.f032, object.f032, read ()]
+  break #[]
 const floating = func (value: U32) => return (make value).f034
 `;
 Deno.test("wide ownership preserves snapshots float bits and static shape relocation through retained edits in both tiers", async () => {
@@ -118,17 +124,25 @@ Deno.test("wide ownership selects exact bitmap and size for differently shaped c
             [entry]: `
 type Shape is data = $Small {child: Array U32, value: U32} | $Large {${types}}
 const replace = func (shape: Shape) => return do:
-  shape.child := #[self[0] + 1]
+  shape.child := if 0 < self.length then #[self[0] + 1] else #[]
   break shape
 io const run = func (mode: U32) => return do:
   let before = if mode == 0 then $Small {child: #[40], value: 7} else $Large {${values}}
-  let captured = func () => return before.child[0]
+  let captured = func () => return do:
+    let child = before.child
+    if 0 < child.length:
+      break child[0]
+    break 0
   let changed = replace before
   for index in 0..32:
     let pressure = @array.fill 8192 index
     if pressure[8191] != index:
       break #[0]
-  break #[before.child[0], changed.child[0], captured ()]
+  let before_child = before.child
+  let changed_child = changed.child
+  if 0 < before_child.length and 0 < changed_child.length:
+    break #[before_child[0], changed_child[0], captured ()]
+  break #[]
 `,
           },
         });

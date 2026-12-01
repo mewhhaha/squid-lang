@@ -11,7 +11,7 @@
 const empty: Text = ""
 func length (value: Text) => value.length
 func is_empty (value: Text) => value.length == 0
-func at index -> (value: Text) => value[index]
+func at index -> (value: Text) => value.at index
 func concat (left: Text) -> (right: Text) : Text => @array.concat left right
 
 func equal (left: Text) -> (right: Text) : Bool =>
@@ -98,11 +98,11 @@ func parse_u32 value: Maybe U32 =>
 type Builder = #[U32]
 func builder () : Builder => #[]
 func push scalar -> (out: own Builder) : Builder =>
-  @storage.push out scalar
+  out := @storage.push self scalar
   return out
 func append (value: Text) -> (out: own Builder) : Builder =>
   for scalar in value:
-    @storage.push out scalar
+    out := @storage.push self scalar
   return out
 func finish (out: own Builder) : Text => out
 func join (separator: Text) -> (pieces: #[Text]) : Text =>
@@ -121,12 +121,12 @@ func from_u32 (value: U32) : Text =>
   let rev: #[U32] = #[]
   let current = value
   for ever:
-    @storage.push rev (current % 10 + 48)
+    rev := @storage.push self (current % 10 + 48)
     current := self / 10
     if current == 0:
       break
   let count = rev.length
-  return @array.generate count (func i => rev[count - 1 - i])
+  return @array.generate count (func i => rev.at (count - 1 - i))
 func append_u32 value -> (out: own Builder) : Builder => append (from_u32 value) out
 
 // Fixed decimal places (0..6), rounded half away from zero. Return Nothing

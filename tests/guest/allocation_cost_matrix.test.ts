@@ -29,33 +29,33 @@ const direct_wrapper = func (index: U32) -> (value: U32) -> (values: Array U32):
 const reordered_wrapper = func (values: Array U32) -> (index: U32) -> (value: U32): Array U32 => return array.replace index value values
 io const array_generate = func (count: U32): U32 => return do:
   let values = array.generate count (func (index: U32) => return index + 1)
-  break values[count - 1]
+  break values.at (count - 1)
 io const update_direct = func (count: U32): U32 => return do:
   let values = array.fill count 0
   for index in 0..count:
     values := array.replace index (index + 1) values
-  break values[count - 1]
+  break values.at (count - 1)
 io const update_wrapped = func (count: U32): U32 => return do:
   let values = array.fill count 0
   for index in 0..count:
     values := wrapped_replace index (index + 1) values
-  break values[count - 1]
+  break values.at (count - 1)
 io const update_direct_wrapper = func (count: U32): U32 => return do:
   let values = array.fill count 0
   for index in 0..count:
     values := direct_wrapper index (index + 1) values
-  break values[count - 1]
+  break values.at (count - 1)
 io const update_reordered_wrapper = func (count: U32): U32 => return do:
   let values = array.fill count 0
   for index in 0..count:
     values := reordered_wrapper values index (index + 1)
-  break values[count - 1]
+  break values.at (count - 1)
 io const update_snapshot = func (count: U32): U32 => return do:
   let values = array.fill count 0
   let previous = values
   for index in 0..count:
     values := array.replace index (index + 1) values
-  break values[count - 1] + previous[count - 1]
+  break values.at (count - 1) + previous.at (count - 1)
 `;
 
 Deno.test("allocation cost matrix programs keep equivalent results in both tiers", async () => {

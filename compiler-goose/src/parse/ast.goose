@@ -102,6 +102,7 @@ let tag_comptime_project: Tag = 99;
 let tag_spark_expr: Tag = 100;
 let tag_entry_kernel_decl: Tag = 101;
 let tag_entry_process_decl: Tag = 102;
+let tag_region_expr: Tag = 103;
 type BinderSort = u32;
 let bindersort_type_: BinderSort = 0;
 let bindersort_row: BinderSort = 1;
@@ -512,7 +513,7 @@ fn list(tree: const Tree&, range: List) -> const u32[:] { return tree.extra.item
 fn children(tree: const Tree&, id: Id) -> const Id[:] {
  let n=node(tree,id);
  if n.tag == tag_record { return list(tree,List {n.b,n.c, ..}); }
- if n.tag == tag_product || n.tag == tag_array || n.tag == tag_block || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record { return list(tree,List {n.a,n.b, ..}); }
+ if n.tag == tag_product || n.tag == tag_array || n.tag == tag_block || n.tag == tag_region_expr || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record { return list(tree,List {n.a,n.b, ..}); }
  return tree.extra.items[..0];
 }
 fn quantifier_predicates(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+1]; }
@@ -530,6 +531,9 @@ fn entry_process_decl(tree: const Tree&, id: Id) -> EntryProcessDecl {
 }
 fn spark_source(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c]; }
 fn spark_end(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+1]; }
+fn spark_is_parallel(tree: const Tree&, id: Id) -> bool { return tree.extra.items[node(tree,id).c+2] != 0; }
+fn spark_init(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+3]; }
+fn spark_combine(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+4]; }
 fn implementation(tree: const Tree&, id: Id) -> ImplementationDecl {
  let n=node(tree,id); let x=tree.extra.items[n.c..n.c+6]; let members=node(tree,n.b);
  return ImplementationDecl {n.a,List {x[0],x[1], ..},x[2],List {members.a,members.b, ..},List {x[3],x[4], ..},x[5], ..};
@@ -562,4 +566,37 @@ fn code_name(code: Code) -> const u8[:] {
  if code==code_GPU_FRONTEND_SYNTAX_ERROR { return "GPU_FRONTEND_SYNTAX_ERROR"; }
  if code==code_function_return_required { return "function_return_required"; }
  return "unknown";
+}
+
+let compiler_hint_none: u8 = 0;
+let compiler_hint_inline: u8 = 1;
+let compiler_hint_cold: u8 = 2;
+
+fn compilerHintAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> u8 {
+ if attr_id == 0 || node(tree, attr_id).tag != tag_attribute { return compiler_hint_none; }
+ let payload = node(tree, attr_id).a;
+ if payload == 0 || node(tree, payload).tag != tag_name { return compiler_hint_none; }
+ let text = pool.get(node(tree, payload).a);
+ if text == "inline" { return compiler_hint_inline; }
+ if text == "cold" { return compiler_hint_cold; }
+ return compiler_hint_none;
+}
+
+fn hasNonHintAttributes(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attrs: List) -> bool {
+ for attr in list(tree, attrs) {
+  if compilerHintAttr(tree, pool, attr) == compiler_hint_none { return true; }
+ }
+ return false;
+}
+
+fn declarationInlineHint(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attrs: List) -> u8, bool {
+ var hint: u8 = compiler_hint_none;
+ var conflict = false;
+ for attr in list(tree, attrs) {
+  let h = compilerHintAttr(tree, pool, attr);
+  if h == compiler_hint_none { continue; }
+  if hint != compiler_hint_none && hint != h { conflict = true; }
+  hint = h;
+ }
+ return hint, conflict;
 }

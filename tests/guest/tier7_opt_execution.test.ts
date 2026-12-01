@@ -65,9 +65,9 @@ func make_pool (n: U32) -> (mode: U32): #[Maybe Pos] =>
       let x = if mode == 3 and i == 4 then 0.0 / 0.0 else f * 0.25
       let y = if mode == 3 and i == 8 then -100.0 else f * 0.5
       let z = f * 0.125
-      @storage.push out ($Some ($Pos { z, x, y }))
+      out := @storage.push self ($Some ($Pos { z, x, y }))
     else:
-      @storage.push out $Nothing
+      out := @storage.push self $Nothing
   return out
 
 func sum_simd (pos: #[Maybe Pos]) -> (scale: F32): U32 =>
@@ -119,7 +119,10 @@ io check_all (packed: U32): U32 =>
 io oob_sum (n: U32): U32 =>
   let pool = make_pool n 0
   let sum: U32 = 0
-  for i in 0 .. (n + 1):
+  let lim = n + 1
+  if lim > pool.length:
+    return @panic "oob"
+  for i in 0 .. lim:
     if let $Some ($Pos { x, y, z }) = pool[i]:
       sum := self + F32.to_u32 ((x + y + z) * 16.0)
   return sum
@@ -145,6 +148,8 @@ io full_overwrite (n: U32): U32 =>
   let a = @array.fill n 99
   let b = @array.fill n 77
   let c = @array.fill n 5
+  if a.length < n or b.length < n or c.length < n:
+    return 0
   for i in 0 .. n:
     a[i] := i * 3 + 1
     b[i] := i * 5 + 2
@@ -155,6 +160,8 @@ io full_overwrite (n: U32): U32 =>
 
 io conditional_must_keep_fill (n: U32): U32 =>
   let a = @array.fill n 7
+  if a.length < n:
+    return 0
   for i in 0 .. n:
     if i % 2 == 0:
       a[i] := i
@@ -165,6 +172,8 @@ io conditional_must_keep_fill (n: U32): U32 =>
 
 io self_read_must_keep_fill (n: U32): U32 =>
   let a = @array.fill n 11
+  if a.length < n:
+    return 0
   for i in 0 .. n:
     a[i] := a[i] + i
   let sum: U32 = 0
@@ -203,6 +212,8 @@ io multi_init (packed: U32): U32 =>
   let px = @array.fill n 0.0
   let vx = @array.fill n 0.0
   let ax = @array.fill n 0.0
+  if px.length < n or vx.length < n or ax.length < n:
+    return 0
   let base = U32.to_f32 (seed & 15)
   for i in 0 .. n:
     let fi = U32.to_f32 (i & 1023)
@@ -226,6 +237,8 @@ io multi_init_ref (packed: U32): U32 =>
   let px = @array.fill n 0.0
   let vx = @array.fill n 0.0
   let ax = @array.fill n 0.0
+  if px.length < n or vx.length < n or ax.length < n:
+    return 0
   let base = U32.to_f32 (seed & 15)
   let i: U32 = 0
   for ever:
@@ -261,6 +274,8 @@ io multi_init_ref (packed: U32): U32 =>
 
 io exact_f32_sum_order (n: U32): U32 =>
   let xs = @array.fill n 0.0
+  if xs.length < n:
+    return 0
   for i in 0 .. n:
     xs[i] := if i == 0 then 16777216.0 else 0.75
   let s1: F32 = 0.0
@@ -277,6 +292,8 @@ io exact_f32_sum_order (n: U32): U32 =>
 
 io f32_sum_nan_canon (n: U32): U32 =>
   let xs = @array.fill n 1.0
+  if xs.length < n:
+    return 0
   if n > 3:
     xs[3] := 0.0 / 0.0
   let s: F32 = 0.0
@@ -287,7 +304,10 @@ io f32_sum_nan_canon (n: U32): U32 =>
 io f32_sum_oob (n: U32): U32 =>
   let xs = @array.fill n 1.0
   let s: F32 = 0.0
-  for i in 0 .. (n + 1):
+  let lim = n + 1
+  if lim > xs.length:
+    return @panic "oob"
+  for i in 0 .. lim:
     s := self + xs[i]
   return f32_bits s
 `;
@@ -312,12 +332,16 @@ io f32_sum_oob (n: U32): U32 =>
 Deno.test("Tier 7D: 2x byte-pointer branchless merge handles odd tails and sort parity", async () => {
   const source = `
 func merge_u32 (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -> (hi: U32): #[U32] =>
+  if mid > src.length or hi > src.length or hi > dst.length or mid > hi:
+    return @panic "oob"
   let i = lo
   let j = mid
   let k = lo
   for ever:
     if i >= mid or j >= hi:
       break
+    if k >= dst.length:
+      return @panic "oob"
     if src[i] <= src[j]:
       dst[k] := src[i]
       i := self + 1
@@ -328,12 +352,16 @@ func merge_u32 (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -> 
   for ever:
     if i >= mid:
       break
+    if k >= dst.length:
+      return @panic "oob"
     dst[k] := src[i]
     i := self + 1
     k := self + 1
   for ever:
     if j >= hi:
       break
+    if k >= dst.length:
+      return @panic "oob"
     dst[k] := src[j]
     j := self + 1
     k := self + 1
@@ -344,6 +372,8 @@ io sort_u32_hash (packed: U32): U32 =>
   let seed = packed & 255
   let a = @array.fill n 0
   let b = @array.fill n 0
+  if a.length < n:
+    return 0
   let s = seed | 1
   for i in 0 .. n:
     s := self * 1664525 + 1013904223
@@ -378,7 +408,7 @@ io sort_u32_hash (packed: U32): U32 =>
     width := self << 1
   let sorted = if in_b then b else a
   let hash: U32 = 0
-  for i in 0 .. n:
+  for i in 0 .. sorted.length:
     if i > 0 and sorted[i] < sorted[i - 1]:
       return 0xdeadbeef
     hash := (self * 31) ^ sorted[i]
@@ -404,15 +434,20 @@ io check_matmul (packed: U32): U32 =>
   let rows = (packed >> 16) & 255
   let n = (packed >> 8) & 255
   let m = packed & 255
-  let a = @array.fill (rows * n) 0.0
-  let b = @array.fill (n * m) 0.0
-  let c1 = @array.fill (rows * m) 0.0
-  let c2 = @array.fill (rows * m) 0.0
+  if rows > 16 or n > 16 or m > 16:
+    return 0
+  let a = @array.fill 256 0.0
+  let b = @array.fill 256 0.0
+  let c1 = @array.fill 256 0.0
+  let c2 = @array.fill 256 0.0
   let s: U32 = 12345
-  for i in 0 .. (rows * n):
+  let rn = rows * n
+  let nm = n * m
+  let rm = rows * m
+  for i in 0 .. rn:
     s := self * 1664525 + 1013904223
     a[i] := U32.to_f32 (s & 127) * 0.0625
-  for i in 0 .. (n * m):
+  for i in 0 .. nm:
     s := self * 1664525 + 1013904223
     b[i] := U32.to_f32 (s & 127) * 0.0625
   for row in 0 .. rows:
@@ -442,7 +477,7 @@ io check_matmul (packed: U32): U32 =>
         col := self + 1
       k := self + 1
     r := self + 1
-  for i in 0 .. (rows * m):
+  for i in 0 .. rm:
     if f32_bits c1[i] != f32_bits c2[i]:
       return 0xdeadbeef
   return 1

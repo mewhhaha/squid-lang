@@ -14,7 +14,10 @@ const Probe.within = func (unused: Probe) => return do:
 const lookup = func probe => return func (index: U32) => return do:
   let values = #[8, 13]
   if @type.call "within" probe index:
-    break @array.get values (@type.call "choose" probe index)
+    let at = (@type.call "choose" probe index)
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
   break 0
 const run = func index => return lookup ($Probe 42) index
 `;
@@ -44,8 +47,12 @@ const literalReceiverLibrary = `type Probe is data = $Probe U32
 const Probe.choose = func (unused: Probe) => return func (index: U32) => return func (delta: U32) => return @u32.add index delta
 const run = func (index: U32) => return do:
   let copied = 0
+  let values = #[8, 13]
   if @u32.lt index 2:
-    break @array.get #[8, 13] ((@type.call "choose" ($Probe 42) index) copied)
+    let at = (@type.call "choose" ($Probe 42) index) copied
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
   break 0
 `;
 

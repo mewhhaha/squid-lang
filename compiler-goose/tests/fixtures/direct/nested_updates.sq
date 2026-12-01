@@ -1,15 +1,22 @@
 type Brick is data = $Brick { from: U32, to: U32 }
 type Access = { bricks: Array Brick, count: Array U32 }
 func shift (access: own Access) -> (by: U32): Access => return do:
-  for index in 0 .. access.bricks.length:
-    let brick = access.bricks[index]
-    brick.from := self + by
-    access.bricks[index] := brick
-  access.count[0] := 7
+  access.bricks := do:
+    let bricks = self
+    for index in 0 .. bricks.length:
+      let brick = bricks[index]
+      brick.from := self + by
+      bricks[index] := brick
+    break bricks
+  access.count := do:
+    let count = self
+    if 0 < count.length:
+      count[0] := 7
+    break count
   return access
 io run (n: U32): U32 => return do:
   let bricks: Array Brick = #[$Brick { from: 1, to: 2 }]
   let access = { bricks, count: #[0] }
   access := shift access n
-  let $Brick { from, to } = access.bricks[0]
-  break from * 100 + to + access.count[0]
+  let $Brick { from, to } = access.bricks.at 0
+  break from * 100 + to + access.count.at 0

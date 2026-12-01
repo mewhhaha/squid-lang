@@ -1179,9 +1179,12 @@ fn is_keyword_or_builtin_ident(s: &str) -> bool {
             | "implement"
             | "do"
             | "fork"
+            | "region"
             | "freeze"
             | "layer"
             | "spark"
+            | "par_spark"
+            | "par_reduce"
             | "test"
     )
 }
@@ -2284,9 +2287,25 @@ fn lint_expressions(source: &str, tokens: &[Tok], out: &mut Vec<LintDiagnostic>)
         }
 
         // 8. Pure elementwise comprehension `#[expr | i <- a..b]` missing `spark`
+        let preceded_by_spark = i > 0
+            && tokens[i - 1].kind == TokKind::Ident
+            && matches!(tokens[i - 1].text.as_str(), "spark" | "par_spark");
+        let in_par_reduce = {
+            let mut k = i;
+            let mut found = false;
+            while k > 0 && tokens[k - 1].kind != TokKind::Newline {
+                k -= 1;
+                if tokens[k].kind == TokKind::Ident && tokens[k].text == "par_reduce" {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
         if tok.kind == TokKind::Symbol
             && tok.text == "#["
-            && !(i > 0 && tokens[i - 1].kind == TokKind::Ident && tokens[i - 1].text == "spark")
+            && !preceded_by_spark
+            && !in_par_reduce
         {
             let mut scan = i + 1;
             let mut depth = 1usize;

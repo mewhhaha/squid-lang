@@ -9,6 +9,7 @@ they can be reproduced. Archived results retain the source and toolchain pins
 under which they were measured.
 
 - [Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)](#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c)
+- [Scaling & Idiomatic Macro Benchmarks (`--opt=peak`, `&[U8]` Host Views, `par_spark` / `par_reduce`, `region:`)](#scaling--idiomatic-macro-benchmarks---optpeak-u8-host-views-par_spark--par_reduce-region)
 - [Suite 2: Compute, Memory & Auto-SIMD Kernels (Squid vs Rust `-O3`, Default & `--wasm3`)](#suite-2-compute-memory--auto-simd-kernels-squid-vs-rust--o3-default---wasm3)
 - [Suite 3: AoS Record SIMD, Multi-Core Isolated Guests & Persistent `#process`](#suite-3-aos-record-simd-multi-core-isolated-guests--persistent-process)
 - [Suite 4: Ink ECS (Squid `#process`) vs Bevy ECS 0.20.1 (Native Rust)](#suite-4-ink-ecs-squid-process-vs-bevy-ecs-0201-native-rust)
@@ -163,6 +164,42 @@ The serializer `respond` was 5.2% slower in the paired compiler runs. Restoring 
 ![Compile and size](benchmarks/evidence/measurements/2026-11-29-goose-suite/compile_and_size.svg)
 
 The [previous charts](benchmarks/evidence/measurements/2026-11-27-goose-suite/summary_overview.svg) used best-of-three times.
+
+---
+
+## Scaling & Idiomatic Macro Benchmarks (`--opt=peak`, `&[U8]` Host Views, `par_spark` / `par_reduce`, `region:`)
+
+Measured with `wtime-aot` `76eaea8` on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**; all outputs verified bit-exact across backends and thread counts:
+
+### 1. Paired `wtime-aot` Tiers (`--opt=fast` x64 vs `--opt=peak` C backend) & `std/ring` Refactors
+
+| Workload | `--opt=fast` (`x64`) | `--opt=peak` (`c` `-O3`) | Peak vs Fast | Notes |
+| --- | ---: | ---: | ---: | --- |
+| `blur` (Suite 1) | 11.59 ms | **7.26 ms** | **1.60× faster** | Auto-vectorized tile stencil |
+| `scene` (Suite 1) | 26.50 ms | **22.36 ms** | **1.19× faster** | Branch-heavy BVH/scene traversal |
+| `calc` (Suite 1) | **98.63 ms** | 128.04 ms | 0.77× | Recursive parser/evaluator |
+| `lru` (`std/ring`) | **158.86 ms** | 167.69 ms | 0.95× | Refactored to `std/ring` (`Pow2` mask) |
+| `graph` (`std/ring`) | **204.29 ms** | 224.09 ms | 0.91× | Refactored to `std/ring` (`Pow2` mask) |
+
+### 2. Zero-Copy Scoped Host Views (`&[U8]` via `squid:host_ro` memory 1)
+
+16.56 MB synthetic log search (`benchmarks/ripgrep/scan_borrowed.sq`, `460` exact matches):
+
+- **Borrowed `&[U8]` (`x64`, default 2 MiB transport):** **`1.58 ms` median / `1.43 ms` min (`10.4 GB/s`)** — zero packet copy, zero `--transport-mb` bump.
+- **Copied-packet `#[U8]` (`x64`, `--transport-mb 32`):** `1.83 ms` (`9.1 GB/s`, borrowed view is **1.15× faster** with **16× smaller** transport bank).
+
+### 3. Deterministic Shared-Memory Parallelism (`par_spark` / `par_reduce`)
+
+Four idiomatic multi-core macro kernels (`benchmarks/comparison/par_macro_bench.sq`) run via `squid run --aot` across `SQUID_THREADS=1, 4, 8` with bit-exact checksums across every thread count:
+
+| Workload | Backend | 1 Thread | 4 Threads | 8 Threads | 8T Speedup |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `mandelbrot_par` (2048×2048) | `--opt=peak` | 192.64 ms | 49.40 ms | **25.55 ms** | **7.54×** |
+| `mandelbrot_par` (2048×2048) | `--opt=fast` | 197.44 ms | 50.85 ms | **29.08 ms** | **6.79×** |
+| `thumbnail_par` (2048×2048) | `--opt=peak` | 17.08 ms | 4.65 ms | **2.49 ms** | **6.86×** |
+| `ripgrep_par` (33 MB `&[U8]`) | `--opt=fast` | 88.68 ms | 23.09 ms | **11.49 ms** | **7.72×** |
+| `ripgrep_par` (33 MB `&[U8]`) | `--opt=peak` | 26.49 ms | 7.18 ms | **4.27 ms** | **6.20×** (`7.7 GB/s`) |
+| `ecs_tick_par` (500k × 8 ticks) | `--opt=peak` | 22.41 ms | 6.55 ms | **5.36 ms** | **4.18×** |
 
 ---
 

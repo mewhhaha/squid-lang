@@ -43,10 +43,11 @@ io const nominals = func (input: U32) => return do:
   return #[first.captured.value, first.argument.value, second.captured.value, second.argument.value]
 const reading = func (captured: Array U32) => return do:
   let saved = captured
-  return func (argument: Array U32): U32 => return @u32.add saved[0] argument[0]
+  return func (argument: Array U32): U32 => return if @u32.lt 0 (@array.length saved) then if @u32.lt 0 (@array.length argument) then @u32.add saved[0] argument[0] else 0 else 0
 const update = func (captured: Array U32) -> (argument: own Array U32) -> (amount: U32): Array U32 => return do:
   let value = (reading captured) argument
-  argument[0] := @u32.add value amount
+  if @u32.lt 0 (@array.length argument):
+    argument[0] := @u32.add value amount
   return argument
 io const descriptors = func (input: U32) => return do:
   let first: Array U32 = #[input, 31]
@@ -57,7 +58,10 @@ io const descriptors = func (input: U32) => return do:
   for index in 0 .. 3:
     second := update first second index
     total := @u32.add total ((reading second) first)
-  return #[first[0], second[0], total, first[1], second[1]]
+  if @u32.lt 1 (@array.length first):
+    if @u32.lt 1 (@array.length second):
+      return #[first[0], second[0], total, first[1], second[1]]
+  return #[]
 io const snapshots = func (input: U32) => return do:
   let base = input
   let bound: U32 -> U32 = func value => return @u32.add base value

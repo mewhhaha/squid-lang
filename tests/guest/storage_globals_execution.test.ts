@@ -13,13 +13,13 @@ const value_of = func (sample: Sample): F32 => return case sample of
 const word_of = func (sample: Sample): U32 => return case sample of
   $Reading {word, value} => word
   $Empty => 7
-io const values = func () => return #[value_of saved[0], value_of saved[2]]
-io const words = func () => return #[word_of saved[0], word_of saved[1], word_of saved[2]]
+io const values = func () => return #[value_of (saved.at 0), value_of (saved.at 2)]
+io const words = func () => return #[word_of (saved.at 0), word_of (saved.at 1), word_of (saved.at 2)]
 io const change_copy = func () => return do:
   let local = @storage.copy samples
-  @storage.truncate local 0
-  @storage.push local $Empty
-  return word_of local[0]
+  local := @storage.truncate self 0
+  local := @storage.push self $Empty
+  return word_of (local.at 0)
 `,
     (guest) => {
       assert.deepEqual(guest.call("values", null), new Float32Array([-0, 1.5]));
@@ -42,17 +42,17 @@ Deno.test("computed instance pools initialize in dependency order and retain ind
     `
 const seed: Array U32 = #[41]
 const build = func (items: Array U32): Array U32 => return do:
-  let result: Array U32 = #[items[0] + 1]
+  let result: Array U32 = #[items.at 0 + 1]
   return result
 const rows: Array U32 = build seed
 const saved: Array U32 = @storage.copy seed
-io const read = func () => return rows[@u32.sub (@storage.length rows) 1] + saved[0]
+io const read = func () => return rows.at (@u32.sub (@storage.length rows) 1) + saved.at 0
 io const change_copy = func (value: U32) => return do:
   let local_seed = @storage.copy seed
   let local_rows = @storage.copy rows
-  @storage.push local_seed value
-  @storage.push local_rows (value + 1)
-  return local_rows[1] + local_seed[1] + saved[0]
+  local_seed := @storage.push self value
+  local_rows := @storage.push self (value + 1)
+  return local_rows.at 1 + local_seed.at 1 + saved.at 0
 `,
     (guest) => {
       assert.equal(guest.call("read", null), 83);
@@ -69,7 +69,7 @@ Deno.test("failed computed initialization traps at instantiation", async () => {
     `
 const build = func (): Array U32 => return @panic "initialization fails"
 const rows: Array U32 = build ()
-io const answer = func () => return rows[0]
+io const answer = func () => return rows.at 0
 `,
     () => {},
   ), WebAssembly.RuntimeError);

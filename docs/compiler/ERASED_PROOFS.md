@@ -6,6 +6,77 @@ extends [associated evidence](ASSOCIATED_CONTRACTS.md) and the value binders
 specified for [scoped effects](SCOPED_EFFECTS.md). These proofs add no general
 value-dependent type computation or user-defined theorem solver.
 
+## Native bounds-proof checking
+
+`squid check main.sq --require-index-proofs` and the same option on native
+`build`, `run`, or `test` require a proof for direct indexed reads and writes
+in project source. The option lets projects migrate their indexed code before
+enforcement becomes the default. Built-in and standard-library code remains
+a trusted dependency of this mode.
+
+A literal index into a known-length array, a branch guarded by
+`index < values.length`, and a loop over `0..values.length` establish bounds.
+The loop enumerates every valid index without allocating an array of index
+values. For a subset, establish `end <= values.length` once and use
+`for index in start..end:`. Index proofs use the checked versions of the
+collection and index. An indexed update preserves the collection length.
+The checker can retain that bound through a loop when it verifies the length
+on every backedge. A replacement or shrink needs fresh evidence.
+
+Use `values.get index` or `values.set index replacement` when an invalid index
+is part of normal control flow. The checker also uses unsigned ranges from
+allocation sizes, guarded comparisons, modulo, masks, and non-wrapping offsets.
+It keeps length facts through indexed updates and through loop edges and branch
+merges that preserve the length.
+
+## Storable indices for fixed lengths
+
+An `Index n` is a validated position for any fixed array of length `n`. Its
+runtime representation is a single U32. The type stays intact through calls
+and when stored in arrays or records. Both `values[index]` and
+`values[index] := value` accept it for a matching fixed-length owner and skip
+the per-access index comparison. Raw host arguments cannot create one.
+
+```squid
+import * as index from "std/index"
+
+func take_first (queue: #[Index n]): Maybe (Index n) => queue.get 0
+
+io queued (raw: U32): U32 =>
+  let values: #[3; U32] = #[15, 23, 42]
+  let $Some proof = index.checked values raw else:
+    return 0
+  let $Some first = take_first #[proof] else:
+    return 0
+  return values[first]
+```
+
+`index.checked values raw` returns `$Nothing` for an invalid position.
+`index.all values` generates a reusable array of every valid position in one
+pass. For a single traversal, use a counted loop to avoid that allocation.
+`@storage.index values raw` is the explicit trapping constructor.
+
+## Runtime-sized index domains
+
+`@storage.with_indices values (func domain => ...)` lends an array to an
+inline callback under a fresh length identity. The callback can store
+`Index n` values in a local queue and pass them through functions. An index
+created in another scope has a different identity, even when both arrays
+happen to have the same size. Each scope keeps its length fixed, and its
+indices and borrowed array cannot escape.
+
+A window such as `&values[start..end]` can also open a scope. Its indices start
+at zero relative to that window. Use `index.checked_view` and `index.all_view`
+for a checked position or a materialized batch.
+
+To update the array, pass a uniquely owned dynamic array and write
+`func (own domain) => ...`. If this callback returns the array, the result
+has the ordinary dynamic array type. The scope consumes the original owner.
+
+Callbacks can capture inline data, frozen values, or read-only views. The
+callback must handle its effects locally so a proof cannot escape through a
+handler. The proposals below cover additional proof forms.
+
 ## Values, propositions and witnesses
 
 A proposition refers to immutable checked value identities. A source spelling,

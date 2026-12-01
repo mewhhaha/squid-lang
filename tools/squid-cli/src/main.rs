@@ -9,6 +9,7 @@ mod lint;
 mod lsp;
 mod pkg;
 mod spec_docs;
+mod wasi;
 mod wasm_abi;
 
 use diag::{JsonValue, byte_to_line_col, format_diagnostics, json_escape, parse_compiler_diagnostics, parse_json};
@@ -32,8 +33,8 @@ const USAGE: &str = "\
 Squid — zero-GC, ownership-checked language compiling to WebAssembly + wtime
 
 Usage:
-  squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot] [options]
-  squid build <ENTRY.sq> [OUTPUT.wasm] [--aot [-o OUT]] [--test] [project options]
+  squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot [--opt=fast|peak]] [options]
+  squid build <ENTRY.sq> [OUTPUT.wasm] [--wasi [--export NAME]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] <FILE.sq|DIR...>
@@ -59,13 +60,21 @@ Project options:
   --stack-mb 1..1024        Wasm stack memory budget in MiB (default: 128)
   --heap-mb 1..1024         Wasm heap memory budget in MiB (default: 128)
   --transport-mb 1..1024    Wasm transport budget in MiB (default: 2)
+  --wasi                    Emit a WASI preview 1 _start module (stdin -> stdout)
+  --export NAME             Target Squid export for --wasi (default: sole export, main, or solve)
   --relaxed-simd            Enable Wasm 3.0 relaxed SIMD (FMA, min/max, trunc)
   --tail-calls              Enable Wasm 3.0 return_call tail calls
+  --memory64                Emit Wasm memory64 (64-bit linear memory addressing)
   --wasm3                   Enable both --relaxed-simd and --tail-calls
   --frontend-workers 1..16  Parallel frontend module checking
   --semantic-workers 1..16  Parallel semantic lowering
   --fuel N                  wtime instruction fuel budget (run/test)
   --profile PROFILE         wtime profile: mvp, stable-core, all-phase3-core (default)
+  --opt fast|peak           AOT tier: fast (x64/aarch64, default) or peak (C backend + native SIMD)
+  --pgo-gen PATH            Emit PGO-instrumented fast AOT output (with --aot)
+  --pgo-use PATH            Use WTPGO1 profile data for fast AOT output (with --aot)
+  --target-cpu NAME         Target CPU for native AOT output (e.g. native, x86-64-v3)
+  --c-opt auto|O2|O1|O0     C compiler optimization level for --opt=peak / --backend c
   --json                    Machine-readable JSON output";
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -350,6 +359,7 @@ pub(crate) fn is_compiler_flag_without_value(arg: &str) -> bool {
         arg,
         "--relaxed-simd"
             | "--tail-calls"
+            | "--memory64"
             | "--wasm3"
             | "--test"
             | "--profile"
@@ -405,8 +415,11 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     let mut destination: Option<String> = None;
     let mut options: Vec<String> = Vec::new();
     let mut json = false;
+    let mut wasi = false;
+    let mut wasi_export: Option<String> = None;
     let mut aot = false;
     let mut aot_out: Option<String> = None;
+    let mut aot_opts = aot_run::AotBuildOptions::default();
     let mut aot_extra: Vec<String> = Vec::new();
 
     let mut i = 1usize;
@@ -415,9 +428,41 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         if arg == "--json" {
             json = true;
             i += 1;
+        } else if command == "build" && arg == "--wasi" {
+            wasi = true;
+            i += 1;
+        } else if command == "build" && arg == "--export" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            wasi_export = Some(val.clone());
+            i += 2;
         } else if command == "build" && arg == "--aot" {
             aot = true;
             i += 1;
+        } else if command == "build" && (arg == "--opt" || arg.starts_with("--opt=")) {
+            let raw = if let Some(v) = arg.strip_prefix("--opt=") {
+                i += 1;
+                v
+            } else {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for --opt");
+                    return 2;
+                };
+                i += 2;
+                val.as_str()
+            };
+            match aot_run::AotOptTier::parse(raw) {
+                Ok(tier) => {
+                    aot = true;
+                    aot_opts.opt = Some(tier);
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    return 2;
+                }
+            }
         } else if command == "build" && (arg == "-o" || arg == "--out") {
             let Some(val) = args.get(i + 1) else {
                 eprintln!("Missing value for {arg}");
@@ -435,13 +480,51 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
                 return 2;
             };
             aot = true;
+            aot_opts.backend = Some(val.clone());
             aot_extra.push("--backend".to_string());
             aot_extra.push(val.clone());
             i += 2;
-        } else if command == "build" && matches!(arg, "--guard-pages" | "--blot-cdylib") {
+        } else if command == "build" && arg == "--guard-pages" {
+            aot = true;
+            aot_opts.guard_pages = true;
+            aot_extra.push(arg.to_string());
+            i += 1;
+        } else if command == "build" && arg == "--blot-cdylib" {
             aot = true;
             aot_extra.push(arg.to_string());
             i += 1;
+        } else if command == "build" && arg == "--pgo-gen" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            aot = true;
+            aot_opts.pgo_gen = Some(val.clone());
+            i += 2;
+        } else if command == "build" && arg == "--pgo-use" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            aot = true;
+            aot_opts.pgo_use = Some(val.clone());
+            i += 2;
+        } else if command == "build" && arg == "--target-cpu" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            aot = true;
+            aot_opts.target_cpu = Some(val.clone());
+            i += 2;
+        } else if command == "build" && arg == "--c-opt" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            aot = true;
+            aot_opts.c_opt = Some(val.clone());
+            i += 2;
         } else if is_compiler_flag_without_value(arg) {
             options.push(arg.to_string());
             i += 1;
@@ -464,6 +547,14 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
 
     if command == "dependencies" && destination.is_none() {
         eprintln!("Usage: squid dependencies <ENTRY.sq> <OUTPUT.sqdep> [project options]");
+        return 2;
+    }
+    if wasi && aot {
+        eprintln!("--wasi and --aot cannot be combined");
+        return 2;
+    }
+    if wasi_export.is_some() && !wasi {
+        eprintln!("--export requires --wasi");
         return 2;
     }
 
@@ -540,30 +631,102 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     }
 
     if let Some(dest) = &destination {
+        if wasi {
+            let raw = match fs::read(dest) {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("Failed to read {dest}: {e}");
+                    return 1;
+                }
+            };
+            let wrapped = match wasi::wrap_module_as_wasi(&raw, wasi_export.as_deref()) {
+                Ok(w) => w,
+                Err(e) => {
+                    eprintln!("Failed to emit WASI module: {e}");
+                    return 1;
+                }
+            };
+            if let Err(e) = fs::write(dest, &wrapped.bytes) {
+                eprintln!("Failed to write WASI module {dest}: {e}");
+                return 1;
+            }
+            println!(
+                "{dest}: {} bytes (wasi preview1, export `{}`)",
+                wrapped.bytes.len(),
+                wrapped.export_name
+            );
+            return 0;
+        }
         let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
         println!("{dest}: {size} bytes");
         if aot {
-            let Some(aot_bin) = &tc.wtime_aot else {
-                eprintln!("wtime-aot binary not found alongside squid");
-                return 1;
-            };
-            let native_out = aot_out.unwrap_or_else(|| {
-                let p = Path::new(dest);
-                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
-                let parent = p.parent().unwrap_or_else(|| Path::new("."));
-                parent.join(exe_name(stem)).to_string_lossy().into_owned()
-            });
-            let mut aot_cmd = Command::new(aot_bin);
-            aot_cmd.arg(dest).arg("-o").arg(&native_out).args(&aot_extra);
-            match aot_cmd.status() {
-                Ok(status) if status.success() => {
-                    println!("{native_out}: native AOT output");
+            if aot_opts.backend.as_deref() == Some("rust") {
+                let Some(aot_bin) = &tc.wtime_aot else {
+                    eprintln!("wtime-aot binary not found alongside squid");
+                    return 1;
+                };
+                let native_out = aot_out.unwrap_or_else(|| {
+                    let p = Path::new(dest);
+                    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+                    let parent = p.parent().unwrap_or_else(|| Path::new("."));
+                    parent.join(exe_name(stem)).to_string_lossy().into_owned()
+                });
+                let mut aot_cmd = Command::new(aot_bin);
+                aot_cmd.arg(dest).arg("-o").arg(&native_out).args(&aot_extra);
+                match aot_cmd.status() {
+                    Ok(status) if status.success() => {
+                        println!("{native_out}: native AOT output (rust)");
+                    }
+                    Ok(status) => return status.code().unwrap_or(1),
+                    Err(e) => {
+                        eprintln!("Failed to launch wtime-aot: {e}");
+                        return 1;
+                    }
                 }
-                Ok(status) => return status.code().unwrap_or(1),
-                Err(e) => {
-                    eprintln!("Failed to launch wtime-aot: {e}");
+            } else {
+                let lib_path = match aot_run::build_aot_cdylib(tc, Path::new(dest), &aot_opts) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return 1;
+                    }
+                };
+                let dylib_ext = if cfg!(target_os = "macos") {
+                    "dylib"
+                } else if cfg!(windows) {
+                    "dll"
+                } else {
+                    "so"
+                };
+                let native_out = aot_out.unwrap_or_else(|| {
+                    let p = Path::new(dest);
+                    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+                    let parent = p.parent().unwrap_or_else(|| Path::new("."));
+                    parent
+                        .join(format!("{stem}.{dylib_ext}"))
+                        .to_string_lossy()
+                        .into_owned()
+                });
+                if let Some(parent) = Path::new(&native_out).parent()
+                    && !parent.as_os_str().is_empty()
+                    && let Err(e) = fs::create_dir_all(parent)
+                {
+                    eprintln!("Failed to create directory {}: {e}", parent.display());
                     return 1;
                 }
+                if let Err(e) = fs::copy(&lib_path, &native_out) {
+                    eprintln!(
+                        "Failed to copy AOT library {} to {}: {e}",
+                        lib_path.display(),
+                        native_out
+                    );
+                    return 1;
+                }
+                let native_size = fs::metadata(&native_out).map(|m| m.len()).unwrap_or(0);
+                println!(
+                    "{native_out}: {native_size} bytes (native AOT {})",
+                    aot_opts.tier_label()
+                );
             }
         }
     } else {
@@ -582,6 +745,7 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
     let mut profile: Option<String> = None;
     let mut fuel: Option<u64> = None;
     let mut use_aot = false;
+    let mut aot_opts = aot_run::AotBuildOptions::default();
 
     let mut i = 0usize;
     while i < args.len() {
@@ -592,6 +756,68 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
         } else if arg == "--aot" {
             use_aot = true;
             i += 1;
+        } else if arg == "--opt" || arg.starts_with("--opt=") {
+            let raw = if let Some(v) = arg.strip_prefix("--opt=") {
+                i += 1;
+                v
+            } else {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for --opt");
+                    return 2;
+                };
+                i += 2;
+                val.as_str()
+            };
+            match aot_run::AotOptTier::parse(raw) {
+                Ok(tier) => {
+                    use_aot = true;
+                    aot_opts.opt = Some(tier);
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    return 2;
+                }
+            }
+        } else if arg == "--backend" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for --backend");
+                return 2;
+            };
+            use_aot = true;
+            aot_opts.backend = Some(val.clone());
+            i += 2;
+        } else if arg == "--pgo-gen" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for --pgo-gen");
+                return 2;
+            };
+            use_aot = true;
+            aot_opts.pgo_gen = Some(val.clone());
+            i += 2;
+        } else if arg == "--pgo-use" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for --pgo-use");
+                return 2;
+            };
+            use_aot = true;
+            aot_opts.pgo_use = Some(val.clone());
+            i += 2;
+        } else if arg == "--target-cpu" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for --target-cpu");
+                return 2;
+            };
+            use_aot = true;
+            aot_opts.target_cpu = Some(val.clone());
+            i += 2;
+        } else if arg == "--c-opt" {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("Missing value for --c-opt");
+                return 2;
+            };
+            use_aot = true;
+            aot_opts.c_opt = Some(val.clone());
+            i += 2;
         } else if arg == "--profile" {
             let Some(val) = args.get(i + 1) else {
                 eprintln!("Missing value for --profile");
@@ -769,7 +995,15 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
     };
 
     if use_aot {
-        return match aot_run::run_aot_cached(tc, &bytes, &export_name, &arg_val, &f.result) {
+        return match aot_run::run_aot_cached(
+            tc,
+            &bytes,
+            &export_name,
+            &f.parameter,
+            &arg_val,
+            &f.result,
+            &aot_opts,
+        ) {
             Ok(code) => code,
             Err(e) => {
                 eprintln!("{e}");

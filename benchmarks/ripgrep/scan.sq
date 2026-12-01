@@ -4,8 +4,10 @@ import * as bytes from "std/bytes"
 type ScanResult = { matched_lines: U64, open_line_matched: Bool }
 
 func literal_at (input: #[U8]) -> (needle_start: U32) -> (needle_length: U32) -> (cursor: U32): Bool =>
-  if cursor + needle_length > input.length:
+  if cursor > input.length or needle_length > input.length - cursor:
     return false
+  if needle_start > input.length or needle_length > input.length - needle_start:
+    return panic "needle out of bounds"
   for i in 0..needle_length:
     if input[needle_start + i] != input[cursor + i]:
       return false
@@ -75,6 +77,8 @@ func next_literal input -> needle_start -> length -> vector_end -> first -> last
   return 0
 
 func next_line_end (input: #[U8]) -> newline -> (from: U32) -> (limit: U32): U32 =>
+  if limit > input.length:
+    return panic "line limit out of bounds"
   let at = from
   for ever:
     if at + 16 > limit:
@@ -92,8 +96,8 @@ func next_line_end (input: #[U8]) -> newline -> (from: U32) -> (limit: U32): U32
 func scan_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit: U32) -> (open_line_matched: Bool) -> (first_only: Bool): ScanResult =>
   let offset = length - 1
   let vector_end = min limit (input.length - offset)
-  let first = simd.u8_splat input[needle_start]
-  let last = simd.u8_splat input[needle_start + offset]
+  let first = simd.u8_splat (input.at needle_start)
+  let last = simd.u8_splat (input.at (needle_start + offset))
   let newline = simd.u8_splat 10
   let cursor = needle_start + length
   let matched = open_line_matched
@@ -143,6 +147,8 @@ func scan_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit
 
 // The four header bytes carry needle length, line state, lookahead, and mode.
 io scan (packet: #[U8]): U64 =>
+  if packet.length < 4:
+    return panic "short scan packet"
   let header_bytes: U32 = 4
   let needle_length = packet[0].to_u32
   let open_line_matched = packet[1] != 0

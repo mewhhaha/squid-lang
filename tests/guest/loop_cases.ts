@@ -215,8 +215,11 @@ io const crossing_do = func () => return do:
 io const run = func () => return do:
   let callbacks = @array.fill 3 (func () => return 0)
   for index in 0..3:
-    callbacks := @array.set self index (func () => return index)
-  break @u32.add (@u32.mul ((@array.get callbacks 0) ()) 100) (@u32.add (@u32.mul ((@array.get callbacks 1) ()) 10) ((@array.get callbacks 2) ()))
+    if @u32.lt index (@array.length callbacks):
+      callbacks := @array.set self index (func () => return index)
+  if @u32.lt 2 (@array.length callbacks):
+    break @u32.add (@u32.mul ((@array.get callbacks 0) ()) 100) (@u32.add (@u32.mul ((@array.get callbacks 1) ()) 10) ((@array.get callbacks 2) ()))
+  break 0
 `,
   },
   {

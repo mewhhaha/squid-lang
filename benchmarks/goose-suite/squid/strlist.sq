@@ -8,7 +8,7 @@ const PASSES: U32 = 4
 
 type Span is data = $Span { start: U32, len: U32 }
 
-func generate_text (count: U32) -> (seed: U64): (#[U8], U64) =>
+func generate_text (count: U32) -> (seed: U64): #[U8] =>
   let text: #[U8] = Array.with_capacity (count * 13)
   let r = seed
   for _ in 0 .. count:
@@ -18,10 +18,10 @@ func generate_text (count: U32) -> (seed: U64): (#[U8], U64) =>
       r := rng.xs_next self
       text := self.push (97 + (r % 26u64).to_u32).to_u8
     text := self.push ' '
-  return (text, r)
+  return text
 
-func split (text: #[U8]) -> (count: U32) -> (heap: Bool): #[Span] =>
-  let words: #[Span] = if heap then (Array.with_capacity 16).reserve count else Array.with_capacity count
+func split (text: #[U8]) -> (count: U32): #[Span] =>
+  let words: #[Span] = Array.with_capacity count
   let wstart: U32 = 0
   let full = text.length & 0xfffffff0
   let at: U32 = 0
@@ -52,26 +52,19 @@ func scan (text: #[U8]) -> (words: #[Span]): I64 =>
   let total: I64 = 0i64
   for wi in 0 .. words.length:
     let $Span { start, len } = words[wi]
-    let first = text[start].to_i64
-    let last = text[start + len - 1].to_i64
+    let first = (text.at start).to_i64
+    let last = (text.at (start + len - 1)).to_i64
     total := self + len.to_i64 + first + last
   return total
 
 io bench (): #[U32] =>
-  // Bound each text allocation and keep large span buffers on the heap.
-  // The chunks meet immediately after a delimiter and share one RNG stream.
-  let large = BENCH_N > 4_000_000
-  let first_count = if large then BENCH_N / 2 else BENCH_N
-  let second_count = BENCH_N - first_count
-  let (first, seed) = generate_text first_count 12345u64
-  let (second, _) = generate_text second_count seed
-  let first_words = split first first_count large
-  let second_words = split second second_count large
+  let text = generate_text BENCH_N 12345u64
+  let words = split text BENCH_N
   let total: I64 = 0i64
   for _ in 0 .. PASSES:
-    total := self + scan first first_words + scan second second_words
+    total := self + scan text words
 
   let out: #[U32] = #[]
-  out := rng.emit_u32 self (first_words.length + second_words.length)
+  out := rng.emit_u32 self words.length
   out := rng.emit_i64 self total
   return out

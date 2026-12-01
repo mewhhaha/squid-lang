@@ -10,8 +10,8 @@ io const answer = func () => return do:
   let $Shaped (right,_) = shaped
   break @u32.add left right
 io const folded = answer ()
-io const scalar = func (values: Array U32) => return @array.get values 0
-io const floating = func (values: Array F32) => return @array.get values 0
+io const scalar = func (values: Array U32) => return if @u32.lt 0 (@array.length values) then @array.get values 0 else 0
+io const floating = func (values: Array F32) => return if @u32.lt 0 (@array.length values) then @array.get values 0 else 0.0
 `, guest => {
     equal(guest.read("folded"), 42);
     for (let index = 0; index < 100; index++) {

@@ -2,7 +2,9 @@ import * as array from "std/array"
 func ident_map access => return array.map identity access.seen
 io run (n: U32): U32 => return do:
   let r = ident_map { seen: #[n, 2] }
-  break r[0] + r[1]
+  if 1 < r.length:
+    break r[0] + r[1]
+  break 0
 func focused (x: U32) -> (y: U32) => return x > y
 io loopuse (n: U32): U32 => return do:
   let hover = 0

@@ -25,7 +25,10 @@ const count = func (values: Array U32) => return do:
 io const lookup = func (index: U32) => return do:
   let values = #[8, 13]
   if @u32.lt index (count values):
-    break @array.get values (forwarded index)
+    let at = forwarded index
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
   break 0
 `;
     const sources = { [entry]: main, [dependency]: library };
@@ -138,7 +141,10 @@ const Probe.within = func (unused: Probe) => return func (index: U32) => return 
 const access = func probe => return func (index: U32) => return do:
   let values = #[8, 13]
   if @type.call "within" probe index:
-    break @array.get values (@type.call "choose" probe index)
+    let at = @type.call "choose" probe index
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
   break 0
 `;
     const main = `import {access, Probe} from "./index"
@@ -280,7 +286,10 @@ const decode = func probe => return func (index: U32) => return @type.call "choo
 const access = func probe => return func (index: U32) => return do:
   let values = #[8, 13]
   if @type.call "within" probe index:
-    break @array.get values (@type.call "choose" probe index)
+    let at = @type.call "choose" probe index
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
   break 0
 `;
     const main = `import {access, decode, Probe} from "./index"
@@ -426,7 +435,10 @@ io const ordered = func (host: U32 -> U32 ! {Foreign}) => return do:
 io const lookup = func (index: U32) => return do:
   let values = #[8, 13, 21, 34]
   if @u32.lt index (@array.length values):
-    break @array.get values (selected index)
+    let at = selected index
+    if @u32.lt at (@array.length values):
+      break @array.get values at
+    break @u32.div 1 0
   break 0
 `;
     const options = {

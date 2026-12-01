@@ -35,9 +35,14 @@ func net_damage (raw: #[U32]): U32 =>
   return total
 
 func mirror_middle (n: U32): U32 =>
+  if n < 3:
+    return 0
   let seq = Seq.ramp 0 1 n
   let reversed = seq.reverse_range 1 (n - 1)
-  return reversed[1] + reversed[n - 2]
+  let last = n - 2
+  if 1 < reversed.length and last < reversed.length:
+    return reversed[1] + reversed[last]
+  return 0
 
 io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
 ```
@@ -50,6 +55,8 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
   - `x.copy` — O(n) independent mutable clone (O(1) for `~[T]`).
   - `freeze x` — O(1) immutable `*T` shared across scopes and closures.
   - `fork x:` — O(edits) speculative mutation block that rolls back `x` automatically on exit (pure only; no `Foreign` effects inside `fork`).
+  - `region:` — O(1) deterministic scratch arena block that rewinds all local scratch allocations on exit (and promotes/detaches an owned returned array), while statically rejecting escaping views, references, closures, or frozen handles.
+  - Large local arrays automatically spill from the bounded bump stack to the power-of-two heap when the stack budget fills, and are reclaimed automatically on scope/region exit without manual `--stack-mb` tuning.
 
 ```squid
 func scale_and_append (xs: own #[F32]) -> (factor: F32) -> (extra: F32): #[F32] =>
@@ -59,6 +66,8 @@ func scale_and_append (xs: own #[F32]) -> (factor: F32) -> (extra: F32): #[F32] 
   return xs
 
 func preview_first (xs: own #[F32]): (F32, F32) =>
+  if xs.length == 0:
+    return (0.0, 0.0)
   let speculated: F32 = 0.0
   fork xs:
     xs[0] := self + 10.0
@@ -110,15 +119,20 @@ func split_ends (sq: ~[U32]) -> (pair: #[2; U32]): U32 =>
 io main (): U32 => pick_limit $Fast ($Some 140) + bounded_step #[10, 20] 1 + split_ends ~[3, 4, 5, 6] #[1, 2]
 ```
 
-## 4. High-Throughput SIMD, Reductions & Pre-Sized Loops
+## 4. High-Throughput SIMD, Deterministic Parallelism & Scaling Primitives
 
 - **Vectorize pure elementwise maps with `spark`.** `spark #[expr | i <- 0 .. n]` compiles to 4-wide Wasm `v128` SIMD (and reuses uniquely owned buffers in place when assigned back).
+- **Scale across CPU cores with `par_spark` and `par_reduce`.** `par_spark #[expr | i <- 0 .. n]` and `par_reduce init combine #[expr | i <- 0 .. n]` outline pure parallel chunk workers over native OS threads (`SQUID_THREADS=N`) with deterministic fixed-chunk reduction order (bit-exact across thread counts, even for `F32`/`F64`). Captures must be immutable (`*T`, `&[T]`, or scalars — mutable owners are statically rejected with `PARALLEL_MUTABLE_CAPTURE`).
+- **Stream host buffers zero-copy with `&[T]`.** Entrypoints taking `buf: &[U8]` (or `&[U32]`, `&[F32]`, `&[F64]`, `(meta, &[T])`) read directly from read-only host memory (`squid:host_ro`, memory 1) without copying through the transport bank.
+- **Compose zero-alloc pipelines and dense structures.** Use `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for fused zero-allocation pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]` to guide inlining and cold-code placement.
 - **Write direct `for v in xs:` reductions.** `for v in xs: acc := self + v` automatically lowers to 16-wide `v128` SIMD for `U32`/`I32`, 8-wide `v128` for `U64`/`I64`, and exact IEEE-754 left-to-right 4× unrolled loops for `F32`/`F64` across `#[T]`, `%[T]`, and `~[T]`.
 - **Pre-reserve or use counted range-push loops.** `for i in 0 .. n: out := self.push (a * i + b)` pre-reserves once and fills via SIMD without repeated growth checks; for conditional pushes, start with `Array.with_capacity n`.
 - **Keep `#kernel` and `#process` pure.** Exported compute kernels and stateful processes cannot perform unhandled effects; pass flat arrays or scalars across the host boundary.
 
 ```squid
 func saxpy (a: F32) -> (xs: #[F32]) -> (ys: #[F32]): #[F32] =>
+  if ys.length < xs.length:
+    return #[]
   return spark #[a * xs[i] + ys[i] | i <- 0 .. xs.length]
 
 func sum_f32 (xs: #[F32]): F32 =>
@@ -254,6 +268,9 @@ io main (): U32 =>
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |
 | `~[T]` for frequent reverse/split/front ops | Copying `#[T]` on every front edit | O(1) `.reverse`/`.copy` and O(log16 m) `.split`/`.concat` |
-| `freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes |
+| `freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes and `par_spark` workers |
+| `region:` around loop-local temporary scratch | Letting per-iteration scratch accumulate | O(1) deterministic rewind with compile-time escape checking |
+| `par_spark` / `par_reduce` over `*T` / `&[T]` | Manual thread partitioning | Deterministic fixed-chunk parallel scaling with zero data races |
+| `std/iter`, `std/ring`, `std/pool` | Ad-hoc intermediate arrays / modulo queues | Zero-alloc push streams, power-of-two masked rings, dense generational handles |
 | ``x `F32.min` y`` or `|>` chains | Deeply nested right-leaning parens | Clear left-to-right data flow |
 | Small `handler`s composed with `layer` | Monolithic effect records | Easier deterministic testing and local reuse |

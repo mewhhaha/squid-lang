@@ -16,7 +16,7 @@ const record = `const make = func (seed: U32) => return func () => return {saved
 const read = func value => return value.saved
 `;
 const array = `const make = func (seed: U32) => return func () => return #[seed + 1]
-const read = func value => return value[0]
+const read = func value => return value.at 0
 `;
 Deno.test("returned callable endpoints retain owners through graph publication and producer type edits with identical ABI", async () => {
   const directory = await Deno.makeTempDir({

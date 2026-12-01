@@ -28,7 +28,8 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 - Packed sequential arrays: `%[T]` (`Packed T`, constructed with `%[1, 2]`, `%[x * 2 | x <- xs]`, `%[a, ...xs]`) — non-indexable dense sequential storage (split-stream sums with fused `for`+`case`, SoA record/tuple columns, flat scalar cursors). Supports `.length`, `.is_empty`, `.push`, `.pop`, `.reserve`, `.extend`, `.copy`, `freeze` (`*%[T]`), `.to_array`, and `Array.to_packed`.
 - Sequences: `~[T]` (`Seq T`, constructed with `~[1, 2]`, `~[x * 2 | x <- xs]`, `~[a, ...xs]`, `Seq.repeat`, `Seq.ramp`, `Seq.from_frozen_array`) — reversible generative 16-way SIMD-RRB sequence with focus gap and packed leaves. Supports `s[i]`, `s[i] := v`, `.push`, `.pop`, `.push_front`, `.pop_front`, `.insert`, `.remove`, `O(1)` `.reverse`/`.copy`/`freeze` (`*~[T]`), `O(log_16 m)` `.split`/`.concat`/`.slice`/`.reverse_range`, `.to_array`, and `.to_packed`.
 - Text: `Text` is a prelude alias for `#[U32]` Unicode scalar values; string literals (`"hi"`, `"é🙂"`) have type `Text` (see `std/text`).
-- Standard modules: `std/prelude`, `std/text`, `std/bytes`, `std/map` (open-addressed hash map `Map K V`), `std/simd` (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`).
+- Standard modules: `std/prelude`, `std/text`, `std/bytes`, `std/map` (open-addressed hash map `Map K V`), `std/iter` (zero-alloc push `Stream`), `std/ring` (`Pow2`, `Ring a`), `std/pool` (generational dense-sparse `Pool a`/`Handle a`), `std/simd` (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`).
+- Compiler attributes: `@[inline]` (prioritize inlining on small helpers) and `@[cold]` (de-prioritize cold/error paths via `squid:cold`).
 - Wide 64×64->128 multiply: `U64.mul_wide a b` returns `(lo, hi)` as `(U64, U64)`.
 
 ## 3. Functions, Control Flow & Patterns
@@ -54,7 +55,7 @@ io main (): U32 =>
 - Application is curried and left-associative: `add 1 2` means `(add 1) 2`.
 - Custom operators are ordinary functions named in parentheses (`func (++) a -> b => ...`, `import { (++) } from "./ops"`, `fold (+) 0 xs`) with lexical precedence (`|>`/`<|` 5, `or` 20, `and` 25, `= ! < >` 30, `|` 40, `^` 45, `&` 50, `<< >>` 55, `+ - ~ ?` 60, `* / %` 70, `**` 75). Any 2-argument function (`f`, `mod.f`, `Type.f`) can also be used infix in backticks (``x `F32.min` y``, ``xs `Array.concat` ys``) at precedence `80`, left-associative (tighter than `**`, looser than application). Standard operators live in `std/prelude.sq` using `@type.call` and `@pipe`.
 - Tuples use parens: `let (x, y) = pair`.
-- Indented `do:` blocks yield via `break value`.
+- Indented `do:` blocks yield via `break value`; `region:` blocks return via `return value` (or fall through as `Unit`) and deterministically rewind all local scratch allocations in `O(1)` on exit while statically rejecting escaping views, references, closures, or frozen handles.
 - Pattern matching must be exhaustive. Collection patterns `[...]` destructure `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) with prefix, optional `...` / `...rest`, and suffix:
   - `...rest` binds zero-copy `&[T]` on `#[T]`/`#[n; T]`/`&[T]`/`*#[T]` (`O(1)`), owned CoW `~[T]` on `~[T]`/`*~[T]` (`O(log_16 m)`), and is anonymous-only (`...` / `..._`) on `%[T]` (`O(1)` prefix/suffix, no hidden `O(n)` copy).
   - Literal fixed-length `#[N; T]` checks length statically and supports irrefutable `let [x, y, z] = vec3`.
@@ -87,12 +88,18 @@ func unwrap_or_zero (opt: Maybe U32): U32 =>
 - Non-entry functions returning storage must return a fresh value, `.copy`, or an `own` parameter (`[RESULT_NOT_OWNED]`).
 - Module `const` arrays are deeply immutable; copy (`pool.copy`) before mutating.
 
-## 5. Fast SIMD (`spark`) & Multi-Core (`#kernel` / `#process`)
+## 5. Fast SIMD (`spark`), Shared-Memory Parallelism (`par_spark` / `par_reduce`) & `#kernel` / `#process`
 
 ```squid
 // Auto-vectorized 4-wide Wasm v128 SIMD (must be pure)
 func saxpy (a: F32) -> (xs: #[F32]) -> (ys: #[F32]): #[F32] =>
+  if ys.length < xs.length:
+    return #[]
   return spark #[a * xs[i] + ys[i] | i <- 0 .. xs.length]
+
+// Deterministic multi-core parallel map & reduction (immutable captures only: *T, &[T], scalars)
+func sum_squares_par (xs: &[U32]): U32 =>
+  return par_reduce 0u32 (+) #[xs[i] * xs[i] | i <- 0u32 .. xs.length]
 ```
 
 ## 6. Algebraic Effects
@@ -116,11 +123,13 @@ io run (): F32 =>
 ```sh
 squid check app.sq                            # type-check with agent diagnostics
 squid build app.sq build/app.wasm             # compile to Wasm ABI 8
-squid build app.sq build/app.wasm --aot       # AOT-compile to a native binary via wtime-aot
+squid build app.sq build/app.wasm --aot       # AOT-compile to a native binary via wtime-aot (--opt=fast default)
+squid build app.sq build/app.wasm --aot --opt=peak # Peak throughput via wtime-aot C backend (-O3)
+squid build app.sq build/app.wasm --memory64  # Emit Wasm memory64 (64-bit linear memory addressing)
 squid build app.sq build/app.wasm --wasm3     # opt-in Wasm 3.0 (FMA + return_call)
 squid build app.sq build/app.wasm --stack-mb 256 --heap-mb 256 --transport-mb 16  # custom memory budgets
 squid run app.sq [export] [arg]               # compile and execute directly via wtime
-squid run app.sq [export] [arg] --aot         # compile & run cached native AOT via wtime-aot
+squid run app.sq [export] [arg] --aot [--opt=peak] # compile & run cached native AOT (SQUID_THREADS=N for par_spark/par_reduce)
 squid test tests/                             # run Squid test suite via wtime
 squid fmt [--check] src/                      # format Squid files in place (or verify)
 squid doc [std/] [--search q] [--out d --html]# browse, search, or generate Markdown/HTML docs

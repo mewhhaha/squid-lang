@@ -85,7 +85,9 @@ io const main = func (host: Array F32 -> Array F32 ! {Foreign}) => return do:
   let retained = @array.fill 70000 9.5
   use first <- host #[1.5, 2.5]
   use second <- host first
-  break #[@array.get retained 69999, @array.get first 0, @array.get second 69999]
+  let a = if @u32.lt 0 (@array.length first) then @array.get first 0 else 0.0
+  let b = if @u32.lt 69999 (@array.length second) then @array.get second 69999 else 0.0
+  break #[@array.get retained 69999, a, b]
 `);
   equal(WebAssembly.Module.imports(new WebAssembly.Module(bytes)), [{
     module: "squid:host/1",

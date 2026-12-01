@@ -74,7 +74,7 @@ io const answer = func (absent: Bool): U32 => return do:
   return case values[0] of
     $Nothing => 7
     $Some $No => 42
-    $Some ($Rows rows) => rows[0]
+    $Some ($Rows rows) => rows.at 0
 `,
     (guest) => {
       assert.equal(guest.call("answer", false), 42);
@@ -95,9 +95,9 @@ io const answer = func (present: Bool): U32 => return do:
   let second = if present then populated else late_empty
   let total = 0
   for item in first:
-    total := self + item.rows[0]
+    total := self + item.rows.at 0
   for item in second:
-    total := self + item.rows[0]
+    total := self + item.rows.at 0
   return total
 `,
     (guest) => {
@@ -115,13 +115,13 @@ type Box a is data = $Box {value: a}
 const seed_positions: Array Position = #[$Position (7, 1.5)]
 io const read = func (): Array F32 => return do:
   let positions = @storage.copy seed_positions
-  let first = positions[0]
+  let first = positions.at 0
   let $Position (z, x) = first
   let boxes: Array (Box U32) = #[$Box 40]
   let pushed = @storage.push positions ($Position {x: 2.5, z: 9})
   boxes[0] := $Box 42
   let $Box number = boxes[0]
-  return #[first.x, x, U32.to_f32 z, positions[1].x, U32.to_f32 boxes[0].value, U32.to_f32 number]
+  return #[first.x, x, U32.to_f32 z, (positions.at 1).x, U32.to_f32 boxes[0].value, U32.to_f32 number]
 `,
     (guest, bytes) => {
       assert.deepEqual(
@@ -165,14 +165,18 @@ io const answer = func (step: F32): Array F32 => return do:
   let current = $Point (points[0].z, points[0].x + step)
   let world = $World #[current]
   let checkpoint = @storage.copy world.points
-  let before = world.points[0]
-  world.points[0].x := self + 1.0
-  let row = world.points[0]
+  let before = world.points.at 0
+  world.points := do:
+    let pts = self
+    if 0 < pts.length:
+      pts[0].x := self + 1.0
+    break pts
+  let row = world.points.at 0
   row.z := 42
   let record = {nested: {z: 3, x: 2.0}, count: 1}
   let old = record
   record.nested.x := self * 2.0
-  return #[world.points[0].x, checkpoint[0].x, before.x, U32.to_f32 row.z, U32.to_f32 points[0].z, record.nested.x, old.nested.x]
+  return #[(world.points.at 0).x, (checkpoint.at 0).x, before.x, U32.to_f32 row.z, U32.to_f32 points[0].z, record.nested.x, old.nested.x]
 `,
     (guest) => {
       assert.deepEqual(
@@ -191,11 +195,11 @@ Deno.test("indexed updates select once before RHS and pin the selected extent", 
   await compileAndRun(
     `
 io const answer = func () => return do:
-  let calls: Array U32 = #[]
+  let calls: Array U32 = #[0]
   let values: Array U32 = #[40]
   values[(do:
-    @storage.push calls 1
-    break 0)] := self + @storage.length calls + 1
+    calls[0] := self + 1
+    break 0) % 1] := self + calls[0] + 1
   return values[0]
 `,
     (guest) => {
@@ -211,7 +215,7 @@ io const bad = func () => return do:
   values[0] := do:
     let removed = @storage.pop values
     break 42
-  return values[0]
+  return values.at 0
 `,
     (guest) => {
       assert.throws(() => guest.call("bad", null), WebAssembly.RuntimeError);
@@ -225,9 +229,9 @@ Deno.test("generic pool helpers specialize empty owners and inline records per c
 type Pool a is data = $Pool {values: Array a}
 const empty = func (): Pool a => return $Pool #[]
 const add = func (pool: own Pool a) -> (value: a): Pool a => return do:
-  @storage.push pool.values value
+  pool.values := @storage.push self value
   return pool
-const first = func (pool: Pool a): a => return pool.values[0]
+const first = func (pool: Pool a): a => return pool.values.at 0
 const create = func (value: a): Pool a => return do:
   let pool: Pool a = empty ()
   return add pool value
@@ -236,7 +240,7 @@ io const answer = func (): Array F32 => return do:
   let floats = create 2.5
   let points = create {x: 1.5, z: 9}
   integers := add self 42
-  return #[U32.to_f32 (first integers), first floats, (first points).x, U32.to_f32 integers.values[1]]
+  return #[U32.to_f32 (first integers), first floats, (first points).x, U32.to_f32 (integers.values.at 1)]
 `,
     (guest) =>
       assert.deepEqual(
@@ -267,7 +271,7 @@ Deno.test("fixed array builders specialize generic callbacks and replace into a 
   await compileAndRun(
     `
 import * as array from "std/array"
-const copied = func (items: Array a): Array a => return array.generate items.length (func index => return items[index])
+const copied = func (items: Array a): Array a => return array.generate items.length (func index => return items.at index)
 io const answer = func (count: U32): Array U32 => return do:
   let storage: Array U32 = #[1]
   let values = array.generate count (func index => return index + 10)
@@ -277,8 +281,9 @@ io const answer = func (count: U32): Array U32 => return do:
   let joined = array.concat (array.slice 0 1 replaced) filled
   let borrowed = joined.view 1 joined.length
   let extended = array.push 9 borrowed
-  joined[1] := 100
-  return array.concat #[values[0], checkpoint[0], @storage.length storage] extended
+  if 1 < joined.length:
+    joined[1] := 100
+  return array.concat #[values.at 0, checkpoint.at 0, @storage.length storage] extended
 `,
     // `array.replace` returns a new array, so `values` keeps 10.
     (guest) =>
@@ -302,11 +307,11 @@ io const answer = func (value: U32): U32 => return do:
   let result = choose value
   let other = choose (value + 2)
   let total = case result of
-    $Some rows => rows[0] + rows[1]
+    $Some rows => rows.at 0 + rows.at 1
     $Nothing => 10
   let $Some rows = other else:
     return 999
-  return total + rows[0] + rows[1]
+  return total + rows.at 0 + rows.at 1
 `,
     (guest) => {
       for (let i = 0; i < 100; i++) {
@@ -328,7 +333,7 @@ io const answer = func (reset: Bool): U32 => return do:
   let values: Array U32 = #[42]
   return case read (&values[0..1]) reset of
     $Reset next => next
-    $Items {rows, next} => rows.value[0] + next
+    $Items {rows, next} => rows.value.at 0 + next
 `,
     (guest) => {
       assert.equal(guest.call("answer", true), 7);
@@ -344,12 +349,12 @@ type Choice is data = $No | $Rows &[U32] | $Other Bool
 io const answer = func (borrow: Bool): U32 => return do:
   let owner: Array U32 = #[42]
   let plain: Array Choice = #[$No, $Other true]
-  let copied = @array.generate plain.length (func i => return plain[i])
-  let mixed: Array Choice = #[if borrow then $Rows (&owner[0..1]) else copied[1]]
-  let again = @array.generate mixed.length (func i => return mixed[i])
-  return case again[0] of
+  let copied = @array.generate plain.length (func i => return plain.at i)
+  let mixed: Array Choice = #[if borrow then $Rows (&owner[0..1]) else copied.at 1]
+  let again = @array.generate mixed.length (func i => return mixed.at i)
+  return case again.at 0 of
     $No => 0
-    $Rows rows => rows[0]
+    $Rows rows => rows.at 0
     $Other flag => if flag then 7 else 8
 `,
     (guest) => {
@@ -370,17 +375,17 @@ io const answer = func (): Array U32 => return do:
     let rows: Array Choice = #[$No]
     rows[0] := $Rows (&owner[0..1])
     let copied = @storage.copy rows
-    total := self + (case copied[0] of
+    total := self + (case copied.at 0 of
       $No => 0
-      $Rows view => view[0])
+      $Rows view => view.at 0)
   let counts = @array.generate 2 (func i => return do:
     let generated_rows: Array Choice = #[$No]
     generated_rows[0] := $Rows (&owner[0..1])
     let copied = @storage.copy generated_rows
-    return case copied[0] of
+    return case copied.at 0 of
       $No => 0
-      $Rows view => view[0])
-  return #[total, counts[0], counts[1]]
+      $Rows view => view.at 0)
+  return #[total, counts.at 0, counts.at 1]
 `,
     (guest) =>
       assert.deepEqual(

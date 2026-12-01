@@ -7,7 +7,7 @@ import { instantiateGuest } from "../../host/guest.ts";
 const padding = 2000;
 function sourceFor(scalar: "U32" | "F32"): string {
   return `const calculate = func (counter: own Array U32) -> (input: ${scalar}): (Array U32, ${scalar}) => return do:
-  @storage.push counter 1
+  counter := @storage.push self 1
   return (counter, ${scalar === "U32" ? "@u32.add input 7" : "input"})
 const consume = func (destination: own Array ${scalar}) -> (read: Unit -> ${scalar} ! {|e}): Array ${scalar} => return do:
   let total = read ()
@@ -15,7 +15,7 @@ ${
     (scalar === "U32"
       ? "  total := @u32.add total 1\n"
       : "  total := @f32.neg total\n").repeat(padding)
-  }  @storage.push destination total
+  }  destination := @storage.push self total
   return destination
 const exercise = func (value: ${scalar}) -> (destination: own Array ${scalar}): Array ${scalar} => return do:
   for index in 0 .. 3:
@@ -28,7 +28,7 @@ io const answer = func (input: ${scalar}) => return do:
   destination := exercise computed self
   return #[${
     scalar === "U32" ? "@storage.length counter" : "@u32.to_f32 (@storage.length counter)"
-  }, destination[0], destination[1], destination[2]]
+  }, destination.at 0, destination.at 1, destination.at 2]
 `;
 }
 

@@ -201,16 +201,16 @@ func mk_kind (i: U32): Kind =>
 func p_init (seed: U32): ProcState =>
   let recs: #[ProcRec] = #[]
   let sums: #[ProcSum] = #[]
-  @storage.push recs { flag1: true, id: seed, kind: $B, flag2: false, score: 1.5 }
-  @storage.push sums ($PPair ($C, true))
+  recs := @storage.push self { flag1: true, id: seed, kind: $B, flag2: false, score: 1.5 }
+  sums := @storage.push self ($PPair ($C, true))
   return $ProcState { flag: true, kind: $C, recs, sums }
 
 func p_step (st: own ProcState) -> (cmd: U32): (ProcState, #[U32]) =>
   let spec = fork st:
-    @storage.push st.recs { flag1: false, id: 999, kind: $D, flag2: true, score: 0.0 }
+    st.recs := @storage.push self { flag1: false, id: 999, kind: $D, flag2: true, score: 0.0 }
     return st.recs.length
-  @storage.push st.recs { flag1: (cmd & 1) == 0, id: cmd, kind: mk_kind cmd, flag2: true, score: U32.to_f32 cmd }
-  @storage.push st.sums ($PTriple (mk_kind cmd, (cmd & 1) == 0, $B))
+  st.recs := @storage.push self { flag1: (cmd & 1) == 0, id: cmd, kind: mk_kind cmd, flag2: true, score: U32.to_f32 cmd }
+  st.sums := @storage.push self ($PTriple (mk_kind cmd, (cmd & 1) == 0, $B))
   let acc: U32 = 0
   for r in st.recs:
     acc := self + r.id + kind_val r.kind + (if r.flag1 then 10 else 0) + (if r.flag2 then 20 else 0)
@@ -226,6 +226,8 @@ func p_step (st: own ProcState) -> (cmd: U32): (ProcState, #[U32]) =>
 
 io test_packing (n: U32): #[U32] =>
   let kinds: #[Kind] = @array.fill n $B
+  if kinds.length < n:
+    return #[]
   for i in 0 .. n:
     kinds[i] := mk_kind i
   let mbools: #[Maybe Bool] = #[]
@@ -233,16 +235,16 @@ io test_packing (n: U32): #[U32] =>
   let ssums: #[SmallSum] = #[]
   let msums: #[MixedSum] = #[]
   for i in 0 .. n:
-    @storage.push mbools (case @u32.rem i 3 of
+    mbools := @storage.push self (case @u32.rem i 3 of
       0 => $Nothing
       1 => $Some false
       _ => $Some true)
-    @storage.push recs { flag1: (i & 1) == 0, id: i * 3, kind: kinds[i], flag2: @u32.rem i 3 == 0, byte: U32.to_u8 (i & 255), score: U32.to_f32 i * 0.5 }
-    @storage.push ssums (case @u32.rem i 3 of
+    recs := @storage.push self { flag1: (i & 1) == 0, id: i * 3, kind: kinds[i], flag2: @u32.rem i 3 == 0, byte: U32.to_u8 (i & 255), score: U32.to_f32 i * 0.5 }
+    ssums := @storage.push self (case @u32.rem i 3 of
       0 => $Empty
       1 => $Pair (U32.to_u8 (i & 255), (i & 1) == 0)
       _ => $Triple (kinds[i], @u32.rem i 5 == 0, U32.to_u8 ((i * 7) & 255)))
-    @storage.push msums (case @u32.rem i 3 of
+    msums := @storage.push self (case @u32.rem i 3 of
       0 => $Zero
       1 => $Small ((i & 1) == 0, U32.to_u8 (i & 255))
       _ => $Wide { x: i, active: (i & 3) == 0, y: i + 10 })
@@ -272,6 +274,8 @@ io test_packing (n: U32): #[U32] =>
       $Small (fl, b) => U8.to_u32 b + (if fl then 5 else 0)
       $Wide { x, active, y } => x + y + (if active then 17 else 0))
 
+  if ssums.length < 3 or msums.length < 3:
+    return #[]
   let bp: BoxedPacked = {
     flag1: true, a0: 1, a1: 2, a2: 3, a3: 4, kind: $C,
     a4: 5, a5: 6, a6: 7, a7: 8, byte: U32.to_u8 42,
@@ -285,6 +289,8 @@ io test_packing (n: U32): #[U32] =>
   bp2.byte := U32.to_u8 99
   bp2.flag2 := true
   let recs_cp = @storage.copy recs
+  if recs_cp.length < 6 or recs.length < 6:
+    return #[]
   let check_bp: U32 = if not bp2.flag1 and bp2.flag2 and kind_val bp2.kind == 4 and U8.to_u32 bp2.byte == 99 and bp.flag1 and kind_val bp.kind == 3 and recs_cp[5].id == recs[5].id then 1 else 0
   return #[ksum, mbsum, rsum, ssum, msum, check_bp]
 `,
@@ -451,30 +457,30 @@ func col_score (mc: Maybe Collider): U32 =>
     $Some c =>
       c.layer + (if c.trigger then 10 else 0) + F32.to_u32 c.sx + (case c.shape of
         $Box => 2
-        $Heightfield t => t.cols + F32.to_u32 t.heights[1]
+        $Heightfield t => t.cols + F32.to_u32 (t.heights.at 1)
         _ => 0)
 
 func op_step (st: own OutlineProcState) -> (cmd: U32): (OutlineProcState, #[U32]) =>
   let spec = fork st:
-    @storage.push st.kinds $Sphere
+    st.kinds := @storage.push self $Sphere
     return st.kinds.length
   let next_active: Maybe Collider = if cmd == 0 then $Nothing else $Some (mk_terrain_col cmd)
   st.active := next_active
-  @storage.push st.kinds (if (cmd & 1) == 0 then $Box else mk_static_like ())
-  @storage.push st.mixed ($PPacked ((cmd & 1) == 0, cmd > 2))
+  st.kinds := @storage.push self (if (cmd & 1) == 0 then $Box else mk_static_like ())
+  st.mixed := @storage.push self ($PPacked ((cmd & 1) == 0, cmd > 2))
   let ksum: U32 = 0
   for k in st.kinds:
     ksum := self + (case k of
       $Box => 1
       $Sphere => 2
-      $Heightfield t => t.cols + F32.to_u32 t.heights[0]
+      $Heightfield t => t.cols + F32.to_u32 (t.heights.at 0)
       _ => 0)
   let msum: U32 = 0
   for m in st.mixed:
     msum := self + (case m of
       $PSmall u => u
       $PPacked (f1, f2) => (if f1 then 7 else 0) + (if f2 then 3 else 0)
-      $PBig bb => bb.a0 + bb.a16 + bb.items[1]
+      $PBig bb => bb.a0 + bb.a16 + bb.items.at 1
       $PMed t => t.cols)
   let cur_score = col_score st.active
   return (st, #[spec, cur_score, ksum, msum])
@@ -491,20 +497,20 @@ io test_static_and_outline (n: U32): #[U32] =>
       2 => $Capsule
       3 => $Brush
       _ => mk_static_like ()
-    @storage.push kinds k
+    kinds := @storage.push self k
     let mc: Maybe Collider = if @u32.rem i 4 == 0 then $Nothing else $Some (mk_box_col i)
-    @storage.push sources ($Source { id: i, px: U32.to_f32 i, py: 0.0, pz: 0.0, collider: mc })
+    sources := @storage.push self ($Source { id: i, px: U32.to_f32 i, py: 0.0, pz: 0.0, collider: mc })
   let ksum: U32 = 0
-  for i in 0 .. n:
+  for i in 0 .. kinds.length:
     ksum := self + (case kinds[i] of
       $Box => 1
       $Sphere => 2
       $Capsule => 3
       $Brush => 4
-      $Heightfield t => t.cols + F32.to_u32 t.heights[0]
-      $Mesh m => m.tris[0])
+      $Heightfield t => t.cols + F32.to_u32 (t.heights.at 0)
+      $Mesh m => m.tris.at 0)
   let ssum: U32 = 0
-  for i in 0 .. n:
+  for i in 0 .. sources.length:
     ssum := self + col_score sources[i].collider
   let static_score = col_score STATIC_MAYBE
   return #[ksum, ssum, static_score]
@@ -552,7 +558,9 @@ Deno.test("range optimizations preserve ordered matches, short-circuit reads and
 type Node is data = $Leaf U32 | $Pair { left: U32, right: U32 }
 
 func walk (nodes: #[Node]) -> (idx: U32): U32 =>
-  case nodes[idx] of
+  if idx >= nodes.length:
+    return 0
+  return case nodes[idx] of
     $Leaf n if n == 7 => 100
     $Leaf n => n
     $Pair { left, right } => walk nodes left + walk nodes right
@@ -562,12 +570,19 @@ io walk_tree (): U32 =>
   return walk nodes 2
 
 func equal_span (bytes: #[U8]) -> (a: U32) -> (b: U32) -> (n: U32): Bool =>
+  if a <= bytes.length and n <= bytes.length - a and b <= bytes.length and n <= bytes.length - b:
+    for i in 0 .. n:
+      if bytes[a + i] != bytes[b + i]:
+        return false
+    return true
   for i in 0 .. n:
-    if bytes[a+i] != bytes[b+i]:
+    if bytes.at (a + i) != bytes.at (b + i):
       return false
   return true
 
 io compare (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
   let a = args[0]
   let b = args[1]
   let n = args[2]
@@ -575,6 +590,8 @@ io compare (args: #[U32]): U32 =>
   return if equal_span bytes a b n then 1 else 0
 
 io append_until (args: #[U32]): #[U32] =>
+  if args.length < 3:
+    return #[]
   let rows: #[U32] = Array.with_capacity args[0]
   rows := self.push 123
   for i in 0 .. args[1]:
@@ -592,6 +609,8 @@ io switch_owner (n: U32): #[U32] =>
   return rows
 
 io residues (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
   let start = args[0]
   let end = args[1]
   let acc: U32 = 0
@@ -630,6 +649,8 @@ Deno.test("wide spans honor the byte comparison selected by the prelude", async 
   await compileAndRun(
     `
 func compare (buf: #[U8]) -> (a: U32) -> (b: U32) -> (n: U32): U32 =>
+  if a > buf.length or n > buf.length - a or b > buf.length or n > buf.length - b:
+    return 0
   for i in 0 .. n:
     if @type.call "ne" buf[a + i] buf[b + i]:
       return 0
@@ -651,6 +672,8 @@ Deno.test("recursive record leaf returns preserve child arguments, totals, and b
 type Row is data = $Row { value: U32, left: U32, right: U32 }
 const LEAF: U32 = 0xffffffff
 func total (rows: #[Row]) -> (index: U32) -> (weight: U32): U32 =>
+  if index >= rows.length:
+    return @panic "oob"
   let row = rows[index]
   let score = row.value * weight
   if row.left == LEAF:

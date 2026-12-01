@@ -5,8 +5,8 @@ import { compile } from "./test_compile.ts";
 const source = `
 io const integers = func (values: Array U32) => return values
 io const floats = func (values: Array F32) => return values
-io const change = func (values: Array F32) => return @array.set values 0 42.5
-io const first = func (values: Array F32) => return @array.get values 0
+io const change = func (values: Array F32) => return if @u32.lt 0 (@array.length values) then @array.set values 0 42.5 else @panic "empty"
+io const first = func (values: Array F32) => return if @u32.lt 0 (@array.length values) then @array.get values 0 else @panic "empty"
 io const filled = func (count: U32) => return @array.fill count 3.5
 io const empty = func () => return @array.fill 0 0
 io const constant = func () => return #[1, 4_294_967_295]

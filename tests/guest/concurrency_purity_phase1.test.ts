@@ -21,7 +21,13 @@ io test_k1_box (x: U32): U32 =>
 
 io test_nested_spark (): Array U32 =>
   let rows = spark #[#[x, @u32.add x 1] | x <- 0..2]
-  return #[rows[0][0], rows[0][1], rows[1][0], rows[1][1]]
+  if rows.length < 2:
+    return #[]
+  let r0 = rows[0]
+  let r1 = rows[1]
+  if r0.length < 2 or r1.length < 2:
+    return #[]
+  return #[r0[0], r0[1], r1[0], r1[1]]
 
 func scratch_iter (x: U32): U32 =>
   let tmp = @array.fill 256 x
@@ -227,8 +233,8 @@ Deno.test("Law #3 (a)-(b): indirect callee, closures, relayed closures, fresh sp
   // Under unified ownership, mutating a module global or borrowed/captured array is rejected at lowering (`aliased_update`) everywhere.
   const fillDecls = `const pool: #[U32] = #[1, 2, 3]
 func fill (dst: own #[Unit -> Unit]): #[Unit -> Unit] =>
-  @storage.push dst (func () => do:
-    @storage.push pool 99
+  dst := @storage.push self (func () => do:
+    let _ = @storage.push pool 99
     return ())
   return dst
 func run_fill (): U32 =>
@@ -247,15 +253,15 @@ func run_fill (): U32 =>
   for (
     const snippet of [
       `  let h = relay (func () => do:
-    @storage.push pool 7
+    let _ = @storage.push pool 7
     return ())
   h ()`,
       `  let h = relay (relay (func () => do:
-    @storage.push pool 7
+    let _ = @storage.push pool 7
     return ()))
   h ()`,
       `  let arr = wrap (func () => do:
-    @storage.push pool 7
+    let _ = @storage.push pool 7
     return ())
   arr[0] ()`,
       `  (pick ()) ()`,
@@ -266,7 +272,7 @@ func run_fill (): U32 =>
 func relay (f: Unit -> Unit): Unit -> Unit => return f
 func wrap (f: Unit -> Unit): #[Unit -> Unit] => return #[f]
 func touch_pool (): Unit =>
-  @storage.push pool 7
+  let _ = @storage.push pool 7
   return ()
 func pick (): Unit -> Unit => return touch_pool
 func body (x: U32): U32 =>
@@ -281,7 +287,7 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
   // (b3) Fresh-literal spark source mutation & outer-array spark source mutation
   await compileExpectedFailure(
     `func touch (row: #[U32]): U32 =>
-  @storage.push row 1
+  row := @storage.push self 1
   return row[0]
 io bad (): #[U32] =>
   let seed: #[U32] = #[0]
@@ -291,7 +297,7 @@ io bad (): #[U32] =>
   );
   await compileExpectedFailure(
     `func touch (row: #[U32]): U32 =>
-  @storage.push row 1
+  row := @storage.push self 1
   return row[0]
 io bad (): #[U32] =>
   let seed: #[U32] = #[0]
@@ -305,7 +311,7 @@ io bad (): #[U32] =>
   await compileExpectedFailure(
     `const shared_arr: #[U32] = #[1, 2, 3]
 func p_init (_: U32): #[U32] =>
-  @storage.push shared_arr 99
+  let _ = @storage.push shared_arr 99
   return #[0]
 func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) =>
   s[0] := cmd
@@ -319,7 +325,7 @@ func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) =>
     `const shared_arr: #[U32] = #[1, 2, 3]
 func p_init (_: U32): #[U32] => return #[0]
 func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) =>
-  @storage.push shared_arr cmd
+  let _ = @storage.push shared_arr cmd
   return (s, shared_arr[0])
 #process const bad2: Process [U32, U32, U32] = { init: p_init, step: p_step }
 `,
@@ -348,6 +354,8 @@ func p_step (s: own #[U32]) -> (cmd: #[U32]): (#[U32], U32) =>
     `const shared_arr: #[U32] = #[1, 2, 3]
 func p_init (_: U32): #[U32] => return @storage.copy shared_arr
 func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) =>
+  if s.length < 1:
+    return (s, 0)
   s[0] := cmd
   let v = s[0]
   return (s, v)
@@ -364,15 +372,15 @@ io ok (): U32 => return 1
   let step = f a
   return step b
 func prep (w: #[U32]): #[U32] =>
-  let out: #[U32] = #[w[0]]
+  let out: #[U32] = #[if w.length > 0 then w[0] else 0]
   return out
 `;
   await compileExpectedFailure(
     curriedBase + `func bad_run (ctx: #[U32]) -> (x: U32): U32 =>
   let out: #[U32] = #[0]
   return with_search (func a -> b => do:
-    @storage.push ctx a
-    @storage.push out b
+    ctx := @storage.push self a
+    out := @storage.push self b
     return out[@u32.sub out.length 1]) x 1
 #kernel const k: Kernel [#[U32], U32, U32] = { prepare: prep, run: bad_run }
 `,
@@ -382,8 +390,10 @@ func prep (w: #[U32]): #[U32] =>
     curriedBase + `func good_run (ctx: #[U32]) -> (x: U32): U32 =>
   return with_search (func a -> b => do:
     let out: #[U32] = #[0]
-    @storage.push out (@u32.add ctx[0] (@u32.add a b))
-    return out[@u32.sub out.length 1]) x 1
+    let c0 = if ctx.length > 0 then ctx[0] else 0
+    out := @storage.push self (@u32.add c0 (@u32.add a b))
+    let last = @u32.sub out.length 1
+    return if last < out.length then out[last] else 0) x 1
 #kernel const k: Kernel [#[U32], U32, U32] = { prepare: prep, run: good_run }
 io ok (): U32 => return 1
 `,
@@ -397,7 +407,7 @@ Deno.test("Law #3 (c): rebinding, branch merge, loops, updatePath, index expr, t
   const mkSpark = (extraDecls: string, body: string) => `const pool: #[U32] = #[1, 2, 3]
 func push_grow (dst: #[U32]) -> (v: U32): Unit =>
   let box = #[dst]
-  @storage.push box[0] v
+  box[0] := @storage.push self v
   return ()
 ${extraDecls}
 func body (x: U32): U32 =>
@@ -408,13 +418,13 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
 `;
 
   const cases: [string, string, string][] = [
-    ["simple rebinding", "", `let selected = scratch\n  selected := pool\n  @storage.push selected 99`],
-    ["branch merge rebinding", "", `let selected = scratch\n  if x == 1:\n    selected := pool\n  @storage.push selected 99`],
-    ["multi-scrutinee guarded case", "", `let target = case x, pool of\n    0, arr if x == 0 => arr\n    _, _ => scratch\n  @storage.push target 99`],
-    ["for-in loop element", "", `for row in #[pool]:\n    @storage.push row 42`],
-    ["for-in destructured tuple", "", `for (_, b) in #[(scratch, pool)]:\n    @storage.push b 42`],
+    ["simple rebinding", "", `let selected = scratch\n  selected := pool\n  selected := @storage.push self 99`],
+    ["branch merge rebinding", "", `let selected = scratch\n  if x == 1:\n    selected := pool\n  selected := @storage.push self 99`],
+    ["multi-scrutinee guarded case", "", `let target = case x, pool of\n    0, arr if x == 0 => arr\n    _, _ => scratch\n  target := @storage.push self 99`],
+    ["for-in loop element", "", `for row in #[pool]:\n    row := @storage.push self 42`],
+    ["for-in destructured tuple", "", `for (_, b) in #[(scratch, pool)]:\n    b := @storage.push self 42`],
     ["loop carry backedge", "", `let selected: #[U32] = #[0]\n  for i in 0..2:\n    push_grow selected i\n    selected := pool`],
-    ["loop carry break", "", `let selected = scratch\n  for i in 0..2:\n    selected := pool\n    break\n  @storage.push selected 99`],
+    ["loop carry break", "", `let selected = scratch\n  for i in 0..2:\n    selected := pool\n    break\n  selected := @storage.push self 99`],
     ["loop carry continue", "", `let selected: #[U32] = #[0]\n  for i in 0..2:\n    if i == 0:\n      selected := pool\n      continue\n    push_grow selected 99`],
     ["plain record field rebind", "", `let b0: #[U32] = #[0]\n  let r = { a: scratch, b: b0 }\n  r.b := pool\n  push_grow r.b 98`],
     [
@@ -424,7 +434,7 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
     ],
     [
       "index-expression mutation",
-      `func mutate_idx (p: #[U32]): U32 =>\n  @storage.push p 77\n  return 0`,
+      `func mutate_idx (p: #[U32]): U32 =>\n  p := @storage.push self 77\n  return 0`,
       `scratch[mutate_idx pool] := 42`,
     ],
     ["trailing-field store on record array", "", `let b0: #[U32] = #[0]\n  let arr = #[{ a: scratch, b: b0 }]\n  arr[0].b := pool\n  push_grow arr[0].b 99`],
@@ -438,62 +448,62 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
       "type Row is data = $Row { a: #[U32], b: #[U32] }",
       `let b0: #[U32] = #[0]\n  let rows = #[$Row { a: scratch, b: b0 }]\n  rows[0].b := pool\n  let _ = case rows[0] of\n    $Row (_, b) => do:\n      push_grow b 99\n      break ()`,
     ],
-    ["named record destructuring", "", `let { a: _, b } = { a: scratch, b: pool }\n  @storage.push b 99`],
+    ["named record destructuring", "", `let { a: _, b } = { a: scratch, b: pool }\n  b := @storage.push self 99`],
     [
       "1-field positional $One field proj",
       "type One is data = $One { value: #[U32] }",
-      `let b = $One pool\n  @storage.push b.value 99`,
+      `let b = $One pool\n  b.value := @storage.push self 99`,
     ],
     [
       "1-field positional $One match",
       "type One is data = $One { value: #[U32] }",
-      `let b = $One pool\n  let _ = case b of\n    $One v => do:\n      @storage.push v 99\n      break ()`,
+      `let b = $One pool\n  let _ = case b of\n    $One v => do:\n      break @storage.push v 99`,
     ],
     [
       "1-field tuple-typed $TupBox proj",
       "type TupBox is data = $TupBox { p: (#[U32], #[U32]) }",
-      `let b = $TupBox (scratch, pool)\n  let (_, q) = b.p\n  @storage.push q 99`,
+      `let b = $TupBox (scratch, pool)\n  let (_, q) = b.p\n  q := @storage.push self 99`,
     ],
     [
       "1-field tuple-typed $TupBox positional match",
       "type TupBox is data = $TupBox { p: (#[U32], #[U32]) }",
-      `let b = $TupBox (scratch, pool)\n  let _ = case b of\n    $TupBox (_, q) => do:\n      @storage.push q 99\n      break ()`,
+      `let b = $TupBox (scratch, pool)\n  let _ = case b of\n    $TupBox (_, q) => do:\n      break @storage.push q 99`,
     ],
     [
       "1-field tuple-typed $TupBox first-class ctor",
-      "type TupBox is data = $TupBox { p: (Unit -> Unit, Unit -> Unit) }\nfunc nop (): Unit => return ()\nfunc touch_p (): Unit =>\n  @storage.push pool 99\n  return ()",
+      "type TupBox is data = $TupBox { p: (Unit -> Unit, Unit -> Unit) }\nfunc nop (): Unit => return ()\nfunc touch_p (): Unit =>\n  let _ = @storage.push pool 99\n  return ()",
       `let mk = $TupBox\n  let b = mk (nop, touch_p)\n  let (_, q) = b.p\n  q ()`,
     ],
     [
       "multi-field positional $Pair",
       "type Pair is data = $Pair { a: #[U32], b: #[U32] }",
-      `let p = $Pair (scratch, pool)\n  @storage.push p.b 99`,
+      `let p = $Pair (scratch, pool)\n  p.b := @storage.push self 99`,
     ],
     [
       "multi-field positional $Pair first-class ctor",
-      "type Pair is data = $Pair { a: Unit -> Unit, b: Unit -> Unit }\nfunc nop (): Unit => return ()\nfunc touch_p (): Unit =>\n  @storage.push pool 99\n  return ()",
+      "type Pair is data = $Pair { a: Unit -> Unit, b: Unit -> Unit }\nfunc nop (): Unit => return ()\nfunc touch_p (): Unit =>\n  let _ = @storage.push pool 99\n  return ()",
       `let mk = $Pair\n  let p = mk (nop, touch_p)\n  p.b ()`,
     ],
     [
       "non-pool module value getter",
-      `func mutate_pool (): U32 =>\n  @storage.push pool 5\n  return 5\nconst outer: { number: U32 } = { number: mutate_pool () }`,
+      `func mutate_pool (): U32 =>\n  let _ = @storage.push pool 5\n  return 5\nconst outer: { number: U32 } = { number: mutate_pool () }`,
       `let _ = outer.number`,
     ],
     [
       "receiver-only method projection",
-      `type Recv is data = $Recv U32\nfunc Recv.touch (_: Recv): U32 =>\n  @storage.push pool 8\n  return 8`,
+      `type Recv is data = $Recv U32\nfunc Recv.touch (_: Recv): U32 =>\n  let _ = @storage.push pool 8\n  return 8`,
       `let r = $Recv x\n  let _ = r.touch`,
     ],
-    ["chained-index nested array store", "", `let wrapper = #[pool]\n  @storage.push wrapper[0] 99`],
-    ["chained-index record field array store", "", `let a = #[{ b: pool }]\n  @storage.push a[0].b 99`],
+    ["chained-index nested array store", "", `let wrapper = #[pool]\n  wrapper[0] := @storage.push self 99`],
+    ["chained-index record field array store", "", `let a = #[{ b: pool }]\n  a[0].b := @storage.push self 99`],
     [
       "store-side self mutation on index store",
-      `func mutate_self (arr: #[U32]): #[U32] =>\n  @storage.push arr 11\n  return @storage.copy arr`,
+      `func mutate_self (arr: #[U32]): #[U32] =>\n  arr := @storage.push self 11\n  return @storage.copy arr`,
       `let holder = #[pool]\n  holder[0] := mutate_self self`,
     ],
     [
       "store-side self mutation on field rebind",
-      `func mutate_self (arr: #[U32]): #[U32] =>\n  @storage.push arr 11\n  return @storage.copy arr`,
+      `func mutate_self (arr: #[U32]): #[U32] =>\n  arr := @storage.push self 11\n  return @storage.copy arr`,
       `let box = { arr: pool }\n  box.arr := mutate_self self`,
     ],
   ];
@@ -515,7 +525,7 @@ Deno.test("Law #3 (d): with-cell, state_provider, stored op, and nested predeces
 type SetSlot is effect = { set: (Unit -> Unit) -> Unit }
 func call_op (): Unit ! { SetSlot } =>
   use SetSlot.set (func () => do:
-    @storage.push pool 77
+    let _ = @storage.push pool 77
     return ())
   return ()
 func run_with_cell (): U32 =>
@@ -537,7 +547,7 @@ func run_with_cell (): U32 =>
 effect GetS: Unit -> (Unit -> Unit)
 effect PutS: (Unit -> Unit) -> Unit
 func call_set_pool (): Unit ! { PutS } => return PutS (func () => do:
-  @storage.push pool 88
+  let _ = @storage.push pool 88
   return ())
 func run_state_prov (): U32 =>
   let (final_st, _) = do @effect.state GetS PutS (func () => return ()):
@@ -555,7 +565,7 @@ func run_state_prov (): U32 =>
   const storedOpDecls = `const pool: #[U32] = #[1, 2, 3]
 effect Fire: Unit -> Unit
 func touch_pool (_: Unit): Unit =>
-  @storage.push pool 66
+  let _ = @storage.push pool 66
   return ()
 func run_stored_op (): U32 =>
   let f = Fire
@@ -573,7 +583,7 @@ func run_stored_op (): U32 =>
   const nestedWithDecls = `const pool: #[U32] = #[1, 2, 3]
 type Bump is effect = { bump: Unit -> Unit }
 func touch_pool (): Unit =>
-  @storage.push pool 55
+  let _ = @storage.push pool 55
   return ()
 func run_nested_with (): U32 =>
   handler outer_bump: Bump =>
@@ -598,7 +608,7 @@ Deno.test("Law #3 (e)-(i): array.slice, pop, append/prepend, spreads, nested fre
     `import * as array from "std/array"
 const pool: #[U32] = #[1, 2, 3]
 func write_first (rows: #[#[U32]]): U32 =>
-  @storage.push rows[0] 99
+  rows[0] := @storage.push self 99
   return rows[0][0]
 func body (_: U32): U32 =>
   let rows = array.slice 0 1 #[pool]
@@ -616,7 +626,7 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
 func body (x: U32): U32 =>
   let stack: #[#[U32]] = #[pool]
   let popped = @storage.pop stack
-  @storage.push popped 99
+  popped := @storage.push self 99
   return x
 io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
 `,
@@ -626,10 +636,10 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
   // (h) append, prepend, mixed spread, single-spread identity, relay-wrapped make, fill_nested
   for (
     const [label, body] of [
-      ["append", `let seed: #[U32] = #[0]\n  let ys = @array.append #[seed] pool\n  @storage.push ys[1] 99`],
-      ["prepend", `let seed: #[U32] = #[0]\n  let ys = @array.prepend #[seed] pool\n  @storage.push ys[0] 99`],
-      ["mixed spread", `let seed: #[U32] = #[0]\n  let ys = #[...#[seed], pool]\n  @storage.push ys[1] 99`],
-      ["relay-wrapped make", `let ys = relay_make pool\n  @storage.push ys[0][0] 99`],
+      ["append", `let seed: #[U32] = #[0]\n  let ys = @array.append #[seed] pool\n  ys[1] := @storage.push self 99`],
+      ["prepend", `let seed: #[U32] = #[0]\n  let ys = @array.prepend #[seed] pool\n  ys[0] := @storage.push self 99`],
+      ["mixed spread", `let seed: #[U32] = #[0]\n  let ys = #[...#[seed], pool]\n  ys[1] := @storage.push self 99`],
+      ["relay-wrapped make", `let ys = relay_make pool\n  ys[0][0] := @storage.push self 99`],
       ["fill_nested", `let dst: #[Unit -> Unit] = #[]\n  dst := fill_nested self pool\n  dst[0] ()`],
     ]
   ) {
@@ -639,9 +649,9 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
 func make_nested (p: a): #[#[a]] => return #[#[p]]
 func relay_make (p: a): #[#[a]] => return make_nested p
 func fill_nested (dst: own #[Unit -> Unit]) -> (p: #[U32]): #[Unit -> Unit] =>
-  @storage.push dst (func () => do:
+  dst := @storage.push self (func () => do:
     let nested = #[p]
-    @storage.push nested[0] 99
+    nested[0] := @storage.push self 99
     return ())
   return dst
 func body (x: U32): U32 =>
@@ -658,7 +668,7 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
   await compileExpectedFailure(
     `const pool: #[U32] = #[1, 2, 3, 4]
 func push_grow (dst: #[U32]) -> (v: U32): Unit =>
-  @storage.push dst v
+  dst := @storage.push self v
   return ()
 func body (x: U32): U32 =>
   let ys = #[...#[pool]]
@@ -688,7 +698,11 @@ io bad (xs: #[U32]): #[U32] =>
 func body (sw: *Holder) -> (x: U32): U32 =>
   let r: Holder = copy sw
   let _ = @simd.store r.arr 0 (@u32.add x 10, 0, 0, 0)
-  return @u32.add r.arr[0] sw.arr[0]
+  let ra = r.arr
+  let sa = sw.arr
+  if ra.length > 0 and sa.length > 0:
+    return @u32.add ra[0] sa[0]
+  return 0
 io good (xs: #[U32]): #[U32] =>
   let sw: *Holder = freeze ($Holder { arr: #[1, 2, 3, 4] })
   return spark #[body sw x | x <- xs]
@@ -702,7 +716,7 @@ io good (xs: #[U32]): #[U32] =>
   await compileExpectedFailure(
     `const pool: #[U32] = #[1, 2, 3]
 func push_grow (dst: #[U32]) -> (v: U32): Unit =>
-  @storage.push dst v
+  dst := @storage.push self v
   return ()
 func body (x: U32): U32 =>
   let r = &pool
@@ -718,7 +732,7 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
   await compileExpectedFailure(
     `const table: #[U32] = #[1, 2, 3]
 io mutate_outside (v: U32): U32 =>
-  @storage.push table v
+  let _ = @storage.push table v
   return table[0]
 #kernel func read_table (x: U32): U32 => return @u32.add x table[0]
 `,
@@ -730,7 +744,9 @@ io mutate_outside (v: U32): U32 =>
     `const base_table: #[U32] = #[1, 2, 3]
 const view_table: #[&[U32]] = #[&base_table[0..1]]
 const pure_table: #[U32] = #[10, 20, 30]
-#kernel func read_view (x: U32): U32 => return @u32.add x view_table[0][0]
+#kernel func read_view (x: U32): U32 =>
+  let v = view_table[0]
+  return if v.length > 0 then @u32.add x v[0] else x
 #kernel func read_pure (x: U32): U32 => return @u32.add x pure_table[1]
 io ok (): U32 => return @u32.add base_table[0] pure_table[1]
 `,
@@ -752,7 +768,7 @@ Deno.test("Law #3 (j): 20-level binary diamond scalability & 17-call-site wideni
   const diamondSrc = diamondLines.join("\n") + `
 func body (x: U32): U32 =>
   let p = f0 pool (x == 0)
-  @storage.push p 99
+  p := @storage.push self 99
   return x
 io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
 `;
@@ -773,7 +789,7 @@ ${widenCalls.join("\n")}
   return wrap_rec 1 p
 func body (x: U32): U32 =>
   let w = dispatch x pool
-  @storage.push w[0] 99
+  w[0] := @storage.push self 99
   return x
 io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
 `;
@@ -795,16 +811,23 @@ type TupBox is data = $TupBox { p: (#[U32], #[U32]) }
 type Pair is data = $Pair { a: #[U32], b: #[U32] }
 
 func push_grow (dst: own #[U32]) -> (v: U32): #[U32] =>
-  @storage.push dst v
+  dst := @storage.push self v
   return dst
-func read_only (rows: #[#[U32]]): U32 => return @u32.add rows[0][0] rows[1][0]
+func read_only (rows: #[#[U32]]): U32 =>
+  if rows.length < 2:
+    return 0
+  let r0 = rows[0]
+  let r1 = rows[1]
+  if r0.length < 1 or r1.length < 1:
+    return 0
+  return @u32.add r0[0] r1[0]
 func make_one_box (v: own a): #[a] => return #[v]
 func relay_two (p: a) -> (s: own b): #[b] =>
   let _ = #[p]
   let b = make_one_box s
   return b
 
-#kernel func read_computed_lut (x: U32): U32 => return @u32.add x computed_lut[2]
+#kernel func read_computed_lut (x: U32): U32 => return if computed_lut.length > 2 then @u32.add x computed_lut[2] else x
 
 func precise_body (x: U32): U32 =>
   let scratch: #[U32] = #[1, 2, 0, 0]
@@ -814,16 +837,16 @@ func precise_body (x: U32): U32 =>
 
   let r = { a: scratch_own, b: pool }
   let _ = @simd.store r.a 0 (98, 0, 0, 0)
-  @storage.push r.a 97
+  r.a := @storage.push self 97
 
   let a0: #[U32] = #[1]
   let arr = #[{ a: a0, b: #[0, 0, 0, 0] }]
-  @storage.push arr[0].a 97
+  arr[0].a := @storage.push self 97
   arr[0].b := pool
 
   let a1: #[U32] = #[1]
   let rows = #[$Row { a: a1, b: #[0, 0, 0, 0] }]
-  @storage.push rows[0].a 96
+  rows[0].a := @storage.push self 96
   rows[0].b := pool
 
   let a2: #[U32] = #[1]
@@ -833,26 +856,32 @@ func precise_body (x: U32): U32 =>
 
   let a3: #[U32] = #[1]
   let pr = $Pair (a3, #[0])
-  @storage.push pr.a 94
+  pr.a := @storage.push self 94
 
   let a4: #[U32] = #[1]
   let r4 = { a: a4, b: pool }
-  @storage.push r4.a 93
+  r4.a := @storage.push self 93
 
   let grow_s: #[U32] = #[1]
-  @storage.push grow_s 42
+  grow_s := @storage.push self 42
 
   let fresh_r = pool
   fresh_r := #[1]
   fresh_r[0] := 92
 
   let copied = @storage.copy pool
+  if copied.length < 1:
+    return 0
   copied[0] := 91
 
   let fresh_s: #[U32] = #[1]
   let disjoint = relay_two pool fresh_s
-  @storage.push disjoint[0] 89
+  if disjoint.length < 1:
+    return 0
+  disjoint[0] := @storage.push self 89
 
+  if computed_lut.length < 2:
+    return 0
   return @u32.add x (@u32.add copied[0] computed_lut[1])
 
 io precise_spark (xs: #[U32]): #[U32] => return spark #[precise_body x | x <- xs]
@@ -877,7 +906,7 @@ func with_curried (xs: #[F32]) -> (storage: own Storage) -> (consume: U32 -> #[F
 
 func append_into (storage: own Storage) -> (xs: #[F32]): Storage =>
   for x in xs:
-    @storage.push storage.values x
+    storage.values := @storage.push self x
   return storage
 
 func prep (wire: #[F32]): PreparedCtx =>
@@ -890,8 +919,9 @@ func prep (wire: #[F32]): PreparedCtx =>
   return { storage, count }
 
 func solve (ctx: PreparedCtx) -> (idx: U32): F32 =>
-  if idx < ctx.count:
-    return ctx.storage.values[idx]
+  let vals = ctx.storage.values
+  if idx < ctx.count and idx < vals.length:
+    return vals[idx]
   return 0.0
 
 #kernel const k: Kernel [#[F32], U32, F32] = { prepare: prep, run: solve }
@@ -925,6 +955,8 @@ func init_wide (n: U32): WideState =>
   }
 func step_wide (st: own WideState) -> (delta: U32): (WideState, U32) =>
   let $WideState { bits, bytes, signed32, signed64, wide_f } = st
+  if bits.length < 1 or bytes.length < 1:
+    return ($WideState { bits, bytes, signed32, signed64, wide_f }, 0)
   bits[0] := U64.add self (U32.to_u64 delta)
   bytes[0] := U32.to_u8 ((U8.to_u32 self + delta) & 255)
   let next_s32 = I32.add signed32 (U32.to_i32 delta)

@@ -24,7 +24,7 @@ io const closure_guard = func () => return do:
 io const aggregate = func () => return do:
   let input: Array F32 = #[1.25, 2.5]
   let output = #[$Row {x, count: 1} | x <- input]
-  return @f32.add output[0].x output[1].x
+  return @f32.add (output.at 0).x (output.at 1).x
 io const generic = func () => return do:
   let rows: Array {x: F32, y: F32} = #[{x: 1.0, y: 2.0}, {x: 3.0, y: 4.0}]
   return flatten rows

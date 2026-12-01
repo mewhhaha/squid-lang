@@ -20,7 +20,7 @@ io const populated = func (count: U32): U32 => return do:
   let labels: Array U32 = #[65, 66]
   let rows: Array Row = #[]
   if count > 0:
-    @storage.push rows ($Row {text: &labels[0..2]})
+    rows := @storage.push self ($Row {text: &labels[0..2]})
   return size {rows: &rows[0..rows.length]}
 io const joined = func (count: U32): U32 => return do:
   let labels: Array U32 = #[65, 66]
@@ -29,51 +29,51 @@ io const joined = func (count: U32): U32 => return do:
   let selected = if count == 0 then first else second
   return size {rows: &selected[0..selected.length]}
 io const fallback_return = func (value: U32): Array U32 => return do:
-  let ticks: Array U32 = #[]
+  let ticks: Array U32 = #[0]
   let absent: Maybe Row = $Nothing
   let $Some row = absent else:
-    @storage.push ticks 1
-    return #[value, @storage.length ticks]
-  return #[row.text.at 0, @storage.length ticks]
+    ticks[0] := self + 1
+    return #[value, ticks[0]]
+  return #[row.text.at 0, ticks[0]]
 io const fallback_break = func (count: U32): Array U32 => return do:
-  let ticks: Array U32 = #[]
+  let ticks: Array U32 = #[0]
   for index in 0 .. count:
     let absent: Maybe Row = $Nothing
     let $Some row = absent else:
-      @storage.push ticks 1
+      ticks[0] := self + 1
       break
-    return #[row.text.at 0, @storage.length ticks]
-  return #[42, @storage.length ticks]
+    return #[row.text.at 0, ticks[0]]
+  return #[42, ticks[0]]
 io const fallback_continue = func (count: U32): Array U32 => return do:
-  let ticks: Array U32 = #[]
+  let ticks: Array U32 = #[0]
   for index in 0 .. count:
     let absent: Maybe Row = $Nothing
     let $Some row = absent else:
-      @storage.push ticks 1
+      ticks[0] := self + 1
       continue
-    return #[row.text.at 0, @storage.length ticks]
-  return #[42, @storage.length ticks]
+    return #[row.text.at 0, ticks[0]]
+  return #[42, ticks[0]]
 io const evaluated = func (value: U32): Array U32 => return do:
-  let ticks: Array U32 = #[]
-  @storage.push ticks 1
+  let ticks: Array U32 = #[0]
+  ticks[0] := self + 1
   let needle = value
   let absent: Maybe U32 = $Nothing
   let second = do:
-    @storage.push ticks 1
+    ticks[0] := self + 1
     break value
   let ($Some item, ^needle) = (absent, second) else:
-    @storage.push ticks 1
-    return #[99, @storage.length ticks]
-  return #[item, @storage.length ticks]
+    ticks[0] := self + 1
+    return #[99, ticks[0]]
+  return #[item, ticks[0]]
 io const dynamic = func (value: U32): Array U32 => return do:
-  let ticks: Array U32 = #[]
+  let ticks: Array U32 = #[0]
   let candidate: Maybe U32 = if value == 0 then $Nothing else do:
-    @storage.push ticks 1
+    ticks[0] := self + 1
     break $Some value
   let $Some item = candidate else:
-    @storage.push ticks 1
-    return #[99, @storage.length ticks]
-  return #[item, @storage.length ticks]
+    ticks[0] := self + 1
+    return #[99, ticks[0]]
+  return #[item, ticks[0]]
 `;
 
 Deno.test(`refutable bindings preserve iterator and exiting fallback control flow`, async () => {

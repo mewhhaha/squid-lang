@@ -126,6 +126,17 @@ export function parserSource(
         replace(token.span.end - 1, token.span.end, "E");
       }
     }
+    // `region:` starts a deterministic scratch region block when immediately followed by `:` + newline.
+    if (
+      (token.text === "region" || token.text === "regioN") &&
+      next?.text === ":" &&
+      (token.span.end === next.span.start ||
+        prepared.tokens[index + 2]?.text === "\uE000") &&
+      prepared.tokens[index + 2]?.text === "\uE000"
+    ) {
+      if (token.text === "regioN") throw reservedMarker(token);
+      replace(token.span.end - 1, token.span.end, "N");
+    }
     // `handler <name> : <Effect> =>` is contextual at statement start.
     const prevText = prepared.tokens[index - 1]?.text;
     const atStatementStart = !topLevel && delimiters === 0 &&

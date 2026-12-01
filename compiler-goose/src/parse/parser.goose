@@ -383,6 +383,8 @@ let t_kw_not=squid_parse_token::kw_not;
 let t_kw_fork=squid_parse_token::kw_fork;
 let t_semicolon=squid_parse_token::semicolon;
 let t_kw_spark=squid_parse_token::kw_spark;
+let t_kw_par_spark=squid_parse_token::kw_par_spark;
+let t_kw_par_reduce=squid_parse_token::kw_par_reduce;
 let t_char_literal=squid_parse_token::char_literal;
 let t_byte_string=squid_parse_token::byte_string;
 
@@ -470,6 +472,7 @@ let a_numeric_error=squid_parse_ast::tag_numeric_error;
 let a_type_binder=squid_parse_ast::tag_type_binder;
 let a_type_usage=squid_parse_ast::tag_type_usage;
 let a_fork_expr=squid_parse_ast::tag_fork_expr;
+let a_region_expr=squid_parse_ast::tag_region_expr;
 let a_handler_stmt=squid_parse_ast::tag_handler_stmt;
 let a_comptime_for=squid_parse_ast::tag_comptime_for;
 let a_comptime_if=squid_parse_ast::tag_comptime_if;
@@ -632,13 +635,21 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
    scan++;
   }
   var len_node: Id=0;
+  var length_polymorphic=false;
   if has_semi {
+   if at(p,source,tokens,t_symbol) && text(p,source,current(p,source,tokens))=="?" {
+    advance(p,source,tokens); length_polymorphic=true;
+   }
    let lt=current(p,source,tokens);
-   if lt.tag==t_integer {
+   if length_polymorphic && lt.tag==t_identifier {
+    advance(p,source,tokens);
+    let len_name=str("@storage.Shape.",text(p,source,lt));
+    len_node=add(p,source,tokens,a_type_name,intern(p,source,tokens,len_name),0,0,lt.start);
+   } else if !length_polymorphic && lt.tag==t_integer {
     advance(p,source,tokens);
     let len_name=str("@storage.Len.",text(p,source,lt));
     len_node=add(p,source,tokens,a_type_name,intern(p,source,tokens,len_name),0,0,lt.start);
-   } else if lt.tag==t_identifier {
+   } else if !length_polymorphic && lt.tag==t_identifier {
     len_node=add(p,source,tokens,a_type_name,lower_identifier(p,source,tokens),0,0,lt.start);
    } else {
     let __cleanup_result_len_0: Id = fail(p,source,tokens,c_expected_type); { p.depth--; } return __cleanup_result_len_0;
@@ -648,7 +659,8 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   let elem=type_expression(p,source,tokens);
   expect(p,source,tokens,t_r_bracket);
   if has_semi {
-   let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,"@storage.SizedArray"),0,0,start);
+   let name=if length_polymorphic {"@storage.ShapedArray"} else {"@storage.SizedArray"};
+   let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,name),0,0,start);
    let partial=add(p,source,tokens,a_type_apply,head,len_node,0,start);
    let __cleanup_result_sized_0: Id = add(p,source,tokens,a_type_apply,partial,elem,0,start); { p.depth--; } return __cleanup_result_sized_0;
   }
@@ -746,9 +758,25 @@ recursive fn fork_expression(p: Parser&,source: const u8[:],tokens: const Token[
  entries.deinit();
  return result;
 }
+fn region_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
+ if !at(p,source,tokens,t_identifier)||!word(p,source,tokens,"region") { return false; }
+ if peek(p,tokens,1)!=t_colon { return false; }
+ return tokens[p.index].end==tokens[p.index+1].start || peek(p,tokens,2)==t_newline;
+}
+recursive fn region_expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let start=advance(p,source,tokens).start;
+ expect(p,source,tokens,t_colon);
+ let block_=suite(p,source,tokens);
+ if p.failure!=squid_error::Error.none { return 0; }
+ p.tree.nodes.items[block_].tag=a_region_expr;
+ p.tree.nodes.items[block_].c=0;
+ p.tree.spans.items[block_].start=start;
+ return block_;
+}
 recursive fn expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if !enter(p,source,tokens) { return 0; }
  if fork_ahead(p,source,tokens) { let __cleanup_result_fork_0: Id = fork_expression(p,source,tokens); { p.depth--; } return __cleanup_result_fork_0; }
+ if region_ahead(p,source,tokens) { let __cleanup_result_region_0: Id = region_expression(p,source,tokens); { p.depth--; } return __cleanup_result_region_0; }
  if at(p,source,tokens,t_kw_func) { let __cleanup_result_28_0: Id = lambda(p,source,tokens); { p.depth--; } return __cleanup_result_28_0; } if at(p,source,tokens,t_kw_do) { let __cleanup_result_29_0: Id = do_block(p,source,tokens); { p.depth--; } return __cleanup_result_29_0; } if at(p,source,tokens,t_kw_if) { let __cleanup_result_30_0: Id = if_expression(p,source,tokens); { p.depth--; } return __cleanup_result_30_0; } if at(p,source,tokens,t_kw_case) { let __cleanup_result_31_0: Id = case_expression(p,source,tokens); { p.depth--; } return __cleanup_result_31_0; } let __cleanup_result_32_0: Id = infix(p,source,tokens); { p.depth--; } return __cleanup_result_32_0;
  { p.depth--; } }
 fn test_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
@@ -947,7 +975,7 @@ recursive fn infix_work(p: Parser&,source: const u8[:],tokens: const Token[:],st
  while p.failure==squid_error::Error.none&&operator_tag(current(p,source,tokens).tag)&&!collection_bracket_at(p,source,tokens,0) {
   if stop_below_not&&stop_infix_for_not(p,source,tokens) { break; }
   let op=read_operator(p,source,tokens); unknown=unknown||!op.known; operators.push(op); var rhs: Id=0;
-  if at(p,source,tokens,t_kw_func)||at(p,source,tokens,t_kw_do)||at(p,source,tokens,t_kw_if)||at(p,source,tokens,t_kw_case) { rhs=expression(p,source,tokens); }
+  if at(p,source,tokens,t_kw_func)||at(p,source,tokens,t_kw_do)||at(p,source,tokens,t_kw_if)||at(p,source,tokens,t_kw_case)||region_ahead(p,source,tokens) { rhs=expression(p,source,tokens); }
   else if at(p,source,tokens,t_kw_not) { rhs=not_operand(p,source,tokens); }
   else { rhs=prefix(p,source,tokens); } operands.push(rhs);
  }
@@ -1113,7 +1141,21 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  }
  if t.tag==t_kw_spark {
   advance(p,source,tokens);
-  let result=spark_expression(p,source,tokens,start);
+  let result=spark_expression(p,source,tokens,start,0,0,0);
+  p.depth--; return result;
+ }
+ if t.tag==t_kw_par_spark {
+  advance(p,source,tokens);
+  let result=spark_expression(p,source,tokens,start,1,0,0);
+  p.depth--; return result;
+ }
+ if t.tag==t_kw_par_reduce {
+  advance(p,source,tokens);
+  let init_expr=postfix(p,source,tokens);
+  if p.failure!=squid_error::Error.none { p.depth--; return 0; }
+  let combine_expr=postfix(p,source,tokens);
+  if p.failure!=squid_error::Error.none { p.depth--; return 0; }
+  let result=spark_expression(p,source,tokens,start,2,init_expr,combine_expr);
   p.depth--; return result;
  }
  if t.tag==t_identifier&&peek(p,tokens,1)!=t_dot {
@@ -1412,7 +1454,7 @@ recursive fn entry_process_declaration(p: Parser&,source: const u8[:],tokens: co
  p.tree.constant_names.push(squid_parse_ast::RuntimeName {decl_id,name_point});
  return decl_id;
 }
-recursive fn spark_expression(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32) -> Id {
+recursive fn spark_expression(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32,flags: u32=0,init_expr: Id=0,combine_expr: Id=0) -> Id {
  if !at(p,source,tokens,t_hash)||text(p,source,current(p,source,tokens))!="#" { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
  advance(p,source,tokens);
  if !eat(p,source,tokens,t_l_bracket) { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
@@ -1431,7 +1473,7 @@ recursive fn spark_expression(p: Parser&,source: const u8[:],tokens: const Token
  }
  if !at(p,source,tokens,t_r_bracket) { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
  advance(p,source,tokens);
- return add(p,source,tokens,a_spark_expr,body,pat,extra(p,source,tokens,[src_first,src_end]),start);
+ return add(p,source,tokens,a_spark_expr,body,pat,extra(p,source,tokens,[src_first,src_end,flags,init_expr,combine_expr]),start);
 }
 recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],result: Id,start: u32,collection_kind: u32=0) -> Id {
  var qualifiers=ScratchQualifierBuffer {};
@@ -1764,7 +1806,7 @@ recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[
  expect(p,source,tokens,t_dedent); let inputs=list(p,source,tokens,values.items); let cases=list(p,source,tokens,arms.items); let __cleanup_result_78_0: Id = add(p,source,tokens,a_case_expr,extra(p,source,tokens,[inputs.start,inputs.len]),cases.start,cases.len,start); arms.deinit(); values.deinit(); return __cleanup_result_78_0;
  arms.deinit(); values.deinit(); }
 fn operator_tag(tag: Tag) -> bool { return tag==t_symbol||tag==t_dollar||tag==t_star||tag==t_caret||tag==t_pipe||tag==t_kw_and||tag==t_kw_or||tag==t_backtick; }
-fn atom_tag(tag: Tag) -> bool { return tag==t_integer||tag==t_char_literal||tag==t_float||tag==t_string||tag==t_byte_string||tag==t_intrinsic||tag==t_identifier||tag==t_type_identifier||tag==t_selector||tag==t_hash||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_colon||tag==t_kw_true||tag==t_kw_false||tag==t_kw_spark; }
+fn atom_tag(tag: Tag) -> bool { return tag==t_integer||tag==t_char_literal||tag==t_float||tag==t_string||tag==t_byte_string||tag==t_intrinsic||tag==t_identifier||tag==t_type_identifier||tag==t_selector||tag==t_hash||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_colon||tag==t_kw_true||tag==t_kw_false||tag==t_kw_spark||tag==t_kw_par_spark||tag==t_kw_par_reduce; }
 fn type_atom_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_type_identifier||tag==t_intrinsic||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_caret||tag==t_symbol; }
 fn packed_bracket_at(p: Parser&,source: const u8[:],tokens: const Token[:],offset: i64) -> bool {
  let idx=p.index+offset; if idx+1>=tokens.len { return false; }

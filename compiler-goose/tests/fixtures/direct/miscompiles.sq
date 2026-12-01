@@ -13,6 +13,8 @@ io positional (n: U32): F32 => return do:
 io grown (n: U32): U32 => return do:
   let rows: Array U32 = #[5]
   for i in 0..64:
-    @storage.push rows i
-  rows[0] := self + n
-  return rows[0] + rows.length
+    rows := @storage.push self i
+  if 0 < rows.length:
+    rows[0] := self + n
+    return rows[0] + rows.length
+  return 0

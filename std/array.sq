@@ -5,7 +5,10 @@ func is_empty values => values.length == 0
 
 // at and replace trap on an invalid index; get and set return Nothing instead.
 func at index -> values => values.at index
-func replace index -> value -> values => @array.set values index value
+func replace index -> value -> values =>
+  if index >= values.length:
+    panic "array index out of bounds"
+  return @array.set values index value
 
 func get index -> values => return
   if index < values.length then $Some (values.at index) else $Nothing
@@ -22,7 +25,9 @@ func slice start -> count -> values =>
 
 // Inclusive U32 scan into one independent destination.
 func prefix_sums (values: #[U32]) : #[U32] =>
-  let result: #[U32] = fill values.length 0
+  let result: #[U32] = @array.fill values.length 0
+  if result.length != values.length:
+    return result
   let total = 0
   for index in 0..values.length:
     total := self + values[index]
@@ -34,7 +39,7 @@ func indices (keep: #[Bool]) =>
   let selected: #[U32] = #[]
   for index in 0..keep.length:
     if keep[index]:
-      @storage.push selected index
+      selected := @storage.push self index
   return selected
 
 func filter (predicate: a -> Bool) -> values =>
@@ -42,7 +47,7 @@ func filter (predicate: a -> Bool) -> values =>
   for index in 0..values.length:
     let value = values.at index
     if predicate value:
-      @storage.push selected value
+      selected := @storage.push self value
   return selected
 
 func filter_map (transform: a -> Maybe b) -> values =>
@@ -51,7 +56,7 @@ func filter_map (transform: a -> Maybe b) -> values =>
     let value = values.at index
     let candidate = transform value
     if let $Some result = candidate:
-      @storage.push selected result
+      selected := @storage.push self result
   return selected
 
 // Append readable elements in source order into the caller's owned array.
@@ -59,7 +64,7 @@ func extend (destination: own #[a]) -> source : #[a] =>
   let count: U32 = source.length
   let at: U32 -> a = source.at
   for index in 0 .. count:
-    @storage.push destination (at index)
+    destination := @storage.push self (at index)
   return destination
 
 // Ranges name one separately owned readable payload. Validate every range and
@@ -79,7 +84,7 @@ func flatten_read (read: U32 -> a) -> (length: U32) -> ranges =>
   for index in 0 .. ranges.length:
     let range = ranges.at index
     for offset in 0 .. range.count:
-      @storage.push result (read (range.start + offset))
+      result := @storage.push self (read (range.start + offset))
   return result
 func flatten ranges -> payload => return
   flatten_read (func (index: U32) => payload.at index) payload.length ranges

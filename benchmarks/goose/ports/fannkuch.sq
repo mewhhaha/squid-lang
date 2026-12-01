@@ -4,6 +4,8 @@ const arena_revision = 0
 io revision (): U32 => arena_revision
 
 func fannkuchredux (n: U32): U32 =>
+  if n > 32:
+    @panic "fannkuch n out of range"
   let perm1: Array U32 = @array.generate 32 (func index => return index)
   let perm: Array U32 = @array.fill 32 0
   let count: Array U32 = @array.fill 32 0
@@ -15,6 +17,8 @@ func fannkuchredux (n: U32): U32 =>
     for ever:
       if r <= 1:
         break
+      if r > count.length:
+        @panic "fannkuch r out of bounds"
       count[r - 1] := r
       r := self - 1
 
@@ -26,12 +30,18 @@ func fannkuchredux (n: U32): U32 =>
     for ever:
       if k == 0:
         break
-      let k2 = (k + 1) >> 1
-      for index in 0 .. k2:
-        let j = k - index
-        let value = perm[index]
-        perm[index] := perm[j]
+      if k >= perm.length:
+        @panic "fannkuch flip index out of bounds"
+      let i = 0
+      let j = k
+      for ever:
+        if i >= j:
+          break
+        let value = perm[i]
+        perm[i] := perm[j]
         perm[j] := value
+        i := self + 1
+        j := self - 1
       flips_count := self + 1
       k := perm[0]
 
@@ -43,7 +53,7 @@ func fannkuchredux (n: U32): U32 =>
       checksum := self - flips_count
 
     for ever:
-      if r == n:
+      if r >= n:
         return checksum * 100 + max_flips_count
       let perm0 = perm1[0]
       for index in 0 .. r:
@@ -61,6 +71,8 @@ func fannkuchredux (n: U32): U32 =>
 
 io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
+  if inputs.length < 3:
+    @panic "missing benchmark inputs"
   let n = inputs[0]
   let iterations = inputs[1]
   let warmups = inputs[2]

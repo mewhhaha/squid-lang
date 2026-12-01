@@ -1,0 +1,62 @@
+import * as pool from "std/pool"
+import * as test from "std/test"
+
+type Body = { x: U32, y: U32, vx: U32, vy: U32 }
+
+private func generational_pool (): Unit ! { test.Test } =>
+  let p: pool.Pool Body = pool.with_capacity 8
+  use test.holds "initially empty" (pool.is_empty p)
+
+  let (h1, p1) = pool.alloc p { x: 1, y: 2, vx: 10, vy: 20 }
+  let (h2, p2) = pool.alloc p1 { x: 3, y: 4, vx: 30, vy: 40 }
+  let (h3, p3) = pool.alloc p2 { x: 5, y: 6, vx: 50, vy: 60 }
+  p := p3
+  use test.eq "live count 3" 3 (pool.length p)
+  use test.holds "h2 alive" (pool.is_alive p h2)
+
+  // Remove h2 and confirm ABA protection when its slot is reused.
+  let (removed, p4) = pool.remove p h2
+  p := p4
+  use test.holds "removed h2" removed
+  use test.holds_not "h2 stale" (pool.is_alive p h2)
+  use test.eq "live count 2" 2 (pool.length p)
+  let (removed_again, p5) = pool.remove p h2
+  p := p5
+  use test.holds_not "double remove false" removed_again
+
+  let (h4, p6) = pool.alloc p { x: 7, y: 8, vx: 70, vy: 80 }
+  p := p6
+  use test.eq "reused slot" (pool.slot_of h2) (pool.slot_of h4)
+  use test.eq "bumped gen" 2 (pool.gen_of h4)
+  use test.eq "slot count stayed 3" 3 (pool.slot_count p)
+  use test.holds_not "old h2 still dead" (pool.is_alive p h2)
+  use test.holds "new h4 alive" (pool.is_alive p h4)
+
+  let old_lookup = case pool.get p h2 of
+    $Some _ => true
+    $Nothing => false
+  use test.holds_not "get(old h2) is Nothing" old_lookup
+  let new_x = case pool.get p h4 of
+    $Some b => b.x
+    $Nothing => 0
+  use test.eq "get(h4).x" 7 new_x
+
+  // In-place update over single handle and whole packed SoA pool.
+  p := pool.update self h1 (func b => { x: b.x + 100, y: b.y, vx: b.vx, vy: b.vy })
+  p := pool.map_in_place self (func b => { x: b.x + b.vx, y: b.y + b.vy, vx: b.vx, vy: b.vy })
+  let sum_x = pool.fold_live p 0 (func acc -> _ -> b => acc + b.x)
+  // h1: (1+100)+10 = 111, h4: 7+70 = 77, h3: 5+50 = 55 => 243
+  use test.eq "sum_x after map_in_place" 243 sum_x
+  use test.eq "live_handles len" 3 (pool.live_handles p).length
+  let v = pool.values_view p
+  use test.eq "values_view len" 3 v.length
+  let packed = pool.to_packed p
+  use test.eq "to_packed len" 3 packed.length
+  let packed_sum_y: U32 = 0
+  for item in packed:
+    packed_sum_y := self + item.y
+  // h1: 2+20=22, h4: 8+80=88, h3: 6+60=66 => 176
+  use test.eq "packed SoA sum_y" 176 packed_sum_y
+  return ()
+
+io test_pool (): test.Report => test.run generational_pool

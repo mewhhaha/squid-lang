@@ -1,5 +1,6 @@
 // Shape evidence exposes every operand; emission separately proves lifetimes.
 namespace squid_check_storage_core;
+import parse.ast;
 import check.core;
 import check.effects;
 import check.storage_ops;
@@ -108,7 +109,78 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
         load => { if !kind.present || (kind.value.kind != squid_check_storage_types::ref && kind.value.kind != squid_check_storage_types::link) { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, kind.value.element, n.ty); },
         length => { if !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; } same(result, squid_check_types::u32_type, n.ty); },
-        read => { if !index_element.present { return Contract {..}, squid_error::Error.invalid_artifact; } same(result, index_element.value, n.ty); same(result, squid_check_types::u32_type, m.typeOf(args[1])); },
+        with_indices => {
+            let outer = squid_check_storage_types::unwrapShared(m.types,input);
+            let input_element = squid_check_storage_types::readableElement(m.types,outer);
+            if m.node(args[1]).tag != squid_check_core::Tag.closure || !input_element.present {
+                return Contract {..}, squid_error::Error.invalid_artifact;
+            }
+            let callback = m.types.node(m.typeOf(args[1]));
+            if callback.tag != squid_check_types::Tag.function { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let raw = m.types.node(callback.a);
+            let takes = raw.tag == squid_check_types::Tag.usage && raw.b == squid_parse_ast::usagekind_own;
+            if takes && m.types.node(input).tag != squid_check_types::Tag.array { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let callback_input = if takes {raw.a} else {callback.a};
+            let sized = squid_check_storage_types::info(m.types, callback_input);
+            let len = squid_check_storage_types::lengthOf(m.types, callback_input);
+            if !sized.present || !len.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let old = squid_check_storage_types::info(m.types,outer);
+            let is_view = old.present && squid_check_storage_types::isView(old.value.kind);
+            let expected = if is_view {squid_check_storage_types::sized_view} else {squid_check_storage_types::sized_array};
+            let brand = m.types.node(len.value);
+            let effects = m.types.row(callback.c);
+            if sized.value.kind != expected || brand.tag != squid_check_types::Tag.nominal || brand.a != m.unit ||
+                !squid_check_storage_types::isScopedLength(brand.a,brand.b) ||
+                effects.labels.len != 0 || effects.tail != squid_check_effects::Tail.closed {
+                return Contract {..}, squid_error::Error.invalid_artifact;
+            }
+            same(result, input_element.value, sized.value.element);
+            let scope = brand.b & ~squid_check_storage_types::scoped_length_base;
+            if squid_check_storage_types::scopedLengthOccurs(m.types,callback.b,brand.a,scope) {
+                let output = m.types.node(n.ty);
+                let out_kind = squid_check_storage_types::info(m.types,callback.b);
+                let out_len = squid_check_storage_types::lengthOf(m.types,callback.b);
+                if !takes || output.tag != squid_check_types::Tag.array || !out_kind.present ||
+                    out_kind.value.kind != squid_check_storage_types::sized_array || !out_len.present ||
+                    squid_check_storage_types::scopedLengthOccurs(m.types,out_kind.value.element,brand.a,scope) {
+                    return Contract {..}, squid_error::Error.invalid_artifact;
+                }
+                same(result, len.value, out_len.value);
+                same(result, output.a, out_kind.value.element);
+            } else {
+                same(result, callback.b, n.ty);
+            }
+        },
+        index, indices => {
+            let length = squid_check_storage_types::lengthOf(m.types, squid_check_storage_types::unwrapShared(m.types,input));
+            var index_ty = n.ty;
+            if op == squid_check_storage_ops::Op.indices {
+                let array = m.types.node(n.ty);
+                if array.tag != squid_check_types::Tag.array { return Contract {..}, squid_error::Error.invalid_artifact; }
+                index_ty = array.a;
+            }
+            let out_length = squid_check_storage_types::indexLength(m.types, index_ty);
+            if !length.present || !out_length.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+            same(result, length.value, out_length.value);
+            if op == squid_check_storage_ops::Op.index { same(result, squid_check_types::u32_type, m.typeOf(args[1])); }
+        },
+        index_value => {
+            if !squid_check_storage_types::indexLength(m.types, input).present { return Contract {..}, squid_error::Error.invalid_artifact; }
+            same(result, squid_check_types::u32_type, n.ty);
+        },
+        read => {
+            if !index_element.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+            same(result, index_element.value, n.ty);
+            let idx = m.typeOf(args[1]);
+            let index_length = squid_check_storage_types::indexLength(m.types,idx);
+            if index_length.present {
+                let owner_length = squid_check_storage_types::lengthOf(m.types, squid_check_storage_types::unwrapShared(m.types,input));
+                if !owner_length.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+                same(result,owner_length.value,index_length.value);
+            } else {
+                same(result,squid_check_types::u32_type,idx);
+            }
+        },
         push => {
             if !is_growable || !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, iter_element.value, m.typeOf(args[1]));
@@ -118,7 +190,7 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
             same(result, iter_element.value, n.ty); },
         truncate => {
             if m.types.node(input).tag != squid_check_types::Tag.array { return Contract {..}, squid_error::Error.invalid_artifact; }
-            same(result, squid_check_types::u32_type, m.typeOf(args[1])); same(result, squid_check_types::unit, n.ty); },
+            same(result, squid_check_types::u32_type, m.typeOf(args[1])); same(result, input, n.ty); },
         share => {
             let out = squid_check_storage_types::info(m.types, n.ty);
             if !out.present || out.value.kind != squid_check_storage_types::shared { return Contract {..}, squid_error::Error.invalid_artifact; }
@@ -129,7 +201,7 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
             }
         },
         copy => {
-            if kind.present && kind.value.kind == squid_check_storage_types::view { return Contract {..}, squid_error::Error.invalid_artifact; }
+            if kind.present && squid_check_storage_types::isView(kind.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
             let expected = squid_check_storage_types::unwrapShared(m.types, input);
             same(result, expected, n.ty);
         },

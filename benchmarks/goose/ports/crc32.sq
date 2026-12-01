@@ -5,6 +5,8 @@ const arena_revision = 0
 io revision (): U32 => arena_revision
 
 func prepare (bytes: own Array U32) -> (size: U32): Array U32 =>
+  if size > bytes.length:
+    @panic "prepare size out of bounds"
   for index in 0 .. size:
     bytes[index] := 0
   let rng_last = 42
@@ -14,6 +16,8 @@ func prepare (bytes: own Array U32) -> (size: U32): Array U32 =>
   return bytes
 
 func crc32 (bytes: Array U32) -> (size: U32): U32 =>
+  if size > bytes.length:
+    @panic "crc32 size out of bounds"
   let crc = 0xFFFFFFFF
   for index in 0 .. size:
     crc := self ^ bytes[index]
@@ -26,6 +30,8 @@ func crc32 (bytes: Array U32) -> (size: U32): U32 =>
 
 io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
+  if inputs.length < 3:
+    @panic "missing benchmark inputs"
   let size = inputs[0]
   let iterations = inputs[1]
   let warmups = inputs[2]

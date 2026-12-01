@@ -23,7 +23,7 @@ func normalize_path (path: #[U8]): #[U8] =>
       break
     let byte = path[cursor]
     cursor := self + 1
-    if byte == 37 and path.length - cursor >= 2:
+    if byte == 37 and cursor < path.length and path.length - cursor >= 2:
       let hi = hex_digit path[cursor]
       let lo = hex_digit path[cursor + 1]
       if hi < 16 and lo < 16:

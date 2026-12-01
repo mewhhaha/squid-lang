@@ -17,27 +17,35 @@ io const mixed = func (count: U32) => return do:
 io const saved = func (index: U32) => return do:
   let values = @array.generate 513 make
   let old = values.copy
-  values[index] := $Pair {x: 100, y: 200}
-  break read old[index] + read values[index]
+  if index < values.length and index < old.length:
+    values[index] := $Pair {x: 100, y: 200}
+    break read old[index] + read values[index]
+  break 0
 io const static_values = func (index: U32) => return do:
   let values = #[$Empty, $One 7, $Pair {x: 2, y: 3}]
-  break read values[index]
+  if index < values.length:
+    break read values[index]
+  break 0
 io const conversions = func (index: U32) => return do:
   let values = @array.generate 700 make
   let middle = @array.slice values 17 600
   let copied = @array.slice middle 63 513
-  break read copied[index]
+  if index < copied.length:
+    break read copied[index]
+  break 0
 io const callback = func (index: U32) => return do:
   let values = @array.generate 513 make
-  let selected = values[index]
-  let callbacks = #[func (ignored: U32) => return read selected]
-  break callbacks[0] 0
+  if index < values.length:
+    let selected = values[index]
+    let callbacks = #[func (ignored: U32) => return read selected]
+    break callbacks[0] 0
+  break 0
 type Nested is data = $Wrapped Choice | $Scalar U32
 type FloatChoice is data = $NoFloat | $Float F32
 io const absent_escape = func (count: U32) => return do:
   let values = @array.generate count (func (i: U32) : Choice => return $Empty)
   let saved = values
-  let copy = @array.generate count (func i => return saved[i])
+  let copy = @array.generate count (func i => return if i < saved.length then saved[i] else $Empty)
   break copy.length
 io const anonymous = func (seed: U32) => return do:
   let values = @array.generate 2000 (func (i: U32) : Choice => return if i % 2 == 0 then $One seed else $Empty)
@@ -59,9 +67,10 @@ io const floating = func (seed: F32) => return do:
   let values = @array.generate 3 (func (i: U32) : FloatChoice => return if i == 1 then $NoFloat else $Float seed)
   let result = @array.fill 3 1.0
   for i in 0..3:
-    result[i] := case values[i] of
-      $NoFloat => 0.0
-      $Float n => n
+    if i < result.length and i < values.length:
+      result[i] := case values[i] of
+        $NoFloat => 0.0
+        $Float n => n
   break result
 `;
 Deno.test(`numeric variants preserve active arms lists static values and snapshots`, async () => {

@@ -1,6 +1,6 @@
 io drain (args: #[U32]): #[U32] =>
-  let n = args[0]
-  let count = args[1]
+  let n = args.at 0
+  let count = args.at 1
   let xs: ~[U32] = ~[]
   for i in 7 .. (7 + n):
     xs := xs.push_front (3 - i * 7)
@@ -15,4 +15,10 @@ io drain (args: #[U32]): #[U32] =>
     xs := tail
     sum := self + value
   xs := xs.push_front 11
-  return #[sum, xs.length, xs[0], xs[1], focus_copy[0], saved[0], xs.reverse[0]]
+  let rev = xs.reverse
+  let xs0_val = if 0 < xs.length then xs[0] else @panic "index out of bounds"
+  let xs1_val = if 1 < xs.length then xs[1] else @panic "index out of bounds"
+  let focus0 = if 0 < focus_copy.length then focus_copy[0] else @panic "index out of bounds"
+  let saved0 = if 0 < saved.length then saved[0] else @panic "index out of bounds"
+  let rev0 = if 0 < rev.length then rev[0] else @panic "index out of bounds"
+  return #[sum, xs.length, xs0_val, xs1_val, focus0, saved0, rev0]

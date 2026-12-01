@@ -28,8 +28,11 @@ io const run = func (count: U32) => return do:
       let discarded = @array.fill 8192 round
       checksum := self + discarded[8191]
       round := self + 1
-    checksum := self + row[0] + row[1]
-  break #[checksum, rows[89][0], rows[89][1]]
+    checksum := self + (if 1 < row.length then row[0] + row[1] else 0)
+  let last = rows[89]
+  if 1 < last.length:
+    break #[checksum, last[0], last[1]]
+  break #[]
 `,
       },
     });
@@ -77,7 +80,7 @@ io const alias = func (value: U32) => return do:
       @panic "lost pressure"
   break case mapped of
     $Ok _ => @panic "changed the variant"
-    $Err same => #[same[0], child[1]]
+    $Err same => if 0 < same.length then #[same[0], child[1]] else #[]
 `,
       },
     });
@@ -123,7 +126,11 @@ io const run = func (count: U32) => return do:
     let pressure = @array.fill 8192 index
     if pressure[8191] != index:
       @panic "lost pressure"
-  break #[direct[1], field[0], field[1], rows[0][0], fresh[0]]
+  if 0 < rows.length:
+    let head = rows[0]
+    if 1 < direct.length and 1 < field.length and 0 < head.length:
+      break #[direct[1], field[0], field[1], head[0], fresh[0]]
+  break #[]
 `,
       },
     });
@@ -159,26 +166,37 @@ Deno.test("checked field updates preserve variant layouts aliases captures and r
             [entry]: `
 type Shape is data = $Small {child: Array U32, value: U32} | $Large {alpha: F32, child: Array U32, value: U32, tail: U32}
 const replace = func (shape: Shape) => return do:
-  shape.child := #[self[0] + 1 + ${offset}]
+  shape.child := if 0 < self.length then #[self[0] + 1 + ${offset}] else #[]
   shape.value := self + 2
   break shape
 io const run = func (mode: U32) => return do:
   let original = if mode == 0 then $Small {child: #[40], value: 7} else $Large {alpha: -0.0, child: #[40], value: 7, tail: 3}
-  let captured = func () => return original.child[0]
+  let captured = func () => return do:
+    let child = original.child
+    if 0 < child.length:
+      break child[0]
+    break 0
   let changed = replace original
   for index in 0..32:
     let pressure = @array.fill 8192 index
     if pressure[8191] != index:
       break #[0]
-  break #[original.child[0], changed.child[0], captured (), original.value, changed.value]
+  let orig_child = original.child
+  let changed_child = changed.child
+  if 0 < orig_child.length and 0 < changed_child.length:
+    break #[orig_child[0], changed_child[0], captured (), original.value, changed.value]
+  break #[]
 io const packed = func (value: U32) => return do:
   let rows = #[{x: value, y: value + 1}]
   let original = rows
   rows := #[{x: value + 40, y: value + 1}, ...self]
   let items = @storage.copy rows
   let before = items.copy
-  items[0] := {x: self.x + 1, y: self.y + 2}
-  break #[original[0].x, rows[0].x, before[0].x, items[0].x, items[0].y]
+  if 0 < items.length:
+    items[0] := {x: self.x + 1, y: self.y + 2}
+  if 0 < original.length and 0 < rows.length and 0 < before.length and 0 < items.length:
+    break #[original[0].x, rows[0].x, before[0].x, items[0].x, items[0].y]
+  break #[]
 io const floating = func (value: F32) => return do:
   let original = $Large {alpha: value, child: #[40], value: 7, tail: 3}
   let changed = replace original

@@ -10,8 +10,9 @@ const update = func index => return do:
   let values = #[10, 20, 30]
   let before = values
   values := @storage.copy values
-  values[index] := @u32.add self 1
-  break @u32.add (@array.get before index) (@array.get values index)
+  if index < values.length:
+    values[index] := @u32.add self 1
+  break @u32.add (before.at index) (values.at index)
 io const folded = update 1
 io const run = func (index: U32) : U32 => return update index
 `,
@@ -23,8 +24,9 @@ io const run = func (index: U32) : U32 => return update index
     source: `
 const update = func index => return do:
   let values = #[10, 20, 30]
-  values[index] := @u32.add self 1
-  break @u32.add (@array.get values index) (@array.get values index)
+  if index < values.length:
+    values[index] := @u32.add self 1
+  break @u32.add (values.at index) (values.at index)
 io const folded = update 1
 io const run = func (index: U32) : U32 => return update index
 `,
@@ -37,8 +39,12 @@ type Point is data = $Point { x: U32, y: U32 }
 type Bucket is data = $Bucket { points: Array Point }
 io const run = func () : U32 => return do:
   let bucket = $Bucket { points: #[$Point { y: 1, x: 10 }, $Point { y: 2, x: 20 }] }
-  bucket.points[1].x := @u32.add self 2
-  break @u32.add bucket.points[1].x bucket.points[1].x
+  bucket.points := do:
+    let pts = self
+    if 1 < pts.length:
+      pts[1].x := @u32.add self 2
+    break pts
+  break @u32.add (bucket.points.at 1).x (bucket.points.at 1).x
 `,
   },
   {
@@ -47,8 +53,12 @@ io const run = func () : U32 => return do:
     source: `
 io const run = func () : U32 => return do:
   let values = #[#[1, 2], #[3, 4]]
-  values[1][0] := @u32.add self 39
-  break @u32.add values[1][0] values[1][0]
+  values[1] := do:
+    let row = self
+    if 0 < row.length:
+      row[0] := @u32.add self 39
+    break row
+  break @u32.add (values[1].at 0) (values[1].at 0)
 `,
   },
   {
@@ -66,10 +76,11 @@ io const run = func () : U32 => return do:
     expected: { integer: 42, floating: 4.5 },
     source: `
 const replace = func (own values) => return func index => return func value => return do:
-  values[index] := value
+  if index < values.length:
+    values[index] := value
   break values
-io const integer = func () : U32 => return (replace #[1, 2] 1 42)[1]
-io const floating = func () : F32 => return (replace #[1.0, 2.0] 0 4.5)[0]
+io const integer = func () : U32 => return (replace #[1, 2] 1 42).at 1
+io const floating = func () : F32 => return (replace #[1.0, 2.0] 0 4.5).at 0
 `,
   },
   {
@@ -93,7 +104,7 @@ io const run = func () : U32 => return changed ()
     source: `
 io const answer: U32 = do:
   let values = #[1]
-  values[2] := @panic "rhs must not execute"
+  values := self.replace 2 (@panic "rhs must not execute")
   break 0
 `,
   },
@@ -103,7 +114,7 @@ io const answer: U32 = do:
     source: `
 io const answer: U32 = do:
   let values = #[#[1]]
-  values[2][@panic "inner index must not execute"] := 0
+  let _ = (values.at 2).at (@panic "inner index must not execute")
   break 0
 `,
   },

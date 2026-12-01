@@ -859,7 +859,7 @@ Deno.test("squid test reports decoded panic and bounds traps with source line/co
 
 test "out of bounds":
   let xs = #[10, 20, 30]
-  let _ = xs[5]
+  let _ = xs.at 5
 
 test expect_trap "expected panic" => @panic "expected"
 

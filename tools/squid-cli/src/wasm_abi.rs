@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 
 use std::fmt;
-use wtime_runtime::{Config, Engine, ErrorKind, External, Linker, Memory, Module, RunOutcome, Store, Value};
+use std::sync::{Arc, Mutex};
+use wtime_runtime::{
+    Config, Engine, ErrorKind, External, Func, Linker, Memory, Module, RunOutcome, Store, Value,
+};
 
 pub const TEST_REPORT_MAGIC: u32 = 0x4254_5354;
 pub const TEST_REPORT_VERSION: u32 = 1;
@@ -36,11 +39,13 @@ pub enum ArrayType {
 pub enum ValueType {
     Scalar(ScalarType),
     Array(ArrayType),
+    View(ArrayType),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParamType {
     Value(ValueType),
+    HostPair { meta: ValueType, view: ArrayType },
     Callback,
     Owner,
 }
@@ -86,6 +91,15 @@ impl fmt::Display for ValueType {
         match self {
             ValueType::Scalar(s) => write!(f, "{s}"),
             ValueType::Array(a) => write!(f, "{a}"),
+            ValueType::View(a) => match a {
+                ArrayType::U8 => f.write_str("&[U8]"),
+                ArrayType::U32 => f.write_str("&[U32]"),
+                ArrayType::I32 => f.write_str("&[I32]"),
+                ArrayType::U64 => f.write_str("&[U64]"),
+                ArrayType::I64 => f.write_str("&[I64]"),
+                ArrayType::F32 => f.write_str("&[F32]"),
+                ArrayType::F64 => f.write_str("&[F64]"),
+            },
         }
     }
 }
@@ -94,6 +108,9 @@ impl fmt::Display for ParamType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ParamType::Value(v) => write!(f, "{v}"),
+            ParamType::HostPair { meta, view } => {
+                write!(f, "({meta}, {})", ValueType::View(*view))
+            }
             ParamType::Callback => f.write_str("Callback"),
             ParamType::Owner => f.write_str("Owner"),
         }
@@ -393,7 +410,23 @@ fn array_from_tag(tag: u8) -> Option<ArrayType> {
     }
 }
 
+fn view_from_tag(tag: u8) -> Option<ArrayType> {
+    match tag {
+        24 => Some(ArrayType::U32),
+        25 => Some(ArrayType::F32),
+        26 => Some(ArrayType::U8),
+        27 => Some(ArrayType::I32),
+        28 => Some(ArrayType::U64),
+        29 => Some(ArrayType::I64),
+        30 => Some(ArrayType::F64),
+        _ => None,
+    }
+}
+
 fn value_from_tag(tag: u8) -> Result<ValueType, String> {
+    if let Some(v) = view_from_tag(tag) {
+        return Ok(ValueType::View(v));
+    }
     if let Some(a) = array_from_tag(tag) {
         return Ok(ValueType::Array(a));
     }
@@ -425,7 +458,14 @@ pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
     for _ in 0..fn_count {
         let name = reader.string()?;
         let param_tag = reader.byte()?;
-        let parameter = if (param_tag == 11 || (param_tag == 12 && has_owners)) && has_structured {
+        let parameter = if param_tag == 31 && version == 8 {
+            let meta = value_from_tag(reader.byte()?)?;
+            let view_val = value_from_tag(reader.byte()?)?;
+            let ValueType::View(view) = view_val else {
+                return Err(format!("host_pair view must be &[T], got {view_val}"));
+            };
+            ParamType::HostPair { meta, view }
+        } else if (param_tag == 11 || (param_tag == 12 && has_owners)) && has_structured {
             let _schema = reader.u32_leb()?;
             ParamType::Callback
         } else if param_tag == 4
@@ -687,7 +727,7 @@ pub fn parse_cli_value(ty: ValueType, raw: Option<&str>) -> Result<GuestValue, S
                     .map_err(|_| format!("invalid F64 argument `{s}`")),
             }
         }
-        ValueType::Array(arr) => {
+        ValueType::Array(arr) | ValueType::View(arr) => {
             let s = raw.ok_or_else(|| format!("missing argument of type {arr}"))?;
             // Support string convenience for Text (#[U32]) and byte strings (#[U8]).
             if matches!(arr, ArrayType::U32) && s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
@@ -813,11 +853,52 @@ impl WtimeGuest {
         };
 
         let mut store = Store::new(&self.engine);
-        let instance = Linker::new(&self.engine)
+        let par_run_fn: Arc<Mutex<Option<Func>>> = Arc::new(Mutex::new(None));
+        let mut linker = Linker::new(&self.engine);
+        let par_ty = self
+            .module
+            .function_imports()
+            .into_iter()
+            .find(|(m, n, _, _)| *m == "squid:par" && *n == "dispatch")
+            .map(|(_, _, _, fty)| fty.clone());
+        let needs_par = par_ty.is_some();
+        if let Some(par_fty) = par_ty {
+            let fn_ref = Arc::clone(&par_run_fn);
+            let par_fn = store
+                .create_host_func_with_caller(par_fty, move |caller, args| {
+                    let desc_ptr = match args.first() {
+                        Some(Value::I32(p)) => *p,
+                        _ => return Ok(vec![Value::I32(1)]),
+                    };
+                    let helper = fn_ref.lock().ok().and_then(|g| *g);
+                    let Some(run_fn) = helper else {
+                        return Ok(vec![Value::I32(1)]);
+                    };
+                    match caller.invoke(run_fn, &[Value::I32(desc_ptr)])? {
+                        RunOutcome::Returned(vals) => Ok(vals),
+                        _ => Ok(vec![Value::I32(1)]),
+                    }
+                })
+                .map_err(|e| GuestError::Runtime(format!("par dispatch setup failed: {e}")))?;
+            linker
+                .define("squid:par", "dispatch", External::Func(par_fn))
+                .map_err(|e| GuestError::Runtime(format!("par dispatch link failed: {e}")))?;
+        }
+        let instance = linker
             .instantiate(&mut store, &self.module)
             .map_err(|e| GuestError::Runtime(format!("instantiation failed: {e}")))?;
 
         let memory = match instance.export(&store, "squid:memory") {
+            Ok(External::Memory(m)) => Some(m),
+            _ => None,
+        };
+        if needs_par
+            && let Ok(External::Func(f)) = instance.export(&store, "squid:par_run")
+            && let Ok(mut guard) = par_run_fn.lock()
+        {
+            *guard = Some(f);
+        }
+        let host_ro = match instance.export(&store, "squid:host_ro") {
             Ok(External::Memory(m)) => Some(m),
             _ => None,
         };
@@ -842,7 +923,12 @@ impl WtimeGuest {
             let _ = store.write_memory(mem, TRAP_SITE_OFFSET, &[0, 0, 0, 0]);
         }
 
-        let wasm_arg = marshal_arg(&mut store, memory, allocate, arg)?;
+        let wasm_arg = match func_abi.parameter {
+            ParamType::Value(ValueType::View(_)) => {
+                marshal_host_ro_view(&self.engine, &mut store, host_ro, arg)?
+            }
+            _ => marshal_arg(&mut store, memory, allocate, arg)?,
+        };
         let External::Func(target_fn) = instance
             .export(&store, export_name)
             .map_err(|e| GuestError::Runtime(format!("missing Wasm export `{export_name}`: {e}")))?
@@ -923,6 +1009,101 @@ fn enrich_trap(
         }
     }
     (raw_msg.to_string(), None)
+}
+
+fn encode_guest_array_bytes(arg: &GuestValue) -> Result<(usize, Vec<u8>), GuestError> {
+    match arg {
+        GuestValue::ArrayU8(xs) => Ok((xs.len(), xs.clone())),
+        GuestValue::ArrayU32(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 4);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
+        GuestValue::ArrayI32(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 4);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
+        GuestValue::ArrayU64(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 8);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
+        GuestValue::ArrayI64(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 8);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
+        GuestValue::ArrayF32(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 4);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_bits().to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
+        GuestValue::ArrayF64(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 8);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_bits().to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
+        _ => Err(GuestError::Runtime("expected array/view value for host_ro view".to_string())),
+    }
+}
+
+fn marshal_host_ro_view(
+    engine: &Engine,
+    store: &mut Store,
+    host_ro: Option<Memory>,
+    arg: &GuestValue,
+) -> Result<Value, GuestError> {
+    let mem = host_ro
+        .ok_or_else(|| GuestError::Runtime("module missing squid:host_ro memory".to_string()))?;
+    let (elem_count, bytes) = encode_guest_array_bytes(arg)?;
+    if !bytes.is_empty() {
+        let pages_needed = ((bytes.len() + 65535) / 65536) as i32;
+        // Minimal 47-byte Wasm helper to grow an imported min=0 max=65535 memory.
+        const GROW_HELPER: &[u8] = &[
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+            0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+            0x02, 0x0b, 0x01, 0x01, b'm', 0x01, b'm', 0x02, 0x01, 0x00, 0xff, 0xff, 0x03,
+            0x03, 0x02, 0x01, 0x00,
+            0x07, 0x05, 0x01, 0x01, b'g', 0x00, 0x00,
+            0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x40, 0x00, 0x0b,
+        ];
+        let helper_mod = engine
+            .compile(GROW_HELPER)
+            .map_err(|e| GuestError::Runtime(format!("host_ro grow helper compile failed: {e}")))?;
+        let mut linker = Linker::new(engine);
+        linker
+            .define("m", "m", External::Memory(mem))
+            .map_err(|e| GuestError::Runtime(format!("host_ro link failed: {e}")))?;
+        let helper_inst = linker
+            .instantiate(store, &helper_mod)
+            .map_err(|e| GuestError::Runtime(format!("host_ro grow helper instantiate failed: {e}")))?;
+        let External::Func(grow_fn) = helper_inst
+            .export(store, "g")
+            .map_err(|e| GuestError::Runtime(format!("host_ro grow export missing: {e}")))?
+        else {
+            return Err(GuestError::Runtime("host_ro grow export not a function".to_string()));
+        };
+        let _ = store
+            .invoke(grow_fn, &[Value::I32(pages_needed)])
+            .map_err(|e| GuestError::Runtime(format!("host_ro grow failed: {e}")))?;
+        store
+            .write_memory(mem, 0, &bytes)
+            .map_err(|e| GuestError::Runtime(format!("failed to write squid:host_ro: {e}")))?;
+    }
+    Ok(Value::I32(elem_count as i32))
 }
 
 fn marshal_arg(
@@ -1048,7 +1229,7 @@ fn unmarshal_result(
 ) -> Result<GuestValue, GuestError> {
     match ty {
         ValueType::Scalar(s) => unmarshal_scalar(s, raw),
-        ValueType::Array(arr) => {
+        ValueType::Array(arr) | ValueType::View(arr) => {
             let Value::I32(ptr_i32) = raw else {
                 return Err(GuestError::Runtime(format!(
                     "expected i32 pointer for {arr}, got {raw:?}"

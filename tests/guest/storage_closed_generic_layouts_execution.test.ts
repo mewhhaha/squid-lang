@@ -6,7 +6,7 @@ const source = `type Box a is data = $Box {value: a}
 type Pair [a, b] is data = $Pair (a, b)
 type Envelope a is data = $Envelope {box: Maybe (Box a), pair: Maybe (Pair [U32, a])}
 const Box.item = func ($Box {value}) => return value
-const read = func (pool: Array (Envelope a)) => return pool[0]
+const read = func (pool: Array (Envelope a)) => return pool.at 0
 const unbox = func fallback -> maybe => return case maybe of
   $Some box => box.item
   $Nothing => fallback

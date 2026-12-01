@@ -138,7 +138,8 @@ func sum_borrowed (xs: #[U32]): U32 =>
 func dot_linked (a: #[n; U32]) -> (b: #[n; U32]): U32 =>
   let acc = 0
   for i in 0..a.length:
-    acc := self + a[i] * b[i]
+    let p = @storage.index a i
+    acc := self + a[p] * b[p]
   return acc
 
 func sum_pair (p: Pair n): U32 => dot_linked p.xs p.ys
@@ -147,8 +148,8 @@ func read_world_score (w: World): U32 => w.tick + sum_borrowed w.scores
 
 func build_and_read (): U32 =>
   let buf: #[U32] = #[]
-  @storage.push buf 10
-  @storage.push buf 20
+  buf := @storage.push self 10
+  buf := @storage.push self 20
   let s1 = sum_borrowed buf
   let fixed: #[U32] = buf
   let s2 = sum_borrowed fixed
@@ -161,23 +162,24 @@ func build_resize_and_freeze (): U32 =>
   // shared is freely aliasable!
   let a = shared
   let b = shared
-  let s = sum_borrowed a + b[0] + b[1]
+  let s = sum_borrowed a + b.at 0 + b.at 1
   // copy unfreezes into a fresh linear array we can mutate in place!
   let fresh: #[U32] = copy shared
-  fresh[0] := 100
-  return popped + s + fresh[0] + shared[0]
+  if fresh.length > 0:
+    fresh[0] := 100
+  return popped + s + fresh.at 0 + shared.at 0
 
 func freeze_and_copy_world (): U32 =>
   let w = $World { tick: 3, scores: #[1, 2, 3] }
   let sw: *World = freeze w
   // Auto-lifting field reads through *World, and passing *World to borrowed World
   let a = read_world_score sw
-  let b = sw.tick + sw.scores[2]
+  let b = sw.tick + sw.scores.at 2
   // Deep copy *World -> fresh linear World that can be mutated without touching *World!
   let w2: World = copy sw
-  w2.scores[0] := 50
+  w2.scores := self.replace 0 50
   w2.tick := 9
-  return a + b + w2.scores[0] + sw.scores[0] + w2.tick
+  return a + b + w2.scores.at 0 + sw.scores.at 0 + w2.tick
 
 func linked_lengths (): U32 =>
   let a: #[3; U32] = #[1, 2, 3]
@@ -208,7 +210,7 @@ Deno.test("vNext rejections: suite fallthrough, frozen mutation, spent after fre
     `
 io bad (x: U32): U32 =>
   let y = x + 1
-  y
+  let _ = y
 `,
     "function_return_required",
   );

@@ -442,7 +442,7 @@ Deno.test("diagnostics: quick-fix replay compiles cleanly across all supported p
         name: "aliased_nested_param.sq",
         cmd: "build",
         source:
-          "func f (xs: #[(U32, U32)]): #[(U32, U32)] =>\n  xs[0] := (1, 2)\n  return xs\nio main (): U32 =>\n  let out = f #[(0, 0)]\n  let (a, b) = out[0]\n  return a + b\n",
+          "func f (xs: #[(U32, U32)]): #[(U32, U32)] =>\n  if xs.length > 0:\n    xs[0] := (1, 2)\n  return xs\nio main (): U32 =>\n  let out = f #[(0, 0)]\n  let (a, b) = out.at 0\n  return a + b\n",
         expectedSnippet:
           /func f \(xs: own #\[\(U32, U32\)\]\): #\[\(U32, U32\)\]/,
       },

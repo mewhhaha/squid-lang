@@ -64,7 +64,7 @@ private func copy_tokens tokens: #[Text] =>
   let result: #[Text] = #[]
   for token in tokens:
     let owned = @array.generate (View.length token) (View.at token)
-    @storage.push result owned
+    result := @storage.push self owned
   return result
 
 private func collection_checks (): Unit ! { test.Test } =>

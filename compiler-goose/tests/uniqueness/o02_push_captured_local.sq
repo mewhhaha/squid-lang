@@ -3,6 +3,6 @@ func run_cb (f: U32 -> U32): U32 => return f 0
 io run (): U32 =>
   let rows: #[U32] = #[1]
   let _ = run_cb (func _ =>
-    @storage.push rows 2
+    rows := @storage.push self 2
     return @storage.length rows)
   return @storage.length rows

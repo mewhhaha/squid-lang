@@ -1,6 +1,6 @@
 const values: Array U32 = #[41, 5, 6]
-io read (index: U32): U32 => return values[index]
-io doubled (input: Array U32): Array U32 => return @array.generate input.length (func i => return input[i] * 2)
+io read (index: U32): U32 => return if index < values.length then values[index] else @panic "index out of bounds"
+io doubled (input: Array U32): Array U32 => return @array.generate input.length (func i => return if i < input.length then input[i] * 2 else 0)
 io scaled (input: Array F32): F32 => return do:
   let total = 0.0
   for v in input:

@@ -6,6 +6,8 @@ const arena_revision = 0
 io revision (): U32 => arena_revision
 
 func append_byte (image: own Array U32) -> (size: U32) -> (value: U32): (Array U32, U32) =>
+  if size >= image.length:
+    @panic "mandelbrot image buffer overflow"
   image[size] := value
   return (image, size + 1)
 
@@ -14,6 +16,8 @@ func append_dimension (image: own Array U32) -> (size: U32) -> (value: U32): (Ar
   let length = 0
   let remaining = value
   for ever:
+    if length >= digits.length:
+      @panic "dimension digits overflow"
     digits[length] := 48 + remaining % 10
     length := self + 1
     remaining := self / 10
@@ -24,7 +28,7 @@ func append_dimension (image: own Array U32) -> (size: U32) -> (value: U32): (Ar
     if length == 0:
       break
     length := self - 1
-    let (next_image, next_size) = append_byte state.image state.result_size digits[length]
+    let (next_image, next_size) = append_byte state.image state.result_size (digits.at length)
     state := { image: next_image, result_size: next_size }
   return (state.image, state.result_size)
 
@@ -76,6 +80,8 @@ func run (image: own Array U32) -> (size: U32) -> (w: U32) -> (h: U32): (Array U
 
 io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
+  if inputs.length < 4:
+    @panic "missing benchmark inputs"
   let w = inputs[0]
   let h = inputs[1]
   let iterations = inputs[2]
@@ -95,6 +101,10 @@ io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
     state := { image: next_image, result_size: next_size }
   use finished <- host #[2]
   let checksum = 5381
-  for index in 0 .. state.result_size:
-    checksum := (self << 5) + self + state.image[index]
+  let image = state.image
+  let result_size = state.result_size
+  if result_size > image.length:
+    @panic "mandelbrot result size out of bounds"
+  for index in 0 .. result_size:
+    checksum := (self << 5) + self + image[index]
   return checksum

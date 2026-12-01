@@ -10,6 +10,7 @@ namespace squid_direct;
 import std;
 import phase_profile;
 import check.core;
+import check.storage_types;
 import check.types;
 import check.diagnostic_code;
 import check.wire_schema;
@@ -157,6 +158,26 @@ fn emitTrapMetadata(module: squid_direct_writer::Module&, state: const squid_dir
     }
     module.setCustom("squid:traps", section[..]);
 }
+fn emitColdMetadata(g: Generator&) {
+    var funcs: u32[>..<] = [];
+    for inst in g.s.instances {
+        if inst.key.kind != squid_direct_emit::InstanceKind.named { continue; }
+        if !g.hasUnit(inst.key.unit) { continue; }
+        let unit .= g.units[inst.key.unit - 1];
+        if inst.key.id >= unit.bindings.len { continue; }
+        if unit.binding(inst.key.id).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold {
+            funcs.push(inst.function);
+        }
+    }
+    if funcs.len == 0 { return; }
+    var section: u8[>..<] = [];
+    section.push(1);
+    squid_direct_writer::uleb(section, funcs.len as! u64);
+    for fn_idx in funcs {
+        squid_direct_writer::uleb(section, fn_idx as! u64);
+    }
+    g.module.setCustom("squid:cold", section[..]);
+}
 fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&) -> Error {
     if !g.hasUnit(entry) { return squid_direct_types::Error.unsupported; }
     g.s.rt_flags_known = true;
@@ -171,14 +192,37 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     var constants: u8[>..<] = [];
     var inits: u32[>..<] = [];
     var count: u32 = 0;
-    // Host callback imports precede every defined function.
+    // Host callback imports precede every defined function. Also detect
+    // read-only host view exports and parallel dispatch imports before emission begins.
+    var has_parallel_spark = false;
+    for unit in g.units {
+        for sp in unit.sparks {
+            if sp.is_parallel { has_parallel_spark = true; break; }
+        }
+        if has_parallel_spark { break; }
+    }
+    if has_parallel_spark {
+        let par_sig = g.module.signature([squid_direct_writer::VT_i32], [squid_direct_writer::VT_i32]);
+        g.s.par_dispatch_import = g.module.importFunction("squid:par", "dispatch", par_sig);
+    }
     for at in 0..m.bodies.len {
         if !isEmittedBody(m.bodies[at]) { continue; }
         let parameter, has_parameter, error = exportedParameter(g, m, m.bodies[at]);
         if error != squid_direct_types::Error.none { return error; }
         if !has_parameter { continue; }
         let first, second, is_callback = squid_direct_function::callbackAbi(g, parameter);
-        if is_callback { let import_id = squid_direct_function::hostImport(g, first, second); }
+        if is_callback {
+            let import_id = squid_direct_function::hostImport(g, first, second);
+            if squid_direct_function::isView(second) {
+                squid_direct_function::ensureHostRoExport(g);
+            }
+        } else {
+            let _, _, is_pair = squid_direct_function::hostPairAbi(g, parameter);
+            let pkind, pok = squid_direct_function::abiKind(g, parameter);
+            if is_pair || (pok && squid_direct_function::isView(pkind)) {
+                squid_direct_function::ensureHostRoExport(g);
+            }
+        }
     }
     // A staged packet must be private until export return. Callback imports
     // could expose or relocate the input bank, and state/fork can outlive it.
@@ -261,6 +305,12 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     g.module.custom("squid:abi", abi[..]);
     if squid_direct_writer::testModeEnabled() { emitTestMetadata(g.module, m); }
     emitTrapMetadata(g.module, g.s);
+    emitColdMetadata(g);
+    if g.s.par_dispatch_import != 0xffffffff && g.module.table.len != 0 && !g.s.exported_par_table {
+        g.s.exported_par_table = true;
+        let par_run = squid_direct_function::emitParRunHelper(g);
+        g.module.exportItem("squid:par_run", squid_direct_writer::EXPORT_function, par_run);
+    }
     if g.s.traps.len != 0 && !g.s.exported_storage && g.module.has_memory {
         g.module.exportItem("squid:memory", squid_direct_writer::EXPORT_memory, 0);
     }
@@ -293,6 +343,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
             }
         }
     }
+    g.module.memory64 = squid_direct_writer::memory64Enabled();
     let r_asm = squid_phase_profile::region("direct.assemble", entry, 0, 0);
     squid_direct_writer::assemble(g.module, bytes);
     r_asm.exitWithItems(g.module.functions.len, bytes.len);
@@ -302,6 +353,9 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
 // The parameter type of an exported function, or of an exported constant
 // whose value is a function; absent for an exported scalar constant.
 fn exportedParameter(g: Generator&, m: const Module&, body: const Body&) -> Ty, bool, Error {
+    if squid_check_storage_types::hasIndexProof(m.types, m.binding(body.binding).ty) {
+        return 0, false, g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "Index proofs cannot cross the host ABI");
+    }
     let has_unhandled, eff_name = unhandledEffect(g, m, m.binding(body.binding).ty);
     if has_unhandled {
         g.failOpenCode(m, body.root, squid_check_diagnostic_code::Code.entry_type);

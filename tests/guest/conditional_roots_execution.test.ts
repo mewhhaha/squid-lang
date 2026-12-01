@@ -7,27 +7,29 @@ const choose = func (values: own Array U32) -> (branch: U32) => return do:
   if branch == 0:
     break values
   if branch == 1:
-    if values[0] == 41:
-      break values
-    break @array.set values 0 77
+    if values.length > 0:
+      if values[0] == 41:
+        break values
+      break @array.set values 0 77
+    break values
   break @array.fill 64 branch
 io const run = func (branch: U32) => return do:
   let values = @array.fill 64 41
   let selected = choose values branch
   for index in 0..200:
     let discarded = @array.fill 8192 index
-    if discarded[8191] != index:
+    if discarded.at 8191 != index:
       @panic "pressure"
   break selected
 io const suspend = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
   let selected = choose (@array.fill 64 41) 1
   use reply <- host selected
-  break #[selected[0], reply[0]]
+  break #[selected.at 0, reply.at 0]
 io const trap = func (branch: U32) => return do:
   let selected = choose (@array.fill 64 41) branch
-  if selected[0] == 41:
+  if selected.at 0 == 41:
     @panic "selected trap"
-  break selected[0]
+  break selected.at 0
 `;
 
 Deno.test("conditional borrowed returns survive nested exits pressure suspension and exceptional cleanup", async () => {

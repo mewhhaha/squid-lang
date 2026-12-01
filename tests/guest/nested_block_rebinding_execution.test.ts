@@ -198,8 +198,9 @@ io const owned = func (n: U32) : U32 => return do:
       if values.length > 20:
         total := values[1]
       else:
-        values[0] := self + 77
-  break values.length + values[0] + total
+        if values.length > 0:
+          values[0] := self + 77
+  break values.length + values.at 0 + total
 io const escaping = func (n: U32) : Array U32 => return do:
   let beat = if n % 2 == 0 then $Up else $Down
   let values = @array.generate 4 (func index => return index)

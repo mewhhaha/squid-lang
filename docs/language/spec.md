@@ -551,6 +551,17 @@ Range       = Expression ".." Expression
   generator. Its body cannot mutate any storage reachable from outer captures,
   the generator source, or module globals. Eligible scalar kernels vectorize to
   4-wide Wasm SIMD (`v128`).
+- `par_spark #[body | pat <- source]` and
+  `par_reduce init combine #[body | pat <- source]` are deterministic shared-memory
+  parallel comprehensions. They require pure (`! {}`) bodies (and pure
+  `init_ty -> init_ty -> init_ty ! {}` combiners for `par_reduce`), and reject
+  capturing any mutable owner (`parallel_mutable_capture`): only frozen handles
+  (`*T`), borrowed views (`&[T]`), and scalars may be captured. Native AOT hosts
+  execute fixed deterministic chunks in parallel (`squid:par.dispatch` /
+  `squid:par_run`) and combine `par_reduce` partial results in fixed chunk order
+  for bit-exact reproducibility independent of thread count.
+- Declaration attributes `@[inline]` and `@[cold]` guide direct-backend inlining
+  and emit the `squid:cold` custom section for AOT cold-path placement.
 - `_` in expression position is a typed hole (compile error reporting expected
   type and locals in scope).
 
@@ -580,19 +591,27 @@ let reach = robots
   .map (func r => r.home.length)
 ```
 
-### 8.5 Conditionals, `case`, and `fork`
+### 8.5 Conditionals, `case`, `fork`, and `region`
 
 ```
-IfExpr   = "if" Expression "then" Expression "else" Expression
-CaseExpr = "case" Expression,+ "of" NEWLINE INDENT Arm+ DEDENT
-Arm      = PatternRow ("|" PatternRow)* ("if" Expression)? "=>" (Expression | Suite)
-ForkExpr = "fork" LowerName,+ ":" Suite
+IfExpr     = "if" Expression "then" Expression "else" Expression
+CaseExpr   = "case" Expression,+ "of" NEWLINE INDENT Arm+ DEDENT
+Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>" (Expression | Suite)
+ForkExpr   = "fork" LowerName,+ ":" Suite
+RegionExpr = "region" ":" Suite
 ```
 
 - `case` must be exhaustive; guards do not contribute to coverage. Value `case`
   arms must be expressions of the same type; statement `case` arms may be suites.
 - `fork x:` creates an inner lexical shadow of one or more linear locals at
   `O(edits)` cost (Section 9.4).
+- `region:` (contextual keyword; `region` remains a valid identifier/field name
+  outside `region:`) opens a deterministic scratch arena scope. All local scratch
+  allocations rewind in `O(1)` when `region:` exits; returning an owned plain
+  array promotes/detaches it while still reclaiming all scratch. Returning
+  borrowed views (`&[T]`), references (`&T`), links (`^T`), closures, records
+  containing borrows, or frozen handles (`*T`) out of `region:` is rejected
+  statically (`result_not_owned`).
 
 ---
 

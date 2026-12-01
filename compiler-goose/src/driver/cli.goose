@@ -2,6 +2,8 @@
 namespace squid_cli;
 import .cli_diagnostics;
 import .cli_project;
+import .index_proofs;
+import direct.proven;
 import config_state;
 import inference_limits;
 import execution_policy;
@@ -28,6 +30,7 @@ type Error=squid_error::Error;
 type Text=squid_support::Option<const u8[:]>;
 type Policy=squid_execution_policy::Policy;
 type Options=squid_reuse_project::Options;
+var require_index_proofs = true;
 enum Command {lex,parse,check_exports,check,build,dependencies,parse_project,check_project,build_project,doc_project}
 let usage:const u8[:]="Usage: squidc lex|parse|check SOURCE [SOURCE...]\n       squidc check-exports [--include-private] SOURCE [SOURCE...]\n       squidc build ENTRY OUTPUT.wasm [--dependencies FILE] [--profile] [project options]\n       squidc dependencies ENTRY OUTPUT.sqdep [project options]\n       squidc parse-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc check-project ENTRY [--check-only] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc doc-project ENTRY [--include-private] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc build-project ENTRY OUTPUT.wasm [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none] [--profile]\n       squidc serve-project (owned project-build byte protocol)\n       squidc check|build also accepts explicit --prelude PATH|none (default: none).\n       Project options accept --input-mode project|source (default: project).\n       --check-only (check, check-project) stops after semantic checking and skips ownership/uniqueness lowering.\n       --include-private (check-exports, doc-project) includes private declarations in the output.\n       --profile (build, build-project) adds phase clocks to the stats record.\n       --test (build, build-project, serve-project) exports test declarations and their metadata.\n       --relaxed-simd (build, build-project, serve-project) enables Wasm 3.0 relaxed SIMD (FMA, min/max, trunc).\n       --tail-calls (build, build-project, serve-project) enables Wasm 3.0 return_call for non-self tail calls.\n       --wasm3 (build, build-project, serve-project) enables both --relaxed-simd and --tail-calls.\n       --stack-mb 1..1024 (build, build-project, serve-project) sets stack memory budget in MiB (default: 128).\n       --heap-mb 1..1024 (build, build-project, serve-project) sets heap memory budget in MiB (default: 128).\n       --transport-mb 1..1024 (build, build-project, serve-project) sets host transport budget in MiB (default: 2).\n       --inference-budget STEPS sets a process-local inference limit (default: 1000000).\n       --frontend-workers 1..16 (build, build-project, serve-project) opts into independent module checks.\n       --semantic-workers 1..16 (build, build-project, serve-project) lowers modules on workers.\n\nSquid compiler written in Goose. JSON-lines diagnostics and stage metrics\nare written to stdout. Parse coverage and executable coverage are distinct.\n\n";
 type Argument=const u8[:];
@@ -147,6 +150,13 @@ fn processSingle(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
  let lower_start=now();var lowered,error=squid_check_core_builder::lower(tree,names,checked);if error!=squid_error::Error.none {checked.deinit();tree.deinit();names.deinit();return false,error;}
  lowered.value.unit=1;stats.lower_us=elapsed(lower_start);stats.core_nodes=lowered.value.nodes.len-1;stats.body_lowerings=lowered.value.body_lowerings;
  if lowered.value.diagnostics.len!=0 {let error=lowerDiagnostics(writer,filename,lowered.value);lowered.deinit();checked.deinit();tree.deinit();names.deinit();return false,error;}
+ if require_index_proofs {
+  squid_direct_proven::reset();
+  let single_units:squid_check_core::Module[1]=[lowered.value];
+  let failure,perr=squid_index_proofs::check(single_units[..],lowered.value);
+  if perr!=squid_error::Error.none {lowered.deinit();checked.deinit();tree.deinit();names.deinit();return false,perr;}
+  if failure.node!=0 {let source=lowered.value.span(failure.node);let code=if failure.impossible {"array_bounds"} else {"index_proof_required"};let message=if failure.impossible {"Index is outside the collection's bounds"} else {"Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor."};let derr=diagnostic(writer,filename,commandName(command),code,source.start,source.end,message);lowered.deinit();checked.deinit();tree.deinit();names.deinit();return false,derr;}
+ }
  if command==Command.check {lowered.deinit();checked.deinit();tree.deinit();names.deinit();return true,squid_error::Error.none;}
  checked.deinit();tree.deinit();names.deinit();source.clear();tokens.clear();comments.clear();diagnostics.clear();
  let emit_start=now();var wasm:u8[>..<]=[];var detail:u8[>..<]=[];let units:squid_check_core::Module[1]=[lowered.value];
@@ -174,11 +184,12 @@ fn run(args:const Argument[:])->bool,Error {
   return accepted,squid_error::Error.none;
  }
  if args[1]=="serve-project" {
-  var policy=Policy{..};var relaxed_simd=false;var tail_calls=false;var test_mode=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var at:i64=2;
+  var policy=Policy{..};var relaxed_simd=false;var tail_calls=false;var memory64=false;var test_mode=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var at:i64=2;
   while at<args.len {
    if args[at]=="--test" {test_mode=true;at+=1;continue;}
    if args[at]=="--relaxed-simd" {relaxed_simd=true;at+=1;continue;}
    if args[at]=="--tail-calls" {tail_calls=true;at+=1;continue;}
+   if args[at]=="--memory64" {memory64=true;at+=1;continue;}
    if args[at]=="--wasm3" {relaxed_simd=true;tail_calls=true;at+=1;continue;}
    if at+1>=args.len {return false,squid_error::Error.invalid_serve_arguments;}let value=args[at+1];
    if args[at]=="--semantic-workers" {let workers,valid=workerCount(value);if !valid {return false,squid_error::Error.invalid_serve_arguments;}policy.semantic_workers=workers;}
@@ -192,6 +203,7 @@ fn run(args:const Argument[:])->bool,Error {
   }
   if stack_mb+heap_mb+transport_mb>3584 {return false,squid_error::Error.invalid_serve_arguments;}
   squid_config_state::configureWasmFeatures(relaxed_simd,tail_calls);
+  squid_config_state::configureMemory64(memory64);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   let error=squid_reuse_zig_project_server::run(squid_io::Reader{0},stdout,squid_config_state::configured_identity,policy);return error==squid_error::Error.none,error;
@@ -203,16 +215,18 @@ fn run(args:const Argument[:])->bool,Error {
  if !project_command&&command!=Command.build {first_option=args.len;for arg,index in args[3..] {if starts(arg,"--") {first_option=index+3;break;}}}
  if project_command||first_option<args.len {
   if command==Command.lex {return false,squid_error::Error.none;}
-  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var test_mode=false;var check_only=false;var include_private=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
+  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var test_mode=false;var check_only=false;var include_private=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
   while at<args.len {
    let arg=args[at];
    // Boolean flags taking no value.
+   if arg=="--require-index-proofs" {if !isBuild(command)&&command!=Command.check&&command!=Command.check_project {return false,squid_error::Error.none;}require_index_proofs=true;at+=1;continue;}
    if arg=="--check-only" {if command!=Command.check&&command!=Command.check_project {return false,squid_error::Error.none;}check_only=true;at+=1;continue;}
    if arg=="--include-private" {if command!=Command.doc_project {return false,squid_error::Error.none;}include_private=true;at+=1;continue;}
    if arg=="--profile" {if !isBuild(command) {return false,squid_error::Error.none;}profile=true;at+=1;continue;}
    if arg=="--test" {if !isBuild(command) {return false,squid_error::Error.none;}test_mode=true;at+=1;continue;}
    if arg=="--relaxed-simd" {if !isBuild(command) {return false,squid_error::Error.none;}relaxed_simd=true;at+=1;continue;}
    if arg=="--tail-calls" {if !isBuild(command) {return false,squid_error::Error.none;}tail_calls=true;at+=1;continue;}
+   if arg=="--memory64" {if !isBuild(command) {return false,squid_error::Error.none;}memory64=true;at+=1;continue;}
    if arg=="--wasm3" {if !isBuild(command) {return false,squid_error::Error.none;}relaxed_simd=true;tail_calls=true;at+=1;continue;}
    if at+1>=args.len {return false,squid_error::Error.none;}let value=args[at+1];at+=2;
    if arg=="--semantic-workers" {if !isBuild(command) {return false,squid_error::Error.none;}let workers,valid=workerCount(value);if !valid {return false,squid_error::Error.none;}policy.semantic_workers=workers;semantic_workers=true;}
@@ -230,10 +244,11 @@ fn run(args:const Argument[:])->bool,Error {
   }
   if stack_mb+heap_mb+transport_mb>3584 {return false,squid_error::Error.none;}
   squid_config_state::configureWasmFeatures(relaxed_simd,tail_calls);
+  squid_config_state::configureMemory64(memory64);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   options.aliases=aliases[..];
-  if command==Command.dependencies||dependency_path.present {if profile||semantic_workers||relaxed_simd||tail_calls||custom_budgets {return false,squid_error::Error.none;}var out=stdout;return squid_reuse_dependency_cli::process(out,command==Command.dependencies,args[2],args[3],dependency_path,options,squid_config_state::configured_identity);}
+  if command==Command.dependencies||dependency_path.present {if profile||semantic_workers||relaxed_simd||tail_calls||memory64||custom_budgets {return false,squid_error::Error.none;}var out=stdout;return squid_reuse_dependency_cli::process(out,command==Command.dependencies,args[2],args[3],dependency_path,options,squid_config_state::configured_identity);}
   var selected=Command.build_project;if command==Command.parse||command==Command.parse_project {selected=Command.parse_project;}else if command==Command.check||command==Command.check_project {selected=Command.check_project;}else if command==Command.doc_project {selected=Command.doc_project;}
   var end=first_option;if selected==Command.build_project||project_command {end=3;}var success=true;
   for filename in args[2..end] {var output=squid_support::none<const u8[:]>();if selected==Command.build_project {output=squid_support::some<const u8[:]>(args[3]);}

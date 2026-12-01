@@ -3,7 +3,7 @@ import { instantiateGuest } from "../../host/guest.ts";
 import { compile } from "./test_compile.ts";
 
 const source = `type Source s { item } is trait = { first: s -> item }
-const Array.Source: Source #[a] { item: a } = { first: func values => return copy (@array.get values 0) }
+const Array.Source: Source #[a] { item: a } = { first: func values => return if @u32.lt 0 (@array.length values) then copy (@array.get values 0) else @panic "empty" }
 `;
 
 for (
@@ -53,7 +53,7 @@ Deno.test("nominal trait overlap and missing witnesses reject before execution",
     () =>
       compile(
         source +
-          `const Other.Source: Source #[a] { item: a } = { first: func values => return @array.get values 0 }
+          `const Other.Source: Source #[a] { item: a } = { first: func values => return if @u32.lt 0 (@array.length values) then @array.get values 0 else @panic "empty" }
 io const answer = func () => return 42
 `,
       ),
@@ -72,7 +72,7 @@ io const answer = func () => return 42
 Deno.test("nominal trait methods retain captures and curried argument order", async () => {
   const artifact = await compile(`const seed = 40
 type Source s { item } is trait = { at: s -> U32 -> item }
-const Array.Source: Source #[a] { item: a } = { at: func values => return func index => return @array.get values index }
+const Array.Source: Source #[a] { item: a } = { at: func values => return func index => return if @u32.lt index (@array.length values) then @array.get values index else @panic "oob" }
 io const answer = func (value: U32) => return Source.at #[seed, value] 1
 `);
   const guest = await instantiateGuest(artifact.bytes);
@@ -87,7 +87,7 @@ Deno.test("nominal trait prerequisite chains normalize nested arrays", async () 
   const artifact = await compile(
     `type Source s is trait = { first: s -> U32 }
 const U32.Source: Source U32 = { first: func value => return value }
-const Array.Source: Source #[a] where { Source a } = { first: func values => return Source.first (@array.get values 0) }
+const Array.Source: Source #[a] where { Source a } = { first: func values => return if @u32.lt 0 (@array.length values) then Source.first (@array.get values 0) else 0 }
 io const answer = func (value: U32) => return Source.first #[#[value]]
 `,
   );

@@ -397,7 +397,9 @@ function enrichTrapLocation(
       (trap.message.length > 0 &&
         (slice.includes(trap.message) || lineText.includes(trap.message))))) ||
     (trap.kind === "bounds" &&
-      (slice.includes("[") || lineText.includes("[")));
+      (slice.includes("[") || lineText.includes("[") ||
+        /\.(?:at|replace)\b|@(?:array|storage)\./.test(slice) ||
+        /\.(?:at|replace)\b|@(?:array|storage)\./.test(lineText)));
   if (!plausible) return trap;
   return { ...trap, filename, line, col };
 }

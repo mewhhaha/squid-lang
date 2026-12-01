@@ -16,9 +16,9 @@ io whitespace (value: U32): Bool => return text.is_whitespace value
 func encode_tokens tokens: Array U32 => do:
   let result: Array U32 = #[]
   for token in tokens:
-    @storage.push result token.length
+    result := @storage.push self token.length
     for ch in token:
-      @storage.push result ch
+      result := @storage.push self ch
   return result
 
 io words (source: Text): Array U32 => return
@@ -32,7 +32,7 @@ io numbers (source: Text): Array U32 => do:
   for token in text.split_whitespace source:
     let $Some value = text.parse_u32 token else:
       return #[]
-    @storage.push result value
+    result := @storage.push self value
   return result
 
 io independent (source: Text): Array U32 => do:
@@ -43,7 +43,7 @@ io independent (source: Text): Array U32 => do:
     return #[]
   let $Some (again, _) = cursor.next else:
     return #[]
-  return #[first[0], second[0], again[0]]
+  return #[first.at 0, second.at 0, again.at 0]
 `,
     (guest) => {
       const run = (entry: string, value: string): number[] =>

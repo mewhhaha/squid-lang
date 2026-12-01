@@ -113,7 +113,7 @@ io const run = func (frames: U32) : U32 => return do:
   let total = 0
   for frame in 0..frames:
     let items = #[$Scalar { a: index, b: 1.0 } | index <- array.generate 4000 identity]
-    total := self + items[3].a
+    total := self + (items.at 3).a
   break total
 io const memory = func () : Array U32 => return #[]
 `,
@@ -139,7 +139,7 @@ io const run = func (frames: U32) : U32 => return do:
   let total = 0
   for frame in 0..frames:
     let items = #[$Plain ($Scalar { a: index, b: 1.0 }) | index <- array.generate 4000 identity]
-    total := self + value items[3]
+    total := self + value (items.at 3)
   break total
 io const memory = func () : Array U32 => return #[]
 `,

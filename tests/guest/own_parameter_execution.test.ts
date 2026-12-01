@@ -9,16 +9,20 @@ const buildDir = new URL("../../build", import.meta.url).pathname;
 
 const declarations = `type World is data = $World { counts: Array U32, size: U32 }
 func damage (world: own World) -> (index: U32): World => return do:
-  world.counts[index] := world.counts[index] + 1
+  world.counts := do:
+    let counts = self
+    if index < counts.length:
+      counts[index] := counts[index] + 1
+    break counts
   break world
 func fill (rows: own Array U32) -> (n: U32): Array U32 => return do:
   for i in 0..rows.length:
     rows[i] := n
   break rows
-const first = func (rows: Array U32) => return rows[0]
+const first = func (rows: Array U32) => return rows.at 0
 func World.grow (world: own World) -> (amount: U32): World => return do:
   world.size := world.size + amount
-  world.counts[0] := world.size
+  world.counts := self.replace 0 world.size
   break world
 `;
 
@@ -27,40 +31,43 @@ Deno.test("an own parameter is updated in place and its result is the caller's t
 func early (rows: own Array U32) -> (n: U32): Array U32 => return do:
   if n == 0:
     return rows
-  rows[0] := n
+  if 0 < rows.length:
+    rows[0] := n
   break rows
 func forward (rows: own Array U32) -> (n: U32): Array U32 => return do:
-  rows[1] := n
+  if 1 < rows.length:
+    rows[1] := n
   break fill rows n
-func total (rows: own Array U32): U32 => return rows[0] + rows[1]
+func total (rows: own Array U32): U32 => return rows.at 0 + rows.at 1
 io rebound (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0, 0], size: 3 }
   world := damage world 1
   for i in 0..n:
     world := damage world 2
-  world.counts[0] := world.size
-  break world.counts[0] * 100 + world.counts[1] * 10 + world.counts[2]
+  world.counts := self.replace 0 world.size
+  break world.counts.at 0 * 100 + world.counts.at 1 * 10 + world.counts.at 2
 io fresh (n: U32) : U32 => return do:
   let rows = fill #[1, 2, 3] n
-  rows[0] := 1
-  break rows[0] + rows[1] + rows[2]
+  if 0 < rows.length:
+    rows[0] := 1
+  break rows.at 0 + rows.at 1 + rows.at 2
 io copied (n: U32) : U32 => return do:
   let rows = #[1, 2, 3]
   let after = fill rows.copy n
-  break rows[0] * 100 + after[0]
+  break rows[0] * 100 + after.at 0
 io read_first (n: U32) : U32 => return do:
   let rows = #[n, 2]
   let after = fill rows (first rows + 1)
-  break after[0] * 10 + after[1]
+  break after.at 0 * 10 + after.at 1
 io arms (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let result = 0
   if n == 0:
     let same = early rows n
-    result := same[0]
+    result := same.at 0
   else:
     let changed = forward rows n
-    result := changed[0] + changed[1]
+    result := changed.at 0 + changed.at 1
   break result
 io each_iteration (n: U32) : U32 => return do:
   let sum = 0
@@ -73,13 +80,13 @@ io dotted (n: U32) : U32 => return do:
   for i in 0..n:
     world := world.grow 2
   let grown = World.grow world 10
-  grown.counts[1] := 5
-  break grown.size * 100 + grown.counts[0] * 10 + grown.counts[1]
+  grown.counts := self.replace 1 5
+  break grown.size * 100 + grown.counts.at 0 * 10 + grown.counts.at 1
 io scalar (n: U32) : U32 => return do:
   let rows = #[n, 2]
   let read = rows[0]
   let after = fill rows 4
-  break read * 10 + after[1]
+  break read * 10 + after.at 1
 `, (guest) => {
     equal(guest.call("rebound", 4), 314);
     equal(guest.call("fresh", 5), 11);
@@ -107,7 +114,8 @@ Deno.test("a lambda and a function value take a parameter over, in a type that s
 func through (step: own Array U32 -> U32 -> Array U32) -> (n: U32): Array U32 => return do:
   let rows = #[n, 2]
   rows := step rows 5
-  rows[0] := self + 1
+  if 0 < rows.length:
+    rows[0] := self + 1
   break rows
 type Hooks is data = $Hooks { step: own World -> U32 -> World, scale: U32 }
 func each (hooks: Hooks) -> (world: own World): World => return do:
@@ -116,22 +124,28 @@ func each (hooks: Hooks) -> (world: own World): World => return do:
   break world
 io lambda (n: U32) : U32 => return do:
   let rows = through (func (rows: own Array U32) -> (k: U32) => return do:
-    rows[1] := k
+    if 1 < rows.length:
+      rows[1] := k
     break rows) n
-  break rows[0] * 10 + rows[1]
+  break rows.at 0 * 10 + rows.at 1
 io inferred (n: U32) : U32 => return do:
   let rows = through (func rows -> k => return do:
-    rows[1] := k + 1
+    if 1 < @array.length rows:
+      rows[1] := k + 1
     break rows) n
-  break rows[0] * 10 + rows[1]
+  break rows.at 0 * 10 + rows.at 1
 io named (n: U32) : U32 => return do:
   let rows = through fill n
-  break rows[0] * 10 + rows[1]
+  break rows.at 0 * 10 + rows.at 1
 io stored (n: U32) : U32 => return do:
   let hooks = $Hooks { step: damage, scale: n }
   let world = each hooks ($World { counts: #[0, 0, 0], size: 3 })
-  world.counts[0] := self + hooks.scale
-  break world.counts[0] * 100 + world.counts[1] * 10 + world.counts[2]
+  world.counts := do:
+    let counts = self
+    if 0 < counts.length:
+      counts[0] := self + hooks.scale
+    break counts
+  break world.counts.at 0 * 100 + world.counts.at 1 * 10 + world.counts.at 2
 `, (guest) => {
     equal(guest.call("lambda", 4), 55);
     equal(guest.call("inferred", 4), 56);
@@ -147,27 +161,28 @@ func twice step -> (own state) => return do:
   state := step own state 2
   break state
 func settle (own access) => return do:
-  access.counts[0] := access.size
+  access.counts := Array.replace self 0 access.size
   break access
 io named (n: U32) : U32 => return do:
   let rows = twice fill #[n, 9]
-  break rows[0] * 10 + rows[1]
+  break rows.at 0 * 10 + rows.at 1
 io lambda (n: U32) : U32 => return do:
   let rows = twice (func rows -> k => return do:
-    rows[1] := rows[1] + k
+    if 1 < @array.length rows:
+      rows[1] := rows[1] + k
     break rows) #[n, 2]
-  break rows[0] * 10 + rows[1]
+  break rows.at 0 * 10 + rows.at 1
 io untyped (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0], size: n }
   world := settle world
-  break world.counts[0]
+  break world.counts.at 0
 `, (guest) => {
     equal(guest.call("named", 4), 22);
     equal(guest.call("lambda", 4), 45);
     equal(guest.call("untyped", 7), 7);
   });
   const lent = `${declarations}
-func read (rows: Array U32) -> (k: U32): U32 => return rows[k]
+func read (rows: Array U32) -> (k: U32): U32 => return rows.at k
 io run (n: U32) : U32 => return do:
   let rows = #[n, 2]
   break read (own rows) 1
@@ -182,31 +197,32 @@ Deno.test("a field is given to an own parameter and put back", async () => {
   await compileAndRun(`${declarations}
 type Pair is data = $Pair { left: Array U32, right: Array U32 }
 func copied (from: Array U32) -> (rows: own Array U32): Array U32 => return do:
-  rows[0] := from[0]
+  if 0 < rows.length:
+    rows[0] := from.at 0
   break rows
 io put_back (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0], size: 2 }
   world.counts := fill world.counts n
   world := damage world 1
-  break world.counts[0] * 10 + world.counts[1]
+  break world.counts.at 0 * 10 + world.counts.at 1
 io later (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0], size: n }
   let filled = fill world.counts 3
   let size = world.size
   world.counts := filled
-  break world.counts[1] * 10 + size
+  break world.counts.at 1 * 10 + size
 io rounds (n: U32) : U32 => return do:
   let pair = $Pair { left: #[1, 1], right: #[5, 5] }
   for i in 0 .. n:
-    pair.left := fill pair.left (pair.right[0] + i)
+    pair.left := fill pair.left (pair.right.at 0 + i)
     pair.right := copied pair.left pair.right
-  break pair.left[1] * 100 + pair.right[0]
+  break pair.left.at 1 * 100 + pair.right.at 0
 io lent_beside (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0], size: 2 }
   let seen = #[n, 9]
   world.counts := copied seen world.counts
   seen[0] := 4
-  break world.counts[0] * 10 + seen[0]
+  break world.counts.at 0 * 10 + seen[0]
 `, (guest) => {
     equal(guest.call("put_back", 4), 45);
     equal(guest.call("later", 6), 36);
@@ -223,13 +239,13 @@ Deno.test("a view of one field is lent beside another given, and fields leave in
 type Frame is data = $Frame { rows: Array U32, out: Array U32, count: U32 }
 type Sides is data = $Sides { left: Array U32, right: Array U32 }
 func doubled (rows: &[U32]) -> (out: own Array U32): Array U32 => return do:
-  @storage.truncate out 0
+  out := @storage.truncate self 0
   for value in rows:
-    @storage.push out (value * 2)
+    out := @storage.push self (value * 2)
   break out
 func encode (frame: own Frame): Frame => return do:
   frame.out := doubled (&frame.rows[0..frame.rows.length]) frame.out
-  frame.rows[0] := frame.out[1]
+  frame.rows := self.replace 0 (frame.out.at 1)
   break frame
 func made (n: U32): Frame => return do:
   let rows: Array U32 = #[n, 3]
@@ -240,26 +256,32 @@ func parts (frame: own Frame) => return (frame.rows, frame.out)
 func swapped (sides: own Sides): Sides => return $Sides { left: sides.right, right: sides.left }
 io beside (n: U32) : U32 => return do:
   let frame = made n
-  break frame.rows[0] * 100 + frame.out[0]
+  break frame.rows.at 0 * 100 + frame.out.at 0
 io leaving (n: U32) : U32 => return do:
   let out = out_of (made n)
-  out[0] := out[0] + 1
-  break out[0] * 10 + out[1]
+  if 0 < out.length:
+    out[0] := out[0] + 1
+  break out.at 0 * 10 + out.at 1
 io apart (n: U32) : U32 => return do:
   let (rows, out) = parts (made n)
-  rows[1] := rows[1] + out[0]
-  break rows[0] * 100 + rows[1]
+  if 1 < rows.length:
+    rows[1] := rows[1] + out.at 0
+  break rows.at 0 * 100 + rows.at 1
 io swap (n: U32) : U32 => return do:
   let left: Array U32 = #[n]
   let right: Array U32 = #[9]
   let sides = swapped ($Sides { left, right })
-  sides.left[0] := sides.left[0] + 1
-  break sides.left[0] * 10 + sides.right[0]
+  sides.left := do:
+    let xs = self
+    if 0 < xs.length:
+      xs[0] := xs[0] + 1
+    break xs
+  break sides.left.at 0 * 10 + sides.right.at 0
 io after_view (n: U32) : U32 => return do:
   let rows: Array U32 = #[n, 3]
   let out: Array U32 = #[]
   let twice = doubled (&rows[0..2]) out
-  rows[0] := twice[1]
+  rows[0] := twice.at 1
   break rows[0] * 10 + rows[1]
 `, (guest) => {
     equal(guest.call("beside", 5), 610);
@@ -290,11 +312,15 @@ func either (world: own World) -> (flag: Bool): World => return if flag then dam
 io read_first (n: U32) : U32 => return do:
   let rows = #[n, 2]
   let after = fill rows (first rows + 1)
-  break after[0] * 10 + after[1]
+  break after.at 0 * 10 + after.at 1
 io arms (n: U32) : U32 => return do:
   let world = either (picked (stepped ($World { counts: #[0, 0], size: 2 }) n) n) (n == 2)
-  world.counts[0] := world.counts[0] + 5
-  break world.counts[0] * 10 + world.counts[1]
+  world.counts := do:
+    let counts = self
+    if 0 < counts.length:
+      counts[0] := counts[0] + 5
+    break counts
+  break world.counts.at 0 * 10 + world.counts.at 1
 `, (guest) => {
     equal(guest.call("read_first", 4), 55);
     equal(guest.call("arms", 0), 61);
@@ -312,21 +338,29 @@ Deno.test("a wide record handed round a loop is not copied onto the stack each r
   await compileAndRun(`type Wide = {f0: Array U32, f1: Array U32, f2: Array U32, f3: Array U32, f4: Array U32, f5: Array U32, f6: Array U32, f7: Array U32, f8: Array U32, f9: Array U32, f10: Array U32, f11: Array U32, f12: Array U32, f13: Array U32, f14: Array U32, f15: Array U32, f16: Array U32, f17: Array U32, f18: Array U32, f19: Array U32, f20: Array U32, f21: Array U32, f22: Array U32, f23: Array U32}
 func wide (): Wide => return {f0: #[0], f1: #[0], f2: #[0], f3: #[0], f4: #[0], f5: #[0], f6: #[0], f7: #[0], f8: #[0], f9: #[0], f10: #[0], f11: #[0], f12: #[0], f13: #[0], f14: #[0], f15: #[0], f16: #[0], f17: #[0], f18: #[0], f19: #[0], f20: #[0], f21: #[0], f22: #[0], f23: #[0]}
 func step (world: own Wide): Wide => return do:
-  world.f0[0] := world.f0[0] + 1
+  world.f0 := do:
+    let xs = self
+    if 0 < xs.length:
+      xs[0] := xs[0] + 1
+    break xs
   break world
 func counted (world: own Wide) => return do:
   world := step world
-  break (world.f0[0], world)
+  break (world.f0.at 0, world)
 io updated (n: U32) : U32 => return do:
   let world = wide ()
   for 0 .. n:
-    world.f1[0] := world.f1[0] + 2
-  break world.f1[0]
+    world.f1 := do:
+      let xs = self
+      if 0 < xs.length:
+        xs[0] := xs[0] + 2
+      break xs
+  break world.f1.at 0
 io handed (n: U32) : U32 => return do:
   let world = wide ()
   for 0 .. n:
     world := step world
-  break world.f0[0]
+  break world.f0.at 0
 io paired (n: U32) : U32 => return do:
   let world = wide ()
   let seen = 0
@@ -334,7 +368,7 @@ io paired (n: U32) : U32 => return do:
     let (count, next) = counted world
     world := next
     seen := count
-  break seen + world.f0[0]
+  break seen + world.f0.at 0
 `, (guest) => {
     equal(guest.call("updated", 300000), 600000);
     equal(guest.call("handed", 300000), 300000);
@@ -521,7 +555,11 @@ async function project(files: Record<string, string>): Promise<{ success: boolea
 
 const library = `type World is data = $World { counts: Array U32, size: U32 }
 func damage (world: own World) -> (index: U32): World => return do:
-  world.counts[index] := world.counts[index] + 1
+  world.counts := do:
+    let counts = self
+    if index < counts.length:
+      counts[index] := counts[index] + 1
+    break counts
   break world
 func World.grow (world: own World) -> (amount: U32): World => return do:
   world.size := world.size + amount
@@ -533,14 +571,14 @@ func World.grow (world: own World) -> (amount: U32): World => return do:
 // element type waits for the record. A list is still not indexed.
 const systems = `type Item is data = $Item { open: Bool, count: U32 }
 func bump (own access) => return do:
-  let item: Item = access.items[0]
-  item.count := item.count + access.log[0] + access.fixed[1]
-  access.items[0] := item
-  access.log[0] := item.count
-  @storage.push access.log 7
-  access.fixed[0] := access.log.length
+  let item: Item = Array.at access.items 0
+  item.count := item.count + Array.at access.log 0 + Array.at access.fixed 1
+  access.items := Array.replace self 0 item
+  access.log := Array.replace self 0 item.count
+  access.log := @storage.push self 7
+  access.fixed := Array.replace self 0 (@array.length access.log)
   break access
-func first r => return r.items[0]
+func first r => return Array.at r.items 0
 `;
 Deno.test("a field of a record that is not known yet is indexed and updated in place", async () => {
   const body = `io run (n: U32) : U32 => return do:
@@ -548,7 +586,7 @@ Deno.test("a field of a record that is not known yet is indexed and updated in p
   let items: Array Item = #[$Item { open: true, count: n }]
   let world = { items, log, fixed: #[0, 2] }
   world := bump world
-  break world.items[0].count * 100 + world.log[0] * 10 + world.fixed[0]
+  break (world.items.at 0).count * 100 + world.log.at 0 * 10 + world.fixed.at 0
 io fixed (n: U32) : U32 => return first { items: #[n, 2] }
 `;
   await compileAndRun(`${systems}${body}`, (guest) => {
@@ -581,8 +619,8 @@ io run (n: U32) : U32 => return do:
   for i in 0..n:
     world := damage world 1
     world := world.grow 1
-  world.counts[0] := 7
-  break world.size * 100 + world.counts[0] * 10 + world.counts[1]
+  world.counts := self.replace 0 7
+  break world.size * 100 + world.counts.at 0 * 10 + world.counts.at 1
 `,
     worlds: library,
   });
@@ -617,7 +655,7 @@ Deno.test("another module's own function is a value that takes its argument over
 io run (n: U32) : U32 => return do:
   let step = damage
   let next = step ($World { counts: #[0, 0], size: 2 }) 1
-  break next.counts[1]
+  break next.counts.at 1
 `,
     worlds: library,
   });

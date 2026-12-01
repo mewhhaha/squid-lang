@@ -361,10 +361,13 @@ struct LoopInfo {
 }
 struct SparkInfo {
     is_range: bool = false,
+    is_parallel: bool = false,
     source: Id = 0,
     end: Id = 0,
     pattern: PatternId = 0,
     body: Id = 0,
+    init: Id = 0,
+    combine: Id = 0,
     captures: List = List {..}
 }
 struct KernelDecl {
@@ -390,7 +393,7 @@ struct ProcessDecl {
     reply_type: squid_check_types::Id = 0,
     span: Span = Span { start: 0, end: 0, .. }
 }
-enum Code { unchecked, unsupported, unresolved_binding, invalid_call, complexity, aliased_update, spent_value, own_argument, own_function_value, result_not_owned, lent_result_value, kept_value }
+enum Code { unchecked, unsupported, unresolved_binding, invalid_call, complexity, aliased_update, spent_value, own_argument, own_function_value, result_not_owned, lent_result_value, kept_value, parallel_mutable_capture }
 struct Diagnostic {
     code: Code,
     span: Span
@@ -500,6 +503,7 @@ fn message(self_: Diagnostic) -> const u8[:] {
         lent_result_value => { return "This function may return what it was lent or still holds, which here holds an array, so it cannot be used as a value or partly applied: give it all its arguments in one call, or pass a function that copies the result"; },
         kept_value => { return "What is stored here is kept by something this function does not own, so it must be a value nothing else holds: store values.copy of it, or take the parameter it comes from with `own`"; },
         own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
+        parallel_mutable_capture => { return "A parallel spark or par_reduce can only capture frozen (*T), borrowed view (&[T]), or scalar values, not mutable owners"; },
     }
 }
 fn node(self_: const EffectRows&, id: squid_check_effects::Id) -> squid_check_effects::Row {
@@ -991,6 +995,7 @@ fn codeCode(value: Code) -> u32 {
         result_not_owned => { return 9; },
         lent_result_value => { return 10; },
         kept_value => { return 11; },
+        parallel_mutable_capture => { return 12; },
     }
 }
 fn codeFromCode(code: u32) -> Code, squid_error::Error {
@@ -1007,6 +1012,7 @@ fn codeFromCode(code: u32) -> Code, squid_error::Error {
         9 => { return Code.result_not_owned, squid_error::Error.none; },
         10 => { return Code.lent_result_value, squid_error::Error.none; },
         11 => { return Code.kept_value, squid_error::Error.none; },
+        12 => { return Code.parallel_mutable_capture, squid_error::Error.none; },
         _ => { return Code.unchecked, squid_error::Error.core_limit; },
     }
 }

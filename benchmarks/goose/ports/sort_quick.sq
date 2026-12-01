@@ -11,6 +11,8 @@ io revision (): U32 => arena_revision
 // Other Goose-valid sizes can differ at exact-integer F64 rounding boundaries;
 // the entrypoint restricts inputs to those two proven arena profile sizes.
 func next_int (rng: own Array U32) -> (maximum: U32): (Array U32, U32) =>
+  if @u32.eq rng.length 0:
+    @panic "empty rng state"
   let next = @u32.rem (@u32.add (@u32.mul rng[0] 3877) 29573) 139968
   rng[0] := next
   let high = @u32.mul next (@u32.div maximum 8192)
@@ -19,6 +21,8 @@ func next_int (rng: own Array U32) -> (maximum: U32): (Array U32, U32) =>
   return (rng, @u32.add (@u32.mul (@u32.div high 139968) 8192) (@u32.div remainder 139968))
 
 func prepare (prepared: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32) =>
+  if @u32.lt prepared.length size:
+    @panic "prepare size out of bounds"
   for index in 0 .. size:
     let (next_rng, value) = next_int rng 1000000
     rng := next_rng
@@ -28,8 +32,10 @@ func prepare (prepared: own Array U32) -> (rng: own Array U32) -> (size: U32): (
 // Half-open bounds express each original slice without copying. end_j is
 // the original signed j + 1, so decrementing j to -1 becomes end_j = 0.
 const quick_sort: own Array U32 -> U32 -> U32 -> Array U32 = func (arr: own Array U32) -> (start: U32) -> (end: U32): Array U32 => return do:
+  if @u32.lt arr.length end or @u32.lt end start:
+    @panic "quick_sort bounds out of range"
   let size = @u32.sub end start
-  if @u32.lt 1 size:
+  if @u32.lt 1 size and @u32.lt start end:
     let pivot = arr[@u32.add start (@u32.div size 2)]
     let i = start
     let end_j = end
@@ -37,21 +43,27 @@ const quick_sort: own Array U32 -> U32 -> U32 -> Array U32 = func (arr: own Arra
       if not (@u32.lt i end_j):
         break
       for ever:
-        if @u32.lt arr[i] pivot:
+        if @u32.lt i end and @u32.lt arr[i] pivot:
           i := @u32.add self 1
         else:
           break
       for ever:
-        if @u32.lt pivot arr[@u32.sub end_j 1]:
-          end_j := @u32.sub self 1
+        if @u32.eq end_j 0:
+          break
+        let j = @u32.sub end_j 1
+        if @u32.lt j end and @u32.lt pivot arr[j]:
+          end_j := j
         else:
           break
       if @u32.lt i end_j:
+        let j = @u32.sub end_j 1
+        if @u32.ge i arr.length or @u32.ge j arr.length:
+          @panic "quick_sort swap out of bounds"
         let value = arr[i]
-        arr[i] := arr[@u32.sub end_j 1]
-        arr[@u32.sub end_j 1] := value
+        arr[i] := arr[j]
+        arr[j] := value
         i := @u32.add self 1
-        end_j := @u32.sub self 1
+        end_j := j
     if @u32.lt (@u32.add start 1) end_j:
       arr := quick_sort own self start end_j
     if @u32.lt i end:
@@ -59,18 +71,22 @@ const quick_sort: own Array U32 -> U32 -> U32 -> Array U32 = func (arr: own Arra
   return arr
 
 func run (prepared: Array U32) -> (working: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32, U32) =>
+  if @u32.lt prepared.length size or @u32.lt working.length size:
+    @panic "sort run size out of bounds"
   let (rng, first_idx) = next_int rng size
-  let before = prepared[first_idx]
+  let before = prepared.at first_idx
   // Preserve the full per-run copy of the active bounded prefix.
   for index in 0 .. size:
     working[index] := prepared[index]
   let working = quick_sort working 0 size
   let (rng, second_idx) = next_int rng size
-  let after = working[second_idx]
+  let after = working.at second_idx
   return (working, rng, @u32.add before after)
 
 io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
   use inputs <- host #[0]
+  if inputs.length < 3:
+    @panic "missing benchmark inputs"
   let size = inputs[0]
   let iterations = inputs[1]
   let warmups = inputs[2]
@@ -93,6 +109,8 @@ io benchmark (host: Array U32 -> Array U32 ! {Foreign}): U32 ! {Foreign} =>
     working := next_working
     rng := next_rng
     checksum := @u32.add self answer
+  if @u32.eq rng.length 0:
+    @panic "empty rng state"
   rng[0] := 42
   use started <- host #[1]
   for index in 0 .. iterations:

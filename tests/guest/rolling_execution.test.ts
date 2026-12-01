@@ -9,9 +9,9 @@ async function rollingWindows(counts: number[]) {
 import * as rolling from "std/rolling"
 const add = func (left: U32) => return func (right: U32) => return @u32.add left right
 const inverse = func (value: U32) => return @u32.sub 0 value
-io const sequential = func (input: Array U32) => return #[x | x <- rolling.fold add 0 input[0] (@array.slice input 1 (@u32.sub (@array.length input) 1))]
-io const monoid = func (input: Array U32) => return #[x | x <- rolling.monoid add 0 input[0] (@array.slice input 1 (@u32.sub (@array.length input) 1))]
-io const group = func (input: Array U32) => return #[x | x <- rolling.group add inverse 0 input[0] (@array.slice input 1 (@u32.sub (@array.length input) 1))]
+io const sequential = func (input: Array U32) => return #[x | x <- rolling.fold add 0 (input.at 0) (@array.slice input 1 (@u32.sub (@array.length input) 1))]
+io const monoid = func (input: Array U32) => return #[x | x <- rolling.monoid add 0 (input.at 0) (@array.slice input 1 (@u32.sub (@array.length input) 1))]
+io const group = func (input: Array U32) => return #[x | x <- rolling.group add inverse 0 (input.at 0) (@array.slice input 1 (@u32.sub (@array.length input) 1))]
 `,
     (guest) => {
       for (const count of counts) {
@@ -125,7 +125,7 @@ io const forks = func (width: U32) => return do:
 io const references = func (count: U32) => return do:
   let values = @array.generate count (func index => return #[index])
   let windows = rolling.monoid (func (left: Array U32) => return func (right: Array U32) => return @array.concat left right) #[] 3 values
-  break #[@u32.add (@u32.add window[0] window[1]) window[2] | window <- windows]
+  break #[@u32.add (@u32.add (window.at 0) (window.at 1)) (window.at 2) | window <- windows]
 `,
     (guest) => {
       const permutations = [[0, 1, 2], [1, 0, 2], [2, 1, 0], [0, 2, 1], [
@@ -183,7 +183,7 @@ Deno.test("rolling ordered F32 windows keep scalar rounding and signed zero", as
     `
 import * as rolling from "std/rolling"
 const add = func (left: F32) => return func (right: F32) => return @f32.add left right
-io const run = func (input: Array F32) => return #[x | x <- rolling.fold add input[1] (@f32.to_u32 input[0]) (@array.slice input 2 (@u32.sub (@array.length input) 2))]
+io const run = func (input: Array F32) => return #[x | x <- rolling.fold add (input.at 1) (@f32.to_u32 (input.at 0)) (@array.slice input 2 (@u32.sub (@array.length input) 2))]
 `,
     (guest) => {
       for (
@@ -333,7 +333,7 @@ io const run = func (host: U32 -> U32 ! {Foreign}) => return do:
     use step <- cursor.next
     let $Some (window, rest) = step else:
       break
-    out := @array.append self (@u32.add (@u32.add window[0] window[1]) window[2])
+    out := @array.append self (@u32.add (@u32.add (window.at 0) (window.at 1)) (window.at 2))
     cursor := rest
   break out
 `;

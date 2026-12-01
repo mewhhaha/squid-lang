@@ -7,7 +7,7 @@ Deno.test("forever collection preserves array carries, older captures and scalar
     `
 io const run = func (limit: U32) : U32 => return do:
   let older = @array.fill 4096 65552
-  let read = func index => return @array.get older index
+  let read = func index => return if @u32.lt index (@array.length older) then @array.get older index else 0
   let values = #[0]
   let index = 0
   for ever:

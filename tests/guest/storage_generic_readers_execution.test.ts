@@ -7,23 +7,23 @@ const source = `import * as array from "std/array"
 const keeper: Array U32 = #[123]
 const implicit_pool: Array U32 = #[5]
 const implicit_writer = func (destination: own Array U32): Array U32 => return do:
-  @storage.push destination implicit_pool[@u32.sub (@storage.length implicit_pool) 1]
+  destination := @storage.push self (implicit_pool.at (@u32.sub (@storage.length implicit_pool) 1))
   return destination
 const explicit_writer = func (destination: own Array U32) -> (pool: Array U32): Array U32 => return do:
-  @storage.push destination pool[@u32.sub (@storage.length pool) 1]
+  destination := @storage.push self (pool.at (@u32.sub (@storage.length pool) 1))
   return destination
 io const global_writer = func (input: U32) => return do:
   let pool = @storage.copy implicit_pool
-  @storage.push pool (@u32.add input 7)
+  pool := @storage.push self (@u32.add input 7)
   let destination: Array U32 = #[input]
   destination := implicit_writer self
   destination := explicit_writer self pool
-  return #[destination[0], destination[1], destination[2]]
+  return #[destination.at 0, destination.at 1, destination.at 2]
 const region_writer = func (destination: own Array U32) -> (input: U32): Array U32 => return do:
   let first: Array U32 = #[input]
   let second: Array U32 = #[@u32.add input 1]
-  @storage.push destination first[0]
-  @storage.push destination second[0]
+  destination := @storage.push self first[0]
+  destination := @storage.push self second[0]
   return destination
 io const region_reuse = func (input: U32) => return do:
   let destination: Array U32 = #[input]
@@ -31,8 +31,8 @@ io const region_reuse = func (input: U32) => return do:
   destination := do:
     let busy: Array U32 = #[77]
     let next = region_writer self (@u32.add input 10)
-    @storage.push busy 78
-    if busy[0] != 77 or busy[1] != 78:
+    busy := @storage.push self 78
+    if busy.at 0 != 77 or busy.at 1 != 78:
       @panic "writer changed a live caller region"
     break region_writer next (@u32.add input 20)
   destination := region_writer self (@u32.add input 30)
@@ -42,14 +42,14 @@ io const region_reuse = func (input: U32) => return do:
       let kept: Array U32 = #[77]
       break kept
     let next = region_writer self (@u32.add input 40)
-    @storage.push busy 78
-    if busy[0] != 77 or busy[1] != 78:
+    busy := @storage.push self 78
+    if busy.at 0 != 77 or busy.at 1 != 78:
       @panic "writer changed its second scratch region"
     break next
   destination := region_writer self (@u32.add input 50)
-  if keeper[0] != 123:
+  if keeper.at 0 != 123:
     @panic "writer changed a persistent pool"
-  return array.generate destination.length (func index => return destination[index])
+  return array.generate destination.length (func index => return destination.at index)
 type Magnitude is data = $Magnitude F32
 const Magnitude.abs = func (value: Magnitude) => return case value of
   $Magnitude number => number.abs + 10.0
@@ -70,7 +70,7 @@ io const nested_readers = func (input: U32) => return do:
     return array.any (func inner => return inner == outer) needles) values
 type Shifted is data = $Shifted {rows: Array U32}
 const Shifted.length = func (value: Shifted) => return @u32.add (@storage.length value.rows) 100
-const Shifted.at = func (value: Shifted) -> (index: U32) => return @u32.add value.rows[index] 200
+const Shifted.at = func (value: Shifted) -> (index: U32) => return @u32.add (value.rows.at index) 200
 const add_three = func first -> second -> third => return first + second + third
 const compute_three = func (first: U32) -> (second: U32) -> (extra: U32) => return @u32.add first (@u32.add second extra)
 io const staged_effect = func (input: U32) => return do:
@@ -78,8 +78,8 @@ io const staged_effect = func (input: U32) => return do:
   let first = compute_three input
   let second = first 1
   let before = rows.length
-  @storage.push rows (second 0)
-  return #[before, rows.length, rows[0]]
+  rows := @storage.push self (second 0)
+  return #[before, rows.length, rows.at 0]
 io const partial_integer = func (input: U32) => return do:
   let first = add_three input
   let second = first 2
@@ -92,7 +92,7 @@ io const getters = func (input: U32) => return do:
   let first: Array U32 = #[input]
   let second: Array U32 = #[10]
   first[0] := @u32.add input 2
-  @storage.push first 99
+  first := @storage.push self 99
   let read = first.at
   let shifted = $Shifted {rows: second}
   return #[first.length, read 0, shifted.length, shifted.at 0]
@@ -100,31 +100,35 @@ const encoded_writer = func (destination: own Array U32) -> (input: U32): Array 
   let encode = func (value: U32): Array U32 => return #[value, @u32.add value 1]
   let encoded = encode input
   let scratch: Array U32 = #[]
-  @storage.push scratch encoded[0]
+  scratch := @storage.push self (encoded.at 0)
   for value in encoded:
-    @storage.push destination value
-  @storage.push destination scratch[0]
+    destination := @storage.push self value
+  destination := @storage.push self (scratch.at 0)
   return destination
 io const scratch_writer = func (input: U32) => return do:
   let destination: Array U32 = #[]
   for index in 0 .. 100:
-    destination := encoded_writer self (@u32.add (@u32.add input (keeper[0] - 123)) index)
-  return #[destination.length, destination[0], destination[1], destination[2], destination[297], destination[298], destination[299]]
+    destination := encoded_writer self (@u32.add (@u32.add input ((keeper.at 0) - 123)) index)
+  return #[destination.length, destination.at 0, destination.at 1, destination.at 2, destination.at 297, destination.at 298, destination.at 299]
 type LargeState = {${longField}: Array U32}
 const write_large = func (state: own LargeState) -> (amount: U32): LargeState => return do:
-  state.${longField}[0] := @u32.add state.${longField}[0] amount
+  state.${longField} := do:
+    let rows = self
+    if 0 < rows.length:
+      rows[0] := @u32.add rows[0] amount
+    break rows
   return state
-const read_large = func (state: LargeState) => return state.${longField}[0]
+const read_large = func (state: LargeState) => return state.${longField}.at 0
 io const large_key = func (input: U32) => return do:
   let rows: Array U32 = #[10]
   let state = {${longField}: rows}
   state := write_large state input
   let before = read_large state
   state := write_large state 1
-  return #[before, read_large state, state.${longField}[0]]
+  return #[before, read_large state, state.${longField}.at 0]
 type Research rows is data = $Research {rows: rows, add: U32}
 type Box value is data = $Box value
-const read = func (research: Research (&[U32])): U32 => return @u32.add research.rows[0] research.add
+const read = func (research: Research (&[U32])): U32 => return @u32.add (research.rows.at 0) research.add
 const read_research = func (rows: Array U32) -> (add: U32): U32 => return read ($Research {rows: &rows[0..1], add})
 const unwrap = func (box: Box value) => return case box of
   $Box value => value

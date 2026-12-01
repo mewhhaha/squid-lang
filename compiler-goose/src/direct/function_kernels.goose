@@ -268,7 +268,7 @@ recursive fn emitPackFlatNumeric(
             let elem_ty = tn.a;
             let elem_step, serr = stride(g, f, elem_ty, id);
             if serr != squid_direct_types::Error.none { return serr; }
-            if (k as u64) * (elem_step as u64) > 0x0fffffff {
+            if (k as u64) * (elem_step as u64) > (squid_direct_runtime::capacity_mask as u64) {
                 return g.failCode(g.units[f.unit - 1], id, squid_check_diagnostic_code::Code.kernel_type, "sized array byte extent overflows arena");
             }
             let rt = g.runtime_();
@@ -526,7 +526,7 @@ recursive fn emitUnpackFlatNumeric(
             let elem_ty = tn.a;
             let elem_step, serr = stride(g, f, elem_ty, id);
             if serr != squid_direct_types::Error.none { return neverVal(), serr; }
-            if (k as u64) * (elem_step as u64) > 0x0fffffff {
+            if (k as u64) * (elem_step as u64) > (squid_direct_runtime::capacity_mask as u64) {
                 return neverVal(), g.failCode(g.units[f.unit - 1], id, squid_check_diagnostic_code::Code.kernel_type, "sized array byte extent overflows arena");
             }
             let etag = tagOf(g, elem_ty);
@@ -1706,7 +1706,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     lget(g, nb); lget(g, ob); lget(g, cur_len); i32Const(g, 2); op(g, OP_i32_shl); memoryCopyOp(g);
                     lget(g, ob); lget(g, cap_bytes); callf(g, rt.heap_free);
                     lget(g, acc_entry); lget(g, nb); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-                    lget(g, acc_entry); lget(g, nc); i32Const(g, squid_direct_runtime::heap_flag | squid_direct_runtime::live_flag); op(g, OP_i32_or); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+                    lget(g, acc_entry); lget(g, nc); i32Const(g, squid_direct_runtime::state_heap); op(g, OP_i32_or); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
                     close(g, f); // gr_if
                     lget(g, acc_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
                     lget(g, cur_len); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);

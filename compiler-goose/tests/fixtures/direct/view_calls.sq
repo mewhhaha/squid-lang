@@ -2,7 +2,7 @@ const texts: Array U32 = #[1, 2, 3, 4, 5, 6]
 func part (index: U32) => return &texts[index..index + 2]
 func node (id: U32) -> (label: &[U32]) => return { id, size: label.length }
 func declare (item: { id: U32, size: U32 }) -> (labels: own Array U32): Array U32 => return do:
-  @storage.push labels (item.id + item.size)
+  labels := @storage.push self (item.id + item.size)
   return labels
 func declare_all (access: own { labels: Array U32 }) -> (open: Bool): { labels: Array U32 } => return do:
   access.labels := declare (node 1 (part 0)) self

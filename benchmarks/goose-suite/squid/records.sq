@@ -54,7 +54,7 @@ io bench (): #[U32] =>
     for move in moves:
       total := self + move.id.to_i64 + move.dx.to_i64 + move.dy.to_i64
     for say in says:
-      total := self + say.id.to_i64 + say.len.to_i64 + text[say.start].to_i64
+      total := self + say.id.to_i64 + say.len.to_i64 + (text.at say.start).to_i64
     for quit in quits:
       total := self + quit.id.to_i64 + quit.code.to_i64
 

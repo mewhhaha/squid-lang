@@ -64,7 +64,7 @@ BENCHMARKS = [
         what="Build a flat 32-bit array, then scan it 8 times.",
         param="N",
         sizes=[1_000_000, 16_000_000, 128_000_000],
-        squid=[dict(label="squid flat chunks", file="sum.sq")],
+        squid=[dict(label="squid flat array", file="sum.sq")],
         goose=[dict(label="goose grow-only array", file="sum.goose")],
         cpp=[
             dict(label="cpp vector", file="sum.cpp", variant=0, tier="idiomatic"),

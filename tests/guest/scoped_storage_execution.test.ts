@@ -26,18 +26,18 @@ const other: Array {amount: U32} = #[{amount: 7}]
 io const count = func (add: Bool) => return do:
   let local = @storage.copy values
   if add:
-    @storage.push local 11
+    local := @storage.push self 11
   return @storage.length local
 io const advance = func (n: U32) => return do:
   let scratch: Array U32 = #[n]
   let local = @storage.copy values
   let previous = @storage.copy local
-  @storage.truncate local 0
-  @storage.push local scratch[0]
-  return @u32.add previous[0] local[0]
+  local := @storage.truncate self 0
+  local := @storage.push self scratch[0]
+  return @u32.add (previous.at 0) (local.at 0)
 io const read = func (index: U32) => return do:
   let scratch: Array U32 = #[17]
-  return @u32.add values[index] (@u32.sub scratch[0] 17)
+  return @u32.add (values.at index) (@u32.sub scratch[0] 17)
 io const second = func () => return other[0].amount
 `,
     (guest, bytes) => {
@@ -99,14 +99,17 @@ const peek = func (item: &U32) => return @storage.load item
 io const answer = func () => return do:
   let items: Array U32 = make ()
   let grown = @storage.push items 7
-  items[0] := 42
-  let first: &U32 = &items[0]
-  let link: ^U32 = ^items[0]
-  let view: &[U32] = &items[0..1]
-  let saved = peek first
-  let copied = @storage.copy items
-  copied[0] := 99
-  break @u32.add (@u32.add saved (@storage.load link)) view[0]
+  if 0 < items.length:
+    items[0] := 42
+    let first: &U32 = &items[0]
+    let link: ^U32 = ^items[0]
+    let view: &[U32] = &items[0..1]
+    let saved = peek first
+    let copied = @storage.copy items
+    if 0 < copied.length:
+      copied[0] := 99
+    break @u32.add (@u32.add saved (@storage.load link)) (view.at 0)
+  break 0
 io const resized = func () => return do:
   let items: Array U32 = #[7, 8]
   let popped = @storage.pop items
@@ -117,10 +120,12 @@ io const frozen = func () => return do:
   let items: Array U32 = #[]
   let grown = @storage.push items 42
   let fixed: *#[U32] = @storage.share items
-  break fixed[0]
+  if 0 < @storage.length fixed:
+    break fixed[0]
+  break 0
 io const checked = func (index: U32) => return do:
   let items: Array U32 = #[42]
-  break items[index]
+  break items.at index
 `,
     (guest, bytes) => {
       equal(guest.call("answer", null), 126);
@@ -186,7 +191,7 @@ Deno.test("storage rejects fixed-length push and invalidated borrows", async () 
     `
 io const bad = func () => return do:
   let fixed: #[1; U32] = #[42]
-  @storage.push fixed 1
+  fixed := @storage.push self 1
   break 0
 `,
     "type_mismatch",
@@ -228,8 +233,10 @@ io const grow = func () => return do:
   for i in 0..5000:
     let pushed = @storage.push items i
     let used = temporary i
-  let reference = &items[0]
-  break @u32.add (@storage.load reference) (@storage.length items)
+  if 0 < items.length:
+    let reference = &items[0]
+    break @u32.add (@storage.load reference) (@storage.length items)
+  break 0
 io const shrink = func () => return do:
   let items: Array U32 = #[42, 7]
   let reference = &items[0]
@@ -240,7 +247,7 @@ io const returned = func (flag: Bool) => return do:
   let items = choose flag
   let grown = @storage.push items 1
   let holder = {items: items, value: 1}
-  break holder.items[0]
+  break holder.items.at 0
 `,
     (guest) => {
       equal(guest.call("grow", null), 5043);
@@ -259,10 +266,11 @@ io const answer = func () => return do:
   let rows: Array {value: U32, target: ^U32} = #[]
   let grown = @storage.push rows {value: 1, target: ^pool[0]}
   let grown = @storage.push rows {target: ^pool[1], value: 2}
-  let row = rows[1]
+  let row = rows.at 1
   let copied = @storage.copy rows
-  copied[0] := {value: 9, target: ^pool[1]}
-  break @u32.add (@storage.load row.target) rows[0].value
+  if 0 < copied.length:
+    copied[0] := {value: 9, target: ^pool[1]}
+  break @u32.add (@storage.load row.target) (rows.at 0).value
 `,
     (guest) => equal(guest.call("answer", null), 43),
   );
@@ -274,7 +282,7 @@ Deno.test("data-stack numeric layouts preserve F32 fields and reclaim loop exits
 io const numeric = func (input: F32) => return do:
   let rows: Array {x: F32, y: U32} = #[{y: 1, x: input}]
   let pushed = @storage.push rows {x: @f32.add input 1.0, y: 2}
-  break @f32.add rows[0].x rows[1].x
+  break @f32.add (rows.at 0).x (rows.at 1).x
 io const exits = func (limit: U32) => return do:
   let outer: Array U32 = #[42]
   let total = 0
@@ -302,10 +310,12 @@ const add = func (left: U32) -> (right: U32) => return @u32.add left right
 io const answer = func () => return do:
   let items: Array U32 = #[40]
   let grown = @storage.push items 99
-  let reference = &items[0]
-  let read = func (offset: U32) => return @u32.add (@storage.load reference) offset
-  let plus_one = add 1
-  break apply read (plus_one 1)
+  if 0 < items.length:
+    let reference = &items[0]
+    let read = func (offset: U32) => return @u32.add (@storage.load reference) offset
+    let plus_one = add 1
+    break apply read (plus_one 1)
+  break 0
 `,
     (guest) => equal(guest.call("answer", null), 42),
   );
@@ -330,8 +340,10 @@ io const answer = func (flag: Bool) => return do:
   let right: Array U32 = #[42]
   let selected = if flag then right else left
   let pushed = @storage.push selected 1
-  let reference = &selected[0]
-  break @storage.load reference
+  if 0 < selected.length:
+    let reference = &selected[0]
+    break @storage.load reference
+  break 0
 `,
     (guest) => {
       equal(guest.call("answer", true), 42);
@@ -373,7 +385,7 @@ io const answer = func (limit: U32) => return do:
   let selected = choose limit
   let independent: Array U32 = #[100]
   let grown = @storage.push selected 7
-  break @u32.add selected[0] independent[0]
+  break @u32.add (selected.at 0) independent[0]
 `,
     (guest) => {
       equal(guest.call("answer", 0), 142);
@@ -482,7 +494,7 @@ io persistent_ref (): U32 =>
 io borrow_and_return (): U32 =>
   let xs = #[10, 20]
   let r = &xs
-  let first = (@storage.load r)[0]
+  let first = (@storage.load r).at 0
   xs[0] := 99
   let pool: Array U32 = #[3, 4]
   let lk = ^pool[0]
@@ -507,13 +519,13 @@ io borrow_and_return (): U32 =>
   let xs = #[1, 2]
   let r = &xs
   xs[0] := 9
-  return (@storage.load r)[0]`,
+  return (@storage.load r).at 0`,
       `io bad (): U32 =>
   let xs = #[1, 2]
   let r = &xs
   let alias = @storage.load r
   xs[0] := 9
-  return alias[0]`,
+  return alias.at 0`,
       `io bad (): U32 =>
   let pool: Array U32 = #[1, 2]
   let lk = ^pool[0]

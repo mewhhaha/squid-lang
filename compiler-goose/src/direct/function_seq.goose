@@ -911,7 +911,7 @@ fn ensureSeqWritable(g: Generator&) -> u32, Error {
     let ep = local32(g, nf);
     lget(g, slot); lget(g, gen); callf(g, rt.check); ltee(g, entry);
     op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
-    i32Const(g, squid_direct_runtime::static_pool_flag); op(g, OP_i32_and);
+    i32Const(g, squid_direct_runtime::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz);
     trap(g, nf);
     lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, hdr);
     lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH); ltee(g, ep);
@@ -4976,14 +4976,14 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     lget(g, p_hdr); lget(g, p_leaf); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
     lget(g, p_hdr); lget(g, len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
     lget(g, p_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-    // Open persistent owner with static_pool_flag | live_flag
-    lget(g, p_hdr); lget(g, len); i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::static_pool_flag);
+    // Open persistent owner with state_static
+    lget(g, p_hdr); lget(g, len); i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::state_static);
     callf(g, rt.open_persistent);
     lset(g, p_gen); lset(g, p_slot);
-    // Mark static_pool_flag explicitly on the opened entry
+    // Mark state_static explicitly on the opened entry
     let p_entry = local32(g, f);
     lget(g, p_slot); lget(g, p_gen); callf(g, rt.check); ltee(g, p_entry);
-    i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::static_pool_flag | squid_direct_runtime::live_flag);
+    i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::state_static);
     op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
     return p_slot, p_gen, squid_direct_types::Error.none;
 }

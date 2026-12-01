@@ -208,6 +208,8 @@ io test_flat_ops (): #[U32] =>
   let sum_back: U32 = 0
   for x in back:
     sum_back := self + x
+  if dst_arr.length < 3:
+    return #[]
   return #[
     u.length,
     snap.length,

@@ -1,5 +1,7 @@
 import * as array from "std/array"
+import * as iter from "std/iter"
 io run (seed: U32): U32 =>
   let values = array.generate 8192 (func index => return (seed + index * 7919) % 65536)
-  let selected = array.filter (func value => return value % 3 == 0) values
-  return array.fold_left (func total -> value => return total + value) 0 selected
+  return iter.from_array values
+    |> iter.filter (func value => return value % 3 == 0)
+    |> iter.sum

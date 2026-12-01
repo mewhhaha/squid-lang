@@ -45,12 +45,14 @@ io copied (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let saved = rows
   let snapshot = @storage.copy rows
-  snapshot[0] := n
-  break saved[0] * 100 + snapshot[0]
+  if 0 < snapshot.length:
+    snapshot[0] := n
+  break saved[0] * 100 + snapshot.at 0
 io comprehension (n: U32) : U32 => return do:
   let doubled = #[x * 2 | x <- #[1, 2, 3]]
-  doubled[0] := n
-  break doubled[0] + doubled[2]
+  if 0 < doubled.length:
+    doubled[0] := n
+  break doubled.at 0 + doubled.at 2
 io looped (n: U32) : U32 => return do:
   let rows = #[0, 0, 0]
   for i in 0..3:
@@ -72,19 +74,23 @@ io sibling (n: U32) : U32 => return do:
   break total + rows[0]
 io deep (n: U32) : U32 => return do:
   let grid = #[#[1, 2], #[3, 4]]
-  grid[1][0] := n
-  break grid[1][0] + grid[0][1]
+  grid[1] := do:
+    let row = self
+    if 0 < row.length:
+      row[0] := n
+    break row
+  break grid[1].at 0 + grid[0].at 1
 io record_root (n: U32) : U32 => return do:
   let shared = #[0, 0]
   let world = { counts: shared, other: #[1, 1] }
-  world.other[1] := n
+  world.other := self.replace 1 n
   world.counts := #[5, 5]
-  world.counts[0] := n
-  break world.other[1] + world.counts[0] + shared[0]
+  world.counts := self.replace 0 n
+  break world.other.at 1 + world.counts.at 0 + shared[0]
 io nominal_root (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0], other: #[1] }
-  world.counts[1] := n
-  break world.counts[1]
+  world.counts := self.replace 1 n
+  break world.counts.at 1
 `, (guest) => {
     equal(guest.call("literal", 5), 12);
     equal(guest.call("intrinsics", 4), 10);
@@ -210,7 +216,7 @@ io grown (n: U32) : U32 => return do:
   let rows: Array U32 = #[1]
   let before = rows
   let fresh = rows.copy
-  @storage.push fresh n
+  fresh := @storage.push self n
   fresh[0] := n
   break before.length * 100 + before[0] * 10 + fresh[1]
 `, (guest) => {
@@ -230,22 +236,27 @@ io renamed (n: U32) : U32 => return do:
 io built (n: U32) : U32 => return do:
   let cells = #[n, n]
   let grid = $Grid { cells: cells, width: 2 }
-  grid.cells[1] := 7
-  break grid.cells[0] * 10 + grid.cells[1]
+  grid.cells := self.replace 1 7
+  break grid.cells.at 0 * 10 + grid.cells.at 1
 io nested (n: U32) : U32 => return do:
   let row = #[5, 6]
   let grid = #[#[1, 2], #[3, 4]]
   grid[1] := row
-  grid[1][0] := n
-  break grid[0][0] * 100 + grid[1][0] * 10 + grid[1][1]
+  grid[1] := do:
+    let r = self
+    if 0 < r.length:
+      r[0] := n
+    break r
+  break grid[0].at 0 * 100 + grid[1].at 0 * 10 + grid[1].at 1
 io from_block (flag: Bool) : U32 => return do:
   let rows = do:
     let inner = #[1, 2]
     if flag:
       break inner
     break #[3, 4]
-  rows[1] := 9
-  break rows[0] * 10 + rows[1]
+  if 1 < rows.length:
+    rows[1] := 9
+  break rows.at 0 * 10 + rows.at 1
 io before_return (flag: Bool) : U32 => return do:
   let rows = #[1, 2]
   if flag:
@@ -323,8 +334,9 @@ io lent (n: U32) : U32 => return do:
   break total * 10 + rows[0]
 io from_call (n: U32) : U32 => return do:
   let rows = array.fill 2 0
-  rows[0] := n
-  break rows[0] * 10 + rows[1]
+  if 0 < rows.length:
+    rows[0] := n
+  break rows.at 0 * 10 + rows.at 1
 `, (guest) => {
     equal(guest.call("lent", 5), 35);
     equal(guest.call("from_call", 4), 40);
@@ -333,7 +345,8 @@ io from_call (n: U32) : U32 => return do:
 
 Deno.test("an own parameter updates in place and a closure gives back what it captured", async () => {
   await compileAndRun(`func fill (rows: own Array U32) -> (n: U32) : (Array U32, U32) => return do:
-  rows[0] := n
+  if 0 < rows.length:
+    rows[0] := n
   let size = rows.length
   break (rows, size)
 func each (count: U32) -> (visit: U32 -> Unit) : U32 => return do:
@@ -342,37 +355,39 @@ func each (count: U32) -> (visit: U32 -> Unit) : U32 => return do:
   break count
 func through (make: U32 -> Array U32) -> (n: U32) : Array U32 => return do:
   let rows = make n
-  rows[0] := self + 1
+  if 0 < rows.length:
+    rows[0] := self + 1
   break rows
 io owned (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let (updated, size) = fill rows n
-  updated[1] := size
-  break updated[0] * 10 + updated[1]
+  if 1 < updated.length:
+    updated[1] := size
+  break updated.at 0 * 10 + updated.at 1
 io collected (n: U32) : U32 => return do:
   let seen: Array U32 = #[1, 2, 3, 4]
   let count = each n (func index => return do:
-    let _ = seen[index]
+    let _ = seen.at index
     return ())
   seen[0] := count
-  break seen[0] * 100 + seen[n - 1]
-io made (n: U32) : U32 => return (through (func k => return #[k, k]) n)[0]
+  break seen[0] * 100 + seen.at (n - 1)
+io made (n: U32) : U32 => return (through (func k => return #[k, k]) n).at 0
 `, (guest) => {
     equal(guest.call("owned", 5), 52);
     equal(guest.call("collected", 4), 404);
     equal(guest.call("made", 8), 9);
   }, { stdRoot });
   const lentPush = `func put (grid: Array (Array U32)) -> (row: Array U32) : U32 => return do:
-  @storage.push grid row
+  grid := @storage.push self row
   break 0
 io run (n: U32) : U32 => return do:
   let grid: Array (Array U32) = #[#[n], #[2]]
   break put grid #[3] + grid[0][0]
 `;
-  const start = lentPush.indexOf("@storage.push grid row");
+  const start = lentPush.indexOf("@storage.push self row");
   await compileExpectedFailure(lentPush, "aliased_update", undefined, { span: [start, lentPush.indexOf("\n", start)] });
   const sharedReturn = `func put (grid: own Array (Array U32)) -> (row: Array U32) : Array (Array U32) => return do:
-  @storage.push grid row
+  grid := @storage.push self row
   break grid
 io run (n: U32) : U32 => return do:
   let grid: Array (Array U32) = #[#[n], #[2]]
@@ -387,14 +402,18 @@ Deno.test("taking a value nothing else holds apart gives each part to its name",
 func pair (n: U32) => return (#[n, 2], #[3])
 io record (n: U32) : U32 => return do:
   let { first, second } = parts n
-  first[1] := self + second[0]
-  second[0] := n
-  break first[0] * 100 + first[1] * 10 + second[0]
+  if 1 < first.length:
+    first[1] := self + second.at 0
+  if 0 < second.length:
+    second[0] := n
+  break first.at 0 * 100 + first.at 1 * 10 + second.at 0
 io tuple (n: U32) : U32 => return do:
   let (left, right) = pair n
-  left[0] := self + 1
-  right[0] := self + left[1]
-  break left[0] * 10 + right[0]
+  if 0 < left.length:
+    left[0] := self + 1
+  if 0 < right.length:
+    right[0] := self + left.at 1
+  break left.at 0 * 10 + right.at 0
 `, (guest) => {
     equal(guest.call("record", 4), 454);
     equal(guest.call("tuple", 4), 55);
@@ -414,39 +433,43 @@ Deno.test("a name that borrows gives the value back after its last use", async (
   await compileAndRun(`io back (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], size: 2 }
   let counts = world.counts
-  let seen = counts[0]
-  world.counts[0] := seen + 1
-  break world.counts[0]
+  let seen = counts.at 0
+  world.counts := self.replace 0 (seen + 1)
+  break world.counts.at 0
 io nested (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], size: 2 }
   let counts = world.counts
   let total = 0
   if n > 1:
-    total := counts[0]
-  for index in 0..2:
+    total := counts.at 0
+  for index in 0..counts.length:
     total := total + counts[index]
-  world.counts[0] := total
-  break world.counts[0]
+  world.counts := self.replace 0 total
+  break world.counts.at 0
 io other_field (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], more: #[3] }
   let more = world.more
-  world.counts[0] := self + more[0]
-  break world.counts[0] * 10 + more[0]
+  world.counts := do:
+    let xs = self
+    if 0 < xs.length:
+      xs[0] := self + more.at 0
+    break xs
+  break world.counts.at 0 * 10 + more.at 0
 func window (rows: Array U32) => return &rows[0..1]
 io view (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], more: #[3] }
   let seen = window world.counts
-  world.more[0] := seen[0]
-  let got = seen[0]
-  world.counts[0] := got + 1
-  break world.counts[0] * 10 + world.more[0]
+  world.more := self.replace 0 (seen.at 0)
+  let got = seen.at 0
+  world.counts := self.replace 0 (got + 1)
+  break world.counts.at 0 * 10 + world.more.at 0
 io each_round (n: U32) : U32 => return do:
   let rows = #[0, 0]
   let total = 0
   for i in 0..2:
     rows[i] := n
     let kept = rows
-    total := self + kept[i]
+    total := self + kept.at i
   break total
 `, (guest) => {
     equal(guest.call("back", 4), 5);
@@ -489,8 +512,8 @@ io each_round (n: U32) : U32 => return do:
 Deno.test("an owned update cannot write through a slice or through a helper with a field constraint", async () => {
   const declarations = `type Row is data = $Row {value: U32}
 func change (own state) => return do:
-  let old = state.rows[0].value
-  state.rows[0].value := old + 40
+  let old = (Array.at state.rows 0).value
+  state.rows := Array.replace self 0 ($Row {value: old + 40})
   return state
 func slice (rows: Array Row): &[Row] => return &rows[0..rows.length]
 `;
@@ -507,7 +530,7 @@ func slice (rows: Array Row): &[Row] => return &rows[0..rows.length]
   let resized: Array Row = #[$Row {value: 2}]
   let fixed_state = change {rows: fixed}
   let resized_state = change {rows: resized}
-  return fixed_state.rows[0].value + resized_state.rows[0].value
+  return (fixed_state.rows.at 0).value + (resized_state.rows.at 0).value
 `, guest => equal(guest.call("test", null), 83));
 });
 
@@ -564,7 +587,7 @@ Deno.test("references, views, links, and shared handles reject writes (Phase 5)"
         `io bad (): U32 =>
   let rows: Array U32 = #[1, 2]
   let view = &rows[0..2]
-  @storage.push view 3
+  view := @storage.push self 3
   return 0`,
         "type_mismatch",
       ],
@@ -572,7 +595,7 @@ Deno.test("references, views, links, and shared handles reject writes (Phase 5)"
         `io bad (): U32 =>
   let rows: Array U32 = #[1, 2]
   let s = freeze rows
-  @storage.push s 3
+  s := @storage.push self 3
   return 0`,
         "type_mismatch",
       ],
@@ -592,13 +615,13 @@ func step_move (p: own #[U32]) -> (v: U32): #[U32] =>
 
 func step_inplace (p: own #[U32]) -> (v: U32): #[U32] =>
   for i in 0..1:
-    @simd.store p i (v, v + 1, v + 2, v + 3)
+    p := @simd.store self i (v, v + 1, v + 2, v + 3)
   return p
 
 type ViewAccess is data = $ViewAccess { view: &[U32], count: U32 }
 
 func push_check (checks: own #[U32]) -> (v: U32): #[U32] =>
-  @storage.push checks v
+  checks := @storage.push self v
   return checks
 
 func inspect_access (access: own ViewAccess) -> (v: U32) -> (checks: own #[U32]): (ViewAccess, #[U32]) =>
@@ -611,7 +634,7 @@ io ok (v: U32): U32 =>
   let b = step_move a (v + 10)
   let c = step_inplace b (v + 20)
   let rec = { lanes: #[0, 0, 0, 0], tag: 1 }
-  let _ = @simd.store rec.lanes 0 (1, 2, 3, 4)
+  rec.lanes := @simd.store self 0 (1, 2, 3, 4)
   let g: #[U32] = #[v]
   let frozen = freeze g
   let seed: #[U32] = #[10, 20]
@@ -619,7 +642,7 @@ io ok (v: U32): U32 =>
   let checks: #[U32] = #[]
   let (access, checks) = inspect_access access v checks
   let frozen_checks = freeze checks
-  return c[0] + c[3] + rec.lanes[2] + frozen[0] + access.view[0] + frozen_checks[0] + frozen_checks[1]
+  return c.at 0 + c.at 3 + rec.lanes.at 2 + frozen.at 0 + access.view.at 0 + frozen_checks.at 0 + frozen_checks.at 1
 `,
     (guest) => {
       equal(guest.call("ok", 5), 25 + 28 + 3 + 5 + 10 + 5 + 6);
@@ -686,7 +709,7 @@ io bad (): U32 =>
     [
       "@storage.push on borrowed parameter",
       `func sneak (xs: #[U32]): U32 =>
-  @storage.push xs 2
+  xs := @storage.push self 2
   return xs[0]
 io bad (): U32 =>
   let items: #[U32] = #[1]
@@ -696,22 +719,22 @@ io bad (): U32 =>
       "@storage.push on module const",
       `const table: #[U32] = #[1]
 io bad (): U32 =>
-  @storage.push table 2
-  return table[0]`,
+  let updated = @storage.push table 2
+  return updated[0]`,
     ],
     [
       "@storage.push on aliased local",
       `io bad (): U32 =>
   let items: #[U32] = #[1]
   let alias = items
-  @storage.push items 2
+  items := @storage.push self 2
   return alias[0] + items[1]`,
     ],
     [
       "@storage.push on local alias of borrowed parameter",
       `func sneak (xs: #[U32]): U32 =>
   let alias = xs
-  @storage.push alias 2
+  alias := @storage.push self 2
   return alias[0]
 io bad (): U32 =>
   let items: #[U32] = #[1]
@@ -721,7 +744,7 @@ io bad (): U32 =>
       "@storage.push on borrowed field beside owned sibling field",
       `func sneak (xs: #[U32]): U32 =>
   let r = { g: xs, other: #[1] }
-  @storage.push r.g 2
+  r.g := @storage.push self 2
   return r.g[0] + r.other[0]
 io bad (): U32 =>
   let items: #[U32] = #[1]
@@ -733,7 +756,7 @@ io bad (): U32 =>
 io bad (): U32 =>
   let xs: #[U32] = #[1, 2]
   let _ = run (func i => return do:
-    @storage.push xs 3
+    xs := @storage.push self 3
     break xs[0])
   return xs[2]`,
     ],
@@ -742,15 +765,15 @@ io bad (): U32 =>
       `io bad (): U32 =>
   let left = #[1]
   let rows = #[left, #[2]]
-  @storage.push rows[0] 9
+  rows[0] := @storage.push self 9
   return left[0]`,
     ],
     [
       "@storage.push on indexed shared array inside owned box",
       `type Box is data = $Box { s: *#[#[U32]] }
 func touch (b: own Box): U32 =>
-  @storage.push b.s[0] 9
-  return b.s[0][0]
+  let updated = @storage.push b.s[0] 9
+  return updated[0]
 io bad (): U32 =>
   return touch ($Box { s: freeze #[#[1]] })`,
     ],
@@ -758,15 +781,15 @@ io bad (): U32 =>
       "@storage.push overlapping mutation inside value expression",
       `io bad (): U32 =>
   let xs = #[1, 2]
-  @storage.push xs (do:
-    @storage.truncate xs 0
-    break 3)
+  xs := @storage.push self (do:
+    xs := @storage.truncate self 1
+    break xs[0])
   return xs[0]`,
     ],
     [
       "@storage.truncate on borrowed parameter",
       `func trim (xs: #[U32]): U32 =>
-  @storage.truncate xs 0
+  xs := @storage.truncate self 0
   return xs.length
 io bad (): U32 => return trim #[1, 2]`,
     ],
@@ -847,7 +870,7 @@ io bad (): U32 =>
   let keep = #[0]
   let seen = 0
   for i in 0..2:
-    @storage.push xs i
+    xs := @storage.push self i
     seen := keep[0]
     keep := xs
   return seen`,
@@ -857,7 +880,7 @@ io bad (): U32 =>
       `io bad (): U32 =>
   let xs = #[1]
   let box = { g: xs }
-  @storage.push xs 2
+  xs := @storage.push self 2
   return box.g[0]`,
     ],
     [
@@ -866,7 +889,7 @@ io bad (): U32 =>
   let xs = #[1]
   let a = xs
   let b = a
-  @storage.push xs 2
+  xs := @storage.push self 2
   return b[0]`,
     ],
     [
@@ -875,7 +898,7 @@ io bad (): U32 =>
 io bad (): U32 =>
   let xs = #[1]
   let r = hide_ref xs
-  @storage.push xs 2
+  xs := @storage.push self 2
   return (@storage.load r)[0]`,
     ],
     [
@@ -885,7 +908,7 @@ io bad (): U32 =>
   let xs = #[1]
   let alias = #[0]
   alias := id_poly xs
-  @storage.push xs 2
+  xs := @storage.push self 2
   return alias[0]`,
     ],
   ];
@@ -904,7 +927,7 @@ io bad (): U32 =>
         `io bad (): U32 =>
   let xs = #[1, 2]
   let _ = freeze xs
-  @storage.push xs 3
+  xs := @storage.push self 3
   return xs[2]`,
         "spent_value",
       ],
@@ -914,7 +937,7 @@ io bad (): U32 =>
   let g = #[1, 2]
   let rec = { g: g, tag: 0 }
   let _ = freeze rec.g
-  @storage.push rec.g 3
+  rec.g := @storage.push self 3
   return rec.g[2]`,
         "spent_value",
       ],
@@ -943,6 +966,48 @@ io bad (): U32 =>
       throw new Error(`${name}: ${error}`);
     }
   }
+});
+
+Deno.test("collection updates must use their result", async () => {
+  for (const call of [
+    "@storage.push items 3",
+    "Array.push items 3",
+    "items.push 3",
+    "@storage.reserve items 4",
+    "@storage.extend items #[3]",
+    "@storage.truncate items 1",
+    "@array.set items 0 3",
+  ]) {
+    await compileExpectedFailure(
+      `io run (): U32 =>
+  let items = #[1, 2]
+  ${call}
+  return items.length
+`,
+      "type_mismatch",
+    );
+  }
+
+  await compileExpectedFailure(
+    `io run (): U32 =>
+  let items = #[()]
+  @storage.pop items
+  return items.length
+`,
+    "type_mismatch",
+  );
+
+  await compileAndRun(
+    `io run (): U32 =>
+  let items = #[1, 2]
+  items := @storage.reserve self 4
+  items := @storage.push self 3
+  items := @storage.truncate self 2
+  items := @storage.extend self #[4]
+  return items.length * 10 + items.at 2
+`,
+    (guest) => equal(guest.call("run", null), 34),
+  );
 });
 
 Deno.test("@storage.push returns updated #[T] with linear rebinding, fresh chaining, bulk push, fork, and aliasing soundness", async () => {
@@ -975,11 +1040,12 @@ func field_push (): U32 =>
   let rec = { items: #[1, 2], tag: 7 }
   rec.items := @storage.push self 3
   rec.items := @storage.push self 4
-  return rec.items.length * 100 + rec.items[3] + rec.tag
+  return rec.items.length * 100 + rec.items.at 3 + rec.tag
 
 func fork_push (board: own #[U32]) -> (slot: U32) -> (piece: U32): (U32, #[U32]) =>
   let score = fork board:
-    board[slot] := piece
+    if slot < board.length:
+      board[slot] := piece
     board := @storage.push self piece
     let acc: U32 = 0
     for cell in board:
@@ -991,7 +1057,7 @@ io test_storage_push (): U32 =>
   let base = #[1.0, 2.0, 3.0]
   let snap = copy base
   let updated = scale_and_append base 2.0
-  let s1 = @f32.to_u32 (snap[0] + updated[3])
+  let s1 = @f32.to_u32 (snap[0] + updated.at 3)
 
   let chained = @storage.push (@storage.push #[10] 20) 30
   let direct = push_return #[1, 2] 3
@@ -999,7 +1065,7 @@ io test_storage_push (): U32 =>
   let bulk = bulk_copy_storage #[5, 6, 7]
   let (preview, restored) = fork_push #[1, 2, 3] 1 99
   let fp = field_push ()
-  return s1 + chained[2] + direct[2] + looped[3] + bulk.length + bulk[3] + preview + restored[1] + restored.length + fp
+  return s1 + chained.at 2 + direct.at 2 + looped.at 3 + bulk.length + bulk.at 3 + preview + restored.at 1 + restored.length + fp
 `,
     (guest) => {
       // s1=3, chained[2]=30, direct[2]=3, looped[3]=6, bulk.length=4, bulk[3]=7,
@@ -1046,7 +1112,8 @@ func encode_record (val: t): #[U32] =>
 
 func score_move (board: own #[U32]) -> (slot: U32) -> (piece: U32): (U32, #[U32]) =>
   let score = fork board:
-    board[slot] := piece
+    if slot < board.length:
+      board[slot] := piece
     board := self.push piece
     let acc: U32 = 0
     for cell in board:
@@ -1069,19 +1136,19 @@ io test_readme_patterns (): U32 =>
   let base = #[1.0, 2.0, 3.0]
   let snapshot = copy base
   let updated = scale_and_append base 2.0
-  let p1 = @f32.to_u32 (snapshot[0] + updated[3])
+  let p1 = @f32.to_u32 (snapshot[0] + updated.at 3)
 
   let encoded = encode_record ($Player { id: 7 })
-  let p2 = encoded.length * 1000 + encoded[0] + encoded[1] + encoded[2] + encoded[3] + encoded[4] + encoded[5]
+  let p2 = encoded.length * 1000 + encoded.at 0 + encoded.at 1 + encoded.at 2 + encoded.at 3 + encoded.at 4 + encoded.at 5
 
   let (preview, restored) = score_move #[1, 2, 3] 1 99
-  let p3 = preview * 100 + restored[1] * 10 + restored.length
+  let p3 = preview * 100 + restored.at 1 * 10 + restored.length
 
   let c0 = init_counter 10
   let (c1, n1) = step_counter c0 5
   let (c2, n2) = step_counter c1 7
   let $Counter { tick: _, history } = c2
-  let p4 = n1 + n2 + history.length * 100 + history[1]
+  let p4 = n1 + n2 + history.length * 100 + history.at 1
   return p1 + p2 + p3 + p4
 `,
     (guest) => {

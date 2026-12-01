@@ -141,8 +141,12 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
                     { let propagated_error = render(context, bytes, args[0], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
                     return text(context, bytes, "]");
                 }
-                if squid_check_storage_types::isSized(storage.value) && args.len == 2 {
-                    { let propagated_error = text(context, bytes, "#["); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                if squid_check_storage_types::isFixedOrShaped(storage.value) && args.len == 2 {
+                    // A rendered inference variable already starts with '?'.
+                    let length = context.types.node(context.types.head(args[0], 0));
+                    let prefix = if storage.value == squid_check_storage_types::shaped_array &&
+                        length.tag != squid_check_types::Tag.variable {"#[?"} else {"#["};
+                    { let propagated_error = text(context, bytes, prefix); if propagated_error != squid_error::Error.none { return propagated_error; } }
                     { let propagated_error = render(context, bytes, args[0], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
                     { let propagated_error = text(context, bytes, "; "); if propagated_error != squid_error::Error.none { return propagated_error; } }
                     { let propagated_error = render(context, bytes, args[1], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }

@@ -8,10 +8,10 @@ io const answer = func (overflow: Bool): Array U32 => return do:
   let large: Array U32 = #[41]
   let small: Array U32 = #[1, 2, 3]
   for index in 0 .. 300000:
-    @storage.push large index
+    large := @storage.push self index
   if overflow:
-    @storage.push small 4
-    @storage.push small 5
+    small := @storage.push self 4
+    small := @storage.push self 5
   let first = &large[0..1]
   return #[large.length + first[0] + small.length]
 `,
@@ -66,7 +66,7 @@ Deno.test("fixed application literals remain independent", async () => {
 io const answer = func (extra: U32): Array U32 => return do:
   let local = @storage.copy slot_0
   for i in 0 .. extra:
-    @storage.push local i
+    local := @storage.push self i
   return #[local.length - 1 + ${names.slice(1).map((name) => `${name}[0]`).join(" + ")}]
 `,
     (guest) => {

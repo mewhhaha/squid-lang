@@ -79,7 +79,10 @@ io bench (): #[U32] =>
         local.tx := step
         local.tz := 8.0 - step
         pool[i].local := local
-      let parent = if i == 0 then ident else pool[pool[i].parent].world
+      let p = pool[i].parent
+      if p >= pool.length:
+        panic "scene parent out of bounds"
+      let parent = if i == 0 then ident else pool[p].world
       let w = compose parent local
       pool[i].world := w
       total := self + (w.tx + w.ty + w.tz).to_i64

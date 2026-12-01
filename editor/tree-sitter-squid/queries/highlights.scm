@@ -36,7 +36,7 @@
 ["return" "break" "yield" "panic"] @keyword.control.return
 (request_complete_header "complete" @keyword.control)
 (handler_header "handler" @keyword.storage.type)
-["do" "fork" "freeze" "copy" "spark" "test"] @keyword.control
+["do" "fork" "region" "freeze" "copy" "spark" "par_spark" "par_reduce" "test"] @keyword.control
 
 (self) @variable.builtin
 (intrinsic) @function.builtin

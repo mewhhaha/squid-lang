@@ -435,7 +435,30 @@ fn instanceSelection(self_: Store&, identity: NominalIdentity, arguments: const 
     }
     return nominalLike(self_, Tag.instance_selection, identity, arguments);
 }
-fn nominal(self_: Store&, identity: NominalIdentity, arguments: const Id[:]) -> Id, Error { return nominalLike(self_, Tag.nominal, identity, arguments); }
+// The shapes of an ordinary array are dynamic, exact, or a quantified
+// variable. Only the quantified form needs a distinct array node.
+let sized_array_decl: u32 = 26;
+let shaped_array_decl: u32 = 31;
+let dynamic_length_decl: u32 = 32;
+let exact_length_decl: u32 = 33;
+
+fn isShapedArray(value: Node) -> bool {
+    return value.tag == Tag.nominal && value.a == 0xffffffff && value.b == shaped_array_decl;
+}
+
+fn nominal(self_: Store&, identity: NominalIdentity, arguments: const Id[:]) -> Id, Error {
+    if identity.unit == 0xffffffff && identity.decl == shaped_array_decl && arguments.len == 2 {
+        let shape = node(self_, arguments[0]);
+        if shape.tag == Tag.nominal && shape.a == 0xffffffff {
+            if shape.b == dynamic_length_decl { return array(self_, arguments[1]); }
+            if shape.b == exact_length_decl {
+                let length = nominalArguments(self_, shape)[0];
+                return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff,sized_array_decl,..}, [length,arguments[1]]);
+            }
+        }
+    }
+    return nominalLike(self_, Tag.nominal, identity, arguments);
+}
 fn nominalLike(self_: Store&, tag: Tag, identity: NominalIdentity, arguments: const Id[:]) -> Id, Error {
     for argument in arguments { let error = dataKind(self_, argument); if error != squid_error::Error.none { return 0, error; } }
     if arguments.len >= none || self_.extra.len > none - arguments.len - 1 { return 0, squid_error::Error.type_limit; }
@@ -1633,6 +1656,20 @@ recursive fn unifyInner<R>(self_:Store&,left:Id,right:Id,reporter:R,associated:b
  var seen=UnificationSeen{..};var pending=UnificationStack{..};let error=unifyWalk(self_,left,right,reporter,associated,seen,pending);
  squid_support_pooled_buffer::deinit(pending.overflow,unification_pairs);squid_support_pooled_map::deinit(seen,unification_seen);return error;
 }
+fn concreteArrayShape(self_: Store&, value: Node) -> Id, Id, Error {
+    if value.tag == Tag.array {
+        let shape, err = nominal(self_, NominalIdentity{0xffffffff,dynamic_length_decl,..}, []);
+        return shape, value.a, err;
+    }
+    if value.tag == Tag.nominal && value.a == 0xffffffff && value.b == sized_array_decl {
+        let arguments = nominalArguments(self_, value);
+        let length = arguments[0]; let element = arguments[1];
+        let shape, err = nominal(self_, NominalIdentity{0xffffffff,exact_length_decl,..}, [length]);
+        return shape, element, err;
+    }
+    return 0, 0, squid_error::Error.none;
+}
+
 recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associated: bool,seen:UnificationSeen&,pending:UnificationStack&) -> Error {
     let bounded = associated || self_.has_projections; var rank_active = false; var rank_remaining: i64 = 4096;
     var first = true;
@@ -1677,6 +1714,18 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
             if !self_.variables.items[bn.a].region { let free, error = freeBound(self_, a); if error != squid_error::Error.none { return error; } if free { return mismatch(self_, reporter, a, b); } }
             let infinite, error = occursUnify(self_, bn.a, a); if error != squid_error::Error.none { return error; } if infinite { return squid_error::Error.infinite_type; }
             let error = appendVersion(self_, b, a); if error != squid_error::Error.none { return error; } continue;
+        }
+        if isShapedArray(an) != isShapedArray(bn) {
+            var shaped = an; var other = bn;
+            if isShapedArray(bn) { shaped = bn; other = an; }
+            let arguments = nominalArguments(self_, shaped);
+            let shape = arguments[0]; let element = arguments[1];
+            let other_shape, other_element, error = concreteArrayShape(self_, other);
+            if error != squid_error::Error.none { return error; }
+            if other_shape == 0 { return mismatch(self_, reporter, a, b); }
+            let err = appendUnification(pending, [Pair{element,other_element,..}, Pair{shape,other_shape,..}]);
+            if err != squid_error::Error.none { return err; }
+            continue;
         }
         if an.tag != bn.tag { return mismatch(self_, reporter, a, b); }
         match an.tag {

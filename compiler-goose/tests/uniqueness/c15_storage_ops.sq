@@ -7,14 +7,14 @@ const keep = func (values: Array U32) => return values[0]
 const table = #[1, 2, 3]
 const run = func (n: U32) => return do:
   let counts: Array U32 = #[]
-  @storage.push counts n
-  @storage.push counts n
+  counts := @storage.push self n
+  counts := @storage.push self n
   let size = @storage.length counts
   counts[0] := size
   let value = @storage.read counts 0
   counts[1] := value
   let grid: Array (Array U32) = #[]
-  @storage.push grid #[1, 2]
+  grid := @storage.push self #[1, 2]
   let row = @storage.read grid 0
   grid[0][0] := n
   break row[0]

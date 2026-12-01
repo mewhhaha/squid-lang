@@ -7,13 +7,13 @@ Deno.test("data-stack host arrays copy packets and preserve application owners a
     `
 const world: Array U32 = #[40]
 io const exchange = func (input: Array U32): Array U32 => return do:
-  let next = input[0]
+  let next = input.at 0
   let out = @storage.copy world
-  @storage.push out next
+  out := @storage.push self next
   return out
 io const read = func () => return world[0]
 io const floats = func (input: Array F32): Array F32 => return do:
-  let scratch: Array F32 = #[input[1], input[0]]
+  let scratch: Array F32 = #[input.at 1, input.at 0]
   return scratch
 `,
     (guest, bytes) => {
@@ -75,20 +75,22 @@ Deno.test("staged array responses publish only their live backing and reclaim it
   await compileAndRun(
     `
 io build (input: #[U8]): #[U8] =>
-  let count = input[1].to_u32 * 32
+  let count = (input.at 1).to_u32 * 32
   let out: #[U8] = @storage.with_capacity count
   out := Array.extend_view self (&input[2..2 + count])
-  if input[0] == 1:
+  if input.at 0 == 1:
     return panic "abort staged response"
-  if input[0] == 2:
+  if input.at 0 == 2:
     return input
-  if input[0] == 3:
+  if input.at 0 == 3:
     out := Array.extend_view self (&input[2..2 + count])
   return out
 
 io words (count: U32): #[U64] =>
   let out: #[U64] = @array.fill count 0xfedcba9876543210u64
-  out[count - 1] := 12u64
+  let last = count - 1
+  if last < out.length:
+    out[last] := 12u64
   return out
 
 io read (): U32 => 9
@@ -242,6 +244,8 @@ type Row = { a: U64, b: U64, c: U32, d: U32 }
 
 io update (index: U32): #[U64] =>
   let rows: #[Row] = #[{a: 0xfedcba9876543210u64, b: 42u64, c: 100, d: 200}]
+  if index >= rows.length:
+    return panic "index out of bounds"
   rows[index] := {a: self.a, b: self.b + 1u64, c: self.d, d: self.c}
   let {a, b, c, d} = rows[index]
   return #[a, b, c.to_u64, d.to_u64]
@@ -264,7 +268,7 @@ io const exchange = func (host: Array F32 -> Array F32 ! {Foreign}): Array F32 =
   let request: Array F32 = #[1.5, 2.5]
   use first <- invoke host request
   use second <- host first
-  return #[first[0], second[0], request[0]]
+  return #[first.at 0, second.at 0, request[0]]
 `,
     (guest) => {
       let count = 0;
@@ -355,9 +359,9 @@ Deno.test("Foreign transport budgets both sides of a large copied packet", async
 io const exchange = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
   let request: Array U32 = #[]
   for 0 .. 153600:
-    @storage.push request 42
+    request := @storage.push self 42
   use response <- host request
-  return response[153599] + request[0]
+  return response.at 153599 + request.at 0
 `,
     (guest) => {
       let count = 0;
@@ -394,18 +398,19 @@ type Running is data = $Running { values: #[U32], steps: U32 }
 func advance (state: own Running) -> (byte: U8): Running =>
   let $Running { values, steps } = state
   if steps == 63:
-    let next: #[U32] = #[values[0] + byte.to_u32]
+    let next: #[U32] = #[values.at 0 + byte.to_u32]
     return $Running { values: next, steps: steps + 1 }
-  values[0] := self + byte.to_u32
+  if 0 < values.length:
+    values[0] := self + byte.to_u32
   return $Running { values, steps: steps + 1 }
 
 io sum (read: U32 -> #[U8] ! {Foreign}): U32 ! {Foreign} =>
   let state = $Running { values: #[0], steps: 0 }
   for i in 0 .. 128:
     use packet <- read i
-    state := advance self packet[packet.length - 1]
+    state := advance self (packet.at (packet.length - 1))
   let $Running { values, steps } = state
-  return values[0] + steps
+  return values.at 0 + steps
 `,
     (_, bytes) => {
       let pointer = 0;

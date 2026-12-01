@@ -193,7 +193,7 @@ fn emitCopyArrayToPacket(g: Generator&, f: Fn&, dst_packet: u32, src_base: u32, 
     close(g, f);
 }
 // Publishes an array as a host packet and returns its address local.
-fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = false, stack_packet: u32 = 0) -> u32, Error {
+fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = false, stack_packet: u32 = 0, reuse_packet: u32 = 0xffffffff) -> u32, Error {
     let rt = g.runtime_();
     let elem_ty, eerr = elementOf(g, f, value.ty, id);
     if eerr != squid_direct_types::Error.none { return 0, eerr; }
@@ -221,48 +221,64 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = fal
     }
     lset(g, total);
     let packet = local32(g, f);
+    let has_fast_block = try_response || (reuse_packet != 0xffffffff && !is_bool_arr);
     var done: u32 = 0;
-    if try_response {
+    if has_fast_block {
         let source = baseOf(g, f, value);
         done = open(g, f, OP_block);
-        // The owner may have grown or the entry may have chosen a different
-        // result. Only the exact staged backing can be published in place.
-        lget(g, source);
-        gget(g, rt.response_packet);
-        i32Const(g, 4);
-        op(g, OP_i32_add);
-        op(g, OP_i32_eq);
-        let prepared = open(g, f, OP_if_);
-        gget(g, rt.response_packet);
-        lset(g, packet);
-        gget(g, rt.response_bank_cap);
-        let replace_bank = open(g, f, OP_if_);
-        gget(g, rt.transport_cap);
-        let old = open(g, f, OP_if_);
-        gget(g, rt.transport_base);
-        gget(g, rt.transport_cap);
-        callf(g, rt.free_transport);
-        close(g, f);
-        lget(g, packet);
-        gset(g, rt.transport_base);
-        gget(g, rt.response_bank_cap);
-        gset(g, rt.transport_cap);
-        i32Const(g, 0);
-        gset(g, rt.response_bank_cap);
-        op(g, OP_else_);
-        // A stack-backed packet leaves the active transport bank alone.
-        lget(g, packet);
-        gget(g, rt.transport_top);
-        op(g, OP_i32_ne);
-        ltee(g, stack_packet);
-        br(g, f, OP_br_if, done);
-        close(g, f);
-        lget(g, packet);
-        lget(g, total);
-        op(g, OP_i32_add);
-        gset(g, rt.transport_top);
-        br(g, f, OP_br, done);
-        close(g, f);
+        if reuse_packet != 0xffffffff && !is_bool_arr {
+            // Pre-allocated host output buffer mutated in place: publish without copy!
+            lget(g, source);
+            lget(g, reuse_packet);
+            i32Const(g, 4);
+            op(g, OP_i32_add);
+            op(g, OP_i32_eq);
+            let reused = open(g, f, OP_if_);
+            lget(g, reuse_packet);
+            lset(g, packet);
+            br(g, f, OP_br, done);
+            close(g, f);
+        }
+        if try_response {
+            // The owner may have grown or the entry may have chosen a different
+            // result. Only the exact staged backing can be published in place.
+            lget(g, source);
+            gget(g, rt.response_packet);
+            i32Const(g, 4);
+            op(g, OP_i32_add);
+            op(g, OP_i32_eq);
+            let prepared = open(g, f, OP_if_);
+            gget(g, rt.response_packet);
+            lset(g, packet);
+            gget(g, rt.response_bank_cap);
+            let replace_bank = open(g, f, OP_if_);
+            gget(g, rt.transport_cap);
+            let old = open(g, f, OP_if_);
+            gget(g, rt.transport_base);
+            gget(g, rt.transport_cap);
+            callf(g, rt.free_transport);
+            close(g, f);
+            lget(g, packet);
+            gset(g, rt.transport_base);
+            gget(g, rt.response_bank_cap);
+            gset(g, rt.transport_cap);
+            i32Const(g, 0);
+            gset(g, rt.response_bank_cap);
+            op(g, OP_else_);
+            // A stack-backed packet leaves the active transport bank alone.
+            lget(g, packet);
+            gget(g, rt.transport_top);
+            op(g, OP_i32_ne);
+            ltee(g, stack_packet);
+            br(g, f, OP_br_if, done);
+            close(g, f);
+            lget(g, packet);
+            lget(g, total);
+            op(g, OP_i32_add);
+            gset(g, rt.transport_top);
+            br(g, f, OP_br, done);
+            close(g, f);
+        }
     }
     if try_response { discardResponse(g, f); }
     lget(g, total);
@@ -319,7 +335,7 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = fal
     lget(g, new_base);
     lset(g, packet);
     close(g, f);
-    if try_response { close(g, f); }
+    if has_fast_block { close(g, f); }
     lget(g, packet);
     lget(g, length);
     op(g, OP_i32_store);
@@ -355,21 +371,89 @@ fn hostBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals, argument: V
     if !known { return neverVal(), g.fail(m, 0, "host callback shape"); }
     var has_packet = false;
     var packet: u32 = 0;
+    var has_view_arg = false;
+    var view_packed: u32 = 0;
     if isArray(first) {
         let address, error = toPacket(g, f, argument, 0);
         if error != squid_direct_types::Error.none { return neverVal(), error; }
         has_packet = true;
         packet = address;
+    } else if isView(first) {
+        // Pack `(guest_mem0_byte_ptr: u32) | ((elem_len: u32) << 32)` into i64.
+        // Guest views pass zero-copy directly from memory 0 at `base + vstart * step`;
+        // host-ro views stage onto the invocation stack via `memory.copy 0 1` so the
+        // host callback reads uniformly from memory 0.
+        let elem_ty, eerr = elementOf(g, f, argument.ty, 0);
+        if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+        let step, serr = stride(g, f, elem_ty, 0);
+        if serr != squid_direct_types::Error.none { return neverVal(), serr; }
+        let vstart = w(g, argument, 2);
+        let vlen = w(g, argument, 3);
+        let ptr_loc = local32(g, f);
+        let vm = viewMemKind(g, f, argument);
+        if vm == 0 {
+            let base, arr_len = ensureCheckedArray(g, f, argument);
+            checkViewExtent(g, f, vstart, vlen, arr_len, 0);
+            let p = emitOffsetAddress(g, f, base, vstart, step);
+            lget(g, p);
+            lset(g, ptr_loc);
+        } else {
+            let rt = g.runtime_();
+            lget(g, w(g, argument, 0));
+            i32Const(g, host_ro_view_slot);
+            op(g, OP_i32_eq);
+            let branch = open(g, f, OP_if_);
+            i32Const(g, 0);
+            lset(g, ptr_loc);
+            lget(g, vlen);
+            let non_empty_ro = open(g, f, OP_if_);
+            let copy_bytes = emitScaledBytes(g, f, vlen, step);
+            let src_bytes = emitScaledBytes(g, f, vstart, step);
+            lget(g, copy_bytes);
+            callf(g, rt.stack);
+            ltee(g, ptr_loc);
+            lget(g, src_bytes);
+            lget(g, copy_bytes);
+            memoryCopyMemOp(g, 0, 1);
+            noteAllocation(f);
+            close(g, f);
+            popCheckedArraysAt(f, branch);
+            op(g, OP_else_);
+            let base, arr_len = ensureCheckedArray(g, f, argument);
+            checkViewExtent(g, f, vstart, vlen, arr_len, 0);
+            let p = emitOffsetAddress(g, f, base, vstart, step);
+            lget(g, p);
+            lset(g, ptr_loc);
+            close(g, f);
+        }
+        view_packed = local(g, f, VT_i64);
+        lget(g, ptr_loc);
+        op(g, OP_i64_extend_i32_u);
+        lget(g, vlen);
+        op(g, OP_i64_extend_i32_u);
+        i64Const(g, 32);
+        op(g, OP_i64_shl);
+        op(g, OP_i64_or);
+        lset(g, view_packed);
+        has_view_arg = true;
     }
     lget(g, w(g, g.s.vals[captures.start], 0));
     opIndex(g, OP_table_get, 1);
-    if has_packet { lget(g, packet); } else if first == Abi.unit { i32Const(g, 0); } else { push(g, argument); }
+    if has_packet { lget(g, packet); }
+    else if has_view_arg { lget(g, view_packed); }
+    else if first == Abi.unit { i32Const(g, 0); }
+    else { push(g, argument); }
     callf(g, key.id);
     if isArray(second) {
         let address = local32(g, f);
         lset(g, address);
         noteAllocation(f);
         return fromPacket(g, f, arrow.b, address);
+    }
+    if isView(second) {
+        let vlen = local32(g, f);
+        lset(g, vlen);
+        return makeHostRoViewVal(g, f, arrow.b, vlen), squid_direct_types::Error.none;
     }
     if second == Abi.unit {
         op(g, OP_drop);
@@ -516,6 +600,7 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
     let n = m.node(id);
     match n.tag {
         constant => { return isCoreScalar(m, id); },
+        panic => { return true; },
         reference => {
             let binding = localRef(m, id);
             if binding != 0 {
@@ -582,6 +667,12 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
                 if !scanScalarRecursion(g, f, m, ch, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1) { return false; }
             }
             return true;
+        },
+        apply => {
+            let arr_n, idx_n, _, ok_read = resolveLazyVariantArrayRead(g, f, m, id);
+            if !ok_read || !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+            return scanScalarRecursion(g, f, m, arr_n, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1) &&
+                scanScalarRecursion(g, f, m, idx_n, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1);
         },
         call => {
             let info = m.call(id);
@@ -1306,7 +1397,9 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
             if ok != squid_error::Error.none { return false; }
             if op_k != squid_check_storage_ops::Op.read &&
                 op_k != squid_check_storage_ops::Op.length &&
-                op_k != squid_check_storage_ops::Op.push {
+                op_k != squid_check_storage_ops::Op.push &&
+                op_k != squid_check_storage_ops::Op.index &&
+                op_k != squid_check_storage_ops::Op.index_value {
                 return false;
             }
             for ch in m.children(id) { if !bodyOnlyUsesWorkerMOps(m, ch, budget) { return false; } }
@@ -1389,7 +1482,7 @@ fn canInlineWorkerHelper(g: Generator&, target: BindingRef, arg_count: i64) -> b
     let boxed_ret, berr = g.types.boxed(ret_ty);
     if berr != squid_direct_types::Error.none { g.dropFailure(); return false; }
     if boxed_ret && !canInlineTarget(g, target, 2) { return false; }
-    var wbud: i64 = 256;
+    var wbud: i64 = 320;
     return bodyOnlyUsesWorkerMOps(tm, tbody.root, wbud);
 }
 
@@ -1897,7 +1990,19 @@ recursive fn scanSccParamAliases(
                 scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
             }
         },
-        scalar, logical, associated, apply => {
+        apply => {
+            if m.node(n.a).tag == squid_check_core::Tag.project {
+                let pn = m.node(n.a);
+                let sp = m.fieldSpelling(m.projection(pn.b).field);
+                if sp.present && sp.value == "at" && inBindingSet(same, same_len, localRef(m, pn.a)) {
+                    scanSccParamAliases(g, m, spec, pi, pty, own_param, n.b, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+                    return;
+                }
+            }
+            scanSccParamAliases(g, m, spec, pi, pty, own_param, n.a, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+            scanSccParamAliases(g, m, spec, pi, pty, own_param, n.b, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+        },
+        scalar, logical, associated => {
             scanSccParamAliases(g, m, spec, pi, pty, own_param, n.a, same, same_len, changed, written, resized, escaped, ret_pos, budget);
             scanSccParamAliases(g, m, spec, pi, pty, own_param, n.b, same, same_len, changed, written, resized, escaped, ret_pos, budget);
         },
@@ -2637,8 +2742,8 @@ fn tryDetectTagLeafPeel(
     if m.branchMerges(cur).len != 0 { return false; }
     let inputs = m.matchInputs(cur);
     if inputs.len != 1 { return false; }
-    let arr_n, idx_n, inl_t, ok_read = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
-    if !ok_read || inl_t.binding != 0 { return false; }
+    let arr_n, idx_n, _, ok_read = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
+    if !ok_read { return false; }
     let arr_b = localRef(m, arr_n);
     let idx_b = localRef(m, idx_n);
     if arr_b == 0 || idx_b == 0 { return false; }
@@ -3158,9 +3263,9 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     g.s.slots[slot] = squid_direct_emit::Slot { true, made };
     let exit = open(g, f, OP_block);
     g.s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
-    if root != 0 && m.node(root).tag == squid_check_core::Tag.block_ {
+    if root != 0 && m.node(root).tag == squid_check_core::Tag.block_ && m.node(root).c == 0 {
         f.fn_return_block = root;
-    } else if root != 0 && m.node(root).tag == squid_check_core::Tag.return_ && m.node(root).a != 0 && m.node(m.node(root).a).tag == squid_check_core::Tag.block_ {
+    } else if root != 0 && m.node(root).tag == squid_check_core::Tag.return_ && m.node(root).a != 0 && m.node(m.node(root).a).tag == squid_check_core::Tag.block_ && m.node(m.node(root).a).c == 0 {
         f.fn_return_block = m.node(root).a;
     }
     let target = BindingRef { unit, key.id };
@@ -3467,8 +3572,9 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                     callf(g, rt.check);
                     ltee(g, entry_loc);
                     op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
-                    i32Const(g, squid_direct_runtime::static_pool_flag);
+                    i32Const(g, squid_direct_runtime::mutable_flag);
                     op(g, OP_i32_and);
+                    op(g, OP_i32_eqz);
                     trap(g, wf);
                     lget(g, entry_loc);
                 } else if pmode == 1 || pmode == 2 {
@@ -3479,8 +3585,9 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                     ltee(g, entry_loc);
                     if pmode == 2 {
                         op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
-                        i32Const(g, squid_direct_runtime::static_pool_flag);
+                        i32Const(g, squid_direct_runtime::mutable_flag);
                         op(g, OP_i32_and);
+                        op(g, OP_i32_eqz);
                         trap(g, wf);
                         lget(g, entry_loc);
                     }
@@ -3553,6 +3660,28 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if key.parent != 0 && ((key.parent - 1) as i64) < g.s.call_specs.len {
             let call_spec = g.s.call_specs[(key.parent - 1) as i64];
             f.call_spec_depth = call_spec.depth;
+            if call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
+                for pi in 0..(inputs.len as i64) {
+                    if pi >= 32 { break; }
+                    let bit = (1 as u32) << (pi as u32);
+                    let pval = g.s.vals[inputs.start + pi];
+                    if (call_spec.host_ro_mask & bit) != 0 {
+                        if tagOf(g, pval.ty) == squid_direct_types::Tag.view {
+                            recordViewMem(f, w(g, pval, 0), 1);
+                        } else if tagOf(g, pval.ty) == squid_direct_types::Tag.tuple {
+                            let items = g.types.tupleItems(pval.ty);
+                            if items.len == 2 && tagOf(g, items[1]) == squid_direct_types::Tag.view {
+                                let off0, oerr = layoutLen(g, f, items[0], 0);
+                                if oerr == squid_direct_types::Error.none && off0 < pval.len {
+                                    recordViewMem(f, w(g, pval, off0 as i64), 1);
+                                }
+                            }
+                        }
+                    } else if (call_spec.guest_view_mask & bit) != 0 && tagOf(g, pval.ty) == squid_direct_types::Tag.view {
+                        recordViewMem(f, w(g, pval, 0), 0);
+                    }
+                }
+            }
             // Keep the call ABI and bind each proven constant to a fresh local.
             // The caller has already evaluated its arguments in source order.
             for ci in 0..(call_spec.constants_len as i64) {
@@ -3634,9 +3763,9 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     g.s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
     var has_tco_loop = false;
     if key.kind == squid_direct_emit::InstanceKind.named && !closure {
-        if root != 0 && m.node(root).tag == squid_check_core::Tag.block_ {
+        if root != 0 && m.node(root).tag == squid_check_core::Tag.block_ && m.node(root).c == 0 {
             f.fn_return_block = root;
-        } else if root != 0 && m.node(root).tag == squid_check_core::Tag.return_ && m.node(root).a != 0 && m.node(m.node(root).a).tag == squid_check_core::Tag.block_ {
+        } else if root != 0 && m.node(root).tag == squid_check_core::Tag.return_ && m.node(root).a != 0 && m.node(m.node(root).a).tag == squid_check_core::Tag.block_ && m.node(m.node(root).a).c == 0 {
             f.fn_return_block = m.node(root).a;
         }
         if !g.s.instances[id].inferring {
@@ -3854,8 +3983,8 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
 
 // ----- ABI ---------------------------------------------------------------
 
-// ABI 8 value kinds (runtime_ir.Scalar + extended tags 14..23), and callback import names.
-enum Abi { unit, u32_, bool_, f32_, array_u32, array_f32, u8_, i32_, u64_, i64_, f64_, array_u8, array_i32, array_u64, array_i64, array_f64 }
+// ABI 8 value kinds (runtime_ir.Scalar + extended tags 14..31), and callback import names.
+enum Abi { unit, u32_, bool_, f32_, array_u32, array_f32, u8_, i32_, u64_, i64_, f64_, array_u8, array_i32, array_u64, array_i64, array_f64, view_u32, view_f32, view_u8, view_i32, view_u64, view_i64, view_f64 }
 fn abiCode(kind: Abi) -> u8 {
     match kind {
         unit => { return 0; },
@@ -3874,6 +4003,13 @@ fn abiCode(kind: Abi) -> u8 {
         array_u64 => { return 21; },
         array_i64 => { return 22; },
         array_f64 => { return 23; },
+        view_u32 => { return 24; },
+        view_f32 => { return 25; },
+        view_u8 => { return 26; },
+        view_i32 => { return 27; },
+        view_u64 => { return 28; },
+        view_i64 => { return 29; },
+        view_f64 => { return 30; },
     }
 }
 fn abiName(kind: Abi) -> Chars {
@@ -3894,6 +4030,13 @@ fn abiName(kind: Abi) -> Chars {
         array_u64 => { return "array_u64"; },
         array_i64 => { return "array_i64"; },
         array_f64 => { return "array_f64"; },
+        view_u32 => { return "view_u32"; },
+        view_f32 => { return "view_f32"; },
+        view_u8 => { return "view_u8"; },
+        view_i32 => { return "view_i32"; },
+        view_u64 => { return "view_u64"; },
+        view_i64 => { return "view_i64"; },
+        view_f64 => { return "view_f64"; },
     }
 }
 fn abiKind(g: const Generator&, ty: Ty) -> Abi, bool {
@@ -3921,6 +4064,19 @@ fn abiKind(g: const Generator&, ty: Ty) -> Abi, bool {
                 _ => { return Abi.unit, false; },
             }
         },
+        view => {
+            let element = g.types.node(n.a).tag;
+            match element {
+                u32_ => { return Abi.view_u32, true; },
+                f32_ => { return Abi.view_f32, true; },
+                u8_ => { return Abi.view_u8, true; },
+                i32_ => { return Abi.view_i32, true; },
+                u64_ => { return Abi.view_u64, true; },
+                i64_ => { return Abi.view_i64, true; },
+                f64_ => { return Abi.view_f64, true; },
+                _ => { return Abi.unit, false; },
+            }
+        },
         _ => { return Abi.unit, false; },
     }
 }
@@ -3932,11 +4088,60 @@ fn abiMachine(kind: Abi) -> ValType {
         _ => { return VT_i32; },
     }
 }
+fn abiCallbackParamMachine(kind: Abi) -> ValType {
+    if isView(kind) { return VT_i64; }
+    return abiMachine(kind);
+}
 fn isArray(kind: Abi) -> bool {
     match kind {
         array_u32, array_f32, array_u8, array_i32, array_u64, array_i64, array_f64 => { return true; },
         _ => { return false; },
     }
+}
+fn isView(kind: Abi) -> bool {
+    match kind {
+        view_u32, view_f32, view_u8, view_i32, view_u64, view_i64, view_f64 => { return true; },
+        _ => { return false; },
+    }
+}
+fn isLow32Meta(kind: Abi) -> bool {
+    if isView(kind) { return false; }
+    match kind {
+        u64_, i64_, f64_ => { return false; },
+        _ => { return true; },
+    }
+}
+// Matches a 2-tuple `(meta, view)` entry parameter: `meta` fits in low32 of i64
+// (scalar or memory-0 packet ptr) and `view` is a read-only `&[T]` in memory 1.
+fn hostPairAbi(g: const Generator&, ty: Ty) -> Abi, Abi, bool {
+    let n = g.types.node(ty);
+    if n.tag != squid_direct_types::Tag.tuple { return Abi.unit, Abi.unit, false; }
+    let items = g.types.tupleItems(ty);
+    if items.len != 2 { return Abi.unit, Abi.unit, false; }
+    let meta, has_meta = abiKind(g, items[0]);
+    let view, has_view = abiKind(g, items[1]);
+    if !has_meta || !has_view || !isLow32Meta(meta) || !isView(view) { return Abi.unit, Abi.unit, false; }
+    return meta, view, true;
+}
+fn ensureHostRoExport(g: Generator&) {
+    g.module.has_host_ro = true;
+    if !g.s.exported_host_ro {
+        g.s.exported_host_ro = true;
+        g.module.exportItem("squid:host_ro", squid_direct_writer::EXPORT_memory, 1);
+    }
+}
+fn makeHostRoViewVal(g: Generator&, f: Fn&, view_ty: Ty, len_loc: u32) -> Val {
+    let slot_loc = constLocal(g, f, host_ro_view_slot);
+    let gen_loc = constLocal(g, f, 1);
+    let start_loc = constLocal(g, f, 0);
+    recordConstU32(f, start_loc, 0);
+    recordViewMem(f, slot_loc, 1);
+    let start = g.s.words.len as u32;
+    g.s.words.push(slot_loc);
+    g.s.words.push(gen_loc);
+    g.s.words.push(start_loc);
+    g.s.words.push(len_loc);
+    return Val { view_ty, start, 4 };
 }
 
 // A Foreign host callback parameter: its argument and result kinds.
@@ -3959,7 +4164,7 @@ fn hostImport(g: Generator&, first: Abi, second: Abi) -> u32 {
     name.append(abiName(first));
     name.append("_");
     name.append(abiName(second));
-    let signature = g.module.signature([VT_externref, abiMachine(first)], [abiMachine(second)]);
+    let signature = g.module.signature([VT_externref, abiCallbackParamMachine(first)], [abiMachine(second)]);
     let import_id = g.module.importFunction("squid:host/1", name[..], signature);
     let stored = g.s.host_imports.put(key, import_id);
     return import_id;
@@ -4104,7 +4309,7 @@ fn emitConstantExport(g: Generator&, m: const Module&, body: const squid_check_c
         g.put(" are not supported");
         return 0, g.failClose();
     }
-    if isArray(kind) { return 0, g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "exported constants must be scalars"); }
+    if isArray(kind) || isView(kind) { return 0, g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "exported constants must be scalars"); }
     let instance_id, error = g.named(BindingRef { unit: m.unit, binding: body.binding }, ty, m, body.root);
     if error != squid_direct_types::Error.none { return 0, error; }
     let machine = abiMachine(kind);
@@ -4162,13 +4367,22 @@ fn startFunction(g: Generator&, m: const Module&, inits: const u32[:]) -> u32 {
 fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Body&, abi: u8[>..<]&) -> Error {
     let ty, error = g.types.lower(m, m.binding(body.binding).ty, Env {});
     if error != squid_direct_types::Error.none { return g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "an exported binding needs a concrete type"); }
-    let instance_id, error = g.named(BindingRef { unit: m.unit, binding: body.binding }, ty, m, body.root);
-    if error != squid_direct_types::Error.none { return error; }
     // An exported constant whose value is a function: its instance builds
     // the closure, which the export then applies.
     let via_closure = !body.is_function;
     let arrow = g.types.node(ty);
     if via_closure && arrow.tag != squid_direct_types::Tag.function { return g.fail(m, body.root, "exported constant of a non-function type"); }
+    var probe_param = arrow.a;
+    let probe_meta, probe_view, is_host_pair = hostPairAbi(g, probe_param);
+    let probe_kind, probe_ok = abiKind(g, probe_param);
+    let is_single_host_view = !is_host_pair && probe_ok && isView(probe_kind);
+    var entry_spec_id: u32 = 0;
+    if !via_closure && (is_host_pair || is_single_host_view) {
+        ensureHostRoExport(g);
+        entry_spec_id = g.internCallSpec(squid_direct_emit::CallSpec { host_ro_mask: 1 });
+    }
+    let instance_id, error = g.namedWithSpec(BindingRef { unit: m.unit, binding: body.binding }, ty, entry_spec_id, false, m, body.root, 0);
+    if error != squid_direct_types::Error.none { return error; }
     let instance_function = g.s.instances[instance_id].function;
     let instance_result = g.s.instances[instance_id].result;
     var parameter = arrow.a;
@@ -4177,8 +4391,9 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
     var result_ty = instance_result;
     if via_closure || instance_result == squid_direct_types::never { result_ty = arrow.b; }
     let first, second, has_callback = callbackAbi(g, parameter);
+    let pair_meta, pair_view, has_host_pair = hostPairAbi(g, parameter);
     var parameter_abi = Abi.unit;
-    if !has_callback {
+    if !has_callback && !has_host_pair {
         let kind, supported = abiKind(g, parameter);
         if !supported {
             g.failOpenCode(m, body.root, squid_check_diagnostic_code::Code.entry_type);
@@ -4189,23 +4404,33 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         }
         parameter_abi = kind;
     }
+    if isView(parameter_abi) || has_host_pair || (has_callback && isView(second)) {
+        ensureHostRoExport(g);
+    }
     let result_abi, supported = abiKind(g, result_ty);
-    if !supported {
+    if !supported || isView(result_abi) {
         g.failOpenCode(m, body.root, squid_check_diagnostic_code::Code.entry_type);
-        g.put("io entry results of type ");
-        g.put(squid_direct_types::tagName(g.types.node(result_ty).tag));
-        g.put(" are not supported");
+        if isView(result_abi) {
+            g.put("io entry results cannot return borrowed views (&[T])");
+        } else {
+            g.put("io entry results of type ");
+            g.put(squid_direct_types::tagName(g.types.node(result_ty).tag));
+            g.put(" are not supported");
+        }
         return g.failClose();
     }
     var machine = abiMachine(parameter_abi);
     if has_callback { machine = VT_externref; }
+    else if has_host_pair { machine = VT_i64; }
     let signature = g.module.signature([machine], [abiMachine(result_abi)]);
     let function = g.module.addFunction(signature);
     var f = newFn(g, m.unit, 0);
     let entry_parameter = local(g, f, machine);
     f.parameter_words = 1;
-    // The host requires the storage exports exactly when packets cross.
-    let packets = isArray(parameter_abi) || isArray(result_abi) || (has_callback && (isArray(first) || isArray(second)));
+    // The host requires the storage exports when packets or view callbacks cross.
+    let packets = isArray(parameter_abi) || isArray(result_abi) ||
+        (has_host_pair && isArray(pair_meta)) ||
+        (has_callback && (isArray(first) || isArray(second) || isView(first)));
     resetEntry(g, f);
     let try_response = g.s.rt.response_unit == m.unit && responseAllocationSite(m, body) != 0;
     if try_response {
@@ -4213,6 +4438,7 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         gset(g, g.s.rt.response_packet);
     }
     var argument = unitVal();
+    var reuse_packet_loc: u32 = 0xffffffff;
     if has_callback {
         let slot = g.module.host_slots;
         g.module.host_slots += 1;
@@ -4222,6 +4448,48 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         let made, error = hostClosure(g, f, parameter, first, second, slot);
         if error != squid_direct_types::Error.none { return error; }
         argument = made;
+    } else if has_host_pair {
+        let items = g.types.tupleItems(parameter);
+        let low = local32(g, f);
+        lget(g, 0);
+        op(g, OP_i32_wrap_i64);
+        lset(g, low);
+        var meta_val = unitVal();
+        if isArray(pair_meta) {
+            let made, merr = fromPacket(g, f, items[0], low, true);
+            if merr != squid_direct_types::Error.none { return merr; }
+            meta_val = made;
+            if isArray(result_abi) && pair_meta == result_abi { reuse_packet_loc = low; }
+        } else if pair_meta == Abi.f32_ {
+            let fv = local(g, f, VT_f32);
+            lget(g, low);
+            op(g, OP_f32_reinterpret_i32);
+            lset(g, fv);
+            meta_val = valOf1(g, items[0], fv);
+        } else if pair_meta != Abi.unit {
+            if pair_meta == Abi.u8_ {
+                lget(g, low);
+                i32Const(g, 255);
+                op(g, OP_i32_and);
+                lset(g, low);
+            }
+            meta_val = valOf1(g, items[0], low);
+        }
+        let vlen = local32(g, f);
+        lget(g, 0);
+        i64Const(g, 32);
+        op(g, OP_i64_shr_u);
+        op(g, OP_i32_wrap_i64);
+        lset(g, vlen);
+        let view_val = makeHostRoViewVal(g, f, items[1], vlen);
+        let parts = g.reserveVals(2);
+        g.s.vals[parts.start] = meta_val;
+        g.s.vals[parts.start + 1] = view_val;
+        let product, perr = packProduct(g, f, body.root, parameter, parts);
+        if perr != squid_direct_types::Error.none { return perr; }
+        argument = product;
+    } else if isView(parameter_abi) {
+        argument = makeHostRoViewVal(g, f, parameter, 0);
     } else if isArray(parameter_abi) {
         let made, error = fromPacket(g, f, parameter, 0, true);
         if error != squid_direct_types::Error.none { return error; }
@@ -4255,13 +4523,13 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         op(g, OP_unreachable_);
         op(g, OP_end);
         finish(g, function, f);
-        exportEntry(g, m, body, abi, function, has_callback, first, second, parameter_abi, result_abi, packets);
+        exportEntry(g, m, body, abi, function, has_callback, first, second, has_host_pair, pair_meta, pair_view, parameter_abi, result_abi, packets);
         return squid_direct_types::Error.none;
     }
     if isArray(result_abi) {
         var stack_packet: u32 = 0;
         if try_response { stack_packet = local32(g, f); }
-        let packet, error = toPacket(g, f, result, body.root, try_response, stack_packet);
+        let packet, error = toPacket(g, f, result, body.root, try_response, stack_packet, reuse_packet_loc);
         if error != squid_direct_types::Error.none { return error; }
         if try_response {
             discardResponse(g, f);
@@ -4282,11 +4550,11 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
     }
     op(g, OP_end);
     finish(g, function, f);
-    exportEntry(g, m, body, abi, function, has_callback, first, second, parameter_abi, result_abi, packets);
+    exportEntry(g, m, body, abi, function, has_callback, first, second, has_host_pair, pair_meta, pair_view, parameter_abi, result_abi, packets);
     return squid_direct_types::Error.none;
 }
 // Exports `function` under the body's name and writes its ABI entry.
-fn exportEntry(g: Generator&, m: const Module&, body: const squid_check_core::Body&, abi: u8[>..<]&, function: u32, has_callback: bool, first: Abi, second: Abi, parameter_abi: Abi, result_abi: Abi, packets: bool) {
+fn exportEntry(g: Generator&, m: const Module&, body: const squid_check_core::Body&, abi: u8[>..<]&, function: u32, has_callback: bool, first: Abi, second: Abi, has_host_pair: bool, pair_meta: Abi, pair_view: Abi, parameter_abi: Abi, result_abi: Abi, packets: bool) {
     var export_name = body.export_name;
     if export_name.len == 0 { export_name = body.declaration_name; }
     let name = m.name(export_name);
@@ -4296,6 +4564,10 @@ fn exportEntry(g: Generator&, m: const Module&, body: const squid_check_core::Bo
         abi.push(4);
         abi.push(abiCode(first));
         abi.push(abiCode(second));
+    } else if has_host_pair {
+        abi.push(31);
+        abi.push(abiCode(pair_meta));
+        abi.push(abiCode(pair_view));
     } else { abi.push(abiCode(parameter_abi)); }
     abi.push(abiCode(result_abi));
     if packets && !g.s.exported_storage {

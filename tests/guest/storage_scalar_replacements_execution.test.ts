@@ -5,7 +5,7 @@ import { instantiateGuest } from "../../host/guest.ts";
 const source = `io const copied = func (input: U32): Array U32 => return do:
   let rows: Array U32 = #[input, 7, 9]
   for index in 1 .. 3:
-    rows[index] := rows[@u32.sub index 1]
+    rows[index] := rows[index - 1]
   rows[1] := @u32.add self 5
   return rows
 io const self_value = func (input: U32): U32 => return do:
@@ -31,13 +31,16 @@ const target: Array U32 = #[9]
 io const rhs_trap = func (denominator: U32): U32 => return do:
   let local = @storage.copy target
   let value = @u32.div 42 denominator
-  local[0] := value
-  return local[0]
-io const read = func (): U32 => return target[0]
+  if 0 < local.length:
+    local[0] := value
+  return local.at 0
+io const read = func (): U32 => return target.at 0
 io const destination_first = func (index: U32): U32 => return do:
   let rows = @storage.copy target
+  if index >= rows.length:
+    @panic "out of bounds"
   rows[index] := @u32.div 42 (@u32.sub index 1)
-  return rows[0]
+  return rows.at 0
 `;
 
 Deno.test(`scalar replacements preserve aliases self bits and destination-before-RHS traps`, async () => {

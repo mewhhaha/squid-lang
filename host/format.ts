@@ -44,6 +44,7 @@ function needsGrouping(group: Cst, parents: Map<Cst, Cst>): boolean {
     "if_expression",
     "case_expression",
     "do_block",
+    "region_block",
     "fork_statement",
     "comptime_for",
     "comptime_if",
@@ -130,10 +131,11 @@ export async function formatSource(source: string): Promise<string> {
           witness.add(Number(node.offset));
         }
         if (
-          node.kind === "prefix_expression" || node.kind === "storage_type"
+          node.kind === "prefix_expression" || node.kind === "storage_type" ||
+          node.kind === "type_symbol_array"
         ) {
           for (const child of nested) {
-            if (child.field === "operator") {
+            if (child.field === "operator" || child.field === "shape") {
               tightAfter.add(Number(child.offset));
             }
           }

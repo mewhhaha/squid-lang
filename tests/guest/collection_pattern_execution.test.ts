@@ -72,7 +72,7 @@ func classify (xs: #[U32]): U32 => case xs of
   [only] => 10 + only
   [a, b] => 100 + a * 3 + b
   [first, ...mid, last] if first == last => 1000 + first + mid.length
-  [first, ...rest] => 2000 + first + rest[0] + rest.length
+  [first, ...rest] => 2000 + first + (if rest.length > 0 then rest[0] else 0) + rest.length
 
 func sum_view (v: &[U32]): U32 => case v of
   [] => 0
@@ -101,12 +101,14 @@ func mutate_after_scalar_case (xs: own #[U32]): U32 =>
     [a, b] => a + b
     _ => 0
   xs := self.push head
-  return xs.length * 100 + xs[xs.length - 1]
+  return xs.length * 100 + xs.at (xs.length - 1)
 
 const STAGED_RESULT: U32 = #run do:
   let p0: #[2; U32] = #[10, 3]
   let p1: #[2; U32] = #[20, 7]
   let sums = spark #[a + b | [a, b] <- #[p0, p1]]
+  if sums.length < 2:
+    break 0
   break sums[0] * 100 + sums[1]
 
 io run_classify (xs: #[U32]): U32 => classify xs
@@ -176,6 +178,8 @@ func dot3 (a: #[3; U32]) -> (b: #[3; U32]): U32 =>
 
 func head_and_tail_len (v: #[4; U32]): U32 =>
   let [first, ...rest] = v
+  if rest.length < 3:
+    return 0
   return first * 10 + rest.length + rest[0] + rest[2]
 
 func bool_pair (p: #[2; Bool]): U32 => case p of
@@ -335,12 +339,15 @@ func rotate_left (sq: ~[U32]): ~[U32] => case sq of
 func ends_and_mid (sq: ~[U32]): U32 => case sq of
   [] => 0
   [only] => only
-  [first, ...mid, last] => first + last + mid.length + mid[0]
+  [first, ...mid, last] => first + last + mid.length + (if mid.length > 0 then mid[0] else 0)
 
 func frozen_seq_rest (sq: *~[U32]): U32 => case sq of
   [a, ...rest] =>
     let owned: ~[U32] = rest.push (a * 10)
-    return owned[owned.length - 1] + owned.length
+    let last = owned.length - 1
+    if last >= owned.length:
+      return 0
+    return owned[last] + owned.length
   [] => 0
 
 io run_sum (): U32 => sum_seq ~[10, 20, 30, 40]
@@ -393,6 +400,8 @@ io run_seq_fork (): U32 =>
       return ~[]
     return tail
   // Outer s must be untouched (len 3), extracted is CoW ~[20, 30, 40]
+  if extracted.length < 3:
+    return 0
   return s.length * 1000 + extracted.length * 100 + extracted[2]
 `,
     (guest) => {
@@ -620,4 +629,78 @@ io main (): U32 => bad #[1]
     polyScrutinee.some((d) => d.code === "type_mismatch"),
     JSON.stringify(polyScrutinee),
   );
+});
+
+Deno.test("Array length binders preserve the guarantee across calls", async () => {
+  await compileAndRun(
+    `
+import { sort } from "std/sort"
+
+func ordered (xs: own #[n; U32]): #[n; U32] => sort xs
+func lengths (xs: #[?n; U32]) -> (ys: #[?n; U32]): U32 => xs.length + ys.length
+
+io answer (): U32 =>
+  let xs: #[3; U32] = #[6, 2, 4]
+  let [low, high, ...] = ordered xs
+  let ys: #[U32] = sort #[3, 5]
+  ys := @storage.push self 7
+  return low * high + lengths ys #[1]
+`,
+    (guest) => assert.equal(guest.call("answer", null), 12),
+  );
+});
+
+Deno.test("Array length binders reject resizing and incompatible shapes", async () => {
+  const cases = [
+    `func grow (xs: own #[?n; U32]): #[?n; U32] => @storage.push xs 1
+io answer (): U32 => (grow #[1]).length
+`,
+    `func grow (xs: own #[U32]): #[U32] => @storage.push xs 1
+func bad (xs: own #[?n; U32]): #[?n; U32] => grow xs
+io answer (): U32 => (bad #[1]).length
+`,
+    `func lengths (xs: #[?n; U32]) -> (ys: #[?n; U32]): U32 => xs.length + ys.length
+io answer (): U32 =>
+  let xs: #[2; U32] = #[1, 2]
+  let ys: #[1; U32] = #[3]
+  return lengths xs ys
+`,
+  ];
+  for (const source of cases) {
+    const diagnostics = await compileExpectFailure(source);
+    assert(diagnostics.some((diagnostic) => diagnostic.code === "type_mismatch"));
+  }
+});
+
+Deno.test("Generated fixed arrays preserve their length through sorting", async () => {
+  await compileAndRun(
+    `
+import * as array from "std/array"
+import { sort } from "std/sort"
+
+io answer (count: U32): U32 =>
+  let values: #[3; U32] = array.generate 3 (func i => 3 - i)
+  let [a, b, c] = sort values
+  let dynamic: #[U32] = array.generate count (func i => i)
+  return 100 * a + 10 * b + c + dynamic.length
+`,
+    (guest) => assert.equal(guest.call("answer", 4), 127),
+  );
+});
+
+Deno.test("Fixed array generation checks the literal count", async () => {
+  const cases = [
+    `io answer (): U32 =>
+  let xs: #[3; U32] = array.generate 2 (func i => i)
+  return xs.length`,
+    `io answer (count: U32): U32 =>
+  let xs: #[3; U32] = array.generate count (func i => i)
+  return xs.length`,
+  ];
+  for (const body of cases) {
+    const diagnostics = await compileExpectFailure(
+      'import * as array from "std/array"\n' + body + "\n",
+    );
+    assert(diagnostics.some((diagnostic) => diagnostic.code === "type_mismatch"));
+  }
 });

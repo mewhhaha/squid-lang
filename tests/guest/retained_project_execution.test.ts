@@ -1180,7 +1180,7 @@ io quotient (n: U32): U32 =>
 io lookup (n: U32): U32 =>
   let xs: #[U32] = #[11, 12, 13, 14]
   let mask: U32 = 1 + ${k}
-  return xs[n & mask]
+  return xs.at (n & mask)
 `;
       const request = { sources: { [entry]: source } };
       const actual = await client.build(request);
@@ -1223,6 +1223,10 @@ Deno.test("editing a specialized range argument updates the checked loop", async
       const source = `
 func prefix (xs: #[U32]) -> (end: U32) -> (bias: U32): #[U32] =>
   let output: #[U32] = @array.fill xs.length 0
+  if end > xs.length:
+    panic "prefix out of bounds"
+  if output.length != xs.length:
+    panic "prefix length mismatch"
   for i in 0 .. end:
     output[i] := xs[i] + bias
   return output
@@ -1234,7 +1238,7 @@ io other (xs: #[U32]): #[U32] =>
   return prefix xs 1 4
 
 io dynamic (xs: #[U32]): #[U32] =>
-  return prefix xs xs[0] 2
+  return prefix xs (xs.at 0) 2
 `;
       const request = { sources: { [entry]: source } };
       const updated = await client.build(request);

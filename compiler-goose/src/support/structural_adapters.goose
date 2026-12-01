@@ -57,6 +57,8 @@ import direct.writer;
 import driver.cli;
 import driver.cli_diagnostics;
 import driver.cli_project;
+import driver.index_proofs;
+import driver.index_ranges;
 import execution_policy;
 import parse.ast;
 import parse.lexer;
@@ -989,6 +991,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParPolyEnt
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ParPolyEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParProvSig)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ParProvSig,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParWorkerTask)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ParWorkerTask,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Recorded)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Recorded,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::RodataEntry)->bool {return equalFields(left,right);}
@@ -1173,6 +1177,18 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_writer::Signatur
 fn squid_direct_writer::squidStructuralHash<StructuralSink>(value:squid_direct_writer::Signature,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_execution_policy::Policy)->bool {return equalFields(left,right);}
 fn squid_execution_policy::squidStructuralHash<StructuralSink>(value:squid_execution_policy::Policy,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::ArgumentRange)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::ArgumentRange,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::Fact)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::Fact,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::Failure)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::Failure,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::Interval)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::Interval,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::OwnerPath)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::OwnerPath,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::ReturnLenSummary)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::ReturnLenSummary,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_io::Reader)->bool {return equalFields(left,right);}
 fn squid_io::squidStructuralHash<StructuralSink>(value:squid_io::Reader,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_io::Writer)->bool {return equalFields(left,right);}

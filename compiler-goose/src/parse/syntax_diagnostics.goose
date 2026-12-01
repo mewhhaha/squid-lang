@@ -97,6 +97,8 @@ fn surface_token_name(tag: squid_parse_token::Tag) -> const u8[:] {
  if tag==squid_parse_token::kw_fork { return "'fork'"; }
  if tag==squid_parse_token::semicolon { return "';'"; }
  if tag==squid_parse_token::kw_spark { return "'spark'"; }
+ if tag==squid_parse_token::kw_par_spark { return "'par_spark'"; }
+ if tag==squid_parse_token::kw_par_reduce { return "'par_reduce'"; }
  if tag==squid_parse_token::char_literal { return "a character literal"; }
  if tag==squid_parse_token::byte_string { return "a byte string"; }
  return "a token";

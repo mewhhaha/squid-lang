@@ -291,9 +291,15 @@ Deno.test("Wave 3 packed U8 storage spans fewer than 11 pages", async () => {
 io packed (count: U32): #[U32] =>
   let initial: U8 = 77
   let bytes = Array.create count initial
+  if count < 1 or bytes.length < count:
+    return #[]
+  let last = count - 1
+  let mid = count / 2
+  if last >= bytes.length or mid >= bytes.length:
+    return #[]
   bytes[0] := 255
-  bytes[count - 1] := 123
-  return #[bytes[0].to_u32, bytes[count / 2].to_u32, bytes[count - 1].to_u32]
+  bytes[last] := 123
+  return #[bytes[0].to_u32, bytes[mid].to_u32, bytes[last].to_u32]
 `,
     (guest) => {
       assert.deepEqual(
@@ -317,7 +323,7 @@ io storage (): #[U32] =>
   let spec = fork buffer:
     buffer[0] := 200
     buffer := buffer.push 254
-    return buffer[0].to_u32 + buffer[3].to_u32
+    return if buffer.length > 3 then buffer[0].to_u32 + buffer[3].to_u32 else 0
   buffer := buffer.push 255
   let (remaining, last) = buffer.pop
   let slice = remaining.slice 1 2
@@ -326,7 +332,9 @@ io storage (): #[U32] =>
   let sum = 0
   for value in joined:
     sum := sum + value.to_u32
-  return #[spec, last.to_u32, remaining[0].to_u32, clone[0].to_u32, joined.length, sum]
+  let r0 = if remaining.length > 0 then remaining[0].to_u32 else 0
+  let c0 = if clone.length > 0 then clone[0].to_u32 else 0
+  return #[spec, last.to_u32, r0, c0, joined.length, sum]
 `,
     (guest) => {
       assert.deepEqual(

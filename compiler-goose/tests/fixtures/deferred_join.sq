@@ -30,8 +30,14 @@ const only = func (input: U32) => return do:
     return {rows: rows, stamp: @u32.add input 60}
 io const single_edge = func (input: U32): Array U32 => return do:
   let result = only (@u32.add input 1)
-  result.rows[0] := @u32.add self 0
-  return #[result.rows[0], result.stamp]
+  result.rows := do:
+    let rows = self
+    if @u32.lt 0 (@array.length rows):
+      rows[0] := @u32.add self 0
+    break rows
+  let rows = result.rows
+  let head = if @u32.lt 0 (@array.length rows) then rows[0] else 0
+  return #[head, result.stamp]
 io const loop_swap = func (input: U32): Array U32 => return do:
   let left = input
   let right = @u32.add input 100

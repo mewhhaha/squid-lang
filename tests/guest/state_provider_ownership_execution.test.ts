@@ -26,7 +26,7 @@ io const failed = func (host: Array U32 -> Unit ! {Foreign}) => return do:
     use State.set (Array U32) #[90, 91]
     break value
   use host old
-  break old[1]
+  break old.at 1
 io const floating = func () => return do:
   let local = @effect.state (State.get F32) (State.set F32) (-0.0)
   let (_, value) = do local:

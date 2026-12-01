@@ -207,10 +207,23 @@ Names are a canonical unsigned LEB128 byte length followed by UTF-8 bytes,
 without normalization or BOM stripping. Scalar type tags are one byte:
 `0 = Unit`, `1 = U32`, `2 = Bool`, `3 = F32`, and ABI 8 extended scalar tags
 `14 = U8`, `15 = I32`, `16 = U64`, `17 = I64`, `18 = F64`. A callback parameter
-is tag `4` followed by its value parameter tag and value result tag. Numeric
-array value tags are `5 = Array U32`, `6 = Array F32`, and ABI 8 extended array
-tags `19 = Array U8`, `20 = Array I32`, `21 = Array U64`, `22 = Array I64`,
-`23 = Array F64`. (Tags `7..13` remain reserved for earlier ABI profiles.)
+is tag `4` followed by its value parameter tag and value result tag. Numeric array value tags are `5 = Array U32`, `6 = Array F32`, and ABI 8 extended
+array tags `19 = Array U8`, `20 = Array I32`, `21 = Array U64`, `22 = Array I64`,
+`23 = Array F64`. Scoped zero-copy read-only host view tags are `24 = View U8`,
+`25 = View U32`, `26 = View I32`, `27 = View U64`, `28 = View I64`,
+`29 = View F32`, `30 = View F64`, and `31 = HostPair` (followed by a scalar meta
+tag and a view tag `24..30`). Modules using host views define linear memory 1
+exported as `squid:host_ro` (read-only from guest code, mapped directly by the
+host for the duration of a single invocation). Modules using `par_spark` or
+`par_reduce` import `"squid:par"."dispatch": (i32) -> i32` and export
+`"squid:par_run": (i32) -> i32` so native AOT hosts execute outlined pure chunk
+workers across an OS thread pool (`SQUID_THREADS`) while single-threaded hosts
+fall back to direct sequential execution. Modules with `@[cold]` declarations
+emit a `squid:cold` custom section listing cold function indices. Passing
+`--memory64` emits Wasm `memory64` (`0x05` 64-bit limits on memory 0, `i64`
+data-segment offset, and `i64` linear memory instructions) validated and
+executed by `wtime-aot` (`--opt=fast` x64 and `--opt=peak` C backends). (Tags
+`7..13` remain reserved for earlier ABI profiles.)
 Counts preserve export declaration order within functions and constants.
 Duplicate names, unknown tags/versions, invalid UTF-8, truncated or trailing
 bytes, and imports or exports inconsistent with the manifest are errors.

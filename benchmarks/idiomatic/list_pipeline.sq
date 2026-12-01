@@ -1,10 +1,8 @@
 import * as array from "std/array"
+import * as iter from "std/iter"
 io run (seed: U32): U32 =>
-  let values = array.generate 4096 (func index => (seed + index) % 1024)
-  let selected = array.filter_map (func (value: U32): Maybe U32 =>
-    let mapped = value * 3
-    return if mapped % 2 == 0 then $Some mapped else $Nothing) values
-  let total: U32 = 0
-  for value in selected:
-    total := self + value
-  return total
+  let values = array.generate 4096 (func index => return (seed + index) % 1024)
+  return iter.from_array values
+    |> iter.map (func value => return value * 3)
+    |> iter.filter (func value => return value % 2 == 0)
+    |> iter.sum

@@ -20,7 +20,7 @@ func nsieve (m: U32) -> (output: own buf.Buffer): buf.Buffer =>
   return buf.push_b output 10
 
 io bench (inp: #[U32]): #[U32] =>
-  let n = inp[0]
+  let n = inp.at 0
   let output = buf.new_buf ()
   for i in 0 .. 3:
     output := nsieve (10000 << (n - i)) self

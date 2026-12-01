@@ -27,9 +27,9 @@ func sequence_encode (values: #[a]): #[U32] where { Codec a } =>
   let out: #[U32] = #[values.length]
   for value in values:
     let payload = encode value
-    @storage.push out payload.length
+    out := @storage.push self payload.length
     for word in payload:
-      @storage.push out word
+      out := @storage.push self word
   return out
 func sequence_decode (words: #[U32]): Maybe #[a] where { Codec a } =>
   if words.length == 0:
@@ -48,7 +48,7 @@ func sequence_decode (words: #[U32]): Maybe #[a] where { Codec a } =>
     let decoded: Maybe a = Codec.decode payload
     let $Some value = decoded else:
       return $Nothing
-    @storage.push output value
+    output := @storage.push self value
     cursor := self + width
   if cursor != words.length:
     return $Nothing

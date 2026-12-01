@@ -197,6 +197,8 @@ func build_tree (pool: own #[TNode]) -> (d: U32): (#[TNode], U32) =>
   return (p3, idx)
 
 func check_tree (pool: #[TNode]) -> (idx: U32): U32 =>
+  if idx >= pool.length:
+    return 0
   let nd = pool[idx]
   if nd.l == NONE:
     return 1
@@ -324,6 +326,8 @@ func read_sum (xs: #[U32]): U32 =>
   return s
 
 func bump_first (m: own #[U32]): #[U32] =>
+  if m.length == 0:
+    return m
   m[0] := m[0] + 1
   return m
 
@@ -339,24 +343,25 @@ io test_lambda_small_arrays (n: U32): #[U32] =>
     let meta: #[U32] = #[0]
     let acc: U32 = 0
     for i in 0 .. 4:
-      if i == 2:
+      if i == 2 and meta.length > 0:
         meta[0] := 0
       meta := bump_first self
-      acc := self + meta[0]
-    return #[acc, meta[0]])
+      if meta.length > 0:
+        acc := self + meta[0]
+    return #[acc, meta.at 0])
   // Case 3: small literal inside lambda grown via bulk push loop (mirrors followup-six-publish_*)
   let r3 = with_val n (func (x: U32): #[U32] =>
     let out: #[U32] = #[1, 2, 3, x]
     for i in 0 .. 3:
       for w in #[i, i + 1, i + 2]:
-        @storage.push out w
+        out := @storage.push self w
     return out)
   // Case 4: genuinely non-escaping small literal inside lambda (positive DirectArray path)
   let r4 = with_val n (func (x: U32): #[U32] =>
     let local_arr = #[x, x + 1, x + 2]
     local_arr[1] := local_arr[0] + local_arr[2]
     return #[local_arr[0] + local_arr[1] + local_arr[2]])
-  return #[r1[0], r2[0], r2[1], r3.length, r3[r3.length - 1], r4[0]]
+  return #[r1.at 0, r2.at 0, r2.at 1, r3.length, r3.at (r3.length - 1), r4.at 0]
 `,
     (guest) => {
       // n = 10:
@@ -383,29 +388,33 @@ type Span is data = $Span { start: U32, count: U32 }
 func push_pair (a: &[U32]) -> (b: &[U32]) -> (c: &[U32]) -> (labels: own #[U32]): (Span, #[U32]) =>
   let s = labels.length
   for x in a:
-    @storage.push labels x
+    labels := @storage.push self x
   let d = labels.length
   for x in b:
-    @storage.push labels x
+    labels := @storage.push self x
   let e = labels.length
   for x in c:
-    @storage.push labels x
+    labels := @storage.push self x
   let total = a.length + b.length + c.length + (d - s) * 0 + (e - d) * 0
   return ($Span { start: s, count: total }, labels)
 
 // Small wrapper that gets inlined and returns (labels, spans).
 func declare_pair (a: &[U32]) -> (b: &[U32]) -> (c: &[U32]) -> (labels: own #[U32]) -> (spans: own #[Span]): (#[U32], #[Span]) =>
   let (sp, labels) = push_pair a b c labels
-  @storage.push spans sp
+  spans := @storage.push self sp
   return (labels, spans)
 
 func check_spans (labels: &[U32]) -> (spans: &[Span]): U32 =>
   let sum: U32 = 0
   for sp in spans:
-    if sp.start > labels.length or sp.count > labels.length - sp.start:
+    let start = sp.start
+    let count = sp.count
+    if start > labels.length or count > labels.length - start:
       return panic "span outside labels"
-    for i in sp.start .. sp.start + sp.count:
-      sum := self + labels[i]
+    let end = start + count
+    if end <= labels.length:
+      for i in start .. end:
+        sum := self + labels[i]
   return sum
 
 io test_own_call_invalidation (n: U32): #[U32] =>
@@ -627,7 +636,7 @@ io run_float_reductions (): #[U32] =>
 
   let sp64: ~[Pair64] = ~[]
   for i in 0 .. 70:
-    @storage.push sp64 ($Pair64 { x: U32.to_f64 i * 0.25f64, y: 0.5f64 })
+    sp64 := @storage.push self ($Pair64 { x: U32.to_f64 i * 0.25f64, y: 0.5f64 })
   let sp64_sum = sum_seq_pair64 sp64
   // sum_{i=0..69} (0.25*i + 0.5) = 0.25*(69*70/2) + 35 = 603.75 + 35 = 638.75 (exact binary!)
   let sp64_ok = if F64.to_bits sp64_sum == F64.to_bits 638.75f64 then 1 else 0

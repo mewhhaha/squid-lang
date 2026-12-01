@@ -169,6 +169,7 @@ export type LiteralKind =
   | "("
   | ")"
   | "own"
+  | "?"
   | ";"
   | "!"
   | "wherE"
@@ -189,8 +190,10 @@ export type LiteralKind =
   | "`"
   | "·"
   | "spark"
+  | "par_spark"
   | "<-"
   | ".."
+  | "par_reduce"
   | "true"
   | "false"
   | "if"
@@ -198,6 +201,7 @@ export type LiteralKind =
   | "else"
   | "..."
   | "do"
+  | "regioN"
   | "case"
   | "of"
   | "fork"
@@ -385,6 +389,7 @@ export type RuleName =
   | "comprehension_binding"
   | "comprehension_guard"
   | "do_block"
+  | "region_block"
   | "case_expression"
   | "case_suite"
   | "case_arm"
@@ -824,9 +829,10 @@ export interface TypeArrayCursor extends RuleCursorBase<"type_array"> {
 }
 
 export interface TypeSymbolArrayCursor extends RuleCursorBase<"type_symbol_array"> {
-  field(name: "first"): TokenCursor<"named", "INTEGER"> | TypeExpressionCursor;
-  field(name: "modifier"): TokenCursor<"literal", "+"> | TokenCursor<"literal", "~"> | null;
+  field(name: "first"): TokenCursor<"named", "INTEGER"> | TypeExpressionCursor | SourceIdentifierCursor;
+  field(name: "modifier"): TokenCursor<"literal", "+"> | TokenCursor<"literal", "~"> | null | null;
   field(name: "second"): TypeExpressionCursor | null;
+  field(name: "shape"): TokenCursor<"literal", "?"> | null;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -1005,7 +1011,7 @@ export interface TypeGroupCursor extends RuleCursorBase<"type_group"> {
 }
 
 export interface ExpressionCursor extends RuleCursorBase<"expression"> {
-  field(name: "value"): CaseExpressionCursor | ComptimeForCursor | ComptimeIfCursor | DoBlockCursor | ForkStatementCursor | IfExpressionCursor | InfixExpressionCursor | LambdaCursor | PackagePackCursor | PackageUnpackCursor | ReceiveCursor;
+  field(name: "value"): CaseExpressionCursor | ComptimeForCursor | ComptimeIfCursor | DoBlockCursor | ForkStatementCursor | IfExpressionCursor | InfixExpressionCursor | LambdaCursor | PackagePackCursor | PackageUnpackCursor | ReceiveCursor | RegionBlockCursor;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -1027,7 +1033,7 @@ export interface InfixExpressionCursor extends RuleCursorBase<"infix_expression"
 }
 
 export interface InfixTailCursor extends RuleCursorBase<"infix_tail"> {
-  field(name: "argument"): CaseExpressionCursor | DoBlockCursor | IfExpressionCursor | LambdaCursor | PrefixExpressionCursor;
+  field(name: "argument"): CaseExpressionCursor | DoBlockCursor | IfExpressionCursor | LambdaCursor | PrefixExpressionCursor | RegionBlockCursor;
   field(name: "operator"): BacktickOperatorCursor | TokenCursor<"literal", "$"> | TokenCursor<"literal", "&"> | TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "^"> | TokenCursor<"literal", "and"> | TokenCursor<"literal", "or"> | TokenCursor<"literal", "|"> | TokenCursor<"literal", "~"> | TokenCursor<"named", "SYMBOL">;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
@@ -1071,7 +1077,9 @@ export interface AtomCursor extends RuleCursorBase<"atom"> {
 
 export interface SparkExpressionCursor extends RuleCursorBase<"spark_expression"> {
   field(name: "body"): CollectionExpressionCursor;
+  field(name: "combine"): AtomCursor | null;
   field(name: "end"): ExpressionCursor | null;
+  field(name: "init"): AtomCursor | null;
   field(name: "pattern"): PatternCursor;
   field(name: "source"): ExpressionCursor;
   field(name: string): CursorFieldValue | undefined;
@@ -1227,6 +1235,12 @@ export interface ComprehensionGuardCursor extends RuleCursorBase<"comprehension_
 export interface DoBlockCursor extends RuleCursorBase<"do_block"> {
   field(name: "body"): SuiteCursor;
   field(name: "resolver"): ApplicationCursor | null;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: string): readonly CursorFieldValue[];
+}
+
+export interface RegionBlockCursor extends RuleCursorBase<"region_block"> {
+  field(name: "body"): SuiteCursor;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -1754,6 +1768,7 @@ export type AnyRuleCursor =
   | ComprehensionBindingCursor
   | ComprehensionGuardCursor
   | DoBlockCursor
+  | RegionBlockCursor
   | CaseExpressionCursor
   | CaseSuiteCursor
   | CaseArmCursor
