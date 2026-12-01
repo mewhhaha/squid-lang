@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails in the paired runs. Squid leads Git and Gitoxide on pack-indexing time. On the larger pack, Squid's peak memory is close to Git's. Tuned Rust leads the measured CPU and peak-memory comparisons on both packs. [Latest pack comparison](#last-use-resolver-experiment)
+Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#resolving-offset-deltas-during-the-forward-scan)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#streaming-checkpoints-through-a-reusable-buffer), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#resolving-offset-deltas-during-the-forward-scan) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -890,6 +890,49 @@ need to fall back to materialized batches when fragmentation gets too
 large. A combined replay and hashing design would need to avoid
 per-range array growth and small updates to the hasher.
 [Layout model, paired results, and prototype diffs](pack-buffered-inflate.json)
+
+### Resolving offset deltas during the forward scan
+
+On regular files, the host now resolves offset deltas as it reads them.
+A 1 MiB byte ring retains recent decoded objects. On a miss, the host
+reads the earlier compressed range and verifies the reconstructed
+object ID. Squid hashes each decoded result from its checked guest
+packet and writes it straight into the ring. Both engines use the same
+index writer and verify the full pack checksum before publishing an
+index. Reference deltas, pipes, and packs that exceed the reread budget
+use the existing catalog or serial resolver. [Forward scan](src/pack/stream.rs)
+
+| Pack | Paired CPU change | Paired wall-time change | Paired peak RSS change |
+| --- | ---: | ---: | ---: |
+| Recorded, 2,547 objects | −8.1% to −7.9% | −8.2% to −7.9% | −8.2% to −7.7% |
+| Larger, 6,413 objects | −8.5% to −7.6% | −8.4% to −7.7% | −23.0% to −22.3% |
+
+Two 15-round repeats compare the deployed scan with the preceding
+buffered resolver using the exact same Squid guest. The ring supplied
+**1,298 of 1,380** immediate parents on the recorded pack and **4,158 of
+4,248** on the larger one. Rereading took about 0.5 MB and 2.0 MB of
+reconstructed data and delta commands, respectively. All scored indexes
+matched Git. Squid led Git and Gitoxide on all three metrics and used
+about **7% less CPU** than the previous tuned Rust range resolver.
+With the same new scan, Rust still used less CPU and peak memory. Squid
+used **2.6% and 3.9–4.3% more CPU** on the recorded and larger pack,
+respectively, and **15–22% more peak RSS** across the two packs.
+[Build identities and paired measurements](pack-streaming-results.json)
+
+The five-round full suite reproduced all six outputs and prior boundary
+witnesses. Both engines also matched Git for the two packs read through
+pipes, for a 72 MiB decoded tree, and for a pack that exceeded the reread
+budget. A corrupt zlib checksum with a valid outer pack checksum was
+rejected before writing the index. [Verification runs](pack-streaming-results.json)
+
+Using the checked result packet directly took about two percentage
+points off CPU versus copying each decoded object through an intermediate
+host allocation in the ring probe. The base still crosses ABI 8 as an
+owned packet. A runtime that lends a checked, read-only host span for
+one invocation could remove that copy. That work requires host and
+compiler support for the borrow lifetime, bounds, and trap cleanup.
+The observed gap to the same Rust scan is the target for a same-input
+prototype. [Borrowed callback reproducer](#last-use-resolver-experiment)
 
 ## Reproduce
 

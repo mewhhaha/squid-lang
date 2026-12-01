@@ -1,4 +1,5 @@
 mod reader;
+mod stream;
 
 use crate::aot::Guest;
 use anyhow::{Context, Result, bail, ensure};
@@ -696,8 +697,29 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
         bail!("pack study expects one pack file")
     };
     let mut file = File::open(input)?;
-    let deferred = file.metadata()?.is_file();
+    let mut deferred = file.metadata()?.is_file();
     let start = Instant::now();
+    if deferred {
+        match stream::read(&file, guest.as_deref_mut())? {
+            stream::Scan::Complete(rows, checksum, stats) => {
+                let objects = rows.len();
+                fs::write(output, write_index(rows, &checksum))?;
+                eprintln!(
+                    "objects={objects} deltas={} scan_ms={:.3} cache_hits={} reread_objects={} reread_bytes={}",
+                    stats.deltas,
+                    start.elapsed().as_secs_f64() * 1000.0,
+                    stats.hits,
+                    stats.reread,
+                    stats.reread_bytes,
+                );
+                return Ok(());
+            }
+            // REF_DELTA may refer forward by object ID. Resolve it from a full catalog.
+            stream::Scan::RefDelta => deferred = false,
+            stream::Scan::RereadBudget => (),
+        }
+        file.rewind()?;
+    }
     let mut catalog = reader::read_catalog(&mut file, guest.as_deref_mut(), deferred)?;
     let trees = match &catalog {
         Some((entries, _)) => plan_offset_trees(entries)?,

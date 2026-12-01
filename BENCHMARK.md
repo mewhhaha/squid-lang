@@ -408,7 +408,7 @@ Proving inferred scanner calls are allocation-free cut sparse-log CPU by **4–5
 
 Borrowing CSV keys and reading into the guest packet brought Squid to **1.62 ms** on 20,000 rows and **8.47 ms** on 200,000 rows. Matched Rust took **1.79 ms** and **12.33 ms**, and qsv took **17.54 ms** and **39.86 ms**. All three produced the same groups. [CSV follow-up](benchmarks/case-studies/README.md#csv-follow-up)
 
-Constructing the pack result directly in reusable transport memory cut Squid wall time from **76.81 ms to 72.72 ms** over 29 paired runs. Matched Rust took **71.04 ms**. In the nine-run suite Squid took **72.91 ms**, Gitoxide took **85.73 ms**, and Git took **146.91 ms**. Every arm emitted the same Git v2 index. [Response staging](benchmarks/case-studies/README.md#writing-results-into-transport)
+Resolving offset deltas as they arrive cut Squid CPU by **about 8%** on both Git packs and peak RSS by **22–23%** on the larger pack. Squid led Git and Gitoxide on CPU, wall time and peak RSS. Against Rust using the same scan, Squid used **2.6% more CPU** on the recorded pack and **3.9–4.3% more** on the larger pack. Every arm emitted the same Git v2 index. [Forward pack scan](benchmarks/case-studies/README.md#resolving-offset-deltas-during-the-forward-scan)
 
 The statically linked PIE runner brought Squid's replay CPU to **0.321 ms** for 118 entities and **1.326 ms** for 3,776 entities. The same runner took **0.351 ms** and **2.951 ms** with Bevy. Squid also led on wall time, tied small-tape peak RSS and used about 20% less peak RSS on the large tape. Every checkpoint matched byte for byte. [Static PIE replay results](benchmarks/case-studies/README.md#static-pie-replay-launcher)
 

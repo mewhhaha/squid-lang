@@ -1,5 +1,5 @@
 use super::{Base, DeferredRoot, Entry, MAX_OBJECT, Oid, object_hash, rust_header};
-use crate::aot::Guest;
+use crate::aot::{FixedBytePackets, Guest};
 use anyhow::{Context, Result, bail, ensure};
 use crc32fast::Hasher as Crc;
 use libdeflate_sys as buffered;
@@ -48,7 +48,7 @@ impl Decoder {
         decoder
     }
 
-    fn object(
+    pub(super) fn object(
         &mut self,
         reader: &mut PackReader<'_>,
         output: &mut Vec<u8>,
@@ -101,17 +101,25 @@ impl Drop for Decoder {
     }
 }
 
-struct PackReader<'a> {
+pub(super) struct Header {
+    pub start: u32,
+    pub kind: u8,
+    pub size: usize,
+    pub base: Base,
+    pub crc: Crc,
+}
+
+pub(super) struct PackReader<'a> {
     source: &'a mut dyn Read,
     buffer: Vec<u8>,
     first: usize,
     end: usize,
-    position: u32,
+    pub(super) position: u32,
     digest: Sha1,
 }
 
 impl<'a> PackReader<'a> {
-    fn new(source: &'a mut dyn Read) -> Self {
+    pub(super) fn new(source: &'a mut dyn Read) -> Self {
         Self {
             source,
             buffer: vec![0; 64 * 1024],
@@ -120,6 +128,69 @@ impl<'a> PackReader<'a> {
             position: 0,
             digest: Sha1::new(),
         }
+    }
+
+    pub(super) fn start(&mut self) -> Result<usize> {
+        let header = self.peek(12)?.get(..12).context("truncated pack header")?;
+        ensure!(
+            &header[..4] == b"PACK"
+                && matches!(u32::from_be_bytes(header[4..8].try_into()?), 2 | 3),
+            "invalid pack header"
+        );
+        let count = u32::from_be_bytes(header[8..12].try_into()?) as usize;
+        self.consume(12, None)?;
+        Ok(count)
+    }
+
+    pub(super) fn entry(
+        &mut self,
+        guest: Option<&mut FixedBytePackets<'_>>,
+        allow_refs: bool,
+    ) -> Result<Option<Header>> {
+        let start = self.position;
+        let input = self.peek(12)?;
+        let (kind, size, consumed, distance) = if let Some(headers) = guest {
+            let header = headers.call::<10>("header", &input[..input.len().min(12)])?;
+            (
+                header[0],
+                u32::from_le_bytes(header[2..6].try_into()?) as usize,
+                header[1] as usize,
+                u32::from_le_bytes(header[6..10].try_into()?),
+            )
+        } else {
+            rust_header(input)?
+        };
+        ensure!(
+            size <= MAX_OBJECT,
+            "pack entry exceeds 32 MiB case-study limit"
+        );
+        let mut crc = Crc::new();
+        self.consume(consumed, Some(&mut crc))?;
+        let base = match kind {
+            1..=4 => Base::Full,
+            6 => {
+                let base = start
+                    .checked_sub(distance)
+                    .context("invalid base distance")?;
+                ensure!(distance != 0 && base >= 12, "invalid base offset");
+                Base::Offset(base)
+            }
+            7 if !allow_refs => return Ok(None),
+            7 => {
+                let input = self.peek(20)?;
+                let base = input.get(..20).context("short base hash")?.try_into()?;
+                self.consume(20, Some(&mut crc))?;
+                Base::Ref(base)
+            }
+            _ => bail!("unsupported object kind {kind}"),
+        };
+        Ok(Some(Header {
+            start,
+            kind,
+            size,
+            base,
+            crc,
+        }))
     }
 
     fn peek(&mut self, minimum: usize) -> Result<&[u8]> {
@@ -152,7 +223,7 @@ impl<'a> PackReader<'a> {
         Ok(())
     }
 
-    fn checksum(mut self) -> Result<Oid> {
+    pub(super) fn checksum(mut self) -> Result<Oid> {
         let footer: Oid = self
             .peek(21)?
             .try_into()
@@ -204,57 +275,21 @@ pub(super) fn read_catalog(
     defer_bases: bool,
 ) -> Result<Option<(Vec<Entry>, Oid)>> {
     let mut reader = PackReader::new(source);
-    let header = reader
-        .peek(12)?
-        .get(..12)
-        .context("truncated pack header")?;
-    ensure!(
-        &header[..4] == b"PACK" && matches!(u32::from_be_bytes(header[4..8].try_into()?), 2 | 3),
-        "invalid pack header"
-    );
-    let count = u32::from_be_bytes(header[8..12].try_into()?) as usize;
-    reader.consume(12, None)?;
+    let count = reader.start()?;
     let mut entries = Vec::with_capacity(count.min(4096));
     let mut decoder = Decoder::new();
     let mut scratch = Vec::new();
     let mut guest_headers = guest.map(|guest| guest.fixed_byte_packets(12));
     for _ in 0..count {
-        let start = reader.position;
-        let input = reader.peek(12)?;
-        let (kind, size, consumed, distance) = if let Some(headers) = &mut guest_headers {
-            let header = headers.call::<10>("header", &input[..input.len().min(12)])?;
-            (
-                header[0],
-                u32::from_le_bytes(header[2..6].try_into()?) as usize,
-                header[1] as usize,
-                u32::from_le_bytes(header[6..10].try_into()?),
-            )
-        } else {
-            rust_header(input)?
-        };
-        ensure!(
-            size <= MAX_OBJECT,
-            "pack entry exceeds 32 MiB case-study limit"
-        );
-        let mut crc = Crc::new();
-        reader.consume(consumed, Some(&mut crc))?;
-        let base = match kind {
-            1..=4 => Base::Full,
-            6 => {
-                let base = start
-                    .checked_sub(distance)
-                    .context("invalid base distance")?;
-                ensure!(distance != 0 && base >= 12, "invalid base offset");
-                Base::Offset(base)
-            }
-            7 if defer_bases => return Ok(None),
-            7 => {
-                let input = reader.peek(20)?;
-                let base = input.get(..20).context("short base hash")?.try_into()?;
-                reader.consume(20, Some(&mut crc))?;
-                Base::Ref(base)
-            }
-            _ => bail!("unsupported object kind {kind}"),
+        let Some(Header {
+            start,
+            kind,
+            size,
+            base,
+            mut crc,
+        }) = reader.entry(guest_headers.as_mut(), !defer_bases)?
+        else {
+            return Ok(None);
         };
         let payload_start = reader.position;
         let mut payload = Vec::new();

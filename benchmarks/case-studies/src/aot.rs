@@ -195,12 +195,32 @@ impl Guest {
         fill: impl FnOnce(&mut [u8]) -> Result<()>,
         consume: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
+        self.with_array_state_input(
+            export,
+            item_bytes,
+            count,
+            &mut (),
+            |_, packet| fill(packet),
+            |_, bytes| consume(bytes),
+        )
+    }
+
+    // Share state across packet fill and result consumption without overlapping borrows.
+    pub fn with_array_state_input<T, S>(
+        &mut self,
+        export: &str,
+        item_bytes: usize,
+        count: usize,
+        state: &mut S,
+        fill: impl FnOnce(&mut S, &mut [u8]) -> Result<()>,
+        consume: impl FnOnce(&mut S, &[u8]) -> Result<T>,
+    ) -> Result<T> {
         ensure!(item_bytes != 0, "input lane size must be positive");
         let length = count
             .checked_mul(item_bytes)
             .context("input size overflow")?;
         let (pointer, packet) = self.input(count.try_into()?, length)?;
-        let filled = fill(packet);
+        let filled = fill(state, packet);
         let result = (|| {
             filled?;
             let result = self.call(export, pointer)? as usize;
@@ -208,7 +228,7 @@ impl Guest {
             let length = count
                 .checked_mul(item_bytes)
                 .context("output size overflow")?;
-            consume(self.range(result + 4, length)?)
+            consume(state, self.range(result + 4, length)?)
         })();
         // An array export can occupy the response transport bank. Read it
         // before clearing the invocation so the next call can reuse that bank.
