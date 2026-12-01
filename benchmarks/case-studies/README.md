@@ -1133,6 +1133,22 @@ supports copied numeric arrays at this boundary. The view-entry
 reproducer records the compiler diagnostic. [Borrowed-view reproducer](#pack-boundary-profile) ·
 [Guest ABI](../../docs/host/guest-abi.md)
 
+### Cross-language link-time optimization
+
+Two test builds let LLVM optimize the generated C and the Rust host at
+link time. The first kept the host's function pointers. The second called
+the linked entry and memory exports directly and used the same target
+triple for C and Rust. Each build had a control with the same Rust options
+and an archive of ordinary C objects.
+
+In 19-round comparisons on two cores, cross-language optimization with
+direct calls changed paired CPU by **−0.25% to +0.43%** against its
+control. The maintained Squid runner used **1.4–2.0% more CPU** than
+the matched Rust decoder. Every measured run reproduced the complete
+Git indexes. The measured changes are smaller than the gap and the
+experimental build needs compatible LLVM versions for both compilers.
+[Paired samples, source patch, and artifact hashes](pack-cross-lto-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
