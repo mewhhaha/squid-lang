@@ -331,6 +331,43 @@ change can target startup cost directly. Its benefit needs a cold-process
 comparison because the current score starts a fresh process for every tape.
 [Source and lowering probes](replay-final-recheck.json)
 
+### Static PIE replay launcher
+
+The Linux x64 runner now links the executable and its C library as a
+static position-independent executable. Both Squid and Bevy run in the
+same executable with the same input and checkpoint code. The Squid Wasm
+and the events on both tapes stayed byte-identical.
+
+| Tape | Runner | Squid CPU | Bevy CPU | Squid wall | Bevy wall | Squid peak RSS | Bevy peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 118 entities | Dynamic PIE | 0.503 ms | 0.508 ms | 0.568 ms | 0.573 ms | 2.90 MiB | 3.21 MiB |
+| 118 entities | Static PIE | **0.321 ms** | 0.351 ms | **0.386 ms** | 0.416 ms | 1.67 MiB | 1.67 MiB |
+| 3,776 entities | Dynamic PIE | 1.529 ms | 3.122 ms | 1.605 ms | 3.213 ms | 3.04 MiB | 3.58 MiB |
+| 3,776 entities | Static PIE | **1.326 ms** | 2.951 ms | **1.397 ms** | 3.037 ms | **1.67 MiB** | 2.11 MiB |
+
+The table gives medians from 151 paired processes on the small tape and
+37 on the large tape, pinned to logical CPU 7. Across three cores the
+static PIE runner cut paired Squid CPU by **36%** on the small tape and
+**13–14%** on the large tape. Both sizes led the equivalently linked
+`x86-64-v3` Bevy control. Squid used **8.9–9.6% less paired CPU** on
+the small tape and **55.3–55.6% less** on the large tape against that
+control. Peak RSS tied on the small tape. Another local build slowed
+wall times in the CPU 3 run. The replay phase stayed near 83 µs on
+the small tape. The runner grew from 2.73 MiB to 3.77 MiB on disk.
+[Paired samples, profiles, and link options](replay-static-pie-results.json)
+
+The five-round full suite matched all six recorded outputs and the
+boundary checks, including zero-tick and truncated replay tapes. In a
+separate instrumented build, the C backend queried native thread stack
+bounds once per Squid run. That call took about **51 µs** in the dynamic
+build and **27 µs** in the static PIE build. Static linking is a small
+packaging change for standalone executables. A Wtime C backend with its
+own bounded guest stack could avoid that query, with about 27 µs
+available before accounting for allocation and stack switching. That
+would require preserving the native ABI and validating reentrant host
+callbacks and stack exhaustion on each supported architecture.
+[Full-suite witnesses and phase measurements](replay-static-pie-results.json)
+
 ## Batch thumbnails
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
@@ -856,7 +893,7 @@ per-range array growth and small updates to the hasher.
 
 ## Reproduce
 
-Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
+Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and needs the static C library development archives for `-static-pie`. It was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
 
 ```sh
 python3 benchmarks/case-studies/run.py \

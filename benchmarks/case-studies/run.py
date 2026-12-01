@@ -28,6 +28,7 @@ AND complaint_type IS NOT NULL AND complaint_type <> ''
 GROUP BY borough, complaint_type ORDER BY borough, complaint_type"""
 INK = "98a0bfde8c0c5b5abc41b1514a17e18717141772"
 PEN = "630f25b61dd3137be6329be28387940ffe1637e8"
+REPLAY_LINK_FLAGS = ("-march=x86-64-v3", "-static-pie")
 
 
 def run(*command, **kwargs):
@@ -155,7 +156,7 @@ def build(args):
         env={**os.environ, "CARGO_TARGET_DIR": str(cargo)})
     replay_wasm = modules / "replay-wtime.wasm"
     replay_wasm.write_bytes(wtime_aot.adapt((modules / "replay.wasm").read_bytes(), b"call_array_u32_array_u32"))
-    link_c_guest(aot, replay_wasm, modules / "replay-native", ("-march=x86-64-v3",),
+    link_c_guest(aot, replay_wasm, modules / "replay-native", REPLAY_LINK_FLAGS,
                  (HERE / "replay_native.c",),
                  (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"))
     run("clang", "-O3", HERE / "byte_stream_native.c", "-ldl", "-o", modules / "byte-stream-native")
@@ -532,6 +533,7 @@ def main():
         "replay_native": {
             "runner_sha256": sha(modules / "replay-native"),
             "clang_version": capture("clang", "--version").splitlines()[0],
+            "link_flags": REPLAY_LINK_FLAGS,
         },
         "boundary_witnesses": verify_boundaries(args, binary, modules),
         "cases": measure(args, pack, binary, modules, timer),
