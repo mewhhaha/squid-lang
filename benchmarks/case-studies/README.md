@@ -438,6 +438,20 @@ The five-round full suite reproduced all six outputs and 16 boundary
 witnesses, including zero-tick and truncated tapes.
 [Paired results and artifact hashes](replay-rss-results.json)
 
+A later recheck of the suite's replay executable found peak RSS at
+or above **2.75 MiB** in **2 of 122** short Squid runs and **21 of
+74** large runs. Pausing the writer on a pipe exposed a **2 MiB**
+resident huge page in a large anonymous mapping in two of thirteen
+Squid processes. Bevy did not show that mapping in the same check.
+
+Disabling transparent huge pages for each child and its timer removed
+every observed spike. It also raised paired Squid replay CPU by
+**0.2–4.4%** across the original tapes and core sets, so the process-wide
+policy was dropped. Applying page advice to the responsible native
+allocation would give that allocation base pages and allow the rest of
+the process to keep its normal policy. All output hashes matched.
+[Peak RSS samples, mapping snapshots, and probes](replay-page-recheck-results.json)
+
 ## Batch thumbnails
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
