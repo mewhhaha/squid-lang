@@ -1,0 +1,2071 @@
+{
+  "baseline_source_revision": "dc558cca25f2eda8f1f2bea2329db7faf3b3290d",
+  "upstream_revision": "27aa3450b6bf70bd1fa553b2197b53032affcba1",
+  "toolchain": {
+    "rust": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "kernel": "Linux 7.3.5-2-cachyos",
+    "guest_wasm_sha256": "de5fcf70fc89b9c8e1c365f492fec3cdad4821fa75fe89a5d1ee05df1d656457",
+    "wtime_aot_sha256": "753910c3b6ea5f90996de2e6f8511913fd303a480cd6aa786291eeb562f4ce72"
+  },
+  "method": {
+    "score": "Original profiles, with 12,000 single-client requests and 60,000 concurrent requests per trial. Host and Go driver run on different physical cores. The server starts fresh and is warmed before each trial. Arm order rotates and reverses.",
+    "build": "Rust release, locked dependencies, no default features, experimental feature and RUSTFLAGS=--cfg tokio_unstable.",
+    "base": "Maintained lazy immutable snapshot from the previous measurements. Archived Rust uses its byte trie with the original host. Both reuse their exact native artifacts.",
+    "probe_modes": {
+      "same-squid": "Probe host with its normal async fallback for each request.",
+      "ready-squid": "Returns a ready response at the service boundary using normal MemFile response construction.",
+      "prepared-squid": "Also preformats metadata and borrows file bytes from the immutable cache.",
+      "reuse-squid": "Also uses the allocation from the request header map for the response.",
+      "reuse-rust": "The exact same probe executable and response path with the equivalent Rust byte trie."
+    },
+    "production": "Builder installs the tracked host patch with reusable headers enabled. The Squid guest is byte-identical to base. The Rust production arm uses its original matched normalized hash lookup. The probe Rust arm preserves the identical trie comparison.",
+    "background_load": "Other local builds overlapped part of the screen and repeat. The initial single-round smoke was highly variable and used only to check responses and print future sizes.",
+    "sample_fields": [
+      "requests_per_second",
+      "p99_us",
+      "server_cpu_us_per_request",
+      "peak_server_rss_kib"
+    ]
+  },
+  "future_sizes_bytes": {
+    "binary_sha256": "95f0ff16b394049ddd2dbf4ddb60d7cb0bebaaa2a2afddc0f6e48507e0861d9b",
+    "boxed_request_future": 848,
+    "ready_response_future": 160,
+    "combined_service_future": 160
+  },
+  "allocator_probe": {
+    "source": "#include <stdatomic.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <stdlib.h>\n\nextern void *__libc_malloc(size_t);\nextern void *__libc_calloc(size_t, size_t);\nextern void *__libc_realloc(void *, size_t);\n\nstatic _Atomic unsigned long long allocation_calls;\nstatic _Atomic unsigned long long requested_bytes;\n\nstatic void record(size_t bytes) {\n    atomic_fetch_add_explicit(&allocation_calls, 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&requested_bytes, bytes, memory_order_relaxed);\n}\n\nvoid *malloc(size_t size) {\n    record(size);\n    return __libc_malloc(size);\n}\n\nvoid *calloc(size_t count, size_t size) {\n    record(count * size);\n    return __libc_calloc(count, size);\n}\n\nvoid *realloc(void *ptr, size_t size) {\n    record(size);\n    return __libc_realloc(ptr, size);\n}\n\n__attribute__((destructor))\nstatic void report(void) {\n    fprintf(stderr, \"ALLOC %llu %llu\\n\", atomic_load(&allocation_calls), atomic_load(&requested_bytes));\n}\n",
+    "source_sha256": "8cbdfba6eeee13a7a7c3796fc45b04744d27148a6ab788a43bfb58ad63d01217",
+    "binary_sha256": "bd9d795b41bb396566faa585ecbfa37685c2a58b2881608a76c404e759852e93",
+    "method": "Interpose glibc malloc/calloc/realloc in the server only, count requested bytes with relaxed atomic counters, and read totals on graceful shutdown. Each fresh process first runs 2,000 warmup requests, then one measured load of either 2,000 or 10,000 requests. Divide the difference in totals by 8,000 to cancel startup. Use these samples for allocation counts, not timings or retained memory.",
+    "sample_fields": [
+      "requests_after_warmup",
+      "allocation_calls",
+      "allocated_bytes_requested"
+    ],
+    "runs": {
+      "small-1": {
+        "off": [
+          [
+            2000,
+            50131,
+            40388913
+          ],
+          [
+            10000,
+            146131,
+            119819156
+          ]
+        ],
+        "ready": [
+          [
+            2000,
+            30133,
+            3724995
+          ],
+          [
+            10000,
+            86131,
+            9827174
+          ]
+        ],
+        "prepared": [
+          [
+            2000,
+            26773,
+            4828454
+          ],
+          [
+            10000,
+            74773,
+            13066697
+          ]
+        ],
+        "reuse": [
+          [
+            2000,
+            10781,
+            894419
+          ],
+          [
+            10000,
+            26781,
+            1260662
+          ]
+        ]
+      },
+      "small-32": {
+        "off": [
+          [
+            2000,
+            50738,
+            41462833
+          ],
+          [
+            10000,
+            146722,
+            120892756
+          ]
+        ],
+        "ready": [
+          [
+            2000,
+            30770,
+            4800851
+          ],
+          [
+            10000,
+            86789,
+            10903414
+          ]
+        ],
+        "prepared": [
+          [
+            2000,
+            27432,
+            5904534
+          ],
+          [
+            10000,
+            75445,
+            14143193
+          ]
+        ],
+        "reuse": [
+          [
+            2000,
+            11690,
+            2031571
+          ],
+          [
+            10000,
+            27690,
+            2397814
+          ]
+        ]
+      },
+      "mixed-32": {
+        "off": [
+          [
+            2000,
+            54495,
+            43142831
+          ],
+          [
+            10000,
+            158069,
+            122851276
+          ]
+        ],
+        "ready": [
+          [
+            2000,
+            35613,
+            8421961
+          ],
+          [
+            10000,
+            101289,
+            18648554
+          ]
+        ],
+        "prepared": [
+          [
+            2000,
+            32832,
+            9355888
+          ],
+          [
+            10000,
+            91809,
+            21380798
+          ]
+        ],
+        "reuse": [
+          [
+            2000,
+            19598,
+            6093965
+          ],
+          [
+            10000,
+            51558,
+            11483963
+          ]
+        ]
+      }
+    }
+  },
+  "prototype_diffs": {
+    "src/static_files.rs": "--- a/src/static_files.rs\n+++ b/src/static_files.rs\n@@ -388,6 +388,10 @@\n         return Err(StatusCode::METHOD_NOT_ALLOWED);\n     }\n \n+    if let Some(hit) = crate::fs::snapshot::lookup(opts)? {\n+        return Ok(hit);\n+    }\n+\n     let uri_path = opts.uri_path;\n     let mut file_path = sanitize_path(opts.base_path, uri_path)?;\n \n",
+    "src/handler.rs": "--- a/src/handler.rs\n+++ b/src/handler.rs\n@@ -207,6 +207,105 @@\n }\n \n impl RequestHandler {\n+    pub(crate) fn snapshot_ready_allowed(&self) -> bool {\n+        #[cfg(feature = \"basic-auth\")]\n+        if !self.opts.basic_auth.is_empty() {\n+            return false;\n+        }\n+        #[cfg(feature = \"metrics\")]\n+        if self.opts.metrics_enabled {\n+            return false;\n+        }\n+        #[cfg(any(\n+            feature = \"compression\",\n+            feature = \"compression-gzip\",\n+            feature = \"compression-brotli\",\n+            feature = \"compression-zstd\",\n+            feature = \"compression-deflate\"\n+        ))]\n+        if self.opts.compression {\n+            return false;\n+        }\n+        !self.opts.health\n+            && self.opts.cors.is_none()\n+            && !self.opts.maintenance_mode\n+            && self.opts.advanced_opts.is_none()\n+            && !self.opts.accept_markdown\n+            && !self.opts.compression_static\n+    }\n+\n+    pub(crate) fn try_snapshot(\n+        &self,\n+        req: &mut Request<Body>,\n+        remote_addr: Option<SocketAddr>,\n+        mode: crate::fs::snapshot::ReadyMode,\n+    ) -> Option<Result<Response<Body>, Error>> {\n+        use hyper::Method;\n+\n+        if !matches!(*req.method(), Method::GET | Method::HEAD) {\n+            return None;\n+        }\n+        let asset = crate::fs::snapshot::find_asset(&self.opts.root_dir, req.uri().path())\n+            .ok()??;\n+        let file = asset.file().ok()?;\n+\n+        log_addr::pre_process(&self.opts, req, remote_addr);\n+        let response = match asset.respond(file, req, mode) {\n+            Ok(response) => response,\n+            Err(status) => {\n+                return Some(error_page::error_response(\n+                    req.uri(), req.method(), &status, &self.opts.page404, &self.opts.page50x,\n+                ));\n+            }\n+        };\n+        Some(self.finish_response(req, response, Some(&asset.path), false))\n+    }\n+\n+    fn finish_response(\n+        &self,\n+        req: &Request<Body>,\n+        resp: Response<Body>,\n+        file_path: Option<&PathBuf>,\n+        is_markdown: bool,\n+    ) -> Result<Response<Body>, Error> {\n+        // Check for a fallback response\n+        #[cfg(feature = \"fallback-page\")]\n+        let resp = fallback_page::post_process(&self.opts, req, resp)?;\n+\n+        // Append CORS headers if they are present\n+        let resp = cors::post_process(&self.opts, req, resp)?;\n+\n+        // Set Content-Type for markdown files\n+        let resp = crate::markdown::post_process(is_markdown, &self.opts, resp)?;\n+\n+        // Declare a default charset for `text/*` responses\n+        let resp = text_charset::post_process(&self.opts, resp)?;\n+\n+        // Add a `Vary` header if static compression is used\n+        let resp = compression_static::post_process(&self.opts, req, resp)?;\n+\n+        // Auto compression based on the `Accept-Encoding` header\n+        #[cfg(any(\n+            feature = \"compression\",\n+            feature = \"compression-gzip\",\n+            feature = \"compression-brotli\",\n+            feature = \"compression-zstd\",\n+            feature = \"compression-deflate\"\n+        ))]\n+        let resp = compression::post_process(&self.opts, req, resp)?;\n+\n+        // Append `Cache-Control` headers for web assets\n+        let resp = control_headers::post_process(&self.opts, req, resp)?;\n+\n+        // Append security headers\n+        let resp = security_headers::post_process(&self.opts, req, resp)?;\n+\n+        // Add/update custom headers\n+        let resp = custom_headers::post_process(&self.opts, req, resp, file_path)?;\n+\n+        Ok(resp)\n+    }\n+\n     /// Main entry point for incoming requests.\n     pub fn handle<'a>(\n         &'a self,\n@@ -355,42 +454,7 @@\n                     ),\n                 };\n \n-                // Check for a fallback response\n-                #[cfg(feature = \"fallback-page\")]\n-                let resp = fallback_page::post_process(&self.opts, req, resp)?;\n-\n-                // Append CORS headers if they are present\n-                let resp = cors::post_process(&self.opts, req, resp)?;\n-\n-                // Set Content-Type for markdown files\n-                let resp = crate::markdown::post_process(uri_path_md.is_some(), &self.opts, resp)?;\n-\n-                // Declare a default charset for `text/*` responses\n-                let resp = text_charset::post_process(&self.opts, resp)?;\n-\n-                // Add a `Vary` header if static compression is used\n-                let resp = compression_static::post_process(&self.opts, req, resp)?;\n-\n-                // Auto compression based on the `Accept-Encoding` header\n-                #[cfg(any(\n-                    feature = \"compression\",\n-                    feature = \"compression-gzip\",\n-                    feature = \"compression-brotli\",\n-                    feature = \"compression-zstd\",\n-                    feature = \"compression-deflate\"\n-                ))]\n-                let resp = compression::post_process(&self.opts, req, resp)?;\n-\n-                // Append `Cache-Control` headers for web assets\n-                let resp = control_headers::post_process(&self.opts, req, resp)?;\n-\n-                // Append security headers\n-                let resp = security_headers::post_process(&self.opts, req, resp)?;\n-\n-                // Add/update custom headers\n-                let resp = custom_headers::post_process(&self.opts, req, resp, file_path.as_ref())?;\n-\n-                Ok(resp)\n+                self.finish_response(req, resp, file_path.as_ref(), uri_path_md.is_some())\n             }\n             .await;\n \n",
+    "src/service.rs": "--- a/src/service.rs\n+++ b/src/service.rs\n@@ -6,6 +6,7 @@\n //! The module provides a custom [Hyper service](hyper::service::Service).\n //!\n \n+use futures_util::future::Either;\n use hyper::{Body, Request, Response, service::Service};\n use std::convert::Infallible;\n use std::future::{Future, Ready, ready};\n@@ -14,6 +15,7 @@\n use std::sync::Arc;\n use std::task::{Context, Poll};\n \n+use crate::fs::snapshot::ReadyMode;\n use crate::{Error, handler::RequestHandler, transport::Transport};\n \n #[cfg(feature = \"metrics\")]\n@@ -51,13 +53,20 @@\n pub struct RequestService {\n     handler: Arc<RequestHandler>,\n     remote_addr: Option<SocketAddr>,\n+    ready_mode: ReadyMode,\n }\n \n impl RequestService {\n     fn new(handler: Arc<RequestHandler>, remote_addr: Option<SocketAddr>) -> Self {\n         #[cfg(feature = \"metrics\")]\n         metrics::inc_connections();\n+        let ready_mode = if handler.snapshot_ready_allowed() {\n+            ReadyMode::configured()\n+        } else {\n+            ReadyMode::Off\n+        };\n         Self {\n+            ready_mode,\n             handler,\n             remote_addr,\n         }\n@@ -74,16 +83,34 @@\n impl Service<Request<Body>> for RequestService {\n     type Response = Response<Body>;\n     type Error = Error;\n-    type Future = Pin<Box<dyn Future<Output = Result<Response<Body>, Error>> + Send + 'static>>;\n+    type Future = Either<\n+        Ready<Result<Response<Body>, Error>>,\n+        Pin<Box<dyn Future<Output = Result<Response<Body>, Error>> + Send + 'static>>,\n+    >;\n \n     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Error>> {\n         Poll::Ready(Ok(()))\n     }\n \n     fn call(&mut self, mut req: Request<Body>) -> Self::Future {\n+        if self.ready_mode.active()\n+            && let Some(response) = self.handler.try_snapshot(&mut req, self.remote_addr, self.ready_mode)\n+        {\n+            return Either::Left(ready(response));\n+        }\n         let handler = self.handler.clone();\n         let remote_addr = self.remote_addr;\n-        Box::pin(async move { handler.handle(&mut req, remote_addr).await })\n+        let pending = async move { handler.handle(&mut req, remote_addr).await };\n+        if self.ready_mode == ReadyMode::Inspect {\n+            static REPORT_SIZE: std::sync::Once = std::sync::Once::new();\n+            REPORT_SIZE.call_once(|| {\n+                eprintln!(\"request future {}, ready {}, either {}\",\n+                    std::mem::size_of_val(&pending),\n+                    std::mem::size_of::<Ready<Result<Response<Body>, Error>>>(),\n+                    std::mem::size_of::<Self::Future>());\n+            });\n+        }\n+        Either::Right(Box::pin(pending))\n     }\n }\n \n",
+    "src/mem_cache/cache.rs": "--- a/src/mem_cache/cache.rs\n+++ b/src/mem_cache/cache.rs\n@@ -280,3 +280,53 @@\n         }\n     }\n }\n+\n+\n+pub(crate) struct PreparedFileHeader {\n+    length: HeaderValue,\n+    modified: Option<HeaderValue>,\n+}\n+\n+impl MemFile {\n+    pub(crate) fn prepare_file_header(&self) -> PreparedFileHeader {\n+        let mut headers = HeaderMap::with_capacity(2);\n+        headers.typed_insert(ContentLength(self.data.len() as u64));\n+        if let Some(value) = self.last_modified {\n+            headers.typed_insert(value);\n+        }\n+        PreparedFileHeader {\n+            length: headers.remove(hyper::header::CONTENT_LENGTH).unwrap(),\n+            modified: headers.remove(hyper::header::LAST_MODIFIED),\n+        }\n+    }\n+\n+    pub(crate) fn response_from_header(\n+        &'static self,\n+        head: &PreparedFileHeader,\n+        req: &mut hyper::Request<Body>,\n+        reuse: bool,\n+    ) -> Result<Response<Body>, StatusCode> {\n+        use hyper::header::{ACCEPT_RANGES, CONTENT_LENGTH, IF_MODIFIED_SINCE,\n+                            IF_RANGE, IF_UNMODIFIED_SINCE, LAST_MODIFIED, RANGE};\n+\n+        if req.headers().keys().any(|key| {\n+            key == IF_MODIFIED_SINCE || key == IF_UNMODIFIED_SINCE || key == IF_RANGE || key == RANGE\n+        }) {\n+            return self.response_body(req.headers());\n+        }\n+        let mut response = Response::new(Body::from(Bytes::from_static(&self.data)));\n+        let fields = response.headers_mut();\n+        if reuse {\n+            *fields = std::mem::take(req.headers_mut());\n+            fields.clear();\n+        }\n+        fields.reserve(4);\n+        fields.insert(CONTENT_LENGTH, head.length.clone());\n+        fields.insert(CONTENT_TYPE, self.content_type.clone());\n+        fields.insert(ACCEPT_RANGES, HeaderValue::from_static(\"bytes\"));\n+        if let Some(value) = &head.modified {\n+            fields.insert(LAST_MODIFIED, value.clone());\n+        }\n+        Ok(response)\n+    }\n+}\n",
+    "src/fs/mod.rs": "--- a/src/fs/mod.rs\n+++ b/src/fs/mod.rs\n@@ -9,3 +9,7 @@\n pub(crate) mod meta;\n pub(crate) mod path;\n pub(crate) mod stream;\n+\n+#[allow(unsafe_code)]\n+mod squid_path;\n+pub(crate) mod snapshot;\n",
+    "src/lib.rs": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -97,7 +97,7 @@\n //!\n \n #![deny(missing_docs)]\n-#![forbid(unsafe_code)]\n+#![deny(unsafe_code)]\n #![deny(warnings)]\n #![deny(rust_2018_idioms)]\n #![deny(dead_code)]\n",
+    "src/fs/snapshot.rs": "--- a/src/fs/snapshot.rs\n+++ b/src/fs/snapshot.rs\n@@ -1,40 +1,193 @@\n-//! Immutable files for the HTTP case study. Unknown paths retain the upstream handler.\n-\n+static TRIE_ALPHABET: [u8; 256] = [\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 0,\n+  15, 16, 0, 17, 18, 19, 0, 0, 20, 21, 22, 23, 24, 0, 25, 26, 27, 0, 0, 28,\n+  29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n+];\n+\n+static TRIE_ASSET: [u32; 945] = [\n+  0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 9, 10, 11, 12, 13, 14, 15, 16,\n+  17, 0, 18, 19, 20, 21, 22, 23, 24, 25, 26, 0, 27, 28, 29, 30, 31, 32, 33, 34,\n+  35, 0, 36, 37, 38, 39, 40, 41, 42, 43, 44, 0, 45, 46, 47, 48, 49, 50, 51, 52,\n+  53, 0, 54, 55, 56, 57, 58, 59, 60, 61, 62, 0, 63, 64, 65, 66, 67, 68, 69, 70,\n+  71, 0, 72, 73, 74, 75, 76, 77, 78, 79, 0, 0, 80, 81, 82, 83, 84, 85, 86, 87,\n+  88, 0, 89, 0, 90, 91, 92, 93, 94, 0, 95, 96, 97, 98, 99, 100, 0, 101, 102, 103,\n+  0, 104, 105, 0, 106, 107, 0, 108, 109, 0, 110, 111, 0, 112, 113, 0, 114, 115, 0, 116,\n+  117, 0, 118, 119, 0, 120, 0, 0, 0, 0, 0, 0, 0, 121, 122, 123, 124, 0, 125, 126,\n+  127, 128, 0, 0, 0, 0, 0, 0, 0, 129, 130, 131, 132, 0, 133, 134, 135, 136, 0, 0,\n+  0, 0, 0, 0, 0, 137, 138, 0, 0, 0, 0, 139, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 140, 0, 0, 0, 0, 0, 0, 141, 0,\n+  0, 0, 0, 142, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 143, 0, 0, 0, 0, 144, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 145, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 146, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 147,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 148, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 149, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 150, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 151, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  152, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 153, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n+  0, 0, 0, 0, 0\n+];\n+\n+static TRIE_NEXT: [u32; 974] = [\n+  0, 0, 0, 131277, 65682, 65751, 65756, 65768, 65683, 65773, 65780, 65788, 65684, 65798, 721046, 721189, 721194, 721199, 721047, 721206,\n+  721218, 721225, 721048, 721232, 1376615, 1376418, 1376632, 1376635, 1376642, 1376419, 1376653, 1376660, 1376664, 1376420, 2032054, 2031782, 2032066, 2032075, 2032084, 2031783,\n+  2032093, 2032094, 2032104, 2031784, 2687490, 2687495, 2687154, 2687508, 2687514, 2687522, 2687155, 2687535, 2687541, 2687548, 3342932, 3342938, 3342518, 3342947, 3342956, 3342955,\n+  3342519, 3342975, 3342978, 3342982, 3998368, 3998373, 3998382, 3997890, 3998395, 3998399, 3998409, 3997891, 3998414, 3998421, 4653804, 4653810, 4653750, 4653254, 4653827, 4653833,\n+  4653840, 4653255, 4653850, 4653859, 5309253, 5309255, 5309264, 5309266, 5309277, 5309282, 5309289, 5309295, 5309298, 5309305, 5964667, 5964671, 5964675, 5964678, 5964682, 5964684,\n+  5964688, 5964689, 5964695, 5964697, 6619349, 6619423, 6619500, 6619577, 6619651, 6619737, 6619814, 6619887, 7144350, 7144352, 7144354, 7144358, 6750395, 5898430, 6751030, 7602443,\n+  7602447, 7602456, 6751145, 7864663, 7864669, 7864678, 8061348, 8061353, 8061362, 8258030, 8258041, 8258045, 8454324, 8454728, 8454733, 8650936, 8651416, 8651422, 8848097, 8847556,\n+  8848102, 9044777, 9044168, 9044788, 9240657, 9240667, 9240685, 9437185, 9437300, 9568258, 9634031, 9699585, 9764875, 9764984, 9830685, 9896251, 9961813, 9568475, 9634034, 9699588,\n+  10289173, 10289275, 9830689, 9896252, 9961814, 10617204, 10682761, 10748321, 10813471, 10813566, 10879428, 10944988, 11010545, 10617205, 10682763, 10748322, 11337769, 11337857, 10879432, 10944992,\n+  11010546, 11665935, 11731500, 11797063, 11862067, 11862148, 11928165, 11993717, 12059282, 11665937, 11731502, 11797065, 12386365, 12386439, 11928166, 11993720, 12059283, 12714680, 12780239, 12845799,\n+  12910663, 12910730, 12976892, 13042461, 13108019, 12714682, 12780243, 12845801, 12583002, 13566153, 12976895, 13042465, 13108024, 12255420, 12320960, 13959361, 12452047, 12648592, 13172837, 13435082,\n+  14352592, 13238475, 13631692, 13369550, 14090465, 13303811, 14745816, 14418151, 13500420, 13762769, 14155986, 13697029, 15139037, 14024916, 13893638, 14483670, 15401184, 15204587, 14680286, 14221319,\n+  15663332, 14549209, 14942434, 15859942, 15073509, 14811363, 15532278, 16122092, 15007977, 14876680, 15466730, 15991035, 16449776, 15335662, 15728883, 15269897, 16711925, 16515327, 16843002, 16056567,\n+  15597578, 17039618, 15925489, 15794188, 16384249, 17301767, 16187640, 17432841, 16318717, 0, 16252941, 17170696, 16908542, 16646400, 17498378, 16580622, 17760537, 17236229, 16777231, 17367308,\n+  17105155, 16973840, 18415886, 18350364, 17694993, 18612498, 18678039, 17563917, 17957140, 18809109, 18940186, 17629201, 17891600, 18284827, 17825810, 18088211, 18481438, 18022419, 19464482, 0,\n+  18219028, 18153621, 18546966, 19202345, 19005732, 18743584, 19530034, 20054310, 19267879, 19857719, 18874390, 19136803, 20381997, 19070999, 19333416, 19726636, 20644148, 20709688, 19398680, 19661099,\n+  20316484, 19595289, 20185392, 19923246, 19791898, 21233981, 20447541, 19988507, 20250929, 20119580, 21102924, 20775225, 20513075, 21758272, 20971838, 21561681, 20578333, 20840762, 22085957, 21299521,\n+  21037375, 20906014, 22348106, 22413645, 21627206, 21365063, 22020443, 21823819, 22741330, 21430304, 21692750, 22479200, 22151503, 23069016, 21954899, 22872420, 21889057, 23331162, 22544724, 22282585,\n+  22675806, 22216738, 23462250, 23724383, 23527791, 23003489, 23855459, 22609955, 24052069, 22937948, 22806564, 23396713, 23134562, 24379755, 24445297, 24510839, 23199781, 23789933, 0, 23265437,\n+  23658856, 24904061, 23592998, 24183152, 23921006, 24641910, 24838524, 24117618, 23986215, 24576371, 24314233, 25297288, 24248360, 25690496, 25756035, 24969594, 25887111, 24772990, 25166207, 24707114,\n+  26149262, 25362821, 25100673, 26345875, 25034795, 25624966, 26018191, 25231404, 25493892, 25559434, 25428013, 26476946, 26083724, 26739101, 27066775, 25952656, 25821230, 26411409, 27328922, 27394462,\n+  26280341, 26673558, 26214447, 27656611, 26870171, 26608025, 0, 26542128, 27132320, 27525542, 26935708, 26804273, 27853235, 27460005, 27000882, 27263391, 28508584, 27197492, 27787691, 28443064,\n+  27591079, 28836268, 28049838, 28901807, 28705214, 27721781, 27984298, 29229492, 27918390, 28180909, 28574129, 28114999, 28377520, 29622714, 28311608, 28246181, 28967351, 29884863, 28770741, 28639289,\n+  29491662, 29295035, 29032892, 30278083, 29163968, 29557181, 29098042, 30081491, 30605767, 29819333, 29360187, 29425724, 29688257, 30933453, 30671320, 30212553, 29950410, 31195600, 30409164, 30147023,\n+  30015550, 31457749, 31523291, 30736849, 30474706, 30343231, 31326698, 31261153, 30539840, 31130071, 30867926, 32113119, 30801985, 31392226, 31982063, 30998594, 32440803, 31654372, 32571878, 32637419,\n+  31850983, 31588825, 32834032, 31719909, 32375285, 32178669, 31916521, 31785027, 33227254, 33292794, 32506355, 32047172, 32309740, 33096187, 32243781, 33358332, 32899576, 33751552, 32702964, 33948161,\n+  33161726, 33686022, 32768070, 33030647, 34013709, 32964680, 34406920, 33620484, 34537995, 33423871, 34669072, 0, 0, 33488969, 34079241, 33817093, 33554605, 34275852, 35193365, 33882186,\n+  34144778, 34865689, 34603538, 34341390, 34209867, 35258913, 35717656, 34931223, 34472012, 34734611, 35127835, 35783207, 36110877, 34799693, 35062294, 35455518, 34996302, 36438565, 35324444, 36569638,\n+  35652523, 35521055, 35389519, 35979811, 36045352, 35586128, 35848740, 37093931, 36635190, 36373034, 35913810, 36176425, 37028413, 36307501, 37552690, 36241491, 36831793, 37487169, 37814839, 36503636,\n+  36766256, 37159476, 36700245, 36962867, 38208062, 36896854, 38339135, 37225017, 37618232, 37683771, 37421626, 37290071, 37355608, 38273617, 38863429, 38076994, 38601302, 37880384, 37748825, 39191114,\n+  38404678, 38142532, 38010972, 39387723, 39060060, 39584336, 38797900, 38535758, 39453280, 39846487, 38732370, 38469813, 38666333, 39256655, 40174171, 40239710, 38928478, 39518808, 40436322, 39322205,\n+  39715423, 40043113, 40698474, 38994745, 39977575, 40567412, 39780961, 39649375, 40632941, 41157233, 41222774, 39911520, 40501870, 41419385, 40305256, 0, 40108221, 41681533, 40370273, 40960624,\n+  0, 40764015, 42009220, 40895090, 41288307, 40829026, 41091703, 41484923, 41025635, 41878140, 42074753, 41747070, 42336910, 41353316, 41615994, 42861191, 41549926, 41812608, 42205829, 43123340,\n+  43188880, 42402440, 41943144, 43385493, 42271363, 42139753, 42730122, 42467977, 43713177, 42599051, 42992269, 42532970, 42795663, 42664043, 43516566, 43319953, 43057812, 42926188, 43909787, 43582106,\n+  44434020, 44040874, 43253870, 44696225, 44368557, 43647644, 44892835, 44106397, 43844255, 44237476, 43778159, 44958387, 45286056, 43974768, 44565159, 44303010, 44171377, 45613743, 44499625, 45744818,\n+  45482747, 45023915, 44761772, 44630130, 45220528, 46138039, 44826739, 45089457, 45810368, 45548213, 46072520, 45154421, 45417140, 46662333, 45351030, 45941433, 45679292, 46924481, 46727884, 46203582,\n+  47121093, 46006978, 45875319, 46465731, 47383239, 46596806, 46334660, 47055578, 46268537, 46531274, 46399610, 47842000, 47514332, 47973076, 47186641, 48104153, 46792828, 46858365, 47448786, 46989439,\n+  47252171, 47317709, 48300766, 47776470, 48693981, 47579863, 48825058, 48038619, 48956132, 47644800, 47907551, 48628459, 48366304, 49218282, 48497381, 48235235, 49480429, 48169090, 49021683, 49677041,\n+  48562920, 48431235, 49414902, 49087214, 50004727, 50070266, 48758917, 49349364, 50266881, 49152752, 48890053, 0, 0, 49742585, 49283206, 49545973, 49939197, 50856708, 0, 49610888,\n+  49873656, 50529032, 49807497, 50397952, 50135806, 50922260, 50594566, 50332418, 50200715, 51643148, 51381014, 51774222, 50462860, 50725637, 51118858, 50659470, 51249933, 50987787, 52232977, 51446547,\n+  51184399, 51052687, 52495125, 51708695, 52036390, 51314833, 51577618, 52822811, 51511449, 52101913, 51839768, 52626220, 51970844, 53216034, 51904666, 53019442, 52560670, 52298527, 52166811, 53609256,\n+  53674794, 52363420, 52953892, 52691749, 53084967, 54002478, 52888363, 52756638, 53347117, 54264625, 53740348, 53543728, 53281583, 53149855, 54526783, 53478197, 53936957, 53412000, 54854470, 0,\n+  54985547, 0, 0, 53805217, 54330174, 53871187, 54133563, 54068026, 54723393, 55575374, 54199095, 55706451, 54920008, 0, 54789036, 54461251, 54395712, 55247693, 54592322, 55051081,\n+  55444305, 54657165, 56427352, 55115945, 55378764, 55771988, 55312554, 56755034, 55640911, 55509163, 56099670, 55837525, 56230745, 55968599, 57213792, 55902380, 56165211, 56033454, 56623964, 56361822,\n+  57607012, 56295599, 56886115, 57803626, 56492208, 56557745, 56820575, 56688825, 57279334, 57017185, 58262381, 57475947, 58393457, 57082042, 57344871, 57738094, 58655605, 57541484, 57409727, 58000243,\n+  58917751, 58131318, 57869172, 59114362, 58327932, 58065784, 57934035, 59376510, 58590081, 59507586, 58196186, 58459005, 58852228, 59769735, 59835275, 58523871, 58786688, 59179913, 58720579, 58983301,\n+  60228495, 59442061, 60359572, 59048264, 59310984, 59704210, 59244998, 60687256, 59573134, 60818332, 60031893, 60949409, 59638234, 59900819, 60294042, 61211557, 60097430, 59966019, 60556189, 0,\n+  60162645, 60425115, 61670212, 60883875, 60621727, 60490391, 0, 61146024, 0, 60752600, 61014948, 0, 0, 61473312, 61080327, 61342631, 0, 61276960, 0, 61408170,\n+  0, 0, 0, 61735856, 61866826, 0, 0, 61604782, 61539245, 0, 0, 0, 0, 0\n+];\n+\n+const TRIE_ROOT: usize = 103;\n use bytes::Bytes;\n use headers::{HeaderValue, LastModified};\n-use hyper::StatusCode;\n+use hyper::{Body, Request, Response, StatusCode};\n use std::collections::HashMap;\n use std::path::{Path, PathBuf};\n use std::sync::OnceLock;\n \n use crate::fs::path::sanitize_path;\n-use crate::mem_cache::cache::MemFile;\n+use crate::mem_cache::cache::{MemFile, PreparedFileHeader};\n use crate::static_files::{HandleOpts, StaticFileResponse};\n \n-struct Asset {\n-    path: PathBuf,\n+#[derive(Clone, Copy, PartialEq, Eq)]\n+pub(crate) enum ReadyMode {\n+    Off,\n+    Inspect,\n+    Ready,\n+    Prepared,\n+    Reuse,\n+}\n+\n+impl ReadyMode {\n+    pub(crate) fn configured() -> Self {\n+        static MODE: OnceLock<ReadyMode> = OnceLock::new();\n+        *MODE.get_or_init(|| match std::env::var(\"HTTP_READY\").as_deref() {\n+            Ok(\"inspect\") => Self::Inspect,\n+            Ok(\"ready\") => Self::Ready,\n+            Ok(\"prepared\") => Self::Prepared,\n+            Ok(\"reuse\") => Self::Reuse,\n+            _ => Self::Off,\n+        })\n+    }\n+\n+    pub(crate) fn active(self) -> bool {\n+        matches!(self, Self::Ready | Self::Prepared | Self::Reuse)\n+    }\n+}\n+\n+pub(crate) struct Asset {\n+    pub(crate) path: PathBuf,\n     content_type: HeaderValue,\n     modified: Option<LastModified>,\n     cached: OnceLock<std::io::Result<MemFile>>,\n+    prepared: OnceLock<PreparedFileHeader>,\n }\n \n impl Asset {\n-    fn file(&self) -> Result<&MemFile, &std::io::Error> {\n-        self.cached\n-            .get_or_init(|| {\n-                let bytes = Bytes::from(std::fs::read(&self.path)?);\n-                Ok(MemFile::new(\n-                    bytes,\n-                    self.content_type.clone(),\n-                    self.modified,\n-                ))\n-            })\n-            .as_ref()\n+    pub(crate) fn file(&self) -> Result<&MemFile, &std::io::Error> {\n+        self.cached.get_or_init(|| {\n+            let bytes = Bytes::from(std::fs::read(&self.path)?);\n+            Ok(MemFile::new(bytes, self.content_type.clone(), self.modified))\n+        }).as_ref()\n+    }\n+\n+    pub(crate) fn respond(\n+        &'static self,\n+        file: &'static MemFile,\n+        req: &mut Request<Body>,\n+        mode: ReadyMode,\n+    ) -> Result<Response<Body>, StatusCode> {\n+        if mode == ReadyMode::Ready {\n+            return file.response_body(req.headers());\n+        }\n+        let header = self.prepared.get_or_init(|| file.prepare_file_header());\n+        file.response_from_header(header, req, mode == ReadyMode::Reuse)\n     }\n }\n \n struct Snapshot {\n     root: PathBuf,\n+    native_catalog: bool,\n     files: Vec<Asset>,\n     rust_index: Option<HashMap<String, usize>>,\n }\n@@ -46,9 +199,10 @@\n         let text = std::fs::read_to_string(selected)?;\n         let root = root.canonicalize()?;\n         let mut files = Vec::new();\n-        let mut rust_index = std::env::var_os(\"SQUID_HTTP_MODULE\")\n-            .is_none()\n-            .then(HashMap::new);\n+        let squid = std::env::var_os(\"SQUID_HTTP_MODULE\").is_some();\n+        let native_catalog = !squid && std::env::var_os(\"HTTP_NATIVE_CATALOG\").is_some();\n+        let mut rust_index = (!squid && !native_catalog).then(HashMap::new);\n+        let eager = std::env::var_os(\"HTTP_EAGER_BODIES\").is_some();\n         for key in text.lines() {\n             anyhow::ensure!(\n                 key.split('/').all(|s| !s.is_empty() && !s.starts_with('.')),\n@@ -71,21 +225,24 @@\n             if let Some(index) = &mut rust_index {\n                 index.insert(key.to_owned(), files.len());\n             }\n-            files.push(Asset {\n-                path,\n-                content_type,\n-                modified,\n-                cached: OnceLock::new(),\n-            });\n+            let asset = Asset { path, content_type, modified, cached: OnceLock::new(), prepared: OnceLock::new() };\n+            if eager {\n+                asset.file().map_err(|error| anyhow::anyhow!(\"{error}\"))?;\n+            }\n+            files.push(asset);\n         }\n         Ok(Self {\n             root,\n+            native_catalog,\n             files,\n             rust_index,\n         })\n     }\n \n     fn index(&self, path: &str) -> Result<Option<usize>, StatusCode> {\n+        if self.native_catalog {\n+            return Ok(trie_lookup(path.as_bytes()).checked_sub(1));\n+        }\n         let Some(index) = &self.rust_index else {\n             return super::squid_path::catalog_index(path);\n         };\n@@ -101,27 +258,30 @@\n \n static SNAPSHOT: OnceLock<Result<Snapshot, String>> = OnceLock::new();\n \n-pub(crate) fn lookup(opts: &HandleOpts<'_>) -> Result<Option<StaticFileResponse>, StatusCode> {\n-    if opts.compression_static {\n-        return Ok(None);\n-    }\n-    let loaded = SNAPSHOT.get_or_init(|| Snapshot::load(opts.base_path).map_err(|e| e.to_string()));\n+pub(crate) fn find_asset(base: &Path, path: &str) -> Result<Option<&'static Asset>, StatusCode> {\n+    let loaded = SNAPSHOT.get_or_init(|| Snapshot::load(base).map_err(|e| e.to_string()));\n     let snapshot = loaded.as_ref().map_err(|error| {\n         tracing::error!(%error, \"failed to load immutable asset snapshot\");\n         StatusCode::INTERNAL_SERVER_ERROR\n     })?;\n-    if opts.base_path != &snapshot.root {\n+    if base != snapshot.root {\n         return Ok(None);\n     }\n-    let Some(index) = snapshot.index(opts.uri_path)? else {\n+    let Some(index) = snapshot.index(path)? else {\n         return Ok(None);\n     };\n-    let asset = snapshot\n-        .files\n-        .get(index)\n-        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;\n+    snapshot.files.get(index).map(Some).ok_or(StatusCode::INTERNAL_SERVER_ERROR)\n+}\n+\n+pub(crate) fn lookup(opts: &HandleOpts<'_>) -> Result<Option<StaticFileResponse>, StatusCode> {\n+    if opts.compression_static || !matches!(*opts.method, hyper::Method::GET | hyper::Method::HEAD) {\n+        return Ok(None);\n+    }\n+    let Some(asset) = find_asset(opts.base_path, opts.uri_path)? else {\n+        return Ok(None);\n+    };\n     let file = asset.file().map_err(|error| {\n-        tracing::error!(path = %asset.path.display(), %error, \"failed to load immutable asset\");\n+        tracing::error!(%error, \"failed to load immutable asset\");\n         StatusCode::INTERNAL_SERVER_ERROR\n     })?;\n     Ok(Some(StaticFileResponse {\n@@ -129,3 +289,54 @@\n         file_path: asset.path.clone(),\n     }))\n }\n+\n+fn transition(state: usize, byte: u8) -> usize {\n+    let symbol = usize::from(TRIE_ALPHABET[usize::from(byte)]);\n+    let edge = TRIE_NEXT[state + symbol];\n+    if edge >> 16 == state as u32 { (edge & 65535) as usize } else { 0 }\n+}\n+\n+fn digit(byte: u8) -> u8 {\n+    match byte {\n+        b'0'..=b'9' => byte - b'0',\n+        b'A'..=b'F' => byte - b'A' + 10,\n+        b'a'..=b'f' => byte - b'a' + 10,\n+        _ => 16,\n+    }\n+}\n+\n+fn trie_lookup(path: &[u8]) -> usize {\n+    let mut cursor = 0;\n+    let mut prefix = TRIE_ROOT;\n+    let mut state = TRIE_ROOT;\n+    let mut kept = false;\n+    let mut segment = 0;\n+    let mut dots = 0;\n+    while cursor < path.len() {\n+        let mut byte = path[cursor];\n+        cursor += 1;\n+        if byte == b'%' && path.len() - cursor >= 2 {\n+            let hi = digit(path[cursor]);\n+            let lo = digit(path[cursor + 1]);\n+            if hi < 16 && lo < 16 {\n+                byte = hi * 16 + lo;\n+                cursor += 2;\n+            }\n+        }\n+        if byte == b'/' {\n+            if segment != dots || segment > 2 {\n+                if state == 0 { return 0; }\n+                prefix = state;\n+                kept = true;\n+            }\n+            segment = 0;\n+            dots = 0;\n+        } else {\n+            if segment == 0 { state = if kept { transition(prefix,b'/') } else {prefix}; }\n+            state = transition(state,byte);\n+            segment += 1;\n+            dots += usize::from(byte == b'.');\n+        }\n+    }\n+    TRIE_ASSET[if segment == dots && segment <= 2 { prefix } else { state }] as usize\n+}\n"
+  },
+  "probe_runs": [
+    {
+      "server_cpus": "0,1",
+      "client_cpus": "2,4,5,6",
+      "rounds": 7,
+      "manifest_sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+      "driver_sha256": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+      "input_tree_sha256": "c990a57a14ebaa3acf7515b4dc396a581b79433ee6927ef99076b507060488e2",
+      "checks": {
+        "sws": {
+          "profiles": {
+            "small": {
+              "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+              "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+            },
+            "mixed": {
+              "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+              "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+            },
+            "controls": {
+              "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+              "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+            }
+          },
+          "conditional_sha256": "782bb3262ee4e3c01cf1ac76d51a53fafdfce724ed45f507b6d2782ba633a044"
+        },
+        "matching_sws": [
+          "base",
+          "same-squid",
+          "ready-squid",
+          "prepared-squid",
+          "reuse-squid",
+          "reuse-rust",
+          "archived-rust"
+        ],
+        "other": {
+          "sws-cache": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+              },
+              "mixed": {
+                "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+                "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+              },
+              "controls": {
+                "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+                "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+              }
+            }
+          }
+        }
+      },
+      "artifacts": {
+        "sws": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        },
+        "base": {
+          "server": "613f107a2b06ceb0b6b6868bd743fbacc8a6f28d1639091db99bd23c15019916",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "same-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "ready-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {
+            "HTTP_READY": "ready"
+          }
+        },
+        "prepared-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {
+            "HTTP_READY": "prepared"
+          }
+        },
+        "reuse-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {
+            "HTTP_READY": "reuse"
+          }
+        },
+        "reuse-rust": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1",
+            "HTTP_READY": "reuse"
+          }
+        },
+        "archived-rust": {
+          "server": "84820fea24d0fe8183754cd98e67d2c5975209ff28066ba66a634b0fb7747235",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1"
+          }
+        },
+        "sws-cache": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        }
+      },
+      "response_checks": 283,
+      "conditional_checks": 54,
+      "cases": {
+        "small-1": {
+          "requests": 12000,
+          "samples": {
+            "base": [
+              [35111.687028606946, 52.9, 6.8565235, 6544],
+              [38504.68802438071, 45.79, 6.71952975, 6496],
+              [39994.39598523455, 44.26, 7.406822666666667, 8624],
+              [42900.52555396081, 38.5, 6.828717833333333, 6456],
+              [43925.995196406904, 37.96, 6.465867666666667, 6584],
+              [43050.87502356452, 42.73, 6.662833333333333, 8568],
+              [42527.43253299257, 40.27, 6.98879125, 6556]
+            ],
+            "same-squid": [
+              [33234.262366488416, 63.17, 7.227615833333333, 8576],
+              [39188.81798546766, 44.04, 7.312346583333333, 8476],
+              [40582.32484255166, 41.829, 7.208508833333333, 8536],
+              [41939.52360538651, 40.689, 7.155917416666667, 6688],
+              [43447.53370328378, 38.7, 6.529525666666666, 6616],
+              [41767.84710085979, 41.42, 6.910585333333334, 6644],
+              [39062.15006823897, 49.86, 7.14909725, 6528]
+            ],
+            "ready-squid": [
+              [40452.39436323257, 42.389, 6.641261916666667, 6472],
+              [43078.21115961953, 37.7, 6.8906315, 6508],
+              [39861.91447494041, 41.42, 6.9905185, 8476],
+              [41589.9306452555, 43.59, 6.88765, 6640],
+              [43941.701899611486, 36.32, 6.44184425, 8540],
+              [41838.80589621322, 40.66, 6.5297955, 6668],
+              [42617.10793266643, 41.119, 6.486046666666667, 6636]
+            ],
+            "prepared-squid": [
+              [34636.395219245744, 50.999, 7.577289416666667, 8540],
+              [44105.12428439942, 37.58, 6.407818583333333, 6620],
+              [43111.48677183307, 38.339, 6.35501675, 6480],
+              [43278.17176902968, 39.1, 6.764707666666666, 8632],
+              [41814.17094588536, 42.69, 6.619293666666667, 8620],
+              [41179.47063378705, 49.38, 6.784676583333333, 6700],
+              [37013.3282866894, 53.41, 6.952027166666666, 6608]
+            ],
+            "reuse-squid": [
+              [38658.93930740146, 43.48, 6.586286916666666, 6496],
+              [42310.042576313775, 40.839, 6.551315166666667, 6456],
+              [42675.903932457586, 38.25, 6.5487071666666665, 8724],
+              [44359.04031271586, 36.19, 6.306971916666667, 6532],
+              [41220.599381728105, 40.569, 6.687695083333334, 6616],
+              [42887.18502391507, 39.15, 6.4791213333333335, 8704],
+              [7709.93559514938, 1679.35, 10.342048666666667, 6548]
+            ],
+            "reuse-rust": [
+              [39462.70345366729, 42.96, 6.600721666666667, 6592],
+              [43366.888101611214, 39.23, 6.53858975, 6484],
+              [38374.85225322119, 56.94, 6.82351025, 6584],
+              [42521.34767428621, 41.54, 6.088912583333333, 6500],
+              [43446.465455344216, 40.32, 5.904516, 6396],
+              [42443.193781857066, 40.179, 6.688598, 6472],
+              [3920.1955802301145, 1989.227, 10.332451416666666, 6412]
+            ],
+            "archived-rust": [
+              [39518.395505193505, 45.81, 6.924697416666667, 6396],
+              [42499.25586459185, 39.27, 6.6146555, 6444],
+              [44904.03911420212, 36.38, 6.532899416666667, 6496],
+              [42860.53787096228, 40, 6.396572916666667, 6396],
+              [42264.62660385805, 40.6, 6.780182666666667, 6432],
+              [39529.54114256877, 43, 6.920042083333334, 6552],
+              [43110.57901958791, 39.799, 6.4805575, 6476]
+            ],
+            "sws-cache": [
+              [37685.672479831344, 47.14, 7.273448083333333, 6648],
+              [40460.367911452704, 43.08, 7.52897025, 6540],
+              [42337.87053826453, 41.84, 7.009633166666666, 6732],
+              [41116.539221441955, 39.49, 7.394694666666667, 6676],
+              [41081.00473703011, 42.979, 7.457735666666666, 6700],
+              [40127.89522638659, 43.63, 7.596614583333333, 6656],
+              [40441.69911512012, 42.389, 7.665953916666667, 6656]
+            ]
+          }
+        },
+        "small-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [188405.60510066475, 905.534, 5.713017333333333, 7044],
+              [158957.13227366345, 1303.942, 5.3879155333333335, 7276],
+              [179657.06143861584, 908.994, 4.96382105, 7176],
+              [208334.50304476186, 815.765, 5.27228475, 6932],
+              [236072.02310336166, 742.515, 5.0184058, 6988],
+              [258626.20775745, 607.906, 4.801917183333333, 7160],
+              [255447.45638897782, 620.596, 4.838175283333333, 7092]
+            ],
+            "same-squid": [
+              [211084.24774794918, 802.965, 5.3353437, 7080],
+              [222077.04716645918, 733.756, 5.409208916666667, 9156],
+              [186228.50162658183, 1125.253, 5.3160335666666665, 7196],
+              [243443.84327294733, 627.736, 4.99659, 7084],
+              [230293.42329884093, 692.485, 5.01272125, 9124],
+              [250023.6668235954, 613.336, 4.8385712666666665, 7204],
+              [255496.22086384438, 608.286, 4.882331283333333, 9160]
+            ],
+            "ready-squid": [
+              [172555.99759193504, 1019.874, 5.503735716666666, 6912],
+              [197245.23880566537, 892.715, 5.191342466666667, 7008],
+              [230162.15860066196, 689.866, 4.854824166666667, 7012],
+              [202130.91259196348, 1111.683, 5.148292783333333, 8944],
+              [229364.56073722083, 835.275, 4.89082615, 6988],
+              [244209.63091475115, 653.815, 4.8044997, 6980],
+              [246109.4434666858, 639.646, 4.721021683333333, 7172]
+            ],
+            "prepared-squid": [
+              [164750.72149077523, 1164.933, 5.7765607, 6960],
+              [217720.36185414434, 804.385, 4.975332033333333, 9096],
+              [241921.32952221224, 674.076, 4.801379216666667, 7064],
+              [225812.81152147544, 746.895, 5.097652166666666, 9120],
+              [227183.5224578731, 718.125, 4.96656205, 7044],
+              [248716.1861173564, 634.426, 4.7753754, 7160],
+              [248821.86578877005, 654.976, 4.775617983333333, 7168]
+            ],
+            "reuse-squid": [
+              [126482.70510483945, 1926.068, 5.8635840833333335, 7184],
+              [222533.68944015, 755.136, 4.860449783333333, 6920],
+              [227337.66317615448, 740.826, 4.9130158, 6916],
+              [236859.51007394685, 698.885, 4.83687845, 7132],
+              [231959.89428891736, 694.215, 4.7849085166666665, 6976],
+              [209172.5802079231, 891.774, 4.983094116666667, 6952],
+              [264332.7937184942, 579.757, 4.61369145, 9092]
+            ],
+            "reuse-rust": [
+              [76698.1346671064, 3347.749, 5.84457495, 6840],
+              [232401.78447850997, 701.886, 4.9029481, 6904],
+              [241945.01435824705, 655.326, 4.643090583333334, 6940],
+              [241094.55384440214, 673.196, 4.6906512, 6988],
+              [254817.7976301605, 600.116, 4.630602166666667, 6948],
+              [244119.7105285434, 656.786, 4.647384166666667, 6964],
+              [245851.10384379802, 684.385, 4.624908883333333, 6832]
+            ],
+            "archived-rust": [
+              [138519.20901625408, 1565.56, 6.247132816666666, 6944],
+              [158129.5158956586, 1455.471, 5.767697733333334, 6912],
+              [131498.7567734955, 1789.259, 5.2393929, 6940],
+              [217597.83465203302, 784.165, 5.2132994833333335, 7000],
+              [237383.44477806886, 694.346, 4.993349366666667, 6872],
+              [253978.10670623474, 626.546, 4.810484416666666, 6940],
+              [219279.12040332533, 711.286, 5.02701895, 6980]
+            ],
+            "sws-cache": [
+              [142527.9958299729, 1656.41, 6.215713333333333, 7444],
+              [171087.8504631964, 1134.653, 5.996275766666667, 7184],
+              [187464.33842457106, 870.785, 5.628363533333333, 7440],
+              [228239.9641489794, 718.975, 5.44868385, 7336],
+              [249159.75440754884, 604.086, 5.155614783333333, 7156],
+              [254690.03312451876, 591.906, 5.1758467, 7312],
+              [242832.1641578455, 644.965, 5.2598374, 7144]
+            ]
+          }
+        },
+        "mixed-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [215614.5591344921, 701.776, 5.833922366666667, 8716],
+              [225513.05064696123, 646.886, 5.706037883333333, 8528],
+              [195428.3663739621, 696.535, 6.750424416666666, 10452],
+              [192852.84774871945, 786.075, 6.137063716666667, 8480],
+              [203844.2684826745, 688.146, 6.178637466666666, 8568],
+              [158530.3505153873, 1009.584, 7.563321083333333, 10612],
+              [191941.82657830758, 749.705, 6.680580083333333, 8624]
+            ],
+            "same-squid": [
+              [209626.53617601126, 748.305, 5.918126966666667, 8604],
+              [168880.11452863915, 1049.134, 6.696186866666666, 10708],
+              [183856.72050673756, 850.945, 6.321404083333333, 8644],
+              [209379.82314056245, 693.475, 5.922023583333333, 8636],
+              [215280.53949819872, 676.976, 6.0728385, 8804],
+              [149156.26551551442, 1529.69, 7.162192383333333, 8568],
+              [188157.10753454347, 706.076, 6.949352316666666, 8744]
+            ],
+            "ready-squid": [
+              [209653.4841971852, 708.166, 5.730517866666666, 8460],
+              [197608.05527105212, 799.135, 6.1974233, 10584],
+              [201328.69489468785, 667.316, 6.21806905, 8672],
+              [180237.57691773772, 868.064, 6.030077133333333, 10620],
+              [180395.43147607677, 862.765, 6.126763366666666, 8552],
+              [178551.36439325774, 809.866, 6.50853745, 8576],
+              [230352.28869683776, 670.166, 5.578598866666667, 10612]
+            ],
+            "prepared-squid": [
+              [207846.69133823056, 723.056, 5.908935366666666, 8624],
+              [196760.42551265328, 801.195, 6.072545066666667, 8568],
+              [216002.6055962308, 670.586, 5.8995094833333335, 10612],
+              [220250.33645900252, 674.346, 5.65705465, 8840],
+              [173060.23224954295, 863.764, 6.63489505, 10812],
+              [193046.2283974393, 733.415, 6.349988566666666, 8768],
+              [219087.8444104732, 693.546, 5.711685716666667, 10972]
+            ],
+            "reuse-squid": [
+              [221948.49150358792, 692.055, 5.549060216666667, 10676],
+              [211432.62731045645, 718.326, 5.7024394166666665, 8604],
+              [213873.07673744604, 679.516, 5.933349466666667, 8800],
+              [228672.8434530144, 651.486, 5.488460666666667, 8624],
+              [211551.58309320788, 671.285, 5.6966399, 8708],
+              [188306.31351148264, 735.916, 6.373277166666667, 8552],
+              [217048.11981415068, 699.746, 5.706609433333333, 8544]
+            ],
+            "reuse-rust": [
+              [230227.97100783672, 641.866, 5.417620183333334, 8460],
+              [209108.74923553327, 742.306, 5.6241813, 8472],
+              [205179.04323411745, 678.706, 5.838283, 8412],
+              [184997.0369178761, 1072.423, 5.6237162666666665, 8440],
+              [210406.32364703508, 709.966, 5.8551938, 8436],
+              [182403.54741337465, 817.985, 6.3927922, 8600],
+              [229349.00557654077, 644.756, 5.429935566666667, 8456]
+            ],
+            "archived-rust": [
+              [201687.60422101902, 755.085, 6.112882233333333, 8520],
+              [183096.16698641411, 824.135, 6.221988383333334, 8580],
+              [201718.97853341931, 700.266, 6.10729765, 8416],
+              [210429.39865359274, 669.536, 5.62716235, 8540],
+              [204441.274756633, 709.586, 6.238318316666667, 8484],
+              [190716.68118391448, 769.825, 6.338084366666667, 8408],
+              [187614.35212020698, 760.345, 6.922247966666666, 8492]
+            ],
+            "sws-cache": [
+              [219640.1850827305, 662.356, 6.199131433333333, 8868],
+              [219127.94731836914, 663.416, 6.123004666666667, 9136],
+              [173198.66575137715, 804.265, 7.168333716666667, 9096],
+              [193834.62393648716, 789.215, 6.3729475833333336, 8964],
+              [195731.41747942235, 731.846, 6.811525583333333, 9156],
+              [181297.0363452031, 859.474, 6.963699666666667, 8908],
+              [188671.59281067902, 812.415, 6.899881916666667, 9336]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,6,7",
+      "rounds": 9,
+      "manifest_sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+      "driver_sha256": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+      "input_tree_sha256": "c990a57a14ebaa3acf7515b4dc396a581b79433ee6927ef99076b507060488e2",
+      "checks": {
+        "sws": {
+          "profiles": {
+            "small": {
+              "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+              "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+            },
+            "mixed": {
+              "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+              "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+            },
+            "controls": {
+              "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+              "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+            }
+          },
+          "conditional_sha256": "782bb3262ee4e3c01cf1ac76d51a53fafdfce724ed45f507b6d2782ba633a044"
+        },
+        "matching_sws": [
+          "base",
+          "same-squid",
+          "ready-squid",
+          "prepared-squid",
+          "reuse-squid",
+          "reuse-rust",
+          "archived-rust"
+        ],
+        "other": {
+          "sws-cache": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+              },
+              "mixed": {
+                "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+                "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+              },
+              "controls": {
+                "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+                "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+              }
+            }
+          },
+          "ferron": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "14e08a33b164359f6bddc2d0c57aa9eb851ba32a112321cd5c29fa76415a4bea"
+              },
+              "mixed": {
+                "plan_sha256": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+                "response_sha256": "9e4c0e7b587c4cc25c29549cd04ac4f73eb2a4089671fe3a52d216c6d675fc22"
+              }
+            }
+          },
+          "ferron-cache": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "eda3ccf2beff1c60c47ffde1acbab8ca0d922d247aaa46d045cfdae94f804761"
+              },
+              "mixed": {
+                "plan_sha256": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+                "response_sha256": "64d8b73ff4bc1b8995f6b2f723f3d5f38cb0536272e72fa83ec2d8e8123a4d93"
+              }
+            }
+          }
+        }
+      },
+      "artifacts": {
+        "sws": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        },
+        "base": {
+          "server": "613f107a2b06ceb0b6b6868bd743fbacc8a6f28d1639091db99bd23c15019916",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "same-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "ready-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {
+            "HTTP_READY": "ready"
+          }
+        },
+        "prepared-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {
+            "HTTP_READY": "prepared"
+          }
+        },
+        "reuse-squid": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {
+            "HTTP_READY": "reuse"
+          }
+        },
+        "reuse-rust": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1",
+            "HTTP_READY": "reuse"
+          }
+        },
+        "archived-rust": {
+          "server": "84820fea24d0fe8183754cd98e67d2c5975209ff28066ba66a634b0fb7747235",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1"
+          }
+        },
+        "sws-cache": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        },
+        "ferron": {
+          "server": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10",
+          "module": null,
+          "environment": {}
+        },
+        "ferron-cache": {
+          "server": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10",
+          "module": null,
+          "environment": {}
+        }
+      },
+      "response_checks": 283,
+      "conditional_checks": 54,
+      "cases": {
+        "small-1": {
+          "requests": 12000,
+          "samples": {
+            "base": [
+              [36572.931280029006, 56.79, 6.591823416666666, 6516],
+              [29872.58059853758, 159.109, 6.810571666666666, 6644],
+              [43871.44967688622, 39.48, 6.1806175, 6488],
+              [41035.64109571728, 49.41, 6.304639916666667, 8512],
+              [38647.68167581913, 48.54, 6.60133775, 6452],
+              [33456.53609816661, 64.579, 8.8446775, 6468],
+              [24602.85235136964, 232.319, 9.208439083333333, 8604],
+              [38743.93505669284, 52.49, 6.697490833333333, 8512],
+              [40477.51226774733, 46.68, 6.64792675, 6664]
+            ],
+            "same-squid": [
+              [43977.351224345955, 38.26, 6.474459, 6488],
+              [37717.26440830145, 61.679, 6.936481083333334, 6576],
+              [43097.23044770775, 41.97, 6.3746235, 8736],
+              [33684.07966662103, 67.269, 6.662408666666667, 6476],
+              [38443.885325119365, 52.63, 7.694075083333333, 6604],
+              [30078.40153428322, 146.929, 7.57514375, 6592],
+              [27872.25452660395, 121.669, 8.557478333333334, 6352],
+              [36883.36330070743, 63.319, 7.26708875, 6504],
+              [42885.6924752764, 40.36, 6.52571525, 8624]
+            ],
+            "ready-squid": [
+              [43937.38939586045, 38.489, 6.318492666666667, 8464],
+              [38444.95328404752, 60.6, 6.8477706666666665, 6448],
+              [28641.081909613396, 244.259, 6.891280416666667, 6564],
+              [41759.56560530589, 40.37, 6.48995425, 6524],
+              [32254.564462355775, 104.13, 7.057406583333333, 6628],
+              [32582.868328059336, 98.199, 7.24352175, 8732],
+              [20236.151708297817, 739.346, 9.168133083333334, 6408],
+              [39413.94783479264, 46.6, 6.977391083333333, 6336],
+              [42497.77047842368, 40.52, 6.740145583333334, 8480]
+            ],
+            "prepared-squid": [
+              [43821.83613172032, 38.36, 6.2875315, 6624],
+              [37063.5208673877, 65.199, 6.257071333333333, 6500],
+              [39012.61845588277, 50.349, 6.116627, 6580],
+              [41842.65498480179, 43.3, 6.28093725, 6668],
+              [31364.66218055464, 130.929, 7.18861325, 6496],
+              [39514.09894496994, 61.549, 6.3724735, 6524],
+              [16982.285485066102, 1125.713, 8.91597125, 8532],
+              [38976.097021795176, 48.13, 7.253920333333333, 6288],
+              [43984.639772068076, 38.75, 6.461256916666667, 6388]
+            ],
+            "reuse-squid": [
+              [40630.83144485461, 46.779, 6.203106, 6688],
+              [32675.908041564384, 83.28, 6.757578916666667, 6588],
+              [44108.66397264425, 38.39, 6.303520333333333, 6684],
+              [38542.29172762103, 55.17, 6.251273583333333, 6468],
+              [42710.949226964025, 41.929, 6.0125925, 6544],
+              [37037.16918199869, 56.06, 6.478196333333333, 6668],
+              [31450.21163777813, 149.419, 7.401305916666667, 6324],
+              [38774.11925508997, 46.719, 6.934038166666666, 6364],
+              [42263.543092639346, 41.969, 6.480354666666667, 6436]
+            ],
+            "reuse-rust": [
+              [42741.28786431547, 43.319, 6.440612, 6504],
+              [38599.80183826731, 56.12, 6.356507833333334, 6484],
+              [40277.16246021045, 58.839, 6.59328375, 6556],
+              [28850.723079421547, 219.259, 6.868250416666666, 6372],
+              [36668.53142446085, 57.07, 6.340032833333333, 6568],
+              [2567.4331382140776, 2003.478, 13.780792083333333, 6460],
+              [33991.777961106134, 94.29, 7.001013583333333, 6368],
+              [34457.1813915933, 88.349, 6.964122833333334, 6252],
+              [43846.955301039896, 39.62, 6.323631333333333, 6292]
+            ],
+            "archived-rust": [
+              [41904.937413282314, 43.49, 6.458967, 6364],
+              [40790.00754132458, 48.199, 6.6123623333333335, 6484],
+              [39724.976045839445, 46.619, 6.192290916666667, 6444],
+              [41501.13621464886, 42.31, 6.5396695, 6412],
+              [38291.86377669461, 53.699, 6.633913916666667, 6432],
+              [1713.6035370408354, 2784.092, 16.009905083333333, 6504],
+              [24330.681207979393, 263.598, 9.033142, 6440],
+              [34159.240381387004, 72.859, 7.13830625, 6428],
+              [43415.43087597339, 41.7, 6.679472166666667, 6300]
+            ],
+            "sws-cache": [
+              [38878.32431622958, 46.8, 7.8735644166666665, 6708],
+              [41497.150949126815, 42.73, 6.890405666666667, 6684],
+              [40602.30954733873, 43.16, 6.6263855, 6708],
+              [40369.621699538264, 47.39, 7.14274825, 6664],
+              [41145.487068343726, 46.14, 6.954199, 6792],
+              [24119.135892883638, 346.487, 9.761489916666667, 6688],
+              [18089.149469853684, 768.125, 9.319825833333333, 6680],
+              [32943.67029351037, 117.3, 8.03733625, 6732],
+              [41769.44342790962, 42.45, 6.944435, 6648]
+            ],
+            "sws": [
+              [24447.701516643112, 149.009, 14.707493416666667, 6304],
+              [25443.25225115164, 83.899, 14.656036583333334, 6472],
+              [27509.346478130472, 72.9, 14.651936583333333, 6196],
+              [29090.281022926567, 69.879, 14.932941583333333, 6364],
+              [29768.48860359927, 60.12, 14.997414333333333, 6396],
+              [20264.1914920434, 337.698, 17.573942, 6396],
+              [6516.358594392388, 1698.08, 23.221407, 6348],
+              [21900.371803159615, 159.609, 17.09270625, 6376],
+              [27990.330059382955, 61.369, 15.677493833333333, 6184]
+            ],
+            "ferron": [
+              [23473.787036214966, 91.889, 18.292596416666665, 26000],
+              [24304.78580554816, 82.459, 17.911653833333332, 26244],
+              [27401.79477051772, 67.019, 17.54526525, 28488],
+              [16778.24638612093, 191.879, 30.854154833333332, 26392],
+              [7445.138754784188, 1664.21, 29.498932166666666, 26528],
+              [19928.904827761253, 349.418, 20.403101416666665, 26864],
+              [24325.00443829977, 127.39, 19.69991475, 22536],
+              [21056.49906676631, 185.809, 26.374241, 22524],
+              [26661.225525267135, 68.249, 18.64808625, 22116]
+            ],
+            "ferron-cache": [
+              [26880.1816240112, 136.7, 11.446677916666667, 27320],
+              [28336.201799170296, 106.639, 11.672266333333333, 27824],
+              [23973.72288182369, 566.316, 11.078943666666667, 31024],
+              [32644.69050404093, 70.079, 11.132588583333334, 27656],
+              [8520.277130278331, 1686.32, 19.829354416666668, 27988],
+              [25641.77988192704, 284.308, 13.06584225, 27152],
+              [19087.194284763405, 469.677, 18.39206375, 23736],
+              [27890.441539181338, 111.31, 13.644582916666666, 23500],
+              [31527.907171374023, 66.299, 11.797222916666666, 22928]
+            ]
+          }
+        },
+        "small-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [233833.28865039002, 663.126, 5.0775712833333335, 6980],
+              [248220.11080496103, 610.316, 4.901461733333333, 6996],
+              [227383.37857062486, 740.395, 5.0495523166666665, 9048],
+              [212784.3549934165, 750.146, 5.3444264, 7096],
+              [188114.80621541353, 946.844, 5.327368633333333, 7092],
+              [221738.43085003327, 731.095, 5.134894616666666, 7100],
+              [244021.53145131294, 648.186, 5.002285466666667, 6976],
+              [242915.99764395776, 631.016, 4.9539432, 7160],
+              [228614.11191476168, 685.066, 5.0560723, 6980]
+            ],
+            "same-squid": [
+              [222468.32657255794, 721.586, 5.2089628, 6872],
+              [245732.7071719929, 648.546, 4.945850283333334, 6932],
+              [234264.02839767293, 675.995, 5.083778083333334, 9052],
+              [225855.99506826873, 703.386, 5.326028133333334, 6984],
+              [207470.75709187868, 797.025, 5.502965116666667, 6840],
+              [245021.93328128714, 654.596, 4.948297433333333, 6960],
+              [226679.431640314, 722.016, 5.059240233333333, 6964],
+              [240582.48869833688, 677.516, 5.002805283333333, 6852],
+              [231207.89617507692, 703.186, 5.0864938833333335, 6952]
+            ],
+            "ready-squid": [
+              [246765.4326392122, 635.617, 4.827710033333333, 6784],
+              [237623.13185149175, 671.126, 4.911452016666667, 8916],
+              [247599.0812291373, 656.796, 4.854748033333333, 8800],
+              [237368.75970289312, 672.426, 4.8560771166666665, 6896],
+              [179954.48537169636, 898.134, 5.3135849, 8872],
+              [224847.43932606146, 726.596, 5.098822983333333, 6908],
+              [235305.4446052256, 658.426, 4.93075605, 6756],
+              [237361.74415213554, 659.306, 4.952744766666667, 6904],
+              [242475.80110700952, 696.836, 4.815764333333333, 6760]
+            ],
+            "prepared-squid": [
+              [243785.72016936654, 664.436, 4.857549633333333, 6908],
+              [233046.43595113527, 718.976, 4.9817304, 8852],
+              [250842.37887674387, 625.826, 4.785997933333333, 6848],
+              [236184.75647048806, 704.775, 5.03533055, 6820],
+              [210787.48370059434, 790.405, 5.0943038, 6924],
+              [220409.9552432239, 749.426, 4.99719045, 8792],
+              [240130.69160916968, 691.756, 4.8858929, 6952],
+              [239626.3611586053, 658.216, 4.8130446, 8864],
+              [237093.0233054381, 708.786, 4.935603666666666, 8764]
+            ],
+            "reuse-squid": [
+              [250657.80859795638, 604.296, 4.740357983333333, 6812],
+              [217588.35109719794, 803.265, 4.888107216666667, 8744],
+              [245306.82157508985, 655.136, 4.7470208, 6776],
+              [227273.22744600434, 728.016, 4.904420216666667, 9100],
+              [187944.17787277562, 1378.421, 5.129224933333333, 6860],
+              [243069.88908307743, 634.296, 4.69377365, 6820],
+              [246409.16547474446, 638.816, 4.723260116666666, 6972],
+              [191985.1142421821, 916.534, 5.226630816666667, 6872],
+              [237174.2040734132, 632.566, 4.7207213333333335, 6740]
+            ],
+            "reuse-rust": [
+              [253852.8205093989, 617.856, 4.64300995, 6864],
+              [192508.96660243435, 966.814, 5.00156755, 6752],
+              [225980.0622536655, 721.555, 4.7812738, 6756],
+              [228784.52501472802, 773.746, 4.804163383333333, 6792],
+              [239514.11017941276, 663.446, 4.75601155, 6628],
+              [232334.67860017085, 686.206, 4.752636633333333, 6796],
+              [237970.59344230068, 655.986, 4.649394583333334, 6684],
+              [209827.33749035327, 840.185, 5.1247220166666665, 6748],
+              [249793.27836845955, 662.656, 4.600086533333333, 6836]
+            ],
+            "archived-rust": [
+              [250989.80758836895, 630.466, 4.887120366666666, 6792],
+              [178606.84482036607, 1242.013, 5.47225335, 6944],
+              [237383.9359710956, 652.696, 5.00982665, 6744],
+              [201818.5784650771, 842.295, 5.265683683333333, 6964],
+              [231293.0499248708, 681.426, 5.0199053, 6740],
+              [218786.05993096417, 727.145, 5.135936266666667, 6820],
+              [231555.00376855768, 701.465, 4.943009183333333, 6864],
+              [192445.41105497855, 965.884, 5.68343225, 6796],
+              [243232.5538298877, 634.826, 4.8583271, 6956]
+            ],
+            "sws-cache": [
+              [246334.1030918239, 630.466, 5.2854061833333335, 7296],
+              [159313.26931929684, 1337.262, 6.3473158666666665, 7108],
+              [228802.03487377736, 703.446, 5.490556416666666, 7188],
+              [236355.63064031198, 697.545, 5.32825935, 7204],
+              [185292.28870317386, 949.244, 6.182999633333333, 7188],
+              [234586.2008889879, 683.706, 5.46546355, 7104],
+              [238518.10893286613, 642.346, 5.349380433333334, 7396],
+              [244133.60973489605, 648.316, 5.284147333333333, 7228],
+              [220828.4568735991, 766.906, 5.568066283333334, 7120]
+            ],
+            "sws": [
+              [135998.020213354, 564.567, 12.025399966666667, 6968],
+              [98315.3826322121, 1414.441, 13.824988183333334, 6888],
+              [135042.90326541034, 742.525, 12.39192235, 6928],
+              [108695.20124635714, 1025.493, 13.318205083333334, 6704],
+              [123383.29937454785, 997.434, 13.359629416666667, 6800],
+              [121080.52258353548, 839.195, 12.488390166666667, 7020],
+              [131974.76689967792, 646.196, 12.669638166666667, 6756],
+              [126939.094635088, 821.075, 12.384580383333333, 6996],
+              [133321.6804259233, 599.376, 12.056521566666667, 6848]
+            ],
+            "ferron": [
+              [109486.4789618063, 615.636, 15.247708133333333, 23492],
+              [93550.71548857937, 1146.133, 17.297685333333334, 23188],
+              [108560.19874260332, 662.696, 15.1999083, 22820],
+              [98570.27771415112, 834.515, 16.640731916666667, 23104],
+              [108080.83454241713, 673.836, 15.320732683333333, 23160],
+              [100445.56632023063, 1038.044, 15.61571005, 23164],
+              [103186.6656412205, 935.064, 15.53132385, 22928],
+              [102758.17587077215, 775.825, 15.859458633333333, 22988],
+              [99503.3131261618, 1102.493, 16.019562466666667, 23332]
+            ],
+            "ferron-cache": [
+              [174714.81381019385, 682.345, 9.229443533333333, 23880],
+              [154402.2676608138, 899.155, 10.016349733333334, 24752],
+              [154188.37058576618, 1045.544, 9.718391483333333, 24108],
+              [171046.3010278118, 748.245, 9.08402055, 24528],
+              [177399.45124022485, 739.766, 8.89276625, 24140],
+              [184093.06049027658, 588.656, 8.7266826, 25508],
+              [179961.8200201118, 639.816, 8.94734755, 24364],
+              [177955.74512297896, 726.655, 8.79927365, 25240],
+              [178091.15488908306, 634.556, 8.903116316666667, 25172]
+            ]
+          }
+        },
+        "mixed-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [207697.83061727518, 720.426, 5.859643266666667, 8572],
+              [197193.55318271677, 777.595, 6.0816506, 10740],
+              [210219.6319005895, 704.326, 5.91379105, 8520],
+              [217423.9045414552, 684.625, 5.843190616666667, 8628],
+              [213394.71893239193, 684.926, 5.886134766666666, 8460],
+              [213306.12495206165, 695.996, 5.90832025, 8632],
+              [212122.31215752588, 695.726, 5.943795483333333, 8568],
+              [218700.32165240456, 715.216, 5.830620583333333, 8708],
+              [220734.38661528486, 682.406, 5.826028333333333, 8528]
+            ],
+            "same-squid": [
+              [209263.7577841758, 723.775, 6.0121150666666665, 8544],
+              [207666.04967814236, 766.255, 6.0288439, 8496],
+              [196180.05263981645, 779.545, 6.1409454, 8396],
+              [186263.42506053686, 862.495, 6.378937866666667, 8460],
+              [224230.22129403867, 631.086, 5.8255308333333335, 10436],
+              [200796.77700557772, 719.255, 6.09553485, 8452],
+              [222794.8305167976, 664.755, 5.830737233333333, 8508],
+              [222231.1814311477, 679.616, 5.835627766666667, 8408],
+              [207848.7275298248, 694.806, 5.9760379, 8424]
+            ],
+            "ready-squid": [
+              [210374.55085033394, 722.166, 5.8388191, 8388],
+              [197745.63581396523, 809.726, 5.8410136, 10376],
+              [208019.42624081855, 738.025, 5.907155466666667, 10436],
+              [218269.45614643587, 666.755, 5.695274866666667, 8416],
+              [217753.86453227233, 704.035, 5.738558116666667, 8444],
+              [222760.25589331935, 668.235, 5.66568015, 8284],
+              [174552.48742385692, 1033.634, 5.99432415, 8232],
+              [220299.25450732274, 696.735, 5.675303816666666, 8468],
+              [197652.450224294, 762.295, 5.869510216666667, 10444]
+            ],
+            "prepared-squid": [
+              [208540.36467676016, 755.015, 5.846501083333333, 8528],
+              [212613.2995898073, 700.036, 5.7048114, 8516],
+              [198360.88253573366, 793.155, 5.990213766666667, 8524],
+              [193102.84650524432, 829.155, 6.4108038, 10396],
+              [219074.43817511416, 671.716, 5.73849895, 10544],
+              [207157.31778408666, 693.426, 5.777684766666667, 8568],
+              [162421.63643307015, 1090.553, 6.053576116666667, 8472],
+              [208916.406692541, 739.855, 5.74008375, 8428],
+              [219418.00004486367, 687.486, 5.6337936, 8596]
+            ],
+            "reuse-squid": [
+              [210230.68865743204, 717.366, 5.81273605, 8452],
+              [214416.2838475357, 664.635, 5.691067983333333, 8432],
+              [213569.24514879327, 691.926, 5.68409945, 8376],
+              [204295.10853361507, 745.175, 5.876059783333333, 8296],
+              [192622.118281615, 867.544, 6.017473, 8452],
+              [215583.4008585458, 714.576, 5.6137476, 8408],
+              [155832.92170716368, 1174.493, 6.396777533333333, 8460],
+              [226240.40686471463, 655.386, 5.5733771333333335, 8376],
+              [213771.71546528625, 694.045, 5.6511741833333335, 8524]
+            ],
+            "reuse-rust": [
+              [216844.30437635572, 680.326, 5.656311016666667, 8360],
+              [199674.61357762414, 732.026, 5.814007116666667, 8424],
+              [215703.74066200983, 665.156, 5.531479966666667, 8248],
+              [223516.72013472216, 662.256, 5.612761966666667, 8360],
+              [229665.28451291428, 625.256, 5.43371815, 8208],
+              [187750.2599488401, 874.904, 5.8500291833333335, 8392],
+              [163856.64267537784, 989.954, 5.891689816666666, 8324],
+              [213017.9357587113, 745.455, 5.498189366666667, 8528],
+              [212469.14934672165, 723.355, 5.633829466666667, 8364]
+            ],
+            "archived-rust": [
+              [216214.7615388836, 665.046, 5.797144333333334, 8264],
+              [208519.3470714313, 720.516, 5.919994483333333, 8252],
+              [208229.1739192599, 714.316, 5.942765183333333, 8392],
+              [210647.25466083648, 719.166, 5.90314325, 8444],
+              [220935.14001571178, 671.516, 5.695346583333333, 8340],
+              [186248.47832277088, 811.206, 6.213823466666667, 8264],
+              [190649.0159274511, 764.675, 6.0981207, 8336],
+              [178425.4404512289, 1187.093, 5.829076883333333, 8372],
+              [214261.84398585252, 681.646, 5.7585291666666665, 8276]
+            ],
+            "sws-cache": [
+              [201472.62926166574, 696.416, 6.451714933333333, 8988],
+              [199396.74972596986, 682.706, 6.553642366666667, 9048],
+              [200846.36188255798, 714.406, 6.612371216666666, 8904],
+              [200528.86547178155, 716.616, 6.669936933333333, 8756],
+              [190912.10584513334, 774.045, 6.5772513, 9264],
+              [185752.31049481948, 828.015, 6.702055233333334, 9080],
+              [175192.10427406017, 862.155, 6.9554660833333335, 9012],
+              [171246.9571806031, 1014.294, 6.7771734, 9088],
+              [194012.11108962752, 777.775, 6.6753309, 9004]
+            ],
+            "sws": [
+              [119327.52116290492, 690.395, 14.014528633333333, 7368],
+              [125472.30966445572, 627.846, 13.906560233333334, 7384],
+              [112598.84609340582, 804.365, 14.2472519, 7188],
+              [111501.55238036302, 772.455, 14.000724, 7452],
+              [100012.77513183145, 1799.679, 14.414958216666667, 7352],
+              [122349.00921517443, 666.256, 13.850156216666667, 7444],
+              [120497.13285205935, 739.285, 14.25204785, 7216],
+              [125975.33701462802, 596.857, 13.831364183333333, 7184],
+              [118015.44403207554, 823.645, 14.232989266666667, 7352]
+            ],
+            "ferron": [
+              [106013.20766254418, 855.195, 15.57604095, 23680],
+              [101257.26880999874, 1080.043, 15.8608021, 22632],
+              [80021.46250311032, 921.305, 15.917335033333334, 25772],
+              [103682.85850820734, 853.705, 15.983838266666666, 24164],
+              [103599.52813661052, 954.294, 15.630300966666667, 23696],
+              [113493.07669249829, 673.406, 14.776679366666666, 24240],
+              [111249.64493748738, 667.206, 15.100121033333334, 24020],
+              [100879.14459569691, 864.765, 15.407516466666667, 23724],
+              [105396.41964849239, 792.285, 15.7799516, 23468]
+            ],
+            "ferron-cache": [
+              [142064.4795488036, 736.436, 11.50479075, 26744],
+              [114338.70624698156, 1301.812, 13.188584, 26112],
+              [148761.99855705324, 624.527, 11.217952166666667, 28584],
+              [149761.04950626552, 640.766, 10.999192133333333, 28400],
+              [75585.28197040308, 1274.632, 10.96877205, 27276],
+              [148144.65047124, 634.426, 11.1251039, 28028],
+              [144825.21581763146, 711.766, 11.329715133333334, 26952],
+              [143206.40418275737, 810.425, 11.297162583333334, 26268],
+              [146218.37250909387, 732.556, 11.162015333333333, 26168]
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "production_runs": [
+    {
+      "server_cpus": "0,1",
+      "client_cpus": "2,4,5,6",
+      "rounds": 9,
+      "manifest_sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+      "driver_sha256": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+      "input_tree_sha256": "c990a57a14ebaa3acf7515b4dc396a581b79433ee6927ef99076b507060488e2",
+      "checks": {
+        "sws": {
+          "profiles": {
+            "small": {
+              "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+              "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+            },
+            "mixed": {
+              "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+              "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+            },
+            "controls": {
+              "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+              "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+            }
+          },
+          "conditional_sha256": "782bb3262ee4e3c01cf1ac76d51a53fafdfce724ed45f507b6d2782ba633a044"
+        },
+        "matching_sws": [
+          "base",
+          "production-squid",
+          "production-rust",
+          "reuse-rust",
+          "archived-rust"
+        ],
+        "other": {
+          "sws-cache": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+              },
+              "mixed": {
+                "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+                "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+              },
+              "controls": {
+                "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+                "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+              }
+            }
+          },
+          "ferron": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "60c80667d158750cd7568ee7e990c9400fe627410e0b8753a42c90dec9eadd7d"
+              },
+              "mixed": {
+                "plan_sha256": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+                "response_sha256": "fb19444cea59058bcf15819b68866cfcf6fc3de400c8e668e8808ec35e261648"
+              }
+            }
+          },
+          "ferron-cache": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "5b8cc3fcce8604f0991f25fd6c4bdf1fab57cc9ea2107f24c5b1685aea34329c"
+              },
+              "mixed": {
+                "plan_sha256": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+                "response_sha256": "e086518528cc39946c51496b685120ca0872ca2581dc34078d5da70cb7eae22e"
+              }
+            }
+          }
+        }
+      },
+      "artifacts": {
+        "sws": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        },
+        "base": {
+          "server": "613f107a2b06ceb0b6b6868bd743fbacc8a6f28d1639091db99bd23c15019916",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "production-squid": {
+          "server": "6712345fe090ed4fcf7d85491918dcfd4b2cb656de6f1668d9d6a46b1006927e",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "production-rust": {
+          "server": "6712345fe090ed4fcf7d85491918dcfd4b2cb656de6f1668d9d6a46b1006927e",
+          "module": null,
+          "environment": {}
+        },
+        "reuse-rust": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1",
+            "HTTP_READY": "reuse"
+          }
+        },
+        "archived-rust": {
+          "server": "84820fea24d0fe8183754cd98e67d2c5975209ff28066ba66a634b0fb7747235",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1"
+          }
+        },
+        "sws-cache": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        },
+        "ferron": {
+          "server": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10",
+          "module": null,
+          "environment": {}
+        },
+        "ferron-cache": {
+          "server": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10",
+          "module": null,
+          "environment": {}
+        }
+      },
+      "response_checks": 283,
+      "conditional_checks": 54,
+      "cases": {
+        "small-1": {
+          "requests": 12000,
+          "samples": {
+            "base": [
+              [36999.178198919966, 48.92, 7.262932916666666, 6504],
+              [32637.271712075555, 68.46, 7.583324916666666, 8616],
+              [30344.035209276437, 103.729, 7.423424666666667, 6456],
+              [33103.94643318012, 60.76, 7.159729333333333, 8624],
+              [32906.291749343494, 56.31, 7.367620916666667, 6620],
+              [31681.813631757712, 54.86, 7.636720333333334, 8552],
+              [26242.210975554128, 103.189, 9.116464666666667, 6428],
+              [42825.25333813927, 40.71, 6.2731113333333335, 8632],
+              [42227.79844992731, 39.35, 6.328146833333333, 6628]
+            ],
+            "production-squid": [
+              [37256.80249602693, 46.16, 6.795210333333333, 8648],
+              [36923.77404393087, 48.82, 6.8648515, 8624],
+              [32918.66685401411, 75.539, 7.273380166666667, 6524],
+              [31475.705398099217, 63.169, 7.259989916666667, 6528],
+              [36636.7836806967, 45.62, 7.36422775, 6532],
+              [31707.4411897581, 71.17, 6.904735166666667, 8568],
+              [35030.817062251044, 50.96, 7.48341575, 8540],
+              [41004.98656857746, 41.71, 6.07367925, 6592],
+              [39463.81384334946, 44.829, 6.771703666666666, 6576]
+            ],
+            "production-rust": [
+              [37863.245303433585, 49.239, 6.866005583333333, 6488],
+              [35918.82858379312, 61.72, 6.947552666666667, 6576],
+              [34659.8861762406, 57.34, 7.029727583333333, 6456],
+              [31762.813014879335, 70.23, 7.14724575, 6388],
+              [38262.806716850784, 44.27, 6.7815631666666665, 6524],
+              [32977.30068515344, 58.84, 7.352325166666667, 6480],
+              [37167.83477737805, 56.349, 6.982106333333333, 6396],
+              [42043.65842921851, 41.33, 6.260643916666667, 6488],
+              [41194.52562378793, 42.14, 6.479123666666666, 6556]
+            ],
+            "reuse-rust": [
+              [39249.83324463035, 42.799, 6.85664875, 6448],
+              [35720.69662252509, 61.049, 6.7736915, 6600],
+              [37683.609264496496, 47.52, 6.71356225, 6372],
+              [35347.04402361812, 52.609, 6.690460833333334, 6392],
+              [34046.07592206271, 57.69, 6.776447583333334, 6680],
+              [31401.2005422129, 80.029, 7.283925083333333, 6332],
+              [35541.781456624645, 68.82, 6.81394125, 6460],
+              [41912.60298105554, 41.1, 6.287233, 6384],
+              [42802.43675699205, 39.46, 6.20124725, 6352]
+            ],
+            "archived-rust": [
+              [35261.321506764456, 57.03, 7.184410583333333, 6328],
+              [34513.4026543654, 75.419, 6.9934285, 6480],
+              [33978.25467019572, 72.15, 7.42266275, 6428],
+              [35386.077945657, 52.929, 7.13668375, 6596],
+              [33645.63209039639, 55.329, 7.197272083333333, 6560],
+              [30217.120359144174, 70.96, 7.7206323333333335, 6508],
+              [41076.26847444967, 42.42, 6.509853166666667, 6464],
+              [35777.325041568554, 56.389, 6.915262, 6512],
+              [41957.83583650577, 42.799, 6.419668, 6440]
+            ],
+            "sws-cache": [
+              [37401.10446708195, 50.499, 7.512262333333333, 6560],
+              [31611.762957225, 99.699, 7.610369, 6692],
+              [34512.16288429419, 57.88, 7.335948583333334, 6616],
+              [33587.822009633455, 61.259, 7.58828775, 6660],
+              [36007.215774026685, 49.33, 7.346750416666667, 6752],
+              [35058.53265976504, 48.21, 8.848471, 6796],
+              [31556.548364304974, 76.75, 7.72480525, 6556],
+              [40222.38554745331, 43.969, 6.919387416666667, 6752],
+              [40521.39938140437, 43.32, 6.975884, 6748]
+            ],
+            "sws": [
+              [27176.57482159009, 67.89, 15.29971525, 6380],
+              [25663.024062021337, 77.049, 14.7489285, 6352],
+              [25899.366565163094, 70.789, 15.572474083333333, 6328],
+              [26038.23948510631, 68.72, 15.637418, 6104],
+              [26502.747760716586, 62.639, 14.98730275, 6184],
+              [24139.726093649235, 71.589, 16.122749916666667, 6172],
+              [23176.09841554054, 68.779, 19.126975333333334, 6288],
+              [28566.943357271884, 65.959, 14.708246916666667, 6124],
+              [30265.30521150447, 54.31, 14.159342416666666, 6296]
+            ],
+            "ferron": [
+              [21826.234349398623, 95.18, 21.471544333333334, 22104],
+              [20193.198052155367, 206.819, 20.77049591666667, 22144],
+              [21735.4129704012, 131.83, 18.78887175, 22072],
+              [19333.49736624357, 318.258, 19.66621625, 22196],
+              [24724.779210812245, 64.229, 18.1400505, 22092],
+              [17814.65265721392, 268.088, 25.700814083333334, 22224],
+              [18441.647130712685, 219.978, 24.860827333333333, 22024],
+              [27361.736993110368, 57.36, 16.828132083333333, 24144],
+              [23474.225150158847, 81.71, 19.830430083333333, 22532]
+            ],
+            "ferron-cache": [
+              [21194.542314217557, 121.159, 17.748187083333335, 23784],
+              [30839.97530026378, 59.749, 11.43262525, 23508],
+              [25247.153750550322, 142.32, 12.91213275, 23444],
+              [21838.7707759597, 270.409, 13.0452325, 22864],
+              [28367.637288779802, 102.869, 12.032033583333334, 23916],
+              [20337.463669959925, 171.779, 15.549006416666666, 23564],
+              [25576.500175230995, 69.24, 14.54288725, 23392],
+              [36520.52488649626, 48.44, 10.40212375, 23344],
+              [34327.9990245127, 50.45, 10.70302975, 23396]
+            ]
+          }
+        },
+        "small-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [218138.7996240683, 717.085, 5.19156005, 6872],
+              [231999.31523082117, 669.925, 5.114570316666667, 7152],
+              [246149.28772149835, 639.386, 4.92573785, 9000],
+              [236426.30946770374, 676.306, 5.05543705, 6972],
+              [241452.8459191803, 664.416, 4.96024145, 6992],
+              [207346.06010779124, 809.155, 5.332322483333333, 7000],
+              [225815.5073003707, 694.426, 5.29599675, 9068],
+              [227545.21007605232, 755.096, 5.096067666666666, 7068],
+              [230684.0152067672, 711.475, 4.986972333333333, 6996]
+            ],
+            "production-squid": [
+              [221509.81548018247, 694.746, 4.956470566666667, 6908],
+              [198188.81714182117, 855.005, 5.206284583333334, 6896],
+              [248168.0883161732, 639.866, 4.715281, 7108],
+              [245940.1400636476, 669.916, 4.72463075, 7104],
+              [257493.565954623, 584.827, 4.663733283333333, 6916],
+              [218323.34410640172, 754.706, 5.093505416666667, 7020],
+              [207530.34510435534, 830.865, 5.112812433333334, 6924],
+              [237776.17266532095, 679.085, 4.763889233333333, 6916],
+              [229182.70117970728, 696.256, 4.848610866666666, 7124]
+            ],
+            "production-rust": [
+              [223169.1122343874, 718.595, 4.96904135, 6904],
+              [212334.86045508683, 790.375, 5.0952441, 6992],
+              [204464.15448602702, 811.885, 5.0693109, 7048],
+              [254882.50158815164, 611.536, 4.688898, 6896],
+              [250119.0900360692, 675.876, 4.7357778, 6948],
+              [211942.318781714, 757.815, 5.244124566666667, 6936],
+              [238571.91045260598, 731.596, 4.711745283333333, 6788],
+              [231632.01458806073, 719.606, 4.863170316666666, 6964],
+              [191792.76500216514, 690.745, 4.475681883333333, 6848]
+            ],
+            "reuse-rust": [
+              [211514.27372877902, 777.795, 4.9254689, 6760],
+              [222006.84926651084, 728.485, 4.825728166666667, 6848],
+              [225846.70210929148, 684.606, 4.84698465, 6776],
+              [250794.29479093727, 613.977, 4.5651683, 6852],
+              [244950.0315611992, 626.536, 4.6432344, 6880],
+              [214411.5171803982, 771.405, 5.0730484, 7192],
+              [247339.43972637135, 630.026, 4.632023616666666, 6852],
+              [224895.7470463795, 726.295, 4.9042418, 7084],
+              [204134.84171879402, 688.616, 4.282441733333333, 7180]
+            ],
+            "archived-rust": [
+              [195667.60102729144, 892.955, 5.3532501833333335, 6928],
+              [213921.261979711, 754.645, 5.2112944, 6968],
+              [207045.05871922092, 832.605, 5.121763516666666, 7040],
+              [239800.22243468967, 633.336, 4.883165533333333, 6856],
+              [249552.7546724854, 630.026, 4.7660397833333334, 6948],
+              [245939.9676770938, 656.926, 4.851781983333334, 7092],
+              [210570.04638563324, 829.515, 5.4101521833333335, 7076],
+              [235252.17264595482, 695.636, 4.94625975, 6884],
+              [234285.67035157286, 669.226, 5.098984766666667, 6972]
+            ],
+            "sws-cache": [
+              [223262.7249213344, 730.765, 5.46311615, 7092],
+              [174304.75527077826, 880.155, 5.3524181833333335, 7140],
+              [219158.36474387115, 706.286, 5.49923465, 7488],
+              [217531.24393099156, 778.255, 5.546272566666667, 7364],
+              [233760.17877043432, 700.406, 5.404843, 7252],
+              [231967.41024902536, 714.576, 5.351225216666666, 7328],
+              [198976.9527018618, 841.925, 5.8222235, 7220],
+              [229865.18161908514, 732.755, 5.3728754, 7256],
+              [223182.33526992737, 735.715, 5.562293966666667, 7440]
+            ],
+            "sws": [
+              [134824.09867241877, 744.366, 12.5889547, 6824],
+              [105751.71262519184, 824.445, 12.029274716666666, 6956],
+              [130965.04041257009, 750.306, 12.364332233333334, 6860],
+              [135994.23491426095, 742.445, 12.394952883333334, 6984],
+              [142658.82704737844, 599.246, 12.0146481, 6928],
+              [143399.98246648416, 581.417, 12.044313666666667, 6844],
+              [130654.73047439253, 785.705, 12.530209433333333, 6956],
+              [108146.97340231713, 748.935, 12.5267445, 6928],
+              [135289.16703179147, 592.867, 12.1068805, 6932]
+            ],
+            "ferron": [
+              [109522.36787914268, 750.615, 14.949288933333333, 23192],
+              [107944.54217453442, 792.375, 15.074335316666666, 22616],
+              [108063.98606937069, 671.816, 15.28386875, 23144],
+              [109492.66994751476, 649.446, 15.1792944, 22952],
+              [112498.26091750903, 607.956, 14.892870366666667, 22748],
+              [100115.64809031328, 726.636, 16.547523833333333, 22872],
+              [105529.46575978819, 780.585, 15.535567216666667, 23412],
+              [105385.43124890001, 694.375, 15.558676233333333, 23032],
+              [107895.20074414602, 664.046, 15.328732433333334, 23052]
+            ],
+            "ferron-cache": [
+              [173955.02765023863, 784.585, 8.881138983333333, 24652],
+              [166316.49836712127, 803.555, 9.3679071, 24348],
+              [181769.4984383334, 672.226, 8.73845035, 25140],
+              [186989.26162119795, 644.046, 8.5875991, 24664],
+              [178769.02101266268, 676.926, 8.854703616666667, 24144],
+              [182732.8115913611, 725.566, 8.719885633333334, 25028],
+              [173400.45765235985, 730.015, 8.950371033333333, 24668],
+              [185845.58517772428, 614.966, 8.7575732, 24340],
+              [176274.39897686578, 705.446, 8.887510516666667, 24036]
+            ]
+          }
+        },
+        "mixed-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [208942.32112053508, 795.135, 5.903082533333333, 8528],
+              [160691.86202578928, 1362.981, 6.122748483333333, 8604],
+              [203612.7740722534, 763.325, 5.997095383333333, 8696],
+              [219099.27768409115, 727.186, 5.825736383333333, 10592],
+              [168232.04056935848, 1009.214, 6.619024083333334, 8568],
+              [160601.20095972068, 1135.483, 6.572309433333333, 8548],
+              [159118.34055037107, 977.954, 5.9947194, 8564],
+              [131148.68018547553, 1097.153, 5.778426883333333, 10668],
+              [119252.64937052211, 1582.471, 5.829936616666667, 8588]
+            ],
+            "production-squid": [
+              [214336.44848855882, 664.436, 5.669050016666667, 10576],
+              [185405.23659477264, 822.195, 6.36121625, 10656],
+              [213344.62372046028, 713.956, 5.639475516666667, 8660],
+              [210946.5316427919, 732.956, 5.638792433333333, 8604],
+              [193851.09997188125, 759.885, 6.158007616666667, 8560],
+              [127695.21501767238, 1386.712, 5.639269283333333, 8532],
+              [130000.18041858372, 1823.909, 5.6571092, 8656],
+              [115097.17899403973, 1878.039, 6.111961, 8584],
+              [149904.7067022347, 743.815, 5.196303866666667, 8476]
+            ],
+            "production-rust": [
+              [177433.08129082422, 852.555, 6.23726465, 8392],
+              [170704.76614962044, 826.015, 7.39369625, 8488],
+              [150345.99763406016, 1217.412, 5.855039116666667, 8584],
+              [214388.31134345278, 725.086, 5.726293916666667, 8616],
+              [179788.14268672594, 913.564, 6.3828662666666665, 8556],
+              [144051.83434441435, 1446.411, 6.369871866666666, 8568],
+              [147237.0409760096, 713.386, 5.146657133333333, 8576],
+              [152816.95399577785, 1050.234, 6.16307905, 8500],
+              [134843.80176070632, 949.734, 5.516610916666667, 8540]
+            ],
+            "reuse-rust": [
+              [177706.727205741, 828.815, 6.298621516666667, 8428],
+              [69373.40447239886, 3528.218, 7.459548516666667, 8504],
+              [167060.47088978533, 698.126, 5.32391535, 8540],
+              [216107.7278005606, 691.436, 5.539139333333333, 8452],
+              [201098.95214709666, 763.396, 5.7618282333333335, 8536],
+              [207631.94900487352, 718.176, 5.678630166666666, 8608],
+              [151527.49450098517, 949.824, 5.4325664, 8404],
+              [158994.91639194023, 930.754, 5.563111883333334, 8476],
+              [129952.83556762326, 1577.741, 6.1739697, 8504]
+            ],
+            "archived-rust": [
+              [188510.0438842585, 828.345, 6.21885905, 8536],
+              [183554.99250673456, 797.156, 6.9871845, 8628],
+              [192358.5945842502, 689.246, 6.7015827833333335, 8480],
+              [218046.63481850867, 702.926, 5.733727116666667, 8400],
+              [215453.60904419384, 729.936, 5.790871266666667, 8536],
+              [211888.66773283866, 714.185, 5.772665833333333, 8452],
+              [136110.93157071006, 1623.49, 6.190610816666666, 8468],
+              [118416.26651096507, 1382.401, 6.177915333333333, 8492],
+              [144873.30602420005, 879.074, 5.614908616666667, 8508]
+            ],
+            "sws-cache": [
+              [168180.46274921598, 849.985, 7.1633602, 8744],
+              [123969.04962260392, 1674.45, 8.460511, 9116],
+              [179481.8556258124, 927.204, 7.020907416666667, 9204],
+              [206267.10560215064, 727.226, 6.30007025, 9080],
+              [195222.4726991621, 792.595, 6.4629794333333335, 9144],
+              [125235.12581784486, 1804.269, 6.222897866666667, 8984],
+              [139772.55915651677, 1215.612, 6.383505983333333, 8864],
+              [125333.37476576185, 1228.492, 6.1615821833333335, 8996],
+              [132585.5490687781, 1081.843, 6.44620185, 8980]
+            ],
+            "sws": [
+              [83077.9632130225, 1540.041, 14.5792828, 7536],
+              [105107.95235748719, 733.235, 16.517329616666668, 7532],
+              [122566.49134102056, 656.096, 13.565775166666667, 7264],
+              [114649.34028256871, 692.025, 13.79094905, 7240],
+              [115070.5672267253, 753.946, 14.256720616666666, 7264],
+              [104008.45391807682, 841.505, 13.626491233333333, 7408],
+              [107367.33078824563, 862.385, 13.877974083333333, 7464],
+              [104068.40585601522, 870.554, 14.77015975, 7492],
+              [81654.16899030049, 1766.209, 14.635526116666666, 7348]
+            ],
+            "ferron": [
+              [101262.33354970168, 1160.833, 15.467332966666667, 23648],
+              [89882.80684159644, 916.254, 18.597304466666667, 23080],
+              [113775.71173221349, 669.106, 14.817132283333333, 24236],
+              [114389.28037921053, 649.166, 14.832068316666666, 23664],
+              [107054.81144254068, 753.046, 15.661123383333333, 23344],
+              [103232.71225385043, 1053.263, 15.3798338, 23984],
+              [54011.09474843995, 1807.019, 15.170443016666667, 23672],
+              [52739.907318420446, 1819.149, 15.562286966666667, 23280],
+              [55256.30709418367, 1530.891, 15.083680766666667, 23800]
+            ],
+            "ferron-cache": [
+              [124087.5650043567, 1811.729, 11.325271233333334, 27136],
+              [114597.39103110279, 930.255, 14.18378635, 27848],
+              [151853.85924738678, 654.796, 10.980234816666666, 27720],
+              [151703.84850034487, 667.486, 11.003675066666666, 28188],
+              [142641.00742912167, 712.406, 11.466168166666666, 28948],
+              [113276.92330089188, 1838.179, 12.067633566666666, 27508],
+              [121288.67347723996, 1030.544, 11.1981045, 26808],
+              [98977.97422354229, 1080.903, 12.8943129, 26116],
+              [93946.9517106953, 1906.008, 13.361877033333334, 28244]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,6,7",
+      "rounds": 9,
+      "manifest_sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+      "driver_sha256": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+      "input_tree_sha256": "c990a57a14ebaa3acf7515b4dc396a581b79433ee6927ef99076b507060488e2",
+      "checks": {
+        "sws": {
+          "profiles": {
+            "small": {
+              "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+              "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+            },
+            "mixed": {
+              "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+              "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+            },
+            "controls": {
+              "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+              "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+            }
+          },
+          "conditional_sha256": "782bb3262ee4e3c01cf1ac76d51a53fafdfce724ed45f507b6d2782ba633a044"
+        },
+        "matching_sws": [
+          "base",
+          "production-squid",
+          "production-rust",
+          "reuse-rust",
+          "archived-rust"
+        ],
+        "other": {
+          "sws-cache": {
+            "profiles": {
+              "small": {
+                "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+                "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+              },
+              "mixed": {
+                "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+                "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+              },
+              "controls": {
+                "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+                "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+              }
+            }
+          }
+        }
+      },
+      "artifacts": {
+        "sws": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        },
+        "base": {
+          "server": "613f107a2b06ceb0b6b6868bd743fbacc8a6f28d1639091db99bd23c15019916",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "production-squid": {
+          "server": "6712345fe090ed4fcf7d85491918dcfd4b2cb656de6f1668d9d6a46b1006927e",
+          "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+          "environment": {}
+        },
+        "production-rust": {
+          "server": "6712345fe090ed4fcf7d85491918dcfd4b2cb656de6f1668d9d6a46b1006927e",
+          "module": null,
+          "environment": {}
+        },
+        "reuse-rust": {
+          "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1",
+            "HTTP_READY": "reuse"
+          }
+        },
+        "archived-rust": {
+          "server": "84820fea24d0fe8183754cd98e67d2c5975209ff28066ba66a634b0fb7747235",
+          "module": null,
+          "environment": {
+            "HTTP_NATIVE_CATALOG": "1"
+          }
+        },
+        "sws-cache": {
+          "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+          "module": null,
+          "environment": {}
+        }
+      },
+      "response_checks": 283,
+      "conditional_checks": 54,
+      "cases": {
+        "small-1": {
+          "requests": 12000,
+          "samples": {
+            "base": [
+              [42804.48539070785, 41.089, 6.675287833333333, 6700],
+              [33522.73192654593, 63.37, 6.713447, 6436],
+              [36719.98332765877, 49.699, 6.972043, 6456],
+              [38823.21139257044, 51.82, 6.7750715, 6600],
+              [38457.49500107046, 46.839, 7.53666, 6516],
+              [20686.589883458008, 516.588, 9.831534916666667, 6460],
+              [30025.10158542745, 96.25, 7.710513083333334, 8500],
+              [38275.880933035456, 54.76, 7.0745055, 6476],
+              [29685.701742233054, 164.019, 7.056844083333333, 6464]
+            ],
+            "production-squid": [
+              [42787.13668345822, 39.27, 6.568610166666667, 8572],
+              [40273.29606377631, 43.05, 6.4193420833333334, 6476],
+              [23679.66494979032, 722.526, 7.439918583333333, 6588],
+              [39738.95138431399, 58.929, 6.510915583333333, 6576],
+              [29396.8591293324, 186.809, 7.299916666666666, 6576],
+              [26123.03942425762, 131.229, 8.439839333333333, 8696],
+              [33414.99549827611, 106.939, 6.493568416666666, 6568],
+              [32386.16363340197, 85.679, 7.559101, 8568],
+              [41511.35639495123, 52.3, 6.587226, 8576]
+            ],
+            "production-rust": [
+              [39162.596383800264, 54.43, 6.949274833333333, 6472],
+              [36064.51552330352, 62.1, 6.36241425, 6424],
+              [44108.85982798714, 38.979, 5.766481083333334, 6496],
+              [38593.02042909958, 47.97, 6.930659166666667, 6492],
+              [40109.17758247126, 52.029, 6.622885166666666, 6544],
+              [33000.2331053966, 65.81, 8.309021583333333, 6524],
+              [30773.244705020887, 95.08, 8.23596425, 6424],
+              [31614.92273777886, 79.729, 8.789135833333333, 6412],
+              [40833.9938997484, 52.92, 6.689789833333333, 6568]
+            ],
+            "reuse-rust": [
+              [36496.774495667116, 67.059, 6.648465916666667, 6416],
+              [36038.09929838776, 57.81, 6.10503125, 6532],
+              [41176.03123594514, 45.56, 6.247727916666666, 6632],
+              [33966.364564064825, 86.42, 6.664533416666667, 6504],
+              [42806.597285710006, 44.87, 6.1736069166666665, 6568],
+              [34378.0775720579, 69.15, 6.912209, 6440],
+              [33738.523535464046, 73.979, 7.532841416666667, 6500],
+              [34071.322339479186, 71.12, 7.654816583333333, 6356],
+              [32797.53413926076, 84.189, 6.91368675, 6432]
+            ],
+            "archived-rust": [
+              [39963.60261606938, 44.08, 6.8675093333333335, 6280],
+              [42550.9978496215, 37.94, 6.087907166666667, 6428],
+              [30731.588749356917, 99.479, 7.0186455, 6508],
+              [37943.30059235437, 49.24, 7.657205666666667, 6336],
+              [31713.61640294205, 106.819, 8.158697333333333, 6428],
+              [37603.527564358694, 48.45, 7.021829, 6352],
+              [29674.37661126765, 109.58, 8.488645416666667, 6476],
+              [25842.104046538836, 217.659, 9.357348083333333, 6452],
+              [31157.509339223252, 100.21, 6.996612, 6388]
+            ],
+            "sws-cache": [
+              [38744.92004859827, 51.47, 7.3357525, 6504],
+              [38406.182227790734, 48.439, 7.0365905, 6528],
+              [33993.72142763976, 95.11, 7.481287166666666, 6744],
+              [33927.18843116349, 75.889, 8.029114083333333, 6772],
+              [38827.601981837164, 51.88, 7.352889416666667, 6544],
+              [25337.511809972617, 232.749, 9.392893333333333, 6616],
+              [28946.459870391358, 227.018, 7.961654416666667, 6768],
+              [8160.841319738371, 1672.022, 10.5082835, 6584],
+              [39426.1479483155, 53.62, 7.7029266666666665, 6744]
+            ],
+            "sws": [
+              [30271.811961836873, 57.73, 14.806436416666667, 6172],
+              [27542.6518333726, 68.479, 15.071683, 6340],
+              [24936.52635800395, 143.219, 15.291715916666666, 6348],
+              [19732.358154054407, 607.307, 17.405952583333335, 6104],
+              [22896.740392752406, 123.809, 16.78190783333333, 6160],
+              [12303.67576958254, 1107.724, 22.629826083333334, 6244],
+              [20121.99431922899, 363.308, 17.420810333333332, 6128],
+              [27831.195441014548, 79.979, 15.644486083333334, 6124],
+              [24361.453813606946, 105.049, 17.966914083333332, 6332]
+            ]
+          }
+        },
+        "small-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [172524.25572425057, 1116.794, 5.651038683333334, 6984],
+              [119773.53866087111, 2042.54, 5.4472364833333335, 9176],
+              [116528.23762652629, 1761.081, 6.6386858166666665, 7000],
+              [141368.4785863782, 1488.252, 6.186453816666667, 7028],
+              [166471.25207531732, 1031.385, 4.9368315166666665, 9048],
+              [145842.72008476494, 1580.632, 5.495853216666666, 7132],
+              [169802.6898121468, 1189.284, 5.2706194, 7052],
+              [209024.86014878194, 876.555, 5.1584387666666665, 9032],
+              [235333.24018320724, 702.906, 5.00768375, 7008]
+            ],
+            "production-squid": [
+              [158100.456740362, 1128.594, 5.554914016666666, 7072],
+              [155486.21889491388, 1254.494, 5.50514625, 7056],
+              [85815.28797896486, 2669.346, 6.183708233333333, 7012],
+              [120879.26148428382, 1778.281, 6.107691466666667, 6892],
+              [161018.18064596946, 1339.033, 4.792349783333333, 6928],
+              [172623.35984647844, 1077.655, 5.07553295, 8944],
+              [179926.46009737608, 991.925, 5.182422966666667, 9048],
+              [222095.7082810184, 694.106, 4.786671883333334, 6992],
+              [235150.0877572289, 653.866, 4.750359816666666, 6948]
+            ],
+            "production-rust": [
+              [162691.6050554236, 1093.855, 4.96506325, 6896],
+              [163153.69966880698, 1144.895, 5.483019583333333, 7024],
+              [130538.9987020899, 1893.43, 5.295481816666666, 6992],
+              [113157.89028497248, 2052.04, 5.576378916666667, 6892],
+              [191331.57258965523, 937.015, 4.986990316666667, 6952],
+              [180181.00912103895, 912.625, 5.214631116666666, 6816],
+              [187875.79621292744, 983.335, 5.15758625, 6924],
+              [220352.95100032364, 716.957, 4.819869716666667, 6936],
+              [221764.7634042191, 725.326, 4.859253683333334, 6904]
+            ],
+            "reuse-rust": [
+              [141160.75790123758, 1741.802, 5.012082816666667, 6940],
+              [146557.87506245013, 1494.823, 5.275541933333334, 6964],
+              [166682.848793237, 1120.445, 5.5605885, 6840],
+              [165161.00981170085, 1356.903, 5.063072166666666, 6908],
+              [187228.4590552985, 901.585, 4.7038444833333335, 7004],
+              [172886.8388185251, 1185.134, 4.734601583333333, 6888],
+              [174601.16844498733, 1212.083, 4.840634583333333, 7028],
+              [200638.37378906296, 981.835, 4.825568666666666, 6852],
+              [222940.21687906687, 759.676, 4.6902429, 7000]
+            ],
+            "archived-rust": [
+              [148989.76447270927, 1604.672, 5.619535616666667, 6900],
+              [143049.0083613862, 1683.192, 5.5869109, 6976],
+              [135595.16218427743, 1712.181, 6.303318583333334, 6948],
+              [168553.8451466721, 1040.655, 5.520046866666667, 6972],
+              [174056.33422025768, 1142.645, 5.143506983333333, 6980],
+              [160346.39524867974, 1610.872, 5.1216784833333335, 7100],
+              [157508.12361929525, 1510.412, 5.181759566666667, 6940],
+              [158365.7114669856, 1569.782, 5.33889015, 6924],
+              [226577.18851529475, 701.217, 5.0152586333333335, 7032]
+            ],
+            "sws-cache": [
+              [147471.0495711472, 1166.374, 5.9292446666666665, 7100],
+              [139735.3350339341, 1547.022, 6.787928666666667, 7228],
+              [178533.10293398355, 1022.415, 6.0975722333333335, 7392],
+              [141513.181391511, 1446.833, 5.923096416666667, 7416],
+              [167940.8770188327, 1187.964, 6.23907355, 7352],
+              [164267.33103092044, 934.245, 5.74669355, 7224],
+              [179668.82005736468, 1006.565, 5.829327683333333, 7248],
+              [183940.18378040107, 1260.854, 5.426176816666667, 7380],
+              [217582.30929337593, 769.406, 5.480390316666667, 7272]
+            ],
+            "sws": [
+              [80121.57016767559, 1866.32, 12.842960466666666, 7128],
+              [84885.82456218248, 1497.242, 13.767834683333334, 6872],
+              [79757.05331600696, 2029.729, 14.246843933333333, 6808],
+              [50487.12039521984, 4141.109, 15.1504197, 7004],
+              [126185.5235088257, 809.656, 12.273395866666666, 7016],
+              [84493.4375010302, 1729.541, 12.447500483333334, 6736],
+              [106921.92551376011, 1557.413, 12.5081841, 6920],
+              [126891.38052991685, 792.476, 12.487748816666667, 7148],
+              [135100.78819398524, 645.967, 12.52355705, 6968]
+            ]
+          }
+        },
+        "mixed-32": {
+          "requests": 60000,
+          "samples": {
+            "base": [
+              [192039.81768943157, 811.976, 6.39385355, 8668],
+              [200186.84839868988, 709.307, 5.947984183333333, 8604],
+              [212119.90040603004, 704.927, 5.92403845, 8476],
+              [215132.91461846835, 710.117, 5.92211325, 8512],
+              [181450.27379288865, 888.635, 6.228804466666666, 8572],
+              [159976.61568482997, 1200.724, 7.141145966666667, 10676],
+              [162984.82188362652, 953.105, 6.758707083333333, 8644],
+              [187302.7935712187, 814.516, 6.496898416666666, 10540],
+              [215331.91052534198, 702.437, 5.9753962666666665, 10528]
+            ],
+            "production-squid": [
+              [187028.10879423842, 811.896, 5.995364733333333, 8564],
+              [220020.31916983574, 671.897, 5.677751833333334, 8488],
+              [220108.46842606753, 681.787, 5.61880645, 8628],
+              [212915.0002120101, 710.227, 5.7293058, 8716],
+              [222151.5821330221, 658.776, 5.630625483333334, 8624],
+              [169392.53032356384, 1043.434, 6.833832516666667, 8584],
+              [158781.20016511445, 1181.604, 6.335431933333333, 8636],
+              [161166.47394379711, 1223.854, 6.4768014166666665, 8664],
+              [163660.50817356992, 1109.785, 6.320308683333334, 8552]
+            ],
+            "production-rust": [
+              [214554.21202423167, 694.236, 5.687089433333333, 8568],
+              [221542.41112840024, 647.467, 5.738857016666667, 8472],
+              [202292.7837133702, 713.056, 5.781713233333333, 8572],
+              [210804.19047672182, 714.647, 5.798572416666667, 8468],
+              [189580.83989108464, 793.126, 6.02545795, 8704],
+              [108513.02848202769, 2027.509, 7.136225516666666, 8672],
+              [164590.82568488226, 1053.914, 6.209837983333333, 8564],
+              [50499.83261409648, 4473.507, 6.94764835, 8360],
+              [167905.45915216976, 1105.105, 6.3933197, 8440]
+            ],
+            "reuse-rust": [
+              [197256.33662803797, 785.676, 5.822194933333333, 8496],
+              [209321.99089564467, 669.956, 5.639025516666667, 8524],
+              [213763.5251121587, 689.377, 5.727874966666667, 8568],
+              [214200.3592675526, 685.937, 5.67938825, 8540],
+              [30658.49290602407, 5068.874, 7.509614016666666, 8648],
+              [27077.88009085571, 5786.601, 7.473337766666667, 8480],
+              [180955.5038709775, 920.565, 6.042317266666666, 8548],
+              [175774.12771473912, 1068.735, 6.1479710333333335, 8572],
+              [215272.83788904417, 759.116, 5.66436335, 8464]
+            ],
+            "archived-rust": [
+              [192967.04399796223, 715.127, 6.537499133333333, 8492],
+              [211640.6364145401, 673.756, 5.814475866666666, 8440],
+              [203169.3057230762, 743.197, 6.054445133333333, 8440],
+              [211450.37097505058, 690.826, 5.82146815, 8536],
+              [180954.67542894243, 899.646, 6.1853362333333335, 8476],
+              [24400.884126181532, 5243.814, 7.590234033333333, 8452],
+              [174081.31299832265, 1021.455, 6.3764763166666665, 8400],
+              [169640.48270622577, 1096.924, 6.2343413666666665, 8508],
+              [220924.16266677028, 698.787, 5.800261666666667, 8424]
+            ],
+            "sws-cache": [
+              [171035.2148679772, 837.026, 6.826049483333334, 9212],
+              [204318.96302786726, 687.836, 6.316706966666667, 9216],
+              [183084.70968840405, 829.426, 6.775782716666667, 9056],
+              [204269.72338059612, 734.336, 6.451102333333333, 9152],
+              [169890.59411004093, 982.135, 7.264276783333333, 8756],
+              [149852.65550331818, 1102.614, 6.98478655, 8892],
+              [166496.3099547697, 1057.405, 6.89742095, 8840],
+              [172339.82564264946, 943.205, 6.98564315, 9004],
+              [203809.31013972516, 677.756, 6.456165533333333, 8900]
+            ],
+            "sws": [
+              [113142.59712823837, 839.056, 14.427652516666667, 7344],
+              [113973.52278812639, 766.787, 14.213226883333334, 7220],
+              [125682.00449491634, 647.107, 13.929187466666667, 7420],
+              [122175.84850103562, 635.977, 13.9387645, 7352],
+              [106225.05653098336, 980.315, 14.980128566666666, 7412],
+              [107272.95759426862, 982.355, 14.881040733333334, 7372],
+              [101741.00272137344, 1037.924, 14.578688916666668, 7504],
+              [107205.83329523656, 999.755, 14.5418279, 7020],
+              [121389.77502525474, 658.267, 13.9020441, 7248]
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "single_client_repeat": {
+    "server_cpus": "6,7",
+    "client_cpus": "0,1,2,4",
+    "rounds": 13,
+    "manifest_sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+    "driver_sha256": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+    "input_tree_sha256": "c990a57a14ebaa3acf7515b4dc396a581b79433ee6927ef99076b507060488e2",
+    "checks": {
+      "sws": {
+        "profiles": {
+          "small": {
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+          },
+          "mixed": {
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+          },
+          "controls": {
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+          }
+        },
+        "conditional_sha256": "782bb3262ee4e3c01cf1ac76d51a53fafdfce724ed45f507b6d2782ba633a044"
+      },
+      "matching_sws": [
+        "base",
+        "production-squid",
+        "reuse-rust"
+      ],
+      "other": {
+        "sws-cache": {
+          "profiles": {
+            "small": {
+              "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+              "response_sha256": "251274f5c2600797bee26640d887cfa8af0c9e1ab8791eb14bb9a7b275f37e60"
+            },
+            "mixed": {
+              "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+              "response_sha256": "1c5ca4a17f92aa1327d7c6c34030d0c217d2fbcfa5c98f1e400cf69662692bc6"
+            },
+            "controls": {
+              "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+              "response_sha256": "630296cf55b54fe602ee8a3fd0a549318dbcdd0ab4ffd9229ea4961e49eb14e5"
+            }
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "sws": {
+        "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+        "module": null,
+        "environment": {}
+      },
+      "base": {
+        "server": "613f107a2b06ceb0b6b6868bd743fbacc8a6f28d1639091db99bd23c15019916",
+        "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+        "environment": {}
+      },
+      "production-squid": {
+        "server": "6712345fe090ed4fcf7d85491918dcfd4b2cb656de6f1668d9d6a46b1006927e",
+        "module": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+        "environment": {}
+      },
+      "reuse-rust": {
+        "server": "2fe37ac61835a83517ea75b734abe43789230dfe231504f684176fdd4b7a2869",
+        "module": null,
+        "environment": {
+          "HTTP_NATIVE_CATALOG": "1",
+          "HTTP_READY": "reuse"
+        }
+      },
+      "sws-cache": {
+        "server": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+        "module": null,
+        "environment": {}
+      }
+    },
+    "response_checks": 283,
+    "conditional_checks": 54,
+    "cases": {
+      "small-1": {
+        "requests": 12000,
+        "samples": {
+          "base": [
+            [45195.38705900069, 36.76, 6.2827415, 6400],
+            [43798.11757004628, 38.14, 6.209122916666667, 6480],
+            [44171.003194781915, 39.1, 6.537770666666667, 8680],
+            [45487.785998768486, 35.84, 6.143599833333333, 6608],
+            [45938.96083383165, 35.65, 6.228208, 8460],
+            [43785.05992893992, 38.5, 6.529315166666667, 6520],
+            [43135.27851680093, 37.859, 6.816434583333334, 6484],
+            [43645.24504695574, 39.04, 6.771481333333333, 6756],
+            [37974.32206721273, 51.28, 6.999104333333333, 8564],
+            [44773.38371582707, 36.709, 6.460016583333333, 6472],
+            [45776.3296435895, 34.33, 6.137129666666667, 6604],
+            [44296.15273738707, 38.27, 6.449461166666667, 6652],
+            [42494.48896940272, 44.64, 6.702526416666666, 6600]
+          ],
+          "production-squid": [
+            [45938.87958403263, 37.469, 5.996528583333333, 6452],
+            [44618.228478302684, 39.81, 6.081293666666666, 6632],
+            [44692.72810877924, 36.699, 6.177646333333334, 6568],
+            [45210.46000354556, 36.25, 6.288606916666667, 6620],
+            [43443.09006789775, 37.52, 6.4293215833333335, 6556],
+            [43775.33424510545, 38.57, 6.29765425, 6484],
+            [44643.05444921386, 37, 6.3036424166666665, 6516],
+            [44912.245402305365, 36.01, 5.9942244166666665, 6548],
+            [43757.56525001415, 38.82, 6.562900083333333, 6572],
+            [44720.38028810158, 36.71, 6.289726916666667, 8568],
+            [46517.19446458101, 35.4, 6.056639, 8564],
+            [40926.08723407771, 43.55, 6.621645666666667, 8576],
+            [42612.88534179705, 42.02, 6.481690333333334, 6488]
+          ],
+          "reuse-rust": [
+            [43185.76198248617, 42.34, 6.1964125, 6428],
+            [44463.94616655182, 36.98, 6.295240083333334, 6368],
+            [44477.03804157016, 37.91, 6.121077916666667, 6512],
+            [45235.33706726916, 36.69, 6.08790525, 6496],
+            [45378.305432343586, 35.479, 6.213515916666666, 6360],
+            [45340.94166425377, 35.06, 6.34844625, 6548],
+            [46085.8914433923, 35.22, 6.0882985, 6416],
+            [45665.05912846949, 35.509, 6.033650583333333, 6416],
+            [41400.502691113754, 41.66, 6.375494083333333, 6356],
+            [44071.1919718242, 38.65, 6.47908375, 6592],
+            [44324.62840724804, 37.47, 6.4765505, 6536],
+            [39996.34180125772, 44.969, 6.49866075, 6472],
+            [42749.51362809607, 44.45, 6.37336625, 6492]
+          ],
+          "sws-cache": [
+            [43950.42490226973, 37.999, 6.762038333333333, 6576],
+            [43252.91927198374, 39.26, 6.863302916666667, 6692],
+            [44147.02609316231, 36.98, 6.868133833333333, 6760],
+            [45154.97639448351, 36.549, 6.47737925, 6596],
+            [44088.84893590057, 37.469, 6.6935595, 6700],
+            [43622.402881172464, 38.27, 7.0011005, 6584],
+            [43618.14552656298, 38.22, 6.84319, 6604],
+            [43510.16264693436, 39.63, 6.841512083333333, 6652],
+            [41236.4492259879, 41.94, 7.1562590833333335, 6572],
+            [41088.582975333935, 41.86, 7.232403166666667, 6780],
+            [43998.54203497877, 36.07, 6.93555325, 6592],
+            [40686.97461163977, 46.37, 7.181241333333333, 6568],
+            [43555.25994116686, 38.7, 6.6015635, 6516]
+          ]
+        }
+      }
+    }
+  },
+  "production_checks": {
+    "host_patch_sha256": "37d1ca9bf0bad84e25c658f3d9dd403e009570293efa1a8fff18d13710bf3b95",
+    "snapshot_adapter_sha256": "b398dd3b437ad97bbc931eb8c15e8a1d6c26f29665f26c1f585bb7121df13c87",
+    "standard_runner": {
+      "revision": "27aa3450b6bf70bd1fa553b2197b53032affcba1",
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,6,7",
+      "kernel": "Linux 7.3.5-2-cachyos",
+      "ferron_release": "3.0.0-rc.11",
+      "ferron_archive_sha256": "8db96c57ae01e8e8a4a6fe36447953aedaedf8078753c46de6370fb228c5d90c",
+      "assets": 153,
+      "percent_path_witness": {
+        "responses": 4,
+        "sha256": "847c28c816245faf8291ec6b5182aa6f757f35551841d3e32b4bf1c9f49d45ba"
+      },
+      "options_witness": {
+        "responses": 1,
+        "sha256": "6c0a0a70b3cc66edb3ffc05ef722bddf20af3084766e8241c4b4defef6f65a85"
+      },
+      "sha256": {
+        "server-upstream": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+        "server-snapshot": "6712345fe090ed4fcf7d85491918dcfd4b2cb656de6f1668d9d6a46b1006927e",
+        "snapshot.wasm": "de5fcf70fc89b9c8e1c365f492fec3cdad4821fa75fe89a5d1ee05df1d656457",
+        "snapshot.so": "83f9b6cc5d79bb837eb9b019d97c53701ee7f249c9d2a743bbc7db6cdf17b4d8",
+        "assets.txt": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+        "ferron": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10",
+        "http-load": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9"
+      }
+    },
+    "keep_alive": {
+      "method": "Compare status, body digest and response headers excluding Date. CORS lists compare the same tokens independent of order. Includes filtered request-only headers, HEAD, conditional/range responses, OPTIONS, unsupported methods, fallback files, security headers and a health route with an existing on-disk file.",
+      "cases": {
+        "default": {
+          "count": 16,
+          "sha256": "e677dc6e498779e7977098ede8f577911dbeff7b0e5248c66f4a82e26d58e590"
+        },
+        "security": {
+          "count": 16,
+          "sha256": "498cc54a37619863c3ee48ba105d24309fe524ab5f994e5d08e6abe88765acc1"
+        },
+        "request-hooks": {
+          "count": 16,
+          "sha256": "789b6e8ddeadbb000211985adea3f2fad21fab18dc9330a6ecacce673712f59c"
+        }
+      }
+    }
+  }
+}

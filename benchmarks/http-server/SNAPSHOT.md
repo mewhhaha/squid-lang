@@ -18,6 +18,52 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Returning ready responses and reusing headers
+
+The HTTP service now returns a ready response for immutable file hits with
+compatible middleware. The earlier dispatch tests still allocated the
+service's 848-byte async future on every request. On eligible `GET` and
+`HEAD` hits, the service now avoids that allocation and reuses the incoming
+header map after processing the request headers. Hyper returns the outgoing
+map to its HTTP/1 parser for the next request. Range and date validators
+use the upstream response code, and the same response middleware runs on
+both paths. [Host patch](snapshot-host.patch)
+
+A separate allocation trace measured **12 to 2 allocator calls per
+small-file request** and **about 13 to 4** on mixed traffic. Preparing
+response metadata without reusing the map left six calls on small files.
+The timing runs used the original request plans and the same Squid guest.
+Two nine-round runs on different core sets measured these changes from
+the previous snapshot. All cells show median ratios within rounds.
+
+| Workload | CPU per request | Throughput | p99 | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −3.9% to −3.2% | +0.7% to +2.4% | −5.6% to +11.1% | +0.1% to +2.0% |
+| Small, 32 clients | −4.5% to −2.9% | −0.1% to +1.5% | −7.0% to −2.1% | −1.1% to −0.9% |
+| Mixed, 32 clients | −5.6% to −4.5% | −1.0% to +2.6% | −6.5% to 0.0% | −1.2% to −0.2% |
+
+Compared with cached SWS, the new snapshot used **4–12% less CPU per request**.
+The identical-trie Rust control still used less CPU on concurrent traffic.
+On mixed traffic, Squid used **17–18% more peak RSS** than uncached SWS and
+had **6–9% higher p99**. Local compiler and test jobs overlapped parts of
+the timing runs. A 13-round single-client follow-up on a third core set
+measured **3.3% lower CPU per request** and **0.2% higher p99** versus the
+previous snapshot. [Paired samples, allocation trace, and artifact hashes](ready-response-results.json)
+
+The production host matched all **283** original response checks and **54**
+range and conditional checks. The standard runner also checked four
+escaped filenames and the `OPTIONS` response for a cached file. The
+keep-alive checks cover security headers, CORS, the health route, a
+zero-length file, and request headers that must stay out of responses.
+[Response witnesses](ready-response-results.json)
+
+The remaining mixed-traffic memory gap is about 1 MiB. A larger host
+change could carry file ranges to the HTTP writer and let the kernel send
+large cached bodies without copying them through resident buffers. That
+requires carrying offsets through range handling and preserving the
+writer's framing and backpressure. The upper bound from this corpus is
+the roughly 1.5 MiB of cached large file contents.
+
 ### Snapshot dispatch before filesystem lookup
 
 Two prototypes served snapshot hits before constructing the async
@@ -35,7 +81,7 @@ mixed traffic used up to **3.5% more CPU**. Both prototypes still used
 more CPU than their matched Rust trie. Other local builds overlapped
 part of the second repeat and coincided with more throughput and latency
 variation. Both prototypes passed the 283 response comparisons and 54
-range and conditional checks. The maintained handler remains in use.
+range and conditional checks. The regressions led to discarding both.
 [Paired samples, witnesses and prototypes](early-dispatch-results.json)
 
 Deferring index-name collection is a small host change. The direct
@@ -330,6 +376,11 @@ HTTP rankings depend on the workload. TechEmpower Round 23 ranks `may-minihttp` 
 ## Verification and reproduction
 
 All SWS variants use the same 283-response preflight. The snapshots match upstream status, body hashes and headers other than `Date`, including separate checks for 304, 412, 206, and 416 responses. Ferron matched status on all 280 common cases and file bytes on each successful response. It uses its own headers and 404 page. The SWS-only controls exercise its particular Unix path policy. A direct test also checked 612 real paths and aliases and 1,024 misses against the emitted guest. The timed driver verifies each response status and length.
+
+The runner also sends `OPTIONS` to a cataloged file. The trie and hash
+snapshots must match upstream's `204`, empty body, and `Allow` header.
+The host uses cached file bodies for `GET` and `HEAD`. Other methods
+go through the upstream handler.
 
 The benchmark ran on a Ryzen 7 7800X3D over loopback HTTP/1.1 with a warm
 tmpfs document root. Both server cores were separate from the four

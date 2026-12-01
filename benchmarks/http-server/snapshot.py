@@ -168,10 +168,13 @@ def build_servers(out):
     library = source / "src/lib.rs"
     static_files = source / "src/static_files.rs"
     filesystem = source / "src/fs/mod.rs"
+    host_patch = HERE / "snapshot-host.patch"
     modules = {filesystem.parent / name: HERE / name for name in ["snapshot.rs", "squid_path.rs"]}
     if any(path.exists() for path in modules):
         raise ValueError("A benchmark adapter already exists in the upstream checkout")
     before = {path: path.read_text() for path in (library, static_files, filesystem)}
+    host_files = [source / "src" / name for name in ("handler.rs", "service.rs", "mem_cache/cache.rs")]
+    host_original = {path: path.read_text() for path in host_files}
     route = "    let uri_path = opts.uri_path;\n    let mut file_path = sanitize_path(opts.base_path, uri_path)?;"
     after = {
         library: replace_once(before[library], "#![forbid(unsafe_code)]", "#![deny(unsafe_code)]"),
@@ -188,10 +191,11 @@ def build_servers(out):
                 stream.write(origin.read_text())
         for path, text in after.items():
             path.write_text(text)
+        run("git", "apply", host_patch, cwd=source)
         run(*command, cwd=source, env=env)
         shutil.copy2(binary, snapshot)
     finally:
-        for path, text in before.items():
+        for path, text in (before | host_original).items():
             path.write_text(text)
         for path in copied:
             path.unlink()
@@ -217,7 +221,7 @@ def validation(out, variants, root, cpus, workloads):
         print(f"{name}: validated HTTP responses", flush=True)
 
 
-def verify_percent_paths(out, reference, snapshot, args):
+def verify_path_and_options(out, reference, snapshot, args):
     root = out / "percent-paths" / "docroot"
     root.mkdir(parents=True, exist_ok=True)
     for name, body in (
@@ -235,6 +239,7 @@ def verify_percent_paths(out, reference, snapshot, args):
         Case("/a%2541.bin", b"literal"),
         Case("/a%4Z.bin", b"invalid escape"),
     )
+    options_case = Case("/aA.bin", b"", status=204, method="OPTIONS")
     variants = {"sws": (reference, None, {})}
     for variant, force_hash in (("trie", False), ("hash", True)):
         target = root.parent / variant
@@ -245,14 +250,22 @@ def verify_percent_paths(out, reference, snapshot, args):
         variants[f"squid-{variant}"] = (snapshot, target / "snapshot.so", {"manifest": manifest})
     variants["rust-hash"] = (snapshot, None, {"manifest": root.parent / "hash" / "assets.txt"})
     expected = None
+    expected_options = None
     for name, (binary, module, options) in variants.items():
         with server(binary, module, root, args.server_cpus, root.parent / f"{name}.log", **options) as (_, port):
             actual = [request(port, case) for case in cases]
+            actual_options = request(port, options_case)
         if expected is None:
             expected = actual
+            expected_options = actual_options
         elif actual != expected:
             raise ValueError(f"{name} returned different responses for percent-escaped filenames")
-    return {"responses": len(cases), "sha256": hashlib.sha256(json.dumps(expected).encode()).hexdigest()}
+        elif actual_options != expected_options:
+            raise ValueError(f"{name} returned a different OPTIONS response for a cached filename")
+    return (
+        {"responses": len(cases), "sha256": hashlib.sha256(json.dumps(expected).encode()).hexdigest()},
+        {"responses": 1, "sha256": hashlib.sha256(json.dumps(expected_options).encode()).hexdigest()},
+    )
 
 
 def main():
@@ -300,11 +313,12 @@ def main():
         "ferron-cache": (ferron, None, {"ferron": "cache"}),
     }
     validation(out, variants, root, args.server_cpus, workloads)
-    percent_paths = verify_percent_paths(out, reference, snapshot, args)
+    percent_paths, options_response = verify_path_and_options(out, reference, snapshot, args)
     result = dict(revision=REVISION, server_cpus=args.server_cpus, client_cpus=args.client_cpus,
                   kernel=output("uname", "-sr"), ferron_release="3.0.0-rc.11",
                   ferron_archive_sha256=FERRON_SHA256, assets=len(manifest.read_text().splitlines()),
                   percent_path_witness=percent_paths,
+                  options_witness=options_response,
                   sha256={path.name: sha256(path) for path in [reference, snapshot, wasm, module,
                           manifest, ferron, out / "http-load"]}, trials=[])
     names = list(variants)

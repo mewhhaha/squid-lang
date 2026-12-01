@@ -1,0 +1,259 @@
+--- a/src/handler.rs
++++ b/src/handler.rs
+@@ -207,6 +207,103 @@
+ }
+
+ impl RequestHandler {
++    pub(crate) fn snapshot_ready_allowed(&self) -> bool {
++        #[cfg(feature = "basic-auth")]
++        if !self.opts.basic_auth.is_empty() {
++            return false;
++        }
++        #[cfg(feature = "metrics")]
++        if self.opts.metrics_enabled {
++            return false;
++        }
++        #[cfg(any(
++            feature = "compression",
++            feature = "compression-gzip",
++            feature = "compression-brotli",
++            feature = "compression-zstd",
++            feature = "compression-deflate"
++        ))]
++        if self.opts.compression {
++            return false;
++        }
++        !self.opts.health
++            && self.opts.cors.is_none()
++            && !self.opts.maintenance_mode
++            && self.opts.advanced_opts.is_none()
++            && !self.opts.accept_markdown
++            && !self.opts.compression_static
++    }
++
++    pub(crate) fn try_snapshot(
++        &self,
++        req: &mut Request<Body>,
++        remote_addr: Option<SocketAddr>,
++    ) -> Option<Result<Response<Body>, Error>> {
++        use hyper::Method;
++
++        if !matches!(*req.method(), Method::GET | Method::HEAD) {
++            return None;
++        }
++        let asset = crate::fs::snapshot::find_asset(&self.opts.root_dir, req.uri().path())
++            .ok()
++            .flatten()?;
++        let file = asset.file().ok()?;
++
++        log_addr::pre_process(&self.opts, req, remote_addr);
++        let response = match asset.respond(file, req) {
++            Ok(response) => self.finish_response(req, response, Some(&asset.path), false),
++            Err(status) => error_page::error_response(
++                req.uri(), req.method(), &status, &self.opts.page404, &self.opts.page50x,
++            ).and_then(|response| self.finish_response(req, response, None, false)),
++        };
++        Some(response)
++    }
++
++    fn finish_response(
++        &self,
++        req: &Request<Body>,
++        resp: Response<Body>,
++        file_path: Option<&PathBuf>,
++        is_markdown: bool,
++    ) -> Result<Response<Body>, Error> {
++        // Check for a fallback response
++        #[cfg(feature = "fallback-page")]
++        let resp = fallback_page::post_process(&self.opts, req, resp)?;
++
++        // Append CORS headers if they are present
++        let resp = cors::post_process(&self.opts, req, resp)?;
++
++        // Set Content-Type for markdown files
++        let resp = crate::markdown::post_process(is_markdown, &self.opts, resp)?;
++
++        // Declare a default charset for `text/*` responses
++        let resp = text_charset::post_process(&self.opts, resp)?;
++
++        // Add a `Vary` header if static compression is used
++        let resp = compression_static::post_process(&self.opts, req, resp)?;
++
++        // Auto compression based on the `Accept-Encoding` header
++        #[cfg(any(
++            feature = "compression",
++            feature = "compression-gzip",
++            feature = "compression-brotli",
++            feature = "compression-zstd",
++            feature = "compression-deflate"
++        ))]
++        let resp = compression::post_process(&self.opts, req, resp)?;
++
++        // Append `Cache-Control` headers for web assets
++        let resp = control_headers::post_process(&self.opts, req, resp)?;
++
++        // Append security headers
++        let resp = security_headers::post_process(&self.opts, req, resp)?;
++
++        // Add/update custom headers
++        let resp = custom_headers::post_process(&self.opts, req, resp, file_path)?;
++
++        Ok(resp)
++    }
++
+     /// Main entry point for incoming requests.
+     pub fn handle<'a>(
+         &'a self,
+@@ -355,42 +452,7 @@
+                     ),
+                 };
+
+-                // Check for a fallback response
+-                #[cfg(feature = "fallback-page")]
+-                let resp = fallback_page::post_process(&self.opts, req, resp)?;
+-
+-                // Append CORS headers if they are present
+-                let resp = cors::post_process(&self.opts, req, resp)?;
+-
+-                // Set Content-Type for markdown files
+-                let resp = crate::markdown::post_process(uri_path_md.is_some(), &self.opts, resp)?;
+-
+-                // Declare a default charset for `text/*` responses
+-                let resp = text_charset::post_process(&self.opts, resp)?;
+-
+-                // Add a `Vary` header if static compression is used
+-                let resp = compression_static::post_process(&self.opts, req, resp)?;
+-
+-                // Auto compression based on the `Accept-Encoding` header
+-                #[cfg(any(
+-                    feature = "compression",
+-                    feature = "compression-gzip",
+-                    feature = "compression-brotli",
+-                    feature = "compression-zstd",
+-                    feature = "compression-deflate"
+-                ))]
+-                let resp = compression::post_process(&self.opts, req, resp)?;
+-
+-                // Append `Cache-Control` headers for web assets
+-                let resp = control_headers::post_process(&self.opts, req, resp)?;
+-
+-                // Append security headers
+-                let resp = security_headers::post_process(&self.opts, req, resp)?;
+-
+-                // Add/update custom headers
+-                let resp = custom_headers::post_process(&self.opts, req, resp, file_path.as_ref())?;
+-
+-                Ok(resp)
++                self.finish_response(req, resp, file_path.as_ref(), uri_path_md.is_some())
+             }
+             .await;
+
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -6,6 +6,7 @@
+ //! The module provides a custom [Hyper service](hyper::service::Service).
+ //!
+
++use futures_util::future::Either;
+ use hyper::{Body, Request, Response, service::Service};
+ use std::convert::Infallible;
+ use std::future::{Future, Ready, ready};
+@@ -51,13 +52,16 @@
+ pub struct RequestService {
+     handler: Arc<RequestHandler>,
+     remote_addr: Option<SocketAddr>,
++    snapshot_ready: bool,
+ }
+
+ impl RequestService {
+     fn new(handler: Arc<RequestHandler>, remote_addr: Option<SocketAddr>) -> Self {
+         #[cfg(feature = "metrics")]
+         metrics::inc_connections();
++        let snapshot_ready = handler.snapshot_ready_allowed();
+         Self {
++            snapshot_ready,
+             handler,
+             remote_addr,
+         }
+@@ -74,16 +78,24 @@
+ impl Service<Request<Body>> for RequestService {
+     type Response = Response<Body>;
+     type Error = Error;
+-    type Future = Pin<Box<dyn Future<Output = Result<Response<Body>, Error>> + Send + 'static>>;
++    type Future = Either<
++        Ready<Result<Response<Body>, Error>>,
++        Pin<Box<dyn Future<Output = Result<Response<Body>, Error>> + Send + 'static>>,
++    >;
+
+     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Error>> {
+         Poll::Ready(Ok(()))
+     }
+
+     fn call(&mut self, mut req: Request<Body>) -> Self::Future {
++        if self.snapshot_ready
++            && let Some(response) = self.handler.try_snapshot(&mut req, self.remote_addr)
++        {
++            return Either::Left(ready(response));
++        }
+         let handler = self.handler.clone();
+         let remote_addr = self.remote_addr;
+-        Box::pin(async move { handler.handle(&mut req, remote_addr).await })
++        Either::Right(Box::pin(async move { handler.handle(&mut req, remote_addr).await }))
+     }
+ }
+
+--- a/src/mem_cache/cache.rs
++++ b/src/mem_cache/cache.rs
+@@ -280,3 +280,52 @@
+         }
+     }
+ }
++
++pub(crate) struct PreparedFileHeader {
++    length: HeaderValue,
++    modified: Option<HeaderValue>,
++}
++
++impl MemFile {
++    pub(crate) fn prepare_file_header(&self) -> PreparedFileHeader {
++        let mut headers = HeaderMap::with_capacity(2);
++        headers.typed_insert(ContentLength(self.data.len() as u64));
++        if let Some(value) = self.last_modified {
++            headers.typed_insert(value);
++        }
++        PreparedFileHeader {
++            length: headers.remove(hyper::header::CONTENT_LENGTH).unwrap(),
++            modified: headers.remove(hyper::header::LAST_MODIFIED),
++        }
++    }
++
++    pub(crate) fn response_from_header(
++        &'static self,
++        head: &PreparedFileHeader,
++        req: &mut hyper::Request<Body>,
++    ) -> Result<Response<Body>, StatusCode> {
++        use hyper::header::{
++            ACCEPT_RANGES, CONTENT_LENGTH, IF_MODIFIED_SINCE, IF_RANGE, IF_UNMODIFIED_SINCE,
++            LAST_MODIFIED, RANGE,
++        };
++
++        if req.headers().keys().any(|key| {
++            key == IF_MODIFIED_SINCE || key == IF_UNMODIFIED_SINCE || key == IF_RANGE || key == RANGE
++        }) {
++            return self.response_body(req.headers());
++        }
++        let mut response = Response::new(Body::from(Bytes::from_static(&self.data)));
++        let fields = response.headers_mut();
++        // Hyper's HTTP/1 encoder saves this map for parsing the next head.
++        *fields = std::mem::take(req.headers_mut());
++        fields.clear();
++        fields.reserve(4);
++        fields.insert(CONTENT_LENGTH, head.length.clone());
++        fields.insert(CONTENT_TYPE, self.content_type.clone());
++        fields.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
++        if let Some(value) = &head.modified {
++            fields.insert(LAST_MODIFIED, value.clone());
++        }
++        Ok(response)
++    }
++}

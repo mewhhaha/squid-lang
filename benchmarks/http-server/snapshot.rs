@@ -2,24 +2,25 @@
 
 use bytes::Bytes;
 use headers::{HeaderValue, LastModified};
-use hyper::StatusCode;
+use hyper::{Body, Method, Request, Response, StatusCode};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::fs::path::sanitize_path;
-use crate::mem_cache::cache::MemFile;
+use crate::mem_cache::cache::{MemFile, PreparedFileHeader};
 use crate::static_files::{HandleOpts, StaticFileResponse};
 
-struct Asset {
-    path: PathBuf,
+pub(crate) struct Asset {
+    pub(crate) path: PathBuf,
     content_type: HeaderValue,
     modified: Option<LastModified>,
     cached: OnceLock<std::io::Result<MemFile>>,
+    prepared: OnceLock<PreparedFileHeader>,
 }
 
 impl Asset {
-    fn file(&self) -> Result<&MemFile, &std::io::Error> {
+    pub(crate) fn file(&self) -> Result<&MemFile, &std::io::Error> {
         self.cached
             .get_or_init(|| {
                 let bytes = Bytes::from(std::fs::read(&self.path)?);
@@ -30,6 +31,15 @@ impl Asset {
                 ))
             })
             .as_ref()
+    }
+
+    pub(crate) fn respond(
+        &'static self,
+        file: &'static MemFile,
+        req: &mut Request<Body>,
+    ) -> Result<Response<Body>, StatusCode> {
+        let header = self.prepared.get_or_init(|| file.prepare_file_header());
+        file.response_from_header(header, req)
     }
 }
 
@@ -76,6 +86,7 @@ impl Snapshot {
                 content_type,
                 modified,
                 cached: OnceLock::new(),
+                prepared: OnceLock::new(),
             });
         }
         Ok(Self {
@@ -101,25 +112,32 @@ impl Snapshot {
 
 static SNAPSHOT: OnceLock<Result<Snapshot, String>> = OnceLock::new();
 
-pub(crate) fn lookup(opts: &HandleOpts<'_>) -> Result<Option<StaticFileResponse>, StatusCode> {
-    if opts.compression_static {
-        return Ok(None);
-    }
-    let loaded = SNAPSHOT.get_or_init(|| Snapshot::load(opts.base_path).map_err(|e| e.to_string()));
+pub(crate) fn find_asset(base: &Path, path: &str) -> Result<Option<&'static Asset>, StatusCode> {
+    let loaded = SNAPSHOT.get_or_init(|| Snapshot::load(base).map_err(|e| e.to_string()));
     let snapshot = loaded.as_ref().map_err(|error| {
         tracing::error!(%error, "failed to load immutable asset snapshot");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    if opts.base_path != &snapshot.root {
+    if base != snapshot.root {
         return Ok(None);
     }
-    let Some(index) = snapshot.index(opts.uri_path)? else {
+    let Some(index) = snapshot.index(path)? else {
         return Ok(None);
     };
-    let asset = snapshot
+    snapshot
         .files
         .get(index)
-        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map(Some)
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+pub(crate) fn lookup(opts: &HandleOpts<'_>) -> Result<Option<StaticFileResponse>, StatusCode> {
+    if opts.compression_static || !matches!(*opts.method, Method::GET | Method::HEAD) {
+        return Ok(None);
+    }
+    let Some(asset) = find_asset(opts.base_path, opts.uri_path)? else {
+        return Ok(None);
+    };
     let file = asset.file().map_err(|error| {
         tracing::error!(path = %asset.path.display(), %error, "failed to load immutable asset");
         StatusCode::INTERNAL_SERVER_ERROR
