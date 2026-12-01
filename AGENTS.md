@@ -36,6 +36,10 @@
   - `deno task build:compiler` builds the optimized compiler,
     `compiler-goose/build/squidc-goose`, in about seven minutes. Pen, the
     sibling checkouts and the tests' default path run this one.
+- Keep `build/`, `compiler-goose/build/`, and other build output directories
+  tidy. Remove superseded binaries and disposable build outputs after
+  verification to free disk space. Keep artifacts needed by active work,
+  sibling checkouts, or benchmark baselines.
 - `deno task test:compiler:dev [FILES...]` builds the debug compiler and runs
   the named guest test files against it (three smoke files when none is named).
   `deno task test:guest` runs the guest and host suite against the optimized
