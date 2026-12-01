@@ -57,12 +57,19 @@ keep-alive checks cover security headers, CORS, the health route, a
 zero-length file, and request headers that must stay out of responses.
 [Response witnesses](ready-response-results.json)
 
-The remaining mixed-traffic memory gap is about 1 MiB. A larger host
-change could carry file ranges to the HTTP writer and let the kernel send
-large cached bodies without copying them through resident buffers. That
-requires carrying offsets through range handling and preserving the
-writer's framing and backpressure. The upper bound from this corpus is
-the roughly 1.5 MiB of cached large file contents.
+The remaining mixed-traffic memory gap is about 1 MiB. Two loopback
+probes isolated the transfer of warm files. At 64 KiB, `sendfile` used
+**21–22% less sender CPU** than `writev` from an in-memory buffer. At
+1 KiB it used **22–24% more**. The wider probe measured a tie at 16 KiB
+and 9% less CPU at 32 KiB. [Transfer probe and samples](file-region-probe.json)
+
+The mixed plan has 24 full-size 64 KiB responses in 152 cases. Applying
+the probe's measured saving to those responses estimates about
+**0.3 µs less CPU per request** across the plan. The 24 files use
+**1.5 MiB** of body buffers. Realizing those gains in the server requires
+passing file offsets through range handling and preserving the HTTP
+writer's framing and backpressure. The transfer probe measures the
+socket path in isolation.
 
 ### Snapshot dispatch before filesystem lookup
 
