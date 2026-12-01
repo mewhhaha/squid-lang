@@ -55,6 +55,30 @@ pipelining, connection close, and cancellation by the client. A
 fragmented **17,792-byte request** and a **6,656-byte response header**
 matched the unmodified server. [Response witnesses](profile-guided-results.json)
 
+With the same profiled host, switching the guest to the Wtime C
+backend changed mixed CPU by **−1.6% to +0.9%** across seven-round
+runs on Btrfs and tmpfs. The comparable x64 and C modules reproduced
+the scored responses. [Backend comparison](profile-guided-results.json)
+
+### Applying a profile to the snapshot runner
+
+The maintained snapshot with cached file bodies can use the same
+build method. Two seven-round comparisons used an independently
+trained profile for this host. Relative to its regular release build,
+the profiled Squid snapshot used **7–8% less CPU** on small files at
+32 clients and **6–8% less** on mixed traffic. Peak RSS fell **16%**
+and **12–13%**, respectively. Mixed p99 moved between **8.2% lower**
+and **8.2% higher**. Mixed peak RSS was still about **3% above**
+uncached SWS. [Paired results and training recipe](profile-guided-results.json)
+
+The file-region build also removes the need to keep large file
+bodies in memory. In the same rounds it used **13–15% less mixed
+peak RSS** than the profiled cached-body snapshot. Bringing that
+writer into the regular path would require preserving backpressure,
+shutdown, and fallback transport behavior. The mixed latency
+comparisons still vary with the run and filesystem.
+[File-region implementation and socket tests](integrated-file-region-results.json)
+
 ### Base pages for native guest stacks
 
 Recompiling the same Wasm with Wtime's native-stack base-page change
@@ -543,6 +567,14 @@ to build with a different Wtime executable. A fresh build records its
 checksum alongside the guest and host. [Ferron release assets](https://github.com/ferronweb/ferron/releases/tag/3.0.0-rc.11) ·
 [Squid 0.8.2](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2) ·
 [Build identities](compact-catalog-results.json)
+
+Pass `--host-profile /path/to/merged.profdata` to build the executable
+shared by the Squid and matched Rust snapshots with an LLVM profile
+from the same host source. The result records the profile's SHA-256.
+The recorded recipe instruments the release build, serves the
+separate training corpus, and merges the resulting data with
+`llvm-profdata`. The standard runner rebuilt and checked all six
+variants with a profile path containing spaces. [Training recipe and run](profile-guided-results.json)
 
 ```sh
 python3 benchmarks/http-server/snapshot.py \

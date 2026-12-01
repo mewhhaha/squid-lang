@@ -154,7 +154,7 @@ def catalog(root, out, toolchain, compiler=None, *, aot=None, force_hash=False):
     return manifest, wasm, module
 
 
-def build_servers(out):
+def build_servers(out, *, host_profile=None):
     source = checkout(out)
     target = out / "snapshot-target"
     env = {**os.environ, "RUSTFLAGS": "--cfg tokio_unstable", "CARGO_TARGET_DIR": str(target)}
@@ -192,7 +192,14 @@ def build_servers(out):
         for path, text in after.items():
             path.write_text(text)
         run("git", "apply", host_patch, cwd=source)
-        run(*command, cwd=source, env=env)
+        snapshot_env = env.copy()
+        if host_profile is not None:
+            snapshot_env.pop("RUSTFLAGS")
+            # Keep profile paths containing spaces in one compiler argument.
+            snapshot_env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
+                ["--cfg", "tokio_unstable", f"-Cprofile-use={host_profile}"]
+            )
+        run(*command, cwd=source, env=snapshot_env)
         shutil.copy2(binary, snapshot)
     finally:
         for path, text in (before | host_original).items():
@@ -274,6 +281,7 @@ def main():
     parser.add_argument("--toolchain", type=Path, required=True)
     parser.add_argument("--compiler", type=Path, help="override the bundled Squid compiler")
     parser.add_argument("--aot", type=Path, help="override the bundled Wtime AOT compiler")
+    parser.add_argument("--host-profile", type=Path, help="merged LLVM profile for the snapshot host")
     parser.add_argument("--ferron-archive", type=Path, required=True, help="pinned release's Linux x64 tarball")
     parser.add_argument("--server-cpus", required=True)
     parser.add_argument("--client-cpus", required=True)
@@ -285,6 +293,12 @@ def main():
         parser.error("expected positive rounds, at least 32 requests, and disjoint physical cores")
     args.toolchain = args.toolchain.resolve()
     args.aot = (args.aot or args.toolchain / "bin/wtime-aot").resolve()
+    host_profile_sha256 = None
+    if args.host_profile is not None:
+        args.host_profile = args.host_profile.resolve()
+        if args.skip_build or not args.host_profile.is_file():
+            parser.error("--host-profile requires an existing profile and a host build")
+        host_profile_sha256 = sha256(args.host_profile)
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -305,7 +319,7 @@ def main():
     if not args.skip_build:
         aot_sha256 = sha256(args.aot)
         manifest, wasm, module = catalog(root, out, args.toolchain, args.compiler, aot=args.aot)
-        reference, snapshot = build_servers(out)
+        reference, snapshot = build_servers(out, host_profile=args.host_profile)
         run("go", "build", "-trimpath", "-o", out / "http-load", HERE / "load.go")
     config = out / "sws-cache.toml"
     config.write_text("[advanced.memory-cache]\ncapacity = 1024\nttl = 3600\ntti = 3600\nmax-file-size = 8\n")
@@ -328,6 +342,8 @@ def main():
                           manifest, ferron, out / "http-load"]}, trials=[])
     if aot_sha256 is not None:
         result["sha256"]["wtime-aot"] = aot_sha256
+    if host_profile_sha256 is not None:
+        result["sha256"]["host-profile"] = host_profile_sha256
     names = list(variants)
     for profile, clients in [("small", 1), ("small", 32), ("mixed", 32)]:
         count = args.requests if clients > 1 else max(1, args.requests // 5)
