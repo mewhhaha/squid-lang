@@ -363,6 +363,51 @@ recursive fn bindStagePattern(g: Generator&, s: Stage&, m: const Module&, pat_id
             if agg.len != 1 { return false; }
             return bindStagePattern(g, s, m, pat.b, s.parts.items[agg.start].value, depth + 1);
         },
+        collection => {
+            if value.ty != stage_aggregate { return false; }
+            let agg = s.aggregates.items[value.bits];
+            if agg.kind != squid_check_core::Tag.array { return false; }
+            let children = m.patternChildren(pat_id);
+            let has_rest = pat.c != 0;
+            let rest_idx: i64 = if has_rest { (pat.c - 1) as i64 } else { -1 };
+            let prefix_len: i64 = if has_rest { rest_idx } else { children.len };
+            let suffix_len: i64 = if has_rest { children.len - rest_idx - 1 } else { 0 };
+            let min_len = (prefix_len + suffix_len) as u32;
+            if (!has_rest && agg.len != min_len) || (has_rest && agg.len < min_len) { return false; }
+            var bytes_slice: const u8[:] = default<const u8[:]>();
+            if agg.tag != 0 {
+                let b, found = squid_backend_native_assets::readBuildInput(g.build_inputs, agg.tag);
+                if !found { return false; }
+                bytes_slice = b;
+            }
+            for i in 0..prefix_len {
+                let item = if agg.tag != 0 { StageValue { bytes_slice[i] as u32, squid_check_types::u32_type, 0 } } else { s.parts.items[agg.start + i].value };
+                if !bindStagePattern(g, s, m, children[i], item, depth + 1) { return false; }
+            }
+            for j in 0..suffix_len {
+                let at = (agg.len as i64) - suffix_len + j;
+                let item = if agg.tag != 0 { StageValue { bytes_slice[at] as u32, squid_check_types::u32_type, 0 } } else { s.parts.items[agg.start + at].value };
+                if !bindStagePattern(g, s, m, children[rest_idx + 1 + j], item, depth + 1) { return false; }
+            }
+            if has_rest {
+                let rest_pat = m.pattern(children[rest_idx]);
+                if rest_pat.tag != squid_check_core::PatternTag.wildcard {
+                    let slice_len = agg.len - min_len;
+                    if slice_len > s.remaining { return false; }
+                    s.remaining -= slice_len;
+                    let start = s.parts.items.len as u32;
+                    for at in 0..(slice_len as i64) {
+                        let src_at = prefix_len + at;
+                        let item = if agg.tag != 0 { StageValue { bytes_slice[src_at] as u32, squid_check_types::u32_type, 0 } } else { s.parts.items[agg.start + src_at].value };
+                        squid_support_pooled_buffer::push(s.parts, StagePart { 0, item }, part_runs);
+                    }
+                    let idx = s.aggregates.items.len as u32;
+                    squid_support_pooled_buffer::push(s.aggregates, StageAggregate { squid_check_core::Tag.array, start, slice_len, 0, 0, 0 }, aggregate_runs);
+                    if !bindStagePattern(g, s, m, children[rest_idx], StageValue { idx, stage_aggregate, 0 }, depth + 1) { return false; }
+                }
+            }
+            return true;
+        },
         _ => { return false; },
     }
 }

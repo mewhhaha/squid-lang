@@ -135,6 +135,8 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | --- | --- | --- | --- |
 | `.` | member / chain / field splice `.(f)` | type member / trait output | |
 | `..` | range (`start..end`) | | |
+| `...` | collection spread (`#[a, ...xs]`) | | collection rest (`[a, ...rest]`, `[a, ...]`) |
+| `[ ]` | indexing (`xs[i]`) | multi-arg types (`Result [a, b]`) | collection pattern (`[a, b]`, `[a, ...rest]`) |
 | `:` | suite opener; annotation; field | annotation; field | field |
 | `=` | definition | definition; field default | |
 | `:=` | shadowing evolution | | |
@@ -452,7 +454,9 @@ PatternAtom  = "_" | LowerName | Integer | "true" | "false" | "()"
              | "$" CtorPath
              | "(" Pattern ")"
              | "(" Pattern "," Pattern,+ ")"
+             | "[" ArrayPatElem,* "]"
              | "{" FieldPattern,* "}"
+ArrayPatElem = "..." LowerName? | Pattern
 FieldPattern = LowerName (":" Pattern)?
 CtorPath     = (LowerName ".")? UpperName
 ValueName    = (Name ".")* LowerName
@@ -461,6 +465,18 @@ ValueName    = (Name ".")* LowerName
 - `LowerName` binds a new local; `^name` compares against an existing integer or
   `Bool` binding.
 - Record patterns may omit fields and list them in any order.
+- Collection patterns `[...]` destructure any known collection type (`#[T]`,
+  `#[n; T]`, `&[T]`, `*#[T]`, `%[T]`, `*%[T]`, `~[T]`, `*~[T]`) with at most
+  one `...` rest element (prefix, optional `...` / `...rest`, suffix):
+  - On `#[T]` / `#[n; T]` / `&[T]` / `*#[T]`, named `...rest` binds a zero-copy
+    borrowed view (`&[T]`, `O(1)`).
+  - On `~[T]` / `*~[T]`, named `...rest` binds a fresh CoW sequence (`~[T]`,
+    `O(log_16 m)`).
+  - On `%[T]` / `*%[T]`, only anonymous `...` / `..._` is allowed; named
+    `...rest` is a static error (no hidden `O(n)` copy).
+  - On literal fixed-length `#[N; T]`, exact lengths `!= N` or
+    `prefix + suffix > N` are static errors, and exact-length / bounded-rest
+    matches with irrefutable element patterns are irrefutable.
 - Duplicate binder names in one pattern are errors.
 
 ---

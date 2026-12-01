@@ -718,3 +718,32 @@ func typed (x:own #[U32])->(own:U32):U32=>x[0]+own
     true,
   );
 });
+
+Deno.test("formatter preserves collection destructuring patterns and rest binders", async () => {
+  const source = `func classify (xs:#[U32]):U32=>case xs of
+  []=>0
+  [only]=>only
+  [a,b]=>a+b
+  [first,...mid,last]=>first+mid.length+last
+  [...,tail]=>tail
+
+func unpack (xs:Maybe #[U32]) -> (rows:#[#[2;U32]]):U32=>
+  let total:U32=0
+  for [x,y] in rows:
+    total:=self+x+y
+  if let $Some [first,..._]=xs:
+    return total+first
+  return total
+`;
+  const formatted = await formatSource(source);
+  equal(await formatSource(formatted), formatted);
+  equal(formatted.includes("[] => 0"), true);
+  equal(formatted.includes("[a, b] => a + b"), true);
+  equal(
+    formatted.includes("[first, ...mid, last] => first + mid.length + last"),
+    true,
+  );
+  equal(formatted.includes("[..., tail] => tail"), true);
+  equal(formatted.includes("for [x, y] in rows:"), true);
+  equal(formatted.includes("if let $Some [first, ..._] = xs:"), true);
+});

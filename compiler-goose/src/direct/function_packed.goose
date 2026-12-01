@@ -3056,3 +3056,231 @@ recursive fn emitPackedLoopCore(
     close(g, f); // exit
     return squid_direct_types::Error.none;
 }
+
+fn emitLoadPackedSplitStreamLen(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base: u32, s: i64) -> u32 {
+    let sub_len = local32(g, f);
+    if !g.runtime_().has_fork {
+        lget(g, h_base);
+        op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s));
+        lset(g, sub_len);
+        return sub_len;
+    }
+    let off = packedSubOff(plan, s);
+    let sub_slot = local32(g, f);
+    lget(g, h_base);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+    lset(g, sub_slot);
+    let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
+    lget(g, sub_entry);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lset(g, sub_len);
+    return sub_len;
+}
+
+// Helper: reconstruct one element of `PACKED_SPLIT_SUM` moving backward from `cur_ptrs` (decrement-then-load).
+fn emitPackedDecodeStepBack(g: Generator&, f: Fn&, plan: const PackedPlan&, cur_ptrs: const u32[:], tags_base: u32, idx_local: u32, id: u32) -> Val, Error {
+    let cases, cerr = g.types.variants(plan.elem_ty);
+    if cerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
+    let ci_loc = local32(g, f);
+    lget(g, tags_base);
+    lget(g, idx_local);
+    op(g, OP_i32_add);
+    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    lset(g, ci_loc);
+    let result, rerr = fresh(g, f, plan.elem_ty, id);
+    if rerr != squid_direct_types::Error.none { return result, rerr; }
+    let done = open(g, f, OP_block);
+    for ci in 0..plan.variant_count {
+        let vtag = g.types.variant_tags[cases.tags + ci];
+        let pty = g.types.variant_payloads[cases.payloads + ci];
+        let next = open(g, f, OP_block);
+        lget(g, ci_loc);
+        i32Const(g, ci as u32);
+        op(g, OP_i32_ne);
+        br(g, f, OP_br_if, next);
+        let s = plan.variant_stream[ci];
+        var payload = Val { pty, 0, 0 };
+        if s >= 0 {
+            lget(g, cur_ptrs[s]);
+            i32Const(g, plan.stream_stride[s]);
+            op(g, OP_i32_sub);
+            lset(g, cur_ptrs[s]);
+            let loaded, lerr = loadElement(g, f, cur_ptrs[s], 0, pty, id);
+            if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+            payload = loaded;
+        }
+        let wrapped, werr = wrapVariant(g, f, plan.elem_ty, vtag, payload, id);
+        if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+        let cperr = copy(g, f, wrapped, result, id);
+        if cperr != squid_direct_types::Error.none { return neverVal(), cperr; }
+        br(g, f, OP_br, done);
+        close(g, f);
+    }
+    op(g, OP_unreachable_);
+    close(g, f);
+    return result, squid_direct_types::Error.none;
+}
+
+fn emitPackedSoaLoadAt(g: Generator&, f: Fn&, plan: const PackedPlan&, col_bases: const u32[:], idx_loc: u32, id: u32) -> Val, Error {
+    let field_vals = g.reserveVals(plan.soa_field_count);
+    for fi in 0..plan.soa_field_count {
+        let s = plan.soa_field_stream[fi];
+        let fty = plan.soa_field_ty[fi];
+        if s < 0 {
+            g.s.vals[field_vals.start + fi] = Val { fty, 0, 0 };
+            continue;
+        }
+        let addr = emitOffsetAddress(g, f, col_bases[s], idx_loc, plan.stream_stride[s]);
+        let fv, lerr = loadElement(g, f, addr, 0, fty, id);
+        if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+        g.s.vals[field_vals.start + fi] = fv;
+    }
+    return assembleSoaVal(g, f, plan, field_vals, id);
+}
+
+// Tests prefix and suffix element patterns against a `Tag.packed` container
+// (length check already emitted by caller).
+recursive fn emitPackedPattern(
+    g: Generator&,
+    f: Fn&,
+    pattern_id: u32,
+    container: Val,
+    length: u32,
+    prefix_len: i64,
+    rest_idx: i64,
+    suffix_len: i64,
+    has_fail: bool,
+    fail: u32,
+    id: u32,
+) -> Error {
+    let m .= g.units[f.unit - 1];
+    let children = m.patternChildren(pattern_id);
+    var last_needed_pre: i64 = -1;
+    for i in 0..prefix_len {
+        if m.pattern(children[i]).tag != squid_check_core::PatternTag.wildcard { last_needed_pre = i; }
+    }
+    var first_needed_suf: i64 = suffix_len;
+    for j in 0..suffix_len {
+        if m.pattern(children[rest_idx + 1 + j]).tag != squid_check_core::PatternTag.wildcard {
+            first_needed_suf = j;
+            break;
+        }
+    }
+    if last_needed_pre < 0 && first_needed_suf >= suffix_len {
+        return squid_direct_types::Error.none;
+    }
+    let elem_ty, eerr = elementOf(g, f, container.ty, id);
+    if eerr != squid_direct_types::Error.none { return eerr; }
+    let plan, perr = computePackedPlan(g, f, elem_ty, id);
+    if perr != squid_direct_types::Error.none { return perr; }
+
+    if plan.mode == PACKED_FLAT {
+        let step, serr = stride(g, f, elem_ty, id);
+        if serr != squid_direct_types::Error.none { return serr; }
+        let base = baseOf(g, f, container);
+        for i in 0..prefix_len {
+            let child = children[i];
+            if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+            let idx_loc = constLocal(g, f, i as u32);
+            let addr = emitOffsetAddress(g, f, base, idx_loc, step);
+            let item, lerr = loadElement(g, f, addr, 0, elem_ty, id);
+            if lerr != squid_direct_types::Error.none { return lerr; }
+            let tested = test_(g, f, child, item, has_fail, fail, id);
+            if tested != squid_direct_types::Error.none { return tested; }
+        }
+        for j in 0..suffix_len {
+            let child = children[rest_idx + 1 + j];
+            if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+            let idx_loc = local32(g, f);
+            lget(g, length);
+            i32Const(g, (suffix_len - j) as u32);
+            op(g, OP_i32_sub);
+            lset(g, idx_loc);
+            let addr = emitOffsetAddress(g, f, base, idx_loc, step);
+            let item, lerr = loadElement(g, f, addr, 0, elem_ty, id);
+            if lerr != squid_direct_types::Error.none { return lerr; }
+            let tested = test_(g, f, child, item, has_fail, fail, id);
+            if tested != squid_direct_types::Error.none { return tested; }
+        }
+        return squid_direct_types::Error.none;
+    }
+
+    let h_base = baseOf(g, f, container);
+    if plan.mode == PACKED_SOA {
+        var col_bases: u32[16] = [0; 16];
+        for s in 0..plan.stream_count {
+            col_bases[s] = emitLoadPackedSubBase(g, f, plan, h_base, s);
+        }
+        for i in 0..prefix_len {
+            let child = children[i];
+            if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+            let idx_loc = constLocal(g, f, i as u32);
+            let item, lerr = emitPackedSoaLoadAt(g, f, plan, col_bases[..], idx_loc, id);
+            if lerr != squid_direct_types::Error.none { return lerr; }
+            let tested = test_(g, f, child, item, has_fail, fail, id);
+            if tested != squid_direct_types::Error.none { return tested; }
+        }
+        for j in 0..suffix_len {
+            let child = children[rest_idx + 1 + j];
+            if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+            let idx_loc = local32(g, f);
+            lget(g, length);
+            i32Const(g, (suffix_len - j) as u32);
+            op(g, OP_i32_sub);
+            lset(g, idx_loc);
+            let item, lerr = emitPackedSoaLoadAt(g, f, plan, col_bases[..], idx_loc, id);
+            if lerr != squid_direct_types::Error.none { return lerr; }
+            let tested = test_(g, f, child, item, has_fail, fail, id);
+            if tested != squid_direct_types::Error.none { return tested; }
+        }
+        return squid_direct_types::Error.none;
+    }
+
+    // PACKED_SPLIT_SUM: O(1) forward cursor for prefix and O(1) backward cursor for suffix.
+    let tags_base = emitLoadPackedSubBase(g, f, plan, h_base, 0);
+    if last_needed_pre >= 0 {
+        var pre_ptrs: u32[16] = [0; 16];
+        for s in 1..plan.stream_count {
+            pre_ptrs[s] = emitLoadPackedSubBase(g, f, plan, h_base, s);
+        }
+        for i in 0..(last_needed_pre + 1) {
+            let idx_loc = constLocal(g, f, i as u32);
+            let item, derr = emitPackedDecodeStep(g, f, plan, pre_ptrs[..], tags_base, idx_loc, id);
+            if derr != squid_direct_types::Error.none { return derr; }
+            let child = children[i];
+            if m.pattern(child).tag != squid_check_core::PatternTag.wildcard {
+                let tested = test_(g, f, child, item, has_fail, fail, id);
+                if tested != squid_direct_types::Error.none { return tested; }
+            }
+        }
+    }
+    if first_needed_suf < suffix_len {
+        var suf_ptrs: u32[16] = [0; 16];
+        for s in 1..plan.stream_count {
+            let s_base = emitLoadPackedSubBase(g, f, plan, h_base, s);
+            let s_len = emitLoadPackedSplitStreamLen(g, f, plan, h_base, s);
+            suf_ptrs[s] = emitOffsetAddress(g, f, s_base, s_len, plan.stream_stride[s]);
+        }
+        let suf_vals = g.reserveVals(suffix_len);
+        var j = suffix_len;
+        while j > first_needed_suf {
+            j -= 1;
+            let idx_loc = local32(g, f);
+            lget(g, length);
+            i32Const(g, (suffix_len - j) as u32);
+            op(g, OP_i32_sub);
+            lset(g, idx_loc);
+            let item, derr = emitPackedDecodeStepBack(g, f, plan, suf_ptrs[..], tags_base, idx_loc, id);
+            if derr != squid_direct_types::Error.none { return derr; }
+            g.s.vals[suf_vals.start + j] = item;
+        }
+        for k in first_needed_suf..suffix_len {
+            let child = children[rest_idx + 1 + k];
+            if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+            let item = g.s.vals[suf_vals.start + k];
+            let tested = test_(g, f, child, item, has_fail, fail, id);
+            if tested != squid_direct_types::Error.none { return tested; }
+        }
+    }
+    return squid_direct_types::Error.none;
+}

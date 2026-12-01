@@ -396,6 +396,9 @@ export type RuleName =
   | "constructor_payload"
   | "qualified_constructor"
   | "pattern_group"
+  | "array_pattern"
+  | "array_pattern_element"
+  | "array_rest_pattern"
   | "record_pattern"
   | "record_pattern_field"
   | "suite"
@@ -1294,6 +1297,26 @@ export interface PatternGroupCursor extends RuleCursorBase<"pattern_group"> {
   fieldArray(name: string): readonly CursorFieldValue[];
 }
 
+export interface ArrayPatternCursor extends RuleCursorBase<"array_pattern"> {
+  field(name: "elements"): ReadonlyArray<ArrayPatternElementCursor>;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: "elements"): ReadonlyArray<ArrayPatternElementCursor>;
+  fieldArray(name: string): readonly CursorFieldValue[];
+}
+
+export interface ArrayPatternElementCursor extends RuleCursorBase<"array_pattern_element"> {
+  field(name: "rest"): ArrayRestPatternCursor | null;
+  field(name: "value"): PatternCursor | null;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: string): readonly CursorFieldValue[];
+}
+
+export interface ArrayRestPatternCursor extends RuleCursorBase<"array_rest_pattern"> {
+  field(name: "name"): SourceIdentifierCursor | null;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: string): readonly CursorFieldValue[];
+}
+
 export interface RecordPatternCursor extends RuleCursorBase<"record_pattern"> {
   field(name: "fields"): ReadonlyArray<RecordPatternFieldCursor>;
   field(name: string): CursorFieldValue | undefined;
@@ -1742,6 +1765,9 @@ export type AnyRuleCursor =
   | ConstructorPayloadCursor
   | QualifiedConstructorCursor
   | PatternGroupCursor
+  | ArrayPatternCursor
+  | ArrayPatternElementCursor
+  | ArrayRestPatternCursor
   | RecordPatternCursor
   | RecordPatternFieldCursor
   | SuiteCursor

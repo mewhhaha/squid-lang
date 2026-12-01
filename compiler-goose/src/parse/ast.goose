@@ -72,6 +72,8 @@ let tag_forever_stmt: Tag = 60;
 let tag_case_expr: Tag = 61;
 let tag_case_arm: Tag = 62;
 let tag_pattern_row: Tag = 63;
+let tag_pattern_array: Tag = 64;
+let tag_pattern_rest: Tag = 65;
 let tag_pattern_name: Tag = 66;
 let tag_pattern_integer: Tag = 67;
 let tag_pattern_boolean: Tag = 68;
@@ -510,7 +512,7 @@ fn list(tree: const Tree&, range: List) -> const u32[:] { return tree.extra.item
 fn children(tree: const Tree&, id: Id) -> const Id[:] {
  let n=node(tree,id);
  if n.tag == tag_record { return list(tree,List {n.b,n.c, ..}); }
- if n.tag == tag_product || n.tag == tag_array || n.tag == tag_block || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record { return list(tree,List {n.a,n.b, ..}); }
+ if n.tag == tag_product || n.tag == tag_array || n.tag == tag_block || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record { return list(tree,List {n.a,n.b, ..}); }
  return tree.extra.items[..0];
 }
 fn quantifier_predicates(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+1]; }

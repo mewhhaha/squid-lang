@@ -86,7 +86,8 @@ recursive fn pattern_result<C>(self_: Validator&,tree: const Tree&,pool: const P
  else if n.tag==a_pattern_constructor {
   if n.b!=0&&tree.node(n.b).tag==a_pattern_record { if !record_target(self_,tree,pool,context,locals,id,n.a) { return; } } else { name(self_,tree,pool,context,locals,n.a,id,tree.span(id).start+1); }
   let previous=self_.record_constructor; self_.record_constructor=n.a; pattern_result(self_,tree,pool,context,locals,n.b,depth+1); self_.record_constructor=previous;
- } else if n.tag==a_pattern_product||n.tag==a_pattern_record {
+ } else if n.tag==a_pattern_rest { if n.a!=0 { pattern_result(self_,tree,pool,context,locals,n.a,depth+1); } }
+ else if n.tag==a_pattern_product||n.tag==a_pattern_record||n.tag==a_pattern_array {
   let base=locals.len; let ast_children_source=id;let ast_children_count=tree.children(ast_children_source).len;
   let ast_visit_2_source=ast_children_source;let ast_visit_2_count=tree.children(ast_visit_2_source).len;for index in 0..ast_visit_2_count {let child=tree.children(ast_visit_2_source)[index];
    if n.tag==a_pattern_record {
@@ -277,6 +278,8 @@ let a_forever_stmt=squid_parse_ast::tag_forever_stmt;
 let a_case_expr=squid_parse_ast::tag_case_expr;
 let a_case_arm=squid_parse_ast::tag_case_arm;
 let a_pattern_row=squid_parse_ast::tag_pattern_row;
+let a_pattern_array=squid_parse_ast::tag_pattern_array;
+let a_pattern_rest=squid_parse_ast::tag_pattern_rest;
 let a_pattern_name=squid_parse_ast::tag_pattern_name;
 let a_pattern_integer=squid_parse_ast::tag_pattern_integer;
 let a_pattern_boolean=squid_parse_ast::tag_pattern_boolean;

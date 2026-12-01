@@ -27,7 +27,8 @@ fn pattern<C>(self_:Walker<C>&,id:Id,bind:bool)->Error {
   squid_parse_ast::tag_pattern_value=>{if !bind {{ let propagated_error = self_.note(Kind.name,node.a,0,id); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   squid_parse_ast::tag_pattern_field=>{if node.b==0 {if bind&&node.a!=0 {self_.locals.push(node.a);}}else {{ let propagated_error = self_.patternEvent(node.b,bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   squid_parse_ast::tag_pattern_constructor=>{if node.b!=0 {{ let propagated_error = self_.patternEvent(node.b,bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
-  squid_parse_ast::tag_pattern_row,squid_parse_ast::tag_pattern_product,squid_parse_ast::tag_pattern_record=>{let ast_children_source=id;let ast_children_count=self_.tree.children(ast_children_source).len;var index=ast_children_count;while index!=0 {index--;{ let propagated_error = self_.patternEvent(self_.tree.children(ast_children_source)[index],bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
+  squid_parse_ast::tag_pattern_rest=>{if node.a!=0 {{ let propagated_error = self_.patternEvent(node.a,bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
+  squid_parse_ast::tag_pattern_row,squid_parse_ast::tag_pattern_product,squid_parse_ast::tag_pattern_record,squid_parse_ast::tag_pattern_array=>{let ast_children_source=id;let ast_children_count=self_.tree.children(ast_children_source).len;var index=ast_children_count;while index!=0 {index--;{ let propagated_error = self_.patternEvent(self_.tree.children(ast_children_source)[index],bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   _=>{},
  }
  return squid_error::Error.none;

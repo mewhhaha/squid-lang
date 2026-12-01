@@ -25,6 +25,7 @@ qualification.
   - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse/copy and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
   - `*T` (shared immutable handle via `freeze`),
   - `*(A -> B)` (frozen closure value).
+  - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, and `for`.
 - **Operators & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`); custom operators use parenthesized names (`func (++) a -> b => ...`), and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Composable effect handlers:** `handler name: Effect => ...` declares a local
   handler (which may capture or linearly shadow outer locals) and installs it
@@ -489,10 +490,62 @@ literal index and known tuple shape.
 
 Matches must be exhaustive. `case a, b of` evaluates inputs once left-to-right;
 each arm has the same number of patterns. Patterns include constructors,
-records, tuples, U32/Bool literals, local binders, and `_`. `^name` matches an
-existing U32/Bool local, parameter, or constant instead of binding a new name.
-`if let` conditionally matches; `let pattern = value else:` requires an exiting
-failure branch.
+records, tuples, collections (`[...]`), integer/char/Bool literals, local
+binders, and `_`. `^name` matches an existing integer or Bool local, parameter,
+or constant instead of binding a new name. `if let` conditionally matches;
+`let pattern = value else:` requires an exiting failure branch.
+
+Collection destructuring patterns use bare `[...]` uniformly across all three
+collection families (`#[T]` / `#[n; T]` / `&[T]` / `*#[T]`, `%[T]` / `*%[T]`,
+and `~[T]` / `*~[T]`) whenever the scrutinee's collection type is known:
+
+- **Exact length and prefix/suffix:** `[]`, `[a, b]`, `[first, ...]`,
+  `[..., last]`, and `[first, ..., last]` match with at most one `...` rest
+  element. Exact and anonymous-rest matches run in `O(1)` on `#[T]` and `%[T]`
+  (including SoA and split-stream packed layouts) and `O(log_16 m)` on `~[T]`.
+- **Named rest (`...rest`) — zero hidden `O(n)` copies:**
+  - On `#[T]`, `#[n; T]`, `&[T]`, and `*#[T]`, `...rest` binds a zero-copy
+    borrowed view `&[T]` (`O(1)`). Call `rest.copy` explicitly if you need an
+    owned `#[T]`.
+  - On `~[T]` and `*~[T]`, `...rest` binds an owned CoW sequence `~[T]`
+    (`O(log_16 m)`, or `O(1)` on span/repeat/ramp leaves).
+  - On `%[T]` and `*%[T]`, only anonymous `...` (or `..._`) is allowed; named
+    `...rest` is rejected statically because `%[T]` has no zero-copy slice.
+- **Exhaustiveness and fixed lengths:** `[]` + `[x, ...]` is exhaustive for
+  dynamic collections. For literal fixed-length arrays `#[N; T]`, exact lengths
+  other than `N` (or `prefix + suffix > N`) are rejected statically, and
+  `let [x, y, z] = vec3` is irrefutable.
+
+```squid
+type Event is data = $Hit U32 | $Miss
+
+func head_and_rest (xs: #[U32]): U32 => case xs of
+  [] => 0
+  [only] => only
+  [first, ...rest] => first + rest.length
+
+func first_event (ps: %[Event]): U32 => case ps of
+  [$Hit dmg, ...] => dmg
+  [$Miss, ...] => 0
+  [] => 0
+
+func pop_ends (sq: ~[U32]): U32 => case sq of
+  [] => 0
+  [only] => only
+  [first, ...mid, last] => first + last + mid.length
+
+func dot3 (a: #[3; U32]) -> (b: #[3; U32]): U32 =>
+  let [ax, ay, az] = a
+  let [bx, by, bz] = b
+  return ax * bx + ay * by + az * bz
+
+io answer (): U32 =>
+  let a = head_and_rest #[10, 20, 30]
+  let b = first_event %[$Hit 7, $Miss]
+  let c = pop_ends ~[1, 2, 3, 4]
+  let d = dot3 #[1, 2, 3] #[4, 5, 6]
+  return a + b + c + d
+```
 
 ```squid
 type Vec2 is data = $Vec2 { x: F32, y: F32 }

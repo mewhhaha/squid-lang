@@ -147,7 +147,7 @@ fn scanPattern(self_: Capture&, id: u32) {
         wildcard, bind, constant => {},
         value => { self_.node(pattern.a); },
         constructor, record_payload => { self_.pattern(pattern.b); },
-        product => { let children = self_.module.patternChildren(id); var index = children.len; while index != 0 { index--; self_.pattern(children[index]); } },
+        product, collection => { let children = self_.module.patternChildren(id); var index = children.len; while index != 0 { index--; self_.pattern(children[index]); } },
         invalid => { self_.failure = squid_error::Error.core_limit; },
     }
 }

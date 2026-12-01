@@ -4401,7 +4401,101 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
             if m.pattern(pattern.b).tag == squid_check_core::PatternTag.product { return recordPattern(g, f, pattern.b, false, storage, value, has_fail, fail, id); }
             return recordPattern(g, f, pattern.b, true, storage, value, has_fail, fail, id);
         },
+        collection => { return collectionPattern(g, f, pattern_id, value, has_fail, fail, id); },
         invalid => { return g.fail(m, id, "invalid pattern"); },
+    }
+    return squid_direct_types::Error.none;
+}
+recursive fn collectionPattern(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail: bool, fail: u32, id: u32) -> Error {
+    let m .= g.units[f.unit - 1];
+    let pattern = m.pattern(pattern_id);
+    let children = m.patternChildren(pattern_id);
+    let has_rest = pattern.c != 0;
+    let rest_idx: i64 = if has_rest { (pattern.c - 1) as i64 } else { -1 };
+    let prefix_len: i64 = if has_rest { rest_idx } else { children.len };
+    let suffix_len: i64 = if has_rest { children.len - rest_idx - 1 } else { 0 };
+    let min_len: u32 = (prefix_len + suffix_len) as u32;
+    let shape = g.types.node(value.ty);
+    if shape.tag != squid_direct_types::Tag.array &&
+        shape.tag != squid_direct_types::Tag.view &&
+        shape.tag != squid_direct_types::Tag.packed &&
+        shape.tag != squid_direct_types::Tag.seq {
+        g.failOpen(m, id);
+        g.put("collection pattern on a ");
+        g.put(squid_direct_types::tagName(shape.tag));
+        return g.failClose();
+    }
+    let length, lerr = lengthOf(g, f, value, id);
+    if lerr != squid_direct_types::Error.none { return lerr; }
+    if !has_rest {
+        lget(g, length);
+        i32Const(g, min_len);
+        op(g, OP_i32_ne);
+        failIf(g, f, has_fail, fail);
+    } else if min_len != 0 {
+        lget(g, length);
+        i32Const(g, min_len);
+        op(g, OP_i32_lt_u);
+        failIf(g, f, has_fail, fail);
+    }
+    if shape.tag == squid_direct_types::Tag.packed {
+        return emitPackedPattern(g, f, pattern_id, value, length, prefix_len, rest_idx, suffix_len, has_fail, fail, id);
+    }
+    // Prefix elements (0..prefix_len-1)
+    for i in 0..prefix_len {
+        let child = children[i];
+        if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+        let idx_loc = constLocal(g, f, i as u32);
+        let item, rerr = readElement(g, f, value, idx_loc, id, pattern.ty, false);
+        if rerr != squid_direct_types::Error.none { return rerr; }
+        let tested = test_(g, f, child, item, has_fail, fail, id);
+        if tested != squid_direct_types::Error.none { return tested; }
+    }
+    // Suffix elements (length - suffix_len .. length - 1)
+    for j in 0..suffix_len {
+        let child = children[rest_idx + 1 + j];
+        if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+        let idx_loc = local32(g, f);
+        lget(g, length);
+        i32Const(g, (suffix_len - j) as u32);
+        op(g, OP_i32_sub);
+        lset(g, idx_loc);
+        let item, rerr = readElement(g, f, value, idx_loc, id, pattern.ty, false);
+        if rerr != squid_direct_types::Error.none { return rerr; }
+        let tested = test_(g, f, child, item, has_fail, fail, id);
+        if tested != squid_direct_types::Error.none { return tested; }
+    }
+    // Named rest slice (emitted after prefix/suffix tests pass so failed arms never allocate)
+    if has_rest {
+        let rest_pat_id = children[rest_idx];
+        let rest_pat = m.pattern(rest_pat_id);
+        if rest_pat.tag != squid_check_core::PatternTag.wildcard {
+            let start_loc = constLocal(g, f, prefix_len as u32);
+            var end_loc = length;
+            if suffix_len != 0 {
+                end_loc = local32(g, f);
+                lget(g, length);
+                i32Const(g, suffix_len as u32);
+                op(g, OP_i32_sub);
+                lset(g, end_loc);
+            }
+            if shape.tag == squid_direct_types::Tag.seq {
+                let rest_val, serr = emitSeqSliceVal(g, f, value, start_loc, end_loc, value.ty, id);
+                if serr != squid_direct_types::Error.none { return serr; }
+                return test_(g, f, rest_pat_id, rest_val, has_fail, fail, id);
+            }
+            var view_ty = value.ty;
+            if shape.tag != squid_direct_types::Tag.view {
+                let elem_ty, eerr = elementOf(g, f, value.ty, id);
+                if eerr != squid_direct_types::Error.none { return eerr; }
+                let vt, verr = g.types.intern(squid_direct_types::Tag.view, [elem_ty]);
+                if verr != squid_direct_types::Error.none { return g.typeFailure(m, id); }
+                view_ty = vt;
+            }
+            let rest_val, verr = emitStorageViewVal(g, f, value, start_loc, end_loc, view_ty, id);
+            if verr != squid_direct_types::Error.none { return verr; }
+            return test_(g, f, rest_pat_id, rest_val, has_fail, fail, id);
+        }
     }
     return squid_direct_types::Error.none;
 }
@@ -4897,8 +4991,8 @@ recursive fn patternContainsResized(m: const Module&, pid: u32, resized: const u
     let pat = m.pattern(pid);
     match pat.tag {
         bind => { return inResizedSet(resized, resized_len, pat.a); },
-        constructor => { return patternContainsResized(m, pat.b, resized, resized_len); },
-        product => {
+        constructor, record_payload => { return patternContainsResized(m, pat.b, resized, resized_len); },
+        product, collection => {
             for ch in m.patternChildren(pid) {
                 if patternContainsResized(m, ch, resized, resized_len) { return true; }
             }
@@ -8121,7 +8215,7 @@ recursive fn collectPatternBindings(
         constructor, record_payload => {
             if pat.b != 0 { collectPatternBindings(m, pat.b, false, out, out_len, has_root_bind, overflow, depth + 1); }
         },
-        product => {
+        product, collection => {
             for child in m.patternChildren(pat_id) {
                 collectPatternBindings(m, child, false, out, out_len, has_root_bind, overflow, depth + 1);
             }

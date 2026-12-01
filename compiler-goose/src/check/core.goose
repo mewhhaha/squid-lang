@@ -281,7 +281,7 @@ struct Projection {
     variants: List,
     diagnostic_point: u32 = 0
 }
-enum PatternTag { invalid, wildcard, bind, constant, value, product, constructor, record_payload }
+enum PatternTag { invalid, wildcard, bind, constant, value, product, constructor, record_payload, collection }
 struct Pattern {
     tag: PatternTag,
     ty: squid_check_types::Id = 0,
@@ -620,7 +620,7 @@ fn recordDestinations(self_: const Module&, id: Id) -> const u32[:] { let value 
 fn projection(self_: const Module&, index: u32) -> Projection { return self_.projections[index]; }
 fn projectionVariants(self_: const Module&, index: u32) -> const ProjectionVariant[:] { let range = self_.projections[index].variants; return self_.projection_variants[range.start..range.start + range.len]; }
 fn pattern(self_: const Module&, id: PatternId) -> Pattern { return self_.patterns[id]; }
-fn patternChildren(self_: const Module&, id: PatternId) -> const PatternId[:] { let value = self_.pattern(id); assert(value.tag == PatternTag.product); return self_.extra[value.a..value.a + value.b]; }
+fn patternChildren(self_: const Module&, id: PatternId) -> const PatternId[:] { let value = self_.pattern(id); assert(value.tag == PatternTag.product || value.tag == PatternTag.collection); return self_.extra[value.a..value.a + value.b]; }
 fn matchInfo(self_: const Module&, id: Id) -> MatchInfo { let value = self_.node(id); assert(value.tag == Tag.match_); return self_.matches[value.a]; }
 fn matchInputs(self_: const Module&, id: Id) -> const Id[:] { let range = self_.matchInfo(id).inputs; return self_.extra[range.start..range.start + range.len]; }
 fn matchArms(self_: const Module&, id: Id) -> const MatchArm[:] { let range = self_.matchInfo(id).arms; return self_.match_arms[range.start..range.start + range.len]; }
@@ -913,6 +913,7 @@ fn patternTagCode(value: PatternTag) -> u32 {
         product => { return 5; },
         constructor => { return 6; },
         record_payload => { return 7; },
+        collection => { return 8; },
     }
 }
 fn patternTagFromCode(code: u32) -> PatternTag, squid_error::Error {
@@ -925,6 +926,7 @@ fn patternTagFromCode(code: u32) -> PatternTag, squid_error::Error {
         5 => { return PatternTag.product, squid_error::Error.none; },
         6 => { return PatternTag.constructor, squid_error::Error.none; },
         7 => { return PatternTag.record_payload, squid_error::Error.none; },
+        8 => { return PatternTag.collection, squid_error::Error.none; },
         _ => { return PatternTag.invalid, squid_error::Error.core_limit; },
     }
 }

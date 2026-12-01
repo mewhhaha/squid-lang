@@ -138,14 +138,17 @@ case_expression = ("case" values:expression ("," values:expression)* "of" body:c
 case_suite = (LAYOUT_NEWLINE LAYOUT_INDENT arms:case_arm* LAYOUT_DEDENT) ;
 case_arm = (alternatives:pattern_row ("|" alternatives:pattern_row)* ("if" guard:expression)? "=>" (body:suite | body:expression) LAYOUT_NEWLINE) ;
 pattern_row = (patterns:pattern ("," patterns:pattern)*) ;
-pattern = (source_identifier | operator_name | INTEGER | CHAR | constructor_pattern | pattern_group | record_pattern | value_pattern | boolean_pattern) ;
+pattern = (source_identifier | operator_name | INTEGER | CHAR | constructor_pattern | pattern_group | array_pattern | record_pattern | value_pattern | boolean_pattern) ;
 boolean_pattern = (value:("true" | "false")) ;
 value_pattern = ("^" name:qualified_name) ;
 constructor_pattern = ("#" name:(TYPE_IDENT | qualified_constructor) (fields:record_pattern | payload:constructor_payload)?) ;
 // Braces after a constructor always name its fields, never a record payload.
-constructor_payload = (source_identifier | INTEGER | CHAR | constructor_pattern | pattern_group | value_pattern | boolean_pattern) ;
+constructor_payload = (source_identifier | INTEGER | CHAR | constructor_pattern | pattern_group | array_pattern | value_pattern | boolean_pattern) ;
 qualified_constructor = (((source_identifier | TYPE_IDENT) ".")+ TYPE_IDENT) ;
 pattern_group = ("(" (value:pattern ("," value:pattern)* ","?)? ")") ;
+array_pattern = ("[" (elements:array_pattern_element ("," elements:array_pattern_element)* ","?)? "]") ;
+array_pattern_element = (rest:array_rest_pattern | value:pattern) ;
+array_rest_pattern = ("..." name:source_identifier?) ;
 record_pattern = ("{" (fields:record_pattern_field ("," fields:record_pattern_field)* ","?)? "}") ;
 record_pattern_field = (name:source_identifier (":" value:pattern)?) ;
 suite = (LAYOUT_NEWLINE LAYOUT_INDENT statements:statement* LAYOUT_DEDENT) ;

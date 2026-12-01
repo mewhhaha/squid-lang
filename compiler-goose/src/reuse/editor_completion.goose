@@ -167,6 +167,7 @@ fn contains(self_:const Lexical&,node:u32)->bool {if node==0 {return false;}let 
 recursive fn pattern(self_:Lexical&,id:u32,distance:u32,depth:i64)->Error {
  if id==0 {return squid_error::Error.none;}if depth>32 || self_.visits==4096 {self_.truncated=true;return squid_error::Error.none;}self_.visits++;let tree .= self_.loaded.unit(self_.unit).tree;let node=tree.node(id);
  if node.tag==squid_parse_ast::tag_pattern_name {let error=self_.add(node.a,ItemKind.value,id,distance);if error!=squid_error::Error.none {return error;}}
+ if node.tag==squid_parse_ast::tag_pattern_rest {let error=self_.pattern(node.a,distance,depth+1);if error!=squid_error::Error.none {return error;}}
  if node.tag==squid_parse_ast::tag_pattern_field || node.tag==squid_parse_ast::tag_pattern_constructor {let error=self_.pattern(node.b,distance,depth+1);if error!=squid_error::Error.none {return error;}}
  for child in tree.children(id) {let error=self_.pattern(child,distance,depth+1);if error!=squid_error::Error.none {return error;}}return squid_error::Error.none;
 }

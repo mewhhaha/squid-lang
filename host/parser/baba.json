@@ -402,6 +402,26 @@
         }
       },
       {
+        "rule": "array_pattern",
+        "boundary": {
+          "kind": "paired",
+          "open": "[",
+          "close": "]"
+        }
+      },
+      {
+        "rule": "array_pattern_element",
+        "boundary": {
+          "kind": "root"
+        }
+      },
+      {
+        "rule": "array_rest_pattern",
+        "boundary": {
+          "kind": "root"
+        }
+      },
+      {
         "rule": "suite",
         "boundary": {
           "kind": "terminated",

@@ -78,6 +78,7 @@ io main (): F32 =>
 - **Use `if let` when only the matching branch matters.**
 - **Use `do:` + `break value`** to scope local setup inside an expression without introducing a helper function.
 - **Match multiple values at once with `case a, b of`** instead of nested `case` or tuple allocations.
+- **Destructure arrays, packed arrays, and sequences with `[...]` patterns.** Use `[]`, `[a, b]`, `[first, ...]`, `[..., last]`, and `[first, ...rest]` directly in `case`, `let`, and `if let` (`...rest` binds zero-copy `&[T]` on arrays, CoW `~[T]` on sequences, and anonymous `...` only on `%[T]`; literal `#[N; T]` supports irrefutable `let [x, y] = pair`).
 - **Use single-expression `func x => expr`** for one-liners and block-bodied `func x =>` with explicit `return` for multi-step logic.
 
 ```squid
@@ -98,7 +99,15 @@ func bounded_step (xs: #[U32]) -> (idx: U32): U32 =>
     break 0
   return found
 
-io main (): U32 => pick_limit $Fast ($Some 140) + bounded_step #[10, 20] 1
+func split_ends (sq: ~[U32]) -> (pair: #[2; U32]): U32 =>
+  let [px, py] = pair
+  let ends = case sq of
+    [] => 0
+    [only] => only
+    [head, ...mid, tail] => head + tail + mid.length
+  return px + py + ends
+
+io main (): U32 => pick_limit $Fast ($Some 140) + bounded_step #[10, 20] 1 + split_ends ~[3, 4, 5, 6] #[1, 2]
 ```
 
 ## 4. High-Throughput SIMD, Reductions & Pre-Sized Loops

@@ -7,7 +7,7 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 | Don't write | Write instead | Why |
 |---|---|---|
 | `fn add(a, b) -> U32 { ... }` | `func add (a: U32) -> (b: U32): U32 =>` | `func`, curried `->`, return after `:`, indented suite after `=>` |
-| `[1, 2, 3]` | `#[1, 2, 3]` | Unified owned array literal uses `#[...]` |
+| `[1, 2, 3]` (as expression) | `#[1, 2, 3]` | Collection literals use `#[...]`, `%[...]`, `~[...]`; bare `[...]` is for destructuring patterns |
 | `type Opt = Some U32 \| Nothing` | `type Opt is data = $Some U32 \| $Nothing` | Data types need `is data` and `$` constructors |
 | `Some 1`, `None` | `$Some 1`, `$Nothing` | Constructors always require `$`; prelude option is `$Some` / `$Nothing` |
 | `a && b`, `a \|\| b`, `!a` | `a and b`, `a or b`, `not a` | Word boolean operators |
@@ -55,7 +55,9 @@ io main (): U32 =>
 - Custom operators are ordinary functions named in parentheses (`func (++) a -> b => ...`, `import { (++) } from "./ops"`, `fold (+) 0 xs`) with lexical precedence (`|>`/`<|` 5, `or` 20, `and` 25, `= ! < >` 30, `|` 40, `^` 45, `&` 50, `<< >>` 55, `+ - ~ ?` 60, `* / %` 70, `**` 75). Any 2-argument function (`f`, `mod.f`, `Type.f`) can also be used infix in backticks (``x `F32.min` y``, ``xs `Array.concat` ys``) at precedence `80`, left-associative (tighter than `**`, looser than application). Standard operators live in `std/prelude.sq` using `@type.call` and `@pipe`.
 - Tuples use parens: `let (x, y) = pair`.
 - Indented `do:` blocks yield via `break value`.
-- Pattern matching must be exhaustive:
+- Pattern matching must be exhaustive. Collection patterns `[...]` destructure `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) with prefix, optional `...` / `...rest`, and suffix:
+  - `...rest` binds zero-copy `&[T]` on `#[T]`/`#[n; T]`/`&[T]`/`*#[T]` (`O(1)`), owned CoW `~[T]` on `~[T]`/`*~[T]` (`O(log_16 m)`), and is anonymous-only (`...` / `..._`) on `%[T]` (`O(1)` prefix/suffix, no hidden `O(n)` copy).
+  - Literal fixed-length `#[N; T]` checks length statically and supports irrefutable `let [x, y, z] = vec3`.
 
 ```squid
 type Event is data = $Tick U32 | $Reset
@@ -63,6 +65,11 @@ type Event is data = $Tick U32 | $Reset
 func step (ev: Event) -> (acc: U32): U32 => case ev of
   $Tick n => acc + n
   $Reset => 0
+
+func describe (xs: #[U32]): U32 => case xs of
+  [] => 0
+  [only] => only
+  [first, ...rest, last] => first + last + rest.length
 
 func unwrap_or_zero (opt: Maybe U32): U32 =>
   let $Some v = opt else:

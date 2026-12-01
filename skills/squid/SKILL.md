@@ -17,7 +17,7 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
    - `->` separates curried parameters; `:` before `=>` introduces the return type.
    - Algebraic data types always use `type Name is data = $Ctor1 T | $Ctor2`, and every constructor reference/pattern starts with `$`.
 3. **Strict explicitness.**
-   - Array literals use `#[1, 2, 3]` (never bare `[1, 2, 3]`).
+   - Array literals use `#[1, 2, 3]` (never bare `[1, 2, 3]`); bare `[...]` is for destructuring patterns in `case`, `let`, `if let`, and `for` across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]`, and `~[T]` (`...rest` binds `&[T]` on arrays, CoW `~[T]` on `~[T]`, and anonymous `...` only on `%[T]`).
    - Boolean operators are `and`, `or`, `not` (`true` / `false`).
    - No implicit `U32` / `F32` numeric conversions (`@u32.to_f32`, `@f32.to_u32`).
    - Array length is `.length` (not `.len`).

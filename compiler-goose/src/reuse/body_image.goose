@@ -251,7 +251,8 @@ recursive fn samePattern(a:const Core&,pa:u32,b:const Core&,pb:u32,locals:LocalM
             if na.b!=0 { return samePattern(a,na.b,b,nb.b,locals,depth+1); }
             return true;
         },
-        product=>{
+        product,collection=>{
+            if na.tag==squid_check_core::PatternTag.collection && na.c!=nb.c { return false; }
             let ca=a.patternChildren(pa);
             let cb=b.patternChildren(pb);
             if ca.len!=cb.len { return false; }

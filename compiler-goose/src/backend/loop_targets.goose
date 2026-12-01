@@ -37,7 +37,8 @@ recursive fn pattern(self_:Collector&,id:u32,depth:i64)->Error {
  if id==0 {return squid_error::Error.none;}if depth>=1024 {return squid_error::Error.target_limit;}let value=self_.tree.node(id);
  match value.tag {
   squid_parse_ast::tag_pattern_name=>{{ let propagated_error = self_.shadow(value.a); if propagated_error != squid_error::Error.none { return propagated_error; } }},
-  squid_parse_ast::tag_pattern_product,squid_parse_ast::tag_pattern_record=>{let child_count=self_.tree.children(id).len;for child_index in 0..child_count {let child=self_.tree.children(id)[child_index];{ let propagated_error = self_.pattern(child,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
+  squid_parse_ast::tag_pattern_rest=>{{ let propagated_error = self_.pattern(value.a,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }},
+  squid_parse_ast::tag_pattern_product,squid_parse_ast::tag_pattern_record,squid_parse_ast::tag_pattern_array=>{let child_count=self_.tree.children(id).len;for child_index in 0..child_count {let child=self_.tree.children(id)[child_index];{ let propagated_error = self_.pattern(child,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   squid_parse_ast::tag_pattern_constructor=>{{ let propagated_error = self_.pattern(value.b,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_pattern_field=>{if value.b==0 {{ let propagated_error = self_.shadow(value.a); if propagated_error != squid_error::Error.none { return propagated_error; } }}else {{ let propagated_error = self_.pattern(value.b,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   _=>{},

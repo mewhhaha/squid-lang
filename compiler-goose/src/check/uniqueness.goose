@@ -2216,9 +2216,13 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // are each their name's alone. A wildcard `_` binds nothing and
         // does not retain an alias to `whole.origin`.
         let whole = visit(self_, m, n.b);
-        if m.pattern(n.a).tag != squid_check_core::PatternTag.wildcard {
+        let pat_tag = m.pattern(n.a).tag;
+        if pat_tag == squid_check_core::PatternTag.collection {
+            if patternRetainsCollectionStorage(self_, m, n.a, 0) { escape(self_, whole); }
+        } else if pat_tag != squid_check_core::PatternTag.wildcard {
             if taken(self_, m, n.b, whole) == deep { ownPattern(self_, m, n.a, 0); }
         }
+        defineCollectionRestPatterns(self_, m, n.a, 0);
         if self_.in_fork != 0 {
             let taint = nodeTaint(self_, m, n.b, 0);
             if taint != 0 { taintPattern(self_, m, n.a, taint, 0); }
@@ -3546,6 +3550,66 @@ recursive fn ownPattern(self_: Analyzer&, m: const Module&, pattern: u32, depth:
     if shape.tag == squid_check_core::PatternTag.product { for child in m.patternChildren(pattern) { ownPattern(self_, m, child, depth + 1); } return; }
     if shape.tag == squid_check_core::PatternTag.constructor || shape.tag == squid_check_core::PatternTag.record_payload { ownPattern(self_, m, shape.b, depth + 1); }
 }
+// Whether destructuring a collection with `pattern` retains a view or storage-holding
+// reference back into the scrutinee container.
+recursive fn patternRetainsCollectionStorage(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> bool {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return true; }
+    let shape = m.pattern(pattern);
+    match shape.tag {
+        wildcard, constant, value => { return false; },
+        bind => { return holds(self_, m, shape.ty) || openType(m, shape.ty, 0) || isNonUniqueStorage(m, shape.ty); },
+        product => {
+            for child in m.patternChildren(pattern) {
+                if patternRetainsCollectionStorage(self_, m, child, depth + 1) { return true; }
+            }
+            return false;
+        },
+        constructor, record_payload => { return patternRetainsCollectionStorage(self_, m, shape.b, depth + 1); },
+        collection => {
+            let children = m.patternChildren(pattern);
+            for child, idx in children {
+                if shape.c != 0 && (idx as u32) + 1 == shape.c {
+                    let rp = m.pattern(child);
+                    if rp.tag == squid_check_core::PatternTag.wildcard { continue; }
+                    if squid_check_storage_types::isOwnedSeq(m.types, rp.ty) {
+                        if !squid_check_storage_types::isShared(m.types, shape.ty) && copyHasUncopiedInner(self_, m, rp.ty, [], [], 0) { return true; }
+                        continue;
+                    }
+                    return true;
+                }
+                if patternRetainsCollectionStorage(self_, m, child, depth + 1) { return true; }
+            }
+            return false;
+        },
+        _ => { return true; },
+    }
+}
+// Gives any `~[T]` rest slice bound inside a collection pattern its own fresh container fact.
+recursive fn defineCollectionRestPatterns(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return; }
+    let shape = m.pattern(pattern);
+    if shape.tag == squid_check_core::PatternTag.product {
+        for child in m.patternChildren(pattern) { defineCollectionRestPatterns(self_, m, child, depth + 1); }
+        return;
+    }
+    if shape.tag == squid_check_core::PatternTag.constructor || shape.tag == squid_check_core::PatternTag.record_payload {
+        defineCollectionRestPatterns(self_, m, shape.b, depth + 1);
+        return;
+    }
+    if shape.tag == squid_check_core::PatternTag.collection {
+        let children = m.patternChildren(pattern);
+        for child, idx in children {
+            if shape.c != 0 && (idx as u32) + 1 == shape.c {
+                let rp = m.pattern(child);
+                if rp.tag == squid_check_core::PatternTag.bind && squid_check_storage_types::isOwnedSeq(m.types, rp.ty) {
+                    define(self_, rp.a, freshContainer(self_, m, rp.ty, false));
+                }
+            } else {
+                defineCollectionRestPatterns(self_, m, child, depth + 1);
+            }
+        }
+    }
+}
 // Where to point for a value that is not its holder's own: the part of
 // the record it was built from that something else holds, if one is known.
 fn culprit(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
@@ -4496,13 +4560,49 @@ recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     return Value { fact: fact, exits: condition.exits || value.exits, .. };
 }
 
+fn matchInputIsReadOnlyCollection(self_: Analyzer&, m: const Module&, id: u32, col: i64) -> bool {
+    var saw_collection = false;
+    for case_ in m.matchArms(id) {
+        for row in m.armRows(case_) {
+            let pats = m.rowPatterns(row);
+            if col >= pats.len { return false; }
+            let pid = pats[col];
+            let ptag = m.pattern(pid).tag;
+            if ptag == squid_check_core::PatternTag.wildcard { continue; }
+            if ptag != squid_check_core::PatternTag.collection { return false; }
+            if patternRetainsCollectionStorage(self_, m, pid, 0) { return false; }
+            saw_collection = true;
+        }
+    }
+    return saw_collection;
+}
+
 recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.matchInfo(id);
+    let inputs = m.matchInputs(id);
     var exits = false;
-    for input in m.matchInputs(id) { let value = visitEscaping(self_, m, input); exits = value.exits || exits; }
+    for input, col in inputs {
+        var value = Value { .. };
+        if matchInputIsReadOnlyCollection(self_, m, id, col) {
+            value = visit(self_, m, input);
+        } else {
+            value = visitEscaping(self_, m, input);
+        }
+        exits = value.exits || exits;
+    }
     var join = joinInit(self_, m.branchMerges(id));
     self_.tentative += 1;
     for case_, index in m.matchArms(id) {
+        for row in m.armRows(case_) {
+            let pats = m.rowPatterns(row);
+            for pat_id, col in pats {
+                defineCollectionRestPatterns(self_, m, pat_id, 0);
+                if self_.in_fork != 0 && col < inputs.len {
+                    let taint = nodeTaint(self_, m, inputs[col], 0);
+                    if taint != 0 { taintPattern(self_, m, pat_id, taint, 0); }
+                }
+            }
+        }
         var guard_exits = false;
         if case_.guard_ != 0 { let guarded = visitEscaping(self_, m, case_.guard_); guard_exits = guarded.exits; }
         var body = Value { .. };
@@ -4867,6 +4967,7 @@ recursive fn loopPass(self_: Analyzer&, m: const Module&, id: u32, carries: cons
             if ct != 0 { setForkTaint(self_, carry.iteration, maxU32(getForkTaint(self_, carry.iteration), ct)); }
         }
     }
+    if info.pattern != 0 { defineCollectionRestPatterns(self_, m, info.pattern, 0); }
     let body = visit(self_, m, info.body);
     if !body.exits { recordLoopOuter(self_, frame); }
     self_.loops.resize(self_.loops.len - 1);
@@ -5053,7 +5154,17 @@ recursive fn taintPattern(self_: Analyzer&, m: const Module&, pattern: u32, tain
     let shape = m.pattern(pattern);
     if shape.tag == squid_check_core::PatternTag.bind { setForkTaint(self_, shape.a, maxU32(getForkTaint(self_, shape.a), taint)); return; }
     if shape.tag == squid_check_core::PatternTag.product { for child in m.patternChildren(pattern) { taintPattern(self_, m, child, taint, depth + 1); } return; }
-    if shape.tag == squid_check_core::PatternTag.constructor || shape.tag == squid_check_core::PatternTag.record_payload { taintPattern(self_, m, shape.b, taint, depth + 1); }
+    if shape.tag == squid_check_core::PatternTag.constructor || shape.tag == squid_check_core::PatternTag.record_payload { taintPattern(self_, m, shape.b, taint, depth + 1); return; }
+    if shape.tag == squid_check_core::PatternTag.collection {
+        let children = m.patternChildren(pattern);
+        for child, idx in children {
+            if shape.c != 0 && (idx as u32) + 1 == shape.c {
+                let rp = m.pattern(child);
+                if squid_check_storage_types::isOwnedSeq(m.types, rp.ty) && !elementHolds(self_, m, rp.ty) { continue; }
+            }
+            taintPattern(self_, m, child, taint, depth + 1);
+        }
+    }
 }
 // Maximum fork depth whose shadowed storage `id` may alias (0 = untainted).
 recursive fn nodeTaint(self_: Analyzer&, m: const Module&, id: u32, depth: i64) -> u32 {
