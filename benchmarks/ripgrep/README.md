@@ -786,6 +786,23 @@ gain on sparse logs comes from widening checked loads, while the
 dense and source comparisons show the limits of that change.
 [Compiler reproducer and runtime qualification](backend-bound-results.json)
 
+#### x64 trap layout recheck
+
+Wtime `6cd5acc` includes the shared x64 trap stubs from `e069f81`.
+With the same Wasm and x86-64-v3 target, the emitted `.text` section
+shrunk **1.1%** for the copied scanner and **1.4%** for the bounded
+borrowed scanner. Two paired repeats targeted the sparse logs and
+the filename search. Both scored outputs and all 13 edge cases matched.
+
+The borrowed scanner used **2.4–5.7% less sparse-log CPU** than the
+same Wasm on Wtime `69336a9`. It used **4.3–20.0% less CPU** than stock
+mapped ripgrep, and **19.4–20.7% more CPU** than prefaulted matched Rust.
+It took about **25% less wall time** than prefaulted Rust and used
+about **82% less peak RSS**. The copied scanner used **1.6–6.8% more
+sparse-log CPU** than mapped ripgrep. Its filename search used
+**1.5–5.9% more wall time** than matched direct Rust and **10.6–12.3% less
+peak RSS**. [Paired samples, witnesses, and exact build identities](x64-trap-layout-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
