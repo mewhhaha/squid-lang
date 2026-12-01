@@ -1207,6 +1207,31 @@ The existing ABI rejects the borrowed command view in the recorded
 reproducer. [Reproducer](pack-direct-inflate-results.json) ·
 [Guest ABI](../../docs/host/guest-abi.md)
 
+### Selecting the copy input from the plan
+
+The host uses the top offset bit to select the base or literal command
+slice from a two-element array, then masks that bit before checking the
+offset and length. In six paired repeats, the change saved up to
+**1.0% CPU** on the recorded pack and **1.4%** on the larger pack,
+with the smallest changes below **0.1%**. Peak RSS changed by less
+than **0.6%**. Squid still used **0.2–2.7% more CPU** on the recorded
+pack and **1.7–2.8% more** on the larger pack than matched Rust.
+Every scored index matched Git. The six case-study output witnesses,
+17 boundary checks, and additional pack path checks matched.
+[Host code](src/pack/stream.rs) · [Paired samples and artifact identities](pack-range-copy-results.json)
+
+Ranges of 16–127 bytes accounted for **64%** of copy ranges on the
+recorded pack and **59%** on the larger one. Copying a fixed-width head
+and tail for these ranges had mixed CPU results. Combining it with the
+input selection raised CPU by **2.0%** on the recorded pack in one
+repeat. Iterating over typed eight-byte chunks also gave mixed results.
+The larger optimization would decode and apply checked ranges
+in a single native pass. It would remove the range response, whose
+host gather took about **0.95 ms** and **2.61 ms** on the two packs in
+the earlier phase profile. That change requires checked input and
+output borrows across the native entry.
+[Range histogram and prototypes](pack-range-copy-results.json) · [Phase profile and entry reproducer](pack-direct-inflate-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.

@@ -138,14 +138,12 @@ impl Cache {
 // The guest has checked the deltas. Validate each returned range when
 // converting it to a native slice and fill the output in order.
 fn gather(plan: &[u8], base: &[u8], commands: &[u8], mut target: &mut [u8]) -> Result<()> {
+    let inputs = [base, commands];
     for lane in plan.chunks_exact(8) {
         let offset = u32::from_le_bytes(lane[..4].try_into().unwrap());
         let length = u32::from_le_bytes(lane[4..].try_into().unwrap()) as usize;
-        let (source, offset) = if offset & 0x80000000 == 0 {
-            (base, offset as usize)
-        } else {
-            (commands, (offset & 0x7fffffff) as usize)
-        };
+        let source = inputs[(offset >> 31) as usize];
+        let offset = (offset & 0x7fff_ffff) as usize;
         ensure!(length > 0, "empty delta copy range");
         let bytes = source
             .get(offset..)
