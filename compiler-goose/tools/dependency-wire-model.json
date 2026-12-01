@@ -1991,6 +1991,11 @@
           "i8x16_ge_u",
           73,
           "i8x16_ge_u"
+        ],
+        [
+          "trailing_zeros",
+          74,
+          "trailing_zeros"
         ]
       ]
     },

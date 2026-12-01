@@ -2022,7 +2022,7 @@ fn scalarResult(op_: squid_check_core::Op, operand: Ty) -> Ty {
     match op_ {
         equal, not_equal, less, less_equal, greater, greater_equal => { return squid_direct_types::boolean; },
         convert_u32_f32, convert_i32_f32 => { return squid_direct_types::f32_; },
-        convert_f32_u32, convert_f32_i32 => { return squid_direct_types::u32_; },
+        convert_f32_u32, convert_f32_i32, trailing_zeros => { return squid_direct_types::u32_; },
         _ => { return operand; },
     }
 }

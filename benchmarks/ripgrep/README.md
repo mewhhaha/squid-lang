@@ -11,10 +11,11 @@ on different cores put the lead at **6.8%**. Squid used **13–16% more CPU**
 than mapped ripgrep on sparse logs across the two runs. Matched native
 Rust's direct reader used less CPU in all six workloads.
 
-Median wall time in milliseconds across nine rounds on CPUs 3, 4, 6, and 1.
+The table gives median wall time in milliseconds across nine rounds on CPUs
+3, 4, 6, and 1, before the trailing-zero follow-up.
 The last column reports the smaller Squid lead from the two paired stock
 comparisons. The sparse-log repeat used CPUs 2, 7, 5, and 0.
-[Current timings, CPU and peak RSS](packet-reuse-results.json)
+[Packet-reuse timings, CPU and peak RSS](packet-reuse-results.json)
 
 | Workload | Threads | ripgrep mmap | ripgrep buffered | Rust mmap | Rust direct | Squid mmap | Squid direct | Paired lead |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -39,6 +40,27 @@ moved from **19.0 ms** to **18.3 ms**, against **10.0 ms** for Rust. Those
 stage timings include the guest export call. [SIMD range-check measurements](range-proof-results.json) · [Earlier typed scanner run](results-idiomatic.json) · [Original repeat](results.json) · [First series](results-first.json)
 
 Widening the sparse prefilter from 16 to 32 candidate starts was a small source change. In nine single-core pairs it reduced median CPU from 28.0 to 23.4 ms on sparse logs and from 101.2 to 92.5 ms on sparse source counts. Dense log CPU stayed around 35 ms. The larger change was reading into guest packets. It saved 25–47% of Squid CPU across the four source workloads by eliminating the mapping and copy path. In that series, the Squid scanner and packet boundary together used 10.7–16.1 ms more median CPU on logs than the matched native reader. A scoped read-only host span would let a future runtime test bulk matching on the mapped bytes directly. That requires an ABI and lifetime check around the mapping. [SIMD width probe](simd-width.json)
+
+### Trailing-zero follow-up
+
+The shared byte library now finds the first set bit with the compiler's
+trailing-zero primitive. The scanner uses it for candidate and newline masks.
+It lowers to Wasm `i32.ctz`, including the defined result of 32 for zero.
+
+In 13 paired runs on all six original workloads, dense-log CPU fell from
+**29.42 ms to 24.22 ms**. Matched Rust took **21.94 ms**. Dense source counts
+fell from **98.75 ms to 95.54 ms**, and sparse-log CPU stayed near **17.36 ms**.
+All output hashes and the edge cases matched. A separate nine-round repeat
+put Squid ahead of both stock ripgrep modes on five workloads by median wall
+time. On sparse logs, Squid took **7.20 ms** and mapped ripgrep took **6.84 ms**.
+Matched native Rust led on all six. [Paired samples, compiler and module hashes](trailing-zero-results.json)
+
+Separate probes combined the matching and newline loops or used a checked SIMD
+span comparison for each candidate. The fused loop used about 20% more CPU
+on sparse logs, and neither variant closed the dense gap. A larger opportunity
+is widening adjacent Wasm vector comparisons and bitmask extraction together
+in native lowering. That requires matching the actual load intervals and
+preserving out-of-bounds behavior.
 
 ## The scanner
 
@@ -79,12 +101,12 @@ and peak RSS for each CLI invocation. [Measurement code](../goose-suite/measure_
 
 ## Reproduce
 
-Use Linux x64, Python 3.11 or later, Rust 1.99.0, Clang, GNU tar, `taskset`, and an extracted Squid 0.8.0 Linux x64 bundle. Download the pinned ripgrep and kernel archives linked above. The runner checks their SHA-256 digests and writes raw samples to the scratch directory. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.0)
+Use Linux x64, Python 3.11 or later, Rust 1.99.0, Clang, GNU tar, `taskset`, and an extracted Squid Linux x64 bundle with wtime-aot. Build the compiler with `sh compiler-goose/build.sh`. Download the pinned ripgrep and kernel archives linked above. The runner checks their SHA-256 digests and writes raw samples to the scratch directory. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
 
 ```sh
 python3 benchmarks/ripgrep/run.py \
   --out /tmp/squid-ripgrep \
-  --toolchain /path/to/squid-0.8.0-linux-x64 \
+  --toolchain /path/to/squid-0.8.2-linux-x64 \
   --ripgrep-archive /path/to/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz \
   --kernel-archive /path/to/linux-6.12.tar.xz \
   --cpus 3,4,6,1 --rounds 9

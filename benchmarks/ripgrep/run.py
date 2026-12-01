@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
 RG_REVISION = "669cb4c755db20b26c3af3d923c042ae224c7496"
 RG_SHA256 = "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
 KERNEL_SHA256 = "b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb"
@@ -137,7 +138,9 @@ def prepare(args, out):
     generated_logs(out)
     toolchain = args.toolchain.resolve()
     env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}
-    subprocess.run([toolchain / "bin/squid", "build", HERE / "scan.sq", out / "scan.wasm"], check=True, env=env)
+    std = ROOT / "std"
+    subprocess.run([args.compiler.resolve(), "build-project", HERE / "scan.sq", out / "scan.wasm",
+                    "--std-root", std, "--prelude", std / "prelude.sq"], check=True, env=env)
     subprocess.run([toolchain / "bin/wtime-aot", "--backend", "x64", "--guard-pages", "--blot-cdylib",
                     out / "scan.wasm", "-o", out / "scan.so"], check=True)
     subprocess.run(["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml"],
@@ -149,7 +152,8 @@ def prepare(args, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="scratch and result directory")
-    parser.add_argument("--toolchain", type=Path, required=True, help="extracted Squid 0.8.0 Linux x64 bundle")
+    parser.add_argument("--toolchain", type=Path, required=True, help="extracted Linux x64 bundle with wtime-aot")
+    parser.add_argument("--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
     parser.add_argument("--ripgrep-archive", type=Path, required=True)
     parser.add_argument("--kernel-archive", type=Path, required=True)
     parser.add_argument("--cpus", required=True, help="four CPU IDs on distinct physical cores")

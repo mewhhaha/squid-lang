@@ -55,7 +55,7 @@ struct Primitive {
     array_op: ArrayOp = squid_backend_collection_ops::Op.length,
     arity: u8
 }
-enum Op { none, add, sub, mul, div, rem, equal, not_equal, less, less_equal, greater, greater_equal, bit_and, bit_or, bit_xor, shift_left, shift_right, and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_f32_u32, shift_right_signed, min, max, bit_not, bit_andnot, any_true, all_true, select, shuffle, swizzle, broadcast, bits, from_bits, relaxed_madd, relaxed_nmadd, convert_i32_f32, convert_f32_i32, continue_, not_, numeric_convert, mul_wide, i8x16_splat, i8x16_add, i8x16_sub, i8x16_min_u, i8x16_max_u, i8x16_eq, i8x16_avgr_u, i8x16_bitmask, i8x16_narrow_u, i16x8_splat, i16x8_extend_low_u, i16x8_extend_high_u, i16x8_add, i16x8_sub, i16x8_mul, i16x8_shl, i16x8_shr_u, i16x8_shr_s, i16x8_min_u, i16x8_max_u, i8x16_swizzle, i8x16_ne, i8x16_lt_u, i8x16_gt_u, i8x16_le_u, i8x16_ge_u }
+enum Op { none, add, sub, mul, div, rem, equal, not_equal, less, less_equal, greater, greater_equal, bit_and, bit_or, bit_xor, shift_left, shift_right, and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_f32_u32, shift_right_signed, min, max, bit_not, bit_andnot, any_true, all_true, select, shuffle, swizzle, broadcast, bits, from_bits, relaxed_madd, relaxed_nmadd, convert_i32_f32, convert_f32_i32, continue_, not_, numeric_convert, mul_wide, i8x16_splat, i8x16_add, i8x16_sub, i8x16_min_u, i8x16_max_u, i8x16_eq, i8x16_avgr_u, i8x16_bitmask, i8x16_narrow_u, i16x8_splat, i16x8_extend_low_u, i16x8_extend_high_u, i16x8_add, i16x8_sub, i16x8_mul, i16x8_shl, i16x8_shr_u, i16x8_shr_s, i16x8_min_u, i16x8_max_u, i8x16_swizzle, i8x16_ne, i8x16_lt_u, i8x16_gt_u, i8x16_le_u, i8x16_ge_u, trailing_zeros }
 // The uses of these intrinsics in checking and lowering share one signature.
 struct NumericIntrinsic {
     input: u32 = 0,
@@ -82,6 +82,9 @@ fn numericIntrinsic(name: const u8[:]) -> NumericIntrinsic {
     if input == 0 { return NumericIntrinsic {..}; }
     let member = name[dot+1..];
     let float = input == squid_check_types::f32_type || input == squid_check_types::f64_type;
+    if member == "trailing_zeros" && (input == squid_check_types::u32_type || input == squid_check_types::u64_type) {
+        return NumericIntrinsic { input, squid_check_types::u32_type, Op.trailing_zeros, 1 };
+    }
     if member == "to_bits" && float {
         let output = if input == squid_check_types::f32_type { squid_check_types::u32_type } else { squid_check_types::u64_type };
         return NumericIntrinsic { input, output, Op.bits, 1 };
@@ -816,6 +819,7 @@ fn opCode(value: Op) -> u32 {
         i8x16_gt_u => { return 71; },
         i8x16_le_u => { return 72; },
         i8x16_ge_u => { return 73; },
+        trailing_zeros => { return 74; },
     }
 }
 fn opFromCode(code: u32) -> Op, squid_error::Error {
@@ -894,6 +898,7 @@ fn opFromCode(code: u32) -> Op, squid_error::Error {
         71 => { return Op.i8x16_gt_u, squid_error::Error.none; },
         72 => { return Op.i8x16_le_u, squid_error::Error.none; },
         73 => { return Op.i8x16_ge_u, squid_error::Error.none; },
+        74 => { return Op.trailing_zeros, squid_error::Error.none; },
         _ => { return Op.none, squid_error::Error.core_limit; },
     }
 }

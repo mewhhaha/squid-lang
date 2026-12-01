@@ -1513,6 +1513,18 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         return g.failClose();
     }
     if op_ == squid_check_core::Op.numeric_convert { return convertScalar(g, f, operand, result, id); }
+    if op_ == squid_check_core::Op.trailing_zeros {
+        if tag == squid_direct_types::Tag.u32_ {
+            op(g, squid_direct_writer::OP_i32_ctz);
+            return squid_direct_types::Error.none;
+        }
+        if tag == squid_direct_types::Tag.u64_ {
+            op(g, squid_direct_writer::OP_i64_ctz);
+            op(g, OP_i32_wrap_i64);
+            return squid_direct_types::Error.none;
+        }
+        return g.fail(m, id, "trailing_zeros requires U32 or U64");
+    }
     if tag == squid_direct_types::Tag.f64_ { return scalarF64(g, f, op_, id, canonicalize); }
     if tag == squid_direct_types::Tag.u64_ || tag == squid_direct_types::Tag.i64_ {
         return scalarI64(g, f, op_, tag == squid_direct_types::Tag.i64_, id);

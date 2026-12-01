@@ -131,7 +131,7 @@ fn isPureSelectOp(op_: Op) -> bool {
         bit_and, bit_or, bit_xor, shift_left, shift_right, shift_right_signed,
         neg, abs, ceil, floor, trunc, sqrt, min, max,
         convert_u32_f32, convert_f32_u32, convert_f32_i32, convert_i32_f32,
-        numeric_convert, bits, from_bits,
+        numeric_convert, bits, from_bits, trailing_zeros,
         bit_andnot, bit_not, not_ => { return true; },
         _ => { return false; },
     }

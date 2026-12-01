@@ -1,0 +1,2364 @@
+{
+  "baseline_revision": "4900a2d8af5fa0a0a1ffea9394ef10cb03b38008",
+  "protocol": "Rotating fresh-process samples of the original six inputs. Each paired comparison uses the same scanner source and host runner with different byte library implementations. Official runner repeats the six original variants and ten differential edge cases.",
+  "artifacts": {
+    "squidc_sha256": "90b9795a3db184987862e5f5c5ea17a7242a071c8a7f778c64791f7934e20282",
+    "wtime_aot_sha256": "753910c3b6ea5f90996de2e6f8511913fd303a480cd6aa786291eeb562f4ce72",
+    "scanner_sha256": "87762e8d783a824ad92191e646213cfd4bfa5b3105c4990c3c9ed0709f63bdea",
+    "paired_runner_sha256": "b850f3f593a96d81b219c2ee0e41d6396f972abea56618b39beebc96981baa43",
+    "baseline_wasm_sha256": "dbf9b3460cc6ea56ad4d28eace81c79090c78ed664242c6bb6ee7661724be1e0",
+    "baseline_native_sha256": "b333b1874b8c74eec93ae9d7f5f16274d11d86877f8ba046a4ab17009d39fbd9",
+    "candidate_wasm_sha256": "c6168375f0972e181de5bad8b08153402b018810aae327fd3b55e0482bf74fa9",
+    "candidate_native_sha256": "8b896ea50443ca690f240a53091e9424e76163b71fac04b4f36203b05bf46c8d"
+  },
+  "output_sha256": {
+    "source-sparse-1": "3f07f01b33f1ab2c923b13e942c2eda6e40e8e05f431e793394d611c1b46d7cc",
+    "source-sparse-4": "3f07f01b33f1ab2c923b13e942c2eda6e40e8e05f431e793394d611c1b46d7cc",
+    "source-dense-4": "b01317d0f6ffcfbaf06c9d5455e94f48774c968bc395e463c34a0fdec55a3b00",
+    "source-file-list-4": "3036f64a4c68fdea8386e16d586f8512637b83c413481b0f2b98fdf328b272d8",
+    "logs-sparse-4": "7d14aec82f1300fa33aeb943a51d1c833428321384efdffceef0da794cf9937d",
+    "logs-dense-4": "4ff52f6d5133060a3b77a973a16ef1c0fbf531fbc7e1d42d4df3a9b18e6ccd7e"
+  },
+  "paired": {
+    "cpus": [
+      3,
+      4,
+      6,
+      1
+    ],
+    "rounds": 13,
+    "rows": [
+      {
+        "case": {
+          "name": "source-sparse-1",
+          "root": "linux-6.12",
+          "needle": "NETDEV_TX_BUSY",
+          "threads": 1,
+          "mode": "count"
+        },
+        "samples": [
+          {
+            "reused": {
+              "wall_ms": 74.643802,
+              "cpu_ms": 73.982,
+              "rss_kib": 5704
+            },
+            "ctz": {
+              "wall_ms": 74.197864,
+              "cpu_ms": 73.757,
+              "rss_kib": 5584
+            },
+            "rust-direct": {
+              "wall_ms": 70.0428,
+              "cpu_ms": 69.657,
+              "rss_kib": 3416
+            },
+            "rg-mmap": {
+              "wall_ms": 101.444629,
+              "cpu_ms": 100.481,
+              "rss_kib": 9608
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 74.80161,
+              "cpu_ms": 74.474,
+              "rss_kib": 3672
+            },
+            "rg-mmap": {
+              "wall_ms": 101.767727,
+              "cpu_ms": 100.949,
+              "rss_kib": 9608
+            },
+            "rust-direct": {
+              "wall_ms": 69.732863,
+              "cpu_ms": 69.436,
+              "rss_kib": 3436
+            },
+            "ctz": {
+              "wall_ms": 72.498675,
+              "cpu_ms": 72.255,
+              "rss_kib": 5660
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 69.524314,
+              "cpu_ms": 69.27,
+              "rss_kib": 3520
+            },
+            "rg-mmap": {
+              "wall_ms": 101.633958,
+              "cpu_ms": 100.766,
+              "rss_kib": 9608
+            },
+            "reused": {
+              "wall_ms": 73.689957,
+              "cpu_ms": 73.393,
+              "rss_kib": 5548
+            },
+            "ctz": {
+              "wall_ms": 72.400405,
+              "cpu_ms": 72.082,
+              "rss_kib": 5596
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 70.705176,
+              "cpu_ms": 70.077,
+              "rss_kib": 3428
+            },
+            "ctz": {
+              "wall_ms": 75.376067,
+              "cpu_ms": 74.789,
+              "rss_kib": 5564
+            },
+            "reused": {
+              "wall_ms": 75.427216,
+              "cpu_ms": 75.141,
+              "rss_kib": 5660
+            },
+            "rg-mmap": {
+              "wall_ms": 102.555373,
+              "cpu_ms": 101.744,
+              "rss_kib": 9620
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 74.784931,
+              "cpu_ms": 74.33,
+              "rss_kib": 5560
+            },
+            "ctz": {
+              "wall_ms": 73.436159,
+              "cpu_ms": 73.147,
+              "rss_kib": 5588
+            },
+            "rust-direct": {
+              "wall_ms": 70.597187,
+              "cpu_ms": 70.286,
+              "rss_kib": 3584
+            },
+            "rg-mmap": {
+              "wall_ms": 103.086478,
+              "cpu_ms": 102.175,
+              "rss_kib": 9608
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 74.623081,
+              "cpu_ms": 74.308,
+              "rss_kib": 5548
+            },
+            "rg-mmap": {
+              "wall_ms": 102.320843,
+              "cpu_ms": 100.322,
+              "rss_kib": 9608
+            },
+            "rust-direct": {
+              "wall_ms": 69.897932,
+              "cpu_ms": 69.567,
+              "rss_kib": 3408
+            },
+            "ctz": {
+              "wall_ms": 72.600124,
+              "cpu_ms": 72.315,
+              "rss_kib": 5576
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 68.378211,
+              "cpu_ms": 68.099,
+              "rss_kib": 3440
+            },
+            "rg-mmap": {
+              "wall_ms": 101.490489,
+              "cpu_ms": 100.486,
+              "rss_kib": 9604
+            },
+            "reused": {
+              "wall_ms": 74.899319,
+              "cpu_ms": 74.585,
+              "rss_kib": 5660
+            },
+            "ctz": {
+              "wall_ms": 73.704837,
+              "cpu_ms": 73.422,
+              "rss_kib": 5588
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 69.854522,
+              "cpu_ms": 69.565,
+              "rss_kib": 3424
+            },
+            "ctz": {
+              "wall_ms": 73.453019,
+              "cpu_ms": 73.146,
+              "rss_kib": 5596
+            },
+            "reused": {
+              "wall_ms": 73.502348,
+              "cpu_ms": 73.262,
+              "rss_kib": 5636
+            },
+            "rg-mmap": {
+              "wall_ms": 101.655727,
+              "cpu_ms": 100.751,
+              "rss_kib": 9608
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 74.88661,
+              "cpu_ms": 74.546,
+              "rss_kib": 5636
+            },
+            "ctz": {
+              "wall_ms": 77.857331,
+              "cpu_ms": 77.592,
+              "rss_kib": 5588
+            },
+            "rust-direct": {
+              "wall_ms": 69.308656,
+              "cpu_ms": 69.069,
+              "rss_kib": 3448
+            },
+            "rg-mmap": {
+              "wall_ms": 101.130821,
+              "cpu_ms": 100.3,
+              "rss_kib": 9632
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 74.501842,
+              "cpu_ms": 74.163,
+              "rss_kib": 5660
+            },
+            "rg-mmap": {
+              "wall_ms": 100.385716,
+              "cpu_ms": 99.432,
+              "rss_kib": 9612
+            },
+            "rust-direct": {
+              "wall_ms": 70.892826,
+              "cpu_ms": 70.58,
+              "rss_kib": 3420
+            },
+            "ctz": {
+              "wall_ms": 73.188811,
+              "cpu_ms": 72.882,
+              "rss_kib": 5556
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 69.074207,
+              "cpu_ms": 68.776,
+              "rss_kib": 3420
+            },
+            "rg-mmap": {
+              "wall_ms": 102.191734,
+              "cpu_ms": 101.165,
+              "rss_kib": 9608
+            },
+            "reused": {
+              "wall_ms": 76.110151,
+              "cpu_ms": 75.66,
+              "rss_kib": 5556
+            },
+            "ctz": {
+              "wall_ms": 75.417786,
+              "cpu_ms": 75.008,
+              "rss_kib": 5656
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 71.65017,
+              "cpu_ms": 71.386,
+              "rss_kib": 3456
+            },
+            "ctz": {
+              "wall_ms": 73.32202,
+              "cpu_ms": 73.07,
+              "rss_kib": 3584
+            },
+            "reused": {
+              "wall_ms": 73.531208,
+              "cpu_ms": 73.265,
+              "rss_kib": 5660
+            },
+            "rg-mmap": {
+              "wall_ms": 100.956983,
+              "cpu_ms": 100.23,
+              "rss_kib": 9608
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 73.535158,
+              "cpu_ms": 73.185,
+              "rss_kib": 5552
+            },
+            "ctz": {
+              "wall_ms": 72.730063,
+              "cpu_ms": 72.492,
+              "rss_kib": 3672
+            },
+            "rust-direct": {
+              "wall_ms": 70.436938,
+              "cpu_ms": 70.196,
+              "rss_kib": 3396
+            },
+            "rg-mmap": {
+              "wall_ms": 100.570545,
+              "cpu_ms": 99.748,
+              "rss_kib": 9608
+            }
+          }
+        ]
+      },
+      {
+        "case": {
+          "name": "source-sparse-4",
+          "root": "linux-6.12",
+          "needle": "NETDEV_TX_BUSY",
+          "threads": 4,
+          "mode": "count"
+        },
+        "samples": [
+          {
+            "reused": {
+              "wall_ms": 38.953871,
+              "cpu_ms": 76.54,
+              "rss_kib": 8240
+            },
+            "ctz": {
+              "wall_ms": 37.892246,
+              "cpu_ms": 76.31,
+              "rss_kib": 6252
+            },
+            "rust-direct": {
+              "wall_ms": 37.798238,
+              "cpu_ms": 71.97,
+              "rss_kib": 4700
+            },
+            "rg-mmap": {
+              "wall_ms": 71.472372,
+              "cpu_ms": 125.391,
+              "rss_kib": 32928
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 39.991894,
+              "cpu_ms": 77.552,
+              "rss_kib": 6260
+            },
+            "rg-mmap": {
+              "wall_ms": 67.446468,
+              "cpu_ms": 125.244,
+              "rss_kib": 32360
+            },
+            "rust-direct": {
+              "wall_ms": 36.679164,
+              "cpu_ms": 72.279,
+              "rss_kib": 4560
+            },
+            "ctz": {
+              "wall_ms": 37.034952,
+              "cpu_ms": 76.089,
+              "rss_kib": 6112
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 34.711477,
+              "cpu_ms": 71.591,
+              "rss_kib": 4600
+            },
+            "rg-mmap": {
+              "wall_ms": 66.040897,
+              "cpu_ms": 125.062,
+              "rss_kib": 32376
+            },
+            "reused": {
+              "wall_ms": 37.706818,
+              "cpu_ms": 75.497,
+              "rss_kib": 6252
+            },
+            "ctz": {
+              "wall_ms": 39.528167,
+              "cpu_ms": 75.184,
+              "rss_kib": 6220
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 39.866054,
+              "cpu_ms": 76.103,
+              "rss_kib": 4600
+            },
+            "ctz": {
+              "wall_ms": 43.241012,
+              "cpu_ms": 79.238,
+              "rss_kib": 8220
+            },
+            "reused": {
+              "wall_ms": 58.175967,
+              "cpu_ms": 76.989,
+              "rss_kib": 6252
+            },
+            "rg-mmap": {
+              "wall_ms": 82.998507,
+              "cpu_ms": 122.152,
+              "rss_kib": 30180
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 41.498534,
+              "cpu_ms": 75.602,
+              "rss_kib": 6012
+            },
+            "ctz": {
+              "wall_ms": 40.342382,
+              "cpu_ms": 73.021,
+              "rss_kib": 6292
+            },
+            "rust-direct": {
+              "wall_ms": 36.807614,
+              "cpu_ms": 66.979,
+              "rss_kib": 4728
+            },
+            "rg-mmap": {
+              "wall_ms": 69.524544,
+              "cpu_ms": 122.47,
+              "rss_kib": 32280
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 39.760055,
+              "cpu_ms": 76.066,
+              "rss_kib": 6276
+            },
+            "rg-mmap": {
+              "wall_ms": 70.05712,
+              "cpu_ms": 125.072,
+              "rss_kib": 32228
+            },
+            "rust-direct": {
+              "wall_ms": 38.756631,
+              "cpu_ms": 71.435,
+              "rss_kib": 4596
+            },
+            "ctz": {
+              "wall_ms": 40.145072,
+              "cpu_ms": 73.421,
+              "rss_kib": 8016
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 42.394418,
+              "cpu_ms": 71.829,
+              "rss_kib": 4720
+            },
+            "rg-mmap": {
+              "wall_ms": 70.849286,
+              "cpu_ms": 126.395,
+              "rss_kib": 32252
+            },
+            "reused": {
+              "wall_ms": 42.517287,
+              "cpu_ms": 77.323,
+              "rss_kib": 8284
+            },
+            "ctz": {
+              "wall_ms": 40.58125,
+              "cpu_ms": 75.334,
+              "rss_kib": 8116
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 39.390508,
+              "cpu_ms": 71.53,
+              "rss_kib": 4700
+            },
+            "ctz": {
+              "wall_ms": 40.064493,
+              "cpu_ms": 76.118,
+              "rss_kib": 6296
+            },
+            "reused": {
+              "wall_ms": 38.200124,
+              "cpu_ms": 75.694,
+              "rss_kib": 6360
+            },
+            "rg-mmap": {
+              "wall_ms": 68.76392,
+              "cpu_ms": 127.398,
+              "rss_kib": 32176
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 37.804787,
+              "cpu_ms": 76.894,
+              "rss_kib": 6276
+            },
+            "ctz": {
+              "wall_ms": 43.123634,
+              "cpu_ms": 74.293,
+              "rss_kib": 6144
+            },
+            "rust-direct": {
+              "wall_ms": 35.433443,
+              "cpu_ms": 69.33,
+              "rss_kib": 4864
+            },
+            "rg-mmap": {
+              "wall_ms": 82.626661,
+              "cpu_ms": 122.047,
+              "rss_kib": 32376
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 38.126765,
+              "cpu_ms": 76.604,
+              "rss_kib": 6144
+            },
+            "rg-mmap": {
+              "wall_ms": 73.16637,
+              "cpu_ms": 123.956,
+              "rss_kib": 32252
+            },
+            "rust-direct": {
+              "wall_ms": 40.104762,
+              "cpu_ms": 72.14,
+              "rss_kib": 4708
+            },
+            "ctz": {
+              "wall_ms": 38.120756,
+              "cpu_ms": 74.641,
+              "rss_kib": 6396
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 38.754742,
+              "cpu_ms": 68.59,
+              "rss_kib": 4852
+            },
+            "rg-mmap": {
+              "wall_ms": 73.465849,
+              "cpu_ms": 124.952,
+              "rss_kib": 32236
+            },
+            "reused": {
+              "wall_ms": 42.308578,
+              "cpu_ms": 77.48,
+              "rss_kib": 6184
+            },
+            "ctz": {
+              "wall_ms": 46.217433,
+              "cpu_ms": 76.395,
+              "rss_kib": 6336
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 66.662113,
+              "cpu_ms": 75.409,
+              "rss_kib": 4972
+            },
+            "ctz": {
+              "wall_ms": 62.100952,
+              "cpu_ms": 76.69,
+              "rss_kib": 8352
+            },
+            "reused": {
+              "wall_ms": 58.168047,
+              "cpu_ms": 77.908,
+              "rss_kib": 6276
+            },
+            "rg-mmap": {
+              "wall_ms": 85.235974,
+              "cpu_ms": 116.322,
+              "rss_kib": 30668
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 40.153872,
+              "cpu_ms": 75.864,
+              "rss_kib": 6200
+            },
+            "ctz": {
+              "wall_ms": 53.798446,
+              "cpu_ms": 73.927,
+              "rss_kib": 6272
+            },
+            "rust-direct": {
+              "wall_ms": 41.391585,
+              "cpu_ms": 72.327,
+              "rss_kib": 4584
+            },
+            "rg-mmap": {
+              "wall_ms": 93.980328,
+              "cpu_ms": 124.962,
+              "rss_kib": 30324
+            }
+          }
+        ]
+      },
+      {
+        "case": {
+          "name": "source-dense-4",
+          "root": "linux-6.12",
+          "needle": "return",
+          "threads": 4,
+          "mode": "count"
+        },
+        "samples": [
+          {
+            "reused": {
+              "wall_ms": 67.01012,
+              "cpu_ms": 99.726,
+              "rss_kib": 6360
+            },
+            "ctz": {
+              "wall_ms": 70.438519,
+              "cpu_ms": 96.479,
+              "rss_kib": 6132
+            },
+            "rust-direct": {
+              "wall_ms": 65.109362,
+              "cpu_ms": 85.176,
+              "rss_kib": 4800
+            },
+            "rg-mmap": {
+              "wall_ms": 140.183501,
+              "cpu_ms": 173.282,
+              "rss_kib": 28264
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 67.241579,
+              "cpu_ms": 98.747,
+              "rss_kib": 6404
+            },
+            "rg-mmap": {
+              "wall_ms": 138.84575,
+              "cpu_ms": 176.464,
+              "rss_kib": 30244
+            },
+            "rust-direct": {
+              "wall_ms": 53.218488,
+              "cpu_ms": 88.96,
+              "rss_kib": 4600
+            },
+            "ctz": {
+              "wall_ms": 78.208368,
+              "cpu_ms": 99.521,
+              "rss_kib": 6384
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 70.641047,
+              "cpu_ms": 82.884,
+              "rss_kib": 4976
+            },
+            "rg-mmap": {
+              "wall_ms": 137.236351,
+              "cpu_ms": 185.505,
+              "rss_kib": 30316
+            },
+            "reused": {
+              "wall_ms": 72.156937,
+              "cpu_ms": 104.119,
+              "rss_kib": 8176
+            },
+            "ctz": {
+              "wall_ms": 61.031679,
+              "cpu_ms": 97.567,
+              "rss_kib": 6152
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 67.201469,
+              "cpu_ms": 93.046,
+              "rss_kib": 4848
+            },
+            "ctz": {
+              "wall_ms": 75.406207,
+              "cpu_ms": 94.161,
+              "rss_kib": 6424
+            },
+            "reused": {
+              "wall_ms": 71.70455,
+              "cpu_ms": 96.818,
+              "rss_kib": 6276
+            },
+            "rg-mmap": {
+              "wall_ms": 151.608878,
+              "cpu_ms": 166.11,
+              "rss_kib": 30344
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 76.535389,
+              "cpu_ms": 97.129,
+              "rss_kib": 6340
+            },
+            "ctz": {
+              "wall_ms": 72.318236,
+              "cpu_ms": 94.146,
+              "rss_kib": 6268
+            },
+            "rust-direct": {
+              "wall_ms": 61.523156,
+              "cpu_ms": 84.262,
+              "rss_kib": 4728
+            },
+            "rg-mmap": {
+              "wall_ms": 148.004831,
+              "cpu_ms": 173.692,
+              "rss_kib": 30256
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 80.184867,
+              "cpu_ms": 98.507,
+              "rss_kib": 6468
+            },
+            "rg-mmap": {
+              "wall_ms": 139.314427,
+              "cpu_ms": 174.64,
+              "rss_kib": 30320
+            },
+            "rust-direct": {
+              "wall_ms": 66.198146,
+              "cpu_ms": 83.645,
+              "rss_kib": 4688
+            },
+            "ctz": {
+              "wall_ms": 61.540706,
+              "cpu_ms": 92.851,
+              "rss_kib": 6288
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 65.020233,
+              "cpu_ms": 88.177,
+              "rss_kib": 4828
+            },
+            "rg-mmap": {
+              "wall_ms": 145.818466,
+              "cpu_ms": 182.888,
+              "rss_kib": 28184
+            },
+            "reused": {
+              "wall_ms": 65.62572,
+              "cpu_ms": 100.839,
+              "rss_kib": 6340
+            },
+            "ctz": {
+              "wall_ms": 62.712928,
+              "cpu_ms": 107.597,
+              "rss_kib": 6272
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 57.73607,
+              "cpu_ms": 90.858,
+              "rss_kib": 4836
+            },
+            "ctz": {
+              "wall_ms": 82.766349,
+              "cpu_ms": 93.603,
+              "rss_kib": 6424
+            },
+            "reused": {
+              "wall_ms": 70.658817,
+              "cpu_ms": 95.984,
+              "rss_kib": 6532
+            },
+            "rg-mmap": {
+              "wall_ms": 132.764299,
+              "cpu_ms": 171.332,
+              "rss_kib": 28188
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 65.440771,
+              "cpu_ms": 96.009,
+              "rss_kib": 6388
+            },
+            "ctz": {
+              "wall_ms": 61.400026,
+              "cpu_ms": 94.048,
+              "rss_kib": 6552
+            },
+            "rust-direct": {
+              "wall_ms": 59.34501,
+              "cpu_ms": 85.944,
+              "rss_kib": 4864
+            },
+            "rg-mmap": {
+              "wall_ms": 140.964036,
+              "cpu_ms": 191.889,
+              "rss_kib": 30336
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 61.827224,
+              "cpu_ms": 99.571,
+              "rss_kib": 6360
+            },
+            "rg-mmap": {
+              "wall_ms": 128.355178,
+              "cpu_ms": 175.682,
+              "rss_kib": 28484
+            },
+            "rust-direct": {
+              "wall_ms": 54.856889,
+              "cpu_ms": 86.464,
+              "rss_kib": 4728
+            },
+            "ctz": {
+              "wall_ms": 73.692238,
+              "cpu_ms": 95.536,
+              "rss_kib": 6288
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 61.224798,
+              "cpu_ms": 88.019,
+              "rss_kib": 4724
+            },
+            "rg-mmap": {
+              "wall_ms": 133.083337,
+              "cpu_ms": 171.336,
+              "rss_kib": 30364
+            },
+            "reused": {
+              "wall_ms": 60.8981,
+              "cpu_ms": 96.709,
+              "rss_kib": 8328
+            },
+            "ctz": {
+              "wall_ms": 59.923766,
+              "cpu_ms": 94.725,
+              "rss_kib": 6168
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 53.03405,
+              "cpu_ms": 85.878,
+              "rss_kib": 4992
+            },
+            "ctz": {
+              "wall_ms": 70.939605,
+              "cpu_ms": 96.63,
+              "rss_kib": 6424
+            },
+            "reused": {
+              "wall_ms": 64.875185,
+              "cpu_ms": 99.803,
+              "rss_kib": 6020
+            },
+            "rg-mmap": {
+              "wall_ms": 145.541097,
+              "cpu_ms": 177.207,
+              "rss_kib": 30260
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 77.645213,
+              "cpu_ms": 104.846,
+              "rss_kib": 6376
+            },
+            "ctz": {
+              "wall_ms": 75.06127,
+              "cpu_ms": 100.748,
+              "rss_kib": 6248
+            },
+            "rust-direct": {
+              "wall_ms": 74.591622,
+              "cpu_ms": 93.258,
+              "rss_kib": 4708
+            },
+            "rg-mmap": {
+              "wall_ms": 144.553394,
+              "cpu_ms": 180.483,
+              "rss_kib": 30188
+            }
+          }
+        ]
+      },
+      {
+        "case": {
+          "name": "source-file-list-4",
+          "root": "linux-6.12",
+          "needle": "return",
+          "threads": 4,
+          "mode": "files"
+        },
+        "samples": [
+          {
+            "reused": {
+              "wall_ms": 50.495346,
+              "cpu_ms": 71.022,
+              "rss_kib": 6248
+            },
+            "ctz": {
+              "wall_ms": 51.995397,
+              "cpu_ms": 72.294,
+              "rss_kib": 6280
+            },
+            "rust-direct": {
+              "wall_ms": 62.573099,
+              "cpu_ms": 70.097,
+              "rss_kib": 4928
+            },
+            "rg-mmap": {
+              "wall_ms": 124.123225,
+              "cpu_ms": 141.88,
+              "rss_kib": 28228
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 58.009968,
+              "cpu_ms": 71.684,
+              "rss_kib": 6404
+            },
+            "rg-mmap": {
+              "wall_ms": 119.600453,
+              "cpu_ms": 147.507,
+              "rss_kib": 30352
+            },
+            "rust-direct": {
+              "wall_ms": 51.848468,
+              "cpu_ms": 70.33,
+              "rss_kib": 4992
+            },
+            "ctz": {
+              "wall_ms": 50.580296,
+              "cpu_ms": 71.853,
+              "rss_kib": 6096
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 53.924405,
+              "cpu_ms": 72.942,
+              "rss_kib": 4860
+            },
+            "rg-mmap": {
+              "wall_ms": 114.552186,
+              "cpu_ms": 151.216,
+              "rss_kib": 28184
+            },
+            "reused": {
+              "wall_ms": 45.999406,
+              "cpu_ms": 75.553,
+              "rss_kib": 6344
+            },
+            "ctz": {
+              "wall_ms": 52.159846,
+              "cpu_ms": 73.512,
+              "rss_kib": 8364
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 53.302099,
+              "cpu_ms": 74.162,
+              "rss_kib": 4836
+            },
+            "ctz": {
+              "wall_ms": 50.01106,
+              "cpu_ms": 72.368,
+              "rss_kib": 6272
+            },
+            "reused": {
+              "wall_ms": 59.683758,
+              "cpu_ms": 72.549,
+              "rss_kib": 6532
+            },
+            "rg-mmap": {
+              "wall_ms": 119.915462,
+              "cpu_ms": 151.643,
+              "rss_kib": 30576
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 49.399154,
+              "cpu_ms": 73.623,
+              "rss_kib": 6276
+            },
+            "ctz": {
+              "wall_ms": 49.799701,
+              "cpu_ms": 72.246,
+              "rss_kib": 8592
+            },
+            "rust-direct": {
+              "wall_ms": 59.755077,
+              "cpu_ms": 70.592,
+              "rss_kib": 4836
+            },
+            "rg-mmap": {
+              "wall_ms": 129.487031,
+              "cpu_ms": 147.226,
+              "rss_kib": 30892
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 65.287401,
+              "cpu_ms": 74.721,
+              "rss_kib": 6340
+            },
+            "rg-mmap": {
+              "wall_ms": 121.281903,
+              "cpu_ms": 151.24,
+              "rss_kib": 30348
+            },
+            "rust-direct": {
+              "wall_ms": 50.246628,
+              "cpu_ms": 71.11,
+              "rss_kib": 4852
+            },
+            "ctz": {
+              "wall_ms": 53.433057,
+              "cpu_ms": 73.374,
+              "rss_kib": 6276
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 49.245694,
+              "cpu_ms": 72.732,
+              "rss_kib": 4736
+            },
+            "rg-mmap": {
+              "wall_ms": 127.698922,
+              "cpu_ms": 146.3,
+              "rss_kib": 28212
+            },
+            "reused": {
+              "wall_ms": 56.135031,
+              "cpu_ms": 74.664,
+              "rss_kib": 6396
+            },
+            "ctz": {
+              "wall_ms": 54.69224,
+              "cpu_ms": 72.917,
+              "rss_kib": 8336
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 46.198914,
+              "cpu_ms": 71.055,
+              "rss_kib": 4736
+            },
+            "ctz": {
+              "wall_ms": 50.341797,
+              "cpu_ms": 73.034,
+              "rss_kib": 6140
+            },
+            "reused": {
+              "wall_ms": 60.115935,
+              "cpu_ms": 72.666,
+              "rss_kib": 6360
+            },
+            "rg-mmap": {
+              "wall_ms": 109.772107,
+              "cpu_ms": 148.692,
+              "rss_kib": 30468
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 49.97711,
+              "cpu_ms": 74.128,
+              "rss_kib": 6140
+            },
+            "ctz": {
+              "wall_ms": 64.864755,
+              "cpu_ms": 79.035,
+              "rss_kib": 6420
+            },
+            "rust-direct": {
+              "wall_ms": 43.369982,
+              "cpu_ms": 76.307,
+              "rss_kib": 4708
+            },
+            "rg-mmap": {
+              "wall_ms": 114.05458,
+              "cpu_ms": 151.901,
+              "rss_kib": 30320
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 54.801219,
+              "cpu_ms": 73.664,
+              "rss_kib": 6404
+            },
+            "rg-mmap": {
+              "wall_ms": 128.238969,
+              "cpu_ms": 147.281,
+              "rss_kib": 32448
+            },
+            "rust-direct": {
+              "wall_ms": 51.232542,
+              "cpu_ms": 73.353,
+              "rss_kib": 4800
+            },
+            "ctz": {
+              "wall_ms": 47.453496,
+              "cpu_ms": 72.434,
+              "rss_kib": 6296
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 51.134622,
+              "cpu_ms": 70.779,
+              "rss_kib": 4704
+            },
+            "rg-mmap": {
+              "wall_ms": 119.146926,
+              "cpu_ms": 148.125,
+              "rss_kib": 30488
+            },
+            "reused": {
+              "wall_ms": 55.077307,
+              "cpu_ms": 70.954,
+              "rss_kib": 6404
+            },
+            "ctz": {
+              "wall_ms": 54.202443,
+              "cpu_ms": 70.026,
+              "rss_kib": 8324
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 45.780027,
+              "cpu_ms": 71.502,
+              "rss_kib": 4736
+            },
+            "ctz": {
+              "wall_ms": 51.53118,
+              "cpu_ms": 72.209,
+              "rss_kib": 6284
+            },
+            "reused": {
+              "wall_ms": 56.293979,
+              "cpu_ms": 72.973,
+              "rss_kib": 6256
+            },
+            "rg-mmap": {
+              "wall_ms": 117.286809,
+              "cpu_ms": 152.254,
+              "rss_kib": 30244
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 48.44201,
+              "cpu_ms": 74.192,
+              "rss_kib": 6388
+            },
+            "ctz": {
+              "wall_ms": 58.235827,
+              "cpu_ms": 74.169,
+              "rss_kib": 6488
+            },
+            "rust-direct": {
+              "wall_ms": 50.920024,
+              "cpu_ms": 71.188,
+              "rss_kib": 4724
+            },
+            "rg-mmap": {
+              "wall_ms": 119.143838,
+              "cpu_ms": 150.921,
+              "rss_kib": 31540
+            }
+          }
+        ]
+      },
+      {
+        "case": {
+          "name": "logs-sparse-4",
+          "root": "events",
+          "needle": "retry exhausted",
+          "threads": 4,
+          "mode": "count"
+        },
+        "samples": [
+          {
+            "reused": {
+              "wall_ms": 17.865355,
+              "cpu_ms": 16.512,
+              "rss_kib": 4228
+            },
+            "ctz": {
+              "wall_ms": 16.419295,
+              "cpu_ms": 16.376,
+              "rss_kib": 4228
+            },
+            "rust-direct": {
+              "wall_ms": 15.53908,
+              "cpu_ms": 14.536,
+              "rss_kib": 4192
+            },
+            "rg-mmap": {
+              "wall_ms": 16.188187,
+              "cpu_ms": 14.327,
+              "rss_kib": 52768
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 25.439277,
+              "cpu_ms": 19.947,
+              "rss_kib": 4312
+            },
+            "rg-mmap": {
+              "wall_ms": 14.633937,
+              "cpu_ms": 13.416,
+              "rss_kib": 51136
+            },
+            "rust-direct": {
+              "wall_ms": 18.550822,
+              "cpu_ms": 15.128,
+              "rss_kib": 4352
+            },
+            "ctz": {
+              "wall_ms": 19.566815,
+              "cpu_ms": 16.973,
+              "rss_kib": 4376
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 18.410752,
+              "cpu_ms": 19.637,
+              "rss_kib": 4204
+            },
+            "rg-mmap": {
+              "wall_ms": 12.631999,
+              "cpu_ms": 13.289,
+              "rss_kib": 52972
+            },
+            "reused": {
+              "wall_ms": 18.405552,
+              "cpu_ms": 16.843,
+              "rss_kib": 4228
+            },
+            "ctz": {
+              "wall_ms": 14.755086,
+              "cpu_ms": 16.732,
+              "rss_kib": 4228
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 14.776285,
+              "cpu_ms": 14.585,
+              "rss_kib": 4208
+            },
+            "ctz": {
+              "wall_ms": 17.274119,
+              "cpu_ms": 16.741,
+              "rss_kib": 4200
+            },
+            "reused": {
+              "wall_ms": 15.152463,
+              "cpu_ms": 16.829,
+              "rss_kib": 6240
+            },
+            "rg-mmap": {
+              "wall_ms": 13.873131,
+              "cpu_ms": 12.856,
+              "rss_kib": 48408
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 19.561925,
+              "cpu_ms": 17.318,
+              "rss_kib": 4208
+            },
+            "ctz": {
+              "wall_ms": 15.52535,
+              "cpu_ms": 17.325,
+              "rss_kib": 4248
+            },
+            "rust-direct": {
+              "wall_ms": 15.54685,
+              "cpu_ms": 17.011,
+              "rss_kib": 4196
+            },
+            "rg-mmap": {
+              "wall_ms": 13.797851,
+              "cpu_ms": 14.372,
+              "rss_kib": 45868
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 16.801392,
+              "cpu_ms": 18.503,
+              "rss_kib": 4228
+            },
+            "rg-mmap": {
+              "wall_ms": 13.519723,
+              "cpu_ms": 14.436,
+              "rss_kib": 47668
+            },
+            "rust-direct": {
+              "wall_ms": 15.216282,
+              "cpu_ms": 16.582,
+              "rss_kib": 4352
+            },
+            "ctz": {
+              "wall_ms": 16.779983,
+              "cpu_ms": 17.353,
+              "rss_kib": 4232
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 14.233109,
+              "cpu_ms": 16.004,
+              "rss_kib": 4288
+            },
+            "rg-mmap": {
+              "wall_ms": 13.217515,
+              "cpu_ms": 13.432,
+              "rss_kib": 51568
+            },
+            "reused": {
+              "wall_ms": 16.378145,
+              "cpu_ms": 17.372,
+              "rss_kib": 4228
+            },
+            "ctz": {
+              "wall_ms": 16.804392,
+              "cpu_ms": 18.571,
+              "rss_kib": 4376
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 21.730511,
+              "cpu_ms": 21.143,
+              "rss_kib": 4208
+            },
+            "ctz": {
+              "wall_ms": 22.708885,
+              "cpu_ms": 18.398,
+              "rss_kib": 4340
+            },
+            "reused": {
+              "wall_ms": 19.886402,
+              "cpu_ms": 18.577,
+              "rss_kib": 4208
+            },
+            "rg-mmap": {
+              "wall_ms": 14.968614,
+              "cpu_ms": 14.128,
+              "rss_kib": 50888
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 21.739711,
+              "cpu_ms": 18.819,
+              "rss_kib": 4292
+            },
+            "ctz": {
+              "wall_ms": 19.727594,
+              "cpu_ms": 18.456,
+              "rss_kib": 6344
+            },
+            "rust-direct": {
+              "wall_ms": 15.51443,
+              "cpu_ms": 16.465,
+              "rss_kib": 4220
+            },
+            "rg-mmap": {
+              "wall_ms": 14.831105,
+              "cpu_ms": 13.938,
+              "rss_kib": 47400
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 19.591555,
+              "cpu_ms": 17.776,
+              "rss_kib": 4292
+            },
+            "rg-mmap": {
+              "wall_ms": 12.40609,
+              "cpu_ms": 13.47,
+              "rss_kib": 47648
+            },
+            "rust-direct": {
+              "wall_ms": 15.62496,
+              "cpu_ms": 15.765,
+              "rss_kib": 4196
+            },
+            "ctz": {
+              "wall_ms": 15.717899,
+              "cpu_ms": 16.834,
+              "rss_kib": 4224
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 17.10859,
+              "cpu_ms": 15.191,
+              "rss_kib": 4176
+            },
+            "rg-mmap": {
+              "wall_ms": 12.868788,
+              "cpu_ms": 13.846,
+              "rss_kib": 47388
+            },
+            "reused": {
+              "wall_ms": 16.228946,
+              "cpu_ms": 17.124,
+              "rss_kib": 4356
+            },
+            "ctz": {
+              "wall_ms": 15.002694,
+              "cpu_ms": 18.142,
+              "rss_kib": 4220
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 16.651183,
+              "cpu_ms": 15.774,
+              "rss_kib": 4352
+            },
+            "ctz": {
+              "wall_ms": 13.835092,
+              "cpu_ms": 17.383,
+              "rss_kib": 4252
+            },
+            "reused": {
+              "wall_ms": 15.117523,
+              "cpu_ms": 16.743,
+              "rss_kib": 4212
+            },
+            "rg-mmap": {
+              "wall_ms": 16.374185,
+              "cpu_ms": 15.412,
+              "rss_kib": 50976
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 16.261246,
+              "cpu_ms": 17.827,
+              "rss_kib": 4208
+            },
+            "ctz": {
+              "wall_ms": 14.791076,
+              "cpu_ms": 17.366,
+              "rss_kib": 4312
+            },
+            "rust-direct": {
+              "wall_ms": 13.535043,
+              "cpu_ms": 15.537,
+              "rss_kib": 4288
+            },
+            "rg-mmap": {
+              "wall_ms": 13.398934,
+              "cpu_ms": 13.874,
+              "rss_kib": 47460
+            }
+          }
+        ]
+      },
+      {
+        "case": {
+          "name": "logs-dense-4",
+          "root": "events",
+          "needle": "\"level\":\"info\"",
+          "threads": 4,
+          "mode": "count"
+        },
+        "samples": [
+          {
+            "reused": {
+              "wall_ms": 26.530091,
+              "cpu_ms": 29.421,
+              "rss_kib": 4356
+            },
+            "ctz": {
+              "wall_ms": 23.233981,
+              "cpu_ms": 24.217,
+              "rss_kib": 4244
+            },
+            "rust-direct": {
+              "wall_ms": 21.537302,
+              "cpu_ms": 22.051,
+              "rss_kib": 4204
+            },
+            "rg-mmap": {
+              "wall_ms": 32.79671,
+              "cpu_ms": 32.786,
+              "rss_kib": 54800
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 28.322719,
+              "cpu_ms": 30.281,
+              "rss_kib": 4220
+            },
+            "rg-mmap": {
+              "wall_ms": 33.967712,
+              "cpu_ms": 33.596,
+              "rss_kib": 47820
+            },
+            "rust-direct": {
+              "wall_ms": 30.251387,
+              "cpu_ms": 28.651,
+              "rss_kib": 4288
+            },
+            "ctz": {
+              "wall_ms": 28.443388,
+              "cpu_ms": 28.074,
+              "rss_kib": 4200
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 18.042324,
+              "cpu_ms": 23.391,
+              "rss_kib": 4208
+            },
+            "rg-mmap": {
+              "wall_ms": 30.731693,
+              "cpu_ms": 34.568,
+              "rss_kib": 50944
+            },
+            "reused": {
+              "wall_ms": 29.66577,
+              "cpu_ms": 29.437,
+              "rss_kib": 4292
+            },
+            "ctz": {
+              "wall_ms": 22.357587,
+              "cpu_ms": 24.653,
+              "rss_kib": 4312
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 19.232847,
+              "cpu_ms": 21.927,
+              "rss_kib": 4204
+            },
+            "ctz": {
+              "wall_ms": 23.971106,
+              "cpu_ms": 23.997,
+              "rss_kib": 4232
+            },
+            "reused": {
+              "wall_ms": 32.282623,
+              "cpu_ms": 38.183,
+              "rss_kib": 4228
+            },
+            "rg-mmap": {
+              "wall_ms": 33.114508,
+              "cpu_ms": 32.185,
+              "rss_kib": 51860
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 25.141669,
+              "cpu_ms": 29.902,
+              "rss_kib": 4228
+            },
+            "ctz": {
+              "wall_ms": 24.045426,
+              "cpu_ms": 24.928,
+              "rss_kib": 4228
+            },
+            "rust-direct": {
+              "wall_ms": 20.21345,
+              "cpu_ms": 24.501,
+              "rss_kib": 4212
+            },
+            "rg-mmap": {
+              "wall_ms": 33.339847,
+              "cpu_ms": 32.099,
+              "rss_kib": 53392
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 29.962738,
+              "cpu_ms": 29.529,
+              "rss_kib": 4356
+            },
+            "rg-mmap": {
+              "wall_ms": 29.53551,
+              "cpu_ms": 31.459,
+              "rss_kib": 48376
+            },
+            "rust-direct": {
+              "wall_ms": 22.030659,
+              "cpu_ms": 21.76,
+              "rss_kib": 4176
+            },
+            "ctz": {
+              "wall_ms": 21.651371,
+              "cpu_ms": 24.803,
+              "rss_kib": 4224
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 21.83942,
+              "cpu_ms": 22.955,
+              "rss_kib": 4192
+            },
+            "rg-mmap": {
+              "wall_ms": 28.613477,
+              "cpu_ms": 31.591,
+              "rss_kib": 52096
+            },
+            "reused": {
+              "wall_ms": 22.455086,
+              "cpu_ms": 27.929,
+              "rss_kib": 4292
+            },
+            "ctz": {
+              "wall_ms": 23.205141,
+              "cpu_ms": 22.897,
+              "rss_kib": 4240
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 18.547452,
+              "cpu_ms": 20.736,
+              "rss_kib": 4216
+            },
+            "ctz": {
+              "wall_ms": 28.227109,
+              "cpu_ms": 23.364,
+              "rss_kib": 4220
+            },
+            "reused": {
+              "wall_ms": 27.922481,
+              "cpu_ms": 27.766,
+              "rss_kib": 4328
+            },
+            "rg-mmap": {
+              "wall_ms": 32.169514,
+              "cpu_ms": 30.903,
+              "rss_kib": 42316
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 29.69812,
+              "cpu_ms": 28.01,
+              "rss_kib": 4356
+            },
+            "ctz": {
+              "wall_ms": 24.216375,
+              "cpu_ms": 23.491,
+              "rss_kib": 4248
+            },
+            "rust-direct": {
+              "wall_ms": 21.739881,
+              "cpu_ms": 20.825,
+              "rss_kib": 4224
+            },
+            "rg-mmap": {
+              "wall_ms": 32.108905,
+              "cpu_ms": 31.244,
+              "rss_kib": 53440
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 29.052604,
+              "cpu_ms": 28.533,
+              "rss_kib": 4312
+            },
+            "rg-mmap": {
+              "wall_ms": 32.040184,
+              "cpu_ms": 31.201,
+              "rss_kib": 53564
+            },
+            "rust-direct": {
+              "wall_ms": 21.730551,
+              "cpu_ms": 21.546,
+              "rss_kib": 4192
+            },
+            "ctz": {
+              "wall_ms": 23.622009,
+              "cpu_ms": 23.446,
+              "rss_kib": 4248
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 22.572595,
+              "cpu_ms": 21.332,
+              "rss_kib": 4352
+            },
+            "rg-mmap": {
+              "wall_ms": 31.603578,
+              "cpu_ms": 30.596,
+              "rss_kib": 42840
+            },
+            "reused": {
+              "wall_ms": 29.453291,
+              "cpu_ms": 28.984,
+              "rss_kib": 4356
+            },
+            "ctz": {
+              "wall_ms": 25.818185,
+              "cpu_ms": 24.372,
+              "rss_kib": 4228
+            }
+          },
+          {
+            "rust-direct": {
+              "wall_ms": 22.086139,
+              "cpu_ms": 21.94,
+              "rss_kib": 4216
+            },
+            "ctz": {
+              "wall_ms": 22.602895,
+              "cpu_ms": 23.624,
+              "rss_kib": 4376
+            },
+            "reused": {
+              "wall_ms": 26.43963,
+              "cpu_ms": 28.99,
+              "rss_kib": 4200
+            },
+            "rg-mmap": {
+              "wall_ms": 30.528935,
+              "cpu_ms": 31.814,
+              "rss_kib": 47320
+            }
+          },
+          {
+            "reused": {
+              "wall_ms": 27.397915,
+              "cpu_ms": 30.362,
+              "rss_kib": 4248
+            },
+            "ctz": {
+              "wall_ms": 25.744015,
+              "cpu_ms": 25.186,
+              "rss_kib": 4180
+            },
+            "rust-direct": {
+              "wall_ms": 20.498739,
+              "cpu_ms": 22.532,
+              "rss_kib": 4352
+            },
+            "rg-mmap": {
+              "wall_ms": 30.106757,
+              "cpu_ms": 32.43,
+              "rss_kib": 46604
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "source_probes": {
+    "spans-probe": {
+      "cpus": [
+        3,
+        4,
+        6,
+        1
+      ],
+      "rounds": 13,
+      "cpu_ms": {
+        "source-dense-4": {
+          "reused": 97.423,
+          "spans": 98.868,
+          "short": 97.944,
+          "short-line32": 97.969,
+          "rust-direct": 85.593,
+          "rg-mmap": 179.041
+        },
+        "logs-sparse-4": {
+          "reused": 17.309,
+          "spans": 17.775,
+          "short": 17.588,
+          "short-line32": 17.518,
+          "rust-direct": 15.287,
+          "rg-mmap": 13.385
+        },
+        "logs-dense-4": {
+          "reused": 30.325,
+          "spans": 34.256,
+          "short": 29.827,
+          "short-line32": 30.457,
+          "rust-direct": 23.457,
+          "rg-mmap": 32.436
+        }
+      }
+    },
+    "fused-probe": {
+      "cpus": [
+        3,
+        4,
+        6,
+        1
+      ],
+      "rounds": 13,
+      "cpu_ms": {
+        "source-dense-4": {
+          "reused": 98.419,
+          "fused": 104.723,
+          "rust-direct": 87.899,
+          "rg-mmap": 178.438
+        },
+        "logs-sparse-4": {
+          "reused": 17.057,
+          "fused": 20.46,
+          "rust-direct": 15.51,
+          "rg-mmap": 13.728
+        },
+        "logs-dense-4": {
+          "reused": 29.769,
+          "fused": 29.343,
+          "rust-direct": 22.361,
+          "rg-mmap": 31.743
+        }
+      }
+    }
+  },
+  "official": {
+    "ripgrep_revision": "669cb4c755db20b26c3af3d923c042ae224c7496",
+    "ripgrep_archive_sha256": "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0",
+    "kernel_archive_sha256": "b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb",
+    "cpus": [
+      3,
+      4,
+      6,
+      1
+    ],
+    "block_bytes": 262144,
+    "corpora": {
+      "events": {
+        "files": 16,
+        "bytes": 105096204
+      },
+      "linux-6.12": {
+        "files": 9758,
+        "bytes": 221437920
+      }
+    },
+    "rust_version": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "artifacts": {
+      "rg": "a60f4ad2206cb0234c077d9789231fd8a0f9895ff2e2dbbb3d2c944dc14b2613",
+      "scan.wasm": "c6168375f0972e181de5bad8b08153402b018810aae327fd3b55e0482bf74fa9",
+      "scan.so": "8b896ea50443ca690f240a53091e9424e76163b71fac04b4f36203b05bf46c8d",
+      "measure_proc": "15cd77b8c8b5ec270b874679456838fdd0943857e7d977faf1167ac1f80ccafb",
+      "cargo/release/squid-literal-search": "a87814c16b2766931fbe473168a9001ae01ebb0544c76f5758dfc7a65c3b8024"
+    },
+    "rounds": 9,
+    "differential_edge_cases": 10,
+    "cases": {
+      "source-sparse-1": {
+        "files": 244,
+        "matches": 360,
+        "medians": {
+          "rg-mmap": {
+            "wall_ms": 105.556901,
+            "cpu_ms": 104.58,
+            "rss_kib": 9608
+          },
+          "rg-buffered": {
+            "wall_ms": 81.741957,
+            "cpu_ms": 81.336,
+            "rss_kib": 7920
+          },
+          "rust": {
+            "wall_ms": 94.007372,
+            "cpu_ms": 93.227,
+            "rss_kib": 4800
+          },
+          "rust-direct": {
+            "wall_ms": 73.414269,
+            "cpu_ms": 73.018,
+            "rss_kib": 3432
+          },
+          "squid-copy": {
+            "wall_ms": 106.687474,
+            "cpu_ms": 105.899,
+            "rss_kib": 7684
+          },
+          "squid-direct": {
+            "wall_ms": 79.186423,
+            "cpu_ms": 78.741,
+            "rss_kib": 5960
+          }
+        }
+      },
+      "source-sparse-4": {
+        "files": 244,
+        "matches": 360,
+        "medians": {
+          "rg-mmap": {
+            "wall_ms": 67.382456,
+            "cpu_ms": 131.699,
+            "rss_kib": 32312
+          },
+          "rg-buffered": {
+            "wall_ms": 41.226547,
+            "cpu_ms": 85.787,
+            "rss_kib": 30480
+          },
+          "rust": {
+            "wall_ms": 59.428025,
+            "cpu_ms": 118.817,
+            "rss_kib": 5480
+          },
+          "rust-direct": {
+            "wall_ms": 37.015763,
+            "cpu_ms": 75.503,
+            "rss_kib": 4716
+          },
+          "squid-copy": {
+            "wall_ms": 69.283845,
+            "cpu_ms": 129.656,
+            "rss_kib": 8780
+          },
+          "squid-direct": {
+            "wall_ms": 40.171703,
+            "cpu_ms": 82.784,
+            "rss_kib": 6716
+          }
+        }
+      },
+      "source-dense-4": {
+        "files": 7455,
+        "matches": 310128,
+        "medians": {
+          "rg-mmap": {
+            "wall_ms": 103.528974,
+            "cpu_ms": 202.503,
+            "rss_kib": 32340
+          },
+          "rg-buffered": {
+            "wall_ms": 74.469583,
+            "cpu_ms": 159.426,
+            "rss_kib": 30480
+          },
+          "rust": {
+            "wall_ms": 63.281401,
+            "cpu_ms": 125.639,
+            "rss_kib": 5696
+          },
+          "rust-direct": {
+            "wall_ms": 40.212883,
+            "cpu_ms": 86.49,
+            "rss_kib": 4716
+          },
+          "squid-copy": {
+            "wall_ms": 74.552513,
+            "cpu_ms": 147.167,
+            "rss_kib": 8684
+          },
+          "squid-direct": {
+            "wall_ms": 47.846336,
+            "cpu_ms": 98.262,
+            "rss_kib": 6772
+          }
+        }
+      },
+      "source-file-list-4": {
+        "files": 7455,
+        "matches": 7455,
+        "medians": {
+          "rg-mmap": {
+            "wall_ms": 82.710193,
+            "cpu_ms": 176.926,
+            "rss_kib": 32308
+          },
+          "rg-buffered": {
+            "wall_ms": 63.343231,
+            "cpu_ms": 134.495,
+            "rss_kib": 30484
+          },
+          "rust": {
+            "wall_ms": 53.482452,
+            "cpu_ms": 107.096,
+            "rss_kib": 5480
+          },
+          "rust-direct": {
+            "wall_ms": 35.179094,
+            "cpu_ms": 74.884,
+            "rss_kib": 4708
+          },
+          "squid-copy": {
+            "wall_ms": 64.734383,
+            "cpu_ms": 127.911,
+            "rss_kib": 8632
+          },
+          "squid-direct": {
+            "wall_ms": 40.948509,
+            "cpu_ms": 76.476,
+            "rss_kib": 6908
+          }
+        }
+      },
+      "logs-sparse-4": {
+        "files": 16,
+        "matches": 257,
+        "medians": {
+          "rg-mmap": {
+            "wall_ms": 6.843978,
+            "cpu_ms": 13.359,
+            "rss_kib": 51540
+          },
+          "rg-buffered": {
+            "wall_ms": 7.030237,
+            "cpu_ms": 15.401,
+            "rss_kib": 30488
+          },
+          "rust": {
+            "wall_ms": 5.975723,
+            "cpu_ms": 10.916,
+            "rss_kib": 26896
+          },
+          "rust-direct": {
+            "wall_ms": 5.838255,
+            "cpu_ms": 13.509,
+            "rss_kib": 4072
+          },
+          "squid-copy": {
+            "wall_ms": 8.15949,
+            "cpu_ms": 17.873,
+            "rss_kib": 32200
+          },
+          "squid-direct": {
+            "wall_ms": 7.195766,
+            "cpu_ms": 15.72,
+            "rss_kib": 4456
+          }
+        }
+      },
+      "logs-dense-4": {
+        "files": 16,
+        "matches": 898548,
+        "medians": {
+          "rg-mmap": {
+            "wall_ms": 15.826283,
+            "cpu_ms": 30.25,
+            "rss_kib": 51152
+          },
+          "rg-buffered": {
+            "wall_ms": 16.557999,
+            "cpu_ms": 32.162,
+            "rss_kib": 30484
+          },
+          "rust": {
+            "wall_ms": 8.759617,
+            "cpu_ms": 16.886,
+            "rss_kib": 24700
+          },
+          "rust-direct": {
+            "wall_ms": 10.378926,
+            "cpu_ms": 20.809,
+            "rss_kib": 4156
+          },
+          "squid-copy": {
+            "wall_ms": 12.587353,
+            "cpu_ms": 25.725,
+            "rss_kib": 31448
+          },
+          "squid-direct": {
+            "wall_ms": 12.808351,
+            "cpu_ms": 23.428,
+            "rss_kib": 4612
+          }
+        }
+      }
+    }
+  },
+  "macro_regression": {
+    "platform": "Linux-7.3.5-2-cachyos-x86_64-with-glibc2.44",
+    "cpu_model": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "affinity_cpu": 5,
+    "runs": 9,
+    "compiler_version": "squid 0.8.2 (wtime 0.1.17)",
+    "squidc_sha256": "90b9795a3db184987862e5f5c5ea17a7242a071c8a7f778c64791f7934e20282",
+    "wtime_aot_sha256": "753910c3b6ea5f90996de2e6f8511913fd303a480cd6aa786291eeb562f4ce72",
+    "rust_lock_sha256": "495754ed2479ff25f2efe0776498f782536b655bda8d3e9437ad576878cd9130",
+    "input_seeds_sha256": "91500f9d19fb36f3a939c878edca50c7b4eaa3c2c3d05ad975d44c9056f1f7f2",
+    "qsv_version": "qsv 30.0.0-jemalloc+bgthread-apply;fetch;foreach;geocode;Luau 0.748;magika;prompt;to;viz;viz_static;polars-0.55.1:py-2.2.0:4ba28fb;self_update-16-16;74.73 GiB-69.11 GiB-64.56 GiB-93.41 GiB (x86_64-unknown-linux-gnu compiled with Rust 1.100;Linux (CachyOS Linux rolling)-Linux 7.3.5-2-cachyos;AMD Ryzen 7 7800X3D 8-Core Processor-8) prebuilt-pgo",
+    "git_version": "git version 2.56.1",
+    "gitoxide_version": "gix v0.62.0",
+    "guest_modules": {
+      "csv311": "68e053a31a72bc10bdf669e2c3fb4c40d8bed319645fbd376bd753f2ad8fef28",
+      "pack": "2b4996b0af18ae718bb735a8d3557e232eed12ed2ae3572f3f53b417f417140c",
+      "replay": "c8728592af9c464e533b04418f6dedfa849817e81c1336a7db043c8a3d125d3f",
+      "thumbnail": "1cd05bb3a416af0433291793045e4afe16671e52d9f64492533566c1721b2c3d"
+    },
+    "boundary_witnesses": {
+      "quoted_csv_sha256": "9e30dde2834404c027f2fe71e33c5b10f78f7862bbd3ddc48b41b3d35b0218cb",
+      "forward_ref_delta_sha256": "26f244247c47ae6515fb80e9accba0c15a408b586034d35ac3c097b216c59bbe",
+      "replay_membership_sha256": "1aa00621b31034259279632072bc94a50ddbc181a894ee5cbf9c52f54c177615"
+    },
+    "cases": {
+      "csv-20k": {
+        "inputs": [
+          {
+            "name": "nyc311.csv",
+            "bytes": 591766,
+            "sha256": "607ef2c086c51317fd922123f205a28e78f9ecb027558db3bbc6f6ead5a92178"
+          }
+        ],
+        "witness": {
+          "sha256": "e1c72cbc85a351c10b864b9acabf7ecf42ba00f9a65fdb21c063b82e414b989b",
+          "bytes": 2478
+        },
+        "medians": {
+          "squid": {
+            "wall_ms": 1.775229,
+            "cpu_ms": 1.524,
+            "rss_bytes": 6127616
+          },
+          "rust": {
+            "wall_ms": 1.840788,
+            "cpu_ms": 1.768,
+            "rss_bytes": 4034560
+          },
+          "qsv": {
+            "wall_ms": 21.733786,
+            "cpu_ms": 17.896,
+            "rss_bytes": 72634368
+          }
+        }
+      },
+      "csv-200k": {
+        "inputs": [
+          {
+            "name": "nyc311.csv",
+            "bytes": 6999836,
+            "sha256": "39c216637f9f1ab089d9a78a06883886437078b65cc9243e2d5c2fcd0353d57e"
+          }
+        ],
+        "witness": {
+          "sha256": "cd3d99f0463f579873ac0aea9fca697385ca12d9dec0fdaf24b7f48c4f84f40a",
+          "bytes": 2861
+        },
+        "medians": {
+          "squid": {
+            "wall_ms": 7.786482,
+            "cpu_ms": 7.536,
+            "rss_bytes": 12562432
+          },
+          "rust": {
+            "wall_ms": 12.408673,
+            "cpu_ms": 11.859,
+            "rss_bytes": 10506240
+          },
+          "qsv": {
+            "wall_ms": 42.658857,
+            "cpu_ms": 40.749,
+            "rss_bytes": 90316800
+          }
+        }
+      },
+      "replay-118": {
+        "inputs": [
+          {
+            "name": "replay-1.u32",
+            "bytes": 11512,
+            "sha256": "259393551ba58e30ca8c143a41183a0315221cddb88b66f27c65d139c038f29c"
+          }
+        ],
+        "witness": {
+          "sha256": "44953f059fc936cd036515153cf67bae8ecbfb89ba7d00a3027a2aed94d9aeb5",
+          "bytes": 71040
+        },
+        "medians": {
+          "squid": {
+            "wall_ms": 0.794915,
+            "cpu_ms": 0.723,
+            "rss_bytes": 5824512
+          },
+          "rust": {
+            "wall_ms": 0.722635,
+            "cpu_ms": 0.651,
+            "rss_bytes": 4050944
+          }
+        }
+      },
+      "replay-3776": {
+        "inputs": [
+          {
+            "name": "replay-32.u32",
+            "bytes": 40776,
+            "sha256": "de7f4b3a30af7670d94b44749bfc78a51d5af1c9857b150bc528149a08785458"
+          }
+        ],
+        "witness": {
+          "sha256": "a1fdb2a66d9ae186a9c573a61c3efae4cf6892d39207fc4b13272ad93e51260d",
+          "bytes": 2265840
+        },
+        "medians": {
+          "squid": {
+            "wall_ms": 3.496779,
+            "cpu_ms": 3.364,
+            "rss_bytes": 18079744
+          },
+          "rust": {
+            "wall_ms": 3.743537,
+            "cpu_ms": 3.636,
+            "rss_bytes": 6877184
+          }
+        }
+      },
+      "thumbnail": {
+        "inputs": [
+          {
+            "name": "nasa-4019x4019.png",
+            "bytes": 13251741,
+            "sha256": "7b2894e8e4cf3ddbf6fd5bdbd2fbd0c0420674abe6220b557de3c661d0a64822"
+          },
+          {
+            "name": "nasa-4928x3279.png",
+            "bytes": 13343388,
+            "sha256": "0714ecde731a376ae192fa93899703ccb1dd9fcc9df6da2fad171e9cbe4dda51"
+          },
+          {
+            "name": "nasa-852x567.png",
+            "bytes": 704397,
+            "sha256": "b131136160b0eb7229cce4d1113d51adca44cb44ea63dc771b30dc5d12db4bb4"
+          }
+        ],
+        "witness": {
+          "0-2.png": "040373966997b36fcfd8212547f4630371e6a6a9bc1c3899c05bb43a6f703c63",
+          "0-4.png": "58f922e4849e7c00fb8d94ca9beb86b1bfab4bc8697cb45070d666f41beaf939",
+          "0-8.png": "b8fb3e3fdba6f02de18e7d922450d59bdae3f6b4eb077cd21cb35982a8989c22",
+          "1-2.png": "479e98486c06735f1dfa0e5f4947f076b2125c558f44e8a41755c7a7d621c200",
+          "1-4.png": "85c94712979ab569a1c0bf4ff5abc3d3b35fbc6d78c147d5d543972c09d9ee9b",
+          "1-8.png": "4883c31e9b65c9546ea4d5dfe5c4f7274f44fdea4e1bcc31dc1701e54deb944b",
+          "2-2.png": "5dd76411a3af19ad4e5d9f3042228f532fcf9f1eddaaa728c02bc9a257514c2b",
+          "2-4.png": "e1da80929d3803df6389dcda77b1a0e7d673d5fde56da319e774898485ce568c",
+          "2-8.png": "a02e4c64b59e671a2635031fc571f1e92caeb90b1f4a3546122ff26de79322de"
+        },
+        "medians": {
+          "squid": {
+            "wall_ms": 397.308326,
+            "cpu_ms": 358.546,
+            "rss_bytes": 186748928
+          },
+          "rust": {
+            "wall_ms": 356.05463,
+            "cpu_ms": 326.344,
+            "rss_bytes": 145768448
+          }
+        }
+      },
+      "pack": {
+        "inputs": [
+          {
+            "name": "pen.pack",
+            "bytes": 11653229,
+            "sha256": "5889af7db3b3d8b0bad536d7d9c07ef70d4f1c9ba936947e502128ac077bbcdd"
+          }
+        ],
+        "witness": {
+          "sha256": "877c4973fbfccf8cd5932150854cb44f4a359b25e2fd785e96c573e0101ddab0",
+          "bytes": 72388
+        },
+        "medians": {
+          "squid": {
+            "wall_ms": 95.96977,
+            "cpu_ms": 76.761,
+            "rss_bytes": 46157824
+          },
+          "rust": {
+            "wall_ms": 77.417314,
+            "cpu_ms": 70.102,
+            "rss_bytes": 43266048
+          },
+          "git": {
+            "wall_ms": 179.072479,
+            "cpu_ms": 143.408,
+            "rss_bytes": 8929280
+          },
+          "gitoxide": {
+            "wall_ms": 132.957113,
+            "cpu_ms": 88.898,
+            "rss_bytes": 25784320
+          }
+        }
+      }
+    }
+  },
+  "gdev_frame": {
+    "build_identity": "41e6953899dde3e86ab57c037b87f68c8366d06fbe06a25d275a4849a8a7dec7",
+    "gdev_revision": "b9d5c3aa475d3dcc7efffc5bc0fa6b9bdd0c29b5",
+    "ink_revision": "98a0bfde8c0c5b5abc41b1514a17e18717141772",
+    "compiler_sha256": "90b9795a3db184987862e5f5c5ea17a7242a071c8a7f778c64791f7934e20282",
+    "wasm_sha256": "64e78e61c0b581f9213a3e66573abf84e256e9c75f47bf14f5ba862912151214",
+    "pen_sha256": "4f51b944c46923adcea767655f5c1457c5249af2fe8eb41cbe5a367da4d897a7",
+    "scene_sha256": "156d9f802916ce2bbe1b5d85da494b9da8237282c4f0318bf487c2a3ab67f9af",
+    "frame_png_sha256": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+    "frame_trace_sha256": "85c3fa5e5cd0b9dc2d00387480ff9bcbc93e2d36c55f46d0f9209555a0aba610",
+    "checks": {
+      "exit_zero": true,
+      "one_completed_guest_trace": true,
+      "one_headless_step": true,
+      "first_guest_frame": true,
+      "complete_render": true,
+      "screenshot_640x480": true
+    }
+  }
+}

@@ -542,6 +542,18 @@ fn stagePrimitiveResult(m: const Module&, alias: u32, arity: i64) -> u32 {
 fn stageScalar(s: Stage&, op: squid_check_core::Op, left: StageValue, right: StageValue, result_ty: u32 = 0) -> StageValue {
     if left.ty == stage_aggregate || right.ty == stage_aggregate { return stopStage(s, "#run requires scalar operands"); }
     if op == squid_check_core::Op.numeric_convert { return stageConvert(s, left, result_ty); }
+    if op == squid_check_core::Op.trailing_zeros {
+        if left.ty == squid_check_types::u32_type {
+            let count = if left.bits == 0 { 32 } else { ctz(left.bits) };
+            return StageValue {count as u32, squid_check_types::u32_type, 0};
+        }
+        if left.ty == squid_check_types::u64_type {
+            let value = ((left.high as u64) << 32) | (left.bits as u64);
+            let count = if value == 0 { 64 } else { ctz(value) };
+            return StageValue {count as u32, squid_check_types::u32_type, 0};
+        }
+        return stopStage(s, "trailing_zeros requires U32 or U64");
+    }
     if left.ty == squid_check_types::f64_type { return stageFloating64(s, op, left, right); }
     if left.ty >= squid_check_types::u8_type && left.ty <= squid_check_types::i64_type {
         return stageInteger(s, op, left, right);

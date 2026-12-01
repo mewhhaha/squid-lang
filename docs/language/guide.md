@@ -95,6 +95,10 @@ quiet NaN `0x7ff8000000000000`) on arithmetic and rounding producers (`+`, `-`,
 `*`, `/`, `sqrt`, `floor`, `ceil`, `trunc`). Prefix `-` negates floats bitwise;
 parenthesize negative arguments: `F32.abs (-2.0)`.
 
+`@u32.trailing_zeros` and `@u64.trailing_zeros` count zero bits below the least
+significant set bit. Both return a `U32`. Zero returns the operand width, 32
+or 64.
+
 Functions take one argument at a time. Calls associate left: `f a b` means
 `(f a) b`. Application binds tighter than infix operators. `f(x)` also calls a
 function; `f(a, b)` passes one tuple. Unit thunks defer work until called with

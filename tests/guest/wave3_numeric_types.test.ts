@@ -17,6 +17,31 @@ function checkFlags(actual: unknown, checks: readonly string[]) {
   assert.equal((actual as Uint32Array).length, checks.length);
 }
 
+Deno.test("trailing zero counts preserve unsigned widths at runtime and in staging", async () => {
+  await compileAndRun(
+    `
+const count64 = @u64.trailing_zeros
+const staged = #run #[@u32.trailing_zeros 0, count64 0u64, count64 0x8000000000000000u64]
+
+io narrow (word: U32): U32 => @u32.trailing_zeros word
+io wide (word: U64): U32 => count64 word
+io constants (): #[U32] => staged
+`,
+    (guest) => {
+      assert.equal(guest.call("narrow", 0), 32);
+      assert.equal(guest.call("wide", 0n), 64);
+      for (let bit = 0; bit < 64; bit++) {
+        const mask = 1n << BigInt(bit);
+        assert.equal(guest.call("wide", 3n * mask & 0xffffffffffffffffn), bit);
+        if (bit < 32) {
+          assert.equal(guest.call("narrow", Number(3n * mask & 0xffffffffn)), bit);
+        }
+      }
+      assert.deepEqual(guest.call("constants", null), Uint32Array.of(32, 64, 63));
+    },
+  );
+});
+
 for (
   const [type, signed, width] of [
     ["U8", false, 8],

@@ -113,7 +113,7 @@ def prepare(args):
 
 
 def build(args):
-    compiler = args.toolchain / "bin/squidc"
+    compiler = args.compiler
     aot = args.toolchain / "bin/wtime-aot"
     std = args.std_root
     ink = args.work / f"ink-{INK}"
@@ -286,6 +286,7 @@ def measure(args, pack, binary, modules, timer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--compiler", type=Path)
     parser.add_argument("--std-root", type=Path, default=ROOT / "std")
     parser.add_argument("--qsv", type=Path, required=True)
     parser.add_argument("--gix", type=Path, required=True)
@@ -297,10 +298,12 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    for name in ("toolchain", "std_root", "qsv", "gix", "work", "pack", "output"):
+    for name in ("toolchain", "compiler", "std_root", "qsv", "gix", "work", "pack", "output"):
         path = getattr(args, name)
         if path is not None:
             setattr(args, name, path.resolve())
+    if args.compiler is None:
+        args.compiler = args.toolchain / "bin/squidc"
     args.work.mkdir(parents=True, exist_ok=True)
     pack = prepare(args)
     binary, modules, timer = build(args)
@@ -312,7 +315,7 @@ def main():
         "affinity_cpu": args.cpu,
         "runs": args.runs,
         "compiler_version": capture(args.toolchain / "bin/squid", "--version"),
-        "squidc_sha256": sha(args.toolchain / "bin/squidc"),
+        "squidc_sha256": sha(args.compiler),
         "wtime_aot_sha256": sha(args.toolchain / "bin/wtime-aot"),
         "rust_lock_sha256": sha(HERE / "Cargo.lock"),
         "input_seeds_sha256": sha(HERE / "gdev-seeds.tsv"),

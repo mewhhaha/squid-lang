@@ -117,17 +117,18 @@ io header_fields (packet: #[U8]): (U32, U32, U32) =>
 
 ## Reproduce
 
-Use the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang, Python 3 and Rust 1.99.0. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds both arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
+Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang, Python 3 and Rust 1.99.0. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds both arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
 
 ```sh
 python3 benchmarks/case-studies/run.py \
   --toolchain /path/to/squid-0.8.2-linux-x64 \
+  --compiler compiler-goose/build/squidc-goose \
   --qsv /path/to/qsv --gix /path/to/gix \
   --work /var/tmp/squid-case-studies --output /var/tmp/case-study-results.json
 ```
 
 Pass `--pack /path/to/pack-48ed23befd901373895196be60995aa37e10ea9a.pack` for the recorded pack. With the option omitted, the runner uses Git to prepare a new pack from the pinned Pen revision `630f25b61dd3137be6329be28387940ffe1637e8`. A new input can change timings and output hashes. The CSV endpoint can also revise historical rows. The report records the actual input digests.
 
-The runner uses the repository's `std/` for the case study sources. Supply `--std-root` to choose another compatible standard library. For the compiler specialization measurements, run `sh compiler-goose/build.sh` and substitute `compiler-goose/build/squidc-goose` for `bin/squidc` in a copy of the release toolchain. Keep the same standard library, AOT backend, and workload inputs.
+The runner uses the repository's `std/` for the case study sources. Supply `--std-root` to choose another compatible standard library. Reproduce earlier compiler comparisons using their recorded revision and the same AOT backend and workload inputs.
 
 To re-extract the positions, add [gdev-seeds.sq](gdev-seeds.sq) as an entry under the archived Gdev tree's `performance/` directory and build it with the repository's [Gdev integration runner](../../scripts/integration/build_gdev.ts). AOT-compile the resulting Wasm using the same options as `run.py`. Invoke `squid-case-studies gdev-seeds squid <module.so> <output> benchmarks/fixtures/maxed-carrying.bin` with that Gdev fixture. The output has 118 little-endian pairs of I32 fixed-point positions. The binary SHA-256 was `665e4abbc7162704e1b6a145235fc2b3de6ca40c5511ad9fc6a657fe43c1212f`.
