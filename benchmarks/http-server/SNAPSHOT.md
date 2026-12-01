@@ -213,6 +213,47 @@ response path and receive scheduling seen in the socket timing trace.
 That work would need to preserve range responses and backpressure across
 transport paths. [Paired server and direct samples, output witnesses, and patch](wtime-recheck.json)
 
+#### Prepared headers and file-region scheduling
+
+Reusing a prepared header map skipped reinserting its fields into the
+request's existing allocation. The fast path applied in **58,319 of
+58,368** observed attempts and saved about **14 ns** in the isolated
+map probe. In two seven-round full comparisons on a freshly profiled
+host, mixed CPU fell **0.9–1.6%** against the same Squid build, while
+mixed p99 ranged from **11.0% lower to 6.6% higher**. The earlier
+nine-round screens with the reused profile had higher CPU.
+
+Hyper already yields after a partial `sendfile`. Capping each call at
+32 KiB lowered paired mixed p99 by **4.7–9.6%** against the same host's
+default limit in two nine-round screens and raised CPU by about **4–5%**.
+The 16 KiB cap raised mixed CPU by **13–15%** and had mixed p99. Both caps
+drained the exact 8 MiB body on shutdown. The header-map and transport
+prototypes matched the 283 response and 54 conditional witnesses, plus
+pipelining, slow reads, client resets, HTTP/1.0, and changing request
+header capacities across one connection.
+
+#### One lookup function for copied and borrowed input
+
+The development compiler can use one Squid view function for both
+entries. On the recorded paths, checked `Array.at` calls on the constant
+trie tables added about **121–123 ns** to the joined C lookup compared
+with the earlier split implementation. Guarding just the table indexes
+recovered **118–119 ns**. Guarding just the path reads recovered about
+**5–7 ns**. Moving the table guard into the generic prelude method had
+little effect. A second compiler snapshot reproduced the exact Wasm
+for each source variant.
+
+With explicit guards, the joined C lookup took **57–58 ns**. The bound
+x64 lookup saved **2–14 ns** against the earlier split implementation
+on the two path mixes. Both backends passed the 302 path checks, short
+binding traps, and recovery after rebinding. In the full mixed runs,
+the guarded C build used about **1% less CPU** than the same host with
+the earlier guest and **2.6–3.2% more** than the same-host Rust trie. Its
+mixed p99 was **5.5–14.4% higher** than cached SWS. Explicit guards give
+the compiler the table facts today. Preserving those facts through the
+checked method call would let ordinary `Array.at` use the same path.
+[Paired runs, source probes, and response witnesses](header-and-region-results.json)
+
 ### Profile-guided file-region build
 
 LLVM's profile-guided optimizer placed the file-region server's hot
