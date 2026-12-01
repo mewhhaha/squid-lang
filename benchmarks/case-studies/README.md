@@ -558,9 +558,13 @@ also matched Git when reading the two packs from a pipe and on the
 Compiling the original C guest with `x86-64-v3` saved about 0.4% CPU
 on the recorded pack and showed little change on the larger one. A
 Linux allocator probe reduced C guest peak RSS by 9–12% on whole-tree
-batches while adding 0.4–2.3% CPU. The normal runner keeps the released
-C allocator. A three-word array reply for headers also used slightly
-more CPU than the existing ten-byte reply. [Code-generation and page-policy probes](pack-bounded-batches.json)
+batches while adding 0.4–2.3% CPU. On the larger pack, the bounded C
+probe with `x86-64-v3` and that page policy led all measured Rust,
+Git, and Gitoxide references on paired wall time, CPU, and peak RSS in
+both final sweeps. Against equally batched Rust it used 0.8–1.0% less
+CPU and 3.0–3.3% less peak RSS. The normal runner uses the released
+C allocator. A three-word array reply for headers used slightly more
+CPU than the existing ten-byte reply. [Code-generation and page-policy probes](pack-bounded-batches.json)
 
 A scoped input view would remove repeated copies of retained bases.
 The layout analysis estimates 1.87 MiB of additional base traffic on the
