@@ -1,10 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef int32_t (*HostCallback)(void *, void *, uint32_t, uint64_t, uint64_t, uint64_t *);
 
@@ -18,13 +22,28 @@ int32_t blot_aot_active_allocate(void *, int32_t, int32_t *, uint8_t *);
 int32_t replay_bevy(const uint8_t *, size_t, int32_t (*)(void *, const uint8_t *, size_t), void *);
 
 struct Replay {
-    FILE *tape;
+    int tape;
     FILE *output;
     size_t input_size;
     size_t output_size;
     uint64_t write_ns;
     uint32_t ticks;
 };
+
+static off_t tape_length(int tape) {
+    struct stat status;
+    if (fstat(tape, &status)) {
+        return -1;
+    }
+    if (S_ISREG(status.st_mode)) {
+        return status.st_size;
+    }
+    off_t length = lseek(tape, 0, SEEK_END);
+    if (length < 0 || lseek(tape, 0, SEEK_SET) < 0) {
+        return -1;
+    }
+    return length;
+}
 
 static uint64_t monotonic_ns(void) {
     struct timespec time;
@@ -46,10 +65,20 @@ static int32_t write_checkpoint(void *context, const uint8_t *bytes, size_t size
 }
 
 static bool read_tape(struct Replay *replay, uint8_t *input) {
-    size_t count = fread(input, 1, replay->input_size, replay->tape);
-    int closed = fclose(replay->tape);
-    replay->tape = NULL;
-    if (count != replay->input_size || closed) {
+    size_t offset = 0;
+    while (offset < replay->input_size) {
+        ssize_t count = read(replay->tape, input + offset, replay->input_size - offset);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            break;
+        }
+        offset += (size_t)count;
+    }
+    int closed = close(replay->tape);
+    replay->tape = -1;
+    if (offset != replay->input_size || closed) {
         return false;
     }
     memcpy(&replay->ticks, input + 4, 4);
@@ -80,7 +109,7 @@ static int32_t exchange(void *context, void *active, uint32_t import, uint64_t t
     }
     uint32_t words;
     memcpy(&words, input, 4);
-    if (replay->tape) {
+    if (replay->tape >= 0) {
         if (words != 0) {
             return 1;
         }
@@ -132,7 +161,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     bool squid = strcmp(argv[1], "squid") == 0;
-    struct Replay replay = {0};
+    struct Replay replay = {.tape = -1};
     uint8_t trap = 0;
     void *guest = squid ? blot_aot_new(&replay, exchange, 0, &trap) : NULL;
     if (squid && !guest) {
@@ -142,12 +171,9 @@ int main(int argc, char **argv) {
 
     uint8_t *input = NULL;
     int status = 2;
-    replay.tape = fopen(argv[3], "rb");
-    long length = -1;
-    if (replay.tape && !fseek(replay.tape, 0, SEEK_END)) {
-        length = ftell(replay.tape);
-    }
-    if (length < 8 || length % 4 || length > INT32_MAX - 4 || fseek(replay.tape, 0, SEEK_SET)) {
+    replay.tape = open(argv[3], O_RDONLY);
+    off_t length = replay.tape < 0 ? -1 : tape_length(replay.tape);
+    if (length < 8 || length % 4 || length > INT32_MAX - 4) {
         fprintf(stderr, "invalid replay tape\n");
         goto cleanup;
     }
@@ -172,15 +198,15 @@ int main(int argc, char **argv) {
         exit_code = replay_bevy(input, replay.input_size, write_checkpoint, &replay);
     }
     double elapsed = (double)(monotonic_ns() - start - replay.write_ns) / 1000000.0;
-    if (!exit_code && !replay.tape && !fflush(replay.output)) {
+    if (!exit_code && replay.tape < 0 && !fflush(replay.output)) {
         fprintf(stderr, "ticks=%u replay_ms=%.3f ms_per_tick=%.4f checkpoint_bytes=%zu\n",
                 replay.ticks, elapsed, replay.ticks ? elapsed / replay.ticks : 0, replay.output_size);
         status = 0;
     }
 
 cleanup:
-    if (replay.tape) {
-        fclose(replay.tape);
+    if (replay.tape >= 0) {
+        close(replay.tape);
     }
     if (replay.output) {
         if (fclose(replay.output)) {

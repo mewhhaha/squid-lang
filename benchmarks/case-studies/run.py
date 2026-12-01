@@ -29,6 +29,7 @@ GROUP BY borough, complaint_type ORDER BY borough, complaint_type"""
 INK = "98a0bfde8c0c5b5abc41b1514a17e18717141772"
 PEN = "630f25b61dd3137be6329be28387940ffe1637e8"
 REPLAY_LINK_FLAGS = ("-march=x86-64-v3", "-static-pie")
+MEASURE_LINK_FLAGS = ("-fuse-ld=lld", "-static-pie")
 
 
 def run(*command, **kwargs):
@@ -178,7 +179,8 @@ def build(args):
                  (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"))
     run("clang", "-O3", HERE / "byte_stream_native.c", "-ldl", "-o", modules / "byte-stream-native")
     timer = args.work / "measure_proc"
-    run("clang", "-O2", HERE.parent / "goose-suite/measure_proc.c", "-o", timer)
+    # The launcher's resident footprint can set the floor for a child's wait4 peak RSS.
+    run("clang", "-O2", *MEASURE_LINK_FLAGS, HERE.parent / "goose-suite/measure_proc.c", "-o", timer)
     return cargo / "release/squid-case-studies", modules, timer
 
 
@@ -610,6 +612,10 @@ def main():
         "qsv_version": capture(args.qsv, "--version"),
         "git_version": capture("git", "--version"),
         "gitoxide_version": capture(args.gix, "--version"),
+        "measure_proc": {
+            "sha256": sha(timer),
+            "link_flags": MEASURE_LINK_FLAGS,
+        },
         "guest_modules": {p.stem: sha(p) for p in sorted(modules.glob("*.wasm"))},
         "csv_native": {
             "library_sha256": sha(modules / "csv311.so"),

@@ -386,10 +386,12 @@ static PIE runner cut paired Squid CPU by **36%** on the small tape and
 **13–14%** on the large tape. Both sizes led the equivalently linked
 `x86-64-v3` Bevy control. Squid used **8.9–9.6% less paired CPU** on
 the small tape and **55.3–55.6% less** on the large tape against that
-control. Peak RSS tied on the small tape. Another local build slowed
-wall times in the CPU 3 run. The replay phase stayed near 83 µs on
-the small tape. The runner grew from 2.73 MiB to 3.77 MiB on disk.
+control. The timer reported the same peak RSS for both small-tape runs
+at its measurement floor. Another local build slowed wall times in the
+CPU 3 run. The replay phase stayed near 83 µs on the small tape. The
+runner grew from 2.73 MiB to 3.77 MiB on disk.
 [Paired samples, profiles, and link options](replay-static-pie-results.json)
+· [Timer calibration](#replay-memory-and-tape-reading)
 
 The five-round full suite matched all six recorded outputs and the
 boundary checks, including zero-tick and truncated replay tapes. In a
@@ -402,6 +404,39 @@ available before accounting for allocation and stack switching. That
 would require preserving the native ABI and validating reentrant host
 callbacks and stack exhaustion on each supported architecture.
 [Full-suite witnesses and phase measurements](replay-static-pie-results.json)
+
+### Replay memory and tape reading
+
+The original timer reported **1.67 MiB** peak RSS for both an empty
+child and one that touched 1 MiB. Linking the same timer as static PIE
+gave **0.58 MiB** and **1.43–1.47 MiB**, respectively. The timer still
+uses `wait4` to collect the child's CPU and peak RSS. The same replay
+executables showed a clear RSS difference with the lower measurement
+floor. [Calibration and samples](replay-rss-results.json)
+
+Both replay engines now get the tape size from the file descriptor and
+read straight into the destination buffer. Against the previous stdio
+reader, Squid's small-tape CPU median fell by **5–9 µs** across two cores
+and two Rust builds. Large-tape CPU with the maintained build changed
+by about 1%. The tape and checkpoint bytes are unchanged.
+
+| Tape | Runner | CPU | Wall | Peak RSS |
+| --- | --- | ---: | ---: | ---: |
+| 118 entities | Squid | **0.319 ms** | **0.380 ms** | **1.16 MiB** |
+| 118 entities | Streaming Bevy, same runner | 0.346 ms | 0.409 ms | 1.48 MiB |
+| 118 entities | Tuned streaming Bevy, previous runner | 0.336 ms | 0.398 ms | 1.54 MiB |
+| 3,776 entities | Squid | **1.317 ms** | **1.390 ms** | **1.54 MiB** |
+| 3,776 entities | Streaming Bevy, same runner | 2.945 ms | 3.031 ms | 1.98 MiB |
+| 3,776 entities | Tuned streaming Bevy, previous runner | 2.957 ms | 3.044 ms | 2.14 MiB |
+
+These are CPU 7 medians from 151 rounds on the small tape and 37 on the
+large tape. Across CPU 5 and 7, Squid used **5–6% less paired CPU** than
+the fastest Bevy control on the small tape and **55% less** on the
+large tape. Against the lowest-RSS Bevy control, Squid used about **25%
+less peak RSS** on the small tape and **23–25% less** on the large tape.
+The five-round full suite reproduced all six outputs and 16 boundary
+witnesses, including zero-tick and truncated tapes.
+[Paired results and artifact hashes](replay-rss-results.json)
 
 ## Batch thumbnails
 
@@ -1100,7 +1135,7 @@ reproducer records the compiler diagnostic. [Borrowed-view reproducer](#pack-bou
 
 ## Reproduce
 
-Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and needs the static C library development archives for `-static-pie`. It was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
+Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
 
 ```sh
 python3 benchmarks/case-studies/run.py \
