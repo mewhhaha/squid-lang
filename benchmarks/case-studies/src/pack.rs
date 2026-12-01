@@ -9,7 +9,9 @@ use std::time::Instant;
 use zlib_rs::{Inflate, InflateFlush, Status};
 
 type Oid = [u8; 20];
+type IndexRow = (Oid, u32, u32);
 const MAX_OBJECT: usize = 32 * 1024 * 1024;
+const MAX_TREE_PACKET: usize = 2 * MAX_OBJECT;
 
 #[derive(Clone, Copy)]
 enum Base {
@@ -32,12 +34,7 @@ struct Object {
     hash: Oid,
 }
 
-fn make_object(
-    kind: u8,
-    bytes: Cow<'_, [u8]>,
-    needed_by_offset: bool,
-    ref_bases: &HashSet<Oid>,
-) -> Object {
+fn object_hash(kind: u8, bytes: &[u8]) -> Oid {
     let name = match kind {
         1 => "commit",
         2 => "tree",
@@ -47,8 +44,17 @@ fn make_object(
     };
     let mut hash = Sha1::new();
     hash.update(format!("{name} {}\0", bytes.len()).as_bytes());
-    hash.update(&bytes);
-    let hash: Oid = hash.finalize().into();
+    hash.update(bytes);
+    hash.finalize().into()
+}
+
+fn make_object(
+    kind: u8,
+    bytes: Cow<'_, [u8]>,
+    needed_by_offset: bool,
+    ref_bases: &HashSet<Oid>,
+) -> Object {
+    let hash = object_hash(kind, &bytes);
     let base_bytes = (needed_by_offset || ref_bases.contains(&hash)).then(|| bytes.into_owned());
     Object {
         kind,
@@ -193,10 +199,10 @@ fn delta_size(input: &[u8], at: &mut usize) -> Result<usize> {
     bail!("delta size overflows")
 }
 
-fn rust_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
+fn delta_header(delta: &[u8], base_len: usize) -> Result<(usize, usize)> {
     let mut at = 0;
     ensure!(
-        delta_size(delta, &mut at)? == base.len(),
+        delta_size(delta, &mut at)? == base_len,
         "delta base size differs"
     );
     let size = delta_size(delta, &mut at)?;
@@ -204,7 +210,17 @@ fn rust_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
         size <= MAX_OBJECT,
         "delta output exceeds 32 MiB case-study limit"
     );
-    let mut output = Vec::with_capacity(size);
+    Ok((at, size))
+}
+
+fn replay_delta(
+    base: &[u8],
+    delta: &[u8],
+    mut at: usize,
+    size: usize,
+    mut append: impl FnMut(&[u8]),
+) -> Result<()> {
+    let mut written = 0;
     while at < delta.len() {
         let cmd = next(delta, &mut at)?;
         if cmd >= 128 {
@@ -219,30 +235,41 @@ fn rust_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
             }
             let [start, count] = range;
             let count = if count == 0 { 65536 } else { count };
-            ensure!(count <= size - output.len(), "delta output exceeds size");
-            output.extend_from_slice(
+            ensure!(count <= size - written, "delta output exceeds size");
+            append(
                 base.get(start..start + count)
                     .context("delta copy exceeds base")?,
             );
+            written += count;
         } else {
             let count = usize::from(cmd);
             ensure!(
-                count != 0 && count <= size - output.len(),
+                count != 0 && count <= size - written,
                 "invalid delta insert"
             );
-            output.extend_from_slice(
+            append(
                 delta
                     .get(at..at + count)
                     .context("truncated delta insert")?,
             );
             at += count;
+            written += count;
         }
     }
-    ensure!(output.len() == size, "delta output size differs");
+    ensure!(written == size, "delta output size differs");
+    Ok(())
+}
+
+fn rust_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
+    let (at, size) = delta_header(delta, base.len())?;
+    let mut output = Vec::with_capacity(size);
+    replay_delta(base, delta, at, size, |bytes| {
+        output.extend_from_slice(bytes)
+    })?;
     Ok(output)
 }
 
-fn resolve(entries: &mut [Entry], mut guest: Option<&mut Guest>) -> Result<Vec<(Oid, u32, u32)>> {
+fn resolve(entries: &mut [Entry], mut guest: Option<&mut Guest>) -> Result<Vec<IndexRow>> {
     let offsets: HashMap<_, _> = entries
         .iter()
         .enumerate()
@@ -326,7 +353,164 @@ fn resolve(entries: &mut [Entry], mut guest: Option<&mut Guest>) -> Result<Vec<(
         .collect())
 }
 
-fn write_index(mut rows: Vec<(Oid, u32, u32)>, pack_hash: &[u8]) -> Vec<u8> {
+struct TreeNode {
+    tree: usize,
+    output_offset: Option<usize>,
+    size: usize,
+}
+
+struct DeltaTree {
+    root: usize,
+    input_size: usize,
+    output_size: usize,
+    children: Vec<(usize, usize)>,
+}
+
+fn plan_offset_trees(entries: &[Entry]) -> Result<Option<(Vec<DeltaTree>, Vec<TreeNode>)>> {
+    // Reference deltas can depend on a hash computed later in the file.
+    if entries
+        .iter()
+        .any(|entry| matches!(entry.base, Base::Ref(_)))
+    {
+        return Ok(None);
+    }
+    let offsets: HashMap<_, _> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.start, i))
+        .collect();
+    let mut trees = Vec::<DeltaTree>::new();
+    let mut nodes = Vec::<TreeNode>::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        if let Base::Offset(offset) = entry.base {
+            let &parent_index = offsets.get(&offset).context("missing base offset")?;
+            let parent = nodes.get(parent_index).context("invalid base order")?;
+            let (_, size) = delta_header(&entry.payload, parent.size)?;
+            let tree = &mut trees[parent.tree];
+            let input_size = tree.input_size + 12 + entry.payload.len();
+            let output_size = tree.output_size + size;
+            if input_size > MAX_TREE_PACKET || output_size > MAX_TREE_PACKET {
+                return Ok(None);
+            }
+            nodes.push(TreeNode {
+                tree: parent.tree,
+                output_offset: Some(tree.output_size),
+                size,
+            });
+            tree.input_size = input_size;
+            tree.output_size = output_size;
+            tree.children.push((index, parent_index));
+        } else {
+            nodes.push(TreeNode {
+                tree: trees.len(),
+                output_offset: None,
+                size: entry.payload.len(),
+            });
+            trees.push(DeltaTree {
+                root: index,
+                input_size: 8 + entry.payload.len(),
+                output_size: 0,
+                children: Vec::new(),
+            });
+        }
+    }
+    Ok(Some((trees, nodes)))
+}
+
+fn fill_tree_packet(tree: &DeltaTree, entries: &[Entry], nodes: &[TreeNode], packet: &mut [u8]) {
+    let root = &entries[tree.root].payload;
+    let (header, bytes) = packet.split_at_mut(8);
+    header[..4].copy_from_slice(&(tree.output_size as u32).to_le_bytes());
+    header[4..].copy_from_slice(&(root.len() as u32).to_le_bytes());
+    let (base, mut suffix) = bytes.split_at_mut(root.len());
+    base.copy_from_slice(root);
+    for &(node, parent) in &tree.children {
+        let parent = &nodes[parent];
+        let delta = &entries[node].payload;
+        let (header, bytes) = suffix.split_at_mut(12);
+        let token = parent.output_offset.map_or(0, |offset| offset as u32 + 1);
+        header[..4].copy_from_slice(&token.to_le_bytes());
+        header[4..8].copy_from_slice(&(parent.size as u32).to_le_bytes());
+        header[8..].copy_from_slice(&(delta.len() as u32).to_le_bytes());
+        let (dst, rest) = bytes.split_at_mut(delta.len());
+        dst.copy_from_slice(delta);
+        suffix = rest;
+    }
+}
+
+fn rust_tree(tree: &DeltaTree, entries: &[Entry], nodes: &[TreeNode]) -> Result<Vec<u8>> {
+    let mut output = vec![0; tree.output_size];
+    for &(node, parent) in &tree.children {
+        let start = nodes[node].output_offset.unwrap();
+        let (decoded, target) = output.split_at_mut(start);
+        let parent = &nodes[parent];
+        let base = match parent.output_offset {
+            Some(start) => &decoded[start..start + parent.size],
+            None => entries[tree.root].payload.as_slice(),
+        };
+        let delta = &entries[node].payload;
+        let (at, size) = delta_header(delta, base.len())?;
+        let mut target = &mut target[..size];
+        replay_delta(base, delta, at, size, |bytes| {
+            let (dst, rest) = std::mem::take(&mut target).split_at_mut(bytes.len());
+            dst.copy_from_slice(bytes);
+            target = rest;
+        })?;
+    }
+    Ok(output)
+}
+
+fn resolve_offset_trees(
+    entries: &[Entry],
+    mut guest: Option<&mut Guest>,
+) -> Result<Option<Vec<IndexRow>>> {
+    let Some((trees, nodes)) = plan_offset_trees(entries)? else {
+        return Ok(None);
+    };
+    let mut hashes = vec![[0; 20]; entries.len()];
+    for tree in trees {
+        let entry = &entries[tree.root];
+        hashes[tree.root] = object_hash(entry.kind, &entry.payload);
+        if tree.children.is_empty() {
+            continue;
+        }
+        let mut consume = |decoded: &[u8]| {
+            ensure!(
+                decoded.len() == tree.output_size,
+                "invalid delta batch length"
+            );
+            for &(node, _) in &tree.children {
+                let start = nodes[node].output_offset.unwrap();
+                let end = start + nodes[node].size;
+                hashes[node] = object_hash(entry.kind, &decoded[start..end]);
+            }
+            Ok(())
+        };
+        if let Some(guest) = guest.as_deref_mut() {
+            guest.with_array_input(
+                "delta_tree",
+                1,
+                tree.input_size,
+                |packet| {
+                    fill_tree_packet(&tree, entries, &nodes, packet);
+                    Ok(())
+                },
+                consume,
+            )?;
+        } else {
+            consume(&rust_tree(&tree, entries, &nodes)?)?;
+        }
+    }
+    Ok(Some(
+        entries
+            .iter()
+            .zip(hashes)
+            .map(|(entry, hash)| (hash, entry.crc, entry.start))
+            .collect(),
+    ))
+}
+
+fn write_index(mut rows: Vec<IndexRow>, pack_hash: &[u8]) -> Vec<u8> {
     rows.sort_unstable_by_key(|row| (row.0, row.2));
     let mut index = Vec::new();
     index.extend_from_slice(b"\xfftOc\x00\x00\x00\x02");
@@ -374,7 +558,10 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
     let mut entries = read_entries(&pack, guest.as_deref_mut())?;
     let read = start.elapsed();
     let start = Instant::now();
-    let resolved = resolve(&mut entries, guest)?;
+    let resolved = match resolve_offset_trees(&entries, guest.as_deref_mut())? {
+        Some(rows) => rows,
+        None => resolve(&mut entries, guest)?,
+    };
     let resolve = start.elapsed();
     let index = write_index(resolved, &pack[pack.len() - 20..]);
     fs::write(output, index)?;

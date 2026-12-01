@@ -54,20 +54,30 @@ func delta_size (input: #[U8]) -> (start: U32): (U32, U32) =>
       return (value, at)
   return panic "delta size overflows"
 
-io delta (input: #[U8]): #[U8] =>
-  let base_len = word input 0
-  if base_len > input.length - 4:
-    return panic "truncated delta base"
-  let (declared, offset) = delta_size input (base_len + 4)
+type Delta is data = $Delta { start: U32, end: U32, size: U32 }
+type Base is data = $Base { start: U32, length: U32, in_result: Bool }
+
+func read_delta (input: #[U8]) -> (start: U32) -> (end: U32) -> (base_len: U32): Delta =>
+  if end - start < 2:
+    return panic "truncated delta sizes"
+  let (declared, offset) = delta_size input start
   if declared != base_len:
     return panic "delta base size differs"
-  let (size, start) = delta_size input offset
+  let (size, commands) = delta_size input offset
+  if commands > end:
+    return panic "truncated delta size"
   if size > 33554432:
     return panic "delta exceeds guest result limit"
-  let result: #[U8] = @storage.with_capacity size
-  let at = start
+  return $Delta { start: commands, end, size }
+
+func append_delta (result: own #[U8]) -> (input: #[U8]) -> (base: Base) -> (delta: Delta): #[U8] =>
+  let end = delta.end
+  let base_len = base.length
+  let written = result.length
+  let limit = written + delta.size
+  let at = delta.start
   for ever:
-    if at == input.length:
+    if at == end:
       break
     let cmd = next_byte input at
     at := self + 1
@@ -84,14 +94,68 @@ io delta (input: #[U8]): #[U8] =>
           at := self + 1
       if length == 0:
         length := 65536
-      if pos > base_len or length > base_len - pos or length > size - result.length:
+      if at > end or pos > base_len or length > base_len - pos or length > limit - written:
         return panic "delta copy exceeds bounds"
-      result := Array.extend_view self (&input[4 + pos..4 + pos + length])
+      let start = base.start + pos
+      if base.in_result:
+        // The source is in the already written portion of this owner.
+        @storage.extend result (&result[start..start + length])
+      else:
+        result := Array.extend_view self (&input[start..start + length])
+      written := self + length
     else:
-      if cmd == 0 or cmd > input.length - at or cmd > size - result.length:
+      if cmd == 0 or cmd > end - at or cmd > limit - written:
         return panic "invalid delta insert"
       result := Array.extend_view self (&input[at..at + cmd])
       at := self + cmd
-  if result.length != size:
+      written := self + cmd
+  if written != limit:
     return panic "delta output size differs"
+  return result
+
+io delta (input: #[U8]): #[U8] =>
+  let length = word input 0
+  if length > input.length - 4:
+    return panic "truncated delta base"
+  let instructions = read_delta input (4 + length) input.length length
+  let base = $Base { start: 4, length, in_result: false }
+  let result: #[U8] = @storage.with_capacity instructions.size
+  return append_delta result input base instructions
+
+// Each tree packet starts with the total output size and the full base.
+// Subsequent delta records address that base or already decoded result bytes.
+io delta_tree (input: #[U8]): #[U8] =>
+  let total = word input 0
+  let root_len = word input 4
+  if root_len > input.length - 8 or total > 67108864:
+    return panic "invalid delta batch"
+  let result: #[U8] = @storage.with_capacity total
+  let at = 8 + root_len
+  for ever:
+    if at == input.length:
+      break
+    let token = word input at
+    let length = word input (at + 4)
+    let delta_len = word input (at + 8)
+    at := self + 12
+    if delta_len > input.length - at:
+      return panic "truncated batch delta"
+    let written = result.length
+    let in_result = token != 0
+    let start = if in_result then token - 1 else 8
+    if in_result:
+      if start > written or length > written - start:
+        return panic "invalid batch base"
+    else:
+      if length != root_len:
+        return panic "wrong root size"
+    let base = $Base { start, length, in_result }
+    let end = at + delta_len
+    let instructions = read_delta input at end length
+    if instructions.size > total - written:
+      return panic "delta batch exceeds output size"
+    result := append_delta self input base instructions
+    at := end
+  if result.length != total:
+    return panic "delta batch output size differs"
   return result

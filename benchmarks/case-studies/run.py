@@ -193,7 +193,19 @@ def verify_boundaries(args, binary, modules):
             if output.read_bytes() != expected:
                 raise ValueError(f"{arm} quoted CSV witness differs")
 
-        # A SHA-1 ref-delta comes before its base. Git supplies the index oracle.
+        def verify_pack(name, pack):
+            input_pack = work / f"{name}.pack"
+            input_pack.write_bytes(pack + hashlib.sha1(pack).digest())
+            index = work / f"{name}.idx"
+            capture("git", "index-pack", "--index-version=2", "--no-rev-index", "-o", index, input_pack)
+            output = work / "actual.idx"
+            for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
+                run(binary, "pack", arm, module, output, input_pack)
+                if output.read_bytes() != index.read_bytes():
+                    raise ValueError(f"{arm} {name} pack index differs")
+            return sha(index)
+
+        # A SHA-1 ref-delta comes before its base.
         base = b"alpha\nbeta\n"
         suffix = b"next\n"
         delta = bytes((len(base), len(base) + len(suffix), 0x90, len(base), len(suffix))) + suffix
@@ -201,15 +213,18 @@ def verify_boundaries(args, binary, modules):
         pack = (b"PACK" + struct.pack(">II", 2, 2) +
                 bytes((0x70 | len(delta),)) + base_oid + zlib.compress(delta) +
                 bytes((0x30 | len(base),)) + zlib.compress(base))
-        input_pack = work / "forward.pack"
-        input_pack.write_bytes(pack + hashlib.sha1(pack).digest())
-        index = work / "forward.idx"
-        capture("git", "index-pack", "--index-version=2", "--no-rev-index", "-o", index, input_pack)
-        output = work / "actual.idx"
-        for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
-            run(binary, "pack", arm, module, output, input_pack)
-            if output.read_bytes() != index.read_bytes():
-                raise ValueError(f"{arm} forward ref-delta index differs")
+        forward_ref_delta = verify_pack("forward", pack)
+
+        # A tree starts with an empty root, then addresses a child at output
+        # offset zero. The packet must distinguish these two sources.
+        middle = b"middle"
+        first_delta = bytes((0, len(middle), len(middle))) + middle
+        second_delta = bytes((len(middle), len(middle) + 1, 0x90, len(middle), 1)) + b"!"
+        root_entry = b"\x30" + zlib.compress(b"")
+        first_entry = bytes((0x60 | len(first_delta), len(root_entry))) + zlib.compress(first_delta)
+        second_entry = bytes((0x60 | len(second_delta), len(first_entry))) + zlib.compress(second_delta)
+        offset_pack = b"PACK" + struct.pack(">II", 2, 3) + root_entry + first_entry + second_entry
+        offset_tree = verify_pack("offset-tree", offset_pack)
 
         # An empty tick-eight checkpoint must discard cached IDs. A later
         # spawn has a fresh logical ID and is integrated on tick nine.
@@ -253,7 +268,8 @@ def verify_boundaries(args, binary, modules):
             raise ValueError("partial-batch thumbnails differ")
         return {
             "quoted_csv_sha256": sha(input_csv),
-            "forward_ref_delta_sha256": sha(index),
+            "forward_ref_delta_sha256": forward_ref_delta,
+            "offset_tree_sha256": offset_tree,
             "replay_membership_sha256": sha(output),
             "thumbnail_partial_batch": thumbnail_witness,
         }

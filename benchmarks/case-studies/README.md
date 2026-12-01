@@ -173,7 +173,62 @@ The remaining boundary cost includes sending the same host-owned base bytes each
 io span_length (bytes: &[U8]): U32 => bytes.length
 ```
 
-A guest-resident cache could let later deltas refer to already transferred bases by ID while keeping copy/insert application in Squid. It would need to account for the longer owner lifetimes and remeasure the cost of retaining, hashing, and publishing base objects.
+### Offset-delta trees
+
+The resolver now sends each bounded offset-delta tree in one invocation.
+Squid applies the deltas in dependency order and appends the results to a
+pre-sized byte array. A child can copy from a base already written to that
+array. The host hashes the decoded objects through one scoped borrow of
+the result. This reduced the recorded pack from 1,380 delta invocations to
+400 and the base payload sent from **24.87 MB to 4.97 MB**. The serial
+resolver handles packs with reference deltas and trees that exceed the
+64 MiB batch limit.
+
+| Implementation | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Previous Squid resolver | 71.15 ms | 70.72 ms | 44.02 MiB |
+| Squid offset trees | **69.47 ms** | **69.03 ms** | **39.50 MiB** |
+| Previous matched Rust resolver | 68.47 ms | 68.04 ms | 41.26 MiB |
+| Rust offset trees | 68.60 ms | 68.13 ms | 36.52 MiB |
+| Gitoxide | 84.88 ms | 84.44 ms | 24.61 MiB |
+| Git | 147.53 ms | 137.94 ms | 8.44 MiB |
+
+These are medians from 35 interleaved rounds pinned to logical CPU 3.
+Both Rust variants use the same inflater, checksums and index format as
+Squid. The Rust tree variant also shares the tree plan and writes directly
+to contiguous output. The Squid tree resolution phase fell from
+**23.06 ms to 20.73 ms**. In the 31-round repeat on a second core, Squid
+used **2.6% less paired CPU** than the previous resolver and **0.8% more**
+than the matched Rust tree. The 6,413-object pack saved 5.4% of paired CPU
+against the previous Squid resolver. Its matched Rust tree remained 2.5%
+ahead by paired CPU.
+
+The original Git index, an empty root with two generations of offset
+deltas, the forward reference-delta example, and a tree large enough to
+trigger the serial fallback all matched Git.
+[Samples, other repeats, and artifact identities](pack-tree-batches.json)
+
+A cache populated across separate guest calls would need a way to update
+instance-owned application state. The compiler rejects the assignment in
+this example with `unknown_rebinding`, since `:=` requires a local owner.
+
+```squid
+const retained: #[U8] = #[0]
+
+io write (byte: U8): U8 =>
+  retained[0] := byte
+  return retained[0]
+```
+
+Batching the tree keeps ownership local to one invocation. A small
+library extension could expose append-from-within on uniquely owned
+arrays. `Array.extend_view` rejects handing off an owner and borrowing
+that same owner in its second argument. The batch uses the existing
+`@storage.extend` operation within the scope of its pre-sized owner.
+Borrowing a base directly from the host would require a boundary
+extension. After batching, the remaining 4.97 MB of base traffic and the
+per-entry header calls give a smaller ceiling for that optimization than
+the original per-delta protocol. [Ownership and transport](../../docs/host/guest-abi.md)
 
 ## Reproduce
 
