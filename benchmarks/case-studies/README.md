@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git and Gitoxide on pack-indexing time. On the recorded pack, tuned Rust still leads on CPU and peak memory. [Latest pack comparison](#bounded-delta-batches)
+Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git and Gitoxide on CPU, wall time and peak memory on both packs. Tuned Rust still leads on CPU and peak memory on the recorded pack. [Latest pack comparison](#base-pages-in-the-pack-launcher)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -694,6 +694,55 @@ packet. A typed native result would remove that packet round trip. Its
 budget on the recorded pack is a fraction of a millisecond based on the
 measured difference in the full read stage.
 [Record-result reproducer and stage timings](pack-page-residency.json) · [ABI value types](../../docs/host/guest-abi.md#values-and-wasm-signatures)
+
+### Base pages in the pack launcher
+
+The Linux launcher requests base pages before either pack engine starts.
+The released C backend reserves a single large linear-memory mapping.
+Prior process maps showed a 2 MiB page becoming resident when the recorded
+pack first decoded a large delta tree. The larger pack kept two such
+pages resident. The launcher applies the policy only to its own process.
+[Earlier process maps](pack-page-residency.json)
+
+Both 23-round repeats used the maintained launcher and the released C
+guest. Each timed run reproduced Git's index bytes. These are the ranges
+of median paired changes from the previous launcher. Lower values favor
+the current Squid build.
+
+| Pack | Peak RSS | CPU | Wall time |
+| --- | ---: | ---: | ---: |
+| Recorded, 2,547 objects | −8.5% | +0.5% to +0.7% | +0.5% to +0.6% |
+| Larger, 6,413 objects | −17.8% to −17.9% | +0.4% to +0.5% | +0.3% to +0.5% |
+
+On the larger pack, Squid used **10.55–10.58 MiB** of peak RSS,
+**2.5–2.8% less** than the tuned bounded Rust controls and **1.1–1.2%
+less** than Git. Squid used **0.2–0.4% more CPU** than the tuned bounded
+Rust control with the original page settings. On the recorded pack,
+Squid used **2.3–5.0% more CPU** than tuned whole-file Rust and
+**4.7–5.5% more peak RSS** than tuned bounded Rust. Squid led Git and
+Gitoxide on CPU, wall time and peak RSS on both packs in both repeats.
+The standard six-workload suite and all previous boundary witnesses matched.
+Both engines also reproduced Git's index for both packs on a named pipe
+and for the 72 MiB serial-fallback fixture.
+[Paired runs, build hashes and output witnesses](pack-base-pages.json)
+
+A scalar header reply eliminated the result packet and allowed the
+caller to reuse its header input. It had mixed CPU results across the
+two packs. A compiler probe preferred a stack-backed result before
+looking for transport storage. Peak RSS increased by 2–3% with both
+the C and x64 backends.
+[Scalar and stack response probes](pack-base-pages.json)
+
+A longer-term design would hash each object as soon as it is decoded and
+recycle its bytes after its last use as a delta base. A layout model on
+the recorded pack puts peak simultaneously live object bytes at **0.54
+MiB** across all trees. The largest whole-tree response currently holds
+**1.80 MiB** of decoded output. The model excludes packets and allocator
+overhead. Streaming hashes would require changing the resolver and
+retaining bases by last use. ABI 8 copies array callback arguments, so
+the extra copies and calls need to be measured with the original packs.
+A scoped view would require new lifetime and cleanup guarantees.
+[Pack layout model](pack-base-pages.json) · [Borrowed-entry reproducer](#pack-boundary-profile)
 
 ## Reproduce
 

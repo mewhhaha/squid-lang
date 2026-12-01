@@ -519,6 +519,7 @@ def main():
         },
         "pack_native": {
             "library_sha256": sha(modules / "pack.so"),
+            "runner_sha256": sha(binary),
             "clang_version": capture("clang", "--version").splitlines()[0],
         },
         "replay_native": {

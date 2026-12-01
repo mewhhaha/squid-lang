@@ -37,6 +37,14 @@ fn main() -> Result<()> {
     let module = Path::new(module);
     let output = Path::new(output);
     let inputs: Vec<_> = inputs.iter().map(Path::new).collect();
+    // Delta batches touch small regions in a large guest reservation.
+    // Use the same base-page policy in both pack engines.
+    #[cfg(target_os = "linux")]
+    if study == "pack" {
+        unsafe {
+            libc::prctl(libc::PR_SET_THP_DISABLE, 1usize, 0usize, 0usize, 0usize);
+        }
+    }
     let mut guest = match engine.to_str() {
         Some("squid") => Some(Guest::load(module)?),
         Some("rust") => None,

@@ -941,6 +941,7 @@ dependencies = [
  "csv",
  "fast_image_resize",
  "image",
+ "libc",
  "libloading",
  "png",
  "sha1",
