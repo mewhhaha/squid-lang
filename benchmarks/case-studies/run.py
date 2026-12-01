@@ -260,6 +260,36 @@ def verify_boundaries(args, binary, modules):
         offset_pack = b"PACK" + struct.pack(">II", 2, 3) + root_entry + first_entry + second_entry
         offset_tree = verify_pack("offset-tree", offset_pack)
 
+        # A compressed root spans the reader window and is needed again in a delta.
+        def seven_bit_size(size):
+            encoded = bytearray()
+            while size > 127:
+                encoded.append((size & 127) | 128)
+                size >>= 7
+            encoded.append(size)
+            return bytes(encoded)
+
+        base = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(3072))
+        root_entry = bytes((0xB0 | (len(base) & 15),)) + seven_bit_size(len(base) >> 4) + zlib.compress(base)
+        distance = len(root_entry)
+        assert distance > 65536
+        encoded_distance = [distance & 127]
+        while distance > 127:
+            distance = (distance >> 7) - 1
+            encoded_distance.append((distance & 127) | 128)
+        delta = seven_bit_size(len(base)) + bytes((16, 0x90, 16))
+        delta_entry = bytes((0x60 | len(delta),)) + bytes(reversed(encoded_distance)) + zlib.compress(delta)
+        window_pack = b"PACK" + struct.pack(">II", 2, 2) + root_entry + delta_entry
+        pack_reader_window = verify_pack("reader-window", window_pack)
+
+        corrupt_pack = work / "bad-checksum.pack"
+        corrupt_pack.write_bytes(window_pack + bytes(20))
+        rejected_index = work / "bad-checksum.idx"
+        for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
+            failure = subprocess.run([binary, "pack", arm, module, rejected_index, corrupt_pack], capture_output=True)
+            if failure.returncode == 0 or rejected_index.exists():
+                raise ValueError(f"{arm} indexed a pack with an invalid checksum")
+
         # An empty tick-eight checkpoint must discard cached IDs. A later
         # spawn has a fresh logical ID and is integrated on tick nine.
         membership = [
@@ -322,6 +352,7 @@ def verify_boundaries(args, binary, modules):
             "csv_stream_window_sha256": sha(seam_csv),
             "forward_ref_delta_sha256": forward_ref_delta,
             "offset_tree_sha256": offset_tree,
+            "pack_reader_window_sha256": pack_reader_window,
             "replay_membership_sha256": sha(output),
             "replay_zero_ticks_sha256": sha(empty_output),
             "thumbnail_partial_batch": thumbnail_witness,

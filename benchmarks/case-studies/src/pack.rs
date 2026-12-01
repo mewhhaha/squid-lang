@@ -1,9 +1,12 @@
+mod reader;
+
 use crate::aot::Guest;
 use anyhow::{Context, Result, bail, ensure};
 use sha1::{Digest, Sha1};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Instant;
 use zlib_rs::{Inflate, InflateFlush, Status};
@@ -25,7 +28,15 @@ struct Entry {
     crc: u32,
     kind: u8,
     base: Base,
+    size: usize,
     payload: Vec<u8>,
+    deferred: Option<DeferredRoot>,
+}
+
+struct DeferredRoot {
+    start: u32,
+    compressed_size: u32,
+    hash: Oid,
 }
 
 struct Object {
@@ -43,7 +54,11 @@ fn object_hash(kind: u8, bytes: &[u8]) -> Oid {
         _ => unreachable!(),
     };
     let mut hash = Sha1::new();
-    hash.update(format!("{name} {}\0", bytes.len()).as_bytes());
+    let mut buffer = [0; 32];
+    let mut into = buffer.as_mut_slice();
+    write!(into, "{name} {}\0", bytes.len()).expect("object header fits");
+    let remaining = into.len();
+    hash.update(&buffer[..buffer.len() - remaining]);
     hash.update(bytes);
     hash.finalize().into()
 }
@@ -96,94 +111,6 @@ fn rust_header(input: &[u8]) -> Result<(u8, usize, usize, u32)> {
         }
     }
     Ok((kind, size, at, distance))
-}
-
-fn read_entries(pack: &[u8], guest: Option<&mut Guest>) -> Result<(Vec<Entry>, Oid)> {
-    ensure!(
-        pack.len() >= 32 && &pack[..4] == b"PACK",
-        "invalid pack signature"
-    );
-    ensure!(
-        matches!(u32::from_be_bytes(pack[4..8].try_into()?), 2 | 3),
-        "unsupported pack version"
-    );
-    let count = u32::from_be_bytes(pack[8..12].try_into()?) as usize;
-    let end = pack.len() - 20;
-    ensure!(
-        count <= end && end <= u32::MAX as usize,
-        "pack size exceeds supported range"
-    );
-    let expected: Oid = pack[end..].try_into()?;
-    ensure!(
-        Oid::from(Sha1::digest(&pack[..end])) == expected,
-        "pack checksum mismatch"
-    );
-    let mut entries = Vec::with_capacity(count);
-    let mut at = 12;
-    let mut decoder = Inflate::new(true, 15);
-    let mut guest_headers = guest.map(|guest| guest.fixed_byte_packets(12));
-    for _ in 0..count {
-        let start = at;
-        let input = pack.get(start..end).context("pack entries exceed file")?;
-        let (kind, size, consumed, distance) = if let Some(headers) = &mut guest_headers {
-            let header = headers.call::<10>("header", &input[..input.len().min(12)])?;
-            (
-                header[0],
-                u32::from_le_bytes(header[2..6].try_into()?) as usize,
-                header[1] as usize,
-                u32::from_le_bytes(header[6..10].try_into()?),
-            )
-        } else {
-            rust_header(input)?
-        };
-        ensure!(
-            size <= MAX_OBJECT,
-            "pack entry exceeds 32 MiB case-study limit"
-        );
-        at += consumed;
-        let base = match kind {
-            1..=4 => Base::Full,
-            6 => {
-                let base = (start as u32)
-                    .checked_sub(distance)
-                    .context("invalid base distance")?;
-                ensure!(distance != 0 && base >= 12, "invalid base offset");
-                Base::Offset(base)
-            }
-            7 => {
-                let base = pack
-                    .get(at..at + 20)
-                    .context("short base hash")?
-                    .try_into()?;
-                at += 20;
-                Base::Ref(base)
-            }
-            _ => bail!("unsupported object kind {kind}"),
-        };
-        decoder.reset(true);
-        // A spare byte lets the inflater consume its trailer even when the
-        // declared object fills the intended output exactly.
-        let mut payload = vec![0; size + 1];
-        let input = pack.get(at..end).context("missing zlib stream")?;
-        let status = decoder
-            .decompress(input, &mut payload, InflateFlush::Finish)
-            .map_err(|error| anyhow::anyhow!("invalid compressed object: {error:?}"))?;
-        ensure!(
-            status == Status::StreamEnd && decoder.total_out() == size as u64,
-            "invalid compressed object"
-        );
-        payload.truncate(size);
-        at += decoder.total_in() as usize;
-        entries.push(Entry {
-            start: start as u32,
-            kind,
-            base,
-            payload,
-            crc: crc32fast::hash(&pack[start..at]),
-        });
-    }
-    ensure!(at == end, "unexpected trailing pack bytes");
-    Ok((entries, expected))
 }
 
 fn delta_size(input: &[u8], at: &mut usize) -> Result<usize> {
@@ -404,11 +331,11 @@ fn plan_offset_trees(entries: &[Entry]) -> Result<Option<(Vec<DeltaTree>, Vec<Tr
             nodes.push(TreeNode {
                 tree: trees.len(),
                 output_offset: None,
-                size: entry.payload.len(),
+                size: entry.size,
             });
             trees.push(DeltaTree {
                 root: index,
-                input_size: 8 + entry.payload.len(),
+                input_size: 8 + entry.size,
                 output_size: 0,
                 children: Vec::new(),
             });
@@ -417,13 +344,20 @@ fn plan_offset_trees(entries: &[Entry]) -> Result<Option<(Vec<DeltaTree>, Vec<Tr
     Ok(Some((trees, nodes)))
 }
 
-fn fill_tree_packet(tree: &DeltaTree, entries: &[Entry], nodes: &[TreeNode], packet: &mut [u8]) {
-    let root = &entries[tree.root].payload;
+fn fill_tree_packet(
+    tree: &DeltaTree,
+    root_size: usize,
+    entries: &[Entry],
+    nodes: &[TreeNode],
+    packet: &mut [u8],
+    fill_root: impl FnOnce(&mut [u8]) -> Result<()>,
+) -> Result<()> {
     let (header, bytes) = packet.split_at_mut(8);
     header[..4].copy_from_slice(&(tree.output_size as u32).to_le_bytes());
-    header[4..].copy_from_slice(&(root.len() as u32).to_le_bytes());
-    let (base, mut suffix) = bytes.split_at_mut(root.len());
-    base.copy_from_slice(root);
+    header[4..].copy_from_slice(&(root_size as u32).to_le_bytes());
+    // The following delta header contributes a spare output byte for zlib.
+    fill_root(&mut bytes[..root_size + 1])?;
+    let mut suffix = &mut bytes[root_size..];
     for &(node, parent) in &tree.children {
         let parent = &nodes[parent];
         let delta = &entries[node].payload;
@@ -436,9 +370,15 @@ fn fill_tree_packet(tree: &DeltaTree, entries: &[Entry], nodes: &[TreeNode], pac
         dst.copy_from_slice(delta);
         suffix = rest;
     }
+    Ok(())
 }
 
-fn rust_tree(tree: &DeltaTree, entries: &[Entry], nodes: &[TreeNode]) -> Result<Vec<u8>> {
+fn rust_tree(
+    tree: &DeltaTree,
+    root: &[u8],
+    entries: &[Entry],
+    nodes: &[TreeNode],
+) -> Result<Vec<u8>> {
     let mut output = vec![0; tree.output_size];
     for &(node, parent) in &tree.children {
         let start = nodes[node].output_offset.unwrap();
@@ -446,7 +386,7 @@ fn rust_tree(tree: &DeltaTree, entries: &[Entry], nodes: &[TreeNode]) -> Result<
         let parent = &nodes[parent];
         let base = match parent.output_offset {
             Some(start) => &decoded[start..start + parent.size],
-            None => entries[tree.root].payload.as_slice(),
+            None => root,
         };
         let delta = &entries[node].payload;
         let (at, size) = delta_header(delta, base.len())?;
@@ -461,19 +401,57 @@ fn rust_tree(tree: &DeltaTree, entries: &[Entry], nodes: &[TreeNode]) -> Result<
 }
 
 fn resolve_offset_trees(
-    entries: &[Entry],
+    entries: &mut [Entry],
+    (trees, nodes): (Vec<DeltaTree>, Vec<TreeNode>),
+    file: &mut File,
     mut guest: Option<&mut Guest>,
-) -> Result<Option<Vec<IndexRow>>> {
-    let Some((trees, nodes)) = plan_offset_trees(entries)? else {
-        return Ok(None);
-    };
+) -> Result<Vec<IndexRow>> {
     let mut hashes = vec![[0; 20]; entries.len()];
+    let mut packed = Vec::new();
+    let mut root_scratch = Vec::new();
+    let mut decoder = Inflate::new(true, 15);
     for tree in trees {
         let entry = &entries[tree.root];
-        hashes[tree.root] = object_hash(entry.kind, &entry.payload);
+        let kind = entry.kind;
+        let size = entry.size;
+        hashes[tree.root] = entry
+            .deferred
+            .as_ref()
+            .map_or_else(|| object_hash(kind, &entry.payload), |root| root.hash);
         if tree.children.is_empty() {
+            entries[tree.root].payload = Vec::new();
             continue;
         }
+        if let Some(root) = &entry.deferred {
+            let length = root.compressed_size as usize;
+            if packed.len() < length {
+                packed.resize(length, 0);
+            }
+            file.seek(SeekFrom::Start(u64::from(root.start)))?;
+            file.read_exact(&mut packed[..length])?;
+        }
+        let mut fill_root = |target: &mut [u8]| {
+            if let Some(root) = &entry.deferred {
+                let compressed = &packed[..root.compressed_size as usize];
+                decoder.reset(true);
+                let status = decoder
+                    .decompress(compressed, target, InflateFlush::Finish)
+                    .map_err(|error| anyhow::anyhow!("invalid compressed base: {error:?}"))?;
+                ensure!(
+                    status == Status::StreamEnd
+                        && decoder.total_out() == size as u64
+                        && decoder.total_in() == compressed.len() as u64,
+                    "compressed base changed during indexing"
+                );
+                ensure!(
+                    object_hash(kind, &target[..size]) == root.hash,
+                    "base hash changed during indexing"
+                );
+            } else {
+                target[..size].copy_from_slice(&entry.payload);
+            }
+            Ok(())
+        };
         let mut consume = |decoded: &[u8]| {
             ensure!(
                 decoded.len() == tree.output_size,
@@ -482,7 +460,7 @@ fn resolve_offset_trees(
             for &(node, _) in &tree.children {
                 let start = nodes[node].output_offset.unwrap();
                 let end = start + nodes[node].size;
-                hashes[node] = object_hash(entry.kind, &decoded[start..end]);
+                hashes[node] = object_hash(kind, &decoded[start..end]);
             }
             Ok(())
         };
@@ -491,23 +469,31 @@ fn resolve_offset_trees(
                 "delta_tree",
                 1,
                 tree.input_size,
-                |packet| {
-                    fill_tree_packet(&tree, entries, &nodes, packet);
-                    Ok(())
-                },
+                |packet| fill_tree_packet(&tree, size, entries, &nodes, packet, fill_root),
                 consume,
             )?;
         } else {
-            consume(&rust_tree(&tree, entries, &nodes)?)?;
+            let root = if entry.deferred.is_some() {
+                if root_scratch.len() <= size {
+                    root_scratch.resize(size + 1, 0);
+                }
+                fill_root(&mut root_scratch[..size + 1])?;
+                &root_scratch[..size]
+            } else {
+                &entry.payload
+            };
+            consume(&rust_tree(&tree, root, entries, &nodes)?)?;
+        }
+        entries[tree.root].payload = Vec::new();
+        for (index, _) in tree.children {
+            entries[index].payload = Vec::new();
         }
     }
-    Ok(Some(
-        entries
-            .iter()
-            .zip(hashes)
-            .map(|(entry, hash)| (hash, entry.crc, entry.start))
-            .collect(),
-    ))
+    Ok(entries
+        .iter()
+        .zip(hashes)
+        .map(|(entry, hash)| (hash, entry.crc, entry.start))
+        .collect())
 }
 
 fn write_index(mut rows: Vec<IndexRow>, pack_hash: &[u8]) -> Vec<u8> {
@@ -553,14 +539,25 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
     let [input] = inputs else {
         bail!("pack study expects one pack file")
     };
-    let pack = fs::read(input)?;
+    let mut file = File::open(input)?;
+    let deferred = file.metadata()?.is_file();
     let start = Instant::now();
-    let (mut entries, pack_hash) = read_entries(&pack, guest.as_deref_mut())?;
+    let mut catalog = reader::read_catalog(&mut file, guest.as_deref_mut(), deferred)?;
+    let trees = match &catalog {
+        Some((entries, _)) => plan_offset_trees(entries)?,
+        None => None,
+    };
+    if deferred && trees.is_none() {
+        // Forward references and oversize batches use the serial resolver.
+        drop(catalog.take());
+        file.rewind()?;
+        catalog = reader::read_catalog(&mut file, guest.as_deref_mut(), false)?;
+    }
+    let (mut entries, pack_hash) = catalog.context("missing pack catalog")?;
     let read = start.elapsed();
-    drop(pack);
     let start = Instant::now();
-    let resolved = match resolve_offset_trees(&entries, guest.as_deref_mut())? {
-        Some(rows) => rows,
+    let resolved = match trees {
+        Some(trees) => resolve_offset_trees(&mut entries, trees, &mut file, guest)?,
         None => resolve(&mut entries, guest)?,
     };
     let resolve = start.elapsed();

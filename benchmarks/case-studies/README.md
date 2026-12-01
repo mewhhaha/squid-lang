@@ -462,6 +462,57 @@ every header reply also reproduced the original index, and both engines
 rejected a truncated header before writing an index.
 [Paired runs and boundary checks](pack-header-packets.json)
 
+### Streamed pack input and deferred bases
+
+Both comparison engines now scan compressed input through a 64 KiB window.
+The scan checks the pack SHA-1 and computes each entry's CRC as it consumes
+bytes. For offset trees in regular files, it hashes full objects in one
+reusable output buffer and keeps only each object's hash and compressed
+location. It retains the delta instructions. A base with dependents is loaded
+on demand, inflated directly into Squid's tree packet, and checked against
+its original object hash. Reference deltas and oversized trees use the
+serial resolver with resident bases. A nonseekable stream also keeps its bases
+resident. [Bounded reader](src/pack/reader.rs) · [Tree resolution](src/pack.rs)
+
+The recorded pack had 18.2 MiB of inflated payloads, including 1.26 MiB of
+delta instructions. Its 400 full bases needed by deltas totaled 4.74 MiB.
+Retaining every inflated payload while streaming the compressed input still
+used about 25 MiB peak RSS. Deferring the full objects removed most of that
+footprint. The table shows medians from 17 rotating rounds on logical CPU 7.
+
+| Recorded pack, 2,547 objects | CPU | Peak RSS |
+| --- | ---: | ---: |
+| Previous Squid | 62.85 ms | 32.84 MiB |
+| Squid, standard C backend | 65.69 ms | 8.46 MiB |
+| Squid, x64 backend with the Wtime stack change | 66.12 ms | 7.75 MiB |
+| Rust, bounded reader with `x86-64-v3` | 65.05 ms | 7.45 MiB |
+| Gitoxide | 82.19 ms | 24.52 MiB |
+| Git | 131.32 ms | 8.27 MiB |
+
+A second 17-round run on CPU 4 confirmed a **74%** paired RSS reduction for
+the standard Squid runner on the recorded pack and a **60–62%** reduction
+across the two runs on the 6,413-object pack. Recorded-pack CPU ranged from
+0.3% lower to 4.2% higher than the previous Squid route. With the bounded
+reader and `x86-64-v3` on both hosts, Squid used **0.3–0.7% more CPU** than
+Rust on the recorded pack and roughly **1% less** on the larger one. The
+previous whole-file Rust control still led on CPU in some comparisons. The
+x64 Squid build used **5.7–6.4% less peak RSS** than Git on the recorded pack
+and **3.8–4.2% more** than bounded tuned Rust. [Paired results and identities](pack-streamed-bases.json)
+
+On the larger pack, the largest tree reconstructs 5.76 MiB at once. In a
+probe, serial resolution for trees above 1 MiB and largest-first ordering
+reduced the x64 build's peak to 10.00 MiB, slightly below Git's 10.55 MiB in
+that round. The corresponding cap increased the C backend's peak on the
+recorded pack. Smaller batches that retain only parents needed by a later
+batch could reduce peak memory while preserving more of the batched CPU
+advantage. That would require a packet layout for multiple external bases and
+cross-batch liveness checks. [Resident-set traces and batch-cap probe](pack-streamed-bases.json)
+
+Every timed run reproduced the original Git index. The full suite also
+verified a compressed base crossing the read window and rejection of an
+invalid checksum. Both engines matched Git on a named pipe and a synthetic
+72 MiB delta tree that exercises the serial fallback. [Verification results](pack-streamed-bases.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
