@@ -282,6 +282,38 @@ def verify_boundaries(args, binary, modules):
         window_pack = b"PACK" + struct.pack(">II", 2, 2) + root_entry + delta_entry
         pack_reader_window = verify_pack("reader-window", window_pack)
 
+        # Two distinct parents from the first batch are needed in the second.
+        bounded_pack = bytearray(b"PACK" + struct.pack(">II", 2, 5))
+        root = len(bounded_pack)
+        bounded_pack.extend(b"\x31" + zlib.compress(b"x"))
+
+        def append_delta(parent, base_size, size, commands):
+            start = len(bounded_pack)
+            distance = start - parent
+            encoded = [distance & 127]
+            while distance > 127:
+                distance = (distance >> 7) - 1
+                encoded.append((distance & 127) | 128)
+            delta = seven_bit_size(base_size) + seven_bit_size(size) + commands
+            kind = 0xe0 if len(delta) > 15 else 0x60
+            bounded_pack.append(kind | (len(delta) & 15))
+            if len(delta) > 15:
+                bounded_pack.extend(seven_bit_size(len(delta) >> 4))
+            bounded_pack.extend(reversed(encoded))
+            bounded_pack.extend(zlib.compress(delta))
+            return start
+
+        base_size = 800 * 1024
+        repeats, tail = divmod(base_size, 127)
+        parents = [
+            append_delta(root, 1, base_size, (b"\x7f" + byte * 127) * repeats + bytes((tail,)) + byte * tail)
+            for byte in (b"a", b"b")
+        ]
+        copy_all = b"\xf0" + base_size.to_bytes(3, "little")
+        for parent in parents:
+            append_delta(parent, base_size, base_size + 1, copy_all + b"\x01!")
+        pack_bounded_batches = verify_pack("bounded-batches", bounded_pack)
+
         corrupt_pack = work / "bad-checksum.pack"
         corrupt_pack.write_bytes(window_pack + bytes(20))
         rejected_index = work / "bad-checksum.idx"
@@ -353,6 +385,7 @@ def verify_boundaries(args, binary, modules):
             "forward_ref_delta_sha256": forward_ref_delta,
             "offset_tree_sha256": offset_tree,
             "pack_reader_window_sha256": pack_reader_window,
+            "pack_bounded_batches_sha256": pack_bounded_batches,
             "replay_membership_sha256": sha(output),
             "replay_zero_ticks_sha256": sha(empty_output),
             "thumbnail_partial_batch": thumbnail_witness,

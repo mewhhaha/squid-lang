@@ -4,7 +4,8 @@ use crate::aot::Guest;
 use anyhow::{Context, Result, bail, ensure};
 use sha1::{Digest, Sha1};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet, hash_map::Entry as MapEntry};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -15,6 +16,8 @@ type Oid = [u8; 20];
 type IndexRow = (Oid, u32, u32);
 const MAX_OBJECT: usize = 32 * 1024 * 1024;
 const MAX_TREE_PACKET: usize = 2 * MAX_OBJECT;
+const TARGET_BATCH_OUTPUT: usize = 2 * 1024 * 1024;
+const EXTERNAL_BASE: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
 enum Base {
@@ -361,32 +364,45 @@ fn fill_tree_packet(
     for &(node, parent) in &tree.children {
         let parent = &nodes[parent];
         let delta = &entries[node].payload;
-        let (header, bytes) = suffix.split_at_mut(12);
         let token = parent.output_offset.map_or(0, |offset| offset as u32 + 1);
-        header[..4].copy_from_slice(&token.to_le_bytes());
-        header[4..8].copy_from_slice(&(parent.size as u32).to_le_bytes());
-        header[8..].copy_from_slice(&(delta.len() as u32).to_le_bytes());
-        let (dst, rest) = bytes.split_at_mut(delta.len());
-        dst.copy_from_slice(delta);
-        suffix = rest;
+        suffix = write_delta_record(suffix, token, parent.size, delta);
     }
     Ok(())
 }
 
-fn rust_tree(
-    tree: &DeltaTree,
-    root: &[u8],
+fn write_delta_record<'a>(
+    packet: &'a mut [u8],
+    token: u32,
+    base_size: usize,
+    delta: &[u8],
+) -> &'a mut [u8] {
+    let (header, bytes) = packet.split_at_mut(12);
+    header[..4].copy_from_slice(&token.to_le_bytes());
+    header[4..8].copy_from_slice(&(base_size as u32).to_le_bytes());
+    header[8..].copy_from_slice(&(delta.len() as u32).to_le_bytes());
+    let (target, next) = bytes.split_at_mut(delta.len());
+    target.copy_from_slice(delta);
+    next
+}
+
+fn rust_tree<'a>(
+    batch: &[(usize, usize)],
+    origin: usize,
+    output_bytes: usize,
     entries: &[Entry],
     nodes: &[TreeNode],
+    external: impl Fn(usize) -> Option<&'a [u8]>,
 ) -> Result<Vec<u8>> {
-    let mut output = vec![0; tree.output_size];
-    for &(node, parent) in &tree.children {
-        let start = nodes[node].output_offset.unwrap();
+    let mut output = vec![0; output_bytes];
+    for &(node, parent) in batch {
+        let start = nodes[node].output_offset.unwrap() - origin;
         let (decoded, target) = output.split_at_mut(start);
-        let parent = &nodes[parent];
-        let base = match parent.output_offset {
-            Some(start) => &decoded[start..start + parent.size],
-            None => root,
+        let base = match external(parent) {
+            Some(bytes) => bytes,
+            None => {
+                let start = nodes[parent].output_offset.unwrap() - origin;
+                &decoded[start..start + nodes[parent].size]
+            }
         };
         let delta = &entries[node].payload;
         let (at, size) = delta_header(delta, base.len())?;
@@ -400,9 +416,130 @@ fn rust_tree(
     Ok(output)
 }
 
+// Keep only cross-batch parents between calls. The original host plan
+// supplies the dependency order and identifies a prior batch by entry index.
+fn resolve_batched_tree(
+    tree: &DeltaTree,
+    root: &[u8],
+    entries: &[Entry],
+    nodes: &[TreeNode],
+    hashes: &mut [Oid],
+    mut guest: Option<&mut Guest>,
+) -> Result<()> {
+    let last_uses: HashMap<_, _> = tree
+        .children
+        .iter()
+        .map(|&(child, parent)| (parent, child))
+        .collect();
+    let mut retained = HashMap::<usize, Vec<u8>>::new();
+    let mut remaining = tree.children.as_slice();
+    let kind = entries[tree.root].kind;
+    while let Some(&(first, _)) = remaining.first() {
+        let origin = nodes[first].output_offset.unwrap();
+        let mut count = 0;
+        let mut output_bytes = 0;
+        let mut command_bytes = 0;
+        let mut external_bytes = 0;
+        let mut offsets = HashMap::new();
+        let mut bases = Vec::<&[u8]>::new();
+        for &(child, parent) in remaining {
+            let size = nodes[child].size;
+            if count > 0 && output_bytes + size > TARGET_BATCH_OUTPUT {
+                break;
+            }
+            count += 1;
+            output_bytes += size;
+            command_bytes += 12 + entries[child].payload.len();
+            if parent < first
+                && let MapEntry::Vacant(slot) = offsets.entry(parent)
+            {
+                let bytes = if parent == tree.root {
+                    root
+                } else {
+                    retained
+                        .get(&parent)
+                        .context("missing retained delta base")?
+                };
+                slot.insert(external_bytes);
+                bases.push(bytes);
+                external_bytes += bytes.len();
+            }
+        }
+        let (batch, suffix) = remaining.split_at(count);
+        let last = batch[count - 1].0;
+        let mut keep = Vec::new();
+        let mut consume = |decoded: &[u8]| {
+            ensure!(decoded.len() == output_bytes, "invalid delta batch length");
+            for &(child, _) in batch {
+                let start = nodes[child].output_offset.unwrap() - origin;
+                let data = &decoded[start..start + nodes[child].size];
+                hashes[child] = object_hash(kind, data);
+                if last_uses.get(&child).is_some_and(|&use_at| use_at > last) {
+                    keep.push((child, data.to_vec()));
+                }
+            }
+            Ok(())
+        };
+        if let Some(guest) = guest.as_deref_mut() {
+            guest.with_array_input(
+                "delta_tree",
+                1,
+                8 + external_bytes + command_bytes,
+                |packet| {
+                    let (header, bytes) = packet.split_at_mut(8);
+                    header[..4].copy_from_slice(&u32::try_from(output_bytes)?.to_le_bytes());
+                    header[4..].copy_from_slice(&u32::try_from(external_bytes)?.to_le_bytes());
+                    let mut tail = bytes;
+                    for base in bases {
+                        let (target, next) = tail.split_at_mut(base.len());
+                        target.copy_from_slice(base);
+                        tail = next;
+                    }
+                    for &(child, parent) in batch {
+                        let token = if parent < first {
+                            EXTERNAL_BASE | offsets[&parent] as u32
+                        } else {
+                            (nodes[parent].output_offset.unwrap() - origin) as u32 + 1
+                        };
+                        tail = write_delta_record(
+                            tail,
+                            token,
+                            nodes[parent].size,
+                            &entries[child].payload,
+                        );
+                    }
+                    Ok(())
+                },
+                consume,
+            )?;
+        } else {
+            let output = rust_tree(batch, origin, output_bytes, entries, nodes, |parent| {
+                if parent == tree.root {
+                    Some(root)
+                } else {
+                    retained.get(&parent).map(Vec::as_slice)
+                }
+            })?;
+            consume(&output)?;
+        }
+        retained.retain(|node, _| last_uses[node] > last);
+        retained.extend(keep);
+        remaining = suffix;
+    }
+    Ok(())
+}
+
+fn should_split_tree(tree: &DeltaTree) -> bool {
+    // External bases can make a split input larger than the original. This
+    // bound keeps every packet within the same limits as the whole-tree path.
+    tree.children.len() > 1
+        && tree.output_size > TARGET_BATCH_OUTPUT
+        && tree.input_size + tree.output_size <= MAX_TREE_PACKET
+}
+
 fn resolve_offset_trees(
     entries: &mut [Entry],
-    (trees, nodes): (Vec<DeltaTree>, Vec<TreeNode>),
+    (mut trees, nodes): (Vec<DeltaTree>, Vec<TreeNode>),
     file: &mut File,
     mut guest: Option<&mut Guest>,
 ) -> Result<Vec<IndexRow>> {
@@ -410,6 +547,16 @@ fn resolve_offset_trees(
     let mut packed = Vec::new();
     let mut root_scratch = Vec::new();
     let mut decoder = Inflate::new(true, 15);
+    if trees.iter().any(should_split_tree) {
+        // Reuse the largest packet storage on subsequent batches.
+        trees.sort_by_key(|tree| {
+            Reverse(if should_split_tree(tree) {
+                tree.output_size
+            } else {
+                0
+            })
+        });
+    }
     for tree in trees {
         let entry = &entries[tree.root];
         let kind = entry.kind;
@@ -464,7 +611,8 @@ fn resolve_offset_trees(
             }
             Ok(())
         };
-        if let Some(guest) = guest.as_deref_mut() {
+        let split = should_split_tree(&tree);
+        if !split && let Some(guest) = guest.as_deref_mut() {
             guest.with_array_input(
                 "delta_tree",
                 1,
@@ -482,7 +630,25 @@ fn resolve_offset_trees(
             } else {
                 &entry.payload
             };
-            consume(&rust_tree(&tree, root, entries, &nodes)?)?;
+            if split {
+                resolve_batched_tree(
+                    &tree,
+                    root,
+                    entries,
+                    &nodes,
+                    &mut hashes,
+                    guest.as_deref_mut(),
+                )?;
+            } else {
+                consume(&rust_tree(
+                    &tree.children,
+                    0,
+                    tree.output_size,
+                    entries,
+                    &nodes,
+                    |parent| (parent == tree.root).then_some(root),
+                )?)?;
+            }
         }
         entries[tree.root].payload = Vec::new();
         for (index, _) in tree.children {

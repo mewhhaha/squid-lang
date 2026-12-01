@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git and Gitoxide on pack-indexing time. The tuned Rust tree still leads on time, and all three pack references use less peak memory.
+Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git and Gitoxide on pack-indexing time. On the recorded pack, tuned Rust still leads on CPU and peak memory. [Latest pack comparison](#bounded-delta-batches)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -512,6 +512,60 @@ Every timed run reproduced the original Git index. The full suite also
 verified a compressed base crossing the read window and rejection of an
 invalid checksum. Both engines matched Git on a named pipe and a synthetic
 72 MiB delta tree that exercises the serial fallback. [Verification results](pack-streamed-bases.json)
+
+### Bounded delta batches
+
+The largest tree in the 6,413-object pack produced 5.76 MiB of decoded
+output. The resolver now runs eligible large trees in batches targeting
+2 MiB of output. It hashes each batch's objects and carries forward only
+parents referenced by later batches. Both engines use the same plan.
+A single large object can occupy its own batch. When retained bases could
+push a new input over the packet limit, the resolver uses the whole tree.
+The offset-tree planner still sends reference deltas and oversized trees
+through serial resolution. [Batch planner](src/pack.rs) ·
+[Squid delta application](pack.sq)
+
+The larger pack needed ten additional guest calls. The largest output
+fell from 5.76 MiB to 1.98 MiB in the layout analysis, with 1.87 MiB of
+additional base bytes copied across the guest boundary over the run.
+This table shows medians from 19 rounds on logical CPU 7.
+
+| Implementation | Recorded pack CPU | Recorded peak RSS | Larger pack CPU | Larger peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Previous Squid C | 66.40 ms | 8.49 MiB | 131.03 ms | 19.99 MiB |
+| Bounded Squid C | 66.46 ms | 8.46 MiB | 132.07 ms | 12.82 MiB |
+| Bounded Squid x64, Wtime stack candidate | 66.89 ms | 7.77 MiB | 131.37 ms | 10.50 MiB |
+| Bounded Rust, `x86-64-v3` | 65.70 ms | 7.44 MiB | 131.91 ms | 10.89 MiB |
+| Earlier whole-file Rust, `x86-64-v3` | 66.40 ms | 32.69 MiB | 132.82 ms | 50.60 MiB |
+| Git | 133.80 ms | 8.32 MiB | 297.31 ms | 10.69 MiB |
+| Gitoxide | 84.31 ms | 24.53 MiB | 155.59 ms | 30.45 MiB |
+
+In the 17-round repeat on logical CPU 6 and the CPU 7 run, the standard
+Squid C build cut paired peak RSS by **36%** on the larger pack and used
+**0.3–0.7% more CPU**. The x64 stack candidate used **1.5–2.1% less
+peak RSS than Git** on the larger pack and **3.5–3.7% less** than the
+equivalently batched Rust indexer. Paired CPU against that Rust indexer
+ranged from 0.3% lower to 0.3% higher. On the recorded pack, which fits
+the whole-tree path, the x64 candidate still used **1.0–1.3% more CPU**
+and **4.4–4.5% more peak RSS** than batched Rust. [Paired comparisons](pack-bounded-batches.json)
+
+Every timed run reproduced Git's index bytes. The full suite reproduced
+its six workload witnesses. A new fixture forced two distinct parents
+through the same batch boundary, and both engines matched Git. Both
+also matched Git when reading the two packs from a pipe and on the
+72 MiB serial-fallback fixture. [Samples, fixture witnesses, and artifact identities](pack-bounded-batches.json)
+
+Compiling the original C guest with `x86-64-v3` saved about 0.4% CPU
+on the recorded pack and showed little change on the larger one. A
+Linux allocator probe reduced C guest peak RSS by 9–12% on whole-tree
+batches while adding 0.4–2.3% CPU. The normal runner keeps the released
+C allocator. A three-word array reply for headers also used slightly
+more CPU than the existing ten-byte reply. [Code-generation and page-policy probes](pack-bounded-batches.json)
+
+A scoped input view would remove repeated copies of retained bases.
+The layout analysis estimates 1.87 MiB of additional base traffic on the
+larger pack after splitting. Lending those host-owned buffers would
+require an ABI with checked lifetimes and trap cleanup. [Borrowed-entry reproducer](#pack-boundary-profile)
 
 ## Reproduce
 

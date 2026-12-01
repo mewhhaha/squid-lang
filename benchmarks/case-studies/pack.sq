@@ -122,15 +122,16 @@ io delta (input: #[U8]): #[U8] =>
   let result: #[U8] = @storage.with_capacity instructions.size
   return append_delta result input base instructions
 
-// Each tree packet starts with the total output size and the full base.
-// Subsequent delta records address that base or already decoded result bytes.
+// A batch starts with the output size and the byte span of its external bases.
+// Delta records address that span (high token bit set) or the decoded output.
+// Token zero addresses the full span when the batch has one external base.
 io delta_tree (input: #[U8]): #[U8] =>
   let total = word input 0
-  let root_len = word input 4
-  if root_len > input.length - 8 or total > 67108864:
+  let external_bytes = word input 4
+  if external_bytes > input.length - 8 or total > 67108864:
     return panic "invalid delta batch"
   let result: #[U8] = @storage.with_capacity total
-  let at = 8 + root_len
+  let at = 8 + external_bytes
   for ever:
     if at == input.length:
       break
@@ -141,14 +142,16 @@ io delta_tree (input: #[U8]): #[U8] =>
     if delta_len > input.length - at:
       return panic "truncated batch delta"
     let written = result.length
-    let in_result = token != 0
-    let start = if in_result then token - 1 else 8
+    let external = (token & 0x80000000) != 0
+    let in_result = token != 0 and not external
+    let offset = if external then token & 0x7fffffff else 0
+    let start = if in_result then token - 1 else 8 + offset
     if in_result:
       if start > written or length > written - start:
         return panic "invalid batch base"
     else:
-      if length != root_len:
-        return panic "wrong root size"
+      if offset > external_bytes or length > external_bytes - offset or (token == 0 and length != external_bytes):
+        return panic "invalid external batch base"
     let base = $Base { start, length, in_result }
     let end = at + delta_len
     let instructions = read_delta input at end length
