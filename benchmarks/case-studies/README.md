@@ -1348,6 +1348,52 @@ that remains valid across ordinary packet resets. The maintained
 reader keeps the plan path.
 [Paired samples, profiles, and reproducible patches](pack-owned-ring-results.json)
 
+### Short copies and the resident ring
+
+Using one checked copy site for both Git delta command kinds changed
+paired CPU by **−0.1% to +0.3%** on the original packs. Removing the
+explicit guard ahead of subscripting and reusing the packed operand
+decoder also moved CPU by less than **1%**. Capping the guest's command
+reservation at 64 or 256 KiB kept the same forward-delta coverage.
+It changed peak RSS by at most **0.62%** in the paired runs.
+
+A Wtime C prototype inlined copies of up to 64 bytes. It loaded both
+ends before writing either one, which preserves the behavior of
+overlapping `memory.copy` ranges. Across two 19-round repeats with the
+same Wasm and host, effects ranged from **0.21% lower CPU to 0.47% higher**
+across the source variants. The large-pack fused phase took
+**3.57–3.67 ms** with the short copies, compared with **3.45–3.57 ms**
+with Wtime's existing lowering and **2.73–2.80 ms** in Rust. The earlier
+statically linked fused runner still beat Git and Gitoxide on all three
+metrics. It used **0.9–1.7% more CPU** and **2.4–3.1% more peak RSS**
+than the earlier matched Rust runner in the same trials.
+[Paired samples, native profiler, and exact artifacts](pack-short-copy-results.json)
+
+After the forward scan, the dynamic fused runner had **1,064 KiB**
+resident in its ring allocation on both packs. The primary guest had
+another **24 KiB** on the recorded pack and **44 KiB** on the larger one.
+Rust's ring held **1,024 KiB** and **1,028 KiB** respectively. The two
+guest address ranges shared no pages. The snapshots count resident pages
+at the end of the scan. The benchmark measures peak RSS across the
+entire process. [Per-allocation page counts](pack-short-copy-results.json)
+
+Copy specialization is a localized backend change. The measured CPU
+effect favors keeping Wtime's existing copy. A single-instance cache with
+its own lifetime could reduce per-instance memory and let the compiler
+carry proven cache ranges into the decoder. That requires handling live
+cache bytes independently of command and plan packets, including during
+trap cleanup. The ABI 8 reproducer writes through an owned packet and
+checks that the bytes survive invocation cleanup. The old packet traps
+after a transport reset, and allocating the same address again returns
+zeroed bytes. [Reset reproducer and runtime contract](pack-short-copy-results.json)
+
+Both pack indexes matched Git on every timed trial. The suite reproduced
+all six outputs, 17 boundary witnesses, and 14 extra pack path checks.
+The short-copy runtime passed 159 Wtime tests with two ignored. The
+separate copy fixture checked **948 valid operations and 342 traps** per
+build across memory32 and memory64, with and without Spectre mitigation.
+[Verification and fixtures](pack-short-copy-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
