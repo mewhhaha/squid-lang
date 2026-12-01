@@ -323,6 +323,49 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     f.reuse_preexisting = prev_reuse_preexisting;
     return result, uerr;
 }
+// Pure expressions may carry lanes from `self` into a replacement without
+// changing the storage that supplied them. Projecting record fields and
+// computing scalar results do not write to the destination.
+recursive fn preservesElementWords(g: Generator&, f: const Fn&, m: const Module&, id: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let node = m.node(id);
+    match node.tag {
+        constant => { return true; },
+        reference => {
+            let binding = localRef(m, id);
+            if binding == 0 { return false; }
+            let _, cell = withCellType(g, f, binding);
+            return !cell;
+        },
+        project => {
+            if !isPureScalarProject(g, m, id) {
+                let receiver, present = bindGet(g, f, localRef(m, node.a));
+                if !present || tagOf(g, receiver.ty) != squid_direct_types::Tag.record { return false; }
+                let field = m.projection(node.b).field;
+                let name, named = g.types.fieldNameOf(m, field, true);
+                if !named || g.types.findField(receiver.ty, name) < 0 { return false; }
+            }
+            return preservesElementWords(g, f, m, node.a, budget);
+        },
+        scalar, associated => {
+            if !isPureSelectOp(node.op) { return false; }
+            if node.tag == squid_check_core::Tag.associated {
+                let receiver = m.types.node(m.typeOf(node.a)).tag;
+                if !squid_check_types::isNumeric(receiver) && receiver != squid_check_types::Tag.boolean { return false; }
+            }
+            return preservesElementWords(g, f, m, node.a, budget) && preservesElementWords(g, f, m, node.b, budget);
+        },
+        record, product => {
+            for child in m.children(id) {
+                if !preservesElementWords(g, f, m, child, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
 // `container[index].fields... := value` writes the selected place through the
 // owner and leaves the handle unchanged.
 recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i64) -> Val, Error {
@@ -396,6 +439,7 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         }
     }
     let whole_element = selectors.len == at + 1;
+    var previous = neverVal();
     if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
         var old = neverVal();
         if whole_element {
@@ -424,6 +468,7 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
             }
         }
         bindPut(g, f, info.self_binding, old);
+        if whole_element && old.len > 1 { previous = old; }
     }
     let replacement, error = stmt(g, f, info.value);
     if error != squid_direct_types::Error.none { return replacement, error; }
@@ -452,8 +497,17 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     }
     var written = squid_direct_types::Error.none;
     if whole_element {
-        var skipped_tag = false;
-        if !g.runtime_().has_fork && tagOf(g, container.ty) == squid_direct_types::Tag.array &&
+        var stored = false;
+        if !g.runtime_().has_fork && rhs_safe && previous.len == replacement.len &&
+            previous.ty == replacement.ty && previous.len > 1 {
+            let plain, perr = g.types.isPlainMem(replacement.ty);
+            var budget: i64 = 64;
+            if perr == squid_direct_types::Error.none && plain && preservesElementWords(g, f, m, info.value, budget) {
+                storePlainWords(g, f, target, 0, replacement, previous);
+                stored = true;
+            }
+        }
+        if !stored && !g.runtime_().has_fork && tagOf(g, container.ty) == squid_direct_types::Tag.array &&
             tagOf(g, replacement.ty) == squid_direct_types::Tag.nominal && replacement.len > 1 {
             let boxed_r, berr = isBoxed(g, f, replacement.ty, id);
             let plain_r, plerr = g.types.isPlainMem(replacement.ty);
@@ -467,13 +521,13 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
                         if has_nt && new_tag == f.checked_elems[ce].known_tag {
                             let payload_val = Val { replacement.ty, replacement.start + 1, replacement.len - 1 };
                             storePlainWords(g, f, target, 4, payload_val);
-                            skipped_tag = true;
+                            stored = true;
                         }
                     }
                 }
             }
         }
-        if !skipped_tag {
+        if !stored {
             written = writeElement(g, f, target, 0, replacement, id);
         }
     } else {

@@ -406,7 +406,7 @@ Borrowing CSV keys and reading into the guest packet brought Squid to **1.62 ms*
 
 Constructing the pack result directly in reusable transport memory cut Squid wall time from **76.81 ms to 72.72 ms** over 29 paired runs. Matched Rust took **71.04 ms**. In the nine-run suite Squid took **72.91 ms**, Gitoxide took **85.73 ms**, and Git took **146.91 ms**. Every arm emitted the same Git v2 index. [Response staging](benchmarks/case-studies/README.md#writing-results-into-transport)
 
-Selecting live ranges in Ink and writing checkpoints through a scoped guest borrow brought the 3,776-entity replay to **5.73 ms wall and 3.32 ms CPU**, ahead of Bevy at **6.15 ms wall and 3.62 ms CPU**. Bevy still led the 118-entity tape. Every checkpoint matched byte for byte. [Replay follow-up](benchmarks/case-studies/README.md#replay-with-live-ranges)
+Updating rows through `self` and omitting unchanged stores brought the 3,776-entity replay to **2.71 ms wall and 2.60 ms CPU**, ahead of Bevy at **3.93 ms wall and 3.80 ms CPU** in the paired run. Bevy led the 118-entity tape by 0.05 ms on wall time. Every checkpoint matched byte for byte. [Replay record updates](benchmarks/case-studies/README.md#updating-records-through-self)
 
 SIMD horizontal filtering and decoding rows directly into guest packets brought the three-photo workload to **250.21 ms**. Native SIMD Rust with the same row decoder took **256.98 ms**. Squid used **27.93 MiB** peak RSS versus **90.95 MiB** for Rust. All nine PNGs matched byte for byte. [Thumbnail results](benchmarks/case-studies/README.md#simd-filtering-and-streamed-png-rows)
 

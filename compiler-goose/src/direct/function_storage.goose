@@ -228,11 +228,15 @@ fn stride(g: Generator&, f: const Fn&, element: Ty, id: u32) -> u32, Error {
     if bytes == 0 { return 4, squid_direct_types::Error.none; }
     return bytes, squid_direct_types::Error.none;
 }
-fn storePlainWords(g: Generator&, f: const Fn&, address: u32, offset: u32, value: Val) {
+fn storePlainWords(g: Generator&, f: const Fn&, address: u32, offset: u32, value: Val, previous: Val = neverVal()) {
     var at = offset;
     for index in 0..(value.len as i64) {
         let word = g.s.words[value.start + index];
         let kind = localType(g, f, word);
+        if index < previous.len && word == w(g, previous, index) {
+            at += squid_direct_writer::wordBytes(kind);
+            continue;
+        }
         lget(g, address);
         lget(g, word);
         if kind == VT_f32 { op(g, OP_f32_store); }

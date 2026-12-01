@@ -162,6 +162,27 @@ io read (): U32 => 9
   );
 });
 
+Deno.test("record element updates can keep, move, and replace words from self", async () => {
+  await compileAndRun(
+    `
+type Row = { a: U64, b: U64, c: U32, d: U32 }
+
+io update (index: U32): #[U64] =>
+  let rows: #[Row] = #[{a: 0xfedcba9876543210u64, b: 42u64, c: 100, d: 200}]
+  rows[index] := {a: self.a, b: self.b + 1u64, c: self.d, d: self.c}
+  let {a, b, c, d} = rows[index]
+  return #[a, b, c.to_u64, d.to_u64]
+`,
+    (guest) => {
+      assert.throws(() => guest.call("update", 1), WebAssembly.RuntimeError);
+      assert.deepEqual(
+        guest.call("update", 0),
+        new BigUint64Array([0xfedcba9876543210n, 43n, 200n, 100n]),
+      );
+    },
+  );
+});
+
 Deno.test("data-stack callbacks exchange independent packets without retaining heap objects", async () => {
   await compileAndRun(
     `

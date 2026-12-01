@@ -15,8 +15,7 @@ func move_rows (selection: ecs.LiveRanges) -> (rows: own ecs.Pool Row): ecs.Pool
       if end > size:
         return panic "live range exceeds component storage"
       for id in first .. end:
-        let row = values[id]
-        values[id] := {x: row.x + row.vx, z: row.z + row.vz, vx: row.vx, vz: row.vz}
+        values[id] := {x: self.x + self.vx, z: self.z + self.vz, vx: self.vx, vz: self.vz}
     return $ecs.Pool {extent, flags, meta, values}
   for range in selection.ranges:
     for id in range.first .. range.end:

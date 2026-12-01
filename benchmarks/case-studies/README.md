@@ -76,6 +76,21 @@ Statically linking the Clang-generated guest reduced small-tape CPU to **0.682 m
 
 Of 150 samples in the x64 guest, 41 landed on one instruction in the movement loop and 39 on the bulk-copy instruction. The movement loop spills row fields to the native stack and writes all four fields back after changing two. A local load/store analysis could skip unchanged stores once the compiler has proved the addresses and preserved the original traps. Better register allocation across loop backedges could also remove spills in this and other loops. That change would have broader reach and require native-code regression checks across workloads. The Clang-generated guest ran too briefly to obtain a comparable instruction profile at this sampling interval. [Native instruction samples](replay-lowering-profile.json)
 
+### Updating records through `self`
+
+The replay now reads the old row through `self` in the same indexed update that replaces it. This puts the read after the mutable-owner check. The compiler can omit writes of unchanged words in a plain array element when the right-hand expression is side-effect-free and the old and new words come from the same local at the same offset. Bounds checks and the mutable-owner check still run.
+
+| Live entities | Metric | Previous Squid | `self` alone | `self` with store elision | Bevy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 118 | End-to-end CPU | 0.730 ms | 0.709 ms | 0.700 ms | **0.651 ms** |
+| 118 | End-to-end wall | 0.804 ms | 0.779 ms | 0.774 ms | **0.722 ms** |
+| 3,776 | End-to-end CPU | 3.470 ms | 2.812 ms | **2.604 ms** | 3.799 ms |
+| 3,776 | End-to-end wall | 3.606 ms | 2.910 ms | **2.715 ms** | 3.929 ms |
+
+The table uses fresh processes pinned to logical CPU 5, with 101 paired rounds on the small tape and 31 on the large tape. Both sizes reproduced the original checkpoints. A second core confirmed that large-tape CPU fell by about a quarter. For the small tape, a separate instrumented runner attributed 62 µs of CPU to library loading and guest instantiation, and 22 µs to teardown. Most of the remaining small-tape CPU gap is outside the replay loop. [Paired runs and phase profile](replay-record-update.json)
+
+A checkpoint capacity hint reduced small-tape CPU from 0.707 ms to 0.667 ms in a separate comparison. Bevy took 0.653 ms. The same hint slowed the large tape from 2.64 ms to 2.93 ms. Pre-sizing without the per-checkpoint reserve call gave similar results. Static linking of the same x64 instructions and writable guard state left the small-tape paired CPU gap at 6–7% across two cores. A cheaper guest instance lifecycle would address the measured startup and teardown costs directly. A runtime change would need to preserve guard behavior and release all guest mappings. [Capacity and static-link probes](replay-record-update.json)
+
 ## Batch thumbnails
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
