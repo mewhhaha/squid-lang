@@ -725,6 +725,108 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
     recordCheckedArray(f, slot, generation, base, length);
     return base, length;
 }
+// Use unused transport backing for a top-level result candidate. Retain the
+// original stack reservation, so future allocations see the original budget.
+fn emitResponseAllocation(g: Generator&, f: Fn&, bytes: u32, base: u32) {
+    let rt = g.runtime_();
+    lget(g, bytes);
+    callf(g, rt.stack);
+    lset(g, base);
+    let done = open(g, f, OP_block);
+    gget(g, rt.response_packet);
+    br(g, f, OP_br_if, done);
+    lget(g, bytes);
+    i32Const(g, 256);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, done);
+    lget(g, bytes);
+    i32Const(g, rt.layout.transport_end - rt.layout.transport_base - 7);
+    op(g, OP_i32_gt_u);
+    br(g, f, OP_br_if, done);
+    let size = local32(g, f);
+    lget(g, bytes);
+    i32Const(g, 7);
+    op(g, OP_i32_add);
+    i32Const(g, 0xfffffffc);
+    op(g, OP_i32_and);
+    lset(g, size);
+    lget(g, size);
+    gget(g, rt.transport_top);
+    gget(g, rt.transport_base);
+    op(g, OP_i32_sub);
+    op(g, OP_i32_add);
+    let tail_end = local32(g, f);
+    ltee(g, tail_end);
+    gget(g, rt.transport_cap);
+    op(g, OP_i32_le_u);
+    lget(g, tail_end);
+    i32Const(g, rt.layout.transport_end - rt.layout.transport_base);
+    op(g, OP_i32_le_u);
+    op(g, OP_i32_and);
+    let tail = open(g, f, OP_if_);
+    gget(g, rt.transport_top);
+    gset(g, rt.response_packet);
+    gget(g, rt.response_packet);
+    i32Const(g, 4);
+    op(g, OP_i32_add);
+    lset(g, base);
+    br(g, f, OP_br, done);
+    close(g, f);
+    // Look in the cached pool for one exact or larger reusable class. No new
+    // Wasm memory and no temporary owner slots are needed for this attempt.
+    let cls = local32(g, f);
+    let head = local32(g, f);
+    let cached_base = local32(g, f);
+    i32Const(g, 32);
+    lget(g, size);
+    i32Const(g, 1);
+    op(g, OP_i32_sub);
+    op(g, OP_i32_clz);
+    op(g, OP_i32_sub);
+    lset(g, cls);
+    let search = open(g, f, OP_loop);
+    lget(g, cls);
+    i32Const(g, 31);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, done);
+    lget(g, cls);
+    i32Const(g, 2);
+    op(g, OP_i32_shl);
+    i32Const(g, rt.layout.transport_free_lists);
+    op(g, OP_i32_add);
+    ltee(g, head);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    ltee(g, cached_base);
+    let have = open(g, f, OP_if_);
+    lget(g, head);
+    lget(g, cached_base);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, cached_base);
+    gset(g, rt.response_packet);
+    i32Const(g, 1);
+    lget(g, cls);
+    op(g, OP_i32_shl);
+    gset(g, rt.response_bank_cap);
+    lget(g, cached_base);
+    i32Const(g, 4);
+    op(g, OP_i32_add);
+    lset(g, base);
+    br(g, f, OP_br, done);
+    close(g, f);
+    lget(g, cls);
+    i32Const(g, 1);
+    op(g, OP_i32_add);
+    lset(g, cls);
+    br(g, f, OP_br, search);
+    close(g, f);
+    close(g, f);
+}
+fn emitResponseArrayBase(g: Generator&, bytes: u32, base: u32) {
+    lget(g, bytes);
+    callf(g, g.runtime_().response_allocate);
+    lset(g, base);
+}
 // A fresh fixed array without zero-filling: caller overwrites all `length` elements.
 fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, u32, Error {
     if tagOf(g, ty) != squid_direct_types::Tag.array {
@@ -748,9 +850,13 @@ fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, u32
     }
     let bytes = emitScaledBytes(g, f, length, step);
     let base = local32(g, f);
-    lget(g, bytes);
-    callf(g, rt.stack);
-    lset(g, base);
+    if f.response_allocation == id && id != 0 && f.inline_depth == 0 {
+        emitResponseArrayBase(g, bytes, base);
+    } else {
+        lget(g, bytes);
+        callf(g, rt.stack);
+        lset(g, base);
+    }
     lget(g, base);
     lget(g, length);
     lget(g, bytes);
@@ -2919,8 +3025,14 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             // rewinding in one store on function exit while still growing
             // transparently onto the heap via rt.push / rt.reserve if needed.
             if f.inline_depth == 0 && f.loop_depth == 0 {
-                lget(g, bytes);
-                callf(g, rt.stack);
+                if f.response_allocation == id && id != 0 {
+                    let base = local32(g, f);
+                    emitResponseArrayBase(g, bytes, base);
+                    lget(g, base);
+                } else {
+                    lget(g, bytes);
+                    callf(g, rt.stack);
+                }
                 i32Const(g, 0);
                 lget(g, bytes);
                 callf(g, rt.open);

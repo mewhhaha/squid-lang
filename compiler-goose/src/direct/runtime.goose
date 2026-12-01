@@ -130,6 +130,11 @@ struct Runtime {
     transport_base: u32 = 0,
     transport_cap: u32 = 0,
     transport_top: u32 = 0,
+    // Optional response staging globals, declared only for eligible exports.
+    response_unit: u32 = 0,
+    response_packet: u32 = 0,
+    response_bank_cap: u32 = 0,
+    response_allocate: u32 = 0,
     // The installed providers: the newest frame of
     // {operation id, closure slot, closure environment, previous frame}.
     effect_context: u32 = 0,

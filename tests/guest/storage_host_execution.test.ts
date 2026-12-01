@@ -71,6 +71,97 @@ io const floats = func (input: Array F32): Array F32 => return do:
   );
 });
 
+Deno.test("staged array responses publish only their live backing and reclaim it after traps", async () => {
+  await compileAndRun(
+    `
+io build (input: #[U8]): #[U8] =>
+  let count = input[1].to_u32 * 32
+  let out: #[U8] = @storage.with_capacity count
+  out := Array.extend_view self (&input[2..2 + count])
+  if input[0] == 1:
+    return panic "abort staged response"
+  if input[0] == 2:
+    return input
+  if input[0] == 3:
+    out := Array.extend_view self (&input[2..2 + count])
+  return out
+
+io words (count: U32): #[U64] =>
+  let out: #[U64] = @array.fill count 0xfedcba9876543210u64
+  out[count - 1] := 12u64
+  return out
+
+io read (): U32 => 9
+`,
+    (_, bytes) => {
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+      const memory = exports["squid:memory"] as WebAssembly.Memory;
+      const allocate = exports["squid:allocate"] as (size: number) => number;
+      const reset = exports["squid:reset"] as (ignored: number) => number;
+      const finish = exports["squid:finish_invocation"] as () => number;
+      const build = exports.build as (pointer: number) => number;
+      const words = exports.words as (count: number) => number;
+      const read = exports.read as (ignored: number) => number;
+      const payload = Uint8Array.from({ length: 512 }, (_, index) => index % 251);
+      const input = (size: number, mode: number) => {
+        const pointer = allocate(size + 4);
+        new DataView(memory.buffer).setUint32(pointer, size, true);
+        const body = new Uint8Array(memory.buffer, pointer + 4, size);
+        body.set([mode, 16]);
+        body.set(payload, 2);
+        return pointer;
+      };
+      const unpack = (pointer: number) => {
+        const size = new DataView(memory.buffer).getUint32(pointer, true);
+        return new Uint8Array(memory.buffer, pointer + 4, size);
+      };
+
+      const short = input(1024, 0);
+      const tail = build(short);
+      assert.equal(tail, short + 1028);
+      assert.equal(finish(), 0);
+      assert.deepEqual(unpack(tail), payload);
+      assert.deepEqual(unpack(short).subarray(2, 514), payload);
+      reset(0);
+
+      const cached = allocate(8192);
+      reset(0);
+      const displaced = input(3840, 0);
+      assert.equal(build(displaced), cached);
+      assert.equal(finish(), 0);
+      assert.deepEqual(unpack(cached), payload);
+      reset(0);
+
+      const alternate = input(3840, 2);
+      assert.equal(build(alternate), alternate);
+      assert.equal(unpack(alternate).length, 3840);
+      assert.deepEqual(unpack(alternate).subarray(2, 514), payload);
+      reset(0);
+      const grown = input(3840, 3);
+      assert.equal(build(grown), grown);
+      assert.deepEqual(unpack(grown), Uint8Array.from([...payload, ...payload]));
+      reset(0);
+
+      for (const recover of [() => assert(finish() > 0), () => assert.equal(read(0), 9)]) {
+        assert.throws(() => build(input(3840, 1)), WebAssembly.RuntimeError);
+        recover();
+        assert.equal(finish(), 0);
+        reset(0);
+        assert.equal(allocate(8192), cached);
+        reset(0);
+      }
+
+      const wide = words(64);
+      assert.equal(wide, short);
+      assert.equal(finish(), 0);
+      const view = new DataView(memory.buffer);
+      assert.equal(view.getUint32(wide, true), 64);
+      assert.equal(view.getBigUint64(wide + 4, true), 0xfedcba9876543210n);
+      assert.equal(view.getBigUint64(wide + 4 + 8 * 63, true), 12n);
+    },
+  );
+});
+
 Deno.test("data-stack callbacks exchange independent packets without retaining heap objects", async () => {
   await compileAndRun(
     `

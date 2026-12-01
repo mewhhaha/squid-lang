@@ -1395,7 +1395,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                 var f = newFn(g, m.unit, 0);
                 let _p0 = local(g, f, abiMachine(ctx_abi));
                 f.parameter_words = 1;
-                resetEntry(g);
+                resetEntry(g, f);
                 // Do NOT modify root.status_global during prepare or Phase 1!
                 let wire_ctx, uerr = emitUnpackWireInput(g, f, m.unit, decl.ctx_type, ctx_ty, kinfo.ctx_schema, ctx_abi);
                 if uerr != squid_direct_types::Error.none { return 0, uerr; }
@@ -1426,7 +1426,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                 var f = newFn(g, m.unit, 0);
                 let _p0 = local(g, f, VT_i32);
                 f.parameter_words = 1;
-                resetEntry(g);
+                resetEntry(g, f);
                 let cerr = emitClearRoot(g, f, root);
                 if cerr != squid_direct_types::Error.none { return 0, cerr; }
                 i32Const(g, 0);
@@ -1456,7 +1456,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
             var f = newFn(g, m.unit, 0);
             let _p0 = local(g, f, VT_i32);
             f.parameter_words = 1;
-            resetEntry(g);
+            resetEntry(g, f);
             // Pre-check ctx_status == 1 EVEN for count == 0 (§4.2.3)!
             if decl.has_context {
                 gget(g, root.status_global);
@@ -1877,7 +1877,7 @@ fn emitProcessExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, E
             var f = newFn(g, m.unit, 0);
             let _p0 = local(g, f, abiMachine(cfg_abi));
             f.parameter_words = 1;
-            resetEntry(g);
+            resetEntry(g, f);
             // Trap if status != 0; immediately set status = 2 before init!
             gget(g, root.status_global);
             trap(g, f);
@@ -1912,7 +1912,7 @@ fn emitProcessExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, E
             var f = newFn(g, m.unit, 0);
             let _p0 = local(g, f, abiMachine(cmd_abi));
             f.parameter_words = 1;
-            resetEntry(g);
+            resetEntry(g, f);
             // Trap if status != 1; immediately set status = 2 BEFORE calling step!
             gget(g, root.status_global);
             i32Const(g, 1);

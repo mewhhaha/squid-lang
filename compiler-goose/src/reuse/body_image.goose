@@ -795,6 +795,17 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
     let old_m .= previous.units[changed_unit-1];
     let s .= replay.state;
     let w .= replay.module;
+    // Export wrappers and runtime globals belong to the image prefix. An
+    // edit that adds or removes a response allocation site needs fresh wrappers.
+    if changed_unit==next.entry && !s.rt_has_fork && !s.rt_has_persistent && w.imports.len==0 {
+        for binding in edited {
+            let before .= old_m.body(binding);
+            let after .= m.body(binding);
+            if before && after &&
+                (squid_direct_function::responseAllocationSite(old_m,before)!=0)!=
+                (squid_direct_function::responseAllocationSite(m,after)!=0) { return false; }
+        }
+    }
     let instances=s.instances.len;
     let functions=w.functions.len;
 

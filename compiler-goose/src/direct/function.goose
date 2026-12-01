@@ -261,6 +261,7 @@ struct KnownClosure {
     depth: u32 = 0,
 }
 struct Fn {
+    response_allocation: u32 = 0,
     // Valid only during emission of a straight-line, pre-sized append loop.
     append_slot: u32 = 0xffffffff,
     append_generation: u32 = 0xffffffff,

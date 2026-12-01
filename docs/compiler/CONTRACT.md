@@ -392,6 +392,16 @@ retain carriers and simultaneous snapshots. Complete assignment, owner, read and
 variant checks still run; tagged, nominal, borrowed, callable and nested fields
 keep ordinary transport. Field proofs have a separate bounded budget.
 
+A top-level pre-sized numeric array in an ordinary export can use the unused
+tail of the transport bank or a cached transport block. The ordinary stack
+reservation still enforces the same allocation limit. The export publishes
+the staged packet only when the returned owner still has that backing. Growth
+or an alternate return takes the ordinary copy path. Resetting the invocation
+returns any unpublished block to the transport pool, and published packets
+keep their ABI 8 lifetime. Modules with host callbacks, fork or persistent
+state retain the ordinary copy path. A change to export eligibility rebuilds
+the retained image prefix.
+
 Backend getter selection shares the existing bounds-only equation workspace
 across generators in one compilation. Its successful receipts retain the exact
 ordered immutable unit context. Receipt allocation failure propagates before

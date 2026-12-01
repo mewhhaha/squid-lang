@@ -192,8 +192,8 @@ fn emitCopyArrayToPacket(g: Generator&, f: Fn&, dst_packet: u32, src_base: u32, 
     close(g, f);
     close(g, f);
 }
-// Copies an array into a fresh host packet; returns its address local.
-fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32) -> u32, Error {
+// Publishes an array as a host packet and returns its address local.
+fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = false) -> u32, Error {
     let rt = g.runtime_();
     let elem_ty, eerr = elementOf(g, f, value.ty, id);
     if eerr != squid_direct_types::Error.none { return 0, eerr; }
@@ -221,6 +221,43 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32) -> u32, Error {
     }
     lset(g, total);
     let packet = local32(g, f);
+    var done: u32 = 0;
+    if try_response {
+        let source = baseOf(g, f, value);
+        done = open(g, f, OP_block);
+        // The owner may have grown or the entry may have chosen a different
+        // result. Only the exact staged backing can be published in place.
+        lget(g, source);
+        gget(g, rt.response_packet);
+        i32Const(g, 4);
+        op(g, OP_i32_add);
+        op(g, OP_i32_eq);
+        let prepared = open(g, f, OP_if_);
+        gget(g, rt.response_packet);
+        lset(g, packet);
+        gget(g, rt.response_bank_cap);
+        let replace_bank = open(g, f, OP_if_);
+        gget(g, rt.transport_cap);
+        let old = open(g, f, OP_if_);
+        gget(g, rt.transport_base);
+        gget(g, rt.transport_cap);
+        callf(g, rt.free_transport);
+        close(g, f);
+        lget(g, packet);
+        gset(g, rt.transport_base);
+        gget(g, rt.response_bank_cap);
+        gset(g, rt.transport_cap);
+        i32Const(g, 0);
+        gset(g, rt.response_bank_cap);
+        close(g, f);
+        lget(g, packet);
+        lget(g, total);
+        op(g, OP_i32_add);
+        gset(g, rt.transport_top);
+        br(g, f, OP_br, done);
+        close(g, f);
+    }
+    if try_response { discardResponse(g, f); }
     lget(g, total);
     gget(g, rt.transport_cap);
     op(g, OP_i32_le_u);
@@ -275,6 +312,7 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32) -> u32, Error {
     lget(g, new_base);
     lset(g, packet);
     close(g, f);
+    if try_response { close(g, f); }
     lget(g, packet);
     lget(g, length);
     op(g, OP_i32_store);
@@ -3557,6 +3595,9 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
             }
         }
         root = body.root;
+        if g.s.rt.response_unit == unit && key.parent == 0 && !closure {
+            f.response_allocation = responseAllocationSite(m, body);
+        }
     } else if key.kind == squid_direct_emit::InstanceKind.lambda {
         let info = m.closure(key.id);
         let captured = m.closureCaptures(key.id);
@@ -3919,9 +3960,61 @@ fn hostImport(g: Generator&, first: Abi, second: Abi) -> u32 {
 
 // ----- exports -----------------------------------------------------------
 
+// Zero allows one staging attempt inside the active export. Other named calls
+// may share the same compiled body but start with staging disabled.
+let response_inactive: u32 = 0xffffffff;
+
+fn enableResponseStaging(g: Generator&, unit: u32) {
+    g.runtime_();
+    let packet = g.module.addGlobal(VT_i32, true, response_inactive);
+    let cap = g.module.addGlobal(VT_i32, true, 0);
+    g.s.rt.response_unit = unit;
+    g.s.rt.response_packet = packet;
+    g.s.rt.response_bank_cap = cap;
+    let allocator = g.module.addFunction(g.module.signature([VT_i32], [VT_i32]));
+    g.s.rt.response_allocate = allocator;
+    var f = newFn(g, unit, 0);
+    let bytes = local32(g, f);
+    f.parameter_words = 1;
+    let base = local32(g, f);
+    emitResponseAllocation(g, f, bytes, base);
+    lget(g, base);
+    op(g, OP_end);
+    finish(g, allocator, f);
+    squid_direct_writer::setName(g.module, allocator, "runtime.allocate_response");
+}
+
+// Find a pre-sized flat array created once by the outer function. The
+// packet and the owner share backing only for this invocation. The wrapper
+// still checks backing identity before publishing, so alternate returns or
+// a grow that moves the array fall back to the ordinary copy.
+fn responseAllocationSite(m: const Module&, body: const squid_check_core::Body&) -> u32 {
+    if !body.exported || !body.is_function { return 0; }
+    let signature = m.types.node(m.binding(body.binding).ty);
+    if signature.tag != squid_check_types::Tag.function { return 0; }
+    let result = m.types.node(signature.b);
+    if result.tag != squid_check_types::Tag.array || result.a < squid_check_types::u32_type ||
+        result.a > squid_check_types::f64_type { return 0; }
+    let scope = scratchBody(m, body.root);
+    if scope == 0 { return 0; }
+    for statement in m.children(scope) {
+        let bound = m.node(statement);
+        if bound.tag != squid_check_core::Tag.bind || bound.c >= 2 { continue; }
+        let initializer = m.node(bound.b);
+        if initializer.tag == squid_check_core::Tag.storage {
+            let operation, error = squid_check_storage_ops::opFromCode(initializer.c);
+            if error != squid_error::Error.none || operation != squid_check_storage_ops::Op.with_capacity { continue; }
+        } else if initializer.tag != squid_check_core::Tag.array_op ||
+            m.arrayOperation(bound.b) != squid_backend_collection_ops::Op.fill { continue; }
+        let array = m.types.node(m.typeOf(bound.b));
+        if array.tag == squid_check_types::Tag.array && array.a == result.a { return bound.b; }
+    }
+    return 0;
+}
+
 // Recovers temporaries, speculative fork state, and providers a trapped earlier call left behind.
 // Rewinds fork journal BEFORE releasing owners so realloc sentinels free cleanly and pre-fork entries restore.
-fn resetEntry(g: Generator&) {
+fn resetEntry(g: Generator&, f: Fn&) {
     let rt = g.runtime_();
     if rt.has_fork {
         i32Const(g, 0);
@@ -3940,6 +4033,21 @@ fn resetEntry(g: Generator&) {
     gset(g, rt.effect_context);
     i32Const(g, 0xffffffff);
     gset(g, rt.escape_min_slot);
+    discardResponse(g, f);
+}
+fn discardResponse(g: Generator&, f: Fn&) {
+    let rt = g.runtime_();
+    if rt.response_unit == 0 { return; }
+    gget(g, rt.response_bank_cap);
+    let pending = open(g, f, OP_if_);
+    gget(g, rt.response_packet);
+    gget(g, rt.response_bank_cap);
+    callf(g, rt.free_transport);
+    i32Const(g, 0);
+    gset(g, rt.response_bank_cap);
+    close(g, f);
+    i32Const(g, response_inactive);
+    gset(g, rt.response_packet);
 }
 fn releaseEntry(g: Generator&) {
     let rt = g.runtime_();
@@ -3958,7 +4066,7 @@ fn emitInvocationFinish(g: Generator&, m: const Module&) {
     let before = local(g, f, VT_i32);
     gget(g, owner_top);
     lset(g, before);
-    resetEntry(g);
+    resetEntry(g, f);
     for slot in 0..g.module.host_slots {
         i32Const(g, slot);
         op(g, squid_direct_writer::OP_ref_null);
@@ -3994,7 +4102,7 @@ fn emitConstantExport(g: Generator&, m: const Module&, body: const squid_check_c
     let global = g.module.addGlobal(machine, true, 0);
     let function = g.module.addFunction(g.module.signature([], []));
     var f = newFn(g, m.unit, 0);
-    resetEntry(g);
+    resetEntry(g, f);
     callf(g, g.s.instances[instance_id].function);
     let value, error = pop(g, f, ty, body.root);
     if error != squid_direct_types::Error.none { return 0, error; }
@@ -4017,7 +4125,7 @@ fn emitConstantExport(g: Generator&, m: const Module&, body: const squid_check_c
 fn poolInits(g: Generator&, m: const Module&, pools: const u32[:]) -> u32, Error {
     let function = g.module.addFunction(g.module.signature([], []));
     var f = newFn(g, m.unit, 0);
-    resetEntry(g);
+    resetEntry(g, f);
     for pool_id in pools {
         callf(g, g.s.instances[pool_id].function);
         let words, error = g.types.layout(g.s.instances[pool_id].result);
@@ -4089,7 +4197,12 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
     f.parameter_words = 1;
     // The host requires the storage exports exactly when packets cross.
     let packets = isArray(parameter_abi) || isArray(result_abi) || (has_callback && (isArray(first) || isArray(second)));
-    resetEntry(g);
+    resetEntry(g, f);
+    let try_response = g.s.rt.response_unit == m.unit && responseAllocationSite(m, body) != 0;
+    if try_response {
+        i32Const(g, 0);
+        gset(g, g.s.rt.response_packet);
+    }
     var argument = unitVal();
     if has_callback {
         let slot = g.module.host_slots;
@@ -4137,8 +4250,9 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         return squid_direct_types::Error.none;
     }
     if isArray(result_abi) {
-        let packet, error = toPacket(g, f, result, body.root);
+        let packet, error = toPacket(g, f, result, body.root, try_response);
         if error != squid_direct_types::Error.none { return error; }
+        if try_response { discardResponse(g, f); }
         releaseEntry(g);
         lget(g, packet);
     } else {

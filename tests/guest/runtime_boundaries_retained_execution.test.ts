@@ -25,6 +25,36 @@ io const pipeline = func (count: U32) => return do:
   break array.fold_left (func sum -> value => return sum + value) 0 values
 `;
 
+Deno.test("retained builds rebuild the export wrapper when response staging eligibility changes", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "squid-response-revisions-" });
+  const entry = `${directory}/main.sq`;
+  const options = { executable: Deno.args[0], entry, prelude: null };
+  const original = `io reply (count: U32): #[U8] => return @array.fill count 19u8`;
+  const staged = `io reply (count: U32): #[U8] =>
+  let out: #[U8] = @array.fill count 19u8
+  return out
+`;
+  const retained = await createZigProjectCompiler(options);
+  try {
+    for (const body of [original, staged, original]) {
+      const request = { sources: { [entry]: body } };
+      const actual = await retained.build(request);
+      assert(actual.success, JSON.stringify(actual));
+      const fresh = await createZigProjectCompiler(options);
+      try {
+        const expected = await fresh.build(request);
+        assert(expected.success, JSON.stringify(expected));
+        assert.deepEqual(actual.bytes, expected.bytes);
+      } finally {
+        await fresh.dispose();
+      }
+    }
+  } finally {
+    await retained.dispose();
+    await Deno.remove(directory, { recursive: true });
+  }
+});
+
 Deno.test(`runtime results follow imported body edit revert and restart`, async () => {
   const directory = await Deno.makeTempDir({
     prefix: "squid-runtime-revisions-",

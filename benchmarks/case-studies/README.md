@@ -89,6 +89,8 @@ In reduced probes with the original buffer sizes, resize and transport cost 31.1
 
 The compiler can now specialize an ordinary call when a small constant sets the end of a range loop. It reuses a bounded number of compiled variants and propagates other small constants from the same call. The thumbnail source keeps its shared worker. In five paired runs the new compiler cut resize time from **86.30 ms to 60.76 ms** and wall time from **318.01 ms to 292.84 ms**. Native Rust took **28.96 ms** and **260.42 ms**, respectively. Wasm grew from 7,165 to 10,147 bytes. The seven-run suite verified all original outputs, and the same compiler reproduced Gdev's golden frame. [Compiler, Wasm, and native artifact hashes with samples](thumbnail-followup.json).
 
+Constructing the result in reusable transport memory saved another **2.19 ms** in the resize phase over 13 paired runs. The phase took **59.34 ms**, compared with **30.23 ms** in native Rust. End-to-end wall time was **296.26 ms**, versus **297.92 ms** before response staging and **265.16 ms** for Rust in that run. All nine PNGs remained byte-identical. Most of the remaining resize gap is in the filter and input path. [Response staging samples](response-staging.json)
+
 ## Git pack indexing
 
 The timed input was an 11,653,229-byte Pen pack with **2,547 objects and 1,380 deltas**, preserved under the pack checksum `48ed23befd901373895196be60995aa37e10ea9a`. Squid interprets object headers and applies copy/insert deltas to borrowed base spans. Its native host shares zlib inflation, CRC and SHA-1 hashing, dependency resolution, sorting and index publication with the matched Rust arm. Stock Git and Gitoxide use their own pack pipelines. Gitoxide's command also writes a pack copy alongside the index. All four emitted exactly the same Git v2 index. A forward reference-delta has a separate Git-verified witness. The prototypes support complete SHA-1 packs up to 4 GiB and individual entries and reconstructed objects up to 32 MiB. [Git index-pack](https://git-scm.com/docs/git-index-pack) · [Gitoxide pack support](https://github.com/GitoxideLabs/gitoxide/blob/main/crate-status.md).
@@ -106,7 +108,13 @@ The resolver now retains reconstructed bytes only for objects used as bases. It 
 
 These are medians from the 11-run suite. The index and forward reference-delta witness matched Git byte for byte. In a separate 21-run comparison, borrowing results and retaining bases cut Squid wall time from 94.72 ms to 88.79 ms. Changing the shared inflater brought it to 74.91 ms. Against the revised matched Rust arm, Squid spent 4.57 ms more in resolution. [Profile, samples, and artifact hashes](pack-followup.json).
 
-The original host spent about 6.5 ms copying delta responses. It spent 0.44 ms copying their input bytes. Manually expanding the copy-command loops saved 0.15 ms of process CPU in a separate probe. The generated export still copies its owned result into the response bank. A general compiler optimization could place a uniquely owned numeric result there during construction, with the packet remaining valid until the invocation finishes. That needs a proof of ownership and capacity across both successful and trapping paths.
+The original host spent about 6.5 ms copying delta responses. It spent 0.44 ms copying their input bytes. Manually expanding the copy-command loops saved 0.15 ms of process CPU in a separate probe.
+
+### Writing results into transport
+
+The compiler can place a pre-sized numeric array in unused space in the current transport bank or in a spare cached bank. It keeps the original stack reservation and publishes the packet in place when the returned array still uses that backing. Growth, alternate results and unavailable transport space use the ordinary copy path. The export and invocation cleanup return any unused bank to the pool. The pack and thumbnail sources are unchanged. [Compiler contract](../../docs/compiler/CONTRACT.md)
+
+In 29 same-host pairs, pack indexing fell from **76.81 ms to 72.72 ms** wall and from **76.08 ms to 72.00 ms** CPU. Matched Rust took **71.04 ms** wall and **70.43 ms** CPU. The change closed **71%** of the wall-time gap between the medians. In the nine-run suite, Gitoxide took **85.73 ms**, Git took **146.91 ms**, and Squid took **72.91 ms**. Every index byte matched. The other five workload outputs and all three boundary witnesses matched their original hashes. [Paired samples, suite results and exact build identities](response-staging.json)
 
 The ABI also requires a numeric array or a scalar for the decoded entry header. For example, the following entry produces `entry_type` with the message `io entry results of type tuple are not supported`. Header invocations account for under 1 ms in the profile.
 

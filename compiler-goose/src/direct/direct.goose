@@ -180,6 +180,16 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let first, second, is_callback = squid_direct_function::callbackAbi(g, parameter);
         if is_callback { let import_id = squid_direct_function::hostImport(g, first, second); }
     }
+    // A staged packet must be private until export return. Callback imports
+    // could expose or relocate the input bank, and state/fork can outlive it.
+    if g.module.imports.len == 0 && !pinfo.has_fork && !pinfo.has_persistent_state {
+        for body in m.bodies {
+            if isEmittedBody(body) && squid_direct_function::responseAllocationSite(m, body) != 0 {
+                squid_direct_function::enableResponseStaging(g, entry);
+                break;
+            }
+        }
+    }
     let r_exp = squid_phase_profile::region("direct.exports", entry, 0, 0);
     for at in 0..m.bodies.len {
         if !isEmittedBody(m.bodies[at]) { continue; }
