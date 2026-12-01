@@ -1795,13 +1795,43 @@ fn compiler_diagnostics_for(
     })
 }
 
+/// Expand zero-length compiler diagnostic spans (`start == end`) to cover the full
+/// identifier, `$Constructor`, or `alias.member` token starting at `diag.start`.
+fn effective_diag_span(source: &str, diag: &RawDiagnostic) -> (usize, usize) {
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let start = diag.start.min(n);
+    if diag.end > diag.start {
+        return (start, diag.end.min(n));
+    }
+    let mut end = start;
+    if end < n && bytes[end] == b'$' {
+        end += 1;
+    }
+    while end < n && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
+    // Include `.member` chain (e.g. `bytes.equal`) when compiler points at the qualifier
+    while end + 1 < n
+        && bytes[end] == b'.'
+        && (bytes[end + 1].is_ascii_alphabetic() || bytes[end + 1] == b'_')
+    {
+        end += 1;
+        while end < n && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+            end += 1;
+        }
+    }
+    (start, end.max(start))
+}
+
 fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec<String> {
     let compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
     doc.last_compiler_diags = compiler_diags.clone();
 
     let mut out = Vec::new();
     for d in &compiler_diags {
-        let range = format_utf16_range(&doc.text, d.start, d.end);
+        let (eff_start, eff_end) = effective_diag_span(&doc.text, d);
+        let range = format_utf16_range(&doc.text, eff_start, eff_end);
         let code_upper = d.code.to_ascii_uppercase();
         out.push(format!(
             "{{\"range\":{range},\"severity\":1,\"code\":{},\"source\":\"squid\",\"message\":{}}}",
@@ -3376,6 +3406,65 @@ fn build_completion_json(
 // Handy Code Actions (Quick Fixes, Organize Imports, Fill Case Arms, Refactors)
 // ---------------------------------------------------------------------------
 
+fn edit_distance_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
+    let ab: Vec<char> = a.chars().collect();
+    let bb: Vec<char> = b.chars().collect();
+    if ab.len().abs_diff(bb.len()) > max_dist {
+        return None;
+    }
+    let mut prev: Vec<usize> = (0..=bb.len()).collect();
+    let mut curr = vec![0usize; bb.len() + 1];
+    for (i, ca) in ab.iter().enumerate() {
+        curr[0] = i + 1;
+        let mut row_min = curr[0];
+        for (j, cb) in bb.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            let v = (prev[j + 1] + 1)
+                .min(curr[j] + 1)
+                .min(prev[j] + cost);
+            curr[j + 1] = v;
+            row_min = row_min.min(v);
+        }
+        if row_min > max_dist {
+            return None;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    let d = prev[bb.len()];
+    if d <= max_dist { Some(d) } else { None }
+}
+
+/// Score how closely `candidate` matches an unresolved `query` symbol (lower is better).
+fn fuzzy_symbol_score(query: &str, candidate: &str) -> Option<u32> {
+    if query.is_empty() || candidate.is_empty() {
+        return None;
+    }
+    let ql = query.to_ascii_lowercase();
+    let cl = candidate.to_ascii_lowercase();
+    if ql == cl {
+        return Some(0);
+    }
+    if let Some(d) = edit_distance_bounded(&ql, &cl, 2) {
+        return Some(10 + d as u32);
+    }
+    // Shared snake_case stem / prefix (e.g. `sort_u64` <-> `sort`, `sort_by`, `parse_u64` <-> `parse_u32`)
+    let q_head = ql.split('_').next().unwrap_or("");
+    let c_head = cl.split('_').next().unwrap_or("");
+    if q_head.len() >= 3 && q_head == c_head {
+        let len_diff = ql.len().abs_diff(cl.len()) as u32;
+        return Some(30 + len_diff);
+    }
+    if ql.len() >= 3 && (cl.starts_with(&ql) || ql.starts_with(&cl)) {
+        let len_diff = ql.len().abs_diff(cl.len()) as u32;
+        return Some(40 + len_diff);
+    }
+    if ql.len() >= 4 && cl.len() >= 4 && (cl.contains(&ql) || ql.contains(&cl)) {
+        let len_diff = ql.len().abs_diff(cl.len()) as u32;
+        return Some(60 + len_diff);
+    }
+    None
+}
+
 fn ranges_overlap(a_start: usize, a_end: usize, b_start: usize, b_end: usize) -> bool {
     a_start <= b_end && b_start <= a_end
 }
@@ -4000,13 +4089,14 @@ fn build_code_actions_json(
 
     // 2. Compiler-error quick-fixes
     for diag in &doc.last_compiler_diags {
-        if !ranges_overlap(diag.start, diag.end, req_start, req_end) {
+        let (eff_start, eff_end) = effective_diag_span(&doc.text, diag);
+        if !ranges_overlap(eff_start, eff_end, req_start, req_end) {
             continue;
         }
         let code_upper = diag.code.to_ascii_uppercase();
         let span_text = doc
             .text
-            .get(diag.start..diag.end.min(doc.text.len()))
+            .get(eff_start..eff_end.min(doc.text.len()))
             .unwrap_or("")
             .trim();
 
@@ -4021,7 +4111,7 @@ fn build_code_actions_json(
         {
             let title = format!("Prefix constructor with `$` (`${span_text}`)");
             if seen_titles.insert(title.clone()) {
-                let r = format_utf16_range(&doc.text, diag.start, diag.end);
+                let r = format_utf16_range(&doc.text, eff_start, eff_end);
                 let edit = format!(
                     "{{\"range\":{r},\"newText\":{}}}",
                     json_escape(&format!("${span_text}"))
@@ -4034,7 +4124,7 @@ fn build_code_actions_json(
         if code_upper == "MISSING_MEMBER" && span_text == "len" {
             let title = "Replace `.len` with `.length`".to_string();
             if seen_titles.insert(title.clone()) {
-                let r = format_utf16_range(&doc.text, diag.start, diag.end);
+                let r = format_utf16_range(&doc.text, eff_start, eff_end);
                 let edit = format!("{{\"range\":{r},\"newText\":\"length\"}}");
                 actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
             }
@@ -4049,7 +4139,7 @@ fn build_code_actions_json(
         {
             let title = format!("Pass/return a copy (`{span_text}.copy`)");
             if seen_titles.insert(title.clone()) {
-                let r = format_utf16_range(&doc.text, diag.start, diag.end);
+                let r = format_utf16_range(&doc.text, eff_start, eff_end);
                 let replacement = if span_text.contains(' ') {
                     format!("({span_text}).copy")
                 } else {
@@ -4132,26 +4222,80 @@ fn build_code_actions_json(
             }
         }
 
-        // 2h. Auto-import quick fixes for unresolved symbols / module aliases
+        // 2h. Suggest closest export inside `import { bad_sym } from "mod"` on UNKNOWN_EXPORT
+        if code_upper == "UNKNOWN_EXPORT" && !span_text.is_empty() {
+            for imp in &imports {
+                if eff_start >= imp.full_start && eff_end <= imp.full_end {
+                    if let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+                    {
+                        let mut scored: Vec<(u32, String)> = Vec::new();
+                        for d in &m.decls {
+                            if d.is_private
+                                || d.kind == "implement"
+                                || d.kind == "test"
+                                || d.name.contains('.')
+                            {
+                                continue;
+                            }
+                            if let Some(score) = fuzzy_symbol_score(span_text, &d.name) {
+                                scored.push((score, d.name.clone()));
+                            }
+                        }
+                        scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                        scored.dedup_by(|a, b| a.1 == b.1);
+                        for (_, cand) in scored.into_iter().take(4) {
+                            let title = format!("Replace `{span_text}` with `{cand}` from \"{}\"", imp.path);
+                            if seen_titles.insert(title.clone()) {
+                                let r = format_utf16_range(&doc.text, eff_start, eff_end);
+                                let edit = format!(
+                                    "{{\"range\":{r},\"newText\":{}}}",
+                                    json_escape(&cand)
+                                );
+                                actions.push(format_code_action(
+                                    &title,
+                                    "quickfix",
+                                    false,
+                                    &doc.uri,
+                                    &[edit],
+                                ));
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        // 2i. Auto-import quick fixes for unresolved functions, values, types, constructors, and module aliases
         if matches!(
             code_upper.as_str(),
             "UNKNOWN_VALUE"
                 | "UNKNOWN_NAME"
                 | "INFINITE_TYPE"
+                | "UNSUPPORTED_TYPE"
                 | "UNKNOWN_EFFECT"
                 | "UNKNOWN_CONSTRUCTOR"
         ) {
-            let (word, qual) = word_at_byte(&doc.text, diag.start);
-            let target_sym = if !word.is_empty() {
-                word
-            } else {
-                span_text.trim_start_matches('$').to_string()
-            };
+            let clean_span = span_text.trim_start_matches('$');
+            let (qual_opt, target_sym, sym_start, sym_end) =
+                if let Some((q, member)) = clean_span.split_once('.') {
+                    (Some(q.to_string()), member.to_string(), eff_start, eff_end)
+                } else {
+                    let first_ident = clean_span
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .next()
+                        .unwrap_or("");
+                    let lead = usize::from(span_text.starts_with('$'));
+                    let s = eff_start + lead;
+                    let e = (s + first_ident.len()).min(doc.text.len());
+                    (None, first_ident.to_string(), s, e)
+                };
             if target_sym.is_empty() {
                 continue;
             }
 
-            let candidate_alias = qual.as_deref().unwrap_or(target_sym.as_str());
+            // Case A: Qualified `alias.member` (or bare `alias`) matching an importable module stem
+            let candidate_alias = qual_opt.as_deref().unwrap_or(target_sym.as_str());
             for m in &importable {
                 if m.stem == candidate_alias {
                     let edit = build_namespace_auto_import_edit(
@@ -4173,13 +4317,60 @@ fn build_code_actions_json(
                             ));
                         }
                     }
+                    // If `alias.member` and `member` is exported, also offer named `import { member }` + unqualify
+                    if qual_opt.is_some()
+                        && m.decls.iter().any(|d| !d.is_private && d.name == target_sym)
+                    {
+                        let imp_edit = build_named_auto_import_edit(
+                            &doc.text,
+                            &imports,
+                            &target_sym,
+                            &m.import_path,
+                        );
+                        if !imp_edit.is_empty() {
+                            let call_r = format_utf16_range(&doc.text, eff_start, eff_end);
+                            let call_edit = format!(
+                                "{{\"range\":{call_r},\"newText\":{}}}",
+                                json_escape(&target_sym)
+                            );
+                            let title = format!(
+                                "Import `{target_sym}` from \"{}\" (replace `{span_text}`)",
+                                m.import_path
+                            );
+                            if seen_titles.insert(title.clone()) {
+                                actions.push(format_code_action(
+                                    &title,
+                                    "quickfix",
+                                    false,
+                                    &doc.uri,
+                                    &[imp_edit, call_edit],
+                                ));
+                            }
+                        }
+                    }
                 }
             }
 
-            if qual.is_none() {
+            // Case B: Unqualified symbol -> exact matches (named import, existing alias qualification, or namespace import)
+            if qual_opt.is_none() {
+                let mut found_exact = false;
+                let is_ctor_call = span_text.starts_with('$');
                 for m in &importable {
+                    let existing_ns_alias = imports.iter().find_map(|imp| {
+                        if imp.path == m.import_path
+                            && let ImportKind::Namespace { alias, .. } = &imp.kind
+                        {
+                            Some(alias.as_str())
+                        } else {
+                            None
+                        }
+                    });
                     for d in &m.decls {
-                        if d.is_private || d.kind == "implement" || d.kind == "test" {
+                        if d.is_private
+                            || d.kind == "implement"
+                            || d.kind == "test"
+                            || d.name.contains('.')
+                        {
                             continue;
                         }
                         let matched_export = if d.name == target_sym {
@@ -4190,6 +4381,28 @@ fn build_code_actions_json(
                             None
                         };
                         if let Some(export_name) = matched_export {
+                            found_exact = true;
+                            // B1. If module is already imported via `import * as alias`, offer qualifying `alias.sym`
+                            if let Some(alias) = existing_ns_alias
+                                && !is_ctor_call
+                            {
+                                let title = format!("Qualify as `{alias}.{target_sym}`");
+                                if seen_titles.insert(title.clone()) {
+                                    let r = format_utf16_range(&doc.text, sym_start, sym_end);
+                                    let edit = format!(
+                                        "{{\"range\":{r},\"newText\":{}}}",
+                                        json_escape(&format!("{alias}.{target_sym}"))
+                                    );
+                                    actions.push(format_code_action(
+                                        &title,
+                                        "quickfix",
+                                        true,
+                                        &doc.uri,
+                                        &[edit],
+                                    ));
+                                }
+                            }
+                            // B2. Named import: `import { sym } from "mod"` (merges into existing named import!)
                             let edit = build_named_auto_import_edit(
                                 &doc.text,
                                 &imports,
@@ -4205,12 +4418,93 @@ fn build_code_actions_json(
                                     actions.push(format_code_action(
                                         &title,
                                         "quickfix",
-                                        false,
+                                        existing_ns_alias.is_none(),
                                         &doc.uri,
                                         &[edit],
                                     ));
                                 }
                             }
+                            // B3. Namespace import: `import * as stem from "mod"` + qualify as `stem.sym`
+                            if existing_ns_alias.is_none() && !is_ctor_call {
+                                let ns_edit = build_namespace_auto_import_edit(
+                                    &doc.text,
+                                    &imports,
+                                    &m.stem,
+                                    &m.import_path,
+                                );
+                                if !ns_edit.is_empty() {
+                                    let r = format_utf16_range(&doc.text, sym_start, sym_end);
+                                    let call_edit = format!(
+                                        "{{\"range\":{r},\"newText\":{}}}",
+                                        json_escape(&format!("{}.{target_sym}", m.stem))
+                                    );
+                                    let title = format!(
+                                        "Import `* as {}` from \"{}\" and use `{}.{target_sym}`",
+                                        m.stem, m.import_path, m.stem
+                                    );
+                                    if seen_titles.insert(title.clone()) {
+                                        actions.push(format_code_action(
+                                            &title,
+                                            "quickfix",
+                                            false,
+                                            &doc.uri,
+                                            &[ns_edit, call_edit],
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Case C: No exact match -> suggest closest matching functions/symbols from importable modules!
+                if !found_exact && !is_ctor_call {
+                    let mut fuzzy: Vec<(u32, String, String)> = Vec::new();
+                    for m in &importable {
+                        for d in &m.decls {
+                            if d.is_private
+                                || d.kind == "implement"
+                                || d.kind == "test"
+                                || d.name.contains('.')
+                            {
+                                continue;
+                            }
+                            if let Some(score) = fuzzy_symbol_score(&target_sym, &d.name) {
+                                fuzzy.push((score, d.name.clone(), m.import_path.clone()));
+                            }
+                        }
+                    }
+                    fuzzy.sort_by(|a, b| {
+                        a.0.cmp(&b.0)
+                            .then_with(|| a.2.cmp(&b.2))
+                            .then_with(|| a.1.cmp(&b.1))
+                    });
+                    for (_, cand_name, mod_path) in fuzzy.into_iter().take(4) {
+                        let imp_edit =
+                            build_named_auto_import_edit(&doc.text, &imports, &cand_name, &mod_path);
+                        let r = format_utf16_range(&doc.text, sym_start, sym_end);
+                        let call_edit = format!(
+                            "{{\"range\":{r},\"newText\":{}}}",
+                            json_escape(&cand_name)
+                        );
+                        let mut edits = Vec::new();
+                        let title = if imp_edit.is_empty() {
+                            format!("Replace `{target_sym}` with `{cand_name}` (already imported)")
+                        } else {
+                            edits.push(imp_edit);
+                            format!(
+                                "Import `{cand_name}` from \"{mod_path}\" and replace `{target_sym}`"
+                            )
+                        };
+                        edits.push(call_edit);
+                        if seen_titles.insert(title.clone()) {
+                            actions.push(format_code_action(
+                                &title,
+                                "quickfix",
+                                false,
+                                &doc.uri,
+                                &edits,
+                            ));
                         }
                     }
                 }
@@ -5319,5 +5613,108 @@ func fill_fixed (v: #[3; U32]): U32 =>
             s.close();
         }
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_code_actions_suggest_imports_for_missing_functions_types_ctors_and_fuzzy_matches() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let tmp_path = std::env::temp_dir().join("squid_lsp_missing_fn_import_test.sq");
+        let uri = path_to_uri(&tmp_path);
+        let open = BTreeMap::new();
+        let mut index = WorkspaceIndex::new();
+
+        // 1. Unknown function `lines` (compiler emits zero-length span; cursor in MIDDLE of `lines` at col 13!)
+        let src1 = "io main (s: Text): U32 =>\n  let ls = lines s\n  return 0\n";
+        let mut doc1 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src1.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags1 = diagnose_doc(&tc, &mut doc1, &[]);
+        // Expanded diagnostic span should underline the whole `lines` (cols 11..16), not 11..11
+        assert!(
+            diags1.iter().any(|d| d.contains("\"character\":11") && d.contains("\"character\":16")),
+            "expected expanded full-word range for `lines`, got: {diags1:?}"
+        );
+        let acts1 =
+            build_code_actions_json(&tc, &doc1, &open, 1, 13, 1, 13, &[], &mut None, &mut index);
+        assert!(
+            acts1.contains("Import `lines` from \\\"std/text\\\"")
+                && acts1.contains("Import `* as text` from \\\"std/text\\\" and use `text.lines`"),
+            "expected named and namespace import actions for `lines`, got: {acts1}"
+        );
+
+        // 2. Fuzzy/near-match unknown function `sort_u64` -> suggests `sort` and `sort_by` from `std/sort`
+        let src2 = "io main (xs: own #[U64]): #[U64] =>\n  return sort_u64 xs\n";
+        let mut doc2 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src2.to_string(),
+            version: 2,
+            last_compiler_diags: Vec::new(),
+        };
+        let _ = diagnose_doc(&tc, &mut doc2, &[]);
+        let acts2 =
+            build_code_actions_json(&tc, &doc2, &open, 1, 12, 1, 12, &[], &mut None, &mut index);
+        assert!(
+            acts2.contains("Import `sort` from \\\"std/sort\\\" and replace `sort_u64`")
+                && acts2.contains("Import `sort_by` from \\\"std/sort\\\" and replace `sort_u64`"),
+            "expected fuzzy import suggestions for `sort_u64`, got: {acts2}"
+        );
+
+        // 3. Unknown type `Map` and unknown constructor `$JsonDoc`
+        let src3 = "io main (m: Map [U32, U32]): U32 =>\n  return 0\n";
+        let mut doc3 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src3.to_string(),
+            version: 3,
+            last_compiler_diags: Vec::new(),
+        };
+        let _ = diagnose_doc(&tc, &mut doc3, &[]);
+        let acts3 =
+            build_code_actions_json(&tc, &doc3, &open, 0, 14, 0, 14, &[], &mut None, &mut index);
+        assert!(
+            acts3.contains("Import `Map` from \\\"std/map\\\""),
+            "expected Map auto-import on unsupported_type, got: {acts3}"
+        );
+
+        let src4 = "io main (): U32 =>\n  let x = $JsonDoc {}\n  return 0\n";
+        let mut doc4 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src4.to_string(),
+            version: 4,
+            last_compiler_diags: Vec::new(),
+        };
+        let _ = diagnose_doc(&tc, &mut doc4, &[]);
+        let acts4 =
+            build_code_actions_json(&tc, &doc4, &open, 1, 14, 1, 14, &[], &mut None, &mut index);
+        assert!(
+            acts4.contains("Import `JsonDoc` from \\\"std/json\\\""),
+            "expected JsonDoc auto-import on unknown_constructor, got: {acts4}"
+        );
+
+        // 4. UNKNOWN_EXPORT inside `import { sort_u64 } from "std/sort"` suggests closest exports
+        let src5 = "import { sort_u64 } from \"std/sort\"\nio main (): U32 => return 0\n";
+        let mut doc5 = OpenDoc {
+            uri,
+            path: tmp_path,
+            text: src5.to_string(),
+            version: 5,
+            last_compiler_diags: Vec::new(),
+        };
+        let _ = diagnose_doc(&tc, &mut doc5, &[]);
+        let acts5 =
+            build_code_actions_json(&tc, &doc5, &open, 0, 12, 0, 12, &[], &mut None, &mut index);
+        assert!(
+            acts5.contains("Replace `sort_u64` with `sort` from \\\"std/sort\\\""),
+            "expected closest-export replacement inside import, got: {acts5}"
+        );
     }
 }
