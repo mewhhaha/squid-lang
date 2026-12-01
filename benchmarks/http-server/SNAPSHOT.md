@@ -109,6 +109,61 @@ from the scored comparisons. The instrumented server matched the
 pipelining, long-header, and graceful-shutdown checks.
 [Response and socket witnesses](socket-timing-results.json)
 
+### Borrowed request paths
+
+A scratch compiler passed the HTTP parser's byte span to the same Squid
+trie as an invocation-local `&[U8]`. Wtime bound the exact byte range to
+read-only Wasm memory for the call. With the C backend and one native
+call for binding, lookup and cleanup, direct CPU time fell from
+**162 to 112 ns** on small paths and **159 to 109 ns** on mixed paths.
+The x64 backend with separate bind and unbind calls saved **40–44 ns**
+against its own packet control. The roughly 50 ns saving on C could
+account for about **0.8–1.0%** of concurrent server CPU at the previously
+recorded 5–6.5 µs per request. [Direct samples and prototype source](borrowed-path-results.json)
+
+Two seven-round repeats used the original load driver, request counts,
+and CPU allocations. The borrowed and copied C arms shared one server
+binary and Wasm module. The table shows paired changes for the borrowed
+arm with the native wrapper.
+
+| Workload | Throughput | p99 | Server CPU per request | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | +0.2% to +4.9% | −34.0% to −8.1% | −2.0% to +1.0% | −2.0% to −0.5% |
+| Small, 32 clients | −2.7% to +2.5% | −1.3% to −0.1% | −1.5% to −1.4% | −1.2% to +0.3% |
+| Mixed, 32 clients | +1.6% to +2.6% | −14.1% to −7.7% | −1.0% to +0.1% | +0.2% to +0.9% |
+
+The borrowed server lowered mixed p99 by **8.7–9.4%** against the
+original profiled x64 server and **7.4–9.0%** against cached SWS. At
+32 clients on small files, p99 remained **1.8–4.4% higher** than
+uncached SWS. The borrowed build used **8.2–8.7% more mixed CPU** than
+the Rust trie and **1.9–3.0% more** than the original Squid build. Other
+compilations caused heavy scheduling contention. The original server's
+mixed throughput ranged from **17,000 to 117,000 requests/s** within one
+repeat. A separate mixed screen with one Tokio worker on the same
+two-core mask saved **4.2–5.2% CPU** against its two-worker controls,
+with **12.5–17.0% lower throughput** and **9.9–11.7% higher p99**.
+The original two-worker build remains the reference.
+[Paired results and worker counters](borrowed-path-results.json)
+
+Both borrowed backends matched the copied guest on **302 path inputs**.
+Each trapped on three short bindings and on an unbound access, then
+returned the expected file ID after rebinding. The HTTP checks matched
+all **283 responses** and **54 conditional responses**, and covered slow
+reads, pipelining, HTTP/1.0, connection close, client reset, and long
+headers. On SIGTERM, the C borrowed server drained the exact 8 MiB body
+and exited successfully. [Response and trap witnesses](borrowed-path-results.json)
+
+Reusing typed packet calls has a smaller implementation scope because
+it can work within ABI 8. Prior direct probes saved about 36 ns, which
+is estimated at under 1% of concurrent server CPU, and the full-server
+packet-reuse trial showed mixed throughput and p99. A production borrowed
+entry requires tracking which memory backs each view and enforcing the
+call lifetime across the host API and compiler. That larger change could
+avoid packet copies for large-input callers. For HTTP, the measured
+path saving is under a tenth of a microsecond, while the receive trace
+places most of the slowest requests' delay after kernel delivery.
+[Packet reuse](native-lookup-probes.json) · [Receive trace](socket-timing-results.json)
+
 ### Profile-guided file-region build
 
 LLVM's profile-guided optimizer placed the file-region server's hot
