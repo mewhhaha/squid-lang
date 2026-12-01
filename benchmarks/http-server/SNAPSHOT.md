@@ -18,6 +18,43 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Profile-guided file-region build
+
+LLVM's profile-guided optimizer placed the file-region server's hot
+code using traffic from a separate 130-file document root. Training
+covered Squid and both Rust catalog implementations, with different
+paths, file sizes, ranges, and client counts from the scored plans.
+The release build used the same host source and Squid module as the
+unprofiled file-region control.
+
+| Workload | Paired CPU saved | Paired peak RSS saved | Paired throughput change | Paired p99 change |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | 1.7–8.8% | 17.9–18.9% | −1.7% to +3.0% | −5.0% to +3.0% |
+| Small, 32 clients | 6.2–8.0% | 16.0–17.1% | +1.2% to +3.1% | −9.5% to +10.1% |
+| Mixed, 32 clients | 5.4–7.2% | 13.8–14.0% | +0.4% to +2.7% | −7.7% to −0.3% |
+
+Two nine-round runs used different cores on warm Btrfs. A seven-round
+repeat used tmpfs. The profiled build led all four stock server modes
+on throughput, CPU per request, and peak RSS in all three series.
+Against cached SWS, it used **17–21% less CPU** on mixed traffic.
+Against uncached SWS, it used **10–11% less peak RSS** on that workload.
+Mixed p99 ranged from **3.5% lower to 4.2% higher** than cached SWS.
+Squid used **1.4–2.6% more mixed CPU** than the profiled Rust trie.
+[Paired samples, training recipe, and artifact hashes](profile-guided-results.json)
+
+After 10,000 mixed requests, the median executable mapping accounted
+for **1,972 KiB** of RSS, down from **3,072 KiB** in the unprofiled
+build. The executable's text section shrank by **13%**. Building with
+this layout takes an extra instrumented build and representative
+traffic. Smaller initial HTTP buffers gave mixed CPU, peak RSS, and
+p99 results across the original plans. [Executable sizes and process maps](profile-guided-results.json)
+
+The original **283** response checks and **54** conditional checks
+passed. The file-region checks also covered a slow 8 MiB response,
+pipelining, connection close, and cancellation by the client. A
+fragmented **17,792-byte request** and a **6,656-byte response header**
+matched the unmodified server. [Response witnesses](profile-guided-results.json)
+
 ### Base pages for native guest stacks
 
 Recompiling the same Wasm with Wtime's native-stack base-page change
