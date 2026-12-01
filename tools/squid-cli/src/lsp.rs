@@ -372,6 +372,234 @@ struct NativeCompletionReply {
     truncated: bool,
 }
 
+/// Normalize compiler-generated type variable IDs (`?t233`, `a0`, `t233`, `?e12`, `?e`, `?r5`)
+/// into readable sequential names (`a`, `b`, `c`, ...; `e`, `e1`, ...; `r`, `r1`, ...) and strip
+/// redundant right-associative arrow parentheses (`(U32 -> (U32 -> U32))` -> `U32 -> U32 -> U32`).
+pub fn prettify_inferred_type(raw: &str) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum VarKind {
+        Type,
+        Effect,
+        Row,
+    }
+
+    fn classify_type_var_token(tok: &str) -> Option<VarKind> {
+        if tok == "?e" {
+            return Some(VarKind::Effect);
+        }
+        if let Some(rest) = tok.strip_prefix("?t")
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Some(VarKind::Type);
+        }
+        if let Some(rest) = tok.strip_prefix("?e")
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Some(VarKind::Effect);
+        }
+        if let Some(rest) = tok.strip_prefix("?r")
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Some(VarKind::Row);
+        }
+        // Compiler bound variables (`a0`, `a1`, ...) and unprefixed type vars (`t0`, `t1`, ...)
+        if let Some(rest) = tok.strip_prefix('a').or_else(|| tok.strip_prefix('t'))
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Some(VarKind::Type);
+        }
+        None
+    }
+
+    fn strip_matching_outer_parens(mut s: &str) -> &str {
+        loop {
+            s = s.trim();
+            // Never strip unit `()` or tuples `(a, b)` / `(a,)`
+            if s.len() > 2 && s.starts_with('(') && s.ends_with(')') {
+                let mut depth = 0i32;
+                let mut wraps_all = true;
+                let mut has_top_comma = false;
+                for (idx, ch) in s.char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 && idx + 1 < s.len() {
+                                wraps_all = false;
+                                break;
+                            }
+                        }
+                        ',' if depth == 1 => has_top_comma = true,
+                        _ => {}
+                    }
+                }
+                if wraps_all && depth == 0 && !has_top_comma {
+                    s = &s[1..s.len() - 1];
+                    continue;
+                }
+            }
+            return s;
+        }
+    }
+
+    fn simplify_arrows(s: &str) -> String {
+        let trimmed = strip_matching_outer_parens(s);
+        // Handle `forall [...] => <body>` and `exists [...] => <body>`
+        for kw in ["forall [", "exists ["] {
+            if let Some(rest) = trimmed.strip_prefix(kw)
+                && let Some(idx) = rest.find("] => ")
+            {
+                let header = &trimmed[..kw.len() + idx + 5];
+                let body = &rest[idx + 5..];
+                return format!("{header}{}", simplify_arrows(body));
+            }
+        }
+        // Handle frozen closure type `*(...)`
+        if let Some(inner) = trimmed.strip_prefix('*')
+            && inner.starts_with('(')
+            && inner.ends_with(')')
+            && strip_matching_outer_parens(inner) != inner
+        {
+            let inner_simplified = simplify_arrows(inner);
+            return format!("*({inner_simplified})");
+        }
+        // Find top-level ` -> ` (not inside parens/brackets/braces)
+        let bytes = trimmed.as_bytes();
+        let mut depth = 0usize;
+        let mut i = 0usize;
+        while i + 3 < bytes.len() {
+            match bytes[i] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b' ' if depth == 0 && &bytes[i..i + 4] == b" -> " => {
+                    let lhs_raw = trimmed[..i].trim();
+                    let rhs_raw = trimmed[i + 4..].trim();
+                    let lhs_inner = strip_matching_outer_parens(lhs_raw);
+                    let lhs_needs_parens = lhs_inner.contains(" -> ") && !lhs_raw.starts_with("*(");
+                    let lhs = if lhs_needs_parens {
+                        format!("({})", simplify_arrows(lhs_inner))
+                    } else {
+                        simplify_arrows(lhs_raw)
+                    };
+                    let rhs = simplify_arrows(rhs_raw);
+                    return format!("{lhs} -> {rhs}");
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        trimmed.to_string()
+    }
+
+    // Separate optional ` where { ... }` suffix so arrow simplification works on the main type
+    let (main_part, where_part) = if let Some(idx) = raw.find(" where ") {
+        (&raw[..idx], Some(&raw[idx..]))
+    } else {
+        (raw, None)
+    };
+    let simplified = match where_part {
+        Some(w) => format!("{}{w}", simplify_arrows(main_part)),
+        None => simplify_arrows(main_part),
+    };
+
+    // Collect existing explicit lowercase single-letter identifiers so renamed vars never collide
+    let mut reserved_names: BTreeSet<String> = BTreeSet::new();
+    let bytes = simplified.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'?' || b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let tok = &simplified[start..i];
+            if classify_type_var_token(tok).is_none() && tok.len() == 1 {
+                reserved_names.insert(tok.to_string());
+            }
+        } else {
+            i += 1;
+        }
+    }
+
+    let mut var_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut next_tv = 0usize;
+    let mut next_ev = 0usize;
+    let mut next_rv = 0usize;
+
+    let mut alloc_name = |kind: VarKind| -> String {
+        match kind {
+            VarKind::Effect => loop {
+                let cand = if next_ev == 0 {
+                    "e".to_string()
+                } else {
+                    format!("e{next_ev}")
+                };
+                next_ev += 1;
+                if reserved_names.insert(cand.clone()) {
+                    return cand;
+                }
+            },
+            VarKind::Row => loop {
+                let cand = if next_rv == 0 {
+                    "r".to_string()
+                } else {
+                    format!("r{next_rv}")
+                };
+                next_rv += 1;
+                if reserved_names.insert(cand.clone()) {
+                    return cand;
+                }
+            },
+            VarKind::Type => loop {
+                let letter = (b'a' + (next_tv % 26) as u8) as char;
+                let suffix = next_tv / 26;
+                next_tv += 1;
+                let cand = if suffix == 0 {
+                    letter.to_string()
+                } else {
+                    format!("{letter}{suffix}")
+                };
+                if reserved_names.insert(cand.clone()) {
+                    return cand;
+                }
+            },
+        }
+    };
+
+    let mut out = String::with_capacity(simplified.len());
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let b = bytes[pos];
+        if b == b'?' || b.is_ascii_alphabetic() || b == b'_' {
+            let start = pos;
+            pos += 1;
+            while pos < bytes.len() && (bytes[pos].is_ascii_alphanumeric() || bytes[pos] == b'_') {
+                pos += 1;
+            }
+            let tok = &simplified[start..pos];
+            if let Some(kind) = classify_type_var_token(tok) {
+                let mapped = var_map
+                    .entry(tok.to_string())
+                    .or_insert_with(|| alloc_name(kind));
+                out.push_str(mapped);
+            } else {
+                out.push_str(tok);
+            }
+        } else {
+            let ch = simplified[pos..].chars().next().unwrap();
+            out.push(ch);
+            pos += ch.len_utf8();
+        }
+    }
+    out
+}
+
 /// Format a type node from `hole_diagnostics::Snapshot` into readable Squid type syntax.
 fn format_hole_type(nodes: &[JsonValue], edges: &[JsonValue], id: usize, depth: usize) -> String {
     if depth > 12 || id >= nodes.len() {
@@ -713,7 +941,7 @@ impl ServeSession {
             && let Some(edges) = ctx.get("edges").and_then(|v| v.as_array())
         {
             if let Some(exp_id) = ctx.get("expected").and_then(|v| v.as_u64()) {
-                let ty = format_hole_type(nodes, edges, exp_id as usize, 0);
+                let ty = prettify_inferred_type(&format_hole_type(nodes, edges, exp_id as usize, 0));
                 if ty != "_" {
                     expected_type = Some(ty);
                 }
@@ -723,7 +951,8 @@ impl ServeSession {
                     if let Some(nm) = b.get("name").and_then(|v| v.as_str())
                         && let Some(tid) = b.get("type").and_then(|v| v.as_u64())
                     {
-                        let ty = format_hole_type(nodes, edges, tid as usize, 0);
+                        let ty =
+                            prettify_inferred_type(&format_hole_type(nodes, edges, tid as usize, 0));
                         if ty != "_" {
                             scope_types.insert(nm.to_string(), ty);
                         }
@@ -751,7 +980,7 @@ impl ServeSession {
                 let detail = item
                     .get("detail")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
+                    .map(prettify_inferred_type);
                 let match_rank = item
                     .get("match")
                     .and_then(|v| v.as_str())
@@ -2420,7 +2649,12 @@ fn build_hover_json(
         }
         for item in &m.items {
             if item.name == word {
-                let mut md = format!("```squid\n{}\n```", item.signature);
+                let sig = if item.signature.contains("?t") || item.signature.contains("?e") {
+                    prettify_inferred_type(&item.signature)
+                } else {
+                    item.signature.clone()
+                };
+                let mut md = format!("```squid\n{sig}\n```");
                 if m.is_prelude {
                     md.push_str("\n\n**From:** `\"std/prelude\"` (auto-imported)");
                 } else {
@@ -6867,5 +7101,44 @@ func block_fn (xs: #[U32]) -> (opt: Maybe U32): U32 =>
             s.close();
         }
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn prettify_inferred_type_normalizes_vars_and_arrows() {
+        assert_eq!(
+            prettify_inferred_type("(?t233 -> (?t234 -> ?t233))"),
+            "a -> b -> a"
+        );
+        assert_eq!(
+            prettify_inferred_type("((?t1 -> ?t2) -> (#[?t1] -> #[?t2]))"),
+            "(a -> b) -> #[a] -> #[b]"
+        );
+        assert_eq!(
+            prettify_inferred_type("(?t5 -> ?t5) where {Ord ?t5}"),
+            "a -> a where {Ord a}"
+        );
+        // Preserves existing single-letter type vars without collision
+        assert_eq!(prettify_inferred_type("(a -> ?t9)"), "a -> b");
+        // Bound compiler vars + forall
+        assert_eq!(
+            prettify_inferred_type("forall [a0, a1] => (a0 -> (a1 -> a0))"),
+            "forall [a, b] => a -> b -> a"
+        );
+        // Effect and row vars
+        assert_eq!(
+            prettify_inferred_type("(?t10 -> ?t11 ! {IO | ?e})"),
+            "a -> b ! {IO | e}"
+        );
+        assert_eq!(
+            prettify_inferred_type("(?t10 -> ?t11 ! { | ?e4})"),
+            "a -> b ! { | e}"
+        );
+        // Unit, tuples, and frozen closures stay intact
+        assert_eq!(prettify_inferred_type("(() -> U32)"), "() -> U32");
+        assert_eq!(prettify_inferred_type("(U32, ?t1)"), "(U32, a)");
+        assert_eq!(
+            prettify_inferred_type("*(?t1 -> (?t2 -> ?t3))"),
+            "*(a -> b -> c)"
+        );
     }
 }
