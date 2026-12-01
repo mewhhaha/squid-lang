@@ -414,6 +414,51 @@ let the same scanner use the host mapping with a checked lifetime and
 trap cleanup. The current compiler rejects the borrowed entry with
 `entry_type`. [Verification and ABI reproducer](native-byte-mask-results.json)
 
+### File batching and cache-line alignment
+
+Batching up to 64 complete files into one typed array result added
+**3.7–7.6% CPU** across the three source count workloads, compared with
+one file per call in the same runner. That version resets the transport
+after reading each array result. Packing four counts into one scalar
+kept the input packet reusable and changed CPU by **−0.3% to −0.6%**.
+It also increased peak RSS by **6–9%** on the four-worker counts. On
+the one-worker sparse count, timing every eighth file puts invocation
+cleanup at about **0.3 ms** for the whole tree after subtracting the
+clock interval. Both approaches retain independent file boundaries.
+
+On sparse logs, starting the C scanner's rare-byte loop at a cache-line
+boundary saved **0.6–2.8% paired CPU** with the retiring 2 MiB windows
+across three runs. In the last run it used **11.7% less CPU** than mapped
+ripgrep and **7.0% more CPU** than Rust with the same window size and page
+retirement. It used **13.1% more CPU** than prefaulted Rust and about
+**10 MiB** peak RSS. On dense logs, prefaulting the unaligned C build
+matched prefaulted Rust on CPU in one run and used **2.2% more** in the
+last run. This raised peak RSS to about **28 MiB**, compared with about
+**10 MiB** for the retiring windows.
+
+Comparing a cached line prefix and literal in one vector increased
+dense-log CPU by **20.9%** in the same-flags C comparison. The original
+literal is 14 bytes and starts 8–14 bytes from the line boundary, which
+puts every matching line outside the one-vector predictor. Changing the
+mask operations in the maintained x64 scanner produced mixed results
+across the six workloads. All six scored outputs, ten standard edge
+checks, and an independent
+147-file count and filename suite matched. The independent suite covers
+every cache-line residue, overlapping file windows, and the 64 KiB
+batch cutoff. [Paired samples, profiles, and reproducers](file-batch-results.json)
+
+A focused backend experiment could fuse adjacent vector operations in
+the sparse scan. The latest retiring-window gap is about **0.8 ms**
+against the equivalent Rust control. Any fused lowering needs to
+preserve the existing bounds proofs and retain a portable fallback.
+The larger transport change is a scoped read-only host view. It would
+let an application pass its existing mapping directly, with compiler
+and host support for lifetime and trap cleanup. The earlier stage
+profile puts guest creation and packet reservation at about **0.24 ms**.
+The remaining CPU gap also includes scanning and page handling, so the
+view alone has no measured path to parity. ABI 8 still reports
+`entry_type` for the borrowed entry. [Stage profile](resident-file-windows.json) · [Diagnostic](file-batch-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
