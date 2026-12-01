@@ -18,6 +18,49 @@ pub struct Guest {
     _library: Library,
 }
 
+pub struct FixedBytePackets<'a> {
+    guest: &'a mut Guest,
+    capacity: usize,
+    available: Option<u64>,
+}
+
+impl FixedBytePackets<'_> {
+    pub fn call<const OUTPUT: usize>(
+        &mut self,
+        export: &str,
+        input: &[u8],
+    ) -> Result<[u8; OUTPUT]> {
+        ensure!(
+            input.len() <= self.capacity,
+            "fixed packet input exceeds capacity"
+        );
+        let pointer = match self.available.take() {
+            Some(pointer) => pointer,
+            None => self.guest.input(0, self.capacity)?.0,
+        };
+        let result = (|| {
+            let count = u32::try_from(input.len())?;
+            let packet = self.guest.range(pointer as usize, input.len() + 4)?;
+            packet[..4].copy_from_slice(&count.to_le_bytes());
+            packet[4..].copy_from_slice(input);
+
+            let output = self.guest.call(export, pointer)?;
+            let packet = self.guest.range(output as usize, OUTPUT + 4)?;
+            let (length, bytes) = packet.split_at(4);
+            let length = u32::from_le_bytes(length.try_into().unwrap()) as usize;
+            ensure!(length == OUTPUT, "unexpected fixed packet output length");
+            let bytes = bytes.try_into().unwrap();
+            // Publishing a result can move or shorten transport storage.
+            // Only reuse an input slot that the result republished at full size.
+            let reusable = output == pointer && OUTPUT.next_multiple_of(4) >= self.capacity;
+            Ok((bytes, reusable))
+        })();
+        let (bytes, reusable) = self.guest.finish(result)?;
+        self.available = reusable.then_some(pointer);
+        Ok(bytes)
+    }
+}
+
 impl Guest {
     pub fn load(path: &Path) -> Result<Self> {
         // Only load the case study's locally built wtime shared objects.
@@ -92,6 +135,14 @@ impl Guest {
         let finished = self.call("squid:finish_invocation", 0);
         finished?;
         result
+    }
+
+    pub fn fixed_byte_packets(&mut self, capacity: usize) -> FixedBytePackets<'_> {
+        FixedBytePackets {
+            guest: self,
+            capacity,
+            available: None,
+        }
     }
 
     pub fn array(&mut self, export: &str, item_bytes: usize, parts: &[&[u8]]) -> Result<Vec<u8>> {

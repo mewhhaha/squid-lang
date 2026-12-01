@@ -98,7 +98,7 @@ fn rust_header(input: &[u8]) -> Result<(u8, usize, usize, u32)> {
     Ok((kind, size, at, distance))
 }
 
-fn read_entries(pack: &[u8], mut guest: Option<&mut Guest>) -> Result<(Vec<Entry>, Oid)> {
+fn read_entries(pack: &[u8], guest: Option<&mut Guest>) -> Result<(Vec<Entry>, Oid)> {
     ensure!(
         pack.len() >= 32 && &pack[..4] == b"PACK",
         "invalid pack signature"
@@ -121,12 +121,12 @@ fn read_entries(pack: &[u8], mut guest: Option<&mut Guest>) -> Result<(Vec<Entry
     let mut entries = Vec::with_capacity(count);
     let mut at = 12;
     let mut decoder = Inflate::new(true, 15);
+    let mut guest_headers = guest.map(|guest| guest.fixed_byte_packets(12));
     for _ in 0..count {
         let start = at;
         let input = pack.get(start..end).context("pack entries exceed file")?;
-        let (kind, size, consumed, distance) = if let Some(guest) = guest.as_deref_mut() {
-            let header = guest.array("header", 1, &[&input[..input.len().min(12)]])?;
-            ensure!(header.len() == 10, "bad header reply");
+        let (kind, size, consumed, distance) = if let Some(headers) = &mut guest_headers {
+            let header = headers.call::<10>("header", &input[..input.len().min(12)])?;
             (
                 header[0],
                 u32::from_le_bytes(header[2..6].try_into()?) as usize,

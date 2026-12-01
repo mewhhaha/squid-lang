@@ -368,6 +368,24 @@ different parser interface. Stock Git's 8.44 MiB peak is below the
 streaming reader and a bounded cache for decoded bases, with equivalent
 handling of forward references and checksums.
 
+### Fixed-size header packets
+
+The host reads the ten-byte header reply in one checked memory view.
+It can reuse the packet for the next header when the reply starts at the
+same address and its padded span holds the largest request. Each call
+finishes invocation-local ownership before reuse. A reply at a different
+address causes the next call to allocate a fresh packet.
+
+On the recorded header sequence the direct round trip fell from about
+**79 ns to 56 ns per call**. Across two cores the standard runner used
+**0.4–0.5% less paired CPU** on the recorded pack and **0.3% less** on the
+larger pack. The target-tuned repeat varied by core and kept the recorded
+pack within 1% of the tuned Rust tree on CPU and peak RSS. The full suite
+reproduced the recorded inputs and outputs. A separate guest that moved
+every header reply also reproduced the original index, and both engines
+rejected a truncated header before writing an index.
+[Paired runs and boundary checks](pack-header-packets.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
