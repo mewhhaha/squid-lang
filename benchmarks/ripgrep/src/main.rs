@@ -1,5 +1,5 @@
-//! Linux host for the literal-search case study. Both mmap engines share this
-//! traversal, file input and output path.
+//! Linux host for the literal-search case study. The engines share traversal,
+//! input window rules, and output.
 
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use libloading::Library;
@@ -10,11 +10,10 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 const BLOCK: usize = 256 * 1024;
 const FIRST_BLOCK: usize = 4 * 1024;
@@ -69,6 +68,47 @@ impl FirstWindows {
             self.capacity = (self.capacity * 8).min(BLOCK);
         }
         Ok(Some(total))
+    }
+}
+
+struct CountWindows<'a> {
+    file: &'a File,
+    overlap: usize,
+    eof: bool,
+}
+
+impl<'a> CountWindows<'a> {
+    fn new(file: &'a File) -> Self {
+        Self {
+            file,
+            overlap: 0,
+            eof: false,
+        }
+    }
+
+    fn read(&mut self, window: &mut [u8]) -> io::Result<Option<(usize, usize)>> {
+        if self.eof {
+            return Ok(None);
+        }
+        // The last window used these bytes only as lookahead. Own their
+        // candidate starts now and refill the same buffer after them.
+        if self.overlap != 0 {
+            window.copy_within(BLOCK..BLOCK + self.overlap, 0);
+        }
+        let mut length = self.overlap;
+        while length < window.len() {
+            let count = match self.file.read(&mut window[length..]) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if count == 0 {
+                self.eof = true;
+                return Ok((length != 0).then_some((length, 0)));
+            }
+            length += count;
+        }
+        self.overlap = length - BLOCK;
+        Ok(Some((BLOCK, self.overlap)))
     }
 }
 
@@ -229,21 +269,24 @@ impl<'a> Guest<'a> {
         }
     }
 
-    fn scan(
+    fn scan_windows(
         &mut self,
-        length: usize,
         needle: &[u8],
         first_only: bool,
-        mut fill: impl FnMut(usize, &mut [u8]) -> io::Result<()>,
+        mut window: impl FnMut(&mut [u8]) -> io::Result<Option<(usize, usize)>>,
     ) -> io::Result<u64> {
         let (mut matches, mut line_hit) = (0, 0);
         // Reuse one full-size packet. Growing it for larger files can leave
         // pages from earlier packets resident.
-        let capacity = 8 + BLOCK + 2 * needle.len() - 1;
+        let header = 8 + needle.len();
+        let capacity = header + BLOCK + needle.len() - 1;
         let pointer = self.reserve_packet(capacity)?;
-        for (offset, starts, overlap) in blocks(length, needle.len()) {
-            let length = 4 + needle.len() + starts + overlap;
-            let packet = self.packet(pointer as usize, length + 4)?;
+        loop {
+            let packet = self.packet(pointer as usize, capacity)?;
+            let Some((starts, overlap)) = window(&mut packet[header..])? else {
+                break;
+            };
+            let length = header + starts + overlap - 4;
             packet[..4].copy_from_slice(&(length as u32).to_le_bytes());
             packet[4..8].copy_from_slice(&[
                 needle.len() as u8,
@@ -251,8 +294,7 @@ impl<'a> Guest<'a> {
                 overlap as u8,
                 u8::from(first_only),
             ]);
-            packet[8..8 + needle.len()].copy_from_slice(needle);
-            fill(offset, &mut packet[8 + needle.len()..])?;
+            packet[8..header].copy_from_slice(needle);
             let result = self.scan_packet(pointer)?;
             if first_only && result != 0 {
                 return Ok(1);
@@ -314,27 +356,31 @@ impl Search<'_> {
                 _ => {}
             }
         }
+        if matches!(self.mode, Mode::RustDirect) {
+            return self.rust_direct(&file);
+        }
+        if matches!(self.mode, Mode::SquidDirect) {
+            let mut windows = CountWindows::new(&file);
+            return with_guest(|guest| {
+                guest.scan_windows(self.needle, false, |out| windows.read(out))
+            });
+        }
         let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
         if length == 0 {
             return Ok(0);
         }
-        if matches!(self.mode, Mode::RustDirect) {
-            return self.rust_direct(&file, length);
-        }
-        if matches!(self.mode, Mode::SquidDirect) {
-            return with_guest(|guest| {
-                guest.scan(length, self.needle, self.first_only, |offset, out| {
-                    file.read_exact_at(out, offset as u64)
-                })
-            });
-        }
         // The benchmark inputs are immutable for the duration of a search.
         let bytes = unsafe { MmapOptions::new().len(length).map(&file)? };
         if matches!(self.mode, Mode::SquidCopy) {
+            let mut windows = blocks(bytes.len(), self.needle.len());
             return with_guest(|guest| {
-                guest.scan(bytes.len(), self.needle, self.first_only, |offset, out| {
-                    out.copy_from_slice(&bytes[offset..offset + out.len()]);
-                    Ok(())
+                guest.scan_windows(self.needle, self.first_only, |out| {
+                    let Some((offset, starts, overlap)) = windows.next() else {
+                        return Ok(None);
+                    };
+                    let length = starts + overlap;
+                    out[..length].copy_from_slice(&bytes[offset..offset + length]);
+                    Ok(Some((starts, overlap)))
                 })
             });
         }
@@ -359,14 +405,14 @@ impl Search<'_> {
         }
     }
 
-    fn rust_direct(&mut self, file: &File, length: usize) -> io::Result<u64> {
+    fn rust_direct(&mut self, file: &File) -> io::Result<u64> {
         let (mut count, mut matched) = (0, false);
         if self.buffer.is_empty() {
             self.buffer.resize(BLOCK + self.needle.len() - 1, 0);
         }
-        for (offset, starts, overlap) in blocks(length, self.needle.len()) {
-            let bytes = &mut self.buffer[..starts + overlap];
-            file.read_exact_at(bytes, offset as u64)?;
+        let mut windows = CountWindows::new(file);
+        while let Some((starts, overlap)) = windows.read(&mut self.buffer)? {
+            let bytes = &self.buffer[..starts + overlap];
             let mut cursor = 0;
             while cursor < starts {
                 if matched {
@@ -383,9 +429,6 @@ impl Search<'_> {
                     if cursor + hit >= starts {
                         break;
                     }
-                    if self.first_only {
-                        return Ok(1);
-                    }
                     cursor += hit + 1;
                     matched = true;
                 }
@@ -398,6 +441,7 @@ impl Search<'_> {
         &mut self,
         entry: Result<DirEntry, ignore::Error>,
         found: &AtomicBool,
+        output: &Mutex<io::BufWriter<io::Stdout>>,
     ) -> io::Result<()> {
         let entry = entry.map_err(io::Error::other)?;
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
@@ -405,7 +449,9 @@ impl Search<'_> {
         }
         let count = self.file(entry.path())?;
         if count != 0 {
-            let mut out = io::stdout().lock();
+            let mut out = output
+                .lock()
+                .map_err(|_| io::Error::other("output lock poisoned"))?;
             out.write_all(entry.path().as_os_str().as_bytes())?;
             out.write_all(b"\0")?;
             if !self.first_only {
@@ -473,18 +519,19 @@ fn run() -> io::Result<bool> {
         buffer: Vec::new(),
     };
     let found = AtomicBool::new(false);
+    let output = Mutex::new(io::BufWriter::new(io::stdout()));
     if threads == 1 {
         let mut search = create();
         for entry in walk.build() {
-            search.visit(entry, &found)?;
+            search.visit(entry, &found, &output)?;
         }
     } else {
         let failed = AtomicBool::new(false);
         walk.build_parallel().run(|| {
             let mut search = create();
-            let (found, failed) = (&found, &failed);
+            let (found, failed, output) = (&found, &failed, &output);
             Box::new(move |entry| {
-                if let Err(error) = search.visit(entry, found) {
+                if let Err(error) = search.visit(entry, found, output) {
                     eprintln!("{error}");
                     failed.store(true, Ordering::Relaxed);
                     return WalkState::Quit;
@@ -496,6 +543,10 @@ fn run() -> io::Result<bool> {
             return Err(io::Error::other("a search worker failed"));
         }
     }
+    output
+        .into_inner()
+        .map_err(|_| io::Error::other("output lock poisoned"))?
+        .flush()?;
     Ok(found.load(Ordering::Relaxed))
 }
 

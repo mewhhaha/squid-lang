@@ -86,8 +86,17 @@ def edges(out):
     # hold a complete matching line, so the second hit cannot skip it.
     (prediction / "short-prefix.log").write_bytes(b"xxxxxxmarker\nxxxxx\nmarker\r\n" * 512 + b"marker")
     (prediction / "long-prefix.log").write_bytes(b"xxxxxxxmarker\nmarker\nmarker\n" * 512)
-    return cases + [Case(f"prediction-{mode}", prediction.name, "marker", 2, mode)
-                    for mode in ("count", "files")]
+    cases.extend(Case(f"prediction-{mode}", prediction.name, "marker", 2, mode)
+                 for mode in ("count", "files"))
+
+    stream_tail = out / "stream-tail"
+    stream_tail.mkdir(exist_ok=True)
+    # This file is exactly one full read, including lookahead. Its newline
+    # belongs to the final window even if the refill finds EOF immediately.
+    (stream_tail / "exact.log").write_bytes(b"marker" + b"x" * (BLOCK - 6) + b"\nlast")
+    (stream_tail / "split.log").write_bytes(b"x" * (BLOCK - 1) + b"marker\nmarker")
+    cases.append(Case("stream-tail-count", stream_tail.name, "marker", 2))
+    return cases
 
 
 def command(case, variant, out):

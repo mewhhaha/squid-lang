@@ -4,10 +4,14 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+Sequential reads and buffered output save **9% CPU** on dense source
+counts and **4–5%** on sparse source counts. The direct reader leads
+both stock ripgrep modes on CPU on five of the six workloads. Stock
+mapped ripgrep leads on sparse-log CPU. Matched mapped Rust leads on
+CPU on both log workloads. [Current measurements](#sequential-reads-and-buffered-output)
+
 The current scanner uses **9–12% less CPU** on dense logs than the
-preceding Squid scan. It leads both stock ripgrep modes on CPU on five
-of the six workloads. Matched mapped Rust still leads on dense-log
-CPU. [Current measurements](#checking-the-predicted-line-offset)
+preceding Squid scan. [Scanner measurements](#checking-the-predicted-line-offset)
 
 In the earlier reusable-packet comparison, Squid led both stock ripgrep
 modes on **all six workloads** by median paired wall time. On sparse
@@ -527,6 +531,45 @@ and trap cleanup across the host boundary. ABI 8's borrowed-entry
 diagnostic is recorded with the earlier mapping work. [Stage profile](line-prefix-results.json) ·
 [Borrowed-entry reproducer](line-offset-results.json)
 
+### Sequential reads and buffered output
+
+The direct count readers now fill consecutive windows until EOF. Each
+worker reads into the same buffer, carrying the previous window's
+literal lookahead into the next window as candidate starts. The guest
+uses the original array packet and line state. Count and filename
+output share a buffered writer. In a separate syscall profile,
+descriptor stats on dense source counts fell from **9,764 to 6** and
+stdout writes fell from **7,455 to 47**. The output path changes apply
+to both engines. [Host implementation](src/main.rs)
+
+| Workload | Paired Squid CPU saved | Paired Squid wall change | Squid CPU versus matched direct Rust |
+| --- | ---: | ---: | ---: |
+| Source, sparse count, 1 worker | 3.6–3.7% | −3.6% | +2.8% to +4.2% |
+| Source, sparse count, 4 workers | 3.6–4.5% | −4.1% to −3.3% | +3.5% to +4.6% |
+| Source, dense count | 8.9–9.2% | −8.6% | +9.6% to +10.4% |
+| Source, matching filenames | 3.0% | −1.5% to +3.8% | −0.2% to +1.1% |
+| Logs, sparse count | 1.0–1.4% | −1.2% to −0.4% | +6.2% to +6.3% |
+| Logs, dense count | 1.1–1.8% | −7.1% to −3.6% | −14.5% to −13.6% |
+
+Two 21-round comparisons used different physical core sets. The Wasm and
+native guest matched the preceding scanner checkpoint. The standard
+runner verified all six workload hashes and 13 edge cases. A separate
+66-file suite injected partial reads and interruptions and checked the
+complete outputs against stock ripgrep and independent byte counts.
+[Samples, profiles, and output witnesses](sequential-input-results.json)
+
+In the log-only repeats, direct Squid used **14–16% more CPU** than
+mapped ripgrep on sparse logs and **39–40% less** on dense logs. Native
+Rust with prefaulting and the same line-offset predictor used less CPU
+on both. The read-only mapping prototype came within **1%** of that
+Rust CPU result on sparse logs and used **13–14% more CPU** on dense
+logs. Its peak RSS was about **10 MiB**, compared with about **4 MiB**
+for the maintained direct reader. The syscall profile still puts
+direct packet filling near **11 ms** of log CPU. A supported read-only
+host span could remove that copy. The ABI needs to carry the bounds
+and end the borrow when the guest returns or traps. [Log comparisons](sequential-input-results.json) ·
+[Borrowed-entry reproducer](line-offset-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
@@ -543,7 +586,7 @@ previous line's hit state, and includes up to `needle length − 1` bytes
 of lookahead. This
 preserves matches and line counts across 256 KiB boundaries. [Squid implementation](scan.sq)
 
-Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** uses `pread` into that packet, which eliminates the application-side copy and avoids mapping and unmapping each file. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](src/main.rs)
+Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** reads file bytes straight into that packet and reuses the buffer for successive windows. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](src/main.rs)
 
 ## Workloads and verification
 
