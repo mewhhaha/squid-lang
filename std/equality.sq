@@ -3,15 +3,23 @@
 type Eq a is trait = { eq: a -> a -> Bool }
 func eq (left: a) -> (right: a): Bool where { Eq a } => Eq.eq left right
 
-const Bool.Eq: Eq Bool = {
-  eq: func left -> right => Bool.eq left right,
-}
-const U32.Eq: Eq U32 = {
-  eq: func left -> right => U32.eq left right,
-}
-const F32.Eq: Eq F32 = {
-  eq: func left -> right => F32.eq left right,
-}
+const Unit.Eq: Eq Unit = { eq: func _ -> _ => true }
+const Bool.Eq: Eq Bool = { eq: Bool.eq }
+const U8.Eq: Eq U8 = { eq: U8.eq }
+const U32.Eq: Eq U32 = { eq: U32.eq }
+const I32.Eq: Eq I32 = { eq: I32.eq }
+const U64.Eq: Eq U64 = { eq: U64.eq }
+const I64.Eq: Eq I64 = { eq: I64.eq }
+
+// Eq is an equivalence relation, matching the float order in std/sort.
+private func equal_f32 (left: F32) -> (right: F32): Bool =>
+  return @f32.eq left right or (@f32.ne left left and @f32.ne right right)
+
+private func equal_f64 (left: F64) -> (right: F64): Bool =>
+  return @f64.eq left right or (@f64.ne left left and @f64.ne right right)
+
+const F32.Eq: Eq F32 = { eq: equal_f32 }
+const F64.Eq: Eq F64 = { eq: equal_f64 }
 
 func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
   if left.length != right.length:

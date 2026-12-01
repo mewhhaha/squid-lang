@@ -1,23 +1,25 @@
+import { Hash } from "std/map"
+import { Eq, eq } from "std/equality"
 import * as map from "std/map"
+import * as sort from "std/sort"
 import * as test from "std/test"
-import * as text from "std/text"
 
 private func map_checks (): Unit ! { test.Test } =>
   // Generic Map Text -> U32 with growth, overwrite, and tombstones
   let m: map.Map [Text, U32] = map.empty ()
-  m := map.insert map.hash_text text.equal "alpha" 10 self
-  m := map.insert map.hash_text text.equal "beta" 20 self
-  m := map.insert map.hash_text text.equal "gamma" 30 self
-  m := map.insert map.hash_text text.equal "beta" 25 self
+  m := map.insert "alpha" 10 self
+  m := map.insert "beta" 20 self
+  m := map.insert "gamma" 30 self
+  m := map.insert "beta" 25 self
   use test.eq "generic len" 3 (map.length m)
-  use test.eq "get alpha" ($Some 10) (map.get map.hash_text text.equal "alpha" m)
-  use test.eq "get overwritten beta" ($Some 25) (map.get map.hash_text text.equal "beta" m)
-  use test.eq "get missing" $Nothing (map.get map.hash_text text.equal "delta" m)
-  m := map.remove map.hash_text text.equal "beta" self
+  use test.eq "get alpha" ($Some 10) (map.get "alpha" m)
+  use test.eq "get overwritten beta" ($Some 25) (map.get "beta" m)
+  use test.eq "get missing" $Nothing (map.get "delta" m)
+  m := map.remove "beta" self
   use test.eq "len after remove" 2 (map.length m)
-  use test.holds_not "beta removed" (map.contains map.hash_text text.equal "beta" m)
-  m := map.insert map.hash_text text.equal "beta" 99 self
-  use test.eq "reinsert after tombstone" ($Some 99) (map.get map.hash_text text.equal "beta" m)
+  use test.holds_not "beta removed" (map.contains "beta" m)
+  m := map.insert "beta" 99 self
+  use test.eq "reinsert after tombstone" ($Some 99) (map.get "beta" m)
 
   // Flat U32Map stress test across multiple resizes
   let u32m = map.u32_with_capacity 4
@@ -45,3 +47,49 @@ private func map_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_map (): test.Report => test.run map_checks
+
+private type Key is data = $Key { group: U32, label: U32 }
+
+private func same_group (left: Key) -> (right: Key): Bool =>
+  return left.group == right.group
+
+private func hash_group (key: Key): U32 => map.hash_u32 key.group
+
+private const Key.Eq: Eq Key = { eq: same_group }
+private const Key.Hash: Hash Key = { hash: hash_group }
+
+private func trait_checks (): Unit ! { test.Test } =>
+  let table: map.Map [Key, U32] = map.empty ()
+  for group in 0..32:
+    table := map.insert ($Key { group, label: 0 }) group self
+  let equivalent = $Key { group: 7, label: 99 }
+  use test.eq "custom policy survives growth" ($Some 7) (map.get equivalent table)
+  table := map.remove equivalent self
+  use test.holds_not "custom equality on remove" (map.contains equivalent table)
+
+  let nan32 = F32.from_bits 0x7fc00000
+  let other_nan32 = F32.from_bits 0xffc00001
+  let floats: map.Map [F32, U32] = map.empty ()
+  floats := map.insert nan32 1 self
+  floats := map.insert (-0.0f32) 2 self
+  use test.holds "f32 NaNs agree across Eq and Ord" (eq nan32 other_nan32 and sort.compare nan32 other_nan32 == 0i32)
+  use test.eq "f32 NaNs have the same hash" (map.hash nan32) (map.hash other_nan32)
+  use test.eq "f32 NaN lookup" ($Some 1) (map.get other_nan32 floats)
+  use test.eq "f32 zero lookup" ($Some 2) (map.get 0.0f32 floats)
+
+  let nan64 = F64.from_bits 0x7ff8000000000000
+  let other_nan64 = F64.from_bits 0xfff8000000000001
+  use test.holds "f64 NaNs agree across Eq and Ord" (eq nan64 other_nan64 and sort.compare nan64 other_nan64 == 0i32)
+  use test.eq "f64 NaNs have the same hash" (map.hash nan64) (map.hash other_nan64)
+  use test.eq "f64 signed zeros have the same hash" (map.hash (-0.0f64)) (map.hash 0.0f64)
+
+  let custom: map.Map [U32, U32] = map.empty ()
+  let collide = func (_: U32) => 0u32
+  custom := map.insert_by collide U32.eq 1 11 self
+  custom := map.insert_by collide U32.eq 2 22 self
+  custom := map.remove_by collide U32.eq 1 self
+  use test.eq "custom collision policy probes past a tombstone" ($Some 22) (map.get_by collide U32.eq 2 custom)
+  use test.holds_not "custom policy removed the old key" (map.contains_by collide U32.eq 1 custom)
+  return ()
+
+io test_traits (): test.Report => test.run trait_checks

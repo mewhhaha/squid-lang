@@ -1,0 +1,19 @@
+// A conventional initial value selected by the expected result type.
+type Default a is trait = { default: Unit -> a }
+
+func default (): a where { Default a } => Default.default ()
+
+const Unit.Default: Default Unit = { default: func () => () }
+const Bool.Default: Default Bool = { default: func () => false }
+const U8.Default: Default U8 = { default: func () => 0u8 }
+const U32.Default: Default U32 = { default: func () => 0u32 }
+const I32.Default: Default I32 = { default: func () => 0i32 }
+const U64.Default: Default U64 = { default: func () => 0u64 }
+const I64.Default: Default I64 = { default: func () => 0i64 }
+const F32.Default: Default F32 = { default: func () => 0.0f32 }
+const F64.Default: Default F64 = { default: func () => 0.0f64 }
+
+const Array.Default: Default #[a] = { default: func () => #[] }
+const Packed.Default: Default %[a] = { default: func () => %[] }
+const Seq.Default: Default ~[a] = { default: func () => ~[] }
+const Maybe.Default: Default (Maybe a) = { default: func () => $Nothing }

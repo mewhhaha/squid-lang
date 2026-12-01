@@ -1,0 +1,43 @@
+// Build a collection from a cursor and its next operation.
+type FromIterator [collection, cursor, item] is trait = {
+  collect: cursor -> (cursor -> Maybe (item, cursor)) -> collection,
+}
+
+// Use the same iter and next members as for loops. The expected result type
+// selects the collection, and the collection controls how items are stored.
+func collect source =>
+  return FromIterator.collect source.iter (func cursor => cursor.next)
+
+private func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor)): #[a] =>
+  let out: #[a] = #[]
+  let current = source
+  for ever:
+    let $Some (item, rest) = next current else:
+      break
+    @storage.push out item
+    current := rest
+  return out
+
+private func collect_packed (source: cursor) -> (next: cursor -> Maybe (a, cursor)): %[a] =>
+  let out: %[a] = %[]
+  let current = source
+  for ever:
+    let $Some (item, rest) = next current else:
+      break
+    out := self.push item
+    current := rest
+  return out
+
+private func collect_seq (source: cursor) -> (next: cursor -> Maybe (a, cursor)): ~[a] =>
+  let out: ~[a] = ~[]
+  let current = source
+  for ever:
+    let $Some (item, rest) = next current else:
+      break
+    out := self.push item
+    current := rest
+  return out
+
+const Array.FromIterator: FromIterator [#[a], cursor, a] = { collect: collect_array }
+const Packed.FromIterator: FromIterator [%[a], cursor, a] = { collect: collect_packed }
+const Seq.FromIterator: FromIterator [~[a], cursor, a] = { collect: collect_seq }

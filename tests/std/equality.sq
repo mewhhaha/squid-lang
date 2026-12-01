@@ -10,7 +10,8 @@ private func equality_checks (): Unit ! { test.Test } =>
   use test.holds_not "U32 mismatch" (equality.eq 41 42)
   use test.holds "F32 Eq" (equality.eq 1.25 1.25)
   let nan = F32.div 0.0 0.0
-  use test.holds_not "NaN is unequal to itself" (equality.eq nan nan)
+  use test.holds "NaN is equivalent to itself under Eq" (equality.eq nan nan)
+  use test.holds_not "IEEE comparison still rejects NaN equality" (@f32.eq nan nan)
   use test.holds "Array Eq" (equality.eq #[true, false] #[true, false])
   use test.holds_not "different array lengths" (equality.equal_array #[1, 2] #[1])
   use test.holds_not "different array elements" (equality.equal_array #[1, 2] #[1, 3])

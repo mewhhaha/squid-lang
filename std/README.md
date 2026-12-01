@@ -591,6 +591,10 @@ still apply.
 
 | Module | Highlights |
 | --- | --- |
+| [map.sq](map.sq) | Hash maps with `Hash` and `Eq` key policies, explicit `*_by` operations, and unboxed numeric maps |
+| [default.sq](default.sq) | `Default` and result-directed `default ()` |
+| [convert.sq](convert.sq) | `TryFrom` and `FromStr` for checked conversion and parsing |
+| [iter.sq](iter.sq) | `FromIterator` and result-directed `collect` |
 | [sort.sq](sort.sq) | In-place introsort (`sort` through `Ord`, or `sort_by` with a comparator), `compare`, `reverse`, `is_sorted`, `is_sorted_by`, `lower_bound_u32`, `binary_search_u32`, `binary_search_by` |
 | [regex.sq](regex.sq) | Pure-Squid regex engine (`compile`, `compile_bytes`, `is_match`, `find`, `find_all`, `count`, `replace_all`, `replace_all_into`) with Thompson NFA, precompiled flat byte-DFA, and automatic `U8x16` SIMD prefiltering |
 | [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
@@ -616,6 +620,8 @@ name without `$`; qualified construction puts the marker before the namespace,
 such as `$vector.Vec3 { x: 0.0, y: 0.0, z: 0.0 }`. `:value` is shorthand for the
 source-defined witness `$Type value`.
 
+## Standard-library traits
+
 ### Natural ordering and sorting
 
 Import `std/sort` for `sort`, `compare`, and `is_sorted`. These use the
@@ -633,3 +639,42 @@ Define `Type.Ord` for a custom type with a strict `less` function. Two values
 are equivalent when neither is less than the other. Use `sort_by` to supply
 a three-way comparator for a particular call. Both functions take ownership of
 the array and sort it in place.
+
+### Hashable keys
+
+`std/map` uses `Hash` from that module and `Eq` from `std/equality`. For
+example, `map.insert "north" 9 table` and `map.get "north" table` select the
+default policies for `Text`. Define `Type.Hash` and `Type.Eq` for a custom
+key. Equal keys must produce the same hash. Integers, booleans, floats, and
+arrays of supported elements have instances, as do `Maybe` and `Result` when
+their contents support both traits.
+
+The float instances treat all NaNs as equivalent and the two signed zeros as
+equivalent, matching `Ord`. Use `@f32.eq` or `@f64.eq` for IEEE equality.
+The `*_by` map operations take an explicit hash and equality function. Use the same policy for each operation on a map.
+
+### Defaults, conversion, and collection
+
+The expected result type selects an instance for these operations.
+
+```squid
+import { from_str, try_from } from "std/convert"
+import { default } from "std/default"
+import { collect } from "std/iter"
+
+let empty: #[U32] = default ()
+let parsed: Maybe I64 = from_str "-42"
+let small: Maybe U8 = try_from 255u64
+let packed: %[U32] = collect #[3u32, 1u32, 2u32]
+```
+
+`Default` provides zero for numbers, false for booleans, and empty values
+for arrays, packed arrays, sequences, and `Maybe`. `TryFrom [target, source]`
+checks conversions between the fixed-width integers. `FromStr` parses complete
+boolean, decimal integer, or finite decimal float input. Failed conversions and
+parses return `$Nothing`. Integer parsing accepts a leading minus for signed
+types. The parsers reject leading and trailing whitespace.
+
+`collect` uses the ordinary `iter` and `next` protocol, preserving the
+cursor's order. Arrays, packed arrays, and sequences have `FromIterator`
+instances. A custom instance receives the cursor and a function that advances it.

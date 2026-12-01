@@ -3,6 +3,8 @@
 //! Pure ownership (`own`) enables in-place slot updates and zero-copy growth
 //! without mutable references.
 
+import { Eq, eq } from "./equality"
+
 // Standard non-cryptographic hash functions.
 func hash_u32 (value: U32): U32 =>
   let x = value ^ (value >> 16)
@@ -32,6 +34,53 @@ func hash_text (value: Text): U32 =>
   for cp in value:
     h := (self ^ cp) * 16777619
   return h
+
+// Keys that compare equal must have equal hashes.
+type Hash a is trait = { hash: a -> U32 }
+func hash (value: a): U32 where { Hash a } => Hash.hash value
+
+private func hash_f32 (value: F32): U32 =>
+  if value == 0.0f32:
+    return hash_u32 0
+  if value != value:
+    return hash_u32 0x7fc00000
+  return hash_u32 value.to_bits
+
+private func hash_f64 (value: F64): U32 =>
+  if value == 0.0f64:
+    return hash_u64 0
+  if value != value:
+    return hash_u64 0x7ff8000000000000
+  return hash_u64 value.to_bits
+
+private func hash_array (values: #[a]): U32 where { Hash a } =>
+  let acc = hash_u32 values.length
+  for value in values:
+    acc := (self ^ (hash value)) * 16777619
+  return acc
+
+private func hash_maybe (value: Maybe a): U32 where { Hash a } =>
+  case value of
+    $Nothing => 0
+    $Some item => hash_u32 ((hash item) ^ 1)
+
+private func hash_result (value: Result [a, e]): U32 where { Hash a, Hash e } =>
+  case value of
+    $Ok item => hash_u32 ((hash item) ^ 1)
+    $Err err => hash_u32 ((hash err) ^ 2)
+
+const Unit.Hash: Hash Unit = { hash: func () => 0 }
+const Bool.Hash: Hash Bool = { hash: func value => if value then 1 else 0 }
+const U8.Hash: Hash U8 = { hash: func value => hash_u32 value.to_u32 }
+const U32.Hash: Hash U32 = { hash: hash_u32 }
+const I32.Hash: Hash I32 = { hash: func value => hash_u32 value.to_u32 }
+const U64.Hash: Hash U64 = { hash: hash_u64 }
+const I64.Hash: Hash I64 = { hash: func value => hash_u64 value.to_u64 }
+const F32.Hash: Hash F32 = { hash: hash_f32 }
+const F64.Hash: Hash F64 = { hash: hash_f64 }
+const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
+const Maybe.Hash: Hash (Maybe a) where { Hash a } = { hash: hash_maybe }
+const Result.Hash: Hash (Result [a, e]) where { Hash a, Hash e } = { hash: hash_result }
 
 private func next_pow2 (min_cap: U32): U32 =>
   let cap: U32 = 8
@@ -69,7 +118,7 @@ func length (map: Map [k, v]): U32 =>
   let $Map { count } = map
   return count
 
-func get (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
+func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
   let $Map { buckets, mask } = map
   let h = hash_fn key
   let idx = h & mask
@@ -84,8 +133,8 @@ func get (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map
           return $Some ev
         idx := (self + 1) & mask
 
-func contains (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Bool =>
-  case get hash_fn eq_fn key map of
+func contains_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Bool =>
+  case get_by hash_fn eq_fn key map of
     $Some _ => true
     $Nothing => false
 
@@ -109,7 +158,7 @@ private func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): M
         ()
   return $Map { buckets: dst, count, used: count, mask: new_mask }
 
-func insert (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
+func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, used, mask } = map
   let cap = mask + 1
   if (used + 1) * 10 >= cap * 7:
@@ -140,7 +189,7 @@ func insert (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value
           return $Map { buckets, count, used, mask }
         idx := (self + 1) & mask
 
-func remove (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
+func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, used, mask } = map
   let h = hash_fn key
   let idx = h & mask
@@ -155,6 +204,22 @@ func remove (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: 
           buckets[idx] := $Tombstone
           return $Map { buckets, count: count - 1, used, mask }
         idx := (self + 1) & mask
+
+// The _by operations accept a custom policy. Use the same policy for
+// every operation on a map since occupied slots cache the hash.
+func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
+  return get_by hash eq key map
+
+func contains (key: k) -> (map: Map [k, v]): Bool where { Hash k, Eq k } =>
+  case get key map of
+    $Some _ => true
+    $Nothing => false
+
+func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  return insert_by hash eq key value map
+
+func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  return remove_by hash eq key map
 
 // Unboxed flat U32 -> U32 open-addressed map (zero boxing, zero indirect calls).
 // states: 0 = empty, 1 = occupied, 2 = tombstone.

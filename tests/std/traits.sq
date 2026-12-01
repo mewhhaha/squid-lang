@@ -1,0 +1,89 @@
+import { default, Default } from "std/default"
+import { from_str, try_from, FromStr, TryFrom } from "std/convert"
+import { collect, FromIterator } from "std/iter"
+import { eq } from "std/equality"
+
+private type Count is data = $Count U32
+private const Count.Default: Default Count = { default: func () => $Count 9 }
+
+private func parse_count (value: Text): Maybe Count =>
+  let $Some number: Maybe U32 = from_str value else:
+    return $Nothing
+  return $Some ($Count number)
+
+private const Count.FromStr: FromStr Count = { from_str: parse_count }
+private const Count.TryFromU32: TryFrom [Count, U32] = { try_from: func value => $Some ($Count value) }
+
+type Counter is data = $Counter U32
+func Counter.iter (source: Counter): Counter => source
+func Counter.next (source: Counter): Maybe (U32, Counter) =>
+  let $Counter value = source
+  return if value == 0 then $Nothing else $Some (value, $Counter (value - 1))
+
+private func collect_count (source: cursor) -> (next: cursor -> Maybe (U32, cursor)): Count =>
+  let current = source
+  let count: U32 = 0
+  for ever:
+    let $Some (_, rest) = next current else:
+      break
+    current := rest
+    count := self + 1
+  return $Count count
+
+private const Count.FromIterator: FromIterator [Count, cursor, U32] = { collect: collect_count }
+
+test "default selects the expected type":
+  let empty: #[U32] = default ()
+  let packed: %[U32] = default ()
+  let seq: ~[U32] = default ()
+  let none: Maybe U32 = default ()
+  let flag: Bool = default ()
+  let $Count custom: Count = default () else:
+    return false
+  return empty.length == 0 and packed.length == 0 and seq.length == 0 and
+    eq none $Nothing and not flag and custom == 9
+
+test "try_from checks numeric boundaries and supports application conversions":
+  let byte: Maybe U8 = try_from 255u64
+  let byte_overflow: Maybe U8 = try_from 256u64
+  let unsigned_negative: Maybe U64 = try_from (-1i32)
+  let signed_max: Maybe I64 = try_from 9223372036854775807u64
+  let signed_overflow: Maybe I64 = try_from 9223372036854775808u64
+  let signed_min: Maybe I32 = try_from (-2147483648i64)
+  let signed_underflow: Maybe I32 = try_from (-2147483649i64)
+  let $Some ($Count custom): Maybe Count = try_from 3u32 else:
+    return false
+  return eq byte ($Some 255u8) and eq byte_overflow $Nothing and eq unsigned_negative $Nothing and
+    eq signed_max ($Some 9223372036854775807i64) and eq signed_overflow $Nothing and
+    eq signed_min ($Some (-2147483647i32 - 1i32)) and eq signed_underflow $Nothing and custom == 3
+
+test "from_str parses complete values and rejects invalid input":
+  let bool: Maybe Bool = from_str "true"
+  let spaces: Maybe Bool = from_str "true "
+  let unsigned_max: Maybe U64 = from_str "18446744073709551615"
+  let overflow: Maybe U64 = from_str "18446744073709551616"
+  let signed_min: Maybe I64 = from_str "-9223372036854775808"
+  let with_junk: Maybe I32 = from_str "42x"
+  let tiny: Maybe F64 = from_str "0.00125"
+  let long_fraction: Maybe F64 = from_str "1234567890123456789.0123"
+  let float_overflow: Maybe F32 = from_str "1e39"
+  let $Some ($Count custom): Maybe Count = from_str "7" else:
+    return false
+  let $Some fraction = tiny else:
+    return false
+  let $Some long = long_fraction else:
+    return false
+  return eq bool ($Some true) and eq spaces $Nothing and eq unsigned_max ($Some 18446744073709551615u64) and
+    eq overflow $Nothing and eq signed_min ($Some (-9223372036854775807i64 - 1i64)) and eq with_junk $Nothing and
+    F64.abs (fraction - 0.00125f64) < 1e-12f64 and long > 1e18f64 and
+    eq float_overflow $Nothing and custom == 7
+
+test "collect selects the destination and consumes the cursor in order":
+  let values: #[U32] = collect ($Counter 3)
+  let packed: %[U32] = collect ($Counter 3)
+  let seq: ~[U32] = collect ($Counter 3)
+  let empty: #[U32] = collect ($Counter 0)
+  let $Count custom: Count = collect ($Counter 3) else:
+    return false
+  return eq values #[3, 2, 1] and eq packed.to_array values and eq seq.to_array values and
+    empty.length == 0 and custom == 3
