@@ -91,6 +91,67 @@ The table uses fresh processes pinned to logical CPU 5, with 101 paired rounds o
 
 A checkpoint capacity hint reduced small-tape CPU from 0.707 ms to 0.667 ms in a separate comparison. Bevy took 0.653 ms. The same hint slowed the large tape from 2.64 ms to 2.93 ms. Pre-sizing without the per-checkpoint reserve call gave similar results. Static linking of the same x64 instructions and writable guard state left the small-tape paired CPU gap at 6–7% across two cores. A cheaper guest instance lifecycle would address the measured startup and teardown costs directly. A runtime change would need to preserve guard behavior and release all guest mappings. [Capacity and static-link probes](replay-record-update.json)
 
+### Streaming checkpoints through a reusable buffer
+
+The streaming prototype runs the same movement and applies the same
+events every tick. It writes each checkpoint through a buffered host
+callback and truncates its guest buffer for reuse. The host reads the
+tape directly into the first callback's reply packet. It acknowledges a
+checkpoint by returning its consumed transport packet with length zero.
+The Bevy control uses the same host executable, writes a checkpoint at
+the same points, and also reuses a single result buffer.
+
+| Live entities | Metric | Released x64 Squid | Original Bevy | Static C Squid stream | Static Bevy stream |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 118 | CPU | 0.708 ms | 0.618 ms | **0.523 ms** | 0.531 ms |
+| 118 | Wall | 0.783 ms | 0.687 ms | **0.593 ms** | 0.598 ms |
+| 118 | Peak RSS | 5.86 MiB | 3.94 MiB | **2.89 MiB** | 3.20 MiB |
+| 3,776 | CPU | 2.906 ms | 3.804 ms | **1.381 ms** | 3.012 ms |
+| 3,776 | Wall | 3.008 ms | 3.909 ms | **1.462 ms** | 3.120 ms |
+| 3,776 | Peak RSS | 17.57 MiB | 6.64 MiB | **3.05 MiB** | 3.57 MiB |
+
+These are medians from 251 fresh processes per arm on the small tape
+and 35 on the large tape, pinned to logical CPU 7. A repeat on logical
+CPU 3 agreed. Against streaming Bevy, Squid used **1.5–1.6% less paired
+CPU** on the small tape and **54.3–54.6% less** on the large tape. Both
+tapes and the empty-membership checkpoint matched the original bytes.
+Both streaming arms also accepted the zero-tick tape and rejected a
+truncated tape. [Paired samples, sources, and artifact identities](replay-streaming-profile.json)
+
+In the original x64 guest, sampling the small replay twice located the
+bulk-copy work in capacity growth and packet serialization. Exact
+pre-sizing with the existing append loop saved 0.039 ms of small-tape
+CPU, then cost 0.309 ms more on the large tape. Coalescing the stack and
+context mappings saved a few microseconds in repeated instance creation
+and teardown. A large-tape sample resident in the guest mapped 10 MiB
+of anonymous huge pages with the original layout and 4 MiB with the
+coalesced layout, and paired throughput regressed.
+
+The tape and checkpoint sink share one capability because ABI 8 allows
+one entry parameter. This declaration produces `storage_unsupported`
+with `Direct backend: io entry functions take exactly one parameter`.
+
+```squid
+io replay (tape: #[U32]) -> (emit: #[U32] -> Unit ! {Foreign}): Unit ! {Foreign} =>
+  use _ <- emit tape
+  return ()
+```
+
+The C prototype used Clang ThinLTO and a scratch Wtime 0.1.17 build.
+That build bound the `squid:*` transport hooks and included them in
+the call-effect analysis for `squid:host/1`. With only the hook names
+bound, even a callback that returns one array trapped. The C emitter
+restored stale cached packet bounds after the host allocated the reply.
+The revised call graph published live bounds before the callback and
+refreshed them afterwards. [Minimal replay and compiler diff](replay-streaming-profile.json)
+
+Reusing the checkpoint buffer also helped the guarded x64 prototype.
+On the second core, it cut CPU from 0.597 ms to 0.547 ms for 118 entities
+and from 2.607 ms to 2.397 ms for 3,776. That path needs native callback
+binding in the case-study host. The static C path adds native linking
+and callback-effect qualification to the build. The standard runner
+still uses the released x64 backend.
+
 ## Batch thumbnails
 
 Three photographs produce 2×, 4× and 8× RGB8 downscales. Both paths use the same integer-scale box filter, crop incomplete edge cells, and round each pass in vertical-first order. The native control uses `fast_image_resize` 6.1.0 with its automatic CPU dispatch. Both use the same PNG encoder from Rust's `image` crate. All nine PNG files matched byte for byte. [Rust resizer and source photographs](https://github.com/Cykooz/fast_image_resize/tree/v6.1.0).
