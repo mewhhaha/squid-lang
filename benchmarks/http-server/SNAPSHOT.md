@@ -36,7 +36,55 @@ server CPU per request on both. The earlier series reached 190,754 and
 
 The scalar lookup can reuse an input packet until it needs more capacity. A seven-round probe kept the exact Wasm, native module, and request plans. It verified all 283 SWS response cases. Packet reuse changed paired throughput by **+0.7%** on small files with one client, **−1.3%** on small files with 32 clients, and **−1.9%** on mixed traffic. Both adapters measured the same server CPU per request on the small workloads at the sampler's precision. The packet reuse change was reverted after measurement. [Paired samples and artifact hashes](snapshot-packet-probe.json)
 
-A larger compiler opportunity is to lower short-lived read-only numeric entries directly against a checked packet span. The current entry wrapper registers a temporary owner on every call, even when the input only reaches scalar reads. Removing that registration requires proving that no handle escapes and that calls preserve the packet's lifetime. This is separate from reusing host transport memory.
+### Guest calls and catalog layout
+
+A direct probe replayed the same URL paths through the original x64 guest,
+including input packet allocation, the lookup, invocation finish, and arena
+reset. The lookup took **151 ns** for small files and **134 ns** for mixed
+traffic. The released Wtime backend searches for `blot:*` names when it
+binds its typed runtime hooks. Squid exports the corresponding `squid:*`
+names. A scratch backend that bound the Squid names saved about **20 ns**
+per lookup, with matching file IDs. Typed calls and packet reuse together
+saved about 36 ns in the direct probe. At the measured server CPU cost of
+5.5–6.5 µs per request on the 32-client workloads, the typed call saving
+would account for about **0.3–0.4%** of CPU time. That estimate assumes
+each request saves the same 20 ns. [Direct probes and build hashes](boundary-profile.json)
+
+The packed catalog prototype used one 64-bit entry per slot for the
+fingerprint and ID, with linear probing and an exact byte comparison. It
+saved about 4 ns per lookup in the direct probe. A separate prototype
+using the standard library SIMD span comparison saved 4–5 ns there. The
+packed catalog matched the 283 HTTP responses and had 0.9%, 0.1%, and 2.7%
+lower paired throughput than the original across seven rounds per workload.
+Background compilation overlapped this repeat. Both catalog changes were
+discarded. [Direct probes, HTTP samples, and build hashes](boundary-profile.json)
+
+In the same HTTP repeat, the original Squid snapshot was **0.7% and 0.5%
+behind** matched Rust on the one- and 32-client small-file workloads and
+**2.7% ahead** on mixed files. It was 0.7% behind cached SWS on small files
+at 32 clients. The mixed-file throughput lead against matched Rust came
+with 2.3% higher paired p99 latency. [Seven-round repeat](boundary-profile.json)
+
+Binding the typed hooks is a small runtime change that also requires host
+adapter changes and compatibility tests. Compiling a read-only entry
+directly against its checked packet span could eliminate guest owner
+registration. The compiler would need to prove that no handle escapes and
+that calls preserve the packet's lifetime. The entire measured HTTP lookup,
+including packet handling, was 134–151 ns. ABI 8 requires placing the HTTP
+parser's host-owned bytes in a guest packet. A borrowed view can be passed between Squid
+functions, but this entry gives `entry_type` with
+`io entry parameters of type view are not supported`.
+
+```squid
+func span_length (path: &[U8]): U32 => path.length
+
+io lookup (path: &[U8]): U32 => span_length path
+```
+
+Calling directly on those host-owned bytes would require a boundary
+extension that checks the lifetime and bounds of the input. The original
+HTTP comparison would still need to account for response construction and
+socket I/O. [Guest ABI](../../docs/host/guest-abi.md)
 
 ## Rust references
 

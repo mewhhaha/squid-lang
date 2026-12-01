@@ -24,6 +24,17 @@ throughput varied across runs. The comparison measures a path-handling
 replacement inside an existing server, including the guest call on each
 request. [Current results](results-idiomatic.json) · [Earlier repeat](results.json) · [Initial series](results-initial.json)
 
+A follow-up checked whether the normalizer could copy the unchanged portion
+of a path as a single slice. The direct probe saved 5 ns on the small-file
+paths and 15 ns on mixed paths. It passed all 4,096 generated comparisons
+against the Rust normalizer and the 283 HTTP responses. Across seven paired
+rounds, throughput was 0.7%, 1.4%, and 0.4% lower than the original Squid
+normalizer on the three workloads in table order. The original normalizer
+was 0.3% and 1.0% behind Rust on the small-file workloads and 2.8% ahead on
+mixed files in this repeat. A second prototype that copied each unescaped
+segment separately increased direct call time on both profiles.
+[Samples and artifact hashes](boundary-profile.json)
+
 ## Workloads
 
 - **Small files** cycles through 128 different 1 KiB files. URLs include query strings, escaped letters, escaped separators, and dot segments. It runs with one client and with 32 clients.
@@ -49,7 +60,8 @@ Use Linux x64, Python 3.11 or later, Go 1.22 or later, Git, `taskset`, Rust 1.99
 python3 benchmarks/http-server/run.py \
   --out /tmp/squid-http-case-study \
   --toolchain /path/to/squid-0.8.0-linux-x64 \
-  --server-cpus 6,7 --client-cpus 0,5 +  --rounds 5 --serial-requests 15000 --parallel-requests 70000
+  --server-cpus 6,7 --client-cpus 0,5 \
+  --rounds 5 --serial-requests 15000 --parallel-requests 70000
 ```
 
 The runner writes `results.json`, individual server logs, the request plans, and both builds to the scratch directory.
