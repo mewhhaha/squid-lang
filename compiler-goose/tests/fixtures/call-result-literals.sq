@@ -1,0 +1,13 @@
+func singleton value -> () => return #[value]
+
+io initialized_array (): U64 =>
+  let values: #[U64] = Array.create 1000 0
+  values[999] := 4294967296u64
+  return values[0] + values[999]
+
+io earlier_argument (): #[U64] => return (singleton 4294967296) ()
+io final_argument (): #[U64] => return Array.create 2 4294967296
+
+io default_width (): #[U32] =>
+  let values = Array.create 2 7
+  return values

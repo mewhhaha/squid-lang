@@ -17,6 +17,31 @@ function checkFlags(actual: unknown, checks: readonly string[]) {
   assert.equal((actual as Uint32Array).length, checks.length);
 }
 
+Deno.test("an expected call result supplies the type of unsuffixed numeric arguments", async () => {
+  const source = await Deno.readTextFile(
+    new URL(
+      "../../compiler-goose/tests/fixtures/call-result-literals.sq",
+      import.meta.url,
+    ),
+  );
+  await compileAndRun(source, (guest) => {
+    assert.equal(guest.call("initialized_array", null), 4294967296n);
+    assert.deepEqual(
+      guest.call("earlier_argument", null),
+      BigUint64Array.of(4294967296n),
+    );
+    assert.deepEqual(
+      guest.call("final_argument", null),
+      BigUint64Array.of(4294967296n, 4294967296n),
+    );
+    assert.deepEqual(guest.call("default_width", null), Uint32Array.of(7, 7));
+  });
+  await compileExpectedFailure(
+    `io answer (): #[U64] => return Array.create 2 0u32`,
+    "type_mismatch",
+  );
+});
+
 Deno.test("trailing zero counts preserve unsigned widths at runtime and in staging", async () => {
   await compileAndRun(
     `
