@@ -608,6 +608,36 @@ The layout analysis estimates 1.87 MiB of additional base traffic on the
 larger pack after splitting. Lending those host-owned buffers would
 require an ABI with checked lifetimes and trap cleanup. [Borrowed-entry reproducer](#pack-boundary-profile)
 
+### Peak memory during delta replay
+
+On the recorded pack, an instrumented run first saw a 2 MiB huge page in
+the released C backend's guest memory after decoding the first large
+delta tree. The page stayed resident through index construction. The
+larger pack kept two such pages resident. In a separate 19-round comparison,
+the tuned C guest with base pages still used **4.5% more peak RSS** and
+**0.8% more CPU** than tuned Rust on the recorded pack. It used **2.9% less
+peak RSS** and **1.0% less CPU** on the larger one.
+[Process maps and paired comparisons](pack-page-residency.json)
+
+Discarding whole pages from retired response payloads saved at most
+**1.5% peak RSS** and added **2.2–2.7% CPU** on the recorded pack and
+**6.1–6.5%** on the larger one. With base pages, the median minor-fault
+count roughly doubled on the recorded pack and rose from 2,261 to 10,731
+on the larger one. Shrinking the Wasm from 15,743 to 10,104 bytes with Binaryen also
+left the pack comparison effectively unchanged. A runtime policy can
+target the large mappings without the per-batch refault cost. Reclaiming
+scratch after a phase would need the runtime to identify retired pages
+and preserve any live data sharing the mapping.
+[Code-size and response-retirement probes](pack-page-residency.json)
+
+The other cost is the header call on every entry. Squid can express the
+four fields as a record inside the guest. ABI 8 rejects that record as
+an `io` result with `entry_type`, so the maintained example uses a byte
+packet. A typed native result would remove that packet round trip. Its
+budget on the recorded pack is a fraction of a millisecond based on the
+measured difference in the full read stage.
+[Record-result reproducer and stage timings](pack-page-residency.json) · [ABI value types](../../docs/host/guest-abi.md#values-and-wasm-signatures)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
