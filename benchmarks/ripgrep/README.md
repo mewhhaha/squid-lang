@@ -622,6 +622,45 @@ with an invocation lifetime. The native page-overlay probe depended
 on the specific guarded linear-memory implementation.
 [Both small reproducers and diagnostics](filename-buffer-results.json)
 
+### Native read-only host binding
+
+Wtime `9e953bb` adds an opt-in Blot binding for an exact byte span in a
+read-only extra Wasm memory. The host can lend a file mapping and clear
+the binding before unmapping it. The C and x64 bounds and write-rejection
+test passed. The current Squid compiler still reports `entry_type` for
+the borrowed `io` entry above.
+[Wtime binding](https://github.com/mewhhaha/wtime/commit/9e953bb)
+
+A four-worker Wasm SIMD newline counter read the same 100.2 MiB log
+corpus through copied buffers and borrowed spans. With 256 KiB windows
+and base pages in the C control, borrowing saved **15–21% paired CPU**
+over two core sets, with **3.1–3.3 MiB** median peak RSS. File mapping
+and binding used about **0.26 ms** of CPU, down from about **12 ms** to
+fill copied windows. The scan picked up the cost of faulting mapped
+pages, and releasing them took about **2.6–2.9 ms**. All runs counted
+1,048,576 newlines. This diagnostic tests the input path. The scored
+workloads below run the full literal scanner.
+
+In the existing page-overlay prototype, releasing 512 KiB scan windows
+in 1 MiB groups and leaving the tail to the next mapping saved **2.9–4.5%**
+sparse-log CPU and raised median peak RSS from **5.0 MiB** to **6.6–6.7 MiB**.
+That arm used **5.1–6.0% less
+sparse-log CPU** than prefaulted matched Rust and **11.5–12.2% more
+dense-log CPU**. The 256 KiB setting came within **1.8%** of direct Rust
+peak RSS on sparse logs and used **4.8% more CPU** than the prefaulted
+Rust control in the same repeat. All trials matched the original log
+outputs and 13 edge cases. The maintained copied reader used
+**14.9–24.3% more sparse-log CPU** than mapped ripgrep in these runs.
+
+Supporting the binding in ordinary Squid requires carrying the backing
+memory through a view and its slices, then preserving that origin in
+scalar and SIMD loads and calls. The entry and host adapter also need
+to agree on the exact byte length and scope the binding to the call,
+including trap cleanup. The input-path measurements estimate the CPU
+available from avoiding copies. The dense-log results still leave a
+separate scan cost to close on the original workload.
+[Paired samples, probe sources, and artifact hashes](host-binding-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
