@@ -13,7 +13,10 @@ use std::path::Path;
 use std::time::Instant;
 
 type Oid = [u8; 20];
-type IndexRow = (Oid, u32, u32);
+// Matching Object's alignment lets the forward resolver reuse its Vec
+// allocation when it collects index rows.
+#[repr(align(8))]
+struct IndexRow(Oid, u32, u32);
 const MAX_OBJECT: usize = 32 * 1024 * 1024;
 const MAX_TREE_PACKET: usize = 2 * MAX_OBJECT;
 const TARGET_BATCH_OUTPUT: usize = 2 * 1024 * 1024;
@@ -284,7 +287,7 @@ fn resolve(entries: &mut [Entry], mut guest: Option<&mut Guest>) -> Result<Vec<I
     Ok(entries
         .iter()
         .zip(resolved)
-        .map(|(e, object)| (object.unwrap().hash, e.crc, e.start))
+        .map(|(e, object)| IndexRow(object.unwrap().hash, e.crc, e.start))
         .collect())
 }
 
@@ -654,7 +657,7 @@ fn resolve_offset_trees(
     Ok(entries
         .iter()
         .zip(hashes)
-        .map(|(entry, hash)| (hash, entry.crc, entry.start))
+        .map(|(entry, hash)| IndexRow(hash, entry.crc, entry.start))
         .collect())
 }
 
@@ -663,7 +666,7 @@ fn write_index(mut rows: Vec<IndexRow>, pack_hash: &[u8]) -> Vec<u8> {
     let mut index = Vec::new();
     index.extend_from_slice(b"\xfftOc\x00\x00\x00\x02");
     let mut offsets = [0_u32; 256];
-    for (hash, _, _) in &rows {
+    for IndexRow(hash, _, _) in &rows {
         offsets[hash[0] as usize] += 1;
     }
     let mut total = 0_u32;
@@ -671,14 +674,14 @@ fn write_index(mut rows: Vec<IndexRow>, pack_hash: &[u8]) -> Vec<u8> {
         total += count;
         index.extend_from_slice(&total.to_be_bytes());
     }
-    for (hash, _, _) in &rows {
+    for IndexRow(hash, _, _) in &rows {
         index.extend_from_slice(hash);
     }
-    for (_, crc, _) in &rows {
+    for IndexRow(_, crc, _) in &rows {
         index.extend_from_slice(&crc.to_be_bytes());
     }
     let mut large = Vec::new();
-    for (_, _, offset) in rows {
+    for IndexRow(_, _, offset) in rows {
         let offset = if offset < 0x80000000 {
             offset
         } else {

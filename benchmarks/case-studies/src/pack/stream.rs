@@ -442,7 +442,7 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
     let rows = resolver
         .index
         .into_iter()
-        .map(|object| (object.hash, object.crc, object.start))
+        .map(|object| IndexRow(object.hash, object.crc, object.start))
         .collect();
     Ok(Scan::Complete(rows, digest, resolver.stats))
 }

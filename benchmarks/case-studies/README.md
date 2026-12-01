@@ -1410,6 +1410,36 @@ separate copy fixture checked **948 valid operations and 342 traps** per
 build across memory32 and memory64, with and without Spectre mitigation.
 [Verification and fixtures](pack-short-copy-results.json)
 
+### Reusing the index row allocation
+
+The forward resolver collects its 64-byte object records into 32-byte
+index rows with the same alignment. Rust can then reuse the existing
+allocation. An instrumented build observed the same backing address
+before and after collection in both engines on both packs. Releasing the
+cache and decoder before collection cut the larger fused prototype's peak
+RSS by **4.0–4.3%**. Reusing the allocation captured most of that saving
+in the fused prototype and also worked in the maintained runner.
+
+In two 17-round runs, the maintained Squid runner used **1.5–2.0% less
+peak RSS** on the larger pack. Peak RSS changed by less than **0.5%** on
+the recorded pack. Paired CPU ranged from **1.1% lower to 0.1% higher**
+across the two packs. Squid beat Git and Gitoxide on all three original
+metrics. The equivalent Rust arm with the same row layout still used
+**1.2–2.0% less CPU** and **2.2–3.5% less peak RSS**.
+
+Native ThinLTO, profile-guided compilation, and Binaryen changed fused
+CPU in both directions. Replacing the two operand loops with one checked
+read per format-defined field saved **0.6–0.8% CPU** on the recorded pack
+and added **0.5–0.6%** on the larger pack. The field decoder matched
+**384 valid cases** and rejected **1,344 truncated cases** across all 128
+operand masks. The larger CPU gap remains in guest delta decoding and
+copying. The ABI 8 transport reset still ends the lifetime of the ring
+packet, so a single persistent cache would require a separate lifetime.
+
+The index bytes match Git on both packs. The maintained build reproduces
+all six suite outputs, 17 boundary witnesses, and 14 extra pack path
+checks. [Paired results, phase samples, and build identities](pack-index-reuse-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
