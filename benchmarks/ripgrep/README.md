@@ -803,6 +803,42 @@ sparse-log CPU** than mapped ripgrep. Its filename search used
 **1.5–5.9% more wall time** than matched direct Rust and **10.6–12.3% less
 peak RSS**. [Paired samples, witnesses, and exact build identities](x64-trap-layout-results.json)
 
+### Checked borrowed views and the remaining search gaps
+
+A development compiler snapshot lowered the copied metadata and the
+borrowed file view to separate Wasm memories. C and x64 agreed on two
+probes with 196 span combinations each. One passes both views to the
+same helper. The other chooses at runtime which view to pass. Both
+backends trapped on four short or missing host bindings when the host
+view was selected and succeeded after rebinding. Nine scanner builds
+also matched ripgrep on 112 additional fixture files. The full benchmark
+reproduced all six scored outputs and all 13 standard edge witnesses.
+
+In that full run, the adapted C scanner with 512 KiB borrowed windows
+used **9.5% less sparse-log CPU** and **48.5% less dense-log CPU** than
+mapped ripgrep. It used **16.5% and 11.1% more CPU** than prefaulted
+matched Rust, respectively, and had **10.8% and 7.1% higher wall time**
+than the Rust control with page retirement. Peak RSS was about half
+that of the retiring Rust control. The copied scanner still used less
+CPU on the three source counts than matched direct Rust.
+
+Widening the sparse rejection loop gave mixed results. Confirming short
+literals with one masked comparison saved **2.7–3.5% sparse-log CPU**
+with the same 128-byte rejection loop. Dense results varied across
+repeats. Building the same C with x86-64-v4 or Zen 4 flags raised CPU
+in both log workloads. Combining checked loads and reducing the cost
+of bounded file mappings remain candidates for the log workload.
+
+Copied filename search ranged from **2.7% lower to 6.2% higher wall
+time** than the pinned matched direct Rust runner across the repeats.
+The worker profile found about **0.33 ms** of estimated output-lock
+wait summed across four workers and less than **0.03 ms** median spread
+in their finish times. The measured difference was in the file-processing
+stage. Retaining fixed packet metadata had mixed results. An 8 KiB
+first read would avoid about 1,220 reads while reading about 10 MiB more
+on this tree, and its measured wall-time result varied by placement.
+[Paired samples, worker traces, and checked-view reproducers](borrowed-view-recheck.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
