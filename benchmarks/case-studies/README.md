@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git, Gitoxide, and matched Rust on pack-indexing time for the recorded pack. Git, Gitoxide, and the matched Rust tree use less peak memory on that pack.
+Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git and Gitoxide on pack-indexing time. The tuned Rust tree still leads on time, and all three pack references use less peak memory.
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -334,14 +334,39 @@ capacity from the batch plan lowered peak RSS by 15.5% on the 6,413-object
 pack and increased it by 5.4% on the recorded pack. The runner keeps
 per-call allocation. [RSS trace and reservation probe](pack-c-lowering.json)
 
-The compiler could acquire a suitable transport bank only when the
-staging lookup misses. A checked, optional allocation would have to
-preserve the current fallback on insufficient capacity. This could
-avoid touching an extra copy of a result of up to 1.80 MiB on the
-recorded pack. Stock Git's 8.44 MiB peak is below the 11.11 MiB compressed
-input alone. Reaching that target would take a streaming reader and a
-bounded cache for decoded bases, with equivalent handling of forward
-references and checksums.
+### Stack-backed array responses
+
+When transport staging misses, the compiler can now publish a pre-sized
+array from its existing stack allocation. The stack chunk holds the
+packet length and stays live until the host consumes the packet. A
+700,001-byte regression witness reduced cold Wasm memory from **2,162,688**
+to **1,114,112 bytes**, and it also verifies trap recovery and reuse.
+
+The compiler change alone reduced peak RSS by **5.2%** on the recorded
+pack and **15.5%** on the larger one. Both comparison engines now also
+release the compressed input after decoding the entries and verifying
+the pack hash. Together these changes reduced Squid peak RSS by about
+**14.5%** on the recorded pack and **34%** on the larger one. The table
+shows median peak RSS on logical CPU 7.
+
+| Pack | Previous Squid | Current Squid | Current Rust tree (`x86-64-v3`) |
+| --- | ---: | ---: | ---: |
+| 2,547 objects | 38.46 MiB | 32.91 MiB | 32.71 MiB |
+| 6,413 objects | 76.73 MiB | 50.65 MiB | 50.59 MiB |
+
+With both hosts built for `x86-64-v3`, Squid used **0.4–1.4% more paired
+CPU** than Rust on the recorded pack and **0.9% more** on the larger
+pack. The read phase accounted for most of the gap. Every run
+reproduced the exact Git index. The compiler gate, Gdev frame, and the
+six standard workload witnesses also passed. [Paired runs and qualification](pack-stack-responses.json)
+
+Reducing the cost of each header call can address part of the read-phase
+gap. Header parsing and inflation are interleaved because the inflater
+locates the next header, so batching headers alone would require a
+different parser interface. Stock Git's 8.44 MiB peak is below the
+11.11 MiB compressed input alone. Reaching that target would take a
+streaming reader and a bounded cache for decoded bases, with equivalent
+handling of forward references and checksums.
 
 ## Reproduce
 

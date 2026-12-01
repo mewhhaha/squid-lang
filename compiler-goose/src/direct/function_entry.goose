@@ -193,7 +193,7 @@ fn emitCopyArrayToPacket(g: Generator&, f: Fn&, dst_packet: u32, src_base: u32, 
     close(g, f);
 }
 // Publishes an array as a host packet and returns its address local.
-fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = false) -> u32, Error {
+fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = false, stack_packet: u32 = 0) -> u32, Error {
     let rt = g.runtime_();
     let elem_ty, eerr = elementOf(g, f, value.ty, id);
     if eerr != squid_direct_types::Error.none { return 0, eerr; }
@@ -249,6 +249,13 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = fal
         gset(g, rt.transport_cap);
         i32Const(g, 0);
         gset(g, rt.response_bank_cap);
+        op(g, OP_else_);
+        // A stack-backed packet leaves the active transport bank alone.
+        lget(g, packet);
+        gget(g, rt.transport_top);
+        op(g, OP_i32_ne);
+        ltee(g, stack_packet);
+        br(g, f, OP_br_if, done);
         close(g, f);
         lget(g, packet);
         lget(g, total);
@@ -4049,13 +4056,15 @@ fn discardResponse(g: Generator&, f: Fn&) {
     i32Const(g, response_inactive);
     gset(g, rt.response_packet);
 }
-fn releaseEntry(g: Generator&) {
+fn releaseEntry(g: Generator&, rewind_stack: bool = true) {
     let rt = g.runtime_();
     i32Const(g, 1);
     callf(g, rt.release);
     emitSeqReleaseCall(g);
-    i32Const(g, 0);
-    callf(g, rt.rewind_stack);
+    if rewind_stack {
+        i32Const(g, 0);
+        callf(g, rt.rewind_stack);
+    }
 }
 
 // Called by the host after the final result has been copied, or after a trap.
@@ -4250,10 +4259,22 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         return squid_direct_types::Error.none;
     }
     if isArray(result_abi) {
-        let packet, error = toPacket(g, f, result, body.root, try_response);
+        var stack_packet: u32 = 0;
+        if try_response { stack_packet = local32(g, f); }
+        let packet, error = toPacket(g, f, result, body.root, try_response, stack_packet);
         if error != squid_direct_types::Error.none { return error; }
-        if try_response { discardResponse(g, f); }
-        releaseEntry(g);
+        if try_response {
+            discardResponse(g, f);
+            releaseEntry(g, false);
+            lget(g, stack_packet);
+            op(g, OP_i32_eqz);
+            let rewind = open(g, f, OP_if_);
+            i32Const(g, 0);
+            callf(g, g.s.rt.rewind_stack);
+            close(g, f);
+        } else {
+            releaseEntry(g);
+        }
         lget(g, packet);
     } else {
         releaseEntry(g);

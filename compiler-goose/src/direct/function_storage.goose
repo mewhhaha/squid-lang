@@ -776,8 +776,7 @@ fn emitResponseAllocation(g: Generator&, f: Fn&, bytes: u32, base: u32) {
     lset(g, base);
     br(g, f, OP_br, done);
     close(g, f);
-    // Look in the cached pool for one exact or larger reusable class. No new
-    // Wasm memory and no temporary owner slots are needed for this attempt.
+    // Look in the cached pool for one exact or larger reusable class first.
     let cls = local32(g, f);
     let head = local32(g, f);
     let cached_base = local32(g, f);
@@ -788,11 +787,12 @@ fn emitResponseAllocation(g: Generator&, f: Fn&, bytes: u32, base: u32) {
     op(g, OP_i32_clz);
     op(g, OP_i32_sub);
     lset(g, cls);
+    let uncached = open(g, f, OP_block);
     let search = open(g, f, OP_loop);
     lget(g, cls);
     i32Const(g, 31);
     op(g, OP_i32_ge_u);
-    br(g, f, OP_br_if, done);
+    br(g, f, OP_br_if, uncached);
     lget(g, cls);
     i32Const(g, 2);
     op(g, OP_i32_shl);
@@ -824,6 +824,19 @@ fn emitResponseAllocation(g: Generator&, f: Fn&, bytes: u32, base: u32) {
     lset(g, cls);
     br(g, f, OP_br, search);
     close(g, f);
+    close(g, f);
+    // At the start of a stack chunk, the last header word is available
+    // for the packet length. Keep the stack alive when publishing it.
+    lget(g, base);
+    gget(g, rt.stack_chunk);
+    i32Const(g, squid_direct_runtime::stack_header_bytes);
+    op(g, OP_i32_add);
+    op(g, OP_i32_ne);
+    br(g, f, OP_br_if, done);
+    lget(g, base);
+    i32Const(g, 4);
+    op(g, OP_i32_sub);
+    gset(g, rt.response_packet);
     close(g, f);
 }
 fn emitResponseArrayBase(g: Generator&, bytes: u32, base: u32) {

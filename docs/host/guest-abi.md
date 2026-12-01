@@ -185,8 +185,9 @@ typed-array kinds, lengths, aligned pointers and ranges; it acquires fresh
 memory views after allocation and guest execution because either can grow
 memory. It resets before preparing inputs and in `finally` after output copying,
 including traps. Raw Wasm callers must implement the same lifetime.
-A returned packet can occupy a different offset in the same transport bank.
-Read it at the returned pointer and reset the bank after consuming it.
+Read a returned packet at the returned pointer. Its backing may be the
+transport bank or invocation-local storage. Consume it before finishing the
+invocation and resetting the bank.
 
 ## Versioned manifest
 

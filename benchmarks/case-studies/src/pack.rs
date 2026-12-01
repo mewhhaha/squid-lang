@@ -98,7 +98,7 @@ fn rust_header(input: &[u8]) -> Result<(u8, usize, usize, u32)> {
     Ok((kind, size, at, distance))
 }
 
-fn read_entries(pack: &[u8], mut guest: Option<&mut Guest>) -> Result<Vec<Entry>> {
+fn read_entries(pack: &[u8], mut guest: Option<&mut Guest>) -> Result<(Vec<Entry>, Oid)> {
     ensure!(
         pack.len() >= 32 && &pack[..4] == b"PACK",
         "invalid pack signature"
@@ -183,7 +183,7 @@ fn read_entries(pack: &[u8], mut guest: Option<&mut Guest>) -> Result<Vec<Entry>
         });
     }
     ensure!(at == end, "unexpected trailing pack bytes");
-    Ok(entries)
+    Ok((entries, expected))
 }
 
 fn delta_size(input: &[u8], at: &mut usize) -> Result<usize> {
@@ -555,15 +555,16 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
     };
     let pack = fs::read(input)?;
     let start = Instant::now();
-    let mut entries = read_entries(&pack, guest.as_deref_mut())?;
+    let (mut entries, pack_hash) = read_entries(&pack, guest.as_deref_mut())?;
     let read = start.elapsed();
+    drop(pack);
     let start = Instant::now();
     let resolved = match resolve_offset_trees(&entries, guest.as_deref_mut())? {
         Some(rows) => rows,
         None => resolve(&mut entries, guest)?,
     };
     let resolve = start.elapsed();
-    let index = write_index(resolved, &pack[pack.len() - 20..]);
+    let index = write_index(resolved, &pack_hash);
     fs::write(output, index)?;
     eprintln!(
         "objects={} deltas={} read_ms={:.3} resolve_ms={:.3}",

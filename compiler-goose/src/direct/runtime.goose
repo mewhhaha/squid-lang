@@ -42,7 +42,8 @@ let trap_site_offset: u32 = 772;
 let owner_block_bytes: u32 = 4096;
 let arena_start: u32 = 2048;
 let initial_page_bytes: u32 = 65536;
-// Active-only chunked stack: 32-byte header (+0=prev, +4=next/free_next, +8=limit, +12=cap, +16=used_end).
+// Active-only chunked stack: 32-byte header (+0=prev, +4=next/free_next,
+// +8=limit, +12=cap, +16=used_end). The last word can hold a result packet length.
 let stack_header_bytes: u32 = 32;
 let stack_chunk_std: u32 = 32768;
 

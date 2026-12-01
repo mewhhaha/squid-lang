@@ -162,6 +162,43 @@ io read (): U32 => 9
   );
 });
 
+Deno.test("a cold array response needs only one large backing allocation", async () => {
+  await compileAndRun(
+    `
+io reply (count: U32): #[U8] =>
+  let out: #[U8] = @array.fill count 19u8
+  if count == 700002:
+    return panic "abort cold response"
+  return out
+`,
+    (_, bytes) => {
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+      const memory = exports["squid:memory"] as WebAssembly.Memory;
+      const reply = exports.reply as (count: number) => number;
+      const finish = exports["squid:finish_invocation"] as () => number;
+      const count = 700001;
+      const expected = new Uint8Array(count).fill(19);
+      const readReply = () => {
+        const pointer = reply(count);
+        assert.equal(new DataView(memory.buffer).getUint32(pointer, true), count);
+        assert.deepEqual(
+          new Uint8Array(memory.buffer, pointer + 4, count),
+          expected,
+        );
+        assert.equal(finish(), 0);
+      };
+
+      readReply();
+      const warmed = memory.buffer.byteLength;
+      assert(warmed < 2 * count, `cold response reserved ${warmed} bytes`);
+      assert.throws(() => reply(count + 1), WebAssembly.RuntimeError);
+      assert(finish() > 0);
+      readReply();
+      assert.equal(memory.buffer.byteLength, warmed);
+    },
+  );
+});
+
 Deno.test("record element updates can keep, move, and replace words from self", async () => {
   await compileAndRun(
     `
