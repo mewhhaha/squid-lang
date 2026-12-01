@@ -1,0 +1,2237 @@
+{
+  "source_revision": "05e026de",
+  "toolchain": {
+    "rust": "1.99.0",
+    "clang": "23.1.5",
+    "wtime_aot_sha256": "753910c3b6ea5f90996de2e6f8511913fd303a480cd6aa786291eeb562f4ce72",
+    "compiler_sha256": "60501f43283009f385e4c5435e675ec17eb01d7f3d9acbfd01c25d1855f12144",
+    "sws_revision": "27aa3450b6bf70bd1fa553b2197b53032affcba1"
+  },
+  "method": {
+    "http": "Fresh pinned server per arm and trial. Warm before timing. Rotate first arm and reverse alternate rounds. All snapshot variants use the same Rust server binary and manifest. Verify all 283 responses before timing.",
+    "direct": "Repeated lookups with exact path lists, CPU 3, identical reply witness. Every arm finishes each invocation.",
+    "ratios": "Median paired value divided by the comparator for corresponding rounds. Higher throughput is better. Lower CPU, p99 and RSS are better.",
+    "c_adaptation": "Translate the three typed hook names in the Wasm export section to blot:* using the same mapping as Pen. All other sections retain their original bytes. Use released Wtime C lowering and Clang ThinLTO."
+  },
+  "adapter_diff": "--- squid_path.rs\n+++ prototype/squid_path.rs\n@@ -17,10 +17,18 @@\n     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;\n }\n \n+\n+#[cfg(feature = \"experimental\")]\n+type BytePacketCall = unsafe extern \"C\" fn(\n+    *mut c_void, *const u8, u32, *mut u32, *mut u32, *mut u64\n+) -> i32;\n+\n struct Module {\n     new: unsafe extern \"C\" fn(*mut c_void, *const c_void, u64, *mut u8) -> *mut c_void,\n     drop: unsafe extern \"C\" fn(*mut c_void),\n     call: unsafe extern \"C\" fn(*mut c_void, *const u8, usize, u64, *mut u64, *mut u8) -> i32,\n+    #[cfg(feature = \"experimental\")]\n+    byte_packet_call: Option<BytePacketCall>,\n     memory: unsafe extern \"C\" fn(*mut c_void, *mut *mut u8, *mut usize),\n }\n \n@@ -44,7 +52,18 @@\n                 unsafe { std::mem::transmute(pointer) }\n             }};\n         }\n+        #[cfg(feature = \"experimental\")]\n+        let byte_packet_call = {\n+            let pointer = unsafe { dlsym(library, c\"call_byte_packet\".as_ptr()) };\n+            if pointer.is_null() {\n+                None\n+            } else {\n+                Some(unsafe { std::mem::transmute::<*mut c_void, BytePacketCall>(pointer) })\n+            }\n+        };\n         Ok(Self {\n+            #[cfg(feature = \"experimental\")]\n+            byte_packet_call,\n             new: symbol!(c\"blot_aot_new\"),\n             drop: symbol!(c\"blot_aot_drop\"),\n             call: symbol!(c\"blot_aot_call_export\"),\n@@ -61,6 +80,10 @@\n struct Guest {\n     instance: *mut c_void,\n     module: &'static Module,\n+    #[cfg(feature = \"experimental\")]\n+    packet_offset: u32,\n+    #[cfg(feature = \"experimental\")]\n+    packet_capacity: u32,\n }\n \n impl Guest {\n@@ -71,7 +94,14 @@\n         if instance.is_null() {\n             return Err(\"cannot instantiate the Squid AOT module\");\n         }\n-        Ok(Self { instance, module })\n+\n+        Ok(Self {\n+            instance, module,\n+            #[cfg(feature = \"experimental\")]\n+            packet_offset: 0,\n+            #[cfg(feature = \"experimental\")]\n+            packet_capacity: 0,\n+        })\n     }\n \n     fn call(&mut self, name: &[u8], arg: u64) -> Result<usize, &'static str> {\n@@ -186,6 +216,16 @@\n #[cfg(feature = \"experimental\")]\n pub(super) fn catalog_index(tail: &str) -> Result<Option<usize>, StatusCode> {\n     with_guest(|guest| {\n+        if let Some(call) = guest.module.byte_packet_call {\n+            let count = u32::try_from(tail.len()).map_err(|_| \"request path too long\")?;\n+            let mut result = 0;\n+            let status = unsafe {\n+                call(guest.instance, tail.as_ptr(), count, &mut guest.packet_offset,\n+                    &mut guest.packet_capacity, &mut result)\n+            };\n+            if status != 0 { return Err(\"native packet lookup failed\"); }\n+            return usize::try_from(result).map_err(|_| \"native packet result is out of range\");\n+        }\n         guest.with_packet(tail.as_bytes(), |guest, input| {\n             guest.call(b\"find_asset\", input)\n         })\n",
+  "native_wrapper_source": {
+    "fresh_packet": "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n\nint32_t blot_aot_call_allocate(void *, int32_t, int32_t *, uint8_t *);\nint32_t blot_aot_call_reset(void *, int32_t, int32_t *, uint8_t *);\nint32_t blot_aot_call_finish_invocation(void *, int32_t *, uint8_t *);\nint32_t blot_aot_call_export(void *, const uint8_t *, size_t, uint64_t, uint64_t *, uint8_t *);\nvoid blot_aot_mem_data(void *, uint8_t **, size_t *);\n\nint32_t call_byte_packet(void *guest, const uint8_t *input, uint32_t count, uint64_t *result) {\n    if (count > INT32_MAX - 7) return 3;\n    int32_t offset;\n    uint8_t trap = 0;\n    int32_t status = blot_aot_call_allocate(guest, (int32_t)((count + 7) & ~3u), &offset, &trap);\n    if (!status) {\n        uint8_t *memory = NULL;\n        size_t length = 0;\n        blot_aot_mem_data(guest, &memory, &length);\n        size_t pointer = (uint32_t)offset;\n        if (memory && pointer <= length && (size_t)count + 4 <= length - pointer) {\n            uint8_t *packet = memory + pointer;\n            memcpy(packet, &count, 4);\n            memcpy(packet + 4, input, count);\n            status = blot_aot_call_export(guest, (const uint8_t *)\"find_asset\", 10, pointer, result, &trap);\n        } else {\n            status = 3;\n        }\n    }\n    int32_t finish = blot_aot_call_finish_invocation(guest, NULL, &trap);\n    int32_t reset = blot_aot_call_reset(guest, 0, NULL, &trap);\n    return status ? status : finish ? finish : reset;\n}\n",
+    "reuse_packet": "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n\nint32_t blot_aot_call_allocate(void *, int32_t, int32_t *, uint8_t *);\nint32_t blot_aot_call_reset(void *, int32_t, int32_t *, uint8_t *);\nint32_t blot_aot_call_finish_invocation(void *, int32_t *, uint8_t *);\nint32_t blot_aot_call_export(void *, const uint8_t *, size_t, uint64_t, uint64_t *, uint8_t *);\nvoid blot_aot_mem_data(void *, uint8_t **, size_t *);\n\nint32_t call_byte_packet(void *guest, const uint8_t *input, uint32_t count,\n                         uint32_t *position, uint32_t *capacity, uint64_t *result) {\n    if (count > INT32_MAX - 7) return 3;\n    uint32_t needed = (count + 7) & ~3u;\n    int32_t status = 0;\n    uint8_t trap = 0;\n    if (*capacity < needed) {\n        status = blot_aot_call_reset(guest, 0, NULL, &trap);\n        if (!status) {\n            int32_t offset;\n            status = blot_aot_call_allocate(guest, (int32_t)needed, &offset, &trap);\n            if (!status) {\n                *position = (uint32_t)offset;\n                *capacity = needed;\n            }\n        }\n    }\n    if (!status) {\n        uint8_t *memory = NULL;\n        size_t length = 0;\n        blot_aot_mem_data(guest, &memory, &length);\n        size_t pointer = *position;\n        if (memory && pointer <= length && (size_t)count + 4 <= length - pointer) {\n            uint8_t *packet = memory + pointer;\n            memcpy(packet, &count, 4);\n            memcpy(packet + 4, input, count);\n            status = blot_aot_call_export(guest, (const uint8_t *)\"find_asset\", 10, pointer, result, &trap);\n        } else {\n            status = 3;\n        }\n    }\n    int32_t finish = blot_aot_call_finish_invocation(guest, NULL, &trap);\n    if (status || finish) {\n        *capacity = 0;\n        blot_aot_call_reset(guest, 0, NULL, &trap);\n    }\n    return status ? status : finish;\n}\n"
+  },
+  "catalog_tree_generator": "from collections import Counter, defaultdict\nfrom pathlib import Path\nimport json\nimport shutil\n\nw = Path(__file__).parent\nmanifest = Path(\"/tmp/squid-case-studies-current.pamYJX/http/assets.txt\")\nkeys = manifest.read_bytes().splitlines()\nby_length = defaultdict(list)\nfor index, key in enumerate(keys, 1):\n    by_length[len(key)].append((index,key))\n\nnodes = [(0,0,0,0)]\nedges = []\ndepths = Counter()\ndef build(group, depth):\n    if len(group) == 1:\n        index,_ = group[0]\n        depths[depth] += 1\n        nodes.append((0xffffffff,index,0,0))\n        return len(nodes)-1\n\n    def partitions(offset):\n        groups = defaultdict(list)\n        for key in group:\n            groups[key[1][offset]].append(key)\n        return groups\n    selected,optimal = min(((offset,partitions(offset)) for offset in range(len(group[0][1]))),\n                           key=lambda pair:(max(map(len,pair[1].values())), -len(pair[1])))\n    assert max(map(len,optimal.values())) < len(group)\n    first,last = min(optimal),max(optimal)\n    base = len(edges)\n    edges.extend([0]*(last-first+1))\n    for label, part in optimal.items():\n        edges[base+label-first] = build(part,depth+1)\n    nodes.append((selected,first,last,base))\n    return len(nodes)-1\n\nroots = [build(by_length[length],0) if length in by_length else 0 for length in range(max(by_length)+1)]\noffsets = [0]\nfor key in keys:\n    offsets.append(offsets[-1]+len(key))\n\ndef constant(name, values, ty=\"U32\"):\n    rows = (\", \".join(map(str, values[i:i+20])) for i in range(0,len(values),20))\n    return f\"const {name}: #[{ty}] = #[\\n  \" + \",\\n  \".join(rows) + \"\\n]\\n\"\n\nsrc = '''import * as bytes from \"std/bytes\"\nimport {normalize_path} from \"./path\"\n'''\nsrc += constant(\"asset_roots\",roots)\nsrc += constant(\"asset_nodes\",[field for node in nodes for field in node])\nsrc += constant(\"asset_edges\",edges)\nsrc += constant(\"asset_offsets\",offsets)\nsrc += constant(\"asset_keys\",list(b\"\".join(keys)),\"U8\")\nsrc += '''\nfunc find (path: #[U8]) -> (start: U32): Maybe U32 =>\n  let length = path.length - start\n  if length >= asset_roots.length:\n    return $Nothing\n  let node = asset_roots[length]\n  for ever:\n    if node == 0:\n      return $Nothing\n    let at = node * 4\n    let offset = asset_nodes[at]\n    let low = asset_nodes[at + 1]\n    if offset == 0xffffffff:\n      if bytes.equal_spans path start asset_keys asset_offsets[low - 1] length:\n        return $Some low\n      return $Nothing\n    let label = path[start + offset].to_u32\n    if label < low or label > asset_nodes[at + 2]:\n      return $Nothing\n    node := asset_edges[asset_nodes[at + 3] + label - low]\n\nfunc lookup (path: #[U8]): Maybe U32 =>\n  if path.length > 0 and path[0] == 47:\n    if let $Some id = find path 1:\n      return $Some id\n  let canonical = normalize_path path\n  return find canonical 0\n\nio find_asset (path: #[U8]): U32 => Maybe.unwrap_or 0 (lookup path)\n'''\nshutil.copyfile(Path(\"benchmarks/http-server/path.sq\"),w/\"path.sq\")\n(w/\"catalog-tree.sq\").write_text(src)\n(w/\"catalog-tree-shape.json\").write_text(json.dumps({\"keys\":len(keys),\"depths\":depths,\"nonempty_nodes\":len(nodes)-1,\n    \"edges\":len(edges),\"root_lengths\":sorted(by_length)},indent=2)+\"\\n\")\n",
+  "catalog_tree_artifacts": {
+    "source_sha256": "b52158d10c032715e24fa998ed6ed6dce41a8d67388cf76ead16b0938e395af5",
+    "adapted_wasm_sha256": "63c365b3e825d6b8eb0f7a64fe8f714006daf9e3e37067d99b79e177f6680aab",
+    "native_module_sha256": "bad2c87f43996a2bc4012135b1bd438722a87cb2ee2b53792086fa71b6c0891a"
+  },
+  "direct_c_backend": {
+    "snapshot-small": {
+      "witness": "13858534122029674688",
+      "calls": 2303872,
+      "input_sha256": "7b5f73b8d0fb2dba85dd44cd6e17e034f342d3666e67dd9e443fa42f50e60716",
+      "module_sha256": {
+        "x64": "511b80d0e91709afabef4c453500fef4b3f48a0c5c01188594bf0156bbacc7ba",
+        "c": "63c142afbef24552458696692d4ebff605e53cb867c49699a8c390ecac98ea18"
+      },
+      "wasm_sha256": "460f7d1610378a3141af3b01c79f111a606969bd857e36579c180af94084beda",
+      "cpu_ns_per_entry": {
+        "x64": [
+          150.702,
+          153.823,
+          149.473,
+          149.491
+        ],
+        "c": [
+          140.479,
+          140.758,
+          145.072,
+          143.143
+        ]
+      },
+      "paired_ratio": 0.9448500218350213
+    },
+    "snapshot-mixed": {
+      "witness": "14950696984089290240",
+      "calls": 2735848,
+      "input_sha256": "bf6e9e98017e7603dc68395dbc718ba938104f357a50a4742ea2c88b544790a3",
+      "module_sha256": {
+        "x64": "511b80d0e91709afabef4c453500fef4b3f48a0c5c01188594bf0156bbacc7ba",
+        "c": "63c142afbef24552458696692d4ebff605e53cb867c49699a8c390ecac98ea18"
+      },
+      "wasm_sha256": "460f7d1610378a3141af3b01c79f111a606969bd857e36579c180af94084beda",
+      "cpu_ns_per_entry": {
+        "x64": [
+          136.93,
+          148.219,
+          133.242,
+          136.073
+        ],
+        "c": [
+          126.632,
+          126.458,
+          128.456,
+          129.123
+        ]
+      },
+      "paired_ratio": 0.9368590822848503
+    },
+    "normalize-small": {
+      "witness": "14181359264461482560",
+      "calls": 2303872,
+      "input_sha256": "7b5f73b8d0fb2dba85dd44cd6e17e034f342d3666e67dd9e443fa42f50e60716",
+      "module_sha256": {
+        "x64": "71b457bc0bcc281d078ef0efda236b8b0cea459a0e610251870467bad8c5ca0d",
+        "c": "7e990d096a149634d01c59b90666ad738aae9e62795c07c158f92c7ce6de8f32"
+      },
+      "wasm_sha256": "4dbddac733d44a4c3e8ca6d0e6e481e1d34a1f8935358257f7500adac365d2e7",
+      "cpu_ns_per_entry": {
+        "x64": [
+          139.084,
+          134.423,
+          134.714,
+          134.586
+        ],
+        "c": [
+          125.773,
+          126.106,
+          125.033,
+          127.376
+        ]
+      },
+      "paired_ratio": 0.9331323963767107
+    },
+    "normalize-mixed": {
+      "witness": "291516298327233504",
+      "calls": 2735848,
+      "input_sha256": "bf6e9e98017e7603dc68395dbc718ba938104f357a50a4742ea2c88b544790a3",
+      "module_sha256": {
+        "x64": "71b457bc0bcc281d078ef0efda236b8b0cea459a0e610251870467bad8c5ca0d",
+        "c": "7e990d096a149634d01c59b90666ad738aae9e62795c07c158f92c7ce6de8f32"
+      },
+      "wasm_sha256": "4dbddac733d44a4c3e8ca6d0e6e481e1d34a1f8935358257f7500adac365d2e7",
+      "cpu_ns_per_entry": {
+        "x64": [
+          134.915,
+          138.018,
+          135.987,
+          134.622
+        ],
+        "c": [
+          128.528,
+          125.673,
+          126.796,
+          126.041
+        ]
+      },
+      "paired_ratio": 0.9343356090500405
+    }
+  },
+  "direct_fused_boundary": {
+    "cpu": 3,
+    "runner_sha256": "74c68641d916e8c0b56407ae61bab1dcfac065d4ba1b1b7ed1feab894d106d38",
+    "source": "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n\nint32_t blot_aot_call_allocate(void *, int32_t, int32_t *, uint8_t *);\nint32_t blot_aot_call_reset(void *, int32_t, int32_t *, uint8_t *);\nint32_t blot_aot_call_finish_invocation(void *, int32_t *, uint8_t *);\nint32_t blot_aot_call_export(void *, const uint8_t *, size_t, uint64_t, uint64_t *, uint8_t *);\nvoid blot_aot_mem_data(void *, uint8_t **, size_t *);\n\nint32_t call_byte_packet(void *guest, const uint8_t *input, uint32_t count, uint64_t *result) {\n    if (count > INT32_MAX - 7) return 3;\n    int32_t offset;\n    uint8_t trap = 0;\n    int32_t status = blot_aot_call_allocate(guest, (int32_t)((count + 7) & ~3u), &offset, &trap);\n    if (!status) {\n        uint8_t *memory = NULL;\n        size_t length = 0;\n        blot_aot_mem_data(guest, &memory, &length);\n        size_t pointer = (uint32_t)offset;\n        if (memory && pointer <= length && (size_t)count + 4 <= length - pointer) {\n            uint8_t *packet = memory + pointer;\n            memcpy(packet, &count, 4);\n            memcpy(packet + 4, input, count);\n            status = blot_aot_call_export(guest, (const uint8_t *)\"find_asset\", 10, pointer, result, &trap);\n        } else {\n            status = 3;\n        }\n    }\n    int32_t finish = blot_aot_call_finish_invocation(guest, NULL, &trap);\n    int32_t reset = blot_aot_call_reset(guest, 0, NULL, &trap);\n    return status ? status : finish ? finish : reset;\n}\n",
+    "wasm_sha256": "460f7d1610378a3141af3b01c79f111a606969bd857e36579c180af94084beda",
+    "adapted_wasm_sha256": "6dcdd235b06d9178991afab40e1abf840e63298eb7eaecf98496294135b32aad",
+    "modules_sha256": {
+      "x64": "511b80d0e91709afabef4c453500fef4b3f48a0c5c01188594bf0156bbacc7ba",
+      "c": "63c142afbef24552458696692d4ebff605e53cb867c49699a8c390ecac98ea18",
+      "c-typed": "4b0c673f76c352230cfbc141752721c24d37b8285af6da95ab73f4b36257ad42",
+      "c-fused": "4b0c673f76c352230cfbc141752721c24d37b8285af6da95ab73f4b36257ad42"
+    },
+    "comparison": {
+      "small": {
+        "input_sha256": "7b5f73b8d0fb2dba85dd44cd6e17e034f342d3666e67dd9e443fa42f50e60716",
+        "witness": [
+          "15531442604311710592",
+          "2559872"
+        ],
+        "samples": {
+          "x64": [
+            148.897,
+            148.455,
+            149.63,
+            151.687,
+            146.692,
+            147.377,
+            147.366
+          ],
+          "c": [
+            140.788,
+            139.563,
+            142.283,
+            140.622,
+            140.181,
+            140.148,
+            144.808
+          ],
+          "c-typed": [
+            141.039,
+            137.927,
+            138.634,
+            140.173,
+            139.082,
+            137.862,
+            137.952
+          ],
+          "c-fused": [
+            132.584,
+            135.762,
+            134.937,
+            133.278,
+            133.245,
+            135.701,
+            132.85
+          ]
+        },
+        "medians": {
+          "x64": 148.455,
+          "c": 140.622,
+          "c-typed": 138.634,
+          "c-fused": 133.278
+        },
+        "ratios_to_x64": {
+          "x64": 1.0,
+          "c": 0.9508988839136536,
+          "c-typed": 0.9354376870203627,
+          "c-fused": 0.9018044509790818
+        }
+      },
+      "mixed": {
+        "input_sha256": "bf6e9e98017e7603dc68395dbc718ba938104f357a50a4742ea2c88b544790a3",
+        "witness": [
+          "13792707210565983232",
+          "3039848"
+        ],
+        "samples": {
+          "x64": [
+            131.63,
+            131.549,
+            131.385,
+            132.648,
+            131.955,
+            142.607,
+            143.087
+          ],
+          "c": [
+            127.381,
+            126.047,
+            125.606,
+            125.698,
+            125.604,
+            137.802,
+            139.989
+          ],
+          "c-typed": [
+            123.692,
+            126.959,
+            128.589,
+            124.437,
+            124.37,
+            140.119,
+            140.422
+          ],
+          "c-fused": [
+            121.978,
+            118.494,
+            118.259,
+            117.704,
+            120.715,
+            139.152,
+            136.529
+          ]
+        },
+        "medians": {
+          "x64": 131.955,
+          "c": 126.047,
+          "c-typed": 126.959,
+          "c-fused": 120.715
+        },
+        "ratios_to_x64": {
+          "x64": 1.0,
+          "c": 0.9581752806938859,
+          "c-typed": 0.965108058594136,
+          "c-fused": 0.9148194460232655
+        }
+      }
+    }
+  },
+  "direct_typed_packet_reuse": {
+    "small": {
+      "witness": [
+        "4805255364183079744",
+        "1791872"
+      ],
+      "samples": {
+        "x64": [
+          155.848,
+          148.792,
+          148.682,
+          149.01,
+          148.749
+        ],
+        "x64-typed-reuse": [
+          115.056,
+          193.291,
+          113.985,
+          114.091,
+          113.956
+        ],
+        "c-fused": [
+          131.89,
+          226.707,
+          205.882,
+          133.818,
+          131.681
+        ],
+        "c-typed-reuse": [
+          115.104,
+          114.867,
+          118.558,
+          115.275,
+          115.458
+        ]
+      },
+      "medians": {
+        "x64": 148.792,
+        "x64-typed-reuse": 114.091,
+        "c-fused": 133.818,
+        "c-typed-reuse": 115.275
+      },
+      "ratios_to_x64": {
+        "x64": 1.0,
+        "x64-typed-reuse": 0.7660959065271028,
+        "c-fused": 0.8980471109321524,
+        "c-typed-reuse": 0.7736057982685727
+      }
+    },
+    "mixed": {
+      "witness": [
+        "1300618972791175680",
+        "2127848"
+      ],
+      "samples": {
+        "x64": [
+          132.599,
+          132.821,
+          133.546,
+          132.661,
+          133.431
+        ],
+        "x64-typed-reuse": [
+          98.092,
+          171.751,
+          98.127,
+          97.161,
+          98.172
+        ],
+        "c-fused": [
+          117.692,
+          169.991,
+          207.671,
+          117.52,
+          117.547
+        ],
+        "c-typed-reuse": [
+          103.08,
+          101.488,
+          114.34,
+          105.387,
+          101.161
+        ]
+      },
+      "medians": {
+        "x64": 132.821,
+        "x64-typed-reuse": 98.127,
+        "c-fused": 117.692,
+        "c-typed-reuse": 103.08
+      },
+      "ratios_to_x64": {
+        "x64": 1.0,
+        "x64-typed-reuse": 0.7357510623468309,
+        "c-fused": 0.8875783376948544,
+        "c-typed-reuse": 0.7773814282158991
+      }
+    }
+  },
+  "direct_catalog_tree": {
+    "cpu": 3,
+    "runner_sha256": "68f34d4ea38ca3ffe25d2c64f73b11d51cc1f97f4a47110bfe3f9bba4103b238",
+    "modules_sha256": {
+      "hash": "511b80d0e91709afabef4c453500fef4b3f48a0c5c01188594bf0156bbacc7ba",
+      "tree": "bc655c13284b5f49b9f4e085ea4d7140bcefe9cfc6ef30e80c115b8597bd311d"
+    },
+    "wasm_sha256": {
+      "hash": "460f7d1610378a3141af3b01c79f111a606969bd857e36579c180af94084beda",
+      "tree": "a12d26094287d6499dbeffd8a1f5863625ab36895ad944efaeaca94eedab11d3"
+    },
+    "shape": {
+      "keys": 153,
+      "depths": {
+        "0": 1,
+        "3": 56,
+        "2": 96
+      },
+      "nonempty_nodes": 203,
+      "edges": 284,
+      "root_lengths": [
+        10,
+        18,
+        20
+      ]
+    },
+    "comparison": {
+      "small": {
+        "input_sha256": "7b5f73b8d0fb2dba85dd44cd6e17e034f342d3666e67dd9e443fa42f50e60716",
+        "witness": [
+          "13858534122029674688",
+          "2303872"
+        ],
+        "samples": {
+          "hash": [
+            149.485,
+            149.779,
+            149.289,
+            149.698,
+            149.944,
+            150.934,
+            149.418
+          ],
+          "tree": [
+            132.469,
+            132.408,
+            132.091,
+            131.826,
+            132.184,
+            132.493,
+            132.471
+          ]
+        },
+        "medians": {
+          "hash": 149.698,
+          "tree": 132.408
+        },
+        "ratio": 0.8840224597573758
+      },
+      "mixed": {
+        "input_sha256": "bf6e9e98017e7603dc68395dbc718ba938104f357a50a4742ea2c88b544790a3",
+        "witness": [
+          "14950696984089290240",
+          "2735848"
+        ],
+        "samples": {
+          "hash": [
+            132.711,
+            134.355,
+            134.85,
+            134.425,
+            134.862,
+            135.301,
+            134.29
+          ],
+          "tree": [
+            114.881,
+            115.533,
+            116.45,
+            116.258,
+            116.691,
+            115.934,
+            116.131
+          ]
+        },
+        "medians": {
+          "hash": 134.425,
+          "tree": 116.131
+        },
+        "ratio": 0.8647777198600045
+      },
+      "random": {
+        "input_sha256": "9e5a77a1afda2cbe9c4d574d4c54f959e99de97b3e1aa12df6ee9f992d7b4734",
+        "witness": [
+          "0",
+          "8240"
+        ],
+        "samples": {
+          "hash": [
+            217.196
+          ],
+          "tree": [
+            200.469
+          ]
+        },
+        "medians": {
+          "hash": 217.196,
+          "tree": 200.469
+        },
+        "ratio": 0.9229866111714764
+      }
+    }
+  },
+  "http": {
+    "native_packet": {
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,2,6",
+      "manifest_sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+      "driver_sha256": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+      "adapter_sha256": "dae101773a747a5733c1e3ad7b6aa7d4a418b07727684f9ff6698cb25b4ae0c6",
+      "variant_hashes": {
+        "sws": {
+          "server_sha256": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464"
+        },
+        "sws-cache": {
+          "server_sha256": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464"
+        },
+        "ferron-cache": {
+          "server_sha256": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10"
+        },
+        "rust-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0"
+        },
+        "x64-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0",
+          "module_sha256": "511b80d0e91709afabef4c453500fef4b3f48a0c5c01188594bf0156bbacc7ba"
+        },
+        "c-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0",
+          "module_sha256": "63c142afbef24552458696692d4ebff605e53cb867c49699a8c390ecac98ea18"
+        },
+        "reused-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0",
+          "module_sha256": "0340b12fcf63ba1e694a01a131378ff531208fc34573bf4a4c02b3eb4b65cdc2"
+        }
+      },
+      "response_cases": {
+        "small": 128,
+        "mixed": 152,
+        "controls": 3
+      },
+      "workloads": {
+        "small-1": {
+          "clients": 1,
+          "requests": 12000,
+          "rounds": 11,
+          "request_plan_sha256": {
+            "sws": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "sws-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "ferron-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "rust-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "x64-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "c-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "reused-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4"
+          },
+          "medians": {
+            "sws": {
+              "p99_us": 42.1,
+              "requests_per_second": 33616.37518178545,
+              "server_cpu_us_per_request": 13.333333333333334,
+              "peak_server_rss_kib": 6224
+            },
+            "sws-cache": {
+              "p99_us": 36.299,
+              "requests_per_second": 45018.355784387524,
+              "server_cpu_us_per_request": 6.666666666666667,
+              "peak_server_rss_kib": 6644
+            },
+            "ferron-cache": {
+              "p99_us": 55.61,
+              "requests_per_second": 36349.04783850932,
+              "server_cpu_us_per_request": 10.833333333333334,
+              "peak_server_rss_kib": 23072
+            },
+            "rust-snapshot": {
+              "p99_us": 34.909,
+              "requests_per_second": 44402.41032712147,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 7912
+            },
+            "x64-snapshot": {
+              "p99_us": 35.06,
+              "requests_per_second": 44555.29918395151,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 8224
+            },
+            "c-snapshot": {
+              "p99_us": 42.13,
+              "requests_per_second": 43063.26177609212,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 8068
+            },
+            "reused-snapshot": {
+              "p99_us": 35.629,
+              "requests_per_second": 45024.86008252705,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 8060
+            }
+          },
+          "paired_reused": {
+            "sws": {
+              "p99_us": 0.7869358669833729,
+              "requests_per_second": 1.4037826995025946,
+              "server_cpu_us_per_request": 0.43749999999999994,
+              "peak_server_rss_kib": 1.2937017994858613
+            },
+            "sws-cache": {
+              "p99_us": 0.9903718459495351,
+              "requests_per_second": 1.0149781892565657,
+              "server_cpu_us_per_request": 0.8888888888888888,
+              "peak_server_rss_kib": 1.2192610539067232
+            },
+            "ferron-cache": {
+              "p99_us": 0.6461045290129741,
+              "requests_per_second": 1.206905072396836,
+              "server_cpu_us_per_request": 0.5714285714285715,
+              "peak_server_rss_kib": 0.3524776746629312
+            },
+            "rust-snapshot": {
+              "p99_us": 0.9490389297888797,
+              "requests_per_second": 1.010957326094769,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0216406643180675
+            },
+            "x64-snapshot": {
+              "p99_us": 0.9734737108349931,
+              "requests_per_second": 1.0146944334028272,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 0.9859154929577465
+            },
+            "c-snapshot": {
+              "p99_us": 0.9176141885325559,
+              "requests_per_second": 1.0602411682664972,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0019890601690702
+            }
+          },
+          "samples": {
+            "sws": [
+              [12288000, 28.28, 51.809, 12000, 31860.49343445369, 0.376642001, 14.166666666666666, 6372, 0.254623],
+              [12288000, 28.21, 58.139, 12000, 28608.732110271412, 0.419452353, 13.333333333333334, 6136, 0.250084],
+              [12288000, 27.71, 41.409, 12000, 34316.02386476995, 0.349690863, 12.5, 6224, 0.2432089999999998],
+              [12288000, 27.81, 40.62, 12000, 34179.497688075986, 0.351087664, 13.333333333333334, 6088, 0.2482350000000002],
+              [12288000, 27.86, 38.72, 12000, 34398.174300846506, 0.348855724, 14.166666666666666, 6120, 0.24414400000000036],
+              [12288000, 28.01, 39.17, 12000, 34225.2497104879, 0.350618333, 14.166666666666666, 6292, 0.244883999999999],
+              [12288000, 27.82, 39.45, 12000, 34353.38171211294, 0.349310589, 14.166666666666666, 6360, 0.24556799999999868],
+              [12288000, 28.039, 43.16, 12000, 33310.26874808101, 0.36024927, 13.333333333333334, 6072, 0.24751100000000115],
+              [12288000, 28.839, 76.4, 12000, 27853.899454586062, 0.430819391, 13.333333333333334, 6352, 0.26271500000000003],
+              [12288000, 28.08, 42.1, 12000, 33616.37518178545, 0.356968886, 13.333333333333334, 6440, 0.25168899999999894],
+              [12288000, 28.06, 67.13, 12000, 28222.222513851855, 0.425196846, 14.166666666666666, 6200, 0.2475809999999985]
+            ],
+            "sws-cache": [
+              [12288000, 19.83, 41.69, 12000, 45600.71076003833, 0.263153793, 7.500000000000001, 6644, 0.2192210000000001],
+              [12288000, 20.55, 30.12, 12000, 46137.97185226917, 0.260089456, 6.666666666666667, 6612, 0.22968099999999936],
+              [12288000, 20.279, 48.9, 12000, 36849.1570604855, 0.325651954, 6.666666666666667, 6604, 0.2291629999999989],
+              [12288000, 19.49, 36.299, 12000, 47365.70705994034, 0.253347849, 6.666666666666667, 6676, 0.21671200000000024],
+              [12288000, 19.92, 32.06, 12000, 46724.77073615149, 0.25682309, 5.833333333333333, 6680, 0.21813200000000066],
+              [12288000, 19.8, 34.47, 12000, 46753.10406520188, 0.25666745, 6.666666666666667, 6556, 0.22474799999999995],
+              [12288000, 20.659, 35.52, 12000, 44571.47065963158, 0.269230515, 6.666666666666667, 6672, 0.23998200000000125],
+              [12288000, 20.72, 46.08, 12000, 37306.78849215029, 0.321657277, 5.833333333333333, 6832, 0.2383740000000003],
+              [12288000, 20.69, 33.2, 12000, 45018.355784387524, 0.266557936, 5.833333333333333, 6640, 0.24043600000000076],
+              [12288000, 21.28, 82.88, 12000, 35397.56630581414, 0.339006357, 6.666666666666667, 6672, 0.26006799999999863],
+              [12288000, 20.679, 38.08, 12000, 43567.914798353464, 0.275432048, 6.666666666666667, 6616, 0.22948500000000216]
+            ],
+            "ferron-cache": [
+              [12288000, 23.16, 44.08, 12000, 39932.17054956833, 0.300509585, 10.833333333333334, 23088, 0.24165599999999998],
+              [12288000, 24.43, 46.169, 12000, 33242.924859130406, 0.360979067, 10.833333333333334, 22776, 0.2560840000000004],
+              [12288000, 23.959, 33.14, 12000, 39913.860434288545, 0.300647441, 10.833333333333334, 22844, 0.24900500000000036],
+              [12288000, 23.37, 64.18, 12000, 37410.53177798964, 0.320765288, 10.833333333333334, 23072, 0.2527400000000011],
+              [12288000, 24.34, 57.03, 12000, 32383.116097405757, 0.370563474, 11.666666666666666, 23336, 0.25811600000000023],
+              [12288000, 24.18, 111.989, 12000, 29386.713109166853, 0.408347812, 10.0, 23544, 0.25242699999999996],
+              [12288000, 24, 65.51, 12000, 31818.56570194552, 0.377138307, 10.833333333333334, 22648, 0.2571109999999983],
+              [12288000, 23.799, 55.61, 12000, 36349.04783850932, 0.330132444, 11.666666666666666, 23804, 0.2518110000000018],
+              [12288000, 23.97, 37.41, 12000, 39458.18194749704, 0.304119435, 10.833333333333334, 22868, 0.24957500000000188],
+              [12288000, 24.42, 89.469, 12000, 31315.542451740792, 0.3831963, 10.833333333333334, 23104, 0.2606749999999991],
+              [12288000, 23.11, 40.97, 12000, 40483.11059807015, 0.29641991, 9.166666666666668, 22948, 0.24567699999999704]
+            ],
+            "rust-snapshot": [
+              [12288000, 20.28, 45.15, 12000, 36904.05033023589, 0.32516756, 5.833333333333333, 7912, 0.23289400000000005],
+              [12288000, 18.14, 32.95, 12000, 49400.46077621116, 0.242912714, 5.833333333333333, 7948, 0.21553600000000017],
+              [12288000, 19.999, 27.88, 12000, 47650.12268437379, 0.251835658, 6.666666666666667, 7864, 0.22679200000000055],
+              [12288000, 19.86, 29.96, 12000, 47919.40473652887, 0.250420473, 5.833333333333333, 7936, 0.226572],
+              [12288000, 19.25, 33.82, 12000, 47733.4056833867, 0.251396267, 6.666666666666667, 7832, 0.2241939999999989],
+              [12288000, 18.75, 35.779, 12000, 46526.01779114598, 0.257920204, 5.833333333333333, 7852, 0.22115600000000057],
+              [12288000, 20.1, 31.07, 12000, 44402.41032712147, 0.270255599, 5.833333333333333, 8144, 0.22774499999999875],
+              [12288000, 19.49, 42.55, 12000, 43670.62268405135, 0.274784266, 6.666666666666667, 7904, 0.22125999999999912],
+              [12288000, 20.3, 61.19, 12000, 38451.42339559233, 0.312082075, 6.666666666666667, 7940, 0.23693399999999976],
+              [12288000, 20.83, 34.909, 12000, 43786.87169314703, 0.274054746, 5.833333333333333, 7860, 0.2455379999999998],
+              [12288000, 20.48, 38.89, 12000, 42771.81263267125, 0.280558603, 5.833333333333333, 7996, 0.2384750000000011]
+            ],
+            "x64-snapshot": [
+              [12288000, 20.38, 36.73, 12000, 43098.59411093052, 0.278431356, 5.833333333333333, 8224, 0.237228],
+              [12288000, 19.92, 29.23, 12000, 47608.285123861366, 0.252056968, 5.833333333333333, 8236, 0.22521999999999975],
+              [12288000, 20.34, 111.93, 12000, 32987.43968597145, 0.363774822, 5.833333333333333, 7980, 0.23432299999999984],
+              [12288000, 20.11, 29.59, 12000, 47281.42149513342, 0.253799476, 5.833333333333333, 8008, 0.22996799999999862],
+              [12288000, 20.1, 31.36, 12000, 44866.42362749319, 0.267460587, 5.833333333333333, 8052, 0.23061800000000066],
+              [12288000, 20.35, 44.38, 12000, 44372.826538068206, 0.270435781, 6.666666666666667, 8208, 0.22677100000000028],
+              [12288000, 19.96, 29.98, 12000, 47689.77742556934, 0.251626253, 6.666666666666667, 8048, 0.22771700000000017],
+              [12288000, 20.299, 40.71, 12000, 44555.29918395151, 0.269328233, 6.666666666666667, 10048, 0.23698700000000095],
+              [12288000, 20.49, 35.06, 12000, 43077.16640768615, 0.278569855, 5.833333333333333, 8236, 0.24364299999999872],
+              [12288000, 20.37, 48.52, 12000, 41742.33072853537, 0.287477958, 5.833333333333333, 10000, 0.23607900000000015],
+              [12288000, 20.09, 31.629, 12000, 46990.16260945771, 0.2553726, 6.666666666666667, 10092, 0.2263579999999994]
+            ],
+            "c-snapshot": [
+              [12288000, 20.02, 29.84, 12000, 47404.86734927069, 0.253138563, 6.666666666666667, 8068, 0.2277410000000002],
+              [12288000, 20.04, 28.3, 12000, 47608.90484414933, 0.252053687, 6.666666666666667, 8024, 0.22611099999999995],
+              [12288000, 21.02, 45.63, 12000, 43063.26177609212, 0.278659802, 5.833333333333333, 8068, 0.24711399999999983],
+              [12288000, 21.33, 43.59, 12000, 36437.49251095662, 0.329331114, 6.666666666666667, 8188, 0.24188800000000032],
+              [12288000, 20.15, 123.479, 12000, 33601.072936020566, 0.357131453, 6.666666666666667, 8180, 0.23315700000000028],
+              [12288000, 20.24, 44.3, 12000, 37684.41149397664, 0.318434056, 5.833333333333333, 8192, 0.23080799999999968],
+              [12288000, 20.049, 34.12, 12000, 45614.31564243554, 0.263075305, 5.833333333333333, 8100, 0.2287379999999981],
+              [12288000, 20.13, 42.13, 12000, 38425.60251785041, 0.312291785, 5.833333333333333, 8044, 0.23554799999999965],
+              [12288000, 20.06, 41.16, 12000, 45076.703984492895, 0.266212898, 5.833333333333333, 7944, 0.229514],
+              [12288000, 21.56, 113.439, 12000, 31867.676484287822, 0.376557105, 6.666666666666667, 8052, 0.256139000000001],
+              [12288000, 20.03, 30.31, 12000, 47495.68248414325, 0.252654544, 5.833333333333333, 7968, 0.22763199999999983]
+            ],
+            "reused-snapshot": [
+              [12288000, 20.35, 30.719, 12000, 46283.7268360361, 0.259270392, 6.666666666666667, 8164, 0.2314130000000001],
+              [12288000, 19.98, 29.83, 12000, 44666.76516184682, 0.268656124, 5.833333333333333, 8120, 0.230464],
+              [12288000, 19.25, 36.29, 12000, 48172.24061708222, 0.249106121, 6.666666666666667, 8052, 0.21911199999999997],
+              [12288000, 20.11, 47.279, 12000, 38632.52962851839, 0.310619059, 6.666666666666667, 8232, 0.23291999999999913],
+              [12288000, 17.86, 35.629, 12000, 50639.92812067323, 0.236967161, 6.666666666666667, 8056, 0.21007700000000007],
+              [12288000, 19.34, 36.209, 12000, 45024.86008252705, 0.266519429, 5.833333333333333, 8004, 0.22069599999999934],
+              [12288000, 20.119, 36.22, 12000, 43099.87380392867, 0.278423089, 5.833333333333333, 8100, 0.2342840000000006],
+              [12288000, 19.75, 33.18, 12000, 42885.84712043926, 0.279812591, 6.666666666666667, 8060, 0.22232900000000022],
+              [12288000, 20.26, 37.769, 12000, 44789.29397325823, 0.267921169, 5.833333333333333, 8040, 0.24455500000000008],
+              [12288000, 20.159, 33.13, 12000, 45811.17888815643, 0.261944798, 5.833333333333333, 7992, 0.23404000000000025],
+              [12288000, 20.08, 30.79, 12000, 46542.80852191222, 0.257827157, 5.833333333333333, 8172, 0.22747099999999953]
+            ]
+          },
+          "snapshot_ratios": {
+            "x64-snapshot": {
+              "rust-snapshot": {
+                "requests_per_second": 0.9866863279103065,
+                "p99_us": 0.9567567567567569,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.03727959697733
+              },
+              "sws-cache": {
+                "requests_per_second": 0.9982205361212014,
+                "p99_us": 0.8834635416666667,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.2403614457831325
+              }
+            },
+            "c-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 0.956479944022112,
+                "p99_us": 1.0348808646524197,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 0.9810311284046692
+              },
+              "rust-snapshot": {
+                "requests_per_second": 0.9037387387507007,
+                "p99_us": 1.0981654328934662,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0197168857431749
+              },
+              "sws-cache": {
+                "requests_per_second": 1.023397140982123,
+                "p99_us": 0.9605855855855854,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.2140287769784173
+              }
+            },
+            "reused-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 1.0146944334028272,
+                "p99_us": 0.9734737108349931,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 0.9859154929577465
+              },
+              "rust-snapshot": {
+                "requests_per_second": 1.010957326094769,
+                "p99_us": 0.9490389297888797,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0216406643180675
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0149781892565657,
+                "p99_us": 0.9903718459495351,
+                "server_cpu_us_per_request": 0.8888888888888888,
+                "peak_server_rss_kib": 1.2192610539067232
+              }
+            }
+          }
+        },
+        "small-32": {
+          "clients": 32,
+          "requests": 60000,
+          "rounds": 11,
+          "request_plan_sha256": {
+            "sws": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "sws-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "ferron-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "rust-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "x64-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "c-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "reused-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4"
+          },
+          "medians": {
+            "sws": {
+              "p99_us": 2350.068,
+              "requests_per_second": 77279.46514634878,
+              "server_cpu_us_per_request": 12.666666666666666,
+              "peak_server_rss_kib": 6888
+            },
+            "sws-cache": {
+              "p99_us": 1837.651,
+              "requests_per_second": 127774.61239837526,
+              "server_cpu_us_per_request": 5.166666666666667,
+              "peak_server_rss_kib": 7252
+            },
+            "ferron-cache": {
+              "p99_us": 2027.019,
+              "requests_per_second": 96261.42462072906,
+              "server_cpu_us_per_request": 9.166666666666666,
+              "peak_server_rss_kib": 23636
+            },
+            "rust-snapshot": {
+              "p99_us": 1894.21,
+              "requests_per_second": 129038.23933378624,
+              "server_cpu_us_per_request": 4.833333333333334,
+              "peak_server_rss_kib": 8576
+            },
+            "x64-snapshot": {
+              "p99_us": 1751.251,
+              "requests_per_second": 134376.87668506365,
+              "server_cpu_us_per_request": 5.0,
+              "peak_server_rss_kib": 8564
+            },
+            "c-snapshot": {
+              "p99_us": 1739.241,
+              "requests_per_second": 132010.81670229894,
+              "server_cpu_us_per_request": 4.833333333333334,
+              "peak_server_rss_kib": 8600
+            },
+            "reused-snapshot": {
+              "p99_us": 1864.281,
+              "requests_per_second": 132717.42215465687,
+              "server_cpu_us_per_request": 5.166666666666667,
+              "peak_server_rss_kib": 8596
+            }
+          },
+          "paired_reused": {
+            "sws": {
+              "p99_us": 0.9045946755583242,
+              "requests_per_second": 1.5765877858259127,
+              "server_cpu_us_per_request": 0.4050632911392405,
+              "peak_server_rss_kib": 1.2587412587412588
+            },
+            "sws-cache": {
+              "p99_us": 1.0577544922607989,
+              "requests_per_second": 1.0091220947398378,
+              "server_cpu_us_per_request": 0.9459459459459459,
+              "peak_server_rss_kib": 1.1898047722342733
+            },
+            "ferron-cache": {
+              "p99_us": 0.989867601959079,
+              "requests_per_second": 1.2155560832136065,
+              "server_cpu_us_per_request": 0.5686274509803922,
+              "peak_server_rss_kib": 0.36368251819258757
+            },
+            "rust-snapshot": {
+              "p99_us": 0.9935593573830739,
+              "requests_per_second": 1.005834809738232,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.007487131492747
+            },
+            "x64-snapshot": {
+              "p99_us": 1.0758441212146561,
+              "requests_per_second": 0.9577829962677182,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 0.9875403784033225
+            },
+            "c-snapshot": {
+              "p99_us": 1.070535703788409,
+              "requests_per_second": 0.9717285197118761,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0037296037296037
+            }
+          },
+          "samples": {
+            "sws": [
+              [61440000, 416.447, 2864.565, 60000, 67924.97447925688, 0.883327531, 12.666666666666666, 6928, 0.8685279999999977],
+              [61440000, 424.887, 2106.15, 60000, 74896.72556047101, 0.801103113, 12.333333333333334, 6812, 0.8998559999999998],
+              [61440000, 260.209, 3514.052, 60000, 78930.27991159614, 0.760164541, 13.166666666666666, 7168, 0.7935990000000004],
+              [61440000, 208.949, 3556.291, 60000, 80306.48982549433, 0.747137624, 13.833333333333334, 6864, 0.7369980000000034],
+              [61440000, 415.728, 2482.887, 60000, 77279.46514634878, 0.776402889, 12.666666666666666, 7020, 0.8484370000000041],
+              [61440000, 275.989, 3206.113, 60000, 75948.75075007461, 0.790006411, 12.833333333333334, 6896, 0.8125169999999997],
+              [61440000, 417.898, 2350.068, 60000, 75058.57205052284, 0.799375719, 12.166666666666666, 6808, 0.8925819999999973],
+              [61440000, 424.618, 2166.389, 60000, 73484.28817921293, 0.816501071, 12.166666666666666, 6752, 0.9099190000000021],
+              [61440000, 200.649, 1145.605, 60000, 124755.44086963459, 0.480940948, 12.333333333333334, 7008, 0.7554210000000126],
+              [61440000, 217.119, 1561.042, 60000, 110920.39643016236, 0.540928467, 13.166666666666666, 6708, 0.7793000000000063],
+              [61440000, 202.919, 1393.063, 60000, 119556.0062940977, 0.501856844, 12.333333333333334, 6888, 0.7910769999999943]
+            ],
+            "sws-cache": [
+              [61440000, 162.93, 1605.072, 60000, 131737.82173694213, 0.455450069, 5.0, 7424, 0.7456449999999997],
+              [61440000, 171.169, 1965.19, 60000, 110345.51715690538, 0.543746602, 5.0, 7264, 0.7609649999999988],
+              [61440000, 172.149, 2360.838, 60000, 101840.35951303512, 0.589157386, 5.333333333333333, 7436, 0.7567299999999975],
+              [61440000, 162.659, 3346.043, 60000, 97507.20870793978, 0.61533912, 6.0, 7200, 0.7537880000000037],
+              [61440000, 155.55, 1690.321, 60000, 130301.38599825218, 0.460470927, 5.000000000000001, 7184, 0.7280039999999985],
+              [61440000, 158.589, 1593.442, 60000, 133574.8063061788, 0.449186502, 5.000000000000001, 7120, 0.7348870000000076],
+              [61440000, 162.62, 1907.82, 60000, 122285.47243533001, 0.490655176, 5.166666666666667, 7060, 0.7216669999999965],
+              [61440000, 159.35, 1837.651, 60000, 127774.61239837526, 0.46957685, 5.166666666666667, 7220, 0.756262999999997],
+              [61440000, 159.269, 2511.587, 60000, 108322.04629646707, 0.553903864, 5.5, 7292, 0.7263990000000007],
+              [61440000, 146.779, 1606.561, 60000, 135812.49413785175, 0.441785569, 6.166666666666667, 7252, 0.7263579999999976],
+              [61440000, 141.87, 1611.981, 60000, 139839.65253612693, 0.429062851, 6.333333333333333, 7376, 0.7162099999999967]
+            ],
+            "ferron-cache": [
+              [61440000, 308.948, 2326.148, 60000, 83290.72677182416, 0.720368309, 8.5, 23636, 0.8889940000000003],
+              [61440000, 312.979, 2027.019, 60000, 85972.80397073305, 0.697895116, 9.0, 23472, 0.9287320000000001],
+              [61440000, 198.899, 2463.097, 60000, 99931.30855091954, 0.600412432, 9.166666666666666, 23228, 0.8334340000000005],
+              [61440000, 208.569, 2517.467, 60000, 96261.42462072906, 0.623302639, 9.500000000000002, 23820, 0.8133150000000029],
+              [61440000, 185.979, 3582.182, 60000, 77783.34455889599, 0.771373362, 10.0, 23636, 0.8271470000000036],
+              [61440000, 312.619, 1944.41, 60000, 89263.6390689738, 0.672166188, 8.833333333333334, 23352, 0.8910780000000003],
+              [61440000, 258.869, 3522.082, 60000, 69751.58756793042, 0.860195475, 9.833333333333334, 26216, 0.8325850000000017],
+              [61440000, 314.428, 905.546, 60000, 96654.87606588803, 0.620765371, 8.5, 23336, 0.9059819999999945],
+              [61440000, 195.969, 1850.4, 60000, 118519.48095523201, 0.506245889, 9.500000000000002, 24844, 0.8092820000000032],
+              [61440000, 243.239, 1473.783, 60000, 117211.9118988776, 0.511893365, 9.333333333333334, 24372, 0.8363290000000063],
+              [61440000, 167.419, 1747.76, 60000, 122534.45187328392, 0.489658207, 9.166666666666666, 23720, 0.7964740000000035]
+            ],
+            "rust-snapshot": [
+              [61440000, 149.23, 2253.678, 60000, 121582.0588196817, 0.493493864, 4.833333333333334, 8516, 0.7418009999999988],
+              [61440000, 148.75, 1629.432, 60000, 135528.4300924254, 0.44271154, 4.5, 8584, 0.7289379999999994],
+              [61440000, 155.909, 2147.529, 60000, 115336.0786357232, 0.520218831, 5.0, 8520, 0.7361679999999993],
+              [61440000, 150.619, 1905.96, 60000, 128074.95998580707, 0.468475649, 4.833333333333334, 8672, 0.7144839999999952],
+              [61440000, 152.069, 2442.607, 60000, 114322.27411346234, 0.524832107, 5.0, 8548, 0.717486000000001],
+              [61440000, 152.149, 1607.932, 60000, 136726.5004164484, 0.438832266, 4.666666666666667, 8452, 0.7258960000000059],
+              [61440000, 153.9, 1829.071, 60000, 129038.23933378624, 0.464978446, 4.666666666666667, 8576, 0.7231200000000015],
+              [61440000, 156.21, 2224.778, 60000, 116379.20437453913, 0.515556025, 4.833333333333334, 8580, 0.7370030000000014],
+              [61440000, 139.779, 1642.522, 60000, 139206.28372710143, 0.431015026, 6.0, 8640, 0.7169859999999986],
+              [61440000, 138.14, 1753.65, 60000, 134983.61511511696, 0.444498393, 6.0, 8492, 0.7206709999999958],
+              [61440000, 140.159, 1894.21, 60000, 134028.2651225443, 0.447666766, 5.833333333333334, 8664, 0.728584000000005]
+            ],
+            "x64-snapshot": [
+              [61440000, 149.149, 1672.381, 60000, 136032.59763647307, 0.441070751, 4.833333333333334, 8808, 0.7156619999999982],
+              [61440000, 166.28, 2426.857, 60000, 102451.41301501087, 0.58564346, 5.000000000000001, 8564, 0.7498749999999994],
+              [61440000, 153.849, 2336.788, 60000, 116464.24633917982, 0.515179567, 5.0, 8560, 0.7600679999999969],
+              [61440000, 145.73, 1510.892, 60000, 141251.7684162284, 0.424773443, 4.5, 8432, 0.7176899999999975],
+              [61440000, 151.989, 2483.427, 60000, 113615.7527059523, 0.528095784, 5.0, 8756, 0.7379240000000031],
+              [61440000, 154.079, 2689.076, 60000, 112545.33614537359, 0.533118493, 5.333333333333333, 8508, 0.724176000000007],
+              [61440000, 155.15, 1622.632, 60000, 134376.87668506365, 0.446505392, 4.5, 8560, 0.7269149999999982],
+              [61440000, 146.35, 1826.81, 60000, 133560.69608068385, 0.449233957, 4.666666666666667, 10508, 0.7342709999999997],
+              [61440000, 140.73, 1660.481, 60000, 138817.42683436643, 0.43222239, 6.0, 10548, 0.7131209999999939],
+              [61440000, 146.539, 1530.112, 60000, 139916.5581953833, 0.428827015, 6.0, 8668, 0.7188159999999968],
+              [61440000, 139.339, 1751.251, 60000, 137709.84145309884, 0.435698708, 5.833333333333334, 8524, 0.7223499999999987]
+            ],
+            "c-snapshot": [
+              [61440000, 165.149, 2000.61, 60000, 114520.51864991555, 0.523923579, 5.0, 8788, 0.760779000000003],
+              [61440000, 148.48, 1598.322, 60000, 135367.39448615842, 0.443238198, 4.666666666666667, 8392, 0.7228280000000034],
+              [61440000, 167.299, 1739.241, 60000, 130244.44026914537, 0.460672255, 5.000000000000001, 8576, 0.7614529999999995],
+              [61440000, 148.65, 1948.18, 60000, 130137.78046866077, 0.461049818, 4.833333333333334, 8600, 0.7344439999999963],
+              [61440000, 148.53, 1897.561, 60000, 127545.2510462335, 0.470421278, 4.666666666666667, 8580, 0.7243660000000034],
+              [61440000, 152.649, 1710.561, 60000, 133163.7791484582, 0.450572974, 4.5, 8712, 0.7353179999999995],
+              [61440000, 151.669, 1746.441, 60000, 132010.81670229894, 0.45450821, 4.666666666666667, 8644, 0.742559],
+              [61440000, 155.669, 2133.388, 60000, 116743.2615638632, 0.513948293, 4.833333333333334, 8512, 0.7303459999999973],
+              [61440000, 141.09, 1586.992, 60000, 140046.2417285101, 0.428429919, 5.833333333333333, 8532, 0.7166250000000076],
+              [61440000, 141.629, 1463.163, 60000, 143213.2336971497, 0.418955696, 5.833333333333334, 8764, 0.7124590000000168],
+              [61440000, 141.64, 1616.061, 60000, 138732.46674807055, 0.432487084, 5.833333333333334, 8700, 0.7180350000000075]
+            ],
+            "reused-snapshot": [
+              [61440000, 146.809, 1690.711, 60000, 136898.3254425709, 0.438281475, 4.833333333333334, 8596, 0.721072999999997],
+              [61440000, 150.399, 1686.211, 60000, 132760.96717108047, 0.451940064, 4.5, 8444, 0.7288120000000049],
+              [61440000, 164.509, 2497.187, 60000, 110394.23121255914, 0.543506661, 5.333333333333333, 8576, 0.7336359999999971],
+              [61440000, 146.079, 1635.911, 60000, 135288.5419818091, 0.443496538, 4.666666666666667, 8640, 0.7321210000000065],
+              [61440000, 156.869, 1917.28, 60000, 124226.20943449033, 0.482989864, 4.666666666666667, 8612, 0.7197280000000035],
+              [61440000, 157.659, 3181.884, 60000, 97588.33033280933, 0.614827611, 5.333333333333333, 8768, 0.747874000000003],
+              [61440000, 155.16, 2125.859, 60000, 118336.42791638854, 0.507028994, 5.166666666666667, 8500, 0.7386589999999984],
+              [61440000, 152.419, 2210.449, 60000, 117489.42257414742, 0.51068427, 4.833333333333334, 8500, 0.7283299999999997],
+              [61440000, 146.159, 1864.281, 60000, 132717.42215465687, 0.452088347, 5.833333333333334, 8896, 0.7430170000000089],
+              [61440000, 144.339, 1646.162, 60000, 137051.3885762309, 0.437791989, 5.833333333333334, 8560, 0.7157300000000149],
+              [61440000, 139.399, 1730.051, 60000, 134810.29454907967, 0.445069868, 5.833333333333334, 8776, 0.7338290000000001]
+            ]
+          },
+          "snapshot_ratios": {
+            "x64-snapshot": {
+              "rust-snapshot": {
+                "requests_per_second": 1.0274686561613582,
+                "p99_us": 0.9245284313777247,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0066256507335543
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0326009329963484,
+                "p99_us": 0.9941006208469398,
+                "server_cpu_us_per_request": 0.9666666666666668,
+                "peak_server_rss_kib": 1.1949438202247191
+              }
+            },
+            "c-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 1.0088520218402395,
+                "p99_us": 0.955742342128576,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0018691588785047
+              },
+              "rust-snapshot": {
+                "requests_per_second": 1.0161063527412564,
+                "p99_us": 0.9548240609577212,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0041551246537397
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0544923322870876,
+                "p99_us": 0.9154118313048402,
+                "server_cpu_us_per_request": 0.9333333333333333,
+                "peak_server_rss_kib": 1.183728448275862
+              }
+            },
+            "reused-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 0.9577829962677182,
+                "p99_us": 1.0758441212146561,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 0.9875403784033225
+              },
+              "rust-snapshot": {
+                "requests_per_second": 1.005834809738232,
+                "p99_us": 0.9935593573830739,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.007487131492747
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0091220947398378,
+                "p99_us": 1.0577544922607989,
+                "server_cpu_us_per_request": 0.9459459459459459,
+                "peak_server_rss_kib": 1.1898047722342733
+              }
+            }
+          }
+        },
+        "mixed-32": {
+          "clients": 32,
+          "requests": 60000,
+          "rounds": 11,
+          "request_plan_sha256": {
+            "sws": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "sws-cache": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "ferron-cache": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+            "rust-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "x64-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "c-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "reused-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0"
+          },
+          "medians": {
+            "sws": {
+              "p99_us": 1355.052,
+              "requests_per_second": 109559.77212772555,
+              "server_cpu_us_per_request": 14.0,
+              "peak_server_rss_kib": 7164
+            },
+            "sws-cache": {
+              "p99_us": 1712.631,
+              "requests_per_second": 123498.1742091674,
+              "server_cpu_us_per_request": 7.166666666666667,
+              "peak_server_rss_kib": 9068
+            },
+            "ferron-cache": {
+              "p99_us": 1530.612,
+              "requests_per_second": 114042.31106591319,
+              "server_cpu_us_per_request": 11.5,
+              "peak_server_rss_kib": 27236
+            },
+            "rust-snapshot": {
+              "p99_us": 1739.631,
+              "requests_per_second": 126310.62536348513,
+              "server_cpu_us_per_request": 6.833333333333333,
+              "peak_server_rss_kib": 8560
+            },
+            "x64-snapshot": {
+              "p99_us": 1697.501,
+              "requests_per_second": 126408.68788371884,
+              "server_cpu_us_per_request": 6.833333333333333,
+              "peak_server_rss_kib": 8608
+            },
+            "c-snapshot": {
+              "p99_us": 1672.521,
+              "requests_per_second": 126123.54400221852,
+              "server_cpu_us_per_request": 6.666666666666667,
+              "peak_server_rss_kib": 8540
+            },
+            "reused-snapshot": {
+              "p99_us": 1695.321,
+              "requests_per_second": 126758.27967812042,
+              "server_cpu_us_per_request": 6.666666666666667,
+              "peak_server_rss_kib": 8680
+            }
+          },
+          "paired_reused": {
+            "sws": {
+              "p99_us": 1.22763603111984,
+              "requests_per_second": 1.1620598549719887,
+              "server_cpu_us_per_request": 0.4819277108433735,
+              "peak_server_rss_kib": 1.2076923076923076
+            },
+            "sws-cache": {
+              "p99_us": 0.9970554510961582,
+              "requests_per_second": 1.0138997557912988,
+              "server_cpu_us_per_request": 0.9302325581395348,
+              "peak_server_rss_kib": 0.9623059866962306
+            },
+            "ferron-cache": {
+              "p99_us": 1.1211087327012552,
+              "requests_per_second": 1.1132325522335325,
+              "server_cpu_us_per_request": 0.5735294117647058,
+              "peak_server_rss_kib": 0.32219290530636174
+            },
+            "rust-snapshot": {
+              "p99_us": 0.9745290811672129,
+              "requests_per_second": 1.0011171529373404,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0106976744186047
+            },
+            "x64-snapshot": {
+              "p99_us": 1.0058782731722913,
+              "requests_per_second": 1.008947693726163,
+              "server_cpu_us_per_request": 0.9756097560975611,
+              "peak_server_rss_kib": 1.012218045112782
+            },
+            "c-snapshot": {
+              "p99_us": 1.024628533890375,
+              "requests_per_second": 0.9904326910239735,
+              "server_cpu_us_per_request": 1.0000000000000002,
+              "peak_server_rss_kib": 1.0155148095909732
+            }
+          },
+          "samples": {
+            "sws": [
+              [686734544, 239.369, 1303.163, 60000, 104544.69010200843, 0.57391724, 13.666666666666666, 7112, 0.860724999999988],
+              [686734544, 244.429, 1915.09, 60000, 95049.65702994629, 0.63124899, 14.166666666666666, 7156, 0.8783160000000052],
+              [686734544, 232.459, 1282.814, 60000, 109647.88866713029, 0.547206159, 13.833333333333334, 7100, 0.8536999999999892],
+              [686734544, 227.509, 1355.052, 60000, 109928.48741493972, 0.545809384, 14.0, 7192, 0.8636059999999901],
+              [686734544, 245.419, 1393.302, 60000, 101662.98962929065, 0.59018528, 14.0, 7280, 0.8892629999999997],
+              [686734544, 224.989, 1422.853, 60000, 110382.16406138575, 0.543566078, 13.666666666666666, 7068, 0.8387049999999903],
+              [686734544, 226.619, 1569.092, 60000, 108728.8178118781, 0.551831623, 14.166666666666666, 7164, 0.8641530000000017],
+              [686734544, 230.768, 1323.123, 60000, 110459.45697655974, 0.543185723, 14.0, 7212, 0.8461520000000036],
+              [686734544, 226.168, 1341.033, 60000, 112827.96218546024, 0.531783069, 13.666666666666666, 7016, 0.84172599999998],
+              [686734544, 233.289, 1360.963, 60000, 109559.77212772555, 0.547646265, 14.333333333333334, 7316, 0.8480109999999854],
+              [686734544, 226.448, 1353.863, 60000, 109160.28541412092, 0.54965045, 14.0, 7292, 0.8501899999999978]
+            ],
+            "sws-cache": [
+              [686734544, 166.709, 1712.631, 60000, 123145.65780467686, 0.487227898, 7.166666666666667, 9080, 0.8076690000000113],
+              [686734544, 162.169, 1704.651, 60000, 125165.43115035142, 0.479365584, 7.166666666666667, 9200, 0.8102059999999938],
+              [686734544, 159.979, 1602.962, 60000, 126343.04126870785, 0.474897544, 7.166666666666667, 9068, 0.7943600000000117],
+              [686734544, 161.159, 1710.421, 60000, 125295.84358624871, 0.478866643, 7.333333333333333, 9020, 0.8011909999999887],
+              [686734544, 166.309, 1832.031, 60000, 123106.14910803491, 0.487384265, 7.166666666666667, 8840, 0.8186929999999961],
+              [686734544, 175.599, 1789.1, 60000, 120146.13638890482, 0.499391839, 7.333333333333333, 8936, 0.8142030000000062],
+              [686734544, 165.91, 1929.87, 60000, 119231.75024820972, 0.503221666, 7.5, 9200, 0.8195389999999918],
+              [686734544, 159.179, 1788.94, 60000, 123498.1742091674, 0.485837142, 7.333333333333333, 9092, 0.8048430000000053],
+              [686734544, 161.799, 1590.181, 60000, 127536.56355305745, 0.470453322, 7.0, 9076, 0.7961320000000143],
+              [686734544, 170.63, 1713.271, 60000, 122476.60481493338, 0.489889478, 7.166666666666667, 8804, 0.8108860000000107],
+              [686734544, 163.979, 1601.142, 60000, 127150.0714169104, 0.471883337, 7.0, 8980, 0.7890689999999978]
+            ],
+            "ferron-cache": [
+              [699436020, 188.369, 1734.451, 60000, 114459.2724778639, 0.524203926, 11.666666666666668, 26592, 0.8683480000000046],
+              [699436020, 186.189, 1512.502, 60000, 117485.25812603823, 0.510702372, 11.666666666666666, 28100, 0.8612789999999961],
+              [699436020, 223.289, 1392.362, 60000, 116182.22625287625, 0.516430111, 11.5, 26360, 0.8647079999999931],
+              [699436020, 200.369, 1553.482, 60000, 116080.79746641124, 0.516881356, 11.5, 25988, 0.8662319999999966],
+              [699436020, 246.459, 1670.062, 60000, 109021.74450686583, 0.550348926, 11.666666666666666, 27288, 0.897981999999999],
+              [699436020, 201.698, 1592.742, 60000, 114042.31106591319, 0.52612052, 11.333333333333334, 27284, 0.8761609999999962],
+              [699436020, 196.429, 1407.073, 60000, 114777.27716137981, 0.522751554, 12.166666666666666, 26384, 0.882401999999999],
+              [699436020, 298.319, 1512.682, 60000, 100661.71521979364, 0.596055808, 11.666666666666666, 27676, 0.9236779999999953],
+              [699436020, 235.859, 1507.152, 60000, 112600.33921790525, 0.532858075, 11.333333333333334, 27236, 0.8840379999999897],
+              [699436020, 261.958, 1530.612, 60000, 110796.83690911504, 0.541531705, 11.333333333333334, 30676, 0.8832449999999881],
+              [699436020, 189.309, 1582.672, 60000, 113865.04951171175, 0.526939568, 11.5, 26024, 0.8739759999999848]
+            ],
+            "rust-snapshot": [
+              [686734544, 158.159, 1741.331, 60000, 126310.62536348513, 0.47501942, 6.666666666666666, 8476, 0.8055260000000075],
+              [686734544, 162.849, 1745.681, 60000, 124812.3402260331, 0.480721697, 6.833333333333333, 8380, 0.8035020000000088],
+              [686734544, 157.539, 1671.732, 60000, 127956.2320078343, 0.468910338, 6.666666666666666, 8552, 0.7870000000000061],
+              [686734544, 161.379, 1750.871, 60000, 124398.48099336964, 0.482321002, 6.833333333333333, 8684, 0.800777999999994],
+              [686734544, 160.639, 1739.631, 60000, 124426.15693307108, 0.48221372, 6.833333333333333, 8560, 0.8001540000000062],
+              [686734544, 161.579, 1637.631, 60000, 127499.22113913287, 0.47059111, 6.666666666666666, 8584, 0.7954320000000052],
+              [686734544, 179.049, 2117.859, 60000, 111567.57227149764, 0.537790675, 7.0, 8564, 0.8497950000000003],
+              [686734544, 163.199, 1685.542, 60000, 126985.33824956506, 0.472495493, 6.833333333333333, 8600, 0.7974879999999871],
+              [686734544, 162.609, 1721.831, 60000, 124683.52308655491, 0.481218356, 6.833333333333333, 8492, 0.8004650000000169],
+              [686734544, 161.689, 1674.121, 60000, 126678.42018607451, 0.473640261, 6.833333333333333, 8484, 0.7984710000000064],
+              [686734544, 157.7, 1760.901, 60000, 127159.13590102766, 0.471849699, 6.5, 8604, 0.7935010000000062]
+            ],
+            "x64-snapshot": [
+              [686734544, 156.379, 1834.681, 60000, 126902.51161453559, 0.472803881, 6.833333333333333, 8608, 0.8261460000000014],
+              [686734544, 164.489, 1650.581, 60000, 127732.63073857871, 0.469731185, 6.833333333333333, 8640, 0.7958469999999949],
+              [686734544, 161.989, 1588.902, 60000, 126881.00937801648, 0.472884006, 6.833333333333333, 8512, 0.7928889999999882],
+              [686734544, 159.449, 1804.221, 60000, 124085.36008949003, 0.483538106, 6.833333333333333, 8652, 0.8051540000000159],
+              [686734544, 160.169, 1671.501, 60000, 124375.17230107203, 0.482411392, 6.666666666666667, 8604, 0.8059450000000083],
+              [686734544, 163.539, 1633.202, 60000, 126408.68788371884, 0.47465092, 6.5, 8392, 0.794651999999985],
+              [686734544, 190.809, 2046.969, 60000, 108105.37255522133, 0.555014044, 7.166666666666667, 8784, 0.8561859999999939],
+              [686734544, 164.259, 1620.921, 60000, 128343.04789313988, 0.467497079, 6.666666666666666, 8788, 0.7967049999999887],
+              [686734544, 158.13, 1697.501, 60000, 124903.96732450595, 0.480369049, 6.666666666666666, 8668, 0.8009609999999867],
+              [686734544, 161.239, 1733.851, 60000, 127014.18620175545, 0.472388178, 6.833333333333333, 8384, 0.7906270000000006],
+              [686734544, 158.869, 1780.801, 60000, 125634.14383751363, 0.477577179, 6.833333333333333, 8572, 0.7941299999999671]
+            ],
+            "c-snapshot": [
+              [686734544, 136.059, 1329.683, 60000, 148124.6559434554, 0.405064232, 6.5, 8480, 0.8093489999999974],
+              [686734544, 161.829, 1692.752, 60000, 126123.54400221852, 0.475724025, 7.0, 8772, 0.8000280000000117],
+              [686734544, 158.599, 1654.721, 60000, 128798.74925595376, 0.465843033, 6.5, 8672, 0.7868439999999879],
+              [686734544, 160.69, 1671.321, 60000, 126139.42584293427, 0.475664128, 6.666666666666666, 8580, 0.7970279999999974],
+              [686734544, 163.42, 1756.741, 60000, 125246.31801970191, 0.479055999, 6.833333333333333, 8492, 0.8009380000000021],
+              [686734544, 164.809, 1580.491, 60000, 128281.73487756433, 0.467720522, 6.833333333333333, 8508, 0.7973739999999907],
+              [686734544, 165.759, 1814.86, 60000, 123478.99982874491, 0.485912585, 6.666666666666667, 8744, 0.8195430000000101],
+              [686734544, 160.25, 1740.93, 60000, 126103.44004152485, 0.475799867, 6.666666666666666, 8540, 0.7990690000000029],
+              [686734544, 163.719, 1588.371, 60000, 127336.59575917013, 0.471192116, 6.666666666666667, 8500, 0.7893409999999932],
+              [686734544, 162.089, 1672.521, 60000, 125174.62616613542, 0.479330371, 6.833333333333333, 8652, 0.8096120000000013],
+              [686734544, 157.499, 1981.05, 60000, 122388.40682180577, 0.490242512, 6.666666666666666, 8516, 0.8080790000000064]
+            ],
+            "reused-snapshot": [
+              [686734544, 137.429, 1482.583, 60000, 144268.73861261297, 0.415890515, 6.666666666666667, 8832, 0.8211260000000067],
+              [686734544, 162.94, 1734.442, 60000, 124478.62077820954, 0.482010482, 6.5, 8568, 0.8191310000000058],
+              [686734544, 162.289, 1598.242, 60000, 128099.17868827286, 0.468387078, 6.666666666666667, 8616, 0.7916519999999991],
+              [686734544, 159.029, 1867.3, 60000, 122751.28092496036, 0.48879327, 6.833333333333333, 8680, 0.800508999999991],
+              [686734544, 163.029, 1695.321, 60000, 127235.25922637098, 0.471567397, 6.833333333333333, 8792, 0.7947980000000001],
+              [686734544, 157.159, 1736.281, 60000, 126071.27225055522, 0.47592127, 7.0, 8640, 0.803732999999994],
+              [686734544, 158.55, 1682.621, 60000, 127094.56368700007, 0.472089429, 6.833333333333333, 8712, 0.7940490000000011],
+              [686734544, 159.939, 1695.881, 60000, 124417.06896597594, 0.482248943, 6.666666666666667, 8692, 0.7967419999999947],
+              [686734544, 160.02, 1661.782, 60000, 126118.32720358676, 0.475743703, 6.5, 8636, 0.798285000000007],
+              [686734544, 158.999, 1727.061, 60000, 127315.01290950889, 0.471271994, 6.666666666666666, 8564, 0.7925560000000189],
+              [686734544, 163.579, 1662.051, 60000, 126758.27967812042, 0.473341861, 6.5, 8680, 0.7966109999999986]
+            ]
+          },
+          "snapshot_ratios": {
+            "x64-snapshot": {
+              "rust-snapshot": {
+                "requests_per_second": 0.9995902418490151,
+                "p99_us": 0.9858696933671192,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0051401869158878
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0103083656034393,
+                "p99_us": 1.0120121101682105,
+                "server_cpu_us_per_request": 0.9534883720930232,
+                "peak_server_rss_kib": 0.9545657015590201
+              }
+            },
+            "c-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 1.0148173913138667,
+                "p99_us": 0.9677253640394758,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 0.9934671021931871
+              },
+              "rust-snapshot": {
+                "requests_per_second": 1.006591548809725,
+                "p99_us": 0.9696800274506052,
+                "server_cpu_us_per_request": 0.9756097560975611,
+                "peak_server_rss_kib": 1.0004719207173194
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0194368281987378,
+                "p99_us": 0.9762150879808273,
+                "server_cpu_us_per_request": 0.9318181818181818,
+                "peak_server_rss_kib": 0.9512195121951219
+              }
+            },
+            "reused-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 1.008947693726163,
+                "p99_us": 1.0058782731722913,
+                "server_cpu_us_per_request": 0.9756097560975611,
+                "peak_server_rss_kib": 1.012218045112782
+              },
+              "rust-snapshot": {
+                "requests_per_second": 1.0011171529373404,
+                "p99_us": 0.9745290811672129,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0106976744186047
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0138997557912988,
+                "p99_us": 0.9970554510961582,
+                "server_cpu_us_per_request": 0.9302325581395348,
+                "peak_server_rss_kib": 0.9623059866962306
+              }
+            }
+          }
+        }
+      },
+      "sample_fields": [
+        "body_bytes",
+        "p50_us",
+        "p99_us",
+        "requests",
+        "requests_per_second",
+        "seconds",
+        "server_cpu_us_per_request",
+        "peak_server_rss_kib",
+        "client_cpu_seconds"
+      ]
+    },
+    "catalog_tree": {
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,2,6",
+      "manifest_sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+      "driver_sha256": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+      "adapter_sha256": "dae101773a747a5733c1e3ad7b6aa7d4a418b07727684f9ff6698cb25b4ae0c6",
+      "variant_hashes": {
+        "sws": {
+          "server_sha256": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464"
+        },
+        "sws-cache": {
+          "server_sha256": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464"
+        },
+        "ferron-cache": {
+          "server_sha256": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10"
+        },
+        "rust-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0"
+        },
+        "x64-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0",
+          "module_sha256": "511b80d0e91709afabef4c453500fef4b3f48a0c5c01188594bf0156bbacc7ba"
+        },
+        "tree-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0",
+          "module_sha256": "bc655c13284b5f49b9f4e085ea4d7140bcefe9cfc6ef30e80c115b8597bd311d"
+        },
+        "tree-native-snapshot": {
+          "server_sha256": "06c6e4877bd763b48feee238bbc9de5d3a4763de128463bd3c695ce71e5b90f0",
+          "module_sha256": "bad2c87f43996a2bc4012135b1bd438722a87cb2ee2b53792086fa71b6c0891a"
+        }
+      },
+      "response_cases": {
+        "small": 128,
+        "mixed": 152,
+        "controls": 3
+      },
+      "workloads": {
+        "small-1": {
+          "clients": 1,
+          "requests": 12000,
+          "rounds": 11,
+          "request_plan_sha256": {
+            "sws": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "sws-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "ferron-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "rust-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "x64-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "tree-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "tree-native-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4"
+          },
+          "medians": {
+            "sws": {
+              "p99_us": 46.18,
+              "requests_per_second": 33485.26846029874,
+              "server_cpu_us_per_request": 14.166666666666666,
+              "peak_server_rss_kib": 6192
+            },
+            "sws-cache": {
+              "p99_us": 35.69,
+              "requests_per_second": 47106.39729606139,
+              "server_cpu_us_per_request": 6.666666666666667,
+              "peak_server_rss_kib": 6640
+            },
+            "ferron-cache": {
+              "p99_us": 46.99,
+              "requests_per_second": 39242.11057805428,
+              "server_cpu_us_per_request": 10.0,
+              "peak_server_rss_kib": 22816
+            },
+            "rust-snapshot": {
+              "p99_us": 36.2,
+              "requests_per_second": 48333.23834509408,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 7968
+            },
+            "x64-snapshot": {
+              "p99_us": 36.15,
+              "requests_per_second": 47487.6312528448,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 8144
+            },
+            "tree-snapshot": {
+              "p99_us": 35.59,
+              "requests_per_second": 48267.38218341276,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 8148
+            },
+            "tree-native-snapshot": {
+              "p99_us": 34.8,
+              "requests_per_second": 48229.68577592061,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 8212
+            }
+          },
+          "paired_reused": {
+            "sws": {
+              "p99_us": 0.7549295774647887,
+              "requests_per_second": 1.437727073757454,
+              "server_cpu_us_per_request": 0.43749999999999994,
+              "peak_server_rss_kib": 1.3311772315653299
+            },
+            "sws-cache": {
+              "p99_us": 1.0147632311977717,
+              "requests_per_second": 1.0121729914173634,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.2385265700483092
+            },
+            "ferron-cache": {
+              "p99_us": 0.7777524504217005,
+              "requests_per_second": 1.2363810807057212,
+              "server_cpu_us_per_request": 0.5833333333333333,
+              "peak_server_rss_kib": 0.36056338028169016
+            },
+            "rust-snapshot": {
+              "p99_us": 1.0135062128579146,
+              "requests_per_second": 0.994837646310356,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.033132530120482
+            },
+            "x64-snapshot": {
+              "p99_us": 1.0378976486860305,
+              "requests_per_second": 0.9913754269113011,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0216748768472907
+            },
+            "tree-snapshot": {
+              "p99_us": 1.0236021354313007,
+              "requests_per_second": 0.9997070756952626,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0103092783505154
+            }
+          },
+          "samples": {
+            "sws": [
+              [12288000, 28.12, 46.149, 12000, 33485.26846029874, 0.358366546, 14.166666666666666, 6216, 0.24987900000000002],
+              [12288000, 28.17, 43.939, 12000, 33670.08232349157, 0.356399485, 14.166666666666666, 6332, 0.250135],
+              [12288000, 28.11, 43.95, 12000, 33282.442537218114, 0.360550461, 13.333333333333334, 6192, 0.2521749999999998],
+              [12288000, 28.059, 45.55, 12000, 33798.882901854915, 0.35504132, 13.333333333333334, 6448, 0.23996399999999962],
+              [12288000, 27.94, 46.18, 12000, 34286.49836895127, 0.349991996, 14.166666666666666, 6196, 0.23761599999999916],
+              [12288000, 28.13, 46.2, 12000, 33690.585305190885, 0.356182592, 14.166666666666666, 6188, 0.24431000000000047],
+              [12288000, 28.43, 49.7, 12000, 33111.35773431429, 0.362413408, 14.166666666666666, 6128, 0.24685999999999986],
+              [12288000, 28.409, 47.07, 12000, 33281.339006781, 0.360562416, 13.333333333333334, 6364, 0.2480569999999993],
+              [12288000, 28, 43.51, 12000, 34048.05603347598, 0.352443029, 14.166666666666666, 6084, 0.2391570000000005],
+              [12288000, 28.339, 54.24, 12000, 32793.50980368124, 0.365926065, 14.166666666666666, 6144, 0.24605299999999986],
+              [12288000, 28.27, 47.779, 12000, 33357.017927962785, 0.359744388, 13.333333333333334, 6184, 0.24427299999999974]
+            ],
+            "sws-cache": [
+              [12288000, 20.14, 31.73, 12000, 47106.39729606139, 0.25474247, 6.666666666666667, 6632, 0.2243839999999998],
+              [12288000, 20.16, 28.739, 12000, 47413.37573290262, 0.253093137, 6.666666666666667, 6524, 0.22510600000000025],
+              [12288000, 19.78, 44.34, 12000, 44102.29167856203, 0.272094704, 5.833333333333333, 6656, 0.21880200000000016],
+              [12288000, 19.74, 32.75, 12000, 45369.62605995025, 0.264494135, 6.666666666666667, 6544, 0.22647700000000004],
+              [12288000, 19.31, 35.69, 12000, 48980.52566545054, 0.244995329, 5.833333333333333, 6812, 0.21804500000000004],
+              [12288000, 19.08, 35.9, 12000, 48790.62435459152, 0.245948892, 5.833333333333333, 6824, 0.2185220000000001],
+              [12288000, 20.61, 64.25, 12000, 37531.45522991399, 0.319731807, 6.666666666666667, 6640, 0.2399439999999995],
+              [12288000, 18.85, 29.87, 12000, 48782.20509713879, 0.24599134, 6.666666666666667, 6584, 0.21532700000000204],
+              [12288000, 20.02, 40.94, 12000, 45879.08741616653, 0.261557077, 6.666666666666667, 6624, 0.22427700000000073],
+              [12288000, 18.34, 33.09, 12000, 50025.51468000396, 0.239877592, 6.666666666666667, 6644, 0.2162740000000003],
+              [12288000, 19.82, 43.93, 12000, 42101.15969819615, 0.285027778, 7.5, 6680, 0.22287299999999988]
+            ],
+            "ferron-cache": [
+              [12288000, 23.86, 39.78, 12000, 39539.73911660361, 0.303492139, 10.0, 22776, 0.24825600000000025],
+              [12288000, 23.84, 36.74, 12000, 39935.12366109053, 0.300487363, 10.833333333333334, 22816, 0.2463359999999999],
+              [12288000, 23.74, 35.45, 12000, 39670.88872034051, 0.302488812, 9.166666666666668, 22808, 0.24560799999999983],
+              [12288000, 23.77, 67.629, 12000, 37142.19737362446, 0.323082662, 10.0, 22600, 0.2570969999999999],
+              [12288000, 23.3, 43.87, 12000, 39810.32556167659, 0.301429336, 10.0, 23048, 0.247363],
+              [12288000, 23.36, 48.09, 12000, 38488.89394946569, 0.31177825, 10.0, 23256, 0.2507099999999989],
+              [12288000, 23.83, 46.99, 12000, 38904.929211087205, 0.308444206, 10.833333333333334, 23044, 0.25412500000000016],
+              [12288000, 23.56, 46.99, 12000, 39242.11057805428, 0.30579395, 10.0, 23088, 0.2489669999999986],
+              [12288000, 24.129, 47.029, 12000, 37891.205381763684, 0.31669618, 11.666666666666666, 22888, 0.25270800000000015],
+              [12288000, 23.45, 49.18, 12000, 39239.69712211941, 0.305812758, 10.000000000000002, 22720, 0.25379600000000124],
+              [12288000, 23.539, 47.219, 12000, 39419.65283348267, 0.304416684, 10.833333333333334, 22712, 0.24885999999999875]
+            ],
+            "rust-snapshot": [
+              [12288000, 19.979, 30.36, 12000, 47322.3654944082, 0.253579885, 5.833333333333333, 8136, 0.22866300000000028],
+              [12288000, 20.27, 31.16, 12000, 46612.47833990964, 0.257441793, 5.833333333333333, 7936, 0.23343700000000034],
+              [12288000, 20.16, 31.08, 12000, 47064.42954895341, 0.254969626, 6.666666666666667, 7908, 0.22924399999999956],
+              [12288000, 18.79, 35.8, 12000, 49286.87295848895, 0.243472537, 5.833333333333333, 7968, 0.20576299999999925],
+              [12288000, 18.23, 36.2, 12000, 49084.412099634814, 0.2444768, 5.833333333333333, 7876, 0.21422899999999956],
+              [12288000, 17.98, 40.52, 12000, 48333.23834509408, 0.24827635, 5.833333333333333, 8036, 0.21992199999999862],
+              [12288000, 17.98, 37.02, 12000, 49417.296361761095, 0.242829958, 5.833333333333333, 7948, 0.21002900000000047],
+              [12288000, 18.72, 39.69, 12000, 47986.74049581315, 0.250069079, 6.666666666666667, 8004, 0.22110499999999966],
+              [12288000, 18.98, 34.17, 12000, 48278.35037398844, 0.248558617, 6.666666666666667, 8084, 0.2202649999999995],
+              [12288000, 18.31, 41.68, 12000, 48916.816187709344, 0.245314412, 5.833333333333333, 7884, 0.2136459999999989],
+              [12288000, 18.5, 41, 12000, 48496.53840397835, 0.247440341, 6.666666666666667, 7968, 0.2171709999999969]
+            ],
+            "x64-snapshot": [
+              [12288000, 19.96, 31.86, 12000, 47487.6312528448, 0.25269738, 6.666666666666667, 8120, 0.2267140000000003],
+              [12288000, 20.28, 30.83, 12000, 46792.108693358095, 0.256453499, 5.833333333333333, 8144, 0.22927000000000008],
+              [12288000, 20.029, 30.99, 12000, 47069.48762944633, 0.254942227, 5.833333333333333, 7988, 0.22959400000000096],
+              [12288000, 18.52, 38.86, 12000, 49156.66739489539, 0.244117444, 5.833333333333333, 10196, 0.21514099999999914],
+              [12288000, 18.97, 32.25, 12000, 49050.86775277006, 0.24464399, 5.833333333333333, 7940, 0.20842000000000027],
+              [12288000, 18.2, 33.78, 12000, 49914.865621153775, 0.240409342, 5.833333333333333, 7932, 0.21485299999999885],
+              [12288000, 17.76, 36.15, 12000, 51036.34855953032, 0.235126539, 5.833333333333333, 8252, 0.21225899999999953],
+              [12288000, 18.95, 47.02, 12000, 44650.03154580542, 0.268756809, 6.666666666666667, 10056, 0.23141799999999968],
+              [12288000, 18.85, 38.86, 12000, 47326.550755004406, 0.25355746, 5.833333333333333, 7948, 0.22061000000000064],
+              [12288000, 19.27, 84.889, 12000, 36764.19936089299, 0.326404497, 6.666666666666667, 10212, 0.23486600000000024],
+              [12288000, 18.29, 38.569, 12000, 48853.59323531786, 0.245631881, 5.833333333333333, 8176, 0.21652499999999897]
+            ],
+            "tree-snapshot": [
+              [12288000, 20.94, 38.64, 12000, 42640.07048176237, 0.281425426, 6.666666666666667, 10204, 0.24375199999999997],
+              [12288000, 20, 28.98, 12000, 47554.27171879181, 0.252343261, 5.833333333333333, 8012, 0.2262170000000001],
+              [12288000, 19.98, 28.4, 12000, 47865.08956461711, 0.250704639, 5.833333333333333, 8016, 0.22271699999999983],
+              [12288000, 17.95, 34.85, 12000, 49778.16774363115, 0.24106954, 5.833333333333333, 10056, 0.21224699999999874],
+              [12288000, 18.54, 35.13, 12000, 48541.20217286925, 0.247212666, 5.833333333333333, 8056, 0.20873399999999886],
+              [12288000, 18.8, 35.59, 12000, 48267.38218341276, 0.248615099, 5.833333333333333, 10036, 0.2128520000000016],
+              [12288000, 17.99, 36.72, 12000, 49397.52961637121, 0.242927128, 5.833333333333333, 8084, 0.21423099999999984],
+              [12288000, 20.31, 42.86, 12000, 43827.83837792118, 0.273798582, 6.666666666666667, 10020, 0.22869900000000065],
+              [12288000, 18.09, 32.72, 12000, 50766.53641341299, 0.236376181, 5.833333333333333, 8012, 0.21077499999999993],
+              [12288000, 21.34, 77.52, 12000, 35082.68216366969, 0.342049104, 6.666666666666667, 10080, 0.2521170000000019],
+              [12288000, 18.21, 37.86, 12000, 49762.68486604165, 0.241144545, 5.833333333333333, 8148, 0.2153469999999995]
+            ],
+            "tree-native-snapshot": [
+              [12288000, 19.9, 32.96, 12000, 47078.07070629546, 0.254895747, 5.833333333333333, 8296, 0.22831700000000077],
+              [12288000, 20.26, 33.619, 12000, 45942.32345582568, 0.261197064, 5.833333333333333, 8404, 0.23518400000000073],
+              [12288000, 19.96, 29.71, 12000, 47851.06871653521, 0.250778098, 5.833333333333333, 8220, 0.22488599999999925],
+              [12288000, 18.87, 42.14, 12000, 45921.91012858701, 0.261313172, 6.666666666666667, 8156, 0.22283700000000017],
+              [12288000, 17.89, 34.12, 12000, 48797.18933719766, 0.245915803, 6.666666666666667, 8456, 0.21324499999999968],
+              [12288000, 18.93, 36.43, 12000, 49218.61672521439, 0.243810184, 5.833333333333333, 8192, 0.21012999999999948],
+              [12288000, 18.63, 37.52, 12000, 48229.68577592061, 0.248809417, 5.833333333333333, 8212, 0.21189999999999998],
+              [12288000, 17.71, 31.04, 12000, 51678.93111777717, 0.232202945, 5.833333333333333, 8156, 0.2102239999999984],
+              [12288000, 17.94, 36.1, 12000, 50139.68582205452, 0.239331376, 6.666666666666667, 8204, 0.213063],
+              [12288000, 17.98, 34.8, 12000, 50230.96049126918, 0.238896487, 6.666666666666667, 8192, 0.21624999999999872],
+              [12288000, 18.22, 43.559, 12000, 47003.192210048146, 0.255301809, 5.833333333333333, 8232, 0.21939600000000148]
+            ]
+          },
+          "snapshot_ratios": {
+            "x64-snapshot": {
+              "rust-snapshot": {
+                "requests_per_second": 1.00010747140763,
+                "p99_us": 0.997104247104247,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0261044176706828
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0230421578209719,
+                "p99_us": 0.9491939423546654,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.224366706875754
+              }
+            },
+            "tree-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 0.9896094482472836,
+                "p99_us": 0.939993512812196,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 0.9965753424657534
+              },
+              "rust-snapshot": {
+                "requests_per_second": 0.9996000035039315,
+                "p99_us": 0.9704419889502762,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0228542407313357
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0029716505882835,
+                "p99_us": 0.991364902506964,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.2280809319435928
+              }
+            },
+            "tree-native-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 0.9913754269113011,
+                "p99_us": 1.0378976486860305,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0216748768472907
+              },
+              "rust-snapshot": {
+                "requests_per_second": 0.994837646310356,
+                "p99_us": 1.0135062128579146,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.033132530120482
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0121729914173634,
+                "p99_us": 1.0147632311977717,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.2385265700483092
+              }
+            }
+          }
+        },
+        "small-32": {
+          "clients": 32,
+          "requests": 60000,
+          "rounds": 11,
+          "request_plan_sha256": {
+            "sws": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "sws-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "ferron-cache": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "rust-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "x64-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "tree-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "tree-native-snapshot": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4"
+          },
+          "medians": {
+            "sws": {
+              "p99_us": 2506.047,
+              "requests_per_second": 51109.572898475686,
+              "server_cpu_us_per_request": 12.5,
+              "peak_server_rss_kib": 6900
+            },
+            "sws-cache": {
+              "p99_us": 2358.537,
+              "requests_per_second": 49147.701207690734,
+              "server_cpu_us_per_request": 5.333333333333333,
+              "peak_server_rss_kib": 7168
+            },
+            "ferron-cache": {
+              "p99_us": 2460.467,
+              "requests_per_second": 48362.19566467236,
+              "server_cpu_us_per_request": 9.833333333333334,
+              "peak_server_rss_kib": 23608
+            },
+            "rust-snapshot": {
+              "p99_us": 2354.977,
+              "requests_per_second": 45952.10144106526,
+              "server_cpu_us_per_request": 4.833333333333334,
+              "peak_server_rss_kib": 8656
+            },
+            "x64-snapshot": {
+              "p99_us": 2391.077,
+              "requests_per_second": 43194.16107205034,
+              "server_cpu_us_per_request": 5.0,
+              "peak_server_rss_kib": 8792
+            },
+            "tree-snapshot": {
+              "p99_us": 2304.887,
+              "requests_per_second": 46611.29148390474,
+              "server_cpu_us_per_request": 5.0,
+              "peak_server_rss_kib": 8624
+            },
+            "tree-native-snapshot": {
+              "p99_us": 2391.938,
+              "requests_per_second": 39051.789411145444,
+              "server_cpu_us_per_request": 5.0,
+              "peak_server_rss_kib": 8828
+            }
+          },
+          "paired_reused": {
+            "sws": {
+              "p99_us": 1.0026866601948008,
+              "requests_per_second": 0.89211701458571,
+              "server_cpu_us_per_request": 0.39726027397260283,
+              "peak_server_rss_kib": 1.270144927536232
+            },
+            "sws-cache": {
+              "p99_us": 0.9965876550309433,
+              "requests_per_second": 0.9007505428297996,
+              "server_cpu_us_per_request": 0.935483870967742,
+              "peak_server_rss_kib": 1.2267637178051511
+            },
+            "ferron-cache": {
+              "p99_us": 0.97214797028369,
+              "requests_per_second": 0.8832088429634304,
+              "server_cpu_us_per_request": 0.5081967213114754,
+              "peak_server_rss_kib": 0.3716068116675097
+            },
+            "rust-snapshot": {
+              "p99_us": 1.0029446294111126,
+              "requests_per_second": 0.994301542144863,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.018955154877485
+            },
+            "x64-snapshot": {
+              "p99_us": 1.0090239702193973,
+              "requests_per_second": 0.9405098122067812,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0009242144177448
+            },
+            "tree-snapshot": {
+              "p99_us": 1.0171673857001537,
+              "requests_per_second": 0.9028421132278713,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0175195942830797
+            }
+          },
+          "samples": {
+            "sws": [
+              [61440000, 411.767, 2506.047, 60000, 63173.47956775307, 0.949765636, 12.166666666666666, 6768, 0.8180260000000015],
+              [61440000, 1236.084, 5544.29, 60000, 22994.845232130654, 2.609280445, 12.5, 6896, 0.8291319999999978],
+              [61440000, 1440.752, 5583.14, 60000, 21855.294611857407, 2.7453301850000003, 12.833333333333334, 7200, 0.8483630000000026],
+              [61440000, 1310.953, 5202.902, 60000, 22617.53735363382, 2.652808706, 12.666666666666666, 6824, 0.8447800000000001],
+              [61440000, 434.058, 2334.167, 60000, 51109.572898475686, 1.173948374, 12.166666666666666, 7056, 0.7832000000000008],
+              [61440000, 433.738, 2528.136, 60000, 50307.375211792794, 1.192668068, 12.5, 6744, 0.7905220000000028],
+              [61440000, 438.857, 2552.006, 60000, 49274.025133676674, 1.217680103, 12.5, 7096, 0.8424879999999959],
+              [61440000, 428.618, 2196.288, 60000, 56477.306244093794, 1.062373615, 12.5, 7048, 0.8026830000000018],
+              [61440000, 432.047, 2396.496, 60000, 53906.954843963285, 1.113028925, 13.833333333333334, 7040, 0.798525000000005],
+              [61440000, 446.058, 2320.878, 60000, 52091.0353456089, 1.151829669, 12.333333333333334, 6900, 0.8729650000000007],
+              [61440000, 439.518, 2369.637, 60000, 52502.035654865686, 1.142812831, 12.833333333333334, 6884, 0.9211310000000097]
+            ],
+            "sws-cache": [
+              [61440000, 208.799, 3828.06, 60000, 71685.322566765, 0.836991421, 6.0, 7168, 0.7585929999999976],
+              [61440000, 974.555, 5797.198, 60000, 26026.98930860861, 2.305299291, 5.5, 7136, 0.8057149999999993],
+              [61440000, 741.386, 5308.841, 60000, 27718.707710217306, 2.1646030769999998, 5.333333333333333, 7116, 0.8170770000000012],
+              [61440000, 869.095, 5362.881, 60000, 26729.97405602083, 2.24467109, 5.666666666666667, 7136, 0.8371830000000031],
+              [61440000, 566.497, 2243.368, 60000, 49769.39062532312, 1.2055602699999999, 5.166666666666667, 7188, 0.8049229999999952],
+              [61440000, 579.837, 2200.918, 60000, 49147.701207690734, 1.220809896, 5.166666666666667, 7332, 0.7881280000000004],
+              [61440000, 447.107, 2275.957, 60000, 50273.24459439263, 1.193477773, 5.166666666666667, 7408, 0.8011790000000047],
+              [61440000, 304.608, 2358.537, 60000, 57911.51055554068, 1.03606346, 5.333333333333333, 7308, 0.846504000000003],
+              [61440000, 515.677, 2244.058, 60000, 49613.08421791196, 1.209358397, 5.666666666666667, 7164, 0.8032730000000115],
+              [61440000, 635.547, 2347.667, 60000, 42019.017899943356, 1.427924854, 5.166666666666667, 7144, 0.8976789999999966],
+              [61440000, 718.236, 2503.636, 60000, 36978.01612875676, 1.6225856950000002, 5.166666666666667, 7184, 1.0990149999999943]
+            ],
+            "ferron-cache": [
+              [61440000, 322.339, 4093.118, 60000, 55505.381363284476, 1.080976268, 9.833333333333334, 23168, 0.9246049999999997],
+              [61440000, 759.976, 5219.362, 60000, 28749.07146608342, 2.087023926, 10.166666666666666, 23336, 0.8707439999999984],
+              [61440000, 667.557, 4910.023, 60000, 29798.22738212036, 2.013542592, 10.166666666666666, 23012, 0.8797329999999981],
+              [61440000, 661.117, 5146.062, 60000, 29233.24302275085, 2.05245788, 10.0, 23220, 0.8661880000000011],
+              [61440000, 640.306, 2307.408, 60000, 48568.142948121975, 1.235377685, 10.0, 24020, 0.8376250000000027],
+              [61440000, 553.407, 2336.928, 60000, 50814.782645293344, 1.180758765, 9.833333333333334, 24128, 0.8318170000000009],
+              [61440000, 363.128, 2274.138, 60000, 57392.17684865166, 1.045438652, 9.666666666666666, 23888, 0.8500379999999979],
+              [61440000, 572.577, 2437.227, 60000, 48362.19566467236, 1.240638461, 9.666666666666668, 23580, 1.0118619999999865],
+              [61440000, 505.057, 2594.545, 60000, 46657.184397478275, 1.285975585, 9.666666666666666, 23608, 0.9801320000000047],
+              [61440000, 526.787, 2439.686, 60000, 46507.1488359192, 1.290124239, 9.166666666666666, 24176, 0.9879499999999979],
+              [61440000, 441.668, 2460.467, 60000, 50249.76116162896, 1.194035526, 9.500000000000002, 23724, 1.0074710000000096]
+            ],
+            "rust-snapshot": [
+              [61440000, 430.028, 2910.405, 60000, 48582.15144807507, 1.235021468, 4.833333333333333, 8736, 0.7706700000000026],
+              [61440000, 967.915, 5554.55, 60000, 25220.84415707228, 2.378984606, 5.166666666666667, 8648, 0.8219080000000005],
+              [61440000, 1075.934, 5134.803, 60000, 24903.699820903297, 2.409280566, 5.166666666666667, 8676, 0.8092399999999991],
+              [61440000, 597.937, 2273.207, 60000, 45952.10144106526, 1.305707424, 5.000000000000001, 8656, 0.771805999999998],
+              [61440000, 612.816, 2179.469, 60000, 46175.88469593454, 1.299379544, 4.833333333333334, 8660, 0.782316999999999],
+              [61440000, 615.466, 2273.488, 60000, 44246.00631730762, 1.356054591, 4.833333333333334, 8812, 0.7941109999999938],
+              [61440000, 542.487, 2336.457, 60000, 48619.97319292399, 1.234060738, 4.833333333333334, 8760, 0.9507300000000001],
+              [61440000, 478.607, 2354.977, 60000, 48051.03300322976, 1.248672427, 5.000000000000001, 8640, 0.8214880000000093],
+              [61440000, 822.446, 2550.466, 60000, 35356.62510293264, 1.696994547, 4.833333333333334, 8428, 1.143022000000002],
+              [61440000, 540.657, 2304.407, 60000, 51199.15499276227, 1.171894341, 5.0, 8656, 0.7825080000000071],
+              [61440000, 736.196, 2462.016, 60000, 38415.97069300915, 1.561850421, 4.833333333333334, 8652, 1.027021000000012]
+            ],
+            "x64-snapshot": [
+              [61440000, 617.927, 2279.057, 60000, 43194.16107205034, 1.389076637, 4.666666666666667, 8540, 0.7982150000000026],
+              [61440000, 994.485, 5674.799, 60000, 25431.848685586687, 2.3592465000000002, 5.0, 8824, 0.8259170000000005],
+              [61440000, 956.234, 5256.222, 60000, 26698.301721694937, 2.247333955, 5.0, 8456, 0.8016319999999943],
+              [61440000, 537.047, 2774.134, 60000, 43667.36511549744, 1.374023824, 5.166666666666667, 8792, 0.8117669999999961],
+              [61440000, 573.607, 2198.478, 60000, 49229.623912405, 1.218778354, 5.0, 8680, 0.7755149999999986],
+              [61440000, 587.037, 2270.188, 60000, 46266.001133119134, 1.296848626, 5.000000000000001, 10840, 0.7896789999999925],
+              [61440000, 592.217, 2391.077, 60000, 44708.382366785976, 1.342030215, 4.833333333333334, 10712, 0.9817330000000055],
+              [61440000, 391.008, 2178.778, 60000, 55044.095554315085, 1.090035169, 5.000000000000001, 8656, 0.8079809999999981],
+              [61440000, 695.976, 2278.118, 60000, 42603.30781497206, 1.408341349, 4.833333333333334, 8540, 0.9387650000000036],
+              [61440000, 752.896, 2426.377, 60000, 36571.04663874248, 1.6406421340000001, 5.166666666666667, 10856, 1.0051130000000015],
+              [61440000, 737.866, 2487.617, 60000, 38195.06160414008, 1.570883708, 5.166666666666667, 10800, 1.020651000000008]
+            ],
+            "tree-snapshot": [
+              [61440000, 569.907, 2259.458, 60000, 46701.54186292432, 1.284754156, 4.833333333333334, 8548, 0.7770630000000018],
+              [61440000, 857.876, 5187.753, 60000, 26716.038868272633, 2.245841919, 5.0, 8492, 0.7876749999999966],
+              [61440000, 931.275, 5582.09, 60000, 25656.495027344725, 2.338589115, 5.0, 8576, 0.8152280000000047],
+              [61440000, 817.766, 5063.012, 60000, 27628.78483563421, 2.171648169, 5.166666666666667, 8676, 0.8221580000000017],
+              [61440000, 525.247, 2316.387, 60000, 48077.97886625706, 1.247972594, 5.166666666666667, 8624, 0.798770999999995],
+              [61440000, 586.027, 2259.458, 60000, 49759.67272306903, 1.205795712, 4.666666666666667, 10628, 0.7910589999999971],
+              [61440000, 527.217, 2303.787, 60000, 47228.6769283273, 1.270414585, 4.833333333333334, 8760, 0.9073279999999997],
+              [61440000, 423.518, 2149.788, 60000, 52918.683695369895, 1.13381505, 4.833333333333334, 8624, 0.8097449999999995],
+              [61440000, 629.257, 2304.887, 60000, 46233.10627078468, 1.297771334, 5.333333333333333, 8536, 0.9016079999999889],
+              [61440000, 569.626, 2242.387, 60000, 46611.29148390474, 1.2872417409999999, 4.833333333333334, 8480, 0.7973469999999949],
+              [61440000, 603.516, 2375.437, 60000, 44336.177960984714, 1.353296625, 5.166666666666667, 10720, 0.8943599999999989]
+            ],
+            "tree-native-snapshot": [
+              [61440000, 606.977, 3734.69, 60000, 38979.867173413, 1.539256143, 4.833333333333334, 8976, 0.7968859999999971],
+              [61440000, 486.998, 5286.572, 60000, 30051.248211675884, 1.9965892790000002, 5.166666666666667, 8872, 0.8254829999999984],
+              [61440000, 1093.624, 5598.14, 60000, 24501.62330196502, 2.44881734, 5.0, 9016, 0.8456480000000042],
+              [61440000, 720.886, 5344.581, 60000, 28610.61585075421, 2.09712368, 5.166666666666667, 8828, 0.7925710000000024],
+              [61440000, 590.967, 2218.317, 60000, 48451.89986173879, 1.238341534, 4.833333333333334, 8652, 0.7756969999999939],
+              [61440000, 625.077, 2236.248, 60000, 44880.06538558774, 1.336896448, 5.000000000000001, 8956, 0.8008009999999999],
+              [61440000, 721.016, 2343.337, 60000, 39051.789411145444, 1.536421273, 4.833333333333334, 8920, 0.9391850000000019],
+              [61440000, 507.027, 2258.228, 60000, 47777.21621676505, 1.255828714, 4.833333333333334, 8664, 0.8273569999999992],
+              [61440000, 660.687, 2267.128, 60000, 40068.829032447065, 1.497423345, 5.000000000000001, 8592, 0.8172530000000009],
+              [61440000, 752.886, 2465.906, 60000, 37848.653182549046, 1.5852611639999998, 5.0, 8764, 1.0214210000000037],
+              [61440000, 440.067, 2391.938, 60000, 53517.31052908879, 1.121132572, 5.333333333333333, 8816, 0.8972180000000094]
+            ]
+          },
+          "snapshot_ratios": {
+            "x64-snapshot": {
+              "rust-snapshot": {
+                "requests_per_second": 1.0083662754188678,
+                "p99_us": 1.0103983889625414,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0157116451016637
+              },
+              "sws-cache": {
+                "requests_per_second": 0.9504862682095718,
+                "p99_us": 0.9900884204292424,
+                "server_cpu_us_per_request": 0.9375,
+                "peak_server_rss_kib": 1.2320627802690582
+              }
+            },
+            "tree-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 1.056371857538144,
+                "p99_us": 0.9914003906001475,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 0.9925925925925926
+              },
+              "rust-snapshot": {
+                "requests_per_second": 1.041192370927979,
+                "p99_us": 0.9730863514995398,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 0.9981481481481481
+              },
+              "sws-cache": {
+                "requests_per_second": 0.9660150197176525,
+                "p99_us": 0.955155479887054,
+                "server_cpu_us_per_request": 0.935483870967742,
+                "peak_server_rss_kib": 1.1925223214285714
+              }
+            },
+            "tree-native-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 0.9405098122067812,
+                "p99_us": 1.0090239702193973,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0009242144177448
+              },
+              "rust-snapshot": {
+                "requests_per_second": 0.994301542144863,
+                "p99_us": 1.0029446294111126,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.018955154877485
+              },
+              "sws-cache": {
+                "requests_per_second": 0.9007505428297996,
+                "p99_us": 0.9965876550309433,
+                "server_cpu_us_per_request": 0.935483870967742,
+                "peak_server_rss_kib": 1.2267637178051511
+              }
+            }
+          }
+        },
+        "mixed-32": {
+          "clients": 32,
+          "requests": 60000,
+          "rounds": 11,
+          "request_plan_sha256": {
+            "sws": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "sws-cache": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "ferron-cache": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+            "rust-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "x64-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "tree-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "tree-native-snapshot": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0"
+          },
+          "medians": {
+            "sws": {
+              "p99_us": 2438.067,
+              "requests_per_second": 52834.0743429669,
+              "server_cpu_us_per_request": 14.333333333333334,
+              "peak_server_rss_kib": 7392
+            },
+            "sws-cache": {
+              "p99_us": 1995.848,
+              "requests_per_second": 73233.63573873487,
+              "server_cpu_us_per_request": 6.0,
+              "peak_server_rss_kib": 9072
+            },
+            "ferron-cache": {
+              "p99_us": 2343.107,
+              "requests_per_second": 60820.29351646589,
+              "server_cpu_us_per_request": 12.333333333333334,
+              "peak_server_rss_kib": 25772
+            },
+            "rust-snapshot": {
+              "p99_us": 2105.539,
+              "requests_per_second": 66283.27045814611,
+              "server_cpu_us_per_request": 5.666666666666667,
+              "peak_server_rss_kib": 8624
+            },
+            "x64-snapshot": {
+              "p99_us": 2454.567,
+              "requests_per_second": 50099.559640151136,
+              "server_cpu_us_per_request": 5.833333333333333,
+              "peak_server_rss_kib": 8788
+            },
+            "tree-snapshot": {
+              "p99_us": 2271.927,
+              "requests_per_second": 57911.37774762028,
+              "server_cpu_us_per_request": 6.0,
+              "peak_server_rss_kib": 8840
+            },
+            "tree-native-snapshot": {
+              "p99_us": 2006.049,
+              "requests_per_second": 64945.84292261861,
+              "server_cpu_us_per_request": 5.666666666666667,
+              "peak_server_rss_kib": 8876
+            }
+          },
+          "paired_reused": {
+            "sws": {
+              "p99_us": 0.8951452267884267,
+              "requests_per_second": 1.112809770955723,
+              "server_cpu_us_per_request": 0.4,
+              "peak_server_rss_kib": 1.2107870115575123
+            },
+            "sws-cache": {
+              "p99_us": 1.0014433427802476,
+              "requests_per_second": 0.9651048389737539,
+              "server_cpu_us_per_request": 0.9487179487179488,
+              "peak_server_rss_kib": 0.9830205540661304
+            },
+            "ferron-cache": {
+              "p99_us": 0.8957095625866176,
+              "requests_per_second": 1.0059550025606723,
+              "server_cpu_us_per_request": 0.4729729729729729,
+              "peak_server_rss_kib": 0.3440943659785814
+            },
+            "rust-snapshot": {
+              "p99_us": 1.016109703230548,
+              "requests_per_second": 0.9663622254864336,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0356979405034326
+            },
+            "x64-snapshot": {
+              "p99_us": 1.0071576779122347,
+              "requests_per_second": 0.9778713127704882,
+              "server_cpu_us_per_request": 1.0,
+              "peak_server_rss_kib": 1.0013654984069185
+            },
+            "tree-snapshot": {
+              "p99_us": 1.017038144020622,
+              "requests_per_second": 0.9552805465821491,
+              "server_cpu_us_per_request": 0.9714285714285714,
+              "peak_server_rss_kib": 0.9958997722095672
+            }
+          },
+          "samples": {
+            "sws": [
+              [686734544, 502.448, 2667.385, 60000, 47710.0331893017, 1.257597113, 15.166666666666666, 7428, 0.948486999999993],
+              [686734544, 495.288, 2710.974, 60000, 45227.02300061185, 1.326640491, 14.0, 7352, 1.0170070000000067],
+              [686734544, 489.797, 2493.537, 60000, 49125.673825243204, 1.221357293, 14.333333333333334, 7532, 0.8898069999999905],
+              [686734544, 573.267, 2761.715, 60000, 40846.074587802315, 1.468929404, 14.166666666666666, 7196, 1.0885770000000008],
+              [686734544, 488.878, 2537.336, 60000, 48142.906015701315, 1.246289536, 14.333333333333334, 7392, 0.9425480000000022],
+              [686734544, 451.498, 2252.337, 60000, 58362.03510941558, 1.028065589, 14.166666666666666, 7756, 1.172850000000011],
+              [686734544, 478.357, 2438.067, 60000, 53062.07369233556, 1.130751134, 15.166666666666666, 7396, 1.1210829999999845],
+              [686734544, 458.798, 2128.728, 60000, 59101.62358395207, 1.015200537, 14.5, 7232, 1.0499690000000044],
+              [686734544, 466.357, 2279.037, 60000, 56343.644810376805, 1.064893835, 14.333333333333334, 7412, 1.064859999999996],
+              [686734544, 479.647, 2201.838, 60000, 53829.44342710535, 1.114631625, 16.166666666666668, 7268, 1.0843570000000113],
+              [686734544, 480.308, 2378.117, 60000, 52834.0743429669, 1.13563076, 14.833333333333334, 7268, 1.088552000000007]
+            ],
+            "sws-cache": [
+              [686734544, 267.238, 1992.308, 60000, 68402.09859006516, 0.87716607, 6.166666666666667, 9096, 0.8534789999999859],
+              [686734544, 632.007, 2451.947, 60000, 41098.31031324958, 1.459914034, 6.333333333333333, 9184, 1.0266259999999932],
+              [686734544, 514.598, 2520.076, 60000, 49900.66868534444, 1.202388697, 6.5, 9156, 0.9368369999999828],
+              [686734544, 542.737, 2219.938, 60000, 49161.689020389706, 1.220462543, 6.333333333333333, 8920, 0.8402990000000017],
+              [686734544, 484.128, 2269.768, 60000, 47886.829706615245, 1.252954108, 6.166666666666667, 9052, 0.8715020000000067],
+              [686734544, 246.798, 2002.289, 60000, 73292.94187809242, 0.818632715, 5.833333333333333, 9044, 0.8920150000000007],
+              [686734544, 247.688, 1893.749, 60000, 75551.98116894068, 0.794155217, 5.833333333333333, 9056, 0.9221530000000087],
+              [686734544, 264.419, 1995.848, 60000, 73233.63573873487, 0.819295661, 6.0, 9204, 0.9484309999999994],
+              [686734544, 239.278, 1969.579, 60000, 77511.1679673327, 0.774082001, 5.833333333333333, 9072, 0.8489160000000027],
+              [686734544, 243.438, 1882.86, 60000, 80691.58085751369, 0.743571998, 5.833333333333333, 8952, 0.8969419999999957],
+              [686734544, 245.578, 1854.12, 60000, 82703.75182661746, 0.725480993, 6.0, 9160, 0.8850930000000119]
+            ],
+            "ferron-cache": [
+              [699436020, 275.199, 2353.057, 60000, 56925.48176924681, 1.0540095250000001, 13.5, 28636, 0.9965480000000042],
+              [699436020, 491.387, 2436.637, 60000, 48556.600190382655, 1.235671356, 12.833333333333334, 25772, 0.9578779999999938],
+              [699436020, 561.797, 2575.456, 60000, 46822.08924674308, 1.281446449, 12.666666666666666, 25412, 1.001609000000002],
+              [699436020, 470.237, 2759.975, 60000, 41070.63978778932, 1.460897622, 12.333333333333334, 26340, 0.9388229999999993],
+              [699436020, 452.967, 2426.267, 60000, 52983.573645718265, 1.132426446, 12.5, 25208, 0.9500520000000137],
+              [699436020, 282.289, 2343.107, 60000, 60820.29351646589, 0.986512832, 12.166666666666666, 25256, 1.1118900000000025],
+              [699436020, 262.978, 2223.437, 60000, 62144.32002680889, 0.965494513, 12.0, 25392, 1.1150379999999984],
+              [699436020, 250.709, 2316.647, 60000, 70939.26506091407, 0.845793933, 11.666666666666666, 25820, 1.1025400000000047],
+              [699436020, 224.989, 2154.048, 60000, 74838.21325382362, 0.801729456, 11.5, 26240, 1.04139499999998],
+              [699436020, 237.289, 2040.569, 60000, 72260.47365856497, 0.830329459, 11.833333333333334, 27136, 1.0429329999999908],
+              [699436020, 258.429, 2243.798, 60000, 64059.24745843868, 0.93663292, 13.333333333333332, 24944, 1.0262329999999906]
+            ],
+            "rust-snapshot": [
+              [686734544, 255.999, 2105.539, 60000, 70783.37322912327, 0.847656692, 6.166666666666667, 8532, 0.9093560000000096],
+              [686734544, 485.757, 2416.556, 60000, 50205.757334846516, 1.195082062, 6.166666666666667, 8628, 0.9018959999999936],
+              [686734544, 603.417, 2429.897, 60000, 43575.17461558357, 1.376930799, 6.166666666666667, 8816, 1.0096249999999998],
+              [686734544, 481.508, 2348.757, 60000, 52060.845849812016, 1.152497602, 5.666666666666667, 8532, 0.913888],
+              [686734544, 525.117, 2478.966, 60000, 46446.770285045175, 1.291801338, 6.0, 8496, 0.9487450000000024],
+              [686734544, 465.727, 2282.307, 60000, 50282.679039316536, 1.193253843, 5.833333333333334, 8624, 0.8800050000000113],
+              [686734544, 273.768, 1961.699, 60000, 66283.27045814611, 0.905205787, 5.666666666666667, 8740, 0.9732500000000073],
+              [686734544, 233.649, 1883.419, 60000, 73845.71404380276, 0.812504839, 5.5, 8540, 0.8639379999999903],
+              [686734544, 281.928, 1907.119, 60000, 67714.23866740003, 0.886076565, 5.666666666666667, 8652, 0.974219000000005],
+              [686734544, 232.228, 1861.29, 60000, 81585.91143804985, 0.735421091, 5.5, 8524, 0.8625219999999985],
+              [686734544, 231.979, 1940.229, 60000, 75111.98859495559, 0.798807236, 5.333333333333333, 8812, 0.8748850000000203]
+            ],
+            "x64-snapshot": [
+              [686734544, 245.599, 2542.076, 60000, 66071.43592777505, 0.908108007, 5.833333333333333, 8500, 0.9346910000000008],
+              [686734544, 747.886, 2619.445, 60000, 35534.46638145906, 1.6885015060000002, 6.166666666666667, 8896, 1.1594519999999875],
+              [686734544, 623.967, 2461.596, 60000, 40990.46865301868, 1.463754916, 5.833333333333333, 8884, 0.9633029999999962],
+              [686734544, 486.868, 2454.567, 60000, 47166.460722177, 1.27209036, 6.0, 8596, 0.9110270000000043],
+              [686734544, 597.206, 3289.332, 60000, 41096.680424269034, 1.459971934, 6.666666666666667, 10724, 1.1379909999999995],
+              [686734544, 529.067, 2522.755, 60000, 43764.60005749049, 1.370971057, 5.833333333333333, 8752, 0.9851129999999841],
+              [686734544, 308.808, 2306.097, 60000, 50099.559640151136, 1.197615317, 6.0, 8748, 0.8824180000000013],
+              [686734544, 234.309, 1851.219, 60000, 86577.7358633795, 0.693018816, 5.666666666666667, 8700, 0.8321029999999752],
+              [686734544, 236.529, 1878.229, 60000, 79194.03272013126, 0.757632841, 5.666666666666667, 10676, 0.8637649999999866],
+              [686734544, 238.469, 1876.97, 60000, 79638.12224881811, 0.75340802, 5.5, 8788, 0.8972249999999917],
+              [686734544, 229.178, 1782.69, 60000, 88435.65849737407, 0.678459357, 5.333333333333333, 10756, 0.8222519999999918]
+            ],
+            "tree-snapshot": [
+              [686734544, 448.428, 2271.927, 60000, 53163.85933105805, 1.128586238, 6.333333333333333, 8680, 1.0016759999999962],
+              [686734544, 544.117, 2395.776, 60000, 46009.36178709618, 1.304082423, 6.0, 10760, 0.9249989999999855],
+              [686734544, 646.436, 2563.276, 60000, 38362.82751271351, 1.564014018, 6.0, 8596, 1.0014910000000015],
+              [686734544, 573.027, 2519.897, 60000, 43241.91961977069, 1.387542471, 6.166666666666667, 10600, 0.9491780000000034],
+              [686734544, 521.088, 2380.856, 60000, 48259.738739871864, 1.243272375, 6.0, 8840, 0.9480989999999849],
+              [686734544, 267.199, 1898.029, 60000, 77528.91550090162, 0.773904802, 5.833333333333334, 8780, 0.9390009999999904],
+              [686734544, 318.449, 2295.408, 60000, 57911.37774762028, 1.036065836, 6.166666666666667, 10712, 0.8801960000000122],
+              [686734544, 258.979, 2152.708, 60000, 67107.12832988758, 0.894092796, 5.833333333333334, 8528, 0.9554449999999974],
+              [686734544, 233.459, 1800.02, 60000, 85772.2046207731, 0.699527315, 5.833333333333334, 10880, 0.848825000000005],
+              [686734544, 228.149, 1866.67, 60000, 80929.45668179209, 0.741386418, 5.333333333333333, 10852, 0.8433750000000231],
+              [686734544, 235.108, 1763.96, 60000, 85823.73046487577, 0.699107341, 5.833333333333334, 8732, 0.8462280000000248]
+            ],
+            "tree-native-snapshot": [
+              [686734544, 493.247, 2929.344, 60000, 46270.754589843506, 1.296715399, 6.5, 8984, 1.0063570000000084],
+              [686734544, 583.266, 2455.486, 60000, 43972.24055905368, 1.36449722, 5.833333333333333, 8868, 1.1105559999999883],
+              [686734544, 680.116, 2519.006, 60000, 36647.26283478167, 1.637230051, 6.166666666666667, 9056, 0.9431880000000064],
+              [686734544, 608.756, 2472.136, 60000, 41280.988226567904, 1.4534535769999999, 5.833333333333333, 8900, 0.961695000000006],
+              [686734544, 457.977, 2272.537, 60000, 45865.609622142576, 1.308169683, 5.666666666666667, 8856, 0.8651249999999919],
+              [686734544, 288.009, 1944.359, 60000, 64945.84292261861, 0.923846659, 5.666666666666667, 8744, 0.9872439999999756],
+              [686734544, 231.348, 1895.409, 60000, 80658.04391937767, 0.743881169, 5.333333333333333, 9052, 0.8393010000000203],
+              [686734544, 250.869, 2006.049, 60000, 71361.70856600402, 0.840787044, 5.833333333333333, 8876, 0.8542039999999815],
+              [686734544, 246.908, 1830.689, 60000, 84064.35627496411, 0.713738886, 5.666666666666667, 8988, 0.8954910000000069],
+              [686734544, 230.629, 1958.859, 60000, 77875.83515002839, 0.770457227, 5.666666666666667, 8800, 0.8420059999999978],
+              [686734544, 233.049, 1879.59, 60000, 80521.95577137254, 0.745138384, 5.5, 8812, 0.8446699999999936]
+            ]
+          },
+          "snapshot_ratios": {
+            "x64-snapshot": {
+              "rust-snapshot": {
+                "requests_per_second": 0.9334315802371292,
+                "p99_us": 1.0450493601509223,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.018735362997658
+              },
+              "sws-cache": {
+                "requests_per_second": 0.9594149766216293,
+                "p99_us": 1.06831224329074,
+                "server_cpu_us_per_request": 0.9473684210526316,
+                "peak_server_rss_kib": 0.9686411149825784
+              }
+            },
+            "tree-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 1.0162150286384124,
+                "p99_us": 0.9894934060324566,
+                "server_cpu_us_per_request": 1.027777777777778,
+                "peak_server_rss_kib": 1.019108280254777
+              },
+              "rust-snapshot": {
+                "requests_per_second": 0.9164160492637818,
+                "p99_us": 1.002890468438556,
+                "server_cpu_us_per_request": 1.027027027027027,
+                "peak_server_rss_kib": 1.0404896421845575
+              },
+              "sws-cache": {
+                "requests_per_second": 1.0029479633655765,
+                "p99_us": 1.0171423401516462,
+                "server_cpu_us_per_request": 0.9729729729729729,
+                "peak_server_rss_kib": 0.9765797613787008
+              }
+            },
+            "tree-native-snapshot": {
+              "x64-snapshot": {
+                "requests_per_second": 0.9778713127704882,
+                "p99_us": 1.0071576779122347,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0013654984069185
+              },
+              "rust-snapshot": {
+                "requests_per_second": 0.9663622254864336,
+                "p99_us": 1.016109703230548,
+                "server_cpu_us_per_request": 1.0,
+                "peak_server_rss_kib": 1.0356979405034326
+              },
+              "sws-cache": {
+                "requests_per_second": 0.9651048389737539,
+                "p99_us": 1.0014433427802476,
+                "server_cpu_us_per_request": 0.9487179487179488,
+                "peak_server_rss_kib": 0.9830205540661304
+              }
+            }
+          }
+        }
+      },
+      "sample_fields": [
+        "body_bytes",
+        "p50_us",
+        "p99_us",
+        "requests",
+        "requests_per_second",
+        "seconds",
+        "server_cpu_us_per_request",
+        "peak_server_rss_kib",
+        "client_cpu_seconds"
+      ]
+    }
+  },
+  "sampling_note": "The eleven-round experiments used /proc clock ticks. Background rustc and rust-lld jobs overlapped the catalog sweep on server and client CPUs. The focused repeat uses the new process clock.",
+  "precise_cpu_repeat": {
+    "clock": "Linux per-process CPU clock with nanosecond samples",
+    "runner_sha256": "8437fb1bed683a0e396d1c841d59101462cacfa35e0709250b1449b2bad4ab47",
+    "cases": {
+      "small": {
+        "samples": {
+          "rust-snapshot": [
+            [61440000, 193.439, 1761.33, 60000, 97938.02490272118, 0.612632326, 4.576619216666667, 8628, 0.719693],
+            [61440000, 214.999, 1807.84, 60000, 85247.33333802858, 0.703834333, 4.628289083333334, 8588, 0.7901279999999997],
+            [61440000, 204.059, 1852.069, 60000, 79292.40682538254, 0.756692884, 4.440984483333334, 8516, 0.7712330000000005],
+            [61440000, 193.379, 1815.46, 60000, 90541.47058905195, 0.66267976, 4.494708266666667, 8640, 0.73515],
+            [61440000, 565.427, 2301.597, 60000, 46429.035619436836, 1.292294772, 4.762993483333333, 8468, 0.7736499999999982]
+          ],
+          "x64-snapshot": [
+            [61440000, 249.519, 1936.689, 60000, 67340.28311617092, 0.890997145, 4.664291833333333, 10644, 0.8556739999999997],
+            [61440000, 210.539, 1691.84, 60000, 84849.40806146844, 0.707135163, 4.666631183333333, 10764, 0.7550410000000003],
+            [61440000, 217.529, 1826.529, 60000, 85305.24923775424, 0.703356482, 4.8026720166666665, 8504, 0.781504],
+            [61440000, 190.879, 1804.56, 60000, 94965.98257567635, 0.631805183, 4.4692527, 8708, 0.7190980000000007],
+            [61440000, 225.619, 2147.698, 60000, 71391.96358442529, 0.840430729, 4.6665402, 8748, 0.7546810000000015]
+          ],
+          "tree-snapshot": [
+            [61440000, 272.118, 1930.899, 60000, 66638.79528671042, 0.900376421, 4.750087533333334, 8900, 0.8700010000000002],
+            [61440000, 192.249, 1801.44, 60000, 95149.05656332627, 0.630589542, 4.5761582333333335, 8536, 0.7178710000000006],
+            [61440000, 230.508, 1834.769, 60000, 80667.76810706132, 0.743791497, 4.671769983333333, 8548, 0.8197650000000003],
+            [61440000, 243.658, 1896.65, 60000, 72434.56683766858, 0.8283338, 4.628238083333334, 8552, 0.8490769999999994],
+            [61440000, 339.559, 2533.296, 60000, 56500.27871964162, 1.061941664, 4.8175337, 8832, 0.7725100000000005]
+          ],
+          "tree-native-snapshot": [
+            [61440000, 203.389, 1888.219, 60000, 80912.77900182629, 0.741539232, 4.584770366666667, 8816, 0.7667980000000001],
+            [61440000, 220.259, 1813.31, 60000, 85334.21006838547, 0.703117776, 4.58414335, 8792, 0.7943100000000003],
+            [61440000, 196.429, 1882.439, 60000, 82975.90069652197, 0.723101521, 4.44461085, 8768, 0.7558609999999994],
+            [61440000, 315.508, 2145.647, 60000, 55365.52543662257, 1.083706865, 4.751089833333333, 8676, 0.8306360000000002],
+            [61440000, 570.706, 2274.327, 60000, 47299.910542782854, 1.268501342, 4.86947195, 8928, 0.7987190000000002]
+          ]
+        },
+        "stats": {
+          "rust-snapshot": {
+            "x64-snapshot": {
+              "requests_per_second": 0.9534095065767514,
+              "p99_us": 1.013982805638454,
+              "server_cpu_us_per_request": 0.9917837732416188,
+              "peak_server_rss_kib": 0.9679926840420667
+            }
+          },
+          "x64-snapshot": {
+            "rust-snapshot": {
+              "requests_per_second": 1.0488672423568897,
+              "p99_us": 0.986210017013405,
+              "server_cpu_us_per_request": 1.0082842923831337,
+              "peak_server_rss_kib": 1.0330656589513463
+            }
+          },
+          "tree-snapshot": {
+            "rust-snapshot": {
+              "requests_per_second": 1.0173454349129243,
+              "p99_us": 1.0447214480076674,
+              "server_cpu_us_per_request": 1.0297082277078895,
+              "peak_server_rss_kib": 1.0037576326914044
+            },
+            "x64-snapshot": {
+              "requests_per_second": 0.9456366264429075,
+              "p99_us": 1.0510318304739106,
+              "server_cpu_us_per_request": 1.0183941535104777,
+              "peak_server_rss_kib": 0.9820854386770785
+            }
+          },
+          "tree-native-snapshot": {
+            "rust-snapshot": {
+              "requests_per_second": 1.0010191137593993,
+              "p99_us": 1.0163978771849214,
+              "server_cpu_us_per_request": 1.0017810417721265,
+              "peak_server_rss_kib": 1.0237540754541221
+            },
+            "x64-snapshot": {
+              "requests_per_second": 0.9726939600781174,
+              "p99_us": 1.0589603379991044,
+              "server_cpu_us_per_request": 0.982951009604852,
+              "peak_server_rss_kib": 0.99632521819017
+            }
+          }
+        },
+        "request_plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+        "requests": 60000,
+        "clients": 32
+      },
+      "mixed": {
+        "samples": {
+          "rust-snapshot": [
+            [686734544, 553.597, 2415.176, 60000, 46079.727196218584, 1.302091042, 5.926401833333333, 8404, 0.8578720000000004],
+            [686734544, 210.369, 3384.4, 60000, 83782.90156115236, 0.716136573, 6.1522441, 8652, 0.8353570000000001],
+            [686734544, 191.809, 4080.797, 60000, 78223.80695543016, 0.767029915, 6.26312065, 8600, 0.8303839999999987],
+            [686734544, 209.679, 3243.682, 60000, 82280.02265212906, 0.729217106, 5.9722568, 8624, 0.8320179999999979],
+            [686734544, 211.858, 1934.059, 60000, 91304.21807485358, 0.657143791, 5.745106, 8764, 0.849105999999999]
+          ],
+          "x64-snapshot": [
+            [686734544, 498.867, 2372.837, 60000, 47027.12249081468, 1.275859479, 6.00335645, 8852, 0.8742180000000008],
+            [686734544, 207.258, 2677.375, 60000, 80315.94601171747, 0.747049658, 5.94322965, 8568, 0.8465959999999999],
+            [686734544, 194.819, 2064.078, 60000, 107258.10367687, 0.559398292, 5.7702561333333335, 10596, 0.8177640000000004],
+            [686734544, 191.398, 2087.458, 60000, 107526.56376553726, 0.55800165, 5.785189683333333, 8704, 0.8317240000000048],
+            [686734544, 201.049, 3195.353, 60000, 85488.88340389048, 0.701845639, 6.10973535, 8700, 0.8225209999999983]
+          ],
+          "tree-snapshot": [
+            [686734544, 208.948, 3667.289, 60000, 79766.36527331086, 0.752196741, 6.181449983333334, 8768, 0.8200259999999968],
+            [686734544, 199.429, 2165.438, 60000, 106798.54245621197, 0.56180542, 5.830523116666667, 8652, 0.8318420000000017],
+            [686734544, 191.709, 1835.67, 60000, 116511.78105087465, 0.514969383, 5.6598639, 10832, 0.8125719999999994],
+            [686734544, 204.199, 2332.027, 60000, 95360.71246404086, 0.62918993, 5.874161833333333, 8680, 0.8328910000000036],
+            [686734544, 209.779, 3072.503, 60000, 81530.81087322668, 0.735918107, 6.419151566666667, 8692, 0.872282000000002]
+          ],
+          "tree-native-snapshot": [
+            [686734544, 196.659, 3814.269, 60000, 79732.92245682665, 0.752512239, 6.148454016666666, 8664, 0.8310529999999989],
+            [686734544, 199.939, 2304.456, 60000, 99794.26431102018, 0.601236959, 5.6557344333333335, 8760, 0.8308069999999983],
+            [686734544, 196.119, 3240.042, 60000, 87667.96391047156, 0.684400519, 6.009218766666667, 8844, 0.8276719999999997],
+            [686734544, 200.599, 2217.257, 60000, 99175.21855127208, 0.604989844, 5.75454465, 8928, 0.8565509999999996],
+            [686734544, 203.679, 3376.621, 60000, 85220.76786479833, 0.704053736, 6.0808234, 8724, 0.8199249999999978]
+          ]
+        },
+        "stats": {
+          "rust-snapshot": {
+            "x64-snapshot": {
+              "requests_per_second": 0.9798542788838261,
+              "p99_us": 1.2640739530323546,
+              "server_cpu_us_per_request": 1.0323355199926447,
+              "peak_server_rss_kib": 0.9908088235294118
+            }
+          },
+          "x64-snapshot": {
+            "rust-snapshot": {
+              "requests_per_second": 1.0205599154387754,
+              "p99_us": 0.7910929559153764,
+              "server_cpu_us_per_request": 0.9686773153045483,
+              "peak_server_rss_kib": 1.0092764378478665
+            }
+          },
+          "tree-snapshot": {
+            "rust-snapshot": {
+              "requests_per_second": 1.274705703266444,
+              "p99_us": 0.7189443971388071,
+              "server_cpu_us_per_request": 0.9835748913766288,
+              "peak_server_rss_kib": 1.0064935064935066
+            },
+            "x64-snapshot": {
+              "requests_per_second": 1.0862748552956207,
+              "p99_us": 0.9615535435365045,
+              "server_cpu_us_per_request": 1.0153792969410012,
+              "peak_server_rss_kib": 0.999080459770115
+            }
+          },
+          "tree-native-snapshot": {
+            "rust-snapshot": {
+              "requests_per_second": 1.1911053741458364,
+              "p99_us": 0.7939728440302225,
+              "server_cpu_us_per_request": 0.9635460836178377,
+              "peak_server_rss_kib": 1.0283720930232558
+            },
+            "x64-snapshot": {
+              "requests_per_second": 0.9968637379690007,
+              "p99_us": 1.0621804127316574,
+              "server_cpu_us_per_request": 0.995267888321873,
+              "peak_server_rss_kib": 1.0027586206896553
+            }
+          }
+        },
+        "request_plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+        "requests": 60000,
+        "clients": 32
+      }
+    },
+    "sample_fields": [
+      "body_bytes",
+      "p50_us",
+      "p99_us",
+      "requests",
+      "requests_per_second",
+      "seconds",
+      "server_cpu_us_per_request",
+      "peak_server_rss_kib",
+      "client_cpu_seconds"
+    ]
+  },
+  "abi_limit_reproducers": {
+    "borrowed-entry": {
+      "source": "io lookup (path: &[U8]): U32 => path.length\n",
+      "diagnostics": [
+        "io entry parameters of type view are not supported"
+      ]
+    },
+    "tuple-entry": {
+      "source": "io header_fields (input: #[U8]): (U32, U32) =>\n  return (input.length, input[0].to_u32)\n",
+      "diagnostics": [
+        "io entry results of type tuple are not supported"
+      ]
+    }
+  }
+}

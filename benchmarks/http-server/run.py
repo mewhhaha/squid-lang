@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager, suppress
+import ctypes
 import hashlib
 from http.client import HTTPConnection
 import json
@@ -16,6 +17,11 @@ import subprocess
 import time
 
 from prepare import HERE, REVISION, RUST, build, output, run, sha256
+
+
+clock_getcpuclockid = ctypes.CDLL(None).clock_getcpuclockid
+clock_getcpuclockid.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+clock_getcpuclockid.restype = ctypes.c_int
 
 
 class Case:
@@ -162,9 +168,12 @@ def validate(out, builds, module, root, cpus, workloads):
     return total
 
 
-def server_cpu(pid):
-    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+def server_cpu_clock(pid):
+    clock = ctypes.c_int()
+    error = clock_getcpuclockid(pid, ctypes.byref(clock))
+    if error:
+        raise OSError(error, os.strerror(error))
+    return clock.value
 
 
 def peak_rss_kib(pid):
@@ -181,12 +190,13 @@ def trial(out, binary, module, root, case, profile, clients, requests, args, **s
     with server(binary, module, root, args.server_cpus, out / f"{case}.log",
                 **server_options) as (child, port):
         load(port, max(clients, min(requests // 5, 10000)))
-        cpu_before = server_cpu(child.pid)
+        cpu_clock = server_cpu_clock(child.pid)
+        cpu_before = time.clock_gettime_ns(cpu_clock)
         usage_before = resource.getrusage(resource.RUSAGE_CHILDREN)
         measured = load(port, requests)
-        cpu = server_cpu(child.pid) - cpu_before
+        cpu_ns = time.clock_gettime_ns(cpu_clock) - cpu_before
         usage_after = resource.getrusage(resource.RUSAGE_CHILDREN)
-        measured.update(server_cpu_us_per_request=cpu * 1e6 / requests,
+        measured.update(server_cpu_us_per_request=cpu_ns / (1000 * requests),
                         peak_server_rss_kib=peak_rss_kib(child.pid),
                         client_cpu_seconds=(usage_after.ru_utime - usage_before.ru_utime
                                             + usage_after.ru_stime - usage_before.ru_stime))

@@ -86,6 +86,45 @@ extension that checks the lifetime and bounds of the input. The original
 HTTP comparison would still need to account for response construction and
 socket I/O. [Guest ABI](../../docs/host/guest-abi.md)
 
+### Combining packet preparation and lookup
+
+The released C backend compiled the same catalog. A single native call
+used typed Wtime hooks to prepare the packet, look up the file, and
+finish the invocation. Direct median lookup time fell from 148 ns to
+133 ns for small files and from 132 ns to 121 ns for mixed paths.
+Reusing a packet through typed hooks saved about 30–35 ns in a separate
+direct comparison. That saving is an estimated 0.5–0.6% of the measured
+server CPU per request at 32 clients.
+
+The full-server probe combined the native call with packet reuse. It
+passed all 283 response comparisons. Against the x64 snapshot, paired
+throughput rose 1.5% for one client, fell 4.2% for small files at 32
+clients, and rose 0.9% for mixed traffic. Small-file p99 at 32 clients
+rose 7.6%. Both small-file workloads measured the same paired server CPU
+at the sampler's precision. [Source, artifacts, and eleven-round comparisons](native-lookup-probes.json)
+
+A generated decision tree groups paths by byte length, then selects byte
+positions that split each group. Each leaf checks the full path. The
+recorded catalog distinguished 152 of 153 keys with two or three byte
+selections before the full comparison. Direct median lookup time fell
+from **150 ns to 132 ns** for small paths and **134 ns to 116 ns** for
+mixed paths. All 283 HTTP responses matched the reference. At 32 clients,
+throughput rose 5.6% for small files and 1.6% for mixed traffic against the
+x64 snapshot in a run that overlapped background compilation. The mixed
+workload was 8.4% behind the matched Rust snapshot. Combining the tree
+with packet reuse lowered throughput on all three workloads against the
+x64 snapshot in that run. [Catalog generator and raw samples](native-lookup-probes.json)
+
+The runner now samples the server's process CPU clock in nanoseconds.
+The earlier sampler counted 10 ms ticks, equivalent to about 167 ns per
+request in a 60,000-request trial. In a five-round repeat with the new
+clock, the tree and packet reuse cut paired server CPU by 1.7% for small
+files and 0.5% for mixed traffic against the x64 snapshot. P99 rose about
+6% on both workloads. A read-only specialization of the checked input packet could
+also remove guest owner bookkeeping. That would require a lifetime and
+escape proof across the lookup's called functions and would keep the
+existing packet ABI. [Measurement code](run.py)
+
 ## Rust references
 
 HTTP rankings depend on the workload. TechEmpower Round 23 ranks `may-minihttp` first on its generated plaintext responses. Ferron's published comparison reports higher throughput on several of its static-file workloads and puts Static Web Server ahead for small plaintext files. This study measures both servers on the same files. [TechEmpower Round 23](https://www.techempower.com/benchmarks/?section=data-r23) · [Ferron static-file comparison](https://ferron.sh/blog/sws3-vs-ferron3)
