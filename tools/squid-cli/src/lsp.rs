@@ -6007,6 +6007,674 @@ fn build_code_actions_json(
 }
 
 // ---------------------------------------------------------------------------
+// Inlay Hints (`textDocument/inlayHint`)
+// ---------------------------------------------------------------------------
+
+fn build_inlay_hints_json(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    start_line: usize,
+    end_line: usize,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> String {
+    let tokens = lex_source(&doc.text);
+    let local_decls = parse_declarations(&doc.text, &tokens);
+    let range_start = utf16_pos_to_byte_offset(&doc.text, start_line, 0);
+    let range_end = utf16_pos_to_byte_offset(&doc.text, end_line.saturating_add(1), 0);
+
+    let mut hints: Vec<String> = Vec::new();
+    let lines = crate::lint::split_token_lines(&tokens);
+
+    // Cache one `serve-project` scope query per enclosing function to keep inlay hints fast.
+    let mut decl_scope_cache: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
+
+    for decl in &local_decls {
+        if decl.decl_end < range_start || decl.decl_start > range_end {
+            continue;
+        }
+        if !matches!(decl.kind.as_str(), "func" | "io" | "test") {
+            continue;
+        }
+
+        // 1. Inferred return type hint on unannotated `func` / `io` header inside visible range
+        if matches!(decl.kind.as_str(), "func" | "io")
+            && decl.decl_start >= range_start
+            && decl.decl_start <= range_end
+        {
+            let (ls, le) = line_bounds_at(&doc.text, decl.decl_start);
+            let hdr_line = &doc.text[ls..le];
+            if let Some(arrow_pos) = hdr_line.find("=>") {
+                let before_arrow = hdr_line[..arrow_pos].trim_end();
+                // Check whether a top-level `:` return annotation already exists
+                let mut paren = 0usize;
+                let mut has_ret_annot = false;
+                for ch in before_arrow.chars() {
+                    match ch {
+                        '(' | '[' | '{' => paren += 1,
+                        ')' | ']' | '}' => paren = paren.saturating_sub(1),
+                        ':' if paren == 0 => {
+                            has_ret_annot = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if !has_ret_annot {
+                    // Count parameters by top-level `->` arrows + 1
+                    let mut p_depth = 0usize;
+                    let mut arrow_cnt = 0usize;
+                    let b = before_arrow.as_bytes();
+                    let mut k = 0usize;
+                    while k + 1 < b.len() {
+                        match b[k] {
+                            b'(' | b'[' | b'{' => p_depth += 1,
+                            b')' | b']' | b'}' => p_depth = p_depth.saturating_sub(1),
+                            b'-' if p_depth == 0 && b[k + 1] == b'>' => {
+                                arrow_cnt += 1;
+                                k += 1;
+                            }
+                            _ => {}
+                        }
+                        k += 1;
+                    }
+                    let param_count = arrow_cnt + 1;
+                    if let Some((_, fn_ty)) = infer_type_via_serve(
+                        tc,
+                        doc,
+                        open_docs,
+                        &decl.name,
+                        decl.name_end,
+                        None,
+                        None,
+                        extra_opts,
+                        serve,
+                    ) {
+                        let mut cur = fn_ty.as_str();
+                        for _ in 0..param_count {
+                            let bytes = cur.as_bytes();
+                            let mut pd = 0usize;
+                            let mut split_at = None;
+                            let mut j = 0usize;
+                            while j + 1 < bytes.len() {
+                                match bytes[j] {
+                                    b'(' | b'[' | b'{' => pd += 1,
+                                    b')' | b']' | b'}' => pd = pd.saturating_sub(1),
+                                    b'-' if pd == 0 && bytes[j + 1] == b'>' => {
+                                        split_at = Some(j + 2);
+                                        break;
+                                    }
+                                    _ => {}
+                                }
+                                j += 1;
+                            }
+                            if let Some(nxt) = split_at {
+                                cur = cur[nxt..].trim();
+                            } else {
+                                break;
+                            }
+                        }
+                        let ret_ty = cur.trim();
+                        if !ret_ty.is_empty() && ret_ty != "?" && !ret_ty.contains("...") {
+                            let insert_abs = ls + before_arrow.len();
+                            let (hl, hc) = byte_offset_to_utf16_pos(&doc.text, insert_abs);
+                            hints.push(format!(
+                                "{{\"position\":{{\"line\":{hl},\"character\":{hc}}},\"label\":{},\"kind\":1,\"paddingLeft\":false,\"paddingRight\":false}}",
+                                json_escape(&format!(": {ret_ty}"))
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Inferred `: Type` hints for unannotated `let name = expr` bindings inside the visible range
+        let decl_lines: Vec<&[crate::lint::Tok]> = lines
+            .iter()
+            .filter(|l| {
+                l.first()
+                    .is_some_and(|t| t.start >= decl.decl_start && t.end <= decl.decl_end)
+            })
+            .copied()
+            .collect();
+
+        // Populate `scope_types` once near the end of the function body
+        if let Some(last_line) = decl_lines.last()
+            && let Some(last_tok) = last_line.last()
+            && !decl_scope_cache.contains_key(&decl.decl_start)
+        {
+            let probe = last_tok.end.min(doc.text.len());
+            let scope_map = query_native_completion(
+                tc,
+                doc,
+                open_docs,
+                probe,
+                None,
+                extra_opts,
+                serve,
+            )
+            .map(|r| r.scope_types)
+            .unwrap_or_default();
+            decl_scope_cache.insert(decl.decl_start, scope_map);
+        }
+
+        for dl in &decl_lines {
+            if dl.len() < 4 || dl[0].kind != TokKind::Ident || dl[0].text != "let" {
+                continue;
+            }
+            if dl[1].kind != TokKind::Ident || dl[1].text == "_" {
+                continue;
+            }
+            if dl[1].end < range_start || dl[1].start > range_end {
+                continue;
+            }
+            // Only unannotated `let name = ...` (no `:` before `=`)
+            if dl[2].kind != TokKind::Symbol || dl[2].text != "=" {
+                continue;
+            }
+            let var_name = &dl[1].text;
+            let ty_opt = decl_scope_cache
+                .get(&decl.decl_start)
+                .and_then(|m| m.get(var_name))
+                .cloned()
+                .or_else(|| {
+                    let probe_off = dl.last().map(|t| t.end).unwrap_or(dl[1].end);
+                    query_native_completion(
+                        tc,
+                        doc,
+                        open_docs,
+                        probe_off.min(doc.text.len()),
+                        None,
+                        extra_opts,
+                        serve,
+                    )
+                    .and_then(|r| r.scope_types.get(var_name).cloned())
+                });
+            if let Some(ty) = ty_opt
+                && !ty.is_empty()
+                && ty != "?"
+                && !ty.contains("...")
+            {
+                let (hl, hc) = byte_offset_to_utf16_pos(&doc.text, dl[1].end);
+                hints.push(format!(
+                    "{{\"position\":{{\"line\":{hl},\"character\":{hc}}},\"label\":{},\"kind\":1,\"paddingLeft\":false,\"paddingRight\":false}}",
+                    json_escape(&format!(": {ty}"))
+                ));
+            }
+        }
+    }
+
+    format!("[{}]", hints.join(","))
+}
+
+// ---------------------------------------------------------------------------
+// Find All References (`textDocument/references`) & Safe Rename (`prepareRename` / `rename`)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct RefOccurrence {
+    uri: String,
+    start: usize,
+    end: usize,
+    is_record_shorthand: bool,
+}
+
+fn is_valid_squid_ident(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return false;
+    }
+    if !bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return false;
+    }
+    !matches!(
+        name,
+        "as" | "and"
+            | "break"
+            | "const"
+            | "case"
+            | "continue"
+            | "do"
+            | "data"
+            | "else"
+            | "ever"
+            | "effect"
+            | "for"
+            | "func"
+            | "false"
+            | "in"
+            | "if"
+            | "is"
+            | "import"
+            | "let"
+            | "not"
+            | "or"
+            | "of"
+            | "return"
+            | "spark"
+            | "true"
+            | "then"
+            | "type"
+            | "use"
+            | "_"
+    )
+}
+
+fn is_token_record_field_label(tokens: &[crate::lint::Tok], idx: usize) -> bool {
+    let next = tokens.get(idx + 1);
+    if !next.is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":") {
+        return false;
+    }
+    let prev = idx.checked_sub(1).and_then(|p| tokens.get(p));
+    prev.is_some_and(|p| p.kind == TokKind::Symbol && matches!(p.text.as_str(), "{" | ","))
+}
+
+fn is_token_record_shorthand(tokens: &[crate::lint::Tok], idx: usize) -> bool {
+    let prev = idx.checked_sub(1).and_then(|p| tokens.get(p));
+    let next = tokens.get(idx + 1);
+    if !prev.is_some_and(|p| p.kind == TokKind::Symbol && matches!(p.text.as_str(), "{" | ",")) {
+        return false;
+    }
+    if !next.is_some_and(|t| t.kind == TokKind::Symbol && matches!(t.text.as_str(), "}" | ",")) {
+        return false;
+    }
+    // Exclude `import { foo }` / `export { foo }` braces
+    let mut k = idx;
+    let mut depth = 0i32;
+    while k > 0 {
+        k -= 1;
+        match tokens[k].text.as_str() {
+            "}" => depth += 1,
+            "{" => {
+                if depth == 0 {
+                    // Check line first token before `{`
+                    let mut ls = k;
+                    while ls > 0 && tokens[ls - 1].kind != TokKind::Newline {
+                        ls -= 1;
+                    }
+                    return !matches!(
+                        tokens[ls].text.as_str(),
+                        "import" | "export" | "where"
+                    );
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn collect_ident_occurrences_in_range(
+    uri: &str,
+    tokens: &[crate::lint::Tok],
+    word: &str,
+    range_start: usize,
+    range_end: usize,
+    qual_filter: Option<&str>,
+) -> Vec<RefOccurrence> {
+    let mut out = Vec::new();
+    for (i, tok) in tokens.iter().enumerate() {
+        if tok.start < range_start || tok.end > range_end {
+            continue;
+        }
+        if tok.kind != TokKind::Ident || tok.text != word {
+            continue;
+        }
+        let prev = i.checked_sub(1).and_then(|p| tokens.get(p));
+        // Skip `$Constructor` unless explicitly requested
+        if prev.is_some_and(|p| p.kind == TokKind::Symbol && p.text == "$") {
+            continue;
+        }
+        // Handle member / qualified access `a.word`
+        let preceded_by_dot = prev.is_some_and(|p| p.kind == TokKind::Symbol && p.text == ".");
+        match qual_filter {
+            Some(expected_qual) => {
+                let prev2 = i.checked_sub(2).and_then(|p| tokens.get(p));
+                if !(preceded_by_dot
+                    && prev2.is_some_and(|p| p.kind == TokKind::Ident && p.text == expected_qual))
+                {
+                    continue;
+                }
+            }
+            None => {
+                if preceded_by_dot {
+                    continue;
+                }
+            }
+        }
+        // Skip record field label `{ word: val }`
+        if is_token_record_field_label(tokens, i) {
+            continue;
+        }
+        // Skip keyword positions (`from` in `import ... from`, `self` in `x := self`, etc.)
+        if is_spec_keyword_at_position(tokens, tok.start, word) && lookup_spec_doc(word).is_some()
+        {
+            continue;
+        }
+        out.push(RefOccurrence {
+            uri: uri.to_string(),
+            start: tok.start,
+            end: tok.end,
+            is_record_shorthand: qual_filter.is_none() && is_token_record_shorthand(tokens, i),
+        });
+    }
+    out
+}
+
+fn find_workspace_sq_files(root: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for p in paths {
+        if let Some(name) = p.file_name().and_then(|n| n.to_str())
+            && (name.starts_with('.')
+                || name == "target"
+                || name == "node_modules"
+                || name == "build")
+        {
+            continue;
+        }
+        if p.is_dir() {
+            find_workspace_sq_files(&p, out);
+        } else if p.extension().and_then(|e| e.to_str()) == Some("sq") {
+            out.push(p);
+        }
+    }
+}
+
+fn collect_symbol_references(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    line: usize,
+    col: usize,
+    include_declaration: bool,
+    extra_opts: &[String],
+    index: &mut WorkspaceIndex,
+) -> Option<(String, Vec<RefOccurrence>)> {
+    let off = utf16_pos_to_byte_offset(&doc.text, line, col);
+    let (word, word_start, _word_end, qual) = word_span_at_byte(&doc.text, off);
+    if word.is_empty() {
+        return None;
+    }
+    let tokens = lex_source(&doc.text);
+    if qual.is_none()
+        && is_spec_keyword_at_position(&tokens, word_start, &word)
+        && lookup_spec_doc(&word).is_some()
+    {
+        return None;
+    }
+
+    let local_decls = parse_declarations(&doc.text, &tokens);
+    let enclosing = local_decls
+        .iter()
+        .find(|d| off >= d.decl_start && off <= d.decl_end);
+
+    // Case 1: Local binding / parameter scoped inside enclosing function
+    if qual.is_none()
+        && let Some(decl) = enclosing
+        && let Some(binding) = find_local_binding_info(&doc.text, &local_decls, &word, off)
+    {
+        let mut refs = collect_ident_occurrences_in_range(
+            &doc.uri,
+            &tokens,
+            &word,
+            decl.decl_start,
+            decl.decl_end,
+            None,
+        );
+        if !include_declaration {
+            refs.retain(|r| r.start != binding.name_start);
+        }
+        return Some((word, refs));
+    }
+
+    // Case 2: Qualified `alias.symbol` or top-level declaration
+    let mut all_refs = if let Some(q) = &qual {
+        collect_ident_occurrences_in_range(&doc.uri, &tokens, &word, 0, doc.text.len(), Some(q))
+    } else {
+        collect_ident_occurrences_in_range(&doc.uri, &tokens, &word, 0, doc.text.len(), None)
+    };
+
+    // If this is a non-private top-level declaration in `doc`, also scan sibling workspace `.sq` files
+    let top_decl = if qual.is_none() {
+        local_decls.iter().find(|d| d.name == word)
+    } else {
+        None
+    };
+
+    if let Some(td) = top_decl {
+        if !include_declaration {
+            all_refs.retain(|r| r.start != td.name_start);
+        }
+        if !td.is_private {
+            let doc_canon = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
+            let mut candidate_paths: BTreeSet<PathBuf> = BTreeSet::new();
+            for od in open_docs.values() {
+                if od.uri != doc.uri {
+                    candidate_paths.insert(od.path.clone());
+                }
+            }
+            let ws_root = {
+                let mut cur = doc.path.parent();
+                let mut found = doc.path.parent().map(Path::to_path_buf);
+                while let Some(dir) = cur {
+                    if dir.join("squid.json").is_file()
+                        || dir.join("squid-workspace.yaml").is_file()
+                    {
+                        found = Some(dir.to_path_buf());
+                        break;
+                    }
+                    cur = dir.parent();
+                }
+                found
+            };
+            if let Some(root) = ws_root {
+                let mut ws_files = Vec::new();
+                find_workspace_sq_files(&root, &mut ws_files);
+                for f in ws_files {
+                    candidate_paths.insert(f);
+                }
+            }
+            for other_path in candidate_paths {
+                let other_canon =
+                    fs::canonicalize(&other_path).unwrap_or_else(|_| other_path.clone());
+                if other_canon == doc_canon {
+                    continue;
+                }
+                let other_uri = path_to_uri(&other_path);
+                let other_text = if let Some(od) = open_docs.get(&other_uri) {
+                    od.text.clone()
+                } else if let Ok(txt) = fs::read_to_string(&other_path) {
+                    txt
+                } else {
+                    continue;
+                };
+                let other_tokens = lex_source(&other_text);
+                let other_imports = parse_imports(&other_text, &other_tokens);
+                for imp in &other_imports {
+                    let Some(resolved) =
+                        index.resolve_import_path(tc, &other_path, &imp.path, extra_opts)
+                    else {
+                        continue;
+                    };
+                    let res_canon =
+                        fs::canonicalize(&resolved.path).unwrap_or_else(|_| resolved.path.clone());
+                    if res_canon != doc_canon {
+                        continue;
+                    }
+                    match &imp.kind {
+                        ImportKind::Namespace { alias, .. } => {
+                            all_refs.extend(collect_ident_occurrences_in_range(
+                                &other_uri,
+                                &other_tokens,
+                                &word,
+                                0,
+                                other_text.len(),
+                                Some(alias),
+                            ));
+                        }
+                        ImportKind::Named { bindings, .. } => {
+                            for b in bindings {
+                                if b.original_name == word {
+                                    // Import item occurrence
+                                    all_refs.push(RefOccurrence {
+                                        uri: other_uri.clone(),
+                                        start: b.item_start,
+                                        end: b.item_start + b.original_name.len(),
+                                        is_record_shorthand: false,
+                                    });
+                                    if b.local_name == b.original_name {
+                                        for r in collect_ident_occurrences_in_range(
+                                            &other_uri,
+                                            &other_tokens,
+                                            &b.local_name,
+                                            imp.full_end,
+                                            other_text.len(),
+                                            None,
+                                        ) {
+                                            all_refs.push(r);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Deduplicate by (uri, start, end)
+    all_refs.sort_by(|a, b| a.uri.cmp(&b.uri).then(a.start.cmp(&b.start)));
+    all_refs.dedup_by(|a, b| a.uri == b.uri && a.start == b.start && a.end == b.end);
+    Some((word, all_refs))
+}
+
+fn build_references_json(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    line: usize,
+    col: usize,
+    include_declaration: bool,
+    extra_opts: &[String],
+    index: &mut WorkspaceIndex,
+) -> String {
+    let Some((_, refs)) = collect_symbol_references(
+        tc,
+        doc,
+        open_docs,
+        line,
+        col,
+        include_declaration,
+        extra_opts,
+        index,
+    ) else {
+        return "[]".to_string();
+    };
+    let mut text_cache: BTreeMap<String, String> = BTreeMap::new();
+    text_cache.insert(doc.uri.clone(), doc.text.clone());
+    for (u, od) in open_docs {
+        text_cache.insert(u.clone(), od.text.clone());
+    }
+    let mut locs = Vec::new();
+    for r in refs {
+        let text = text_cache
+            .entry(r.uri.clone())
+            .or_insert_with(|| fs::read_to_string(uri_to_path(&r.uri)).unwrap_or_default());
+        let range = format_utf16_range(text, r.start, r.end);
+        locs.push(format!(
+            "{{\"uri\":{},\"range\":{range}}}",
+            json_escape(&r.uri)
+        ));
+    }
+    format!("[{}]", locs.join(","))
+}
+
+fn build_prepare_rename_json(doc: &OpenDoc, line: usize, col: usize) -> String {
+    let off = utf16_pos_to_byte_offset(&doc.text, line, col);
+    let (word, word_start, word_end, qual) = word_span_at_byte(&doc.text, off);
+    if word.is_empty() || !is_valid_squid_ident(&word) {
+        return "null".to_string();
+    }
+    let tokens = lex_source(&doc.text);
+    if qual.is_none()
+        && is_spec_keyword_at_position(&tokens, word_start, &word)
+        && lookup_spec_doc(&word).is_some()
+    {
+        return "null".to_string();
+    }
+    let range = format_utf16_range(&doc.text, word_start, word_end);
+    format!(
+        "{{\"range\":{range},\"placeholder\":{}}}",
+        json_escape(&word)
+    )
+}
+
+fn build_rename_json(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    line: usize,
+    col: usize,
+    new_name: &str,
+    extra_opts: &[String],
+    index: &mut WorkspaceIndex,
+) -> Result<String, String> {
+    if !is_valid_squid_ident(new_name) {
+        return Err(format!("`{new_name}` is not a valid Squid identifier"));
+    }
+    let Some((old_name, refs)) =
+        collect_symbol_references(tc, doc, open_docs, line, col, true, extra_opts, index)
+    else {
+        return Err("Cannot rename symbol at this position".to_string());
+    };
+    if refs.is_empty() {
+        return Ok("{\"changes\":{}}".to_string());
+    }
+
+    let mut text_cache: BTreeMap<String, String> = BTreeMap::new();
+    text_cache.insert(doc.uri.clone(), doc.text.clone());
+    for (u, od) in open_docs {
+        text_cache.insert(u.clone(), od.text.clone());
+    }
+
+    let mut by_uri: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for r in refs {
+        let text = text_cache
+            .entry(r.uri.clone())
+            .or_insert_with(|| fs::read_to_string(uri_to_path(&r.uri)).unwrap_or_default());
+        let range = format_utf16_range(text, r.start, r.end);
+        let replacement = if r.is_record_shorthand {
+            format!("{old_name}: {new_name}")
+        } else {
+            new_name.to_string()
+        };
+        by_uri.entry(r.uri).or_default().push(format!(
+            "{{\"range\":{range},\"newText\":{}}}",
+            json_escape(&replacement)
+        ));
+    }
+
+    let entries: Vec<String> = by_uri
+        .into_iter()
+        .map(|(u, edits)| format!("{}:[{}]", json_escape(&u), edits.join(",")))
+        .collect();
+    Ok(format!("{{\"changes\":{{{}}}}}", entries.join(",")))
+}
+
+// ---------------------------------------------------------------------------
 // Main LSP JSON-RPC Loop
 // ---------------------------------------------------------------------------
 
@@ -6034,7 +6702,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
         match method {
             "initialize" => {
                 let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"refactor.extract\",\"source.organizeImports\",\"source.fixAll\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{{\"prepareProvider\":true}},\"inlayHintProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"refactor.extract\",\"source.organizeImports\",\"source.fixAll\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
                     format_id(id),
                     json_escape(crate::VERSION)
                 );
@@ -6201,6 +6869,126 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     build_definition_json(tc, doc, line, col, extra_opts, &mut index)
                 } else {
                     "null".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/references" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(pos) = params.and_then(|p| p.get("position"))
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let include_decl = match params
+                        .and_then(|p| p.get("context"))
+                        .and_then(|c| c.get("includeDeclaration"))
+                    {
+                        Some(JsonValue::Bool(b)) => *b,
+                        _ => true,
+                    };
+                    build_references_json(
+                        tc,
+                        doc,
+                        &docs,
+                        line,
+                        col,
+                        include_decl,
+                        extra_opts,
+                        &mut index,
+                    )
+                } else {
+                    "[]".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/prepareRename" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(pos) = params.and_then(|p| p.get("position"))
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    build_prepare_rename_json(doc, line, col)
+                } else {
+                    "null".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/rename" => {
+                let resp = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(pos) = params.and_then(|p| p.get("position"))
+                    && let Some(new_name) = params.and_then(|p| p.get("newName")).and_then(|v| v.as_str())
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    match build_rename_json(
+                        tc,
+                        doc,
+                        &docs,
+                        line,
+                        col,
+                        new_name,
+                        extra_opts,
+                        &mut index,
+                    ) {
+                        Ok(edit) => format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{edit}}}",
+                            format_id(id)
+                        ),
+                        Err(err) => format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32602,\"message\":{}}}}}",
+                            format_id(id),
+                            json_escape(&err)
+                        ),
+                    }
+                } else {
+                    format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", format_id(id))
+                };
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/inlayHint" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let range = params.and_then(|p| p.get("range"));
+                    let sl = range
+                        .and_then(|r| r.get("start"))
+                        .and_then(|p| p.get("line"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize;
+                    let el = range
+                        .and_then(|r| r.get("end"))
+                        .and_then(|p| p.get("line"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(10_000) as usize;
+                    build_inlay_hints_json(tc, doc, &docs, sl, el, extra_opts, &mut serve)
+                } else {
+                    "[]".to_string()
                 };
                 let resp = format!(
                     "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
@@ -7346,6 +8134,60 @@ test \"ok\":
         if let Some(s) = serve.take() {
             s.close();
         }
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_references_prepare_rename_and_safe_rename_with_record_shorthand() {
+        let tc = crate::resolve_toolchain().unwrap_or(Toolchain {
+            root: PathBuf::from("."),
+            squidc: None,
+            std_root: PathBuf::from("."),
+            wtime_aot: None,
+        });
+        let src = "\
+type Pt = { x: U32, y: U32 }
+
+func make_pt (x: U32) -> (y: U32): Pt =>
+  let doubled = x + x
+  return { x, y: doubled }
+
+func other (x: U32): U32 => x
+";
+        let tmp_path = std::env::temp_dir().join("squid_lsp_refs_rename_test.sq");
+        fs::write(&tmp_path, src).expect("write tmp");
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let open = BTreeMap::new();
+        let mut index = WorkspaceIndex::new();
+
+        // Prepare rename on keyword `func` returns null
+        assert_eq!(build_prepare_rename_json(&doc, 2, 1), "null");
+        // Prepare rename on param `x` returns placeholder `"x"`
+        let prep = build_prepare_rename_json(&doc, 2, 14);
+        assert!(prep.contains("\"placeholder\":\"x\""), "got: {prep}");
+
+        // Find references for `x` inside `make_pt`: should NOT include `x` in `Pt` or `other`!
+        let refs = build_references_json(&tc, &doc, &open, 2, 14, true, &[], &mut index);
+        assert!(refs.contains("\"line\":2") && refs.contains("\"line\":3") && refs.contains("\"line\":4"));
+        assert!(!refs.contains("\"line\":0") && !refs.contains("\"line\":6"), "leaked out of scope: {refs}");
+
+        // Safe rename `x` -> `px` inside `make_pt` preserves record shorthand `{ x }` as `{ x: px }`!
+        let rename = build_rename_json(&tc, &doc, &open, 2, 14, "px", &[], &mut index)
+            .expect("rename ok");
+        assert!(
+            rename.contains("\"newText\":\"x: px\"") && rename.contains("\"newText\":\"px\""),
+            "expected record shorthand expansion + param rename, got: {rename}"
+        );
+        // Invalid identifier / reserved keyword rejected
+        assert!(build_rename_json(&tc, &doc, &open, 2, 14, "func", &[], &mut index).is_err());
+
         let _ = fs::remove_file(&tmp_path);
     }
 }

@@ -1482,7 +1482,7 @@ fn flush_bindings_above(
 }
 
 /// Group tokens into non-empty lines (slices of tokens on each physical line).
-fn split_token_lines(tokens: &[Tok]) -> Vec<&[Tok]> {
+pub(crate) fn split_token_lines(tokens: &[Tok]) -> Vec<&[Tok]> {
     let mut lines = Vec::new();
     let mut start = 0usize;
     for (idx, tok) in tokens.iter().enumerate() {
@@ -3006,6 +3006,1138 @@ fn lint_statements_and_idioms(
     }
 }
 
+fn is_int_zero_lit(tok: &Tok) -> bool {
+    tok.kind == TokKind::Number
+        && matches!(
+            tok.text.as_str(),
+            "0" | "0u8" | "0u32" | "0u64" | "0i32" | "0i64" | "0x0"
+        )
+}
+
+fn is_int_one_lit(tok: &Tok) -> bool {
+    tok.kind == TokKind::Number
+        && matches!(
+            tok.text.as_str(),
+            "1" | "1u8" | "1u32" | "1u64" | "1i32" | "1i64" | "0x1"
+        )
+}
+
+fn find_matching_close(line: &[Tok], open_idx: usize) -> Option<usize> {
+    let open = line.get(open_idx)?.text.as_str();
+    let is_bracket = matches!(open, "[" | "#[" | "%[" | "~[" | "&[");
+    let close = if open == "(" {
+        ")"
+    } else if is_bracket {
+        "]"
+    } else if open == "{" {
+        "}"
+    } else {
+        return None;
+    };
+    let mut depth = 0usize;
+    for (i, t) in line.iter().enumerate().skip(open_idx) {
+        if t.kind == TokKind::Symbol {
+            let is_open = if is_bracket {
+                matches!(t.text.as_str(), "[" | "#[" | "%[" | "~[" | "&[")
+            } else {
+                t.text == open
+            };
+            if is_open {
+                depth += 1;
+            } else if t.text == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn single_array_lit_inner<'a>(
+    source: &'a str,
+    line: &[Tok],
+    open_idx: usize,
+) -> Option<(&'a str, usize)> {
+    // Matches `#[ <single expr> ]` where `line[open_idx]` is `"#["` (or `"#"` + `"["`)
+    let (inner_start, close) = if open_idx + 1 < line.len()
+        && line[open_idx].kind == TokKind::Symbol
+        && line[open_idx].text == "#["
+    {
+        (open_idx + 1, find_matching_close(line, open_idx)?)
+    } else if open_idx + 2 < line.len()
+        && line[open_idx].kind == TokKind::Symbol
+        && line[open_idx].text == "#"
+        && line[open_idx + 1].kind == TokKind::Symbol
+        && line[open_idx + 1].text == "["
+    {
+        (open_idx + 2, find_matching_close(line, open_idx + 1)?)
+    } else {
+        return None;
+    };
+    if close <= inner_start {
+        return None;
+    }
+    let inner = &line[inner_start..close];
+    let mut depth = 0usize;
+    for t in inner {
+        if t.kind == TokKind::Symbol {
+            match t.text.as_str() {
+                "(" | "[" | "#[" | "%[" | "~[" | "&[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                "," | "|" | "..." | ";" if depth == 0 => return None,
+                _ => {}
+            }
+        }
+    }
+    let text = source[inner[0].start..inner.last()?.end].trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some((text, close))
+}
+
+fn is_expensive_fallback_expr(tokens: &[Tok]) -> bool {
+    if tokens.is_empty() {
+        return false;
+    }
+    // Single literal, single ident, or unary `-number` is cheap
+    if tokens.len() == 1 {
+        return false;
+    }
+    if tokens.len() == 2 && tokens[0].kind == TokKind::Symbol && tokens[0].text == "-" {
+        return false;
+    }
+    for (i, t) in tokens.iter().enumerate() {
+        // Collection literal or intrinsic call
+        if t.kind == TokKind::Symbol
+            && (t.text == "@"
+                || matches!(t.text.as_str(), "#[" | "%[" | "~[")
+                || (matches!(t.text.as_str(), "#" | "%" | "~")
+                    && tokens.get(i + 1).is_some_and(|n| n.text == "[")))
+        {
+            return true;
+        }
+        // Known allocating / non-trivial methods or module functions
+        if t.kind == TokKind::Ident
+            && matches!(
+                t.text.as_str(),
+                "copy"
+                    | "clone"
+                    | "to_array"
+                    | "to_packed"
+                    | "to_seq"
+                    | "with_capacity"
+                    | "create"
+                    | "concat"
+                    | "slice"
+                    | "collect"
+                    | "from_text"
+                    | "compile"
+                    | "parse"
+                    | "empty"
+            )
+        {
+            return true;
+        }
+        // Any general function call `callee arg` (excluding `$Ctor` with a single literal/ident)
+        if t.kind == TokKind::Ident
+            && !matches!(
+                t.text.as_str(),
+                "if" | "then" | "else" | "and" | "or" | "not" | "true" | "false"
+            )
+            && !(i > 0 && tokens[i - 1].kind == TokKind::Symbol && tokens[i - 1].text == "$")
+            && let Some(nx) = tokens.get(i + 1)
+            && (matches!(
+                nx.kind,
+                TokKind::Ident | TokKind::Number | TokKind::StringLit | TokKind::CharLit
+            ) || (nx.kind == TokKind::Symbol && matches!(nx.text.as_str(), "(" | "[" | "{")))
+            && !matches!(nx.text.as_str(), "and" | "or" | "then" | "else")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// High-impact Squid performance & algebraic optimization lints with quick-fixes.
+fn lint_optimizations(
+    source: &str,
+    tokens: &[Tok],
+    decls: &[ParsedDecl],
+    out: &mut Vec<LintDiagnostic>,
+) {
+    let lines = split_token_lines(tokens);
+
+    // File-wide checks: `SUBOPTIMAL_BOXED_INT_MAP` (`Map [U32, U32]` / `Map [U64, U64]`)
+    for line in &lines {
+        for i in 0..line.len() {
+            if line[i].kind == TokKind::Ident
+                && line[i].text == "Map"
+                && i + 5 < line.len()
+                && line[i + 1].kind == TokKind::Symbol
+                && line[i + 1].text == "["
+                && line[i + 2].kind == TokKind::Ident
+                && line[i + 3].kind == TokKind::Symbol
+                && line[i + 3].text == ","
+                && line[i + 4].kind == TokKind::Ident
+                && line[i + 5].kind == TokKind::Symbol
+                && line[i + 5].text == "]"
+                && line[i + 2].text == line[i + 4].text
+                && matches!(line[i + 2].text.as_str(), "U32" | "U64")
+            {
+                let ty = line[i + 2].text.as_str();
+                let unboxed = if ty == "U32" { "U32Map" } else { "U64Map" };
+                let prefix = if ty == "U32" { "u32" } else { "u64" };
+                out.push(LintDiagnostic {
+                    code: "SUBOPTIMAL_BOXED_INT_MAP",
+                    severity: LintSeverity::Hint,
+                    tag: None,
+                    start: line[i].start,
+                    end: line[i + 5].end,
+                    message: format!(
+                        "`Map [{ty}, {ty}]` boxes buckets and dispatches `Hash`/`Eq`; for hot numeric maps consider zero-boxing `{unboxed}` (`{prefix}_with_capacity` / `{prefix}_get` / `{prefix}_insert`) from `std/map`"
+                    ),
+                    fix: None,
+                });
+            }
+        }
+    }
+
+    for decl in decls {
+        if !matches!(decl.kind.as_str(), "func" | "io" | "test") {
+            continue;
+        }
+        let is_test = decl.kind == "test";
+        let decl_lines: Vec<&[Tok]> = lines
+            .iter()
+            .filter(|l| {
+                l.first()
+                    .is_some_and(|t| t.start >= decl.decl_start && t.end <= decl.decl_end)
+            })
+            .copied()
+            .collect();
+        if decl_lines.is_empty() {
+            continue;
+        }
+
+        // Collect explicit scalar types for parameters and local `let` bindings
+        let mut scalar_types: BTreeMap<String, String> = BTreeMap::new();
+        // Scan declaration header line for `(name: U32)` etc.
+        if let Some(hdr) = decl_lines.first() {
+            for i in 0..hdr.len() {
+                if hdr[i].kind == TokKind::Symbol
+                    && hdr[i].text == "("
+                    && i + 4 < hdr.len()
+                    && hdr[i + 1].kind == TokKind::Ident
+                    && hdr[i + 2].kind == TokKind::Symbol
+                    && hdr[i + 2].text == ":"
+                    && hdr[i + 3].kind == TokKind::Ident
+                    && hdr[i + 4].kind == TokKind::Symbol
+                    && hdr[i + 4].text == ")"
+                    && matches!(
+                        hdr[i + 3].text.as_str(),
+                        "U8" | "U32" | "I32" | "U64" | "I64" | "F32" | "F64"
+                    )
+                {
+                    scalar_types.insert(hdr[i + 1].text.clone(), hdr[i + 3].text.clone());
+                }
+            }
+        }
+
+        // First scan per-line non-loop optimizations and track explicit local scalar types
+        for (li, line) in decl_lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let indent = line[0].indent;
+
+            // Track `let name: Scalar = ...`
+            if line.len() >= 5
+                && line[0].kind == TokKind::Ident
+                && line[0].text == "let"
+                && line[1].kind == TokKind::Ident
+                && line[2].kind == TokKind::Symbol
+                && line[2].text == ":"
+                && line[3].kind == TokKind::Ident
+                && line[4].kind == TokKind::Symbol
+                && line[4].text == "="
+                && matches!(
+                    line[3].text.as_str(),
+                    "U8" | "U32" | "I32" | "U64" | "I64" | "F32" | "F64"
+                )
+            {
+                scalar_types.insert(line[1].text.clone(), line[3].text.clone());
+            }
+
+            // 1. `LOOP_EXTEND_SINGLE_LITERAL`: `self.extend #[x]` / `@storage.extend xs #[x]` / `Array.extend xs #[x]`
+            for i in 0..line.len() {
+                // `self.extend #[x]` or `xs.extend #[x]`
+                if i + 4 < line.len()
+                    && line[i].kind == TokKind::Ident
+                    && line[i + 1].kind == TokKind::Symbol
+                    && line[i + 1].text == "."
+                    && line[i + 2].kind == TokKind::Ident
+                    && line[i + 2].text == "extend"
+                    && let Some((elem, close)) = single_array_lit_inner(source, line, i + 3)
+                {
+                    let recv = &line[i].text;
+                    out.push(LintDiagnostic {
+                        code: "LOOP_EXTEND_SINGLE_LITERAL",
+                        severity: LintSeverity::Warning,
+                        tag: None,
+                        start: line[i].start,
+                        end: line[close].end,
+                        message: format!(
+                            "`{recv}.extend #[{elem}]` allocates a temporary 1-element array; use `{recv}.push {elem}` instead"
+                        ),
+                        fix: Some(LintFix {
+                            title: format!("Replace with `{recv}.push {elem}`"),
+                            edits: vec![LintEdit {
+                                start: line[i].start,
+                                end: line[close].end,
+                                new_text: format!("{recv}.push {elem}"),
+                            }],
+                        }),
+                    });
+                }
+
+                // `@storage.extend target #[x]`
+                if i + 6 < line.len()
+                    && line[i].kind == TokKind::Symbol
+                    && line[i].text == "@"
+                    && line[i + 1].kind == TokKind::Ident
+                    && line[i + 1].text == "storage"
+                    && line[i + 2].kind == TokKind::Symbol
+                    && line[i + 2].text == "."
+                    && line[i + 3].kind == TokKind::Ident
+                    && line[i + 3].text == "extend"
+                    && line[i + 4].kind == TokKind::Ident
+                    && let Some((elem, close)) = single_array_lit_inner(source, line, i + 5)
+                {
+                    let target = &line[i + 4].text;
+                    out.push(LintDiagnostic {
+                        code: "LOOP_EXTEND_SINGLE_LITERAL",
+                        severity: LintSeverity::Warning,
+                        tag: None,
+                        start: line[i].start,
+                        end: line[close].end,
+                        message: format!(
+                            "`@storage.extend {target} #[{elem}]` allocates a temporary 1-element array; use `@storage.push {target} {elem}` instead"
+                        ),
+                        fix: Some(LintFix {
+                            title: format!("Replace with `@storage.push {target} {elem}`"),
+                            edits: vec![LintEdit {
+                                start: line[i].start,
+                                end: line[close].end,
+                                new_text: format!("@storage.push {target} {elem}"),
+                            }],
+                        }),
+                    });
+                }
+
+                // `Array.extend target #[x]` / `Packed.extend target #[x]` / `Seq.extend target #[x]`
+                if i + 5 < line.len()
+                    && line[i].kind == TokKind::Ident
+                    && matches!(line[i].text.as_str(), "Array" | "Packed" | "Seq")
+                    && line[i + 1].kind == TokKind::Symbol
+                    && line[i + 1].text == "."
+                    && line[i + 2].kind == TokKind::Ident
+                    && line[i + 2].text == "extend"
+                    && line[i + 3].kind == TokKind::Ident
+                    && let Some((elem, close)) = single_array_lit_inner(source, line, i + 4)
+                {
+                    let ns = &line[i].text;
+                    let target = &line[i + 3].text;
+                    out.push(LintDiagnostic {
+                        code: "LOOP_EXTEND_SINGLE_LITERAL",
+                        severity: LintSeverity::Warning,
+                        tag: None,
+                        start: line[i].start,
+                        end: line[close].end,
+                        message: format!(
+                            "`{ns}.extend {target} #[{elem}]` allocates a temporary 1-element array; use `{ns}.push {target} {elem}` instead"
+                        ),
+                        fix: Some(LintFix {
+                            title: format!("Replace with `{ns}.push {target} {elem}`"),
+                            edits: vec![LintEdit {
+                                start: line[i].start,
+                                end: line[close].end,
+                                new_text: format!("{ns}.push {target} {elem}"),
+                            }],
+                        }),
+                    });
+                }
+            }
+
+            // 2. `EAGER_UNWRAP_OR_FALLBACK`: `unwrap_or (expensive_expr)` -> `unwrap_or_else (func () => expensive_expr)`
+            for i in 0..line.len() {
+                if line[i].kind == TokKind::Ident
+                    && line[i].text == "unwrap_or"
+                    && i + 2 < line.len()
+                    && line[i + 1].kind == TokKind::Symbol
+                    && line[i + 1].text == "("
+                    && let Some(close) = find_matching_close(line, i + 1)
+                {
+                    let inner = &line[i + 2..close];
+                    if is_expensive_fallback_expr(inner) {
+                        let fallback_src = source[inner[0].start..inner.last().unwrap().end].trim();
+                        out.push(LintDiagnostic {
+                            code: "EAGER_UNWRAP_OR_FALLBACK",
+                            severity: LintSeverity::Warning,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[close].end,
+                            message: "`unwrap_or` evaluates its fallback eagerly on every call; use `unwrap_or_else (func () => ...)` to defer work when present".to_string(),
+                            fix: Some(LintFix {
+                                title: "Switch to lazy `unwrap_or_else (func () => ...)`".to_string(),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[close].end,
+                                    new_text: format!("unwrap_or_else (func () => {fallback_src})"),
+                                }],
+                            }),
+                        });
+                    }
+                }
+            }
+
+            // 3. `NEEDLESS_COLLECT_OR_COPY_IN_LOOP`: `for x in xs.copy:` / `for x in (collect src):` / `for x in (xs.slice s n):`
+            if line[0].kind == TokKind::Ident
+                && line[0].text == "for"
+                && line.last().is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
+                && let Some(in_idx) = line
+                    .iter()
+                    .position(|t| t.kind == TokKind::Ident && t.text == "in")
+            {
+                let src_toks = &line[in_idx + 1..line.len() - 1];
+                // `for x in xs.copy:` or `for x in xs.clone:`
+                if src_toks.len() == 3
+                    && src_toks[0].kind == TokKind::Ident
+                    && src_toks[1].kind == TokKind::Symbol
+                    && src_toks[1].text == "."
+                    && src_toks[2].kind == TokKind::Ident
+                    && matches!(src_toks[2].text.as_str(), "copy" | "clone")
+                {
+                    let xs = &src_toks[0].text;
+                    out.push(LintDiagnostic {
+                        code: "NEEDLESS_COLLECT_OR_COPY_IN_LOOP",
+                        severity: LintSeverity::Warning,
+                        tag: Some(LintTag::Unnecessary),
+                        start: src_toks[0].start,
+                        end: src_toks[2].end,
+                        message: format!(
+                            "Copying `{xs}` just to iterate wastes an O(n) allocation; iterate over `{xs}` directly"
+                        ),
+                        fix: Some(LintFix {
+                            title: format!("Iterate over `{xs}` without copying"),
+                            edits: vec![LintEdit {
+                                start: src_toks[0].start,
+                                end: src_toks[2].end,
+                                new_text: xs.clone(),
+                            }],
+                        }),
+                    });
+                }
+                // `for x in (collect iter):` or `for x in collect iter:`
+                let (unwrapped, full_start, full_end) = if src_toks.len() >= 3
+                    && src_toks[0].kind == TokKind::Symbol
+                    && src_toks[0].text == "("
+                    && find_matching_close(src_toks, 0) == Some(src_toks.len() - 1)
+                {
+                    (
+                        &src_toks[1..src_toks.len() - 1],
+                        src_toks[0].start,
+                        src_toks.last().unwrap().end,
+                    )
+                } else if !src_toks.is_empty() {
+                    (src_toks, src_toks[0].start, src_toks.last().unwrap().end)
+                } else {
+                    (&[][..], 0, 0)
+                };
+                if unwrapped.len() >= 2
+                    && unwrapped[0].kind == TokKind::Ident
+                    && unwrapped[0].text == "collect"
+                {
+                    let inner_iter = source[unwrapped[1].start..unwrapped.last().unwrap().end].trim();
+                    out.push(LintDiagnostic {
+                        code: "NEEDLESS_COLLECT_OR_COPY_IN_LOOP",
+                        severity: LintSeverity::Warning,
+                        tag: Some(LintTag::Unnecessary),
+                        start: full_start,
+                        end: full_end,
+                        message: "Collecting an iterator only to immediately loop over it allocates unnecessarily; iterate directly".to_string(),
+                        fix: Some(LintFix {
+                            title: format!("Iterate over `{inner_iter}` directly"),
+                            edits: vec![LintEdit {
+                                start: full_start,
+                                end: full_end,
+                                new_text: inner_iter.to_string(),
+                            }],
+                        }),
+                    });
+                } else if unwrapped.len() >= 4
+                    && ((unwrapped[0].kind == TokKind::Ident
+                        && unwrapped[1].kind == TokKind::Symbol
+                        && unwrapped[1].text == "."
+                        && unwrapped[2].kind == TokKind::Ident
+                        && unwrapped[2].text == "slice")
+                        || (unwrapped[0].kind == TokKind::Ident
+                            && unwrapped[0].text == "Array"
+                            && unwrapped[1].kind == TokKind::Symbol
+                            && unwrapped[1].text == "."
+                            && unwrapped[2].kind == TokKind::Ident
+                            && unwrapped[2].text == "slice"))
+                {
+                    out.push(LintDiagnostic {
+                        code: "NEEDLESS_COLLECT_OR_COPY_IN_LOOP",
+                        severity: LintSeverity::Hint,
+                        tag: None,
+                        start: full_start,
+                        end: full_end,
+                        message: "`.slice` allocates a copied array just to iterate; use a zero-copy view `&xs[start..end]` or an index loop `for i in start..end:`".to_string(),
+                        fix: None,
+                    });
+                }
+            }
+
+            // 4. `DOUBLE_MAP_LOOKUP`: `if map.contains k m:` followed by `map.get k m` in its body
+            if line[0].kind == TokKind::Ident
+                && line[0].text == "if"
+                && line.last().is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
+            {
+                let cond = &line[1..line.len() - 1];
+                let lookup_info = if cond.len() == 5
+                    && cond[0].kind == TokKind::Ident
+                    && cond[1].kind == TokKind::Symbol
+                    && cond[1].text == "."
+                    && cond[2].kind == TokKind::Ident
+                    && cond[2].text == "contains"
+                    && cond[3].kind == TokKind::Ident
+                    && cond[4].kind == TokKind::Ident
+                {
+                    Some((Some(cond[0].text.as_str()), cond[3].text.as_str(), cond[4].text.as_str()))
+                } else if cond.len() == 3
+                    && cond[0].kind == TokKind::Ident
+                    && cond[0].text == "contains"
+                    && cond[1].kind == TokKind::Ident
+                    && cond[2].kind == TokKind::Ident
+                {
+                    Some((None, cond[1].text.as_str(), cond[2].text.as_str()))
+                } else {
+                    None
+                };
+                if let Some((ns, key_name, map_name)) = lookup_info {
+                    let mut scan = li + 1;
+                    let mut found_get = false;
+                    while scan < decl_lines.len() && decl_lines[scan][0].indent > indent {
+                        let bl = decl_lines[scan];
+                        for k in 0..bl.len() {
+                            let matched = match ns {
+                                Some(m) => {
+                                    k + 4 < bl.len()
+                                        && bl[k].text == m
+                                        && bl[k + 1].text == "."
+                                        && bl[k + 2].text == "get"
+                                        && bl[k + 3].text == key_name
+                                        && bl[k + 4].text == map_name
+                                }
+                                None => {
+                                    k + 2 < bl.len()
+                                        && bl[k].text == "get"
+                                        && bl[k + 1].text == key_name
+                                        && bl[k + 2].text == map_name
+                                }
+                            };
+                            if matched {
+                                found_get = true;
+                                break;
+                            }
+                        }
+                        if found_get {
+                            break;
+                        }
+                        scan += 1;
+                    }
+                    if found_get {
+                        let get_call = match ns {
+                            Some(m) => format!("{m}.get {key_name} {map_name}"),
+                            None => format!("get {key_name} {map_name}"),
+                        };
+                        out.push(LintDiagnostic {
+                            code: "DOUBLE_MAP_LOOKUP",
+                            severity: LintSeverity::Warning,
+                            tag: None,
+                            start: cond[0].start,
+                            end: cond.last().unwrap().end,
+                            message: format!(
+                                "Double hash lookup on `{map_name}` (`contains` then `get`); combine into `if let $Some value = {get_call}:` for a single probe"
+                            ),
+                            fix: None,
+                        });
+                    }
+                }
+            }
+
+            // 5. `ALGEBRAIC_SIMPLIFICATION` (skip inside `test` blocks so identity tests aren't flagged)
+            if !is_test {
+                // `not (not <expr>)` -> `<expr>`
+                for i in 0..line.len() {
+                    if line[i].kind == TokKind::Ident
+                        && line[i].text == "not"
+                        && i + 4 < line.len()
+                        && line[i + 1].kind == TokKind::Symbol
+                        && line[i + 1].text == "("
+                        && line[i + 2].kind == TokKind::Ident
+                        && line[i + 2].text == "not"
+                        && let Some(close) = find_matching_close(line, i + 1)
+                        && close > i + 3
+                    {
+                        let inner = source[line[i + 3].start..line[close - 1].end].trim();
+                        out.push(LintDiagnostic {
+                            code: "ALGEBRAIC_SIMPLIFICATION",
+                            severity: LintSeverity::Hint,
+                            tag: Some(LintTag::Unnecessary),
+                            start: line[i].start,
+                            end: line[close].end,
+                            message: format!("Double negation `not (not {inner})` simplifies to `{inner}`"),
+                            fix: Some(LintFix {
+                                title: format!("Simplify to `{inner}`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[close].end,
+                                    new_text: inner.to_string(),
+                                }],
+                            }),
+                        });
+                    }
+                }
+
+                // Identity arithmetic/bitwise ops: `x + 0`, `0 + x`, `x - 0`, `x * 1`, `1 * x`,
+                // `x / 1`, `x << 0`, `x >> 0`, `x | 0`, `0 | x`, `x ^ 0`, `0 ^ x`, and zeroing `x * 0` / `x & 0`
+                for i in 1..line.len().saturating_sub(1) {
+                    if line[i].kind != TokKind::Symbol {
+                        continue;
+                    }
+                    let op = line[i].text.as_str();
+                    if !matches!(op, "+" | "-" | "*" | "/" | "<<" | ">>" | "|" | "^" | "&") {
+                        continue;
+                    }
+                    let lhs = &line[i - 1];
+                    let rhs = &line[i + 1];
+                    // Ensure neither side is bound tighter to an adjacent operator/member/index
+                    let prev_ok = i < 2
+                        || matches!(
+                            line[i - 2].text.as_str(),
+                            "=" | ":=" | "return" | "(" | "[" | "," | "if" | "then" | "else" | "and" | "or" | "=>" | ":"
+                        );
+                    let next_ok = i + 2 >= line.len()
+                        || matches!(
+                            line[i + 2].text.as_str(),
+                            ")" | "]" | "," | ":" | "then" | "else" | "and" | "or"
+                        );
+                    if !prev_ok || !next_ok {
+                        continue;
+                    }
+
+                    let rhs_ident_ok = rhs.kind == TokKind::Ident
+                        && !matches!(rhs.text.as_str(), "true" | "false" | "not" | "and" | "or");
+                    let lhs_ident_ok = lhs.kind == TokKind::Ident
+                        && !matches!(lhs.text.as_str(), "true" | "false" | "not" | "and" | "or");
+
+                    let simplified_to: Option<(&str, &str)> = if lhs_ident_ok && is_int_zero_lit(rhs) {
+                        match op {
+                            "+" | "-" | "<<" | ">>" | "|" | "^" => {
+                                Some((lhs.text.as_str(), "identity operation"))
+                            }
+                            "*" | "&" => Some(("0", "always evaluates to 0")),
+                            _ => None,
+                        }
+                    } else if rhs_ident_ok && is_int_zero_lit(lhs) {
+                        match op {
+                            "+" | "|" | "^" => Some((rhs.text.as_str(), "identity operation")),
+                            "*" | "&" => Some(("0", "always evaluates to 0")),
+                            _ => None,
+                        }
+                    } else if lhs_ident_ok && is_int_one_lit(rhs) && matches!(op, "*" | "/") {
+                        Some((lhs.text.as_str(), "identity operation"))
+                    } else if rhs_ident_ok && is_int_one_lit(lhs) && op == "*" {
+                        Some((rhs.text.as_str(), "identity operation"))
+                    } else {
+                        None
+                    };
+
+                    if let Some((replacement, reason)) = simplified_to {
+                        let expr_txt = source[lhs.start..rhs.end].trim();
+                        let fix = if reason == "identity operation" {
+                            Some(LintFix {
+                                title: format!("Simplify `{expr_txt}` to `{replacement}`"),
+                                edits: vec![LintEdit {
+                                    start: lhs.start,
+                                    end: rhs.end,
+                                    new_text: replacement.to_string(),
+                                }],
+                            })
+                        } else {
+                            None
+                        };
+                        out.push(LintDiagnostic {
+                            code: "ALGEBRAIC_SIMPLIFICATION",
+                            severity: LintSeverity::Hint,
+                            tag: Some(LintTag::Unnecessary),
+                            start: lhs.start,
+                            end: rhs.end,
+                            message: format!("`{expr_txt}` is a redundant {reason} (`{replacement}`)"),
+                            fix,
+                        });
+                    }
+                }
+            }
+
+            // 6. `REDUNDANT_IDENTITY_CAST`: `x.to_u32` when `x` is explicitly `: U32` (skip tests)
+            if !is_test && !scalar_types.is_empty() {
+                for i in 0..line.len().saturating_sub(2) {
+                    if line[i].kind == TokKind::Ident
+                        && line[i + 1].kind == TokKind::Symbol
+                        && line[i + 1].text == "."
+                        && line[i + 2].kind == TokKind::Ident
+                        && !(i > 0 && line[i - 1].kind == TokKind::Symbol && line[i - 1].text == ".")
+                        && let Some(ty) = scalar_types.get(&line[i].text)
+                    {
+                        let expected_method = match ty.as_str() {
+                            "U8" => "to_u8",
+                            "U32" => "to_u32",
+                            "I32" => "to_i32",
+                            "U64" => "to_u64",
+                            "I64" => "to_i64",
+                            "F32" => "to_f32",
+                            "F64" => "to_f64",
+                            _ => "",
+                        };
+                        if line[i + 2].text == expected_method {
+                            let var = &line[i].text;
+                            out.push(LintDiagnostic {
+                                code: "REDUNDANT_IDENTITY_CAST",
+                                severity: LintSeverity::Hint,
+                                tag: Some(LintTag::Unnecessary),
+                                start: line[i + 1].start,
+                                end: line[i + 2].end,
+                                message: format!(
+                                    "`{var}` is already `{ty}`; `.{expected_method}` is a redundant identity cast"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Remove redundant `.{expected_method}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[i + 1].start,
+                                        end: line[i + 2].end,
+                                        new_text: String::new(),
+                                    }],
+                                }),
+                            });
+                        }
+                    }
+                }
+            }
+
+            // 7. Loop-body optimization passes (`for ...:`)
+            if line[0].kind == TokKind::Ident
+                && line[0].text == "for"
+                && line.last().is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
+            {
+                let for_line_start = source[..line[0].start]
+                    .rfind('\n')
+                    .map(|p| p + 1)
+                    .unwrap_or(0);
+                let for_indent_str = " ".repeat(indent);
+
+                // Collect loop-local variables (loop header binders, inner `let`/`use` binders, and rebound targets)
+                let mut loop_vars: BTreeSet<String> = BTreeSet::new();
+                loop_vars.insert("self".to_string());
+                if let Some(in_idx) = line
+                    .iter()
+                    .position(|t| t.kind == TokKind::Ident && t.text == "in")
+                {
+                    for t in &line[1..in_idx] {
+                        if t.kind == TokKind::Ident && t.text != "_" {
+                            loop_vars.insert(t.text.clone());
+                        }
+                    }
+                }
+
+                // Collect end of loop body & all variables mutated/bound inside the loop
+                let mut loop_end = li + 1;
+                while loop_end < decl_lines.len() && decl_lines[loop_end][0].indent > indent {
+                    let bl = decl_lines[loop_end];
+                    if matches!(bl[0].text.as_str(), "let" | "use") && bl.len() >= 2 {
+                        for t in &bl[1..] {
+                            if t.kind == TokKind::Symbol
+                                && matches!(t.text.as_str(), "=" | "<-" | ":")
+                            {
+                                break;
+                            }
+                            if t.kind == TokKind::Ident
+                                && t.text != "_"
+                                && !t.text.starts_with(|c: char| c.is_ascii_uppercase())
+                            {
+                                loop_vars.insert(t.text.clone());
+                            }
+                        }
+                    }
+                    if bl.len() >= 2 && bl[0].kind == TokKind::Ident && bl[1].text == ":=" {
+                        loop_vars.insert(bl[0].text.clone());
+                    }
+                    // Also track `xs[i] := ...` mutations
+                    if bl[0].kind == TokKind::Ident
+                        && bl.iter().any(|t| t.kind == TokKind::Symbol && t.text == ":=")
+                    {
+                        loop_vars.insert(bl[0].text.clone());
+                    }
+                    // Inner `for` binders
+                    if bl[0].kind == TokKind::Ident
+                        && bl[0].text == "for"
+                        && let Some(inner_in) = bl
+                            .iter()
+                            .position(|t| t.kind == TokKind::Ident && t.text == "in")
+                    {
+                        for t in &bl[1..inner_in] {
+                            if t.kind == TokKind::Ident && t.text != "_" {
+                                loop_vars.insert(t.text.clone());
+                            }
+                        }
+                    }
+                    loop_end += 1;
+                }
+
+                let direct_body_indent = if li + 1 < loop_end {
+                    decl_lines[li + 1][0].indent
+                } else {
+                    indent + 2
+                };
+
+                for bl in &decl_lines[li + 1..loop_end] {
+                    // 7a. `QUADRATIC_CONCAT_IN_LOOP`: `xs := Array.concat self ...` / `xs := self.concat ...` / `@array.concat self ...`
+                    if bl.len() >= 5
+                        && bl[0].kind == TokKind::Ident
+                        && bl[1].kind == TokKind::Symbol
+                        && bl[1].text == ":="
+                    {
+                        let target = &bl[0].text;
+                        let rhs = &bl[2..];
+
+                        // `xs := self.concat <other>`
+                        if rhs.len() >= 4
+                            && rhs[0].kind == TokKind::Ident
+                            && rhs[0].text == "self"
+                            && rhs[1].kind == TokKind::Symbol
+                            && rhs[1].text == "."
+                            && rhs[2].kind == TokKind::Ident
+                            && rhs[2].text == "concat"
+                        {
+                            let fix = if let Some((elem, close)) =
+                                single_array_lit_inner(source, rhs, 3)
+                                && close == rhs.len() - 1
+                            {
+                                Some(LintFix {
+                                    title: format!("Replace O(n²) concat with `{target} := self.push {elem}`"),
+                                    edits: vec![LintEdit {
+                                        start: rhs[0].start,
+                                        end: rhs.last().unwrap().end,
+                                        new_text: format!("self.push {elem}"),
+                                    }],
+                                })
+                            } else {
+                                let other = source[rhs[3].start..rhs.last().unwrap().end].trim();
+                                Some(LintFix {
+                                    title: format!("Replace O(n²) concat with `{target} := self.extend {other}`"),
+                                    edits: vec![LintEdit {
+                                        start: rhs[0].start,
+                                        end: rhs.last().unwrap().end,
+                                        new_text: format!("self.extend {other}"),
+                                    }],
+                                })
+                            };
+                            out.push(LintDiagnostic {
+                                code: "QUADRATIC_CONCAT_IN_LOOP",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: rhs[0].start,
+                                end: rhs.last().unwrap().end,
+                                message: "Calling `.concat` inside a loop reallocates and copies all elements every iteration (O(n²)); use `.push` or `.extend` in place".to_string(),
+                                fix,
+                            });
+                        }
+
+                        // `xs := Array.concat self <other>` / `Packed.concat self <other>` / `@array.concat self <other>`
+                        let concat_after_self = if rhs.len() >= 5
+                            && rhs[0].kind == TokKind::Ident
+                            && matches!(rhs[0].text.as_str(), "Array" | "Packed")
+                            && rhs[1].text == "."
+                            && rhs[2].text == "concat"
+                            && rhs[3].text == "self"
+                        {
+                            Some(4usize)
+                        } else if rhs.len() >= 6
+                            && rhs[0].text == "@"
+                            && rhs[1].text == "array"
+                            && rhs[2].text == "."
+                            && rhs[3].text == "concat"
+                            && rhs[4].text == "self"
+                        {
+                            Some(5usize)
+                        } else {
+                            None
+                        };
+                        if let Some(arg_idx) = concat_after_self {
+                            let fix = if let Some((elem, close)) =
+                                single_array_lit_inner(source, rhs, arg_idx)
+                                && close == rhs.len() - 1
+                            {
+                                Some(LintFix {
+                                    title: format!("Replace O(n²) concat with `{target} := self.push {elem}`"),
+                                    edits: vec![LintEdit {
+                                        start: rhs[0].start,
+                                        end: rhs.last().unwrap().end,
+                                        new_text: format!("self.push {elem}"),
+                                    }],
+                                })
+                            } else {
+                                let other =
+                                    source[rhs[arg_idx].start..rhs.last().unwrap().end].trim();
+                                Some(LintFix {
+                                    title: format!("Replace O(n²) concat with `{target} := self.extend {other}`"),
+                                    edits: vec![LintEdit {
+                                        start: rhs[0].start,
+                                        end: rhs.last().unwrap().end,
+                                        new_text: format!("self.extend {other}"),
+                                    }],
+                                })
+                            };
+                            out.push(LintDiagnostic {
+                                code: "QUADRATIC_CONCAT_IN_LOOP",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: rhs[0].start,
+                                end: rhs.last().unwrap().end,
+                                message: "Calling `concat` inside a loop reallocates and copies all elements every iteration (O(n²)); use `self.push` or `self.extend` in place".to_string(),
+                                fix,
+                            });
+                        }
+
+                        // 7b. `ARRAY_SET_IN_LOOP`: `xs := @array.set self i v` -> `xs[i] := v`
+                        if rhs.len() >= 7
+                            && rhs[0].text == "@"
+                            && rhs[1].text == "array"
+                            && rhs[2].text == "."
+                            && rhs[3].text == "set"
+                            && rhs[4].text == "self"
+                        {
+                            let idx_tok = &rhs[5];
+                            let val_src = source[rhs[6].start..rhs.last().unwrap().end].trim();
+                            if matches!(idx_tok.kind, TokKind::Ident | TokKind::Number) {
+                                out.push(LintDiagnostic {
+                                    code: "ARRAY_SET_IN_LOOP",
+                                    severity: LintSeverity::Hint,
+                                    tag: None,
+                                    start: bl[0].start,
+                                    end: bl.last().unwrap().end,
+                                    message: format!(
+                                        "Prefer direct in-place indexed update `{target}[{}] := {val_src}` inside a loop",
+                                        idx_tok.text
+                                    ),
+                                    fix: Some(LintFix {
+                                        title: format!("Replace with `{target}[{}] := {val_src}`", idx_tok.text),
+                                        edits: vec![LintEdit {
+                                            start: bl[0].start,
+                                            end: bl.last().unwrap().end,
+                                            new_text: format!("{target}[{}] := {val_src}", idx_tok.text),
+                                        }],
+                                    }),
+                                });
+                            }
+                        }
+                    }
+
+                    // `ARRAY_SET_IN_LOOP` for `Array.set xs i v` inside loop
+                    for k in 0..bl.len().saturating_sub(2) {
+                        if bl[k].kind == TokKind::Ident
+                            && bl[k].text == "Array"
+                            && bl[k + 1].text == "."
+                            && bl[k + 2].text == "set"
+                        {
+                            out.push(LintDiagnostic {
+                                code: "ARRAY_SET_IN_LOOP",
+                                severity: LintSeverity::Hint,
+                                tag: None,
+                                start: bl[k].start,
+                                end: bl[k + 2].end,
+                                message: "`Array.set` wraps in `Maybe #[T]`; prefer direct in-place `xs[i] := value` on uniquely owned arrays inside loops".to_string(),
+                                fix: None,
+                            });
+                        }
+                    }
+
+                    // 7c. `LOOP_COPY_OVERHEAD`: copying an outer loop-invariant variable inside a loop
+                    // Skip `for x in outer.copy:` (already handled by NEEDLESS_COLLECT_OR_COPY_IN_LOOP)
+                    if !(bl[0].kind == TokKind::Ident && bl[0].text == "for") {
+                        for k in 0..bl.len().saturating_sub(2) {
+                            let invariant_copy = if bl[k].kind == TokKind::Ident
+                                && bl[k + 1].kind == TokKind::Symbol
+                                && bl[k + 1].text == "."
+                                && bl[k + 2].kind == TokKind::Ident
+                                && matches!(bl[k + 2].text.as_str(), "copy" | "clone")
+                                && !matches!(
+                                    bl[k].text.as_str(),
+                                    "Array" | "Packed" | "Seq" | "self"
+                                )
+                                && !loop_vars.contains(&bl[k].text)
+                            {
+                                Some((bl[k].text.as_str(), bl[k].start, bl[k + 2].end))
+                            } else if k + 3 < bl.len()
+                                && bl[k].kind == TokKind::Ident
+                                && matches!(bl[k].text.as_str(), "Array" | "Packed")
+                                && bl[k + 1].text == "."
+                                && matches!(bl[k + 2].text.as_str(), "copy" | "clone")
+                                && bl[k + 3].kind == TokKind::Ident
+                                && !loop_vars.contains(&bl[k + 3].text)
+                            {
+                                Some((bl[k + 3].text.as_str(), bl[k].start, bl[k + 3].end))
+                            } else if k + 4 < bl.len()
+                                && bl[k].text == "@"
+                                && bl[k + 1].text == "storage"
+                                && bl[k + 2].text == "."
+                                && bl[k + 3].text == "copy"
+                                && bl[k + 4].kind == TokKind::Ident
+                                && !loop_vars.contains(&bl[k + 4].text)
+                            {
+                                Some((bl[k + 4].text.as_str(), bl[k].start, bl[k + 4].end))
+                            } else {
+                                None
+                            };
+
+                            if let Some((var, s, e)) = invariant_copy {
+                                out.push(LintDiagnostic {
+                                    code: "LOOP_COPY_OVERHEAD",
+                                    severity: LintSeverity::Warning,
+                                    tag: None,
+                                    start: s,
+                                    end: e,
+                                    message: format!(
+                                        "Copying loop-invariant `{var}` on every iteration causes repeated heap allocation; hoist before the loop, borrow `&{var}[..]`, or `freeze {var}` once"
+                                    ),
+                                    fix: None,
+                                });
+                            }
+                        }
+                    }
+
+                    // 7d. `LOOP_INVARIANT_WORK`: heavy compilation/conversion on literals or invariant outer vars inside a loop
+                    // With one-click hoist fix when it's `let v = <expr>` at direct loop body indent!
+                    if bl.len() >= 5
+                        && bl[0].kind == TokKind::Ident
+                        && bl[0].text == "let"
+                        && bl[1].kind == TokKind::Ident
+                        && bl[1].text != "_"
+                    {
+                        if let Some(eq_idx) = bl
+                            .iter()
+                            .position(|t| t.kind == TokKind::Symbol && t.text == "=")
+                        {
+                            let rhs = &bl[eq_idx + 1..];
+                            let has_else = rhs.iter().any(|t| t.kind == TokKind::Ident && t.text == "else");
+                            if !rhs.is_empty() && !has_else {
+                                let is_heavy_call = (rhs.len() >= 4
+                                    && rhs[0].kind == TokKind::Ident
+                                    && rhs[1].text == "."
+                                    && rhs[2].kind == TokKind::Ident
+                                    && matches!(
+                                        (rhs[0].text.as_str(), rhs[2].text.as_str()),
+                                        ("regex", "compile" | "compile_bytes")
+                                            | ("bytes", "from_text")
+                                            | ("json", "parse" | "parse_text")
+                                            | ("text", "lines" | "split_whitespace")
+                                            | ("Packed", "to_array" | "to_seq")
+                                            | ("Seq", "to_array" | "to_packed")
+                                            | ("Array", "from_packed" | "from_seq" | "to_packed" | "to_seq")
+                                    ))
+                                    || (rhs.len() == 3
+                                        && rhs[0].kind == TokKind::Ident
+                                        && rhs[1].text == "."
+                                        && matches!(
+                                            rhs[2].text.as_str(),
+                                            "to_array" | "to_packed" | "to_seq"
+                                        ));
+
+                                if is_heavy_call {
+                                    // Verify no identifier in `rhs` (outside module/method name) references any loop_var
+                                    let mut depends_on_loop = false;
+                                    for (ri, rt) in rhs.iter().enumerate() {
+                                        if ri > 0 && rhs[ri - 1].text == "." {
+                                            continue;
+                                        }
+                                        if rt.kind == TokKind::Ident && loop_vars.contains(&rt.text) {
+                                            depends_on_loop = true;
+                                            break;
+                                        }
+                                    }
+                                    if !depends_on_loop {
+                                        let binding_name = &bl[1].text;
+                                        let can_hoist = bl[0].indent == direct_body_indent;
+                                        let fix = if can_hoist {
+                                            let bl_line_start = source[..bl[0].start]
+                                                .rfind('\n')
+                                                .map(|p| p + 1)
+                                                .unwrap_or(0);
+                                            let bl_line_end = source[bl.last().unwrap().end..]
+                                                .find('\n')
+                                                .map(|p| bl.last().unwrap().end + p + 1)
+                                                .unwrap_or(source.len());
+                                            let stmt_trimmed =
+                                                source[bl[0].start..bl.last().unwrap().end].trim();
+                                            Some(LintFix {
+                                                title: format!(
+                                                    "Hoist invariant `let {binding_name} = ...` above `for` loop"
+                                                ),
+                                                edits: vec![
+                                                    LintEdit {
+                                                        start: for_line_start,
+                                                        end: for_line_start,
+                                                        new_text: format!(
+                                                            "{for_indent_str}{stmt_trimmed}\n"
+                                                        ),
+                                                    },
+                                                    LintEdit {
+                                                        start: bl_line_start,
+                                                        end: bl_line_end,
+                                                        new_text: String::new(),
+                                                    },
+                                                ],
+                                            })
+                                        } else {
+                                            None
+                                        };
+                                        out.push(LintDiagnostic {
+                                            code: "LOOP_INVARIANT_WORK",
+                                            severity: LintSeverity::Warning,
+                                            tag: None,
+                                            start: bl[0].start,
+                                            end: bl.last().unwrap().end,
+                                            message: format!(
+                                                "Loop-invariant work in `let {binding_name} = ...` runs on every iteration; hoist it before the `for` loop"
+                                            ),
+                                            fix,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Run all static lint passes on a single Squid source file.
 pub fn lint_source(source: &str) -> Vec<LintDiagnostic> {
     let tokens = lex_source(source);
@@ -3019,8 +4151,10 @@ pub fn lint_source(source: &str) -> Vec<LintDiagnostic> {
     lint_reachability(&tokens, &decls, &mut out);
     lint_expressions(source, &tokens, &mut out);
     lint_statements_and_idioms(source, &tokens, &decls, &mut out);
+    lint_optimizations(source, &tokens, &decls, &mut out);
 
     out.sort_by_key(|d| (d.start, d.end, d.code));
+    out.dedup_by(|a, b| a.start == b.start && a.end == b.end && a.code == b.code);
     out
 }
 
@@ -3340,5 +4474,69 @@ func dup_case (m: Maybe U32): U32 =>
 
         let disc = diags.iter().find(|d| d.code == "DISCARDED_RESULT").unwrap();
         assert_eq!(disc.fix.as_ref().unwrap().edits[0].new_text, "xs := self.push 1");
+    }
+
+    #[test]
+    fn detects_optimization_lints_and_fixes() {
+        let src = "\
+import * as map from \"std/map\"
+import * as regex from \"std/regex\"
+
+func optimize_me (xs: own #[U32]) -> (raw: Text) -> (opt: Maybe #[U32]) -> (tbl: map.Map [U32, U32]) -> (k: U32) -> (flag: Bool): U32 =>
+  let acc: #[U32] = Array.with_capacity 8
+  for i in 0..xs.length:
+    let pat = regex.compile \"[0-9]+\"
+    let snap = raw.copy
+    acc := Array.concat self #[i]
+    acc := self.extend #[i]
+    xs := @array.set self i 1
+    let _ = (pat, snap)
+  let fallback = Maybe.unwrap_or (Array.create 10 0u32) opt
+  for x in xs.copy:
+    let _ = x
+  for y in (collect xs):
+    let _ = y
+  if map.contains k tbl:
+    let _ = map.get k tbl
+  let z: U32 = k + 0
+  let w = z.to_u32
+  let b = not (not flag)
+  let _ = (fallback, w, b)
+  return acc.length
+";
+        let diags = lint_source(src);
+        let has = |code: &str| diags.iter().any(|d| d.code == code);
+        assert!(has("SUBOPTIMAL_BOXED_INT_MAP"), "missing SUBOPTIMAL_BOXED_INT_MAP: {diags:?}");
+        assert!(has("LOOP_INVARIANT_WORK"), "missing LOOP_INVARIANT_WORK: {diags:?}");
+        assert!(has("LOOP_COPY_OVERHEAD"), "missing LOOP_COPY_OVERHEAD: {diags:?}");
+        assert!(has("QUADRATIC_CONCAT_IN_LOOP"), "missing QUADRATIC_CONCAT_IN_LOOP: {diags:?}");
+        assert!(has("LOOP_EXTEND_SINGLE_LITERAL"), "missing LOOP_EXTEND_SINGLE_LITERAL: {diags:?}");
+        assert!(has("ARRAY_SET_IN_LOOP"), "missing ARRAY_SET_IN_LOOP: {diags:?}");
+        assert!(has("EAGER_UNWRAP_OR_FALLBACK"), "missing EAGER_UNWRAP_OR_FALLBACK: {diags:?}");
+        assert!(has("NEEDLESS_COLLECT_OR_COPY_IN_LOOP"), "missing NEEDLESS_COLLECT_OR_COPY_IN_LOOP: {diags:?}");
+        assert!(has("DOUBLE_MAP_LOOKUP"), "missing DOUBLE_MAP_LOOKUP: {diags:?}");
+        assert!(has("ALGEBRAIC_SIMPLIFICATION"), "missing ALGEBRAIC_SIMPLIFICATION: {diags:?}");
+        assert!(has("REDUNDANT_IDENTITY_CAST"), "missing REDUNDANT_IDENTITY_CAST: {diags:?}");
+
+        let concat_diag = diags.iter().find(|d| d.code == "QUADRATIC_CONCAT_IN_LOOP").unwrap();
+        assert_eq!(concat_diag.fix.as_ref().unwrap().edits[0].new_text, "self.push i");
+
+        let extend_diag = diags.iter().find(|d| d.code == "LOOP_EXTEND_SINGLE_LITERAL").unwrap();
+        assert_eq!(extend_diag.fix.as_ref().unwrap().edits[0].new_text, "self.push i");
+
+        let set_diag = diags.iter().find(|d| d.code == "ARRAY_SET_IN_LOOP").unwrap();
+        assert_eq!(set_diag.fix.as_ref().unwrap().edits[0].new_text, "xs[i] := 1");
+
+        let unwrap_diag = diags.iter().find(|d| d.code == "EAGER_UNWRAP_OR_FALLBACK").unwrap();
+        assert_eq!(
+            unwrap_diag.fix.as_ref().unwrap().edits[0].new_text,
+            "unwrap_or_else (func () => Array.create 10 0u32)"
+        );
+
+        let hoist_diag = diags.iter().find(|d| d.code == "LOOP_INVARIANT_WORK").unwrap();
+        assert!(hoist_diag.fix.as_ref().unwrap().title.contains("Hoist invariant"));
+
+        let cast_diag = diags.iter().find(|d| d.code == "REDUNDANT_IDENTITY_CAST").unwrap();
+        assert_eq!(cast_diag.fix.as_ref().unwrap().edits[0].new_text, "");
     }
 }
