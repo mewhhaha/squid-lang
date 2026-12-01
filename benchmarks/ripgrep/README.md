@@ -661,6 +661,42 @@ available from avoiding copies. The dense-log results still leave a
 separate scan cost to close on the original workload.
 [Paired samples, probe sources, and artifact hashes](host-binding-results.json)
 
+### Compiler-generated borrowed scanner
+
+An isolated compiler build lowered one copied header and one `&[U8]`
+argument into separate Wasm memories. The full Squid scanner used ordinary
+indexing and SIMD loads on the view. The runner lent either its buffered
+read or a window of an immutable file mapping, cleared the binding after
+the call, and finished invocation cleanup. The emitted Wasm validated,
+and both Wtime C and x64 ran it. A native test also checked a 16-byte
+binding with a 17-byte declared length and access after clearing the
+binding. Both trapped at the physical memory bounds.
+
+The C build with 512 KiB mapped windows used **9.9% less CPU** on
+sparse logs and **48.3% less CPU** on dense logs than mapped ripgrep in
+the 15-round full sweep. It also led both stock modes on wall time and
+peak RSS on both logs. Compared with the fastest matched Rust CPU arm,
+it used **11.8% more sparse-log CPU** and **20.4% more dense-log CPU**.
+It used **25–29% more CPU** than direct Rust on the three source count
+workloads. All six scored outputs, 13 standard edge cases, and 81
+additional files around the read and map boundaries matched.
+
+Reusing the compiler's SIMD bounds proof for the borrowed view saved
+**2.3–3.7% C-backend CPU** on the two logs with 256 and 512 KiB
+windows. A separate Wtime experiment combined consecutive vector loads
+from the same host span. It preserved valid 32-bit address wrapping and
+traps in both normal and hardened builds. On the original logs its CPU
+effect ranged from **4.2% lower to 2.8% higher**, so the change stays in
+the experiment record.
+
+The prototype assumes every `&[U8]` it lowers refers to the lent span.
+A production compiler needs to preserve the backing-memory identity
+when ordinary and host-backed views coexist in the same function. The
+maintained entry uses copied packets. The remaining performance work
+includes the extra native bound checks in the borrowed scan loop and
+the cost of using that path on small files.
+[Compiler and host patches, test cases, and original-workload samples](borrowed-scanner-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
