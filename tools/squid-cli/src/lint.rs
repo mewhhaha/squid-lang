@@ -2235,7 +2235,774 @@ fn lint_expressions(source: &str, tokens: &[Tok], out: &mut Vec<LintDiagnostic>)
             });
         }
 
+        // 6. `@hole` reminder hint
+        if tok.kind == TokKind::Symbol
+            && tok.text == "@"
+            && i + 1 < n
+            && tokens[i + 1].kind == TokKind::Ident
+            && tokens[i + 1].text == "hole"
+            && tok.end == tokens[i + 1].start
+        {
+            out.push(LintDiagnostic {
+                code: "TODO_HOLE",
+                severity: LintSeverity::Hint,
+                tag: None,
+                start: tok.start,
+                end: tokens[i + 1].end,
+                message: "Unfilled typed hole `@hole`".to_string(),
+                fix: None,
+            });
+        }
+
+        // 7. Unnecessary `.copy` on numeric/bool literals (`42.copy`, `true.copy`)
+        if matches!(tok.kind, TokKind::Number)
+            || (tok.kind == TokKind::Ident && matches!(tok.text.as_str(), "true" | "false"))
+        {
+            if i + 2 < n
+                && tokens[i + 1].kind == TokKind::Symbol
+                && tokens[i + 1].text == "."
+                && tokens[i + 2].kind == TokKind::Ident
+                && tokens[i + 2].text == "copy"
+            {
+                out.push(LintDiagnostic {
+                    code: "UNNECESSARY_COPY",
+                    severity: LintSeverity::Warning,
+                    tag: Some(LintTag::Unnecessary),
+                    start: tokens[i + 1].start,
+                    end: tokens[i + 2].end,
+                    message: "Unnecessary `.copy` on a copyable scalar literal".to_string(),
+                    fix: Some(LintFix {
+                        title: "Remove unnecessary `.copy`".to_string(),
+                        edits: vec![LintEdit {
+                            start: tokens[i + 1].start,
+                            end: tokens[i + 2].end,
+                            new_text: String::new(),
+                        }],
+                    }),
+                });
+            }
+        }
+
+        // 8. Pure elementwise comprehension `#[expr | i <- a..b]` missing `spark`
+        if tok.kind == TokKind::Symbol
+            && tok.text == "#["
+            && !(i > 0 && tokens[i - 1].kind == TokKind::Ident && tokens[i - 1].text == "spark")
+        {
+            let mut scan = i + 1;
+            let mut depth = 1usize;
+            let mut pipe_idx = None;
+            let mut close_idx = None;
+            while scan < n && tokens[scan].kind != TokKind::Newline {
+                if tokens[scan].kind == TokKind::Symbol {
+                    match tokens[scan].text.as_str() {
+                        "[" | "#[" | "%[" | "~[" | "&[" => depth += 1,
+                        "]" => {
+                            depth -= 1;
+                            if depth == 0 {
+                                close_idx = Some(scan);
+                                break;
+                            }
+                        }
+                        "|" if depth == 1 && pipe_idx.is_none() => pipe_idx = Some(scan),
+                        _ => {}
+                    }
+                }
+                scan += 1;
+            }
+            if let (Some(pi), Some(ci)) = (pipe_idx, close_idx) {
+                let body = &tokens[i + 1..pi];
+                let generator = &tokens[pi + 1..ci];
+                let has_range_gen = generator
+                    .iter()
+                    .any(|t| t.kind == TokKind::Symbol && t.text == "<-")
+                    && generator
+                        .iter()
+                        .any(|t| t.kind == TokKind::Symbol && t.text == "..")
+                    && !generator
+                        .iter()
+                        .any(|t| t.kind == TokKind::Symbol && t.text == ",");
+                let has_arith = body.iter().any(|t| {
+                    t.kind == TokKind::Symbol && matches!(t.text.as_str(), "+" | "-" | "*" | "/")
+                });
+                let has_index = body.iter().any(|t| t.kind == TokKind::Symbol && t.text == "[");
+                let has_complex = body.iter().any(|t| {
+                    (t.kind == TokKind::Ident
+                        && matches!(t.text.as_str(), "case" | "use" | "func" | "if" | "do"))
+                        || (t.kind == TokKind::Symbol && matches!(t.text.as_str(), "$" | "#["))
+                });
+                if has_range_gen && has_arith && has_index && !has_complex {
+                    out.push(LintDiagnostic {
+                        code: "MISSING_SPARK",
+                        severity: LintSeverity::Hint,
+                        tag: None,
+                        start: tok.start,
+                        end: tokens[ci].end,
+                        message: "Pure elementwise comprehension can use `spark #[...]` for SIMD vectorization".to_string(),
+                        fix: Some(LintFix {
+                            title: "Add `spark` for SIMD auto-vectorization".to_string(),
+                            edits: vec![LintEdit {
+                                start: tok.start,
+                                end: tok.start,
+                                new_text: "spark ".to_string(),
+                            }],
+                        }),
+                    });
+                }
+            }
+        }
+
+        // 9. Mixed unparenthesized shift (`<<`/`>>`) and additive (`+`/`-`)
+        if tok.kind == TokKind::Symbol
+            && matches!(tok.text.as_str(), "<<" | ">>")
+            && i > 0
+            && i + 2 < n
+        {
+            // Look for an adjacent `+` or `-` directly on the right (`a << b + c`) or left (`a + b << c`)
+            let right_add = tokens.get(i + 2).is_some_and(|t| {
+                t.kind == TokKind::Symbol
+                    && matches!(t.text.as_str(), "+" | "-")
+                    && tokens[i + 1].kind != TokKind::Symbol
+            });
+            let left_add = i >= 2
+                && tokens[i - 2].kind == TokKind::Symbol
+                && matches!(tokens[i - 2].text.as_str(), "+" | "-")
+                && tokens[i - 1].kind != TokKind::Symbol;
+            if right_add || left_add {
+                let s = if left_add {
+                    tokens[i - 3.min(i)].start
+                } else {
+                    tokens[i - 1].start
+                };
+                let e = if right_add {
+                    tokens.get(i + 3).map(|t| t.end).unwrap_or(tokens[i + 2].end)
+                } else {
+                    tokens[i + 1].end
+                };
+                out.push(LintDiagnostic {
+                    code: "BITWISE_PRECEDENCE",
+                    severity: LintSeverity::Warning,
+                    tag: None,
+                    start: s,
+                    end: e,
+                    message: "Mixed shift (`<<`/`>>`) and `+`/`-` without parentheses (`+`/`-` binds tighter than shifts in Squid)".to_string(),
+                    fix: None,
+                });
+            }
+        }
+
         i += 1;
+    }
+}
+
+fn is_scalar_type_name(s: &str) -> bool {
+    matches!(
+        s,
+        "U8" | "U32" | "I32" | "U64" | "I64" | "F32" | "F64" | "Bool" | "Unit"
+    )
+}
+
+fn is_value_returning_collection_method(m: &str) -> bool {
+    matches!(
+        m,
+        "push"
+            | "pop"
+            | "truncate"
+            | "reserve"
+            | "extend"
+            | "extend_view"
+            | "insert"
+            | "remove"
+            | "push_front"
+            | "pop_front"
+            | "reverse"
+            | "copy"
+            | "slice"
+            | "concat"
+            | "split"
+    )
+}
+
+fn lint_statements_and_idioms(
+    source: &str,
+    tokens: &[Tok],
+    decls: &[ParsedDecl],
+    out: &mut Vec<LintDiagnostic>,
+) {
+    let lines = split_token_lines(tokens);
+
+    for decl in decls {
+        if decl.kind != "func" && decl.kind != "test" {
+            continue;
+        }
+        let decl_lines: Vec<&[Tok]> = lines
+            .iter()
+            .copied()
+            .filter(|l| l[0].start >= decl.decl_start && l[0].start < decl.decl_end)
+            .collect();
+        if decl_lines.is_empty() {
+            continue;
+        }
+        let is_is_empty_fn = decl.name == "is_empty" || decl.name.ends_with(".is_empty");
+
+        // Track explicitly scalar-typed bindings in this function for `UNNECESSARY_COPY`
+        let mut scalar_vars: BTreeSet<String> = BTreeSet::new();
+        // Track `let arr = #[]` declarations for `LOOP_PUSH_WITHOUT_CAPACITY`
+        let mut empty_arrays: BTreeMap<String, (usize, usize, bool)> = BTreeMap::new(); // name -> (start, end, has_reserve)
+
+        // Scan header for explicitly scalar-typed params `(x: U32)`
+        let hdr = decl_lines[0];
+        for idx in 0..hdr.len() {
+            if hdr[idx].kind == TokKind::Ident
+                && idx + 2 < hdr.len()
+                && hdr[idx + 1].kind == TokKind::Symbol
+                && hdr[idx + 1].text == ":"
+                && hdr[idx + 2].kind == TokKind::Ident
+                && is_scalar_type_name(&hdr[idx + 2].text)
+                && (idx + 3 >= hdr.len()
+                    || hdr[idx + 3].kind != TokKind::Symbol
+                    || hdr[idx + 3].text != "->")
+            {
+                scalar_vars.insert(hdr[idx].text.clone());
+            }
+        }
+
+        // Check `INEFFICIENT_LENGTH_CHECK` across all lines of this decl (unless defining `is_empty`)
+        if !is_is_empty_fn {
+            for line in &decl_lines {
+                let ln = line.len();
+                for k in 0..ln {
+                    if line[k].kind == TokKind::Ident
+                        && !is_keyword_or_builtin_ident(&line[k].text)
+                        && k + 4 < ln
+                        && line[k + 1].kind == TokKind::Symbol
+                        && line[k + 1].text == "."
+                        && line[k + 2].kind == TokKind::Ident
+                        && line[k + 2].text == "length"
+                        && line[k + 3].kind == TokKind::Symbol
+                        && matches!(line[k + 3].text.as_str(), "==" | "!=" | ">")
+                        && line[k + 4].kind == TokKind::Number
+                        && line[k + 4].text == "0"
+                        && is_low_prec_boundary(if k > 0 { Some(&line[k - 1]) } else { None })
+                        && is_low_prec_boundary(line.get(k + 5))
+                    {
+                        let var = &line[k].text;
+                        let op = line[k + 3].text.as_str();
+                        let replacement = if op == "==" {
+                            format!("{var}.is_empty")
+                        } else {
+                            format!("not {var}.is_empty")
+                        };
+                        let s = line[k].start;
+                        let e = line[k + 4].end;
+                        out.push(LintDiagnostic {
+                            code: "INEFFICIENT_LENGTH_CHECK",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: s,
+                            end: e,
+                            message: format!(
+                                "Length comparison `{}` can be written as `{replacement}`",
+                                &source[s..e]
+                            ),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `{replacement}`"),
+                                edits: vec![LintEdit {
+                                    start: s,
+                                    end: e,
+                                    new_text: replacement,
+                                }],
+                            }),
+                        });
+                    }
+                }
+            }
+        }
+
+        let is_block_body = decl_lines.len() >= 2
+            && decl_lines[0]
+                .last()
+                .is_some_and(|t| t.kind == TokKind::Symbol && t.text == "=>");
+        if !is_block_body {
+            continue;
+        }
+
+        let mut delim_depth: i32 = 0;
+        let mut in_range_for_indent: Option<usize> = None;
+
+        for li in 1..decl_lines.len() {
+            let line = decl_lines[li];
+            let indent = line[0].indent;
+            let starts_with_close = line[0].kind == TokKind::Symbol
+                && matches!(line[0].text.as_str(), "}" | ")" | "]");
+            let delta = line_delim_delta(line);
+
+            if delim_depth > 0 || starts_with_close {
+                delim_depth = (delim_depth + delta).max(0);
+                continue;
+            }
+            delim_depth = (delim_depth + delta).max(0);
+
+            if let Some(fi) = in_range_for_indent
+                && indent <= fi
+            {
+                in_range_for_indent = None;
+            }
+
+            // Track `let x: Scalar = ...` and `let arr[: #[T]] = #[]`
+            if line[0].kind == TokKind::Ident && line[0].text == "let" {
+                if line.len() >= 4
+                    && line[1].kind == TokKind::Ident
+                    && line[2].kind == TokKind::Symbol
+                    && line[2].text == ":"
+                    && line[3].kind == TokKind::Ident
+                    && is_scalar_type_name(&line[3].text)
+                {
+                    scalar_vars.insert(line[1].text.clone());
+                }
+                if let Some(eq_idx) = line
+                    .iter()
+                    .position(|t| t.kind == TokKind::Symbol && t.text == "=")
+                    && eq_idx + 2 == line.len()
+                    && line[eq_idx + 1].kind == TokKind::Symbol
+                    && line[eq_idx + 1].text == "#["
+                {
+                    // `#[` followed by `]`? Check next token count
+                }
+                if let Some(eq_idx) = line
+                    .iter()
+                    .position(|t| t.kind == TokKind::Symbol && t.text == "=")
+                    && line[1].kind == TokKind::Ident
+                    && eq_idx + 2 < line.len()
+                    && line[eq_idx + 1].kind == TokKind::Symbol
+                    && line[eq_idx + 1].text == "#["
+                    && line[eq_idx + 2].kind == TokKind::Symbol
+                    && line[eq_idx + 2].text == "]"
+                    && eq_idx + 3 == line.len()
+                {
+                    empty_arrays.insert(
+                        line[1].text.clone(),
+                        (line[0].start, line.last().unwrap().end, false),
+                    );
+                }
+            }
+
+            // Track `.reserve` on empty arrays
+            for k in 0..line.len() {
+                if line[k].kind == TokKind::Ident
+                    && let Some(entry) = empty_arrays.get_mut(&line[k].text)
+                    && line
+                        .iter()
+                        .any(|t| t.kind == TokKind::Ident && t.text == "reserve")
+                {
+                    entry.2 = true;
+                }
+            }
+
+            // Track `for i in a..b:` range loops
+            if line[0].kind == TokKind::Ident
+                && line[0].text == "for"
+                && line.iter().any(|t| t.kind == TokKind::Symbol && t.text == "..")
+                && line
+                    .last()
+                    .is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
+            {
+                in_range_for_indent = Some(indent);
+            }
+
+            // `LOOP_PUSH_WITHOUT_CAPACITY`: pushing to an empty `#[]` inside a counted range loop
+            if in_range_for_indent.is_some() {
+                let pushed_var = if line.len() >= 5
+                    && line[0].kind == TokKind::Ident
+                    && line[1].kind == TokKind::Symbol
+                    && line[1].text == ":="
+                    && line[2].kind == TokKind::Ident
+                    && line[2].text == "self"
+                    && line[3].kind == TokKind::Symbol
+                    && line[3].text == "."
+                    && line[4].kind == TokKind::Ident
+                    && line[4].text == "push"
+                {
+                    Some(line[0].text.clone())
+                } else if line.len() >= 5
+                    && line[0].kind == TokKind::Symbol
+                    && line[0].text == "@"
+                    && line[1].kind == TokKind::Ident
+                    && line[1].text == "storage"
+                    && line[3].kind == TokKind::Ident
+                    && line[3].text == "push"
+                    && line[4].kind == TokKind::Ident
+                {
+                    Some(line[4].text.clone())
+                } else {
+                    None
+                };
+                if let Some(arr_name) = pushed_var
+                    && let Some((s, e, reserved)) = empty_arrays.get_mut(&arr_name)
+                    && !*reserved
+                {
+                    *reserved = true; // emit once per array
+                    out.push(LintDiagnostic {
+                        code: "LOOP_PUSH_WITHOUT_CAPACITY",
+                        severity: LintSeverity::Hint,
+                        tag: None,
+                        start: *s,
+                        end: *e,
+                        message: format!(
+                            "`{arr_name}` is initialized as `#[]` and pushed inside a range loop — consider `Array.with_capacity` or `.reserve`"
+                        ),
+                        fix: None,
+                    });
+                }
+            }
+
+            // `UNNECESSARY_COPY` on known scalar-typed locals (`x.copy`)
+            for k in 0..line.len() {
+                if line[k].kind == TokKind::Ident
+                    && scalar_vars.contains(&line[k].text)
+                    && k + 2 < line.len()
+                    && line[k + 1].kind == TokKind::Symbol
+                    && line[k + 1].text == "."
+                    && line[k + 2].kind == TokKind::Ident
+                    && line[k + 2].text == "copy"
+                {
+                    out.push(LintDiagnostic {
+                        code: "UNNECESSARY_COPY",
+                        severity: LintSeverity::Warning,
+                        tag: Some(LintTag::Unnecessary),
+                        start: line[k + 1].start,
+                        end: line[k + 2].end,
+                        message: format!(
+                            "Unnecessary `.copy` on scalar `{}`",
+                            line[k].text
+                        ),
+                        fix: Some(LintFix {
+                            title: "Remove unnecessary `.copy`".to_string(),
+                            edits: vec![LintEdit {
+                                start: line[k + 1].start,
+                                end: line[k + 2].end,
+                                new_text: String::new(),
+                            }],
+                        }),
+                    });
+                }
+            }
+
+            // `DISCARDED_RESULT`: standalone `xs.push v` (or `.pop`, `.truncate`, etc.) without `:=` or `return`
+            if line.len() >= 3
+                && line[0].kind == TokKind::Ident
+                && !is_keyword_or_builtin_ident(&line[0].text)
+                && line[1].kind == TokKind::Symbol
+                && line[1].text == "."
+                && line[2].kind == TokKind::Ident
+                && is_value_returning_collection_method(&line[2].text)
+                && !line.iter().any(|t| t.kind == TokKind::Symbol && t.text == ":=")
+            {
+                let var = &line[0].text;
+                let method = &line[2].text;
+                let stmt_start = line[0].start;
+                let stmt_end = line.last().unwrap().end;
+                let rest = &source[line[1].start..stmt_end];
+                let replacement = format!("{var} := self{rest}");
+                out.push(LintDiagnostic {
+                    code: "DISCARDED_RESULT",
+                    severity: LintSeverity::Warning,
+                    tag: None,
+                    start: stmt_start,
+                    end: stmt_end,
+                    message: format!(
+                        "Result of `{var}.{method}` is discarded; Squid values are immutable unless rebound (`{replacement}`)"
+                    ),
+                    fix: Some(LintFix {
+                        title: format!("Rebind with `{var} := self.{method} ...`"),
+                        edits: vec![LintEdit {
+                            start: stmt_start,
+                            end: stmt_end,
+                            new_text: replacement,
+                        }],
+                    }),
+                });
+            }
+
+            // `REDUNDANT_SELF_REBIND`: `x := self` or `x := x`
+            if line.len() == 3
+                && line[0].kind == TokKind::Ident
+                && line[1].kind == TokKind::Symbol
+                && line[1].text == ":="
+                && line[2].kind == TokKind::Ident
+                && (line[2].text == "self" || line[2].text == line[0].text)
+            {
+                let line_start = source[..line[0].start]
+                    .rfind('\n')
+                    .map(|p| p + 1)
+                    .unwrap_or(0);
+                let line_end = line_end_after(source, line[2].end);
+                out.push(LintDiagnostic {
+                    code: "REDUNDANT_SELF_REBIND",
+                    severity: LintSeverity::Warning,
+                    tag: Some(LintTag::Unnecessary),
+                    start: line[0].start,
+                    end: line[2].end,
+                    message: format!(
+                        "Redundant no-op rebinding `{}`",
+                        &source[line[0].start..line[2].end]
+                    ),
+                    fix: Some(LintFix {
+                        title: "Remove redundant rebinding".to_string(),
+                        edits: vec![LintEdit {
+                            start: line_start,
+                            end: line_end,
+                            new_text: String::new(),
+                        }],
+                    }),
+                });
+            }
+
+            // `DEAD_ASSIGNMENT`: `x := expr1` immediately overwritten by `x := expr2` (without reading `x`/`self`)
+            if line.len() >= 3
+                && line[0].kind == TokKind::Ident
+                && line[1].kind == TokKind::Symbol
+                && line[1].text == ":="
+                && li + 1 < decl_lines.len()
+            {
+                let next = decl_lines[li + 1];
+                if next[0].indent == indent
+                    && next.len() >= 3
+                    && next[0].kind == TokKind::Ident
+                    && next[0].text == line[0].text
+                    && next[1].kind == TokKind::Symbol
+                    && next[1].text == ":="
+                {
+                    let reads_prev = next[2..].iter().any(|t| {
+                        t.kind == TokKind::Ident
+                            && (t.text == line[0].text || t.text == "self")
+                    });
+                    if !reads_prev {
+                        out.push(LintDiagnostic {
+                            code: "DEAD_ASSIGNMENT",
+                            severity: LintSeverity::Warning,
+                            tag: Some(LintTag::Unnecessary),
+                            start: line[0].start,
+                            end: line.last().unwrap().end,
+                            message: format!(
+                                "Value assigned to `{}` is immediately overwritten before being read",
+                                line[0].text
+                            ),
+                            fix: None,
+                        });
+                    }
+                }
+            }
+
+            // `COLLAPSIBLE_IF`: `if a:` whose sole body statement is `if b:` (and neither has `else:`)
+            if line[0].kind == TokKind::Ident
+                && line[0].text == "if"
+                && !(line.len() > 1 && line[1].kind == TokKind::Ident && line[1].text == "let")
+                && line
+                    .last()
+                    .is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
+                && li + 1 < decl_lines.len()
+            {
+                let inner = decl_lines[li + 1];
+                let inner_indent = inner[0].indent;
+                if inner_indent > indent
+                    && inner[0].kind == TokKind::Ident
+                    && inner[0].text == "if"
+                    && !(inner.len() > 1
+                        && inner[1].kind == TokKind::Ident
+                        && inner[1].text == "let")
+                    && inner
+                        .last()
+                        .is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
+                {
+                    // Find end of outer `if` body and ensure no other statements at `inner_indent`
+                    // and no `else` for either outer or inner `if`
+                    let mut scan = li + 2;
+                    let mut sole_stmt = true;
+                    let mut body_end_idx = scan;
+                    while scan < decl_lines.len() && decl_lines[scan][0].indent > indent {
+                        if decl_lines[scan][0].indent == inner_indent {
+                            sole_stmt = false;
+                            break;
+                        }
+                        scan += 1;
+                        body_end_idx = scan;
+                    }
+                    let outer_has_else = scan < decl_lines.len()
+                        && decl_lines[scan][0].indent == indent
+                        && decl_lines[scan][0].kind == TokKind::Ident
+                        && decl_lines[scan][0].text == "else";
+                    if sole_stmt && !outer_has_else && body_end_idx > li + 2 {
+                        let c1 = source[line[1].start..line[line.len() - 2].end].trim();
+                        let c2 = source[inner[1].start..inner[inner.len() - 2].end].trim();
+                        let combined_cond = if c1.contains(" or ") || c2.contains(" or ") {
+                            format!("({c1}) and ({c2})")
+                        } else {
+                            format!("{c1} and {c2}")
+                        };
+                        let outer_line_start = source[..line[0].start]
+                            .rfind('\n')
+                            .map(|p| p + 1)
+                            .unwrap_or(0);
+                        let body_end_byte =
+                            line_end_after(source, decl_lines[body_end_idx - 1].last().unwrap().end);
+                        let inner_body_start = source[..decl_lines[li + 2][0].start]
+                            .rfind('\n')
+                            .map(|p| p + 1)
+                            .unwrap_or(0);
+                        let dedent = inner_indent.saturating_sub(indent);
+                        let mut new_block = format!(
+                            "{}if {combined_cond}:\n",
+                            " ".repeat(indent)
+                        );
+                        for raw in source[inner_body_start..body_end_byte].split_inclusive('\n') {
+                            let stripped = raw
+                                .strip_prefix(&" ".repeat(dedent))
+                                .unwrap_or(raw);
+                            new_block.push_str(stripped);
+                        }
+                        out.push(LintDiagnostic {
+                            code: "COLLAPSIBLE_IF",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[0].start,
+                            end: inner.last().unwrap().end,
+                            message: format!(
+                                "Nested `if` can be collapsed into `if {combined_cond}:`"
+                            ),
+                            fix: Some(LintFix {
+                                title: format!("Collapse into `if {combined_cond}:`"),
+                                edits: vec![LintEdit {
+                                    start: outer_line_start,
+                                    end: body_end_byte,
+                                    new_text: new_block,
+                                }],
+                            }),
+                        });
+                    }
+                }
+            }
+
+            // `UNNECESSARY_ELSE_AFTER_RETURN`: `if ...:` whose body ends with unconditional exit followed by `else:`
+            if line[0].kind == TokKind::Ident
+                && line[0].text == "if"
+                && line
+                    .last()
+                    .is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
+                && li + 1 < decl_lines.len()
+                && decl_lines[li + 1][0].indent > indent
+            {
+                let child_indent = decl_lines[li + 1][0].indent;
+                let mut scan = li + 1;
+                let mut last_at_child: Option<&[Tok]> = None;
+                while scan < decl_lines.len() && decl_lines[scan][0].indent > indent {
+                    if decl_lines[scan][0].indent == child_indent {
+                        last_at_child = Some(decl_lines[scan]);
+                    }
+                    scan += 1;
+                }
+                let then_exits = last_at_child.is_some_and(|l| {
+                    l[0].kind == TokKind::Ident
+                        && matches!(l[0].text.as_str(), "return" | "break" | "continue" | "panic")
+                });
+                if then_exits
+                    && scan < decl_lines.len()
+                    && decl_lines[scan][0].indent == indent
+                    && decl_lines[scan].len() == 2
+                    && decl_lines[scan][0].kind == TokKind::Ident
+                    && decl_lines[scan][0].text == "else"
+                    && decl_lines[scan][1].kind == TokKind::Symbol
+                    && decl_lines[scan][1].text == ":"
+                    && scan + 1 < decl_lines.len()
+                    && decl_lines[scan + 1][0].indent > indent
+                {
+                    let else_line = decl_lines[scan];
+                    let else_child_indent = decl_lines[scan + 1][0].indent;
+                    let mut else_end = scan + 1;
+                    while else_end < decl_lines.len() && decl_lines[else_end][0].indent > indent {
+                        else_end += 1;
+                    }
+                    let else_line_start = source[..else_line[0].start]
+                        .rfind('\n')
+                        .map(|p| p + 1)
+                        .unwrap_or(0);
+                    let else_body_start = source[..decl_lines[scan + 1][0].start]
+                        .rfind('\n')
+                        .map(|p| p + 1)
+                        .unwrap_or(0);
+                    let else_body_end =
+                        line_end_after(source, decl_lines[else_end - 1].last().unwrap().end);
+                    let dedent = else_child_indent.saturating_sub(indent);
+                    let mut flattened = String::new();
+                    for raw in source[else_body_start..else_body_end].split_inclusive('\n') {
+                        let stripped = raw.strip_prefix(&" ".repeat(dedent)).unwrap_or(raw);
+                        flattened.push_str(stripped);
+                    }
+                    out.push(LintDiagnostic {
+                        code: "UNNECESSARY_ELSE_AFTER_RETURN",
+                        severity: LintSeverity::Hint,
+                        tag: None,
+                        start: else_line[0].start,
+                        end: else_line[1].end,
+                        message: "Unnecessary `else:` after early exit; flatten to reduce nesting".to_string(),
+                        fix: Some(LintFix {
+                            title: "Remove unnecessary `else:` and flatten branch".to_string(),
+                            edits: vec![LintEdit {
+                                start: else_line_start,
+                                end: else_body_end,
+                                new_text: flattened,
+                            }],
+                        }),
+                    });
+                }
+            }
+
+            // `DUPLICATE_MATCH_ARM`: duplicate identical pattern arms in the same `case ... of`
+            if line[0].kind == TokKind::Ident
+                && line[0].text == "case"
+                && line
+                    .last()
+                    .is_some_and(|t| t.kind == TokKind::Ident && t.text == "of")
+                && li + 1 < decl_lines.len()
+                && decl_lines[li + 1][0].indent > indent
+            {
+                let arm_indent = decl_lines[li + 1][0].indent;
+                let mut seen_arms: BTreeSet<String> = BTreeSet::new();
+                let mut scan = li + 1;
+                while scan < decl_lines.len() && decl_lines[scan][0].indent >= arm_indent {
+                    if decl_lines[scan][0].indent == arm_indent {
+                        let arm = decl_lines[scan];
+                        if let Some(ap) = arm
+                            .iter()
+                            .position(|t| t.kind == TokKind::Symbol && t.text == "=>")
+                        {
+                            let pat_slice = &arm[..ap];
+                            let has_guard = pat_slice
+                                .iter()
+                                .any(|t| t.kind == TokKind::Ident && t.text == "if");
+                            if !has_guard && !pat_slice.is_empty() {
+                                let norm: String = pat_slice
+                                    .iter()
+                                    .map(|t| t.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                if !seen_arms.insert(norm) {
+                                    out.push(LintDiagnostic {
+                                        code: "DUPLICATE_MATCH_ARM",
+                                        severity: LintSeverity::Warning,
+                                        tag: Some(LintTag::Unnecessary),
+                                        start: pat_slice[0].start,
+                                        end: pat_slice.last().unwrap().end,
+                                        message: "Duplicate pattern arm in `case` expression".to_string(),
+                                        fix: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    scan += 1;
+                }
+            }
+        }
     }
 }
 
@@ -2251,6 +3018,7 @@ pub fn lint_source(source: &str) -> Vec<LintDiagnostic> {
     lint_function_bodies(&tokens, &decls, &mut out);
     lint_reachability(&tokens, &decls, &mut out);
     lint_expressions(source, &tokens, &mut out);
+    lint_statements_and_idioms(source, &tokens, &decls, &mut out);
 
     out.sort_by_key(|d| (d.start, d.end, d.code));
     out
@@ -2316,6 +3084,7 @@ pub fn cmd_lint(args: &[String]) -> i32 {
     }
 
     let mut total_warnings = 0usize;
+    let mut total_hints = 0usize;
     let mut json_entries = Vec::new();
 
     for file in &files {
@@ -2324,12 +3093,21 @@ pub fn cmd_lint(args: &[String]) -> i32 {
             return 1;
         };
         let diags = lint_source(&source);
-        total_warnings += diags.len();
         for d in &diags {
+            let sev_str = match d.severity {
+                LintSeverity::Warning => {
+                    total_warnings += 1;
+                    "warning"
+                }
+                LintSeverity::Hint => {
+                    total_hints += 1;
+                    "hint"
+                }
+            };
             let (line, col, _, _) = byte_to_line_col(&source, d.start);
             if json {
                 json_entries.push(format!(
-                    "{{\"file\":{},\"line\":{line},\"col\":{col},\"start\":{},\"end\":{},\"severity\":\"warning\",\"code\":{},\"message\":{}}}",
+                    "{{\"file\":{},\"line\":{line},\"col\":{col},\"start\":{},\"end\":{},\"severity\":{sev_str:?},\"code\":{},\"message\":{}}}",
                     json_escape(&file.to_string_lossy()),
                     d.start,
                     d.end,
@@ -2338,7 +3116,7 @@ pub fn cmd_lint(args: &[String]) -> i32 {
                 ));
             } else {
                 println!(
-                    "{}:{line}:{col}: warning [{}] {}",
+                    "{}:{line}:{col}: {sev_str} [{}] {}",
                     file.display(),
                     d.code,
                     d.message
@@ -2349,11 +3127,11 @@ pub fn cmd_lint(args: &[String]) -> i32 {
 
     if json {
         println!("[{}]", json_entries.join(","));
-    } else if total_warnings == 0 {
+    } else if total_warnings == 0 && total_hints == 0 {
         println!("lint: {} file(s) clean", files.len());
     } else {
         println!(
-            "lint: {total_warnings} warning(s) across {} file(s)",
+            "lint: {total_warnings} warning(s), {total_hints} hint(s) across {} file(s)",
             files.len()
         );
     }
@@ -2514,5 +3292,53 @@ func demo (xs: #[U32]) -> (rows: #[#[2; U32]]): U32 =>
             !diags.iter().any(|d| d.message.contains("`first`") || d.message.contains("`rest`") || d.message.contains("`x`")),
             "used collection bindings should not warn, got: {diags:?}"
         );
+    }
+
+    #[test]
+    fn detects_new_squid_lints_and_fixes() {
+        let src = "\
+func demo (xs: own #[U32]) -> (n: U32) -> (flag: Bool): U32 =>
+  xs.push 1
+  let y: U32 = n.copy
+  y := self
+  y := 1
+  y := 2
+  let _ = 5.copy
+  let _ = y << 1 + 2
+  let out: #[U32] = #[]
+  for i in 0..n:
+    out := self.push i
+  let _ = #[xs[i] * 2 | i <- 0..xs.length]
+  if flag:
+    if xs.length == 0:
+      return @hole
+  if xs.length > 0:
+    return y
+  else:
+    return out.length
+
+func dup_case (m: Maybe U32): U32 =>
+  case m of
+    $Nothing => return 0
+    $Nothing => return 1
+    $Some v => return v
+";
+        let diags = lint_source(src);
+        let has = |code: &str| diags.iter().any(|d| d.code == code);
+        assert!(has("DISCARDED_RESULT"), "missing DISCARDED_RESULT: {diags:?}");
+        assert!(has("REDUNDANT_SELF_REBIND"), "missing REDUNDANT_SELF_REBIND: {diags:?}");
+        assert!(has("DEAD_ASSIGNMENT"), "missing DEAD_ASSIGNMENT: {diags:?}");
+        assert!(has("UNNECESSARY_COPY"), "missing UNNECESSARY_COPY: {diags:?}");
+        assert!(has("BITWISE_PRECEDENCE"), "missing BITWISE_PRECEDENCE: {diags:?}");
+        assert!(has("LOOP_PUSH_WITHOUT_CAPACITY"), "missing LOOP_PUSH_WITHOUT_CAPACITY: {diags:?}");
+        assert!(has("MISSING_SPARK"), "missing MISSING_SPARK: {diags:?}");
+        assert!(has("COLLAPSIBLE_IF"), "missing COLLAPSIBLE_IF: {diags:?}");
+        assert!(has("INEFFICIENT_LENGTH_CHECK"), "missing INEFFICIENT_LENGTH_CHECK: {diags:?}");
+        assert!(has("TODO_HOLE"), "missing TODO_HOLE: {diags:?}");
+        assert!(has("UNNECESSARY_ELSE_AFTER_RETURN"), "missing UNNECESSARY_ELSE_AFTER_RETURN: {diags:?}");
+        assert!(has("DUPLICATE_MATCH_ARM"), "missing DUPLICATE_MATCH_ARM: {diags:?}");
+
+        let disc = diags.iter().find(|d| d.code == "DISCARDED_RESULT").unwrap();
+        assert_eq!(disc.fix.as_ref().unwrap().edits[0].new_text, "xs := self.push 1");
     }
 }

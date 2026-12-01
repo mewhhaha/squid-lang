@@ -4004,6 +4004,890 @@ fn build_fill_case_arms_action(
     ))
 }
 
+/// Action 1: Promote a non-`own` function parameter `(name: Type)` to `(name: own Type)`.
+fn build_promote_param_to_own_action(
+    doc: &OpenDoc,
+    local_decls: &[ParsedDecl],
+    cursor_off: usize,
+    target_param: &str,
+    is_preferred: bool,
+) -> Option<String> {
+    if target_param.is_empty() {
+        return None;
+    }
+    let enclosing = local_decls
+        .iter()
+        .find(|d| d.kind == "func" && cursor_off >= d.decl_start && cursor_off <= d.decl_end)?;
+    let (hdr_start, hdr_end) = line_bounds_at(&doc.text, enclosing.decl_start);
+    let hdr = &doc.text[hdr_start..hdr_end];
+    let arrow = hdr.find("=>").unwrap_or(hdr.len());
+    let params_part = &hdr[..arrow];
+
+    // Look for `(target_param: Type)` where `Type` does not start with `own `
+    let needle = format!("({target_param}:");
+    let rel = params_part.find(&needle)?;
+    let after_colon = rel + needle.len();
+    let rest = &params_part[after_colon..];
+    let ws_len = rest.len() - rest.trim_start().len();
+    let ty_start_rel = after_colon + ws_len;
+    let ty_rest = &params_part[ty_start_rel..];
+    if ty_rest.starts_with("own ") || ty_rest.is_empty() {
+        return None;
+    }
+    let ty_end_rel = ty_rest.find(')').map(|p| ty_start_rel + p).unwrap_or(arrow);
+    let ty_display = params_part[ty_start_rel..ty_end_rel].trim();
+    let insert_abs = hdr_start + ty_start_rel;
+    let r = format_utf16_range(&doc.text, insert_abs, insert_abs);
+    let edit = format!("{{\"range\":{r},\"newText\":\"own \"}}");
+    Some(format_code_action(
+        &format!("Change parameter `{target_param}` to `own {ty_display}`"),
+        if is_preferred { "quickfix" } else { "refactor.rewrite" },
+        is_preferred,
+        &doc.uri,
+        &[edit],
+    ))
+}
+
+/// Extract operation names from a `type EffectName is effect = { op1: ..., op2: ... }` declaration.
+fn extract_effect_operations(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    local_decls: &[ParsedDecl],
+    imports: &[ParsedImport],
+    effect_name: &str,
+    extra_opts: &[String],
+    index: &mut WorkspaceIndex,
+) -> Option<Vec<String>> {
+    let parse_ops = |src: &str, start: usize, end: usize| -> Vec<String> {
+        let slice = &src[start..end.min(src.len())];
+        let Some(ob) = slice.find('{') else {
+            return Vec::new();
+        };
+        let Some(cb) = slice[ob..].find('}') else {
+            return Vec::new();
+        };
+        let inner = &slice[ob + 1..ob + cb];
+        let mut ops = Vec::new();
+        for part in inner.split(',') {
+            if let Some((op_name, _)) = part.split_once(':') {
+                let name = op_name.trim();
+                if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    ops.push(name.to_string());
+                }
+            }
+        }
+        ops
+    };
+
+    if let Some(d) = local_decls
+        .iter()
+        .find(|d| d.kind == "effect" && d.name == effect_name)
+    {
+        let ops = parse_ops(&doc.text, d.decl_start, d.decl_end);
+        if !ops.is_empty() {
+            return Some(ops);
+        }
+    }
+    for imp in imports {
+        if let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
+            && let Some(d) = m
+                .decls
+                .iter()
+                .find(|d| d.kind == "effect" && d.name == effect_name)
+        {
+            let ops = parse_ops(&m.source, d.decl_start, d.decl_end);
+            if !ops.is_empty() {
+                return Some(ops);
+            }
+        }
+    }
+    None
+}
+
+/// Action 2: Scaffold a `handler` block for an effect (`Clock`, `Log`, etc.).
+fn build_scaffold_effect_handler_action(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    local_decls: &[ParsedDecl],
+    imports: &[ParsedImport],
+    cursor_off: usize,
+    effect_name: &str,
+    extra_opts: &[String],
+    index: &mut WorkspaceIndex,
+) -> Option<String> {
+    let ops = extract_effect_operations(
+        tc,
+        doc,
+        local_decls,
+        imports,
+        effect_name,
+        extra_opts,
+        index,
+    )?;
+    let (ls, _) = line_bounds_at(&doc.text, cursor_off);
+    let ind = indent_of_line(&doc.text[ls..]);
+    let pad = " ".repeat(ind);
+    let inner_pad = " ".repeat(ind + 2);
+    let handler_var = effect_name.to_ascii_lowercase();
+    let mut text = format!("{pad}handler {handler_var}: {effect_name} =>\n");
+    for op in &ops {
+        text.push_str(&format!("{inner_pad}{op} _ => @hole\n"));
+    }
+    let r = format_utf16_range(&doc.text, ls, ls);
+    let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&text));
+    Some(format_code_action(
+        &format!("Scaffold `handler` for `{effect_name}`"),
+        "quickfix",
+        false,
+        &doc.uri,
+        &[edit],
+    ))
+}
+
+/// Action 3: Convert `case` on `Maybe`/`Result` ↔ `let $Some ... else:`.
+fn build_convert_case_let_else_action(doc: &OpenDoc, cursor_off: usize) -> Option<String> {
+    let (ls, le) = line_bounds_at(&doc.text, cursor_off);
+    let line = &doc.text[ls..le];
+    let ind = indent_of_line(line);
+    let trimmed = line.trim_start();
+    let pad = " ".repeat(ind);
+    let inner_pad = " ".repeat(ind + 2);
+
+    // Direction A: `let $Some v = expr else:` -> `case expr of`
+    if let Some(rest) = trimmed.strip_prefix("let ")
+        && let Some(else_idx) = rest.find(" else:")
+        && let Some(eq_idx) = rest[..else_idx].find('=')
+    {
+        let pat = rest[..eq_idx].trim();
+        let expr = rest[eq_idx + 1..else_idx].trim();
+        if (pat.starts_with("$Some ") || pat.starts_with("$Ok ")) && !expr.is_empty() {
+            let neg_pat = if pat.starts_with("$Some ") {
+                "$Nothing"
+            } else {
+                "$Err _"
+            };
+            // Gather indented `else:` suite lines
+            let mut pos = (le + 1).min(doc.text.len());
+            let mut else_lines = Vec::new();
+            let mut block_end = le;
+            while pos < doc.text.len() {
+                let (_, nle) = line_bounds_at(&doc.text, pos);
+                let l = &doc.text[pos..nle];
+                if l.trim().is_empty() {
+                    pos = (nle + 1).min(doc.text.len());
+                    continue;
+                }
+                if indent_of_line(l) <= ind {
+                    break;
+                }
+                else_lines.push(l.trim());
+                block_end = nle;
+                pos = (nle + 1).min(doc.text.len());
+            }
+            if !else_lines.is_empty() {
+                let fallback = if else_lines.len() == 1 {
+                    else_lines[0].to_string()
+                } else {
+                    format!(
+                        "\n{}{}",
+                        " ".repeat(ind + 4),
+                        else_lines.join(&format!("\n{}", " ".repeat(ind + 4)))
+                    )
+                };
+                let new_text = format!(
+                    "{pad}case {expr} of\n{inner_pad}{pat} => @hole\n{inner_pad}{neg_pat} => {fallback}"
+                );
+                let r = format_utf16_range(&doc.text, ls, block_end);
+                let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
+                return Some(format_code_action(
+                    "Convert `let ... else:` to `case` expression",
+                    "refactor.rewrite",
+                    false,
+                    &doc.uri,
+                    &[edit],
+                ));
+            }
+        }
+    }
+
+    // Direction B: `case expr of` with `$Some x => ...` and `$Nothing => return ...` -> `let $Some x = expr else:`
+    if let Some(after_case) = trimmed.strip_prefix("case ")
+        && let Some(expr) = after_case.strip_suffix(" of").map(|s| s.trim())
+        && !expr.is_empty()
+    {
+        let mut arms: Vec<(String, String)> = Vec::new();
+        let mut pos = (le + 1).min(doc.text.len());
+        let mut block_end = le;
+        while pos < doc.text.len() {
+            let (_, nle) = line_bounds_at(&doc.text, pos);
+            let l = &doc.text[pos..nle];
+            if l.trim().is_empty() {
+                pos = (nle + 1).min(doc.text.len());
+                continue;
+            }
+            if indent_of_line(l) <= ind {
+                break;
+            }
+            let lt = l.trim();
+            if let Some((pat, rhs)) = lt.split_once("=>") {
+                let p = pat.trim().to_string();
+                let r = rhs.trim().to_string();
+                if !r.is_empty() {
+                    arms.push((p, r));
+                    block_end = nle;
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+            pos = (nle + 1).min(doc.text.len());
+        }
+        if arms.len() == 2 {
+            let find_pair = |pos_prefix: &str, neg_prefix: &str| -> Option<(&str, &str, &str)> {
+                let p0 = arms[0].0.starts_with(pos_prefix) && arms[1].0.starts_with(neg_prefix);
+                let p1 = arms[1].0.starts_with(pos_prefix) && arms[0].0.starts_with(neg_prefix);
+                if p0 {
+                    Some((&arms[0].0, &arms[0].1, &arms[1].1))
+                } else if p1 {
+                    Some((&arms[1].0, &arms[1].1, &arms[0].1))
+                } else {
+                    None
+                }
+            };
+            let matched = find_pair("$Some ", "$Nothing").or_else(|| find_pair("$Ok ", "$Err"));
+            if let Some((pos_pat, pos_body, neg_body)) = matched {
+                let neg_stmt = if neg_body.starts_with("return ")
+                    || neg_body.starts_with("break")
+                    || neg_body.starts_with("continue")
+                    || neg_body.starts_with("panic ")
+                    || neg_body.starts_with("@panic ")
+                {
+                    neg_body.to_string()
+                } else {
+                    format!("return {neg_body}")
+                };
+                let pos_stmt = if pos_body.starts_with("return ") {
+                    pos_body.to_string()
+                } else {
+                    format!("return {pos_body}")
+                };
+                let new_text = format!(
+                    "{pad}let {pos_pat} = {expr} else:\n{inner_pad}{neg_stmt}\n{pad}{pos_stmt}"
+                );
+                let r = format_utf16_range(&doc.text, ls, block_end);
+                let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
+                return Some(format_code_action(
+                    &format!("Convert `case` to `let {pos_pat} = {expr} else:`"),
+                    "refactor.rewrite",
+                    false,
+                    &doc.uri,
+                    &[edit],
+                ));
+            }
+        }
+    }
+
+    None
+}
+
+/// Action 4: Convert inline `if cond then a else b` ↔ multi-line `if cond:\n  ...\nelse:\n  ...`.
+fn build_convert_if_form_action(doc: &OpenDoc, cursor_off: usize) -> Option<String> {
+    let (ls, le) = line_bounds_at(&doc.text, cursor_off);
+    let line = &doc.text[ls..le];
+    let ind = indent_of_line(line);
+    let trimmed = line.trim_start();
+    let pad = " ".repeat(ind);
+    let inner_pad = " ".repeat(ind + 2);
+
+    // Inline -> Multi-line (`return if cond then a else b` or `let x = if cond then a else b`)
+    if let Some(if_pos) = trimmed.find("if ")
+        && let Some(then_rel) = trimmed[if_pos + 3..].find(" then ")
+        && let Some(else_rel) = trimmed[if_pos + 3 + then_rel + 6..].find(" else ")
+    {
+        let prefix = trimmed[..if_pos].trim();
+        let cond = trimmed[if_pos + 3..if_pos + 3 + then_rel].trim();
+        let then_b = trimmed[if_pos + 3 + then_rel + 6..if_pos + 3 + then_rel + 6 + else_rel].trim();
+        let else_b = trimmed[if_pos + 3 + then_rel + 6 + else_rel + 6..].trim();
+        if !cond.is_empty() && !then_b.is_empty() && !else_b.is_empty() {
+            let new_text = if prefix == "return" {
+                format!("{pad}if {cond}:\n{inner_pad}return {then_b}\n{pad}else:\n{inner_pad}return {else_b}")
+            } else if let Some(lhs) = prefix.strip_prefix("let ").and_then(|s| s.strip_suffix('=')) {
+                let var = lhs.trim();
+                format!(
+                    "{pad}let {var} = do:\n{inner_pad}if {cond}:\n{}break {then_b}\n{inner_pad}else:\n{}break {else_b}",
+                    " ".repeat(ind + 4),
+                    " ".repeat(ind + 4)
+                )
+            } else {
+                format!("{pad}if {cond}:\n{inner_pad}{then_b}\n{pad}else:\n{inner_pad}{else_b}")
+            };
+            let r = format_utf16_range(&doc.text, ls, le);
+            let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
+            return Some(format_code_action(
+                "Convert inline `if` to multi-line `if`/`else:`",
+                "refactor.rewrite",
+                false,
+                &doc.uri,
+                &[edit],
+            ));
+        }
+    }
+
+    // Multi-line -> Inline (`if cond:\n  return a\nelse:\n  return b`)
+    if let Some(rest) = trimmed.strip_prefix("if ")
+        && let Some(cond) = rest.strip_suffix(':').map(|s| s.trim())
+        && !cond.starts_with("let ")
+        && !cond.is_empty()
+    {
+        let p1 = (le + 1).min(doc.text.len());
+        let (_, le1) = line_bounds_at(&doc.text, p1);
+        let l1 = &doc.text[p1..le1];
+        let p2 = (le1 + 1).min(doc.text.len());
+        let (_, le2) = line_bounds_at(&doc.text, p2);
+        let l2 = &doc.text[p2..le2];
+        let p3 = (le2 + 1).min(doc.text.len());
+        let (_, le3) = line_bounds_at(&doc.text, p3);
+        let l3 = &doc.text[p3..le3];
+        if indent_of_line(l1) > ind
+            && indent_of_line(l2) == ind
+            && l2.trim() == "else:"
+            && indent_of_line(l3) > ind
+        {
+            if let (Some(a), Some(b)) = (
+                l1.trim().strip_prefix("return "),
+                l3.trim().strip_prefix("return "),
+            ) {
+                let new_text = format!("{pad}return if {cond} then {} else {}", a.trim(), b.trim());
+                let r = format_utf16_range(&doc.text, ls, le3);
+                let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
+                return Some(format_code_action(
+                    "Convert `if`/`else:` to inline `return if ... then ... else ...`",
+                    "refactor.rewrite",
+                    false,
+                    &doc.uri,
+                    &[edit],
+                ));
+            }
+        }
+    }
+
+    None
+}
+
+/// Action 5: Convert `for x in xs:` ↔ `for i in 0..xs.length:`.
+fn build_convert_for_loop_action(doc: &OpenDoc, cursor_off: usize) -> Option<String> {
+    let (ls, le) = line_bounds_at(&doc.text, cursor_off);
+    let line = &doc.text[ls..le];
+    let ind = indent_of_line(line);
+    let trimmed = line.trim_start();
+    let pad = " ".repeat(ind);
+    let rest = trimmed.strip_prefix("for ")?.strip_suffix(':')?;
+    let (var, src) = rest.split_once(" in ")?;
+    let var = var.trim();
+    let src = src.trim();
+    if var.is_empty() || src.is_empty() {
+        return None;
+    }
+
+    // Direction A: `for i in 0..xs.length:` -> `for item in xs:` (when `i` is only used as `xs[i]` and not mutated)
+    if let Some(after_zero) = src.strip_prefix("0..")
+        && let Some(coll) = after_zero.trim().strip_suffix(".length")
+        && coll.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        let mut pos = (le + 1).min(doc.text.len());
+        let mut block_end = le;
+        let body_start = pos;
+        while pos < doc.text.len() {
+            let (_, nle) = line_bounds_at(&doc.text, pos);
+            let l = &doc.text[pos..nle];
+            if l.trim().is_empty() {
+                pos = (nle + 1).min(doc.text.len());
+                continue;
+            }
+            if indent_of_line(l) <= ind {
+                break;
+            }
+            block_end = nle;
+            pos = (nle + 1).min(doc.text.len());
+        }
+        if block_end > body_start {
+            let body = &doc.text[body_start..block_end];
+            let needle = format!("{coll}[{var}]");
+            let mutated = body.contains(&format!("{needle} :="));
+            if !mutated && body.contains(&needle) {
+                let replaced_body = body.replace(&needle, "item");
+                // Only offer if `var` isn't used anywhere else outside `coll[var]`
+                let tokens = lex_source(&replaced_body);
+                let still_uses_var = tokens.iter().any(|t| t.kind == TokKind::Ident && t.text == var);
+                if !still_uses_var {
+                    let new_text = format!("{pad}for item in {coll}:\n{replaced_body}");
+                    let r = format_utf16_range(&doc.text, ls, block_end);
+                    let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
+                    return Some(format_code_action(
+                        &format!("Convert to `for item in {coll}:`"),
+                        "refactor.rewrite",
+                        false,
+                        &doc.uri,
+                        &[edit],
+                    ));
+                }
+            }
+        }
+    }
+
+    // Direction B: `for x in xs:` (non-range) -> `for i in 0..xs.length:\n  let x = xs[i]`
+    if !src.contains("..") && src.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        let inner_pad = " ".repeat(ind + 2);
+        let idx_var = if var == "i" { "idx" } else { "i" };
+        let new_text = format!("{pad}for {idx_var} in 0..{src}.length:\n{inner_pad}let {var} = {src}[{idx_var}]");
+        let r = format_utf16_range(&doc.text, ls, le);
+        let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
+        return Some(format_code_action(
+            &format!("Convert to indexed loop `for {idx_var} in 0..{src}.length:`"),
+            "refactor.rewrite",
+            false,
+            &doc.uri,
+            &[edit],
+        ));
+    }
+
+    None
+}
+
+/// Action 6: Convert single-expression `func f => expr` ↔ block-bodied `func f =>\n  return expr`.
+fn build_convert_func_body_action(
+    doc: &OpenDoc,
+    local_decls: &[ParsedDecl],
+    cursor_off: usize,
+) -> Option<String> {
+    let decl = local_decls.iter().find(|d| {
+        d.kind == "func" && cursor_off >= d.decl_start && cursor_off <= line_bounds_at(&doc.text, d.decl_start).1
+    })?;
+    let (ls, le) = line_bounds_at(&doc.text, decl.decl_start);
+    let hdr = &doc.text[ls..le];
+    let arrow_pos = hdr.find("=>")?;
+    let after_arrow = hdr[arrow_pos + 2..].trim();
+
+    if !after_arrow.is_empty() {
+        // Single-expression -> Block-bodied
+        let new_hdr = format!("{}=>\n  return {after_arrow}", &hdr[..arrow_pos]);
+        let r = format_utf16_range(&doc.text, ls, le);
+        let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_hdr));
+        return Some(format_code_action(
+            "Convert to block-bodied function (`return ...`)",
+            "refactor.rewrite",
+            false,
+            &doc.uri,
+            &[edit],
+        ));
+    }
+
+    // Block-bodied with single `return expr` line -> Single-expression
+    let body_text = &doc.text[(le + 1).min(doc.text.len())..decl.decl_end.min(doc.text.len())];
+    let non_empty: Vec<&str> = body_text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim().starts_with("//"))
+        .collect();
+    if non_empty.len() == 1
+        && let Some(expr) = non_empty[0].trim().strip_prefix("return ")
+        && !expr.is_empty()
+    {
+        let body_line_pos = doc.text[le..decl.decl_end].find(non_empty[0])?;
+        let end_byte = le + body_line_pos + non_empty[0].len();
+        let new_text = format!("{}=> {}", &hdr[..arrow_pos], expr.trim());
+        let r = format_utf16_range(&doc.text, ls, end_byte);
+        let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
+        return Some(format_code_action(
+            "Convert to single-expression function",
+            "refactor.rewrite",
+            false,
+            &doc.uri,
+            &[edit],
+        ));
+    }
+
+    None
+}
+
+/// Action 7: Add missing return type annotation `: Ret` on an unannotated `func` declaration.
+fn build_add_func_return_type_action(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    local_decls: &[ParsedDecl],
+    cursor_off: usize,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Option<String> {
+    let decl = local_decls.iter().find(|d| {
+        d.kind == "func"
+            && cursor_off >= d.decl_start
+            && cursor_off <= line_bounds_at(&doc.text, d.decl_start).1
+    })?;
+    let (ls, le) = line_bounds_at(&doc.text, decl.decl_start);
+    let hdr = &doc.text[ls..le];
+    let arrow_pos = hdr.find("=>")?;
+    let before_arrow = hdr[..arrow_pos].trim_end();
+
+    // Check if there is already a return type annotation outside `(...)`
+    let mut depth = 0usize;
+    let mut has_ret_colon = false;
+    for ch in before_arrow.chars() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => has_ret_colon = true,
+            _ => {}
+        }
+    }
+    if has_ret_colon {
+        return None;
+    }
+
+    let inferred_fn_ty = infer_type_via_serve(
+        tc,
+        doc,
+        open_docs,
+        &decl.name,
+        decl.name_end,
+        None,
+        None,
+        extra_opts,
+        serve,
+    )
+    .map(|(_, t)| t)
+    .or_else(|| {
+        // Probe with a tiny synthetic top-level reference so uncalled functions still resolve their inferred type!
+        let probe_suffix = format!("\nprivate func __squid_ret_probe () => {}\n", decl.name);
+        let mut synthetic = String::with_capacity(doc.text.len() + probe_suffix.len());
+        synthetic.push_str(&doc.text);
+        synthetic.push_str(&probe_suffix);
+        let probe_pos = synthetic.len() - 1;
+        query_native_completion(
+            tc,
+            doc,
+            open_docs,
+            probe_pos,
+            Some(&synthetic),
+            extra_opts,
+            serve,
+        )
+        .and_then(|reply| {
+            reply
+                .items
+                .into_iter()
+                .find(|it| it.label == decl.name && it.detail.is_some())
+                .and_then(|it| it.detail)
+        })
+    })?;
+    // Peel off outer parens and one `->` arrow per declared parameter to obtain the exact return type
+    let param_count = before_arrow.matches("->").count() + 1;
+    fn strip_outer_parens(mut s: &str) -> &str {
+        loop {
+            s = s.trim();
+            if s.starts_with('(') && s.ends_with(')') {
+                let mut depth = 0i32;
+                let mut wraps_all = true;
+                for (idx, ch) in s.char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 && idx + 1 < s.len() {
+                                wraps_all = false;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if wraps_all && depth == 0 {
+                    s = &s[1..s.len() - 1];
+                    continue;
+                }
+            }
+            return s;
+        }
+    }
+    let mut cur = inferred_fn_ty.as_str();
+    for _ in 0..param_count {
+        cur = strip_outer_parens(cur);
+        let bytes = cur.as_bytes();
+        let mut paren = 0usize;
+        let mut split_at = None;
+        let mut i = 0;
+        while i + 1 < bytes.len() {
+            match bytes[i] {
+                b'(' | b'[' | b'{' => paren += 1,
+                b')' | b']' | b'}' => paren = paren.saturating_sub(1),
+                b'-' if paren == 0 && bytes[i + 1] == b'>' => {
+                    split_at = Some(i + 2);
+                    break;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if let Some(next) = split_at {
+            cur = &cur[next..];
+        } else {
+            break;
+        }
+    }
+    let ret_ty = strip_outer_parens(cur).trim();
+    if ret_ty.is_empty() {
+        return None;
+    }
+    let insert_abs = ls + before_arrow.len();
+    let r = format_utf16_range(&doc.text, insert_abs, insert_abs);
+    let edit = format!(
+        "{{\"range\":{r},\"newText\":{}}}",
+        json_escape(&format!(": {ret_ty}"))
+    );
+    Some(format_code_action(
+        &format!("Add return type annotation `: {ret_ty}`"),
+        "refactor.rewrite",
+        false,
+        &doc.uri,
+        &[edit],
+    ))
+}
+
+/// Action 8: Extract selected expression into a `let extracted = ...` binding.
+fn build_extract_let_action(
+    doc: &OpenDoc,
+    local_decls: &[ParsedDecl],
+    req_start: usize,
+    req_end: usize,
+) -> Option<String> {
+    if req_start >= req_end || req_end > doc.text.len() {
+        return None;
+    }
+    let _enclosing = local_decls.iter().find(|d| {
+        (d.kind == "func" || d.kind == "test")
+            && req_start > line_bounds_at(&doc.text, d.decl_start).1
+            && req_end <= d.decl_end
+    })?;
+    let selected = doc.text[req_start..req_end].trim();
+    if selected.is_empty()
+        || selected.contains('\n')
+        || selected.starts_with("let ")
+        || selected.starts_with("return ")
+        || selected.starts_with("for ")
+        || selected.starts_with("func ")
+    {
+        return None;
+    }
+    let (ls, _) = line_bounds_at(&doc.text, req_start);
+    let pad = " ".repeat(indent_of_line(&doc.text[ls..]));
+    let insert_edit = format!(
+        "{{\"range\":{},\"newText\":{}}}",
+        format_utf16_range(&doc.text, ls, ls),
+        json_escape(&format!("{pad}let extracted = {selected}\n"))
+    );
+    let replace_edit = format!(
+        "{{\"range\":{},\"newText\":\"extracted\"}}",
+        format_utf16_range(&doc.text, req_start, req_end)
+    );
+    Some(format_code_action(
+        "Extract selection to `let extracted`",
+        "refactor.extract",
+        false,
+        &doc.uri,
+        &[insert_edit, replace_edit],
+    ))
+}
+
+/// Action 9: Extract selected expression into a `private func extracted` helper.
+fn build_extract_func_action(
+    doc: &OpenDoc,
+    local_decls: &[ParsedDecl],
+    req_start: usize,
+    req_end: usize,
+) -> Option<String> {
+    if req_start >= req_end || req_end > doc.text.len() {
+        return None;
+    }
+    let enclosing = local_decls.iter().find(|d| {
+        (d.kind == "func" || d.kind == "test")
+            && req_start > line_bounds_at(&doc.text, d.decl_start).1
+            && req_end <= d.decl_end
+    })?;
+    let selected = doc.text[req_start..req_end].trim();
+    if selected.is_empty()
+        || selected.contains('\n')
+        || selected.starts_with("let ")
+        || selected.starts_with("return ")
+        || selected.starts_with("for ")
+        || selected.starts_with("func ")
+    {
+        return None;
+    }
+
+    // Collect free local variables/parameters referenced inside `selected`
+    let sel_tokens = lex_source(selected);
+    let mut free_vars: Vec<(String, Option<String>)> = Vec::new();
+    let mut seen_vars = BTreeSet::new();
+    for (idx, tok) in sel_tokens.iter().enumerate() {
+        if tok.kind != TokKind::Ident {
+            continue;
+        }
+        let prev_dot = idx > 0
+            && sel_tokens[idx - 1].kind == TokKind::Symbol
+            && sel_tokens[idx - 1].text == ".";
+        if prev_dot || KEYWORDS.contains(&tok.text.as_str()) {
+            continue;
+        }
+        if let Some(binding) = find_local_binding_info(&doc.text, local_decls, &tok.text, req_start)
+            && seen_vars.insert(tok.text.clone())
+        {
+            free_vars.push((tok.text.clone(), binding.explicit_type));
+        }
+    }
+
+    let (params_str, call_str) = if free_vars.is_empty() {
+        ("()".to_string(), "extracted ()".to_string())
+    } else {
+        let p: Vec<String> = free_vars
+            .iter()
+            .map(|(n, ty)| match ty {
+                Some(t) => format!("({n}: {t})"),
+                None => n.clone(),
+            })
+            .collect();
+        let args: Vec<&str> = free_vars.iter().map(|(n, _)| n.as_str()).collect();
+        (p.join(" -> "), format!("extracted {}", args.join(" ")))
+    };
+
+    let helper = format!("private func extracted {params_str} => {selected}\n\n");
+    let insert_edit = format!(
+        "{{\"range\":{},\"newText\":{}}}",
+        format_utf16_range(&doc.text, enclosing.decl_start, enclosing.decl_start),
+        json_escape(&helper)
+    );
+    let replace_edit = format!(
+        "{{\"range\":{},\"newText\":{}}}",
+        format_utf16_range(&doc.text, req_start, req_end),
+        json_escape(&call_str)
+    );
+    Some(format_code_action(
+        "Extract selection to `private func extracted`",
+        "refactor.extract",
+        false,
+        &doc.uri,
+        &[insert_edit, replace_edit],
+    ))
+}
+
+/// Action 10: Convert between `import * as m from "..."` and `import { a, b } from "..."`.
+fn build_convert_import_style_action(
+    doc: &OpenDoc,
+    imports: &[ParsedImport],
+    cursor_off: usize,
+) -> Option<String> {
+    let imp = imports
+        .iter()
+        .find(|im| cursor_off >= im.full_start && cursor_off <= im.full_end)?;
+    let body_start = imports.last()?.full_end;
+    let tokens = lex_source(&doc.text);
+
+    match &imp.kind {
+        ImportKind::Namespace { alias } => {
+            // Find every `alias.<member>` reference in the body
+            let mut members = BTreeSet::new();
+            let mut call_edits = Vec::new();
+            for i in 0..tokens.len() {
+                if tokens[i].start < body_start {
+                    continue;
+                }
+                if tokens[i].kind == TokKind::Ident
+                    && tokens[i].text == *alias
+                    && i + 2 < tokens.len()
+                    && tokens[i + 1].kind == TokKind::Symbol
+                    && tokens[i + 1].text == "."
+                    && tokens[i + 2].kind == TokKind::Ident
+                {
+                    let prev_dot = i > 0
+                        && tokens[i - 1].kind == TokKind::Symbol
+                        && tokens[i - 1].text == ".";
+                    if !prev_dot {
+                        members.insert(tokens[i + 2].text.clone());
+                        let r = format_utf16_range(&doc.text, tokens[i].start, tokens[i + 1].end);
+                        call_edits.push(format!("{{\"range\":{r},\"newText\":\"\"}}"));
+                    }
+                }
+            }
+            if members.is_empty() {
+                return None;
+            }
+            let list: Vec<&str> = members.iter().map(|s| s.as_str()).collect();
+            let new_imp = format!("import {{ {} }} from \"{}\"", list.join(", "), imp.path);
+            let mut edits = vec![format!(
+                "{{\"range\":{},\"newText\":{}}}",
+                format_utf16_range(&doc.text, imp.full_start, imp.full_end),
+                json_escape(&new_imp)
+            )];
+            edits.extend(call_edits);
+            Some(format_code_action(
+                &format!("Convert to named import `import {{ {} }} from \"{}\"`", list.join(", "), imp.path),
+                "refactor.rewrite",
+                false,
+                &doc.uri,
+                &edits,
+            ))
+        }
+        ImportKind::Named { bindings, .. } => {
+            if bindings.is_empty() {
+                return None;
+            }
+            let stem = Path::new(&imp.path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("mod_alias")
+                .trim_start_matches('_');
+            if stem.is_empty() {
+                return None;
+            }
+            let mut edits = vec![format!(
+                "{{\"range\":{},\"newText\":{}}}",
+                format_utf16_range(&doc.text, imp.full_start, imp.full_end),
+                json_escape(&format!("import * as {stem} from \"{}\"", imp.path))
+            )];
+            let name_map: BTreeMap<&str, &str> = bindings
+                .iter()
+                .map(|b| (b.local_name.as_str(), b.original_name.as_str()))
+                .collect();
+            for (idx, tok) in tokens.iter().enumerate() {
+                if tok.start < body_start || tok.kind != TokKind::Ident {
+                    continue;
+                }
+                let prev_dot = idx > 0
+                    && tokens[idx - 1].kind == TokKind::Symbol
+                    && tokens[idx - 1].text == ".";
+                if prev_dot {
+                    continue;
+                }
+                if let Some(orig) = name_map.get(tok.text.as_str()) {
+                    let r = format_utf16_range(&doc.text, tok.start, tok.end);
+                    edits.push(format!(
+                        "{{\"range\":{r},\"newText\":{}}}",
+                        json_escape(&format!("{stem}.{orig}"))
+                    ));
+                }
+            }
+            Some(format_code_action(
+                &format!("Convert to namespace import `import * as {stem} from \"{}\"`", imp.path),
+                "refactor.rewrite",
+                false,
+                &doc.uri,
+                &edits,
+            ))
+        }
+    }
+}
+
 fn build_code_actions_json(
     tc: &Toolchain,
     doc: &OpenDoc,
@@ -4130,10 +5014,16 @@ fn build_code_actions_json(
             }
         }
 
-        // 2c. Ownership / borrow errors -> add `.copy`
+        // 2c. Ownership / borrow errors -> add `.copy` AND offer promoting parameter to `own`
         if matches!(
             code_upper.as_str(),
-            "SPENT_VALUE" | "USE_AFTER_MOVE" | "OWN_ARGUMENT" | "RESULT_NOT_OWNED" | "ALIASED_UPDATE"
+            "SPENT_VALUE"
+                | "USE_AFTER_MOVE"
+                | "OWN_ARGUMENT"
+                | "RESULT_NOT_OWNED"
+                | "ALIASED_UPDATE"
+                | "BORROW_CONFLICT"
+                | "BORROW_ESCAPE"
         ) && !span_text.is_empty()
             && !span_text.ends_with(".copy")
         {
@@ -4150,6 +5040,42 @@ fn build_code_actions_json(
                     json_escape(&replacement)
                 );
                 actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
+            }
+            let base_var = span_text
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            if let Some(act) =
+                build_promote_param_to_own_action(doc, &local_decls, eff_start, base_var, true)
+            {
+                actions.push(act);
+            }
+        }
+
+        // 2c-ii. Unhandled effect -> scaffold `handler` block
+        if matches!(
+            code_upper.as_str(),
+            "ENTRY_TYPE" | "SEALED_EFFECT" | "EFFECT_MISMATCH"
+        ) {
+            // Look for `EffectName.op` or declared effect name inside diagnostic message or line
+            let (dls, dle) = line_bounds_at(&doc.text, eff_start);
+            let search_hay = format!("{} {}", diag.message, &doc.text[dls..dle]);
+            for d in &local_decls {
+                if d.kind == "effect"
+                    && search_hay.contains(&d.name)
+                    && let Some(act) = build_scaffold_effect_handler_action(
+                        tc,
+                        doc,
+                        &local_decls,
+                        &imports,
+                        eff_start,
+                        &d.name,
+                        extra_opts,
+                        index,
+                    )
+                {
+                    actions.push(act);
+                }
             }
         }
 
@@ -4637,7 +5563,83 @@ fn build_code_actions_json(
         }
     }
 
-    // 3e. `Organize imports` source action (whenever imports can be cleaned/sorted/merged)
+    // 3e. Promote parameter under cursor to `own`
+    let (cursor_word, _) = word_at_byte(&doc.text, req_start);
+    if !cursor_word.is_empty()
+        && let Some(act) =
+            build_promote_param_to_own_action(doc, &local_decls, req_start, &cursor_word, false)
+    {
+        actions.push(act);
+    }
+
+    // 3f. Scaffold `handler` when cursor is on a `use ... <- Effect.op ...` line
+    if cur_line.trim_start().starts_with("use ") {
+        for d in &local_decls {
+            if d.kind == "effect"
+                && cur_line.contains(&format!("{}.", d.name))
+                && let Some(act) = build_scaffold_effect_handler_action(
+                    tc,
+                    doc,
+                    &local_decls,
+                    &imports,
+                    req_start,
+                    &d.name,
+                    extra_opts,
+                    index,
+                )
+            {
+                actions.push(act);
+            }
+        }
+    }
+
+    // 3g. Convert `case` on `Maybe`/`Result` ↔ `let $Some ... else:`
+    if let Some(act) = build_convert_case_let_else_action(doc, req_start) {
+        actions.push(act);
+    }
+
+    // 3h. Convert inline `if ... then ... else ...` ↔ multi-line `if`/`else:`
+    if let Some(act) = build_convert_if_form_action(doc, req_start) {
+        actions.push(act);
+    }
+
+    // 3i. Convert `for x in xs:` ↔ `for i in 0..xs.length:`
+    if let Some(act) = build_convert_for_loop_action(doc, req_start) {
+        actions.push(act);
+    }
+
+    // 3j. Convert single-expression `func` ↔ block-bodied `func` (`return`)
+    if let Some(act) = build_convert_func_body_action(doc, &local_decls, req_start) {
+        actions.push(act);
+    }
+
+    // 3k. Add missing function return type annotation `: Ret`
+    if let Some(act) = build_add_func_return_type_action(
+        tc,
+        doc,
+        open_docs,
+        &local_decls,
+        req_start,
+        extra_opts,
+        serve,
+    ) {
+        actions.push(act);
+    }
+
+    // 3l. Extract selection to `let` variable or helper `func`
+    if let Some(act) = build_extract_let_action(doc, &local_decls, req_start, req_end) {
+        actions.push(act);
+    }
+    if let Some(act) = build_extract_func_action(doc, &local_decls, req_start, req_end) {
+        actions.push(act);
+    }
+
+    // 3m. Convert `import * as m from "..."` ↔ `import { used } from "..."`
+    if let Some(act) = build_convert_import_style_action(doc, &imports, req_start) {
+        actions.push(act);
+    }
+
+    // 3n. `Organize imports` source action (whenever imports can be cleaned/sorted/merged)
     if let Some(org_action) = build_organize_imports_action(doc, &imports) {
         actions.push(org_action);
     }
@@ -4673,7 +5675,7 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
         match method {
             "initialize" => {
                 let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"source.organizeImports\",\"source.fixAll\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"refactor.extract\",\"source.organizeImports\",\"source.fixAll\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
                     format_id(id),
                     json_escape(crate::VERSION)
                 );
@@ -5716,5 +6718,154 @@ func fill_fixed (v: #[3; U32]): U32 =>
             acts5.contains("Replace `sort_u64` with `sort` from \\\"std/sort\\\""),
             "expected closest-export replacement inside import, got: {acts5}"
         );
+    }
+
+    #[test]
+    fn lsp_all_new_handy_code_actions() {
+        let tc = test_toolchain();
+        let tmp_path = std::env::temp_dir().join("squid_lsp_all_actions_test.sq");
+        let src = "\
+import * as text from \"std/text\"
+
+type Clock is effect = { now: Unit -> U32, tick: U32 -> U32 }
+
+func single_expr (a: U32) -> (b: U32) => a + b
+
+func block_fn (xs: #[U32]) -> (opt: Maybe U32): U32 =>
+  use t <- Clock.now ()
+  let _ = text.length \"hi\"
+  for x in xs:
+    let _ = x + t
+  for i in 0..xs.length:
+    let _ = xs[i] + 1
+  case opt of
+    $Some v => v + 1
+    $Nothing => 0
+  let $Some w = opt else:
+    return 0
+  if w > 0:
+    return w
+  else:
+    return 1
+  return if w > 2 then 10 else 20
+";
+        let _ = fs::write(&tmp_path, src);
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let mut open = BTreeMap::new();
+        open.insert(
+            uri,
+            OpenDoc {
+                uri: doc.uri.clone(),
+                path: tmp_path.clone(),
+                text: src.to_string(),
+                version: 1,
+                last_compiler_diags: Vec::new(),
+            },
+        );
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // 1. Convert `import * as text` -> `import { length } from "std/text"`
+        let a_imp =
+            build_code_actions_json(&tc, &doc, &open, 0, 5, 0, 5, &[], &mut serve, &mut index);
+        assert!(
+            a_imp.contains("Convert to named import `import { length } from \\\"std/text\\\"`"),
+            "expected namespace->named import action, got: {a_imp}"
+        );
+
+        // 2. Single-expr func -> block-bodied + add return type annotation
+        let a_fn =
+            build_code_actions_json(&tc, &doc, &open, 4, 6, 4, 6, &[], &mut serve, &mut index);
+        assert!(
+            a_fn.contains("Convert to block-bodied function"),
+            "expected single->block func action, got: {a_fn}"
+        );
+        if tc.squidc.is_some() {
+            assert!(
+                a_fn.contains("Add return type annotation `: U32`"),
+                "expected add return type annotation action, got: {a_fn}"
+            );
+        }
+
+        // 3. Promote param `xs` to `own #[U32]`
+        let a_own =
+            build_code_actions_json(&tc, &doc, &open, 6, 16, 6, 17, &[], &mut serve, &mut index);
+        assert!(
+            a_own.contains("Change parameter `xs` to `own #[U32]`"),
+            "expected promote-to-own action, got: {a_own}"
+        );
+
+        // 4. Scaffold effect `handler` on `use t <- Clock.now ()`
+        let a_eff =
+            build_code_actions_json(&tc, &doc, &open, 7, 4, 7, 4, &[], &mut serve, &mut index);
+        assert!(
+            a_eff.contains("Scaffold `handler` for `Clock`")
+                && a_eff.contains("now _ => @hole")
+                && a_eff.contains("tick _ => @hole"),
+            "expected scaffold handler action, got: {a_eff}"
+        );
+
+        // 5. Convert `for x in xs:` -> indexed loop AND `for i in 0..xs.length:` -> `for item in xs:`
+        let a_for1 =
+            build_code_actions_json(&tc, &doc, &open, 9, 4, 9, 4, &[], &mut serve, &mut index);
+        assert!(
+            a_for1.contains("Convert to indexed loop `for i in 0..xs.length:`"),
+            "expected for->indexed action, got: {a_for1}"
+        );
+        let a_for2 =
+            build_code_actions_json(&tc, &doc, &open, 11, 4, 11, 4, &[], &mut serve, &mut index);
+        assert!(
+            a_for2.contains("Convert to `for item in xs:`"),
+            "expected indexed->for action, got: {a_for2}"
+        );
+
+        // 6. Convert `case opt of` -> `let $Some v = opt else:` AND `let $Some w = opt else:` -> `case`
+        let a_case =
+            build_code_actions_json(&tc, &doc, &open, 13, 4, 13, 4, &[], &mut serve, &mut index);
+        assert!(
+            a_case.contains("Convert `case` to `let $Some v = opt else:`"),
+            "expected case->let-else action, got: {a_case}"
+        );
+        let a_let_else =
+            build_code_actions_json(&tc, &doc, &open, 16, 4, 16, 4, &[], &mut serve, &mut index);
+        assert!(
+            a_let_else.contains("Convert `let ... else:` to `case` expression"),
+            "expected let-else->case action, got: {a_let_else}"
+        );
+
+        // 7. Convert multi-line `if`/`else:` -> inline AND inline `if ... then ... else ...` -> multi-line
+        let a_if_ml =
+            build_code_actions_json(&tc, &doc, &open, 18, 4, 18, 4, &[], &mut serve, &mut index);
+        assert!(
+            a_if_ml.contains("Convert `if`/`else:` to inline `return if ... then ... else ...`"),
+            "expected multi-line->inline if action, got: {a_if_ml}"
+        );
+        let a_if_in =
+            build_code_actions_json(&tc, &doc, &open, 22, 10, 22, 10, &[], &mut serve, &mut index);
+        assert!(
+            a_if_in.contains("Convert inline `if` to multi-line `if`/`else:`"),
+            "expected inline->multi-line if action, got: {a_if_in}"
+        );
+
+        // 8. Extract selection `x + t` on line 10 (cols 12..17) to `let` and `private func`
+        let a_ext =
+            build_code_actions_json(&tc, &doc, &open, 10, 12, 10, 17, &[], &mut serve, &mut index);
+        assert!(
+            a_ext.contains("Extract selection to `let extracted`")
+                && a_ext.contains("Extract selection to `private func extracted`"),
+            "expected extract let/func actions, got: {a_ext}"
+        );
+
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+        let _ = fs::remove_file(&tmp_path);
     }
 }

@@ -54,6 +54,7 @@ Project options:
   --std-root DIR            Standard library directory (defaults to bundled std/)
   --alias PREFIX/=DIR       Import path alias (repeatable)
   --dependencies FILE       Dependency lockfile
+  --require-index-proofs    Require bounds proofs for direct indexing in project source
   --input-mode project|source
   --stack-mb 1..1024        Wasm stack memory budget in MiB (default: 128)
   --heap-mb 1..1024         Wasm heap memory budget in MiB (default: 128)
@@ -347,7 +348,13 @@ pub(crate) fn run_squidc(tc: &Toolchain, args: &[String]) -> Result<CompileResul
 pub(crate) fn is_compiler_flag_without_value(arg: &str) -> bool {
     matches!(
         arg,
-        "--relaxed-simd" | "--tail-calls" | "--wasm3" | "--test" | "--profile" | "--check-only"
+        "--relaxed-simd"
+            | "--tail-calls"
+            | "--wasm3"
+            | "--test"
+            | "--profile"
+            | "--check-only"
+            | "--require-index-proofs"
     )
 }
 
@@ -525,8 +532,10 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         && let Ok(source) = fs::read_to_string(&entry)
     {
         for w in lint::lint_source(&source) {
-            let (line, col, _, _) = byte_to_line_col(&source, w.start);
-            eprintln!("{entry}:{line}:{col}: warning [{}] {}", w.code, w.message);
+            if w.severity == lint::LintSeverity::Warning {
+                let (line, col, _, _) = byte_to_line_col(&source, w.start);
+                eprintln!("{entry}:{line}:{col}: warning [{}] {}", w.code, w.message);
+            }
         }
     }
 
