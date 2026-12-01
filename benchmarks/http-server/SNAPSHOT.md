@@ -18,6 +18,63 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Worker placement and response latency
+
+The profiled file-region build used **19.2–20.2% less CPU** per mixed
+request than cached SWS in two seven-round repeats. Its mixed peak RSS
+was **9.5–9.8% below** uncached SWS. Mixed p99 ranged from **3.2%
+lower to 6.0% higher** than cached SWS, and was **1.3–4.5% higher**
+than uncached SWS. Squid used **0.5–1.2% more mixed CPU** than the
+matched Rust trie. The repeats used the original request plans,
+load driver, and verified response hashes, with background work active
+on the workstation. [Paired reference results](worker-placement-results.json)
+
+| Workload | CPU versus cached SWS | Peak RSS versus cached SWS | Throughput versus cached SWS | p99 versus cached SWS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −20.5% to −14.5% | −15.0% to −13.9% | +5.7% to +10.1% | −10.4% to −10.3% |
+| Small, 32 clients | −16.9% to −15.0% | −15.6% to −13.7% | +4.5% to +8.9% | −0.7% to +14.3% |
+| Mixed, 32 clients | −20.2% to −19.2% | −27.0% to −25.2% | +3.0% to +7.0% | −3.2% to +6.0% |
+
+Pinning the two Tokio workers to their respective cores eliminated
+worker migrations in the first screen. Their summed runnable wait fell
+from **130.2 ms to 58.8 ms** per 60,000 requests, while paired mixed p99
+rose **3.1%**. Two independent reactors accepting from clones of the
+same socket raised mixed p99 **17.7–33.7%** against the original build.
+Round-robin dispatch of accepted sockets brought the busiest worker's
+CPU share from **56–66%** to about **51%** in the balanced binary. With
+that dispatch and core pinning, mixed p99 was still **10.1–13.1% higher**
+than the original build. The best pinned reactor arm increased mixed
+throughput by **3.2–5.2%** in the full repeats and raised mixed p99 by
+**3.4–8.0%**, with higher CPU and peak RSS. The p99 and CPU regressions
+ruled out the reactor prototypes. [Thread counters and comparison builds](worker-placement-results.json)
+
+A separate driver sampled every seventh request and timestamped the
+handler's entry and response preparation. In two seven-round repeats,
+**75–81%** of Squid's slowest sampled 1% spent their longest interval
+after the handler prepared the response. Waiting for the first byte
+was the largest interval in **47–48%** of these requests. Reading the
+body was largest in **29–34%**. The handler itself was the largest
+interval in less than **1%** of the samples. The matched Rust trie
+showed a similar split. The first-byte interval includes Hyper writes,
+socket delivery, and the client's read callback. The timestamped
+requests were run separately from the scored comparisons.
+[Phase counts, timings, and diagnostic sources](worker-placement-results.json)
+
+Binding the existing typed guest hooks saved about **20 ns** per
+lookup in a direct probe. If that saving carries through, it could
+remove roughly **0.4%** of mixed server CPU with a small host and
+backend change. A larger transport change depends on where the
+post-handler time accumulates. Timestamping the first successful
+socket write would separate work before sending from delivery and
+client wakeup, so a change to Hyper's write scheduling can target
+measured server time. [Typed-hook measurements](boundary-profile.json)
+
+The reactor prototypes matched the **283** original response checks
+and **54** conditional checks. Both also matched the slow 8 MiB
+transfer, pipelining, client reset, closing connections, HTTP/1.0, and
+long-header checks. On SIGTERM during an 8 MiB response, both drained
+the exact body and exited successfully. [Socket witnesses](worker-placement-results.json)
+
 ### Profile-guided file-region build
 
 LLVM's profile-guided optimizer placed the file-region server's hot

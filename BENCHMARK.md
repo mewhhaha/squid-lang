@@ -392,7 +392,7 @@ In the November 30 Node/V8 run, Squid led on four of six bounded pairs with defa
 
 Static Web Server 2.44.0 with Squid URL path handling reached 71,737 requests/s for 1 KiB files at 32 clients and 62,766 for mixed files. Upstream Rust reached 73,690 and 63,955. The paired throughput gap stayed within 3% across all three workloads. Both builds use the same Hyper and Tokio code. [Case study, source and raw results](benchmarks/http-server/README.md)
 
-Returning immutable snapshot hits directly and reusing the HTTP header map cut Squid CPU per request by **2.9–5.6%** from the previous snapshot. At 32 clients, the new host delivered **75–81% higher throughput** than uncached SWS on small files and **65–74% higher** on mixed traffic. The Rust trie still used less CPU on concurrent workloads. On mixed traffic, uncached SWS kept lower p99 and peak RSS. The full comparison includes cached SWS and both Ferron modes. [Snapshot case study and measurements](benchmarks/http-server/SNAPSHOT.md)
+The profiled file-region snapshot used **19–20% less mixed CPU** than cached SWS and **9.5–9.8% less peak RSS** than uncached SWS in the latest repeats. Uncached SWS kept lower mixed p99, and the matched Rust trie used **0.5–1.2% less CPU** on mixed traffic. Independent reactors raised p99. In a separate trace, most of the slowest requests spent their longest interval after the handler prepared the response. [Snapshot measurements and latency traces](benchmarks/http-server/SNAPSHOT.md#worker-placement-and-response-latency)
 
 ## CLI case study with ripgrep
 
