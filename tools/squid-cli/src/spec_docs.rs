@@ -46,6 +46,11 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Declares an algebraic effect family with typed operations invoked via `use x <- Name.op arg` and discharged by a `handler`.",
             "Squid Spec §10 — Effects",
         )),
+        "trait" => Some((
+            "type Name a is trait = { ... }",
+            "Declares a type trait defining required operations and instances selected by type constraints (`where { Name a }`).",
+            "Squid Spec §5.3 — Traits",
+        )),
         "contract" => Some((
             "type Name a is contract = { ... }",
             "Declares a type contract (trait) defining required operations and associated types implemented via `implement`.",

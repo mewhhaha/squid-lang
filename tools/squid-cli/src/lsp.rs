@@ -2327,6 +2327,123 @@ fn special_token_at_byte(source: &str, offset: usize) -> Option<String> {
     None
 }
 
+/// Check whether a spec-documented word at `word_start` is actually being used in a keyword
+/// position rather than as an ordinary function, variable, or parameter name (e.g. `from` in
+/// `let x: U64 = from n` vs `import { a } from "std/text"`, or `self` as a parameter vs `x := self + 1`).
+fn is_spec_keyword_at_position(tokens: &[crate::lint::Tok], word_start: usize, word: &str) -> bool {
+    let Some(idx) = tokens.iter().position(|t| t.start == word_start) else {
+        return true;
+    };
+
+    // Find start of current line (first token after the preceding Newline)
+    let mut line_start = idx;
+    while line_start > 0 && tokens[line_start - 1].kind != TokKind::Newline {
+        line_start -= 1;
+    }
+    let line_first = &tokens[line_start];
+    let at_line_start = idx == line_start;
+    let after_visibility = idx == line_start + 1
+        && matches!(
+            line_first.text.as_str(),
+            "private" | "public" | "pub" | "comptime"
+        );
+    let prev = if idx > line_start {
+        Some(&tokens[idx - 1])
+    } else {
+        None
+    };
+    let next = tokens
+        .get(idx + 1)
+        .filter(|t| t.kind != TokKind::Newline);
+
+    match word {
+        "from" => {
+            if matches!(line_first.text.as_str(), "import" | "export") {
+                return true;
+            }
+            // Multi-line `import {\n  a,\n} from "path"` or `export {\n  a,\n} from "path"`
+            if prev.is_some_and(|p| p.text == "}") {
+                let mut depth = 0i32;
+                let mut k = idx - 1;
+                loop {
+                    match tokens[k].text.as_str() {
+                        "}" => depth += 1,
+                        "{" => {
+                            depth -= 1;
+                            if depth == 0 {
+                                // Check first token on the line of `{`
+                                let mut ls = k;
+                                while ls > 0 && tokens[ls - 1].kind != TokKind::Newline {
+                                    ls -= 1;
+                                }
+                                return matches!(
+                                    tokens[ls].text.as_str(),
+                                    "import" | "export"
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                    if k == 0 {
+                        break;
+                    }
+                    k -= 1;
+                }
+            }
+            false
+        }
+        "export" => at_line_start && next.is_some_and(|n| matches!(n.text.as_str(), "{" | "*")),
+        "io" => (at_line_start || after_visibility) && next.is_some_and(|n| n.kind == TokKind::Ident),
+        "private" => {
+            at_line_start
+                && next.is_some_and(|n| {
+                    matches!(
+                        n.text.as_str(),
+                        "func" | "io" | "const" | "let" | "type" | "handler" | "implement" | "test"
+                    )
+                })
+        }
+        "own" => prev.is_some_and(|p| matches!(p.text.as_str(), ":" | "->")),
+        "where" => next.is_some_and(|n| {
+            n.text == "{"
+                || (n.kind == TokKind::Ident
+                    && n.text.starts_with(|c: char| c.is_ascii_uppercase()))
+        }),
+        "trait" | "contract" | "opaque" => prev.is_some_and(|p| p.text == "is"),
+        "implement" => at_line_start || after_visibility,
+        "handler" => {
+            at_line_start
+                || after_visibility
+                || next.is_some_and(|n| matches!(n.text.as_str(), "{" | ":"))
+        }
+        "test" => {
+            (at_line_start || after_visibility)
+                && next.is_some_and(|n| n.kind == TokKind::StringLit)
+        }
+        "fork" => {
+            at_line_start
+                && next.is_some_and(|n| n.kind == TokKind::Ident)
+                && !matches!(
+                    tokens
+                        .get(idx + 2)
+                        .filter(|t| t.kind != TokKind::Newline)
+                        .map(|t| t.text.as_str()),
+                    Some("=" | ":=")
+                )
+        }
+        "freeze" => {
+            prev.is_none_or(|p| !matches!(p.text.as_str(), "let" | "const" | "func" | "io" | "type"))
+                && next.is_some_and(|n| {
+                    !matches!(n.text.as_str(), "=" | ":=" | "," | ":" | ")" | "]" | "}")
+                })
+        }
+        "self" => tokens[line_start..idx].iter().any(|t| t.text == ":="),
+        // Ordinary functions/names, not syntax keywords
+        "layer" | "panic" => false,
+        _ => true,
+    }
+}
+
 fn build_hover_json(
     tc: &Toolchain,
     doc: &OpenDoc,
@@ -2406,8 +2523,16 @@ fn build_hover_json(
 
     let is_ctor = word_start > 0 && doc.text.as_bytes()[word_start - 1] == b'$';
 
-    // 3. Language keywords & built-in types from the Squid spec (when unqualified and not `$Ctor`)
-    if qual.is_none() && !is_ctor && let Some((sig, desc, sec)) = lookup_spec_doc(&word) {
+    // 3. Language keywords & built-in types from the Squid spec (when unqualified, not `$Ctor`,
+    //    and actually in a keyword position — so contextual words like `from` in `let x: U64 = from n`,
+    //    `self` as a parameter, or `test` as a variable resolve to their real symbol instead).
+    if qual.is_none()
+        && !is_ctor
+        && is_spec_keyword_at_position(&tokens, word_start, &word)
+        && (word != "freeze"
+            || find_local_binding_info(&doc.text, &local_decls, &word, off).is_none())
+        && let Some((sig, desc, sec)) = lookup_spec_doc(&word)
+    {
         return hover_markdown_response(&format_spec_hover(sig, desc, sec));
     }
 
@@ -7140,5 +7265,87 @@ func block_fn (xs: #[U32]) -> (opt: Maybe U32): U32 =>
             prettify_inferred_type("*(?t1 -> (?t2 -> ?t3))"),
             "*(a -> b -> c)"
         );
+    }
+
+    #[test]
+    fn hover_distinguishes_contextual_keywords_from_functions_and_bindings() {
+        let tc = match crate::resolve_toolchain() {
+            Ok(tc) if tc.squidc.is_some() => tc,
+            _ => return,
+        };
+        let src = "\
+import { trim } from \"std/text\"
+
+func demo (self: U32): U64 =>
+  let test = self + 1
+  let big: U64 = from test
+  let acc: U32 = 0
+  acc := self + 1
+  let _ = trim \"hi\"
+  return big
+
+test \"ok\":
+  return true
+";
+        let tmp_path = std::env::temp_dir().join("squid_lsp_contextual_kw_hover.sq");
+        fs::write(&tmp_path, src).expect("write tmp");
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let open = BTreeMap::new();
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // 1. `from` in `import { trim } from "std/text"` -> keyword hover
+        let h_from_kw = build_hover_json(&tc, &doc, &open, 0, 17, &[], &mut serve, &mut index);
+        assert!(
+            h_from_kw.contains("import ... from") && h_from_kw.contains("Squid Spec §4"),
+            "expected `from` keyword doc in import, got: {h_from_kw}"
+        );
+
+        // 2. `from` in `let big: U64 = from test` -> prelude function hover, NOT import keyword!
+        let h_from_fn = build_hover_json(&tc, &doc, &open, 4, 18, &[], &mut serve, &mut index);
+        assert!(
+            !h_from_fn.contains("import ... from") && h_from_fn.contains("std/prelude"),
+            "expected `from` function from std/prelude, got: {h_from_fn}"
+        );
+
+        // 3. `self` in `let test = self + 1` -> param binding `self: U32`
+        let h_self_param = build_hover_json(&tc, &doc, &open, 3, 14, &[], &mut serve, &mut index);
+        assert!(
+            h_self_param.contains("param self: U32"),
+            "expected param self hover, got: {h_self_param}"
+        );
+
+        // 4. `self` in `acc := self + 1` -> `:=` self keyword doc
+        let h_self_kw = build_hover_json(&tc, &doc, &open, 6, 10, &[], &mut serve, &mut index);
+        assert!(
+            h_self_kw.contains("In-Place Rebinding"),
+            "expected `self` keyword hover on `:=` RHS, got: {h_self_kw}"
+        );
+
+        // 5. `test` in `let big: U64 = from test` -> local `let test` binding, NOT `test "name"` keyword!
+        let h_test_var = build_hover_json(&tc, &doc, &open, 4, 23, &[], &mut serve, &mut index);
+        assert!(
+            h_test_var.contains("let test") && !h_test_var.contains("squid test"),
+            "expected local `test` binding hover, got: {h_test_var}"
+        );
+
+        // 6. `test` in `test "ok":` -> `test` keyword doc
+        let h_test_kw = build_hover_json(&tc, &doc, &open, 10, 1, &[], &mut serve, &mut index);
+        assert!(
+            h_test_kw.contains("squid test"),
+            "expected `test` keyword hover on test decl, got: {h_test_kw}"
+        );
+
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+        let _ = fs::remove_file(&tmp_path);
     }
 }
