@@ -183,6 +183,36 @@ path saving is under a tenth of a microsecond, while the receive trace
 places most of the slowest requests' delay after kernel delivery.
 [Packet reuse](native-lookup-probes.json) · [Receive trace](socket-timing-results.json)
 
+#### Wtime C backend recheck
+
+Rebuilding the same borrowed Wasm with Wtime `69336a9` changed paired
+warm lookup CPU by less than 1 ns on both path mixes. The full-server
+recheck used the original three workloads, two CPU placements, and the
+same freshly profiled host for Squid and the Rust trie. In the mixed
+workload, the borrowed C module used **2.8–3.9% more CPU** and served
+**2.4–6.8% fewer requests per second** than that Rust trie. Compared
+with the older borrowed C module on the same host, mixed CPU fell
+**0.5–4.4%**, while p99 moved in opposite directions. All 283 response
+and 54 conditional witnesses matched.
+
+The C runtime refreshed stack bounds in the same function that checks
+cached bounds. Moving the cold query into a separate function saved
+**4.8–8.3 ns** per joined lookup in the paired direct probe. At the
+measured server cost, that accounts for less than **0.2%** of request
+CPU. Across four nine-round mixed-workload runs, the prototype used
+**0.6–3.7% less CPU** than the same C module without the change. Compared
+with the Rust trie on the same host, it used **3.6% less to 5.4% more
+CPU** and had **9.8% lower to 18.2% higher p99**. Two runs coincided with
+heavy background CPU contention. The prototype remains an experiment.
+
+A checked native entry that shares setup across lookup and cleanup
+could remove more call overhead, but the entire warm joined lookup took
+about **59 ns** in the backend recheck. That puts the upper bound near 1%
+of mixed request CPU. A larger latency change would have to address the
+response path and receive scheduling seen in the socket timing trace.
+That work would need to preserve range responses and backpressure across
+transport paths. [Paired server and direct samples, output witnesses, and patch](wtime-recheck.json)
+
 ### Profile-guided file-region build
 
 LLVM's profile-guided optimizer placed the file-region server's hot
