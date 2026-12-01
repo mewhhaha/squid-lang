@@ -114,6 +114,14 @@ def prepare(args):
     return pack
 
 
+def link_c_guest(aot, wasm, output, options, inputs=(), libraries=()):
+    with tempfile.TemporaryDirectory(prefix=f"{wasm.stem}-c-", dir=output.parent) as temp:
+        generated = Path(temp) / "generated"
+        run(aot, "--backend", "c", "--blot-cdylib", wasm, "-o", generated)
+        run("clang", "-O3", "-flto=thin", "-fuse-ld=lld", *options,
+            *inputs, *sorted(generated.glob("*.c")), *libraries, "-o", output)
+
+
 def build(args):
     compiler = args.compiler
     aot = args.toolchain / "bin/wtime-aot"
@@ -134,21 +142,18 @@ def build(args):
             run(compiler, "build-project", HERE / f"{name}.sq", wasm,
                 "--std-root", std, "--prelude", std / "prelude.sq",
                 "--alias", f"ink/={ink / 'lib'}", "--transport-mb", "128", stdout=log)
-        if name != "replay":
+        if name in ("csv311", "thumbnail"):
             run(aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
                 "-o", modules / f"{name}.so")
+    link_c_guest(aot, modules / "pack.wasm", modules / "pack.so", ("-shared", "-fPIC"))
     cargo = args.work / "cargo"
     run("cargo", "+1.99.0", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
         env={**os.environ, "CARGO_TARGET_DIR": str(cargo)})
     replay_wasm = modules / "replay-wtime.wasm"
     replay_wasm.write_bytes(replay_aot.adapt((modules / "replay.wasm").read_bytes()))
-    with tempfile.TemporaryDirectory(prefix="replay-c-", dir=modules) as temp:
-        generated = Path(temp) / "generated"
-        run(aot, "--backend", "c", "--blot-cdylib", replay_wasm, "-o", generated)
-        run("clang", "-O3", "-flto=thin", "-fuse-ld=lld", "-march=x86-64-v3",
-            HERE / "replay_native.c", *sorted(generated.glob("*.c")),
-            cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm",
-            "-o", modules / "replay-native")
+    link_c_guest(aot, replay_wasm, modules / "replay-native", ("-march=x86-64-v3",),
+                 (HERE / "replay_native.c",),
+                 (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"))
     timer = args.work / "measure_proc"
     run("clang", "-O2", HERE.parent / "goose-suite/measure_proc.c", "-o", timer)
     return cargo / "release/squid-case-studies", modules, timer
@@ -392,6 +397,10 @@ def main():
         "git_version": capture("git", "--version"),
         "gitoxide_version": capture(args.gix, "--version"),
         "guest_modules": {p.stem: sha(p) for p in sorted(modules.glob("*.wasm"))},
+        "pack_native": {
+            "library_sha256": sha(modules / "pack.so"),
+            "clang_version": capture("clang", "--version").splitlines()[0],
+        },
         "replay_native": {
             "runner_sha256": sha(modules / "replay-native"),
             "clang_version": capture("clang", "--version").splitlines()[0],

@@ -278,7 +278,7 @@ A follow-up preloaded the document root into an immutable snapshot with a Squid 
 
 In a CLI case study, a Squid SIMD scanner with direct file reads and reusable input packets finished ahead of stock ripgrep 16.0.0 in all six workloads by paired wall time. Squid finished 7–10% sooner on sparse logs across two runs, where mapped ripgrep used less CPU. A matched native Rust scanner used less CPU across all six workloads. [Ripgrep case study](benchmarks/ripgrep/README.md)
 
-Four more case studies cover CSV analytics, deterministic ECS replay, batch thumbnails, and Git pack indexing. Squid grouped 200,000 NYC 311 records in **8.47 ms**, compared with **12.33 ms** for matched Rust and **39.86 ms** for qsv. It used **about 1% less CPU** than streaming Bevy on the 118-entity replay and **about 54% less** on the 3,776-entity replay. It produced the thumbnail batch in **250.21 ms**, compared with **256.98 ms** for native SIMD Rust. All measured outputs matched their references. [Case studies and results](benchmarks/case-studies/README.md)
+Four more case studies cover CSV analytics, deterministic ECS replay, batch thumbnails, and Git pack indexing. Squid grouped 200,000 NYC 311 records in **8.47 ms**, compared with **12.33 ms** for matched Rust and **39.86 ms** for qsv. It used **about 1% less CPU** than streaming Bevy on the 118-entity replay and **about 54% less** on the 3,776-entity replay. It produced the thumbnail batch in **250.21 ms**, compared with **256.98 ms** for native SIMD Rust, and used **0.7–1.2% less CPU** than matched Rust to index the recorded Git pack. All measured outputs matched their references. [Case studies and results](benchmarks/case-studies/README.md)
 
 ## Getting started
 

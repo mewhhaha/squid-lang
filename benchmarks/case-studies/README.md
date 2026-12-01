@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. Squid leads stock Git and Gitoxide on pack indexing, with matched Rust still ahead.
+Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows, Bevy on both ECS replays, and native SIMD Rust on batch thumbnails. It leads stock Git, Gitoxide, and matched Rust on pack-indexing time for the recorded pack. Git, Gitoxide, and the matched Rust tree use less peak memory on that pack.
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -117,11 +117,16 @@ and 35 on the large tape, pinned to logical CPU 3. Across CPUs 3 and 7,
 Squid used **0.8–1.1% less paired CPU** than streaming Bevy on the small
 tape and **53.7–54.3% less** on the large tape. Median wall time and peak
 RSS also favored Squid, with the small-tape wall times within 0.6% on
-CPU 7. Both tapes and the empty-membership
-checkpoint matched the original bytes. Both streaming arms accepted a
+CPU 7. Both tapes and the empty-membership checkpoint matched the
+original bytes. Both streaming arms accepted a
 zero-tick tape and rejected a truncated tape without publishing partial
 checkpoints. The full runner reproduced the recorded inputs and outputs
 for all six workloads. [Paired samples, suite witnesses, and artifact identities](replay-native-results.json)
+
+A same-executable repeat with Rust also targeting `x86-64-v3` confirmed
+the replay result on both cores. Squid used **1.5% less paired CPU** on
+the small tape and **53.7–53.9% less** on the large tape.
+[CPU-target control](pack-c-lowering.json)
 
 In the original x64 guest, sampling the small replay twice located the
 bulk-copy work in capacity growth and packet serialization. Exact
@@ -294,6 +299,49 @@ Borrowing a base directly from the host would require a boundary
 extension. After batching, the remaining 4.97 MB of base traffic and the
 per-entry header calls give a smaller ceiling for that optimization than
 the original per-delta protocol. [Ownership and transport](../../docs/host/guest-abi.md)
+
+### C lowering for pack indexing
+
+The runner now compiles the same pack guest Wasm with the released Wtime
+C backend and Clang ThinLTO. The host calls the same exports and
+verifies the entire index against Git. The C build uses the default x64
+CPU target. An additional Rust tree control uses `x86-64-v3`.
+
+| Recorded pack, 2,547 objects | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Squid x64 backend | 71.20 ms | 70.63 ms | 39.65 MiB |
+| Squid C backend | **69.53 ms** | **68.75 ms** | 38.48 MiB |
+| Rust tree | 70.23 ms | 69.50 ms | 36.63 MiB |
+| Rust tree (`x86-64-v3`) | 70.10 ms | 69.41 ms | **36.31 MiB** |
+| Rust serial | 71.10 ms | 70.23 ms | 41.29 MiB |
+
+Across 35 interleaved rounds on logical CPU 3 and 31 on CPU 7, C
+lowering reduced paired Squid CPU time by **2.6–2.8%**. It used
+**0.7–1.2% less CPU** and **0.9–1.4% less wall time** than the
+`x86-64-v3` Rust tree, with about **6% more peak RSS**. On the second
+pack with 6,413 objects, C lowering improved Squid CPU time by 4.6%.
+Squid still used 2.1% more CPU and 26.6% more peak RSS than the tuned
+Rust tree there. The full runner reproduced every recorded workload
+witness. Both offset-tree edge fixtures and the forward-reference
+fallback produced the same indexes as Git.
+[Paired runs, toolchain hashes, and qualification](pack-c-lowering.json)
+
+RSS tracing placed the gap at delta-tree resolution. The compiler stages
+an output in the unused tail of the transport bank or in a cached bank
+large enough for the result. When both are too small, it builds the
+result on the guest stack and copies it into transport. Pre-reserving
+capacity from the batch plan lowered peak RSS by 15.5% on the 6,413-object
+pack and increased it by 5.4% on the recorded pack. The runner keeps
+per-call allocation. [RSS trace and reservation probe](pack-c-lowering.json)
+
+The compiler could acquire a suitable transport bank only when the
+staging lookup misses. A checked, optional allocation would have to
+preserve the current fallback on insufficient capacity. This could
+avoid touching an extra copy of a result of up to 1.80 MiB on the
+recorded pack. Stock Git's 8.44 MiB peak is below the 11.11 MiB compressed
+input alone. Reaching that target would take a streaming reader and a
+bounded cache for decoded bases, with equivalent handling of forward
+references and checksums.
 
 ## Reproduce
 
