@@ -4138,6 +4138,840 @@ fn lint_optimizations(
     }
 }
 
+fn is_simple_value_tok(tok: &Tok) -> bool {
+    matches!(tok.kind, TokKind::Ident | TokKind::Number | TokKind::CharLit)
+        && !matches!(
+            tok.text.as_str(),
+            "if" | "then" | "else" | "case" | "of" | "func" | "let" | "return" | "and" | "or" | "not"
+        )
+}
+
+fn is_any_zero_lit(tok: &Tok) -> bool {
+    tok.kind == TokKind::Number
+        && matches!(
+            tok.text.as_str(),
+            "0" | "0u8" | "0u32" | "0u64" | "0i32" | "0i64" | "0.0" | "0.0f32" | "0.0f64"
+        )
+}
+
+fn format_curried_arg(src: &str) -> String {
+    let trimmed = src.trim();
+    if trimmed.contains(' ')
+        && !(trimmed.starts_with('(') && trimmed.ends_with(')'))
+        && !(trimmed.starts_with("#[") && trimmed.ends_with(']'))
+        && !(trimmed.starts_with("%[") && trimmed.ends_with(']'))
+        && !(trimmed.starts_with("~[") && trimmed.ends_with(']'))
+        && !(trimmed.starts_with('"') && trimmed.ends_with('"'))
+    {
+        format!("({trimmed})")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Suggest cleaner, idiomatic `std/prelude` functions and methods over manual reimplementations,
+/// redundant explicit imports, or raw storage/array intrinsics.
+fn lint_prefer_prelude(
+    source: &str,
+    tokens: &[Tok],
+    imports: &[ParsedImport],
+    decls: &[ParsedDecl],
+    out: &mut Vec<LintDiagnostic>,
+) {
+    // Skip `std/prelude.sq` itself (it defines the prelude wrappers in terms of intrinsics/types).
+    let is_prelude_file = decls
+        .iter()
+        .any(|d| d.name == "(+)" || d.name == "from" || d.name == "FromIterator");
+    if is_prelude_file {
+        return;
+    }
+
+    // 1. Redundant `import { collect, FromIterator } from "std/iter"` (now in prelude!)
+    for imp in imports {
+        if (imp.path == "std/iter" || imp.path == "./iter")
+            && let ImportKind::Named { bindings, .. } = &imp.kind
+            && !bindings.is_empty()
+            && bindings.iter().all(|b| {
+                b.original_name == b.local_name
+                    && matches!(b.original_name.as_str(), "collect" | "FromIterator")
+            })
+        {
+            out.push(LintDiagnostic {
+                code: "PREFER_PRELUDE",
+                severity: LintSeverity::Hint,
+                tag: Some(LintTag::Unnecessary),
+                start: imp.full_start,
+                end: imp.full_end,
+                message: "`collect` and `FromIterator` are in `std/prelude`; this `std/iter` import is unnecessary".to_string(),
+                fix: Some(LintFix {
+                    title: "Remove unnecessary `std/iter` import".to_string(),
+                    edits: vec![LintEdit {
+                        start: imp.full_start,
+                        end: imp.line_end,
+                        new_text: String::new(),
+                    }],
+                }),
+            });
+        }
+    }
+
+    let lines = split_token_lines(tokens);
+
+    for decl in decls {
+        if !matches!(decl.kind.as_str(), "func" | "io" | "test" | "const" | "let") {
+            continue;
+        }
+        let decl_lines: Vec<&[Tok]> = lines
+            .iter()
+            .filter(|l| {
+                l.first()
+                    .is_some_and(|t| t.start >= decl.decl_start && t.end <= decl.decl_end)
+            })
+            .copied()
+            .collect();
+        if decl_lines.is_empty() {
+            continue;
+        }
+
+        for (li, line) in decl_lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let indent = line[0].indent;
+
+            // 2. Manual `min` / `max` / `abs` inline ternary:
+            //    `if a < b then a else b` -> `min a b`
+            //    `if a > b then a else b` -> `max a b`
+            //    `if x < 0 then -x else x` -> `abs x`
+            for i in 0..line.len() {
+                if line[i].kind != TokKind::Ident || line[i].text != "if" {
+                    continue;
+                }
+                // `if a <op> b then c else d` (8 tokens)
+                if i + 7 < line.len()
+                    && is_simple_value_tok(&line[i + 1])
+                    && line[i + 2].kind == TokKind::Symbol
+                    && matches!(line[i + 2].text.as_str(), "<" | "<=" | ">" | ">=")
+                    && is_simple_value_tok(&line[i + 3])
+                    && line[i + 4].kind == TokKind::Ident
+                    && line[i + 4].text == "then"
+                    && is_simple_value_tok(&line[i + 5])
+                    && line[i + 6].kind == TokKind::Ident
+                    && line[i + 6].text == "else"
+                    && is_simple_value_tok(&line[i + 7])
+                    // Ensure `else d` is not followed by an operator binding tighter to `d`
+                    && !line.get(i + 8).is_some_and(|t| {
+                        t.kind == TokKind::Symbol
+                            && matches!(
+                                t.text.as_str(),
+                                "." | "[" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^"
+                            )
+                    })
+                {
+                    let a = &line[i + 1].text;
+                    let op = line[i + 2].text.as_str();
+                    let b = &line[i + 3].text;
+                    let t_branch = &line[i + 5].text;
+                    let e_branch = &line[i + 7].text;
+                    let replacement = if t_branch == a && e_branch == b {
+                        match op {
+                            "<" | "<=" => Some(("min", format!("min {a} {b}"))),
+                            ">" | ">=" => Some(("max", format!("max {a} {b}"))),
+                            _ => None,
+                        }
+                    } else if t_branch == b && e_branch == a {
+                        match op {
+                            "<" | "<=" => Some(("max", format!("max {a} {b}"))),
+                            ">" | ">=" => Some(("min", format!("min {a} {b}"))),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some((fn_name, repl)) = replacement {
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 7].end,
+                            message: format!(
+                                "Prefer prelude `{fn_name}` (`{repl}`) over manual comparison conditional"
+                            ),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `{repl}`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 7].end,
+                                    new_text: repl,
+                                }],
+                            }),
+                        });
+                    }
+                }
+
+                // `if x < 0 then -x else x` (9 tokens) or `if x >= 0 then x else -x` (9 tokens)
+                if i + 8 < line.len()
+                    && line[i + 1].kind == TokKind::Ident
+                    && line[i + 2].kind == TokKind::Symbol
+                    && is_any_zero_lit(&line[i + 3])
+                    && line[i + 4].kind == TokKind::Ident
+                    && line[i + 4].text == "then"
+                {
+                    let x = &line[i + 1].text;
+                    let op = line[i + 2].text.as_str();
+                    let is_lt_zero = matches!(op, "<" | "<=")
+                        && line[i + 5].kind == TokKind::Symbol
+                        && line[i + 5].text == "-"
+                        && line[i + 6].kind == TokKind::Ident
+                        && &line[i + 6].text == x
+                        && line[i + 7].kind == TokKind::Ident
+                        && line[i + 7].text == "else"
+                        && line[i + 8].kind == TokKind::Ident
+                        && &line[i + 8].text == x;
+                    let is_ge_zero = matches!(op, ">" | ">=")
+                        && line[i + 5].kind == TokKind::Ident
+                        && &line[i + 5].text == x
+                        && line[i + 6].kind == TokKind::Ident
+                        && line[i + 6].text == "else"
+                        && line[i + 7].kind == TokKind::Symbol
+                        && line[i + 7].text == "-"
+                        && line[i + 8].kind == TokKind::Ident
+                        && &line[i + 8].text == x;
+                    if is_lt_zero || is_ge_zero {
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 8].end,
+                            message: format!("Prefer prelude `abs {x}` over manual sign conditional"),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `abs {x}`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 8].end,
+                                    new_text: format!("abs {x}"),
+                                }],
+                            }),
+                        });
+                    }
+                }
+            }
+
+            // 3. Manual `clamp`: `min hi (max lo v)` or `max lo (min hi v)` -> `clamp lo hi v`
+            for i in 0..line.len().saturating_sub(6) {
+                if line[i].kind == TokKind::Ident
+                    && matches!(line[i].text.as_str(), "min" | "max")
+                    && is_simple_value_tok(&line[i + 1])
+                    && line[i + 2].kind == TokKind::Symbol
+                    && line[i + 2].text == "("
+                    && line[i + 3].kind == TokKind::Ident
+                    && is_simple_value_tok(&line[i + 4])
+                    && is_simple_value_tok(&line[i + 5])
+                    && line[i + 6].kind == TokKind::Symbol
+                    && line[i + 6].text == ")"
+                {
+                    let (lo, hi, v) = if line[i].text == "min" && line[i + 3].text == "max" {
+                        (&line[i + 4].text, &line[i + 1].text, &line[i + 5].text)
+                    } else if line[i].text == "max" && line[i + 3].text == "min" {
+                        (&line[i + 1].text, &line[i + 4].text, &line[i + 5].text)
+                    } else {
+                        continue;
+                    };
+                    let repl = format!("clamp {lo} {hi} {v}");
+                    out.push(LintDiagnostic {
+                        code: "PREFER_PRELUDE",
+                        severity: LintSeverity::Hint,
+                        tag: None,
+                        start: line[i].start,
+                        end: line[i + 6].end,
+                        message: format!("Prefer prelude `clamp` (`{repl}`) over nested `min`/`max`"),
+                        fix: Some(LintFix {
+                            title: format!("Replace with `{repl}`"),
+                            edits: vec![LintEdit {
+                                start: line[i].start,
+                                end: line[i + 6].end,
+                                new_text: repl,
+                            }],
+                        }),
+                    });
+                }
+            }
+
+            // 4. Manual `identity` (`func x => x`) and `always` (`func _ => val`) lambdas
+            for i in 0..line.len().saturating_sub(3) {
+                if i > 0
+                    && line[i].kind == TokKind::Ident
+                    && line[i].text == "func"
+                    && line[i + 1].kind == TokKind::Ident
+                    && line[i + 2].kind == TokKind::Symbol
+                    && line[i + 2].text == "=>"
+                    && is_simple_value_tok(&line[i + 3])
+                    && !line.get(i + 4).is_some_and(|t| {
+                        !(t.kind == TokKind::Symbol && matches!(t.text.as_str(), ")" | "," | "]" | "}"))
+                    })
+                {
+                    let param = &line[i + 1].text;
+                    let body = &line[i + 3].text;
+                    if param != "_" && param == body {
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 3].end,
+                            message: format!(
+                                "Prefer prelude `identity` over `func {param} => {body}`"
+                            ),
+                            fix: Some(LintFix {
+                                title: "Replace with `identity`".to_string(),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 3].end,
+                                    new_text: "identity".to_string(),
+                                }],
+                            }),
+                        });
+                    } else if param == "_" {
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 3].end,
+                            message: format!(
+                                "Prefer prelude `always {body}` over `func _ => {body}`"
+                            ),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `always {body}`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 3].end,
+                                    new_text: format!("always {body}"),
+                                }],
+                            }),
+                        });
+                    }
+                }
+            }
+
+            // 5. Explicit `let x: U64 = U64.from y` -> `let x: U64 = from y`
+            if line.len() >= 9
+                && line[0].kind == TokKind::Ident
+                && line[0].text == "let"
+                && line[1].kind == TokKind::Ident
+                && line[2].text == ":"
+                && line[3].kind == TokKind::Ident
+                && line[4].text == "="
+                && line[5].kind == TokKind::Ident
+                && line[5].text == line[3].text
+                && line[6].text == "."
+                && line[7].kind == TokKind::Ident
+                && line[7].text == "from"
+            {
+                let ty = &line[3].text;
+                out.push(LintDiagnostic {
+                    code: "PREFER_PRELUDE",
+                    severity: LintSeverity::Hint,
+                    tag: None,
+                    start: line[5].start,
+                    end: line[7].end,
+                    message: format!(
+                        "Expected type `{ty}` is already annotated; prefer prelude `from` over `{ty}.from`"
+                    ),
+                    fix: Some(LintFix {
+                        title: "Replace with prelude `from`".to_string(),
+                        edits: vec![LintEdit {
+                            start: line[5].start,
+                            end: line[7].end,
+                            new_text: "from".to_string(),
+                        }],
+                    }),
+                });
+            }
+
+            // 6. Type-qualified helpers that have unqualified prelude aliases:
+            //    `Bool.not` -> `not`, `F32.sqrt`/`floor`/`ceil`/`trunc`/`sin`/`cos`/`tan`/`sin_cos`/`abs`/`min`/`max`/`clamp`/`square`/`wrap`/`lerp_angle`/`is_finite`,
+            //    `U8`/`U32`/`I32`/`U64`/`I64`/`F64` `.abs` -> `abs`, `F64.square` -> `square`
+            for i in 0..line.len().saturating_sub(2) {
+                if line[i].kind == TokKind::Ident
+                    && line[i + 1].kind == TokKind::Symbol
+                    && line[i + 1].text == "."
+                    && line[i + 2].kind == TokKind::Ident
+                    // Skip declarations (`func F32.foo ...` or `const F32.foo = ...`)
+                    && !(i > 0 && matches!(line[i - 1].text.as_str(), "func" | "const" | "io"))
+                {
+                    let ns = line[i].text.as_str();
+                    let mem = line[i + 2].text.as_str();
+                    let prelude_alias = match (ns, mem) {
+                        ("Bool", "not") => Some("not"),
+                        (
+                            "F32",
+                            "abs" | "min" | "max" | "clamp" | "square" | "sqrt" | "floor" | "ceil"
+                            | "trunc" | "sin" | "cos" | "tan" | "sin_cos" | "wrap" | "lerp_angle"
+                            | "is_finite",
+                        ) => Some(mem),
+                        ("U8" | "U32" | "I32" | "U64" | "I64" | "F64", "abs") => Some("abs"),
+                        ("F64", "square") => Some("square"),
+                        _ => None,
+                    };
+                    if let Some(alias) = prelude_alias {
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 2].end,
+                            message: format!(
+                                "Prefer prelude `{alias}` over `{ns}.{mem}`"
+                            ),
+                            fix: Some(LintFix {
+                                title: format!("Replace `{ns}.{mem}` with `{alias}`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 2].end,
+                                    new_text: alias.to_string(),
+                                }],
+                            }),
+                        });
+                    }
+                }
+            }
+
+            // 7. Raw storage/array intrinsics that have prelude methods/functions:
+            //    `@array.length xs` / `@storage.length xs` -> `xs.length`
+            //    `@array.get xs i` -> `xs[i]`
+            //    `@array.fill n v` -> `Array.create n v`
+            //    `@storage.copy xs` -> `xs.copy`
+            //    `@storage.reverse xs` -> `xs.reverse`
+            //    `xs := @storage.push self v` -> `xs := self.push v` (and extend/reserve/truncate)
+            for i in 0..line.len().saturating_sub(4) {
+                if line[i].kind != TokKind::Symbol
+                    || line[i].text != "@"
+                    || line[i + 1].kind != TokKind::Ident
+                    || line[i + 2].text != "."
+                    || line[i + 3].kind != TokKind::Ident
+                {
+                    continue;
+                }
+                let ns = line[i + 1].text.as_str();
+                let op = line[i + 3].text.as_str();
+                match (ns, op) {
+                    ("array" | "storage", "length") if line[i + 4].kind == TokKind::Ident => {
+                        let xs = &line[i + 4].text;
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 4].end,
+                            message: format!("Prefer prelude `{xs}.length` over `@{ns}.length {xs}`"),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `{xs}.length`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 4].end,
+                                    new_text: format!("{xs}.length"),
+                                }],
+                            }),
+                        });
+                    }
+                    ("storage", "copy" | "reverse") if line[i + 4].kind == TokKind::Ident => {
+                        let xs = &line[i + 4].text;
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 4].end,
+                            message: format!("Prefer prelude `{xs}.{op}` over `@storage.{op} {xs}`"),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `{xs}.{op}`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 4].end,
+                                    new_text: format!("{xs}.{op}"),
+                                }],
+                            }),
+                        });
+                    }
+                    ("array", "get")
+                        if i + 5 < line.len()
+                            && line[i + 4].kind == TokKind::Ident
+                            && is_simple_value_tok(&line[i + 5]) =>
+                    {
+                        let xs = &line[i + 4].text;
+                        let idx = &line[i + 5].text;
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 5].end,
+                            message: format!("Prefer indexing `{xs}[{idx}]` over `@array.get {xs} {idx}`"),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `{xs}[{idx}]`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 5].end,
+                                    new_text: format!("{xs}[{idx}]"),
+                                }],
+                            }),
+                        });
+                    }
+                    ("array", "fill") => {
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 3].end,
+                            message: "Prefer prelude `Array.create` over `@array.fill`".to_string(),
+                            fix: Some(LintFix {
+                                title: "Replace `@array.fill` with `Array.create`".to_string(),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 3].end,
+                                    new_text: "Array.create".to_string(),
+                                }],
+                            }),
+                        });
+                    }
+                    ("storage", "push" | "extend" | "reserve" | "truncate")
+                        if line[i + 4].kind == TokKind::Ident && line[i + 4].text == "self" =>
+                    {
+                        out.push(LintDiagnostic {
+                            code: "PREFER_PRELUDE",
+                            severity: LintSeverity::Hint,
+                            tag: None,
+                            start: line[i].start,
+                            end: line[i + 4].end,
+                            message: format!(
+                                "Prefer prelude `self.{op}` over `@storage.{op} self`"
+                            ),
+                            fix: Some(LintFix {
+                                title: format!("Replace with `self.{op}`"),
+                                edits: vec![LintEdit {
+                                    start: line[i].start,
+                                    end: line[i + 4].end,
+                                    new_text: format!("self.{op}"),
+                                }],
+                            }),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+
+            // 8. Manual `collect` loop:
+            //    `let out: #[T] = #[]` (or `%[T] = %[]` or `~[T] = ~[]`)
+            //    `for x in src:` (not a range `..` and not `ever`)
+            //      `out := self.push x` (or `out := @storage.push self x` or `@storage.push out x`)
+            if li + 2 < decl_lines.len()
+                && line.len() >= 7
+                && line[0].kind == TokKind::Ident
+                && line[0].text == "let"
+                && line[1].kind == TokKind::Ident
+                && line[2].text == ":"
+                && let Some(eq_idx) = line.iter().position(|t| t.text == "=")
+                && eq_idx + 2 < line.len()
+                && matches!(line[eq_idx + 1].text.as_str(), "#[" | "%[" | "~[")
+                && line[eq_idx + 2].text == "]"
+                && eq_idx + 3 == line.len()
+            {
+                let out_name = &line[1].text;
+                let for_line = decl_lines[li + 1];
+                let body_line = decl_lines[li + 2];
+                let after_body_exits = li + 3 >= decl_lines.len()
+                    || decl_lines[li + 3][0].indent <= indent;
+                if after_body_exits
+                    && for_line.len() >= 5
+                    && for_line[0].indent == indent
+                    && for_line[0].kind == TokKind::Ident
+                    && for_line[0].text == "for"
+                    && for_line[1].kind == TokKind::Ident
+                    && for_line[2].kind == TokKind::Ident
+                    && for_line[2].text == "in"
+                    && for_line.last().is_some_and(|t| t.text == ":")
+                    && body_line[0].indent > indent
+                {
+                    let item_var = &for_line[1].text;
+                    let src_toks = &for_line[3..for_line.len() - 1];
+                    let is_range = src_toks.iter().any(|t| t.text == "..");
+                    if !src_toks.is_empty() && !is_range {
+                        let is_direct_push = (body_line.len() == 6
+                            && body_line[0].text == *out_name
+                            && body_line[1].text == ":="
+                            && body_line[2].text == "self"
+                            && body_line[3].text == "."
+                            && body_line[4].text == "push"
+                            && body_line[5].text == *item_var)
+                            || (body_line.len() == 8
+                                && body_line[0].text == *out_name
+                                && body_line[1].text == ":="
+                                && body_line[2].text == "@"
+                                && body_line[3].text == "storage"
+                                && body_line[4].text == "."
+                                && body_line[5].text == "push"
+                                && body_line[6].text == "self"
+                                && body_line[7].text == *item_var)
+                            || (body_line.len() == 6
+                                && body_line[0].text == "@"
+                                && body_line[1].text == "storage"
+                                && body_line[2].text == "."
+                                && body_line[3].text == "push"
+                                && body_line[4].text == *out_name
+                                && body_line[5].text == *item_var);
+
+                        if is_direct_push {
+                            let lhs_prefix = source[line[0].start..line[eq_idx].end].trim();
+                            let src_expr =
+                                source[src_toks[0].start..src_toks.last().unwrap().end].trim();
+                            let arg = format_curried_arg(src_expr);
+                            let repl = format!("{lhs_prefix} collect {arg}");
+                            out.push(LintDiagnostic {
+                                code: "PREFER_PRELUDE",
+                                severity: LintSeverity::Hint,
+                                tag: None,
+                                start: line[0].start,
+                                end: body_line.last().unwrap().end,
+                                message: format!(
+                                    "Manual push loop can be replaced with prelude `collect` (`{repl}`)"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace loop with `{repl}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[0].start,
+                                        end: body_line.last().unwrap().end,
+                                        new_text: repl,
+                                    }],
+                                }),
+                            });
+                        }
+                    }
+                }
+            }
+
+            // 9. Manual 2-arm `case` over `Maybe` / `Result` -> prelude `Maybe.*` / `Result.*`
+            if let Some(case_idx) = line
+                .iter()
+                .position(|t| t.kind == TokKind::Ident && t.text == "case")
+                && line
+                    .last()
+                    .is_some_and(|t| t.kind == TokKind::Ident && t.text == "of")
+                && case_idx + 2 < line.len()
+                && li + 2 < decl_lines.len()
+            {
+                let arm1 = decl_lines[li + 1];
+                let arm2 = decl_lines[li + 2];
+                let arm_indent = arm1[0].indent;
+                let exactly_two_arms = arm_indent > indent
+                    && arm2[0].indent == arm_indent
+                    && (li + 3 >= decl_lines.len() || decl_lines[li + 3][0].indent <= indent);
+
+                if exactly_two_arms
+                    && let Some(a1_arrow) = arm1.iter().position(|t| t.text == "=>")
+                    && let Some(a2_arrow) = arm2.iter().position(|t| t.text == "=>")
+                    && a1_arrow + 1 < arm1.len()
+                    && a2_arrow + 1 < arm2.len()
+                {
+                    let p1 = &arm1[..a1_arrow];
+                    let b1 = &arm1[a1_arrow + 1..];
+                    let p2 = &arm2[..a2_arrow];
+                    let b2 = &arm2[a2_arrow + 1..];
+                    let has_return = b1.iter().any(|t| t.text == "return")
+                        || b2.iter().any(|t| t.text == "return");
+                    if !has_return {
+                        let scrut_toks = &line[case_idx + 1..line.len() - 1];
+                        let scrut_src =
+                            source[scrut_toks[0].start..scrut_toks.last().unwrap().end].trim();
+                        let scrut_arg = format_curried_arg(scrut_src);
+
+                        fn is_ctor_pat<'a>(p: &'a [Tok], ctor: &str) -> Option<Option<&'a str>> {
+                            if p.len() == 2 && p[0].text == "$" && p[1].text == ctor {
+                                Some(None)
+                            } else if p.len() == 3
+                                && p[0].text == "$"
+                                && p[1].text == ctor
+                                && p[2].kind == TokKind::Ident
+                            {
+                                Some(Some(p[2].text.as_str()))
+                            } else {
+                                None
+                            }
+                        }
+
+                        // Pair up ($Some v, body_some) and ($Nothing, body_nothing) in either order
+                        let maybe_pair = if let (Some(Some(v)), Some(None)) =
+                            (is_ctor_pat(p1, "Some"), is_ctor_pat(p2, "Nothing"))
+                        {
+                            Some((v, b1, b2))
+                        } else if let (Some(None), Some(Some(v))) =
+                            (is_ctor_pat(p1, "Nothing"), is_ctor_pat(p2, "Some"))
+                        {
+                            Some((v, b2, b1))
+                        } else {
+                            None
+                        };
+
+                        let mut suggestion: Option<(&str, String)> = None;
+
+                        if let Some((v, b_some, b_none)) = maybe_pair {
+                            if b_some.len() == 1
+                                && b_some[0].text == "true"
+                                && b_none.len() == 1
+                                && b_none[0].text == "false"
+                            {
+                                suggestion =
+                                    Some(("Maybe.is_some", format!("Maybe.is_some {scrut_arg}")));
+                            } else if b_some.len() == 1
+                                && b_some[0].text == "false"
+                                && b_none.len() == 1
+                                && b_none[0].text == "true"
+                            {
+                                suggestion = Some((
+                                    "Maybe.is_some",
+                                    format!("not (Maybe.is_some {scrut_arg})"),
+                                ));
+                            } else if v != "_" && b_some.len() == 1 && b_some[0].text == v {
+                                if b_none.len() == 2
+                                    && b_none[0].text == "$"
+                                    && b_none[1].text == "Nothing"
+                                {
+                                    suggestion = Some((
+                                        "Maybe.flatten",
+                                        format!("Maybe.flatten {scrut_arg}"),
+                                    ));
+                                } else {
+                                    let fb =
+                                        source[b_none[0].start..b_none.last().unwrap().end].trim();
+                                    if is_expensive_fallback_expr(b_none) {
+                                        suggestion = Some((
+                                            "Maybe.unwrap_or_else",
+                                            format!(
+                                                "Maybe.unwrap_or_else (func () => {fb}) {scrut_arg}"
+                                            ),
+                                        ));
+                                    } else {
+                                        let fb_arg = format_curried_arg(fb);
+                                        suggestion = Some((
+                                            "Maybe.unwrap_or",
+                                            format!("Maybe.unwrap_or {fb_arg} {scrut_arg}"),
+                                        ));
+                                    }
+                                }
+                            } else if v != "_"
+                                && b_some.len() == 3
+                                && b_some[0].text == "$"
+                                && b_some[1].text == "Ok"
+                                && b_some[2].text == v
+                                && b_none.len() >= 3
+                                && b_none[0].text == "$"
+                                && b_none[1].text == "Err"
+                            {
+                                let err_src =
+                                    source[b_none[2].start..b_none.last().unwrap().end].trim();
+                                let err_arg = format_curried_arg(err_src);
+                                suggestion = Some((
+                                    "Maybe.to_result",
+                                    format!("Maybe.to_result {err_arg} {scrut_arg}"),
+                                ));
+                            } else if v != "_"
+                                && b_none.len() == 2
+                                && b_none[0].text == "$"
+                                && b_none[1].text == "Nothing"
+                                && b_some.len() == 6
+                                && b_some[0].text == "$"
+                                && b_some[1].text == "Some"
+                                && b_some[2].text == "("
+                                && b_some[3].kind == TokKind::Ident
+                                && b_some[4].text == v
+                                && b_some[5].text == ")"
+                            {
+                                let f_name = &b_some[3].text;
+                                suggestion = Some((
+                                    "Maybe.map",
+                                    format!("Maybe.map {f_name} {scrut_arg}"),
+                                ));
+                            }
+                        }
+
+                        // Result 2-arm patterns: `Result.unwrap_or`, `Result.to_maybe`
+                        let result_pair = if let (Some(Some(v)), Some(Some(e))) =
+                            (is_ctor_pat(p1, "Ok"), is_ctor_pat(p2, "Err"))
+                        {
+                            Some((v, e, b1, b2))
+                        } else if let (Some(Some(e)), Some(Some(v))) =
+                            (is_ctor_pat(p1, "Err"), is_ctor_pat(p2, "Ok"))
+                        {
+                            Some((v, e, b2, b1))
+                        } else {
+                            None
+                        };
+                        if suggestion.is_none()
+                            && let Some((v, e, b_ok, b_err)) = result_pair
+                            && v != "_"
+                            && e == "_"
+                        {
+                            if b_ok.len() == 1 && b_ok[0].text == v {
+                                let fb = source[b_err[0].start..b_err.last().unwrap().end].trim();
+                                if is_expensive_fallback_expr(b_err) {
+                                    suggestion = Some((
+                                        "Result.unwrap_or_else",
+                                        format!(
+                                            "Result.unwrap_or_else (func () => {fb}) {scrut_arg}"
+                                        ),
+                                    ));
+                                } else {
+                                    let fb_arg = format_curried_arg(fb);
+                                    suggestion = Some((
+                                        "Result.unwrap_or",
+                                        format!("Result.unwrap_or {fb_arg} {scrut_arg}"),
+                                    ));
+                                }
+                            } else if b_ok.len() == 3
+                                && b_ok[0].text == "$"
+                                && b_ok[1].text == "Some"
+                                && b_ok[2].text == v
+                                && b_err.len() == 2
+                                && b_err[0].text == "$"
+                                && b_err[1].text == "Nothing"
+                            {
+                                suggestion = Some((
+                                    "Result.to_maybe",
+                                    format!("Result.to_maybe {scrut_arg}"),
+                                ));
+                            }
+                        }
+
+                        if let Some((helper, repl)) = suggestion {
+                            out.push(LintDiagnostic {
+                                code: "PREFER_PRELUDE",
+                                severity: LintSeverity::Hint,
+                                tag: None,
+                                start: line[case_idx].start,
+                                end: arm2.last().unwrap().end,
+                                message: format!(
+                                    "Prefer prelude `{helper}` (`{repl}`) over manual `case` expression"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `{repl}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[case_idx].start,
+                                        end: arm2.last().unwrap().end,
+                                        new_text: repl,
+                                    }],
+                                }),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Run all static lint passes on a single Squid source file.
 pub fn lint_source(source: &str) -> Vec<LintDiagnostic> {
     let tokens = lex_source(source);
@@ -4152,6 +4986,7 @@ pub fn lint_source(source: &str) -> Vec<LintDiagnostic> {
     lint_expressions(source, &tokens, &mut out);
     lint_statements_and_idioms(source, &tokens, &decls, &mut out);
     lint_optimizations(source, &tokens, &decls, &mut out);
+    lint_prefer_prelude(source, &tokens, &imports, &decls, &mut out);
 
     out.sort_by_key(|d| (d.start, d.end, d.code));
     out.dedup_by(|a, b| a.start == b.start && a.end == b.end && a.code == b.code);
@@ -4538,5 +5373,75 @@ func optimize_me (xs: own #[U32]) -> (raw: Text) -> (opt: Maybe #[U32]) -> (tbl:
 
         let cast_diag = diags.iter().find(|d| d.code == "REDUNDANT_IDENTITY_CAST").unwrap();
         assert_eq!(cast_diag.fix.as_ref().unwrap().edits[0].new_text, "");
+    }
+
+    #[test]
+    fn detects_prefer_prelude_lints_and_fixes() {
+        let src = "\
+import { collect } from \"std/iter\"
+
+func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (opt: Maybe U32) -> (res: Result [U32, Text]): U32 =>
+  let m1 = if a < b then a else b
+  let m2 = if a < b then b else a
+  let a1 = if x < 0i32 then -x else x
+  let c1 = min b (max a m1)
+  let id_fn = func v => v
+  let k_fn = func _ => 42
+  let big: U64 = U64.from a
+  let s1 = F32.sqrt f
+  let n1 = Bool.not true
+  let l1 = @array.length xs
+  let g1 = @array.get xs 0
+  let filled = @array.fill 4 0u32
+  let copy_xs: #[U32] = #[]
+  for item in xs:
+    copy_xs := self.push item
+  let u1 = case opt of
+    $Some v => v
+    $Nothing => 0
+  let is1 = case opt of
+    $Some _ => true
+    $Nothing => false
+  let mapped = case opt of
+    $Some v => $Some (id_fn v)
+    $Nothing => $Nothing
+  let mb = case res of
+    $Ok v => $Some v
+    $Err _ => $Nothing
+  let _ = (m2, a1, c1, k_fn, big, s1, n1, l1, g1, filled, copy_xs, u1, is1, mapped, mb)
+  return collect xs |> Array.length
+";
+        let diags = lint_source(src);
+        let prelude_fixes: Vec<String> = diags
+            .iter()
+            .filter(|d| d.code == "PREFER_PRELUDE")
+            .filter_map(|d| d.fix.as_ref().map(|f| f.edits[0].new_text.clone()))
+            .collect();
+
+        for expected in [
+            "", // remove `import { collect } from "std/iter"`
+            "min a b",
+            "max a b",
+            "abs x",
+            "clamp a b m1",
+            "identity",
+            "always 42",
+            "from",
+            "sqrt",
+            "not",
+            "xs.length",
+            "xs[0]",
+            "Array.create",
+            "let copy_xs: #[U32] = collect xs",
+            "Maybe.unwrap_or 0 opt",
+            "Maybe.is_some opt",
+            "Maybe.map id_fn opt",
+            "Result.to_maybe res",
+        ] {
+            assert!(
+                prelude_fixes.iter().any(|f| f == expected),
+                "missing PREFER_PRELUDE fix `{expected}` in {prelude_fixes:?}"
+            );
+        }
     }
 }
