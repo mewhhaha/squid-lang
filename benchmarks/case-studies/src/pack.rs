@@ -1,11 +1,12 @@
 use crate::aot::Guest;
 use anyhow::{Context, Result, bail, ensure};
-use flate2::{Decompress, FlushDecompress, Status};
 use sha1::{Digest, Sha1};
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
+use zlib_rs::{Inflate, InflateFlush, Status};
 
 type Oid = [u8; 20];
 const MAX_OBJECT: usize = 32 * 1024 * 1024;
@@ -27,8 +28,33 @@ struct Entry {
 
 struct Object {
     kind: u8,
-    bytes: Vec<u8>,
+    base_bytes: Option<Vec<u8>>,
     hash: Oid,
+}
+
+fn make_object(
+    kind: u8,
+    bytes: Cow<'_, [u8]>,
+    needed_by_offset: bool,
+    ref_bases: &HashSet<Oid>,
+) -> Object {
+    let name = match kind {
+        1 => "commit",
+        2 => "tree",
+        3 => "blob",
+        4 => "tag",
+        _ => unreachable!(),
+    };
+    let mut hash = Sha1::new();
+    hash.update(format!("{name} {}\0", bytes.len()).as_bytes());
+    hash.update(&bytes);
+    let hash: Oid = hash.finalize().into();
+    let base_bytes = (needed_by_offset || ref_bases.contains(&hash)).then(|| bytes.into_owned());
+    Object {
+        kind,
+        base_bytes,
+        hash,
+    }
 }
 
 fn next(input: &[u8], at: &mut usize) -> Result<u8> {
@@ -88,7 +114,7 @@ fn read_entries(pack: &[u8], mut guest: Option<&mut Guest>) -> Result<Vec<Entry>
     );
     let mut entries = Vec::with_capacity(count);
     let mut at = 12;
-    let mut decoder = Decompress::new(true);
+    let mut decoder = Inflate::new(true, 15);
     for _ in 0..count {
         let start = at;
         let input = pack.get(start..end).context("pack entries exceed file")?;
@@ -133,7 +159,9 @@ fn read_entries(pack: &[u8], mut guest: Option<&mut Guest>) -> Result<Vec<Entry>
         // declared object fills the intended output exactly.
         let mut payload = vec![0; size + 1];
         let input = pack.get(at..end).context("missing zlib stream")?;
-        let status = decoder.decompress(input, &mut payload, FlushDecompress::Finish)?;
+        let status = decoder
+            .decompress(input, &mut payload, InflateFlush::Finish)
+            .map_err(|error| anyhow::anyhow!("invalid compressed object: {error:?}"))?;
         ensure!(
             status == Status::StreamEnd && decoder.total_out() == size as u64,
             "invalid compressed object"
@@ -220,7 +248,21 @@ fn resolve(entries: &mut [Entry], mut guest: Option<&mut Guest>) -> Result<Vec<(
         .enumerate()
         .map(|(i, e)| (e.start, i))
         .collect();
-    let mut hashes = HashMap::with_capacity(entries.len());
+    let mut needed_by_offset = vec![false; entries.len()];
+    let mut ref_bases = HashSet::new();
+    for entry in entries.iter() {
+        match entry.base {
+            Base::Offset(offset) => {
+                let &index = offsets.get(&offset).context("missing base offset")?;
+                needed_by_offset[index] = true;
+            }
+            Base::Ref(oid) => {
+                ref_bases.insert(oid);
+            }
+            Base::Full => {}
+        }
+    }
+    let mut hashes = HashMap::with_capacity(ref_bases.len());
     let mut resolved: Vec<Option<Object>> = (0..entries.len()).map(|_| None).collect();
     let mut remaining = entries.len();
     while remaining > 0 {
@@ -229,8 +271,14 @@ fn resolve(entries: &mut [Entry], mut guest: Option<&mut Guest>) -> Result<Vec<(
             if resolved[index].is_some() {
                 continue;
             }
-            let (kind, bytes) = match entry.base {
-                Base::Full => (entry.kind, std::mem::take(&mut entry.payload)),
+            let keep_by_offset = needed_by_offset[index];
+            let next = match entry.base {
+                Base::Full => make_object(
+                    entry.kind,
+                    Cow::Owned(std::mem::take(&mut entry.payload)),
+                    keep_by_offset,
+                    &ref_bases,
+                ),
                 base => {
                     let parent = match base {
                         Base::Offset(offset) => offsets.get(&offset),
@@ -240,29 +288,33 @@ fn resolve(entries: &mut [Entry], mut guest: Option<&mut Guest>) -> Result<Vec<(
                     let Some(object) = parent.and_then(|&i| resolved[i].as_ref()) else {
                         continue;
                     };
-                    let output = if let Some(guest) = guest.as_deref_mut() {
-                        let length = (object.bytes.len() as u32).to_le_bytes();
-                        guest.array("delta", 1, &[&length, &object.bytes, &entry.payload])?
+                    let base = object.base_bytes.as_ref().context("missing base object")?;
+                    let next = if let Some(guest) = guest.as_deref_mut() {
+                        let length = (base.len() as u32).to_le_bytes();
+                        guest.with_array("delta", 1, &[&length, base, &entry.payload], |bytes| {
+                            Ok(make_object(
+                                object.kind,
+                                Cow::Borrowed(bytes),
+                                keep_by_offset,
+                                &ref_bases,
+                            ))
+                        })?
                     } else {
-                        rust_delta(&object.bytes, &entry.payload)?
+                        make_object(
+                            object.kind,
+                            Cow::Owned(rust_delta(base, &entry.payload)?),
+                            keep_by_offset,
+                            &ref_bases,
+                        )
                     };
                     entry.payload = Vec::new();
-                    (object.kind, output)
+                    next
                 }
             };
-            let name = match kind {
-                1 => "commit",
-                2 => "tree",
-                3 => "blob",
-                4 => "tag",
-                _ => unreachable!(),
-            };
-            let mut hash = Sha1::new();
-            hash.update(format!("{name} {}\0", bytes.len()).as_bytes());
-            hash.update(&bytes);
-            let hash: Oid = hash.finalize().into();
-            hashes.insert(hash, index);
-            resolved[index] = Some(Object { kind, bytes, hash });
+            if ref_bases.contains(&next.hash) {
+                hashes.insert(next.hash, index);
+            }
+            resolved[index] = Some(next);
             remaining -= 1;
         }
         ensure!(remaining < before, "pack contains unresolved delta bases");

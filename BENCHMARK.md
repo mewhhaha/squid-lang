@@ -402,7 +402,7 @@ A Squid SIMD literal scanner that reuses its guest input packets led both stock 
 
 Borrowing CSV keys and reading into the guest packet brought Squid to **1.62 ms** on 20,000 rows and **8.47 ms** on 200,000 rows. Matched Rust took **1.79 ms** and **12.33 ms**, and qsv took **17.54 ms** and **39.86 ms**. All three produced the same groups. [CSV follow-up](benchmarks/case-studies/README.md#csv-follow-up)
 
-The initial Squid-assisted pack index took 96.76 ms against 87.83 ms for Gitoxide and 146.79 ms for Git. Each emitted the same Git v2 index. [Pack case study and raw data](benchmarks/case-studies/README.md#git-pack-indexing)
+The Squid-assisted pack index took **75.37 ms**, compared with **83.75 ms** for Gitoxide, **142.69 ms** for Git, and **68.39 ms** for matched Rust. Every arm emitted the same Git v2 index. [Pack follow-up](benchmarks/case-studies/README.md#pack-follow-up)
 
 Selecting live ranges in Ink and writing checkpoints through a scoped guest borrow brought the 3,776-entity replay to **5.73 ms wall and 3.32 ms CPU**, ahead of Bevy at **6.15 ms wall and 3.62 ms CPU**. Bevy still led the 118-entity tape. Every checkpoint matched byte for byte. [Replay follow-up](benchmarks/case-studies/README.md#replay-with-live-ranges)
 

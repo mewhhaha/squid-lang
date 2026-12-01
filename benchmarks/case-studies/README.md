@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows and leads Bevy on the larger ECS replay. Bevy leads the small replay. Gitoxide leads pack indexing, and native SIMD Rust leads batch thumbnails.
+Squid leads both CSV references at 20,000 and 200,000 NYC 311 rows and leads Bevy on the larger ECS replay. Bevy leads the small replay. Squid leads stock Git and Gitoxide on pack indexing, with matched Rust still ahead. Native SIMD Rust leads batch thumbnails.
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#csv-follow-up), [replay](#replay-with-live-ranges), and [thumbnail](#thumbnail-follow-up) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#csv-follow-up), [replay](#replay-with-live-ranges), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -93,7 +93,27 @@ The compiler can now specialize an ordinary call when a small constant sets the 
 
 The timed input was an 11,653,229-byte Pen pack with **2,547 objects and 1,380 deltas**, preserved under the pack checksum `48ed23befd901373895196be60995aa37e10ea9a`. Squid interprets object headers and applies copy/insert deltas to borrowed base spans. Its native host shares zlib inflation, CRC and SHA-1 hashing, dependency resolution, sorting and index publication with the matched Rust arm. Stock Git and Gitoxide use their own pack pipelines. Gitoxide's command also writes a pack copy alongside the index. All four emitted exactly the same Git v2 index. A forward reference-delta has a separate Git-verified witness. The prototypes support complete SHA-1 packs up to 4 GiB and individual entries and reconstructed objects up to 32 MiB. [Git index-pack](https://git-scm.com/docs/git-index-pack) · [Gitoxide pack support](https://github.com/GitoxideLabs/gitoxide/blob/main/crate-status.md).
 
-The matched read phase took around 60 ms in both arms. Resolution and hashing took **32.15 ms** with Squid deltas and **25.98 ms** with Rust deltas. A reusable transport buffer for batched delta instructions can reduce per-object calls and base copies. The current resolver retains every decoded object until indexing finishes. Squid peaked at **57.61 MiB** versus **24.56 MiB** for Gitoxide and **8.47 MiB** for Git. Dependency-counted base retention and streamed metadata would address that larger memory gap. The memory tradeoff matters as pack sizes grow.
+### Pack follow-up
+
+The resolver now retains reconstructed bytes only for objects used as bases. It hashes Squid's delta results through a scoped borrow. Both matched arms use the same zlib-rs inflater and retain the same objects. The inflate change is local to pack indexing, and the thumbnail codec still emits the original nine PNGs.
+
+| Implementation | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Squid-assisted index | **75.37 ms** | 75.02 ms | 44.02 MiB |
+| Matched Rust | **68.39 ms** | 68.06 ms | 41.27 MiB |
+| Gitoxide | 83.75 ms | 83.34 ms | 24.56 MiB |
+| Git | 142.69 ms | 136.64 ms | 8.48 MiB |
+
+These are medians from the 11-run suite. The index and forward reference-delta witness matched Git byte for byte. In a separate 21-run comparison, borrowing results and retaining bases cut Squid wall time from 94.72 ms to 88.79 ms. Changing the shared inflater brought it to 74.91 ms. Against the revised matched Rust arm, Squid spent 4.57 ms more in resolution. [Profile, samples, and artifact hashes](pack-followup.json).
+
+The original host spent about 6.5 ms copying delta responses. It spent 0.44 ms copying their input bytes. Manually expanding the copy-command loops saved 0.15 ms of process CPU in a separate probe. The generated export still copies its owned result into the response bank. A general compiler optimization could place a uniquely owned numeric result there during construction, with the packet remaining valid until the invocation finishes. That needs a proof of ownership and capacity across both successful and trapping paths.
+
+The ABI also requires a numeric array or a scalar for the decoded entry header. For example, the following entry produces `entry_type` with the message `io entry results of type tuple are not supported`. Header invocations account for under 1 ms in the profile.
+
+```squid
+io header_fields (packet: #[U8]): (U32, U32, U32) =>
+  return (packet.length, 2, 3)
+```
 
 ## Reproduce
 

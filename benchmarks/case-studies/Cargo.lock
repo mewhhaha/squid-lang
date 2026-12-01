@@ -940,10 +940,10 @@ dependencies = [
  "crc32fast",
  "csv",
  "fast_image_resize",
- "flate2",
  "image",
  "libloading",
  "sha1",
+ "zlib-rs",
 ]
 
 [[package]]
