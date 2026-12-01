@@ -1,3 +1,4 @@
+import * as simd from "std/simd"
 import * as bytes from "std/bytes"
 import * as map from "std/map"
 
@@ -42,7 +43,82 @@ func field (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Field =>
   let end = bytes.next_delimiter 44 10 13 at input
   return after_field input at end end false eof
 
+const short_row_bytes: U32 = 48
+
+func first_separator (mask: U64): U32 => (@u64.trailing_zeros mask).to_u32
+
+// Verify each separator after the first closing quote. Doubled quotes and
+// mixed quoting are handled by the field parser below.
+func quoted_record (input: #[U8]) -> (at: U32): Maybe Row =>
+  if input.length - at < short_row_bytes:
+    return $Nothing
+  let quote = simd.u8_splat 34
+  let low = simd.load_u8x16 at input
+  let middle = simd.load_u8x16 (at + 16) input
+  let high = simd.load_u8x16 (at + 32) input
+  let quotes = (simd.u8_bitmask (simd.u8_eq low quote)).to_u64 |
+    ((simd.u8_bitmask (simd.u8_eq middle quote)).to_u64 << 16) |
+    ((simd.u8_bitmask (simd.u8_eq high quote)).to_u64 << 32)
+  let after_open: U64 = 0xfffffffffffffffe
+  let a = first_separator (quotes & after_open)
+  if a + 3 >= short_row_bytes or input[at + a + 1] != 44 or input[at + a + 2] != 34:
+    return $Nothing
+  let b = first_separator (quotes & (after_open << (a + 2).to_u64))
+  if b + 3 >= short_row_bytes or input[at + b + 1] != 44 or input[at + b + 2] != 34:
+    return $Nothing
+  let c = first_separator (quotes & (after_open << (b + 2).to_u64))
+  if c + 1 >= short_row_bytes or input[at + c + 1] != 10:
+    return $Nothing
+  let agency: Field = {start: at + 1, end: at + a, next: at + a + 2, separator: 44, escaped: false}
+  let borough: Field = {start: at + a + 3, end: at + b, next: at + b + 2, separator: 44, escaped: false}
+  let complaint: Field = {start: at + b + 3, end: at + c, next: at + c + 2, separator: 10, escaped: false}
+  let row: Row = {agency, borough, complaint}
+  return $Some row
+
+// A plain row has two commas and a line feed, with no quote or carriage return.
+func unquoted_record (input: #[U8]) -> (at: U32): Maybe Row =>
+  if input.length - at < short_row_bytes:
+    return $Nothing
+  let comma = simd.u8_splat 44
+  let newline = simd.u8_splat 10
+  let quote = simd.u8_splat 34
+  let carriage = simd.u8_splat 13
+  let low = simd.load_u8x16 at input
+  let middle = simd.load_u8x16 (at + 16) input
+  let high = simd.load_u8x16 (at + 32) input
+  let commas = (simd.u8_bitmask (simd.u8_eq low comma)).to_u64 |
+    ((simd.u8_bitmask (simd.u8_eq middle comma)).to_u64 << 16) |
+    ((simd.u8_bitmask (simd.u8_eq high comma)).to_u64 << 32)
+  let ends = (simd.u8_bitmask (simd.u8_eq low newline)).to_u64 |
+    ((simd.u8_bitmask (simd.u8_eq middle newline)).to_u64 << 16) |
+    ((simd.u8_bitmask (simd.u8_eq high newline)).to_u64 << 32)
+  let low_exceptions = simd.u8_max (simd.u8_eq low quote) (simd.u8_eq low carriage)
+  let middle_exceptions = simd.u8_max (simd.u8_eq middle quote) (simd.u8_eq middle carriage)
+  let high_exceptions = simd.u8_max (simd.u8_eq high quote) (simd.u8_eq high carriage)
+  let exceptions = (simd.u8_bitmask low_exceptions).to_u64 |
+    ((simd.u8_bitmask middle_exceptions).to_u64 << 16) |
+    ((simd.u8_bitmask high_exceptions).to_u64 << 32)
+  let c = first_separator ends
+  if c >= short_row_bytes or first_separator exceptions < c:
+    return $Nothing
+  let a = first_separator commas
+  let rest = commas & (commas - 1)
+  let b = first_separator rest
+  if b >= c or first_separator (rest & (rest - 1)) < c:
+    return $Nothing
+  let agency: Field = {start: at, end: at + a, next: at + a + 1, separator: 44, escaped: false}
+  let borough: Field = {start: at + a + 1, end: at + b, next: at + b + 1, separator: 44, escaped: false}
+  let complaint: Field = {start: at + b + 1, end: at + c, next: at + c + 1, separator: 10, escaped: false}
+  let row: Row = {agency, borough, complaint}
+  return $Some row
+
 func record (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Row =>
+  if input[at] == 34:
+    if let $Some row = quoted_record input at:
+      return $Some row
+  else:
+    if let $Some row = unquoted_record input at:
+      return $Some row
   let $Some agency = field input at eof else:
     return $Nothing
   if agency.separator != 44:

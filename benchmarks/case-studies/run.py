@@ -227,6 +227,31 @@ def verify_boundaries(args, binary, modules):
         seam_csv.write_bytes(prefix.ljust(4095, b"x") + b"\r\n" + record + b"\r\n" + record)
         verify_csv(seam_csv, b'borough,complaint_type,requests\nQUEENS,"' + field + b'",2\n')
 
+        short_csv = work / "short-rows.csv"
+        short_csv.write_bytes(
+            b'agency,borough,complaint_type\n'
+            b'NYPD,BRONX,Traffic\n'
+            b'"NYPD","BRONX","Traffic"\n'
+            b'"NYPD",BRONX,"Traffic"\n'
+            b'NYPD,BRONX,"Sidewalk ""blocked"""\n'
+            b'NYPD,BRONX,Traffic'
+        )
+        verify_csv(
+            short_csv,
+            b'borough,complaint_type,requests\nBRONX,"Sidewalk ""blocked""",1\nBRONX,Traffic,4\n',
+        )
+        extra_csv = work / "extra-field.csv"
+        extra_csv.write_bytes(
+            b'agency,borough,complaint_type\n'
+            b'NYPD,BRONX,Traffic,Extra\n'
+            + b'NYPD,BRONX,Traffic\n' * 3
+        )
+        rejected_csv = work / "rejected.csv"
+        for arm, module in (("squid", modules / "csv311.so"), ("rust-stream", "-")):
+            failure = subprocess.run([binary, "csv", arm, module, rejected_csv, extra_csv], capture_output=True)
+            if failure.returncode == 0 or rejected_csv.exists():
+                raise ValueError(f"{arm} accepted a CSV row with an extra field")
+
         def verify_pack(name, pack):
             input_pack = work / f"{name}.pack"
             input_pack.write_bytes(pack + hashlib.sha1(pack).digest())
@@ -382,6 +407,7 @@ def verify_boundaries(args, binary, modules):
         return {
             "quoted_csv_sha256": sha(input_csv),
             "csv_stream_window_sha256": sha(seam_csv),
+            "csv_short_rows_sha256": sha(short_csv),
             "forward_ref_delta_sha256": forward_ref_delta,
             "offset_tree_sha256": offset_tree,
             "pack_reader_window_sha256": pack_reader_window,

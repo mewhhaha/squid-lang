@@ -4,7 +4,7 @@ Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy 
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#csv-follow-up), [replay](#streaming-checkpoints-through-a-reusable-buffer), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#simd-row-scanning), [replay](#streaming-checkpoints-through-a-reusable-buffer), [thumbnail](#thumbnail-follow-up), and [pack](#pack-follow-up) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -109,6 +109,43 @@ gave the closest peak-RSS comparison. A scoped host-backed byte view could
 remove one copy per refill across streaming workloads. That requires an ABI
 representation for the view's bounds and lifetime, including trap cleanup.
 [Borrowed entry reproducer](../ripgrep/README.md#transport-growth-and-file-backed-input)
+
+### SIMD row scanning
+
+A 48-byte lookahead now finds all three field boundaries together for short
+quoted or unquoted rows. It checks the delimiters before accepting the row.
+Mixed quoting, escaped quotes, CRLF, and rows that extend beyond the lookahead
+or available input go through the general field parser. The 200,000-row API
+response quotes every field. The 20,000-row reserialization quotes only where
+needed. Each of two pinned cores ran 47 paired rounds on both files.
+[Squid parser](csv311.sq)
+
+| Rows | Metric | Previous Squid | Squid | Streaming Rust | Stock qsv |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 20,000 | Wall | 1.54 ms | **1.39 ms** | 1.66 ms | 16.15 ms |
+| 20,000 | CPU | 1.46 ms | **1.32 ms** | 1.59 ms | 15.65 ms |
+| 20,000 | Peak RSS | 5.08 MiB | 5.07 MiB | **3.31 MiB** | 99.65 MiB |
+| 200,000 | Wall | 8.88 ms | **8.05 ms** | 11.45 ms | 38.83 ms |
+| 200,000 | CPU | 8.76 ms | **7.96 ms** | 11.34 ms | 38.51 ms |
+| 200,000 | Peak RSS | 5.08 MiB | 5.10 MiB | **3.30 MiB** | 116.18 MiB |
+
+The table shows medians from the first core with released Wtime. Across both
+cores, the change saved **9.0–9.5% paired CPU**. Squid used **16–17% less CPU**
+than streaming Rust on the smaller file and **about 30% less** on the larger.
+The suite also checks short mixed and escaped rows, and rejection of an extra
+field. Another 64 generated inputs matched streaming Rust byte for byte.
+[Paired samples, qualification, and probe sources](csv-short-records.json)
+
+Process maps confirmed that released Wtime makes 2 MiB of guest stack resident
+at instantiation on this Linux host. The existing base-page Wtime candidate
+brought the shared runner within **1.3% of streaming Rust's peak RSS** across the
+same comparisons. A smaller Rust launcher reduced both arms' absolute RSS by
+about 0.6 MiB and left Squid within 1.1% of Rust. A separate minimal C launcher
+for the same guest and ABI reached **2.04 MiB** peak RSS with the base-page
+candidate, a **38%** reduction compared with streaming Rust in the shared
+runner. This prototype also matched the generated outputs. The published CSV
+comparison uses the shared runner and released Wtime.
+[Wtime stack change](https://github.com/mewhhaha/wtime/commit/030f60dc3597a9cbd8fda6152a799f5a63a75485) · [Residency and launcher measurements](csv-short-records.json)
 
 ## Deterministic game-state replay
 
