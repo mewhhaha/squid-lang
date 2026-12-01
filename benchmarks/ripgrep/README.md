@@ -697,6 +697,48 @@ includes the extra native bound checks in the borrowed scan loop and
 the cost of using that path on small files.
 [Compiler and host patches, test cases, and original-workload samples](borrowed-scanner-results.json)
 
+### Vector rejection before extracting positions
+
+In the original sparse logs, a profile of the sampled anchor byte found
+an anchor in **207 of 208** windows. **93.6%** of their 64-byte groups had
+no candidate. The scanner can OR the four SIMD comparisons and test the
+result once, then extract candidate positions only in a positive group.
+The C build emitted a vector zero test for the Squid `any_true` predicate.
+With Thin LTO in both builds, the source change saved **1.0–4.1%** of
+sparse-log CPU across two 15-round repeats and **6.2%** in the full sweep.
+[Input profile, source, and paired samples](vector-reduction-results.json)
+
+The 512 KiB version used **6.9% less sparse-log CPU** and **49.0% less
+dense-log CPU** than mapped ripgrep in the full sweep, with lower wall
+time and peak RSS on both logs. On the same runs, it used **19.7% and
+7.6% more CPU** than prefaulted matched Rust on sparse and dense logs
+respectively, with about **82% lower peak RSS**. It used **18.5–20.5% more
+CPU** than direct Rust on the three source counts. Moving to 2 MiB windows
+lowered sparse-log wall time further and roughly doubled the Squid peak
+RSS. Background builds caused substantial timing variation.
+[Original workloads, Rust and stock controls, and build identities](vector-reduction-results.json)
+
+All **898,548** of the dense log's matching lines had 66–73 bytes from the
+literal's end to the newline. A four-vector newline search selected by the
+previous line's tail length still raised dense-log CPU by **5.3–8.4%**.
+Wtime's checked load pairing saved **0.3–2.8%** of sparse-log CPU with the
+same C source and link flags. Its dense-log results varied around the
+unpaired build. The emitted code formed groups of two loads, which left
+some physical span checks in the loop. [Source variants and measurements](vector-reduction-results.json)
+
+The vector predicate is a small source change using existing SIMD
+operations. It benefits rejection-heavy scans when most groups have no
+candidate. A larger compiler change could preserve backing-memory identity
+and share one physical check across a proven group of adjacent loads. The
+observed effect of two-load pairing leaves the gain from wider groups
+unmeasured. A production borrowed entry also needs the bounds and lifetime
+contract described above. [Borrowed-entry reproducer](borrowed-scanner-results.json)
+
+The full sweep matched all six recorded outputs and the **13** standard edge
+checks. Seven native modules also matched independent count and filename
+witnesses on **312** files covering SIMD, page and window boundaries across
+five input modes. [Verification results](vector-reduction-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
