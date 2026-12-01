@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#applying-copy-plans-during-rereads)
+Squid leads both CSV references on CPU at 20,000 and 200,000 NYC 311 rows, Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#linking-the-pack-guest-into-the-runner)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#applying-copy-plans-during-rereads) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#complete-csv-report-in-squid), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#linking-the-pack-guest-into-the-runner) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -1020,9 +1020,52 @@ and added two evicted-ancestor witnesses. Both engines match Git when
 the reread uses a bounded plan and when a fragmented plan falls back to
 the byte decoder. [Qualification](pack-reread-plan-results.json)
 
+### Linking the pack guest into the runner
+
+The case-study build links the C-lowered Squid guest directly into the
+pack runner. The Rust arm runs in the same executable with native Rust
+header and delta decoding. In two 19-round comparisons, linking reduced
+peak RSS by **1.3–2.1%** on the recorded pack and **1.7–1.8%** on the
+larger pack against loading a shared object made from the same C object
+files. Paired CPU changed by less than 0.4% on both packs. The Squid
+Wasm and all output hashes matched the previous checkpoint. The full
+case-study suite and the pipe, oversized-tree, and reread-budget fixtures
+passed. [Samples, output witnesses, and artifact hashes](pack-linked-results.json)
+
+| Pack | Squid CPU time | Squid peak RSS | CPU versus matched Rust | Peak RSS versus matched Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Recorded, 2,547 objects | 58.29–58.41 ms | 6.34–6.37 MiB | +1.4–1.7% | +1.6–2.4% |
+| Larger, 6,413 objects | 111.99–112.46 ms | 6.71–6.74 MiB | +2.0–2.1% | +0.6–0.7% |
+
+The table shows absolute medians and median ratios within rounds. Squid
+used **26–30% less CPU** and **78–81% less peak RSS** than Gitoxide, with
+lower wall time on both packs. It also led Git on all three metrics.
+The artifact record includes the previous standalone Rust runner as a
+second control. [Paired reference results](pack-linked-results.json)
+
+The host issued 3,966 and 10,824 guest invocations on the two packs. The
+timed allocation, reset, and finish calls took 0.45 and 1.14 ms including
+timer overhead. Typed calls and reading each array response through one
+checked memory view had mixed results in the full indexer. A SIMD byte
+shuffle and a scalar decoder for contiguous operand masks also failed to
+improve end-to-end CPU. Both original packs and tests for every operand
+mask, including truncated operands, checked the SIMD decoder. Just 32 of
+67,689 and 130 of 137,878 forward ranges were adjacent in their source,
+so coalescing has little room to help on these packs. [Boundary profile,
+range model, and tested variants](pack-linked-results.json)
+
+The remaining CPU opportunity is in the host boundary and the second
+pass over the copy plan. A native entry borrowing the existing command,
+base, and output slices could let one checked decoder pass write directly
+into the cache. It would need to prove slice bounds, prevent overlap or
+use a temporary buffer, and reclaim invocation state on traps. ABI 8
+supports copied numeric arrays at this boundary. The view-entry
+reproducer records the compiler diagnostic. [Borrowed-view reproducer](#pack-boundary-profile) ·
+[Guest ABI](../../docs/host/guest-abi.md)
+
 ## Reproduce
 
-Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and needs the static C library development archives for `-static-pie`. It was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
+Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. The replay build targets `x86-64-v3` and needs the static C library development archives for `-static-pie`. It was verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
 
 ```sh
 python3 benchmarks/case-studies/run.py \

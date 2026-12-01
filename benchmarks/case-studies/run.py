@@ -123,6 +123,22 @@ def link_c_guest(aot, wasm, output, options, inputs=(), libraries=()):
             *inputs, *sorted(generated.glob("*.c")), *libraries, "-o", output)
 
 
+def archive_pack_guest(aot, wasm, output):
+    with tempfile.TemporaryDirectory(prefix="pack-c-", dir=output.parent) as temp:
+        build = Path(temp)
+        generated = build / "generated"
+        run(aot, "--backend", "c", "--blot-cdylib", wasm, "-o", generated)
+        objects = []
+        for source in sorted(generated.glob("*.c")):
+            target = build / source.with_suffix(".o").name
+            run("clang", "-O3", "-fPIC", "-ffunction-sections", "-fdata-sections",
+                "-c", source, "-o", target)
+            objects.append(target)
+        archive = build / output.name
+        run("ar", "rcs", archive, *objects)
+        archive.replace(output)
+
+
 def build(args):
     compiler = args.compiler
     aot = args.toolchain / "bin/wtime-aot"
@@ -150,10 +166,11 @@ def build(args):
                 wasm = native
             run(aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
                 "-o", modules / f"{name}.so")
-    link_c_guest(aot, modules / "pack.wasm", modules / "pack.so", ("-shared", "-fPIC"))
+    pack_archive = modules / "libpack_guest.a"
+    archive_pack_guest(aot, modules / "pack.wasm", pack_archive)
     cargo = args.work / "cargo"
     run("cargo", "+1.99.0", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
-        env={**os.environ, "CARGO_TARGET_DIR": str(cargo)})
+        env={**os.environ, "CARGO_TARGET_DIR": str(cargo), "SQUID_PACK_GUEST_ARCHIVE": str(pack_archive)})
     replay_wasm = modules / "replay-wtime.wasm"
     replay_wasm.write_bytes(wtime_aot.adapt((modules / "replay.wasm").read_bytes(), b"call_array_u32_array_u32"))
     link_c_guest(aot, replay_wasm, modules / "replay-native", REPLAY_LINK_FLAGS,
@@ -196,7 +213,7 @@ def sample(args, binary, modules, timer, study, inputs, arm, where):
     elif study == "csv":
         command = csv_command(binary, modules, arm, output, inputs[0])
     else:
-        module = modules / f"{study}.so" if arm == "squid" else "-"
+        module = modules / f"{study}.so" if arm == "squid" and study != "pack" else "-"
         command = [binary, study, arm, module, output, *inputs]
     metrics = where / "metrics.txt"
     measured = run(timer, metrics, *command, text=True, stdout=subprocess.PIPE,
@@ -268,8 +285,8 @@ def verify_boundaries(args, binary, modules):
             index = work / f"{name}.idx"
             capture("git", "index-pack", "--index-version=2", "--no-rev-index", "-o", index, input_pack)
             output = work / "actual.idx"
-            for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
-                result = run(binary, "pack", arm, module, output, input_pack,
+            for arm in ("squid", "rust"):
+                result = run(binary, "pack", arm, "-", output, input_pack,
                              stderr=subprocess.PIPE if rereads is not None else None)
                 if rereads is not None and f"reread_objects={rereads}".encode() not in result.stderr.split():
                     raise ValueError(f"{arm} {name} pack reread count differs")
@@ -407,8 +424,8 @@ def verify_boundaries(args, binary, modules):
         corrupt_object.write_bytes(bad_object + hashlib.sha1(bad_object).digest())
         rejected_index = work / "rejected.idx"
         for malformed_pack in (corrupt_pack, corrupt_object):
-            for arm, module in (("squid", modules / "pack.so"), ("rust", "-")):
-                failure = subprocess.run([binary, "pack", arm, module, rejected_index, malformed_pack], capture_output=True)
+            for arm in ("squid", "rust"):
+                failure = subprocess.run([binary, "pack", arm, "-", rejected_index, malformed_pack], capture_output=True)
                 if failure.returncode == 0 or rejected_index.exists():
                     raise ValueError(f"{arm} indexed {malformed_pack.name}")
 
@@ -577,7 +594,7 @@ def main():
             "rust_runner_sha256": sha(binary.with_name("csv-rust")),
         },
         "pack_native": {
-            "library_sha256": sha(modules / "pack.so"),
+            "archive_sha256": sha(modules / "libpack_guest.a"),
             "runner_sha256": sha(binary),
             "clang_version": capture("clang", "--version").splitlines()[0],
         },

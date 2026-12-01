@@ -46,6 +46,8 @@ fn main() -> Result<()> {
         }
     }
     let mut guest = match engine.to_str() {
+        #[cfg(linked_pack)]
+        Some("squid") if study == "pack" && module == Path::new("-") => Some(Guest::linked_pack()?),
         Some("squid") => Some(Guest::load(module)?),
         Some("rust") => None,
         _ => bail!("expected squid or rust"),

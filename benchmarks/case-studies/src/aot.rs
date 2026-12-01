@@ -26,7 +26,7 @@ pub struct Guest {
     drop_instance: DropInstance,
     memory: Memory,
     call: Call,
-    _library: Library,
+    _library: Option<Library>,
 }
 
 pub struct FixedBytePackets<'a> {
@@ -81,21 +81,62 @@ impl Guest {
             let drop_instance = *library.get(b"blot_aot_drop")?;
             let memory = *library.get(b"blot_aot_mem_data")?;
             let call = *library.get(b"blot_aot_call_export")?;
-            let mut trap = 0;
-            let handle = new(null_mut(), None, 0, &mut trap);
-            ensure!(
-                !handle.is_null(),
-                "cannot instantiate {} (trap {trap})",
-                path.display()
-            );
-            Ok(Self {
-                handle,
-                drop_instance,
-                memory,
-                call,
-                _library: library,
-            })
+            Self::instantiate(path, Some(library), new, drop_instance, memory, call)
         }
+    }
+
+    #[cfg(linked_pack)]
+    pub fn linked_pack() -> Result<Self> {
+        unsafe extern "C" {
+            fn blot_aot_new(
+                user: Handle,
+                host: Option<HostCallback>,
+                budget: u64,
+                trap: *mut u8,
+            ) -> Handle;
+            fn blot_aot_drop(handle: Handle);
+            fn blot_aot_mem_data(handle: Handle, data: *mut *mut u8, size: *mut usize);
+            fn blot_aot_call_export(
+                handle: Handle,
+                name: *const u8,
+                name_size: usize,
+                arg: u64,
+                value: *mut u64,
+                trap: *mut u8,
+            ) -> i32;
+        }
+        Self::instantiate(
+            Path::new("linked pack guest"),
+            None,
+            blot_aot_new,
+            blot_aot_drop,
+            blot_aot_mem_data,
+            blot_aot_call_export,
+        )
+    }
+
+    fn instantiate(
+        name: &Path,
+        library: Option<Library>,
+        new: New,
+        drop_instance: DropInstance,
+        memory: Memory,
+        call: Call,
+    ) -> Result<Self> {
+        let mut trap = 0;
+        let handle = unsafe { new(null_mut(), None, 0, &mut trap) };
+        ensure!(
+            !handle.is_null(),
+            "cannot instantiate {} (trap {trap})",
+            name.display()
+        );
+        Ok(Self {
+            handle,
+            drop_instance,
+            memory,
+            call,
+            _library: library,
+        })
     }
 
     fn call(&mut self, export: &str, arg: u64) -> Result<u64> {
