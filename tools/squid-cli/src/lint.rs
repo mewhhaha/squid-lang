@@ -4169,13 +4169,26 @@ fn format_curried_arg(src: &str) -> String {
     }
 }
 
+fn is_library_path(path: Option<&Path>) -> bool {
+    let Some(p) = path else {
+        return false;
+    };
+    p.components().any(|c| {
+        matches!(
+            c.as_os_str().to_str(),
+            Some("std" | "stdlib")
+        )
+    })
+}
+
 /// Suggest cleaner, idiomatic `std/prelude` functions and methods over manual reimplementations,
-/// redundant explicit imports, or raw storage/array intrinsics.
+/// redundant explicit imports, or raw compiler `@...` intrinsics in non-library code.
 fn lint_prefer_prelude(
     source: &str,
     tokens: &[Tok],
     imports: &[ParsedImport],
     decls: &[ParsedDecl],
+    is_library: bool,
     out: &mut Vec<LintDiagnostic>,
 ) {
     // Skip `std/prelude.sq` itself (it defines the prelude wrappers in terms of intrinsics/types).
@@ -4539,128 +4552,411 @@ fn lint_prefer_prelude(
                 }
             }
 
-            // 7. Raw storage/array intrinsics that have prelude methods/functions:
-            //    `@array.length xs` / `@storage.length xs` -> `xs.length`
-            //    `@array.get xs i` -> `xs[i]`
-            //    `@array.fill n v` -> `Array.create n v`
-            //    `@storage.copy xs` -> `xs.copy`
-            //    `@storage.reverse xs` -> `xs.reverse`
-            //    `xs := @storage.push self v` -> `xs := self.push v` (and extend/reserve/truncate)
-            for i in 0..line.len().saturating_sub(4) {
-                if line[i].kind != TokKind::Symbol
-                    || line[i].text != "@"
-                    || line[i + 1].kind != TokKind::Ident
-                    || line[i + 2].text != "."
-                    || line[i + 3].kind != TokKind::Ident
-                {
-                    continue;
-                }
-                let ns = line[i + 1].text.as_str();
-                let op = line[i + 3].text.as_str();
-                match (ns, op) {
-                    ("array" | "storage", "length") if line[i + 4].kind == TokKind::Ident => {
-                        let xs = &line[i + 4].text;
-                        out.push(LintDiagnostic {
-                            code: "PREFER_PRELUDE",
-                            severity: LintSeverity::Hint,
-                            tag: None,
-                            start: line[i].start,
-                            end: line[i + 4].end,
-                            message: format!("Prefer prelude `{xs}.length` over `@{ns}.length {xs}`"),
-                            fix: Some(LintFix {
-                                title: format!("Replace with `{xs}.length`"),
-                                edits: vec![LintEdit {
-                                    start: line[i].start,
-                                    end: line[i + 4].end,
-                                    new_text: format!("{xs}.length"),
-                                }],
-                            }),
-                        });
-                    }
-                    ("storage", "copy" | "reverse") if line[i + 4].kind == TokKind::Ident => {
-                        let xs = &line[i + 4].text;
-                        out.push(LintDiagnostic {
-                            code: "PREFER_PRELUDE",
-                            severity: LintSeverity::Hint,
-                            tag: None,
-                            start: line[i].start,
-                            end: line[i + 4].end,
-                            message: format!("Prefer prelude `{xs}.{op}` over `@storage.{op} {xs}`"),
-                            fix: Some(LintFix {
-                                title: format!("Replace with `{xs}.{op}`"),
-                                edits: vec![LintEdit {
-                                    start: line[i].start,
-                                    end: line[i + 4].end,
-                                    new_text: format!("{xs}.{op}"),
-                                }],
-                            }),
-                        });
-                    }
-                    ("array", "get")
-                        if i + 5 < line.len()
-                            && line[i + 4].kind == TokKind::Ident
-                            && is_simple_value_tok(&line[i + 5]) =>
+            // 7. Raw `@...` compiler intrinsics in non-library code:
+            //    Low-level `@...` intrinsics belong in `std/` library internals, not application code.
+            //    Warn on every raw `@...` (except `@panic` and `@hole`) and offer one-click prelude/operator fixes!
+            if !is_library {
+                for i in 0..line.len().saturating_sub(1) {
+                    if line[i].kind != TokKind::Symbol
+                        || line[i].text != "@"
+                        || line[i + 1].kind != TokKind::Ident
                     {
-                        let xs = &line[i + 4].text;
-                        let idx = &line[i + 5].text;
-                        out.push(LintDiagnostic {
-                            code: "PREFER_PRELUDE",
-                            severity: LintSeverity::Hint,
-                            tag: None,
-                            start: line[i].start,
-                            end: line[i + 5].end,
-                            message: format!("Prefer indexing `{xs}[{idx}]` over `@array.get {xs} {idx}`"),
-                            fix: Some(LintFix {
-                                title: format!("Replace with `{xs}[{idx}]`"),
-                                edits: vec![LintEdit {
-                                    start: line[i].start,
-                                    end: line[i + 5].end,
-                                    new_text: format!("{xs}[{idx}]"),
-                                }],
-                            }),
-                        });
+                        continue;
                     }
-                    ("array", "fill") => {
-                        out.push(LintDiagnostic {
-                            code: "PREFER_PRELUDE",
-                            severity: LintSeverity::Hint,
-                            tag: None,
-                            start: line[i].start,
-                            end: line[i + 3].end,
-                            message: "Prefer prelude `Array.create` over `@array.fill`".to_string(),
-                            fix: Some(LintFix {
-                                title: "Replace `@array.fill` with `Array.create`".to_string(),
-                                edits: vec![LintEdit {
-                                    start: line[i].start,
-                                    end: line[i + 3].end,
-                                    new_text: "Array.create".to_string(),
-                                }],
-                            }),
-                        });
+                    // Bare intrinsic (`@panic`, `@hole`, `@pipe`, etc.) vs namespaced (`@ns.op`)
+                    let is_namespaced = i + 3 < line.len()
+                        && line[i + 2].kind == TokKind::Symbol
+                        && line[i + 2].text == "."
+                        && line[i + 3].kind == TokKind::Ident;
+
+                    if !is_namespaced {
+                        let name = line[i + 1].text.as_str();
+                        // `@panic` is the normal user-facing trap; `@hole` is handled by `TODO_HOLE`.
+                        if matches!(name, "panic" | "hole") {
+                            continue;
+                        }
+                        if name == "pipe"
+                            && i + 3 < line.len()
+                            && is_simple_value_tok(&line[i + 2])
+                            && is_simple_value_tok(&line[i + 3])
+                        {
+                            let a = &line[i + 2].text;
+                            let f = &line[i + 3].text;
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: line[i + 3].end,
+                                message: format!(
+                                    "Avoid raw intrinsic `@pipe` in non-library code; use `{a} |> {f}` instead"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `{a} |> {f}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[i].start,
+                                        end: line[i + 3].end,
+                                        new_text: format!("{a} |> {f}"),
+                                    }],
+                                }),
+                            });
+                        } else {
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: line[i + 1].end,
+                                message: format!(
+                                    "Avoid raw compiler intrinsic `@{name}` in non-library code; prefer prelude or `std/*` functions"
+                                ),
+                                fix: None,
+                            });
+                        }
+                        continue;
                     }
-                    ("storage", "push" | "extend" | "reserve" | "truncate")
-                        if line[i + 4].kind == TokKind::Ident && line[i + 4].text == "self" =>
-                    {
+
+                    let ns = line[i + 1].text.as_str();
+                    let op = line[i + 3].text.as_str();
+                    let intr_end = line[i + 3].end;
+                    let arg1 = line.get(i + 4);
+                    let arg2 = line.get(i + 5);
+
+                    // Try to build an exact prelude/operator quick-fix first
+                    let mut emitted = false;
+
+                    // Storage & array intrinsics
+                    match (ns, op) {
+                        ("array" | "storage", "length")
+                            if arg1.is_some_and(|a| a.kind == TokKind::Ident) =>
+                        {
+                            let a = arg1.unwrap();
+                            let xs = &a.text;
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: a.end,
+                                message: format!(
+                                    "Avoid raw intrinsic `@{ns}.length` in non-library code; use `{xs}.length`"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `{xs}.length`"),
+                                    edits: vec![LintEdit {
+                                        start: line[i].start,
+                                        end: a.end,
+                                        new_text: format!("{xs}.length"),
+                                    }],
+                                }),
+                            });
+                            emitted = true;
+                        }
+                        ("storage", "copy" | "reverse" | "split" | "slice" | "view")
+                            if arg1.is_some_and(|a| a.kind == TokKind::Ident) =>
+                        {
+                            let a = arg1.unwrap();
+                            let xs = &a.text;
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: a.end,
+                                message: format!(
+                                    "Avoid raw intrinsic `@storage.{op}` in non-library code; use `{xs}.{op}`"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `{xs}.{op}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[i].start,
+                                        end: a.end,
+                                        new_text: format!("{xs}.{op}"),
+                                    }],
+                                }),
+                            });
+                            emitted = true;
+                        }
+                        ("array", "get") | ("storage", "read")
+                            if arg1.is_some_and(|a| a.kind == TokKind::Ident)
+                                && arg2.is_some_and(is_simple_value_tok) =>
+                        {
+                            let xs = &arg1.unwrap().text;
+                            let idx = arg2.unwrap();
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: idx.end,
+                                message: format!(
+                                    "Avoid raw intrinsic `@{ns}.{op}` in non-library code; use `{xs}[{}]`",
+                                    idx.text
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `{xs}[{}]`", idx.text),
+                                    edits: vec![LintEdit {
+                                        start: line[i].start,
+                                        end: idx.end,
+                                        new_text: format!("{xs}[{}]", idx.text),
+                                    }],
+                                }),
+                            });
+                            emitted = true;
+                        }
+                        ("array", "fill" | "slice" | "concat") => {
+                            let prelude_fn = match op {
+                                "fill" => "Array.create",
+                                "slice" => "Array.slice",
+                                "concat" => "Array.concat",
+                                _ => unreachable!(),
+                            };
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: intr_end,
+                                message: format!(
+                                    "Avoid raw intrinsic `@array.{op}` in non-library code; use prelude `{prelude_fn}`"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `{prelude_fn}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[i].start,
+                                        end: intr_end,
+                                        new_text: prelude_fn.to_string(),
+                                    }],
+                                }),
+                            });
+                            emitted = true;
+                        }
+                        (
+                            "storage",
+                            "push"
+                            | "extend"
+                            | "reserve"
+                            | "truncate"
+                            | "pop"
+                            | "push_front"
+                            | "pop_front"
+                            | "insert"
+                            | "remove",
+                        ) if arg1.is_some_and(|a| a.kind == TokKind::Ident && a.text == "self") => {
+                            let a = arg1.unwrap();
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: a.end,
+                                message: format!(
+                                    "Avoid raw intrinsic `@storage.{op} self` in non-library code; use `self.{op}`"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `self.{op}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[i].start,
+                                        end: a.end,
+                                        new_text: format!("self.{op}"),
+                                    }],
+                                }),
+                            });
+                            emitted = true;
+                        }
+                        ("storage", "repeat" | "ramp" | "from_frozen" | "concat") => {
+                            let prelude_fn = match op {
+                                "repeat" => "Seq.repeat",
+                                "ramp" => "Seq.ramp",
+                                "from_frozen" => "Seq.from_frozen_array",
+                                "concat" => "Seq.concat",
+                                _ => unreachable!(),
+                            };
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: intr_end,
+                                message: format!(
+                                    "Avoid raw intrinsic `@storage.{op}` in non-library code; use prelude `{prelude_fn}`"
+                                ),
+                                fix: Some(LintFix {
+                                    title: format!("Replace with `{prelude_fn}`"),
+                                    edits: vec![LintEdit {
+                                        start: line[i].start,
+                                        end: intr_end,
+                                        new_text: prelude_fn.to_string(),
+                                    }],
+                                }),
+                            });
+                            emitted = true;
+                        }
+                        // Scalar binary ops -> operators (`+`, `-`, `*`, etc.)
+                        ("u8" | "u32" | "i32" | "u64" | "i64" | "f32" | "f64", _) => {
+                            let bin_sym = match op {
+                                "add" => Some("+"),
+                                "sub" => Some("-"),
+                                "mul" => Some("*"),
+                                "div" => Some("/"),
+                                "rem" => Some("%"),
+                                "bit_and" => Some("&"),
+                                "bit_or" => Some("|"),
+                                "bit_xor" => Some("^"),
+                                "shl" => Some("<<"),
+                                "shr" => Some(">>"),
+                                "eq" => Some("=="),
+                                "ne" => Some("!="),
+                                "lt" => Some("<"),
+                                "le" => Some("<="),
+                                "gt" => Some(">"),
+                                "ge" => Some(">="),
+                                _ => None,
+                            };
+                            if let Some(sym) = bin_sym
+                                && arg1.is_some_and(is_simple_value_tok)
+                                && arg2.is_some_and(is_simple_value_tok)
+                            {
+                                let a = &arg1.unwrap().text;
+                                let b = arg2.unwrap();
+                                out.push(LintDiagnostic {
+                                    code: "RAW_INTRINSIC",
+                                    severity: LintSeverity::Warning,
+                                    tag: None,
+                                    start: line[i].start,
+                                    end: b.end,
+                                    message: format!(
+                                        "Avoid raw intrinsic `@{ns}.{op}` in non-library code; use operator `{a} {sym} {}`",
+                                        b.text
+                                    ),
+                                    fix: Some(LintFix {
+                                        title: format!("Replace with `{a} {sym} {}`", b.text),
+                                        edits: vec![LintEdit {
+                                            start: line[i].start,
+                                            end: b.end,
+                                            new_text: format!("{a} {sym} {}", b.text),
+                                        }],
+                                    }),
+                                });
+                                emitted = true;
+                            } else if op == "abs" {
+                                out.push(LintDiagnostic {
+                                    code: "RAW_INTRINSIC",
+                                    severity: LintSeverity::Warning,
+                                    tag: None,
+                                    start: line[i].start,
+                                    end: intr_end,
+                                    message: format!(
+                                        "Avoid raw intrinsic `@{ns}.abs` in non-library code; use prelude `abs`"
+                                    ),
+                                    fix: Some(LintFix {
+                                        title: "Replace with `abs`".to_string(),
+                                        edits: vec![LintEdit {
+                                            start: line[i].start,
+                                            end: intr_end,
+                                            new_text: "abs".to_string(),
+                                        }],
+                                    }),
+                                });
+                                emitted = true;
+                            } else if op == "bit_not" {
+                                out.push(LintDiagnostic {
+                                    code: "RAW_INTRINSIC",
+                                    severity: LintSeverity::Warning,
+                                    tag: None,
+                                    start: line[i].start,
+                                    end: intr_end,
+                                    message: format!(
+                                        "Avoid raw intrinsic `@{ns}.bit_not` in non-library code; use prelude `bit_not`"
+                                    ),
+                                    fix: Some(LintFix {
+                                        title: "Replace with `bit_not`".to_string(),
+                                        edits: vec![LintEdit {
+                                            start: line[i].start,
+                                            end: intr_end,
+                                            new_text: "bit_not".to_string(),
+                                        }],
+                                    }),
+                                });
+                                emitted = true;
+                            } else if ns == "f32"
+                                && matches!(op, "sqrt" | "floor" | "ceil" | "trunc")
+                            {
+                                out.push(LintDiagnostic {
+                                    code: "RAW_INTRINSIC",
+                                    severity: LintSeverity::Warning,
+                                    tag: None,
+                                    start: line[i].start,
+                                    end: intr_end,
+                                    message: format!(
+                                        "Avoid raw intrinsic `@f32.{op}` in non-library code; use prelude `{op}`"
+                                    ),
+                                    fix: Some(LintFix {
+                                        title: format!("Replace with `{op}`"),
+                                        edits: vec![LintEdit {
+                                            start: line[i].start,
+                                            end: intr_end,
+                                            new_text: op.to_string(),
+                                        }],
+                                    }),
+                                });
+                                emitted = true;
+                            } else if op.starts_with("to_")
+                                && matches!(
+                                    op,
+                                    "to_u8" | "to_u32" | "to_i32" | "to_u64" | "to_i64" | "to_f32" | "to_f64"
+                                )
+                                && arg1.is_some_and(|a| a.kind == TokKind::Ident)
+                            {
+                                let a = arg1.unwrap();
+                                out.push(LintDiagnostic {
+                                    code: "RAW_INTRINSIC",
+                                    severity: LintSeverity::Warning,
+                                    tag: None,
+                                    start: line[i].start,
+                                    end: a.end,
+                                    message: format!(
+                                        "Avoid raw intrinsic `@{ns}.{op}` in non-library code; use `{}.{op}` or prelude `from {}`",
+                                        a.text, a.text
+                                    ),
+                                    fix: Some(LintFix {
+                                        title: format!("Replace with `{}.{op}`", a.text),
+                                        edits: vec![LintEdit {
+                                            start: line[i].start,
+                                            end: a.end,
+                                            new_text: format!("{}.{op}", a.text),
+                                        }],
+                                    }),
+                                });
+                                emitted = true;
+                            }
+                        }
+                        _ => {}
+                    }
+
+                    // Catch-all warning for any other raw `@ns.op` intrinsic in non-library code
+                    if !emitted {
+                        let extra_hint = if ns == "storage" && op == "with_capacity" {
+                            "; use `Array.with_capacity`, `Packed.with_capacity`, or `Seq.with_capacity`"
+                        } else if ns == "storage" && op == "push" {
+                            "; use `xs := self.push value`"
+                        } else if ns == "array" && op == "set" {
+                            "; use in-place `xs[i] := value` or `Array.set`"
+                        } else {
+                            "; prefer prelude or `std/*` wrappers"
+                        };
                         out.push(LintDiagnostic {
-                            code: "PREFER_PRELUDE",
-                            severity: LintSeverity::Hint,
+                            code: "RAW_INTRINSIC",
+                            severity: LintSeverity::Warning,
                             tag: None,
                             start: line[i].start,
-                            end: line[i + 4].end,
+                            end: intr_end,
                             message: format!(
-                                "Prefer prelude `self.{op}` over `@storage.{op} self`"
+                                "Avoid raw compiler intrinsic `@{ns}.{op}` in non-library code{extra_hint}"
                             ),
-                            fix: Some(LintFix {
-                                title: format!("Replace with `self.{op}`"),
-                                edits: vec![LintEdit {
-                                    start: line[i].start,
-                                    end: line[i + 4].end,
-                                    new_text: format!("self.{op}"),
-                                }],
-                            }),
+                            fix: None,
                         });
                     }
-                    _ => {}
                 }
             }
 
@@ -4973,10 +5269,18 @@ fn lint_prefer_prelude(
 }
 
 /// Run all static lint passes on a single Squid source file.
+#[cfg(test)]
 pub fn lint_source(source: &str) -> Vec<LintDiagnostic> {
+    lint_source_with_path(source, None)
+}
+
+/// Run all static lint passes with an optional file path (used to distinguish `std/` library
+/// modules from normal application code for rules like `RAW_INTRINSIC`).
+pub fn lint_source_with_path(source: &str, path: Option<&Path>) -> Vec<LintDiagnostic> {
     let tokens = lex_source(source);
     let imports = parse_imports(source, &tokens);
     let decls = parse_declarations(source, &tokens);
+    let is_library = is_library_path(path);
     let mut out = Vec::new();
 
     lint_imports(source, &tokens, &imports, &mut out);
@@ -4986,7 +5290,7 @@ pub fn lint_source(source: &str) -> Vec<LintDiagnostic> {
     lint_expressions(source, &tokens, &mut out);
     lint_statements_and_idioms(source, &tokens, &decls, &mut out);
     lint_optimizations(source, &tokens, &decls, &mut out);
-    lint_prefer_prelude(source, &tokens, &imports, &decls, &mut out);
+    lint_prefer_prelude(source, &tokens, &imports, &decls, is_library, &mut out);
 
     out.sort_by_key(|d| (d.start, d.end, d.code));
     out.dedup_by(|a, b| a.start == b.start && a.end == b.end && a.code == b.code);
@@ -5061,7 +5365,7 @@ pub fn cmd_lint(args: &[String]) -> i32 {
             eprintln!("Failed to read {}", file.display());
             return 1;
         };
-        let diags = lint_source(&source);
+        let diags = lint_source_with_path(&source, Some(file));
         for d in &diags {
             let sev_str = match d.severity {
                 LintSeverity::Warning => {
@@ -5412,9 +5716,9 @@ func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (
   return collect xs |> Array.length
 ";
         let diags = lint_source(src);
-        let prelude_fixes: Vec<String> = diags
+        let prelude_and_intr_fixes: Vec<String> = diags
             .iter()
-            .filter(|d| d.code == "PREFER_PRELUDE")
+            .filter(|d| matches!(d.code, "PREFER_PRELUDE" | "RAW_INTRINSIC"))
             .filter_map(|d| d.fix.as_ref().map(|f| f.edits[0].new_text.clone()))
             .collect();
 
@@ -5439,9 +5743,43 @@ func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (
             "Result.to_maybe res",
         ] {
             assert!(
-                prelude_fixes.iter().any(|f| f == expected),
-                "missing PREFER_PRELUDE fix `{expected}` in {prelude_fixes:?}"
+                prelude_and_intr_fixes.iter().any(|f| f == expected),
+                "missing PREFER_PRELUDE/RAW_INTRINSIC fix `{expected}` in {prelude_and_intr_fixes:?}"
             );
         }
+
+        // Non-library code warns on all raw `@...` intrinsics (except `@panic` / `@hole`),
+        // while `std/` library files are exempt.
+        let intr_src = "\
+func low_level (a: U32) -> (b: U32) -> (f: F32): U64 =>
+  let s = @u32.add a b
+  let r = @f32.sqrt f
+  let w = @u32.to_u64 s
+  let cap: #[U32] = @storage.with_capacity 8
+  let _ = @simd.splat 1u32
+  if w == 0u64:
+    @panic \"boom\"
+  let _ = (r, cap)
+  return w
+";
+        let app_diags = lint_source_with_path(intr_src, Some(Path::new("src/main.sq")));
+        let raw_msgs: Vec<&str> = app_diags
+            .iter()
+            .filter(|d| d.code == "RAW_INTRINSIC")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(raw_msgs.len(), 5, "expected 5 RAW_INTRINSIC warnings (excluding @panic), got: {raw_msgs:?}");
+        assert!(app_diags.iter().any(|d| d.code == "RAW_INTRINSIC"
+            && d.fix.as_ref().is_some_and(|f| f.edits[0].new_text == "a + b")));
+        assert!(app_diags.iter().any(|d| d.code == "RAW_INTRINSIC"
+            && d.fix.as_ref().is_some_and(|f| f.edits[0].new_text == "sqrt")));
+        assert!(app_diags.iter().any(|d| d.code == "RAW_INTRINSIC"
+            && d.fix.as_ref().is_some_and(|f| f.edits[0].new_text == "s.to_u64")));
+
+        let lib_diags = lint_source_with_path(intr_src, Some(Path::new("std/custom.sq")));
+        assert!(
+            !lib_diags.iter().any(|d| d.code == "RAW_INTRINSIC"),
+            "std/ library code should not emit RAW_INTRINSIC: {lib_diags:?}"
+        );
     }
 }

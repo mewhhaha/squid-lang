@@ -531,7 +531,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     if command == "check"
         && let Ok(source) = fs::read_to_string(&entry)
     {
-        for w in lint::lint_source(&source) {
+        for w in lint::lint_source_with_path(&source, Some(Path::new(&entry))) {
             if w.severity == lint::LintSeverity::Warning {
                 let (line, col, _, _) = byte_to_line_col(&source, w.start);
                 eprintln!("{entry}:{line}:{col}: warning [{}] {}", w.code, w.message);

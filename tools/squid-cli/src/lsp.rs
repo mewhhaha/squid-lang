@@ -5,7 +5,7 @@ use crate::doc::{DocModule, extract_module_doc, query_doc_modules};
 use crate::fmt::format_source;
 use crate::lint::{
     self, ImportKind, LintSeverity, LintTag, ParsedDecl, ParsedImport, TokKind,
-    import_insert_offset, lex_source, lint_source, parse_declarations, parse_imports,
+    import_insert_offset, lex_source, lint_source_with_path, parse_declarations, parse_imports,
 };
 use crate::spec_docs::{INTRINSIC_DOCS, format_spec_hover, lookup_intrinsic_doc, lookup_spec_doc};
 use crate::{Toolchain, discover_squid_json, fill_project_defaults, run_squidc};
@@ -2069,7 +2069,7 @@ fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec
         ));
     }
 
-    for ld in lint_source(&doc.text) {
+    for ld in lint_source_with_path(&doc.text, Some(&doc.path)) {
         let range = format_utf16_range(&doc.text, ld.start, ld.end);
         let severity = match ld.severity {
             LintSeverity::Warning => 2,
@@ -5266,7 +5266,7 @@ fn build_code_actions_json(
     let mut seen_titles = BTreeSet::new();
 
     let (req_line_start, req_line_end) = line_bounds_at(&doc.text, req_start);
-    let all_lints = lint_source(&doc.text);
+    let all_lints = lint_source_with_path(&doc.text, Some(&doc.path));
 
     // 1. Lint quick-fixes overlapping requested range (or same line for UNUSED_IMPORT / DUPLICATE_IMPORT)
     for ld in &all_lints {
