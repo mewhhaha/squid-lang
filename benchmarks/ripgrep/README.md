@@ -181,6 +181,71 @@ trial matched the original outputs. The preflight also verifies a
 literal spanning the 4 KiB boundary in both count and filename mode.
 [Paired samples, witnesses and builds](first-window-results.json)
 
+### Native stack residency
+
+The Linux launcher requests base pages for both matched engines before
+starting workers. With the page policy alone, one-thread sparse source
+count peak RSS fell **35.3–35.5%**, from about **5,600 KiB** to **3,588 KiB**,
+across two 23-round runs. Matched Rust used about **3,430 KiB**. Process maps
+showed that released Wtime made 2 MiB of its reserved 8 MiB native guest
+stack resident at creation in four of five starts. The base-page runs
+started with 4 KiB resident in that mapping. A Wtime change that applies
+the policy directly to its stack can keep other mappings eligible for
+huge pages. [Process maps and paired samples](stack-policy-results.json)
+
+Across all six workloads and both runs, paired CPU changed by 1.9% lower
+to 0.3% higher compared with the preceding launcher. Squid led both stock
+ripgrep modes on wall time in all six workloads. On filename search it
+used **0.4–0.6% more CPU** and about **3% more peak RSS** than matched
+direct Rust. Sparse-log CPU remained about **14% higher** than mapped
+ripgrep. All timed output hashes and the ten edge cases matched.
+[Full suite and repeat](stack-policy-results.json)
+
+Typed Wtime calls saved 8–9 ns per invocation in the isolated entry probe.
+A compiler experiment skipped empty owner cleanup and used the full-stack
+rewind directly, saving another 2.6–2.7 ns. The analyzed filename workload
+made about 12,100 successful window reads, so the two savings together
+would account for roughly 0.14 ms of its end-to-end CPU. Splitting the
+filename and count exports also produced mixed end-to-end results.
+[Entry timings and compiler experiment](stack-policy-results.json)
+
+### Reusing one input packet
+
+Each Squid worker now reserves enough space for its largest input packet
+before its first scan and uses that reservation for later files. Filename
+mode still reads 4 KiB first and grows the read window only when it needs
+more bytes. The earlier packet allocations grew along with the reads.
+With that allocation policy, a four-thread sparse-source profile found
+four anonymous mappings with **564–720 KiB** resident each. With one
+reservation per worker, the corresponding mappings used **264 KiB**
+each, close to Rust's **260 KiB** buffers. The profiles paused after 6,000
+files and verified the complete original output after resuming.
+[Worker process maps](stack-policy-results.json)
+
+Two 23-round repeats used different core sets. Both applied the same
+page policy to Squid and the current Rust controls and included the
+preceding runner. These are the ranges of median paired changes across
+the two repeats. Lower values favor Squid.
+
+| Workload | Peak RSS vs preceding Squid | CPU vs matched Rust |
+| --- | ---: | ---: |
+| One-thread sparse source count | −38.1% | +0.6% to +1.7% |
+| Four-thread sparse source count | −26.3% to −24.5% | +2.0% to +2.7% |
+| Four-thread dense source count | −25.2% to −24.8% | +8.5% to +9.9% |
+| Matching filenames | −6.7% to −5.5% | −1.5% to +0.7% |
+| Sparse logs | −3.0% to +0.4% | +33.5% to +38.1% |
+| Dense logs | −28.5% to −1.8% | +32.5% to +33.5% |
+
+The table uses direct Rust on source files and mapped Rust on logs.
+Filename peak RSS was within 0.2% of direct Rust in both runs. Squid led
+both stock ripgrep modes on wall time on all six workloads, and used
+less CPU on five. Sparse-log CPU was **8.4–13.0% higher** than mapped
+ripgrep. Compared with preceding Squid, dense-source wall time was
+**0.4–8.1% higher**, with CPU ranging from 0.5% lower to 0.8% higher.
+The benchmark suite and both repeats matched all six original output
+hashes and the ten edge cases.
+[Paired runs, input fingerprints and build hashes](stack-policy-results.json)
+
 ### Remaining log-search gaps
 
 In the 15-round stage profile, sparse-log direct search spent **10.93 ms**

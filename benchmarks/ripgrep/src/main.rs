@@ -213,9 +213,9 @@ impl<'a> Guest<'a> {
     fn scan_first_window(&mut self, file: &File, needle: &[u8]) -> io::Result<u64> {
         let mut windows = FirstWindows::new();
         let header = 8 + needle.len();
+        let pointer = self.reserve_packet(header + BLOCK)?;
         loop {
             let capacity = header + windows.capacity;
-            let pointer = self.reserve_packet(capacity)?;
             let packet = self.packet(pointer as usize, capacity)?;
             let Some(length) = windows.read(file, needle.len() - 1, &mut packet[header..])? else {
                 return Ok(0);
@@ -237,9 +237,12 @@ impl<'a> Guest<'a> {
         mut fill: impl FnMut(usize, &mut [u8]) -> io::Result<()>,
     ) -> io::Result<u64> {
         let (mut matches, mut line_hit) = (0, 0);
+        // Reuse one full-size packet. Growing it for larger files can leave
+        // pages from earlier packets resident.
+        let capacity = 8 + BLOCK + 2 * needle.len() - 1;
+        let pointer = self.reserve_packet(capacity)?;
         for (offset, starts, overlap) in blocks(length, needle.len()) {
             let length = 4 + needle.len() + starts + overlap;
-            let pointer = self.reserve_packet(length + 4)?;
             let packet = self.packet(pointer as usize, length + 4)?;
             packet[..4].copy_from_slice(&(length as u32).to_le_bytes());
             packet[4..8].copy_from_slice(&[
@@ -444,6 +447,12 @@ fn run() -> io::Result<bool> {
     let needle = needle.as_bytes();
     if needle.is_empty() || needle.len() > 255 || needle.contains(&b'\n') || threads == 0 {
         return Err(usage());
+    }
+    // Keep small, short-lived guest stacks on base pages. Apply the same
+    // process-local policy before starting workers in either engine.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_THP_DISABLE, 1usize, 0usize, 0usize, 0usize);
     }
     let root = PathBuf::from(root);
     let mut walk = WalkBuilder::new(root);
