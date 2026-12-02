@@ -1051,6 +1051,29 @@ fixtures. Wtime passed **172** AOT tests with native testing required
 and two tests ignored.
 [Paired samples, build identities, and fixtures](host-affine-loop-results.json)
 
+### Packed SIMD in ordinary C builds
+
+Two byte-minimum operations accounted for **92%** of sampled dense-log
+cycles at Clang's `-O2`. The C backend represented both as scalar lane
+loops. It now lowers integer min and max as packed comparisons and
+selects. The same Wasm and native host run through Wtime's normal
+`build --backend c` command.
+
+Across the full six-workload run, the new `-O2` build used **50–86%
+less CPU**. Dense logs went from **98.1 ms to 13.9 ms** and sparse logs
+from **20.1 ms to 10.1 ms** by median CPU time. The maintained borrowed
+scanner's sparse count went from **468 ms to 13.9 ms** in a separate
+paired run. The ordinary research build's native code section shrank
+**17%**.
+
+The new profiled build's dense CPU ranged from **0.6% lower to 1.5%
+higher** than prefaulted matched Rust across two core placements. Its
+sparse CPU ranged from **1.1% lower to 1.3% higher** than retiring Rust.
+Both dense and sparse counts still led mapped stock ripgrep. The
+full run reproduced all six outputs and all 13 standard edge witnesses.
+Four builds also agreed on 133 additional seam fixtures.
+[Packed SIMD results and fixtures](../case-studies/c-simd-packed-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)

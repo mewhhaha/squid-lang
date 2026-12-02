@@ -219,6 +219,38 @@ That would require bounds, lifetime, and trap-cleanup support at the host
 boundary, including when a partial row makes the launcher grow its buffer.
 [Borrowed entry reproducer](../ripgrep/README.md#transport-growth-and-file-backed-input)
 
+### Packed SIMD in the C backend
+
+The ordinary C build of small CSV used about **5.2 ms** of CPU with
+scalar byte-maximum helpers. Packed min and max brought that down to
+**1.1 ms**, about **79% lower** across two core placements. Large CSV
+CPU changed by **0.4–1.4%**. The C build leads streaming Rust on all
+three scored metrics on both inputs in the final repeat. The x64 build
+still leads the C build.
+
+On thumbnails, rounded byte averages and swizzles accounted for
+**74%** of sampled cycles at `-O2`. Wtime now expresses rounded
+averages as packed arithmetic and uses a native byte shuffle or table
+lookup where available. Thumbnail CPU went from **909–918 ms** to
+**256–258 ms**. The resize stage fell from **695–702 ms** to about
+**40 ms**, with the same nine PNGs. The x64 build used **241–243 ms**
+and still beat native SIMD Rust on CPU, wall time, and peak RSS in
+both repeats.
+
+Explicit packed operations recover the measured losses with a small
+backend change and preserve the usual C optimization levels. The
+remaining gap between the C and x64 resize stages is about **15 ms**.
+A wider review of C SIMD lowering would also cover the remaining
+narrowing and saturation helpers. That needs per-opcode comparisons
+on the supported targets, and its effect on this resize stage is
+still unmeasured.
+
+The standard 236-opcode interpreter oracle and 172 Wtime AOT tests
+passed. The additional lane checks compared **367,624 results per
+build** under Clang and GCC, including every byte swizzle index.
+AArch64 compilation emitted the expected table lookup and rounded
+average instructions. [Wtime change](https://github.com/mewhhaha/wtime/commit/a1c2b56) · [Paired samples, profiles, and fixtures](c-simd-packed-results.json)
+
 ## Deterministic game-state replay
 
 The 118 initial X/Z positions were decoded from Gdev's checked-in `maxed-carrying.bin` using its production save decoder and extracted to fixed-point words. Both arms run a generated event schedule of 240 ticks with movement every tick, two velocity edits per tick, and a despawn and spawn every fourth tick. The larger fixture uses 32 copies of the initial positions. Each arm writes live entity state in application ID order every eight ticks. This measures a Gdev-derived simulation workload with fixed-point arithmetic and checkpointing. The event tape was generated for this study.
