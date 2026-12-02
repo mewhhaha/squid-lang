@@ -38,7 +38,7 @@ function Home() {
               Take the tour
             </Link>
           </div>
-          <p className="hero-hint">Drag the squid. Poke it for ink.</p>
+          <p className="hero-hint">Drag the squid. Don&rsquo;t poke it.</p>
         </div>
       </section>
 

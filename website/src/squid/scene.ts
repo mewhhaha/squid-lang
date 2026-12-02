@@ -1,27 +1,22 @@
 import {
   type BufferGeometry,
-  DynamicDrawUsage,
   ExtrudeGeometry,
   Group,
-  InstancedMesh,
   LatheGeometry,
   MathUtils,
-  Matrix4,
   Mesh,
   PerspectiveCamera,
-  Quaternion,
   Scene,
   Shape,
   SphereGeometry,
   SplineCurve,
   TorusGeometry,
   Vector2,
-  Vector3,
   WebGLRenderer,
 } from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { Limb } from "./limb";
-import { glintMaterial, inkMaterial, outlineMaterial, paperMaterial, uniforms } from "./materials";
+import { bulkMaterial, holeMaterial, inkMaterial, uniforms } from "./materials";
 
 export type SquidScene = {
   /** Start or stop the render loop, for when the stage scrolls out of view. */
@@ -38,17 +33,18 @@ const SQUID_WIDTH = 4.6;
 const CENTRE_LIFT = 0.57;
 /** A squid is a little flatter front to back than it is wide. */
 const FLATTEN = 0.86;
+/** How tall an eye is when it is open, in scene units from its centre. */
+const EYE_HEIGHT = 0.255;
 
-const INK_BLOBS = 72;
 const TAU = Math.PI * 2;
 
-/** Adds a mesh and its ink outline, which shares the geometry and so follows any animation. */
+/** Adds a mesh and its bulk, which shares the geometry and so follows any animation. */
 function inked(parent: Group, geometry: BufferGeometry): Mesh {
-  const mesh = new Mesh(geometry, paperMaterial);
-  const hull = new Mesh(geometry, outlineMaterial);
+  const mesh = new Mesh(geometry, inkMaterial);
+  const bulk = new Mesh(geometry, bulkMaterial);
   mesh.frustumCulled = false;
-  hull.frustumCulled = false;
-  mesh.add(hull);
+  bulk.frustumCulled = false;
+  mesh.add(bulk);
   parent.add(mesh);
   return mesh;
 }
@@ -131,7 +127,11 @@ export function createSquidScene(
   host: HTMLElement,
   /** A box inside the host that the squid should fit, so the stylesheet decides where it floats. */
   berth: HTMLElement,
-  options: { reducedMotion: boolean },
+  options: {
+    reducedMotion: boolean;
+    /** Called when the visitor pokes the squid: a press on it that never became a drag, or Enter. */
+    onPoke: () => void;
+  },
 ): SquidScene {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setClearColor(0x000000, 0);
@@ -169,18 +169,13 @@ export function createSquidScene(
   const head = inked(body, keep(headGeometry()));
   head.scale.z = FLATTEN;
 
+  // Two tall ovals, close together on the front of the head: the mark's stare.
   const eyeGeometry = keep(new SphereGeometry(1, 28, 20));
   const eyes = [-1, 1].map((side) => {
-    const eye = new Group();
-    // Two tall ovals, close together on the front of the head: the mark's stare.
+    const eye = new Mesh(eyeGeometry, holeMaterial);
     eye.position.set(side * 0.27, -1.03, 0.51);
     eye.rotation.y = side * 0.37;
-    const pupil = new Mesh(eyeGeometry, inkMaterial);
-    pupil.scale.set(0.2, 0.255, 0.07);
-    const glint = new Mesh(eyeGeometry, glintMaterial);
-    glint.position.set(-0.055, 0.1, 0.055);
-    glint.scale.set(0.062, 0.062, 0.03);
-    eye.add(pupil, glint);
+    eye.scale.set(0.2, EYE_HEIGHT, 0.07);
     body.add(eye);
     return eye;
   });
@@ -199,23 +194,6 @@ export function createSquidScene(
   limbs.push(new Limb("tentacle", 0, 2.7, 0.6), new Limb("tentacle", Math.PI, 2.7, 2.4));
   for (const limb of limbs) inked(body, keep(limb.geometry));
 
-  // Ink lives in the water, not on the squid: it stays where it was squirted.
-  const ink = new InstancedMesh(keep(new SphereGeometry(1, 20, 14)), inkMaterial, INK_BLOBS);
-  ink.instanceMatrix.setUsage(DynamicDrawUsage);
-  ink.frustumCulled = false;
-  const hidden = new Matrix4().makeScale(0, 0, 0);
-  for (let blob = 0; blob < INK_BLOBS; blob++) ink.setMatrixAt(blob, hidden);
-  scene.add(ink);
-  const blobs = Array.from({ length: INK_BLOBS }, () => ({
-    position: new Vector3(),
-    velocity: new Vector3(),
-    size: 0,
-    age: 0,
-    life: 0,
-  }));
-  let nextBlob = 0;
-  let inkAlive = false;
-
   // --- state -------------------------------------------------------------
 
   let reduced = options.reducedMotion;
@@ -226,7 +204,7 @@ export function createSquidScene(
   let pitchSpeed = 0;
   let idle = 10;
   let dragging = false;
-  // A squirt kicks the squid along its own axis; a spring brings it back.
+  // A poke kicks the squid along its own axis; a spring brings it back.
   let jet = 0;
   let kick = 0;
   let kickSpeed = 0;
@@ -234,57 +212,12 @@ export function createSquidScene(
   let nextBlink = 3;
   let dirty = true;
 
-  const scratch = new Matrix4();
-  const still = new Quaternion();
-  const scaleOf = new Vector3();
-  const funnel = new Vector3();
-  const down = new Vector3();
-
-  function squirt(): void {
+  /** It flinches: eyes shut, arms gathered, and a kick away along its own axis. */
+  function poke(): void {
     jet = 1;
     kickSpeed = 3.4;
-    body.updateWorldMatrix(true, false);
-    funnel.set(0, -1.75, 0.15).applyMatrix4(body.matrixWorld);
-    down.set(0, -1, 0).transformDirection(body.matrixWorld);
-    for (let puff = 0; puff < 24; puff++) {
-      const blob = blobs[nextBlob];
-      nextBlob = (nextBlob + 1) % INK_BLOBS;
-      if (!blob) continue;
-      const push = 1.3 + 2.6 * Math.random();
-      blob.position.copy(funnel);
-      blob.velocity
-        .set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
-        .multiplyScalar(2.1)
-        .addScaledVector(down, push);
-      blob.size = 0.1 + 0.3 * Math.random() ** 2;
-      blob.life = 1.9 + 1.7 * Math.random();
-      // Negative age staggers the puffs into a short burst.
-      blob.age = -puff * 0.014;
-    }
-    inkAlive = true;
-  }
-
-  function stepInk(dt: number): void {
-    if (!inkAlive) return;
-    inkAlive = false;
-    const drag = Math.exp(-1.9 * dt);
-    blobs.forEach((blob, index) => {
-      let size = 0;
-      if (blob.age < blob.life) {
-        blob.age += dt;
-        inkAlive = true;
-        if (blob.age > 0) {
-          blob.velocity.multiplyScalar(drag);
-          blob.position.addScaledVector(blob.velocity, dt);
-          const k = blob.age / blob.life;
-          const swell = 1 - (1 - Math.min(1, k / 0.22)) ** 3;
-          size = blob.size * swell * (1 - MathUtils.smoothstep(k, 0.5, 1));
-        }
-      }
-      scaleOf.setScalar(size);
-      ink.setMatrixAt(index, scratch.compose(blob.position, still, scaleOf));
-    });
-    ink.instanceMatrix.needsUpdate = true;
+    blink = 1;
+    options.onPoke();
   }
 
   function step(dt: number): void {
@@ -308,7 +241,7 @@ export function createSquidScene(
     pitch = MathUtils.clamp(pitch, -0.5, 0.5);
     spin.rotation.set(pitch, yaw, 0);
 
-    // The kick spring and the squirt's decay.
+    // The kick spring, and the flinch wearing off.
     kickSpeed += (-16 * kick - 4.6 * kickSpeed) * dt;
     kick += kickSpeed * dt;
     jet *= Math.exp(-2.6 * dt);
@@ -336,16 +269,13 @@ export function createSquidScene(
     }
     blink = Math.max(0, blink - dt / 0.16);
     const lid = 1 - 0.92 * Math.sin(Math.PI * blink);
-    for (const eye of eyes) eye.scale.y = lid;
-
-    stepInk(dt);
+    for (const eye of eyes) eye.scale.y = EYE_HEIGHT * lid;
   }
 
   /** Under reduced motion nothing moves by itself, so only draw while something is changing. */
   function settled(): boolean {
     return (
       !dragging &&
-      !inkAlive &&
       jet < 0.01 &&
       Math.abs(kick) < 0.002 &&
       Math.abs(kickSpeed) < 0.01 &&
@@ -380,11 +310,9 @@ export function createSquidScene(
       0,
     );
 
-    const onScreen = SQUID_HEIGHT * pixelsPerUnit;
-    // The mark is drawn with a heavy line; so is this.
-    const outline = MathUtils.clamp(onScreen / 64, 3, 12);
-    uniforms.uOutline.value = (outline * 2 * half) / height;
-    uniforms.uCell.value = MathUtils.clamp(onScreen / 100, 4, 8) * ratio;
+    // The mark is a heavy shape; the bulk gives this one the same heft at any size.
+    const bulk = MathUtils.clamp((SQUID_HEIGHT * pixelsPerUnit) / 70, 3, 11);
+    uniforms.uBulk.value = (bulk * 2 * half) / height;
     dirty = true;
   }
 
@@ -405,6 +333,16 @@ export function createSquidScene(
   let lastY = 0;
   let lastMove = 0;
   let travel = 0;
+
+  /** Whether a pointer is over the box the squid is drawn in. */
+  const onSquid = (event: PointerEvent): boolean => {
+    const box = berth.getBoundingClientRect();
+    const half = Math.min(box.height / SQUID_HEIGHT, box.width / SQUID_WIDTH) / 2;
+    return (
+      Math.abs(event.clientX - box.left - box.width / 2) < SQUID_WIDTH * half &&
+      Math.abs(event.clientY - box.top - box.height / 2) < SQUID_HEIGHT * half
+    );
+  };
 
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
@@ -446,10 +384,10 @@ export function createSquidScene(
       yawSpeed = 0;
       pitchSpeed = 0;
     } else if (travel < 6) {
-      // A press that never became a drag is a poke.
+      // A press that never became a drag is a poke, if it landed on the squid.
       yawSpeed = 0;
       pitchSpeed = 0;
-      squirt();
+      if (onSquid(event)) poke();
     } else if (event.timeStamp - lastMove > 80) {
       yawSpeed = 0;
       pitchSpeed = 0;
@@ -469,7 +407,7 @@ export function createSquidScene(
       yawSpeed = turn[0];
       pitchSpeed = turn[1];
     } else if (event.key === "Enter" || event.key === " ") {
-      squirt();
+      poke();
     } else {
       return;
     }
@@ -525,7 +463,6 @@ export function createSquidScene(
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("keydown", onKeyDown);
       for (const geometry of disposables) geometry.dispose();
-      ink.dispose();
       renderer.dispose();
     },
   };

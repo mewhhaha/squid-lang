@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { jolt } from "../jolt";
 import type { SquidScene } from "../squid/scene";
 import { SquidMark } from "./SquidMark";
 
 /**
  * The mascot. It renders two siblings for the hero to lay out: a canvas that
- * covers the whole hero, so ink can drift anywhere, and a berth that says where
- * the squid itself floats. The drawn mark fills the berth at once; the 3D squid
- * replaces it when its code arrives, and the mark stays if WebGL is unavailable.
+ * covers the whole hero, so a drag can start anywhere in it, and a berth that
+ * says where the squid itself floats. The drawn mark fills the berth at once;
+ * the 3D squid replaces it when its code arrives, and the mark stays if WebGL
+ * is unavailable. Poking the squid jolts the whole page.
  */
 export function SquidStage() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -51,7 +53,10 @@ export function SquidStage() {
       ({ createSquidScene }) => {
         if (cancelled) return;
         try {
-          scene = createSquidScene(canvas, host, berth, { reducedMotion: motion.matches });
+          scene = createSquidScene(canvas, host, berth, {
+            reducedMotion: motion.matches,
+            onPoke: jolt,
+          });
           scene.setRunning(visible);
           setStatus("ready");
         } catch {
@@ -78,11 +83,12 @@ export function SquidStage() {
           tabIndex={status === "ready" ? 0 : -1}
           // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a canvas is the picture here; there is no img to prefer
           role="img"
-          aria-label="The Squid mascot in 3D. Drag it, or use the arrow keys, to turn it around. Press Enter for ink."
+          aria-label="The Squid mascot in 3D. Drag it, or use the arrow keys, to turn it around. Press Enter to poke it."
         />
       </div>
       <div className="berth" ref={berthRef}>
-        <SquidMark />
+        {/* Cropped to the box the 3D squid is fitted to, so one takes the other's place without a jump. */}
+        <SquidMark tone="solid" viewBox="57 15 389 486" />
       </div>
     </>
   );

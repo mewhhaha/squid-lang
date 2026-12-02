@@ -1,68 +1,30 @@
-import { BackSide, Color, MeshBasicMaterial, ShaderMaterial, Vector3 } from "three";
+import { BackSide, Color, MeshBasicMaterial, NoBlending, ShaderMaterial } from "three";
 
-const PAPER = new Color("#fdf9f4");
 const INK = new Color("#040304");
 
-/** Uniforms every squid material shares, so one write updates them all. */
+/** Uniforms the squid's materials share, so one write updates them all. */
 export const uniforms = {
-  uPaper: { value: PAPER },
   uInk: { value: INK },
-  // Light direction in view space: it stays put while the squid turns under it.
-  uLight: { value: new Vector3(-0.5, 0.62, 0.6).normalize() },
-  // Halftone cell size in device pixels.
-  uCell: { value: 6 },
-  // Outline width as a fraction of view depth, so it stays the same width on screen.
-  uOutline: { value: 0.002 },
+  // How far the bulk is pushed out, as a fraction of view depth, so it is the same width on screen at any size.
+  uBulk: { value: 0.002 },
 };
 
+/** The squid is one flat colour, like its logo: a silhouette that only turning shows to be a solid. */
+export const inkMaterial = new MeshBasicMaterial({ color: INK });
+
 /**
- * Paper with a halftone shadow. The lit side is flat paper; the shadow side is
- * printed as ink dots on a screen-space grid, the way a one-colour press shades.
+ * Bulk: the mesh again, pushed out along its normals and drawn inside-out in
+ * the same ink. It fattens every part by a fixed width on screen, which gives
+ * the thin arms the logo's heft however small the squid is drawn.
  */
-export const paperMaterial = new ShaderMaterial({
-  uniforms,
-  vertexShader: /* glsl */ `
-    varying vec3 vNormal;
-    void main() {
-      vNormal = normalize(normalMatrix * normal);
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform vec3 uPaper;
-    uniform vec3 uInk;
-    uniform vec3 uLight;
-    uniform float uCell;
-    varying vec3 vNormal;
-
-    void main() {
-      float lit = dot(normalize(vNormal), uLight);
-      float shade = 1.0 - smoothstep(-0.35, 0.42, lit);
-
-      // A 45 degree dot screen.
-      vec2 cell = gl_FragCoord.xy / uCell;
-      cell = vec2(cell.x + cell.y, cell.x - cell.y) * 0.7071;
-      float distance = length(fract(cell) - 0.5);
-
-      float radius = 0.47 * sqrt(shade);
-      float edge = 0.9 / uCell;
-      float dotInk = (1.0 - smoothstep(radius - edge, radius + edge, distance)) * step(0.015, shade);
-
-      gl_FragColor = vec4(mix(uPaper, uInk, dotInk), 1.0);
-      #include <colorspace_fragment>
-    }
-  `,
-});
-
-/** An inverted hull: the mesh again, pushed out along its normals and drawn inside-out in ink. */
-export const outlineMaterial = new ShaderMaterial({
+export const bulkMaterial = new ShaderMaterial({
   uniforms,
   side: BackSide,
   vertexShader: /* glsl */ `
-    uniform float uOutline;
+    uniform float uBulk;
     void main() {
       vec4 view = modelViewMatrix * vec4(position, 1.0);
-      view.xyz += normalize(normalMatrix * normal) * uOutline * -view.z;
+      view.xyz += normalize(normalMatrix * normal) * uBulk * -view.z;
       gl_Position = projectionMatrix * view;
     }
   `,
@@ -75,5 +37,13 @@ export const outlineMaterial = new ShaderMaterial({
   `,
 });
 
-export const inkMaterial = new MeshBasicMaterial({ color: INK });
-export const glintMaterial = new MeshBasicMaterial({ color: PAPER });
+/**
+ * The eyes are holes, as they are in the logo. This writes clear pixels over
+ * whatever the canvas holds there, so the page shows through them.
+ */
+export const holeMaterial = new MeshBasicMaterial({
+  color: 0x000000,
+  opacity: 0,
+  transparent: true,
+  blending: NoBlending,
+});
