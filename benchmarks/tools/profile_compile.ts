@@ -292,7 +292,6 @@ const stdKinds: [string, string][] = [
   ["hash_map", "hash map"],
   ["array_hash_map", "hash map"],
   ["hash", "hash function"],
-  ["mem.zig", "mem"],
   ["sort", "sort"],
   ["array_list", "array list"],
   ["Io", "io"],

@@ -51,9 +51,7 @@ for path in sorted(GOOSE.rglob('*.goose')):
     G[key]=('enum',variants,namespace)
 (GOOSE.parent/'build').mkdir(parents=True,exist_ok=True)
 # The wire model: every type on the wire and its Goose type, in the order
-# the codecs are emitted. It was derived from the Zig compiler's declarations
-# until 15 November 2026, when Zig was removed; dependency-wire-model.json is
-# now the declaration, edited by hand.
+# the codecs are emitted. dependency-wire-model.json is edited by hand.
 MODEL=json.loads(Path(__file__).with_name('dependency-wire-model.json').read_text())
 DESCS={};ORDER=[];ROOTS=[]
 for entry in MODEL['descriptors']:

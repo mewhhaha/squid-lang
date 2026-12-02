@@ -82,9 +82,8 @@ for path in sorted(ROOT.rglob('*.goose')):
         continue
     ns = match[1]
     module = path.relative_to(ROOT).with_suffix('').as_posix().replace('/','.')
-    # The payload type each union variant had in the Zig compiler, recorded
-    # in json-union-model.json when it was removed. An enum that is not in
-    # the record keeps its payloads as field objects.
+    # The JSON payload shape for each union variant (bare vs object) recorded
+    # in json-union-model.json. Unlisted enums write payloads as field objects.
     native_unions = UNION_MODEL.get(path.relative_to(ROOT).with_suffix('').as_posix(), {})
     for declaration in re.finditer(r'(?<!root )\bstruct\s+(\w+)(?:<([^>{}]+)>)?\s*\{', text):
         name, generic = declaration.groups()

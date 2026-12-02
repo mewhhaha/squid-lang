@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Goose compiler itself; no Zig compiler/oracle is invoked.
+"""Build the Goose Squid compiler from source.
 
 --identity-only writes source metadata without starting a compiler. Every build
 regenerates its identity after writing the selected Goose runtime, then emits
@@ -120,7 +120,7 @@ def write_identity(record: dict) -> None:
     if record["configuration"]["artifact_replay"]:
         replay = "true"
     text = ("// Generated from actual Goose/host/build inputs by build.py.\n"
-            "// Regenerated before every build; no Zig oracle digest is reused.\n"
+            "// Regenerated before every build.\n"
             "namespace squid_source_identity;\n"
             f"let digest:u8[32]=[{values}];\n"
             f"let inference_budget:u64={record['configuration']['inference_budget']};\n"

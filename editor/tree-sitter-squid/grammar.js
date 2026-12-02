@@ -505,7 +505,7 @@ export default grammar({
         '"',
       ),
     // Native strings are single-line literals, including any `${...}` text.
-    // Keep the accepted escapes in sync with lexer.zig.
+    // Keep the accepted escapes in sync with compiler-goose/src/parse/lexer.goose.
     text_fragment: (_) => token.immediate(prec(1, /[^"\\\r\n]+/)),
     escape_sequence: (_) => token.immediate(/\\[ntr"\\]/),
 

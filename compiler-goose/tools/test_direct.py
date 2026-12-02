@@ -2,8 +2,8 @@
 """Check the direct backend's laws against the recorded bytes.
 
 Each law in compiler-goose/tests/direct is NAME.goose, which prints bytes as
-hex, beside NAME.expected. `writer.expected` preserves the exact bytes the Zig
-direct backend produced on 15 November 2026; `runtime.expected` was updated on
+hex, beside NAME.expected. `writer.expected` preserves the recorded direct
+backend bytes; `runtime.expected` was updated on
 23 November 2026 for Phase 3 of Concurrency vNext (history-independent logical
 stack/heap budgets, exact-cap active-only stack free lists, dedicated transport
 pool with Page-0 offset 640 `arena_oom_flag`, `live_flag` / `static_pool_flag`,

@@ -130,8 +130,8 @@ are never inherited. Neither source nor asset overlays write to disk.
 cannot be changed on `build`. `close` accepts no source or asset
 ranges. Range failures are terminal `InvalidSources`; too many ranges are
 terminal `SourceLimit`, as in the base protocol. Configuration objects follow
-the base protocol's explicit unknown/duplicate-field rejection and Zig parsing
-rules. Canonical hosts emit string enum names and JSON numbers. Zig also accepts
+the base protocol's explicit unknown/duplicate-field rejection and JSON parsing
+rules. Canonical hosts emit string enum names and JSON numbers. The server also accepts
 reader enum tags `0..5`, in the order json/catalog/text/tunables/wgsl/reference.
 
 ## Successful snapshot
@@ -318,52 +318,9 @@ Wasm and resources remain valid. Checkpoints capture the compiler's successful
 semantic candidate, not a permission to skip reacquiring external inputs in a
 new process; native asset configuration must be supplied again on reopen.
 
-## Qualification
+## Verification
 
-Zig 0.17.0: `deno task test:compiler` passes the full native suite and 743
-guest/client tests. The analyzer reports zero findings across 318 Zig files.
-Typechecking, formatting and the package publish dry run pass. The release
-compiler SHA-256 is
-`3829910fe42565c754d78f3437a873d218ef0f2c17206cb2263f8f8d3c5fd47b`.
-
-The raw-wire suite exercises real executed Wasm, every reader, non-UTF-8 binary
-references, combined request/reply ranges, deterministic resource deduplication,
-parse reuse, disk/overlay edits and deletion, compiler and asset rejection
-recovery, root additions/removals, symlink retargeting, collisions, old snapshot
-ownership, terminal malformed requests, and oversized reply publication. All 37
-independent wire cases pass; native reader/session laws sweep allocation
-failures, and client laws validate replies and own captured inputs/results.
-
-Read-only comparisons against the normative sibling parser matched generated
-WGSL source for all 33 private shaders and 73 public synthetic expressions.
-Private source/assets remain outside this repository; ignored bench storage
-contains reproduction and aggregate qualification evidence. These comparisons
-qualify the current private corpus, not every valid WGSL program.
-
-Three alternating host/native pairs using the same release compiler preserve
-Wasm, asset snapshots and dependency digests through fresh/no-op builds, source
-edits/reverts, text edits/reverts, malformed JSON and recovery. The frozen game
-discovers 34 modules from 294,841 input bytes and generates 14,296 source bytes.
-A text edit reparses one module and reuses 33; unchanged inputs and recovery
-reuse all 34. Both paths report the same counters. The frozen parser has no
-tunables input; public wire tests cover that reader separately.
-
-The frozen game Wasm remains 840,534 bytes, SHA-256
-`3158216b0b7cb072245d9aa149887a39bbadbc305430569ae3e033818e3edef0`. Its manifest
-has 34 dependencies and no content resources. Binary reference ownership, IDs
-and nonempty snapshots are qualified by public wire/client laws. Current game
-fixtures pass 472 cases across 54 regular modules, plus 12 split-hauling exports
-with 25 assertions. All 13 public examples and every fresh/retained phase of the
-four synthetic workloads preserve Wasm bytes against the preceding compiler.
-
-Historical qualification measurements (archived in Git history) separated child compiler CPU from
-the Deno host's CPU. Fresh medians were 1,540/1,470 ms child CPU and 410/10 ms
-host CPU (host/native imports). Source-edit child medians are 640/620 ms,
-text-edit 710/720 ms, and no-op 10/10 ms. Host parsing leaves the application
-process; retained semantic compilation costs remain similar. Samples overlap
-native test compilation and other local work. These three pairs do not establish
-a general compiler speedup or a quiet-machine latency target. Input acquisition
-still reads and hashes unchanged disk bytes.
+Run the independent wire/conformance suite with:
 
 ```sh
 deno test --allow-read --allow-write --allow-run \

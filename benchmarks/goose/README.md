@@ -52,7 +52,6 @@ Append `--goose-runner /absolute/path/to/goose-to-wasm/scripts/run_wasm.mjs`.
 
 ## Harness and bounded problem sizes
 
-Earlier November 3–4 Zig-compiler comparison records remain in Git history.
 The bounded cases below keep the kernels, production input sizes, fixed buffer
 capacities, and cumulative checksum state across warmup intact while scaling
 repetition counts:

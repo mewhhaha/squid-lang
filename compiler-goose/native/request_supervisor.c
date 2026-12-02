@@ -31,8 +31,8 @@ static int channel = -1, input = -1, reply = -1, worker = -1, role = -1;
 static int stage_sender = -1, stage_child;
 extern int32_t squid_worker_quiesce(void) __attribute__((weak));
 static uint64_t request_bound, reply_bound, active_token, input_length, reply_length;
-/* Zero leaves request computation unbounded, like the Zig oracle: the host
- * bounds a build by disposing of the process. Control steps stay bounded. */
+/* Zero leaves request computation unbounded: the host bounds a build by
+ * disposing of the process. Control steps stay bounded. */
 static uint32_t limit_ms;
 enum { STEP_MS = 120000 };
 static pid_t supervisor_pid;

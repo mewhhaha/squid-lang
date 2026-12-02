@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """Build every program of compiler-goose/tests/fixtures and compare with the record.
 
-tests/fixtures/expected.json holds, for each program, what the Zig compiler
-gave on 15 November 2026, the day it was removed: the exit code, the SHA-256
-and size of the Wasm, and the JSON records without clocks, memory counts and
-`symbol_bytes` (which counts the absolute path). The `differences` table holds
-reviewed work-counter changes beside their original values. Reusing unchanged
-types during substitution reduces `type_nodes` and, for two programs,
-`effect_rows`. The recorded diagnostics and Wasm are unchanged.
+tests/fixtures/expected.json holds the recorded baseline for each program:
+the exit code, the SHA-256 and size of the Wasm, and the JSON records without
+clocks, memory counts and `symbol_bytes` (which counts the absolute path).
 
 The record of `direct/boxed_records.sq` is this compiler's (16 November
 2026): an update that leaves a boxed record's words as they were keeps its
@@ -483,8 +479,9 @@ def main():
                 continue
             for change in expected["differences"].get(name, []):
                 record = want["records"][change["record"]]
-                assert record[change["counter"]] == change["zig"], (name, change)
-                record[change["counter"]] = change["goose"]
+                if "expected" in change:
+                    assert record[change["counter"]] == change["expected"], (name, change)
+                record[change["counter"]] = change["actual"]
             got = build(args.compiler.resolve(), name, scratch)
             if got != want:
                 failed += 1

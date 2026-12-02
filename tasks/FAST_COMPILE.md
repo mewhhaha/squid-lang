@@ -2118,5 +2118,5 @@ No run-time reason remains to keep the scoped backend for release builds;
    scoped backend, plan/evidence machinery and outlining.
 7. Port to Goose.
 
-Check each phase with `deno task check:dev`, `deno task lint:zig` and its own
+Check each phase with `deno task check` and its own
 executed tests; run `deno task test:compiler` on the final candidate.

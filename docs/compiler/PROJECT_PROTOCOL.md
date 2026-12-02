@@ -105,7 +105,7 @@ client: close     server: close, then exits 0
 - **JSON.** Requests explicitly reject unknown and duplicate fields (including
   nested objects) with `UnknownField` and `DuplicateField`. A value of the wrong
   type that the parser cannot coerce stops the process with its error.
-  Conforming hosts must send the JSON types in the tables. Zig 0.17 also accepts
+  Conforming hosts must send the JSON types in the tables. The server also accepts
   integral numeric forms such as `1.0` and numeric strings such as `"1"` or
   `"1e0"` for integer fields, subject to the same range checks. This includes
   `version`: `"1"` is accepted as value 1. Enum fields also accept numeric tags
@@ -130,8 +130,8 @@ The server sends it unprompted, before reading anything. It has no payload.
 | `maxFrameBytes`    | `67108864`                  |
 
 `compilerIdentity` is a build-time fingerprint of the compiler: its sources,
-target, optimization mode and whether LLVM built it (`build.zig`,
-`compiler_fingerprint.zig`), combined with a non-default `--inference-budget`.
+target, optimization mode, and build inputs (`compiler-goose/build.py`),
+combined with a non-default `--inference-budget`.
 Two processes with the same identity are the same compiler. A dependency bundle
 is only accepted under the identity that made it.
 
@@ -602,34 +602,10 @@ Run it against any compiler with
 `deno test --allow-read --allow-write --allow-run
 tests/guest/zig_project_protocol.test.ts -- /absolute/path/to/squidc`.
 
-## Source-only qualification, 11 October 2026
-
-This record qualifies implementation revision `4eabecb` only. That server still
-retained sessions and served checkpoints and a restart cache; the record does
-not qualify the fresh-build server this document describes.
-
-Implementation revision: `4eabecb`. Zig 0.17.0. The full compiler gate passes
-the native suite and 690 guest/client tests. Zero analyzer findings are required
-for the local milestone.
-
-[The independent wire host](../../tests/guest/zig_project_protocol.test.ts)
-imports neither the production client nor its frame codec. It covers version
+It imports neither the production client nor its frame codec, and covers version
 admission, canonical request/reply fields, malformed and oversized frames,
 ordering, epochs/revisions, source ranges, positioned Unicode diagnostics, owned
-hole/dispatch details, rejection recovery, checkpoints, cancellation and close.
-Client tests separately cover malformed peers, required stats objects and
-booleans, and disposal.
-
-Integer/enum parser allowances are deliberately documented and pinned: a
-conforming host emits canonical JSON types, while native admission retains Zig's
-existing numeric-string and enum-tag coercions. Unknown and duplicate members
-are explicitly rejected. Exhausting 2^53 revisions, native OOM and a naturally
-oversized successful Wasm reply are not exercised by the raw host; their limits
-and ownership rules remain specified.
-
-Protocol admission adds no compilation pass. Public examples, synthetic
-fresh/retained phases and frozen gdev preserved Wasm bytes in the historical
-qualification candidate (archived in Git history). These short measurements do
-not establish a protocol throughput improvement. The pinned executable for that
-qualification has SHA-256
-`b4daa696f19692489ac75bc46f9114cf86b7714777099280af2323f78c21c3ff`.
+hole/dispatch details, rejection recovery, cancellation, and close. Integer/enum
+parser allowances are pinned so conforming hosts emit canonical JSON types while
+native admission preserves numeric-string and enum-tag coercions. Unknown and
+duplicate fields are explicitly rejected.

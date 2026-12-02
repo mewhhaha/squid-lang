@@ -89,9 +89,8 @@ for name, generic, _ in selected:
             parameters += ',' + generic
         parameters += '>'
         out.append('fn hash' + parameters + '(sink:StructuralSink&,value:' + name + ') {hashFields(sink,value);}')
-# These native anonymous/implicit enum tags occupy one byte. Their ordinal
-# order is pinned by compiler/src/reuse/principal_interface.zig and
-# compiler/src/backend/opaque_storage.zig, respectively.
+# These implicit enum tags occupy one byte; their ordinal order is pinned by
+# src/reuse/principal_interface.goose and src/backend/opaque_storage.goose.
 for name, variants in {
     'squid_reuse_principal_interface::Kind': ['global','local','parameter','external'],
     'squid_reuse_principal_interface::ContractMemberKind': ['defined_type','abstract_type','value'],

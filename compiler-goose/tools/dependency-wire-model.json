@@ -1,5 +1,5 @@
 {
-  "note": "The wire format of dependency bundles: every type on the wire, in the order the codecs are emitted. Recorded from the Zig compiler's declarations on 15 November 2026, when it was removed; it is now edited by hand. tools/write_dependency_codecs.py reads it.",
+  "note": "The wire format of dependency bundles: every type on the wire, in the order the codecs are emitted. Edited by hand and read by tools/write_dependency_codecs.py.",
   "roots": [
     "reuse.dependency_format.Key",
     "reuse.frozen_dependency.FrozenDependency",

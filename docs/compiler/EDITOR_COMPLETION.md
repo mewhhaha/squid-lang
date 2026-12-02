@@ -341,7 +341,7 @@ settings. Restart Helix afterward to load the new parser.
 command = "deno"
 args = ["run", "--allow-read", "--allow-run",
         "/projects/squid-lang/host/lsp.ts", "--compiler",
-        "/projects/squid-lang/compiler/zig-out/bin/squidc", "--prelude",
+        "/projects/squid-lang/compiler-goose/build/squidc-goose", "--prelude",
         "/projects/squid-lang/std/prelude.sq", "--std-root", "/projects/squid-lang/std"]
 
 [[language]]
@@ -531,95 +531,5 @@ parent replacements, aborts at 250 ms from request receipt and reaps on
 teardown. Framing is independent of the native transport, bounded before
 allocation. Installer updates preserve adjacent unmanaged language configuration
 and the existing grammar/highlight/rainbow assets; they add no formatter.
-
-## Implementation measurements, 11 October 2026
-
-The measured release compiler is SHA-256
-`f3d02fee0e8886881e0dffaaebb23fa3c93b77847e68708a1d9b155b478e6c15`; Zig 0.17.0,
-Deno 2.9.7, restart caches disabled. Both ordinary comparisons and query
-measurements are pinned to CPU 6. Load averages were approximately 3.8; other
-compiler jobs remained active on other CPUs. Raw samples, source/compiler pins
-and measurement harnesses are ignored under
-`build/bench/editor-completion/measurement`.
-
-For each public query, 13 fresh native processes, 31 repeated queries and seven
-queries following a successful build use the standard prelude. The first-query
-measurement covers the request/reply, excluding spawn/open; repeated queries do
-not imply semantic cache reuse. After every sequence, rebuilding the original
-valid overlay preserves its exact Wasm.
-
-| Query            | First median / p95 ms | Repeated median / p95 ms |
-| ---------------- | --------------------- | ------------------------ |
-| Value prefix     | 3.411 / 3.637         | 2.977 / 3.289            |
-| Member           | 3.365 / 3.476         | 2.977 / 3.169            |
-| Imported alias   | 3.847 / 4.278         | 3.352 / 3.555            |
-| Generic evidence | 3.504 / 3.939         | 3.055 / 3.401            |
-| Shadowed hole    | 3.894 / 3.964         | 3.411 / 3.846            |
-| 4,200 names      | 33.682 / 50.725       | 32.819 / 36.536          |
-
-A separate ReleaseFast probe copies the frozen compiler inputs and adds only two
-counter reads, retaining query behavior and budgets. Twenty samples after one
-warmup measure 2.879–3.228 ms process CPU for value/member/import/generic
-queries, 3.109 ms for the hole and 31.666 ms for the large scope. Small queries
-consume 2,880–2,892 inference transitions; the large scope consumes 19,679 and
-exhausts the shared one-million-unit fitting budget. It returns 128
-deterministic items, unknown for unproved fits, and truncated=true. Requested
-allocation is 2.47–2.75 MB for small queries and 16.82 MB for the large scope;
-peaks are 0.83–0.90 MB and 6.23 MB. Every sample tears down to zero live
-requested bytes. Query cost is extra work; there is no retained semantic-query
-cache.
-
-Seven alternating release pairs against the qualified 028/036 compiler
-`8a7dd393ab4768eebcdf8859135345fd44700dae5c2ebb4391577d75006aa8bc` preserve
-Wasm, diagnostics and old work counters on all 13 public examples. Requested
-allocation increases 352 bytes per two-module project and 528 per three-module
-project from optional editor capture fields; all teardown counts are zero. CPU
-ratios range 0.924–0.985 on this host; no general speedup is claimed. Four
-synthetic workloads preserve exact fresh/retained Wasm through population, edit,
-revert, rejection and no-op phases. Retained CPU is mostly below the 10 ms
-process-accounting resolution. Earlier comparisons using a pre-compaction
-baseline or enabled restart caches are retained as exploratory runs and excluded
-from these conclusions.
-
-## Actual editor and gate evidence
-
-Helix 25.07.1 (3dae6a17), Deno 2.9.7 and Tree-sitter 0.27.1 were exercised with
-an isolated XDG configuration. Grammar generation/corpus/example parsing,
-installer idempotence/neighbor preservation and hx --health squid pass. The real
-PTY session left text unsaved, requested Ctrl-x, accepted an item and saved each
-public fixture. Value, member, imported alias, shadowed hole and Unicode/CRLF
-edits affect only the reported token. The held-peer race ends as valzz; the old
-reply is canceled and never inserts text. Logs and owned traces are retained in
-`build/bench/editor-completion/helix/acceptance.json`; the five ordinary
-sessions use the measured release pin, while the race deliberately uses a held
-test peer.
-
-The frozen full gate passes native laws and 788 guest/client laws, including all
-eight unchanged allocation budgets; analyzer findings are zero across 328 Zig
-files. Focused native/OOM, generic fitting, protocol echo/defaults,
-queue/disposal, active/queued cancellation, deadline, disk-watch invalidation
-and actual stdio malformed/oversized-frame recovery laws pass. The later
-filename admission bound passes focused client/raw-wire validation and the joint
-compiler gate below.
-
-## Main integration qualification (11 October 2026)
-
-Implementation `2226d50` jointly includes tasks 043 and 050 over qualified 031.
-Zig 0.17.0, Deno 2.9.7: `deno task test:compiler` passes the full native suite
-and 807 guest/client laws (6m21s guest phase), with all eight allocation budgets
-unchanged. `deno task lint:zig` with the pinned local analyzer checks 336 Zig
-files with zero findings. The staged tree remained
-`fccba545f83a668fc3c75bcfbd916c3fbebe20fe` through this gate. Release SHA-256:
-`272f028932b0cc563049fe7e5f6f51139304f0ae4cf7213351fd55f5f5f7a127`;
-compiler-identity file SHA-256:
-`15cc1fda4ca4969090b5876a2f181813e4b9ff889bc288851984d6bfe3371a96`. Ignored gate
-logs and input patches are retained in `build/bench/joint-043-050/`.
-
-The final main release repeats the six-fixture raw-wire run on CPU 6 with cache
-loading disabled: 13 first, 31 repeated and seven post-build queries per
-fixture, plus warmups. Ordinary repeated medians are 2.967–3.445 ms. The
-4,200-name fixture is 33.672 ms repeated median, 33.922 ms p95; first-query p95
-is 51.078 ms. Every query preserves the successful revision and following Wasm.
-This rerun includes the filename bound and integrated 031/043 source; the
-detailed allocation/CPU probe and actual Helix traces above retain their
-explicitly recorded earlier pin.
+See [CONTINUE.md](../../CONTINUE.md) for current compiler gate and editor
+verification status.

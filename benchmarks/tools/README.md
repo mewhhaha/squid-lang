@@ -1,52 +1,41 @@
 # Compiler experiments
 
-For the owned backend, start with the bounded scalar call graph:
+Start with the bounded scalar call graph:
 
 ```sh
-deno run --no-config --no-lock -A benchmarks/tools/scoped_calls.ts --squidc compiler/zig-out-dev/bin/squidc --sizes 1,4,8 --depth 12
+deno run --no-config --no-lock -A benchmarks/tools/scoped_calls.ts --squidc compiler-goose/build/squidc-goose-dev --sizes 1,4,8 --depth 12
 ```
 
 Each fresh session has a five-second build deadline, executes its Wasm against
 an independent recurrence, and reports source/compiler hashes, build latency,
 bytes and work counters. Add `--profile` for attribution; keep instrumented
 samples separate from throughput measurements. `--timeout-ms` caps at 30,000.
-Timeouts are incomplete and kill the active compiler. The
-[first paired record](../evidence/measurements/scoped-call-sharing-2026-10-31.json)
-is a Safe/noLLVM synthetic result; whole-Gdev subsecond compilation remains
-open.
+Timeouts are incomplete and kill the active compiler.
 
 For nested generic field access on anonymous records:
 
 ```sh
-deno run --no-config --no-lock -A benchmarks/tools/scoped_calls.ts --squidc compiler/zig-out-native-dev/bin/squidc --fields 64 --sizes 4 --depth 5
+deno run --no-config --no-lock -A benchmarks/tools/scoped_calls.ts --squidc compiler-goose/build/squidc-goose-dev --fields 64 --sizes 4 --depth 5
 ```
 
 `--fields` selects the record workload; `--sizes` then counts repeated calls.
 Each stage calls its predecessor twice. Runtime checks independently sum the
-fields and apply the stage/repetition counts. The
-[concrete-field record](../evidence/measurements/concrete-fields-2026-10-31.json)
-includes five alternating pairs and an unchanged scalar control. A 64-field
-depth-six probe reaches the existing source-validation budget; it is a rejected
-workload, not a timing result. Do not raise compiler limits for the benchmark.
+fields and apply the stage/repetition counts. A 64-field depth-six probe reaches
+the existing source-validation budget; it is a rejected workload, not a timing
+result. Do not raise compiler limits for the benchmark.
 
 Add `--nominal --fields 3 --depth 6 --sizes 1,4,8` to compare generic field
 access through a named data constructor. The independent field recurrence is
-unchanged. The
-[nominal record](../evidence/measurements/nominal-call-sharing-2026-11-01.json)
-includes five alternating pairs per size. Depth-eight/eight-call probes still
-hit source-proof validation on that candidate. The later
-[proof/type-sharing record](../evidence/measurements/proof-and-type-sharing-2026-11-01.json)
-preserves that rejection and the completed proof-instance fix. Run its six-cell
-acceptance matrix with unchanged limits:
+unchanged. Run the six-cell acceptance matrix with unchanged limits:
 
 ```sh
-deno run --no-config --no-lock -A benchmarks/tools/source_proof.ts --squidc compiler/zig-out-native-dev/bin/squidc
+deno run --no-config --no-lock -A benchmarks/tools/source_proof.ts --squidc compiler-goose/build/squidc-goose-dev
 ```
 
 For frontend type-graph copying, use unused generic pair helpers:
 
 ```sh
-deno run --no-config --no-lock -A benchmarks/tools/open_type_dag.ts --squidc compiler/zig-out-native-dev/bin/squidc --depths 8,12,16,20
+deno run --no-config --no-lock -A benchmarks/tools/open_type_dag.ts --squidc compiler-goose/build/squidc-goose-dev --depths 8,12,16,20
 ```
 
 This instrumented development-tier probe reports phase clocks, type-node counts,
@@ -57,21 +46,18 @@ deadline. Keep these profiled samples separate from unprofiled throughput.
 For nested storage readers and Unit writers:
 
 ```sh
-deno run --no-config --no-lock -A benchmarks/tools/storage_calls.ts --squidc compiler/zig-out-native-dev/bin/squidc --sizes 1,4,8 --depth 10
+deno run --no-config --no-lock -A benchmarks/tools/storage_calls.ts --squidc compiler-goose/build/squidc-goose-dev --sizes 1,4,8 --depth 10
 ```
 
 Both graphs call their predecessor twice per level. Each build executes seven
 inputs, including wraparound and repeated invocations, against independent
 results. Reports include Wasm bytes/functions, emission and admission counters,
-source/compiler hashes and a five-second deadline. The
-[descriptor-call record](../evidence/measurements/storage-call-graph-2026-11-01.json)
-contains five alternating pairs at four calls. The real-game 1 MB expectation
-and subsecond compilation target remain open.
+source/compiler hashes and a five-second deadline.
 
 Run measurements on an otherwise idle host, using a preserved release binary for
 each variant. Keep the frozen workload manifest, output hashes, commands and raw
-samples with the report. Safe/noLLVM builds qualify development behavior; they
-do not predict release performance.
+samples with the report. Development builds qualify debug behavior; they do not
+predict release performance.
 
 ## Paired builds and semantic workers
 
@@ -173,56 +159,17 @@ five-second deadline. It emits and executes only a tiny identity entry. Compare
 alternating compiler runs using `phaseProfile.checking`; the emitted size does
 not measure the renderer or whole game.
 
-`deno run -A benchmarks/tools/engine_stages.ts --world --sample --repetitions 1
---timeout-ms 10000 --compiler PATH --output DIRECTORY`
-samples one actual World producer build with the existing GDB sampler. It
-records source/compiler pins, thread CPU deltas and bounded build/handshake
-evidence. Run `python3 benchmarks/tools/summarize_stacks.py DIRECTORY` for caller
-attribution. Inclusive categories overlap, and work ending at waiting-thread
-endpoints can remain unattributed. Sampled build time is diagnostic, not a
-latency benchmark.
-
-Add `--sample-focus validation` to begin at the completed producer closure's
-validation boundary, excluding the empty seed checked during opening. The report
-includes separate validation buckets and checking caller costs.
-
 `deno run -A benchmarks/tools/gdev_emission.ts --compiler PATH` samples actual Gdev
 main after `owned.emit` begins, with a 30-second cap. Incomplete runs preserve
 stacks, progress and source/compiler pins. The stack summary uses the separate
 emission sampling CPU window; frontend CPU remains in the whole-build field.
 This measures attribution, not completed-game latency or output size.
 
-For worker scaling, run
-`engine_stages.ts --world --worker-sweep --no-profile
---repetitions 1 --timeout-ms 10000 --compiler PATH --output DIRECTORY`
-first. Repeat completed counts with `--worker-counts 2,4,8 --repetitions 3`;
-each repetition rotates their order. Deadline samples remain incomplete and the
-runner continues other worker counts, then exits unsuccessfully. Total build
-request time, session-opening time and process CPU are separate fields. Add
-`--retained` for an executed entry-body edit and byte-identical revert, each
-capped at five seconds. These are complete World-producer checks with tiny
-identity emission, not whole-game compilation or gameplay hot reload.
-
-For matched compiler pairs, omit `--worker-sweep` and choose
-`--frontend-workers 4 --baseline BASELINE --compiler CANDIDATE`. Keep
-`--no-profile` for latency; omit it in a separate diagnostic run for
-`phaseProfile.checking.parallel_*` and `sessionHeap.diagnostic` counters. Worker
-CPU includes allocator spinning; heap waits sum worker wall intervals. Profiling
-changes scheduling and must not replace the unprofiled control.
-
 `deno run -A benchmarks/tools/aggregate_readers.ts --compiler PATH` measures actual
 Ink `transform.matrix` reader DAGs and `render.Settings` field updates. Every
 build has a five-second deadline and executes independent numeric witnesses.
 Compare alternating compilers; keep unchanged controls and output-size
 regressions alongside wins.
-
-`zig build demand-inventory -Doptimize=safe -Dllvm=false --prefix
-zig-out-native-dev`
-in `compiler/` installs `squid-demand-inventory`. Run that binary from the
-repository root, optionally with `--tiny-entry`, to inventory conservative AST
-declaration demand on real Gdev with its generated native assets. It stops
-before semantic checking. Counts and body-source bytes do not predict checker
-time or establish that unchecked interfaces can be published.
 
 ## Idiomatic Squid/Rust programs
 

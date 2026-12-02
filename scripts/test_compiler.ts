@@ -32,7 +32,7 @@ export const harnessFiles = [
   "tests/tooling/compiler_gate_state.test.ts",
   "tests/tooling/build_compiler.test.ts",
 ];
-/** The compiler's recorded references: what the Zig compiler produced. */
+/** The compiler's recorded reference suites. */
 export const referenceChecks = [
   ["reference-direct", "compiler-goose/tools/test_direct.py"],
   ["reference-uniqueness", "compiler-goose/tools/test_uniqueness.py"],

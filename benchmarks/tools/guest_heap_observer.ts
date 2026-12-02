@@ -12,7 +12,7 @@ function leb(value: number): number[] {
 
 // Add telemetry exports only. Function bodies, data and ownership metadata
 // retain their original bytes. The four-global pattern is Arena's declared
-// heap/base/static_end/allocated prefix in src/backend/wasm.zig.
+// heap/base/static_end/allocated prefix in compiler-goose/src/direct/runtime.goose.
 function telemetry(bytes: Uint8Array<ArrayBuffer>) {
   let cursor = 8, arena: number | undefined, memories = 0;
   const read = () => {
