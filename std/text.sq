@@ -138,6 +138,26 @@ func append_u32 (value: U32) -> (out: own Builder) : Builder =>
 func from_u32 (value: U32) : Text =>
   return finish (append_u32 value (Array.with_capacity 10))
 
+private func append_u64 (value: U64) -> (out: own Builder): Builder =>
+  if value <= 0xffff_ffff:
+    return append_u32 (U64.to_u32 value) out
+  let divisor: U64 = 1
+  for ever:
+    // Multiplication is safe only while the next divisor fits in the value.
+    if value / divisor < 10:
+      break
+    divisor := self * 10
+  for ever:
+    out := push (48 + U64.to_u32 ((value / divisor) % 10)) self
+    if divisor == 1:
+      return out
+    divisor := self / 10
+
+private func append_i64 (value: I64) -> (out: own Builder): Builder =>
+  if value < 0:
+    return append_u64 (0u64 - I64.to_u64 value) (push 45 out)
+  return append_u64 (I64.to_u64 value) out
+
 // Fixed decimal places (0..6), rounded half away from zero. Return Nothing
 // for NaN, infinities, excessive precision, or a scaled value outside U32.
 func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
@@ -169,7 +189,18 @@ func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
 
 // Libraries and applications can provide their own Format implementations.
 type Format a is trait = { format: a -> Text }
+const Unit.Format: Format Unit = { format: func _ => "()" }
+const U8.Format: Format U8 = { format: func value => from_u32 (U8.to_u32 value) }
 const U32.Format: Format U32 = { format: func value => from_u32 value }
+const I32.Format: Format I32 = {
+  format: func value => finish (append_i64 (I32.to_i64 value) (Array.with_capacity 11)),
+}
+const U64.Format: Format U64 = {
+  format: func value => finish (append_u64 value (Array.with_capacity 20)),
+}
+const I64.Format: Format I64 = {
+  format: func value => finish (append_i64 value (Array.with_capacity 20)),
+}
 const Bool.Format: Format Bool = {
   format: func value => if value then "true" else "false",
 }
@@ -270,6 +301,37 @@ func from_f32 (value: F32): Text =>
   return hex_bits bits
 
 const F32.Format: Format F32 = { format: func value => from_f32 value }
+
+// Hexadecimal significands preserve all 52 fraction bits without decimal rounding.
+private func from_f64 (value: F64): Text =>
+  if not (F64.eq value value):
+    return "NaN"
+  let bits = F64.to_bits value
+  let negative = (bits >> 63) != 0
+  if not (F64.is_finite value):
+    return if negative then "-inf" else "inf"
+  if F64.eq value 0.0:
+    return if negative then "-0.0" else "0.0"
+  let exponent_bits = (bits >> 52) & 0x7ff
+  let exponent = U64.to_i64 (if exponent_bits == 0 then 1 else exponent_bits) - 1023
+  let prefix = if exponent_bits == 0 then "0x0." else "0x1."
+  let out = builder ()
+  if negative:
+    out := push 45 self
+  out := append prefix self
+  let digits: Text = "0123456789abcdef"
+  let fraction = bits & 0x000f_ffff_ffff_ffff
+  for index in 0..13:
+    out := push digits[U64.to_u32 (fraction >> 48)] self
+    fraction := (self << 4) & 0x000f_ffff_ffff_ffff
+    if fraction == 0:
+      break
+  out := push 112 self
+  if exponent >= 0:
+    out := push 43 self
+  return finish (append_i64 exponent out)
+
+const F64.Format: Format F64 = { format: func value => from_f64 value }
 
 private func format_maybe (candidate: Maybe a): Text where { Format a } =>
   case candidate of

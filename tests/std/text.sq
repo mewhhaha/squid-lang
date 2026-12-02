@@ -51,6 +51,21 @@ private func number_checks (): Unit ! { test.Test } =>
 io test_numbers (): test.Report => test.run number_checks
 
 private func format_checks (): Unit ! { test.Test } =>
+  use test.eq_text "Unit" "()" (text.format ())
+  use test.eq_text "maximum U8" "255" (text.format 255u8)
+  use test.eq_text "minimum I32" "-2147483648" (text.format (U32.to_i32 0x8000_0000))
+  use test.eq_text "U64 zero" "0" (text.format 0u64)
+  use test.eq_text "first U64 above U32" "4294967296" (text.format 4294967296u64)
+  use test.eq_text "maximum U64" "18446744073709551615" (text.format 0xffff_ffff_ffff_ffffu64)
+  use test.eq_text "minimum I64" "-9223372036854775808" (text.format (U64.to_i64 0x8000_0000_0000_0000))
+  use test.eq_text "maximum I64" "9223372036854775807" (text.format 9223372036854775807i64)
+  use test.eq_text "F64 fraction" "-0x1.8p+0" (text.format (-1.5f64))
+  use test.eq_text "F64 adjacent to one" "0x1.0000000000001p+0" (text.format (F64.from_bits 0x3ff0_0000_0000_0001))
+  use test.eq_text "smallest positive F64" "0x0.0000000000001p-1022" (text.format (F64.from_bits 1))
+  use test.eq_text "maximum finite F64" "0x1.fffffffffffffp+1023" (text.format (F64.from_bits 0x7fef_ffff_ffff_ffff))
+  use test.eq_text "F64 negative zero" "-0.0" (text.format (F64.from_bits 0x8000_0000_0000_0000))
+  use test.eq_text "F64 infinity" "-inf" (text.format (F64.from_bits 0xfff0_0000_0000_0000))
+  use test.eq_text "F64 NaN" "NaN" (text.format (F64.from_bits 0x7ff8_0000_0000_0000))
   use test.eq_text "escaped scalars" "\"世界🙂\\\\\\\"\\n\\r\\t\"" (text.quote "世界🙂\\\"\n\r\t")
   use test.eq_text "quoted empty" "\"\"" (text.quote "")
   use test.eq_text "nominal field order" "{ z: 7, value: 1.5, active: true }"
