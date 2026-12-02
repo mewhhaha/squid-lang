@@ -335,7 +335,7 @@ private func from_f64 (value: F64): Text =>
   let digits: Text = "0123456789abcdef"
   let fraction = bits & 0x000f_ffff_ffff_ffff
   for index in 0..13:
-    out := push digits[U64.to_u32 (fraction >> 48)] self
+    out := push digits[U64.to_u32 ((fraction >> 48) & 15)] self
     fraction := (self << 4) & 0x000f_ffff_ffff_ffff
     if fraction == 0:
       break

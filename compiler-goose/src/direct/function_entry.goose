@@ -81,7 +81,18 @@ fn fromPacket(g: Generator&, f: Fn&, ty: Ty, packet: u32, zero_copy: bool = fals
     let elem_tag = tagOf(g, elem_ty);
     let is_bool_arr = elem_tag == squid_direct_types::Tag.boolean;
     let elem_step = packetElemStep(elem_tag);
-    let length = emitPacketLength(g, f, packet, elem_step);
+    let single_shot = squid_direct_writer::singleShotEnabled();
+    var length: u32 = 0;
+    if zero_copy && single_shot {
+        length = local32(g, f);
+        lget(g, packet);
+        op(g, OP_i32_load);
+        uleb(g, 2);
+        uleb(g, 0);
+        lset(g, length);
+    } else {
+        length = emitPacketLength(g, f, packet, elem_step);
+    }
     let array_ty, error = g.types.intern(squid_direct_types::Tag.array, [elem_ty]);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     if is_bool_arr {
@@ -121,12 +132,14 @@ fn fromPacket(g: Generator&, f: Fn&, ty: Ty, packet: u32, zero_copy: bool = fals
         op(g, OP_i32_add);
         lset(g, base);
         let bytes = emitScaledBytes(g, f, length, elem_step);
-        lget(g, bytes);
-        gget(g, rt.transport_top);
-        lget(g, base);
-        op(g, OP_i32_sub);
-        op(g, OP_i32_gt_u);
-        trap(g, f);
+        if !single_shot {
+            lget(g, bytes);
+            gget(g, rt.transport_top);
+            lget(g, base);
+            op(g, OP_i32_sub);
+            op(g, OP_i32_gt_u);
+            trap(g, f);
+        }
         lget(g, base);
         lget(g, length);
         lget(g, bytes);
@@ -202,11 +215,14 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = fal
     let elem_step = packetElemStep(elem_tag);
     let length, error = lengthOf(g, f, value, id);
     if error != squid_direct_types::Error.none { return 0, error; }
-    let max_elems = (rt.layout.transport_end - rt.layout.transport_base - 4) / elem_step;
-    lget(g, length);
-    i32Const(g, max_elems);
-    op(g, OP_i32_gt_u);
-    trap(g, f);
+    let single_shot = squid_direct_writer::singleShotEnabled();
+    if !single_shot {
+        let max_elems = (rt.layout.transport_end - rt.layout.transport_base - 4) / elem_step;
+        lget(g, length);
+        i32Const(g, max_elems);
+        op(g, OP_i32_gt_u);
+        trap(g, f);
+    }
     let bytes = emitScaledBytes(g, f, length, elem_step);
     let total = local32(g, f);
     lget(g, bytes);
@@ -221,6 +237,24 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = fal
     }
     lset(g, total);
     let packet = local32(g, f);
+    if single_shot {
+        lget(g, total);
+        callf(g, rt.alloc_raw);
+        lset(g, packet);
+        let non_empty = open(g, f, OP_block);
+        lget(g, length);
+        op(g, OP_i32_eqz);
+        opIndex(g, OP_br_if, 0);
+        let base = baseOf(g, f, value);
+        emitCopyArrayToPacket(g, f, packet, base, length, bytes, is_bool_arr);
+        close(g, f);
+        lget(g, packet);
+        lget(g, length);
+        op(g, OP_i32_store);
+        uleb(g, 2);
+        uleb(g, 0);
+        return packet, squid_direct_types::Error.none;
+    }
     let has_fast_block = try_response || (reuse_packet != 0xffffffff && !is_bool_arr);
     var done: u32 = 0;
     if has_fast_block {
@@ -3423,7 +3457,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
-    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 {
+    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !(squid_direct_writer::singleShotEnabled() && body.exported) {
         let res_ty = g.s.instances[id].result;
         if spec.drop_param != 0xff && spec.drop_ret_pos == -1 {
             // Worker returns void (the sole array owner lives in the wrapper's frame).
@@ -3691,9 +3725,11 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if error != squid_direct_types::Error.none { return error; }
         captures = loaded;
     }
+    var is_exported_body = false;
     if key.kind == squid_direct_emit::InstanceKind.named {
         let body .= m.body(key.id);
         if !body { return g.fail(m, 0, "instance without a body"); }
+        is_exported_body = body.exported;
         let body_parameters = m.bodyParameters(body);
         let own_mask = m.binding(body.binding).capability_parameters.own;
         for parameter, at in body_parameters {
@@ -3923,7 +3959,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
-    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 {
+    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !(squid_direct_writer::singleShotEnabled() && is_exported_body) {
         let res_ty = g.s.instances[id].result;
         let holds, error = g.holdsMemory(res_ty);
         if error != squid_direct_types::Error.none { return error; }
@@ -4174,16 +4210,19 @@ fn hostPairAbi(g: const Generator&, ty: Ty) -> Abi, Abi, bool {
 }
 fn ensureHostRoExport(g: Generator&) {
     g.module.has_host_ro = true;
-    if !g.s.exported_host_ro {
+    if !squid_direct_writer::singleShotEnabled() && !g.s.exported_host_ro {
         g.s.exported_host_ro = true;
         g.module.exportItem("squid:host_ro", squid_direct_writer::EXPORT_memory, 1);
     }
 }
-fn makeHostRoViewVal(g: Generator&, f: Fn&, view_ty: Ty, len_loc: u32) -> Val {
+fn makeHostRoViewVal(g: Generator&, f: Fn&, view_ty: Ty, len_loc: u32, start_param: u32 = 0xffffffff) -> Val {
     let slot_loc = constLocal(g, f, host_ro_view_slot);
     let gen_loc = constLocal(g, f, 1);
-    let start_loc = constLocal(g, f, 0);
-    recordConstU32(f, start_loc, 0);
+    var start_loc: u32 = start_param;
+    if start_param == 0xffffffff {
+        start_loc = constLocal(g, f, 0);
+        recordConstU32(f, start_loc, 0);
+    }
     recordViewMem(f, slot_loc, 1);
     let start = g.s.words.len as u32;
     g.s.words.push(slot_loc);
@@ -4468,20 +4507,33 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         }
         return g.failClose();
     }
+    let single_shot = squid_direct_writer::singleShotEnabled();
+    let single_shot_view = single_shot && !has_callback && !has_host_pair && isView(parameter_abi);
     var machine = abiMachine(parameter_abi);
     if has_callback { machine = VT_externref; }
     else if has_host_pair { machine = VT_i64; }
-    let signature = g.module.signature([machine], [abiMachine(result_abi)]);
+    var signature: u32 = 0;
+    if single_shot_view {
+        signature = g.module.signature([VT_i32, VT_i32], [abiMachine(result_abi)]);
+    } else {
+        signature = g.module.signature([machine], [abiMachine(result_abi)]);
+    }
     let function = g.module.addFunction(signature);
     var f = newFn(g, m.unit, 0);
-    let entry_parameter = local(g, f, machine);
-    f.parameter_words = 1;
+    if single_shot_view {
+        let _start_param = local(g, f, VT_i32);
+        let _len_param = local(g, f, VT_i32);
+        f.parameter_words = 2;
+    } else {
+        let entry_parameter = local(g, f, machine);
+        f.parameter_words = 1;
+    }
     // The host requires the storage exports when packets or view callbacks cross.
     let packets = isArray(parameter_abi) || isArray(result_abi) ||
         (has_host_pair && isArray(pair_meta)) ||
         (has_callback && (isArray(first) || isArray(second) || isView(first)));
-    resetEntry(g, f);
-    let try_response = g.s.rt.response_unit == m.unit && responseAllocationSite(m, body) != 0;
+    if !single_shot { resetEntry(g, f); }
+    let try_response = !single_shot && g.s.rt.response_unit == m.unit && responseAllocationSite(m, body) != 0;
     if try_response {
         i32Const(g, 0);
         gset(g, g.s.rt.response_packet);
@@ -4538,7 +4590,11 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         if perr != squid_direct_types::Error.none { return perr; }
         argument = product;
     } else if isView(parameter_abi) {
-        argument = makeHostRoViewVal(g, f, parameter, 0);
+        if single_shot_view {
+            argument = makeHostRoViewVal(g, f, parameter, 1, 0);
+        } else {
+            argument = makeHostRoViewVal(g, f, parameter, 0);
+        }
     } else if isArray(parameter_abi) {
         let made, error = fromPacket(g, f, parameter, 0, true);
         if error != squid_direct_types::Error.none { return error; }
@@ -4580,21 +4636,23 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         if try_response { stack_packet = local32(g, f); }
         let packet, error = toPacket(g, f, result, body.root, try_response, stack_packet, reuse_packet_loc);
         if error != squid_direct_types::Error.none { return error; }
-        if try_response {
-            discardResponse(g, f);
-            releaseEntry(g, false);
-            lget(g, stack_packet);
-            op(g, OP_i32_eqz);
-            let rewind = open(g, f, OP_if_);
-            i32Const(g, 0);
-            callf(g, g.s.rt.rewind_stack);
-            close(g, f);
-        } else {
-            releaseEntry(g);
+        if !single_shot {
+            if try_response {
+                discardResponse(g, f);
+                releaseEntry(g, false);
+                lget(g, stack_packet);
+                op(g, OP_i32_eqz);
+                let rewind = open(g, f, OP_if_);
+                i32Const(g, 0);
+                callf(g, g.s.rt.rewind_stack);
+                close(g, f);
+            } else {
+                releaseEntry(g);
+            }
         }
         lget(g, packet);
     } else {
-        releaseEntry(g);
+        if !single_shot { releaseEntry(g); }
         if result_ty == squid_direct_types::unit { i32Const(g, 0); } else { push(g, result); }
     }
     op(g, OP_end);
@@ -4619,7 +4677,7 @@ fn exportEntry(g: Generator&, m: const Module&, body: const squid_check_core::Bo
         abi.push(abiCode(pair_view));
     } else { abi.push(abiCode(parameter_abi)); }
     abi.push(abiCode(result_abi));
-    if packets && !g.s.exported_storage {
+    if packets && !g.s.exported_storage && !squid_direct_writer::singleShotEnabled() {
         let allocate_function = g.runtime_().allocate;
         let reset = g.runtime_().reset;
         g.s.exported_storage = true;

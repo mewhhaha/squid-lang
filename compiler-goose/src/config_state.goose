@@ -15,12 +15,13 @@ fn refreshIdentity() {
  let relaxed=squid_direct_writer::relaxedSimdEnabled();
  let tails=squid_direct_writer::tailCallsEnabled();
  let mem64=squid_direct_writer::memory64Enabled();
+ let single_shot=squid_direct_writer::singleShotEnabled();
  let test_mode=squid_direct_writer::testModeEnabled();
  let sb=squid_direct_writer::stackBudget();
  let hb=squid_direct_writer::heapBudget();
  let tb=squid_direct_writer::transportBudget();
  let default_budgets=sb==squid_direct_writer::default_stack_bytes && hb==squid_direct_writer::default_heap_bytes && tb==squid_direct_writer::default_transport_bytes;
- if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !test_mode && default_budgets {
+ if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && default_budgets {
   configured_identity=squid_source_identity::digest;
   return;
  }
@@ -41,6 +42,7 @@ fn refreshIdentity() {
   hash.update(flags);
  }
  if test_mode {hash.update("test-mode");}
+ if single_shot {hash.update("single-shot");}
  if !default_budgets {
   hash.update("memory-budgets");
   var bbuf:u8[12]=[0;12];
@@ -66,6 +68,10 @@ fn configureMemory64(enabled:bool) {
 }
 fn configureTestMode(enabled:bool) {
  squid_direct_writer::setTestMode(enabled);
+ refreshIdentity();
+}
+fn configureSingleShot(enabled:bool) {
+ squid_direct_writer::setSingleShot(enabled);
  refreshIdentity();
 }
 fn configureMemoryBudgets(stack_mb:u32,heap_mb:u32,transport_mb:u32) {

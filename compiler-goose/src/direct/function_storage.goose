@@ -2005,6 +2005,41 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
     return dst, squid_direct_types::Error.none;
 }
 
+fn matchArrayFillCall(g: const Generator&, m: const Module&, init_id: u32) -> u32, u32, bool {
+    let init_n = m.node(init_id);
+    if init_n.tag == squid_check_core::Tag.array_op && m.arrayOperation(init_id) == squid_backend_collection_ops::Op.fill {
+        let ch = m.children(init_id);
+        if ch.len == 2 { return ch[0], ch[1], true; }
+        return 0, 0, false;
+    }
+    if init_n.tag != squid_check_core::Tag.call { return 0, 0, false; }
+    let call_info = m.call(init_id);
+    if call_info.arguments.len != 2 { return 0, 0, false; }
+    let ref = call_info.target;
+    let unit = if ref.unit == 0 { m.unit } else { ref.unit };
+    if !g.hasUnit(unit) { return 0, 0, false; }
+    let tm .= g.units[unit - 1];
+    if ref.binding >= tm.bindings.len { return 0, 0, false; }
+    let body .= tm.body(ref.binding);
+    if !body || !body.is_function { return 0, 0, false; }
+    let params = tm.bodyParameters(body);
+    if params.len != 2 { return 0, 0, false; }
+    let root = forwardingRoot(tm, body.root);
+    if tm.node(root).tag != squid_check_core::Tag.array_op || tm.arrayOperation(root) != squid_backend_collection_ops::Op.fill {
+        return 0, 0, false;
+    }
+    let ch = tm.children(root);
+    if ch.len != 2 { return 0, 0, false; }
+    if tm.node(ch[0]).tag != squid_check_core::Tag.reference || tm.node(ch[1]).tag != squid_check_core::Tag.reference {
+        return 0, 0, false;
+    }
+    let r0 = tm.reference(ch[0]);
+    let r1 = tm.reference(ch[1]);
+    if (r0.unit != 0 && r0.unit != tm.unit) || (r1.unit != 0 && r1.unit != tm.unit) { return 0, 0, false; }
+    if r0.binding != params[0].binding || r1.binding != params[1].binding { return 0, 0, false; }
+    return call_info.arguments[0], call_info.arguments[1], true;
+}
+
 recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_id: u32, id: u32) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
     let init_n = m.node(init_id);
@@ -2017,16 +2052,16 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         if ch.len < 1 || ch.len > 32 { return neverVal(), false, squid_direct_types::Error.none; }
         is_lit = true;
         count_val = ch.len as u32;
-    } else if init_n.tag == squid_check_core::Tag.array_op && m.arrayOperation(init_id) == squid_backend_collection_ops::Op.fill {
-        let ch = m.children(init_id);
-        if ch.len != 2 { return neverVal(), false, squid_direct_types::Error.none; }
-        let cn = m.node(ch[0]);
-        if cn.tag != squid_check_core::Tag.constant || cn.a < 1 || cn.a > 32 { return neverVal(), false, squid_direct_types::Error.none; }
-        count_val = cn.a;
-        count_node = ch[0];
-        fill_val_node = ch[1];
     } else {
-        return neverVal(), false, squid_direct_types::Error.none;
+        let cn_id, fv_id, is_fill = matchArrayFillCall(g, m, init_id);
+        if !is_fill { return neverVal(), false, squid_direct_types::Error.none; }
+        let cn = m.node(cn_id);
+        if cn.tag != squid_check_core::Tag.constant || cn.a < 1 || cn.a > 16384 {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+        count_val = cn.a;
+        count_node = cn_id;
+        fill_val_node = fv_id;
     }
     let arr_ty, ty_err = g.types.lower(m, m.binding(binding).ty, f.env);
     if ty_err != squid_direct_types::Error.none {
@@ -2038,14 +2073,15 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     if eerr != squid_direct_types::Error.none || !isScalarTag(tagOf(g, elem_ty)) {
         return neverVal(), false, squid_direct_types::Error.none;
     }
+    let step, serr = stride(g, f, elem_ty, id);
+    if serr != squid_direct_types::Error.none { return neverVal(), false, serr; }
+    let total_bytes = count_val * step;
+    if total_bytes > 65536 { return neverVal(), false, squid_direct_types::Error.none; }
     let root = currentBodyRoot(g, f);
     var needs_addr = false;
     if root == 0 || !isDirectLocalArrayBinding(g, f, m, root, binding, needs_addr) {
         return neverVal(), false, squid_direct_types::Error.none;
     }
-    let step, serr = stride(g, f, elem_ty, id);
-    if serr != squid_direct_types::Error.none { return neverVal(), false, serr; }
-    let total_bytes = count_val * step;
     let slot_local = constLocal(g, f, 0);
     let len_local = constLocal(g, f, count_val);
     recordConstU32(f, len_local, count_val);
@@ -2122,9 +2158,16 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         let base = allocate(g, f, total_bytes);
         let skip_fill = consumeSkipFillNode(f, init_id);
         if !skip_fill {
+            let fvn = m.node(fill_val_node);
+            let is_const_zero = fvn.tag == squid_check_core::Tag.constant && fvn.a == 0 && fvn.b == 0;
             if step == 1 && val.len == 1 {
                 lget(g, base);
                 lget(g, w(g, val, 0));
+                i32Const(g, total_bytes);
+                memoryFillOp(g);
+            } else if is_const_zero {
+                lget(g, base);
+                i32Const(g, 0);
                 i32Const(g, total_bytes);
                 memoryFillOp(g);
             } else if count_val <= 8 {

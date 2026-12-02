@@ -194,9 +194,10 @@ fn run(args:const Argument[:])->bool,Error {
   return accepted,squid_error::Error.none;
  }
  if args[1]=="serve-project" {
-  var policy=Policy{..};var relaxed_simd=false;var tail_calls=false;var memory64=false;var test_mode=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var at:i64=2;
+  var policy=Policy{..};var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var test_mode=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var at:i64=2;
   while at<args.len {
    if args[at]=="--test" {test_mode=true;at+=1;continue;}
+   if args[at]=="--single-shot" {single_shot=true;at+=1;continue;}
    if args[at]=="--relaxed-simd" {relaxed_simd=true;at+=1;continue;}
    if args[at]=="--tail-calls" {tail_calls=true;at+=1;continue;}
    if args[at]=="--memory64" {memory64=true;at+=1;continue;}
@@ -214,6 +215,7 @@ fn run(args:const Argument[:])->bool,Error {
   if stack_mb+heap_mb+transport_mb>3584 {return false,squid_error::Error.invalid_serve_arguments;}
   squid_config_state::configureWasmFeatures(relaxed_simd,tail_calls);
   squid_config_state::configureMemory64(memory64);
+  squid_config_state::configureSingleShot(single_shot);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   let error=squid_reuse_zig_project_server::run(squid_io::Reader{0},stdout,squid_config_state::configured_identity,policy);return error==squid_error::Error.none,error;
@@ -225,7 +227,7 @@ fn run(args:const Argument[:])->bool,Error {
  if !project_command&&command!=Command.build {first_option=args.len;for arg,index in args[3..] {if starts(arg,"--") {first_option=index+3;break;}}}
  if project_command||first_option<args.len {
   if command==Command.lex {return false,squid_error::Error.none;}
-  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var test_mode=false;var check_only=false;var include_private=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
+  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var test_mode=false;var check_only=false;var include_private=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
   while at<args.len {
    let arg=args[at];
    // Boolean flags taking no value.
@@ -234,6 +236,7 @@ fn run(args:const Argument[:])->bool,Error {
    if arg=="--include-private" {if command!=Command.doc_project {return false,squid_error::Error.none;}include_private=true;at+=1;continue;}
    if arg=="--profile" {if !isBuild(command) {return false,squid_error::Error.none;}profile=true;at+=1;continue;}
    if arg=="--test" {if !isBuild(command) {return false,squid_error::Error.none;}test_mode=true;at+=1;continue;}
+   if arg=="--single-shot" {if !isBuild(command) {return false,squid_error::Error.none;}single_shot=true;at+=1;continue;}
    if arg=="--relaxed-simd" {if !isBuild(command) {return false,squid_error::Error.none;}relaxed_simd=true;at+=1;continue;}
    if arg=="--tail-calls" {if !isBuild(command) {return false,squid_error::Error.none;}tail_calls=true;at+=1;continue;}
    if arg=="--memory64" {if !isBuild(command) {return false,squid_error::Error.none;}memory64=true;at+=1;continue;}
@@ -255,10 +258,11 @@ fn run(args:const Argument[:])->bool,Error {
   if stack_mb+heap_mb+transport_mb>3584 {return false,squid_error::Error.none;}
   squid_config_state::configureWasmFeatures(relaxed_simd,tail_calls);
   squid_config_state::configureMemory64(memory64);
+  squid_config_state::configureSingleShot(single_shot);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   options.aliases=aliases[..];
-  if command==Command.dependencies||dependency_path.present {if profile||semantic_workers||relaxed_simd||tail_calls||memory64||custom_budgets {return false,squid_error::Error.none;}var out=stdout;return squid_reuse_dependency_cli::process(out,command==Command.dependencies,args[2],args[3],dependency_path,options,squid_config_state::configured_identity);}
+  if command==Command.dependencies||dependency_path.present {if profile||semantic_workers||relaxed_simd||tail_calls||memory64||single_shot||custom_budgets {return false,squid_error::Error.none;}var out=stdout;return squid_reuse_dependency_cli::process(out,command==Command.dependencies,args[2],args[3],dependency_path,options,squid_config_state::configured_identity);}
   var selected=Command.build_project;if command==Command.parse||command==Command.parse_project {selected=Command.parse_project;}else if command==Command.check||command==Command.check_project {selected=Command.check_project;}else if command==Command.doc_project {selected=Command.doc_project;}
   var end=first_option;if selected==Command.build_project||project_command {end=3;}var success=true;
   for filename in args[2..end] {var output=squid_support::none<const u8[:]>();if selected==Command.build_project {output=squid_support::some<const u8[:]>(args[3]);}

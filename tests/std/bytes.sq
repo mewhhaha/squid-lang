@@ -114,6 +114,25 @@ private func byte_view_checks (): Unit ! { test.Test } =>
   use test.is_nothing "no match across vectors and tail" (bytes.index_of_byte_view '?' 0 33 view)
   use test.is_nothing "end outside the subview" (bytes.index_of_byte_view 'A' 0 34 view)
   use test.is_nothing "reversed range" (bytes.index_of_byte_view 'A' 0xffff_ffff 33 view)
+
+  use test.holds "space is whitespace" (bytes.is_whitespace ' ')
+  use test.holds "newline is whitespace" (bytes.is_whitespace '\n')
+  use test.holds "digit is not whitespace" (not (bytes.is_whitespace '0'))
+
+  let sample = b"10\r\n20\n\n4294967295\n"
+  let sum = 0
+  let count = 0
+  for line in bytes.lines (&sample[0..sample.length]):
+    count := self + 1
+    if let $Some n = bytes.parse_u32_view line:
+      if n < 100:
+        sum := self + n
+  use test.eq "lines count with CRLF and empty line" 4 count
+  use test.eq "parsed small lines sum" 30 sum
+  let max_bytes = b"4294967295"
+  use test.eq "parse_u32_view max" ($Some 4294967295) (bytes.parse_u32_view (&max_bytes[0..max_bytes.length]))
+  let over_bytes = b"4294967296"
+  use test.is_nothing "parse_u32_view overflow" (bytes.parse_u32_view (&over_bytes[0..over_bytes.length]))
   return ()
 
 io test_index_of_byte_view (): test.Report => test.run byte_view_checks

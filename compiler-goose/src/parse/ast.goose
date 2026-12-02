@@ -103,6 +103,12 @@ let tag_spark_expr: Tag = 100;
 let tag_entry_kernel_decl: Tag = 101;
 let tag_entry_process_decl: Tag = 102;
 let tag_region_expr: Tag = 103;
+let tag_type_int_lit: Tag = 104;
+let tag_type_int_range: Tag = 105;
+let tag_type_str_lit: Tag = 106;
+let tag_type_union: Tag = 107;
+let tag_pattern_string: Tag = 108;
+let tag_pattern_range: Tag = 109;
 type BinderSort = u32;
 let bindersort_type_: BinderSort = 0;
 let bindersort_row: BinderSort = 1;
@@ -513,7 +519,7 @@ fn list(tree: const Tree&, range: List) -> const u32[:] { return tree.extra.item
 fn children(tree: const Tree&, id: Id) -> const Id[:] {
  let n=node(tree,id);
  if n.tag == tag_record { return list(tree,List {n.b,n.c, ..}); }
- if n.tag == tag_product || n.tag == tag_array || n.tag == tag_block || n.tag == tag_region_expr || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record { return list(tree,List {n.a,n.b, ..}); }
+ if n.tag == tag_product || n.tag == tag_array || n.tag == tag_block || n.tag == tag_region_expr || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record || n.tag == tag_type_union { return list(tree,List {n.a,n.b, ..}); }
  return tree.extra.items[..0];
 }
 fn quantifier_predicates(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+1]; }

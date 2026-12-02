@@ -230,7 +230,8 @@ fn executableCatalogs(self_: Bounds) -> Error {
     for value,id in m.patterns {
         { let propagated_error = self_.ty(value.ty); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.span(value.span); if propagated_error != squid_error::Error.none { return propagated_error; } } if id == 0 { { let propagated_error = require(value.tag == squid_check_core::PatternTag.invalid); if propagated_error != squid_error::Error.none { return propagated_error; } } } else { { let propagated_error = require(value.tag != squid_check_core::PatternTag.invalid); if propagated_error != squid_error::Error.none { return propagated_error; } } }
         match value.tag {
-            invalid,wildcard,constant => {},
+            invalid,wildcard => {},
+            constant => { if value.c == 2 { let propagated_error = range(m.extra.len, value.a, 4); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             bind => { { let propagated_error = self_.binding(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } }, value => { { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             product => { { let propagated_error = self_.listPatterns(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             collection => { { let propagated_error = self_.listPatterns(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(value.c <= value.b); if propagated_error != squid_error::Error.none { return propagated_error; } } },

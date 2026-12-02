@@ -30,6 +30,7 @@ effect_templates:EffectTemplate[:]=default<EffectTemplate[:]>(),
 operation_uses:OperationUse[:]=default<OperationUse[:]>(),
 operation_refs:u32[:]=default<u32[:]>(),
 expr_types:squid_check_types::Id[:]=default<squid_check_types::Id[:]>(),
+expr_coercions:squid_check_types::Id[:]=default<squid_check_types::Id[:]>(),
 resolved:BindingId[:]=default<BindingId[:]>(),
 bindings:Binding[:]=default<Binding[:]>(),
 merges:Merge[:]=default<Merge[:]>(),
@@ -79,6 +80,7 @@ reusable[] var checked_effect_templates:EffectTemplate[>..];
 reusable[] var checked_operation_uses:OperationUse[>..];
 reusable[] var checked_operation_refs:u32[>..];
 reusable[] var checked_expr_types:squid_check_types::Id[>..];
+reusable[] var checked_expr_coercions:squid_check_types::Id[>..];
 reusable[] var checked_resolved:BindingId[>..];
 reusable[] var checked_bindings:Binding[>..];
 reusable[] var checked_merges:Merge[>..];
@@ -129,6 +131,7 @@ fn ownChecked_effect_templates(owner:CheckedOwner,values:const EffectTemplate[:]
 fn ownChecked_operation_uses(owner:CheckedOwner,values:const OperationUse[:])->OperationUse[:] {let state .= checkedOwnerState(owner);assert(state.operation_uses.len==0);let result=checked_operation_uses.alloc_slice(values.len);for value,index in values {result[index]=value;}state.operation_uses=result;return result;}
 fn ownChecked_operation_refs(owner:CheckedOwner,values:const u32[:])->u32[:] {let state .= checkedOwnerState(owner);assert(state.operation_refs.len==0);let result=checked_operation_refs.alloc_slice(values.len);for value,index in values {result[index]=value;}state.operation_refs=result;return result;}
 fn ownChecked_expr_types(owner:CheckedOwner,values:const squid_check_types::Id[:])->squid_check_types::Id[:] {let state .= checkedOwnerState(owner);assert(state.expr_types.len==0);let result=checked_expr_types.alloc_slice(values.len);for value,index in values {result[index]=value;}state.expr_types=result;return result;}
+fn ownChecked_expr_coercions(owner:CheckedOwner,values:const squid_check_types::Id[:])->squid_check_types::Id[:] {let state .= checkedOwnerState(owner);assert(state.expr_coercions.len==0);let result=checked_expr_coercions.alloc_slice(values.len);for value,index in values {result[index]=value;}state.expr_coercions=result;return result;}
 fn ownChecked_resolved(owner:CheckedOwner,values:const BindingId[:])->BindingId[:] {let state .= checkedOwnerState(owner);assert(state.resolved.len==0);let result=checked_resolved.alloc_slice(values.len);for value,index in values {result[index]=value;}state.resolved=result;return result;}
 fn ownChecked_bindings(owner:CheckedOwner,values:const Binding[:])->Binding[:] {let state .= checkedOwnerState(owner);assert(state.bindings.len==0);let result=checked_bindings.alloc_slice(values.len);for value,index in values {result[index]=value;}state.bindings=result;return result;}
 fn ownChecked_merges(owner:CheckedOwner,values:const Merge[:])->Merge[:] {let state .= checkedOwnerState(owner);assert(state.merges.len==0);let result=checked_merges.alloc_slice(values.len);for value,index in values {result[index]=value;}state.merges=result;return result;}
@@ -226,6 +229,7 @@ if state.covered_requirements.len!=0 {checked_covered_requirements.free_slice(st
 if state.operation_uses.len!=0 {checked_operation_uses.free_slice(state.operation_uses);state.operation_uses=default<OperationUse[:]>();}
 if state.operation_refs.len!=0 {checked_operation_refs.free_slice(state.operation_refs);state.operation_refs=default<u32[:]>();}
 if state.expr_types.len!=0 {checked_expr_types.free_slice(state.expr_types);state.expr_types=default<squid_check_types::Id[:]>();}
+if state.expr_coercions.len!=0 {checked_expr_coercions.free_slice(state.expr_coercions);state.expr_coercions=default<squid_check_types::Id[:]>();}
 if state.bindings.len!=0 {checked_bindings.free_slice(state.bindings);state.bindings=default<Binding[:]>();}
 if state.merges.len!=0 {checked_merges.free_slice(state.merges);state.merges=default<Merge[:]>();}
 if state.obligations.len!=0 {checked_obligations.free_slice(state.obligations);state.obligations=default<squid_check_types::Obligation[:]>();}
@@ -262,6 +266,7 @@ if state.effect_templates.len!=0 {checked_effect_templates.free_slice(state.effe
 if state.operation_uses.len!=0 {checked_operation_uses.free_slice(state.operation_uses);state.operation_uses=default<OperationUse[:]>();}
 if state.operation_refs.len!=0 {checked_operation_refs.free_slice(state.operation_refs);state.operation_refs=default<u32[:]>();}
 if state.expr_types.len!=0 {checked_expr_types.free_slice(state.expr_types);state.expr_types=default<squid_check_types::Id[:]>();}
+if state.expr_coercions.len!=0 {checked_expr_coercions.free_slice(state.expr_coercions);state.expr_coercions=default<squid_check_types::Id[:]>();}
 if state.resolved.len!=0 {checked_resolved.free_slice(state.resolved);state.resolved=default<BindingId[:]>();}
 if state.bindings.len!=0 {checked_bindings.free_slice(state.bindings);state.bindings=default<Binding[:]>();}
 if state.merges.len!=0 {checked_merges.free_slice(state.merges);state.merges=default<Merge[:]>();}

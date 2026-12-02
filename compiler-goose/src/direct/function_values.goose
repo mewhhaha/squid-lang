@@ -118,7 +118,9 @@ recursive fn isBoundedFiniteF32(g: const Generator&, f: const Fn&, m: const Modu
 }
 fn isCoreScalar(m: const Module&, id: u32) -> bool {
     if id == 0 { return false; }
-    let tag = m.types.node(m.typeOf(id)).tag;
+    let ty = m.typeOf(id);
+    if squid_check_storage_types::isDomain(m.types, ty) { return true; }
+    let tag = m.types.node(ty).tag;
     return squid_check_types::isNumeric(tag) || tag == squid_check_types::Tag.boolean;
 }
 

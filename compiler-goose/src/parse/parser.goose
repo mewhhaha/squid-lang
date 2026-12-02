@@ -471,6 +471,12 @@ let a_effect_row=squid_parse_ast::tag_effect_row;
 let a_numeric_error=squid_parse_ast::tag_numeric_error;
 let a_type_binder=squid_parse_ast::tag_type_binder;
 let a_type_usage=squid_parse_ast::tag_type_usage;
+let a_type_int_lit=squid_parse_ast::tag_type_int_lit;
+let a_type_int_range=squid_parse_ast::tag_type_int_range;
+let a_type_str_lit=squid_parse_ast::tag_type_str_lit;
+let a_type_union=squid_parse_ast::tag_type_union;
+let a_pattern_string=squid_parse_ast::tag_pattern_string;
+let a_pattern_range=squid_parse_ast::tag_pattern_range;
 let a_fork_expr=squid_parse_ast::tag_fork_expr;
 let a_region_expr=squid_parse_ast::tag_region_expr;
 let a_handler_stmt=squid_parse_ast::tag_handler_stmt;
@@ -616,8 +622,63 @@ recursive fn type_application(p: Parser&,source: const u8[:],tokens: const Token
  if taken&&p.failure==squid_error::Error.none { let end=p.tree.span(value).end; value=add(p,source,tokens,a_type_usage,squid_parse_ast::usagekind_own as u32,value,0,start); p.tree.spans.items[value].end=end; }
  return value;
 }
+fn type_literal_int_at(p: Parser&,source: const u8[:],tokens: const Token[:],offset: i64) -> bool {
+ let idx=p.index+offset; if idx>=tokens.len { return false; }
+ let tag=tokens[idx].tag;
+ if tag==t_integer||tag==t_char_literal { return true; }
+ return tag==t_symbol&&text(p,source,tokens[idx])=="-"&&idx+1<tokens.len&&tokens[idx+1].tag==t_integer;
+}
+fn type_literal_atom_at(p: Parser&,source: const u8[:],tokens: const Token[:],offset: i64) -> bool {
+ let idx=p.index+offset; if idx>=tokens.len { return false; }
+ if tokens[idx].tag==t_string { return true; }
+ return type_literal_int_at(p,source,tokens,offset);
+}
+fn parse_type_int_lit(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let t=current(p,source,tokens);
+ if t.tag==t_symbol&&text(p,source,t)=="-"&&peek(p,tokens,1)==t_integer {
+  advance(p,source,tokens);
+  let mag=current(p,source,tokens);
+  advance(p,source,tokens);
+  return integer_literal(p,source,tokens,mag,a_type_int_lit,true);
+ }
+ if eat(p,source,tokens,t_integer) { return integer_literal(p,source,tokens,t,a_type_int_lit); }
+ if eat(p,source,tokens,t_char_literal) { return char_literal_node(p,source,tokens,t,a_type_int_lit); }
+ return fail(p,source,tokens,c_expected_type);
+}
+fn parse_type_literal_item(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let start=current(p,source,tokens).start;
+ if at(p,source,tokens,t_string) {
+  let sym=string_symbol(p,source,tokens);
+  return add(p,source,tokens,a_type_str_lit,sym,0,0,start);
+ }
+ let lo=parse_type_int_lit(p,source,tokens);
+ if p.failure==squid_error::Error.none&&eat(p,source,tokens,t_dot_dot) {
+  var inclusive: u32=0;
+  if eat(p,source,tokens,t_equal) { inclusive=1; }
+  let hi=parse_type_int_lit(p,source,tokens);
+  return add(p,source,tokens,a_type_int_range,lo,hi,inclusive,start);
+ }
+ return lo;
+}
 recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if !enter(p,source,tokens) { return 0; }  let start=current(p,source,tokens).start;
+ if type_literal_atom_at(p,source,tokens,0) {
+  let first=parse_type_literal_item(p,source,tokens);
+  if p.failure==squid_error::Error.none&&at(p,source,tokens,t_pipe)&&type_literal_atom_at(p,source,tokens,1) {
+   var items=ScratchIdBuffer {};
+   items.push(first);
+   while p.failure==squid_error::Error.none&&at(p,source,tokens,t_pipe)&&type_literal_atom_at(p,source,tokens,1) {
+    advance(p,source,tokens);
+    items.push(parse_type_literal_item(p,source,tokens));
+   }
+   let u: Id = list_node(p,source,tokens,a_type_union,items.items,start);
+   items.deinit();
+   p.depth--;
+   return u;
+  }
+  p.depth--;
+  return first;
+ }
  if at(p,source,tokens,t_star) {
   advance(p,source,tokens); let inner=type_atom(p,source,tokens);
   let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,"@storage.Shared"),0,0,start);
@@ -1767,6 +1828,18 @@ recursive fn constructor_fields(p: Parser&,source: const u8[:],tokens: const Tok
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_brace) { let point=current(p,source,tokens).start; let name=lower_identifier(p,source,tokens); var value: Id=0; if eat(p,source,tokens,t_colon) { value=pattern(p,source,tokens); } fields.push(add(p,source,tokens,a_pattern_field,name,value,0,point)); if !eat(p,source,tokens,t_comma) { break; } }
  expect(p,source,tokens,t_r_brace); let __cleanup_result_67_0: Id = list_node(p,source,tokens,a_pattern_record,fields.items,start); { p.depth--; } let __cleanup_result_70_0: Id = __cleanup_result_67_0; fields.deinit(); return __cleanup_result_70_0;
  { p.depth--; }  fields.deinit(); }
+fn pattern_int_endpoint(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let t=current(p,source,tokens);
+ if t.tag==t_symbol&&text(p,source,t)=="-"&&peek(p,tokens,1)==t_integer {
+  advance(p,source,tokens);
+  let mag=current(p,source,tokens);
+  advance(p,source,tokens);
+  return integer_literal(p,source,tokens,mag,a_pattern_integer,true);
+ }
+ if eat(p,source,tokens,t_integer) { return integer_literal(p,source,tokens,t,a_pattern_integer); }
+ if eat(p,source,tokens,t_char_literal) { return char_literal_node(p,source,tokens,t,a_pattern_integer); }
+ return fail(p,source,tokens,c_expected_pattern);
+}
 recursive fn pattern(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if !enter(p,source,tokens) { return 0; }  let t=current(p,source,tokens); let start=t.start;
  if eat(p,source,tokens,t_caret) { let __cleanup_result_68_0: Id = add(p,source,tokens,a_pattern_value,qualified(p,source,tokens),0,0,start); { p.depth--; } return __cleanup_result_68_0; }
@@ -1776,11 +1849,40 @@ recursive fn pattern(p: Parser&,source: const u8[:],tokens: const Token[:]) -> I
   advance(p,source,tokens);
   let magnitude=current(p,source,tokens);
   advance(p,source,tokens);
-  let result=integer_literal(p,source,tokens,magnitude,a_pattern_integer,true);
-  p.depth--; return result;
+  let lo=integer_literal(p,source,tokens,magnitude,a_pattern_integer,true);
+  if p.failure==squid_error::Error.none&&eat(p,source,tokens,t_dot_dot) {
+   var inclusive: u32=0; if eat(p,source,tokens,t_equal) { inclusive=1; }
+   let hi=pattern_int_endpoint(p,source,tokens);
+   let r=add(p,source,tokens,a_pattern_range,lo,hi,inclusive,start);
+   p.depth--; return r;
+  }
+  p.depth--; return lo;
  }
- if eat(p,source,tokens,t_integer) { let __cleanup_result_72_0: Id = integer_literal(p,source,tokens,t,a_pattern_integer); { p.depth--; } return __cleanup_result_72_0; }
- if eat(p,source,tokens,t_char_literal) { let res: Id = char_literal_node(p,source,tokens,t,a_pattern_integer); p.depth--; return res; }
+ if eat(p,source,tokens,t_integer) {
+  let lo=integer_literal(p,source,tokens,t,a_pattern_integer);
+  if p.failure==squid_error::Error.none&&eat(p,source,tokens,t_dot_dot) {
+   var inclusive: u32=0; if eat(p,source,tokens,t_equal) { inclusive=1; }
+   let hi=pattern_int_endpoint(p,source,tokens);
+   let r=add(p,source,tokens,a_pattern_range,lo,hi,inclusive,start);
+   p.depth--; return r;
+  }
+  p.depth--; return lo;
+ }
+ if eat(p,source,tokens,t_char_literal) {
+  let lo=char_literal_node(p,source,tokens,t,a_pattern_integer);
+  if p.failure==squid_error::Error.none&&eat(p,source,tokens,t_dot_dot) {
+   var inclusive: u32=0; if eat(p,source,tokens,t_equal) { inclusive=1; }
+   let hi=pattern_int_endpoint(p,source,tokens);
+   let r=add(p,source,tokens,a_pattern_range,lo,hi,inclusive,start);
+   p.depth--; return r;
+  }
+  p.depth--; return lo;
+ }
+ if at(p,source,tokens,t_string) {
+  let sym=string_symbol(p,source,tokens);
+  let r=add(p,source,tokens,a_pattern_string,sym,0,0,start);
+  p.depth--; return r;
+ }
  if eat(p,source,tokens,t_hash) { let name=constructor_pattern_name(p,source,tokens); var payload: Id=0; if at(p,source,tokens,t_l_brace) { payload=constructor_fields(p,source,tokens); } else if pattern_tag(current(p,source,tokens).tag) { payload=pattern(p,source,tokens); } let __cleanup_result_73_0: Id = add(p,source,tokens,a_pattern_constructor,name,payload,0,start); { p.depth--; } return __cleanup_result_73_0; }
  if at(p,source,tokens,t_l_brace) { let __cleanup_result_74_0: Id = constructor_fields(p,source,tokens); { p.depth--; } return __cleanup_result_74_0; }
  if operator_name_ahead(p,source,tokens) { let op_pat: Id = add(p,source,tokens,a_pattern_name,operator_name(p,source,tokens),0,0,start); p.depth--; return op_pat; }
@@ -1855,14 +1957,14 @@ fn collection_bracket_at(p: Parser&,source: const u8[:],tokens: const Token[:],o
 fn type_atom_at(p: Parser&,source: const u8[:],tokens: const Token[:],offset: i64) -> bool {
  let idx=p.index+offset; if idx>=tokens.len { return false; }
  let tag=tokens[idx].tag;
- if type_atom_tag(tag)||tag==t_star { return true; }
+ if type_atom_tag(tag)||tag==t_star||tag==t_integer||tag==t_char_literal||tag==t_string { return true; }
  if tag==t_hash&&text(p,source,tokens[idx])=="#"&&peek(p,tokens,offset+1)==t_l_bracket { return true; }
  return false;
 }
 fn is_statement_tag(tag: squid_parse_ast::Tag) -> bool {
  return tag==a_let_stmt||tag==a_rebind_stmt||tag==a_use_stmt||tag==a_iterator_bind||tag==a_function_return_stmt||tag==a_return_stmt||tag==a_break_stmt||tag==a_continue_stmt||tag==a_if_stmt||tag==a_if_let_stmt||tag==a_for_stmt||tag==a_range_stmt||tag==a_forever_stmt||tag==a_handler_stmt||tag==a_comptime_for||tag==a_comptime_if||tag==a_value_decl;
 }
-fn pattern_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_integer||tag==t_char_literal||tag==t_hash||tag==t_caret||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_kw_true||tag==t_kw_false; }
+fn pattern_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_integer||tag==t_char_literal||tag==t_string||tag==t_hash||tag==t_caret||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_kw_true||tag==t_kw_false; }
 fn parser_context(pool: squid_parse_symbols::Pool&,tree: Tree&) -> Parser {
  return Parser {pool:pool,tree:tree};
 }

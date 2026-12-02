@@ -45,15 +45,20 @@ fn setEmitWorkers(workers: u8) { opt_emit_workers = workers; }
 var opt_relaxed_simd: bool = false;
 var opt_tail_calls: bool = false;
 var opt_memory64: bool = false;
+var opt_single_shot: bool = false;
 fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }
 fn memory64Enabled() -> bool { return opt_memory64; }
+fn singleShotEnabled() -> bool { return opt_single_shot; }
 fn setWasmFeatures(relaxed_simd: bool, tail_calls: bool) {
     opt_relaxed_simd = relaxed_simd;
     opt_tail_calls = tail_calls;
 }
 fn setMemory64(enabled: bool) {
     opt_memory64 = enabled;
+}
+fn setSingleShot(enabled: bool) {
+    opt_single_shot = enabled;
 }
 // Configurable guest linear-memory budgets (defaults: 128 MiB stack, 128 MiB heap, 2 MiB transport).
 let default_stack_bytes: u32 = 134217728;
@@ -661,17 +666,22 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
         section(out, 4, payload);
     }
     // 5: memory (min = memory_pages, max = memory_max_pages or memory_pages;
-    //    optional memory 1 = `squid:host_ro` with min=0, max=65535 when used).
+    //    optional memory 1 = `squid:host_ro` with min=0, max=65535 when used,
+    //    folded into memory 0 under `--single-shot`).
     if module.has_memory || module.has_host_ro {
-        uleb(payload, if module.has_host_ro { 2 } else { 1 });
+        let emit_host_ro = module.has_host_ro && !opt_single_shot;
+        uleb(payload, if emit_host_ro { 2 } else { 1 });
         byte(payload, if module.memory64 { 5 } else { 1 });
         var min_pages = module.memory_pages;
         var max_pages = module.memory_max_pages;
-        if !module.has_memory { min_pages = 1; max_pages = 1; }
+        if !module.has_memory {
+            min_pages = 1;
+            max_pages = if opt_single_shot { 4096 } else { 1 };
+        }
         if max_pages == 0 { max_pages = min_pages; }
         uleb(payload, min_pages);
         uleb(payload, max_pages);
-        if module.has_host_ro {
+        if emit_host_ro {
             byte(payload, 1);
             uleb(payload, 0);
             uleb(payload, 65535);

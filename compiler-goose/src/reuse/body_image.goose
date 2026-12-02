@@ -245,7 +245,14 @@ recursive fn samePattern(a:const Core&,pa:u32,b:const Core&,pb:u32,locals:LocalM
     match na.tag {
         wildcard=>{ return true; },
         bind=>{ mapBind(locals,na.a,nb.a); return true; },
-        constant=>{ return na.a==nb.a && na.b==nb.b && na.c==nb.c; },
+        constant=>{
+            if na.c!=nb.c { return false; }
+            if na.c==2 {
+                for i in 0..4 { if a.extra[na.a+i]!=b.extra[nb.a+i] { return false; } }
+                return true;
+            }
+            return na.a==nb.a && na.b==nb.b;
+        },
         constructor=>{
             if na.a!=nb.a || na.c!=nb.c || (na.b==0)!=(nb.b==0) { return false; }
             if na.b!=0 { return samePattern(a,na.b,b,nb.b,locals,depth+1); }

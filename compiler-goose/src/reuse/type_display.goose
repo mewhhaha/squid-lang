@@ -124,6 +124,61 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
             if squid_check_storage_types::isLengthLiteral(node.a, node.b) {
                 return number(context, bytes, squid_check_storage_types::lengthLiteralValue(node.b));
             }
+            if node.a == 0xffffffff && node.b == squid_check_storage_types::int_domain && node.tag == squid_check_types::Tag.nominal {
+                var segs: squid_check_storage_types::IntSeg[16] = [squid_check_storage_types::IntSeg { 0, 0 }; 16];
+                let ok, _, count, signed = squid_check_storage_types::readIntDomain(context.types, root, segs[..]);
+                if ok && count > 0 {
+                    for si in 0..count {
+                        if si != 0 {
+                            let e = text(context, bytes, " | ");
+                            if e != squid_error::Error.none { return e; }
+                        }
+                        let lo = segs[si].lo;
+                        let hi = segs[si].hi;
+                        if signed {
+                            let e1 = text(context, bytes, str(lo as! i64));
+                            if e1 != squid_error::Error.none { return e1; }
+                            if lo != hi {
+                                let e2 = text(context, bytes, "..=");
+                                if e2 != squid_error::Error.none { return e2; }
+                                let e3 = text(context, bytes, str(hi as! i64));
+                                if e3 != squid_error::Error.none { return e3; }
+                            }
+                        } else {
+                            let e1 = text(context, bytes, str(lo));
+                            if e1 != squid_error::Error.none { return e1; }
+                            if lo != hi {
+                                let e2 = text(context, bytes, "..=");
+                                if e2 != squid_error::Error.none { return e2; }
+                                let e3 = text(context, bytes, str(hi));
+                                if e3 != squid_error::Error.none { return e3; }
+                            }
+                        }
+                    }
+                    return squid_error::Error.none;
+                }
+            }
+            if node.a == 0xffffffff && node.b == squid_check_storage_types::str_domain && node.tag == squid_check_types::Tag.nominal {
+                let rec_id = squid_check_storage_types::strDomainRecord(context.types, root);
+                if rec_id != 0 {
+                    let rec = context.types.node(rec_id);
+                    if rec.tag == squid_check_types::Tag.record {
+                        for fi in 0..rec.b {
+                            if fi != 0 {
+                                let e = text(context, bytes, " | ");
+                                if e != squid_error::Error.none { return e; }
+                            }
+                            let e1 = text(context, bytes, "\"");
+                            if e1 != squid_error::Error.none { return e1; }
+                            let e2 = text(context, bytes, context.pool.get(context.types.recordField(rec, fi).name));
+                            if e2 != squid_error::Error.none { return e2; }
+                            let e3 = text(context, bytes, "\"");
+                            if e3 != squid_error::Error.none { return e3; }
+                        }
+                        return squid_error::Error.none;
+                    }
+                }
+            }
             let storage = squid_check_storage_types::identity(node.a, node.b);
             if storage.present && node.tag == squid_check_types::Tag.nominal {
                 let args = context.types.nominalArguments(node);

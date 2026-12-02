@@ -33,6 +33,11 @@ fn unsignedLimit(ty: u32) -> u64 {
         _ => { return 0; },
     }
 }
+fn unsignedLimitIn(types, ty: u32) -> u64 {
+    let ok, _, lo, hi, signed = squid_check_storage_types::intDomainBounds(types, ty);
+    if ok && (!signed || (lo as! i64) >= 0) { return hi; }
+    return unsignedLimit(ty);
+}
 
 fn scalarOperator(units: const Module[:], m: const Module&, n: squid_check_core::Node) -> Op {
     if n.tag == squid_check_core::Tag.scalar { return n.op; }
@@ -137,6 +142,14 @@ fn reversedComparison(op: Op) -> Op {
 
 recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], substitutions: ArgumentRanges, budget: i64&) -> Interval {
     let n = m.node(id);
+    let ok_dom, _, dom_lo, dom_hi, dom_signed = squid_check_storage_types::intDomainBounds(m.types, n.ty);
+    if ok_dom && (!dom_signed || (dom_lo as! i64) >= 0) {
+        if n.tag == squid_check_core::Tag.constant {
+            let value = (n.b as u64) << 32 | (n.a as u64);
+            return Interval {value, value};
+        }
+        return Interval {dom_lo, dom_hi};
+    }
     let limit = unsignedLimit(n.ty);
     let unknown = Interval {0, limit};
     if id == 0 || limit == 0 || budget <= 0 { return unknown; }
@@ -144,6 +157,14 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
     if n.tag == squid_check_core::Tag.constant {
         let value = (n.b as u64) << 32 | (n.a as u64);
         return Interval {value, value};
+    }
+    if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.numeric_convert {
+        let src_ok, _, src_lo, src_hi, src_signed = squid_check_storage_types::intDomainBounds(m.types, m.typeOf(n.a));
+        if src_ok && (!src_signed || (src_lo as! i64) >= 0) && src_hi <= limit {
+            return Interval {src_lo, src_hi};
+        }
+        let inner = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget);
+        if inner.hi <= limit { return inner; }
     }
     if n.tag == squid_check_core::Tag.reference {
         let binding = local(m, id);
@@ -236,6 +257,14 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         if target.binding == 0 { return unknown; }
         let defining .= units[target.unit - 1];
         let alias, found = squid_direct_function::primitiveAlias(defining, target.binding);
+        if found && call.arguments.len == 1 {
+            if unsignedLimitIn(m.types, m.typeOf(call.arguments[0])) == 0 { return unknown; }
+            let primitive = defining.primitive(alias);
+            if primitive.kind == squid_check_core::PrimitiveKind.scalar && primitive.op == squid_check_core::Op.numeric_convert {
+                let left = numberRangeImpl(units, m, definitions, call.arguments[0], facts, substitutions, budget);
+                return if left.hi <= limit { left } else { unknown };
+            }
+        }
         if found && call.arguments.len == 2 {
             if unsignedLimit(m.typeOf(call.arguments[0])) == 0 || unsignedLimit(m.typeOf(call.arguments[1])) == 0 { return unknown; }
             let primitive = defining.primitive(alias);
@@ -283,14 +312,14 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         return lengthRange(units, m, definitions, m.children(id)[0], facts, budget);
     }
     if n.tag != squid_check_core::Tag.scalar && n.tag != squid_check_core::Tag.associated { return unknown; }
-    if unsignedLimit(m.typeOf(n.a)) == 0 { return unknown; }
+    if unsignedLimitIn(m.types, m.typeOf(n.a)) == 0 { return unknown; }
     let op = scalarOperator(units, m, n);
     if op == squid_check_core::Op.none { return unknown; }
     let left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget);
     if op == squid_check_core::Op.numeric_convert {
         return if left.hi <= limit { left } else { unknown };
     }
-    if n.b == 0 || unsignedLimit(m.typeOf(n.b)) == 0 { return unknown; }
+    if n.b == 0 || unsignedLimitIn(m.types, m.typeOf(n.b)) == 0 { return unknown; }
     let right = numberRangeImpl(units, m, definitions, n.b, facts, substitutions, budget);
     return arithmetic(op, left, right, limit);
 }

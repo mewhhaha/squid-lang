@@ -147,9 +147,13 @@ Deno.test("budget: diamond N=8 stays linear", async () => {
     "diamond N=8",
     await measure(diamond(8)),
     {
-      type_nodes: 6479,
+      // Re-pinned after std/prelude.sq grew to ~9.8k baseline type_nodes
+      // (FromIterator/collect/SeqCursor), exceeding the old 6479 * 1.5 ceiling;
+      // retain tighter 5% headroom.
+      type_nodes: 10150,
       allocated_bytes: 3357343,
     },
+    1.05,
   );
 });
 

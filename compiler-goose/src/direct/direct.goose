@@ -228,7 +228,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     }
     // A staged packet must be private until export return. Callback imports
     // could expose or relocate the input bank, and state/fork can outlive it.
-    if g.module.imports.len == 0 && !pinfo.has_fork && !pinfo.has_persistent_state {
+    if !squid_direct_writer::singleShotEnabled() && g.module.imports.len == 0 && !pinfo.has_fork && !pinfo.has_persistent_state {
         for body in m.bodies {
             if isEmittedBody(body) && squid_direct_function::responseAllocationSite(m, body) != 0 {
                 squid_direct_function::enableResponseStaging(g, entry);
@@ -316,7 +316,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     if g.s.traps.len != 0 && !g.s.exported_storage && g.module.has_memory {
         g.module.exportItem("squid:memory", squid_direct_writer::EXPORT_memory, 0);
     }
-    if count != 0 { squid_direct_function::emitInvocationFinish(g, m); }
+    if count != 0 && !squid_direct_writer::singleShotEnabled() { squid_direct_function::emitInvocationFinish(g, m); }
     for si in 1..g.s.staged_dep_units.len {
         let key = g.s.staged_dep_units[si];
         var sj = si;
@@ -327,14 +327,16 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         g.s.staged_dep_units[sj] = key;
     }
     g.s.staged_dep_units_valid = true;
+    var ss_rodata_end: u32 = squid_direct_runtime::arena_start;
     if g.module.data.len != 0 {
         g.module.data_offset = squid_direct_runtime::arena_start;
         if !g.module.has_memory {
             g.module.has_memory = true;
             g.module.memory_pages = 1;
-            g.module.memory_max_pages = 1;
+            g.module.memory_max_pages = if squid_direct_writer::singleShotEnabled() { 4096 } else { 1 };
         }
         let rodata_end = (squid_direct_runtime::arena_start + (g.module.data.len as u32) + 15) & 0xfffffff0;
+        ss_rodata_end = rodata_end;
         let min_pages = (rodata_end + 0xffff) / 0x10000;
         if g.module.memory_pages < min_pages { g.module.memory_pages = min_pages; }
         if g.module.memory_max_pages < min_pages { g.module.memory_max_pages = min_pages; }
@@ -343,6 +345,17 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
             if min_pages > 1 {
                 g.module.globals[g.s.rt.page_top].init = min_pages * 65536;
             }
+        }
+    }
+    if squid_direct_writer::singleShotEnabled() {
+        var ss_meta: u8[5] = [1, 0, 0, 0, 0];
+        ss_meta[1] = (ss_rodata_end & 0xff) as u8;
+        ss_meta[2] = ((ss_rodata_end >> 8) & 0xff) as u8;
+        ss_meta[3] = ((ss_rodata_end >> 16) & 0xff) as u8;
+        ss_meta[4] = ((ss_rodata_end >> 24) & 0xff) as u8;
+        g.module.custom("squid:single_shot", ss_meta[..]);
+        if g.s.has_rt {
+            g.module.exportItem("squid:alloc_raw", squid_direct_writer::EXPORT_function, g.s.rt.alloc_raw);
         }
     }
     g.module.memory64 = squid_direct_writer::memory64Enabled();

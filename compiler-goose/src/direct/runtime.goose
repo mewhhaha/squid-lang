@@ -647,9 +647,13 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
 
     emitOpen(module, r, r.open, false);
     emitOpen(module, r, r.open_persistent, true);
+    let single_shot = squid_direct_writer::singleShotEnabled();
 
     // heap_free(address, size): decrement heap_live_bytes and push onto size class free list.
-    {
+    if single_shot {
+        var h = H { parameters: 2, locals: 2, .. };
+        finish(h, module, r.heap_free);
+    } else {
         var h = H { parameters: 2, locals: 2, .. };
         let head = temp(h);
         get(h, 1);
@@ -830,7 +834,28 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     // open_array(bytes, length) -> (slot, gen, base): reserve temp slot FIRST, try exact-size
     // stack allocation (O(1) bump + O(1) rewind), and automatically spill to rt.heap when
     // logical or physical stack budget cannot fit `bytes` (freed automatically by rt.release).
-    {
+    if single_shot {
+        var h = H { parameters: 2, locals: 2, .. };
+        let base = temp(h);
+        get(h, 0);
+        op(h, squid_direct_writer::OP_i32_eqz);
+        open(h, squid_direct_writer::OP_if_);
+        k(h, 16);
+        set(h, base);
+        op(h, squid_direct_writer::OP_else_);
+        get(h, 0);
+        call(h, r.alloc_raw);
+        set(h, base);
+        op(h, squid_direct_writer::OP_end);
+        get(h, base);
+        get(h, 1);
+        get(h, 0);
+        k(h, state_stack);
+        op(h, squid_direct_writer::OP_i32_or);
+        call(h, r.open);
+        get(h, base);
+        finish(h, module, r.open_array);
+    } else {
         var h = H { parameters: 2, locals: 2, .. };
         let slot = temp(h);
         let gen = temp(h);
@@ -1289,7 +1314,18 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     }
 
     // stack(bytes) -> address, 16-byte aligned; checks logical stack_live_bytes FIRST.
-    {
+    if single_shot {
+        var h = H { parameters: 1, locals: 1, .. };
+        get(h, 0);
+        op(h, squid_direct_writer::OP_i32_eqz);
+        open(h, squid_direct_writer::OP_if_);
+        k(h, 16);
+        op(h, squid_direct_writer::OP_return_);
+        op(h, squid_direct_writer::OP_end);
+        get(h, 0);
+        call(h, r.alloc_raw);
+        finish(h, module, r.stack);
+    } else {
         var h = H { parameters: 1, locals: 1, .. };
         let need = temp(h);
         let next_live = temp(h);
@@ -1343,7 +1379,10 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     }
 
     // rewind_stack(mark): fast path in current active chunk; slow path unlinks unwound chunks.
-    {
+    if single_shot {
+        var h = H { parameters: 1, locals: 1, .. };
+        finish(h, module, r.rewind_stack);
+    } else {
         var h = H { parameters: 1, locals: 1, .. };
         gget(h, r.stack_chunk);
         k(h, 0);
@@ -1489,7 +1528,20 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
     // heap_alloc(bytes) -> (address, size): power-of-two classes from 16 bytes.
     // Checks deterministic logical `heap_live_bytes + size <= heap_budget` FIRST;
     // sets Page-0 offset 640 on physical retained-free-list `heap_top` or `alloc_raw` OOM.
-    {
+    if single_shot {
+        var h = H { parameters: 1, locals: 1, .. };
+        let class = temp(h);
+        let size = temp(h);
+        get(h, 0);
+        k(h, max_heap_block);
+        op(h, squid_direct_writer::OP_i32_gt_u);
+        trapIf(h);
+        emitPow2Class(h, 0, class, size);
+        get(h, size);
+        call(h, r.alloc_raw);
+        get(h, size);
+        finish(h, module, r.heap_alloc);
+    } else {
         var h = H { parameters: 1, locals: 1, .. };
         let class = temp(h);
         let head = temp(h);

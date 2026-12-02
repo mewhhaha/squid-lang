@@ -619,3 +619,94 @@ io evaluate (x: U32): #[U32] =>
     await Deno.remove(directory, { recursive: true });
   }
 });
+
+Deno.test("Deferred numeric literal inference resolves widths from downstream uses, returns, loops, arrays, records, and unary negation", async () => {
+  await compileAndRun(
+    `
+type I32Point = { x: I32, y: I32 }
+
+func sum_u64 (xs: #[U64]): U64 => do:
+  let acc = 0
+  for v in xs:
+    acc := acc + v
+  return acc
+
+func chained_i64 (): I64 => do:
+  let a = 0
+  let b = a + 1
+  let c = b + 2
+  return c
+
+func add_from_return z: U64 => 1 + z
+
+func takes_point (p: I32Point): I32 => p.x + p.y
+
+func neg_default (): I32 => do:
+  let x = -1
+  let y = if true then 0 else -1
+  return x + y
+
+func neg_i64 (x: I64): I64 => do:
+  let base = -1
+  return base + x
+
+func float_downstream (x: F64): F64 => do:
+  let a = -1.5
+  let b = 2.0
+  return a + b + x
+
+func array_push_u64 (x: U64): U64 => do:
+  let a = #[0, 1]
+  a := a.push x
+  return a.at 2
+
+func array_tail_u8 (x: U8): U8 => do:
+  let a = #[0, 1, x]
+  return a.at 0 + a.at 1 + a.at 2
+
+func char_u32 (): U32 => do:
+  let c = 'a'
+  return c + 1u32
+
+func match_then_u8 x => do:
+  let tag = case x of
+    0 => 10u32
+    1 => 20u32
+    _ => 30u32
+  let _ = x + 1u8
+  return tag
+
+io check (): #[U32] => do:
+  let p = { x: -3, y: 10 }
+  let r0 = (sum_u64 #[10, 20, 0x100000000]).to_u32
+  let r1 = (chained_i64 ()).to_u32
+  let r2 = (add_from_return 41).to_u32
+  let r3 = (takes_point p).to_u32
+  let r4 = (neg_default () + 10).to_u32
+  let r5 = (neg_i64 50).to_u32
+  let r6 = (float_downstream 3.5).to_u32
+  let r7 = (array_push_u64 99).to_u32
+  let r8 = (array_tail_u8 5).to_u32
+  let r9 = char_u32 ()
+  let r10 = match_then_u8 1
+  return #[r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10]
+`,
+    (guest) => {
+      assert.deepEqual(
+        guest.call("check", null),
+        Uint32Array.of(30, 3, 42, 7, 9, 49, 4, 99, 6, 98, 20),
+      );
+    },
+  );
+
+  for (
+    const [source, expectedCode] of [
+      [`io bad (): Bool => do:\n  let x = 0\n  return x`, "type_mismatch"],
+      [`io bad (c: Bool): U32 => do:\n  let x = 0\n  let y = 1.5\n  return if c then x else y`, "type_mismatch"],
+      [`io bad (): U8 => do:\n  let x = 256\n  return x + 1u8`, "integer_range"],
+      [`io bad (): U32 => do:\n  let x = -1\n  return x + 1u32`, "invalid_operator"],
+    ] as const
+  ) {
+    await compileExpectedFailure(source, expectedCode);
+  }
+});

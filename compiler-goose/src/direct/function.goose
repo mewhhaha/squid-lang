@@ -1090,7 +1090,7 @@ fn viewMemKind(g: const Generator&, f: const Fn&, container: Val) -> u8 {
     return 2;
 }
 fn emitMemArg(g: Generator&, align: u32, offset: u32, mem_idx: u32 = 0) {
-    if mem_idx == 0 {
+    if mem_idx == 0 || squid_direct_writer::singleShotEnabled() {
         uleb(g, align);
         uleb(g, offset);
     } else {
@@ -1102,8 +1102,13 @@ fn emitMemArg(g: Generator&, align: u32, offset: u32, mem_idx: u32 = 0) {
 fn memoryCopyMemOp(g: Generator&, dst_mem: u32, src_mem: u32) {
     op(g, OP_prefix_fc);
     uleb(g, 10);
-    uleb(g, dst_mem);
-    uleb(g, src_mem);
+    if squid_direct_writer::singleShotEnabled() {
+        uleb(g, 0);
+        uleb(g, 0);
+    } else {
+        uleb(g, dst_mem);
+        uleb(g, src_mem);
+    }
 }
 fn simdMemOpMem(g: Generator&, sub: u32, align: u32, offset: u32, mem_idx: u32 = 0) {
     op(g, OP_prefix_fd);
@@ -1942,8 +1947,10 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var value = neverVal();
     var has_grown = false;
     var has_direct = false;
-    if n.c < 2 && m.binding(n.a).scheme.variables.len == 0 && !g.runtime_().has_fork && f.direct_arrays_len < 16 && f.tco_inhibit == 0 && !bindingCaptured(g, f, n.a) {
-        if rhs_tag == squid_check_core::Tag.array || (rhs_tag == squid_check_core::Tag.array_op && m.arrayOperation(n.b) == squid_backend_collection_ops::Op.fill) {
+    if n.c < 2 && m.binding(n.a).scheme.variables.len == 0 && (!g.s.has_rt || !g.s.rt.has_fork) && f.direct_arrays_len < 16 && f.tco_inhibit == 0 && !bindingCaptured(g, f, n.a) {
+        if rhs_tag == squid_check_core::Tag.array ||
+            (rhs_tag == squid_check_core::Tag.array_op && m.arrayOperation(n.b) == squid_backend_collection_ops::Op.fill) ||
+            rhs_tag == squid_check_core::Tag.call {
             let direct_val, ok_direct, derr = tryEmitDirectLocalArray(g, f, n.a, n.b, id);
             if derr != squid_direct_types::Error.none { return direct_val, derr; }
             if ok_direct {

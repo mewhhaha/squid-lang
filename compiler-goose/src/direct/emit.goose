@@ -1522,29 +1522,45 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: squid
                 if count_p == 0 { continue; }
                 var cenv = Env {};
                 var any_known = false;
+                var all_known = true;
                 for pi in 0..count_p {
                     let cty, cerr = g.types.lower(m, arg_ids[pi], env);
                     if cerr == squid_direct_types::Error.none {
                         g.types.match_(m, pvar_ids[pi], cty, cenv);
                         any_known = true;
+                    } else {
+                        all_known = false;
                     }
+                }
+                if all_known {
+                    if at < 64 { done |= ((1 as u64) << (at as u64)); }
+                    continue;
                 }
                 if !any_known { continue; }
                 g.s.solve_depth += 1;
                 let cerr1 = solveObligations(g, m, cb.scheme.obligations, cenv);
                 if cerr1 != squid_direct_types::Error.none { g.s.solve_depth -= 1; return cerr1; }
+                var all_derived = true;
+                for pi in 0..count_p {
+                    let _, derr = g.types.lower(m, pvar_ids[pi], cenv);
+                    if derr != squid_direct_types::Error.none { all_derived = false; break; }
+                }
                 let cbody .= m.body(decl);
-                if cbody && (cbody.scheme.obligations.start != cb.scheme.obligations.start || cbody.scheme.obligations.len != cb.scheme.obligations.len) {
+                if !all_derived && cbody && (cbody.scheme.obligations.start != cb.scheme.obligations.start || cbody.scheme.obligations.len != cb.scheme.obligations.len) {
                     let cerr2 = solveObligations(g, m, cbody.scheme.obligations, cenv);
                     if cerr2 != squid_direct_types::Error.none { g.s.solve_depth -= 1; return cerr2; }
                 }
                 g.s.solve_depth -= 1;
+                all_derived = true;
                 for pi in 0..count_p {
                     let derived, derr = g.types.lower(m, pvar_ids[pi], cenv);
                     if derr == squid_direct_types::Error.none {
                         g.types.match_(m, arg_ids[pi], derived, env);
+                    } else {
+                        all_derived = false;
                     }
                 }
+                if all_derived && at < 64 { done |= ((1 as u64) << (at as u64)); }
                 continue;
             }
             if goal.result == 0 { continue; }

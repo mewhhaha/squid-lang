@@ -723,8 +723,17 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
         },
         nominal => {
             let arguments = m.types.nominalArguments(n);
-            if squid_check_storage_types::isLengthLiteral(n.a, n.b) {
+            if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+               squid_check_storage_types::isDomainWord(n.a, n.b) ||
+               (n.a == 0xffffffff && n.b == squid_check_storage_types::domain_seg) {
                 result = unit;
+            } else if n.a == 0xffffffff && n.b == squid_check_storage_types::int_domain {
+                if arguments.len < 2 { return 0, fail(self_, m, ty, "int domain arity"); }
+                let carrier, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
+                if error != Error.none { return 0, error; }
+                result = carrier;
+            } else if n.a == 0xffffffff && n.b == squid_check_storage_types::str_domain {
+                result = u32_;
             } else {
             let kind = squid_check_storage_types::identity(n.a, n.b);
             if kind.present {

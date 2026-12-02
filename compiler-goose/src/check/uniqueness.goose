@@ -1407,7 +1407,9 @@ recursive fn holdsInNode(self_: Analyzer&, m: const Module&, ty: u32, variables:
         return false;
     }
     if n.tag != squid_check_types::Tag.nominal { return true; }
-    if squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
+    if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+       squid_check_storage_types::isDomainWord(n.a, n.b) ||
+       (n.a == 0xffffffff && (n.b == squid_check_storage_types::int_domain || n.b == squid_check_storage_types::str_domain || n.b == squid_check_storage_types::domain_seg)) { return false; }
     let storage_kind = squid_check_storage_types::identity(n.a, n.b);
     if storage_kind.present {
         if storage_kind.value == squid_check_storage_types::shared || storage_kind.value == squid_check_storage_types::bounded_index { return false; }
@@ -1537,7 +1539,9 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
     if n.tag != squid_check_types::Tag.nominal { return conservative; }
     // A GrowArray and a ResizeArray own their storage as an array does. A
     // view, a reference and a link borrow.
-    if squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
+    if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+       squid_check_storage_types::isDomainWord(n.a, n.b) ||
+       (n.a == 0xffffffff && (n.b == squid_check_storage_types::int_domain || n.b == squid_check_storage_types::str_domain || n.b == squid_check_storage_types::domain_seg)) { return false; }
     if squid_check_storage_types::identity(n.a, n.b).present {
         let kind = squid_check_storage_types::identity(n.a, n.b).value;
         if kind == squid_check_storage_types::shared || kind == squid_check_storage_types::bounded_index {
@@ -1641,7 +1645,9 @@ recursive fn copyHasUncopiedInner(self_: Analyzer&, m: const Module&, ty: u32, v
             return false;
         },
         nominal => {
-            if squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
+            if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+       squid_check_storage_types::isDomainWord(n.a, n.b) ||
+       (n.a == 0xffffffff && (n.b == squid_check_storage_types::int_domain || n.b == squid_check_storage_types::str_domain || n.b == squid_check_storage_types::domain_seg)) { return false; }
             let sk = squid_check_storage_types::identity(n.a, n.b);
             if sk.present {
                 if sk.value == squid_check_storage_types::shared { return false; }

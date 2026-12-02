@@ -659,7 +659,7 @@ fn tryIfBranchlessStore(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         if !eok || t_dst != e_dst || t_idx != e_idx { return neverVal(), false, squid_direct_types::Error.none; }
         let dv, dok = bindGet(g, f, t_dst);
         let iv, iok = bindGet(g, f, t_idx);
-        if !dok || !iok || tagOf(g, dv.ty) != squid_direct_types::Tag.array || tagOf(g, iv.ty) != squid_direct_types::Tag.u32_ {
+        if !dok || !iok || findDirectArray(f, t_dst) >= 0 || tagOf(g, dv.ty) != squid_direct_types::Tag.array || tagOf(g, iv.ty) != squid_direct_types::Tag.u32_ {
             return neverVal(), false, squid_direct_types::Error.none;
         }
         let elem_tag = tagOf(g, g.types.node(dv.ty).a);
@@ -801,6 +801,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var m_e_wr_ok: bool[16] = [false; 16];
     var m_e_wm_entry: u32[16] = [0; 16];
     var m_e_wm_ok: bool[16] = [false; 16];
+    var m_t_da: DirectArray[16] = [DirectArray {}; 16];
+    var m_t_da_ok: bool[16] = [false; 16];
+    var m_e_da: DirectArray[16] = [DirectArray {}; 16];
+    var m_e_da_ok: bool[16] = [false; 16];
     let if_locals_mark = localCount(g, f);
     let opened = open(g, f, OP_if_);
     recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
@@ -816,6 +820,13 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         for merge, at in merges {
             let value, present = bindGet(g, f, merge.then_binding);
             if present {
+                if at < 16 {
+                    let da_i = findDirectArray(f, merge.then_binding);
+                    if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
+                        m_t_da_ok[at] = true;
+                        m_t_da[at] = f.direct_arrays[da_i];
+                    }
+                }
                 let delivered = deliver(g, f, value, merged + (at as u32), id);
                 if delivered != squid_direct_types::Error.none { return neverVal(), delivered; }
                 if at < 16 && isMutableOwnerTag(tagOf(g, value.ty)) {
@@ -860,6 +871,13 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for merge, at in merges {
                 let value, present = bindGet(g, f, merge.else_binding);
                 if present {
+                    if at < 16 {
+                        let da_i = findDirectArray(f, merge.else_binding);
+                        if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
+                            m_e_da_ok[at] = true;
+                            m_e_da[at] = f.direct_arrays[da_i];
+                        }
+                    }
                     let delivered = deliver(g, f, value, merged + (at as u32), id);
                     if delivered != squid_direct_types::Error.none { return neverVal(), delivered; }
                     if at < 16 && isMutableOwnerTag(tagOf(g, value.ty)) {
@@ -883,6 +901,13 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         for merge, at in merges {
             let value, present = bindGet(g, f, merge.else_binding);
             if present {
+                if at < 16 {
+                    let da_i = findDirectArray(f, merge.else_binding);
+                    if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
+                        m_e_da_ok[at] = true;
+                        m_e_da[at] = f.direct_arrays[da_i];
+                    }
+                }
                 let delivered = deliver(g, f, value, merged + (at as u32), id);
                 if delivered != squid_direct_types::Error.none { return neverVal(), delivered; }
                 if at < 16 && isMutableOwnerTag(tagOf(g, value.ty)) {
@@ -938,7 +963,30 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if slot.present {
             var bound_val = slot.value;
             var reused_same = false;
-            if isMutableOwnerTag(tagOf(g, slot.value.ty)) && !then_diverges && else_falls && at < 16 {
+            var propagated_da = false;
+            if at < 16 {
+                if !then_diverges && else_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    let da = m_t_da[at];
+                    bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
+                    recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step);
+                    reused_same = true;
+                    propagated_da = true;
+                } else if !then_diverges && !else_falls && m_t_da_ok[at] {
+                    let da = m_t_da[at];
+                    bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
+                    recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step);
+                    reused_same = true;
+                    propagated_da = true;
+                } else if then_diverges && else_falls && m_e_da_ok[at] {
+                    let da = m_e_da[at];
+                    bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
+                    recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step);
+                    reused_same = true;
+                    propagated_da = true;
+                }
+            }
+            if !propagated_da && isMutableOwnerTag(tagOf(g, slot.value.ty)) && !then_diverges && else_falls && at < 16 {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);
                 if tok && eok && sameWords(g, tv, ev) && tv.ty == slot.value.ty &&
@@ -1405,6 +1453,22 @@ recursive fn collectDirectArrayAliases(
             collectDirectArrayAliases(g, m, n.a, b_set, b_len, changed, ok, budget);
             collectDirectArrayAliases(g, m, n.b, b_set, b_len, changed, ok, budget);
             collectDirectArrayAliases(g, m, n.c, b_set, b_len, changed, ok, budget);
+            for merge in m.branchMerges(id) {
+                let t_in = inDirectSet(b_set, b_len, merge.then_binding);
+                let e_in = inDirectSet(b_set, b_len, merge.else_binding);
+                if (t_in || e_in) && merge.result != 0 {
+                    if (merge.then_binding == 0 || t_in) && (merge.else_binding == 0 || e_in) {
+                        var already = false;
+                        for i in 0..b_len { if b_set[i] == merge.result { already = true; break; } }
+                        if !already {
+                            if b_len >= 16 { ok = false; return; }
+                            b_set[b_len] = merge.result;
+                            b_len += 1;
+                            changed = true;
+                        }
+                    }
+                }
+            }
         },
         match_ => {
             for inp in m.matchInputs(id) { collectDirectArrayAliases(g, m, inp, b_set, b_len, changed, ok, budget); }
@@ -1539,9 +1603,15 @@ recursive fn checkDirectArrayUses(
         },
         if_stmt, if_value => {
             for merge in m.branchMerges(id) {
-                if inDirectSet(b_set, b_len, merge.then_binding) ||
-                    inDirectSet(b_set, b_len, merge.else_binding) ||
-                    inDirectSet(b_set, b_len, merge.result) { return false; }
+                let t_in = inDirectSet(b_set, b_len, merge.then_binding);
+                let e_in = inDirectSet(b_set, b_len, merge.else_binding);
+                let r_in = inDirectSet(b_set, b_len, merge.result);
+                if t_in || e_in || r_in {
+                    if (merge.then_binding != 0 && !t_in) ||
+                        (merge.else_binding != 0 && !e_in) ||
+                        (merge.result != 0 && !r_in) { return false; }
+                    needs_addr = true;
+                }
             }
             return checkDirectArrayUses(m, n.a, b_set, b_len, budget, saw_decl, needs_addr) &&
                 checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr) &&
@@ -4301,7 +4371,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if rows.len != 1 || sw_wild >= 0 || ai != arms.len - 1 { sw_ok = false; break; }
                         sw_wild = ai;
                         if pat.tag == squid_check_core::PatternTag.bind { sw_wild_bind = pat.a; }
-                    } else if is_int_switch && pat.tag == squid_check_core::PatternTag.constant {
+                    } else if is_int_switch && pat.tag == squid_check_core::PatternTag.constant && pat.c == 0 {
                         if pat.a < sw_min { sw_min = pat.a; }
                         if pat.a > sw_max { sw_max = pat.a; }
                     } else if is_nom_switch && pat.tag == squid_check_core::PatternTag.constructor {
@@ -4615,6 +4685,32 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
                     let ignored, error = expr(g, f, pattern.a);
                     if error != squid_direct_types::Error.none { return error; }
                 }
+                return squid_direct_types::Error.none;
+            }
+            if pattern.tag == squid_check_core::PatternTag.constant && pattern.c != 0 {
+                // Inclusive range pattern: fail if value < lo || value > hi
+                if pattern.c == 2 {
+                    let lo_lo = m.extra[pattern.a];
+                    let lo_hi = m.extra[pattern.a + 1];
+                    let hi_lo = m.extra[pattern.a + 2];
+                    let hi_hi = m.extra[pattern.a + 3];
+                    push(g, value);
+                    pushConstant(g, value.ty, lo_lo, lo_hi);
+                    op(g, if tag == squid_direct_types::Tag.i64_ { OP_i64_lt_s } else { OP_i64_lt_u });
+                    push(g, value);
+                    pushConstant(g, value.ty, hi_lo, hi_hi);
+                    op(g, if tag == squid_direct_types::Tag.i64_ { OP_i64_gt_s } else { OP_i64_gt_u });
+                    op(g, OP_i32_or);
+                } else {
+                    push(g, value);
+                    pushConstant(g, value.ty, pattern.a, 0);
+                    op(g, if tag == squid_direct_types::Tag.i32_ { OP_i32_lt_s } else { OP_i32_lt_u });
+                    push(g, value);
+                    pushConstant(g, value.ty, pattern.b, 0);
+                    op(g, if tag == squid_direct_types::Tag.i32_ { OP_i32_gt_s } else { OP_i32_gt_u });
+                    op(g, OP_i32_or);
+                }
+                failIf(g, f, has_fail, fail);
                 return squid_direct_types::Error.none;
             }
             push(g, value);

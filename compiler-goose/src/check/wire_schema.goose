@@ -652,6 +652,12 @@ recursive fn encodeTypeId(
             }
             if node.a == 0 && node.b > 1 { return false; }
             if node.a == 0xffffffff {
+                if squid_check_storage_types::isIntDomain(m.types, tid) {
+                    return encodeTypeId(units, cache, unit, squid_check_storage_types::intDomainCarrier(m.types, tid), subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
+                }
+                if squid_check_storage_types::isStrDomain(m.types, tid) {
+                    return encodeTypeId(units, cache, unit, squid_check_types::u32_type, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
+                }
                 if squid_check_storage_types::isLengthLiteral(node.a, node.b) {
                     cache.out_buf.push(0x16);
                     pushUleb(cache.out_buf, squid_check_storage_types::lengthLiteralValue(node.b) as u64);
@@ -859,7 +865,16 @@ recursive fn collectFlatNumeric(
                 }
                 return true;
             }
-            if node.a == 0 || node.a == 0xffffffff { return false; }
+            if node.a == 0xffffffff {
+                if squid_check_storage_types::isIntDomain(m.types, tid) {
+                    return collectFlatNumeric(units, cache, unit, squid_check_storage_types::intDomainCarrier(m.types, tid), subst_start, subst_len, active_base, word_tags, all_f32, depth + 1);
+                }
+                if squid_check_storage_types::isStrDomain(m.types, tid) {
+                    return collectFlatNumeric(units, cache, unit, squid_check_types::u32_type, subst_start, subst_len, active_base, word_tags, all_f32, depth + 1);
+                }
+                return false;
+            }
+            if node.a == 0 { return false; }
             if !hasUnit(units, node.a) { return false; }
             noteDepUnit(cache.dep_units, node.a);
             if findActiveRange(cache.active_pool[..], active_base, node.a, node.b) >= 0 { return false; }
@@ -1069,7 +1084,10 @@ recursive fn checkPersistentSafe(
                 }
                 return false;
             }
-            if node.a == 0 || node.a == 0xffffffff { return false; }
+            if node.a == 0xffffffff {
+                return squid_check_storage_types::isDomain(m.types, tid);
+            }
+            if node.a == 0 { return false; }
             if !hasUnit(units, node.a) { return false; }
             noteDepUnit(cache.dep_units, node.a);
             if findActiveRange(cache.active_pool[..], active_base, node.a, node.b) >= 0 { return true; }
