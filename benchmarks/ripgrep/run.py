@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import random
 import re
-import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -187,14 +186,18 @@ def prepare(args, out):
         borrowed_wasm = out / "scan-borrowed.wasm"
         subprocess.run([compiler, "build-project", HERE / "scan_borrowed.sq", borrowed_wasm,
                         "--std-root", std, "--prelude", std / "prelude.sq"], check=True, env=env)
-        flags = ["--backend", "c", "--blot-cdylib"]
-        if args.target_cpu:
-            flags.extend(("--target-cpu", args.target_cpu))
-        built = subprocess.check_output([borrowed_aot, "build", borrowed_wasm,
-                                         "--cache", out / "borrowed-cache", *flags],
-                                        text=True, env=env).strip()
-        shutil.copyfile(built, out / "scan-borrowed.so")
-        toolchain.update(borrowed_aot_sha256=digest(borrowed_aot), borrowed_aot_flags=flags)
+        cpu = args.target_cpu or "native"
+        flags = ["--backend", "c", "--blot-cdylib", "--target-cpu", cpu]
+        link_flags = ["-O3", "-flto=thin", "-fuse-ld=lld", f"-march={cpu}", "-shared", "-fPIC",
+                      "-ffp-contract=off", "-fno-math-errno", "-fno-trapping-math", "-fvisibility=hidden"]
+        with tempfile.TemporaryDirectory(prefix="borrowed-c-", dir=out) as temporary:
+            generated = Path(temporary) / "generated"
+            subprocess.run([borrowed_aot, *flags, borrowed_wasm, "-o", generated], check=True, env=env)
+            subprocess.run(["clang", *link_flags, *sorted(generated.glob("*.c")), "-o", out / "scan-borrowed.so"],
+                           check=True, env=env)
+        toolchain.update(borrowed_aot_sha256=digest(borrowed_aot), borrowed_aot_flags=flags,
+                         borrowed_link_flags=link_flags,
+                         clang=subprocess.check_output(["clang", "--version"], env=env, text=True).splitlines()[0])
     return toolchain
 
 

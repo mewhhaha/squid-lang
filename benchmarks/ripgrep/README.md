@@ -1229,6 +1229,55 @@ isolated replay of the newline searches estimated **0.3–0.5 ms** for
 removing repeated checks. The saving needs full-workload verification.
 [Dense-log phase profile](dense-log-phase-results.json)
 
+### Bounded newline scans with ThinLTO
+
+The borrowed scanner now gives newline search a view ending at the
+window's last owned byte. Literal confirmation can still read the
+lookahead. The newline loop checks 32 bytes at a time using two Squid
+SIMD vectors, followed by a single vector and a scalar tail. The
+runner's C build uses Clang `-O3` and ThinLTO. Wasm shrank from
+**29,820 to 18,913 bytes** and the native text section from
+**40,454 to 22,515 bytes**.
+
+| Log workload | Paired CPU saved | Paired wall time saved | Paired peak RSS saved |
+| --- | ---: | ---: | ---: |
+| Sparse | 2.8–2.9% | 0.2–0.7% | 4.0–5.2% |
+| Dense | 1.4–3.1% | 1.0–2.8% | 3.8–6.4% |
+
+Two 29-round runs compared the fresh runner's library against the
+previous runner build. The new build led stock ripgrep on all three
+metrics for both logs. Squid used **4.2–5.8% more dense CPU** than
+prefaulted Rust. Direct-read Rust used less peak RSS on both logs.
+The fresh eight-arm runner reproduced all six output hashes and
+passed 14 edge cases. Seven prototype variants, including an x64
+build of the new source, also passed 133 independent seam files.
+[Paired samples, artifact identities, and checks](bounded-newline-results.json)
+
+The 32-byte loop with a bounded view used **0.4–2.6% more dense CPU**
+in the ordinary `-O2` screens. It needed the linked build to improve
+the production path. Retiring 256 KiB windows saved **14.9–18.1% peak
+RSS** against 512 KiB with the same profiled scanner and added
+**1.9–6.5% CPU**. Replacing a fixed-address mapping at every window
+used more CPU again. The runner continues to retire 512 KiB windows.
+[Source and reader controls](bounded-newline-results.json)
+
+Extending the compiler's allocation analysis reduced Wasm size and
+raised profiled dense CPU. A Wtime prototype for loops written against
+the last legal vector start saved **4.9–6.4% dense CPU** on that
+specific loop form. Its fastest whole-scanner comparison stayed
+close to the maintained path. The native oracle compared 345,600
+outcomes per backend configuration, including short bindings and
+mutated offsets. The Wtime prototype passed 172 AOT tests with native
+testing required.
+
+The local source change uses ordinary views and needs a linker that
+can apply ThinLTO across the generated C files. A larger compiler and
+runtime change could validate the actual byte extent at invocation
+entry and retain that proof across newline and candidate searches.
+It would still need checked fallback code for a binding shorter than
+the length in the argument. [Native bounds witness](scoped-call-results.json) ·
+[Dense-loop cost and estimate](dense-log-phase-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
@@ -1269,7 +1318,7 @@ and peak RSS for each CLI invocation. [Measurement code](../goose-suite/measure_
 
 ## Reproduce
 
-Use Linux x64, Python 3.11 or later, Rust 1.99.0, Clang, GNU tar, `taskset`, and an extracted Squid Linux x64 bundle with wtime-aot. Build the compiler with `sh compiler-goose/build.sh`. Download the pinned ripgrep and kernel archives linked above. The runner checks their SHA-256 digests and writes raw samples to the scratch directory. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
+Use Linux x64, Python 3.11 or later, Rust 1.99.0, Clang, GNU tar, `taskset`, and an extracted Squid Linux x64 bundle with wtime-aot. The borrowed C build also uses lld. Build the compiler with `sh compiler-goose/build.sh`. Download the pinned ripgrep and kernel archives linked above. The runner checks their SHA-256 digests and writes raw samples to the scratch directory. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
 
 ```sh
 python3 benchmarks/ripgrep/run.py \

@@ -80,17 +80,25 @@ func next_literal input -> needle -> length -> vector_end -> first -> last -> fr
       return pos
   return 4294967295
 
-func next_line_end (input: &[U8]) -> newline -> (from: U32) -> (limit: U32): U32 =>
+func next_line_end (input: &[U8]) -> newline -> (from: U32): U32 =>
+  let limit = input.length
   let at = from
   for ever:
-    if at + 16 > limit:
+    if at + 32 > limit:
       break
+    let first = simd.u8_eq (simd.load_u8x16 at input) newline
+    let second = simd.u8_eq (simd.load_u8x16 (at + 16) input) newline
+    let endings = (simd.u8_bitmask first) | ((simd.u8_bitmask second) << 16)
+    if endings != 0:
+      return at + bytes.first_mask_bit endings
+    at := self + 32
+  if at + 16 <= limit:
     let endings = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 at input) newline)
     if endings != 0:
       return at + bytes.first_mask_bit endings
     at := self + 16
-  for pos in at .. limit:
-    if pos < input.length and input[pos] == 10:
+  for pos in at .. input.length:
+    if input[pos] == 10:
       return pos
   return limit
 
@@ -101,6 +109,7 @@ func scan_block (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (limit: U3
   let first = simd.u8_splat (needle.at 4)
   let last = simd.u8_splat (needle.at (4 + offset))
   let newline = simd.u8_splat 10
+  let lines = &input[0..limit]
   let cursor = from
   let matched = open_line_matched
   let predict = length <= 16 and needle.length >= 20 and not first_only and limit >= cursor + 4096
@@ -110,7 +119,7 @@ func scan_block (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (limit: U3
   let count: U64 = 0
   for ever:
     if matched:
-      let end = next_line_end input newline cursor limit
+      let end = next_line_end lines newline cursor
       if end >= limit:
         break
       count := self + 1
@@ -246,6 +255,7 @@ func scan_sparse_region (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (l
   let offset = length - 1
   let vector_end = if input.length > offset then min limit (input.length - offset) else 0
   let newline = simd.u8_splat 10
+  let lines = &input[0..limit]
   let cursor = from
   let matched = open_line_matched
   if length > 32 or limit < cursor + 16384:
@@ -261,7 +271,7 @@ func scan_sparse_region (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (l
   let count: U64 = 0
   for ever:
     if matched:
-      let end = next_line_end input newline cursor limit
+      let end = next_line_end lines newline cursor
       if end >= limit:
         break
       count := self + 1
