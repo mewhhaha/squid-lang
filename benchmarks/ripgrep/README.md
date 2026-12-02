@@ -864,6 +864,46 @@ that guarantee through the call graph. That would need escape and
 rebind rules, and tests for short bindings and recovery.
 [Paired log results and artifact identities](borrowed-window-current-results.json)
 
+### Wider SIMD bounds proofs and profile-guided code
+
+The compiler can now include the loads inside ordinary SIMD
+comparisons in the same loop proof. It can cover positive offsets
+through 256 elements. In the 128-byte rejection loop, one pre-loop
+guard covers all eight view reads. The fallback keeps the individual
+checks when the guard cannot prove the whole window.
+
+On the original two log workloads with 2 MiB windows, the unchanged
+128-byte scanner used **2.1–2.9% less sparse CPU** after recompilation.
+With separately trained PGO it used **5.4–6.3% less sparse CPU** and
+**1.5–2.3% less dense CPU** than the same source with the old compiler
+and no PGO. Its CPU was still **1.9–6.4% higher** on sparse logs and
+**6.6–7.2% higher** on dense logs than prefaulted matched Rust. It used
+about **54–62% less peak RSS** than that reference. Both placements used
+23 rotated rounds and compared the same output digests.
+
+The release build reproduced the same Wasm. In a separate 13-round
+pass through all six workloads, the profiled scanner was **0.6% behind**
+prefaulted Rust on sparse-log CPU and **9.1% behind** on dense-log CPU.
+The copied scanner kept its exact Wasm and led on source search
+against both stock ripgrep modes. Its wall time was mixed against
+direct Rust, including **0.8% higher** on the filename workload.
+
+Separating the loads into named values and training a separate profile
+brought the sparse CPU gap to **0.3–1.3%** in two earlier repeats. The
+Wtime prototype grouped consecutive read-only loads under one native
+check and preserved the original checks when the span was short or
+wrapped. Its unprofiled CPU effects were within about **1.1%** of the
+same guest without grouping. With PGO one placement saved about **4%**
+sparse CPU and the other saved less than **0.5%**. The original edge
+cases and 133 independent fixture files matched, including 2 MiB seams.
+
+The remaining dense gap needs a phase comparison of candidate
+confirmation and newline detection with the same host mapping. That is
+cheaper to test than validating the binding once at entry and
+propagating the verified span through calls. The latter would need an
+exact fallback for short bindings and any load outside the span.
+[Paired results, training source, and range-check prototype](simd-window-profile-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)

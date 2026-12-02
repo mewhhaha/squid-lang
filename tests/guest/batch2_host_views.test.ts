@@ -203,6 +203,44 @@ io sum_with_indices (buf: &[U8]): U32 =>
   }, stdOpts);
 });
 
+Deno.test("wide SIMD window proofs preserve nested loads and checked fallback", async () => {
+  const source = `
+import * as simd from "std/simd"
+
+func masks (input: &[U8]) -> (limit: U32) -> (start: U32): U32 =>
+  let at = start
+  let sum: U32 = 0
+  let needle = simd.u8_splat 7
+  for ever:
+    if at + 64 > limit:
+      break
+    let a = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 at input) needle)
+    let b = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (at + 16) input) needle)
+    let c = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (at + 32) input) needle)
+    let d = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (at + 48) input) needle)
+    sum := self + a + b + c + d
+    at := self + 64
+  return sum
+
+io scan (parts: (U32, &[U8])): U32 =>
+  let (limit, input) = parts
+  return masks input limit 0
+
+io scan_wrap (input: &[U8]): U32 =>
+  return masks input 64 0xffffffe0
+`;
+  await compileAndRun(source, (guest) => {
+    const data = new Uint8Array(128);
+    for (let i = 0; i < 8; i++) data[i * 17] = 7;
+    assert.equal(guest.call("scan", [128, data]), 255);
+    assert.equal(guest.call("scan", [64, data]), 15);
+    assert.equal(guest.call("scan", [63, data]), 0);
+    assert.throws(() => guest.call("scan", [64, data.subarray(0, 63)]));
+    assert.throws(() => guest.call("scan_wrap", data));
+    assert.equal(guest.call("scan", [128, data]), 255);
+  }, stdOpts);
+});
+
 Deno.test("Batch 2: Foreign callbacks taking and returning &[U8] host views", async () => {
   const source = `
 io pass_view (cb: &[U8] -> U32 ! {Foreign}): U32 ! {Foreign} =>

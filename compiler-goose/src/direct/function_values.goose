@@ -995,19 +995,20 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                     }
                 }
             }
+            let max_addend = if f.checked_simd_len > 0 { simd_window_max_delta } else { 16 };
             if matched_affine {
-            } else if rk && rc.value >= 1 && rc.value <= 16 && left.len == 1 {
+            } else if rk && rc.value >= 1 && rc.value <= max_addend && left.len == 1 {
                 let ll = w(g, left, 0);
                 let prev = findCheckedAdd(f, ll);
-                if prev >= 0 && !f.checked_adds[prev].neg && f.checked_adds[prev].c + rc.value <= 16 {
+                if prev >= 0 && !f.checked_adds[prev].neg && f.checked_adds[prev].c + rc.value <= max_addend {
                     recordCheckedAdd(f, w(g, popped, 0), f.checked_adds[prev].base, f.checked_adds[prev].idx, f.checked_adds[prev].c + rc.value, false);
                 } else if rc.value <= 4 || hasCheckedSimdIdx(f, ll) {
                     recordCheckedAdd(f, w(g, popped, 0), 0xffffffff, ll, rc.value, false);
                 }
-            } else if lk && lc.value >= 1 && lc.value <= 16 && right.len == 1 {
+            } else if lk && lc.value >= 1 && lc.value <= max_addend && right.len == 1 {
                 let rl = w(g, right, 0);
                 let prev = findCheckedAdd(f, rl);
-                if prev >= 0 && !f.checked_adds[prev].neg && f.checked_adds[prev].c + lc.value <= 16 {
+                if prev >= 0 && !f.checked_adds[prev].neg && f.checked_adds[prev].c + lc.value <= max_addend {
                     recordCheckedAdd(f, w(g, popped, 0), f.checked_adds[prev].base, f.checked_adds[prev].idx, f.checked_adds[prev].c + lc.value, false);
                 } else if lc.value <= 4 || hasCheckedSimdIdx(f, rl) {
                     recordCheckedAdd(f, w(g, popped, 0), 0xffffffff, rl, lc.value, false);

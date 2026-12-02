@@ -6758,6 +6758,9 @@ fn tryEmitArrayCopyRangeLoop(
     return true, squid_direct_types::Error.none;
 }
 
+// Match the maximum advance of a loop handled by the SIMD window proof.
+let simd_window_max_delta: u32 = 256;
+
 // Match `base + x + delta` / `base + x - delta` / `x + delta` / `x - delta` / `x` for SIMD window pre-checking.
 recursive fn matchSimdWindowExpr(m: const Module&, id: u32, x_b: u32) -> bool, u32, i32 {
     if id == 0 { return false, 0, 0; }
@@ -6772,13 +6775,13 @@ recursive fn matchSimdWindowExpr(m: const Module&, id: u32, x_b: u32) -> bool, u
         let rb = localRef(m, n.b);
         if ra == x_b && rb != 0 && rb != x_b { return true, rb, 0; }
         if rb == x_b && ra != 0 && ra != x_b { return true, ra, 0; }
-        if m.node(n.b).tag == squid_check_core::Tag.constant && m.node(n.b).a <= 16 {
+        if m.node(n.b).tag == squid_check_core::Tag.constant && m.node(n.b).a <= simd_window_max_delta {
             let ok, base_b, d = matchSimdWindowExpr(m, n.a, x_b);
-            if ok && d + (m.node(n.b).a as i32) <= 16 { return true, base_b, d + (m.node(n.b).a as i32); }
+            if ok && d + (m.node(n.b).a as i32) <= (simd_window_max_delta as i32) { return true, base_b, d + (m.node(n.b).a as i32); }
         }
-        if m.node(n.a).tag == squid_check_core::Tag.constant && m.node(n.a).a <= 16 {
+        if m.node(n.a).tag == squid_check_core::Tag.constant && m.node(n.a).a <= simd_window_max_delta {
             let ok, base_b, d = matchSimdWindowExpr(m, n.b, x_b);
-            if ok && d + (m.node(n.a).a as i32) <= 16 { return true, base_b, d + (m.node(n.a).a as i32); }
+            if ok && d + (m.node(n.a).a as i32) <= (simd_window_max_delta as i32) { return true, base_b, d + (m.node(n.a).a as i32); }
         }
         // `base + (x + c)` or `base + (x - c)`
         if ra != 0 && ra != x_b {
@@ -6798,20 +6801,40 @@ recursive fn matchSimdWindowExpr(m: const Module&, id: u32, x_b: u32) -> bool, u
     return false, 0, 0;
 }
 
-fn extractSimdOpArgs(g: const Generator&, m: const Module&, id: u32) -> bool, u32, u32, u32 {
+fn simdWindowLanes(op: squid_backend_collection_ops::Op, allow_store: bool) -> u32 {
+    match op {
+        simd_load => { return 4; },
+        simd_load_u8x16 => { return 16; },
+        simd_load_f64x2 => { return 2; },
+        simd_store => { return if allow_store { 4 } else { 0 }; },
+        simd_store_u8x16 => { return if allow_store { 16 } else { 0 }; },
+        simd_store_f64x2 => { return if allow_store { 2 } else { 0 }; },
+        _ => { return 0; },
+    }
+}
+
+fn singleComputedOperand(m: const Module&, arguments: const u32[:]) -> u32 {
+    var computed: u32 = 0;
+    for arg in arguments {
+        if arg == 0 { continue; }
+        let tag = m.node(arg).tag;
+        if tag == squid_check_core::Tag.reference || tag == squid_check_core::Tag.constant { continue; }
+        if computed != 0 { return 0; }
+        computed = arg;
+    }
+    return computed;
+}
+
+recursive fn extractSimdOpArgs(g: const Generator&, m: const Module&, id: u32, depth: u32 = 0) -> bool, u32, u32, u32 {
     if id == 0 { return false, 0, 0, 0; }
     let n = m.node(id);
+    if depth < 2 && n.tag == squid_check_core::Tag.scalar && n.c == 0 {
+        return extractSimdOpArgs(g, m, singleComputedOperand(m, [n.a, n.b]), depth + 1);
+    }
     if n.tag == squid_check_core::Tag.array_op {
-        let aop = m.arrayOperation(id);
+        let lc = simdWindowLanes(m.arrayOperation(id), depth == 0);
         let ch = m.children(id);
-        var lc: u32 = 0;
-        match aop {
-            simd_load, simd_store => { lc = 4; },
-            simd_load_u8x16, simd_store_u8x16 => { lc = 16; },
-            simd_load_f64x2, simd_store_f64x2 => { lc = 2; },
-            _ => { return false, 0, 0, 0; },
-        }
-        if ch.len >= 2 { return true, ch[0], ch[1], lc; }
+        if lc != 0 && ch.len >= 2 { return true, ch[0], ch[1], lc; }
         return false, 0, 0, 0;
     }
     if n.tag == squid_check_core::Tag.call {
@@ -6824,17 +6847,18 @@ fn extractSimdOpArgs(g: const Generator&, m: const Module&, id: u32) -> bool, u3
         let params = tm.bodyParameters(tbody);
         if params.len != ci.arguments.len { return false, 0, 0, 0; }
         let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
-        if inner == 0 || tm.node(inner).tag != squid_check_core::Tag.array_op { return false, 0, 0, 0; }
-        let aop = tm.arrayOperation(inner);
-        var lc: u32 = 0;
-        match aop {
-            simd_load, simd_store => { lc = 4; },
-            simd_load_u8x16, simd_store_u8x16 => { lc = 16; },
-            simd_load_f64x2, simd_store_f64x2 => { lc = 2; },
-            _ => { return false, 0, 0, 0; },
+        if inner == 0 { return false, 0, 0, 0; }
+        let primitive = tm.node(inner);
+        // Discover a read within an exact scalar forwarder when its siblings
+        // are plain operands. The load stays at its original evaluation site.
+        if depth < 2 && primitive.tag == squid_check_core::Tag.scalar && primitive.c == 0 &&
+            simdForwardingOperands(tm, tbody, primitive.a, primitive.b) {
+            return extractSimdOpArgs(g, m, singleComputedOperand(m, ci.arguments), depth + 1);
         }
+        if primitive.tag != squid_check_core::Tag.array_op { return false, 0, 0, 0; }
+        let lc = simdWindowLanes(tm.arrayOperation(inner), depth == 0);
         let ich = tm.children(inner);
-        if ich.len < 2 { return false, 0, 0, 0; }
+        if lc == 0 || ich.len < 2 { return false, 0, 0, 0; }
         let arr_pb = localRef(tm, ich[0]);
         let idx_pb = localRef(tm, ich[1]);
         var arr_arg: u32 = 0;
