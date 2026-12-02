@@ -600,6 +600,123 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
     return handle, squid_direct_types::Error.none;
 }
 
+// Allocates an uninitialized PACKED_SOA or PACKED_FLAT container of exact logical length `count_local`
+// (all column buffers pre-sized and length-synced) and returns `(handle, base_ptr)` where
+// `base_ptr` is the header pointer (for PACKED_SOA) or flat buffer base (for PACKED_FLAT).
+fn emitPackedCreateUninit(g: Generator&, f: Fn&, ty: Ty, count_local: u32, id: u32) -> Val, u32, Error {
+    let elem_ty, eerr = elementOf(g, f, ty, id);
+    if eerr != squid_direct_types::Error.none { return neverVal(), 0, eerr; }
+    let plan, perr = computePackedPlan(g, f, elem_ty, id);
+    if perr != squid_direct_types::Error.none { return neverVal(), 0, perr; }
+    let handle, werr = emitPackedWithCapacity(g, f, ty, count_local, true, id);
+    if werr != squid_direct_types::Error.none { return neverVal(), 0, werr; }
+    let h_entry = emitPackedSubEntryAddr(g, f, w(g, handle, 0));
+    lget(g, h_entry);
+    lget(g, count_local);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    let h_base = local32(g, f);
+    lget(g, h_entry);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    lset(g, h_base);
+    if plan.mode == PACKED_SOA {
+        emitPackedSoaSyncSubLens(g, f, plan, h_base, count_local);
+    }
+    return handle, h_base, squid_direct_types::Error.none;
+}
+
+// Checks whether `iter_binding` in `id` is ONLY used as the receiver of direct record field
+// projections `b.field` and builds a bitmask of touched canonical field indices (returns `0xffffffff`
+// if `b` escapes or is passed whole, meaning all fields must be loaded).
+recursive fn scanSoaFieldTouchMask(
+    g: const Generator&,
+    m: const Module&,
+    id: u32,
+    iter_b: u32,
+    inner_ty: Ty,
+    mask: u32&,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, panic, type_same, type_constructor, comptime_meta => { return true; },
+        reference => { return localRef(m, id) != iter_b; },
+        project => {
+            if localRef(m, n.a) == iter_b {
+                let proj = m.projection(n.b);
+                if proj.field == 0 || m.projectionVariants(n.b).len > 1 { return false; }
+                let fname, has_fn = g.types.fieldNameOf(m, proj.field, true);
+                if !has_fn { return false; }
+                let fi = g.types.findField(inner_ty, fname);
+                if fi < 0 || fi >= 16 { return false; }
+                mask |= (1 << (fi as u32));
+                return true;
+            }
+            return scanSoaFieldTouchMask(g, m, n.a, iter_b, inner_ty, mask, budget);
+        },
+        suite, block_, product, record, array, array_op, storage, break_ => {
+            for ch in m.children(id) {
+                if !scanSoaFieldTouchMask(g, m, ch, iter_b, inner_ty, mask, budget) { return false; }
+            }
+            return true;
+        },
+        bind, construct => { return scanSoaFieldTouchMask(g, m, n.b, iter_b, inner_ty, mask, budget); },
+        return_ => { return scanSoaFieldTouchMask(g, m, n.a, iter_b, inner_ty, mask, budget); },
+        scalar, logical, associated, apply => {
+            return scanSoaFieldTouchMask(g, m, n.a, iter_b, inner_ty, mask, budget) &&
+                scanSoaFieldTouchMask(g, m, n.b, iter_b, inner_ty, mask, budget);
+        },
+        if_stmt, if_value => {
+            return scanSoaFieldTouchMask(g, m, n.a, iter_b, inner_ty, mask, budget) &&
+                scanSoaFieldTouchMask(g, m, n.b, iter_b, inner_ty, mask, budget) &&
+                scanSoaFieldTouchMask(g, m, n.c, iter_b, inner_ty, mask, budget);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !scanSoaFieldTouchMask(g, m, arg, iter_b, inner_ty, mask, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+fn emitPackedSoaStoreAt(
+    g: Generator&,
+    f: Fn&,
+    plan: const PackedPlan&,
+    col_bases: const u32[:],
+    idx_local: u32,
+    value: Val,
+    id: u32,
+) -> Error {
+    var inner_val = value;
+    if plan.soa_is_nominal {
+        let uw, uerr = unwrapVariant(g, f, value, plan.soa_nominal_tag, id);
+        if uerr != squid_direct_types::Error.none { return uerr; }
+        inner_val = uw;
+    }
+    for fi in 0..plan.soa_field_count {
+        let s = plan.soa_field_stream[fi];
+        if s < 0 { continue; }
+        let fval = if plan.soa_is_record {
+            let fv, ferr = recordField(g, f, inner_val, fi, id);
+            if ferr != squid_direct_types::Error.none { return ferr; }
+            fv
+        } else {
+            let iv, ierr = tupleItem(g, f, inner_val, fi, id);
+            if ierr != squid_direct_types::Error.none { return ierr; }
+            iv
+        };
+        let addr = emitOffsetAddress(g, f, col_bases[s], idx_local, plan.stream_stride[s]);
+        let werr = writeElement(g, f, addr, 0, fval, id);
+        if werr != squid_direct_types::Error.none { return werr; }
+    }
+    return squid_direct_types::Error.none;
+}
+
 // Assemble a concrete SoA element value (record, tuple, or single-ctor nominal) from field Vals.
 fn assembleSoaVal(g: Generator&, f: Fn&, plan: const PackedPlan&, field_vals: Vals, id: u32) -> Val, Error {
     let inner_ty = plan.soa_inner_ty;
@@ -3118,13 +3235,19 @@ fn emitPackedDecodeStepBack(g: Generator&, f: Fn&, plan: const PackedPlan&, cur_
     return result, squid_direct_types::Error.none;
 }
 
-fn emitPackedSoaLoadAt(g: Generator&, f: Fn&, plan: const PackedPlan&, col_bases: const u32[:], idx_loc: u32, id: u32) -> Val, Error {
+fn emitPackedSoaLoadAt(g: Generator&, f: Fn&, plan: const PackedPlan&, col_bases: const u32[:], idx_loc: u32, id: u32, touched_mask: u32 = 0xffffffff) -> Val, Error {
     let field_vals = g.reserveVals(plan.soa_field_count);
     for fi in 0..plan.soa_field_count {
         let s = plan.soa_field_stream[fi];
         let fty = plan.soa_field_ty[fi];
         if s < 0 {
             g.s.vals[field_vals.start + fi] = Val { fty, 0, 0 };
+            continue;
+        }
+        if fi < 16 && (touched_mask & (1 << (fi as u32))) == 0 {
+            let dummy, derr = fresh(g, f, fty, id);
+            if derr != squid_direct_types::Error.none { return neverVal(), derr; }
+            g.s.vals[field_vals.start + fi] = dummy;
             continue;
         }
         let addr = emitOffsetAddress(g, f, col_bases[s], idx_loc, plan.stream_stride[s]);

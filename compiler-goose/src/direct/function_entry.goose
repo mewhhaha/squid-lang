@@ -798,102 +798,133 @@ recursive fn scanBodyObservesFloatBits(
     queue: BindingRef[>..<]&,
     visited: squid_direct_map::U64Map&,
     budget: i64&,
+    saw_scalar_bits: bool&,
+    saw_non_canon_risk: bool&,
 ) -> bool {
     if id == 0 { return false; }
-    if budget <= 0 { return true; }
+    if budget <= 0 { saw_non_canon_risk = true; return true; }
     budget -= 1;
     let n = m.node(id);
-    if n.op == squid_check_core::Op.bits { return true; }
+    if n.op == squid_check_core::Op.from_bits { saw_non_canon_risk = true; return true; }
+    if n.op == squid_check_core::Op.bits {
+        let aty_tag = if n.a != 0 { m.types.node(m.typeOf(n.a)).tag } else { squid_check_types::Tag.never };
+        if aty_tag == squid_check_types::Tag.floating32 || aty_tag == squid_check_types::Tag.floating64 {
+            saw_scalar_bits = true;
+        } else {
+            saw_non_canon_risk = true;
+            return true;
+        }
+    }
+    if (n.op == squid_check_core::Op.neg || n.op == squid_check_core::Op.abs) && n.a != 0 {
+        let aty_tag = m.types.node(m.typeOf(n.a)).tag;
+        if (aty_tag == squid_check_types::Tag.floating32 || aty_tag == squid_check_types::Tag.floating64) &&
+            m.node(n.a).tag != squid_check_core::Tag.constant {
+            saw_non_canon_risk = true;
+        }
+    }
     match n.tag {
         constant, panic, type_same, type_constructor, comptime_meta => { return false; },
         primitive_function => {
-            return m.primitive(id).op == squid_check_core::Op.bits;
+            let pop = m.primitive(id).op;
+            if pop == squid_check_core::Op.bits || pop == squid_check_core::Op.from_bits {
+                saw_non_canon_risk = true;
+                return true;
+            }
+            return false;
         },
         reference => {
             let ref = m.reference(id);
             if ref.unit != 0 || (m.binding(ref.binding).kind != squid_reuse_principal_interface::Kind.local &&
                 m.binding(ref.binding).kind != squid_reuse_principal_interface::Kind.parameter) {
                 let target = g.resolve(m, ref);
-                if !enqueueFloatCheckTarget(g, target, queue, visited) { return true; }
+                if !enqueueFloatCheckTarget(g, target, queue, visited) { saw_non_canon_risk = true; return true; }
             }
             return false;
         },
         suite, block_, product, record, array, array_op, storage, break_ => {
             for ch in m.children(id) {
-                if scanBodyObservesFloatBits(g, m, ch, queue, visited, budget) { return true; }
+                if scanBodyObservesFloatBits(g, m, ch, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             }
             return false;
         },
         bind, construct => {
-            return scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget);
+            return scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         return_ => {
-            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget);
+            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         scalar, logical, apply => {
-            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget);
+            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         associated => {
-            if n.op == squid_check_core::Op.none { return true; }
-            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget);
+            if n.op == squid_check_core::Op.none { saw_non_canon_risk = true; return true; }
+            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         pattern_bind => {
-            return scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, n.c, queue, visited, budget);
+            return scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, n.c, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         if_stmt, if_value => {
-            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, n.c, queue, visited, budget);
+            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, n.c, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if scanBodyObservesFloatBits(g, m, inp, queue, visited, budget) { return true; }
+                if scanBodyObservesFloatBits(g, m, inp, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             }
             for arm in m.matchArms(id) {
-                if scanBodyObservesFloatBits(g, m, arm.guard_, queue, visited, budget) ||
-                    scanBodyObservesFloatBits(g, m, arm.body, queue, visited, budget) { return true; }
+                if scanBodyObservesFloatBits(g, m, arm.guard_, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                    scanBodyObservesFloatBits(g, m, arm.body, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             }
             return false;
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            return scanBodyObservesFloatBits(g, m, linfo.first, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, linfo.end, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, linfo.body, queue, visited, budget);
+            return scanBodyObservesFloatBits(g, m, linfo.first, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, linfo.end, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, linfo.body, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            return scanBodyObservesFloatBits(g, m, sinfo.source, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, sinfo.end, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, sinfo.body, queue, visited, budget);
+            if scanBodyObservesFloatBits(g, m, sinfo.source, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, sinfo.end, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, sinfo.init, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, sinfo.combine, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, sinfo.body, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
+            let edims = m.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                if scanBodyObservesFloatBits(g, m, m.sparkExtraDimStart(id, dim), queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                    scanBodyObservesFloatBits(g, m, m.sparkExtraDimEnd(id, dim), queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
+            }
+            return false;
         },
         update => {
             let uinfo = m.updateInfo(id);
-            if scanBodyObservesFloatBits(g, m, uinfo.root, queue, visited, budget) ||
-                scanBodyObservesFloatBits(g, m, uinfo.value, queue, visited, budget) { return true; }
+            if scanBodyObservesFloatBits(g, m, uinfo.root, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
+                scanBodyObservesFloatBits(g, m, uinfo.value, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             for sel in m.updateSelectors(id) {
                 if sel.kind == squid_check_core::UpdateKind.index &&
-                    scanBodyObservesFloatBits(g, m, sel.index, queue, visited, budget) { return true; }
+                    scanBodyObservesFloatBits(g, m, sel.index, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             }
             return false;
         },
         closure => {
-            return scanBodyObservesFloatBits(g, m, m.closure(id).body, queue, visited, budget);
+            return scanBodyObservesFloatBits(g, m, m.closure(id).body, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
         call => {
             let info = m.call(id);
             for arg in info.arguments {
-                if scanBodyObservesFloatBits(g, m, arg, queue, visited, budget) { return true; }
+                if scanBodyObservesFloatBits(g, m, arg, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             }
             let target = g.resolve(m, info.target);
-            if !enqueueFloatCheckTarget(g, target, queue, visited) { return true; }
+            if !enqueueFloatCheckTarget(g, target, queue, visited) { saw_non_canon_risk = true; return true; }
             return false;
         },
         project => {
-            if scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget) { return true; }
+            if scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             if m.projectionVariants(n.b).len != 0 { return false; }
             let rty_id = m.typeOf(n.a);
             let rtag = m.types.node(rty_id).tag;
@@ -904,12 +935,24 @@ recursive fn scanBodyObservesFloatBits(
                 rtag == squid_check_types::Tag.floating64 || rtag == squid_check_types::Tag.boolean ||
                 rtag == squid_check_types::Tag.array {
                 let sp = m.fieldSpelling(m.projection(n.b).field);
-                if sp.present && isSafeBuiltinFloatProject(sp.value) { return false; }
+                if sp.present {
+                    if sp.value == "to_bits" && (rtag == squid_check_types::Tag.floating32 || rtag == squid_check_types::Tag.floating64) {
+                        saw_scalar_bits = true;
+                        return false;
+                    }
+                    if (sp.value == "abs" || sp.value == "neg") && (rtag == squid_check_types::Tag.floating32 || rtag == squid_check_types::Tag.floating64) &&
+                        m.node(n.a).tag != squid_check_core::Tag.constant {
+                        saw_non_canon_risk = true;
+                        return false;
+                    }
+                    if isSafeBuiltinFloatProject(sp.value) { return false; }
+                }
+                saw_non_canon_risk = true;
                 return true;
             }
             // Try resolving concrete nominal field or associated method.
             let lowered, lerr = g.types.lower(m, rty_id, Env {});
-            if lerr != squid_direct_types::Error.none { g.dropFailure(); return true; }
+            if lerr != squid_direct_types::Error.none { g.dropFailure(); saw_non_canon_risk = true; return true; }
             let proj = m.projection(n.b);
             if tagOf(g, lowered) == squid_direct_types::Tag.nominal {
                 let cases, cerr = g.types.variants(lowered);
@@ -927,18 +970,19 @@ recursive fn scanBodyObservesFloatBits(
             if has_id {
                 let target, has_t = g.dispatchTarget(m, identity, proj.field, squid_check_types::Operator.none);
                 if has_t {
-                    if !enqueueFloatCheckTarget(g, target, queue, visited) { return true; }
+                    if !enqueueFloatCheckTarget(g, target, queue, visited) { saw_non_canon_risk = true; return true; }
                     return false;
                 }
             }
+            saw_non_canon_risk = true;
             return true;
         },
-        _ => { return true; },
+        _ => { saw_non_canon_risk = true; return true; },
     }
 }
-fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&) -> bool {
-    if pinfo.kernels.len != 0 || pinfo.processes.len != 0 || pinfo.has_fork { return true; }
-    if !g.hasUnit(entry) { return true; }
+fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&) -> bool, bool {
+    if pinfo.kernels.len != 0 || pinfo.processes.len != 0 || pinfo.has_fork { return true, false; }
+    if !g.hasUnit(entry) { return true, false; }
     let m .= g.units[entry - 1];
     var queue: BindingRef[>..<] = [];
     var visited = squid_direct_map::U64Map {};
@@ -946,20 +990,22 @@ fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_chec
         let body .= m.bodies[at];
         if !(body.exported || (squid_direct_writer::testModeEnabled() && body.test_kind != 0)) { continue; }
         let lowered, lerr = g.types.lower(m, m.binding(body.binding).ty, Env {});
-        if lerr != squid_direct_types::Error.none { g.dropFailure(); return true; }
+        if lerr != squid_direct_types::Error.none { g.dropFailure(); return true, false; }
         var cur = lowered;
         if body.is_function {
-            if tagOf(g, cur) != squid_direct_types::Tag.function { return true; }
+            if tagOf(g, cur) != squid_direct_types::Tag.function { return true, false; }
             let fn_node = g.types.node(cur);
-            if loweredTypeMentionsFloat(g, fn_node.a, 0) || loweredTypeMentionsFloat(g, fn_node.b, 0) { return true; }
+            if loweredTypeMentionsFloat(g, fn_node.a, 0) || loweredTypeMentionsFloat(g, fn_node.b, 0) { return true, false; }
         } else if tagOf(g, cur) == squid_direct_types::Tag.function {
             let fn_node = g.types.node(cur);
-            if loweredTypeMentionsFloat(g, fn_node.a, 0) || loweredTypeMentionsFloat(g, fn_node.b, 0) { return true; }
+            if loweredTypeMentionsFloat(g, fn_node.a, 0) || loweredTypeMentionsFloat(g, fn_node.b, 0) { return true, false; }
         } else {
-            if loweredTypeMentionsFloat(g, cur, 0) { return true; }
+            if loweredTypeMentionsFloat(g, cur, 0) { return true, false; }
         }
-        if !enqueueFloatCheckTarget(g, BindingRef { entry, body.binding }, queue, visited) { return true; }
+        if !enqueueFloatCheckTarget(g, BindingRef { entry, body.binding }, queue, visited) { return true, false; }
     }
+    var saw_scalar_bits = false;
+    var saw_non_canon_risk = false;
     var head: i64 = 0;
     while head < queue.len {
         let cur = queue[head];
@@ -967,15 +1013,18 @@ fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_chec
         let um .= g.units[cur.unit - 1];
         let pnode, has_p = primitiveAlias(um, cur.binding);
         if has_p {
-            if um.primitive(pnode).op == squid_check_core::Op.bits { return true; }
+            let pop = um.primitive(pnode).op;
+            if pop == squid_check_core::Op.bits || pop == squid_check_core::Op.from_bits { return true, false; }
             continue;
         }
         let body .= um.body(cur.binding);
         if !body { continue; }
         var budget: i64 = 4096;
-        if scanBodyObservesFloatBits(g, um, body.root, queue, visited, budget) { return true; }
+        if scanBodyObservesFloatBits(g, um, body.root, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true, false; }
     }
-    return false;
+    if saw_non_canon_risk { return true, false; }
+    if saw_scalar_bits { return false, true; }
+    return false, false;
 }
 
 // Conservative check that a function body performs no scope memory allocations

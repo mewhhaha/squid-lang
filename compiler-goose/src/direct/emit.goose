@@ -251,7 +251,10 @@ struct ParWorkerTask {
     is_range: bool = false,
     is_reduce: bool = false,
     source_ty: Ty = 0,
+    out_ty: Ty = 0,
     elem_ty: Ty = 0,
+    in_place_reuse: bool = false,
+    extra_dim_count: u32 = 0,
     source_is_host_ro: bool = false,
     source_is_guest_view: bool = false,
     host_ro_cap_mask: u32 = 0,
@@ -408,6 +411,10 @@ root struct State {
     // Whole-program proof: false iff no NaN payload or NaN sign bit is observable
     // (no F32/F64/v128 `.bits`, no `@flat.*`, no float-bearing export/host/kernel ABI).
     float_bits_observable: bool = true,
+    // Whole-program proof: true iff scalar `.to_bits` is the sole float-bit observer
+    // (no `from_bits`, no host float ABI, no variable `neg`/`abs`, no `v128` `.bits`),
+    // so NaN canonicalization can run once at `.to_bits` instead of after every float op.
+    float_bits_canon_at_bits: bool = false,
     // Speculative parallel wave emission flags (never serialized).
     parallel_readonly: bool = false,
     parallel_aborted: bool = false,

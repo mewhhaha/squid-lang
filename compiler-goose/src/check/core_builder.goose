@@ -619,12 +619,20 @@ recursive fn sparkExpression(self_:Builder&,source:u32,syntax:squid_parse_ast::N
  let is_parallel=self_.source.tree.spark_is_parallel(source);
  let init_id=self_.source.tree.spark_init(source);
  let combine_id=self_.source.tree.spark_combine(source);
+ let extra_dims=self_.source.tree.spark_extra_dim_count(source);
  let is_range=end_id!=0;
  let src_node,serr=self_.expression(src_id,depth+1);if serr!=squid_error::Error.none {return 0,serr;}
  var end_node:u32=0;
  if is_range {
   let en,eerr=self_.expression(end_id,depth+1);if eerr!=squid_error::Error.none {return 0,eerr;}
   end_node=en;
+ }
+ var edim_words: u32[6]=[0; 6];
+ for dim in 0..extra_dims {
+  let ds_node,dserr=self_.expression(self_.source.tree.spark_extra_dim_start(source,dim),depth+1);if dserr!=squid_error::Error.none {return 0,dserr;}
+  let de_node,deerr=self_.expression(self_.source.tree.spark_extra_dim_end(source,dim),depth+1);if deerr!=squid_error::Error.none {return 0,deerr;}
+  edim_words[(dim*3) as i64]=ds_node;
+  edim_words[(dim*3+1) as i64]=de_node;
  }
  var init_node:u32=0;
  var combine_node:u32=0;
@@ -635,6 +643,10 @@ recursive fn sparkExpression(self_:Builder&,source:u32,syntax:squid_parse_ast::N
   combine_node=cno;
  }
  let pat_node,perr=self_.patternNode(syntax.b,depth+1);if perr!=squid_error::Error.none {return 0,perr;}
+ for dim in 0..extra_dims {
+  let dp_node,dperr=self_.patternNode(self_.source.tree.spark_extra_dim_pattern(source,dim),depth+1);if dperr!=squid_error::Error.none {return 0,dperr;}
+  edim_words[(dim*3+2) as i64]=dp_node;
+ }
  let prev_return=self_.scratch.return_target;
  let prev_fn=self_.scratch.function_target;
  self_.scratch.return_target=0;
@@ -656,6 +668,10 @@ recursive fn sparkExpression(self_:Builder&,source:u32,syntax:squid_parse_ast::N
  var captures=WordBuffer{..};
  let pce=self_.patternCaptures(pat_node,epoch,captures,0);
  if pce!=squid_error::Error.none {squid_check_core_builder::deinit(captures);return 0,pce;}
+ for dim in 0..extra_dims {
+  let dpce=self_.patternCaptures(edim_words[(dim*3+2) as i64],epoch,captures,0);
+  if dpce!=squid_error::Error.none {squid_check_core_builder::deinit(captures);return 0,dpce;}
+ }
  let bce=self_.nodeCaptures(body_node,epoch,captures,0);
  if bce!=squid_error::Error.none {squid_check_core_builder::deinit(captures);return 0,bce;}
  if combine_node!=0 {
@@ -669,10 +685,16 @@ recursive fn sparkExpression(self_:Builder&,source:u32,syntax:squid_parse_ast::N
  let cap_range,rerr=self_.save(captures.items[..count]);
  squid_check_core_builder::deinit(captures);
  if rerr!=squid_error::Error.none {return 0,rerr;}
+ var edim_start:u32=0;
+ if extra_dims!=0 {
+  let edim_range,ederr=self_.save(edim_words[..(extra_dims*3) as i64]);
+  if ederr!=squid_error::Error.none {return 0,ederr;}
+  edim_start=edim_range.start;
+ }
  if self_.tables.sparks.len==0xffffffff {return 0,squid_error::Error.core_limit;}
  let spark_idx=self_.tables.sparks.len as u32;
  self_.tables.sparks.push(squid_check_core::SparkInfo{is_range:is_range,is_parallel:is_parallel,source:src_node,end:end_node,pattern:pat_node,body:body_node,init:init_node,combine:combine_node,captures:cap_range, ..});
- return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.spark,ty:ty,a:spark_idx, ..});
+ return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.spark,ty:ty,a:spark_idx,b:edim_start,c:extra_dims, ..});
 }
 recursive fn forkExpression(self_:Builder&,source:u32,syntax:squid_parse_ast::Node,ty:u32,depth:i64)->u32,Error {
  let block_id,error=self_.reserve(source);

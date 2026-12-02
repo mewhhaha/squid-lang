@@ -1414,7 +1414,7 @@ recursive fn collectAnnotationNames(self_:Engine&,id:u32,depth:i64)->squid_error
     squid_parse_ast::tag_if_let_stmt,squid_parse_ast::tag_for_stmt=>{let err=self_.collectAnnotationNames(node.b,depth+1);if err!=squid_error::Error.none {return err;}let metadata=checkedAstRange(self_.tree,node.c,self_.tree.extra.items.len);let ast_span_2=checkedAstSubspan(self_.tree,metadata,0,2);for ast_index_2 in 0..(ast_span_2.len as i64) {let child=self_.tree.list(ast_span_2)[ast_index_2];let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}},
     squid_parse_ast::tag_case_expr=>{let inputs=checkedAstRange(self_.tree,node.a,node.a+2);let syntax_source_7=squid_parse_ast::List{self_.tree.list(inputs)[0],self_.tree.list(inputs)[1], ..};let syntax_count_7=self_.tree.list(syntax_source_7).len;for syntax_index_7 in 0..syntax_count_7 {let child=self_.tree.list(syntax_source_7)[syntax_index_7];let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}let syntax_source_8=squid_parse_ast::List{node.b,node.c, ..};let syntax_count_8=self_.tree.list(syntax_source_8).len;for syntax_index_8 in 0..syntax_count_8 {let child=self_.tree.list(syntax_source_8)[syntax_index_8];let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}},
     squid_parse_ast::tag_case_arm=>{let ast_walk_10_start=(node.c) as i64;let ast_walk_10_count=self_.tree.extra.items[ast_walk_10_start..node.c+2].len;for ast_walk_10_index in 0..ast_walk_10_count {let child=self_.tree.extra.items[ast_walk_10_start+ast_walk_10_index];let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}},
-    squid_parse_ast::tag_spark_expr=>{for child in [self_.tree.spark_init(id),self_.tree.spark_combine(id),self_.tree.spark_source(id),self_.tree.spark_end(id),node.a] {let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}},_=>{},
+    squid_parse_ast::tag_spark_expr=>{for child in [self_.tree.spark_init(id),self_.tree.spark_combine(id),self_.tree.spark_source(id),self_.tree.spark_end(id),node.a] {let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}let edims=self_.tree.spark_extra_dim_count(id);for dim in 0..edims {let e1=self_.collectAnnotationNames(self_.tree.spark_extra_dim_start(id,dim),depth+1);if e1!=squid_error::Error.none {return e1;}let e2=self_.collectAnnotationNames(self_.tree.spark_extra_dim_end(id,dim),depth+1);if e2!=squid_error::Error.none {return e2;}}},_=>{},
     }return squid_error::Error.none;
 }
 recursive fn collectEffectArgumentNames(self_:Engine&,id:u32,depth:i64)->squid_error::Error {if depth>=1024 {return squid_error::Error.type_limit;}let node=self_.tree.node(id);if node.tag==squid_parse_ast::tag_type_apply {let err=self_.collectEffectArgumentNames(node.a,depth+1);if err!=squid_error::Error.none {return err;}return self_.collectAnnotationNames(node.b,depth+1);}return squid_error::Error.none;}
@@ -6131,12 +6131,22 @@ recursive fn sparkExpression(self_:Engine&,id:u32)->u32,squid_error::Error {
  let end_id=self_.tree.spark_end(id);
  let init_id=self_.tree.spark_init(id);
  let combine_id=self_.tree.spark_combine(id);
+ let is_packed=self_.tree.spark_is_packed(id);
+ let extra_dims=self_.tree.spark_extra_dim_count(id);
  var elem_ty:u32=squid_check_types::u32_type;
  if end_id!=0 {
   let first_ty,ferr=self_.expression(src_id);if ferr!=squid_error::Error.none {return 0,ferr;}
   let c1=self_.constrain(first_ty,squid_check_types::u32_type,src_id);if c1!=squid_error::Error.none {return 0,c1;}
   let last_ty,lerr=self_.expression(end_id);if lerr!=squid_error::Error.none {return 0,lerr;}
   let c2=self_.constrain(last_ty,squid_check_types::u32_type,end_id);if c2!=squid_error::Error.none {return 0,c2;}
+  for dim in 0..extra_dims {
+   let ds=self_.tree.spark_extra_dim_start(id,dim);
+   let de=self_.tree.spark_extra_dim_end(id,dim);
+   let dft,dferr=self_.expression(ds);if dferr!=squid_error::Error.none {return 0,dferr;}
+   let dc1=self_.constrain(dft,squid_check_types::u32_type,ds);if dc1!=squid_error::Error.none {return 0,dc1;}
+   let dlt,dlerr=self_.expression(de);if dlerr!=squid_error::Error.none {return 0,dlerr;}
+   let dc2=self_.constrain(dlt,squid_check_types::u32_type,de);if dc2!=squid_error::Error.none {return 0,dc2;}
+  }
  }else {
   let src_ty,serr=self_.expression(src_id);if serr!=squid_error::Error.none {return 0,serr;}
   let fresh,ferr=self_.types.fresh();if ferr!=squid_error::Error.none {return 0,ferr;}
@@ -6185,6 +6195,13 @@ recursive fn sparkExpression(self_:Engine&,id:u32)->u32,squid_error::Error {
  if perr!=squid_error::Error.none {err=perr;}
  else {
   if !total {err=self_.diagnostic(Code.spark_generator,node.b);}
+  for dim in 0..extra_dims {
+   if err!=squid_error::Error.none {break;}
+   let dpat=self_.tree.spark_extra_dim_pattern(id,dim);
+   let dtotal,dperr=self_.pattern(dpat,squid_check_types::u32_type,saved_env,[],false);
+   if dperr!=squid_error::Error.none {err=dperr;}
+   else if !dtotal {err=self_.diagnostic(Code.spark_generator,dpat);}
+  }
   if err==squid_error::Error.none {
    let spark_row,rerr=self_.types.freshEffects();
    if rerr!=squid_error::Error.none {err=rerr;}
@@ -6212,6 +6229,9 @@ recursive fn sparkExpression(self_:Engine&,id:u32)->u32,squid_error::Error {
  if init_id!=0 {
   let bmatch=self_.constrain(body_ty,init_ty,node.a);if bmatch!=squid_error::Error.none {return 0,bmatch;}
   return init_ty,squid_error::Error.none;
+ }
+ if is_packed {
+  return squid_check_storage_types::make(self_.types,squid_check_storage_types::packed,body_ty);
  }
  return self_.types.sequence(squid_check_types::Tag.array,body_ty);
 }

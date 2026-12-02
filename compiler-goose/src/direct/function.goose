@@ -2337,6 +2337,13 @@ recursive fn scanOwnedUses(
             let sinfo = m.sparkInfo(id);
             scanOwnedUses(g, f, m, sinfo.source, false, overflow, left);
             scanOwnedUses(g, f, m, sinfo.end, false, overflow, left);
+            let edims = m.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                scanOwnedUses(g, f, m, m.sparkExtraDimStart(id, dim), false, overflow, left);
+                scanOwnedUses(g, f, m, m.sparkExtraDimEnd(id, dim), false, overflow, left);
+            }
+            scanOwnedUses(g, f, m, sinfo.init, false, overflow, left);
+            scanOwnedUses(g, f, m, sinfo.combine, false, overflow, left);
             scanOwnedUses(g, f, m, sinfo.body, false, overflow, left);
         },
         _ => { overflow = true; },
@@ -2381,7 +2388,7 @@ fn ownedTotalUses(g: Generator&, f: Fn&, binding: u32) -> u32 {
     return r + fl;
 }
 recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u32, ty: Ty) -> bool {
-    if id == 0 || tagOf(g, ty) != squid_direct_types::Tag.array { return false; }
+    if id == 0 || (tagOf(g, ty) != squid_direct_types::Tag.array && tagOf(g, ty) != squid_direct_types::Tag.packed) { return false; }
     let n = m.node(id);
     match n.tag {
         array, spark => { return true; },
@@ -2395,6 +2402,10 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
             let op_kind, ok = squid_check_storage_ops::opFromCode(n.c);
             if ok != squid_error::Error.none { return false; }
             if op_kind == squid_check_storage_ops::Op.copy || op_kind == squid_check_storage_ops::Op.with_capacity { return true; }
+            if op_kind == squid_check_storage_ops::Op.share {
+                let ch = m.children(id);
+                return ch.len == 1 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
+            }
             if op_kind == squid_check_storage_ops::Op.push || op_kind == squid_check_storage_ops::Op.reserve || op_kind == squid_check_storage_ops::Op.extend {
                 let ch = m.children(id);
                 return ch.len == 2 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
@@ -2696,6 +2707,11 @@ recursive fn scanNanUses(
             let sinfo = m.sparkInfo(id);
             scanNanUses(g, f, m, sinfo.source, false, edge_src, edge_dst, edge_len, overflow, left);
             scanNanUses(g, f, m, sinfo.end, false, edge_src, edge_dst, edge_len, overflow, left);
+            let edims = m.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                scanNanUses(g, f, m, m.sparkExtraDimStart(id, dim), false, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, m.sparkExtraDimEnd(id, dim), false, edge_src, edge_dst, edge_len, overflow, left);
+            }
             scanNanUses(g, f, m, sinfo.body, false, edge_src, edge_dst, edge_len, overflow, left);
         },
         _ => { overflow = true; },

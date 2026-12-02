@@ -1105,6 +1105,7 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
         spark => {
             let info = m.sparkInfo(id);
             if info.init != 0 { return stopStage(s, "#run does not support par_reduce"); }
+            if m.sparkExtraDimCount(id) != 0 { return stopStage(s, "#run does not support multi-dimensional spark"); }
             if info.is_range {
                 let start_v = evaluateStage(g, f, s, m, info.source, frame, depth + 1);
                 if s.failure.len != 0 || start_v.returning_to != 0 { return start_v; }

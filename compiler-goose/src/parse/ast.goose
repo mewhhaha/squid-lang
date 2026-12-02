@@ -531,7 +531,12 @@ fn entry_process_decl(tree: const Tree&, id: Id) -> EntryProcessDecl {
 }
 fn spark_source(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c]; }
 fn spark_end(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+1]; }
-fn spark_is_parallel(tree: const Tree&, id: Id) -> bool { return tree.extra.items[node(tree,id).c+2] != 0; }
+fn spark_is_parallel(tree: const Tree&, id: Id) -> bool { return (tree.extra.items[node(tree,id).c+2] & 3) != 0; }
+fn spark_is_packed(tree: const Tree&, id: Id) -> bool { return (tree.extra.items[node(tree,id).c+2] & 4) != 0; }
+fn spark_extra_dim_count(tree: const Tree&, id: Id) -> u32 { return (tree.extra.items[node(tree,id).c+2] >> 8) & 0xff; }
+fn spark_extra_dim_pattern(tree: const Tree&, id: Id, dim: u32) -> Id { return tree.extra.items[node(tree,id).c+5+dim*3]; }
+fn spark_extra_dim_start(tree: const Tree&, id: Id, dim: u32) -> Id { return tree.extra.items[node(tree,id).c+6+dim*3]; }
+fn spark_extra_dim_end(tree: const Tree&, id: Id, dim: u32) -> Id { return tree.extra.items[node(tree,id).c+7+dim*3]; }
 fn spark_init(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+3]; }
 fn spark_combine(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+4]; }
 fn implementation(tree: const Tree&, id: Id) -> ImplementationDecl {

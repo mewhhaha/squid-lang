@@ -91,10 +91,24 @@ fn processNode<C>(self_:Walker<C>&,id:Id)->Error {
   squid_parse_ast::tag_comptime_if=>{{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.c); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_comptime_project=>{{ let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_spark_expr=>{
+   let extra_dims=self_.tree.spark_extra_dim_count(id);
    { let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
    { let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }
+   var rdim=extra_dims;
+   while rdim>0 {
+    rdim--;
+    let dp=self_.tree.spark_extra_dim_pattern(id,rdim);
+    { let propagated_error = self_.push(Event.pattern_bind {dp, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
+    { let propagated_error = self_.push(Event.pattern_read {dp, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
+   }
    { let propagated_error = self_.push(Event.pattern_bind {n.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
    { let propagated_error = self_.push(Event.pattern_read {n.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
+   rdim=extra_dims;
+   while rdim>0 {
+    rdim--;
+    { let propagated_error = self_.visit(self_.tree.spark_extra_dim_end(id,rdim)); if propagated_error != squid_error::Error.none { return propagated_error; } }
+    { let propagated_error = self_.visit(self_.tree.spark_extra_dim_start(id,rdim)); if propagated_error != squid_error::Error.none { return propagated_error; } }
+   }
    { let propagated_error = self_.visit(self_.tree.spark_end(id)); if propagated_error != squid_error::Error.none { return propagated_error; } }
    { let propagated_error = self_.visit(self_.tree.spark_source(id)); if propagated_error != squid_error::Error.none { return propagated_error; } }
    { let propagated_error = self_.visit(self_.tree.spark_combine(id)); if propagated_error != squid_error::Error.none { return propagated_error; } }

@@ -605,6 +605,10 @@ fn branchMerges(self_: const Module&, id: Id) -> const Merge[:] {
 fn loopInfo(self_: const Module&, id: Id) -> LoopInfo { let value = self_.node(id); assert(value.tag == Tag.loop_); return self_.loops[value.a]; }
 fn loopCarries(self_: const Module&, id: Id) -> const LoopCarry[:] { let range = self_.loopInfo(id).carries; return self_.loop_carries[range.start..range.start + range.len]; }
 fn sparkInfo(self_: const Module&, id: Id) -> SparkInfo { let value = self_.node(id); assert(value.tag == Tag.spark); return self_.sparks[value.a]; }
+fn sparkExtraDimCount(self_: const Module&, id: Id) -> i64 { let value = self_.node(id); assert(value.tag == Tag.spark); return value.c as i64; }
+fn sparkExtraDimStart(self_: const Module&, id: Id, dim: i64) -> Id { let value = self_.node(id); assert(value.tag == Tag.spark); return self_.extra[value.b + (dim as u32) * 3]; }
+fn sparkExtraDimEnd(self_: const Module&, id: Id, dim: i64) -> Id { let value = self_.node(id); assert(value.tag == Tag.spark); return self_.extra[value.b + (dim as u32) * 3 + 1]; }
+fn sparkExtraDimPattern(self_: const Module&, id: Id, dim: i64) -> PatternId { let value = self_.node(id); assert(value.tag == Tag.spark); return self_.extra[value.b + (dim as u32) * 3 + 2]; }
 fn sparkCaptures(self_: const Module&, id: Id) -> const BindingId[:] { let range = self_.sparkInfo(id).captures; return self_.extra[range.start..range.start + range.len]; }
 fn breakValues(self_: const Module&, id: Id) -> const Id[:] { assert(self_.node(id).tag == Tag.break_); return self_.children(id); }
 fn name(self_: const Module&, range: Name) -> const u8[:] { return self_.names[range.start..range.start + range.len]; }

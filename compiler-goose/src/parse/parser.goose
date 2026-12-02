@@ -1455,8 +1455,14 @@ recursive fn entry_process_declaration(p: Parser&,source: const u8[:],tokens: co
  return decl_id;
 }
 recursive fn spark_expression(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32,flags: u32=0,init_expr: Id=0,combine_expr: Id=0) -> Id {
- if !at(p,source,tokens,t_hash)||text(p,source,current(p,source,tokens))!="#" { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
- advance(p,source,tokens);
+ var out_flags=flags;
+ if packed_bracket_at(p,source,tokens,0) {
+  out_flags|=4;
+  advance(p,source,tokens);
+ } else {
+  if !at(p,source,tokens,t_hash)||text(p,source,current(p,source,tokens))!="#" { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
+  advance(p,source,tokens);
+ }
  if !eat(p,source,tokens,t_l_bracket) { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
  let body=collection_element(p,source,tokens);
  if p.failure!=squid_error::Error.none { return 0; }
@@ -1471,9 +1477,34 @@ recursive fn spark_expression(p: Parser&,source: const u8[:],tokens: const Token
   src_end=expression(p,source,tokens);
   if p.failure!=squid_error::Error.none { return 0; }
  }
+ var extra_dims: u32[6]=[0; 6];
+ var dim_count: u32=0;
+ if src_end!=0 {
+  while dim_count<2 && eat(p,source,tokens,t_comma) {
+   let dpat=pattern(p,source,tokens);
+   if p.failure!=squid_error::Error.none { return 0; }
+   if !eat(p,source,tokens,t_left_arrow) { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
+   let dstart=expression(p,source,tokens);
+   if p.failure!=squid_error::Error.none { return 0; }
+   if !eat(p,source,tokens,t_dot_dot) { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
+   let dend=expression(p,source,tokens);
+   if p.failure!=squid_error::Error.none { return 0; }
+   extra_dims[(dim_count*3) as i64]=dpat;
+   extra_dims[(dim_count*3+1) as i64]=dstart;
+   extra_dims[(dim_count*3+2) as i64]=dend;
+   dim_count+=1;
+  }
+ }
  if !at(p,source,tokens,t_r_bracket) { return fail(p,source,tokens,squid_parse_ast::code_spark_generator); }
  advance(p,source,tokens);
- return add(p,source,tokens,a_spark_expr,body,pat,extra(p,source,tokens,[src_first,src_end,flags,init_expr,combine_expr]),start);
+ out_flags|=(dim_count<<8);
+ if dim_count==0 {
+  return add(p,source,tokens,a_spark_expr,body,pat,extra(p,source,tokens,[src_first,src_end,out_flags,init_expr,combine_expr]),start);
+ }
+ if dim_count==1 {
+  return add(p,source,tokens,a_spark_expr,body,pat,extra(p,source,tokens,[src_first,src_end,out_flags,init_expr,combine_expr,extra_dims[0],extra_dims[1],extra_dims[2]]),start);
+ }
+ return add(p,source,tokens,a_spark_expr,body,pat,extra(p,source,tokens,[src_first,src_end,out_flags,init_expr,combine_expr,extra_dims[0],extra_dims[1],extra_dims[2],extra_dims[3],extra_dims[4],extra_dims[5]]),start);
 }
 recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],result: Id,start: u32,collection_kind: u32=0) -> Id {
  var qualifiers=ScratchQualifierBuffer {};

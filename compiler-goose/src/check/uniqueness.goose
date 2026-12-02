@@ -1838,7 +1838,7 @@ fn appendChildren(out: u32[>..<]&, m: const Module&, id: u32) {
     if tag == squid_check_core::Tag.break_ { out.append(m.breakValues(id)); return; }
     if tag == squid_check_core::Tag.update { let update = m.updateInfo(id); out.append([update.root, update.value]); for selector in m.updateSelectors(id) { if selector.kind == squid_check_core::UpdateKind.index { out.push(selector.index); } } return; }
     if tag == squid_check_core::Tag.effect_reflection { if n.a == 2 || n.a == 3 || n.a == 4 { out.push(n.b); } if n.c != 0 { out.push(n.c); } return; }
-    if tag == squid_check_core::Tag.spark { let info = m.sparkInfo(id); out.push(info.source); if info.end != 0 { out.push(info.end); } if info.init != 0 { out.push(info.init); } if info.combine != 0 { out.push(info.combine); } out.push(info.body); return; }
+    if tag == squid_check_core::Tag.spark { let info = m.sparkInfo(id); out.push(info.source); if info.end != 0 { out.push(info.end); } let edims = m.sparkExtraDimCount(id); for dim in 0..edims { out.push(m.sparkExtraDimStart(id, dim)); out.push(m.sparkExtraDimEnd(id, dim)); } if info.init != 0 { out.push(info.init); } if info.combine != 0 { out.push(info.combine); } out.push(info.body); return; }
     if tag == squid_check_core::Tag.flat_op { if n.c <= squid_check_core::flat_op_process_binding_hash { out.push(n.a); } return; }
 }
 recursive fn visitChildren(self_: Analyzer&, m: const Module&, id: u32) -> bool {
@@ -5352,6 +5352,12 @@ recursive fn nodeTaint(self_: Analyzer&, m: const Module&, id: u32, depth: i64) 
     if n.tag == squid_check_core::Tag.spark {
         let info = m.sparkInfo(id);
         var best = maxU32(nodeTaint(self_, m, info.source, depth + 1), nodeTaint(self_, m, info.body, depth + 1));
+        if info.end != 0 { best = maxU32(best, nodeTaint(self_, m, info.end, depth + 1)); }
+        let edims = m.sparkExtraDimCount(id);
+        for dim in 0..edims {
+            best = maxU32(best, nodeTaint(self_, m, m.sparkExtraDimStart(id, dim), depth + 1));
+            best = maxU32(best, nodeTaint(self_, m, m.sparkExtraDimEnd(id, dim), depth + 1));
+        }
         if info.init != 0 { best = maxU32(best, nodeTaint(self_, m, info.init, depth + 1)); }
         for captured in m.sparkCaptures(id) { best = maxU32(best, getForkTaint(self_, captured)); }
         return best;
@@ -5516,6 +5522,13 @@ recursive fn sparkNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         exits = first.exits || exits;
         let last = visitEscaping(self_, m, info.end);
         exits = last.exits || exits;
+        let edims = m.sparkExtraDimCount(id);
+        for dim in 0..edims {
+            let ds = visitEscaping(self_, m, m.sparkExtraDimStart(id, dim));
+            exits = ds.exits || exits;
+            let de = visitEscaping(self_, m, m.sparkExtraDimEnd(id, dim));
+            exits = de.exits || exits;
+        }
     } else {
         if info.is_parallel && owns(self_, m, m.typeOf(info.source)) {
             reject(self_, m, info.source, squid_check_core::Code.parallel_mutable_capture);

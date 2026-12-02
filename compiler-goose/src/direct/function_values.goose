@@ -38,8 +38,7 @@ fn isF64x2CoreExpr(m: const Module&, id: u32) -> bool {
     if ty.tag != squid_check_types::Tag.product || ty.b != 2 { return false; }
     return m.types.extra[ty.a] == squid_check_types::f64_type && m.types.extra[ty.a + 1] == squid_check_types::f64_type;
 }
-fn canonicalizeF32Stack(g: Generator&, f: const Fn&) {
-    if !g.s.float_bits_observable { return; }
+fn canonicalizeF32StackAlways(g: Generator&, f: const Fn&) {
     let tmp = local(g, f, VT_f32);
     ltee(g, tmp);
     f32Const(g, 0x7fc00000);
@@ -47,6 +46,10 @@ fn canonicalizeF32Stack(g: Generator&, f: const Fn&) {
     lget(g, tmp);
     op(g, OP_f32_eq);
     op(g, OP_select);
+}
+fn canonicalizeF32Stack(g: Generator&, f: const Fn&) {
+    if !g.s.float_bits_observable { return; }
+    canonicalizeF32StackAlways(g, f);
 }
 fn isF32CoreExpr(g: Generator&, f: const Fn&, m: const Module&, expr_id: u32) -> bool {
     if expr_id == 0 { return false; }
@@ -120,8 +123,7 @@ fn isCoreScalar(m: const Module&, id: u32) -> bool {
 }
 
 // A scalar literal can stay as a typed operand until its consumer needs it.
-recursive fn canonicalizeF64Stack(g: Generator&, f: const Fn&) {
-    if !g.s.float_bits_observable { return; }
+fn canonicalizeF64StackAlways(g: Generator&, f: const Fn&) {
     let tmp = local(g, f, VT_f64);
     ltee(g, tmp);
     f64Const(g, 0, 0x7ff80000);
@@ -129,6 +131,10 @@ recursive fn canonicalizeF64Stack(g: Generator&, f: const Fn&) {
     lget(g, tmp);
     op(g, OP_f64_eq);
     op(g, OP_select);
+}
+recursive fn canonicalizeF64Stack(g: Generator&, f: const Fn&) {
+    if !g.s.float_bits_observable { return; }
+    canonicalizeF64StackAlways(g, f);
 }
 fn maskU8(g: Generator&) {
     i32Const(g, 255);
@@ -226,7 +232,10 @@ fn scalarF64(g: Generator&, f: const Fn&, operation: Op, id: u32, canonicalize: 
         greater_equal => { code = OP_f64_ge; },
         min => { code = OP_f64_min; },
         max => { code = OP_f64_max; },
-        bits => { code = OP_i64_reinterpret_f64; },
+        bits => {
+            if g.s.float_bits_canon_at_bits { canonicalizeF64StackAlways(g, f); }
+            code = OP_i64_reinterpret_f64;
+        },
         _ => { return g.fail(g.units[f.unit - 1], id, "unsupported F64 operation"); },
     }
     op(g, code);
@@ -1627,7 +1636,10 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
             op(g, OP_i32_xor);
             return squid_direct_types::Error.none;
         },
-        bits => { code = OP_i32_reinterpret_f32; },
+        bits => {
+            if g.s.float_bits_canon_at_bits { canonicalizeF32StackAlways(g, f); }
+            code = OP_i32_reinterpret_f32;
+        },
         from_bits => { code = if tag == squid_direct_types::Tag.u64_ { OP_f64_reinterpret_i64 } else { OP_f32_reinterpret_i32 }; },
         not_ => { code = OP_i32_eqz; },
         _ => {

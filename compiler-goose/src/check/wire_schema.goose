@@ -1533,6 +1533,15 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
             fnvByte(ctx.h, boolByte(si.is_parallel));
             hashNode(ctx, shared, units, m, si.source, depth + 1);
             if si.end != 0 { hashNode(ctx, shared, units, m, si.end, depth + 1); }
+            let edims = m.sparkExtraDimCount(id);
+            if edims != 0 {
+                fnvU32Le(ctx.h, edims as u32);
+                for dim in 0..edims {
+                    hashNode(ctx, shared, units, m, m.sparkExtraDimStart(id, dim), depth + 1);
+                    hashNode(ctx, shared, units, m, m.sparkExtraDimEnd(id, dim), depth + 1);
+                    hashPattern(ctx, shared, units, m, m.sparkExtraDimPattern(id, dim), depth + 1);
+                }
+            }
             if si.init != 0 { hashNode(ctx, shared, units, m, si.init, depth + 1); }
             if si.combine != 0 { hashNode(ctx, shared, units, m, si.combine, depth + 1); }
             hashPattern(ctx, shared, units, m, si.pattern, depth + 1);

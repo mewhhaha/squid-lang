@@ -430,8 +430,19 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    walk(self_,tree,pool,context,locals,tree.spark_combine(id),depth+1);
    walk(self_,tree,pool,context,locals,tree.spark_source(id),depth+1);
    walk(self_,tree,pool,context,locals,tree.spark_end(id),depth+1);
+   let extra_dims=tree.spark_extra_dim_count(id);
+   for dim in 0..extra_dims {
+    walk(self_,tree,pool,context,locals,tree.spark_extra_dim_start(id,dim),depth+1);
+    walk(self_,tree,pool,context,locals,tree.spark_extra_dim_end(id,dim),depth+1);
+   }
    let saved_loops=self_.loops; self_.loops=0;
-   scope(self_,tree,pool,context,locals,n.b,n.a,depth+1);
+   let saved_locals=locals.len;
+   pattern(self_,tree,pool,context,locals,n.b,depth+1);
+   for dim in 0..extra_dims {
+    pattern(self_,tree,pool,context,locals,tree.spark_extra_dim_pattern(id,dim),depth+1);
+   }
+   walk(self_,tree,pool,context,locals,n.a,depth+1);
+   locals.resize(saved_locals);
    self_.loops=saved_loops;
   },
   squid_parse_ast::tag_let_stmt => {

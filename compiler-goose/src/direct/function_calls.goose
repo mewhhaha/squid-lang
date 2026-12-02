@@ -485,11 +485,17 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            return bindingCapturedInBody(m, sinfo.source, binding, left) ||
+            if bindingCapturedInBody(m, sinfo.source, binding, left) ||
                 bindingCapturedInBody(m, sinfo.end, binding, left) ||
                 bindingCapturedInBody(m, sinfo.init, binding, left) ||
                 bindingCapturedInBody(m, sinfo.combine, binding, left) ||
-                bindingCapturedInBody(m, sinfo.body, binding, left);
+                bindingCapturedInBody(m, sinfo.body, binding, left) { return true; }
+            let edims = m.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                if bindingCapturedInBody(m, m.sparkExtraDimStart(id, dim), binding, left) ||
+                    bindingCapturedInBody(m, m.sparkExtraDimEnd(id, dim), binding, left) { return true; }
+            }
+            return false;
         },
         _ => { return true; },
     }
@@ -2182,6 +2188,13 @@ recursive fn usesTypeIn(g: Generator&, f: Fn&, id: u32, binding: u32, site: u32,
             if e1 != squid_direct_types::Error.none { return e1; }
             let e2 = usesTypeIn(g, f, info.end, binding, site, chosen, has_chosen, saw_open, depth + 1);
             if e2 != squid_direct_types::Error.none { return e2; }
+            let edims = m.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                let es = usesTypeIn(g, f, m.sparkExtraDimStart(id, dim), binding, site, chosen, has_chosen, saw_open, depth + 1);
+                if es != squid_direct_types::Error.none { return es; }
+                let ee = usesTypeIn(g, f, m.sparkExtraDimEnd(id, dim), binding, site, chosen, has_chosen, saw_open, depth + 1);
+                if ee != squid_direct_types::Error.none { return ee; }
+            }
             let e3 = usesTypeIn(g, f, info.init, binding, site, chosen, has_chosen, saw_open, depth + 1);
             if e3 != squid_direct_types::Error.none { return e3; }
             let e4 = usesTypeIn(g, f, info.combine, binding, site, chosen, has_chosen, saw_open, depth + 1);
@@ -2349,11 +2362,17 @@ recursive fn nodeReadsBinding(m: const Module&, id: u32, binding: u32, depth: i6
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            return nodeReadsBinding(m, sinfo.source, binding, depth + 1) ||
+            if nodeReadsBinding(m, sinfo.source, binding, depth + 1) ||
                 nodeReadsBinding(m, sinfo.end, binding, depth + 1) ||
                 nodeReadsBinding(m, sinfo.init, binding, depth + 1) ||
                 nodeReadsBinding(m, sinfo.combine, binding, depth + 1) ||
-                nodeReadsBinding(m, sinfo.body, binding, depth + 1);
+                nodeReadsBinding(m, sinfo.body, binding, depth + 1) { return true; }
+            let edims = m.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                if nodeReadsBinding(m, m.sparkExtraDimStart(id, dim), binding, depth + 1) ||
+                    nodeReadsBinding(m, m.sparkExtraDimEnd(id, dim), binding, depth + 1) { return true; }
+            }
+            return false;
         },
         _ => { return true; },
     }
@@ -3217,11 +3236,17 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             if budget - 24 < margin { margin = budget - 24; }
             budget -= 16;
             let sinfo = tm.sparkInfo(id);
-            return canInlineBodyMargin(g, tm, sinfo.source, target, budget, margin) &&
+            if !(canInlineBodyMargin(g, tm, sinfo.source, target, budget, margin) &&
                 canInlineBodyMargin(g, tm, sinfo.end, target, budget, margin) &&
                 canInlineBodyMargin(g, tm, sinfo.init, target, budget, margin) &&
                 canInlineBodyMargin(g, tm, sinfo.combine, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, sinfo.body, target, budget, margin);
+                canInlineBodyMargin(g, tm, sinfo.body, target, budget, margin)) { return false; }
+            let edims = tm.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                if !canInlineBodyMargin(g, tm, tm.sparkExtraDimStart(id, dim), target, budget, margin) ||
+                    !canInlineBodyMargin(g, tm, tm.sparkExtraDimEnd(id, dim), target, budget, margin) { return false; }
+            }
+            return true;
         },
         closure => {
             if !allow_closures || budget < 8 { return false; }

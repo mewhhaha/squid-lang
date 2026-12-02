@@ -1,46 +1,78 @@
 // Idiomatic deterministic multi-core macro benchmarks using `par_spark` and `par_reduce`
-// over frozen `*T` collections and zero-copy `&[U8]` host views (`squid:host_ro`).
+// over frozen `*T` collections (including packed SoA `*%[Body]`), 2D/3D `par_spark`,
+// `std/simd` `F64x2`, and zero-copy `&[U8]` host views (`squid:host_ro`).
 // Produces bit-exact identical checksums across 1, 2, 4, and 8 worker threads.
 
+import * as simd from "std/simd"
+
 // 1. Mandelbrot (N x N, 50 iterations per pixel, packed 8 pixels per byte).
-func mandelbrot_byte (size: U32) -> (idx: U32): U8 =>
-  let row_bytes = (size + 7) / 8
-  let y = idx / row_bytes
-  let bx = idx % row_bytes
+// Processes 4 pixels in parallel via two `F64x2` lanes (2x FPU ILP, zero spills)
+// with exact IEEE-754 escape test and monotonic active mask.
+func mandelbrot_4px (cr0: simd.F64x2) -> (cr1: simd.F64x2) -> (ci: simd.F64x2): U32 =>
+  let four = simd.f64_splat 4.0f64
+  let zr0 = simd.f64_splat 0.0f64
+  let zi0 = simd.f64_splat 0.0f64
+  let zr2_0 = simd.f64_splat 0.0f64
+  let zi2_0 = simd.f64_splat 0.0f64
+  let zr1 = simd.f64_splat 0.0f64
+  let zi1 = simd.f64_splat 0.0f64
+  let zr2_1 = simd.f64_splat 0.0f64
+  let zi2_1 = simd.f64_splat 0.0f64
+  let act0: simd.U64x2 = (18446744073709551615u64, 18446744073709551615u64)
+  let act1: simd.U64x2 = (18446744073709551615u64, 18446744073709551615u64)
+  for _ in 0 .. 50:
+    let tr0 = simd.f64_add (simd.f64_sub zr2_0 zi2_0) cr0
+    let ti0 = simd.f64_add (simd.f64_mul (simd.f64_add zr0 zr0) zi0) ci
+    let tr1 = simd.f64_add (simd.f64_sub zr2_1 zi2_1) cr1
+    let ti1 = simd.f64_add (simd.f64_mul (simd.f64_add zr1 zr1) zi1) ci
+    zr0 := tr0
+    zi0 := ti0
+    zr1 := tr1
+    zi1 := ti1
+    let nzr2_0 = simd.f64_mul tr0 tr0
+    let nzi2_0 = simd.f64_mul ti0 ti0
+    let nzr2_1 = simd.f64_mul tr1 tr1
+    let nzi2_1 = simd.f64_mul ti1 ti1
+    zr2_0 := nzr2_0
+    zi2_0 := nzi2_0
+    zr2_1 := nzr2_1
+    zi2_1 := nzi2_1
+    act0 := simd.u64_and self (simd.f64_le (simd.f64_add nzr2_0 nzi2_0) four)
+    act1 := simd.u64_and self (simd.f64_le (simd.f64_add nzr2_1 nzi2_1) four)
+    if not (simd.u64_any_true (simd.u64_or act0 act1)):
+      break
+  let (a0, a1) = act0
+  let (a2, a3) = act1
+  return ((a0 & 1u64).to_u32 << 3) | ((a1 & 1u64).to_u32 << 2) | ((a2 & 1u64).to_u32 << 1) | (a3 & 1u64).to_u32
+
+func mandelbrot_byte (size: U32) -> (y: U32) -> (bx: U32): U8 =>
   let x0 = bx * 8
   let inv = 2.0f64 / size.to_f64
-  let ci = y.to_f64 * inv - 1.0f64
-  let bits: U32 = 0
-  for bit in 0 .. 8:
-    let x = x0 + bit
-    if x < size:
-      let cr = x.to_f64 * inv - 1.5f64
-      let zr: F64 = 0.0f64
-      let zi: F64 = 0.0f64
-      let inside: U32 = 1
-      for _ in 0 .. 50:
-        let tr = zr * zr - zi * zi + cr
-        let ti = 2.0f64 * zr * zi + ci
-        zr := tr
-        zi := ti
-        if zr * zr + zi * zi > 4.0f64:
-          inside := 0
-          break
-      bits := (self << 1) | inside
-    else:
-      bits := self << 1
-  return bits.to_u8
+  let ci = simd.f64_splat (y.to_f64 * inv - 1.0f64)
+  let vinv = simd.f64_splat inv
+  let voff = simd.f64_splat 1.5f64
+  let cr0 = simd.f64_sub (simd.f64_mul (x0.to_f64, (x0 + 1).to_f64) vinv) voff
+  let cr1 = simd.f64_sub (simd.f64_mul ((x0 + 2).to_f64, (x0 + 3).to_f64) vinv) voff
+  let cr2 = simd.f64_sub (simd.f64_mul ((x0 + 4).to_f64, (x0 + 5).to_f64) vinv) voff
+  let cr3 = simd.f64_sub (simd.f64_mul ((x0 + 6).to_f64, (x0 + 7).to_f64) vinv) voff
+  let hi = mandelbrot_4px cr0 cr1 ci
+  let lo = mandelbrot_4px cr2 cr3 ci
+  let bits = (hi << 4) | lo
+  if x0 + 8 <= size:
+    return bits.to_u8
+  let rem = size - x0
+  let mask = 255 << (8 - rem)
+  return (bits & mask).to_u8
 
 io mandelbrot_par (size: U32): U64 =>
   let row_bytes = (size + 7) / 8
-  let total = size * row_bytes
-  let out = par_spark #[mandelbrot_byte size idx | idx <- 0 .. total]
+  let out = par_spark #[mandelbrot_byte size y bx | y <- 0 .. size, bx <- 0 .. row_bytes]
   let acc: U64 = 0u64
   for i in 0 .. out.length:
     acc := self * 131u64 + out[i].to_u64
   return acc
 
-// 2. ECS force + symplectic Euler integration over frozen `*#[Body]` (unboxed data records).
+// 2. ECS force + symplectic Euler integration over frozen packed SoA `*%[Body]`.
 type Body is data = $Body { x: F32, y: F32, z: F32, vx: F32, vy: F32, vz: F32, mass: F32 }
 
 func make_body (i: U32): Body =>
@@ -68,24 +100,20 @@ func step_body (b: Body) -> (dt: F32): Body =>
   }
 
 io ecs_tick_par (n: U32): U64 =>
-  let init_bodies = spark #[make_body i | i <- 0 .. n]
-  let cur: *#[Body] = freeze init_bodies
+  let init_bodies = spark %[make_body i | i <- 0 .. n]
+  let cur: *%[Body] = freeze init_bodies
   let dt: F32 = 0.016
   for _ in 0 .. 8:
-    let next = par_spark #[step_body b dt | b <- cur]
+    let next = par_spark %[step_body b dt | b <- cur]
     cur := freeze next
   return par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
 
 // 3. 2x2 Box-filter RGB thumbnail downscale over frozen image `*#[U8]`.
-func downsample_channel (src: *#[U8]) -> (w: U32) -> (out_w: U32) -> (idx: U32): U8 =>
-  let px = idx / 3
-  let ch = idx % 3
-  let oy = px / out_w
-  let ox = px % out_w
+func downsample_channel (src: *#[U8]) -> (w: U32) -> (oy: U32) -> (ox: U32) -> (ch: U32): U8 =>
   let sy = oy * 2
   let sx = ox * 2
   let row0 = (sy * w + sx) * 3 + ch
-  let row1 = ((sy + 1) * w + sx) * 3 + ch
+  let row1 = row0 + w * 3
   let r0b = row0 + 3
   let r1b = row1 + 3
   if row0 < src.length and r0b < src.length and row1 < src.length and r1b < src.length:
@@ -100,7 +128,7 @@ io thumbnail_par (dim: U32): U64 =>
   let src: *#[U8] = freeze src_mut
   let out_w = w / 2
   let out_h = h / 2
-  let thumb = par_spark #[downsample_channel src w out_w idx | idx <- 0 .. (out_w * out_h * 3)]
+  let thumb = par_spark #[downsample_channel src w oy ox ch | oy <- 0 .. out_h, ox <- 0 .. out_w, ch <- 0 .. 3]
   let checksum: U64 = 0u64
   for i in 0 .. thumb.length:
     checksum := self + thumb[i].to_u64
@@ -132,23 +160,22 @@ func scan_chunk (hay: &[U8]) -> (c: U32) -> (chunks: U32): U64 =>
       end := self + 1
       if b == 10u8:
         break
+  let limit = if end < hay.length then end else hay.length
+  if limit > hay.length or limit < 6:
+    return 0u64
+  let scan_end = limit - 5
   let count: U64 = 0u64
   let i = start
   // Match literal "ERROR:" (6 bytes: 69, 82, 82, 79, 82, 58)
   for ever:
-    if i >= end or i + 5 >= hay.length:
+    if i >= scan_end:
       break
-    let i1 = i + 1
-    let i2 = i + 2
-    let i3 = i + 3
-    let i4 = i + 4
-    let i5 = i + 5
-    if i < hay.length and i1 < hay.length and i2 < hay.length and i3 < hay.length and i4 < hay.length and i5 < hay.length and hay[i] == 69u8 and hay[i1] == 82u8 and hay[i2] == 82u8 and hay[i3] == 79u8 and hay[i4] == 82u8 and hay[i5] == 58u8:
+    if hay[i] == 69u8 and hay[i + 1] == 82u8 and hay[i + 2] == 82u8 and hay[i + 3] == 79u8 and hay[i + 4] == 82u8 and hay[i + 5] == 58u8:
       count := self + 1u64
       // Advance to end of line
       i := self + 6
       for ever:
-        if i >= end or i >= hay.length:
+        if i >= limit:
           break
         let cbyte = hay[i]
         i := self + 1
