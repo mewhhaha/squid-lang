@@ -24,8 +24,8 @@ function Home() {
   return (
     <main id="main">
       <section className="hero">
-        <SquidStage />
         <h1 className="wordmark">Squid</h1>
+        <SquidStage />
         <div className="hero-copy">
           <p className="lede">
             A small, fast language with no garbage collector. It compiles straight to WebAssembly.

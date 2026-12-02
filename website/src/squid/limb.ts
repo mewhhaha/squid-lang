@@ -29,7 +29,7 @@ export class Limb {
     private readonly angle: number,
     private readonly length: number,
     private readonly phase: number,
-    /** How much more, or less, than its neighbours this limb curls outward at the tip. */
+    /** How much more, or less, than its neighbours this limb droops toward its tip. */
     private readonly curl = 0,
   ) {
     const rings = SEGMENTS + 1;
@@ -61,33 +61,35 @@ export class Limb {
   /** Angle away from straight down, at `s` along the limb (0 at the head, 1 at the tip). */
   private bend(s: number, { time, open }: Pose): number {
     if (this.kind === "arm") {
-      const wave = 0.3 * s ** 1.2 * Math.sin(1.15 * time - 3.4 * s + this.phase);
-      // Out from the head, down, then hooked outward and up at the tip.
-      return 0.9 + open - 1.1 * s + (1.9 + this.curl) * s ** 2.5 + wave;
+      const wave = 0.26 * s ** 1.2 * Math.sin(1.15 * time - 3.4 * s + this.phase);
+      // A claw: flung out from under the head, drooping toward its tip.
+      return 1.08 + open - (0.6 + this.curl) * s ** 1.3 + wave;
     }
-    // Arched out wide, then hanging, with the club turned slightly in.
-    const wave = 0.2 * s * Math.sin(0.8 * time - 2.6 * s + this.phase);
-    return 1.35 + 0.5 * open - 1.9 * s + 0.4 * s * s + wave;
+    // Out sideways from the shoulder, round a wide arch, then straight down with the club turned in.
+    const arch = Math.min(1, Math.max(0, (s - 0.2) / 0.6));
+    const wave = 0.16 * s * Math.sin(0.8 * time - 2.6 * s + this.phase);
+    return 1.45 + 0.4 * open - 1.8 * arch * arch * (3 - 2 * arch) + wave;
   }
 
   /** Sideways drift out of the limb's own plane. */
   private drift(s: number, { time }: Pose): number {
     return this.kind === "arm"
-      ? 0.22 * s * Math.sin(0.8 * time - 2.2 * s + this.phase * 1.7)
+      ? 0.34 * s * Math.sin(0.8 * time - 2.2 * s + this.phase * 1.7)
       : 0.3 * s * Math.sin(0.6 * time - 2.0 * s + this.phase);
   }
 
   /** Tube radius along the limb, as [in the bend plane, across it], so a tentacle's club can be a flat paddle. */
   private radius(s: number): [number, number] {
     if (this.kind === "arm") {
-      const r = 0.125 * (1 - s) ** 0.85 + 0.014;
+      // Blunt at the tip: the ink line around it is nearly as wide as the arm.
+      const r = 0.07 * (1 - s) ** 0.9 + 0.032;
       return [r, r];
     }
-    const shaft = 0.075 - 0.018 * s;
+    const shaft = 0.066;
     if (s < 0.74) return [shaft, shaft];
     const club = Math.sin((Math.PI * (s - 0.74)) / 0.26) ** 0.8;
     const stem = shaft * (1 - 2.6 * (s - 0.74));
-    return [stem + 0.15 * club, stem + 0.02 * club];
+    return [stem + 0.12 * club, stem + 0.02 * club];
   }
 
   update(pose: Pose): void {
@@ -98,10 +100,10 @@ export class Limb {
     const ax = -oz;
     const az = ox;
 
-    // Arms ring the underside of the head; the tentacles leave from its sides.
-    const reach = this.kind === "arm" ? 0.4 : 0.5;
+    // Arms ring the underside of the head; the tentacles spring from its rim.
+    const reach = this.kind === "arm" ? 0.5 : 0.64;
     let cx = ox * reach;
-    let cy = this.kind === "arm" ? -1.42 : -1.22;
+    let cy = this.kind === "arm" ? -1.47 : -1.38;
     let cz = oz * reach;
     const step = this.length / SEGMENTS;
 
@@ -132,6 +134,11 @@ export class Limb {
 
       const [wide, thin] = this.radius(s);
       lastRadius = thin;
+      // The last rings lean their normals toward the tip. The ink outline is the
+      // mesh pushed out along its normals, so this is what rounds the end of it.
+      const lean = ring === SEGMENTS ? 0.9 : ring === SEGMENTS - 1 ? 0.3 : 0;
+      const across = Math.cos(lean);
+      const along = Math.sin(lean);
       for (let side = 0; side < SIDES; side++) {
         const turn = (side / SIDES) * TAU;
         const c = Math.cos(turn);
@@ -140,9 +147,9 @@ export class Limb {
         positions[at] = cx + ux * c * wide + vx * n * thin;
         positions[at + 1] = cy + uy * c * wide + vy * n * thin;
         positions[at + 2] = cz + uz * c * wide + vz * n * thin;
-        normals[at] = ux * c + vx * n;
-        normals[at + 1] = uy * c + vy * n;
-        normals[at + 2] = uz * c + vz * n;
+        normals[at] = (ux * c + vx * n) * across + dx * along;
+        normals[at + 1] = (uy * c + vy * n) * across + dy * along;
+        normals[at + 2] = (uz * c + vz * n) * across + dz * along;
       }
 
       if (ring < SEGMENTS) {
@@ -153,9 +160,9 @@ export class Limb {
     }
 
     const tip = (SEGMENTS + 1) * SIDES * 3;
-    positions[tip] = cx + dx * lastRadius * 1.4;
-    positions[tip + 1] = cy + dy * lastRadius * 1.4;
-    positions[tip + 2] = cz + dz * lastRadius * 1.4;
+    positions[tip] = cx + dx * lastRadius * 0.8;
+    positions[tip + 1] = cy + dy * lastRadius * 0.8;
+    positions[tip + 2] = cz + dz * lastRadius * 0.8;
     normals[tip] = dx;
     normals[tip + 1] = dy;
     normals[tip + 2] = dz;

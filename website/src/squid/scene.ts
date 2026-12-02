@@ -32,10 +32,10 @@ export type SquidScene = {
 
 const FOV = MathUtils.degToRad(26);
 /** Mantle tip to tentacle clubs, and tentacle to tentacle, in scene units. */
-const SQUID_HEIGHT = 5.8;
-const SQUID_WIDTH = 4.1;
+const SQUID_HEIGHT = 5.75;
+const SQUID_WIDTH = 4.6;
 /** The squid's own origin sits at its mantle, so lift it to centre the whole animal. */
-const CENTRE_LIFT = 0.7;
+const CENTRE_LIFT = 0.57;
 /** A squid is a little flatter front to back than it is wide. */
 const FLATTEN = 0.86;
 
@@ -54,8 +54,8 @@ function inked(parent: Group, geometry: BufferGeometry): Mesh {
 }
 
 // The body follows the drawn mark: a straight tube under a broad arrowhead,
-// a collar, and a wide head. Heights and radii are in scene units, with the
-// collar a little below the origin.
+// a collar, and a head that flares into a bell. Heights and radii are in scene
+// units, with the collar a little below the origin.
 
 /** Turns a silhouette, listed from the bottom up, into a solid of revolution. */
 function turned(silhouette: Array<[radius: number, height: number]>): BufferGeometry {
@@ -68,29 +68,30 @@ function mantleGeometry(): BufferGeometry {
   return turned([
     // Starts inside the head, so its open end never shows.
     [0.3, -0.66],
-    [0.5, -0.52],
-    [0.56, -0.3],
-    [0.555, 0.3],
-    [0.54, 0.68],
-    [0.43, 1.1],
-    [0.29, 1.5],
-    [0.14, 1.86],
+    [0.52, -0.52],
+    [0.6, -0.3],
+    [0.6, 0.3],
+    [0.58, 0.68],
+    [0.46, 1.1],
+    [0.31, 1.5],
+    [0.15, 1.86],
     [0.045, 2.07],
     [0, 2.14],
   ]);
 }
 
-/** The head: a bulb wider than the mantle, closed underneath where the arms leave it. */
+/** The head: a bell that flares to a rim, closed underneath where the arms leave it. */
 function headGeometry(): BufferGeometry {
   return turned([
-    [0, -1.62],
-    [0.22, -1.6],
-    [0.45, -1.5],
-    [0.6, -1.32],
-    [0.655, -1.08],
-    [0.63, -0.84],
-    [0.54, -0.64],
-    [0.4, -0.46],
+    [0, -1.64],
+    [0.4, -1.63],
+    [0.7, -1.57],
+    [0.8, -1.45],
+    [0.76, -1.3],
+    [0.67, -1.1],
+    [0.63, -0.85],
+    [0.6, -0.6],
+    [0.5, -0.44],
     [0.3, -0.36],
   ]);
 }
@@ -157,7 +158,7 @@ export function createSquidScene(
   const mantle = new Group();
   body.add(mantle);
   inked(mantle, keep(mantleGeometry()));
-  const collar = inked(mantle, keep(new TorusGeometry(0.555, 0.115, 14, 56)));
+  const collar = inked(mantle, keep(new TorusGeometry(0.6, 0.1, 14, 56)));
   collar.rotation.x = Math.PI / 2;
   collar.position.y = -0.46;
   const fin = keep(finGeometry());
@@ -172,7 +173,7 @@ export function createSquidScene(
   const eyes = [-1, 1].map((side) => {
     const eye = new Group();
     // Two tall ovals, close together on the front of the head: the mark's stare.
-    eye.position.set(side * 0.27, -1.03, 0.5);
+    eye.position.set(side * 0.27, -1.03, 0.51);
     eye.rotation.y = side * 0.37;
     const pupil = new Mesh(eyeGeometry, inkMaterial);
     pupil.scale.set(0.2, 0.255, 0.07);
@@ -185,13 +186,17 @@ export function createSquidScene(
   });
 
   // Eight arms in a ring, and the two long feeding tentacles out to the sides.
+  // The ring is turned a sixteenth of a step off the tentacles' line, so no arm
+  // hides exactly behind another and all eight show as a fan from the front.
   const limbs: Limb[] = [];
   for (let arm = 0; arm < 8; arm++) {
-    const angle = ((arm + 0.5) / 8) * TAU;
+    const angle = ((arm + 0.25) / 8) * TAU;
     const quirk = ((arm * 37) % 5) / 4;
-    limbs.push(new Limb("arm", angle, 1.3 + 0.45 * quirk, arm * 0.9, 0.5 * quirk - 0.2));
+    // Arms that point at the viewer are foreshortened, so they get more length.
+    const length = 1 + 0.5 * Math.abs(Math.sin(angle)) + 0.14 * quirk;
+    limbs.push(new Limb("arm", angle, length, arm * 0.9, 0.3 * quirk - 0.15));
   }
-  limbs.push(new Limb("tentacle", 0, 2.8, 0.6), new Limb("tentacle", Math.PI, 2.7, 2.4));
+  limbs.push(new Limb("tentacle", 0, 2.7, 0.6), new Limb("tentacle", Math.PI, 2.7, 2.4));
   for (const limb of limbs) inked(body, keep(limb.geometry));
 
   // Ink lives in the water, not on the squid: it stays where it was squirted.
@@ -215,7 +220,7 @@ export function createSquidScene(
 
   let reduced = options.reducedMotion;
   let time = 1.7;
-  let yaw = -0.2;
+  let yaw = -0.12;
   let pitch = 0.04;
   let yawSpeed = 0;
   let pitchSpeed = 0;
@@ -295,7 +300,7 @@ export function createSquidScene(
       // Left alone for a moment, it turns back to look at you.
       if (!reduced && idle > 2.4) {
         const ease = 1 - Math.exp(-1.1 * dt);
-        const facing = 0.45 * Math.sin(0.22 * time);
+        const facing = 0.34 * Math.sin(0.22 * time);
         yaw += Math.atan2(Math.sin(facing - yaw), Math.cos(facing - yaw)) * ease;
         pitch += (0.04 - pitch) * ease;
       }
@@ -311,7 +316,7 @@ export function createSquidScene(
     const phase = time * 1.25;
     const breath = Math.sin(phase + 0.55 * Math.sin(phase));
     body.position.y = 0.09 * Math.sin(0.9 * time) + kick;
-    body.rotation.z = 0.13 + 0.035 * Math.sin(0.6 * time);
+    body.rotation.z = 0.06 + 0.035 * Math.sin(0.6 * time);
     body.rotation.x = 0.06 * Math.sin(0.45 * time + 1);
 
     const girth = 1 + 0.035 * breath - 0.1 * jet;
@@ -376,7 +381,8 @@ export function createSquidScene(
     );
 
     const onScreen = SQUID_HEIGHT * pixelsPerUnit;
-    const outline = MathUtils.clamp(onScreen / 120, 2.4, 7);
+    // The mark is drawn with a heavy line; so is this.
+    const outline = MathUtils.clamp(onScreen / 64, 3, 12);
     uniforms.uOutline.value = (outline * 2 * half) / height;
     uniforms.uCell.value = MathUtils.clamp(onScreen / 100, 4, 8) * ratio;
     dirty = true;

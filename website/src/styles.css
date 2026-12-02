@@ -335,7 +335,8 @@
     /* A little more room below than above lifts the text to the optical centre. */
     grid-template-rows: 1fr auto auto 1.2fr;
     min-height: max(100svh - 4.8rem, 22rem);
-    padding: 0 var(--gutter) clamp(0.75rem, 3svh, 2.5rem);
+    /* On a window much wider than it is tall, keep the word and the squid within reach of each other. */
+    padding: 0 max(var(--gutter), (100vw - max(84rem, 185svh)) / 2) clamp(0.75rem, 3svh, 2.5rem);
   }
 
   /* Type takes the smaller of a width-based and a height-based size, so a short window shrinks it too. */
@@ -425,6 +426,8 @@
     position: relative;
     z-index: 1;
     min-height: 0;
+    /* Borrow some of the gutter: a tentacle may swing closer to the edge than text should sit. */
+    margin-inline: -1.5rem calc(var(--gutter) * -0.6);
     pointer-events: none;
   }
 
@@ -457,7 +460,7 @@
 
     /* The squid's tip reaches up between the letters. */
     .berth {
-      margin-top: -4svh;
+      margin: -4svh calc(var(--gutter) * -0.5) 0;
     }
 
     .hero-copy {
