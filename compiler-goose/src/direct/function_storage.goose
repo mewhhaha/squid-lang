@@ -1295,6 +1295,14 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
                             }
                         }
                     }
+                } else if add_e.base == 0xffffffff && add_e.c == 1 && findCheckedBound(f, 0xfffffffe, add_e.idx) >= 0 {
+                    // `idx - 1 < len` when `idx >= 1` and `idx < len` (no underflow).
+                    if findCheckedBound(f, add_e.idx, len) >= 0 {
+                        in_bounds = true;
+                    } else if !range.is_view && range.end_local != 0xffffffff && add_e.idx == range.index &&
+                        (len == range.end_local || findCheckedLe2(f, range.end_local, len)) {
+                        in_bounds = true;
+                    }
                 } else if add_e.base != 0xffffffff && add_e.c == 1 && findCheckedBound(f, 0xfffffffe, add_e.idx) >= 0 {
                     // `(base + idx) - 1 < len` when `idx >= 1` and `base + idx < len` (no underflow or overflow).
                     if !range.is_view && range.end_local != 0xffffffff && add_e.idx == range.index &&
@@ -1409,7 +1417,9 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
                     }
                 } else if add_e.neg && add_e.base == 0xffffffff && add_e.c == 1 &&
                     findCheckedBound(f, 0xfffffffe, add_e.idx) >= 0 {
-                    if range.end_local != 0xffffffff && add_e.idx == range.index {
+                    if findCheckedBound(f, add_e.idx, vlen) >= 0 {
+                        in_bounds = true;
+                    } else if range.end_local != 0xffffffff && add_e.idx == range.index {
                         if vlen == range.end_local || findCheckedLe(f, range.end_local, vlen) >= 0 || findCheckedBound(f, range.end_local, vlen) >= 0 {
                             in_bounds = true;
                         } else {
@@ -1527,7 +1537,7 @@ fn hostRoViewAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u3
         vstart == range.view_start && vlen == range.end_local {
         return emitOffsetAddress(g, f, range.base, index, step);
     }
-    var in_bounds = proven_index;
+    var in_bounds = proven_index || squid_direct_proven::isProven(f.unit, id);
     if index == range.index && range.end_local != 0xffffffff {
         if vlen == range.end_local || findCheckedLe(f, range.end_local, vlen) >= 0 || findCheckedBound(f, range.end_local, vlen) >= 0 {
             in_bounds = true;
@@ -1546,6 +1556,14 @@ fn hostRoViewAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u3
                 range.end_local != 0xffffffff && add_e.idx == range.index &&
                 findCheckedAffine(f, add_e.base, range.end_local, 0, vlen) >= 0 {
                 in_bounds = true;
+            } else if add_e.neg && add_e.base == 0xffffffff && add_e.c == 1 &&
+                findCheckedBound(f, 0xfffffffe, add_e.idx) >= 0 {
+                if findCheckedBound(f, add_e.idx, vlen) >= 0 {
+                    in_bounds = true;
+                } else if range.end_local != 0xffffffff && add_e.idx == range.index &&
+                    (vlen == range.end_local || findCheckedLe2(f, range.end_local, vlen) || findCheckedBound(f, range.end_local, vlen) >= 0) {
+                    in_bounds = true;
+                }
             }
         }
     }
@@ -1683,23 +1701,51 @@ fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32
             skip_bounds = true;
         }
     }
+    if !skip_bounds && findCheckedBound(f, index, da.len_local) >= 0 {
+        skip_bounds = true;
+    }
     if !skip_bounds {
         lget(g, index);
         i32Const(g, da.length);
         op(g, OP_i32_ge_u);
         trapBounds(g, f, id);
+        recordCheckedBound(f, index, da.len_local);
     }
 }
 
-fn directArrayAddress(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32) -> u32 {
+fn directArrayAddrOffset(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32) -> u32, u32 {
     emitDirectArrayBoundsCheck(g, f, da, index, id);
-    return emitOffsetAddress(g, f, da.base, index, da.step);
+    if !squid_direct_writer::memory64Enabled() && da.length <= 16384 && da.length * da.step <= 65536 {
+        var const_base: u32 = 0;
+        var has_base = false;
+        if da.static_addr != 0 && da.static_addr < 0x40000000 {
+            const_base = da.static_addr;
+            has_base = true;
+        } else {
+            let cb, kb = constU32(f, da.base);
+            if kb && cb.value < 0x40000000 {
+                useConstU32(cb);
+                const_base = cb.value;
+                has_base = true;
+            }
+        }
+        if has_base {
+            let ci, ki = constU32(f, index);
+            if ki && ci.value < da.length {
+                useConstU32(ci);
+                return constLocal(g, f, 0), const_base + ci.value * da.step;
+            }
+            if da.step == 1 { return index, const_base; }
+            return emitScaledBytes(g, f, index, da.step), const_base;
+        }
+    }
+    return emitOffsetAddress(g, f, da.base, index, da.step), 0;
 }
 
 fn emitDirectArrayRead(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32) -> Val, Error {
     if !da.scalar_packed {
-        let addr = directArrayAddress(g, f, da, index, id);
-        return loadElement(g, f, addr, 0, da.elem_ty, id);
+        let addr, off = directArrayAddrOffset(g, f, da, index, id);
+        return loadElement(g, f, addr, off, da.elem_ty, id);
     }
     emitDirectArrayBoundsCheck(g, f, da, index, id);
     let out_loc = local32(g, f);
@@ -1749,8 +1795,8 @@ fn emitDirectArrayRead(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u
 
 fn emitDirectArrayWrite(g: Generator&, f: Fn&, da: DirectArray, index: u32, replacement: Val, id: u32) -> Error {
     if !da.scalar_packed {
-        let addr = directArrayAddress(g, f, da, index, id);
-        return writeElement(g, f, addr, 0, replacement, id);
+        let addr, off = directArrayAddrOffset(g, f, da, index, id);
+        return writeElement(g, f, addr, off, replacement, id);
     }
     emitDirectArrayBoundsCheck(g, f, da, index, id);
     let cf, known = constU32(f, index);
@@ -2264,24 +2310,24 @@ recursive fn bodyCallsTarget(g: const Generator&, m: const Module&, id: u32, tar
 // Reserves static .bss linear memory in --single-shot mode for a top-level,
 // non-escaping, fixed-size direct array inside a non-recursive exported entry,
 // eliminating runtime.alloc_raw / runtime.stack and letting WASI use DirectMemory stdin.
-fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, bool {
+fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, u32, bool {
     if !squid_direct_writer::singleShotEnabled() || g.s.parallel_readonly || g.s.rodata_started {
-        return 0, false;
+        return 0, 0, false;
     }
     if f.loop_depth != 0 || f.inline_depth != 0 || f.self_tco_loop != 0xffffffff {
-        return 0, false;
+        return 0, 0, false;
     }
     if bytes == 0 || bytes > 65536 || g.s.ss_bss_bytes + bytes > 262144 {
-        return 0, false;
+        return 0, 0, false;
     }
     let inst = g.s.instances[f.instance_id];
-    if inst.key.kind != squid_direct_emit::InstanceKind.named { return 0, false; }
+    if inst.key.kind != squid_direct_emit::InstanceKind.named { return 0, 0, false; }
     let m .= g.units[f.unit - 1];
     let body .= m.body(inst.key.id);
-    if !body || !body.exported { return 0, false; }
+    if !body || !body.exported { return 0, 0, false; }
     var bud: i64 = 1024;
     if bodyCallsTarget(g, m, body.root, BindingRef { f.unit, inst.key.id }, bud, 0) {
-        return 0, false;
+        return 0, 0, false;
     }
     let addr = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
     g.s.ss_bss_bytes = (g.s.ss_bss_bytes + bytes + 15) & 0xfffffff0;
@@ -2290,7 +2336,9 @@ fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, bo
         g.module.memory_pages = 1;
         g.module.memory_max_pages = 4096;
     }
-    return constLocal(g, f, addr), true;
+    let base_loc = constLocal(g, f, addr);
+    recordConstU32(f, base_loc, addr);
+    return base_loc, addr, true;
 }
 
 recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_id: u32, id: u32) -> Val, bool, Error {
@@ -2418,24 +2466,37 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
             if verr != squid_direct_types::Error.none { return v, false, verr; }
             g.s.vals[values.start + at] = v;
         }
-        let static_base, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
+        let static_base, static_addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
         let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
         for i in 0..(count_val as i64) {
             let werr = writeElement(g, f, base, (i as u32) * step, g.s.vals[values.start + i], id);
             if werr != squid_direct_types::Error.none { return neverVal(), false, werr; }
         }
-        recordDirectArray(f, binding, slot_local, base, len_local, count_val, elem_ty, step);
+        recordDirectArray(f, binding, slot_local, base, len_local, count_val, elem_ty, step, false, 0xffffffff, 0xffffffff, static_addr);
     } else {
         let val, verr = expr(g, f, fill_val_node);
         if verr != squid_direct_types::Error.none { return val, false, verr; }
         if count_node != 0 { squid_direct_relocations::unpatchableOperand(m.unit, count_node); }
-        let static_base, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
+        let static_base, static_addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
         let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
         let skip_fill = consumeSkipFillNode(f, init_id);
         if !skip_fill {
             let fvn = m.node(fill_val_node);
-            let is_const_zero = fvn.tag == squid_check_core::Tag.constant && fvn.a == 0 && fvn.b == 0;
-            if step == 1 && val.len == 1 {
+            var is_const_zero = fvn.tag == squid_check_core::Tag.constant && fvn.a == 0 && fvn.b == 0;
+            var const_zero_from_node = is_const_zero;
+            if !is_const_zero && val.len == 1 && localType(g, f, w(g, val, 0)) == VT_i32 {
+                let cfv, kfv = constU32(f, w(g, val, 0));
+                if kfv && cfv.value == 0 {
+                    useConstU32(cfv);
+                    is_const_zero = true;
+                }
+            }
+            if is_static && is_const_zero {
+                // Single-shot static .bss runs at most once on freshly zeroed Wasm linear memory.
+                if const_zero_from_node {
+                    squid_direct_relocations::unpatchableOperand(m.unit, fill_val_node);
+                }
+            } else if step == 1 && val.len == 1 {
                 lget(g, base);
                 lget(g, w(g, val, 0));
                 i32Const(g, total_bytes);
@@ -2475,7 +2536,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
                 close(g, f);
             }
         }
-        recordDirectArray(f, binding, slot_local, base, len_local, count_val, elem_ty, step);
+        recordDirectArray(f, binding, slot_local, base, len_local, count_val, elem_ty, step, false, 0xffffffff, 0xffffffff, static_addr);
     }
     let dummy = valOf2(g, arr_ty, slot_local, slot_local);
     recordMutable(g, f, dummy);
@@ -3509,14 +3570,48 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
 fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u32, ty: Ty, id: u32) -> Val, Error {
     let length, error = lengthOf(g, f, container, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
-    lget(g, start);
-    lget(g, end);
-    op(g, OP_i32_gt_u);
-    lget(g, end);
-    lget(g, length);
-    op(g, OP_i32_gt_u);
-    op(g, OP_i32_or);
-    trapBounds(g, f, id);
+    var start_le_end = start == end || findCheckedLe2(f, start, end) || findCheckedBound(f, start, end) >= 0;
+    var end_le_len = end == length || findCheckedLe2(f, end, length) || findCheckedBound(f, end, length) >= 0;
+    let cs, ks = constU32(f, start);
+    let ce, ke = constU32(f, end);
+    let cl, kl = constU32(f, length);
+    if !start_le_end && ks {
+        if cs.value == 0 {
+            useConstU32(cs);
+            start_le_end = true;
+        } else if ke && cs.value <= ce.value {
+            useConstU32(cs);
+            useConstU32(ce);
+            start_le_end = true;
+        }
+    }
+    if !end_le_len && ke && kl && ce.value <= cl.value {
+        useConstU32(ce);
+        useConstU32(cl);
+        end_le_len = true;
+    }
+    if !start_le_end && !end_le_len {
+        lget(g, start);
+        lget(g, end);
+        op(g, OP_i32_gt_u);
+        lget(g, end);
+        lget(g, length);
+        op(g, OP_i32_gt_u);
+        op(g, OP_i32_or);
+        trapBounds(g, f, id);
+    } else if !start_le_end {
+        lget(g, start);
+        lget(g, end);
+        op(g, OP_i32_gt_u);
+        trapBounds(g, f, id);
+    } else if !end_le_len {
+        lget(g, end);
+        lget(g, length);
+        op(g, OP_i32_gt_u);
+        trapBounds(g, f, id);
+    }
+    recordCheckedLe(f, start, end);
+    recordCheckedLe(f, end, length);
     let result, error = fresh(g, f, ty, id);
     if error != squid_direct_types::Error.none { return result, error; }
     let copied = copyHandle(g, f, container, result, id);

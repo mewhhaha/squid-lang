@@ -232,6 +232,8 @@ struct DirectArray {
     scalar_packed: bool = false,
     pack_lo: u32 = 0xffffffff,
     pack_hi: u32 = 0xffffffff,
+    // Non-zero constant byte base for single-shot static .bss arrays (survives loop const_u32 resets).
+    static_addr: u32 = 0,
 }
 struct WorkerR {
     slot: u32 = 0xffffffff,
@@ -418,6 +420,9 @@ struct Fn {
     // Terminal loop-carry binding eligible to write straight into its carry.iteration locals.
     inplace_carry_bind: u32 = 0,
     inplace_carry_val: Val = Val {},
+    // Iterator loop pattern_bind eligible to write its updated cursor straight into carry.iteration locals.
+    iter_carry_pat_bind: u32 = 0,
+    iter_carry_val: Val = Val {},
     // Lazily computed per-body map of local F32 bindings whose NaN payload may be observed.
     nan_elide_computed: bool = false,
     nan_observed: squid_support_intmap::Map = squid_support_intmap::Map {},
@@ -515,9 +520,9 @@ fn findDirectArrayBySlot(f: const Fn&, slot_local: u32) -> i64 {
     }
     return -1;
 }
-fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local: u32, length: u32, elem_ty: Ty, step: u32, scalar_packed: bool = false, pack_lo: u32 = 0xffffffff, pack_hi: u32 = 0xffffffff) {
+fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local: u32, length: u32, elem_ty: Ty, step: u32, scalar_packed: bool = false, pack_lo: u32 = 0xffffffff, pack_hi: u32 = 0xffffffff, static_addr: u32 = 0) {
     if binding == 0 || f.direct_arrays_len >= 16 { return; }
-    f.direct_arrays[f.direct_arrays_len] = DirectArray { binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi };
+    f.direct_arrays[f.direct_arrays_len] = DirectArray { binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi, static_addr };
     f.direct_arrays_len += 1;
 }
 fn findWorkerR(f: const Fn&, slot: u32, generation: u32) -> i64 {
@@ -1220,7 +1225,7 @@ fn emitUnpackNullableToFlat(g: Generator&, f: Fn&, value: Val, dest: FlatSumDest
     lset(g, dest.tag_local);
     let loaded, lerr = readOutlinedPayload(g, f, w(g, value, 0), dest.payload_ty, id);
     if lerr != squid_direct_types::Error.none { return lerr; }
-    let cerr = copy(g, f, loaded, dest.payload, id);
+    let cerr = copyParallel(g, f, loaded, dest.payload, id);
     if cerr != squid_direct_types::Error.none { return cerr; }
     if g.module.has_host_ro {
         for k in 0..8 { dest.view_mems[k] = 2; }
@@ -2279,7 +2284,7 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         if src_da >= 0 {
             let da = f.direct_arrays[src_da];
-            recordDirectArray(f, n.a, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi);
+            recordDirectArray(f, n.a, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
         }
     }
     if f.indirect_bound_binding != 0 && n.a == f.indirect_bound_binding && tagOf(g, value.ty) == squid_direct_types::Tag.u32_ {

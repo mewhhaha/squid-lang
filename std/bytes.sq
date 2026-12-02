@@ -318,29 +318,28 @@ func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
 func parse_u32_view (buf: &[U8]): Maybe U32 =>
   if buf.length == 0:
     return $Nothing
-  let acc: U32 = 0
+  let acc: U64 = 0
   for b in buf:
-    if b < 48 or b > 57:
+    let d = U8.to_u32 b - 48
+    if d > 9:
       return $Nothing
-    let d = U8.to_u32 (b - 48)
-    if acc > 429496729 or (acc == 429496729 and d > 5):
+    acc := self * 10 + U32.to_u64 d
+    if acc > 0xffffffffu64:
       return $Nothing
-    acc := self * 10 + d
-  return $Some acc
+  return $Some (U64.to_u32 acc)
 
 func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
   if start >= end or end > buf.length:
     return $Nothing
-  let acc: U32 = 0
+  let acc: U64 = 0
   for i in start..end:
-    let b = buf[i]
-    if b < 48 or b > 57:
+    let d = U8.to_u32 buf[i] - 48
+    if d > 9:
       return $Nothing
-    let d = U8.to_u32 (b - 48)
-    if acc > 429496729 or (acc == 429496729 and d > 5):
+    acc := self * 10 + U32.to_u64 d
+    if acc > 0xffffffffu64:
       return $Nothing
-    acc := self * 10 + d
-  return $Some acc
+  return $Some (U64.to_u32 acc)
 
 func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
   if start >= end or end > buf.length:

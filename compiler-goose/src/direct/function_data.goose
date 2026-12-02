@@ -279,16 +279,16 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let werr = emitDirectArrayWrite(g, f, da, idx_loc, replacement, id);
                 if werr != squid_direct_types::Error.none { return neverVal(), werr; }
             } else {
-                let addr = directArrayAddress(g, f, da, idx_loc, id);
+                let addr, off = directArrayAddrOffset(g, f, da, idx_loc, id);
                 if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
-                    let old, lerr = loadElement(g, f, addr, 0, da.elem_ty, id);
+                    let old, lerr = loadElement(g, f, addr, off, da.elem_ty, id);
                     if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
                     bindPut(g, f, info.self_binding, old);
                 }
                 let replacement, rerr = stmt(g, f, info.value);
                 if rerr != squid_direct_types::Error.none { return replacement, rerr; }
                 if replacement.ty == squid_direct_types::never { return replacement, squid_direct_types::Error.none; }
-                let werr = writeElement(g, f, addr, 0, replacement, id);
+                let werr = writeElement(g, f, addr, off, replacement, id);
                 if werr != squid_direct_types::Error.none { return neverVal(), werr; }
             }
             let bound, _ = bindGet(g, f, da.binding);
@@ -1249,7 +1249,7 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
                 i32Const(g, null_tag);
                 lset(g, f.pending_flat_sum.tag_local);
             } else {
-                let cerr = copy(g, f, payload, f.pending_flat_sum.payload, id);
+                let cerr = copyParallel(g, f, payload, f.pending_flat_sum.payload, id);
                 if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
                 mergeViewMemsIntoArray(g, f, payload, f.pending_flat_sum.view_mems, f.pending_flat_sum.some_deliveries == 0);
                 f.pending_flat_sum.some_deliveries += 1;

@@ -646,6 +646,16 @@ fn wrap_module_as_wasi_inner(
         StdinAllocMode::AllocRaw(idx) => StdinAllocMode::AllocRaw(ctx.remap_func(idx)?),
         StdinAllocMode::TransportAlloc(idx) => StdinAllocMode::TransportAlloc(ctx.remap_func(idx)?),
     };
+    // When a single-shot module uses no runtime globals or allocators and keeps
+    // static data/.bss/stdin at or above byte 256, page-0 [0..224) is unused;
+    // placing scratch at 0 keeps iov/count/decimal addresses in 1-byte SLEB128.
+    let low_scratch = single_shot_rodata_end.is_some_and(|b| b >= 256)
+        && !matches!(
+            stdin_alloc,
+            StdinAllocMode::AllocRaw(_) | StdinAllocMode::TransportAlloc(_)
+        )
+        && live_globals.iter().all(|&g| !g);
+    let scratch_base = if low_scratch { 0 } else { SCRATCH_BASE };
     let start_body = build_wasi_start_body(StartBuildParams {
         target_fn: target_fn_new,
         stdin_alloc,
@@ -653,6 +663,7 @@ fn wrap_module_as_wasi_inner(
         fd_write_fn,
         input_kind,
         output_kind,
+        scratch_base,
     });
 
     let mut new_code_sec = Vec::new();
@@ -1725,14 +1736,15 @@ struct StartBuildParams {
     fd_write_fn: Option<u32>,
     input_kind: WasiInputKind,
     output_kind: WasiOutputKind,
+    scratch_base: i32,
 }
 
 // Local indices in generated `_start()`:
-// Fixed scratch lives at page-0 [800..1024) (224 bytes, unused gap between trap_site_offset 772..776
+// Default scratch lives at page-0 [800..1024) (224 bytes, unused gap between trap_site_offset 772..776
 // and owner_table 1024..2048), so it never relocates when squid:allocate grows the transport bank.
+// Runtime-free single-shot modules place scratch at page-0 [0..224) for 1-byte SLEB128 addresses.
 const SCRATCH_BASE: i32 = 800;
-const IO_COUNT: i32 = SCRATCH_BASE + 8;
-const DECIMAL_END: i32 = SCRATCH_BASE + 64;
+const DECIMAL_OFFSET: i32 = 63;
 const L_RAW: u32 = 0; // i32: raw input buffer / packet ptr
 const L_CAP: u32 = 1; // i32: capacity in bytes
 const L_LEN: u32 = 2; // i32: length in bytes
@@ -1769,7 +1781,7 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
         WasiInputKind::Unit => {}
         WasiInputKind::ArrayU8 => {
             let fd_read_fn = p.fd_read_fn.expect("ArrayU8 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, true);
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, true, p.scratch_base);
             // Store length header at L_RAW + 0; L_RAW is already the packet!
             emit_local_get(&mut code, L_RAW);
             emit_local_get(&mut code, L_LEN);
@@ -1779,16 +1791,16 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
         }
         WasiInputKind::ArrayU32 => {
             let fd_read_fn = p.fd_read_fn.expect("ArrayU32 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false);
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false, p.scratch_base);
             emit_utf8_to_u32_buf(&mut code, p.stdin_alloc, true);
         }
         WasiInputKind::ViewU8 => {
             let fd_read_fn = p.fd_read_fn.expect("ViewU8 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false);
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false, p.scratch_base);
         }
         WasiInputKind::ViewU32 => {
             let fd_read_fn = p.fd_read_fn.expect("ViewU32 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false);
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false, p.scratch_base);
             emit_utf8_to_u32_buf(&mut code, p.stdin_alloc, false);
         }
     }
@@ -1825,11 +1837,11 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
     if let Some(fd_write_fn) = p.fd_write_fn {
         match p.output_kind {
             WasiOutputKind::Unit => {}
-            WasiOutputKind::Bool => emit_write_bool(&mut code, fd_write_fn),
+            WasiOutputKind::Bool => emit_write_bool(&mut code, fd_write_fn, p.scratch_base),
             WasiOutputKind::U8 | WasiOutputKind::U32 | WasiOutputKind::I32
             | WasiOutputKind::U64 | WasiOutputKind::I64 => {
                 let signed = matches!(p.output_kind, WasiOutputKind::I32 | WasiOutputKind::I64);
-                emit_write_decimal(&mut code, fd_write_fn, wide, signed);
+                emit_write_decimal(&mut code, fd_write_fn, wide, signed, p.scratch_base);
             }
             WasiOutputKind::ArrayU8 => {
                 // L_RES32 = ptr; len = i32.load(L_RES32); data at L_RES32 + 4
@@ -1840,9 +1852,9 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
                 emit_local_get(&mut code, L_RES32);
                 emit_i32_load(&mut code, 0);
                 emit_local_set(&mut code, L_TMP);
-                emit_write_slice(&mut code, L_OUT, L_TMP, fd_write_fn);
+                emit_write_slice(&mut code, L_OUT, L_TMP, fd_write_fn, p.scratch_base);
             }
-            WasiOutputKind::ArrayU32 => emit_write_u32_text(&mut code, fd_write_fn),
+            WasiOutputKind::ArrayU32 => emit_write_u32_text(&mut code, fd_write_fn, p.scratch_base),
         }
     }
 
@@ -1856,63 +1868,92 @@ fn emit_read_stdin(
     mode: StdinAllocMode,
     fd_read_fn: u32,
     with_header: bool,
+    scratch_base: i32,
 ) {
     match mode {
         StdinAllocMode::None => {}
         StdinAllocMode::DirectMemory { base } => {
             debug_assert!(!with_header);
-            emit_read_stdin_direct(code, base, fd_read_fn);
+            emit_read_stdin_direct(code, base, fd_read_fn, scratch_base);
         }
         StdinAllocMode::AllocRaw(alloc_raw_fn) => {
-            emit_read_stdin_alloc_raw(code, alloc_raw_fn, fd_read_fn, with_header);
+            emit_read_stdin_alloc_raw(code, alloc_raw_fn, fd_read_fn, with_header, scratch_base);
         }
         StdinAllocMode::TransportAlloc(alloc_fn) => {
-            emit_read_stdin_bytes(code, alloc_fn, fd_read_fn, with_header);
+            emit_read_stdin_bytes(code, alloc_fn, fd_read_fn, with_header, scratch_base);
         }
     }
 }
 
 /// Zero-runtime stdin reader: writes contiguously into memory 0 starting at `base`
-/// (past page-0 metadata and rodata), growing directly with `memory.grow` without copies.
-fn emit_read_stdin_direct(code: &mut Vec<u8>, base: u32, fd_read_fn: u32) {
+/// (past page-0 metadata, static `.bss`, and `.rodata`), tracking the write cursor
+/// directly and growing with `memory.grow(memory.size)`.
+fn emit_read_stdin_direct(code: &mut Vec<u8>, base: u32, fd_read_fn: u32, scratch_base: i32) {
+    let io_count = scratch_base + 8;
     emit_i32_const(code, base as i32);
-    emit_local_set(code, L_RAW);
-    // L_CAP = (memory.size(0) << 16) - base
-    code.extend_from_slice(&[0x3F, 0x00]); // memory.size 0
-    emit_i32_const(code, 16);
-    code.push(0x74); // i32.shl
-    emit_i32_const(code, base as i32);
-    code.push(0x6B); // i32.sub
-    emit_local_set(code, L_CAP);
+    emit_local_set(code, L_LEN); // write cursor `ptr`, starting at `base`
 
     code.extend_from_slice(&[0x02, 0x40]); // block $done
     code.extend_from_slice(&[0x03, 0x40]); // loop $read
 
-    // Grow memory in-place if L_LEN == L_CAP.
+    // Grow memory in-place if ptr == (memory.size << 16).
     emit_local_get(code, L_LEN);
-    emit_local_get(code, L_CAP);
+    code.extend_from_slice(&[0x3F, 0x00]); // memory.size 0
+    emit_i32_const(code, 16);
+    code.push(0x74); // i32.shl
+    emit_local_tee(code, L_CAP);
     code.push(0x46); // i32.eq
     code.extend_from_slice(&[0x04, 0x40]); // if
-    emit_local_get(code, L_CAP);
-    emit_i32_const(code, 16);
-    code.push(0x76); // i32.shr_u
-    emit_i32_const(code, 1);
-    code.push(0x6A); // i32.add (1, 2, 4, ... pages)
+    code.extend_from_slice(&[0x3F, 0x00]); // memory.size 0 (doubles pages: 1, 2, 4, ...)
     code.extend_from_slice(&[0x40, 0x00]); // memory.grow 0
     emit_i32_const(code, 0);
     code.push(0x48); // i32.lt_s
-    code.extend_from_slice(&[0x04, 0x40]); // if grow failed
-    code.push(0x00); // unreachable
-    code.push(0x0B);
-    code.extend_from_slice(&[0x3F, 0x00]); // memory.size 0
-    emit_i32_const(code, 16);
-    code.push(0x74);
-    emit_i32_const(code, base as i32);
-    code.push(0x6B);
-    emit_local_set(code, L_CAP);
+    code.extend_from_slice(&[0x04, 0x40, 0x00, 0x0B]); // if grow failed -> unreachable
+    code.extend_from_slice(&[0x0C, 1]); // br $read (recompute L_CAP = memory.size << 16)
     code.push(0x0B); // end if
 
-    emit_read_iteration(code, fd_read_fn, 0);
+    // iov.buf = ptr (L_LEN)
+    emit_i32_const(code, scratch_base);
+    emit_local_get(code, L_LEN);
+    emit_i32_store(code, 0);
+
+    // iov.len = end - ptr (L_CAP - L_LEN)
+    emit_i32_const(code, scratch_base + 4);
+    emit_local_get(code, L_CAP);
+    emit_local_get(code, L_LEN);
+    code.push(0x6B); // i32.sub
+    emit_i32_store(code, 0);
+
+    // fd_read(0, scratch_base, 1, io_count)
+    emit_i32_const(code, 0);
+    emit_i32_const(code, scratch_base);
+    emit_i32_const(code, 1);
+    emit_i32_const(code, io_count);
+    emit_call(code, fd_read_fn);
+    code.extend_from_slice(&[0x0D, 1]); // br_if $done (if errno != 0)
+
+    // nread = i32.load(io_count)
+    emit_i32_const(code, io_count);
+    emit_i32_load(code, 0);
+    emit_local_tee(code, L_TMP);
+    code.push(0x45); // i32.eqz
+    code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
+
+    emit_local_get(code, L_LEN);
+    emit_local_get(code, L_TMP);
+    code.push(0x6A);
+    emit_local_set(code, L_LEN);
+
+    code.extend_from_slice(&[0x0C, 0]); // br $read
+    code.push(0x0B); // end loop
+    code.push(0x0B); // end block
+
+    // Convert cursor back to (L_RAW = base, L_LEN = ptr - base).
+    emit_local_get(code, L_LEN);
+    emit_i32_const(code, base as i32);
+    emit_local_tee(code, L_RAW);
+    code.push(0x6B);
+    emit_local_set(code, L_LEN);
 }
 
 /// Single-shot stdin reader using `squid:alloc_raw` (stable addresses, no transport relocation).
@@ -1921,6 +1962,7 @@ fn emit_read_stdin_alloc_raw(
     alloc_raw_fn: u32,
     fd_read_fn: u32,
     with_header: bool,
+    scratch_base: i32,
 ) {
     let hdr = if with_header { 4 } else { 0 };
     emit_i32_const(code, 16384);
@@ -1964,13 +2006,19 @@ fn emit_read_stdin_alloc_raw(
     emit_local_set(code, L_RAW);
     code.push(0x0B); // end if
 
-    emit_read_iteration(code, fd_read_fn, hdr);
+    emit_read_iteration(code, fd_read_fn, hdr, scratch_base);
 }
 
 /// Legacy transport-bank stdin reader (when wrapping a non-single-shot ABI 8 module).
 /// Reads all bytes from fd 0 into `L_RAW` (length stored in `L_LEN`).
 /// If `with_header` is true, reserves 4 bytes at `L_RAW + 0` and writes payload starting at `L_RAW + 4`.
-fn emit_read_stdin_bytes(code: &mut Vec<u8>, alloc_fn: u32, fd_read_fn: u32, with_header: bool) {
+fn emit_read_stdin_bytes(
+    code: &mut Vec<u8>,
+    alloc_fn: u32,
+    fd_read_fn: u32,
+    with_header: bool,
+    scratch_base: i32,
+) {
     let hdr = if with_header { 4 } else { 0 };
     emit_i32_const(code, 16384);
     emit_local_set(code, L_CAP);
@@ -2030,13 +2078,14 @@ fn emit_read_stdin_bytes(code: &mut Vec<u8>, alloc_fn: u32, fd_read_fn: u32, wit
     emit_local_set(code, L_RAW);
     code.push(0x0B); // end if
 
-    emit_read_iteration(code, fd_read_fn, hdr);
+    emit_read_iteration(code, fd_read_fn, hdr, scratch_base);
 }
 
 /// Finish one stdin iteration inside the reader's outer block and loop.
-fn emit_read_iteration(code: &mut Vec<u8>, fd_read_fn: u32, hdr: i32) {
+fn emit_read_iteration(code: &mut Vec<u8>, fd_read_fn: u32, hdr: i32, scratch_base: i32) {
+    let io_count = scratch_base + 8;
     // iov.buf = L_RAW + hdr + L_LEN
-    emit_i32_const(code, SCRATCH_BASE);
+    emit_i32_const(code, scratch_base);
     emit_local_get(code, L_RAW);
     emit_local_get(code, L_LEN);
     code.push(0x6A);
@@ -2047,22 +2096,22 @@ fn emit_read_iteration(code: &mut Vec<u8>, fd_read_fn: u32, hdr: i32) {
     emit_i32_store(code, 0);
 
     // iov.len = L_CAP - L_LEN
-    emit_i32_const(code, SCRATCH_BASE + 4);
+    emit_i32_const(code, scratch_base + 4);
     emit_local_get(code, L_CAP);
     emit_local_get(code, L_LEN);
     code.push(0x6B); // i32.sub
     emit_i32_store(code, 0);
 
-    // fd_read(0, SCRATCH_BASE, 1, SCRATCH_BASE + 8)
+    // fd_read(0, scratch_base, 1, io_count)
     emit_i32_const(code, 0);
-    emit_i32_const(code, SCRATCH_BASE);
+    emit_i32_const(code, scratch_base);
     emit_i32_const(code, 1);
-    emit_i32_const(code, IO_COUNT);
+    emit_i32_const(code, io_count);
     emit_call(code, fd_read_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done (if errno != 0)
 
-    // nread = i32.load(SCRATCH_BASE + 8)
-    emit_i32_const(code, IO_COUNT);
+    // nread = i32.load(io_count)
+    emit_i32_const(code, io_count);
     emit_i32_load(code, 0);
     emit_local_tee(code, L_TMP);
     code.push(0x45); // i32.eqz
@@ -2354,7 +2403,14 @@ fn emit_utf8_to_u32_buf(code: &mut Vec<u8>, mode: StdinAllocMode, with_header: b
 }
 
 /// Format the magnitude backwards, leaving room at the end for the newline.
-fn emit_write_decimal(code: &mut Vec<u8>, fd_write_fn: u32, wide: bool, signed: bool) {
+fn emit_write_decimal(
+    code: &mut Vec<u8>,
+    fd_write_fn: u32,
+    wide: bool,
+    signed: bool,
+    scratch_base: i32,
+) {
+    let decimal_end = scratch_base + DECIMAL_OFFSET;
     let value = if wide { L_RES64 } else { L_RES32 };
     let const_op = if wide { 0x42 } else { 0x41 };
     if signed {
@@ -2368,7 +2424,7 @@ fn emit_write_decimal(code: &mut Vec<u8>, fd_write_fn: u32, wide: bool, signed: 
         code.push(0x0b);
     }
 
-    emit_i32_const(code, DECIMAL_END - 1);
+    emit_i32_const(code, decimal_end - 1);
     emit_local_tee(code, L_OUT);
     emit_i32_const(code, 10);
     emit_i32_store8(code, 0);
@@ -2405,11 +2461,11 @@ fn emit_write_decimal(code: &mut Vec<u8>, fd_write_fn: u32, wide: bool, signed: 
         code.push(0x0b);
     }
 
-    emit_write_loop(code, L_OUT, None, fd_write_fn);
+    emit_write_loop(code, L_OUT, None, fd_write_fn, scratch_base);
 }
 
-fn emit_write_bool(code: &mut Vec<u8>, fd_write_fn: u32) {
-    emit_i32_const(code, SCRATCH_BASE + 16);
+fn emit_write_bool(code: &mut Vec<u8>, fd_write_fn: u32, scratch_base: i32) {
+    emit_i32_const(code, scratch_base + 16);
     emit_local_set(code, L_OUT);
 
     emit_local_get(code, L_RES32);
@@ -2431,12 +2487,12 @@ fn emit_write_bool(code: &mut Vec<u8>, fd_write_fn: u32) {
     emit_local_set(code, L_TMP);
     code.push(0x0B);
 
-    emit_write_slice(code, L_OUT, L_TMP, fd_write_fn);
+    emit_write_slice(code, L_OUT, L_TMP, fd_write_fn, scratch_base);
 }
 
 /// Encodes `ArrayU32` (`Text`) at `L_RES32` to UTF-8 and writes it + '\n' to stdout in chunks.
-fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
-    // L_LEN = codepoint count; L_IDX = 0; L_OUT = chunk_len (stored at SCRATCH_BASE + 16)
+fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32, scratch_base: i32) {
+    // L_LEN = codepoint count; L_IDX = 0; L_OUT = chunk_len (stored at scratch_base + 16)
     emit_local_get(code, L_RES32);
     emit_i32_load(code, 0);
     emit_local_set(code, L_LEN);
@@ -2458,9 +2514,9 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     emit_i32_const(code, 180);
     code.push(0x4F); // i32.ge_u
     code.extend_from_slice(&[0x04, 0x40]);
-    emit_i32_const(code, SCRATCH_BASE + 16);
+    emit_i32_const(code, scratch_base + 16);
     emit_local_set(code, L_NEW);
-    emit_write_slice(code, L_NEW, L_OUT, fd_write_fn);
+    emit_write_slice(code, L_NEW, L_OUT, fd_write_fn, scratch_base);
     emit_i32_const(code, 0);
     emit_local_set(code, L_OUT);
     code.push(0x0B);
@@ -2474,8 +2530,8 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     emit_i32_load(code, 4);
     emit_local_tee(code, L_TMP);
 
-    // L_NEW = dest ptr = SCRATCH_BASE + 16 + L_OUT
-    emit_i32_const(code, SCRATCH_BASE + 16);
+    // L_NEW = dest ptr = scratch_base + 16 + L_OUT
+    emit_i32_const(code, scratch_base + 16);
     emit_local_get(code, L_OUT);
     code.push(0x6A);
     emit_local_set(code, L_NEW);
@@ -2606,7 +2662,7 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     code.push(0x0B); // end block
 
     // Append trailing '\n' and flush remaining bytes.
-    emit_i32_const(code, SCRATCH_BASE);
+    emit_i32_const(code, scratch_base);
     emit_local_get(code, L_OUT);
     code.push(0x6A);
     emit_i32_const(code, 10);
@@ -2616,20 +2672,34 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     code.push(0x6A);
     emit_local_set(code, L_OUT);
 
-    emit_i32_const(code, SCRATCH_BASE + 16);
+    emit_i32_const(code, scratch_base + 16);
     emit_local_set(code, L_NEW);
-    emit_write_slice(code, L_NEW, L_OUT, fd_write_fn);
+    emit_write_slice(code, L_NEW, L_OUT, fd_write_fn, scratch_base);
 }
 
 /// Writes `len_local` bytes starting at `ptr_local` to fd 1, looping on short writes.
 /// Clobbers `ptr_local`, `len_local`, and `L_TMP2`.
-fn emit_write_slice(code: &mut Vec<u8>, ptr_local: u32, len_local: u32, fd_write_fn: u32) {
-    emit_write_loop(code, ptr_local, Some(len_local), fd_write_fn);
+fn emit_write_slice(
+    code: &mut Vec<u8>,
+    ptr_local: u32,
+    len_local: u32,
+    fd_write_fn: u32,
+    scratch_base: i32,
+) {
+    emit_write_loop(code, ptr_local, Some(len_local), fd_write_fn, scratch_base);
 }
 
-// A numeric result always has at least one digit and ends at DECIMAL_END.
+// A numeric result always has at least one digit and ends at scratch_base + DECIMAL_OFFSET.
 // Other slices may be empty and carry their remaining length in a local.
-fn emit_write_loop(code: &mut Vec<u8>, ptr_local: u32, remaining: Option<u32>, fd_write_fn: u32) {
+fn emit_write_loop(
+    code: &mut Vec<u8>,
+    ptr_local: u32,
+    remaining: Option<u32>,
+    fd_write_fn: u32,
+    scratch_base: i32,
+) {
+    let io_count = scratch_base + 8;
+    let decimal_end = scratch_base + DECIMAL_OFFSET;
     code.extend_from_slice(&[0x02, 0x40]); // block $done
     code.extend_from_slice(&[0x03, 0x40]); // loop $wr
 
@@ -2639,29 +2709,29 @@ fn emit_write_loop(code: &mut Vec<u8>, ptr_local: u32, remaining: Option<u32>, f
         code.extend_from_slice(&[0x0D, 1]);
     }
 
-    emit_i32_const(code, SCRATCH_BASE);
+    emit_i32_const(code, scratch_base);
     emit_local_get(code, ptr_local);
     emit_i32_store(code, 0);
 
-    emit_i32_const(code, SCRATCH_BASE + 4);
+    emit_i32_const(code, scratch_base + 4);
     if let Some(len) = remaining {
         emit_local_get(code, len);
     } else {
-        emit_i32_const(code, DECIMAL_END);
+        emit_i32_const(code, decimal_end);
         emit_local_get(code, ptr_local);
         code.push(0x6b);
     }
     emit_i32_store(code, 0);
 
-    // fd_write(1, SCRATCH_BASE, 1, SCRATCH_BASE + 8)
+    // fd_write(1, scratch_base, 1, io_count)
     emit_i32_const(code, 1);
-    emit_i32_const(code, SCRATCH_BASE);
+    emit_i32_const(code, scratch_base);
     emit_i32_const(code, 1);
-    emit_i32_const(code, IO_COUNT);
+    emit_i32_const(code, io_count);
     emit_call(code, fd_write_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done on error
 
-    emit_i32_const(code, IO_COUNT);
+    emit_i32_const(code, io_count);
     emit_i32_load(code, 0);
     emit_local_tee(code, L_TMP2);
     code.push(0x45);
@@ -2679,7 +2749,7 @@ fn emit_write_loop(code: &mut Vec<u8>, ptr_local: u32, remaining: Option<u32>, f
         code.extend_from_slice(&[0x0C, 0]); // br $wr
     } else {
         emit_local_tee(code, ptr_local);
-        emit_i32_const(code, DECIMAL_END);
+        emit_i32_const(code, decimal_end);
         code.push(0x49); // i32.lt_u
         code.extend_from_slice(&[0x0D, 0]); // br_if $wr
     }
@@ -3402,6 +3472,69 @@ mod tests {
         assert_eq!(run_wasi_module(&wrapped.bytes, b"ABC"), b"198\n");
         let big = vec![3u8; 80_000];
         assert_eq!(run_wasi_module(&wrapped.bytes, &big), b"240000\n");
+        // Exercise multiple `memory.grow(memory.size)` doublings (1 -> 2 -> 4 pages) under 137-byte reads.
+        let multi_grow = vec![5u8; 140_000];
+        assert_eq!(run_wasi_module(&wrapped.bytes, &multi_grow), b"700000\n");
+
+        // Runtime-free single-shot modules place WASI scratch at page-0 [0..224) rather than 800.
+        let unopt = wrap_module_as_wasi_inner(
+            &wasm,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+        )
+        .expect("wrap unopt");
+        assert_eq!(run_wasi_module(&unopt.bytes, &multi_grow), b"700000\n");
+        let unopt_sections = parse_sections(&unopt.bytes).expect("parse unopt");
+        let code_sec = unopt_sections.iter().find(|s| s.id == SEC_CODE).unwrap();
+        let bodies = parse_code_bodies(code_sec.payload).unwrap();
+        let start_body = bodies.last().unwrap();
+        // Low scratch emits `i32.const 62` (`41 3e`) for decimal newline instead of `862` (`41 de 06`).
+        assert!(start_body.windows(2).any(|w| w == [0x41, 62]));
+        assert!(!start_body.windows(3).any(|w| w == [0x41, 0xde, 0x06]));
+    }
+
+    #[test]
+    fn single_shot_with_live_global_keeps_high_scratch_base() {
+        let mut wasm = WASM_MAGIC.to_vec();
+        let mut ty = Vec::new();
+        encode_u32_leb(&mut ty, 1);
+        ty.extend_from_slice(&[0x60, 2, VAL_I32, VAL_I32, 1, VAL_I32]);
+        write_section(&mut wasm, SEC_TYPE, &ty);
+        write_section(&mut wasm, SEC_FUNCTION, &[1, 0]);
+        write_section(&mut wasm, SEC_MEMORY, &[1, 0x01, 1, 16]);
+        // One live mutable global so `low_scratch` must stay off (scratch at 800).
+        write_section(&mut wasm, SEC_GLOBAL, &[1, VAL_I32, 1, 0x41, 7, 0x0b]);
+        write_section(
+            &mut wasm,
+            SEC_EXPORT,
+            &encode_exports(&[ExportEntry {
+                name: "solve".into(),
+                kind: 0,
+                index: 0,
+            }]),
+        );
+        // Return global 0 + param 1 + i32.load(0) (must stay 0 if page-0 [0..224) was untouched).
+        let body = [0, 0x23, 0, 0x20, 1, 0x6a, 0x41, 0, 0x28, 2, 0, 0x6a, 0x0b];
+        let mut code = vec![1, body.len() as u8];
+        code.extend(body);
+        write_section(&mut wasm, SEC_CODE, &code);
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', 26, 1, 0]);
+        write_section(&mut wasm, SEC_CUSTOM, &abi);
+        let mut ss = Vec::new();
+        encode_name(&mut ss, "squid:single_shot");
+        ss.push(1);
+        ss.extend_from_slice(&2048u32.to_le_bytes());
+        write_section(&mut wasm, SEC_CUSTOM, &ss);
+
+        let wrapped = wrap_module_as_wasi_inner(
+            &wasm,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+        )
+        .expect("wrap");
+        assert_eq!(run_wasi_module(&wrapped.bytes, b"hello"), b"12\n");
     }
 
     #[test]

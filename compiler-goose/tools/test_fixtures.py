@@ -419,6 +419,18 @@ arrays, and single-shot native `div_u`/`rem_u`. Re-recorded `expected.json`:
 8815->8765 B, `direct/generic_comprehensions.sq` 7906->7881 B,
 `fixed_scalar_spans.sq` 10847->10822 B).
 
+On 2 December 2026 (WASI/size lowering Wave 2), added in-place iterator
+loop-carry reuse for flat nullable-niche sums (`copyParallel`), relational
+`index - 1` and view-subslice bounds-check elimination (`emitStorageViewVal`,
+`recordCondBounds`, `recordSelectSub1Bounds`, `DirectArray` `.length` bounds),
+unsigned range-check folding (`(x < lo or x > hi)` and `(x >= lo and x <= hi)`),
+dead payload-word copy elision in `deliver` for pure-scalar flat nominal unit
+variants, single-shot static `.bss` zero-fill elision, and constant-base
+`memarg.offset` folding on static `DirectArray`s. Re-recorded `expected.json`:
+0 exit-code diffs, 0 diagnostic diffs, 0 function-count or frontend/work-counter
+diffs; 97 of 113 fixtures remain bit-for-bit identical while 16 shrink in
+`wasm_bytes` and `wasm_sha256` (net -444 B).
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

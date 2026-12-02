@@ -1770,8 +1770,118 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
     return squid_direct_types::Error.none;
 }
 
+fn matchUnsignedConstCmp(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    node_id: u32,
+    is_or: bool,
+) -> u32, u32, u32, u32, u32, bool {
+    if node_id == 0 { return 0, 0, 0, 0, 0, false; }
+    let n = m.node(node_id);
+    if !isScalarOrAssocOp(n) { return 0, 0, 0, 0, 0, false; }
+    var op_ = n.op;
+    if op_ != squid_check_core::Op.less && op_ != squid_check_core::Op.less_equal &&
+        op_ != squid_check_core::Op.greater && op_ != squid_check_core::Op.greater_equal {
+        return 0, 0, 0, 0, 0, false;
+    }
+    var var_node: u32 = 0;
+    var const_node: u32 = 0;
+    var flipped = false;
+    let ba = localRef(m, n.a);
+    let bb = localRef(m, n.b);
+    if ba != 0 && m.node(n.b).tag == squid_check_core::Tag.constant {
+        var_node = n.a;
+        const_node = n.b;
+    } else if bb != 0 && m.node(n.a).tag == squid_check_core::Tag.constant {
+        var_node = n.b;
+        const_node = n.a;
+        flipped = true;
+    } else {
+        return 0, 0, 0, 0, 0, false;
+    }
+    let var_b = localRef(m, var_node);
+    let _, is_cell = withCellType(g, f, var_b);
+    if is_cell { return 0, 0, 0, 0, 0, false; }
+    let xv, xok = bindGet(g, f, var_b);
+    if !xok || xv.len != 1 { return 0, 0, 0, 0, 0, false; }
+    let xtag = tagOf(g, xv.ty);
+    if xtag != squid_direct_types::Tag.u8_ && xtag != squid_direct_types::Tag.u32_ {
+        return 0, 0, 0, 0, 0, false;
+    }
+    let cn = m.node(const_node);
+    let max_v: u32 = if xtag == squid_direct_types::Tag.u8_ { 255 } else { 0xffffffff };
+    let kval: u32 = if xtag == squid_direct_types::Tag.u8_ { cn.a & 255 } else { cn.a };
+    if flipped {
+        match op_ {
+            less => { op_ = squid_check_core::Op.greater; },
+            less_equal => { op_ = squid_check_core::Op.greater_equal; },
+            greater => { op_ = squid_check_core::Op.less; },
+            greater_equal => { op_ = squid_check_core::Op.less_equal; },
+            _ => {},
+        }
+    }
+    if is_or {
+        if op_ == squid_check_core::Op.less {
+            return var_b, w(g, xv, 0), kval, const_node, 1, true;
+        }
+        if op_ == squid_check_core::Op.less_equal && kval < max_v {
+            return var_b, w(g, xv, 0), kval + 1, const_node, 1, true;
+        }
+        if op_ == squid_check_core::Op.greater {
+            return var_b, w(g, xv, 0), kval, const_node, 2, true;
+        }
+        if op_ == squid_check_core::Op.greater_equal && kval > 0 {
+            return var_b, w(g, xv, 0), kval - 1, const_node, 2, true;
+        }
+    } else {
+        if op_ == squid_check_core::Op.greater_equal {
+            return var_b, w(g, xv, 0), kval, const_node, 1, true;
+        }
+        if op_ == squid_check_core::Op.greater && kval < max_v {
+            return var_b, w(g, xv, 0), kval + 1, const_node, 1, true;
+        }
+        if op_ == squid_check_core::Op.less_equal {
+            return var_b, w(g, xv, 0), kval, const_node, 2, true;
+        }
+        if op_ == squid_check_core::Op.less && kval > 0 {
+            return var_b, w(g, xv, 0), kval - 1, const_node, 2, true;
+        }
+    }
+    return 0, 0, 0, 0, 0, false;
+}
+
 recursive fn logical(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
+    // Fold unsigned range tests `(x < lo or x > hi)` -> `(x - lo) >_u (hi - lo)`
+    // and `(x >= lo and x <= hi)` -> `(x - lo) <=_u (hi - lo)` for pure U8/U32 locals.
+    {
+        let m .= g.units[f.unit - 1];
+        let is_or = n.op == squid_check_core::Op.or_;
+        let ba, la, va, ca, sa, oka = matchUnsignedConstCmp(g, f, m, n.a, is_or);
+        if oka {
+            let bb, _, vb, cb, sb, okb = matchUnsignedConstCmp(g, f, m, n.b, is_or);
+            if okb && ba == bb && sa != sb {
+                let lo = if sa == 1 { va } else { vb };
+                let hi = if sa == 1 { vb } else { va };
+                if lo <= hi {
+                    squid_direct_relocations::unpatchableOperand(m.unit, ca);
+                    squid_direct_relocations::unpatchableOperand(m.unit, cb);
+                    let result, error = fresh(g, f, squid_direct_types::boolean, id);
+                    if error != squid_direct_types::Error.none { return result, error; }
+                    lget(g, la);
+                    if lo != 0 {
+                        i32Const(g, lo);
+                        op(g, OP_i32_sub);
+                    }
+                    i32Const(g, hi - lo);
+                    if is_or { op(g, OP_i32_gt_u); } else { op(g, OP_i32_le_u); }
+                    lset(g, w(g, result, 0));
+                    return result, squid_direct_types::Error.none;
+                }
+            }
+        }
+    }
     var branchless = false;
     {
         let m .= g.units[f.unit - 1];

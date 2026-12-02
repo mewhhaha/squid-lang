@@ -587,3 +587,428 @@ io check_u64 (x: U64): U64 =>
     }
   });
 });
+
+Deno.test("Wave 2: in-place iterator carry reuse (parallel swap + negative soundness)", async () => {
+  const source = `
+type SwapIter is data = $SwapIter { a: U32, b: U32, left: U32 }
+func SwapIter.iter (self: SwapIter): SwapIter => self
+func SwapIter.next (self: SwapIter): Maybe (U32, SwapIter) =>
+  if self.left == 0:
+    return $Nothing
+  return $Some (self.a, $SwapIter { a: self.b, b: self.a + self.b, left: self.left - 1 })
+
+type TagItem is data = $Zero | $Val U32
+
+func next_tagged (k: U32): Maybe (TagItem, U32) =>
+  if k == 0:
+    return $Nothing
+  if (k & 1) == 0:
+    return $Some ($Zero, k - 1)
+  return $Some ($Val (k * 10), k - 1)
+
+io fib_iter (n: U32): U32 =>
+  let sum: U32 = 0
+  for x in $SwapIter { a: 1, b: 1, left: n }:
+    sum := self + x
+  return sum
+
+// Negative #1: manual loop reads old cursor AFTER next_step -> must not clobber old cursor!
+io manual_read_old (n: U32): U32 =>
+  let cur = $SwapIter { a: 2, b: 5, left: n }
+  let acc: U32 = 0
+  for ever:
+    let $Some (v, rest) = cur.next else:
+      break
+    // Uses old cur.b AFTER rest is produced!
+    acc := self + v * 10 + cur.b
+    cur := rest
+  return acc
+
+// Negative #2: manual loop reads carry.outgoing after loop exits (both $Nothing and mid-body break)!
+io manual_outgoing (packed: U32): U32 =>
+  let n = packed / 1000
+  let stop_at = packed % 1000
+  let cur = $SwapIter { a: 1, b: 2, left: n }
+  for ever:
+    let $Some (v, rest) = cur.next else:
+      break
+    cur := rest
+    if v >= stop_at:
+      break
+  return cur.a * 10000 + cur.b * 100 + cur.left
+
+// Negative #3: refutable item pattern ($Val x) inside $Some with outgoing cursor read!
+io refutable_item (start: U32): U32 =>
+  let cur: U32 = start
+  let acc: U32 = 0
+  for ever:
+    let $Some ($Val v, rest) = next_tagged cur else:
+      break
+    acc := self + v
+    cur := rest
+  return acc * 100 + cur
+`;
+  await buildAndRun(source, (guest) => {
+    // fib: 1, 1, 2, 3, 5, 8 -> sum(6) = 20
+    assert.equal(guest.call("fib_iter", 0), 0);
+    assert.equal(guest.call("fib_iter", 1), 1);
+    assert.equal(guest.call("fib_iter", 6), 20);
+
+    // n=3: (2,5)->v=2,old.b=5 (+25); (5,7)->v=5,old.b=7 (+57); (7,12)->v=7,old.b=12 (+82) => 164
+    assert.equal(guest.call("manual_read_old", 3), 164);
+
+    // Exhausted ($Nothing): (1,2,2)->(2,3,1)->(3,5,0)->$Nothing => outgoing=(3,5,0) => 30500
+    assert.equal(guest.call("manual_outgoing", 2 * 1000 + 99), 30500);
+    // Mid-body break at v=2: after (1,2,5)->cur=(2,3,4), v=1<2; next (2,3,4)->cur=(3,5,3), v=2>=2 break => 30503
+    assert.equal(guest.call("manual_outgoing", 5 * 1000 + 2), 30503);
+
+    // start=5: $Val 50, cur=4; next_tagged(4)=$Some($Zero, 3) -> fails refutable $Val -> break with cur=4!
+    assert.equal(guest.call("refutable_item", 5), 5004);
+    assert.equal(guest.call("refutable_item", 0), 0);
+  });
+});
+
+Deno.test("Wave 2: index-1 and view-subslice BCE (positive + negative OOB trap soundness)", async () => {
+  const source = `
+import * as bytes from "std/bytes"
+
+// Positive: both host_ro (&[U8]) and guest (#[U8]) subslice and index-1 patterns
+io count_stripped_len (input: &[U8]): U32 =>
+  let total: U32 = 0
+  for line in bytes.lines input:
+    total := self + line.length
+  return total
+
+io guest_lines_len (arr: #[U8]): U32 =>
+  let v = &arr[0..arr.length]
+  let total: U32 = 0
+  for line in bytes.lines v:
+    total := self + line.length
+  return total
+
+// Positive: inverted polarity (else arm is x - 1)
+io inverted_trim (input: &[U8]): U32 =>
+  let start: U32 = 0
+  for i in start..input.length:
+    if input[i] == 10:
+      let end = if i <= start or input[i - 1] != 13 then i else i - 1
+      return (&input[start..end]).length
+  return input.length
+
+// Negative #1: unguarded (i - 1) at i == 0 without i > 0 MUST trap on view slice!
+// First byte encodes i, rest is payload view.
+io bad_sub1 (input: &[U8]): U32 =>
+  if input.length < 2:
+    return 0
+  let i = U8.to_u32 input[0]
+  let payload = &input[1..input.length]
+  if i < payload.length:
+    return (&payload[i - 1 .. i]).length
+  return 0
+
+// Negative #2: 'or' instead of 'and' does NOT prove index > start -> MUST trap at index == 0 when flag is true!
+io bad_or_slice (input: &[U8]): U32 =>
+  if input.length < 2:
+    return 0
+  let flag = input[0] != 0
+  let payload = &input[1..input.length]
+  let start: U32 = 0
+  for i in start..payload.length:
+    let end = if i > start or flag then i - 1 else i
+    return (&payload[start..end]).length
+  return 0
+
+// Negative #3: start > end or end > length MUST trap!
+io bad_slice (input: &[U8]): U32 =>
+  if input.length < 2:
+    return 0
+  let s = U8.to_u32 input[0]
+  let e = U8.to_u32 input[1]
+  let payload = &input[2..input.length]
+  return (&payload[s..e]).length
+`;
+  await buildAndRun(source, (guest) => {
+    const enc = new TextEncoder();
+    for (const [text, exp] of [
+      ["", 0],
+      ["\n", 0],
+      ["\r\n", 0],
+      ["\r", 1],
+      ["a", 1],
+      ["a\nb\r\nc", 3],
+      ["hello\r\nworld\n", 10],
+    ] as const) {
+      assert.equal(guest.call("count_stripped_len", enc.encode(text)), exp);
+      assert.equal(guest.call("guest_lines_len", enc.encode(text)), exp);
+    }
+    assert.equal(guest.call("inverted_trim", enc.encode("\n")), 0);
+    assert.equal(guest.call("inverted_trim", enc.encode("\r\n")), 0);
+    assert.equal(guest.call("inverted_trim", enc.encode("abc\r\n")), 3);
+    assert.equal(guest.call("inverted_trim", enc.encode("abc\n")), 3);
+
+    // Negative OOB traps MUST still fire!
+    assert.equal(guest.call("bad_sub1", new Uint8Array([1, 97, 98])), 1);
+    assert.throws(() => guest.call("bad_sub1", new Uint8Array([0, 97, 98])));
+    assert.equal(guest.call("bad_or_slice", new Uint8Array([0, 97, 98])), 0);
+    assert.throws(() => guest.call("bad_or_slice", new Uint8Array([1, 97, 98])));
+    assert.equal(guest.call("bad_slice", new Uint8Array([1, 3, 97, 98, 99, 100])), 2);
+    assert.throws(() => guest.call("bad_slice", new Uint8Array([3, 1, 97, 98, 99, 100])));
+    assert.throws(() => guest.call("bad_slice", new Uint8Array([0, 5, 97, 98, 99, 100])));
+  });
+});
+
+Deno.test("Wave 2: unsigned range-check folding + short-circuit trap preservation + unit-variant deliver + parse_u32_view", async () => {
+  const source = `
+import * as bytes from "std/bytes"
+
+type TriSum is data = $Empty | $One U32 | $Two (U32, U32)
+
+io u8_out (b: U8): Bool => return b < 48 or b > 57
+io u8_out_rev (b: U8): Bool => return b > 57 or b < 48
+io u8_out_le_ge (b: U8): Bool => return b <= 47 or b >= 58
+io u8_in (b: U8): Bool => return b >= 9 and b <= 13
+io u8_in_flip (b: U8): Bool => return 9 <= b and b <= 13
+io u8_in_strict (b: U8): Bool => return b > 8 and b < 14
+io u8_edge_zero (b: U8): Bool => return b < 0 or b > 5
+io u8_edge_max (b: U8): Bool => return b >= 250 and b <= 255
+io u8_singleton (b: U8): Bool => return b >= 42 and b <= 42
+io u8_inverted_or (b: U8): Bool => return b < 50 or b > 40
+io u8_inverted_and (b: U8): Bool => return b >= 50 and b <= 40
+
+io u32_out (x: U32): Bool => return x < 100 or x > 200
+io u32_in (x: U32): Bool => return x >= 0xfffffff0u32 and x <= 0xffffffffu32
+io u32_edge_hi (x: U32): Bool => return x < 1 or x > 0xffffffffu32
+
+// Short-circuit preservation: RHS reads arr[x] which traps if evaluated when x >= arr.length!
+io sc_or (x: U32): Bool =>
+  let arr: #[U8] = #[7u8, 0u8, 5u8]
+  return x >= arr.length or arr[x] == 0
+
+io sc_and (x: U32): Bool =>
+  let arr: #[U8] = #[7u8, 0u8, 5u8]
+  return x < arr.length and arr[x] == 7
+
+func make_maybe (k: U32): Maybe U32 =>
+  if k == 0:
+    return $Nothing
+  if (k & 1) == 0:
+    return $Nothing
+  return $Some (k * 100 + 7)
+
+func make_tri (k: U32): TriSum =>
+  if k == 0:
+    return $Empty
+  if k == 1:
+    return $One 777
+  if k == 2:
+    return $Two (11, 22)
+  return $Empty
+
+io test_unit_deliver (n: U32): U32 =>
+  let acc: U32 = 0
+  for k in 0..n:
+    let m = make_maybe k
+    let dm = case m of
+      $Nothing => 1
+      $Some v => v
+    acc := self + dm
+    let t = make_tri (k % 4)
+    let dt = case t of
+      $Empty => 2
+      $One x => x
+      $Two (a, b) => a + b
+    acc := self + dt
+  return acc
+
+io parse_view_code (input: &[U8]): U64 =>
+  return case bytes.parse_u32_view input of
+    $Nothing => 0xffffffffffffffffu64
+    $Some v => U32.to_u64 v
+
+io parse_bytes_code (arr: #[U8]): U64 =>
+  return case bytes.parse_u32 arr 0 arr.length of
+    $Nothing => 0xffffffffffffffffu64
+    $Some v => U32.to_u64 v
+`;
+  await buildAndRun(source, (guest) => {
+    for (let b = 0; b <= 255; b++) {
+      assert.equal(guest.call("u8_out", b), b < 48 || b > 57);
+      assert.equal(guest.call("u8_out_rev", b), b < 48 || b > 57);
+      assert.equal(guest.call("u8_out_le_ge", b), b <= 47 || b >= 58);
+      assert.equal(guest.call("u8_in", b), b >= 9 && b <= 13);
+      assert.equal(guest.call("u8_in_flip", b), b >= 9 && b <= 13);
+      assert.equal(guest.call("u8_in_strict", b), b > 8 && b < 14);
+      assert.equal(guest.call("u8_edge_zero", b), b > 5);
+      assert.equal(guest.call("u8_edge_max", b), b >= 250);
+      assert.equal(guest.call("u8_singleton", b), b === 42);
+      assert.equal(guest.call("u8_inverted_or", b), true);
+      assert.equal(guest.call("u8_inverted_and", b), false);
+    }
+    for (const x of [0, 1, 99, 100, 150, 200, 201, 0x7fffffff, 0x80000000, 0xffffffef, 0xfffffff0, 0xfffffffe, 0xffffffff]) {
+      assert.equal(guest.call("u32_out", x), x < 100 || x > 200);
+      assert.equal(guest.call("u32_in", x), x >= 0xfffffff0);
+      assert.equal(guest.call("u32_edge_hi", x), x === 0);
+    }
+    assert.equal(guest.call("sc_or", 10), true);
+    assert.equal(guest.call("sc_or", 1), true);
+    assert.equal(guest.call("sc_or", 0), false);
+    assert.equal(guest.call("sc_and", 10), false);
+    assert.equal(guest.call("sc_and", 0), true);
+    assert.equal(guest.call("sc_and", 1), false);
+
+    // k=0..5:
+    // k=0: Nothing(1) + Empty(2) = 3
+    // k=1: Some(107) + One(777) = 884
+    // k=2: Nothing(1) + Two(33) = 34
+    // k=3: Some(307) + Empty(2) = 309
+    // k=4: Nothing(1) + Empty(2) = 3
+    // total = 1233
+    assert.equal(guest.call("test_unit_deliver", 5), 1233);
+
+    const enc = new TextEncoder();
+    const NONE = 0xffffffffffffffffn;
+    const cases: [string, bigint][] = [
+      ["", NONE],
+      ["0", 0n],
+      ["000000000000000000000042", 42n],
+      ["4294967295", 4294967295n],
+      ["4294967296", NONE],
+      ["4294967299", NONE],
+      ["99999999999999999999999999", NONE],
+      ["/", NONE],
+      [":", NONE],
+      ["12a", NONE],
+      [" 12", NONE],
+      ["12 ", NONE],
+      ["\0", NONE],
+    ];
+    for (const [s, exp] of cases) {
+      assert.equal(guest.call("parse_view_code", enc.encode(s)), exp, `parse_u32_view(${JSON.stringify(s)})`);
+      assert.equal(guest.call("parse_bytes_code", enc.encode(s)), exp, `parse_u32(${JSON.stringify(s)})`);
+    }
+    assert.equal(guest.call("parse_view_code", new Uint8Array([0xff])), NONE);
+    assert.equal(guest.call("parse_bytes_code", new Uint8Array([0xff])), NONE);
+  });
+});
+
+Deno.test("Wave 2: single-shot zero .bss skips memory.fill and folds static memarg.offset safely", async () => {
+  const source = `
+io test_bss (idx: U32): U32 =>
+  let zeros: #[64; _] = Array.create 64 0u32
+  let nines: #[16; _] = Array.create 16 9u32
+  zeros[0] := 100
+  zeros[63] := 200
+  if idx < zeros.length:
+    zeros[idx] := self + 5
+  let total: U32 = 0
+  for i in 0..zeros.length:
+    total := self + zeros[i]
+  for j in 0..nines.length:
+    total := self + nines[j]
+  return total
+`;
+  await compileSingleShot(source, (instance, bytes, mod) => {
+    // Extract the exported `test_bss` function body from the Wasm binary to verify
+    // zero-filled .bss elides `memory.fill` and folds static base 2048 into memarg.offset.
+    const readLeb = (buf: Uint8Array, pos: { i: number }): number => {
+      let val = 0;
+      let shift = 0;
+      while (true) {
+        const b = buf[pos.i++];
+        val |= (b & 0x7f) << shift;
+        if ((b & 0x80) === 0) return val >>> 0;
+        shift += 7;
+      }
+    };
+    let importFuncs = 0;
+    let exportFuncIdx = -1;
+    let codeBodies: Uint8Array[] = [];
+    const pos = { i: 8 };
+    while (pos.i < bytes.length) {
+      const secId = bytes[pos.i++];
+      const secLen = readLeb(bytes, pos);
+      const end = pos.i + secLen;
+      if (secId === 2) {
+        const count = readLeb(bytes, pos);
+        for (let k = 0; k < count; k++) {
+          pos.i += readLeb(bytes, pos); // mod
+          pos.i += readLeb(bytes, pos); // field
+          const kind = bytes[pos.i++];
+          if (kind === 0) {
+            readLeb(bytes, pos);
+            importFuncs++;
+          } else if (kind === 1) {
+            pos.i++;
+            const lim = bytes[pos.i++];
+            readLeb(bytes, pos);
+            if (lim & 1) readLeb(bytes, pos);
+          } else if (kind === 2) {
+            const lim = bytes[pos.i++];
+            readLeb(bytes, pos);
+            if (lim & 1) readLeb(bytes, pos);
+          } else if (kind === 3) {
+            pos.i += 2;
+          }
+        }
+      } else if (secId === 7) {
+        const count = readLeb(bytes, pos);
+        for (let k = 0; k < count; k++) {
+          const nlen = readLeb(bytes, pos);
+          const name = new TextDecoder().decode(bytes.subarray(pos.i, pos.i + nlen));
+          pos.i += nlen;
+          const kind = bytes[pos.i++];
+          const idx = readLeb(bytes, pos);
+          if (kind === 0 && name === "test_bss") exportFuncIdx = idx;
+        }
+      } else if (secId === 10) {
+        const count = readLeb(bytes, pos);
+        for (let k = 0; k < count; k++) {
+          const blen = readLeb(bytes, pos);
+          codeBodies.push(bytes.subarray(pos.i, pos.i + blen));
+          pos.i += blen;
+        }
+      }
+      pos.i = end;
+    }
+    assert(exportFuncIdx >= importFuncs, "Expected exported test_bss function");
+    // Entry export wraps the compiled body via `call <callee>`; inspect the entry + direct callees.
+    const toScan = new Set<number>([exportFuncIdx - importFuncs]);
+    const entryBody = codeBodies[exportFuncIdx - importFuncs];
+    for (let i = 0; i + 1 < entryBody.length; i++) {
+      if (entryBody[i] === 0x10) {
+        const p = { i: i + 1 };
+        const callee = readLeb(entryBody, p);
+        if (callee >= importFuncs && callee - importFuncs < codeBodies.length) {
+          toScan.add(callee - importFuncs);
+        }
+      }
+    }
+    let hasMemFill = false;
+    let hasOffset2048Load = false;
+    let hasOffset2048Store = false;
+    for (const idx of toScan) {
+      const body = codeBodies[idx];
+      for (let i = 0; i + 3 < body.length; i++) {
+        if (body[i] === 0xfc && body[i + 1] === 0x0b && body[i + 2] === 0x00) {
+          hasMemFill = true;
+        }
+        if (body[i] === 0x28 && body[i + 1] === 0x02 && body[i + 2] === 0x80 && body[i + 3] === 0x10) {
+          hasOffset2048Load = true;
+        }
+        if (body[i] === 0x36 && body[i + 1] === 0x02 && body[i + 2] === 0x80 && body[i + 3] === 0x10) {
+          hasOffset2048Store = true;
+        }
+      }
+    }
+    assert.equal(hasMemFill, false, "Expected zero-filled single-shot .bss to elide memory.fill");
+    assert.equal(hasOffset2048Load, true, "Expected static .bss direct array loads to fold base 2048 into memarg.offset");
+    assert.equal(hasOffset2048Store, true, "Expected static .bss direct array stores to fold base 2048 into memarg.offset");
+    const fn = instance.exports["test_bss"] as (idx: number) => number;
+    // 100 + 200 + 5 + 16*9 = 449
+    assert.equal(fn(17) >>> 0, 449);
+    // Fresh instance with out-of-range idx skips the guarded update: 100 + 200 + 16*9 = 444
+    const inst2 = new WebAssembly.Instance(mod, {});
+    const fn2 = inst2.exports["test_bss"] as (idx: number) => number;
+    assert.equal(fn2(64) >>> 0, 444);
+  });
+});
