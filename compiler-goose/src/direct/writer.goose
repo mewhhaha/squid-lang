@@ -5,6 +5,8 @@ namespace squid_direct_writer;
 import direct.relocations;
 import std;
 import support.error;
+import support.goosehash;
+import support.bytes;
 
 type ValType = u8;
 let VT_i32: ValType = 0x7f;
@@ -225,39 +227,33 @@ fn wordBytes(kind: ValType) -> u32 {
 // Every function appends to the caller's byte array.
 fn byte(bytes: u8[>..<]&, value: u8) { bytes.push(value); }
 fn raw(bytes: u8[>..<]&, value: const u8[:]) { bytes.append(value); }
-fn uleb(bytes: u8[>..<]&, value: u64) {
-    if value < 128 { bytes.push(value as! u8); return; }
-    var rest = value;
-    loop {
-        let low = (rest & 127) as! u8; rest >>= 7;
-        if rest == 0 { byte(bytes, low); return; }
-        byte(bytes, low | 128);
-    }
+inline fn uleb(bytes: u8[>..<]&, value: u64) {
+    squid_bytes::write_uleb64(squid_bytes::Writer {data:bytes}, value);
 }
-fn sleb(bytes: u8[>..<]&, value: i64) {
-    if value >= -64 && value < 64 { bytes.push(((value as! u64) & 127) as! u8); return; }
+inline fn sleb(bytes: u8[>..<]&, value: i64) {
     var rest = value;
-    loop {
-        let low = ((rest as! u64) & 127) as! u8; rest >>= 7;
-        let done = (rest == 0 && (low & 64) == 0) || (rest == -1 && (low & 64) != 0);
-        if done { byte(bytes, low); return; }
-        byte(bytes, low | 128);
+    while (rest < -64 || rest >= 64) {
+        bytes.push((rest as! u8) | 128);
+        rest >>= 7;
     }
+    bytes.push((rest as! u8) & 127);
 }
 fn ulebLen(value: u64) -> i64 {
-    if value < 128 { return 1; }
-    var rest = value >> 7;
-    var n: i64 = 1;
-    while rest != 0 { n += 1; rest >>= 7; }
-    return n;
+    if value < (1 as u64 << 7) { return 1; }
+    if value < (1 as u64 << 14) { return 2; }
+    if value < (1 as u64 << 21) { return 3; }
+    if value < (1 as u64 << 28) { return 4; }
+    if value < (1 as u64 << 35) { return 5; }
+    if value < (1 as u64 << 42) { return 6; }
+    if value < (1 as u64 << 49) { return 7; }
+    if value < (1 as u64 << 56) { return 8; }
+    if value < (1 as u64 << 63) { return 9; }
+    return 10;
 }
 fn name(bytes: u8[>..<]&, value: const u8[:]) { uleb(bytes, value.len as! u64); raw(bytes, value); }
 // The four bytes of a 32-bit value, least significant first.
 fn word(bytes: u8[>..<]&, value: u32) {
-    bytes.push(value as! u8);
-    bytes.push((value >> 8) as! u8);
-    bytes.push((value >> 16) as! u8);
-    bytes.push((value >> 24) as! u8);
+    squid_bytes::write_u32(squid_bytes::Writer {data:bytes},value);
 }
 
 // A run of `Module.text` or `Module.types`.
@@ -322,17 +318,25 @@ fn own(module: Module&, value: const u8[:]) -> Range {
 }
 fn text(module: const Module&, range: Range) -> const u8[:] { module.text[range.start..range.start + range.len] }
 fn types(module: const Module&, range: Range) -> const ValType[:] { module.types[range.start..range.start + range.len] }
-fn same(left: const u8[:], right: const u8[:]) -> bool {
-    if left.len != right.len { return false; }
-    for value, index in left { if value != right[index] { return false; } }
-    return true;
+inline fn typeWord(v: const ValType[:]) -> u32 {
+    return v[0] as u32 | (v[1] as u32 << 8) | (v[2] as u32 << 16) | (v[3] as u32 << 24);
 }
-fn bucket(params: const ValType[:], results: const ValType[:]) -> i64 {
-    var hash: u64 = 1469598103934665603;
-    for value in params { hash = (hash ^ value) * 1099511628211; }
-    hash = (hash ^ 255) * 1099511628211;
-    for value in results { hash = (hash ^ value) * 1099511628211; }
-    return (hash % signature_buckets) as! i64;
+inline fn same(left: const u8[:], right: const u8[:]) -> bool {
+    if left.len != right.len { return false; }
+    if left.len == 4 { return typeWord(left) == typeWord(right); }
+    if left.len == 1 { return left[0] == right[0]; }
+    return left == right;
+}
+inline fn bucket(params: const ValType[:], results: const ValType[:]) -> i64 {
+    // Frame both arities. A four-parameter, single-result key fits in a word.
+    var hash = params.len as u64 | (results.len as u64 << 32);
+    if params.len == 4 && results.len == 1 {
+        hash ^= typeWord(params) as u64 | (results[0] as u64 << 32);
+    } else {
+        for v in params { hash = (hash ^ v) * squid_support_goosehash::mult_a; }
+        for v in results { hash = (hash ^ v) * squid_support_goosehash::mult_a; }
+    }
+    return ((hash * squid_support_goosehash::mult_a) >> 54) as i64;
 }
 fn findSignature(module: const Module&, params: const ValType[:], results: const ValType[:]) -> u32, bool {
     let home = bucket(params, results);
@@ -347,7 +351,7 @@ fn findSignature(module: const Module&, params: const ValType[:], results: const
     return 0, false;
 }
 // The index of the signature with these types, added when it is new.
-fn signature(module: Module&, params: const ValType[:], results: const ValType[:]) -> u32 {
+inline fn signature(module: Module&, params: const ValType[:], results: const ValType[:]) -> u32 {
     let home = bucket(params, results);
     var at = module.signature_heads[home];
     while at != 0 {
@@ -358,11 +362,19 @@ fn signature(module: Module&, params: const ValType[:], results: const ValType[:
         at = known.next;
     }
     if module.readonly { module.readonly_hit = true; return 0; }
+    return insertSignature(module,params,results,home);
+}
+fn insertSignature(module: Module&, params: const ValType[:], results: const ValType[:], home: i64) -> u32 {
     let id = module.signatures.len as! u32;
     let owned_params = Range { start: module.types.len, len: params.len };
-    module.types.append(params);
-    let owned_results = Range { start: module.types.len, len: results.len };
-    module.types.append(results);
+    let owned_results = Range { start: owned_params.start+params.len, len: results.len };
+    if params.len == 4 && results.len == 1 {
+        module.types.append(params[..4]);
+        module.types.push(results[0]);
+    } else {
+        module.types.append(params);
+        module.types.append(results);
+    }
     module.signatures.push(Signature { params: owned_params, results: owned_results, next: module.signature_heads[home] });
     module.signature_heads[home] = id + 1;
     return id;
@@ -437,6 +449,7 @@ fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
     var group_count: u64 = 0;
     var shift: u32 = 0;
     while pos < body.len { let b = body[pos]; pos += 1; group_count |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
+    let header_end = pos;
     var decl_locals: u32 = 0;
     for _ in 0..(group_count as! i64) {
         var cnt: u64 = 0; shift = 0;
@@ -455,10 +468,13 @@ fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
     var code_out: u8[>..<] = [];
     var used_any = false;
     var used_v128 = false;
+    var raw_start = pos;
     while pos < body.len {
         let op_start = pos;
         let op = body[pos];
         pos += 1;
+        let special = (op >= 0x28 && op <= 0x40) || op == 0xfc || op == 0xfd;
+        if special && raw_start < op_start { raw(code_out, body[raw_start..op_start]); }
         if op >= 0x28 && op <= 0x3e {
             var align: u64 = 0; shift = 0;
             while pos < body.len { let b = body[pos]; pos += 1; align |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
@@ -596,8 +612,9 @@ fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
             } else if op == 0x44 {
                 pos += 8;
             }
-            raw(code_out, body[op_start..pos]);
+            assert(pos <= body.len);
         }
+        if special { raw_start = pos; }
     }
     if !used_any {
         raw(out, body);
@@ -605,16 +622,15 @@ fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
     }
     var extra_groups: u64 = 4;
     if used_v128 { extra_groups = 5; }
-    var header_pos: i64 = 0;
-    while header_pos < body.len { let b = body[header_pos]; header_pos += 1; if (b & 0x80) == 0 { break; } }
     uleb(out, group_count + extra_groups);
-    raw(out, body[header_pos..locals_end]);
+    raw(out, body[header_end..locals_end]);
     uleb(out, 2); byte(out, VT_i32);
     uleb(out, 1); byte(out, VT_i64);
     uleb(out, 1); byte(out, VT_f32);
     uleb(out, 1); byte(out, VT_f64);
     if used_v128 { uleb(out, 1); byte(out, VT_v128); }
     raw(out, code_out[..]);
+    if raw_start < body.len { raw(out, body[raw_start..]); }
 }
 
 fn section(out: u8[>..<]&, id: u8, payload: u8[>..<]&) {
@@ -777,8 +793,11 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
         }
         byte(payload, OP_end);
         uleb(payload, module.data.len as! u64);
-        raw(payload, module.data[..]);
-        section(out, 11, payload);
+        byte(out, 11);
+        uleb(out, (payload.len + module.data.len) as! u64);
+        raw(out, payload[..]);
+        raw(out, module.data[..]);
+        payload.clear();
     }
     for item in module.customs {
         name(payload, text(module, item.name));

@@ -36,13 +36,36 @@ fn insert<M,K,V>(map: M&,key: K,value: V,pool: dictionary_slot<K,V>[>..]&) -> bo
 }
 fn remove<M,K,V>(map:M&,key:K,pool:dictionary_slot<K,V>[>..]&)->bool {
     var hole=probe(map,key);if hole<0 {return false;}
-    let slots=pool.realloc_slice(map.slots,map.slots.len);let mask=slots.len-1;var index=hole;
-    loop {index=(index+1)&mask;let tag=slots[index].tag;if tag==0 {break;}let home=(slots[index].key.hash()&(mask as u64)) as i64;if ((index-home)&mask)>=((index-hole)&mask) {slots[hole]=slots[index];hole=index;}}
+    // Reacquire from the supplied pool to validate the full slot span.
+    let slots=pool.realloc_slice(map.slots,map.slots.len);
+    let mask=slots.len-1;var index=hole;
+    loop {
+        index=(index+1)&mask;
+        let tag=slots[index].tag;
+        if tag==0 {break;}
+        // The tag retains all home bits until bit 31 is part of the mask.
+        var home=(tag as i64)&mask;
+        if mask>=2147483648 {home=(slots[index].key.hash()&(mask as u64)) as i64;}
+        if ((index-home)&mask)>=((index-hole)&mask) {
+            slots[hole]=slots[index];
+            hole=index;
+        }
+    }
     eraseSlot(slots[hole]);map.count--;return true;
 }
 fn eraseSlot<K,V>(slot:dictionary_slot<K,V>&) {slot=default<dictionary_slot<K,V>>();}
 fn clear<M>(map: M&) { for &slot in map.slots { slot.tag = 0; } map.count = 0; }
 fn deinit<M,K,V>(map: M&,pool: dictionary_slot<K,V>[>..]&) { release(map.slots,pool); map.slots = default<dictionary_slot<K,V>[:]>(); map.count = 0; }
-// A clone starts empty, so it never carries the source map's slots.
-fn clone<M,K,V>(map: const M&,pool: dictionary_slot<K,V>[>..]&) -> M { var copy = default<M>(); if map.slots.len != 0 { let source = pool.realloc_slice(map.slots,map.slots.len); let slots = pool.alloc_slice(source.len); for slot,index in source { slots[index] = slot; } copy.slots = slots; copy.count = map.count; } return copy; }
+// Preserve physical iteration order in independently allocated storage.
+fn clone<M,K,V>(map:const M&,pool:dictionary_slot<K,V>[>..]&)->M {
+    var copy=default<M>();
+    if map.slots.len!=0 {
+        let source=pool.realloc_slice(map.slots,map.slots.len);
+        let slots=pool.alloc_slice(source.len);
+        slots.move_from(source);
+        copy.slots=slots;
+        copy.count=map.count;
+    }
+    return copy;
+}
 fn each<M,F>(map: M&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }

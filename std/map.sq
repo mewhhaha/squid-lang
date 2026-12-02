@@ -1,39 +1,108 @@
-//! Open-addressed linear-probing hash maps backed by uniquely owned flat arrays.
-//!
-//! Pure ownership (`own`) enables in-place slot updates and zero-copy growth
-//! without mutable references.
-
+//! Linear-probing maps with backward-shift deletion.
 import { Eq, eq } from "./equality"
-
-// Standard non-cryptographic hash functions.
-func hash_u32 (value: U32): U32 =>
-  let x = value ^ (value >> 16)
-  x := self * 0x85ebca6b
-  x := self ^ (self >> 13)
-  x := self * 0xc2b2ae35
-  return x ^ (x >> 16)
+import * as simd from "./simd"
 
 func hash_u64 (value: U64): U32 =>
-  let x = value ^ (value >> 30)
-  x := self * 0xbf58476d1ce4e5b9
-  x := self ^ (self >> 27)
-  x := self * 0x94d049bb133111eb
-  x := self ^ (self >> 31)
+  let x = (value ^ (value >> 30)) * 0xca8c8a24b1650dc9
+  x := (self ^ (self >> 28)) * 0x379f2b0d12c81aeb
   return U64.to_u32 (x ^ (x >> 32))
 
-func hash_bytes_range (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
-  let h: U32 = 2166136261
-  for i in start..end:
-    h := (self ^ U8.to_u32 buf[i]) * 16777619
-  return h
+func hash_u32 (value: U32): U32 => hash_u64 (U32.to_u64 value)
 
-func hash_bytes (buf: #[U8]): U32 => hash_bytes_range buf 0 buf.length
+private func read_word (buf: #[U8]) -> (i: U32): U32 =>
+  return U8.to_u32 buf[i] | (U8.to_u32 buf[i + 1] << 8) | (U8.to_u32 buf[i + 2] << 16) | (U8.to_u32 buf[i + 3] << 24)
+
+func hash_bytes_range (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
+  if start >= end:
+    return hash_u32 0
+  if end > buf.length:
+    @panic "hash range out of bounds"
+  let n = end - start
+  let frame = U32.to_u64 n * 0x13855b42d9ab645d
+  if n < 16:
+    if n < 4:
+      let small: U64 = 0
+      for i in start..end:
+        small := (self << 8) | U8.to_u64 buf[i]
+      return hash_u64 (frame + small)
+    let first = U32.to_u64 (read_word buf start)
+    let last = U32.to_u64 (read_word buf (end - 4))
+    let outer = first | (last << 32)
+    if n <= 8:
+      return hash_u64 (frame + outer)
+    let middle_lo = U32.to_u64 (read_word buf (start + 4))
+    let middle_hi = U32.to_u64 (read_word buf (end - 8))
+    return hash_u64 (frame + outer + (middle_lo | (middle_hi << 32)) * 0x379f2b0d12c81aeb)
+  if @u32.eq n 16:
+    let (lo, hi) = simd.load_u8x16 start buf
+    return hash_u64 (frame + lo + hi * 0x379f2b0d12c81aeb)
+  let a = frame + 0xcf838ab264988ed9
+  let b = frame + 0x7cf5a7987271fdd5
+  // Each full stripe ends at or before end. A partial tail overlaps the
+  // previous stripe and ends exactly at end. The short branch ensures n >= 16.
+  let pos = start
+  for _ in 0..(n >> 4):
+    let (lo, hi) = simd.load_u8x16 pos buf
+    a := (self ^ lo) * 0xca8c8a24b1650dc9
+    b := (self ^ hi) * 0x379f2b0d12c81aeb
+    a := (self << 27) | (self >> 37)
+    b := (self << 21) | (self >> 43)
+    pos := self + 16
+  if pos < end:
+    let (lo, hi) = simd.load_u8x16 (end - 16) buf
+    a := (self ^ lo) * 0xca8c8a24b1650dc9
+    b := (self ^ hi) * 0x379f2b0d12c81aeb
+    a := (self << 27) | (self >> 37)
+    b := (self << 21) | (self >> 43)
+  return hash_u64 (frame ^ (a + b))
+
+func hash_bytes (buf: #[U8]): U32 =>
+  let n = buf.length
+  if @u32.eq n 8:
+    let lo = U32.to_u64 (read_word buf 0)
+    let hi = U32.to_u64 (read_word buf 4)
+    return hash_u64 (8u64 * 0x13855b42d9ab645d + (lo | (hi << 32)))
+  if @u32.eq n 16:
+    let lo = U32.to_u64 (read_word buf 0) | (U32.to_u64 (read_word buf 4) << 32)
+    let hi = U32.to_u64 (read_word buf 8) | (U32.to_u64 (read_word buf 12) << 32)
+    return hash_u64 (16u64 * 0x13855b42d9ab645d + lo + hi * 0x379f2b0d12c81aeb)
+  return hash_bytes_range buf 0 n
+
+private func long_text (value: Text): U32 =>
+  let n = value.length
+  let h = n
+  let lanes = (0xb1650dc9u32, 0x37bd9141u32, 0x12c81aebu32, 0x405962b3u32)
+  let factor = lanes
+  for block in 0..(n >> 2):
+    lanes := simd.u32_mul (simd.u32_xor self (simd.load (block << 2) value)) factor
+    lanes := simd.u32_or (simd.u32_shl 13 self) (simd.u32_shr 19 self)
+  let (a, b, c, d) = lanes
+  h := ((self + a) * 0xb1650dc9 + b) * 0x12c81aeb + c
+  h := self * 0xb1650dc9 + d
+  for i in (n & 0xfffffffc)..n:
+    h := self * 0xb1650dc9 + value[i]
+  return hash_u32 h
 
 func hash_text (value: Text): U32 =>
-  let h: U32 = 2166136261
-  for cp in value:
-    h := (self ^ cp) * 16777619
-  return h
+  let n = value.length
+  if n >= 48:
+    return long_text value
+  // Four packed pairs. The weights are A cubed, A squared, A and 1.
+  // the constant term is 8 * A^4, all modulo 2^64.
+  if @u32.eq n 8:
+    let p0 = U32.to_u64 value[0] | (U32.to_u64 value[1] << 32)
+    let p1 = U32.to_u64 value[2] | (U32.to_u64 value[3] << 32)
+    let p2 = U32.to_u64 value[4] | (U32.to_u64 value[5] << 32)
+    let p3 = U32.to_u64 value[6] | (U32.to_u64 value[7] << 32)
+    return hash_u64 (0xdd7a7fef2f68c508u64 + p0 * 0x8b9dae7afef8c019 + p1 * 0x9a0d797bd35807d1 + p2 * 0xca8c8a24b1650dc9 + p3)
+  let h = U32.to_u64 n
+  for j in 0..(n >> 1):
+    let i = j << 1
+    let pair = U32.to_u64 value[i] | (U32.to_u64 value[i + 1] << 32)
+    h := self * 0xca8c8a24b1650dc9 + pair
+  if (n & 1) != 0:
+    h := self * 0xca8c8a24b1650dc9 + U32.to_u64 value[n - 1]
+  return hash_u64 h
 
 // Keys that compare equal must have equal hashes.
 type Hash a is trait = { hash: a -> U32 }
@@ -54,10 +123,11 @@ private func hash_f64 (value: F64): U32 =>
   return hash_u64 value.to_bits
 
 private func hash_array (values: #[a]): U32 where { Hash a } =>
-  let acc = hash_u32 values.length
-  for value in values:
-    acc := (self ^ (hash value)) * 16777619
-  return acc
+  let n = values.length
+  let acc = n
+  for i in 0..values.length:
+    acc := self * 0xb1650dc9 + hash values[i]
+  return hash_u32 acc
 
 private func hash_maybe (value: Maybe a): U32 where { Hash a } =>
   case value of
@@ -82,35 +152,33 @@ const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
 const Maybe.Hash: Hash (Maybe a) where { Hash a } = { hash: hash_maybe }
 const Result.Hash: Hash (Result [a, e]) where { Hash a, Hash e } = { hash: hash_result }
 
-private func next_pow2 (min_cap: U32): U32 =>
+private func max_entries (cap: U32): U32 =>
+  return cap - (cap >> 2)
+
+private func capacity_for (entries: U32): U32 =>
   let cap: U32 = 8
   for ever:
-    if cap >= min_cap or cap >= 0x40000000:
+    if entries <= max_entries cap or cap >= 0x40000000:
       return cap
     cap := self * 2
 
-// Generic open-addressed hash map storing cached hashes in each occupied slot.
+// The circular probe path from home to scan crosses hole.
+private func crosses (home: U32) -> (hole: U32) -> (scan: U32) -> (mask: U32): Bool =>
+  return ((hole - home) & mask) < ((scan - home) & mask)
+
 type Bucket [k, v] is data =
   | $Empty
-  | $Tombstone
   | $Occupied { key: k, value: v, hash: U32 }
 
 type Map [k, v] is data = $Map {
   buckets: #[Bucket [k, v]],
   count: U32,
-  used: U32,
   mask: U32,
 }
 
 func with_capacity (min_entries: U32): Map [k, v] =>
-  let target = if min_entries == 0 then 8 else (min_entries * 10) / 7 + 1
-  let cap = next_pow2 target
-  return $Map {
-    buckets: @array.fill cap $Empty,
-    count: 0,
-    used: 0,
-    mask: cap - 1,
-  }
+  let cap = capacity_for min_entries
+  return $Map { buckets: @array.fill cap $Empty, count: 0, mask: cap - 1 }
 
 func empty (): Map [k, v] => with_capacity 0
 
@@ -124,86 +192,90 @@ func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: 
   let idx = h & mask
   for ever:
     case buckets[idx] of
-      $Empty =>
-        return $Nothing
-      $Tombstone =>
-        idx := (self + 1) & mask
       $Occupied { key: ek, value: ev, hash: eh } =>
         if eh == h and eq_fn ek key:
           return $Some ev
         idx := (self + 1) & mask
+      $Empty =>
+        return $Nothing
 
 func contains_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Bool =>
   case get_by hash_fn eq_fn key map of
     $Some _ => true
     $Nothing => false
 
-private func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): Map [k, v] =>
+private func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #[Bucket [k, v]] =>
   let new_mask = new_cap - 1
   let dst: #[Bucket [k, v]] = @array.fill new_cap $Empty
-  let count: U32 = 0
   for i in 0..old_buckets.length:
     case old_buckets[i] of
-      $Occupied { key: ek, value: ev, hash: eh } =>
+      $Occupied { hash: eh } =>
         let idx = eh & new_mask
         for ever:
           case dst[idx] of
             $Empty =>
-              dst[idx] := $Occupied { key: ek, value: ev, hash: eh }
-              count := self + 1
+              dst[idx] := old_buckets[i]
               break
-            _ =>
+            $Occupied { } =>
               idx := (self + 1) & new_mask
-      _ =>
+      $Empty =>
         ()
-  return $Map { buckets: dst, count, used: count, mask: new_mask }
+  return dst
 
 func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
-  let $Map { buckets, count, used, mask } = map
-  let cap = mask + 1
-  if (used + 1) * 10 >= cap * 7:
-    let next_cap = if count * 2 < cap then cap else cap * 2
-    let grown = rehash_buckets buckets next_cap
-    let $Map { buckets: b2, count: c2, used: u2, mask: m2 } = grown
-    buckets := b2
-    count := c2
-    used := u2
-    mask := m2
+  let $Map { buckets, count, mask } = map
   let h = hash_fn key
   let idx = h & mask
-  let first_tomb: U32 = 0xffffffff
   for ever:
     case buckets[idx] of
-      $Empty =>
-        let slot = if first_tomb != 0xffffffff then first_tomb else idx
-        buckets[slot] := $Occupied { key, value, hash: h }
-        let next_used = if first_tomb != 0xffffffff then used else used + 1
-        return $Map { buckets, count: count + 1, used: next_used, mask }
-      $Tombstone =>
-        if first_tomb == 0xffffffff:
-          first_tomb := idx
-        idx := (self + 1) & mask
       $Occupied { key: ek, hash: eh } =>
         if eh == h and eq_fn ek key:
           buckets[idx] := $Occupied { key, value, hash: h }
-          return $Map { buckets, count, used, mask }
-        idx := (self + 1) & mask
+          return $Map { buckets, count, mask }
+      $Empty =>
+        buckets[idx] := $Occupied { key, value, hash: h }
+        count := self + 1
+        if count > max_entries (mask + 1):
+          let cap = (mask + 1) * 2
+          buckets := rehash_buckets buckets cap
+          mask := cap - 1
+        return $Map { buckets, count, mask }
+    idx := (self + 1) & mask
+
+// Mask before returning the home, so even hash 0xffffffff is distinct from empty.
+private func home_slot (entry: Bucket [k, v]) -> (mask: U32): U32 =>
+  case entry of
+    $Occupied { hash: h } => h & mask
+    $Empty => 0xffffffff
+
+private func close_gap (idx: U32) -> (mask: U32) -> (buckets: own #[?n; Bucket [k, v]]): #[?n; Bucket [k, v]] =>
+  let hole = idx
+  let scan = (idx + 1) & mask
+  for ever:
+    let home = home_slot buckets[scan] mask
+    if home == 0xffffffff:
+      break
+    if crosses home hole scan mask:
+      buckets[hole] := buckets[scan]
+      hole := scan
+    scan := (self + 1) & mask
+  buckets[hole] := $Empty
+  return buckets
 
 func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
-  let $Map { buckets, count, used, mask } = map
+  let $Map { buckets, count, mask } = map
   let h = hash_fn key
   let idx = h & mask
   for ever:
     case buckets[idx] of
-      $Empty =>
-        return $Map { buckets, count, used, mask }
-      $Tombstone =>
-        idx := (self + 1) & mask
       $Occupied { key: ek, hash: eh } =>
         if eh == h and eq_fn ek key:
-          buckets[idx] := $Tombstone
-          return $Map { buckets, count: count - 1, used, mask }
-        idx := (self + 1) & mask
+          break
+      $Empty =>
+        return $Map { buckets, count, mask }
+    idx := (self + 1) & mask
+  buckets := close_gap idx mask buckets
+  return $Map { buckets, count: count - 1, mask }
 
 // The _by operations accept a custom policy. Use the same policy for
 // every operation on a map since occupied slots cache the hash.
@@ -235,211 +307,201 @@ const Map.FromIterator: FromIterator [Map [k, v], cursor, (k, v)] where { Hash k
   collect: collect_map,
 }
 
-// Unboxed flat U32 -> U32 open-addressed map (zero boxing, zero indirect calls).
-// states: 0 = empty, 1 = occupied, 2 = tombstone.
+// Zero is the empty key marker. Its own binding lives in the map header.
 type U32Map is data = $U32Map {
-  states: #[U8],
-  keys: #[U32],
-  values: #[U32],
-  count: U32,
-  used: U32,
-  mask: U32,
+  keys: #[U32], values: #[U32], zero: U32, has_zero: Bool, count: U32, mask: U32,
 }
 
 func u32_with_capacity (min_entries: U32): U32Map =>
-  let target = if min_entries == 0 then 8 else (min_entries * 10) / 7 + 1
-  let cap = next_pow2 target
-  let z8: U8 = 0
-  let z32: U32 = 0
+  let cap = capacity_for min_entries
+  let z: U32 = 0
   return $U32Map {
-    states: @array.fill cap z8,
-    keys: @array.fill cap z32,
-    values: @array.fill cap z32,
-    count: 0,
-    used: 0,
-    mask: cap - 1,
+    keys: @array.fill cap z, values: @array.fill cap z,
+    zero: z, has_zero: false, count: 0, mask: cap - 1,
   }
 
-func u32_length (map: U32Map): U32 =>
-  let $U32Map { count } = map
-  return count
+func u32_length (map: U32Map): U32 => map.count
+
+private func u32_slot (keys: #[U32]) -> (mask: U32) -> (key: U32): U32 =>
+  let idx = hash_u32 key & mask
+  let first = keys[idx]
+  if @u32.eq first key or @u32.eq first 0:
+    return idx
+  for ever:
+    idx := (self + 1) & mask
+    let found = keys[idx]
+    if @u32.eq found 0 or @u32.eq found key:
+      return idx
 
 func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
-  let $U32Map { states, keys, values, mask } = map
+  if @u32.eq key 0:
+    return if map.has_zero then $Some map.zero else $Nothing
+  let $U32Map { keys, values, mask } = map
   let idx = hash_u32 key & mask
+  let first = keys[idx]
+  if @u32.eq first key:
+    return $Some values[idx]
+  if @u32.eq first 0:
+    return $Nothing
   for ever:
-    let st = states[idx]
-    if st == 0:
-      return $Nothing
-    if st == 1 and keys[idx] == key:
-      return $Some values[idx]
     idx := (self + 1) & mask
-
-private func rehash_u32 (old_states: #[U8]) -> (old_keys: #[U32]) -> (old_values: #[U32]) -> (new_cap: U32): U32Map =>
-  let new_mask = new_cap - 1
-  let z8: U8 = 0
-  let z32: U32 = 0
-  let states: #[U8] = @array.fill new_cap z8
-  let keys: #[U32] = @array.fill new_cap z32
-  let values: #[U32] = @array.fill new_cap z32
-  let count: U32 = 0
-  for i in 0..old_states.length:
-    if old_states[i] == 1:
-      let k = old_keys[i]
-      let v = old_values[i]
-      let idx = hash_u32 k & new_mask
-      for ever:
-        if states[idx] == 0:
-          states[idx] := 1
-          keys[idx] := k
-          values[idx] := v
-          count := self + 1
-          break
-        idx := (self + 1) & new_mask
-  return $U32Map { states, keys, values, count, used: count, mask: new_mask }
+    let found = keys[idx]
+    if @u32.eq found key:
+      return $Some values[idx]
+    if @u32.eq found 0:
+      return $Nothing
 
 func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
-  let $U32Map { states, keys, values, count, used, mask } = map
-  let cap = mask + 1
-  if (used + 1) * 10 >= cap * 7:
-    let next_cap = if count * 2 < cap then cap else cap * 2
-    let $U32Map { states: s2, keys: k2, values: v2, count: c2, used: u2, mask: m2 } = rehash_u32 states keys values next_cap
-    states := s2
-    keys := k2
-    values := v2
-    count := c2
-    used := u2
-    mask := m2
-  let idx = hash_u32 key & mask
-  let first_tomb: U32 = 0xffffffff
-  for ever:
-    let st = states[idx]
-    if st == 0:
-      let slot = if first_tomb != 0xffffffff then first_tomb else idx
-      states[slot] := 1
-      keys[slot] := key
-      values[slot] := value
-      let next_used = if first_tomb != 0xffffffff then used else used + 1
-      return $U32Map { states, keys, values, count: count + 1, used: next_used, mask }
-    if st == 1 and keys[idx] == key:
-      values[idx] := value
-      return $U32Map { states, keys, values, count, used, mask }
-    if st == 2 and first_tomb == 0xffffffff:
-      first_tomb := idx
-    idx := (self + 1) & mask
+  let $U32Map { keys, values, zero, has_zero, count, mask } = map
+  if @u32.eq key 0:
+    let total = if has_zero then count else count + 1
+    return $U32Map { keys, values, zero: value, has_zero: true, count: total, mask }
+  let idx = u32_slot keys mask key
+  if keys[idx] == 0:
+    if count >= max_entries (mask + 1):
+      let cap = (mask + 1) * 2
+      let z: U32 = 0
+      let dst_keys = @array.fill cap z
+      let dst_values = @array.fill cap z
+      mask := cap - 1
+      for i in 0..keys.length:
+        let k = keys[i]
+        if k != 0:
+          let slot = u32_slot dst_keys mask k
+          dst_keys[slot] := k
+          dst_values[slot] := values[i]
+      keys := dst_keys
+      values := dst_values
+      idx := u32_slot keys mask key
+    keys[idx] := key
+    count := self + 1
+  values[idx] := value
+  return $U32Map { keys, values, zero, has_zero, count, mask }
 
 func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
-  let $U32Map { states, keys, values, count, used, mask } = map
-  let idx = hash_u32 key & mask
-  for ever:
-    let st = states[idx]
-    if st == 0:
-      return $U32Map { states, keys, values, count, used, mask }
-    if st == 1 and keys[idx] == key:
-      states[idx] := 2
-      return $U32Map { states, keys, values, count: count - 1, used, mask }
-    idx := (self + 1) & mask
+  let $U32Map { keys, values, zero, has_zero, count, mask } = map
+  if @u32.eq key 0:
+    let total = if has_zero then count - 1 else count
+    return $U32Map { keys, values, zero: 0, has_zero: false, count: total, mask }
+  let hole = u32_slot keys mask key
+  if keys[hole] != 0:
+    let scan = (hole + 1) & mask
+    for ever:
+      let k = keys[scan]
+      if k == 0:
+        break
+      if crosses (hash_u32 k) hole scan mask:
+        keys[hole] := k
+        let v = values[scan]
+        values[hole] := v
+        hole := scan
+      scan := (self + 1) & mask
+    keys[hole] := 0
+    count := self - 1
+  return $U32Map { keys, values, zero, has_zero, count, mask }
 
-// Unboxed flat U64 -> U64 open-addressed map.
+// Zero is the empty key marker. Its own binding lives in the map header.
 type U64Map is data = $U64Map {
-  states: #[U8],
-  keys: #[U64],
-  values: #[U64],
-  count: U32,
-  used: U32,
-  mask: U32,
+  keys: #[U64], values: #[U64], zero: U64, has_zero: Bool, count: U32, mask: U32,
 }
 
 func u64_with_capacity (min_entries: U32): U64Map =>
-  let target = if min_entries == 0 then 8 else (min_entries * 10) / 7 + 1
-  let cap = next_pow2 target
-  let z8: U8 = 0
-  let z64: U64 = 0
+  let cap = capacity_for min_entries
+  let z: U64 = 0
   return $U64Map {
-    states: @array.fill cap z8,
-    keys: @array.fill cap z64,
-    values: @array.fill cap z64,
-    count: 0,
-    used: 0,
-    mask: cap - 1,
+    keys: @array.fill cap z, values: @array.fill cap z,
+    zero: z, has_zero: false, count: 0, mask: cap - 1,
   }
 
-func u64_length (map: U64Map): U32 =>
-  let $U64Map { count } = map
-  return count
+func u64_length (map: U64Map): U32 => map.count
+
+// Homes within a linear run are ordered in circular bucket order. When
+// the resident has travelled less far, the search key belongs before it.
+private func u64_slot (keys: #[U64]) -> (mask: U32) -> (key: U64): U32 =>
+  let home = hash_u64 key & mask
+  let idx = home
+  for ever:
+    let resident = keys[idx]
+    if @u64.eq resident key or @u64.eq resident 0:
+      return idx
+    if idx != home:
+      let distance = (idx - hash_u64 resident) & mask
+      if ((idx - home) & mask) > distance:
+        return idx
+    idx := (self + 1) & mask
+
+// Move the occupied suffix forward one position and fill its old head.
+private func u64_place (idx: U32) -> (mask: U32) -> (key: U64) -> (value: U64) -> (keys: own #[U64]) -> (values: own #[U64]): (#[U64], #[U64]) =>
+  let carried_key = key
+  let carried_value = value
+  let pos = idx
+  for ever:
+    let old = keys[pos]
+    keys[pos] := carried_key
+    if @u64.eq old 0:
+      values[pos] := carried_value
+      return (keys, values)
+    let old_value = values[pos]
+    values[pos] := carried_value
+    carried_value := old_value
+    carried_key := old
+    pos := (self + 1) & mask
 
 func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
-  let $U64Map { states, keys, values, mask } = map
-  let idx = hash_u64 key & mask
-  for ever:
-    let st = states[idx]
-    if st == 0:
-      return $Nothing
-    if st == 1 and keys[idx] == key:
-      return $Some values[idx]
-    idx := (self + 1) & mask
-
-private func rehash_u64 (old_states: #[U8]) -> (old_keys: #[U64]) -> (old_values: #[U64]) -> (new_cap: U32): U64Map =>
-  let new_mask = new_cap - 1
-  let z8: U8 = 0
-  let z64: U64 = 0
-  let states: #[U8] = @array.fill new_cap z8
-  let keys: #[U64] = @array.fill new_cap z64
-  let values: #[U64] = @array.fill new_cap z64
-  let count: U32 = 0
-  for i in 0..old_states.length:
-    if old_states[i] == 1:
-      let k = old_keys[i]
-      let v = old_values[i]
-      let idx = hash_u64 k & new_mask
-      for ever:
-        if states[idx] == 0:
-          states[idx] := 1
-          keys[idx] := k
-          values[idx] := v
-          count := self + 1
-          break
-        idx := (self + 1) & new_mask
-  return $U64Map { states, keys, values, count, used: count, mask: new_mask }
+  if @u64.eq key 0:
+    return if map.has_zero then $Some map.zero else $Nothing
+  let $U64Map { keys, values, mask } = map
+  let idx = u64_slot keys mask key
+  return if @u64.eq keys[idx] key then $Some values[idx] else $Nothing
 
 func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
-  let $U64Map { states, keys, values, count, used, mask } = map
-  let cap = mask + 1
-  if (used + 1) * 10 >= cap * 7:
-    let next_cap = if count * 2 < cap then cap else cap * 2
-    let $U64Map { states: s2, keys: k2, values: v2, count: c2, used: u2, mask: m2 } = rehash_u64 states keys values next_cap
-    states := s2
-    keys := k2
-    values := v2
-    count := c2
-    used := u2
-    mask := m2
-  let idx = hash_u64 key & mask
-  let first_tomb: U32 = 0xffffffff
-  for ever:
-    let st = states[idx]
-    if st == 0:
-      let slot = if first_tomb != 0xffffffff then first_tomb else idx
-      states[slot] := 1
-      keys[slot] := key
-      values[slot] := value
-      let next_used = if first_tomb != 0xffffffff then used else used + 1
-      return $U64Map { states, keys, values, count: count + 1, used: next_used, mask }
-    if st == 1 and keys[idx] == key:
-      values[idx] := value
-      return $U64Map { states, keys, values, count, used, mask }
-    if st == 2 and first_tomb == 0xffffffff:
-      first_tomb := idx
-    idx := (self + 1) & mask
+  let $U64Map { keys, values, zero, has_zero, count, mask } = map
+  if @u64.eq key 0:
+    let total = if has_zero then count else count + 1
+    return $U64Map { keys, values, zero: value, has_zero: true, count: total, mask }
+  let idx = u64_slot keys mask key
+  if @u64.ne keys[idx] key:
+    if count >= max_entries (mask + 1):
+      let cap = (mask + 1) * 2
+      let z: U64 = 0
+      let dst_keys = @array.fill cap z
+      let dst_values = @array.fill cap z
+      mask := cap - 1
+      for i in 0..keys.length:
+        let k = keys[i]
+        if k != 0:
+          let slot = u64_slot dst_keys mask k
+          let (dk, dv) = u64_place slot mask k values[i] dst_keys dst_values
+          dst_keys := dk
+          dst_values := dv
+      keys := dst_keys
+      values := dst_values
+      idx := u64_slot keys mask key
+    let (ks, vs) = u64_place idx mask key value keys values
+    keys := ks
+    values := vs
+    count := self + 1
+  else:
+    values[idx] := value
+  return $U64Map { keys, values, zero, has_zero, count, mask }
 
 func u64_remove (key: U64) -> (map: own U64Map): U64Map =>
-  let $U64Map { states, keys, values, count, used, mask } = map
-  let idx = hash_u64 key & mask
-  for ever:
-    let st = states[idx]
-    if st == 0:
-      return $U64Map { states, keys, values, count, used, mask }
-    if st == 1 and keys[idx] == key:
-      states[idx] := 2
-      return $U64Map { states, keys, values, count: count - 1, used, mask }
-    idx := (self + 1) & mask
+  let $U64Map { keys, values, zero, has_zero, count, mask } = map
+  if @u64.eq key 0:
+    let total = if has_zero then count - 1 else count
+    return $U64Map { keys, values, zero: 0, has_zero: false, count: total, mask }
+  let hole = u64_slot keys mask key
+  if @u64.eq keys[hole] key:
+    let scan = (hole + 1) & mask
+    for ever:
+      let k = keys[scan]
+      if k == 0 or (hash_u64 k & mask) == scan:
+        break
+      keys[hole] := k
+      let v = values[scan]
+      values[hole] := v
+      hole := scan
+      scan := (self + 1) & mask
+    keys[hole] := 0
+    count := self - 1
+  return $U64Map { keys, values, zero, has_zero, count, mask }

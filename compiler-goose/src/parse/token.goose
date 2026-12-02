@@ -1,5 +1,6 @@
 // Source contract: token definitions. Stable public ordinals.
 namespace squid_parse_token;
+import binary;
 
 type Tag = u32;
 let eof: Tag = 0;
@@ -86,59 +87,62 @@ let kw_par_reduce: Tag = 80;
 struct Token { tag: Tag, start: u32, end: u32 }
 fn text(value: Token, source: const u8[:]) -> const u8[:] { return source[value.start..value.end]; }
 fn keyword(value: const u8[:]) -> Tag {
-    // Every keyword is two to ten lowercase letters/underscores. Dispatching on
-    // the first letter eliminates almost all comparisons on identifiers.
-    let len = value.len;
-    if len < 2 || len > 10 { return identifier; }
-    match value[0] {
-        'a' => {
-            if value == "as" { return kw_as; }
-            if value == "and" { return kw_and; }
+    match value.len {
+        2 => {
+            match binary::u16le(value,0) {
+                0x7361 => { return kw_as; }, // as
+                0x6f64 => { return kw_do; }, // do
+                0x6e69 => { return kw_in; }, // in
+                0x6669 => { return kw_if; }, // if
+                0x7369 => { return kw_is; }, // is
+                0x726f => { return kw_or; }, // or
+                0x666f => { return kw_of; }, // of
+                _ => {},
+            }
         },
-        'b' => { if value == "break" { return kw_break; } },
-        'c' => {
-            if value == "const" { return kw_const; }
-            if value == "case" { return kw_case; }
-            if value == "continue" { return kw_continue; }
+        3 => {
+            match binary::u16le(value,0) | (value[2] as u32 << 16) {
+                0x646e61 => { return kw_and; }, // and
+                0x726f66 => { return kw_for; }, // for
+                0x74656c => { return kw_let; }, // let
+                0x746f6e => { return kw_not; }, // not
+                0x657375 => { return kw_use; }, // use
+                _ => {},
+            }
         },
-        'd' => {
-            if value == "do" { return kw_do; }
-            if value == "data" { return kw_data; }
+        4 => {
+            match binary::u32le(value,0) {
+                0x65736163 => { return kw_case; }, // case
+                0x61746164 => { return kw_data; }, // data
+                0x65736c65 => { return kw_else; }, // else
+                0x72657665 => { return kw_ever; }, // ever
+                0x636e7566 => { return kw_func; }, // func
+                0x65757274 => { return kw_true; }, // true
+                0x6e656874 => { return kw_then; }, // then
+                0x65707974 => { return kw_type; }, // type
+                _ => {},
+            }
         },
-        'e' => {
-            if value == "else" { return kw_else; }
-            if value == "ever" { return kw_ever; }
-            if value == "effect" { return kw_effect; }
+        5 => {
+            if value=="break" { return kw_break; }
+            if value=="const" { return kw_const; }
+            if value=="false" { return kw_false; }
+            if value=="spark" { return kw_spark; }
         },
-        'f' => {
-            if value == "for" { return kw_for; }
-            if value == "func" { return kw_func; }
-            if value == "false" { return kw_false; }
+        6 => {
+            if value=="effect" { return kw_effect; }
+            if value=="import" { return kw_import; }
+            if value=="return" { return kw_return; }
         },
-        'i' => {
-            if value == "in" { return kw_in; }
-            if value == "if" { return kw_if; }
-            if value == "is" { return kw_is; }
-            if value == "import" { return kw_import; }
+        8 => {
+            if value=="continue" { return kw_continue; }
         },
-        'l' => { if value == "let" { return kw_let; } },
-        'n' => { if value == "not" { return kw_not; } },
-        'o' => {
-            if value == "or" { return kw_or; }
-            if value == "of" { return kw_of; }
+        9 => {
+            if value=="par_spark" { return kw_par_spark; }
         },
-        'p' => {
-            if value == "par_spark" { return kw_par_spark; }
-            if value == "par_reduce" { return kw_par_reduce; }
+        10 => {
+            if value=="par_reduce" { return kw_par_reduce; }
         },
-        'r' => { if value == "return" { return kw_return; } },
-        's' => { if value == "spark" { return kw_spark; } },
-        't' => {
-            if value == "true" { return kw_true; }
-            if value == "then" { return kw_then; }
-            if value == "type" { return kw_type; }
-        },
-        'u' => { if value == "use" { return kw_use; } },
         _ => {},
     }
     return identifier;

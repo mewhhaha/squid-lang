@@ -1,78 +1,102 @@
-// A hash map from u64 to u32 over one grow-only array: it never shrinks, so
-// views held across an insert stay valid for the lifetime checker (Goose
-// spec 5.2 counts a dictionary insert as a shrink of its slots).
+// Fixed-width keys in a grow-only table. An insertion preserves all borrowed
+// arena views. Zero has its own entry so every ordinary key slot has a sentinel.
 namespace squid_direct_map;
+import support.goosehash;
 import std;
-
-// words: bucket regions and nodes. A bucket holds the offset of its first
-// node, or 0. A node is four words: key low, key high, value, next node.
-// Growth appends a larger bucket region and relinks every node into it.
-struct U64Map { count: u32 = 0, base: u32 = 0, mask: u32 = 0, words: u32[>..] = [] }
-
-fn bucketOf(map: const U64Map&, key: u64) -> u32 {
-    let x = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9;
-    return map.base + ((((x ^ (x >> 31)) as! u32)) & map.mask);
+// Every displaced key sets its signature in its home cell until clear or rebuild.
+struct Cell {key:u64=0,value:u32=0,displaced:u32=0}
+struct U64Map {
+    count:u32=0, zero_present:bool=false, zero_value:u32=0,
+    slots:Cell[>..]=[],
 }
-fn find(map: const U64Map&, key: u64) -> u32 {
-    if map.count == 0 { return 0; }
-    var at = map.words[bucketOf(map, key)];
-    let low = key as! u32;
-    let high = (key >> 32) as! u32;
-    while at != 0 {
-        if map.words[at] == low && map.words[at + 1] == high { return at; }
-        at = map.words[at + 3];
+inline fn mixed(key:u64)->u64 {
+    // Multiplication permutes the full key. Its upper word and a shifted
+    // copy spread aligned keys into the low bucket bits. Keeping the upper
+    // word makes the addition into the low word reversible.
+    let product=key*squid_support_goosehash::mult_b;
+    let upper=(product>>32) as u32;
+    let low=(product as! u32)+upper+(upper>>19);
+    return ((upper as u64)<<32)|low;
+}
+inline fn signature(h:u64)->u32 {return (1 as u32)<<((h>>32)&31);}
+inline fn vacant(slots:const Cell[:],home:i64,key:u64)->i64 {
+    let mask=slots.len-1;var at=home;
+    loop {
+        let resident=slots[at].key;
+        if resident==key || resident==0 {return at;}
+        at=(at+1)&mask;
     }
-    return 0;
 }
-fn get(map: const U64Map&, key: u64) -> u32, bool {
-    let at = find(map, key);
-    if at == 0 { return 0, false; }
-    return map.words[at + 2], true;
+inline fn lookup(slots:const Cell[:],key:u64)->u32,bool {
+    let h=mixed(key);
+    let mask=slots.len-1;
+    var at=(h & (mask as u64)) as i64;
+    let first .= slots[at];
+    if first.key==key {return first.value,true;}
+    if (first.displaced & signature(h))==0 {return 0,false;}
+    loop {
+        at=(at+1)&mask;
+        let cell .= slots[at];
+        if cell.key==key {return cell.value,true;}
+        if cell.key==0 {return 0,false;}
+    }
 }
-fn clear(map: U64Map&) {
-    if map.count == 0 { return; }
-    for at in 0..((map.mask as i64) + 1) { map.words[(map.base as i64) + at] = 0; }
-    map.count = 0;
+inline fn get(map:const U64Map&,key:u64)->u32,bool {
+    if key==0 {return map.zero_value,map.zero_present;}
+    if map.slots.len==0 {return 0,false;}
+    return lookup(map.slots[..],key);
 }
-fn contains(map: const U64Map&, key: u64) -> bool { return find(map, key) != 0; }
-let map_zeros: u32[64] = [0; 64];
-fn grow(map: U64Map&, buckets: u32) {
-    let old_base = map.base;
-    let old_count = map.mask + 1;
-    let had = map.words.len != 0;
-    let new_base = map.words.len as u32;
-    var rem = buckets as i64;
-    while rem >= 64 { map.words.append(map_zeros[..]); rem -= 64; }
-    if rem > 0 { map.words.append(map_zeros[..rem]); }
-    map.base = new_base;
-    map.mask = buckets - 1;
-    if !had { return; }
-    for bucket in 0..(old_count as i64) {
-        var at = map.words[old_base + bucket];
-        while at != 0 {
-            let next = map.words[at + 3];
-            let high: u64 = map.words[at + 1];
-            let key = map.words[at] | (high << 32);
-            let home = bucketOf(map, key);
-            map.words[at + 3] = map.words[home];
-            map.words[home] = at;
-            at = next;
+fn contains(map:const U64Map&,key:u64)->bool {
+    let _,present=get(map,key);
+    return present;
+}
+fn clear(map:U64Map&) {
+    if map.count==0 {return;}
+    for &cell in map.slots[..] {cell=Cell{..};}
+    map.zero_present=false;map.zero_value=0;map.count=0;
+}
+let empty_cells:Cell[256]=[Cell{..};256];
+fn grow(map:U64Map&) {
+    let old=map.slots.len;
+    if old==0 {map.slots.append(empty_cells[..16]);return;}
+    // Traverse old clusters from an empty predecessor. Under doubling,
+    // a key keeps its home or moves into the appended upper half.
+    var remaining=old;
+    while remaining>0 {
+        let n=min(remaining,empty_cells.len);
+        map.slots.append(empty_cells[..n]);
+        remaining-=n;
+    }
+    // Old signatures are conservative after doubling. They can direct a
+    // negative lookup to an extra key comparison, never hide an entry.
+    let slots=map.slots[..];
+    var empty:i64=0;while slots[empty].key!=0 {empty++;}
+    for step in 1..old {
+        let at=(empty+step)&(old-1);
+        let cell=slots[at];
+        if cell.key!=0 {
+            let h=mixed(cell.key);let home=(h&((slots.len-1) as u64)) as i64;
+            if home==at {continue;}
+            slots[at].key=0;
+            let to=vacant(slots,home,cell.key);
+            slots[to].key=cell.key;slots[to].value=cell.value;
+            if to!=home {slots[home].displaced|=signature(h);}
         }
     }
 }
-// Sets key to value; true when the key was new.
-fn put(map: U64Map&, key: u64, value: u32) -> bool {
-    let found = find(map, key);
-    if found != 0 { map.words[found + 2] = value; return false; }
-    if map.words.len == 0 { grow(map, 16); }
-    else if map.count >= map.mask + 1 { grow(map, (map.mask + 1) * 2); }
-    let home = bucketOf(map, key);
-    let at = map.words.len as u32;
-    map.words.push(key as! u32);
-    map.words.push((key >> 32) as! u32);
-    map.words.push(value);
-    map.words.push(map.words[home]);
-    map.words[home] = at;
-    map.count += 1;
-    return true;
+fn put(map:U64Map&,key:u64,value:u32)->bool {
+    if key==0 {
+        let fresh=!map.zero_present;map.zero_present=true;map.zero_value=value;
+        if fresh {map.count++;}
+        return fresh;
+    }
+    if map.slots.len==0 {grow(map);}
+    let h=mixed(key);var home=(h&((map.slots.len-1) as u64)) as i64;
+    var at=vacant(map.slots[..],home,key);
+    if map.slots[at].key!=0 {map.slots[at].value=value;return false;}
+    if map.count as i64>=map.slots.len-map.slots.len/4 {
+        grow(map);home=(h&((map.slots.len-1) as u64)) as i64;at=vacant(map.slots[..],home,key);
+    }
+    if at!=home {map.slots[home].displaced|=signature(h);}
+    map.slots[at].key=key;map.slots[at].value=value;map.count++;return true;
 }

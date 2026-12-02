@@ -1,5 +1,6 @@
 // Source contract: interned symbol pool. IDs survive table growth.
 namespace squid_parse_symbols;
+import std;
 import support.error;
 import support.native;
 import support.goosehash;
@@ -60,30 +61,61 @@ fn restrictView(pool:Pool&,end:i64) {
  states[pool.lease-1].outside_view=false;
 }
 fn outsideView(pool:const Pool&)->bool {return states[pool.lease-1].outside_view;}
-fn hashBytes(text: const u8[:]) -> u64 { return squid_support_goosehash::hash64(0,text); }
-fn find(pool: const Pool&, text: const u8[:], hash: u64) -> Symbol,bool {
- let items = pool.buckets.items;
- if items.len==0 { return absent,false; }
- let entries = pool.entries.items;
- let bytes = pool.bytes.items;
- let mask = items.len-1;
- var slot=(hash & (mask as u64)) as i64;
- while items[slot] != absent {
-  let symbol=items[slot]; let entry=entries[symbol-1];
-  if symbol<=pool.visible && entry.hash==hash && (entry.len as i64)==text.len && bytes[entry.offset..entry.offset+entry.len]==text { return symbol,true; }
+inline fn word4(text:const u8[:],offset:i64)->u64 {
+ let b=text[offset..offset+4];
+ return (b[0] as u64)|((b[1] as u64)<<8)|((b[2] as u64)<<16)|((b[3] as u64)<<24);
+}
+// Compute the canonical GooseHash with a constant seed on small names.
+inline fn hashBytes(text:const u8[:])->u64 {
+ let n=text.len;
+ if n>8 {return squid_support_goosehash::hash64(0,text);}
+ var bits:u64=0;
+ if n>=4 {
+  bits=word4(text,0);
+  if n>4 {bits|=word4(text,n-4)<<32;}
+ } else if n!=0 {
+  bits=text[0] as u64;
+  if n>1 {bits|=(text[1] as u64)<<8;}
+  if n>2 {bits|=(text[2] as u64)<<16;}
+ }
+ return squid_support_goosehash::finish64(0,(n as u64)*squid_support_goosehash::length_salt,bits);
+}
+inline fn sameName(a:const u8[:],b:const u8[:])->bool {
+ if a.len>=4 {
+  if word4(a,0)!=word4(b,0) {return false;}
+  if a.len<=8 {return a.len==4 || word4(a,a.len-4)==word4(b,b.len-4);}
+  return a[4..]==b[4..];
+ }
+ return a==b;
+}
+// Return a visible ID or the complement of the first free bucket.
+inline fn probe(pool:const Pool&,text:const u8[:],hash:u64)->i64 {
+ let buckets=pool.buckets.items;
+ if buckets.len==0 {return -1;}
+ let entries=pool.entries.items;
+ let bytes=pool.bytes.items;
+ let mask=buckets.len-1;
+ var slot=(hash&(mask as u64)) as i64;
+ loop {
+  let id=buckets[slot];if id==absent {return ~slot;}
+  if id<=pool.visible {
+   let e .= entries[id-1];
+   if e.hash==hash && e.len as i64==text.len && sameName(bytes[e.offset..(e.offset as i64)+e.len],text) {return id as i64;}
+  }
   slot=(slot+1)&mask;
  }
- return absent,false;
 }
-fn lookup(pool: const Pool&, text: const u8[:]) -> Symbol,bool { return find(pool,text,hashBytes(text)); }
-let zero_buckets: Symbol[64] = [0; 64];
-fn zeroBuckets(slice: Symbol[:]) {
- var off: i64 = 0;
- while off + 64 <= slice.len {
-  slice[off..off+64].move_from(zero_buckets[..]);
-  off += 64;
+fn find(pool:const Pool&,text:const u8[:],hash:u64)->Symbol,bool {
+ let id=probe(pool,text,hash);if id<0 {return absent,false;}return id as Symbol,true;
+}
+fn lookup(pool:const Pool&,text:const u8[:])->Symbol,bool {return find(pool,text,hashBytes(text));}
+fn zeroBuckets(slice:Symbol[:]) {
+ if slice.len==0 {return;}
+ slice[0]=0;var n:i64=1;
+ while n<slice.len {
+  let count=min(n,slice.len-n);
+  slice[n..n+count].move_from(slice[..count]);n+=count;
  }
- if off < slice.len { slice[off..].move_from(zero_buckets[..slice.len-off]); }
 }
 fn reserve_buckets(pool: Pool&,count: i64) -> Error {
  if count<=pool.buckets.len/2 { return squid_error::Error.none; }
@@ -94,7 +126,7 @@ fn reserve_buckets(pool: Pool&,count: i64) -> Error {
   capacity=capacity*2;
  }
  let grown=pool_Buckets.alloc_slice(capacity);
- zeroBuckets(grown);
+ // Fresh reusable spans are already default-initialized.
  let mask = capacity-1;
  for entry,index in pool.entries.items {
   var slot=(entry.hash&(mask as u64)) as i64;
@@ -171,15 +203,31 @@ fn appendUniqueSlice(dest: Pool&, src: const Pool&, start: i64, end: i64) -> Err
 }
 fn intern(pool: Pool&, text: const u8[:]) -> Symbol,squid_error::Error { return intern_hashed(pool,text,hashBytes(text)); }
 reusable[] var intern_bytes: u8[>..]=[];
+// Update the descriptor through its owner. Caller has reserved the span.
+inline fn appendRoom(bytes:Bytes&,text:const u8[:]) {
+ let end=bytes.len+text.len;
+ bytes.storage[bytes.len..end].move_from(text);
+ bytes.items=bytes.storage[..end];bytes.len=end;
+}
+inline fn appendReserved(entries:Entries&,entry:Entry) {
+ let n=entries.len;entries.storage[n]=entry;
+ entries.items=entries.storage[..n+1];entries.len=n+1;
+}
 fn intern_hashed(pool: Pool&,text: const u8[:],hash: u64) -> Symbol,Error {
- assert(valid(pool)); let existing,found=find(pool,text,hash); if found { return existing,squid_error::Error.none; }
+ assert(valid(pool)); let result=probe(pool,text,hash); if result>=0 { return result as Symbol,squid_error::Error.none; }
  if pool.read_only { pool.missing_name=true; return absent,squid_error::Error.symbol_limit; }
  if pool.entries.len>=0xffffffff||text.len>0xffffffff||pool.bytes.len>0xffffffff-text.len { return absent,squid_error::Error.symbol_limit; }
- let entries_error=pool.entries.ensure(pool.entries.len+1); if entries_error!=squid_error::Error.none { return absent,entries_error; }
- let buckets_error=reserve_buckets(pool,pool.entries.len+1); if buckets_error!=squid_error::Error.none { return absent,buckets_error; }
+ let old_len=pool.buckets.len;
+ if pool.bytes.failure!=squid_error::Error.none {return absent,pool.bytes.failure;}
+ if pool.entries.len==pool.entries.storage.len || pool.entries.failure!=squid_error::Error.none {
+  let err=pool.entries.ensure(pool.entries.len+1);if err!=squid_error::Error.none {return absent,err;}
+ }
+ if pool.entries.len>=old_len/2 {
+  let err=reserve_buckets(pool,pool.entries.len+1);if err!=squid_error::Error.none {return absent,err;}
+ }
  let offset=pool.bytes.len as u32;
  if pool.bytes.len+text.len<=pool.bytes.storage.len {
-  pool.bytes.append(text);
+  appendRoom(pool.bytes,text);
  } else if text.len<=256 {
   var stack_buf:u8[256]=[0;256];
   if text.len!=0 { stack_buf[..text.len].move_from(text); }
@@ -191,6 +239,11 @@ fn intern_hashed(pool: Pool&,text: const u8[:],hash: u64) -> Symbol,Error {
   let bytes_error=pool.bytes.ensure(pool.bytes.len+stable.len); if bytes_error!=squid_error::Error.none { intern_bytes.free_slice(stable); return absent,bytes_error; }
   pool.bytes.append(stable); intern_bytes.free_slice(stable);
  }
- pool.entries.push(Entry {offset,text.len as u32,hash});
- let symbol=pool.entries.len as Symbol; var slot=(hash&((pool.buckets.len-1) as u64)) as i64; while pool.buckets.items[slot]!=absent { slot=(slot+1)&(pool.buckets.len-1); } pool.buckets.items[slot]=symbol; return symbol,squid_error::Error.none;
+ appendReserved(pool.entries,Entry {offset,text.len as u32,hash});
+ let symbol=pool.entries.len as Symbol;var slot=~result;
+ if old_len!=pool.buckets.len {
+  let mask=pool.buckets.len-1;slot=(hash&(mask as u64)) as i64;
+  while pool.buckets.items[slot]!=absent {slot=(slot+1)&mask;}
+ }
+ pool.buckets.items[slot]=symbol; return symbol,squid_error::Error.none;
 }

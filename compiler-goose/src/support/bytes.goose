@@ -39,75 +39,135 @@ fn read_u32(reader: Reader&) -> u32, Error {
         (bytes[2] as u32 << 16) | (bytes[3] as u32 << 24), squid_error::Error.none;
 }
 fn read_u64(reader: Reader&) -> u64, Error {
-    let bytes, error = read(reader, 8);
-    if error != squid_error::Error.none { return 0, error; }
-    var value: u64 = 0;
-    for byte, index in bytes { value |= byte as u64 << ((index * 8) as u64); }
-    return value, squid_error::Error.none;
+    if !range(reader, 8) { return 0, squid_error::Error.end_of_stream; }
+    let at = reader.position;
+    reader.position += 8;
+    return get_u64(reader.data, at), squid_error::Error.none;
 }
 fn read_uleb32(reader: Reader&) -> u32, Error {
+    if !range(reader, 1) { return 0, squid_error::Error.end_of_stream; }
     let start = reader.position;
-    var value: u32 = 0;
-    for index in 5 {
-        let byte, error = read_u8(reader);
-        if error != squid_error::Error.none { reader.position = start; return 0, error; }
-        if index == 4 && byte > 15 { reader.position = start; return 0, squid_error::Error.overflow; }
-        value |= (byte & 127) as u32 << ((index * 7) as u32);
-        if byte & 128 == 0 { return value, squid_error::Error.none; }
-    }
-    reader.position = start;
-    return 0, squid_error::Error.overflow;
+    let data = reader.data[start..];
+    let first = data[0];
+    if first < 128 { reader.position++; return first, squid_error::Error.none; }
+    if data.len < 2 { return 0, squid_error::Error.end_of_stream; }
+    let second = data[1];
+    var value = (first & 127) as u32 | ((second & 127) as u32 << 7);
+    if second < 128 { reader.position += 2; return value, squid_error::Error.none; }
+    if data.len <= 2 { return 0, squid_error::Error.end_of_stream; }
+    let b2 = data[2];
+    value |= (b2 & 127) as u32 << 14;
+    if b2 < 128 { reader.position += 3; return value, squid_error::Error.none; }
+    if data.len <= 3 { return 0, squid_error::Error.end_of_stream; }
+    let b3 = data[3];
+    value |= (b3 & 127) as u32 << 21;
+    if b3 < 128 { reader.position += 4; return value, squid_error::Error.none; }
+    if data.len <= 4 { return 0, squid_error::Error.end_of_stream; }
+    let b4 = data[4];
+    if b4 > 15 { return 0, squid_error::Error.overflow; }
+    reader.position += 5;
+    return value | (b4 as u32 << 28), squid_error::Error.none;
 }
 fn read_uleb64(reader: Reader&) -> u64, Error {
+    if !range(reader, 1) { return 0, squid_error::Error.end_of_stream; }
     let start = reader.position;
-    var value: u64 = 0;
-    for index in 10 {
-        let byte, error = read_u8(reader);
-        if error != squid_error::Error.none { reader.position = start; return 0, error; }
-        if index == 9 && byte > 1 { reader.position = start; return 0, squid_error::Error.overflow; }
-        value |= (byte & 127) as u64 << ((index * 7) as u64);
-        if byte & 128 == 0 { return value, squid_error::Error.none; }
-    }
-    reader.position = start;
-    return 0, squid_error::Error.overflow;
+    let data = reader.data[start..];
+    let first = data[0];
+    if first < 128 { reader.position++; return first, squid_error::Error.none; }
+    if data.len < 2 { return 0, squid_error::Error.end_of_stream; }
+    let second = data[1];
+    var value = (first & 127) as u64 | ((second & 127) as u64 << 7);
+    if second < 128 { reader.position += 2; return value, squid_error::Error.none; }
+    if data.len <= 2 { return 0, squid_error::Error.end_of_stream; }
+    let b2 = data[2];
+    value |= (b2 & 127) as u64 << 14;
+    if b2 < 128 { reader.position += 3; return value, squid_error::Error.none; }
+    if data.len <= 3 { return 0, squid_error::Error.end_of_stream; }
+    let b3 = data[3];
+    value |= (b3 & 127) as u64 << 21;
+    if b3 < 128 { reader.position += 4; return value, squid_error::Error.none; }
+    if data.len <= 4 { return 0, squid_error::Error.end_of_stream; }
+    let b4 = data[4];
+    value |= (b4 & 127) as u64 << 28;
+    if b4 < 128 { reader.position += 5; return value, squid_error::Error.none; }
+    if data.len <= 5 { return 0, squid_error::Error.end_of_stream; }
+    let b5 = data[5];
+    value |= (b5 & 127) as u64 << 35;
+    if b5 < 128 { reader.position += 6; return value, squid_error::Error.none; }
+    if data.len <= 6 { return 0, squid_error::Error.end_of_stream; }
+    let b6 = data[6];
+    value |= (b6 & 127) as u64 << 42;
+    if b6 < 128 { reader.position += 7; return value, squid_error::Error.none; }
+    if data.len <= 7 { return 0, squid_error::Error.end_of_stream; }
+    let b7 = data[7];
+    value |= (b7 & 127) as u64 << 49;
+    if b7 < 128 { reader.position += 8; return value, squid_error::Error.none; }
+    if data.len <= 8 { return 0, squid_error::Error.end_of_stream; }
+    let b8 = data[8];
+    value |= (b8 & 127) as u64 << 56;
+    if b8 < 128 { reader.position += 9; return value, squid_error::Error.none; }
+    if data.len <= 9 { return 0, squid_error::Error.end_of_stream; }
+    let b9 = data[9];
+    if b9 > 1 { return 0, squid_error::Error.overflow; }
+    reader.position += 10;
+    return value | (b9 as u64 << 63), squid_error::Error.none;
 }
 fn write_u8(writer: Writer, value: u8) { writer.data.push(value); }
 fn write_u16(writer: Writer, value: u16) {
     writer.data.push(value as! u8); writer.data.push((value >> 8) as! u8);
 }
 fn write_u32(writer: Writer, value: u32) {
-    for shift in 4 { writer.data.push((value >> ((shift * 8) as u32)) as! u8); }
+    let packed = [value as! u8, (value >> 8) as! u8, (value >> 16) as! u8, (value >> 24) as! u8];
+    writer.data.append(packed[..]);
 }
 fn write_u64(writer: Writer, value: u64) {
-    for shift in 8 { writer.data.push((value >> ((shift * 8) as u64)) as! u8); }
+    let packed = [value as! u8, (value >> 8) as! u8, (value >> 16) as! u8, (value >> 24) as! u8, (value >> 32) as! u8, (value >> 40) as! u8, (value >> 48) as! u8, (value >> 56) as! u8];
+    writer.data.append(packed[..]);
 }
-fn write_uleb32(writer: Writer, var value: u32) {
+inline fn write_uleb32(writer: Writer, var value: u32) {
+    if value < 128 { writer.data.push(value as! u8); return; }
+    // A fixed literal claims contiguous output space in one append. Write
+    // directly into it so the caller needs no temporary packing buffer.
+    if value < 16384 {
+        let start = writer.data.len;
+        writer.data.append("\0\0");
+        let digits = writer.data[start..start+2];
+        digits[0] = (value as! u8) | 128;
+        digits[1] = (value >> 7) as! u8;
+        return;
+    }
+    if value >= (1 as u32 << 28) {
+        let start = writer.data.len;
+        writer.data.append("\0\0\0\0\0");
+        let digits = writer.data[start..start+5];
+        digits[0] = (value as! u8) | 128;
+        digits[1] = ((value >> 7) as! u8) | 128;
+        digits[2] = ((value >> 14) as! u8) | 128;
+        digits[3] = ((value >> 21) as! u8) | 128;
+        digits[4] = (value >> 28) as! u8;
+        return;
+    }
     loop {
-        var byte = (value & 127) as u8;
-        value >>= 7;
-        if value != 0 { byte |= 128; }
-        writer.data.push(byte);
-        if value == 0 { return; }
+        let rest = value >> 7;
+        let digit = (value & 127) as u8 | (if rest != 0 { 128 as u8 } else { 0 as u8 });
+        writer.data.push(digit);
+        if rest == 0 { return; }
+        value = rest;
     }
 }
-fn write_uleb64(writer: Writer, var value: u64) {
-    loop {
-        var byte = (value & 127) as u8;
+inline fn write_uleb64(writer: Writer, var value: u64) {
+    while value >= 128 {
+        writer.data.push((value as! u8) | 128);
         value >>= 7;
-        if value != 0 { byte |= 128; }
-        writer.data.push(byte);
-        if value == 0 { return; }
     }
+    writer.data.push(value as! u8);
 }
-fn write_sleb32(writer: Writer, var value: i32) {
-    loop {
-        var byte = ((value as! u32) & 127) as u8;
+inline fn write_sleb32(writer: Writer, var value: i32) {
+    while (value < -64 || value >= 64) {
+        writer.data.push((value as! u8) | 128);
         value >>= 7;
-        let finished = value == 0 && byte & 64 == 0 || value == -1 && byte & 64 != 0;
-        if !finished { byte |= 128; }
-        writer.data.push(byte);
-        if finished { return; }
     }
+    writer.data.push((value as! u8) & 127);
 }
 fn write(writer: Writer, bytes: const u8[:]) { writer.data.append(bytes); }
 fn write_slice(writer: Writer, bytes: const u8[:]) {
@@ -121,17 +181,35 @@ fn read_slice(reader: Reader&, maximum: u32) -> const u8[:], Error {
 }
 
 fn put_u32(bytes: u8[:], at: i64, value: u32) {
-    for shift in 4 { bytes[at + shift] = (value >> ((shift * 8) as u32)) as! u8; }
+    let dest = bytes[at..at+4];
+    dest[0] = value as! u8;
+    dest[1] = (value >> 8) as! u8;
+    dest[2] = (value >> 16) as! u8;
+    dest[3] = (value >> 24) as! u8;
 }
 fn put_u64(bytes: u8[:], at: i64, value: u64) {
-    for shift in 8 { bytes[at + shift] = (value >> ((shift * 8) as u64)) as! u8; }
+    let dest = bytes[at..at+8];
+    dest[0] = value as! u8;
+    dest[1] = (value >> 8) as! u8;
+    dest[2] = (value >> 16) as! u8;
+    dest[3] = (value >> 24) as! u8;
+    dest[4] = (value >> 32) as! u8;
+    dest[5] = (value >> 40) as! u8;
+    dest[6] = (value >> 48) as! u8;
+    dest[7] = (value >> 56) as! u8;
 }
 fn get_u32(bytes: const u8[:], at: i64) -> u32 {
     bytes[at] as u32 | (bytes[at + 1] as u32 << 8) |
         (bytes[at + 2] as u32 << 16) | (bytes[at + 3] as u32 << 24)
 }
 fn get_u64(bytes: const u8[:], at: i64) -> u64 {
-    var value: u64 = 0;
-    for shift in 8 { value |= bytes[at + shift] as u64 << ((shift * 8) as u64); }
-    return value;
+    let word = bytes[at..at+8];
+    return (word[0] as u64 << 0) |
+        (word[1] as u64 << 8) |
+        (word[2] as u64 << 16) |
+        (word[3] as u64 << 24) |
+        (word[4] as u64 << 32) |
+        (word[5] as u64 << 40) |
+        (word[6] as u64 << 48) |
+        (word[7] as u64 << 56);
 }

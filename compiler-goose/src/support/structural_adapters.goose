@@ -1132,6 +1132,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::Worker
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::WorkerM,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::WorkerR)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::WorkerR,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_map::Cell)->bool {return equalFields(left,right);}
+fn squid_direct_map::squidStructuralHash<StructuralSink>(value:squid_direct_map::Cell,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_map::U64Map)->bool {return equalFields(left,right);}
 fn squid_direct_map::squidStructuralHash<StructuralSink>(value:squid_direct_map::U64Map,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_relocations::BodySite)->bool {return equalFields(left,right);}

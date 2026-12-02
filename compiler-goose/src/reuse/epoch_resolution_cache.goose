@@ -7,18 +7,20 @@ import support.native;
 type Error = squid_error::Error;
 struct Entry { generation: u32 = 0, root: u32 = 0, result: u32 = 0 }
 // Fixed descriptors point only into generation-checked global owner metadata.
-struct EntryBuffer { items:Entry[:]=default<Entry[:]>(),len:i64=0 }
+// Raw EntryBuffer.restore can be called without restoring the high-water metadata.
+// Such a table uses its normal physical lookup until the next generation or growth.
+struct EntryBuffer { items:Entry[:]=default<Entry[:]>(),len:i64=0,restored:bool=false }
 reusable[] var entry_runs:Entry[>..]=[];
-fn clear(self_:EntryBuffer&) {if self_.items.len!=0 {entry_runs.free_slice(self_.items);}self_.items=default<Entry[:]>();self_.len=0;}
+fn clear(self_:EntryBuffer&) {if self_.items.len!=0 {entry_runs.free_slice(self_.items);}self_.items=default<Entry[:]>();self_.len=0;self_.restored=false;}
 fn restore(self_:EntryBuffer&,values:const Entry[:]) {
- let replacement=entry_runs.alloc_slice(values.len);for value,index in values {replacement[index]=value;}
- clear(self_);self_.items=replacement;self_.len=values.len;
+ let replacement=entry_runs.alloc_slice(values.len);replacement.move_from(values);
+ clear(self_);self_.items=replacement;self_.len=values.len;self_.restored=values.len!=0;
 }
 fn resize(self_:EntryBuffer&,length:i64) {assert(length>=0&&length<=self_.len);if length==self_.len {return;}restore(self_,self_.items[..length]);}
 fn resize(self_:EntryBuffer&,length:i64,value:Entry) {
  assert(length>=0);if length<=self_.len {resize(self_,length);return;}
- let replacement=entry_runs.alloc_slice(length);for old,index in self_.items {replacement[index]=old;}
- for index in self_.len..length {replacement[index]=value;}clear(self_);self_.items=replacement;self_.len=length;
+ let restored=self_.restored;let replacement=entry_runs.alloc_slice(length);replacement[..self_.len].move_from(self_.items);
+ for index in self_.len..length {replacement[index]=value;}clear(self_);self_.items=replacement;self_.len=length;self_.restored=restored;
 }
 struct State {entries:EntryBuffer=EntryBuffer {..},generation: u32=0, mutation: u32=0, other: u32=0, count: i64=0, high_water: i64=0,live:bool=false,owner:u64=0}
 reusable var states:State[>..]=[];
@@ -35,55 +37,77 @@ fn activate(cache: Cache&, mutation: u32, other: u32) -> bool {
     assert(valid(cache));
     if cache.generation == 4294967295 { return false; }
     if cache.generation != 0 && cache.mutation == mutation && cache.other == other { return true; }
+    cache.entries.restored=false;
     cache.generation++; cache.mutation = mutation; cache.other = other; cache.count = 0;
     return cache.generation != 4294967295;
 }
-fn index(root: u32, mask: i64) -> i64 {
-    var mixed = root;
-    mixed ^= mixed >> 16; mixed *= 2146121005;
-    mixed ^= mixed >> 15; mixed *= 2221713035;
-    mixed ^= mixed >> 16;
-    return (mixed as i64) & mask;
+// The physical home is part of the type-store snapshot layout.
+inline fn index(root:u32,mask:i64)->i64 {
+    var mixed=root;
+    mixed^=mixed>>16; mixed*=2146121005;
+    mixed^=mixed>>15; mixed*=2221713035;
+    mixed^=mixed>>16;
+    return (mixed as i64)&mask;
 }
-fn get(cache: const Cache&, root: u32) -> squid_support::Option<u32> {
-    assert(valid(cache));
-    if cache.entries.len == 0 { return squid_support::none<u32>(); }
-    var slot = index(root, cache.entries.len - 1);
+inline fn search(entries:const Entry[:],gen:u32,root:u32,var at:i64)->squid_support::Option<u32> {
+    let mask=entries.len-1;
     loop {
-        let entry = cache.entries.items[slot];
-        if entry.generation != cache.generation { return squid_support::none<u32>(); }
-        if entry.root == root { return squid_support::some(entry.result); }
-        slot = (slot + 1) & (cache.entries.len - 1);
+        let e .= entries[at];
+        if e.generation!=gen {return squid_support::none<u32>();}
+        if e.root==root {return squid_support::some(e.result);}
+        at=(at+1)&mask;
     }
+}
+inline fn get(cache:const Cache&,root:u32)->squid_support::Option<u32> {
+    assert(cache.lease!=0);
+    let st .= states[cache.lease-1];
+    assert(st.live && st.owner==cache.lease_generation);
+    let entries=st.entries.items;
+    if st.generation==0 || entries.len==0 || (root as i64>=st.high_water && !st.entries.restored) {return squid_support::none<u32>();}
+    return search(entries,st.generation,root,index(root,entries.len-1));
 }
 fn place(entries: Entry[:], entry: Entry) {
     var slot = index(entry.root, entries.len - 1);
     while entries[slot].generation == entry.generation { slot = (slot + 1) & (entries.len - 1); }
     entries[slot] = entry;
 }
+fn reindex(cache:Cache&,capacity:i64) {
+ let replacement=entry_runs.alloc_slice(capacity);
+ let raw=cache.entries.restored;
+ var upper:i64=cache.high_water;
+ for entry in cache.entries.items {
+  if entry.generation==cache.generation {
+   place(replacement,entry);
+   if raw {upper=max(upper,(entry.root as i64)+1);}
+  }
+ }
+ if raw {cache.high_water=upper;}
+ cache.entries.clear();cache.entries.items=replacement;cache.entries.len=capacity;
+}
 fn grow(cache:Cache&)->Error {
- var capacity:i64=8;if cache.entries.len!=0 {if cache.entries.len>0x3fffffffffffffff {return squid_error::Error.out_of_memory;}capacity=cache.entries.len*2;}
- let replacement=entry_runs.alloc_slice(capacity);for &entry in replacement {entry=Entry {..};}
- for entry in cache.entries.items {if entry.generation==cache.generation {place(replacement,entry);}}
- cache.entries.clear();cache.entries.items=replacement;cache.entries.len=capacity;return squid_error::Error.none;
+ let old=cache.entries.len;
+ if old>0x3fffffffffffffff {return squid_error::Error.out_of_memory;}
+ reindex(cache,max(8,old*2));return squid_error::Error.none;
 }
 fn put(cache: Cache&, root: u32, result: u32) -> Error {
-    assert(valid(cache));
-    if cache.generation == 0 || cache.generation == 4294967295 { abort("inactive resolution cache"); }
-    if cache.entries.len == 0 {
+    assert(cache.lease!=0);
+    let st:State& =states[cache.lease-1];
+    assert(st.live && st.owner==cache.lease_generation);
+    if st.generation == 0 || st.generation == 4294967295 { abort("inactive resolution cache"); }
+    if st.entries.len == 0 {
         let error = grow(cache); if error != squid_error::Error.none { return error; }
     }
-    var slot = index(root, cache.entries.len - 1);
-    while cache.entries.items[slot].generation == cache.generation {
-        if cache.entries.items[slot].root == root { cache.entries.items[slot].result = result; return squid_error::Error.none; }
-        slot = (slot + 1) & (cache.entries.len - 1);
+    var slot = index(root, st.entries.len - 1);
+    while st.entries.items[slot].generation == st.generation {
+        if st.entries.items[slot].root == root { st.entries.items[slot].result = result; return squid_error::Error.none; }
+        slot = (slot + 1) & (st.entries.len - 1);
     }
-    if cache.count >= cache.entries.len - cache.entries.len / 4 {
+    if st.count >= st.entries.len - st.entries.len / 4 {
         let error = grow(cache); if error != squid_error::Error.none { return error; }
-        slot = index(root, cache.entries.len - 1);
-        while cache.entries.items[slot].generation == cache.generation { slot = (slot + 1) & (cache.entries.len - 1); }
+        slot = index(root, st.entries.len - 1);
+        while st.entries.items[slot].generation == st.generation { slot = (slot + 1) & (st.entries.len - 1); }
     }
-    cache.entries.items[slot] = Entry { cache.generation, root, result , ..};
-    cache.count++; let high_water:i64=cache.high_water; cache.high_water = max(high_water, root as i64 + 1);
+    st.entries.items[slot] = Entry { st.generation, root, result , ..};
+    st.count++; let high_water:i64=st.high_water; st.high_water = max(high_water, root as i64 + 1);
     return squid_error::Error.none;
 }
