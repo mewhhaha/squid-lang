@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest, readTrapMetadata } from "../../host/guest.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const compiler = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -112,6 +113,57 @@ Deno.test("strict indexing rejects missing, empty, and stale proofs", async () =
     const result = await strictCompile(source);
     assert.equal(result.success, false, source);
     assert.deepEqual(result.diagnostics, [code], source);
+  }
+});
+
+Deno.test("retained builds can opt into runtime bounds checks", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "squid-runtime-index-" });
+  const entry = `${dir}/dynamic.sq`;
+  await Deno.writeTextFile(
+    entry,
+    `io read (i: U32): U32 =>
+  let xs = #[7, 9]
+  return xs[i]
+`,
+  );
+  try {
+    const strict = await createProjectCompiler({
+      executable: compiler,
+      entry,
+      stdRoot,
+    });
+    try {
+      const result = await strict.build();
+      assert.equal(result.success, false);
+      if (!result.success) {
+        assert.equal(result.diagnostics[0].code, "index_proof_required");
+      }
+    } finally {
+      await strict.dispose();
+    }
+    const runtime = await createProjectCompiler({
+      executable: compiler,
+      entry,
+      stdRoot,
+      runtimeIndexChecks: true,
+    });
+    try {
+      assert.notEqual(runtime.compilerIdentity, strict.compilerIdentity);
+      const result = await runtime.build();
+      assert.equal(result.success, true);
+      if (!result.success) return;
+      const guest = await instantiateGuest(result.bytes);
+      try {
+        assert.equal(guest.call("read", 1), 9);
+        assert.throws(() => guest.call("read", 2));
+      } finally {
+        guest.dispose();
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });
 

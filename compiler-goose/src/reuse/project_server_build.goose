@@ -1,6 +1,7 @@
 // Encode and bound the complete response before the revision commits.
 namespace squid_reuse_project_server;
 import .project_server;
+import config_state;
 import direct.writer;
 import direct.proven;
 import driver.index_proofs;
@@ -80,7 +81,8 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             // purity, and NonStagedReceipt are identical without re-running.
             var inputs:i64=-1;
             let all_cached = reused && payload.value.cachedCount()==payload.value.units.len;
-            if !all_cached {
+            // Runtime mode leaves bounds checking to the ordinary Wasm emitter.
+            if !all_cached && !squid_config_state::runtime_index_checks {
                 let incremental_splice = reused && payload.value.spliced_unit != 0;
                 if !incremental_splice {
                     squid_direct_proven::reset();

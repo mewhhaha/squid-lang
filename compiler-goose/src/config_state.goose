@@ -9,6 +9,7 @@ import support.goosehash;
 import support.bytes;
 type Error=squid_error::Error;
 var configured_identity:u8[32]=squid_source_identity::digest;
+var runtime_index_checks=false;
 fn inferenceBudget()->u64 {return squid_inference_limits::configured();}
 fn refreshIdentity() {
  let limit=squid_inference_limits::configured();
@@ -21,7 +22,7 @@ fn refreshIdentity() {
  let hb=squid_direct_writer::heapBudget();
  let tb=squid_direct_writer::transportBudget();
  let default_budgets=sb==squid_direct_writer::default_stack_bytes && hb==squid_direct_writer::default_heap_bytes && tb==squid_direct_writer::default_transport_bytes;
- if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && default_budgets {
+ if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && !runtime_index_checks && default_budgets {
   configured_identity=squid_source_identity::digest;
   return;
  }
@@ -42,6 +43,7 @@ fn refreshIdentity() {
   hash.update(flags);
  }
  if test_mode {hash.update("test-mode");}
+ if runtime_index_checks {hash.update("runtime-index-checks");}
  if single_shot {hash.update("single-shot");}
  if !default_budgets {
   hash.update("memory-budgets");
@@ -52,6 +54,10 @@ fn refreshIdentity() {
   hash.update(bbuf);
  }
  configured_identity=hash.final();
+}
+fn configureRuntimeIndexChecks(enabled:bool) {
+ runtime_index_checks=enabled;
+ refreshIdentity();
 }
 fn configureInferenceBudget(limit:u64)->Error {
  let error=squid_inference_limits::configure(limit);if error!=squid_error::Error.none {return error;}

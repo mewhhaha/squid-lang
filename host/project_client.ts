@@ -141,6 +141,8 @@ export interface ProjectCompilerOptions {
   frontendWorkers?: number;
   /** Process-local inference limit, included in compiler identity. */
   inferenceBudget?: number;
+  /** Keep runtime bounds checks for indexed accesses without a static proof. */
+  runtimeIndexChecks?: boolean;
   /** Opt-in Wasm 3.0 relaxed FMA (f32x4.relaxed_madd / relaxed_nmadd). */
   relaxedSimd?: boolean;
   /** Opt-in Wasm 3.0 tail calls (return_call) for non-self tail calls. */
@@ -584,8 +586,10 @@ class ProjectProcess implements ProjectCompiler {
     stackMb?: number,
     heapMb?: number,
     transportMb?: number,
+    runtimeIndexChecks?: boolean,
   ) {
     const args = ["serve-project"];
+    if (runtimeIndexChecks) args.push("--runtime-index-checks");
     if (frontendWorkers !== undefined) {
       args.push("--frontend-workers", String(frontendWorkers));
     }
@@ -1491,6 +1495,7 @@ export async function createProjectCompiler(
     "semanticWorkers",
     "frontendWorkers",
     "inferenceBudget",
+    "runtimeIndexChecks",
     "relaxedSimd",
     "tailCalls",
     "wasm3",
@@ -1503,6 +1508,12 @@ export async function createProjectCompiler(
     "assets",
     "nativeAssets",
   ], "compiler");
+  if (
+    options.runtimeIndexChecks !== undefined &&
+    typeof options.runtimeIndexChecks !== "boolean"
+  ) {
+    throw new TypeError("runtimeIndexChecks must be a boolean");
+  }
   const executable = path(options.executable, "executable"),
     entry = path(options.entry, "entry");
   const assets = captureAssetImports(options.assets);
@@ -1651,6 +1662,7 @@ export async function createProjectCompiler(
     options.stackMb,
     options.heapMb,
     options.transportMb,
+    options.runtimeIndexChecks,
   );
   await process.initialize(open, timeout, identity);
   if (assets !== undefined) {

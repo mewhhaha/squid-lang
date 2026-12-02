@@ -44,6 +44,7 @@ export async function gdevProject(
       })),
     },
     inferenceBudget: settings.inferenceBudget,
+    runtimeIndexChecks: settings.runtimeIndexChecks,
     storage: settings.storage,
   };
 }
