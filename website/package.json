@@ -1,0 +1,38 @@
+{
+  "name": "squid-website",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "check": "oxfmt --check && oxlint --deny-warnings && tsc --noEmit && vite build",
+    "check:samples": "node scripts/check-samples.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/recursive": "^5.3.0",
+    "@tanstack/highlight": "^1.2.12",
+    "@tanstack/react-router": "^1.170.46",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tanstack/router-plugin": "^1.170.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  },
+  "packageManager": "pnpm@12.25.1"
+}

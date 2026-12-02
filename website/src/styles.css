@@ -1,0 +1,753 @@
+@layer reset, base, layout, parts;
+
+:root {
+  /* Sea is the page. Ink and paper are the squid, and so everything drawn on the page. */
+  --sea: #2ada9e;
+  --sea-deep: #087a56;
+  --ink: #040304;
+  --paper: #fdf9f4;
+  --bang: #fd4510;
+  --bang-deep: #c4370c;
+  --fog: #d4cfc8;
+  --smoke: #6e6a63;
+
+  /* One variable family does display, text and code. These are its axes. */
+  --font: "Recursive Variable", ui-rounded, "Segoe UI", system-ui, sans-serif;
+  --mono: 0;
+  --casl: 0;
+  --crsv: 0.5;
+  --slnt: 0;
+
+  --gutter: clamp(1.25rem, 5vw, 4.5rem);
+  /* Sections stop growing at 84rem and centre themselves; the hero stays full width. */
+  --edge: max(var(--gutter), (100vw - 84rem) / 2);
+  --focus: var(--ink);
+}
+
+@layer reset {
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
+  }
+
+  body,
+  h1,
+  h2,
+  p,
+  dl,
+  dd,
+  figure,
+  pre {
+    margin: 0;
+  }
+
+  svg {
+    display: block;
+  }
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    font-variation-settings:
+      "MONO" var(--mono),
+      "CASL" var(--casl),
+      "CRSV" var(--crsv),
+      "slnt" var(--slnt);
+  }
+
+  html {
+    background: var(--sea);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size-adjust: from-font;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scroll-padding-top: 2rem;
+  }
+
+  body {
+    font-size: clamp(1.0625rem, 0.98rem + 0.35vw, 1.25rem);
+    font-weight: 440;
+    line-height: 1.5;
+    overflow-x: clip;
+  }
+
+  h1,
+  h2 {
+    --casl: 1;
+    font-weight: 950;
+    letter-spacing: -0.02em;
+    line-height: 0.92;
+    text-wrap: balance;
+  }
+
+  h2 {
+    font-size: clamp(2.6rem, 1.5rem + 4.6vw, 5.5rem);
+    margin-bottom: 0.4em;
+  }
+
+  p {
+    max-width: 34rem;
+    text-wrap: pretty;
+  }
+
+  p + p {
+    margin-top: 1em;
+  }
+
+  a {
+    color: inherit;
+    text-decoration-thickness: 0.09em;
+    text-underline-offset: 0.2em;
+  }
+
+  a:hover {
+    text-decoration-thickness: 0.16em;
+  }
+
+  code {
+    --mono: 1;
+    font-family: var(--font);
+    font-weight: 600;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: var(--ink);
+    color: var(--sea);
+  }
+}
+
+@layer layout {
+  /* A full-width stripe of the page. */
+  .band {
+    padding: clamp(3.5rem, 9vw, 8rem) var(--edge);
+  }
+
+  .ink {
+    --focus: var(--paper);
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .ink ::selection {
+    background: var(--sea);
+    color: var(--ink);
+  }
+
+  .ink p {
+    color: var(--fog);
+  }
+
+  .edge {
+    width: 100%;
+    height: clamp(3.25rem, 8vw, 7.5rem);
+    fill: var(--ink);
+    /* Tuck under the neighbouring ink so no seam of sea shows between them. */
+    margin-block: -1px;
+  }
+
+  /* Text beside its evidence. */
+  .feature,
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(1.75rem, 5vw, 5rem);
+    align-items: center;
+  }
+
+  .feature + .feature {
+    margin-top: clamp(4.5rem, 11vw, 10rem);
+  }
+
+  /* Every other feature leads with its evidence, which keeps the wider column. */
+  .feature:nth-of-type(even) {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  }
+
+  .feature:nth-of-type(even) > .feature-text {
+    order: 1;
+  }
+
+  .split {
+    align-items: start;
+  }
+
+  .split + .split {
+    padding-top: 0;
+  }
+
+  @media (width < 54rem) {
+    .feature,
+    .feature:nth-of-type(even),
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .feature:nth-of-type(even) > .feature-text {
+      order: 0;
+    }
+  }
+}
+
+@layer parts {
+  .skip {
+    position: absolute;
+    inset: 0.5rem auto auto 0.5rem;
+    z-index: 10;
+    padding: 0.5rem 1rem;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 800;
+    translate: 0 -200%;
+  }
+
+  .skip:focus-visible {
+    translate: 0;
+  }
+
+  /* Header */
+
+  .site-header {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.1rem var(--gutter);
+  }
+
+  .brand {
+    --casl: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 1.5rem;
+    font-weight: 950;
+    letter-spacing: -0.03em;
+    text-decoration: none;
+  }
+
+  .brand svg {
+    width: 2.6rem;
+    height: 2.6rem;
+  }
+
+  .site-nav {
+    display: flex;
+    align-items: center;
+    gap: clamp(1rem, 3vw, 2.25rem);
+    font-weight: 700;
+  }
+
+  .site-nav a:not(.button) {
+    text-decoration: none;
+  }
+
+  .site-nav a:not(.button):hover {
+    text-decoration: underline;
+  }
+
+  @media (width < 34rem) {
+    .nav-wide {
+      display: none;
+    }
+  }
+
+  @media (width < 26rem) {
+    .brand span {
+      display: none;
+    }
+  }
+
+  /* Buttons */
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 3.4rem;
+    padding: 0.6rem 1.6rem;
+    border: 3px solid var(--ink);
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 800;
+    text-align: center;
+    text-decoration: none;
+    transition:
+      background-color 0.14s,
+      color 0.14s;
+  }
+
+  .button:hover {
+    background: var(--bang);
+    color: var(--ink);
+  }
+
+  .button:active {
+    translate: 0 2px;
+  }
+
+  .button-quiet {
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .button-quiet:hover {
+    background: var(--paper);
+  }
+
+  .button-small {
+    min-height: 2.6rem;
+    padding: 0.3rem 1.1rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1.75rem;
+  }
+
+  /* Hero */
+
+  .hero {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    min-height: clamp(40rem, 100svh - 4.8rem, 60rem);
+    padding: 0 var(--gutter) clamp(2rem, 5vw, 3.5rem);
+  }
+
+  .wordmark {
+    --slnt: -6;
+    font-size: clamp(6.5rem, 27vw, 32rem);
+    font-weight: 1000;
+    letter-spacing: -0.055em;
+    line-height: 0.8;
+    /* Pull the S out to the gutter's edge: its side bearing is large at this size. */
+    margin-left: -0.045em;
+    padding-top: 0.04em;
+    user-select: none;
+  }
+
+  .stage {
+    position: absolute;
+    inset: -4.8rem 0 0;
+    z-index: 1;
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 44rem;
+  }
+
+  .stage canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: pan-y;
+    opacity: 0;
+    transition: opacity 0.5s;
+    outline-offset: -8px;
+  }
+
+  .stage canvas:active {
+    cursor: grabbing;
+  }
+
+  /* Where the squid floats. The scene measures this box and fits the squid to it. */
+  .stage-berth {
+    position: absolute;
+    inset: 6% 4% 7% auto;
+    width: 42%;
+    pointer-events: none;
+  }
+
+  .stage-berth svg {
+    width: 100%;
+    height: 100%;
+    transition: opacity 0.5s;
+  }
+
+  .stage[data-status="ready"] canvas {
+    opacity: 1;
+  }
+
+  .stage[data-status="ready"] .stage-berth svg {
+    opacity: 0;
+  }
+
+  .hero-copy {
+    position: relative;
+    z-index: 2;
+    grid-row: 3;
+    max-width: 31rem;
+  }
+
+  .lede {
+    font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.7rem);
+    font-weight: 560;
+    line-height: 1.32;
+  }
+
+  .hero-hint {
+    --casl: 1;
+    --slnt: -10;
+    margin-top: 1.1rem;
+    font-weight: 700;
+  }
+
+  .stage[data-status="failed"] ~ .hero-copy .hero-hint {
+    display: none;
+  }
+
+  @media (width < 54rem) {
+    .hero {
+      min-height: 0;
+    }
+
+    /* The squid hangs from the middle of the wordmark, in a gap left above the copy. */
+    .stage-berth {
+      inset: calc(4.8rem + 13vw) 0 auto;
+      width: auto;
+      height: min(98vw, 31rem);
+    }
+
+    .hero-copy {
+      margin-top: min(90vw, 29rem);
+    }
+  }
+
+  /* Features, on ink */
+
+  .small {
+    font-size: 0.875em;
+  }
+
+  /* A figure or a symbol, large, with what it means beside it. */
+  .ledger {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: clamp(1.25rem, 3vw, 2.25rem) clamp(1rem, 2.5vw, 2rem);
+  }
+
+  .ledger > div {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+  }
+
+  .ledger dt {
+    --casl: 1;
+    color: var(--sea);
+    font-size: clamp(2.6rem, 1.6rem + 4.2vw, 5.25rem);
+    font-weight: 950;
+    letter-spacing: -0.04em;
+    line-height: 0.9;
+    white-space: nowrap;
+  }
+
+  .ledger dd {
+    max-width: 21rem;
+    color: var(--fog);
+  }
+
+  .ledger-code dt {
+    --casl: 0;
+    --mono: 1;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+
+  .terms {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.5rem 1.25rem;
+    margin-top: 1.25rem;
+  }
+
+  .terms > div {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+  }
+
+  .terms dt {
+    --mono: 1;
+    color: var(--sea);
+    font-weight: 700;
+  }
+
+  .terms dd {
+    color: var(--fog);
+  }
+
+  /* Code, on a sheet of paper */
+
+  .sheet {
+    position: relative;
+    border-radius: 1.4rem;
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0.6rem 0.6rem 0 var(--ink);
+  }
+
+  .ink .sheet {
+    box-shadow: 0.6rem 0.6rem 0 var(--sea);
+  }
+
+  .sheet-scroll {
+    overflow-x: auto;
+    border-radius: inherit;
+    outline-offset: -3px;
+    --focus: var(--ink);
+  }
+
+  .sheet pre {
+    --mono: 1;
+    width: max-content;
+    min-width: 100%;
+    padding: clamp(1.25rem, 2.6vw, 2rem);
+    padding-right: 4rem;
+    font-family: var(--font);
+    font-size: clamp(0.8125rem, 0.72rem + 0.42vw, 1.0625rem);
+    font-weight: 480;
+    line-height: 1.62;
+    tab-size: 2;
+  }
+
+  .sheet code {
+    font-weight: inherit;
+  }
+
+  .th-keyword,
+  .th-meta {
+    color: var(--sea-deep);
+    font-weight: 700;
+  }
+
+  .th-type {
+    font-weight: 700;
+  }
+
+  .th-function,
+  .th-command {
+    font-weight: 850;
+  }
+
+  .th-tag {
+    color: var(--bang-deep);
+    font-weight: 700;
+  }
+
+  /* The in-place update is the point of the language, so it gets the loud colour. */
+  .th-operator,
+  .th-variable {
+    color: var(--bang-deep);
+    font-weight: 850;
+  }
+
+  .th-string {
+    color: var(--sea-deep);
+  }
+
+  /* Comments in the family's brush-lettered italic, like a note in the margin. */
+  .th-comment {
+    --casl: 1;
+    --crsv: 1;
+    --slnt: -12;
+    color: var(--smoke);
+  }
+
+  .copy {
+    --focus: var(--ink);
+    position: absolute;
+    top: 0.7rem;
+    right: 0.7rem;
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .copy-button {
+    display: grid;
+    place-items: center;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    padding: 0;
+    border: 2px solid var(--ink);
+    border-radius: 0.8rem;
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  .copy-button:hover {
+    background: var(--sea);
+  }
+
+  .copy-button svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .copy-done,
+  .copy-button[data-copied] .copy-icon {
+    opacity: 0;
+  }
+
+  .copy-button[data-copied] .copy-done {
+    opacity: 1;
+  }
+
+  .copy-button[data-copied] {
+    background: var(--sea);
+  }
+
+  .copy-button[data-failed] {
+    background: var(--bang);
+  }
+
+  .copy-tip {
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--paper);
+    font-size: 0.8125rem;
+    font-weight: 700;
+    opacity: 0;
+    transition: opacity 0.15s;
+    pointer-events: none;
+  }
+
+  .copy-tip:not(:empty) {
+    opacity: 1;
+  }
+
+  /* Only tuck the button away where a pointer can bring it back. */
+  @media (hover: hover) {
+    .copy-button {
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+
+    .sheet:hover .copy-button,
+    .sheet:focus-within .copy-button,
+    .copy-button:focus-visible,
+    .copy-button[data-copied],
+    .copy-button[data-failed] {
+      opacity: 1;
+    }
+  }
+
+  /* Specs */
+
+  .specs > div {
+    display: grid;
+    grid-template-columns: minmax(7rem, 3fr) minmax(0, 8fr);
+    gap: 1rem;
+    padding-block: 0.85rem;
+    border-top: 3px solid var(--ink);
+  }
+
+  .specs > div:last-child {
+    border-bottom: 3px solid var(--ink);
+  }
+
+  .specs dt {
+    font-weight: 850;
+  }
+
+  /* Tour */
+
+  .intro {
+    padding-top: clamp(2rem, 6vw, 5rem);
+    padding-bottom: clamp(2rem, 5vw, 4rem);
+  }
+
+  .intro h1 {
+    --slnt: -6;
+    font-size: clamp(4rem, 2rem + 11vw, 12rem);
+    font-weight: 1000;
+    letter-spacing: -0.05em;
+    line-height: 0.85;
+  }
+
+  .intro .lede {
+    margin-top: 1.25rem;
+  }
+
+  .outro {
+    padding-top: clamp(2rem, 5vw, 4rem);
+  }
+
+  /* Not found */
+
+  .lost {
+    display: grid;
+    justify-items: start;
+    gap: 1.25rem;
+    padding: clamp(3rem, 10vw, 8rem) var(--gutter);
+  }
+
+  .lost h1 {
+    font-size: clamp(3rem, 1.5rem + 7vw, 7.5rem);
+  }
+
+  /* Footer */
+
+  .site-footer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1.5rem clamp(1.5rem, 4vw, 3rem);
+    padding: clamp(2rem, 5vw, 3.5rem) var(--edge) clamp(2.5rem, 6vw, 4rem);
+  }
+
+  .site-footer svg {
+    width: 5.5rem;
+    height: 5.5rem;
+  }
+
+  .site-footer nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    font-weight: 700;
+  }
+
+  @media (width < 54rem) {
+    .site-footer {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .button,
+    .stage canvas,
+    .stage-berth svg,
+    .copy-button,
+    .copy-tip {
+      transition: none;
+    }
+  }
+}

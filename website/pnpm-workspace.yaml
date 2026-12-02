@@ -1,0 +1,7 @@
+permissions:
+  "@tanstack/highlight":
+    skills: false
+  "@tanstack/react-router":
+    skills: false
+  "@tanstack/router-plugin":
+    skills: false
