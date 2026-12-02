@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and native SIMD Rust on the thumbnail batch. These comparisons cover CPU time, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Pack follow-up](#decoding-deltas-into-an-owned-guest-buffer)
+The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and full-frame plus 32- and 256-row streaming native SIMD Rust on CPU and wall time for the thumbnail batch (trailing 32-row Rust by 0.02–0.19% peak RSS while leading 256-row and full-frame Rust on RSS). The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#fused-simd-filters-and-matched-streaming-controls) · [Pack follow-up](#decoding-deltas-into-an-owned-guest-buffer)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#owning-the-csv-group-table), [replay](#stable-rows-and-reusable-checkpoints), [thumbnail](#simd-filtering-and-streamed-png-rows), and [pack](#sharing-a-guest-for-pack-headers-and-deltas) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#owning-the-csv-group-table), [replay](#stable-rows-and-reusable-checkpoints), [thumbnail](#fused-simd-filters-and-matched-streaming-controls), and [pack](#sharing-a-guest-for-pack-headers-and-deltas) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -616,6 +616,32 @@ The host now reads compatible RGB and RGBA PNGs with the same row decoder in bot
 | Native SIMD Rust with row decoder | 31.36 ms | 256.98 ms | 255.97 ms | 90.95 MiB |
 
 These are medians from 13 rotating pairs on logical CPU 5. Squid led by **2.8%** on paired wall time and **2.7%** on CPU. On CPU 7 under higher host load, 21 pairs put the leads at **1.5%** and **2.7%**. The full 11-run suite confirmed the same ranking and all original outputs. An additional 33 inputs covered vector and batch edges, RGB and RGBA, grayscale, palette, JPEG, interlacing and animation. All 99 output PNGs matched the previous implementations, and truncated input was rejected. [Paired samples, probes and exact build identities](thumbnail-streaming.json)
+
+### Fused SIMD filters and matched streaming controls
+
+The thumbnail guest now splits `2×` from a fused `4×`/`8×` worker (`thumbnail.sq`). Each vertical loop uses Squid's affine `for ever:` SIMD window form so the current compiler proves all load and store ranges before the loop, leaving zero fast-loop bounds checks across `2×`, both `4×`/`8×` strip passes, and the odd trailing 4-row strip. Over each 8-row strip, pass 1 retains exact unrounded 4-row `I16x8` vertical sums in two local scratch buffers while emitting the first `4×` row; pass 2 emits the second `4×` row and combines both unbiased 4-row sums for `8×`, preserving independent right/bottom crops and exact two-stage vertical-first rounding. The `4×` and `8×` horizontal passes now load two 16-byte vectors per group (`from` and `from + 12`) with hoisted load bounds and reduce channels with `u8_swizzle`.
+
+On the host (`src/thumbnails.rs`), the runner adds explicit `rust-32` and `rust-256` row-batched `fast_image_resize` controls using `resize_typed::<U8x3>` (avoiding multi-pixel-type dispatch bloat; runner binary is 1.94 MB). For eligible streamed PNGs, Squid scopes its stateless guest instance to the resize stage and releases it before PNG compression, while both streaming Rust arms call `resizer.reset_internal_buffers()` before encoding. All three streaming arms encode in `8×`, `4×`, `2×` order so smaller output buffers are dropped before the largest `2×` encode. Non-PNG, interlaced, and animated inputs retain the full-frame fallback path. `PngRows::finish` now calls `png::Reader::finish` to reject truncated PNG trailers, and `encode` explicitly flushes its `BufWriter`.
+
+| Implementation | Resize and transport | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Previous Squid (published AOT) | 24.95 ms | 251.97 ms | 250.24 ms | 27.73 MiB |
+| Squid fused SIMD (published AOT) | 16.87 ms | 243.40 ms | 241.36 ms | 22.69 MiB |
+| Squid fused SIMD (`a1c2b56` AOT) | **16.48 ms** | **241.74 ms** | **240.10 ms** | 22.70 MiB |
+| Native SIMD Rust, full-frame (`rust`) | 29.98 ms | 261.17 ms | 259.08 ms | 90.90 MiB |
+| Native SIMD Rust, 32-row stream (`rust-32`) | 55.31 ms | 281.47 ms | 279.85 ms | **22.66 MiB** |
+| Native SIMD Rust, 256-row stream (`rust-256`) | 28.98 ms | 256.32 ms | 254.53 ms | 24.88 MiB |
+
+The table shows medians from 15 rotating rounds plus one warmup on logical CPU 7 (a clean staged build from `b259ea8f` plus the four thumbnail files). Across both pinned cores (CPU 5 under heavier contention and CPU 7), final Squid (`a1c2b56` AOT) changed paired metrics by:
+
+- vs previous Squid: **−3.6% to −5.2% wall**, **−3.4% to −4.1% CPU**, **−31.1% to −33.0% resize**, **−4.0% to −5.0% encode**, and **−18.0% to −18.3% peak RSS**.
+- vs full-frame `rust`: **−5.6% to −6.3% wall**, **−6.2% to −6.4% CPU**, **−41.6% to −44.0% resize**, and **−74.9% to −75.0% peak RSS**.
+- vs `rust-256`: **−1.8% to −5.4% wall**, **−2.1% to −5.4% CPU**, **−38.9% to −43.2% resize**, and **−8.7% to −8.8% peak RSS**.
+- vs `rust-32`: **−10.4% to −14.0% wall**, **−13.5% to −13.9% CPU**, **−66.5% to −70.1% resize**, and **+0.02% to +0.19% peak RSS** (16–40 KiB apart).
+
+With the scoped guest, the published `0.8.2` AOT and `a1c2b56` AOT stayed within **−0.15% to +0.12%** paired peak RSS, with published AOT using **0.30–0.61% more paired CPU**. On the previous thumbnail Wasm, a diagnostic build retaining loop-depth tiering and restoring linear live-range scoring for integer registers recovered about 2 ms of resize time; the fused kernel showed no consistent benefit from that change.
+
+A separate three-round full-suite check on CPU 7 verified all six case-study outputs and all 20 boundary witnesses, including `49×67` (`partial-batch`) and `61×295` (`fused-batch`) across all four thumbnail arms. All nine scored PNGs, all 33 historical edge/format inputs (99 PNGs), and a 210-image width×height grid (630 PNGs) matched byte for byte across both AOT builds and all three Rust arms. One-byte and four-byte trailer cuts and a 24-byte IDAT cut all exited 1 with zero output PNGs on every arm, and `/dev/full` failed with `ENOSPC`. [Paired samples, artifact digests, and verification](thumbnail-fused-simd-results.json)
 
 ## Git pack indexing
 
@@ -1707,7 +1733,7 @@ to `compiler-goose/build/squidc-goose`. Use the AOT backend from the
 [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with
 Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0),
 Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. For the recorded
-replay, also build `tools/wtime-aot` from Wtime
+replay and fused thumbnail runs, also build `tools/wtime-aot` from Wtime
 [`a1c2b56`](https://github.com/mewhhaha/wtime/commit/a1c2b5634d71c92b2de6fe11bbaa33a4e8cac360).
 Replay targets `x86-64-v3`. The replay runner and timer need the static
 C library development archives for `-static-pie`. The recorded build
@@ -1720,6 +1746,7 @@ hashes before accepting times.
 python3 benchmarks/case-studies/run.py \
   --toolchain /path/to/squid-0.8.2-linux-x64 \
   --replay-aot /path/to/wtime-aot --replay-base-pages \
+  --thumbnail-aot /path/to/wtime-aot \
   --qsv /path/to/qsv --gix /path/to/gix \
   --work /var/tmp/squid-case-studies --output /var/tmp/case-study-results.json
 ```

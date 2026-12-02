@@ -32,7 +32,9 @@ fn seeds(guest: &mut Guest, output: &Path, inputs: &[&Path]) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [study, engine, module, output, inputs @ ..] = args.as_slice() else {
-        bail!("usage: squid-case-studies STUDY squid|rust MODULE|- OUTPUT INPUT...");
+        bail!(
+            "usage: squid-case-studies STUDY squid|rust|rust-32|rust-256 MODULE|- OUTPUT INPUT..."
+        );
     };
     let module = Path::new(module);
     let output = Path::new(output);
@@ -45,6 +47,16 @@ fn main() -> Result<()> {
             libc::prctl(libc::PR_SET_THP_DISABLE, 1usize, 0usize, 0usize, 0usize);
         }
     }
+    if study == "thumbnail" {
+        let engine = match engine.to_str() {
+            Some("squid") => thumbnails::Engine::Squid(module),
+            Some("rust") => thumbnails::Engine::RustFull,
+            Some("rust-32") => thumbnails::Engine::RustRows(32),
+            Some("rust-256") => thumbnails::Engine::RustRows(256),
+            _ => bail!("expected squid, rust, rust-32, or rust-256"),
+        };
+        return thumbnails::run(engine, output, &inputs);
+    }
     let mut guest = match engine.to_str() {
         #[cfg(linked_pack)]
         Some("squid") if study == "pack" && module == Path::new("-") => Some(Guest::linked_pack()?),
@@ -53,7 +65,6 @@ fn main() -> Result<()> {
         _ => bail!("expected squid or rust"),
     };
     match study.to_str() {
-        Some("thumbnail") => thumbnails::run(guest.as_mut(), output, &inputs),
         Some("pack") => pack::run(guest.as_mut(), output, &inputs),
         Some("gdev-seeds") => seeds(
             guest.as_mut().expect("seed extraction uses the Gdev guest"),

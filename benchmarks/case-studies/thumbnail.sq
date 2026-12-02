@@ -1,97 +1,74 @@
 import * as simd from "std/simd"
 
-// Select RGB triplets at byte offsets 0, 6, 12 for pairs and 0, 12 for quads.
-// A selector of 16 zeros unused lanes. The last reduction only needs the
-// first three lanes, which are already in order.
+// Select RGB triplets at byte offsets 0, 6, 12 for 2× pairs.
+// A selector of 16 zeros unused lanes.
 const pair_pixels: simd.U8x16 = (0x0d0c080706020100u64, 0x101010101010100eu64)
-const quad_pixels: simd.U8x16 = (0x10100e0d0c020100u64, 0x1010101010101010u64)
+// Place pixels 0..1 in bytes 0..5 and pixels 2..3 in bytes 8..13 so
+// low/high widening pairs columns (0,2) and (1,3) directly.
+const pair_quad_01_23: simd.U8x16 = (0x1010050403020100u64, 0x10100b0a09080706u64)
+// Shift I16x8 lanes right by three 16-bit channels (six bytes) to sum pairs.
+const shift6_bytes: simd.U8x16 = (0x0d0c0b0a09080706u64, 0x1010101010100f0eu64)
+// Pack two narrowed RGB triplets from byte offsets 0..2 and 8..10.
+const pack_two_rgb: simd.U8x16 = (0x10100a0908020100u64, 0x1010101010101010u64)
 
 func read_word (input: #[U8]) -> (at: U32): U32 =>
   if at >= input.length or 4 > input.length - at:
     return panic "short header"
   return input[at].to_u32 | (input[at + 1].to_u32 << 8) | (input[at + 2].to_u32 << 16) | (input[at + 3].to_u32 << 24)
 
-// Crop incomplete edge cells. Resize in the reference's RGB8 pass order.
-func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32) -> (shift: U32) -> (offset: U32) -> (result: own #[U8]) =>
-  let across = width >> shift
-  let down = height >> shift
-  let blocks = (across * factor * 3) / 16
-  let crop = across * factor * 3
+// Crop incomplete edge cells. Resize in the reference's RGB8 vertical-first pass order.
+func resize_2x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset: U32) -> (result: own #[U8]): #[U8] =>
+  let across = width >> 1
+  let down = height >> 1
+  let crop = across * 2 * 3
   let stride = width * 3
-  let half = factor / 2
-  let rounding = simd.i16_splat half
   let zero: U8 = 0
   let vertical: #[U8] = @array.fill crop zero
-  if crop > vertical.length:
-    return panic "vertical buffer length"
   for y in 0 .. down:
-    let start = 8 + y * factor * stride
-    for block in 0 .. blocks:
-      let pos = block * 16
-      // A rounded mean of two rows fits in one unsigned byte average.
-      if factor == 2:
-        let a = simd.load_u8x16 (start + pos) input
-        let b = simd.load_u8x16 (start + stride + pos) input
-        vertical := simd.store_u8x16 pos (simd.u8_avgr a b) self
-      else:
-        let low = rounding
-        let high = rounding
-        for row in 0 .. factor:
-          let lanes = simd.load_u8x16 (start + row * stride + pos) input
-          low := simd.i16_add self (simd.i16_extend_low_u lanes)
-          high := simd.i16_add self (simd.i16_extend_high_u lanes)
-        let lanes = simd.u8_narrow (simd.i16_shr_u shift low) (simd.i16_shr_u shift high)
-        vertical := simd.store_u8x16 pos lanes self
+    let start = 8 + y * 2 * stride
+    let r0 = start
+    let r1 = r0 + stride
+    let pos: U32 = 0
+    for ever:
+      if pos + 16 > crop:
+        break
+      let a = simd.load_u8x16 (r0 + pos) input
+      let b = simd.load_u8x16 (r1 + pos) input
+      let lanes = simd.u8_avgr a b
+      vertical := simd.store_u8x16 pos lanes self
+      pos := self + 16
     if crop > vertical.length:
       return panic "vertical buffer length"
-    for pos in blocks * 16 .. crop:
-      let sum = half
-      for row in 0 .. factor:
-        sum := self + (input.at (start + row * stride + pos)).to_u32
-      vertical[pos] := (sum >> shift).to_u8
+    for byte in pos .. crop:
+      let sum: U32 = 1
+      for row in 0 .. 2:
+        sum := self + (input.at (start + row * stride + byte)).to_u32
+      vertical[byte] := (sum >> 1).to_u8
     let row_start = offset + y * across * 3
     let grouped: U32 = 0
-    // Keep room for a full SIMD store. Inactive lanes are overwritten by
-    // the next group or the scalar tail before any result is consumed.
+    // Keep room for a full 16-byte SIMD store within the destination row.
+    // Inactive tail lanes are overwritten by the next group or scalar tail.
     if across >= 6:
-      if factor == 2:
-        let groups = (across - 6) / 3 + 1
-        for group in 0 .. groups:
-          let from = group * 18
-          let a = simd.load_u8x16 from vertical
-          let b = simd.load_u8x16 (from + 3) vertical
-          let reduced = simd.u8_swizzle (simd.u8_avgr a b) pair_pixels
-          result := simd.store_u8x16 (row_start + group * 9) reduced self
-        grouped := groups * 3
-      if factor == 4:
-        let groups = (across - 6) / 2 + 1
-        for group in 0 .. groups:
-          let from = group * 24
-          let low = simd.i16_splat 2
-          let high = simd.i16_splat 2
-          for col in 0 .. 4:
-            let part = simd.load_u8x16 (from + col * 3) vertical
-            low := simd.i16_add self (simd.i16_extend_low_u part)
-            high := simd.i16_add self (simd.i16_extend_high_u part)
-          let lanes = simd.u8_narrow (simd.i16_shr_u 2 low) (simd.i16_shr_u 2 high)
-          result := simd.store_u8x16 (row_start + group * 6) (simd.u8_swizzle lanes quad_pixels) self
-        grouped := groups * 2
-      if factor == 8:
-        let groups = across - 5
-        for group in 0 .. groups:
-          let low = simd.i16_splat 4
-          for col in 0 .. 8:
-            let part = simd.load_u8x16 (group * 24 + col * 3) vertical
-            low := simd.i16_add self (simd.i16_extend_low_u part)
-          let lanes = simd.u8_narrow (simd.i16_shr_u 3 low) (simd.i16_splat 0)
-          result := simd.store_u8x16 (row_start + group * 3) lanes self
-        grouped := groups
+      let groups = (across - 6) / 3 + 1
+      let from_limit = (groups - 1) * 18 + 19
+      let from: U32 = 0
+      let out = row_start
+      for ever:
+        if from + 19 > from_limit:
+          break
+        let a = simd.load_u8x16 from vertical
+        let b = simd.load_u8x16 (from + 3) vertical
+        let rgb = simd.u8_swizzle (simd.u8_avgr a b) pair_pixels
+        result := simd.store_u8x16 out rgb self
+        out := self + 9
+        from := self + 18
+      grouped := groups * 3
     for x in grouped .. across:
-      let begin = x * factor * 3
-      let red = half
-      let green = half
-      let blue = half
-      for col in 0 .. factor:
+      let begin = x * 2 * 3
+      let red: U32 = 1
+      let green: U32 = 1
+      let blue: U32 = 1
+      for col in 0 .. 2:
         let at = begin + col * 3
         if at >= vertical.length or 3 > vertical.length - at:
           return panic "vertical pixel out of bounds"
@@ -101,9 +78,295 @@ func resize_into (input: #[U8]) -> (width: U32) -> (height: U32) -> (factor: U32
       let pixel = row_start + x * 3
       if pixel >= result.length or 3 > result.length - pixel:
         return panic "result pixel out of bounds"
-      result[pixel] := (red >> shift).to_u8
-      result[pixel + 1] := (green >> shift).to_u8
-      result[pixel + 2] := (blue >> shift).to_u8
+      result[pixel] := (red >> 1).to_u8
+      result[pixel + 1] := (green >> 1).to_u8
+      result[pixel + 2] := (blue >> 1).to_u8
+  return result
+
+// Fuse 4× and 8× vertical passes over 8-row strips while preserving independent
+// crops and exact two-stage vertical-first rounding for each scale.
+func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U32) -> (offset8: U32) -> (result: own #[U8]): #[U8] =>
+  let across4 = width >> 2
+  let down4 = height >> 2
+  let crop4 = across4 * 12
+  let across8 = width >> 3
+  let down8 = height >> 3
+  let crop8 = across8 * 24
+  let stride = width * 3
+  let round2 = simd.i16_splat 2
+  let round4 = simd.i16_splat 4
+  let zero_v = simd.i16_splat 0
+  let zero: U8 = 0
+  let vert4: #[U8] = @array.fill crop4 zero
+  let vert8: #[U8] = @array.fill crop8 zero
+  let sum_lo: #[U8] = @array.fill crop8 zero
+  let sum_hi: #[U8] = @array.fill crop8 zero
+  for y8 in 0 .. down8:
+    let r0 = 8 + y8 * 8 * stride
+    let r1 = r0 + stride
+    let r2 = r1 + stride
+    let r3 = r2 + stride
+    let r4 = r3 + stride
+    let r5 = r4 + stride
+    let r6 = r5 + stride
+    let r7 = r6 + stride
+    // Retain exact unrounded 4-row I16x8 sums for 8× while emitting the first 4× vertical row.
+    let pos: U32 = 0
+    for ever:
+      if pos + 16 > crop8:
+        break
+      let lane0 = simd.load_u8x16 (r0 + pos) input
+      let lane1 = simd.load_u8x16 (r1 + pos) input
+      let lane2 = simd.load_u8x16 (r2 + pos) input
+      let lane3 = simd.load_u8x16 (r3 + pos) input
+      let lo01 = simd.i16_add (simd.i16_extend_low_u lane0) (simd.i16_extend_low_u lane1)
+      let lo23 = simd.i16_add (simd.i16_extend_low_u lane2) (simd.i16_extend_low_u lane3)
+      let lo = simd.i16_add lo01 lo23
+      let hi01 = simd.i16_add (simd.i16_extend_high_u lane0) (simd.i16_extend_high_u lane1)
+      let hi23 = simd.i16_add (simd.i16_extend_high_u lane2) (simd.i16_extend_high_u lane3)
+      let hi = simd.i16_add hi01 hi23
+      sum_lo := simd.store_u8x16 pos lo self
+      sum_hi := simd.store_u8x16 pos hi self
+      let v4 = simd.u8_narrow (simd.i16_shr_u 2 (simd.i16_add lo round2)) (simd.i16_shr_u 2 (simd.i16_add hi round2))
+      vert4 := simd.store_u8x16 pos v4 self
+      pos := self + 16
+    if crop4 > vert4.length:
+      return panic "vertical buffer length"
+    for byte in pos .. crop4:
+      let sum: U32 = 2
+      for row in 0 .. 4:
+        sum := self + (input.at (r0 + row * stride + byte)).to_u32
+      vert4[byte] := (sum >> 2).to_u8
+    let row_start = offset4 + (2 * y8) * across4 * 3
+    let grouped: U32 = 0
+    if across4 >= 6:
+      let groups = (across4 - 6) / 2 + 1
+      let from_limit = (groups - 1) * 24 + 28
+      let from: U32 = 0
+      let out = row_start
+      for ever:
+        if from + 28 > from_limit:
+          break
+        let p0 = simd.load_u8x16 from vert4
+        let p1 = simd.load_u8x16 (from + 12) vert4
+        let s0 = simd.u8_swizzle p0 pair_quad_01_23
+        let s1 = simd.u8_swizzle p1 pair_quad_01_23
+        let sum0 = simd.i16_add (simd.i16_extend_low_u s0) (simd.i16_extend_high_u s0)
+        let sum1 = simd.i16_add (simd.i16_extend_low_u s1) (simd.i16_extend_high_u s1)
+        let t0 = simd.i16_add (simd.i16_add sum0 (simd.u8_swizzle sum0 shift6_bytes)) round2
+        let t1 = simd.i16_add (simd.i16_add sum1 (simd.u8_swizzle sum1 shift6_bytes)) round2
+        let rgb = simd.u8_swizzle (simd.u8_narrow (simd.i16_shr_u 2 t0) (simd.i16_shr_u 2 t1)) pack_two_rgb
+        result := simd.store_u8x16 out rgb self
+        out := self + 6
+        from := self + 24
+      grouped := groups * 2
+    for x in grouped .. across4:
+      let begin = x * 4 * 3
+      let red: U32 = 2
+      let green: U32 = 2
+      let blue: U32 = 2
+      for col in 0 .. 4:
+        let at = begin + col * 3
+        if at >= vert4.length or 3 > vert4.length - at:
+          return panic "vert4 pixel out of bounds"
+        red := self + vert4[at].to_u32
+        green := self + vert4[at + 1].to_u32
+        blue := self + vert4[at + 2].to_u32
+      let pixel = row_start + x * 3
+      if pixel >= result.length or 3 > result.length - pixel:
+        return panic "result pixel out of bounds"
+      result[pixel] := (red >> 2).to_u8
+      result[pixel + 1] := (green >> 2).to_u8
+      result[pixel + 2] := (blue >> 2).to_u8
+    // Combine rows 4..7 with the saved partials for 8× and emit the second 4× vertical row.
+    let pos8: U32 = 0
+    for ever:
+      if pos8 + 16 > crop8:
+        break
+      let lane0 = simd.load_u8x16 (r4 + pos8) input
+      let lane1 = simd.load_u8x16 (r5 + pos8) input
+      let lane2 = simd.load_u8x16 (r6 + pos8) input
+      let lane3 = simd.load_u8x16 (r7 + pos8) input
+      let p_lo = simd.load_u8x16 pos8 sum_lo
+      let p_hi = simd.load_u8x16 pos8 sum_hi
+      let lo01 = simd.i16_add (simd.i16_extend_low_u lane0) (simd.i16_extend_low_u lane1)
+      let lo23 = simd.i16_add (simd.i16_extend_low_u lane2) (simd.i16_extend_low_u lane3)
+      let lo = simd.i16_add lo01 lo23
+      let hi01 = simd.i16_add (simd.i16_extend_high_u lane0) (simd.i16_extend_high_u lane1)
+      let hi23 = simd.i16_add (simd.i16_extend_high_u lane2) (simd.i16_extend_high_u lane3)
+      let hi = simd.i16_add hi01 hi23
+      let v4 = simd.u8_narrow (simd.i16_shr_u 2 (simd.i16_add lo round2)) (simd.i16_shr_u 2 (simd.i16_add hi round2))
+      vert4 := simd.store_u8x16 pos8 v4 self
+      let lo8 = simd.i16_add (simd.i16_add p_lo lo) round4
+      let hi8 = simd.i16_add (simd.i16_add p_hi hi) round4
+      let v8 = simd.u8_narrow (simd.i16_shr_u 3 lo8) (simd.i16_shr_u 3 hi8)
+      vert8 := simd.store_u8x16 pos8 v8 self
+      pos8 := self + 16
+    if crop4 > vert4.length:
+      return panic "vertical buffer length"
+    for byte in pos8 .. crop4:
+      let sum: U32 = 2
+      for row in 0 .. 4:
+        sum := self + (input.at (r4 + row * stride + byte)).to_u32
+      vert4[byte] := (sum >> 2).to_u8
+    if crop8 > vert8.length:
+      return panic "vertical buffer length"
+    for byte in pos8 .. crop8:
+      let sum: U32 = 4
+      for row in 0 .. 8:
+        sum := self + (input.at (r0 + row * stride + byte)).to_u32
+      vert8[byte] := (sum >> 3).to_u8
+    let row_start = offset4 + (2 * y8 + 1) * across4 * 3
+    let grouped: U32 = 0
+    if across4 >= 6:
+      let groups = (across4 - 6) / 2 + 1
+      let from_limit = (groups - 1) * 24 + 28
+      let from: U32 = 0
+      let out = row_start
+      for ever:
+        if from + 28 > from_limit:
+          break
+        let p0 = simd.load_u8x16 from vert4
+        let p1 = simd.load_u8x16 (from + 12) vert4
+        let s0 = simd.u8_swizzle p0 pair_quad_01_23
+        let s1 = simd.u8_swizzle p1 pair_quad_01_23
+        let sum0 = simd.i16_add (simd.i16_extend_low_u s0) (simd.i16_extend_high_u s0)
+        let sum1 = simd.i16_add (simd.i16_extend_low_u s1) (simd.i16_extend_high_u s1)
+        let t0 = simd.i16_add (simd.i16_add sum0 (simd.u8_swizzle sum0 shift6_bytes)) round2
+        let t1 = simd.i16_add (simd.i16_add sum1 (simd.u8_swizzle sum1 shift6_bytes)) round2
+        let rgb = simd.u8_swizzle (simd.u8_narrow (simd.i16_shr_u 2 t0) (simd.i16_shr_u 2 t1)) pack_two_rgb
+        result := simd.store_u8x16 out rgb self
+        out := self + 6
+        from := self + 24
+      grouped := groups * 2
+    for x in grouped .. across4:
+      let begin = x * 4 * 3
+      let red: U32 = 2
+      let green: U32 = 2
+      let blue: U32 = 2
+      for col in 0 .. 4:
+        let at = begin + col * 3
+        if at >= vert4.length or 3 > vert4.length - at:
+          return panic "vert4 pixel out of bounds"
+        red := self + vert4[at].to_u32
+        green := self + vert4[at + 1].to_u32
+        blue := self + vert4[at + 2].to_u32
+      let pixel = row_start + x * 3
+      if pixel >= result.length or 3 > result.length - pixel:
+        return panic "result pixel out of bounds"
+      result[pixel] := (red >> 2).to_u8
+      result[pixel + 1] := (green >> 2).to_u8
+      result[pixel + 2] := (blue >> 2).to_u8
+    let row_start = offset8 + y8 * across8 * 3
+    let grouped: U32 = 0
+    if across8 >= 6:
+      let groups = across8 - 5
+      let from_limit = (groups - 1) * 24 + 28
+      let from: U32 = 0
+      let out = row_start
+      for ever:
+        if from + 28 > from_limit:
+          break
+        let p0 = simd.load_u8x16 from vert8
+        let p1 = simd.load_u8x16 (from + 12) vert8
+        let s0 = simd.u8_swizzle p0 pair_quad_01_23
+        let s1 = simd.u8_swizzle p1 pair_quad_01_23
+        let sum = simd.i16_add (simd.i16_add (simd.i16_extend_low_u s0) (simd.i16_extend_high_u s0)) (simd.i16_add (simd.i16_extend_low_u s1) (simd.i16_extend_high_u s1))
+        let tot = simd.i16_add (simd.i16_add sum (simd.u8_swizzle sum shift6_bytes)) round4
+        let rgb = simd.u8_narrow (simd.i16_shr_u 3 tot) zero_v
+        result := simd.store_u8x16 out rgb self
+        out := self + 3
+        from := self + 24
+      grouped := groups
+    for x in grouped .. across8:
+      let begin = x * 8 * 3
+      let red: U32 = 4
+      let green: U32 = 4
+      let blue: U32 = 4
+      for col in 0 .. 8:
+        let at = begin + col * 3
+        if at >= vert8.length or 3 > vert8.length - at:
+          return panic "vert8 pixel out of bounds"
+        red := self + vert8[at].to_u32
+        green := self + vert8[at + 1].to_u32
+        blue := self + vert8[at + 2].to_u32
+      let pixel = row_start + x * 3
+      if pixel >= result.length or 3 > result.length - pixel:
+        return panic "result pixel out of bounds"
+      result[pixel] := (red >> 3).to_u8
+      result[pixel + 1] := (green >> 3).to_u8
+      result[pixel + 2] := (blue >> 3).to_u8
+  // Handle an odd trailing 4-row strip when height / 4 is odd.
+  if down4 > down8 * 2:
+    let r0 = 8 + down8 * 8 * stride
+    let r1 = r0 + stride
+    let r2 = r1 + stride
+    let r3 = r2 + stride
+    let pos: U32 = 0
+    for ever:
+      if pos + 16 > crop4:
+        break
+      let lane0 = simd.load_u8x16 (r0 + pos) input
+      let lane1 = simd.load_u8x16 (r1 + pos) input
+      let lane2 = simd.load_u8x16 (r2 + pos) input
+      let lane3 = simd.load_u8x16 (r3 + pos) input
+      let lo01 = simd.i16_add (simd.i16_extend_low_u lane0) (simd.i16_extend_low_u lane1)
+      let lo23 = simd.i16_add (simd.i16_extend_low_u lane2) (simd.i16_extend_low_u lane3)
+      let lo = simd.i16_add lo01 lo23
+      let hi01 = simd.i16_add (simd.i16_extend_high_u lane0) (simd.i16_extend_high_u lane1)
+      let hi23 = simd.i16_add (simd.i16_extend_high_u lane2) (simd.i16_extend_high_u lane3)
+      let hi = simd.i16_add hi01 hi23
+      let v4 = simd.u8_narrow (simd.i16_shr_u 2 (simd.i16_add lo round2)) (simd.i16_shr_u 2 (simd.i16_add hi round2))
+      vert4 := simd.store_u8x16 pos v4 self
+      pos := self + 16
+    if crop4 > vert4.length:
+      return panic "vertical buffer length"
+    for byte in pos .. crop4:
+      let sum: U32 = 2
+      for row in 0 .. 4:
+        sum := self + (input.at (r0 + row * stride + byte)).to_u32
+      vert4[byte] := (sum >> 2).to_u8
+    let row_start = offset4 + (2 * down8) * across4 * 3
+    let grouped: U32 = 0
+    if across4 >= 6:
+      let groups = (across4 - 6) / 2 + 1
+      let from_limit = (groups - 1) * 24 + 28
+      let from: U32 = 0
+      let out = row_start
+      for ever:
+        if from + 28 > from_limit:
+          break
+        let p0 = simd.load_u8x16 from vert4
+        let p1 = simd.load_u8x16 (from + 12) vert4
+        let s0 = simd.u8_swizzle p0 pair_quad_01_23
+        let s1 = simd.u8_swizzle p1 pair_quad_01_23
+        let sum0 = simd.i16_add (simd.i16_extend_low_u s0) (simd.i16_extend_high_u s0)
+        let sum1 = simd.i16_add (simd.i16_extend_low_u s1) (simd.i16_extend_high_u s1)
+        let t0 = simd.i16_add (simd.i16_add sum0 (simd.u8_swizzle sum0 shift6_bytes)) round2
+        let t1 = simd.i16_add (simd.i16_add sum1 (simd.u8_swizzle sum1 shift6_bytes)) round2
+        let rgb = simd.u8_swizzle (simd.u8_narrow (simd.i16_shr_u 2 t0) (simd.i16_shr_u 2 t1)) pack_two_rgb
+        result := simd.store_u8x16 out rgb self
+        out := self + 6
+        from := self + 24
+      grouped := groups * 2
+    for x in grouped .. across4:
+      let begin = x * 4 * 3
+      let red: U32 = 2
+      let green: U32 = 2
+      let blue: U32 = 2
+      for col in 0 .. 4:
+        let at = begin + col * 3
+        if at >= vert4.length or 3 > vert4.length - at:
+          return panic "vert4 pixel out of bounds"
+        red := self + vert4[at].to_u32
+        green := self + vert4[at + 1].to_u32
+        blue := self + vert4[at + 2].to_u32
+      let pixel = row_start + x * 3
+      if pixel >= result.length or 3 > result.length - pixel:
+        return panic "result pixel out of bounds"
+      result[pixel] := (red >> 2).to_u8
+      result[pixel + 1] := (green >> 2).to_u8
+      result[pixel + 2] := (blue >> 2).to_u8
   return result
 
 func size (width: U32) -> (height: U32) -> (shift: U32): U32 =>
@@ -119,6 +382,5 @@ io thumbnails (input: #[U8]): #[U8] =>
   let third = size width height 3
   let zero: U8 = 0
   let result: #[U8] = @array.fill (first + second + third) zero
-  result := resize_into input width height 2 1 0 self
-  result := resize_into input width height 4 2 first self
-  return resize_into input width height 8 3 (first + second) result
+  result := resize_2x input width height 0 self
+  return resize_4x_8x input width height first (first + second) result

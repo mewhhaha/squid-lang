@@ -1,16 +1,25 @@
 use crate::aot::Guest;
 use anyhow::{Context, Result, ensure};
-use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images::Image};
+use fast_image_resize::{
+    FilterType, IntoImageView, IntoImageViewMut, PixelType, ResizeAlg, ResizeOptions, Resizer,
+    images::Image, pixels::U8x3,
+};
 use image::{
     ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, RgbImage, codecs::png::PngEncoder,
 };
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Seek};
+use std::io::{BufReader, BufWriter, Seek, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 const FACTORS: [u32; 3] = [2, 4, 8];
 const BATCH_ROWS: u32 = 32;
+
+pub enum Engine<'a> {
+    Squid(&'a Path),
+    RustFull,
+    RustRows(u32),
+}
 
 struct PngRows<'a> {
     reader: png::Reader<&'a mut BufReader<File>>,
@@ -61,11 +70,12 @@ impl<'a> PngRows<'a> {
         Ok(())
     }
 
-    fn finish(&mut self) -> Result<()> {
+    fn finish(mut self) -> Result<()> {
         ensure!(
             self.reader.next_row()?.is_none(),
             "unexpected extra PNG rows"
         );
+        self.reader.finish()?;
         Ok(())
     }
 }
@@ -79,12 +89,9 @@ fn encode(
     pixels: &[u8],
 ) -> Result<()> {
     let path = output.join(format!("{index}-{factor}.png"));
-    PngEncoder::new(BufWriter::new(File::create(path)?)).write_image(
-        pixels,
-        width,
-        height,
-        ExtendedColorType::Rgb8,
-    )?;
+    let mut writer = BufWriter::new(File::create(path)?);
+    PngEncoder::new(&mut writer).write_image(pixels, width, height, ExtendedColorType::Rgb8)?;
+    writer.flush()?;
     Ok(())
 }
 
@@ -110,7 +117,7 @@ fn visit_batch(
     Ok(())
 }
 
-fn resize_rows(guest: &mut Guest, rows: &mut PngRows<'_>) -> Result<([Vec<u8>; 3], Duration)> {
+fn resize_rows(guest: &mut Guest, mut rows: PngRows<'_>) -> Result<([Vec<u8>; 3], Duration)> {
     let (width, height) = rows.dimensions();
     ensure!(width <= 16384 && height <= 16384, "invalid RGB8 payload");
     let stride = width as usize * 3;
@@ -133,9 +140,9 @@ fn resize_rows(guest: &mut Guest, rows: &mut PngRows<'_>) -> Result<([Vec<u8>; 3
             1,
             8 + count as usize * stride,
             |packet| {
-                let start = Instant::now();
                 packet[..4].copy_from_slice(&width.to_le_bytes());
                 packet[4..8].copy_from_slice(&count.to_le_bytes());
+                let start = Instant::now();
                 rows.read_rgb(&mut packet[8..])?;
                 decode += start.elapsed();
                 Ok(())
@@ -154,7 +161,57 @@ fn resize_rows(guest: &mut Guest, rows: &mut PngRows<'_>) -> Result<([Vec<u8>; 3
     Ok((images, decode + start.elapsed()))
 }
 
-pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Result<()> {
+fn resize_native_rows(
+    resizer: &mut Resizer,
+    mut rows: PngRows<'_>,
+    batch_rows: u32,
+) -> Result<([Vec<u8>; 3], Duration)> {
+    let (width, height) = rows.dimensions();
+    let stride = width as usize * 3;
+    let mut images =
+        FACTORS.map(|factor| vec![0; (width / factor) as usize * (height / factor) as usize * 3]);
+    let mut scratch = vec![0; (batch_rows + FACTORS[2] - 1).min(height) as usize * stride];
+    let mut y = 0;
+    let mut decode = Duration::ZERO;
+    while y < height {
+        let remaining = height - y;
+        let count = if remaining < batch_rows + FACTORS[2] {
+            remaining
+        } else {
+            batch_rows
+        };
+        let band = &mut scratch[..count as usize * stride];
+        let start = Instant::now();
+        rows.read_rgb(band)?;
+        decode += start.elapsed();
+        let source = fast_image_resize::images::ImageRef::new(width, count, band, PixelType::U8x3)?;
+        for (factor, image) in FACTORS.into_iter().zip(&mut images) {
+            let (w, h) = (width / factor, count / factor);
+            let start = (y / factor) as usize * w as usize * 3;
+            let length = w as usize * h as usize * 3;
+            let mut target =
+                Image::from_slice_u8(w, h, &mut image[start..start + length], PixelType::U8x3)?;
+            let options = ResizeOptions::new()
+                .resize_alg(ResizeAlg::Convolution(FilterType::Box))
+                .crop(0.0, 0.0, f64::from(w * factor), f64::from(h * factor));
+            resizer.resize_typed::<U8x3>(
+                &source
+                    .image_view::<U8x3>()
+                    .context("expected RGB8 source")?,
+                &mut target
+                    .image_view_mut::<U8x3>()
+                    .context("expected RGB8 target")?,
+                &options,
+            )?;
+        }
+        y += count;
+    }
+    let start = Instant::now();
+    rows.finish()?;
+    Ok((images, decode + start.elapsed()))
+}
+
+pub fn run(engine: Engine<'_>, output: &Path, inputs: &[&Path]) -> Result<()> {
     ensure!(!inputs.is_empty(), "provide at least one photo");
     fs::create_dir_all(output)?;
     let mut resizer = Resizer::new();
@@ -173,30 +230,62 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
                     width >= 8 && height >= 8,
                     "input is smaller than the thumbnail factor"
                 );
-                if let Some(guest) = guest.as_deref_mut() {
-                    decode += start.elapsed();
-                    let start = Instant::now();
-                    let (images, decode_rows) = resize_rows(guest, &mut rows)?;
-                    resize += start.elapsed() - decode_rows;
-                    decode += decode_rows;
-                    let start = Instant::now();
-                    for (factor, buffer) in FACTORS.into_iter().zip(images) {
-                        encode(
-                            output,
-                            index,
-                            factor,
-                            width / factor,
-                            height / factor,
-                            &buffer,
-                        )?;
+                match engine {
+                    Engine::Squid(module) => {
+                        decode += start.elapsed();
+                        let start = Instant::now();
+                        // Scope the stateless guest to resizing so its linear memory and
+                        // stack are released before PNG compression allocates output buffers.
+                        let mut guest = Guest::load(module)?;
+                        let (images, decode_rows) = resize_rows(&mut guest, rows)?;
+                        drop(guest);
+                        resize += start.elapsed() - decode_rows;
+                        decode += decode_rows;
+                        let start = Instant::now();
+                        // Encode smallest scales first and drop each image immediately so the
+                        // smaller output buffers are released before the largest 2× encode.
+                        for (factor, buffer) in FACTORS.into_iter().zip(images).rev() {
+                            encode(
+                                output,
+                                index,
+                                factor,
+                                width / factor,
+                                height / factor,
+                                &buffer,
+                            )?;
+                        }
+                        encoding += start.elapsed();
+                        continue;
                     }
-                    encoding += start.elapsed();
-                    continue;
+                    Engine::RustRows(batch_rows) => {
+                        decode += start.elapsed();
+                        let start = Instant::now();
+                        let (images, decode_rows) =
+                            resize_native_rows(&mut resizer, rows, batch_rows)?;
+                        resizer.reset_internal_buffers();
+                        resize += start.elapsed() - decode_rows;
+                        decode += decode_rows;
+                        let start = Instant::now();
+                        for (factor, buffer) in FACTORS.into_iter().zip(images).rev() {
+                            encode(
+                                output,
+                                index,
+                                factor,
+                                width / factor,
+                                height / factor,
+                                &buffer,
+                            )?;
+                        }
+                        encoding += start.elapsed();
+                        continue;
+                    }
+                    Engine::RustFull => {
+                        let mut pixels = RgbImage::new(width, height);
+                        rows.read_rgb(pixels.as_mut())?;
+                        rows.finish()?;
+                        pixels
+                    }
                 }
-                let mut pixels = RgbImage::new(width, height);
-                rows.read_rgb(pixels.as_mut())?;
-                rows.finish()?;
-                pixels
             } else {
                 input.rewind()?;
                 ImageReader::with_format(input, ImageFormat::Png)
@@ -212,38 +301,51 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
             width >= 8 && height >= 8,
             "input is smaller than the thumbnail factor"
         );
-        if let Some(guest) = guest.as_deref_mut() {
-            let start = Instant::now();
-            let header = [width.to_le_bytes(), height.to_le_bytes()].concat();
-            let encode_time =
-                guest.with_array("thumbnails", 1, &[&header, pixels.as_raw()], |batch| {
-                    let start = Instant::now();
-                    visit_batch(batch, width, height, |_, factor, w, h, image| {
-                        encode(output, index, factor, w, h, image)
+        match engine {
+            Engine::Squid(module) => {
+                let start = Instant::now();
+                let mut guest = Guest::load(module)?;
+                let header = [width.to_le_bytes(), height.to_le_bytes()].concat();
+                let encode_time =
+                    guest.with_array("thumbnails", 1, &[&header, pixels.as_raw()], |batch| {
+                        let start = Instant::now();
+                        visit_batch(batch, width, height, |_, factor, w, h, image| {
+                            encode(output, index, factor, w, h, image)
+                        })?;
+                        Ok(start.elapsed())
                     })?;
-                    Ok(start.elapsed())
-                })?;
-            encoding += encode_time;
-            resize += start.elapsed() - encode_time;
-        } else {
-            for factor in FACTORS {
-                let start = Instant::now();
-                let (w, h) = (width / factor, height / factor);
-                let source = fast_image_resize::images::ImageRef::new(
-                    width,
-                    height,
-                    pixels.as_raw(),
-                    PixelType::U8x3,
-                )?;
-                let mut target = Image::new(w, h, PixelType::U8x3);
-                let options = ResizeOptions::new()
-                    .resize_alg(ResizeAlg::Convolution(FilterType::Box))
-                    .crop(0.0, 0.0, f64::from(w * factor), f64::from(h * factor));
-                resizer.resize(&source, &mut target, &options)?;
-                resize += start.elapsed();
-                let start = Instant::now();
-                encode(output, index, factor, w, h, target.buffer())?;
-                encoding += start.elapsed();
+                drop(guest);
+                encoding += encode_time;
+                resize += start.elapsed() - encode_time;
+            }
+            Engine::RustFull | Engine::RustRows(_) => {
+                for factor in FACTORS {
+                    let start = Instant::now();
+                    let (w, h) = (width / factor, height / factor);
+                    let source = fast_image_resize::images::ImageRef::new(
+                        width,
+                        height,
+                        pixels.as_raw(),
+                        PixelType::U8x3,
+                    )?;
+                    let mut target = Image::new(w, h, PixelType::U8x3);
+                    let options = ResizeOptions::new()
+                        .resize_alg(ResizeAlg::Convolution(FilterType::Box))
+                        .crop(0.0, 0.0, f64::from(w * factor), f64::from(h * factor));
+                    resizer.resize_typed::<U8x3>(
+                        &source
+                            .image_view::<U8x3>()
+                            .context("expected RGB8 source")?,
+                        &mut target
+                            .image_view_mut::<U8x3>()
+                            .context("expected RGB8 target")?,
+                        &options,
+                    )?;
+                    resize += start.elapsed();
+                    let start = Instant::now();
+                    encode(output, index, factor, w, h, target.buffer())?;
+                    encoding += start.elapsed();
+                }
             }
         }
     }

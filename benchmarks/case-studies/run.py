@@ -165,7 +165,8 @@ def build(args):
                 native = modules / "csv311-wtime.wasm"
                 native.write_bytes(wtime_aot.adapt(wasm.read_bytes(), b"call_u32_array_u8"))
                 wasm = native
-            run(aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
+            module_aot = args.thumbnail_aot if name == "thumbnail" else aot
+            run(module_aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
                 "-o", modules / f"{name}.so")
     pack_archive = modules / "libpack_guest.a"
     archive_pack_guest(aot, modules / "pack.wasm", pack_archive)
@@ -550,19 +551,47 @@ def verify_boundaries(args, binary, modules):
             return (struct.pack(">I", len(data)) + tag + data +
                     struct.pack(">I", zlib.crc32(tag + data)))
 
-        width, height = 49, 67
-        rows = [b"\0" + bytes((x * 19 + y * 37 + x * y) % 256 for x in range(width * 4))
-                for y in range(height)]
-        photo = work / "partial-batch.png"
-        photo.write_bytes(b"\x89PNG\r\n\x1a\n" +
-                          chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) +
-                          chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
-        squid_images, rust_images = work / "squid-images", work / "rust-images"
-        run(binary, "thumbnail", "squid", modules / "thumbnail.so", squid_images, photo)
-        run(binary, "thumbnail", "rust", "-", rust_images, photo)
-        thumbnail_witness = signature(squid_images, "thumbnail", "squid")
-        if len(thumbnail_witness) != 3 or thumbnail_witness != signature(rust_images, "thumbnail", "rust"):
-            raise ValueError("partial-batch thumbnails differ")
+        def write_rgba_png(path, width, height):
+            rows = [b"\0" + bytes((x * 19 + y * 37 + x * y) % 256 for x in range(width * 4))
+                    for y in range(height)]
+            path.write_bytes(
+                b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+                + chunk(b"IEND", b"")
+            )
+
+        def verify_thumbnail_fixture(name, width, height):
+            photo = work / f"{name}.png"
+            write_rgba_png(photo, width, height)
+            squid_images = work / f"{name}-squid"
+            run(binary, "thumbnail", "squid", modules / "thumbnail.so", squid_images, photo)
+            witness = signature(squid_images, "thumbnail", "squid")
+            if len(witness) != 3:
+                raise ValueError(f"{name} thumbnails missing outputs")
+            for arm in ("rust", "rust-32", "rust-256"):
+                arm_images = work / f"{name}-{arm}"
+                run(binary, "thumbnail", arm, "-", arm_images, photo)
+                if signature(arm_images, "thumbnail", arm) != witness:
+                    raise ValueError(f"{name} thumbnails differ for {arm}")
+            return photo, witness
+
+        photo, thumbnail_witness = verify_thumbnail_fixture("partial-batch", 49, 67)
+        # Exercises crop4 > crop8, scalar 8× vertical tail, odd trailing 4× strip,
+        # horizontal SIMD, and a multi-band 256-row boundary.
+        _, fused_witness = verify_thumbnail_fixture("fused-batch", 61, 295)
+        for label, trim in (("truncated-idat", 24), ("truncated-trailer", 4)):
+            truncated_photo = work / f"{label}.png"
+            truncated_photo.write_bytes(photo.read_bytes()[:-trim])
+            for arm in ("squid", "rust", "rust-32", "rust-256"):
+                module = modules / "thumbnail.so" if arm == "squid" else "-"
+                truncated_out = work / f"{label}-{arm}"
+                failure = subprocess.run(
+                    [binary, "thumbnail", arm, module, truncated_out, truncated_photo],
+                    capture_output=True,
+                )
+                if failure.returncode <= 0 or (truncated_out.exists() and list(truncated_out.glob("*.png"))):
+                    raise ValueError(f"{arm} mishandled {label} PNG (rc={failure.returncode})")
         return {
             "quoted_csv_sha256": sha(input_csv),
             "csv_stream_window_sha256": narrow_window,
@@ -582,6 +611,7 @@ def verify_boundaries(args, binary, modules):
             "replay_sparse_membership_sha256": sha(sparse_output),
             "replay_zero_ticks_sha256": sha(empty_output),
             "thumbnail_partial_batch": thumbnail_witness,
+            "thumbnail_fused_batch": fused_witness,
         }
 
 
@@ -592,7 +622,7 @@ def measure(args, pack, binary, modules, timer):
         ("csv-200k", "csv", (inputs / "nyc311.csv",), ("squid", "rust", "rust-stream", "qsv")),
         ("replay-118", "replay", (inputs / "replay-1.u32",), ("squid", "rust")),
         ("replay-3776", "replay", (inputs / "replay-32.u32",), ("squid", "rust")),
-        ("thumbnail", "thumbnail", tuple(inputs / f"nasa-{name}.png" for name in PHOTOS), ("squid", "rust")),
+        ("thumbnail", "thumbnail", tuple(inputs / f"nasa-{name}.png" for name in PHOTOS), ("squid", "rust", "rust-32", "rust-256")),
         ("pack", "pack", (pack,), ("squid", "rust", "git", "gitoxide")),
     ]
     os.sched_setaffinity(0, {args.cpu})
@@ -635,6 +665,7 @@ def main():
     parser.add_argument("--toolchain", type=Path, required=True)
     parser.add_argument("--compiler", type=Path)
     parser.add_argument("--replay-aot", type=Path, help="use this wtime-aot for ECS replay")
+    parser.add_argument("--thumbnail-aot", type=Path, help="use this wtime-aot for thumbnails")
     parser.add_argument("--replay-base-pages", action="store_true",
                         help="require base pages for ECS replay's Wasm linear memory")
     parser.add_argument("--std-root", type=Path, default=ROOT / "std")
@@ -648,7 +679,7 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    for name in ("toolchain", "compiler", "std_root", "qsv", "gix", "work", "pack", "output", "replay_aot"):
+    for name in ("toolchain", "compiler", "std_root", "qsv", "gix", "work", "pack", "output", "replay_aot", "thumbnail_aot"):
         path = getattr(args, name)
         if path is not None:
             setattr(args, name, path.resolve())
@@ -656,6 +687,8 @@ def main():
         args.compiler = ROOT / "compiler-goose/build/squidc-goose"
     if args.replay_aot is None:
         args.replay_aot = args.toolchain / "bin/wtime-aot"
+    if args.thumbnail_aot is None:
+        args.thumbnail_aot = args.toolchain / "bin/wtime-aot"
     args.replay_link_flags = REPLAY_LINK_FLAGS
     if args.replay_base_pages:
         args.replay_link_flags += (REPLAY_BASE_PAGES_FLAG,)
@@ -697,6 +730,10 @@ def main():
             "wtime_aot_sha256": sha(args.replay_aot),
             "clang_version": capture("clang", "--version").splitlines()[0],
             "link_flags": args.replay_link_flags,
+        },
+        "thumbnail_native": {
+            "library_sha256": sha(modules / "thumbnail.so"),
+            "wtime_aot_sha256": sha(args.thumbnail_aot),
         },
         "boundary_witnesses": verify_boundaries(args, binary, modules),
         "cases": measure(args, pack, binary, modules, timer),

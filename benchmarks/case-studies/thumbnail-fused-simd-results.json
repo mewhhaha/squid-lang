@@ -1,0 +1,4606 @@
+{
+  "platform": "Linux-7.3.5-2-cachyos-x86_64-with-glibc2.44",
+  "cpu_model": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "transparent_huge_pages": "[always] madvise never",
+  "base_revision": "26f7da55fcd495ca911631415ae79ae9756e6e91",
+  "wtime_revision": "a1c2b5634d71c92b2de6fe11bbaa33a4e8cac360",
+  "staged_head": "b259ea8f3c67582059d63c89ddbfb6df2961fb23",
+  "published_toolchain_source_commit": "44383fcdbe70fa3b1eada5dfb16b969b5d11674d",
+  "source": {
+    "staging": {
+      "head": "b259ea8f3c67582059d63c89ddbfb6df2961fb23",
+      "paths_checked": 108,
+      "changed": {
+        "benchmarks/case-studies/run.py": {
+          "head_blob": "87615da04d201ebb1bf11e571d9642f69018bbfd",
+          "staged_blob": "0981a47deb6fad0a6b7b8787e76d9f72778f9bc6",
+          "staged_sha256": "ca1e0a8e8c7772619fea866741abca07a0b2e38d3bb397a22fd747f595c7dbc6"
+        },
+        "benchmarks/case-studies/src/main.rs": {
+          "head_blob": "3aab5833415bef828f04064b4dcdf70a7256c0b6",
+          "staged_blob": "c93aa206c9417b3efccecd9427b7c2206469e478",
+          "staged_sha256": "8c5b0a3ea4edb233f956316f259674a23b180094cc64c5839661604bca454813"
+        },
+        "benchmarks/case-studies/src/thumbnails.rs": {
+          "head_blob": "ade8094178185c3c840e87ca853422f6662f6bad",
+          "staged_blob": "15964eb2a1e21aa365471d8d1b4c8209e7ab6eb5",
+          "staged_sha256": "3b88269ebb739b6ffb57df2503a025bf711caa8768be9be834d913336509ee31"
+        },
+        "benchmarks/case-studies/thumbnail.sq": {
+          "head_blob": "c36d960840166df75f5f316f137d61368050c1c3",
+          "staged_blob": "ff2f66f7745e051a888868e32d8874dbfff22431",
+          "staged_sha256": "e993f341c8b3da2f88c132c5c55b07a77d2fe1419430940f34d25d22ca8ddb72"
+        }
+      },
+      "base_paths_unchanged": 104
+    },
+    "all_staged_sha256": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/source.sha256",
+      "bytes": 11077,
+      "sha256": "f8c19a0a3e6d8702c0d78e7f386c47ace33af61a676b5f6b4bcb53eadf33a33c"
+    }
+  },
+  "protocol": {
+    "rounds": 15,
+    "warmups": 1,
+    "cpu_affinity": [
+      5,
+      7
+    ],
+    "order": "Rotate one position per round. Reverse every other cycle of six arms.",
+    "processes": "Fresh process per invocation. Hash all nine PNGs on every invocation, including warmups.",
+    "paired_percent": "100 * (median(candidate / reference for the same scored round) - 1).",
+    "timer": "measure_proc wall time and wait4 CPU time and peak RSS. Stage timings are runner stderr.",
+    "selection": "CPU 5 repeated after elevated host pressure. The full sweep with lower median CPU PSI avg10 is retained.",
+    "selected_sweep": {
+      "5": "thumbnail-scored",
+      "7": "thumbnail-scored"
+    },
+    "median_round_start_cpu_psi_avg10": {
+      "5": {
+        "thumbnail-scored": 9.33,
+        "thumbnail-cpu5-confirmation": 10.28
+      },
+      "7": {
+        "thumbnail-scored": 2.86
+      }
+    }
+  },
+  "artifacts": {
+    "before_runner": {
+      "path": "/var/tmp/squid-replay-memory-policy.keZNg0/final/cargo/release/squid-case-studies",
+      "bytes": 1730088,
+      "sha256": "add9d432753cedde003c82f7df1e56dcb40a0443374866269b17a305157ae424"
+    },
+    "before_wasm": {
+      "path": "/var/tmp/squid-replay-memory-policy.keZNg0/final/modules/thumbnail.wasm",
+      "bytes": 16873,
+      "sha256": "995d4752d702d1c07e7e76dfc3bdaeb20a4fd7b7a3e8e63b22e91884f7dfdb77"
+    },
+    "before_shared_object": {
+      "path": "/var/tmp/squid-replay-memory-policy.keZNg0/final/modules/thumbnail.so",
+      "bytes": 33512,
+      "sha256": "1bbd21d9e2eb295a549edb66cdc17f62aa134472deec5178f0aae1c060bfec9c"
+    },
+    "candidate_runner": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/cargo/release/squid-case-studies",
+      "bytes": 1943328,
+      "sha256": "2a761ea4394a9963418f5a18bec24b97b895cd51e2de2081469ecbeb7d8443d3"
+    },
+    "candidate_wasm": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/modules/thumbnail.wasm",
+      "bytes": 24735,
+      "sha256": "90a8c36e5c6124670cd21264d13726548363a33a416981c755fc612d5e46cbdf"
+    },
+    "candidate_shared_object_old_aot": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/modules/thumbnail-old.so",
+      "bytes": 45800,
+      "sha256": "9e12e566c2865633bc1d2e08659e9feee5b612ab486d58bc9f96914ee7251134"
+    },
+    "candidate_shared_object_new_aot": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/modules/thumbnail.so",
+      "bytes": 41704,
+      "sha256": "7d5f052b6e7f68480548e538b88e19f9426b89669a449c7ae8d9884ba186af19"
+    },
+    "timer": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/measure_proc",
+      "bytes": 978656,
+      "sha256": "bd916417603fbd563413074135ffd548642488ab72a84ff20843a058a41f97bf"
+    },
+    "linked_pack_archive": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/modules/libpack_guest.a",
+      "bytes": 60848,
+      "sha256": "fea046c5a2b4f3da16402ee88d50d799167199d461376b151e66fd94ba21a883"
+    },
+    "published_wtime_aot": {
+      "path": "/var/tmp/squid-pack-final.Y7t5wS/toolchain/bin/wtime-aot",
+      "bytes": 7177768,
+      "sha256": "753910c3b6ea5f90996de2e6f8511913fd303a480cd6aa786291eeb562f4ce72"
+    },
+    "new_wtime_aot": {
+      "path": "/var/tmp/squid-literal-copt.gJoRla/wtime-packed",
+      "bytes": 8211824,
+      "sha256": "c319a20630b85713e503484a5390895c03ed35a04ad54e0f34c1495d90185a7e"
+    },
+    "qsv": {
+      "path": "/var/tmp/squid-pack-final.Y7t5wS/tools/qsv/qsv",
+      "bytes": 203143968,
+      "sha256": "5f4725d5315ca0c8ce9f5c98e2b3205d4259ac5e08d804e6e180a21485d5f40a"
+    },
+    "gitoxide": {
+      "path": "/var/tmp/squid-pack-final.Y7t5wS/tools/gitoxide/gix",
+      "bytes": 27632440,
+      "sha256": "02ab20e09c758e9c9804a696c656f4ac50d20663b746401710314ef111e970a3"
+    },
+    "witness_record": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/repo/benchmarks/case-studies/current-compiler-results.json",
+      "bytes": 240964,
+      "sha256": "bfd1e4d129fa99b3f7614f3acd39cb06e52d554908c30483e741af1c5b8b8950"
+    },
+    "historical_formats_record": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/repo/benchmarks/case-studies/thumbnail-streaming.json",
+      "bytes": 79206,
+      "sha256": "cc1a1317d7bc14101a8e1c21a2e405cfd7b40855c91d0fb5e6fef9ceb2db78c8"
+    },
+    "exp3_grid_record": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/exp3/correctness.json",
+      "bytes": 95286,
+      "sha256": "7a1f56bf2d8f68e5606e1393fc0967af96420d6575b7137aab11c4458ca3ea9c"
+    },
+    "squidc_goose": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/tools/squidc-goose",
+      "bytes": 10577088,
+      "sha256": "2e3eb47dca7e0fa160864c2979ff10236881f074a6bc59ebdea2110f23e03ec9",
+      "invoked_path": "/home/mewhhaha/src/squid-lang/compiler-goose/build/squidc-goose"
+    }
+  },
+  "fields": [
+    "wall_ms",
+    "cpu_ms",
+    "rss_bytes",
+    "decode_ms",
+    "resize_ms",
+    "encode_ms"
+  ],
+  "cpus": [
+    5,
+    7
+  ],
+  "rounds": 15,
+  "warmups": 1,
+  "inputs": [
+    {
+      "name": "nasa-4019x4019.png",
+      "bytes": 13251741,
+      "sha256": "7b2894e8e4cf3ddbf6fd5bdbd2fbd0c0420674abe6220b557de3c661d0a64822"
+    },
+    {
+      "name": "nasa-4928x3279.png",
+      "bytes": 13343388,
+      "sha256": "0714ecde731a376ae192fa93899703ccb1dd9fcc9df6da2fad171e9cbe4dda51"
+    },
+    {
+      "name": "nasa-852x567.png",
+      "bytes": 704397,
+      "sha256": "b131136160b0eb7229cce4d1113d51adca44cb44ea63dc771b30dc5d12db4bb4"
+    }
+  ],
+  "witness": {
+    "0-2.png": "040373966997b36fcfd8212547f4630371e6a6a9bc1c3899c05bb43a6f703c63",
+    "0-4.png": "58f922e4849e7c00fb8d94ca9beb86b1bfab4bc8697cb45070d666f41beaf939",
+    "0-8.png": "b8fb3e3fdba6f02de18e7d922450d59bdae3f6b4eb077cd21cb35982a8989c22",
+    "1-2.png": "479e98486c06735f1dfa0e5f4947f076b2125c558f44e8a41755c7a7d621c200",
+    "1-4.png": "85c94712979ab569a1c0bf4ff5abc3d3b35fbc6d78c147d5d543972c09d9ee9b",
+    "1-8.png": "4883c31e9b65c9546ea4d5dfe5c4f7274f44fdea4e1bcc31dc1701e54deb944b",
+    "2-2.png": "5dd76411a3af19ad4e5d9f3042228f532fcf9f1eddaaa728c02bc9a257514c2b",
+    "2-4.png": "e1da80929d3803df6389dcda77b1a0e7d673d5fde56da319e774898485ce568c",
+    "2-8.png": "a02e4c64b59e671a2635031fc571f1e92caeb90b1f4a3546122ff26de79322de"
+  },
+  "verified_runs": 192,
+  "arms": {
+    "before-old": [
+      "/var/tmp/squid-replay-memory-policy.keZNg0/final/cargo/release/squid-case-studies",
+      "squid",
+      "/var/tmp/squid-replay-memory-policy.keZNg0/final/modules/thumbnail.so"
+    ],
+    "squid-old": [
+      "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/cargo/release/squid-case-studies",
+      "squid",
+      "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/modules/thumbnail-old.so"
+    ],
+    "squid": [
+      "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/cargo/release/squid-case-studies",
+      "squid",
+      "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/modules/thumbnail.so"
+    ],
+    "rust": [
+      "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/cargo/release/squid-case-studies",
+      "rust",
+      null
+    ],
+    "rust-32": [
+      "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/cargo/release/squid-case-studies",
+      "rust-32",
+      null
+    ],
+    "rust-256": [
+      "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/cargo/release/squid-case-studies",
+      "rust-256",
+      null
+    ]
+  },
+  "cases": {
+    "5": {
+      "warmup": {
+        "iteration": -1,
+        "order": [
+          "before-old",
+          "squid-old",
+          "squid",
+          "rust",
+          "rust-32",
+          "rust-256"
+        ],
+        "timings": {
+          "before-old": [
+            266.879672,
+            261.39,
+            30240768,
+            193.489,
+            28.14,
+            43.829
+          ],
+          "squid-old": [
+            253.960075,
+            250.794,
+            24563712,
+            189.275,
+            18.273,
+            45.046
+          ],
+          "squid": [
+            254.689121,
+            253.102,
+            23883776,
+            191.788,
+            18.05,
+            43.638
+          ],
+          "rust": [
+            267.569398,
+            265.749,
+            95342592,
+            191.157,
+            32.385,
+            42.394
+          ],
+          "rust-32": [
+            316.675339,
+            313.082,
+            23728128,
+            197.731,
+            66.385,
+            51.271
+          ],
+          "rust-256": [
+            280.807233,
+            276.124,
+            26263552,
+            198.603,
+            37.504,
+            43.183
+          ]
+        },
+        "cpu_pressure": "some avg10=4.36 avg60=6.40 avg300=4.39 total=6185456250"
+      },
+      "rounds": [
+        {
+          "iteration": 0,
+          "order": [
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old"
+          ],
+          "timings": {
+            "squid-old": [
+              256.092713,
+              252.428,
+              23789568,
+              192.457,
+              19.223,
+              43.246
+            ],
+            "squid": [
+              252.251225,
+              250.669,
+              23879680,
+              188.069,
+              18.222,
+              44.81
+            ],
+            "rust": [
+              269.837405,
+              267.491,
+              95301632,
+              193.852,
+              30.745,
+              43.178
+            ],
+            "rust-32": [
+              304.642007,
+              301.621,
+              23965696,
+              192.834,
+              63.82,
+              46.623
+            ],
+            "rust-256": [
+              264.989983,
+              262.915,
+              26140672,
+              189.922,
+              30.976,
+              42.693
+            ],
+            "before-old": [
+              291.544511,
+              277.588,
+              30203904,
+              209.693,
+              32.757,
+              47.431
+            ]
+          },
+          "cpu_pressure": "some avg10=4.11 avg60=6.28 avg300=4.38 total=6185511003"
+        },
+        {
+          "iteration": 1,
+          "order": [
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old"
+          ],
+          "timings": {
+            "squid": [
+              260.14701,
+              254.756,
+              23674880,
+              193.838,
+              20.249,
+              44.495
+            ],
+            "rust": [
+              269.464347,
+              268.126,
+              93192192,
+              192.763,
+              31.478,
+              43.081
+            ],
+            "rust-32": [
+              290.926995,
+              289.355,
+              25432064,
+              188.232,
+              58.351,
+              43.142
+            ],
+            "rust-256": [
+              260.604037,
+              259.26,
+              26071040,
+              188.134,
+              29.772,
+              41.297
+            ],
+            "before-old": [
+              270.61638,
+              265.745,
+              29159424,
+              195.163,
+              28.151,
+              45.777
+            ],
+            "squid-old": [
+              250.423436,
+              249.023,
+              21749760,
+              188.419,
+              17.983,
+              42.868
+            ]
+          },
+          "cpu_pressure": "some avg10=4.11 avg60=6.28 avg300=4.38 total=6185563449"
+        },
+        {
+          "iteration": 2,
+          "order": [
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid"
+          ],
+          "timings": {
+            "rust": [
+              292.203248,
+              287.842,
+              95416320,
+              196.163,
+              43.925,
+              47.997
+            ],
+            "rust-32": [
+              299.567155,
+              293.262,
+              23752704,
+              194.603,
+              60.38,
+              43.361
+            ],
+            "rust-256": [
+              267.414829,
+              265.841,
+              26112000,
+              191.879,
+              31.209,
+              42.955
+            ],
+            "before-old": [
+              267.26385,
+              265.319,
+              27897856,
+              192.945,
+              28.413,
+              44.21
+            ],
+            "squid-old": [
+              251.817507,
+              250.239,
+              23887872,
+              188.803,
+              18.465,
+              43.375
+            ],
+            "squid": [
+              251.555399,
+              249.236,
+              23756800,
+              189.115,
+              18.438,
+              42.959
+            ]
+          },
+          "cpu_pressure": "some avg10=3.91 avg60=6.18 avg300=4.37 total=6185608953"
+        },
+        {
+          "iteration": 3,
+          "order": [
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust"
+          ],
+          "timings": {
+            "rust-32": [
+              299.260117,
+              297.532,
+              23879680,
+              191.75,
+              62.396,
+              43.981
+            ],
+            "rust-256": [
+              268.209624,
+              264.933,
+              26075136,
+              193.25,
+              31.382,
+              42.317
+            ],
+            "before-old": [
+              265.753408,
+              261.47,
+              29155328,
+              188.798,
+              27.127,
+              48.014
+            ],
+            "squid-old": [
+              251.442809,
+              249.815,
+              23871488,
+              188.92,
+              18.024,
+              43.38
+            ],
+            "squid": [
+              249.953379,
+              248.289,
+              23842816,
+              188.459,
+              17.855,
+              42.534
+            ],
+            "rust": [
+              277.497171,
+              273.439,
+              95424512,
+              196.904,
+              35.057,
+              43.611
+            ]
+          },
+          "cpu_pressure": "some avg10=3.75 avg60=6.07 avg300=4.36 total=6185658822"
+        },
+        {
+          "iteration": 4,
+          "order": [
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32"
+          ],
+          "timings": {
+            "rust-256": [
+              348.610976,
+              307.821,
+              26202112,
+              234.644,
+              50.749,
+              60.131
+            ],
+            "before-old": [
+              331.529334,
+              311.638,
+              27029504,
+              226.652,
+              40.508,
+              62.247
+            ],
+            "squid-old": [
+              389.657873,
+              299.814,
+              23715840,
+              278.713,
+              44.542,
+              57.87
+            ],
+            "squid": [
+              344.54188,
+              314.41,
+              23814144,
+              235.466,
+              35.61,
+              71.74
+            ],
+            "rust": [
+              401.283327,
+              356.171,
+              93335552,
+              279.386,
+              54.654,
+              55.738
+            ],
+            "rust-32": [
+              372.324142,
+              351.415,
+              23658496,
+              224.722,
+              87.948,
+              57.994
+            ]
+          },
+          "cpu_pressure": "some avg10=3.43 avg60=5.94 avg300=4.35 total=6185705318"
+        },
+        {
+          "iteration": 5,
+          "order": [
+            "rust-256",
+            "rust-32",
+            "rust",
+            "squid",
+            "squid-old",
+            "before-old"
+          ],
+          "timings": {
+            "rust-256": [
+              381.55432,
+              326.961,
+              26079232,
+              262.735,
+              52.407,
+              64.226
+            ],
+            "rust-32": [
+              426.075686,
+              363.089,
+              23674880,
+              257.13,
+              92.031,
+              75.113
+            ],
+            "rust": [
+              431.314386,
+              367.515,
+              93171712,
+              288.883,
+              72.593,
+              56.716
+            ],
+            "squid": [
+              347.520423,
+              296.597,
+              21737472,
+              241.54,
+              44.309,
+              59.965
+            ],
+            "squid-old": [
+              320.812515,
+              300.386,
+              21737472,
+              226.55,
+              32.874,
+              58.672
+            ],
+            "before-old": [
+              316.987587,
+              303.251,
+              27017216,
+              213.105,
+              42.736,
+              59.066
+            ]
+          },
+          "cpu_pressure": "some avg10=6.43 avg60=6.40 avg300=4.45 total=6186469745"
+        },
+        {
+          "iteration": 6,
+          "order": [
+            "before-old",
+            "rust-256",
+            "rust-32",
+            "rust",
+            "squid",
+            "squid-old"
+          ],
+          "timings": {
+            "before-old": [
+              354.643402,
+              313.58,
+              29106176,
+              234.041,
+              48.379,
+              69.786
+            ],
+            "rust-256": [
+              293.38804,
+              289.323,
+              26071040,
+              200.673,
+              37.524,
+              53.473
+            ],
+            "rust-32": [
+              334.535967,
+              327.95,
+              23740416,
+              206.951,
+              71.435,
+              54.814
+            ],
+            "rust": [
+              331.141216,
+              316.893,
+              97509376,
+              223.665,
+              49.761,
+              55.01
+            ],
+            "squid": [
+              315.738614,
+              296.741,
+              23805952,
+              230.593,
+              27.149,
+              56.535
+            ],
+            "squid-old": [
+              414.105085,
+              310.258,
+              23818240,
+              268.21,
+              41.626,
+              101.445
+            ]
+          },
+          "cpu_pressure": "some avg10=11.97 avg60=7.40 avg300=4.68 total=6187201064"
+        },
+        {
+          "iteration": 7,
+          "order": [
+            "squid-old",
+            "before-old",
+            "rust-256",
+            "rust-32",
+            "rust",
+            "squid"
+          ],
+          "timings": {
+            "squid-old": [
+              318.940725,
+              292.181,
+              23760896,
+              230.725,
+              29.022,
+              57.616
+            ],
+            "before-old": [
+              297.507497,
+              285.26,
+              28991488,
+              200.824,
+              32.637,
+              60.262
+            ],
+            "rust-256": [
+              303.808622,
+              293.937,
+              26189824,
+              210.101,
+              41.988,
+              48.226
+            ],
+            "rust-32": [
+              306.885304,
+              303.875,
+              23691264,
+              195.169,
+              64.087,
+              46.134
+            ],
+            "rust": [
+              293.809289,
+              284.197,
+              95277056,
+              204.714,
+              37.751,
+              49.087
+            ],
+            "squid": [
+              279.588319,
+              274.616,
+              23736320,
+              205.315,
+              22.491,
+              50.623
+            ]
+          },
+          "cpu_pressure": "some avg10=14.15 avg60=7.94 avg300=4.81 total=6187753146"
+        },
+        {
+          "iteration": 8,
+          "order": [
+            "squid",
+            "squid-old",
+            "before-old",
+            "rust-256",
+            "rust-32",
+            "rust"
+          ],
+          "timings": {
+            "squid": [
+              293.810988,
+              286.455,
+              23801856,
+              210.794,
+              25.195,
+              56.394
+            ],
+            "squid-old": [
+              284.140783,
+              280.039,
+              23883776,
+              208.844,
+              23.334,
+              50.606
+            ],
+            "before-old": [
+              273.734512,
+              271.122,
+              29138944,
+              195.288,
+              28.972,
+              47.777
+            ],
+            "rust-256": [
+              288.1263,
+              283.243,
+              25939968,
+              200.207,
+              35.096,
+              51.184
+            ],
+            "rust-32": [
+              336.021128,
+              331.281,
+              23724032,
+              204.305,
+              72.243,
+              58.042
+            ],
+            "rust": [
+              298.678261,
+              289.188,
+              93159424,
+              208.497,
+              36.65,
+              51.348
+            ]
+          },
+          "cpu_pressure": "some avg10=16.11 avg60=8.50 avg300=4.95 total=6187960467"
+        },
+        {
+          "iteration": 9,
+          "order": [
+            "rust",
+            "squid",
+            "squid-old",
+            "before-old",
+            "rust-256",
+            "rust-32"
+          ],
+          "timings": {
+            "rust": [
+              306.813585,
+              303.965,
+              93073408,
+              212.07,
+              39.68,
+              52.784
+            ],
+            "squid": [
+              251.641569,
+              249.8,
+              21778432,
+              189.354,
+              18.09,
+              43.065
+            ],
+            "squid-old": [
+              258.963526,
+              255.755,
+              23875584,
+              191.469,
+              19.197,
+              46.883
+            ],
+            "before-old": [
+              265.32425,
+              263.085,
+              28962816,
+              190.694,
+              27.647,
+              45.481
+            ],
+            "rust-256": [
+              281.34114,
+              274.375,
+              26103808,
+              200.003,
+              35.252,
+              44.472
+            ],
+            "rust-32": [
+              294.114096,
+              291.375,
+              23740416,
+              190.197,
+              60.046,
+              42.602
+            ]
+          },
+          "cpu_pressure": "some avg10=15.00 avg60=8.55 avg300=4.98 total=6188116604"
+        },
+        {
+          "iteration": 10,
+          "order": [
+            "rust-32",
+            "rust",
+            "squid",
+            "squid-old",
+            "before-old",
+            "rust-256"
+          ],
+          "timings": {
+            "rust-32": [
+              299.730464,
+              295.561,
+              23625728,
+              192.927,
+              63.079,
+              42.304
+            ],
+            "rust": [
+              285.377416,
+              278.284,
+              93216768,
+              202.697,
+              34.905,
+              45.263
+            ],
+            "squid": [
+              273.843122,
+              249.941,
+              23744512,
+              203.138,
+              20.019,
+              49.464
+            ],
+            "squid-old": [
+              306.298847,
+              265.024,
+              23793664,
+              228.006,
+              24.03,
+              52.986
+            ],
+            "before-old": [
+              294.487534,
+              260.633,
+              29073408,
+              210.265,
+              29.083,
+              52.795
+            ],
+            "rust-256": [
+              330.286881,
+              275.521,
+              26025984,
+              231.991,
+              39.976,
+              55.46
+            ]
+          },
+          "cpu_pressure": "some avg10=13.01 avg60=8.40 avg300=4.97 total=6188170334"
+        },
+        {
+          "iteration": 11,
+          "order": [
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256"
+          ],
+          "timings": {
+            "before-old": [
+              304.624086,
+              263.907,
+              29167616,
+              221.344,
+              31.843,
+              49.755
+            ],
+            "squid-old": [
+              295.920557,
+              255.078,
+              23769088,
+              215.456,
+              24.121,
+              53.975
+            ],
+            "squid": [
+              282.97451,
+              250.019,
+              23732224,
+              212.639,
+              21.391,
+              47.266
+            ],
+            "rust": [
+              292.377596,
+              260.522,
+              95461376,
+              210.193,
+              33.915,
+              46.323
+            ],
+            "rust-32": [
+              315.701794,
+              282.377,
+              23990272,
+              206.72,
+              63.768,
+              44.102
+            ],
+            "rust-256": [
+              288.022031,
+              255.409,
+              26189824,
+              206.986,
+              35.066,
+              44.715
+            ]
+          },
+          "cpu_pressure": "some avg10=11.19 avg60=8.22 avg300=4.96 total=6188249469"
+        },
+        {
+          "iteration": 12,
+          "order": [
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old"
+          ],
+          "timings": {
+            "squid-old": [
+              287.338055,
+              249.131,
+              23834624,
+              215.045,
+              20.646,
+              49.258
+            ],
+            "squid": [
+              288.547088,
+              250.634,
+              23916544,
+              217.91,
+              22.793,
+              45.765
+            ],
+            "rust": [
+              337.847578,
+              291.73,
+              93196288,
+              233.458,
+              44.162,
+              57.986
+            ],
+            "rust-32": [
+              313.835094,
+              281.251,
+              23916544,
+              204.624,
+              63.218,
+              44.76
+            ],
+            "rust-256": [
+              285.753434,
+              254.386,
+              26181632,
+              203.802,
+              34.714,
+              45.976
+            ],
+            "before-old": [
+              280.193266,
+              251.432,
+              30191616,
+              201.491,
+              28.497,
+              48.838
+            ]
+          },
+          "cpu_pressure": "some avg10=10.07 avg60=8.12 avg300=4.96 total=6188332597"
+        },
+        {
+          "iteration": 13,
+          "order": [
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old"
+          ],
+          "timings": {
+            "squid": [
+              293.368821,
+              252.807,
+              23797760,
+              219.047,
+              19.022,
+              54.095
+            ],
+            "rust": [
+              310.637872,
+              268.316,
+              93339648,
+              218.328,
+              38.221,
+              51.301
+            ],
+            "rust-32": [
+              322.191007,
+              297.12,
+              23699456,
+              200.197,
+              64.632,
+              56.054
+            ],
+            "rust-256": [
+              256.037073,
+              253.4,
+              26083328,
+              185.467,
+              28.92,
+              40.108
+            ],
+            "before-old": [
+              251.530638,
+              249.957,
+              28082176,
+              182.277,
+              25.423,
+              42.345
+            ],
+            "squid-old": [
+              243.546284,
+              241.062,
+              24485888,
+              184.591,
+              16.923,
+              40.938
+            ]
+          },
+          "cpu_pressure": "some avg10=9.33 avg60=8.05 avg300=4.97 total=6188475742"
+        },
+        {
+          "iteration": 14,
+          "order": [
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid"
+          ],
+          "timings": {
+            "rust": [
+              271.662385,
+              266.888,
+              93265920,
+              194.215,
+              32.661,
+              42.882
+            ],
+            "rust-32": [
+              286.837757,
+              283.582,
+              23699456,
+              186.828,
+              56.958,
+              41.476
+            ],
+            "rust-256": [
+              261.030535,
+              259.141,
+              26025984,
+              186.622,
+              31.195,
+              41.861
+            ],
+            "before-old": [
+              256.950878,
+              252.284,
+              27869184,
+              186.821,
+              25.57,
+              43.025
+            ],
+            "squid-old": [
+              245.219085,
+              243.166,
+              23883776,
+              185.18,
+              17.826,
+              41.04
+            ],
+            "squid": [
+              263.49775,
+              261.384,
+              23756800,
+              194.237,
+              19.067,
+              49.131
+            ]
+          },
+          "cpu_pressure": "some avg10=8.73 avg60=7.98 avg300=4.98 total=6188563614"
+        }
+      ],
+      "medians": {
+        "before-old": [
+          280.193266,
+          265.319,
+          29073408,
+          200.824,
+          28.972,
+          48.014
+        ],
+        "squid-old": [
+          284.140783,
+          255.078,
+          23818240,
+          208.844,
+          20.646,
+          49.258
+        ],
+        "squid": [
+          279.588319,
+          252.807,
+          23756800,
+          205.315,
+          20.249,
+          49.131
+        ],
+        "rust": [
+          293.809289,
+          284.197,
+          93335552,
+          208.497,
+          37.751,
+          49.087
+        ],
+        "rust-32": [
+          306.885304,
+          297.12,
+          23740416,
+          195.169,
+          63.768,
+          44.76
+        ],
+        "rust-256": [
+          285.753434,
+          265.841,
+          26083328,
+          200.207,
+          35.066,
+          44.715
+        ]
+      },
+      "paired_percent": {
+        "before-old": {
+          "before-old": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "squid-old": [
+            -2.397339858682346,
+            -3.3454967090679633,
+            -18.12306827760607,
+            1.2694964257695895,
+            -27.550268449310455,
+            -1.8887129608685882
+          ],
+          "squid": [
+            -5.156965863467056,
+            -4.102320120629388,
+            -18.315996626370534,
+            -0.17955698683248533,
+            -31.08741612280541,
+            -5.002512310320584
+          ],
+          "rust": [
+            5.7254161240889,
+            6.6634208953902485,
+            227.2969935375105,
+            3.957799176752075,
+            27.73171685569027,
+            -5.889420451318339
+          ],
+          "rust-32": [
+            11.631358971266103,
+            11.859667822711506,
+            -18.031395842172248,
+            -0.26062697305629934,
+            116.89303029261082,
+            -6.330115872562181
+          ],
+          "rust-256": [
+            1.7916048064093193,
+            1.3244349256128718,
+            -10.209240275242237,
+            1.7500836638742356,
+            21.137650144967534,
+            -5.282796079820528
+          ]
+        },
+        "squid": {
+          "before-old": [
+            5.437369133555192,
+            4.277809563056878,
+            22.422990879366722,
+            0.1798799738935264,
+            45.11137788448713,
+            5.265941691702292
+          ],
+          "squid-old": [
+            0.5958831226682504,
+            0.614606365968684,
+            0.12025425184676308,
+            0.244615539719506,
+            0.9465135816298043,
+            0.9683651854093256
+          ],
+          "squid": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rust": [
+            5.88646432880473,
+            6.7911073966860025,
+            299.09090909090907,
+            -0.011326369332309572,
+            71.29595636439923,
+            -3.1778851556354515
+          ],
+          "rust-32": [
+            11.565453015538395,
+            15.648531182908322,
+            -0.017241379310339866,
+            -3.0783608641612226,
+            198.1066803795989,
+            -2.196001311045559
+          ],
+          "rust-256": [
+            1.7837369874763587,
+            2.1558361564520956,
+            9.608418147317588,
+            -0.34909498611264134,
+            63.60727959301411,
+            -4.735001876617339
+          ]
+        },
+        "rust": {
+          "before-old": [
+            -5.415364000430156,
+            -6.247147184530466,
+            -69.44670987680817,
+            -3.807120974178102,
+            -21.71090903524081,
+            6.257979155544202
+          ],
+          "squid-old": [
+            -7.066207909130173,
+            -8.639586891409056,
+            -74.96458467482292,
+            -2.253544508022798,
+            -42.871211639875476,
+            -0.49441749263016144
+          ],
+          "squid": [
+            -5.559222669411024,
+            -6.3592442875039845,
+            -74.94305239179954,
+            0.011327652344039763,
+            -41.62150577140933,
+            3.2821893642208666
+          ],
+          "rust": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rust-32": [
+            4.450511093269083,
+            6.255058301609662,
+            -74.6522139816562,
+            -4.662602460017384,
+            69.76239040025432,
+            -0.3562988547536783
+          ],
+          "rust-256": [
+            -3.913626098806422,
+            -3.3066543341563226,
+            -72.09486166007906,
+            -3.9095847385629323,
+            -7.1449482197094465,
+            -2.7940374477367746
+          ]
+        },
+        "rust-32": {
+          "before-old": [
+            -10.419436866534982,
+            -10.602273414138974,
+            21.997929606625256,
+            0.2613080122189082,
+            -53.89432299180393,
+            6.7578986902023575
+          ],
+          "squid-old": [
+            -13.922241557542625,
+            -14.251962395356543,
+            0.29391424619640283,
+            0.6687802646729413,
+            -67.70067688218928,
+            -0.21381522226437966
+          ],
+          "squid": [
+            -10.36651822130602,
+            -13.531111050739408,
+            0.017244352474565794,
+            3.176133721641672,
+            -66.45496173629407,
+            2.245308310991967
+          ],
+          "rust": [
+            -4.260880149542789,
+            -5.886833437947403,
+            294.5117728531856,
+            4.89063324605854,
+            -41.09413765662303,
+            0.35757288284015143
+          ],
+          "rust-32": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rust-256": [
+            -10.375753812861054,
+            -9.950177504688929,
+            9.817115251897857,
+            -0.05206341110970403,
+            -45.2315741423505,
+            -0.9363252692511703
+          ]
+        },
+        "rust-256": {
+          "before-old": [
+            -1.7600712846768118,
+            -1.3071229329679412,
+            11.370034407256814,
+            -1.7199825305849736,
+            -17.4492819694552,
+            5.57744090954424
+          ],
+          "squid-old": [
+            -3.906540020329763,
+            -3.9485458612975366,
+            -8.641005498821686,
+            0.1514877693558958,
+            -39.59760849119978,
+            2.0694125860177603
+          ],
+          "squid": [
+            -1.7524773998972343,
+            -2.1103406692794646,
+            -8.766131570664148,
+            0.3503179284362723,
+            -38.87802532457124,
+            4.9703479450918575
+          ],
+          "rust": [
+            4.073029233917014,
+            3.419733086476895,
+            258.356940509915,
+            4.0686521417624855,
+            7.6947329011409105,
+            2.8743478016943103
+          ],
+          "rust-32": [
+            11.576949602673459,
+            11.049635889295661,
+            -8.939512961508244,
+            0.05209053121710827,
+            82.58695303734571,
+            0.9451751833313926
+          ],
+          "rust-256": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "7": {
+      "warmup": {
+        "iteration": -1,
+        "order": [
+          "rust",
+          "rust-32",
+          "rust-256",
+          "before-old",
+          "squid-old",
+          "squid"
+        ],
+        "timings": {
+          "rust": [
+            264.473245,
+            262.315,
+            95313920,
+            193.578,
+            28.679,
+            40.341
+          ],
+          "rust-32": [
+            284.505041,
+            282.375,
+            23744512,
+            185.62,
+            57.143,
+            40.599
+          ],
+          "rust-256": [
+            264.389926,
+            261.788,
+            26193920,
+            189.089,
+            32.807,
+            40.868
+          ],
+          "before-old": [
+            269.339467,
+            265.077,
+            29143040,
+            190.304,
+            28.378,
+            49.068
+          ],
+          "squid-old": [
+            248.256207,
+            246.597,
+            23859200,
+            186.651,
+            17.602,
+            42.905
+          ],
+          "squid": [
+            249.171942,
+            246.227,
+            23760896,
+            188.655,
+            18.241,
+            41.039
+          ]
+        },
+        "cpu_pressure": "some avg10=8.73 avg60=7.98 avg300=4.98 total=6188614976"
+      },
+      "rounds": [
+        {
+          "iteration": 0,
+          "order": [
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust"
+          ],
+          "timings": {
+            "rust-32": [
+              291.115724,
+              286.998,
+              23769088,
+              185.563,
+              59.391,
+              44.987
+            ],
+            "rust-256": [
+              265.093711,
+              261.562,
+              26083328,
+              191.043,
+              32.01,
+              40.768
+            ],
+            "before-old": [
+              255.469456,
+              250.239,
+              29065216,
+              185.557,
+              24.953,
+              43.526
+            ],
+            "squid-old": [
+              245.494583,
+              243.479,
+              23789568,
+              183.171,
+              17.006,
+              43.884
+            ],
+            "squid": [
+              240.67041,
+              238.618,
+              23781376,
+              183.402,
+              16.321,
+              39.938
+            ],
+            "rust": [
+              278.747464,
+              274.456,
+              97423360,
+              200.12,
+              33.686,
+              42.935
+            ]
+          },
+          "cpu_pressure": "some avg10=7.51 avg60=7.78 avg300=4.96 total=6188667185"
+        },
+        {
+          "iteration": 1,
+          "order": [
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32"
+          ],
+          "timings": {
+            "rust-256": [
+              256.074643,
+              253.617,
+              25976832,
+              186.945,
+              28.137,
+              39.74
+            ],
+            "before-old": [
+              249.634509,
+              248.198,
+              29048832,
+              181.984,
+              24.605,
+              41.648
+            ],
+            "squid-old": [
+              242.726649,
+              241.356,
+              23719936,
+              183.518,
+              17.046,
+              41.007
+            ],
+            "squid": [
+              249.942618,
+              247.191,
+              23891968,
+              189.915,
+              17.682,
+              41.126
+            ],
+            "rust": [
+              262.195248,
+              260.485,
+              95313920,
+              190.089,
+              29.634,
+              40.329
+            ],
+            "rust-32": [
+              280.736483,
+              279.247,
+              23744512,
+              185.218,
+              54.705,
+              39.666
+            ]
+          },
+          "cpu_pressure": "some avg10=6.69 avg60=7.63 avg300=4.94 total=6188715034"
+        },
+        {
+          "iteration": 2,
+          "order": [
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256"
+          ],
+          "timings": {
+            "before-old": [
+              250.181807,
+              248.987,
+              27062272,
+              181.934,
+              24.458,
+              42.424
+            ],
+            "squid-old": [
+              241.714835,
+              240.343,
+              23744512,
+              182.784,
+              16.682,
+              41.163
+            ],
+            "squid": [
+              243.924041,
+              242.29,
+              23814144,
+              183.927,
+              16.38,
+              42.61
+            ],
+            "rust": [
+              267.623837,
+              266.293,
+              95305728,
+              187.586,
+              33.997,
+              44.12
+            ],
+            "rust-32": [
+              287.242995,
+              285.506,
+              23756800,
+              184.726,
+              55.193,
+              46.177
+            ],
+            "rust-256": [
+              255.117328,
+              253.708,
+              26058752,
+              185.53,
+              28.829,
+              39.392
+            ]
+          },
+          "cpu_pressure": "some avg10=5.84 avg60=7.44 avg300=4.92 total=6188731511"
+        },
+        {
+          "iteration": 3,
+          "order": [
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old"
+          ],
+          "timings": {
+            "squid-old": [
+              239.663456,
+              238.336,
+              23789568,
+              181.784,
+              16.656,
+              40.21
+            ],
+            "squid": [
+              238.96051,
+              237.881,
+              23826432,
+              181.987,
+              16.071,
+              39.847
+            ],
+            "rust": [
+              256.826838,
+              255.551,
+              95088640,
+              185.035,
+              29.981,
+              39.752
+            ],
+            "rust-32": [
+              278.314786,
+              276.944,
+              25350144,
+              182.065,
+              54.603,
+              40.538
+            ],
+            "rust-256": [
+              294.331375,
+              288.925,
+              26206208,
+              211.808,
+              38.633,
+              42.427
+            ],
+            "before-old": [
+              323.394459,
+              317.117,
+              28946432,
+              233.19,
+              38.149,
+              50.191
+            ]
+          },
+          "cpu_pressure": "some avg10=4.78 avg60=7.20 avg300=4.89 total=6188745863"
+        },
+        {
+          "iteration": 4,
+          "order": [
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old"
+          ],
+          "timings": {
+            "squid": [
+              268.393322,
+              264.879,
+              23797760,
+              200.955,
+              22.713,
+              43.542
+            ],
+            "rust": [
+              261.173304,
+              259.079,
+              93306880,
+              188.353,
+              29.946,
+              41.095
+            ],
+            "rust-32": [
+              306.678655,
+              304.774,
+              23879680,
+              192.142,
+              62.993,
+              50.342
+            ],
+            "rust-256": [
+              286.612869,
+              284.822,
+              26165248,
+              203.215,
+              36.002,
+              45.942
+            ],
+            "before-old": [
+              247.69086,
+              246.646,
+              29097984,
+              180.201,
+              24.396,
+              41.561
+            ],
+            "squid-old": [
+              240.509411,
+              238.578,
+              23760896,
+              182.304,
+              16.655,
+              40.422
+            ]
+          },
+          "cpu_pressure": "some avg10=4.78 avg60=7.20 avg300=4.89 total=6188783597"
+        },
+        {
+          "iteration": 5,
+          "order": [
+            "squid",
+            "squid-old",
+            "before-old",
+            "rust-256",
+            "rust-32",
+            "rust"
+          ],
+          "timings": {
+            "squid": [
+              239.709665,
+              238.548,
+              23891968,
+              181.894,
+              16.482,
+              40.261
+            ],
+            "squid-old": [
+              250.269596,
+              249.204,
+              22441984,
+              184.216,
+              16.44,
+              48.427
+            ],
+            "before-old": [
+              256.962658,
+              255.636,
+              29130752,
+              185.999,
+              27.425,
+              41.933
+            ],
+            "rust-256": [
+              250.846673,
+              249.607,
+              26091520,
+              182.515,
+              27.515,
+              39.387
+            ],
+            "rust-32": [
+              279.950027,
+              277.654,
+              23941120,
+              181.418,
+              55.034,
+              42.417
+            ],
+            "rust": [
+              255.761775,
+              254.531,
+              97456128,
+              183.585,
+              29.881,
+              40.274
+            ]
+          },
+          "cpu_pressure": "some avg10=4.28 avg60=7.03 avg300=4.87 total=6188801699"
+        },
+        {
+          "iteration": 6,
+          "order": [
+            "rust",
+            "squid",
+            "squid-old",
+            "before-old",
+            "rust-256",
+            "rust-32"
+          ],
+          "timings": {
+            "rust": [
+              254.501471,
+              253.42,
+              95137792,
+              184.414,
+              28.661,
+              39.574
+            ],
+            "squid": [
+              239.839655,
+              238.826,
+              23785472,
+              182.798,
+              16.209,
+              39.804
+            ],
+            "squid-old": [
+              241.907593,
+              240.581,
+              22339584,
+              182.54,
+              16.682,
+              41.616
+            ],
+            "before-old": [
+              247.381792,
+              246.355,
+              29732864,
+              180.894,
+              23.972,
+              41.133
+            ],
+            "rust-256": [
+              256.809448,
+              255.306,
+              26095616,
+              186.342,
+              30.087,
+              39.084
+            ],
+            "rust-32": [
+              278.832663,
+              277.463,
+              23834624,
+              182.836,
+              55.309,
+              39.489
+            ]
+          },
+          "cpu_pressure": "some avg10=3.50 avg60=6.80 avg300=4.83 total=6188809104"
+        },
+        {
+          "iteration": 7,
+          "order": [
+            "rust-32",
+            "rust",
+            "squid",
+            "squid-old",
+            "before-old",
+            "rust-256"
+          ],
+          "timings": {
+            "rust-32": [
+              278.393755,
+              276.758,
+              23724032,
+              182.464,
+              54.885,
+              39.947
+            ],
+            "rust": [
+              262.468257,
+              261.185,
+              95318016,
+              185.735,
+              31.311,
+              43.382
+            ],
+            "squid": [
+              239.051949,
+              238.034,
+              23875584,
+              181.527,
+              16.593,
+              39.789
+            ],
+            "squid-old": [
+              264.897812,
+              263.371,
+              23719936,
+              194.714,
+              19.21,
+              49.941
+            ],
+            "before-old": [
+              248.459876,
+              247.427,
+              29147136,
+              181.371,
+              24.384,
+              41.44
+            ],
+            "rust-256": [
+              256.56093,
+              254.77,
+              26116096,
+              184.605,
+              29.586,
+              41.199
+            ]
+          },
+          "cpu_pressure": "some avg10=2.86 avg60=6.58 avg300=4.80 total=6188815272"
+        },
+        {
+          "iteration": 8,
+          "order": [
+            "rust-256",
+            "rust-32",
+            "rust",
+            "squid",
+            "squid-old",
+            "before-old"
+          ],
+          "timings": {
+            "rust-256": [
+              250.164617,
+              248.85,
+              26030080,
+              182.251,
+              27.716,
+              38.984
+            ],
+            "rust-32": [
+              277.098013,
+              275.763,
+              23732224,
+              182.186,
+              53.909,
+              39.917
+            ],
+            "rust": [
+              253.297079,
+              252.319,
+              95346688,
+              183.46,
+              28.729,
+              39.307
+            ],
+            "squid": [
+              239.650086,
+              238.727,
+              23777280,
+              182.199,
+              16.303,
+              40.039
+            ],
+            "squid-old": [
+              240.67924,
+              239.432,
+              23793664,
+              183.074,
+              16.872,
+              39.78
+            ],
+            "before-old": [
+              248.624685,
+              247.221,
+              28987392,
+              180.85,
+              24.521,
+              41.867
+            ]
+          },
+          "cpu_pressure": "some avg10=2.34 avg60=6.36 avg300=4.77 total=6188824749"
+        },
+        {
+          "iteration": 9,
+          "order": [
+            "before-old",
+            "rust-256",
+            "rust-32",
+            "rust",
+            "squid",
+            "squid-old"
+          ],
+          "timings": {
+            "before-old": [
+              248.808394,
+              247.794,
+              28909568,
+              181.233,
+              24.225,
+              41.979
+            ],
+            "rust-256": [
+              257.882772,
+              255.591,
+              26120192,
+              187.233,
+              28.626,
+              40.732
+            ],
+            "rust-32": [
+              277.079633,
+              276.004,
+              23887872,
+              182.129,
+              54.423,
+              39.431
+            ],
+            "rust": [
+              254.541931,
+              252.819,
+              95047680,
+              184.673,
+              28.472,
+              39.532
+            ],
+            "squid": [
+              238.583752,
+              237.58,
+              23740416,
+              181.355,
+              16.106,
+              40.045
+            ],
+            "squid-old": [
+              256.372721,
+              255.284,
+              24526848,
+              190.472,
+              18.512,
+              46.352
+            ]
+          },
+          "cpu_pressure": "some avg10=2.34 avg60=6.36 avg300=4.77 total=6188830378"
+        },
+        {
+          "iteration": 10,
+          "order": [
+            "squid-old",
+            "before-old",
+            "rust-256",
+            "rust-32",
+            "rust",
+            "squid"
+          ],
+          "timings": {
+            "squid-old": [
+              238.85176,
+              237.645,
+              23891968,
+              181.532,
+              16.519,
+              39.771
+            ],
+            "before-old": [
+              252.374654,
+              251.037,
+              29077504,
+              182.629,
+              25.406,
+              42.898
+            ],
+            "rust-256": [
+              255.537996,
+              254.527,
+              26083328,
+              184.29,
+              29.599,
+              40.332
+            ],
+            "rust-32": [
+              282.171014,
+              280.927,
+              23736320,
+              183.843,
+              56.459,
+              40.733
+            ],
+            "rust": [
+              257.874153,
+              256.592,
+              95379456,
+              186.298,
+              28.47,
+              41.223
+            ],
+            "squid": [
+              241.742454,
+              240.727,
+              24424448,
+              183.965,
+              16.266,
+              40.416
+            ]
+          },
+          "cpu_pressure": "some avg10=1.92 avg60=6.15 avg300=4.73 total=6188837115"
+        },
+        {
+          "iteration": 11,
+          "order": [
+            "rust",
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid"
+          ],
+          "timings": {
+            "rust": [
+              257.972232,
+              256.835,
+              95338496,
+              184.442,
+              30.74,
+              40.896
+            ],
+            "rust-32": [
+              286.737758,
+              284.706,
+              23744512,
+              186.779,
+              58.497,
+              40.179
+            ],
+            "rust-256": [
+              256.324272,
+              253.689,
+              26124288,
+              183.313,
+              28.116,
+              43.503
+            ],
+            "before-old": [
+              251.967076,
+              250.534,
+              29732864,
+              183.661,
+              25.061,
+              41.669
+            ],
+            "squid-old": [
+              255.958863,
+              251.747,
+              23904256,
+              191.002,
+              18.589,
+              45.246
+            ],
+            "squid": [
+              249.369661,
+              246.282,
+              23846912,
+              188.25,
+              17.855,
+              42.119
+            ]
+          },
+          "cpu_pressure": "some avg10=1.57 avg60=5.95 avg300=4.70 total=6188844818"
+        },
+        {
+          "iteration": 12,
+          "order": [
+            "rust-32",
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust"
+          ],
+          "timings": {
+            "rust-32": [
+              283.094218,
+              280.617,
+              23822336,
+              185.112,
+              56.59,
+              40.231
+            ],
+            "rust-256": [
+              255.595555,
+              254.206,
+              25989120,
+              185.136,
+              28.975,
+              40.042
+            ],
+            "before-old": [
+              253.442038,
+              251.817,
+              29085696,
+              184.066,
+              25.749,
+              41.956
+            ],
+            "squid-old": [
+              248.245377,
+              245.664,
+              23793664,
+              184.61,
+              17.614,
+              44.871
+            ],
+            "squid": [
+              253.578517,
+              251.545,
+              23728128,
+              187.002,
+              18.005,
+              47.215
+            ],
+            "rust": [
+              269.286477,
+              264.679,
+              95293440,
+              194.096,
+              32.17,
+              40.869
+            ]
+          },
+          "cpu_pressure": "some avg10=1.28 avg60=5.76 avg300=4.67 total=6188868948"
+        },
+        {
+          "iteration": 13,
+          "order": [
+            "rust-256",
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32"
+          ],
+          "timings": {
+            "rust-256": [
+              277.941648,
+              271.982,
+              26103808,
+              198.003,
+              34.793,
+              43.48
+            ],
+            "before-old": [
+              257.128266,
+              254.223,
+              28635136,
+              185.965,
+              26.549,
+              43.103
+            ],
+            "squid-old": [
+              248.595135,
+              246.051,
+              23740416,
+              186.64,
+              17.883,
+              42.828
+            ],
+            "squid": [
+              249.229181,
+              246.514,
+              23797760,
+              187.856,
+              18.141,
+              42.071
+            ],
+            "rust": [
+              279.716708,
+              275.409,
+              95453184,
+              200.104,
+              34.082,
+              43.409
+            ],
+            "rust-32": [
+              285.406856,
+              282.829,
+              23740416,
+              185.753,
+              57.763,
+              40.705
+            ]
+          },
+          "cpu_pressure": "some avg10=1.23 avg60=5.60 avg300=4.64 total=6188889913"
+        },
+        {
+          "iteration": 14,
+          "order": [
+            "before-old",
+            "squid-old",
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256"
+          ],
+          "timings": {
+            "before-old": [
+              254.030994,
+              251.888,
+              29159424,
+              184.379,
+              25.854,
+              42.261
+            ],
+            "squid-old": [
+              243.403565,
+              241.151,
+              24621056,
+              183.795,
+              16.765,
+              41.761
+            ],
+            "squid": [
+              241.791844,
+              240.103,
+              23736320,
+              183.592,
+              16.678,
+              40.381
+            ],
+            "rust": [
+              263.234262,
+              260.679,
+              95297536,
+              187.693,
+              32.419,
+              40.789
+            ],
+            "rust-32": [
+              281.469588,
+              279.851,
+              23674880,
+              184.142,
+              56.395,
+              39.774
+            ],
+            "rust-256": [
+              253.813336,
+              252.167,
+              26058752,
+              184.989,
+              28.352,
+              39.21
+            ]
+          },
+          "cpu_pressure": "some avg10=1.23 avg60=5.60 avg300=4.64 total=6188924945"
+        }
+      ],
+      "medians": {
+        "before-old": [
+          251.967076,
+          250.239,
+          29077504,
+          182.629,
+          24.953,
+          41.956
+        ],
+        "squid-old": [
+          243.403565,
+          241.356,
+          23789568,
+          183.518,
+          16.872,
+          41.761
+        ],
+        "squid": [
+          241.742454,
+          240.103,
+          23797760,
+          183.592,
+          16.482,
+          40.381
+        ],
+        "rust": [
+          261.173304,
+          259.079,
+          95313920,
+          186.298,
+          29.981,
+          40.869
+        ],
+        "rust-32": [
+          281.469588,
+          279.851,
+          23756800,
+          184.142,
+          55.309,
+          40.231
+        ],
+        "rust-256": [
+          256.324272,
+          254.527,
+          26091520,
+          185.53,
+          28.975,
+          40.332
+        ]
+      },
+      "paired_percent": {
+        "before-old": {
+          "before-old": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "squid-old": [
+            -2.899359709922278,
+            -2.7566700779216635,
+            -18.1510710259301,
+            0.46720239207624914,
+            -31.730611575668142,
+            -0.6380066352690061
+          ],
+          "squid": [
+            -3.6096974843829455,
+            -3.435792266838178,
+            -17.983689538807646,
+            0.7459220348355,
+            -33.02804808242702,
+            -3.984073359073348
+          ],
+          "rust": [
+            3.622891779890458,
+            3.490043193800396,
+            228.11618725324308,
+            2.008990905058905,
+            22.660707872790375,
+            -3.167018824433354
+          ],
+          "rust-32": [
+            11.806399544385314,
+            11.854405541836588,
+            -18.12915077010032,
+            0.602632173831541,
+            122.33285917496444,
+            -4.111450090571078
+          ],
+          "rust-256": [
+            1.9727737436959103,
+            1.8960829280243452,
+            -10.297224961262152,
+            1.7830854987842537,
+            16.503975438872722,
+            -4.981401794179852
+          ]
+        },
+        "squid": {
+          "before-old": [
+            3.7448761858570823,
+            3.5580390990545663,
+            21.926967255271723,
+            -0.7403992338048004,
+            49.31623931623932,
+            4.149388021815059
+          ],
+          "squid-old": [
+            0.42944027985869493,
+            0.2953164074444903,
+            -0.1549053356282304,
+            -0.12595282494193283,
+            1.8437118437118372,
+            1.7993392122840124
+          ],
+          "squid": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rust": [
+            6.688711559871852,
+            6.590453085860748,
+            300.20639834881325,
+            1.6748449065043136,
+            78.6725909469592,
+            -0.2384119256154782
+          ],
+          "rust-32": [
+            16.2579486699145,
+            16.17788682974217,
+            -0.18949181739879029,
+            -0.007135055625995257,
+            233.9036524693605,
+            -0.30470291465820587
+          ],
+          "rust-256": [
+            5.706710497776268,
+            5.732634893468536,
+            9.549982823771908,
+            0.8715414267617128,
+            76.00122100122103,
+            -0.20783847980996306
+          ]
+        },
+        "rust": {
+          "before-old": [
+            -3.496227250235384,
+            -3.372346832694606,
+            -69.52299097550494,
+            -1.9694253293111141,
+            -18.474300585556268,
+            3.2705993205881745
+          ],
+          "squid-old": [
+            -7.376618702844551,
+            -7.184174037229996,
+            -75.04510696795256,
+            -2.0767956183768255,
+            -44.38322313497629,
+            2.2103179224408853
+          ],
+          "squid": [
+            -6.2693713909163336,
+            -6.182967512627046,
+            -75.01289324394018,
+            -1.6472559245548135,
+            -44.03170655890582,
+            0.23898168645601903
+          ],
+          "rust": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rust-32": [
+            8.366706597851747,
+            8.371323140977749,
+            -75.0945179584121,
+            -1.5246340345228426,
+            84.17723637093806,
+            -0.25548922391985807
+          ],
+          "rust-256": [
+            -1.236675137497345,
+            -1.3748469199703517,
+            -72.65309628102723,
+            -0.6589992368908781,
+            -4.97536068396367,
+            -1.4604874903915266
+          ]
+        },
+        "rust-32": {
+          "before-old": [
+            -10.559681371099305,
+            -10.59806762586808,
+            22.143596824301003,
+            -0.5990222728866956,
+            -55.02239283429302,
+            4.287738311252509
+          ],
+          "squid-old": [
+            -13.242734765259556,
+            -13.292583155231519,
+            -0.017265193370163967,
+            -0.16189371896127014,
+            -69.49618152848744,
+            4.9957258510584746
+          ],
+          "squid": [
+            -13.984375998302623,
+            -13.92509992323302,
+            0.18985157059026037,
+            0.007135564752513979,
+            -70.05124105098666,
+            0.30563419094620237
+          ],
+          "rust": [
+            -7.720735325934147,
+            -7.72466635854181,
+            301.51802656546494,
+            1.548239013457775,
+            -45.70447359813933,
+            0.256143643326312
+          ],
+          "rust-32": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rust-256": [
+            -8.938717786332973,
+            -9.178254376949447,
+            9.682430100103545,
+            0.9324147761016865,
+            -47.574345985582454,
+            -0.9844597746298978
+          ]
+        },
+        "rust-256": {
+          "before-old": [
+            -1.9346082991273716,
+            -1.8608006054204096,
+            11.479271356783926,
+            -1.7518485414804497,
+            -14.166019122267649,
+            5.242554498004304
+          ],
+          "squid-old": [
+            -5.212540313880265,
+            -4.834455103561663,
+            -8.793969849246231,
+            -1.4800840834366502,
+            -40.868369074492094,
+            4.495836718115331
+          ],
+          "squid": [
+            -5.398626511886706,
+            -5.421821653498449,
+            -8.717466290373155,
+            -0.8640112111248932,
+            -43.18221235561415,
+            0.20827134781313816
+          ],
+          "rust": [
+            1.2521602925165132,
+            1.394012457303595,
+            265.67211055276385,
+            0.663370845701805,
+            5.235863792564821,
+            1.4821338701560105
+          ],
+          "rust-32": [
+            9.816156295009204,
+            10.105789438405166,
+            -8.827694728560187,
+            -0.9238011179758754,
+            90.74630899692558,
+            0.9942477437270503
+          ],
+          "rust-256": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    }
+  },
+  "verification": {
+    "overall": "Pass using the requested single allowance for the existing Pack lint.",
+    "build_and_lint": {
+      "rustfmt": {
+        "status": "pass",
+        "log": {
+          "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/logs/rustfmt.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "clippy": {
+        "status": "pass",
+        "warnings": 0,
+        "allowed": "clippy::chunks_exact_to_as_chunks",
+        "log": {
+          "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/logs/clippy.log",
+          "bytes": 3176,
+          "sha256": "c6beca72740fb9cb9d1160e16bb29ff0c653d55ea6cddd7c3884a00f7d8c2227"
+        }
+      },
+      "strict_control": {
+        "status": "fail",
+        "exit_code": 101,
+        "lint": "clippy::chunks_exact_to_as_chunks",
+        "path": "benchmarks/case-studies/src/pack/stream.rs",
+        "line": 142,
+        "column": 22,
+        "log": {
+          "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/logs/clippy-strict-control.log",
+          "bytes": 765,
+          "sha256": "9b822a1ad3ee92dc844f8cbf2a2a6cdcd0d8818ce5105be4dc379e51245c2edc"
+        }
+      },
+      "release": {
+        "status": "pass",
+        "runner": {
+          "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite/cargo/release/squid-case-studies",
+          "bytes": 1943328,
+          "sha256": "2a761ea4394a9963418f5a18bec24b97b895cd51e2de2081469ecbeb7d8443d3"
+        },
+        "text_bytes": 1592954
+      }
+    },
+    "wat": {
+      "file": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/modules/thumbnail.wat",
+        "bytes": 322651,
+        "sha256": "2a74e3f85cd95e4c47811b8773a7386869e5aaccf2b3b10c09ecdb246d843982"
+      },
+      "fast_loops": [
+        {
+          "variant": "thumbnail",
+          "worker": "resize_2x#34",
+          "loop": "vertical",
+          "loads": 2,
+          "stores": 1,
+          "fast_traps": 0,
+          "fast_bounds": 0,
+          "fast_ownership": 0,
+          "fallback_traps": 3,
+          "fast_WAT_label": "$L9",
+          "fast_WAT_line": 2928,
+          "fast_backedge_lines": [
+            2980
+          ],
+          "fast_trap_lines": []
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_2x#34",
+          "loop": "horizontal",
+          "loads": 2,
+          "stores": 1,
+          "fast_traps": 1,
+          "fast_bounds": 1,
+          "fast_ownership": 0,
+          "fallback_traps": 3,
+          "fast_WAT_label": "$L28",
+          "fast_WAT_line": 3261,
+          "fast_backedge_lines": [
+            3348
+          ],
+          "fast_trap_lines": [
+            3327
+          ]
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_4x_8x#36",
+          "loop": "pass1 vertical",
+          "loads": 4,
+          "stores": 3,
+          "fast_traps": 0,
+          "fast_bounds": 0,
+          "fast_ownership": 0,
+          "fallback_traps": 7,
+          "fast_WAT_label": "$L12",
+          "fast_WAT_line": 4081,
+          "fast_backedge_lines": [
+            4237
+          ],
+          "fast_trap_lines": []
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_4x_8x#36",
+          "loop": "4x row even horizontal",
+          "loads": 2,
+          "stores": 1,
+          "fast_traps": 2,
+          "fast_bounds": 1,
+          "fast_ownership": 1,
+          "fallback_traps": 4,
+          "fast_WAT_label": "$L35",
+          "fast_WAT_line": 4670,
+          "fast_backedge_lines": [
+            4896
+          ],
+          "fast_trap_lines": [
+            4860,
+            4878
+          ]
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_4x_8x#36",
+          "loop": "pass2 vertical",
+          "loads": 6,
+          "stores": 2,
+          "fast_traps": 0,
+          "fast_bounds": 0,
+          "fast_ownership": 0,
+          "fallback_traps": 8,
+          "fast_WAT_label": "$L76",
+          "fast_WAT_line": 5573,
+          "fast_backedge_lines": [
+            5768
+          ],
+          "fast_trap_lines": []
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_4x_8x#36",
+          "loop": "4x row odd horizontal",
+          "loads": 2,
+          "stores": 1,
+          "fast_traps": 2,
+          "fast_bounds": 1,
+          "fast_ownership": 1,
+          "fallback_traps": 4,
+          "fast_WAT_label": "$L108",
+          "fast_WAT_line": 6363,
+          "fast_backedge_lines": [
+            6589
+          ],
+          "fast_trap_lines": [
+            6553,
+            6571
+          ]
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_4x_8x#36",
+          "loop": "8x horizontal",
+          "loads": 2,
+          "stores": 1,
+          "fast_traps": 2,
+          "fast_bounds": 1,
+          "fast_ownership": 1,
+          "fallback_traps": 4,
+          "fast_WAT_label": "$L150",
+          "fast_WAT_line": 7222,
+          "fast_backedge_lines": [
+            7400
+          ],
+          "fast_trap_lines": [
+            7364,
+            7382
+          ]
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_4x_8x#36",
+          "loop": "trailing 4-row vertical",
+          "loads": 4,
+          "stores": 1,
+          "fast_traps": 0,
+          "fast_bounds": 0,
+          "fast_ownership": 0,
+          "fallback_traps": 5,
+          "fast_WAT_label": "$L188",
+          "fast_WAT_line": 8036,
+          "fast_backedge_lines": [
+            8178
+          ],
+          "fast_trap_lines": []
+        },
+        {
+          "variant": "thumbnail",
+          "worker": "resize_4x_8x#36",
+          "loop": "trailing 4x horizontal",
+          "loads": 2,
+          "stores": 1,
+          "fast_traps": 2,
+          "fast_bounds": 1,
+          "fast_ownership": 1,
+          "fallback_traps": 4,
+          "fast_WAT_label": "$L209",
+          "fast_WAT_line": 8573,
+          "fast_backedge_lines": [
+            8799
+          ],
+          "fast_trap_lines": [
+            8763,
+            8781
+          ]
+        }
+      ]
+    },
+    "suite": {
+      "status": "pass",
+      "runs": 3,
+      "cpu": 7,
+      "cases": {
+        "csv-20k": {
+          "arms": [
+            "squid",
+            "rust",
+            "rust-stream",
+            "qsv"
+          ],
+          "inputs": [
+            {
+              "name": "nyc311.csv",
+              "bytes": 591766,
+              "sha256": "607ef2c086c51317fd922123f205a28e78f9ecb027558db3bbc6f6ead5a92178"
+            }
+          ],
+          "witness": {
+            "sha256": "e1c72cbc85a351c10b864b9acabf7ecf42ba00f9a65fdb21c063b82e414b989b",
+            "bytes": 2478
+          }
+        },
+        "csv-200k": {
+          "arms": [
+            "squid",
+            "rust",
+            "rust-stream",
+            "qsv"
+          ],
+          "inputs": [
+            {
+              "name": "nyc311.csv",
+              "bytes": 6999836,
+              "sha256": "39c216637f9f1ab089d9a78a06883886437078b65cc9243e2d5c2fcd0353d57e"
+            }
+          ],
+          "witness": {
+            "sha256": "cd3d99f0463f579873ac0aea9fca697385ca12d9dec0fdaf24b7f48c4f84f40a",
+            "bytes": 2861
+          }
+        },
+        "replay-118": {
+          "arms": [
+            "squid",
+            "rust"
+          ],
+          "inputs": [
+            {
+              "name": "replay-1.u32",
+              "bytes": 11512,
+              "sha256": "259393551ba58e30ca8c143a41183a0315221cddb88b66f27c65d139c038f29c"
+            }
+          ],
+          "witness": {
+            "sha256": "44953f059fc936cd036515153cf67bae8ecbfb89ba7d00a3027a2aed94d9aeb5",
+            "bytes": 71040
+          }
+        },
+        "replay-3776": {
+          "arms": [
+            "squid",
+            "rust"
+          ],
+          "inputs": [
+            {
+              "name": "replay-32.u32",
+              "bytes": 40776,
+              "sha256": "de7f4b3a30af7670d94b44749bfc78a51d5af1c9857b150bc528149a08785458"
+            }
+          ],
+          "witness": {
+            "sha256": "a1fdb2a66d9ae186a9c573a61c3efae4cf6892d39207fc4b13272ad93e51260d",
+            "bytes": 2265840
+          }
+        },
+        "thumbnail": {
+          "arms": [
+            "squid",
+            "rust",
+            "rust-32",
+            "rust-256"
+          ],
+          "inputs": [
+            {
+              "name": "nasa-4019x4019.png",
+              "bytes": 13251741,
+              "sha256": "7b2894e8e4cf3ddbf6fd5bdbd2fbd0c0420674abe6220b557de3c661d0a64822"
+            },
+            {
+              "name": "nasa-4928x3279.png",
+              "bytes": 13343388,
+              "sha256": "0714ecde731a376ae192fa93899703ccb1dd9fcc9df6da2fad171e9cbe4dda51"
+            },
+            {
+              "name": "nasa-852x567.png",
+              "bytes": 704397,
+              "sha256": "b131136160b0eb7229cce4d1113d51adca44cb44ea63dc771b30dc5d12db4bb4"
+            }
+          ],
+          "witness": {
+            "0-2.png": "040373966997b36fcfd8212547f4630371e6a6a9bc1c3899c05bb43a6f703c63",
+            "0-4.png": "58f922e4849e7c00fb8d94ca9beb86b1bfab4bc8697cb45070d666f41beaf939",
+            "0-8.png": "b8fb3e3fdba6f02de18e7d922450d59bdae3f6b4eb077cd21cb35982a8989c22",
+            "1-2.png": "479e98486c06735f1dfa0e5f4947f076b2125c558f44e8a41755c7a7d621c200",
+            "1-4.png": "85c94712979ab569a1c0bf4ff5abc3d3b35fbc6d78c147d5d543972c09d9ee9b",
+            "1-8.png": "4883c31e9b65c9546ea4d5dfe5c4f7274f44fdea4e1bcc31dc1701e54deb944b",
+            "2-2.png": "5dd76411a3af19ad4e5d9f3042228f532fcf9f1eddaaa728c02bc9a257514c2b",
+            "2-4.png": "e1da80929d3803df6389dcda77b1a0e7d673d5fde56da319e774898485ce568c",
+            "2-8.png": "a02e4c64b59e671a2635031fc571f1e92caeb90b1f4a3546122ff26de79322de"
+          }
+        },
+        "pack": {
+          "arms": [
+            "squid",
+            "rust",
+            "git",
+            "gitoxide"
+          ],
+          "inputs": [
+            {
+              "name": "pen.pack",
+              "bytes": 11653229,
+              "sha256": "5889af7db3b3d8b0bad536d7d9c07ef70d4f1c9ba936947e502128ac077bbcdd"
+            }
+          ],
+          "witness": {
+            "sha256": "877c4973fbfccf8cd5932150854cb44f4a359b25e2fd785e96c573e0101ddab0",
+            "bytes": 72388
+          }
+        }
+      },
+      "boundary_witnesses": {
+        "quoted_csv_sha256": "9e30dde2834404c027f2fe71e33c5b10f78f7862bbd3ddc48b41b3d35b0218cb",
+        "csv_stream_window_sha256": "c542c657c40c30527e81755601dedd215c163b4bcdb04cda74081d093255ea83",
+        "csv_wide_stream_window_sha256": "72e48689dd3ef46e409514ad6c1525f0596135fe510a1b23024b9d325c07d2eb",
+        "csv_hashed_fields_sha256": "e8bb48e0822e2fa4106e1baf382b4cd7b43f356d9c8efa9c85bf1f517f54e7e9",
+        "csv_short_rows_sha256": "cf4e3dcda4920b79de55bc1204d3c6cff83ffffe56e0d4f4de644f031d585d53",
+        "csv_many_groups_sha256": "496cdec8f1261e8f9068f9890e3f996c0997eb994ffb5de7b366ee2c165190b5",
+        "forward_ref_delta_sha256": "26f244247c47ae6515fb80e9accba0c15a408b586034d35ac3c097b216c59bbe",
+        "offset_tree_sha256": "a32edd15c1fbb202634a2950cbe0b6da45dc86cefa4cf31a77476491e5b17688",
+        "pack_reader_window_sha256": "a1572826ae3f49d93b908439c5c6912783adbc0c23ad025a1ba8a17f131a7c01",
+        "pack_bounded_batches_sha256": "8cac74ebc92e8b69b817bea24ff82e2ca7be0ad93229c225f85df3cb31faccb2",
+        "pack_overlapping_ring_sha256": "bea7ba1d154842061ea05cd1a2309a17eae587c7c3fe5e2728f5031816378637",
+        "pack_exact_ring_sha256": "73340af0abf32561b49e4f0585d6bcc6f95f74d29132292d449169556d145e6e",
+        "pack_fragmented_plan_sha256": "ce1f8c1160072a6f40908fe5fb6e54f274d4f783a2af420cd27fbe538dff9b9b",
+        "pack_reread_plan_sha256": "47b3b62c2bd70d3c9ba36066018803debc6daf6d6866d586f0c85c63057cb25a",
+        "pack_fragmented_reread_plan_sha256": "f61e2c739fd45a5c625994074ff954e1f8140643f025181824bb8066ac3f2f79",
+        "replay_membership_sha256": "1aa00621b31034259279632072bc94a50ddbc181a894ee5cbf9c52f54c177615",
+        "replay_sparse_membership_sha256": "25d8ee01ccc013dd0f2e96e3367df6aedf0b6e859a091a6eb654fe809ba9e52d",
+        "replay_zero_ticks_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "thumbnail_partial_batch": {
+          "0-2.png": "cb7f463365362490f7a98631be873cad49f235a923a8bb80b771789890ec2083",
+          "0-4.png": "65114d111537e074c71c5eaca312d3b6d3369a0a439612e8c26c357b047127ac",
+          "0-8.png": "8ec81da5c8bb7992a3b093f4823595b6864adbbb0e037b430221ac47b090e7eb"
+        },
+        "thumbnail_fused_batch": {
+          "0-2.png": "befd3cbc09a1eaa787514006771cdd85191849aae1bc74ef6b21e8e060d3a0dd",
+          "0-4.png": "c43f4691801b6a94fc03ebc47133303b89c6b65f53a26744b88c480c7769752c",
+          "0-8.png": "3e7930ec8edd7a3ce221049dacc4ca00642078054813dfadf6c0fdcfc3c8fedd"
+        }
+      },
+      "boundary_entries": 20,
+      "recorded_boundary_entries": 19,
+      "new_boundary_entry_reference": "thumbnail_fused_batch agrees with before-old",
+      "thumbnail_boundary_arms": [
+        "squid",
+        "rust",
+        "rust-32",
+        "rust-256"
+      ],
+      "rejected_truncated": [
+        "truncated-idat",
+        "truncated-trailer-4"
+      ],
+      "offline": {
+        "cargo_net_offline": true,
+        "curl_intercepted_and_disallowed": true
+      },
+      "report": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/suite-results.json",
+        "bytes": 25282,
+        "sha256": "46ac5bef115fb9e4f8e1ad911a83ac62884618bd86db71a70b0be096a49706bf"
+      },
+      "log": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/logs/suite.log",
+        "bytes": 5352,
+        "sha256": "10b3925fde5dc36ae577e0800f368ef19e699fb25ef33e441b3bb35ea3475c24"
+      }
+    },
+    "edges_and_hostile_io": {
+      "historical_formats": {
+        "input_count": 33,
+        "output_count": 99,
+        "input_sha256": {
+          "color-0.png": "feb657bc7cbb733b80e11238f4ea7c9089f936fc29655b54f0694e2ed84067ba",
+          "color-1.png": "28a1ba783d11c4d3b0b500b93154b0d13b46f99ef72e29cdedd993a4908cdce3",
+          "color-2.png": "83268ea1214c9e8f29a8b59bb85fcee2e61aee2510c59649fadfe356d5ce25df",
+          "color-3.png": "e32b5d3d7271c98f8e5a87054db75c3aad6a4427871467cea60ca395abc6021a",
+          "color-4.png": "d82d5386340e990cd8f7111e806a4aabde70c98a7a8db4de0b499da793152c75",
+          "color-5.png": "cfa994d9d59198628c49923b9f5a4b33bb9cd8df5d62838a4893b6b49f0d63cc",
+          "color-6.png": "7b4c10ea40e18b63ab87bb1050e7fa0ba7e158e656bce81980a19b3ba9ac03e5",
+          "color-7.png": "78a2f884ab4303d99bca7e1fe19564a4426c3aeb4d1c6cec6330236808988f40",
+          "color-8.png": "0f2b8f6daef30a0cd7021d87962c1657dff36c3041b700f12e78c00c3d53c5f0",
+          "color-9.png": "8137a3c0052547fdb70100bf658f53ff6600d06195d49bb1e7816a5bc78c034a",
+          "color-10.png": "4f2c8386e1c8c86ac32165cc759667798b8cc1f4af81d7983414ec1350c7970d",
+          "color-11.png": "2517c78699fbee88908d7625278c120e1e71db7288e704a67cb36ebda373a17f",
+          "color-12.png": "63ee664fe634de92d242352239afe3c10e2e7c3005b6b286eb6029a170466c3f",
+          "color-13.png": "2e63104b4c64b40140396a50b7c7e79d5b9c106797523b0d2d3428600650ee55",
+          "color-14.png": "1c718403af2ed8adbff14ccfad5f98c902113e772014dc11c4972af70bc59adb",
+          "color-15.png": "4403e64b7c7ac44b10cf174d52bcbb0d735af7a8c9df94ef97ae96edad883eda",
+          "color-16.png": "d10a6ce772a2503ebea21de843860224a847e664bede57e2f216adfb04196c2b",
+          "color-17.png": "8d4e529eb0a6c94d3057658eedae4a316c0e924a605076e0be91ff6df13c8901",
+          "color-18.png": "cae9447debe1748d49274385b04fe1556c3855766bdc85ca88001b69cfb8b407",
+          "color-19.png": "f67e17f22ed361e3c264d0f458effd9327c70675ea8f94bfa43d3ebe9b46ddee",
+          "color-20.png": "410c4cdec54b2031b2f886ddf509f00325e84a434086478ecfdbb70b87c5f9e0",
+          "color-21.png": "081b3ebb6996e2e3149f26fdc32ff65c44b8094978dfadef2f3823deb59ce8d2",
+          "color-22.png": "c3494efd897ec7da24837f13aeba0a662235029dfdb3441c4223d76d5b2099ab",
+          "color-23.png": "d86af97eed2c1132daec18a17998e9534bc17bc4f9ac859cc7809bbab3758947",
+          "color-24.png": "cdb01414ea2762d706b71516ef11b2319741818444c01cd988fd614c3b4700ac",
+          "color-25.png": "46fa20029942c91d57d77dcbced5a0adba3273ef9481754f5e53afe0b7c8167d",
+          "color-26.png": "a3cf2078bcf970bbe6c5c1c8ff833eb29f21242a8172ce8192ca1d2d3a606e91",
+          "gray.png": "614cdc513ea2106837949cf4821bfc5bbb926b7c3f58ca1fb6942b98acc2bbf9",
+          "gray-alpha.png": "02bd317d1877b4378ec6db1ee40e0f66f7023d649f82380d01b90651832d4641",
+          "palette.png": "fb7b01f03233b1822346a29c603597dd437080bfc6eb903ed96cdbfb0691653f",
+          "alternate.jpeg": "3001a0bb83ba2f00ff1bb0e0dbea3a8ce8c4e8483b44781e9cf4ae52ce543287",
+          "animated.png": "c9cfddec2a423f77395f9c3a7d0fbf03305af1326e3deb94941d6cf1d738a6c8",
+          "interlaced.png": "1f70f70855a6ff3c238cd7535fe07f91dfd4f07e6669c3f44e3eeef2d72473ec"
+        },
+        "output_sha256": {
+          "0-2.png": "cb507e1e624fdb667e9e87a7f7778c3724f92820ed9c83f8903ca9d34956b77f",
+          "0-4.png": "a124f1b0c24dce8f3aa62006ed4378d5fb73d5ae4e5037bec412db015842eebd",
+          "0-8.png": "469ab59eb92af22f0efa980bfa33e9132e0b8ef8efbfd4a3859e16c9070fec48",
+          "1-2.png": "868d4bbb9650796eb549cd7eafb490032a8f1b3d7e0b2d2d613616f4a7fb29ad",
+          "1-4.png": "58a17e4e7f3ab732eb396d4f701987174b444a757f2fe2329a50ff8eaa7bca66",
+          "1-8.png": "01e597792f948d3bdfa34038f06256388f2725732f98d6020988b9b1ee898ca9",
+          "10-2.png": "17d124188d422028604d59204d9357c454ed34630749a0614e7479a845be26a8",
+          "10-4.png": "0964c2960e2615227210e8e8f4594930eccc40070b893ed0fbbd7bf88111a2ae",
+          "10-8.png": "da3fae0217612276b926269a41852445a7b6f1dee7ee72584a4d502368a39a6e",
+          "11-2.png": "f1c616afb5c2eb4fa1620a8de747cb87f6879f6def4e8eb96ba71a98e4b10173",
+          "11-4.png": "edbef1b528cea095d662c41e2a96f1db931020424efc6f71a640ae4515f036f1",
+          "11-8.png": "837458da89487d73fd4bfc7bd3caba3955bc489d4a037556f4c6c8db0f6e6854",
+          "12-2.png": "ffa7bdad489d8c2d59cb85288e512c86400257ff4bb0878fecc21782ce4dc8aa",
+          "12-4.png": "cac298358723c74f55c1fa26ce2f119293bf48f9ed6eb1708ea8f35a5e9aad44",
+          "12-8.png": "140f7c72fdb6ecc03c1c097afafd6b68b904bbc61196fb3ddca9c47ae595c52e",
+          "13-2.png": "7787d8e34da6dfc8574d65dc9e85365c7511381dd18488ca896da2ea994f3d74",
+          "13-4.png": "6e6f771578dad67f31990f0d03a001b2a18aed6625509838b12e438976d771b4",
+          "13-8.png": "2c128ff2752537ef427b76eba664d1361af0217482e0829a2bb446f5918390b8",
+          "14-2.png": "1fbf33bf80de5265e298da4a395f799ef8418b6a89fddf4268f21845cb1196e0",
+          "14-4.png": "9535e78e982a5ef09e5ea582ab85f0524d4a013152c8cd66b798219341ceef5a",
+          "14-8.png": "b7b99ed7220d1ace27b086c6ab281b5d45bacc3f1a6dc549594309adbfa624fb",
+          "15-2.png": "c45e423ca1314f4887a89fb258eff1209f5b5ce5d6de28bc415be90bc084d402",
+          "15-4.png": "397c9696c1aaab6869de9bb380c4a34291496c8de82f3f54af008dbe1360e672",
+          "15-8.png": "e05b9ef3ac92f408bf730bc8ebcad6b4f0b88351a9248d358c753dac1318ebaa",
+          "16-2.png": "761a5e66764568c6a5a520c1ca11a89ff3fc20fb964c2d66c445d0c3f93fd6fa",
+          "16-4.png": "a03dbd438d3788e5aaaf1e6a9cbe2dd8240ebbcf1ef60a7412d6cdf852f547be",
+          "16-8.png": "68a893400a47a2f95d4a83f2dd82142e5b249af3bc29a0f50cb5d6d799595fea",
+          "17-2.png": "9de9fca8a2128f17b7c04f3e94807170767dd3f1ca938d184db6d99806a78d11",
+          "17-4.png": "dbf780c9c06d508218f0b592f8f4030999c9952e432eee1b1a41073860f950cc",
+          "17-8.png": "aa32577923833a269d90b9455b9976be2a4bc2122e9b00aaabef08c53f6a7a38",
+          "18-2.png": "ca6b5a6b17fea8d17157bb87a5fb5c8224fd388e1a7dbb420a39d0bfbbd049b9",
+          "18-4.png": "07d9e50a16aa26cb6539522a8980cb2162a4aef6c5d0326297c5b46bbe4c4a62",
+          "18-8.png": "752b6a4f49b8e56127d288fced22ecdbdd0099e6e3158f60f9a5aec3a662e96a",
+          "19-2.png": "e2070393b246b5b48c3a77de65313d30e87ef424895c074ffad52636e54a0160",
+          "19-4.png": "0fa89eebba2115f3dbc5d1010caf924f5e140bf907ccebd765e7ec9e828869d7",
+          "19-8.png": "6e37fcc094cafb5780237eeb32f586f52985f87747b12c4f65aa181675c20efc",
+          "2-2.png": "97e9c8704c69c66dcc7b8e2e31aa090c91b098a32e04ee1da6126487349d4a49",
+          "2-4.png": "456cbdb92c0797d2c8c196f3b758e71bc848d543c3cf316adb9d1649074f7410",
+          "2-8.png": "ece28795099c1d1b4b0284e7a11ed129f6b972bc05c6c19fd30cec44574169ad",
+          "20-2.png": "53fc94bba35d4c23fb82d2cd50bcf125a93fb2bb2fb053bbabd05438787de7a0",
+          "20-4.png": "97c205a9068cd120a87390e1e92200a4de0268ee7df3743da2117222bb0547a9",
+          "20-8.png": "5e2ba055a3d9827bea6088fc0f71644639c8a2400224b80f735aa4aed74dbf86",
+          "21-2.png": "e100c19073c1c42f0b64f325d15d335db17349b1bd9dc6fec599a0f68dbdda16",
+          "21-4.png": "24249878e73bd5f8017c68c0350d721c94e5c15656f8a3537600fc46031eddd7",
+          "21-8.png": "d6a3d001549d05b231f27d3ed73edffe5f9967d39d90de85fcd8cdd11e87b304",
+          "22-2.png": "c9cbe127ca7b76b86d44f59fa95ceefe4a16f56a8e5ba04f3f7544fd74077163",
+          "22-4.png": "22e5a9a472fb71379519796a8f1c91336f71971cb48e8fcbf6f434be0d079de0",
+          "22-8.png": "fe9b2479dc1bc931dc74069112e7db9f048e9ea4137755b985f6d1d23a2e79de",
+          "23-2.png": "9f75f409814b878e70b0cbd0e5865669d8b3bebbb8fea75dc1bd8e56aa7a68b2",
+          "23-4.png": "fc279b88984a8019a9676a710978cb80dace08ba4f32814d01ccdbe1f782d739",
+          "23-8.png": "2aa3ac54d0397e183867ffa6da23e4cbf8888208ad002b14b70356ccfe494e81",
+          "24-2.png": "396f549ce3fe06655896ca378895863431b9eafc1c0b41e06d832043bee17f6e",
+          "24-4.png": "11304fbc48fcfaba33616871424c8d2a204e15b2676aa5c12712b6f1e4a67277",
+          "24-8.png": "4534bdf9a90c4dbe1066fb965bcf1344df14e765eebcb10e7de2bca9b7f274c5",
+          "25-2.png": "89d1efe87bbc9d3af8d415523d8d20789befd596e85127aade8ed15ffcc5a1e7",
+          "25-4.png": "2db0cb4c10fcdb286e686bae1c7a2654a436167a95446ac0b3a67360059e1754",
+          "25-8.png": "83d1f41841fb3d579269fc2868846c67c7bb92a7ce7f1ce70643680b99a2eedd",
+          "26-2.png": "ef9de258100827f3dc0e96b5b243c5fb550aec05f0032b2c2559e5842284adcd",
+          "26-4.png": "ee9d35ab001e64b504e8795a432ee49f103c55ee1bea615dacf9d309797562ec",
+          "26-8.png": "b0051da6e2574ac703861b0dba73e6e53fbb538e1edfe2df1a4099a725db1255",
+          "27-2.png": "869703fc3388d0f6fd4029ef1cd76f0128f0374608137e37c814f57b05bf2d12",
+          "27-4.png": "93e4b19269621c3f3aaedafe5d3b9e1a497e25bfc6d7f8420110708d09916be3",
+          "27-8.png": "9fd8b305e98fdf7462a2a6e5da20e8719814d7d61bd427d53cc199bd4cc18ada",
+          "28-2.png": "869703fc3388d0f6fd4029ef1cd76f0128f0374608137e37c814f57b05bf2d12",
+          "28-4.png": "93e4b19269621c3f3aaedafe5d3b9e1a497e25bfc6d7f8420110708d09916be3",
+          "28-8.png": "9fd8b305e98fdf7462a2a6e5da20e8719814d7d61bd427d53cc199bd4cc18ada",
+          "29-2.png": "d9710206bd651fac4c01fb1eda87d7ae2e7b19bf1176c703dfd56432ab3eb475",
+          "29-4.png": "3b7721d3b0915fb1bed210f66b45eefacf931f1ff9583af6d1b8977b34c54d05",
+          "29-8.png": "44b43c43e7ca95c2c1137198e0e8fd1fba5f56aa3f57f52f79896e522d47fc64",
+          "3-2.png": "d8479b9f1ce4bb1b083bf33b6c6ec6d5bc781bca92f6cc917e078f87fef94bbe",
+          "3-4.png": "cdb7bc4530b543a3c0177e4e130f71535480905472b7c199a7f235cb8735a63e",
+          "3-8.png": "81c47543e024d623468b1d50b0e784b6eadd4004c5ddac31c5bf02d8041ff22e",
+          "30-2.png": "594c59100806a4a26f89a4b143ff063804fba7dedef4f901947e2a831b8be51d",
+          "30-4.png": "2bf7f35efcdff841e51af1bef71f93f82a7563836082cb609175a97186317b6b",
+          "30-8.png": "90f274b9b60fc379d1947b5e8ee6f9f3ed635f96dc22f99275906116f37323c3",
+          "31-2.png": "ef9de258100827f3dc0e96b5b243c5fb550aec05f0032b2c2559e5842284adcd",
+          "31-4.png": "ee9d35ab001e64b504e8795a432ee49f103c55ee1bea615dacf9d309797562ec",
+          "31-8.png": "b0051da6e2574ac703861b0dba73e6e53fbb538e1edfe2df1a4099a725db1255",
+          "32-2.png": "89d1efe87bbc9d3af8d415523d8d20789befd596e85127aade8ed15ffcc5a1e7",
+          "32-4.png": "2db0cb4c10fcdb286e686bae1c7a2654a436167a95446ac0b3a67360059e1754",
+          "32-8.png": "83d1f41841fb3d579269fc2868846c67c7bb92a7ce7f1ce70643680b99a2eedd",
+          "4-2.png": "01b5fe6576f3cfc5b763f2ab9107b7a3f8cdcecdc1a779f4487cd69403e157bf",
+          "4-4.png": "b0c931153ba87817f30e4bf8d6504a13d637dee87b5291ffc19c1256622db9c5",
+          "4-8.png": "a00585430c7bb1af08752e6b2791730afd9ce959ed6774bb56e2f4b6131480d5",
+          "5-2.png": "19082b426df8b534a9909e677b483dc73451b2abbee60f3151b4ca166770aeea",
+          "5-4.png": "139edbe1512c593f5715c144a68379f2743cd28a2517f8eafcbd3747e1518085",
+          "5-8.png": "01bfcc97fc8a91e6e6d24a66d6166cc6fe85cafe84ce4849967fe26b1af62dd3",
+          "6-2.png": "acfb1ba6f055ae4122a158677f9c0e837d1f7a8b486fcda76a57973dc162b7be",
+          "6-4.png": "abdfb503b0df73aaf809828f2d5291c39285e9d7ca58a4c5ca2d838c15bbac18",
+          "6-8.png": "9ff4fbf427502f22301340e595f5aa0344fb6e548b8456aed39ccc296d1a9ec3",
+          "7-2.png": "c9e1aa64169a3e118f0698ce9188d2400a9c853997eeadd9b87d960013f3b89b",
+          "7-4.png": "86fe5f3a45a83fb239b98e5a1ff13a6bd5f307703932ca7d38219b627b359c27",
+          "7-8.png": "c507397be96aa9674ff18733ed71a63f50e10f6634b649ecbec0fdfda357ff03",
+          "8-2.png": "de2e21d2df014b21d4697a357cdc9c5bd62432c6293a128efe2473ed329841ca",
+          "8-4.png": "8daeca19b4f5d9e62c82edf688be6b2244f388cfa2517d4fd597538b8f2b4567",
+          "8-8.png": "53cbc9c71e4d9c91a59b94d979e5a94d1528a099916efb1edd702a535d76dc3f",
+          "9-2.png": "0493e78abe5e168b8d2726e56fa1a5cc17f5485b2c8252469844dec04055910c",
+          "9-4.png": "5dbbac0d90d8a558527cb147c61ab15a1ac67da99aae2e560483bcb6d792df44",
+          "9-8.png": "88ce91cb45e3ddcfd3bc607cffcffcfe13b9ae6fd2530d6e7d421beef3127f27"
+        },
+        "arms": {
+          "rust": {
+            "matches": 99,
+            "stderr": "decode_ms=2.446 resize_ms=0.603 encode_ms=2.683"
+          },
+          "rust-32": {
+            "matches": 99,
+            "stderr": "decode_ms=2.329 resize_ms=0.857 encode_ms=2.587"
+          },
+          "rust-256": {
+            "matches": 99,
+            "stderr": "decode_ms=2.232 resize_ms=0.776 encode_ms=2.605"
+          },
+          "squid": {
+            "matches": 99,
+            "stderr": "decode_ms=2.971 resize_ms=1.794 encode_ms=3.714"
+          },
+          "squid-old": {
+            "matches": 99,
+            "stderr": "decode_ms=2.263 resize_ms=2.324 encode_ms=2.744"
+          }
+        }
+      },
+      "exp3_edge_grid": {
+        "input_count": 210,
+        "output_count": 630,
+        "input_sha256": {
+          "8x8.png": "f2148874c271f002b298cb332d8b78ba30a8686a130ca5c4e945ff04a90b73b3",
+          "8x9.png": "6d74ed4767836f9ccd79db8aab8d05cc7fe61abd1e5e7a56e4fdd34e818b8547",
+          "8x15.png": "47fb29ef7038d6ff9d10b37e6d819202be840a05a1ce1ccf51110daffd0e7fcd",
+          "8x16.png": "f63d9e17a097955c26720bee4236f1560b4904af400970bcda46b8e61675856d",
+          "8x31.png": "c9ecb2b8a92bca17e4e8351b2d2350edb70babad1e4277c7ac3eb96e7214384b",
+          "8x32.png": "ff31f24f6cab456be2fe082981ea3f795d3922b311f1dec9e8c34aecb76bb3ec",
+          "8x33.png": "ccbf3251081a9638317d32e34d592fadb84329f9d05dd0a0172a6813a2c554f9",
+          "8x39.png": "5968374e6b2732713dcbcf18a1a6d354c7f5d1a4b9c65b4273f2e5bf1901c2bd",
+          "8x40.png": "8cf6162caed4750a20b6fe4737b11c4aa74ccdb7d053498644c918c043d67db5",
+          "8x41.png": "371edd4efa6fc981bc28dfd8c088435d5cf6aa5717f31958252f726312590b1e",
+          "9x8.png": "faf2fa9d4dc306bbc404593399a072f3d96755820ddaf69c33104483be4bfc1b",
+          "9x9.png": "74984aa247d33bdea1f10840c5f5305fdc50632a0370b4949fd9c13e16a79bf4",
+          "9x15.png": "cd8c9850df55972a39d9b2f980b0cb6fc9c5508d790a40d4470b8b710f188c8a",
+          "9x16.png": "2a430bb20f14f22fb16fc3d2973a9fd91da359a6c245209d993a3a026cde3308",
+          "9x31.png": "fcf8f0eb832215cc56b0328720a6e9aa84f626404c53e61b59b21b0473b5a476",
+          "9x32.png": "72b8cc6020711140a6c49ac038a3fa3e7253665f2771abf30e72a2c67a66e15d",
+          "9x33.png": "94bd4b175bdcba16f4c0cf5c741b1cf9c30cef37bac11fca3188f8764bd99bf5",
+          "9x39.png": "6b5002c6408631b442969337e9d5fe27e13629bb976bde19e5fe598759004398",
+          "9x40.png": "feb210c656f27a88f615cff92c7fbb4d723dd58f7f2ac3548fb419900fa74de6",
+          "9x41.png": "67c081e1cbd11f95fb8e4f1760cc42e17262125e228ad0e76b313ff185e3308e",
+          "10x8.png": "0f31905a45d70d1a31b3ad69e14dca475fa7491dd7f1ef9ae5e5a0719d7fcbaa",
+          "10x9.png": "2ebabe2101cf1bdbcfd7b6e4426f0309c7092572fef0cdc29082d0f68f51ec13",
+          "10x15.png": "c903f49f421d254fc59662617519ca253331cba332f78541f9b9b54c0cca1013",
+          "10x16.png": "4a3be9a29ed49e1c8a419b5e98c5432914a10c5a586c976a3d393870c0efaa5e",
+          "10x31.png": "f4bc2f613e40772cda30c2b857e3821a91b210393d2245457b5bce68902a4765",
+          "10x32.png": "533e9715e1388c5f3c33328acef45e1185fc3fd99ec4183b57ac72da96a7ab96",
+          "10x33.png": "b3380dc081d5f26e3a7a7611aed60f0c3ebedf1a55654291c7e3285501173b65",
+          "10x39.png": "c29998fdb63dd66c134638e3969b97f9ca4169c09e728661e8a5d6c42267a455",
+          "10x40.png": "491e395da3040e98348604113a6e9753ce96d4ae07490ef23142f54027aaabc6",
+          "10x41.png": "5141efbcda667bda879df18c6be02b18719756e2388c8147bf904692115f2567",
+          "15x8.png": "069ee8a0cad5e3c947d900f226d642463842d492fc3f48f33a3cd1a88c6c7e84",
+          "15x9.png": "df344105335445b18f5f295b1255b43cdfef9fd05c18b35d3e94fd343e219fab",
+          "15x15.png": "f795942fc6fda2a67cd03724374cdca4fdb8f4b1b7f54e1367be2191659cd7fa",
+          "15x16.png": "304fcdbedbc3a5b8c0e80f1233f5a99475016da44c6b9fafa664c18bc0a842b4",
+          "15x31.png": "596f0ec0ef861208525d888bafd85f3d4ab139871efacf349521a5b284cddefc",
+          "15x32.png": "f582f632eeaf3a574f66355c3cb77489d6f8271a04ebbd0fd09590c9ae7b5ae2",
+          "15x33.png": "44eada4036419a88b2ba320e605dc22efddf476153cd83eabac38d2bc213ea09",
+          "15x39.png": "b2418a46ed28cc6b1839213a916f76cfb54cc775a0990f31f9f025ff9432565c",
+          "15x40.png": "7816aedbd2bb564a2d173d4c0afaa0aa3b2e475a4f6a2b2220952fff43cac574",
+          "15x41.png": "04d404d83bb87b6ff4555d26a9b430c5ab3ec9ebc57ea3c499e00c7be3bbb8b1",
+          "16x8.png": "d38dc3662d87588c68fe6b408f4bad87ab5de12d89a237dd2f965b089ba4ba38",
+          "16x9.png": "ddbfc22f9e77e7dae15d6cf458a01c41e031b4006b696722a7598353cbc58729",
+          "16x15.png": "93c572fc06a1096370e8f136bcf95768e7d0b086de6e0fb15dc2dd86d1769de8",
+          "16x16.png": "64f837950df29d6933c9e00a0157552d312e8dc10ee036804699d279c8db8a88",
+          "16x31.png": "e76de3346c741f0b303b3a6cfbc944cda5d965d2c137d7d589c5bc17f00ea4b1",
+          "16x32.png": "2cbbaab5613ad80cf16c4e401bb85f248ae4caaa0b3fc934f498f5844f79b5c1",
+          "16x33.png": "cf475569c550d9bad901e53faa20e528299b6d0fc34e09e5b39c5c2ca423ac31",
+          "16x39.png": "a8dbc429c7fdba37249622386d32ac1de7e3c420194357c60a7e50f36d37e77e",
+          "16x40.png": "4335ed13202caea91a66b7489a657566b2e56872181c6e7f7edc45f20877656b",
+          "16x41.png": "7cd387cb2caafc81a99977511d959150c31ad885cfaa399d28714eca5e4cb9f2",
+          "17x8.png": "e7deb3bb272e6c9c988a0029757e7c043e9783f2e0ca8258432ad5df66b2cf18",
+          "17x9.png": "9f85026e6e91e7678774b05e042335a57ce051b692964161d714071e30dbdeb0",
+          "17x15.png": "b019c1a824f1d3c00034fbf809528568754e4a0af4929e797e5a4d074d04ceb1",
+          "17x16.png": "4b181e9b7da902e770c6cfe2cfbb0491b481d8d47a9f14c15c17d47b4c561bd7",
+          "17x31.png": "21f95155e245b3f195786791839427929d069eb6380fd53b3b6e819a0a4d5072",
+          "17x32.png": "afeb1779c2df9fb36ebac756e319610acc46ef0241acb09873cfda28aa459739",
+          "17x33.png": "94dc62b66694bde63809ba2f1da5e4d39e43de3fef6e9a686811cc9cbd26f6f6",
+          "17x39.png": "5e140a6857be8f80c6da85dfa0d6241fc96d2a1baf09beeb690940351b658991",
+          "17x40.png": "a44ac1f2a93532d6667909b132c824b3031c31b9ef8d4a875790cbb6d8b5e728",
+          "17x41.png": "fa62a31f07bdbbcc956d13135ed4306789e7929e4d86aa0a1ea36e04beb96559",
+          "18x8.png": "a378fba64c5bb9a0f39d613de010dc51d9b2ff263db588cf1ed76eb4225bcaf8",
+          "18x9.png": "60763d59d4b5770ce174e9a6f059c3cf18b034b8a43d82c2988f1a2bd6040363",
+          "18x15.png": "9bfaca384cb73bf87e50a7f37ab6d0aa8d3a506c6ccca912b7cdcf092eb13cc5",
+          "18x16.png": "f7cd4353695d8c5b10112ae43b87ae0875591f74a1c9fc07bbf0f9e9d891eca7",
+          "18x31.png": "5b03428f1796c4e969dee5f6559f6ed92998cca27eef513661d371c8d9d5a0a7",
+          "18x32.png": "1fcddb9101dfe0b2ac357c4ef0fc87b0f62aa918bf91a87b077b1807d159d7fa",
+          "18x33.png": "b58e7ffa15453a9147878593007f48a0dd8f04e27cdfcebb98e0fa3df92f0b47",
+          "18x39.png": "ea62fc657b1ea76c4088ecb99f5fc115268b49bb782c0bfc99d147a082fc4ce7",
+          "18x40.png": "d40b440c698e5492f4e95b9b35ac4f2ec5346337d40865c56c3582d7548d224d",
+          "18x41.png": "d9478fc21598e531d943f562a1ef897105e3e40cf90c9dc5612d707df41fe3dc",
+          "23x8.png": "e590c1a997dccbbe8eb674b1e7879db290478f5cdef382ffb4c9787e0ec9326f",
+          "23x9.png": "ac199dde94212270f5a2eef1246ec38dbf3df3350199389fdf51f407fec661d0",
+          "23x15.png": "b4b2f88e539d0dfcf72a65e213adf1eaf00cfd6d7ffae613e2e5fd9109fcb776",
+          "23x16.png": "ca28b1f2b44c4e203ce144efa53ae31d60a8737d05a881f679bf7c07407802e1",
+          "23x31.png": "0c7bd425249ac5d431766baa39a5359ed4ccaba2f814db178182f2328e4d6cbb",
+          "23x32.png": "9a9c3213934bc09519fad1898f7c097c1ead396360666a05e2caf9c5200fda42",
+          "23x33.png": "7146626dd4e04dcd3442d6256bbd9fe28be23f4e8f0e072dcc743c5d2f3b1624",
+          "23x39.png": "162e1afdebeb0ad72837477c80696511f6f9bab4e6f3b5c11ef5334d5ec7b9d6",
+          "23x40.png": "348605ae35b53291951f9b88e25522659a75ec3c0c8611d3ff89f50c8cbf2ccf",
+          "23x41.png": "a4adc62fa5daeb73f2b73e5ab7d98d55328367cab792338a7fc80c258f5f487b",
+          "24x8.png": "7ae3353c2f05802917468d741c2b14d2005981486d75597189dbda4175356e56",
+          "24x9.png": "92c015ae40cd21bec029a97dfe50a30ebe4b367468fe9684e3de7c327deb729a",
+          "24x15.png": "b5d64b43190083b4de6302b8de7dfe95999bb99beecae562aa36c914d42bdc13",
+          "24x16.png": "087978e24180b06d49c493ecb1eda5fe2bdba04207caf71cabe18b9b9fcfc2b6",
+          "24x31.png": "cfef58b56319c543956a4a207f8f8eb5f01289dd49f8bf7bc29f7ab315b1df6c",
+          "24x32.png": "7275b7f4c729a0d0739e7263a6e0d20287db29984e35e70f7b3bfb19024a9585",
+          "24x33.png": "9d1beba0919ff1611ed59586e8bf6471c712fcae5358035cdf9fa5543b68e3c5",
+          "24x39.png": "d1c4781d578c45c56a6dde34ae67f68c4852ff1017b749d8f737ca2885716180",
+          "24x40.png": "8ac4e3e2886f46ba6a1550b67cdc08b48a3a7728eacd6dd2c4c64491d05ad6c4",
+          "24x41.png": "d2cf76ae6b008e07bbd62ffe0fd1e565a9c7199197588a3d8fd8d47796d4d946",
+          "25x8.png": "1edcfd8d948061d73172c307e0e66e78b162177f1c0605e07db4aa7423e28eff",
+          "25x9.png": "1c252cc3101146fc1b3de57161115c165ae8c99eb0d977f0c90605a6fa89df9a",
+          "25x15.png": "f78d8e32f9e9236343ab6f31c80347cae910493bfa020d67ce733c92f6d50e11",
+          "25x16.png": "edffd0db8f966f26ff7b9f84fe7e7fc7bde172b7f007f3c796cf1db61d3a9758",
+          "25x31.png": "8f32c0f9415f85034cde72fbb21b20ef33195b71584e7e369d781b2c4aa8ad5d",
+          "25x32.png": "bbc390101e2fb1602a0cff5ddffc415ae8ff7b57f92b8d8f1b27ba04be4e6f31",
+          "25x33.png": "c0e8c9922d7a254610115b8378627043e2daba7d1aa9514e493fd45ca1133a95",
+          "25x39.png": "e246297c9bbb3b188de59a154224ff4fe01fc7281267221e8fb8f4ac41bcd1c9",
+          "25x40.png": "e4af4594715f26755a42c955b24cca5ce801b59087305257cb5aa3c24e4b5364",
+          "25x41.png": "4d5834703b1a2c399bfe163431b35760eaace079a25f9b467952ce615e6d0923",
+          "31x8.png": "c506853fa529b0852a60952ec89a5316408f1caf35b5019520517a4c4eec332b",
+          "31x9.png": "7ef268e5d96a955eefd96806204addf32ba1ec69ab3b1c3c0c0c0f657c5f079f",
+          "31x15.png": "9479e1a8293c5bf303d5606221543a3162e463dbbddb508e4c86daa35ca4d560",
+          "31x16.png": "2b57eea607bf0bffc46231157f688498854808c11d0ce03d3d54b1f0f4fbe4c4",
+          "31x31.png": "fdad05c6a362319d1b7b19d2de8eaa84425b40ee9938175725c2f1754312c301",
+          "31x32.png": "229c00deb324989f10a4c016043695c32c44f08d30a378bd523927632c62849e",
+          "31x33.png": "4420b97853bb056198ddefad57ca807a3814479c463d99eb1389cbce37a19a7f",
+          "31x39.png": "4cab8894e8f4b4d0c38c13e8c0b7c11b1fdad29765a5b052a9b9427cc0d8c91a",
+          "31x40.png": "4fd1db8bef79d424763f42581b789eb8fbf8a6161ee7ff5e0782a17960cb3756",
+          "31x41.png": "bcd487bfa6cbec3865caefe632b6c55deafea25bfa43c50b1c795d15173f663c",
+          "32x8.png": "59471d93430c74c3153cdc86ff9023b4aa04941e15dcd652b00beb52ed445f25",
+          "32x9.png": "b7ff6a766241847bc26b884ae0961fcaad0e157ec91ae9d47ed0ff7c64d008b2",
+          "32x15.png": "f76ebf622e256dd9ea099aaa79252bb4019716edaa2bdd43ae2932de9d973ae5",
+          "32x16.png": "a412e37f507e9b24c5bd8282062f77271a6ca4b3024bc080af076ba72e0de158",
+          "32x31.png": "3f925fb915e7fa9e4e3ba64872332416a217f1fba5aa2b7947a07b8f0e333cab",
+          "32x32.png": "91a9585bb4b1e6f356de9bba2fb09eabf5684d2a97629dc8e99c06613fe5baf3",
+          "32x33.png": "82e8e2c5ad47667173237a3739aea8e643bd713c6abfb232fd9b1b40f81bd862",
+          "32x39.png": "3bc7154d76e0f4db5180f2b026013787bd2f58178b1bd9dda69323dbb3f77f0b",
+          "32x40.png": "96c37cebcfdf83d0e4446f3cf552a510c5cf1e3280778f2ef171513002a68c74",
+          "32x41.png": "be263df4f70ce9b5e6a47bcbc4c196ee4b25915b96237410866c2ceda0087c5f",
+          "33x8.png": "8e261277b3fedfc4980d7cb8c729f7a58d28fed9cf139cd239777a427f664ffa",
+          "33x9.png": "02571eb773a596fed59b218609371598e58bad8e53989c61fc62d1662f8e488f",
+          "33x15.png": "0da572d58826a042dd8ce2108dca4ad108f38b907dd2c27785766d0013f292c5",
+          "33x16.png": "13bed5ab53942c154039fd4989547df399dc5f62ba226428f7ff40b6da1b50c2",
+          "33x31.png": "aac27ace4725061a27bb3841626dba8bc9f82e72054c313612dd4a8cdd2a8be5",
+          "33x32.png": "8efe149b17972ee40e469c14d018d06693d53c8bc1e8847b37fc51670dd17681",
+          "33x33.png": "c616146adc35ff3ba3a7ab88cf814e9e2db0b8284b96ea216fafac5de06852bd",
+          "33x39.png": "8c418fbfc1a062a0f35bd841815b0a5626af189fbe515914e2684e880aea34fe",
+          "33x40.png": "5d1753b996b65071708494d7b8ba0fdd728798ab6a730fb621f6b7cd5012d711",
+          "33x41.png": "6051bbc3c1cd3b631c5bc6545aa8936d624ba5ed8fd1b1d88d69d70e35f1ba03",
+          "47x8.png": "eac5979fc1552f2d2c8b46cae54a3264808cafaa5dfdccc18d2b59a845aa32db",
+          "47x9.png": "833990331063276526658e8a4c04dffe07bb9ca502eec9050d488d80b01fb913",
+          "47x15.png": "6655c66394315485218c5e5850a8d9f5b0420bff3019085f69aacfaa1c6445c8",
+          "47x16.png": "bf95589277eeba0b0eba8a1455136351e0d067db132dde3b7b3ecf5be2403971",
+          "47x31.png": "8f93161b08ef8778d1d7aa1a9f367ff5315040fdbd429e39a11012ce7e1b64e2",
+          "47x32.png": "78ca547c8b2056387f7665db1a81fafafe6e92187b1d42df350edc2b1a78bbf2",
+          "47x33.png": "eaabacd94f6e06412dece72796eb643c1eb6ffd8fa7d79d957cf4ffd41c11363",
+          "47x39.png": "91669a96ab9ac41ee7c663739ad316c90a23544317f68e80bb6d07e670d3738e",
+          "47x40.png": "f16414144fbeee7c6fed5a1632edf52ada700184f60bcb470526380852a5e718",
+          "47x41.png": "86f3db339460958d9c68504d49b24c6d54d2fd1de7ee873501d91865dfdf191f",
+          "48x8.png": "e7653a41d2d2b522e43cf4f583f5113f2b547959949f8643f283a8790cba71db",
+          "48x9.png": "3cf69efd237eee1e92bf053acde042301248bdcc3344d6121a35ea6c12efbce5",
+          "48x15.png": "b719fed85e89cb1a383f11320d6ca06f9fe035eaf1a5e932457cd08a7eb8197f",
+          "48x16.png": "3200b52aa660ccfc35a8e231669b7b2c1f3fff64c0e8c4af09c8f583ec44e21a",
+          "48x31.png": "9882de75dc79bd79b6df235c60686d902ba983c7dfca7fc3214852517a81f713",
+          "48x32.png": "b4c4c32d5395011bfccf666db02156ddec42901a1eefd4b5bbebe59240d4a294",
+          "48x33.png": "04543414a4df163e052ccadf8c60746bba0e948f79745a6597c1dca7702c96d7",
+          "48x39.png": "3ab2f6783edae4330317174ff9848c531a8dad98204538204103ae085f80c648",
+          "48x40.png": "42962e5fae9df9897f889443c60f856ba575b38be73484666ef22e9befa2775a",
+          "48x41.png": "91c5709da53a792aa6c86b96e89f562bf1610d274dba6593299d46f825d0e4ea",
+          "49x8.png": "58c354fddf8ad55398c074f24b0ee81b18e42fe9acbb6f8f8bfb5a09ae39cb99",
+          "49x9.png": "3f4ac865aa127e8e8b4abf645384f6a43b3d1b4d2b1d7494581fd475f9cec6ff",
+          "49x15.png": "37f6694765656d84d3a9aa12e67c47fff2feab6c2a06b1392bdc3421bcca9597",
+          "49x16.png": "ed500226b96a353bce00ef110b2bd06c2af7f492a8a7bd8bdb782b84a8870f5e",
+          "49x31.png": "070086e44ad8b04a5ee079170bdeb84e3399fb643b1ef949cf2c05174ee80ad0",
+          "49x32.png": "32d649e6e5a1b12ea8de830e8027ecf031b3029f0679cc8abe390621422a37f7",
+          "49x33.png": "6f6d8979d2dbe9e44d8ed3ae236fa696acda65a2c08e53c7ed5df3824dbc2173",
+          "49x39.png": "8a1e536834848d3f1e404613d76ff7d11166304ab05c02a46d29d48bb9160c0b",
+          "49x40.png": "328705ee50a12976213a41b8c2135316707697d72b42c0edd7ac735269c74097",
+          "49x41.png": "75b69c4e372a4b834d7af65e6aa6a546f6ad9765b4e5bb64d202965f456c7262",
+          "55x8.png": "6f79274e2b6f2f0a8dca4eebc9d36641529e9623f61bd427a87839a092d3f198",
+          "55x9.png": "e56bea8af51592f84b9255a3d2697e80e06dba855480826b17875e44291cf649",
+          "55x15.png": "4ea917ef1aec22d9da27dc969b5f049a4c01da0e69b783c5411487eee1327cd8",
+          "55x16.png": "de599470edc28ad7f3de54029e1e62c0ba929a7ef81217b23909891affdb4f74",
+          "55x31.png": "99953d5bb81b0bbe2d08dc44fb962f991f630175c9aa47a5ba5828065589d8c9",
+          "55x32.png": "39d86a03038606562cbdb065880a03375deb9b450009d8e0b0d8fac724b85ee2",
+          "55x33.png": "d7537eca3cd28d8c610c860bb4ce73653fdcabc754f9c0eb78db4cb6da03c35a",
+          "55x39.png": "afeaf0ca3582b0526d8592f0e48f9256969faad7e4ac5528f467da86e3529c16",
+          "55x40.png": "d529096da661ffa04bf9a72271457ce281a0e7c43bb5b9173d10fcc491903fa9",
+          "55x41.png": "bf092b67d66c8f6ac67f64f3884e3240f29c7bbd6bda943f158d0f8c6c9dce42",
+          "56x8.png": "b5541227248b398e2fe89f4d981cae3457df40011374d5b1e7ca37e783116e4d",
+          "56x9.png": "2fd7a4b156accb23765c5ac00a70216546356313438bf6817085eed169a0fc26",
+          "56x15.png": "72ec2181581e55bca736bafa1a17c6e3a1a86c2ff921f76749d547de0612d9de",
+          "56x16.png": "5bc8660785953f1bc03362dcaea03a99de3d1e551ce9823e07d712f854830081",
+          "56x31.png": "2d4bfdd93446040f43affdb57fdb065814876ce08cb6b61ee6f1fa137376358d",
+          "56x32.png": "72664787543e3acfbf805c4091cc0cb0cfaa7cab088999944adc30630c77a3d7",
+          "56x33.png": "9087a52a54fc19003f8263b4911b22ad0a2790db52f5b373860c54ed6a135039",
+          "56x39.png": "c4e4c151dd54eab5b6a86269ac18e0e9f18c01db20d0eb2bca61d3fd02969528",
+          "56x40.png": "a4795559e0b1d77ae4865dc13b0672c879ca72accff9f625a69bf442aa09d9a9",
+          "56x41.png": "d7866790fe7bff3217043f4e1a2f6d73a56376dbe2b55c33218734e407f1daba",
+          "63x8.png": "61892e8ccc8a93ce010fe7b6f5d462cb57dfe8ad0aacb1df663e86a93bba7698",
+          "63x9.png": "cb52511dc1de3264ca5d260e24b5dd34fa35ba5d27aa6e800a0a7f6e0475d869",
+          "63x15.png": "a90b5f8f95241660fb098c2baa941798223d9229f54f0120c2bee3aa5641bf20",
+          "63x16.png": "70f0f393fb4069b04f787015d27d740b7595265326628fd7b7f159025c49938e",
+          "63x31.png": "aa96a5e7ee26fbb467dfa8771b1f0ad07fdeb2923f3b7110a05643b0f9010a7a",
+          "63x32.png": "8a41630fffdbcb51b84854f0709766c42f6c139e3e79c1e203bcc3e16a931917",
+          "63x33.png": "072181c1fc808503893d237eb864756a1e97df50c26139c7ca001fac831049f3",
+          "63x39.png": "b90e9cf65cf5471fa464ccb9902601b7493504fac451346aacdaa99a400d783c",
+          "63x40.png": "d8507aea2c5c1fea39f2ea3083b9d11fff885d783172012d9c2fd17b84a2b260",
+          "63x41.png": "852436566db7cf65adb737916aa3be08a5bd347e81125309f8e2dddaa62ceeca",
+          "64x8.png": "7c4ecf85cb2bcf63bc22231fa6d1dd3dc184ab103dfcc9c72655ddd80a2f4ebe",
+          "64x9.png": "1e2107d93311d6d694838c4083ca0a9295bbfb042b4a8778aaf40e180bb604a4",
+          "64x15.png": "bbdd5e177051e368f666b6ed2bd10731804ceeea4aa46fdfe13b42cd036ba6ff",
+          "64x16.png": "1ad2c9b799d907a18c1b1fbf7b6dd70c98013b7df883ef38649df94324485c88",
+          "64x31.png": "c5bb5e6a62c5cb63b6bbfcfa94c4b09e53f5738b106cecf3c3c88a3439f6f57f",
+          "64x32.png": "42baaaeb8c73c7848d25408cfd5be5f4c0347baa77e581c38b6997cad937cd85",
+          "64x33.png": "cbf43a7b981fc186fd264379afc6b85cfee30c13b46898e6c5f1426d804b1eb6",
+          "64x39.png": "1df2661048a958761d8b3b708f657a9df72c942b1babc677454084f7d47e6916",
+          "64x40.png": "bb6b99fd8ff3be0fe32f23ccfabffb5967e4b7504b08ce6b37d8107cd1df79b1",
+          "64x41.png": "a12f8ee0b54cbbe2cde0dd579adaede23dce43b48b7507af6871b36176e38180",
+          "65x8.png": "9291cab34d670681fab6654f3e7e574adbd6ff9d7fa4e0a8a5fa224f8f38dae3",
+          "65x9.png": "1508e1bfaecd615d7d46f8ee67b73db0bdcc7614cc9495b7e95f776d290fcb56",
+          "65x15.png": "2f83e6b769b30e49ed57f128f3227ba1676545c12554933ed82bca6d7a26ba5e",
+          "65x16.png": "528dc1f2bf8ca32440349dd0139ce6e15566445a0d13bbabe750d09ba262d5fb",
+          "65x31.png": "a2a2255f365c5d0a7e3e71acf32898b39e2a157419aa2c6f2713659e75dbda1c",
+          "65x32.png": "a6809c33c3f5794c71c8411cc937a35540a7e6eed054874ec4d67e92921cc13c",
+          "65x33.png": "31ff36bf97f152e72f122ed18a5c2bcb88873e9c39caf167b29a8475571c1b03",
+          "65x39.png": "ca899288e6e6acd9a3a4a50aaaedb38837493f6ba83c35533ccb409487c7f379",
+          "65x40.png": "2e9b318208c2669b3e159ca44a4dd394cf2653a9647b926414a8d566237ec72e",
+          "65x41.png": "ad7b14ca6b1eb0fa8a9e3770d85487ca835eda9b858fa6f6e760f3cf2f7c68b5"
+        },
+        "output_sha256": {
+          "0-2.png": "8514f31250db92e9744d129f0ac3445725646d47914f0c94815fcfe3ee91a5db",
+          "0-4.png": "69e74b270275fba9b436673e27585be2a36a2187ec36828908b25635ad973603",
+          "0-8.png": "9a9a590afba487960ad91df43cda9514d2cf70ab7201f9b4b9c0e22d2844f1e7",
+          "1-2.png": "36aa3ffc46565dcf2d2c7d6d996014b1de278f9762f55a7b2edee472951885c6",
+          "1-4.png": "8f4f7d905134ce12ec0a56a6ab43fa52a6b3ea1cf25cc592ba49d631182e920e",
+          "1-8.png": "0d5011e33909120ba1c8f3e3bcc007e4ba32e17dfe8f570399ce0fb0e30b2ed6",
+          "10-2.png": "34b5cc0f1204600aecca91595de8d3efb64a6c89a050a52613dc30ca90725dec",
+          "10-4.png": "fb4ace35f770a6e0a353bd7cc064a68fc57fd810ff7db7171efe9dcae0c88af0",
+          "10-8.png": "1535c768e2257e1590f8e4ea48838e89b9fa501629509f7d5420911d29537f38",
+          "100-2.png": "03d6d46cbe0558d3f1f1d2a8f52399f5a52d20dcc32164e8379c4c331ea3928f",
+          "100-4.png": "4aaeb23d0a4053d952d5973e002919aee386a18fc5bc821c794db6842f10fbd5",
+          "100-8.png": "2c072b8b879053e5541bd4f48cf3e08de517889cc3b40387f0a6788ce94073aa",
+          "101-2.png": "2e857e8dd0edd89afa24997e79a0db06e86bfd71e49cbf07d0ee28d25088e1ed",
+          "101-4.png": "c83b4f166378de45a4104d93c89f42f1e3f3dc971c2e0983b6ce4508dcc4b6d1",
+          "101-8.png": "ed4c1cbd55de01c20c70ce587a76d5e1e51d334f411fc346fddc934fbddb20f2",
+          "102-2.png": "bf96b056f595140c31135240b1c5de44bf31eebd9fcacae68c36d0fb034f349b",
+          "102-4.png": "6d3e81e828ed809948b055f9d2735c060e06c2f41363125333ad1c9ea840e331",
+          "102-8.png": "d1452f04a0926c3179fd1aeba53a2b325dfbf56ae839ac8383a962c1eda7df3b",
+          "103-2.png": "34fbdfd006f804076de1750a4ee715bdebed4460dd1efea452b607419ba58233",
+          "103-4.png": "1c611fe080c5dbd429fc2b6ee9afe82dfd0c1af39371b5d449f0f84e923a7a6f",
+          "103-8.png": "73ece63b3614209bb9218e09b487239500b64bf2459cdbd490f126a1e33a88ea",
+          "104-2.png": "36b6c543242ea930b49f4ab63b737cb68bce2dbb44773e5de25a6b8eabb28eb3",
+          "104-4.png": "d85d98f9e44f7171365cec9d371262042f8b69961a4b6f51b4386e195eac5e94",
+          "104-8.png": "722b31b853cc6a4c56d5e9d57df5fc5422eae553c965040434dca4c6fe280352",
+          "105-2.png": "b9646fd6bc8910fe5288bfbd141338c5d34ef0917808a3b85f54b3bf728d0601",
+          "105-4.png": "3681b3d0af1bc3fadb74c76d75ba68551d4c1ed75b9849970d3167accfc28f72",
+          "105-8.png": "bdc86208e224e8b4a36fa5643c33f0a6346821d0b239878b8b6c329ae2fc0dda",
+          "106-2.png": "1b59f609aa0fc84330783b3ae02838ca9a869997d29003a226bd6b024e23d0b9",
+          "106-4.png": "070b8df7a78d6c6eb72b3b997aac7d9a73e4258e85de09e7cfd608d7e2a1d2f7",
+          "106-8.png": "edd84b7f6ec01be833a18652e32b172dbe5002836c9da6a146c24ccc56a6b88a",
+          "107-2.png": "0d4ff913974d64dc233c9cc19ec1959c288d014cfc0e265223ee018a8a03cbc4",
+          "107-4.png": "6caaaca649adda93d9c498229d52e9ffb919d03afc6923abc479ec4e9ac0ec8c",
+          "107-8.png": "f4a06cc88ead0f36bc06c5c778606ba7a86311e6e45db6af60758d8e4332a921",
+          "108-2.png": "caaa60fe709bfca0601f2f7fa9f4b31c615b6bb91e58e7813ee28c22447c06ba",
+          "108-4.png": "904bddd24fee8befd5733ab141697a23cdf283698b72503f1a7a0dc57fb12a66",
+          "108-8.png": "fc06ce5a125cbad622303e7e6b7e2062fd3808747520d9843e55cad72175bfc9",
+          "109-2.png": "602d3ff7e548a882f4827c35283a9d072fc7375047e62d512e3768eb02c28d5a",
+          "109-4.png": "accd8667f00fb2a212055129f3b1068c4bca33bad48b142a0cfdc1edaf88d2cf",
+          "109-8.png": "ad8adc0f27957acb634e2aad75c0df15b9e486301fd04f6c260c39a55227a77d",
+          "11-2.png": "fd4db4c5bde037b4bf2c4ad7d359800c62ce2c0d08d1348f74fecadd219b5893",
+          "11-4.png": "525981e3daec38853c18c2330e1289e6deb4b7d7a0d0738f635a8b2f113b9b6b",
+          "11-8.png": "24e1ece6a64874e4c31186ab841447cc1fab914143108003f5674a788b2cea7e",
+          "110-2.png": "d5571fce85d4dd1044ef4a670b2e805b60df885c620e9af884f11286a35674ce",
+          "110-4.png": "7a850fa180d45aed1f6cd515ffb4554fdabbee6236f0aee64a402c8b6f5ff504",
+          "110-8.png": "cb62973a910e3edfc3d2121497ad65201a78f1dbe00fb468287d6a43ba53ed67",
+          "111-2.png": "b931dd2dce7f325f840b57aa609401739938aa98c0d7454b4e956e36ee41f58f",
+          "111-4.png": "d04f6e4e0c2a32d567ad69e9b685126080b5e7f53ebd50eb16f4bc8337910e3f",
+          "111-8.png": "b3e6a095300a456bfd3b005361c96ce14cc2f1949a2156c057a405faf9423461",
+          "112-2.png": "795905494b416d96aa397d29d547aba991e1804da2338e3c20b06ee5f8ae2428",
+          "112-4.png": "5c90ed107db10cbdbaa61a5324dc277517843db5f9444407e436c6a8b2b1102b",
+          "112-8.png": "55a9f769277f725c0df57ff169a4e51a9e1e3caafe070ea39cb4b15625c075c6",
+          "113-2.png": "01cc9a33e307d062a4bab751cde3fd091cc2e7ab6966aa908c127ba12d001625",
+          "113-4.png": "1ac09a9898aff796a07f019395ccd2a978334b412af3cbfd588a63f0ab1479b2",
+          "113-8.png": "d3d9968032b77450abfd2d14b592a8b00c4682969cc7ce2d2315adce30dcbc1f",
+          "114-2.png": "6ca3674fc0bd83ea964210ebe62f9bfbdfd436b1e07917b9cf8b0984d69e0491",
+          "114-4.png": "c315cdcb2f6546b810eba61aa1aa9f48b366903dd778f8a8e10d62a8ce861042",
+          "114-8.png": "cfc16be20ccebe89aabac216566f422ba12b72599a338693939ebf9cfc8cdd0f",
+          "115-2.png": "4e3d431ae804f0ec5158ab3aefb4879cd9594fb6321b61dbc55bd6ae035dc79d",
+          "115-4.png": "18c2928c5c7b819a2770f8c411625dfe68213839c9e60e25aac4ecaca5568302",
+          "115-8.png": "d9e420c762c45b4764105fb53d4d1fe5763b7029b157179e78dcc9f718e6249b",
+          "116-2.png": "45bb29793f39087d097514d3af72c71b1eaa98cac1209e31d5b642d445919116",
+          "116-4.png": "080524a29b3e7f7523e450312f7b3b48770fc746421b8d285f7ea5a9582d9c1a",
+          "116-8.png": "f886cd15aaf4cd1b0ed3bead8e8efab42a349f82acbefaf455b2079141dd6bb2",
+          "117-2.png": "93102797f441699cb5abf6dae206358722439bb1f2b4f38e96a9077012cc684b",
+          "117-4.png": "47f8a45bbbe36eca20cf96d13c9e836a0b7a1dcacb3525d63ce8b44900bc2e47",
+          "117-8.png": "2e8100a7f945c010dd9b11cdf5ef898da1366665fda43085f17a17f36f594b74",
+          "118-2.png": "1a9d11e1ebcc17efdf62ecea60894e55eabe7b365738af7e57e9903b5de64738",
+          "118-4.png": "94c2dcc25963639b4d02b3751cec1266ac3b87081974c42b1a5e4976568c6529",
+          "118-8.png": "51eb7e8ce8a31557dffbeff8655657882038b2f36ab6b8e1d9ae5acd82d94d94",
+          "119-2.png": "70e9e8c8736ead49c8848f90c74c9bc7800b385577d483dda5ac5f723617ce41",
+          "119-4.png": "45efda5e51c08f0762969352aa6c17c79871a105199967da705cdc7b3419b920",
+          "119-8.png": "3aea957deddc60ded0e17adcba66456f6a2ac2d12090ecbe8605547fa8ef1a02",
+          "12-2.png": "a06270b06d973f15fed8731a96d3864d3a0792cf6a6b2298bf7fe1361b9ee247",
+          "12-4.png": "ecc6905f4e3837ae333e6fc101b8ded43b2539c3518ef89b31cd4f8712889e4a",
+          "12-8.png": "a17d0ab61a529cc87a81bf30b4a88470fa47ed7aba331369cadde4407a031ff7",
+          "120-2.png": "e316c8c8ffe2b3dd1a575ac56b496109bd5e5f143262daa0b6e8694aea51299c",
+          "120-4.png": "86eedb2d730779e0b89b483af60cae9c4234ca185959ae239a739ff970cca7ca",
+          "120-8.png": "4984e9fdc50686c5109f22999fd5565e19a396b97ba9f49d8579587f0a8b5e06",
+          "121-2.png": "9a62d8ec5ed7565ac9df4da2f6feaab601aa72671a0ec3b602d238bfe3339bf5",
+          "121-4.png": "7e13843ce56dde613201ee4f066e53c9acdd3b70a8e6a0ba9d3dbfc14bfd2fbc",
+          "121-8.png": "95f39a97ed40d17ba227bdb01049f2282dc11781407a7f31d868c57fb07f05e2",
+          "122-2.png": "ae3ad2b0ef35c2f701655f39dc713225e1c950f4ae4df4a07cb6b1bad8902473",
+          "122-4.png": "43c686facb4d738c967fea652eca0345f2e1076c621987c1e562336550215b04",
+          "122-8.png": "0d2d637135d3efbc3979c0b93cd94df6fbdcfecc68bcc45f84f0b94e200b7200",
+          "123-2.png": "1e0ee23896b88ab20d45f0faa689edf112c4ae0ec92d06d0db04dc3bfea45923",
+          "123-4.png": "5d31861bc00ca1f2d53bcd0f53529a1aa2a0a6aaedcb5716a45ced9125b90d14",
+          "123-8.png": "7e18991f769a46fd612f2f249b4c7cffd8069bdb127c47ddf4bd435960b32aeb",
+          "124-2.png": "f32a876e06bd722ab9e5640c2b9a042668cc61010633c21a5387cd08abc96c25",
+          "124-4.png": "e3652319e31757f254318a33ec2c8b88ef351316da3c70255ea51704745b46c1",
+          "124-8.png": "40b594f72d5433a3c2badf866ac31b9584b33b1b194906acb4c90bc623a260ae",
+          "125-2.png": "37d3205abe9b850e38c78a8de0580f54909beef6aa9254315ba15f27445db9a5",
+          "125-4.png": "d62a217c29891e831eebd6cad36ba1ff7b8b7758bc1e97b7119baba7b43996f6",
+          "125-8.png": "e316ecea9d3df5c04693e1d86f53a66a8346ef20f2188349e170e6f6712dede5",
+          "126-2.png": "9faedb3bd69bbebc8924e58c8bdfbbec66a6d2afbcd852280047fe4771ae94c7",
+          "126-4.png": "757e65272a3f327182a3fbb139de823e14946c80b6175edc2ae884ffc524a66d",
+          "126-8.png": "40c8d6ae8d08556bdf6fda48dbd8dd217a22f4f4fd5c26d7b5ae49475693a66d",
+          "127-2.png": "df91a80d5c57df243c4a96c3ab0f138a2005462e4db9786c84b066f0f900c916",
+          "127-4.png": "8129c2816695c5903b68dae37687ed86318ac02c291e89e9ce30adf3fd84e4d3",
+          "127-8.png": "aff7237f9f567122c005e60f73b59a5c95e0000c1812f8f1b0ac2397554d9dd2",
+          "128-2.png": "3b1acbee5f88251e81a34b6e8da412538dd2184c53ef690447f78acfd22122a2",
+          "128-4.png": "1be493b46a7de438686cddc8e491cf1a31fd3d078d67168a805f38b390b9faae",
+          "128-8.png": "ea7f5bb01b7ddfd7784a6a94c173eaeaeefe60c10eb603a54ae499c97a531741",
+          "129-2.png": "e3e2de7d1707c01f78b6a8bc0ce0a07d62f4922e2c85533f2eded29ff0cde608",
+          "129-4.png": "7bc3b3fd9b1f4e1bcb528cbd11c9f0688043053865a063e9dc10a600f8a21b0b",
+          "129-8.png": "a99a672d4765afee1e37d5ea97ddb31544da7964cc22fa79a65070f6817048c5",
+          "13-2.png": "410e9d83528642a37439fa4beb4b0da4dd9b3a304942b8ad177ee1b0b4325ecc",
+          "13-4.png": "75747487a87f2719d6c67b9cb0ddb86bec6bef2555c37e6f9648cd8f60052d8f",
+          "13-8.png": "885ad5673dd33b7735e32ace52e0a097bb0bdb0e82ff29672e048a60fdcabc05",
+          "130-2.png": "11caffa948eb6541e759e5aa6380220bb794566ae1d5fb05dcaeadc2d56004be",
+          "130-4.png": "decb9c3b3ceff3a80bc022bae35ae3ecbd24cae323bca30548a608930084301c",
+          "130-8.png": "851b93676280233a6946197ffe8598f360445e1d02af898cd78782491fff60dc",
+          "131-2.png": "44ad6cc5b43ab5e1baf20893e60928f9f53a7c2aa1638a7cd3114590771b661d",
+          "131-4.png": "e08698c080c794bfda74bc8b8544aa2b603e59edec23d973bbbbb475bf5e7b2b",
+          "131-8.png": "974cbdb706c124f826fca53d24a033fd6de11b9636dd97d61f437c639c2390c7",
+          "132-2.png": "9a9b17326f14ae9c291d574242065a7fa3728a59f99776968e27d72f3ad56ec6",
+          "132-4.png": "67ac87b8bda12d4c156c1368f101267bab39ec5e85a488fbe15ecc5cfb04fa8d",
+          "132-8.png": "9f24caab6eac5bf16eb6fb71b06bafecace9f99e898f8a640ad477a4b848c456",
+          "133-2.png": "cf26c35d419f52321fa6d7be207859e28e45f4a783aeb5021086bee1b100f154",
+          "133-4.png": "eb01296a2a46e2001fc653f48c8c636cd12404917f3ab496004d172c39f1ced9",
+          "133-8.png": "4577b395b90168cb7bb0f8df9a65be26fd32be997e48e0b4f438aca9044b72a8",
+          "134-2.png": "903e24b228d3095bac7f92e197f79b13f52bfb0b3feac2ea25e644c0e8cbb021",
+          "134-4.png": "0e464797fd4932b21551b092ab8340584057f998abba89ed2f3789bbd3dc4a60",
+          "134-8.png": "f5ef1ab84226b5ca76cba4e7f08d0c527080c7bfa0c6e2d2e11bd565347f3b83",
+          "135-2.png": "f25484a23caf526e27e07ab0d46e04b444939f27ccff527d8653ab52bac5aa87",
+          "135-4.png": "707df592c0a7685ce96a02aa316eec1a9c53d0d8a10904b316a9648077d0f7ff",
+          "135-8.png": "db982f960deb7d7135ea47935cad4a933608b4c1b0c2946123f98826dbaeea3a",
+          "136-2.png": "92672edcbbb15b5a874af43723ef05a633a7849caa3b1204acc753b3fb3e806d",
+          "136-4.png": "90486a15ebde95920299751117a74f6c03cba63094e5fa272694f63a232384f8",
+          "136-8.png": "297086e3534f89c3452428a0c32cb71ee3237c3e8cb58c9d2a06f65c449594b2",
+          "137-2.png": "c641839533326ffd3351cdcffec649f0e66d450c792192fb8099826b1f7f97ff",
+          "137-4.png": "f68a9db41dcd1d787305386227c6e08c33743a45f17bee8cad03b81be30cef5d",
+          "137-8.png": "28ecaee5d3c3cc75fae3e2805a9ec91fc0cba8f1740fda8c1c169207bfa5f482",
+          "138-2.png": "7efb9a7b4b55ee1b9a783cd2689c16cb9222c4fc2ff15917f5284b1123a9bf27",
+          "138-4.png": "4e5a860b96163643839d837f29edbb387368f506ce9fa4204ef43a8da09e4d4e",
+          "138-8.png": "479e45039dda4a2700034f99b7e6c78e79a915c3708071a1d2323957ec43733f",
+          "139-2.png": "c38be9d70b86470fb0575b484a9c6ba61f9876f2f2f482afef18e5857f37b89f",
+          "139-4.png": "512db91d1797393dadac1fd57c09371cbfb3d3c37af40f6f4e44b388595c0268",
+          "139-8.png": "18fb4686097e02b30f0949bcfb8f4e932a86497e125e66353423b6259940dd6e",
+          "14-2.png": "3f8ae734250cb48b1a40a6d7efe24529b22d595d05c4c129453888ab9783f6d7",
+          "14-4.png": "b34ee7e98b4dc6fca00adc0304a024c754271b9d156e8c0869c2d1b4186ff114",
+          "14-8.png": "8d7cd4ed41d35656d884386f9a8a2c275319955fc35a34bc7b3f622378a7c68a",
+          "140-2.png": "8d0fd9a7b97c0026cbe966856560b19415cdd406a1adb4bffdc73f4e3a07b49c",
+          "140-4.png": "f6e87952d9842637e92ea4ec221a464b8ba3b6ff01099bd571b8176532f32949",
+          "140-8.png": "6f81c104b2ce865e5f33905ce59cff1d0842b8dc2e5d3d24ed8892b428ea38ac",
+          "141-2.png": "9655a4901bce68dae0df9be6eacd1dc0c330018c088171347b4409e0d1a50bd8",
+          "141-4.png": "45c363b58b9cd21dd4d84b1ba03f46c3ba6b33f917b2d57e2b8ef110b4648664",
+          "141-8.png": "f5a8ae87591707a286e950fe21b5bbfd372f6d8c727e4996541d9b9e191feb4c",
+          "142-2.png": "0f22f54a23ae4d0a822c4a372391b91ddf61062391a5a1faeb1f887b48e478d5",
+          "142-4.png": "3315c7b63d4bdb648225570de22099eb41dbaa110df686f9a83734d8fd3e5360",
+          "142-8.png": "9c0f223e495429245349f76344f759da891ba22d400bb7043b8d11073921c916",
+          "143-2.png": "b16ee834f1ee3e34344ac2c2444891ec8d0f24c0a1091603286a81d33f659b80",
+          "143-4.png": "532798a902976bd0ed7937d0e737d34c7c3e5448cbb5fc109e91ebbc501f6fe9",
+          "143-8.png": "dc095c29bbad5342ea96220fe7b8065b986621577660f363fc53c443f04ac8db",
+          "144-2.png": "a8787db6b8df64ca29be405040fbe6b24dad8eccd52bf90900eb05fcf49261b7",
+          "144-4.png": "d907f7d2f00c92ba54e174c2b7824bea9d1fa06a3708b58fe18e1a0b3b2e018a",
+          "144-8.png": "003ccd74bd2dbe80336c8f416c56eb39437e5cc11dd4c12509061965eee5f5f4",
+          "145-2.png": "7cb9f1ee306560d6a7f6c6754f42f4db6df707889827093627f8bc87153b6b25",
+          "145-4.png": "de3a07723729395d6a743171e211ccecbc4b6861eab452f278d905d070b1f52b",
+          "145-8.png": "78f34dea055133fb7f871e66263aeca9c8231f8580d14f4498b40d2ed5c3a6ae",
+          "146-2.png": "587ecfed96dffeecf00351b5269a6a1413712ff48ca2ddb3429675a78ad101f8",
+          "146-4.png": "76b28a844ba2367b191b5e080b5acf946f566807104e287617b957726d86ac64",
+          "146-8.png": "321e4b181b3c58081a76f683a3c18f6cd9b6b29894dfaa22bc9dc7dfba90de8c",
+          "147-2.png": "9ae2de2425ca4de127ead1e3c91aa5fa3326be87b821ec0dfd7b13fcb4791638",
+          "147-4.png": "1625e8de171b9aaa98eb7b1e2222c916c1ddde8c01053e73595f7dbf7e7c1fd8",
+          "147-8.png": "8dd8e6a1c6855c279fce2c94b390a3daf5b9e6fef91d712d36e55335a734c2df",
+          "148-2.png": "1252c015337f652a389dc9c33531f14fcb620f174616677f6daa7a68961451d1",
+          "148-4.png": "47aefacc72e0b93a0390adf276dbb8f546144788b176fb6e3e091e4b59af1ea2",
+          "148-8.png": "1304a2bd158ace9d58a94ea9aec57eba913f5a61126a76687db97b2b2cb557e6",
+          "149-2.png": "b1ca95f4a34a419fb3f35689cba72c26d3383cde21a67b2c61ebf7a6578359e6",
+          "149-4.png": "905cd58ffa90fe91fa9c7236655f1e0e174234dd8895bd52675eb4ff4301b235",
+          "149-8.png": "ebe67998c1b6aad6df5e4610a9e7d67b379661cc8c77daa066ccec120d7311c7",
+          "15-2.png": "197f9e51e2cac8d2a4b3f3620e75abd31b05daba5a266d708e7d9f0fc2945fab",
+          "15-4.png": "d72fe4aa643d89cf5984da08a4f06c45ca86a61bb2030591e8f5b9d606e0c182",
+          "15-8.png": "4108f62bb9fbc500282b8798c8aa47de7be17b408ce99a8ac1f1d2cf4e7c9caa",
+          "150-2.png": "b78b7783921b141ec9f7fd816c3becd4869235e4953a33792607d3fcad3da1dc",
+          "150-4.png": "275a25290e1defda7e540a1c243e634c2a3111fe2ea0691789f745552511f0b8",
+          "150-8.png": "e651e645055e5a0092eabbe02a1729058ffdc7bda2295b2c74a65af90672964e",
+          "151-2.png": "42a7e4ce7de1320162edd01dbd780c97ca2332d3a3d45280dc82e32c2e99ab39",
+          "151-4.png": "648c8fffea3f1005b13cc74a172c374bc855172045b8f8a87c6d2178dac84bfd",
+          "151-8.png": "de1efa994d657256786a6054a0f46d78041efdbdcd94eb709b803667a635a784",
+          "152-2.png": "48cc72d4711025f71d1a99b5b99a244f94fa27e89208aa21cc8f500284ab7423",
+          "152-4.png": "527dfbde98af5e9866886e442fa6bde5f89368900caa47d5ab345db4e4afc34c",
+          "152-8.png": "20c7405c245cb9cc9c36918e49e4cbe8023d963f943392b60bf7b406d2e4b2b1",
+          "153-2.png": "073dbdaddb7bfb8c64c3831215e0e375e56c8821db8ddc6380a9c71fcb2e985a",
+          "153-4.png": "2b7e06a2ad1e0276fe2080442c94608595bea40094e385c2c92ebe915583d7c0",
+          "153-8.png": "84221235fd5ab4be2425d779aec7af7d3510748385a374569fc7896a5b9164c2",
+          "154-2.png": "4f5a7f91595e9b90d24151138ee8aa57aef62eda93eef6804b94be0c117aab54",
+          "154-4.png": "694002705af6dc02f2c66cc1672d93d4b335a6cbe99390593b279cae56f4fe3c",
+          "154-8.png": "b7a845a178a16faa7739982da368bf752a9c7619451c74eb47a2ca20e39b4231",
+          "155-2.png": "b87dc073f0e6e735da89e253f0eb9a078efba7fed2cf10623777d96b9fd82728",
+          "155-4.png": "7afc7732b9d8234d3776161e228ab5a8dd2d75396ec0cd79005df66304182f6e",
+          "155-8.png": "9f830c7d2ecd22b0b27eda0208fcaa2f1ceb76cd6c4b82c74284c8f4463fb697",
+          "156-2.png": "f75fe7e53578b860c6461ce362d7ae5f26476456453395d4ccc300647a4a08fb",
+          "156-4.png": "911886429a75a843be3e89dc862915651737ced5b54e6cee3ec8736ff2b489c3",
+          "156-8.png": "aff9795c538c83d9b4015f5a81b47f1f029d8dd34c9c444f32063ae5a0258084",
+          "157-2.png": "523a4b0cc8f0d4f78584db94a62cec12250b5c85460f4e2428142e83268f7dc8",
+          "157-4.png": "e326b7b3c7c6955c7ae637caee66bdbbfbd01f88f18d99aeaa7b1553bf19c4cb",
+          "157-8.png": "70a058d39c151d909941e1924a0bfaab58f27477b3f893112b0055f10de9fd24",
+          "158-2.png": "7dbc1205e549fb750a384951f86dc6f1ce6139df475a91ba74e1840e6d4ef2c7",
+          "158-4.png": "b886a1aa811708e1edab93cf4d109c6f4ad1da129547e3a88c782659acf5107b",
+          "158-8.png": "bccab44e94ed8b9cf97532bb1cb4e7cf24ef46df7e072b4c7d49c147a879679c",
+          "159-2.png": "325226a6cfe520415f58e87526a3a6639b969196472fb7d29af56235b9b5f897",
+          "159-4.png": "b0cacdc9ac9fe826e4aa40ceedb086799ca2384bb9e19a5cbc544f07349dc5f0",
+          "159-8.png": "639e8460e5dd94f89ac874ecc5581f3dc1089776254ba74e08fcfb91ef2c05fb",
+          "16-2.png": "18d1b0069ba54cf24c5966d7840e65271d858e0d3f5165d038fddb4e8c214dc1",
+          "16-4.png": "9c0a3546ee12be27899e01ba5748220fb5da118d126a4c466a00b5bf59f01527",
+          "16-8.png": "0747711161e7cd0a64dcbf0190d9329a4fc352691f44095c959ad81c78b1e850",
+          "160-2.png": "65645e39219fbd35ead94bcbbf63284beb4545a906693927cafaae33342550fb",
+          "160-4.png": "05407729269b313164cfac6eb8d3fa43ba533cbc65907a7c4713edb68e648aaf",
+          "160-8.png": "cb56d4e252cd5a393edf0e3414b12a961001c7a89d734b62dfe5e5738b7d7151",
+          "161-2.png": "a40d7899bc281e6ae449fbed8f0fec82b048c086db927d3f31aa491be209e769",
+          "161-4.png": "dbef3054bc52f858eaea070d2ad8f7ade94d2d82535dafd9bfb53c5463664bcd",
+          "161-8.png": "e4b720f559ef3b7a3b34867a82235cbf48f27108c48fbd9b1a539a28b62ec212",
+          "162-2.png": "8f7f9f0a4cc8ee23cd8f49c189033f1dc7e0b885eb550c84a151a777c17e2bcc",
+          "162-4.png": "d697fca69b85140255b3bae137c44d95f70ce49900dbf4c025484e3e4441e239",
+          "162-8.png": "70dea937f198485d8aa07f0ee2540ed2ea83831b6ba772d73894e43a43d5340a",
+          "163-2.png": "9f15ba41fad9a92cd96934f125da129194280cbadcc0ee89654b7be2e7316799",
+          "163-4.png": "8704fb2afa36a0825055706eb17a6c3bc9d85143fa5dd92ca6fbee34991635e6",
+          "163-8.png": "61891b25aeb5e0a4589afb3cb323ea6d61b2f9a8f3b8b0d685347f4792a2498c",
+          "164-2.png": "a7fd3bb1b1644301f645bbd3869433071a861a25d1909557ec43e17893eecd73",
+          "164-4.png": "f630bbdf93ae5f38e5dd584f20ed784e2f6d77b95d06a2066254661a58021e8b",
+          "164-8.png": "cdbc942e7e4c6f9043148bce84b05da31ed6751027d84d3d3d3e3aa42ab7159d",
+          "165-2.png": "bbceedb01e5406408e626c5d9e56662aff966872f7872a1ca3408cf153d13503",
+          "165-4.png": "5a6e7c0f7c22d50c3e6074828a7936c2aec810ccc82eb52b09c36324c649e1ab",
+          "165-8.png": "4e54ca7d4b1e0d9045c3a2936cddc3b008f00ec5725870aa76def1fe3d11951f",
+          "166-2.png": "1161d936c2f955364f0cc42e5f85d8a8496075c027166240a844b8d36a12a69c",
+          "166-4.png": "cb07d51cde02eeebda9e8f193893f67b16c50c6079f0c209ef6efc85bc4639f0",
+          "166-8.png": "6c8337da62bc85a331523ef6d50850989a1941dc067de8d81b130c6cbfe15590",
+          "167-2.png": "3437a83180c1bf419aae2a9ca7a1999ca776b19b1c32f9e40557e8af7af95657",
+          "167-4.png": "e89c0baf89d5a1f2d7424cda7ba575f1ff81de83bdf4c1e55175d8e6be16acb8",
+          "167-8.png": "685c2d2a2c2873794d5aaa08e938f6a7ac849fda72d8a1f7d38091963fa637dd",
+          "168-2.png": "06d98f5c368fa4afe70db2213fcaa2f16ff57b71ce143577413e0ba312272c51",
+          "168-4.png": "97a22845967c157adecd4869596ccaa61debedb97f74c4c53c1955d455b5a22c",
+          "168-8.png": "c6941dd0aaf091f7c78c46cebba7d61391ac23791b0d099e334d6de3d3a35b52",
+          "169-2.png": "3bf3d8b76b1f0fcd49d80dccc9799892a9b73804c95f4e8db46803f432ac9953",
+          "169-4.png": "7d053ae77c8e03f247811e96e3d7512124c0c8926ed379d9df763170d6ffc90a",
+          "169-8.png": "4e9532dd34dd5aae62030084ed00d441d3c0a61ff23017e574ca6b06f81a003e",
+          "17-2.png": "de2ea0efb76d3f0860a203f1cf48fe5349afdcfd0da03719f957ad2dd3c57983",
+          "17-4.png": "3a6aac17c3de79b2c60b695f6b16b0d6f0cdc74bf45c585265334f3f1bcedd1b",
+          "17-8.png": "a8219bf07b5c12d10016290c0294640fca8adbcc18dbadf7052f2ec03270b14c",
+          "170-2.png": "35885941208e4711be12ce4b8e4f341e1a34eecfed3df23e917b57e7685f7211",
+          "170-4.png": "f7df344e9cac718e768c75178637e6231fe934d25912113b51cac938057d6b47",
+          "170-8.png": "b43194fdbad89d7c2662d11fd051358ce1a19c25f16f09aefb678d63ebdea6de",
+          "171-2.png": "76fb9b697ec948421cd60505fd11340f62ed3791b0b4124c5906b9c0f991d1b1",
+          "171-4.png": "70a0405e67e807ead27ab617c4c2aa79eb8cec71d2751c77f15552b43fcdae73",
+          "171-8.png": "21ee23f99de43d7345abab262e44001cf4a7d66ebe52c07b2621ac28443b8e37",
+          "172-2.png": "8f47825bd35112e4415de50f64b16d9f4ef470e482aacac67f59cc967d53ef1f",
+          "172-4.png": "568c61a145290a0cb4b7aa1a3101dd72cde4a00738ab4bfc23d15bf9c8428cb5",
+          "172-8.png": "fc7bc6db5cd19bc20b4b81bfa9b04359ff38c60391b06523b79fdf9d5e89cd2c",
+          "173-2.png": "27d37b592ef4e468346a0bfb29528aecf91574f58493dc79ef73273a5a5a0670",
+          "173-4.png": "4a11265d90d0f98d0fe6c7f78c899c623b3b303a188ae89a7e8473ca938ef525",
+          "173-8.png": "f7655da4fbfb037dc2782c779e7de678353907df3e1cc6ff4970e4d88c6901e9",
+          "174-2.png": "2b358d82bf174c7c41f3c3c83344f5a112b7b2e59f11c5b1b1d8abbf75f6107c",
+          "174-4.png": "0faa83765561504db24cc7ff4503f16ec63bc8a3604dcbdf968b37d3a4bdc609",
+          "174-8.png": "26aaf7ef0cbaf402219a6c79bc5dd520095a8f065ac3134b44e82ab5ac242eed",
+          "175-2.png": "99df043a5968dd7fe2d87b07d650cfb4d5e8e67c17807ec7ee2fcd6379929943",
+          "175-4.png": "1c0118a1bfb675d7516050b1507bd3d36676624725a80cce0f4bf8dceb5accdd",
+          "175-8.png": "949c5da21dc39cf557b57e2b37bab7eba3e92ca5167e688c29a81c88320f527c",
+          "176-2.png": "fa46cd47d35c6bfc9fd005e88f4b3fbb2ca02010db8d441e22f4296cf1c07f99",
+          "176-4.png": "89f2352d98e417f8a1479b73f2d42a4eb9f1be32b724c84207430ee26cb73e2a",
+          "176-8.png": "2ff93c18c49190b3fd3b09e68026ed4ae43b6f73baa5e1acb6a6a811c95291cc",
+          "177-2.png": "1acf90431084db8384195afd3567cbed8d643255f644b004272a1105963344b2",
+          "177-4.png": "40ac6338a59095571f3d11ff3a35ad9a90c8f3892f8d1099bc8a995720410186",
+          "177-8.png": "e78c9e0d6092a5ee5b40d393806fffafaeb201ab08b237464fbcd1701d5f9294",
+          "178-2.png": "99e99aedb4c6dd7ce05d6408f7dc989034e5158c6ff518d50495ffeab099e673",
+          "178-4.png": "a8dcecb46a2a25c73e4fe31fee6c89a511ece254b34cb5b75aa7248512bcb436",
+          "178-8.png": "91266dd9e3e5bcaff717a3fb22c78faed5540b194fff3f4d2ea9c392a420a8af",
+          "179-2.png": "e367b583d96b211c3827cd2e34feda81149bfd53ae7323b30f956b4df101b434",
+          "179-4.png": "e86973e507d4cbb146c82c6ecaf9df1e85ae53bbbca1a65483e7c3e28fbbf245",
+          "179-8.png": "75cc212a9a8518c1fa4d637017768436fbf756c4059ae1d9cac03c84d52cd809",
+          "18-2.png": "993501c566bb064202a9e7aa128d530f77e9a4d96d7a3d6be5164a12e0982cf6",
+          "18-4.png": "b1b98561a9f293284c74d0b370a113c8bfd86994a8162d37313a276bae2b17ed",
+          "18-8.png": "802bb46ed3afef4b2e2c97613fc93619820f0bfca1f87be8ddaa4a1d49aa2b1b",
+          "180-2.png": "70209ae13ba6babac40ca7e0441d3c0ea510fb13fa2027af47003d84d6fb4dd9",
+          "180-4.png": "65e56d4e857cf7ce16fd831a587a9e8c47adbe213f48211562513f118bfbc52d",
+          "180-8.png": "3a923fc93798b253a033827f64f18b5ae90652d93deec58b972bd5a6ef40b560",
+          "181-2.png": "bb9035f7e1ded5c9d33495a9fa3e7c16d0a4a94e6545498e96a63ca277072e7f",
+          "181-4.png": "fa623ff4c7c197fdaff7067724877b53a45d3f993829e43c2349cfb580ba952a",
+          "181-8.png": "3d5f5fc3e1836737b602ddd146a9e702d79a8c7c9510c8fcf7877a2cf3694d08",
+          "182-2.png": "82d03d36b5b35b355dcee99a955cbb2d2a51cfa094e77929178f2750d78503e0",
+          "182-4.png": "bbe93945013d753d841ae933b4568e70b732797da792af5a322aba59e688d43b",
+          "182-8.png": "01d453b0fec58abe5d8b554c621eea06ea7641d6596a600f9037d635c60b2843",
+          "183-2.png": "d89faacdbbd515af889d0f9e75623ab24d0949389884e79adc469c04056bab57",
+          "183-4.png": "8c17f2a27ba5f0fa939a866183e63a4cf7760792dd9063b62624415b5f1174a1",
+          "183-8.png": "a5b67bcf7c63ce2a8f97c3e4d03abdb8abdd9299a422e57b1e356b33a3c79989",
+          "184-2.png": "285dea5dffd316da9e9d4ff80cb20058c237b3e10184e6b08ab7c36fa649126d",
+          "184-4.png": "34932db3a08e4056cd0081c130bc069f749a2f35d4aeaeb91725a9ab9ffb9daf",
+          "184-8.png": "5924f14e3212ca56f8be29e8dee38ca86232c79b737200d83a54b71e36fcc494",
+          "185-2.png": "80b1dfc570a6d8a29a076d0f7cc03ddb297f6c606c47540d78365ff1973dba82",
+          "185-4.png": "2e41686dc9ec58c77a3c7ae6aadde5912e742fc1f3e84c4c66cfa5521e8c0186",
+          "185-8.png": "1140b40d20a13e9bcceb7b9a3bdaf6cf48c02eb18d910d9a8e9f49078a4ede66",
+          "186-2.png": "a283ca6bf17060b02212782eee947e903c1e4fd0ed2db239115ab66dc8c4cddd",
+          "186-4.png": "06497a206667c8bcd95a761a6997fd12f99f1403a44b03524a2abc5263945265",
+          "186-8.png": "2bbcdbf704001f31f6446806555d37b25a69c3b88d3957a04e1e8c743e8da902",
+          "187-2.png": "ec2d7566d0ddfb374dc66100fbe45b527ec0736668ffb954ab0576c3995a512d",
+          "187-4.png": "f5d939f0cdc384ba9a68397bde95c74077cddf0bef04a6ed794deecacdb88f12",
+          "187-8.png": "8988e97029aff6a206d573e9ee2f038d9faa96bf6449288681b759ef038f0c7c",
+          "188-2.png": "51e4e9efb30dd5056f47d7178aa0f245ac42859553e103d7aa61fb50693129ff",
+          "188-4.png": "2fabe92affa79c0d41fd4debb837b584b309e63f7a408e04880d3fb80e5c9a4b",
+          "188-8.png": "f45821756205086b126710fce9e6926fbb11c69a7aec903bbcc6824efe2ac036",
+          "189-2.png": "5d7f1ecc3516adb961949e74b4805444529eecc90270d6bf32e9ec33ab431527",
+          "189-4.png": "4e8daccfa671017dd23c7e40214c43da1adc1e2b30d3cc8d1009d79a7a9405f1",
+          "189-8.png": "419b4c77cf94b9eb5ff569a5507b0706735ecf589d3e7472f3448357354d4864",
+          "19-2.png": "68d9747e7917a19035f2da1a58ac87fef36d9b3fc08a2cc6e168ff16b8b27a70",
+          "19-4.png": "6b9574f31938995c09e9f5d1b16d566aec89d473954f486426d3b01793b96511",
+          "19-8.png": "c43154a74ce879a2862913443e9bb68302690e7735160ad6b0c3f65a49baa290",
+          "190-2.png": "7ffac3e10a4e60d3caeab22b4b1874e65ca8649684e5b3e16ae4cbb582491c4c",
+          "190-4.png": "29ecce0489c9de265725ccedced6d679e994a5a33ac002f21b5f7ca8bba13b8f",
+          "190-8.png": "924d66d7813d11eeb5d9ce450016cae34ab45f78ea741965348fd9e2e6d8bb07",
+          "191-2.png": "2d650e6972082b4ca5c4f4e8019d8d49d1de87d8cef2fdf2ebf30baf11399259",
+          "191-4.png": "1f367b70641e750db9a432159178a4eb0e2756373583a3fd26bf921ab927c7e4",
+          "191-8.png": "616e7339cca657389e8d44a271f1560d2665788cc27f97e902d05096f808b187",
+          "192-2.png": "d3ef6327c4ca953414379073a5becac7d279ab6984321d3edd4608a02e008f78",
+          "192-4.png": "d4ba02953773e8f5e9adc8ea1d297a76286ae0158af19b26c008417e72430be9",
+          "192-8.png": "679dd03bc56b24eef0b0fc4e70c23187bbe8653630a3934007f08577f873f2db",
+          "193-2.png": "7c955532bb6ac2b975f68ff369aece607e812977d0beb4b7ed596daec846f9ba",
+          "193-4.png": "9e3372a21ee699910018ba99514239098ed7069f7eb4b73695f8f7f3d4f7b565",
+          "193-8.png": "58408c52e20eac253ef8341e1b11d75b4e40ea9bd3766e5c03e6e830027c9c39",
+          "194-2.png": "a3aefc3559a412ccd41b1a469976ca29bcc68de80f60dd18fe3c82b2ef79886d",
+          "194-4.png": "3eb5eef833b8f72a715744d1005737ca283648361a55519c0bf692fd3b9e5012",
+          "194-8.png": "ecac04e26b0087889e73f85671de5fa97fea7523c21d5ab76f0b6882e65f8c95",
+          "195-2.png": "6f229eeb26db8c88956f4e9485f7a6d05ab2ebbf05c900c148f769c0a49a9f8c",
+          "195-4.png": "66539482734ecf23dc9513d77afc1f351885f3d854e808da4c0467a1b21b536a",
+          "195-8.png": "593bb95506a3422e0f99d8997037dd94865081f9e13d6b743bc7c2129071f5bc",
+          "196-2.png": "aeb9d63598d495371aef1d1b8fe2915b764d97d6d5b4c14134966b40ea30b5a2",
+          "196-4.png": "a6e03f3e9d270269cb8cdb4f19895bdbe1f265bd5553ff9a6804f53fbf843394",
+          "196-8.png": "f405f2dc7c03ee41dfb2e595225e113e3abae544f372620f2ec7d3b56f39e5e9",
+          "197-2.png": "fe10c645d78a04cab5fb00c04d81eb51c8722a64ab159dd49bbe1190c2b652e3",
+          "197-4.png": "5f1ba17a640d8537e840804e3c6fa509a04d68d11db48de3cf47fb09bfd5fbc3",
+          "197-8.png": "3bd56707680575090c2b8db9e9ecde1ecbcb551b8998203a206e5e2f5d4f327e",
+          "198-2.png": "49c13c4615ab28a0aa35d3d0fdc91c828815e41259fdc860cb9b555fcba63874",
+          "198-4.png": "fca33b3d167f520a1be3bf66cfa57ab7c4b3343f751f895cb24b3774b785009f",
+          "198-8.png": "d61313e11da8041adaf01039f508af575805093ff8336123bf5469670adf7a56",
+          "199-2.png": "4e15ad7c14bd82819503c60844d4f9013ef2eb403ac30f6f755343de68cef70f",
+          "199-4.png": "e1f3348070fdfccb0f1399675cd7df66a591e1da949d065e89bce7ba5f8ac366",
+          "199-8.png": "53b4634e2712759ee25894a1f1435ec81305b80887924d740083e5bc79f5c842",
+          "2-2.png": "9da57408bb18fc2e5b53f5f26d2372607fa526d2040c8c6dd5e11318d2e03909",
+          "2-4.png": "6c62b4d15b3452d04e4e27af1c3ca87b32504d039fa916eee8cecfbabe3bc355",
+          "2-8.png": "a3ffc75e06ed70f46788d99ff8d322998190feeca5e7b1d6330e895aac8a1f24",
+          "20-2.png": "c99093db757217b7a332f2fc845aca2e031b8fcb42612d4d57739b1fe2df11f9",
+          "20-4.png": "620899ab05326b6370fffbf76d41001877d544c848d0a4274ea90bd709978505",
+          "20-8.png": "3793d108e9aa9ca6990e78baa5c491fb5572888d6d0664f4f1afd23196257220",
+          "200-2.png": "1ff58f0c946f1b3863bac62a4047f468baf34472318f7bfc5661eb57cd1684f0",
+          "200-4.png": "3f868308e514a57f68405a366e3990d5454b54c138da8e5062f8dbb9923b26ca",
+          "200-8.png": "075c4d18cf86083341a5260d5efed063a8bd35b0b9f630526ac1c4eccf4578c8",
+          "201-2.png": "e0745eed5182c21d9194e3858fe5d4fbc2a63669d8f6e745ecdb9e52345fc1f2",
+          "201-4.png": "d047dd96fb5dd95f0becd656e7fe4b510fe2e50566f6a4e4141fe3af961fa8ac",
+          "201-8.png": "fec8851906cf55746ceb6f375fee7f14c7704b553059aeaa83e6770228ed5f9e",
+          "202-2.png": "7b683db80c999d82912e55a44aa292e88c597f8d29f84de330df8a878079a4fa",
+          "202-4.png": "79aff37bf7e620a770d0b0aed3a3f8df3846e904a17d77dfa2ea23286407d761",
+          "202-8.png": "7e9f3fd037819f5474671ab925f16f98035723ffb6d4fe544f0d1e9bf315ac4d",
+          "203-2.png": "4670ead9f1a8ea7bb7f98f5f39bb8546393fe5f53b33111b140ee288807e9961",
+          "203-4.png": "16ea741dd48cd4ac005ee2126c9243fddaeeaab51ef8c866dd32fa12094d068c",
+          "203-8.png": "2c5d25b0e58a444dfbd7f15df52c4a4f5ee420096ad4a97b90a45d0ac78f32ab",
+          "204-2.png": "bc03c603d7f164a43cdaeefbf8905ec085441a8e4ed8dcf7218e9495bbcdf045",
+          "204-4.png": "7339f331226a4fbc98cabb09aededf618ab458e4f7aa858d3e5a6de2e63b49f2",
+          "204-8.png": "e2348ce9563601b4614cb5c9f240067562e0c344a26e1842d707460fd2b2e34f",
+          "205-2.png": "9e32e99dc6fb192a03c86dfd0d25e79d49e18d6d8a23860e3875020d63bb0693",
+          "205-4.png": "7b196ee7bc50b7d2d92d3b2a22f9280f3200719f8bfedac6cef9ffbe8a2df28d",
+          "205-8.png": "7e978990301ff57682865561f2fa37ad042f6c22ec35c9225ef12eef299e4096",
+          "206-2.png": "d37bda93b9043b70cd7e984b0997427808a690488fa8da546523c4fe25c10453",
+          "206-4.png": "9bc7de9a4cdae48048fd04d098ee40630bd42a8cd82b1191c7e07a518c5a7525",
+          "206-8.png": "5a7cad8c5d496f50679824eb880c8e19f03539e42fc8eb0d023e2e0106661554",
+          "207-2.png": "aaef540cab97b2bca06cbdc9ae0d21f75d88a96c897ca50d1cbf7fa2efb62e58",
+          "207-4.png": "32c36e9717bfe3490d6b4e1e6806ad83df0fb969363d54b5a6715249270a6735",
+          "207-8.png": "dd825ca0bdfba9ad4c9a49a5af760a0485a2e59873f69fd8352ff9b2aedb5375",
+          "208-2.png": "63053ffcf1966447e24bef8c8eab436e9c608f22da59d04f3f9c75ad2e8f780f",
+          "208-4.png": "28248e6ca0749f508128be2d6bc867559328d6a66b0a6687eaddd13781de1cab",
+          "208-8.png": "f90d70267ea987a69055c6c40f775b2868ccbd17482613b57d9c1a2e15d6fe87",
+          "209-2.png": "99ba55b173cb7ce4e8dd1a17790bab841b25488f10d54b084ba6402a157cce23",
+          "209-4.png": "b4f6ed2799b2e100843204ff4c43d6992661884986cb74f7ba5bb41396dcb273",
+          "209-8.png": "346de6cbdf0a02953e5dc4ba3c3875bdd4ac6e1009166dd4d170476bea5c7e49",
+          "21-2.png": "db4a9e165c59f81df6cd2fd729e7a4b0c68eb51840875302a550803355b81712",
+          "21-4.png": "14cc1d587e23735dcaf0309367d96cebf9ef5c288b209449785e4977aac4dae7",
+          "21-8.png": "cc8755df4902d6fae595a8f62cd2f23db64df82cc00a3dbcbb5cfb17f7329681",
+          "22-2.png": "1ff9a5d66ba2812a4372baf36ebeefd9c4aa134f71cf878a51fac7ed173803c1",
+          "22-4.png": "675919dfc84edfdebd12efcc52c617f8ce0c86f0e2aaadb8657473c60e350fc5",
+          "22-8.png": "5336d543d366ca4a9b22ff01217c1e0c99a651f642b2b64ec8a81eaa7c48f4a3",
+          "23-2.png": "de9ab84da369681115459333c7e60b1a9cce41ceb4f2ba22050ee41efe2e4bc6",
+          "23-4.png": "fa59d08c52452bb665aa0c9b90b2c8b747087abcd481bfd959675e8fc11dec5b",
+          "23-8.png": "bb2f81f53bf26866058673d589769a616b2ed642a0d0bc8f691a4a3771ffc587",
+          "24-2.png": "57d474204ea31fbab1c04d0df586f5d981f6bb821bd93bb0d3918bc41b8e7664",
+          "24-4.png": "c43b4fb71e9b3ea9f13f2111b6e3e49d1f610e48f8114b644c081c029474b019",
+          "24-8.png": "f9ef94715da3181e993eff044aa34b1e7ce2c582f041ca810de015f494ef12c3",
+          "25-2.png": "9ffeb68bd20f9c5475431ec1a113c7340f83fcb29125d9be83c7ab03f0463ebc",
+          "25-4.png": "d19985d8cc0b730dbd4e87fbc060c3ffde538f58e0f48c2d5d31c1876cac622a",
+          "25-8.png": "d4a543db2d60e26daad281710a22ba239ed1d0f4a2ea9e0158fd50f81c2111ba",
+          "26-2.png": "714e82f33a5cb623eb8b0ffe9f3515c00ece8c24f4c9cacdc01f57d258a453b9",
+          "26-4.png": "a911d3c36a7e84c2c19d656e2dab5b699a50174f339ad7a639767455d8b18542",
+          "26-8.png": "9e10afa6dee8c63fafd4742d2ecc807da3c17dfc58a2d586155ae2cdb2b59303",
+          "27-2.png": "65530d239a905075b2b2c1a3230dc5a67c714862e66590e36ba2760c1c6e32a9",
+          "27-4.png": "6ba009e567c09d39cc01e78e56576f9fcba06e4b2a1b5adb267f33b9d6e3090a",
+          "27-8.png": "451f74645d111dd9809c5735d864d064fa96ca6afdb4db0e4475c4ddb67950db",
+          "28-2.png": "a794f8ed440d64c08b1b939613fc43a216c51fc6ee86235ff1a1fcc0aebaf206",
+          "28-4.png": "141e3a189674f190f5e8e3f7964707e05b095633189da85603a4674adeaa98af",
+          "28-8.png": "6416b8e9760abde1ce56091c4fc79a6ed110098dc581778046dd88f5a9e14c1c",
+          "29-2.png": "e0f405e2693feb8df097d4e18adf6bc373d6653efb73c36ac78f6c5981c9c6fd",
+          "29-4.png": "2aaaddab75e0d5b33cb08405c3b74e0d762455ccb6353552c6c21a009c5c0b91",
+          "29-8.png": "e8cfd0a90cbfa1423bf3b5b3688eb7468b76754291bf74ad320f63e424b2790e",
+          "3-2.png": "9e7f870a9dbe2491d1dffc540a45d95525f0185e31b4d83864498d86cdd6da98",
+          "3-4.png": "3101e1dabd5acfcfcdfc5d70520ba3f456f4f95b110680377220fd0dddbcf964",
+          "3-8.png": "02a916ca7546ecc47dd2c36aab4288353f6a0612931a9f8b0e30816b86d9ffa5",
+          "30-2.png": "b699b6f1cf4d4a1ae342b3f119b48061cde35950fb84dc8a52da64db20a4c101",
+          "30-4.png": "990a3d201e70728dadd7dce532c7b1cb8ab9a1468ae32e5138d5bd964fe1037c",
+          "30-8.png": "926855c7090358854b77575c3e74a994b61e9504ed116ad4cd2e6b6dbcec2e8d",
+          "31-2.png": "5946408009ea591960afcf295f1e182a54041c35f6ce6f7a386f7c18f1158aa3",
+          "31-4.png": "548c087533b16e251999dc707c5e70c21d76a0cc43178e0eaace45772f9a19b6",
+          "31-8.png": "efab5d41dd3d0d511220488a1fd3835e28b07856d5c203e83f6ce6082e69f208",
+          "32-2.png": "550f14b5eb41e8c0aa03c845a2c0a25b4da6ad2b3965e0cc0d915d47618a122b",
+          "32-4.png": "22ae981627e497440171ee3af6c0f8bb0b1c23537097542180dbace2be58caf7",
+          "32-8.png": "d04b60157c3c97f291b423cd4da8a1c20d3e080c4504d04dfea31c92d3a94323",
+          "33-2.png": "2bc05d5b026976737132f2db49ed9ef493f63756d7382fc5980c5bde3372e728",
+          "33-4.png": "3fcc61a516abe2c1d0cb82d5ed63c1a52861262dd8bae66b9397e1fdd15411da",
+          "33-8.png": "4868a91b8465fff1f6dd82e6b8d04ffd6a9f4fcbd8ecb9816128a7af48d82797",
+          "34-2.png": "d6bacd001780e25f3c68213ad488447d7582602ce0c01db30073b0038e61b563",
+          "34-4.png": "9ab2da850d3fe0b20cc50f815132e28f5a2fe60fd31b7d1bbd4824fc4e41a371",
+          "34-8.png": "9bf2ec07b50f89f894765b3ef686f81adb283407c032e5e34d5a5be15ef4f954",
+          "35-2.png": "97185f57e49d3f3859041e5483a6e41bb8fb613ad57612f15f0dd93c29808dce",
+          "35-4.png": "8d5e474ac1162643b5c77d9c00a3cfc686561ac94a8fe505ec323b9e34ae5efa",
+          "35-8.png": "6b250e95b96a949cb9fb6b59ad37163ce6d0e0a62b1e9247cd4e4ad45a74fd28",
+          "36-2.png": "87be22c23cab974be599df4b8587691af64df3cde31eae791ef7825d328a80da",
+          "36-4.png": "2ac930ff105298457c7e24c030e454e54bc8dfa37c9a26b50105081ccdc7dfb7",
+          "36-8.png": "fd70305059c57d59b5eed2f84dac9cdcbe5a2ec7da5a0500d2401cab14cc8a92",
+          "37-2.png": "6eebc990ad1fd86f23891ee774a59be7b97641c98193986d5e06cae6669f0779",
+          "37-4.png": "6c76cb4966efca6b723797067beb0dbf265e5af70be367fff259380c6cf6ed4f",
+          "37-8.png": "637fc9de3c7093051ed23b9beb65f3c1cffb0042593c6316717d28c45219156c",
+          "38-2.png": "23aef92920c06617afc28ae09188fdd2053d7bfe07c15daa3502591a1cc19b96",
+          "38-4.png": "04c1e3abacc75ac7296c4f5fab8666cb7cce2fa1931d349c2798dc6735cac0ca",
+          "38-8.png": "ec0aa0282cb573d77bc20b9e91670c442436d4c3f6f058c4459646626be51466",
+          "39-2.png": "df4bd9008b29e3d3324f640b5a206494e91ac7a02000c8f4d64da93cb1ff5d93",
+          "39-4.png": "23cadef442d42abecec77e4762261df327ba5802f120006866075eb9e00f13ff",
+          "39-8.png": "12d58e8bf3a37d4419d0a33f37e9252dc0dd1fa85fa8f4b7437dab72f3f45f48",
+          "4-2.png": "c2aaab2017326cb0c8e8792b82df617c7d0ca60a8cf89f4a07f37235b375c83c",
+          "4-4.png": "86034a4126e7eb9377be70397af7f7eb032f3ce72e4444031fc1f1e22f467b83",
+          "4-8.png": "a60c7a3646e1b41041885975ed8f15e3f290b84f12982f0a40aaa59cd416ee08",
+          "40-2.png": "3539a67d48201cbcfbe2fc77a68fd24870793f018651f4ffe15bb9b76da55607",
+          "40-4.png": "d398b116568524a47c2eda650076ac94ee60a4eceeecc6c36f5e79f34e5d67dd",
+          "40-8.png": "a13cfbf118f6841d23482e625b5055ffadffc00c699e50babc6e27423c68ac07",
+          "41-2.png": "12219539cad78b6c7030b0a4ab034b346eb096e72b331e34e82bc6a0e9cc2159",
+          "41-4.png": "390e4d18d0779797699ff68244c61e5b692c225601961d013c4717a136b1ecc5",
+          "41-8.png": "d094b13ae12e35921174a87a5dd0b5a1f3fc11016f54889ab18c187f0fb8f08d",
+          "42-2.png": "7a98c16822b7f915a6ead859a2aefcc3c0898827a766ae6949d18145a6b4d949",
+          "42-4.png": "4c74eeb70bf0d54ac5eb413c8863de9ba30f89197ea722c2a25ce11a488cebbc",
+          "42-8.png": "d0a03aab82f74b4142395417d2e695c068a8b20371d93544da08a77ff368904b",
+          "43-2.png": "bc8684a224b96012e6fd26ed2403c31799ef91e15cb6c9db13406ce4b15fc286",
+          "43-4.png": "dcaa6e92a4b74044559fa69d3e23719f0dc6769179b086f656c2c3fca5feb947",
+          "43-8.png": "311f6dd3e104846d066822e790fdc2a37bab749b1a2d374f60fdc1166ccb1f54",
+          "44-2.png": "79214d583c5dc090e310652943a5dc5c2bd9c21c2e911150bca8859a3c1806cd",
+          "44-4.png": "9a890096f8712ccfe8be5d9ecf4aee0c8c2be448c8b1c70253009b5af969fa0f",
+          "44-8.png": "cdab3055b199e1d5e2d3a15e9c9d8d505029eb9b73aaf2603614847f1a722df9",
+          "45-2.png": "56ed6ca4c35c1dda0fa3ad6baf4e41bc14abf00ce87c9e11172a99c1a0ea972e",
+          "45-4.png": "ff65509d394290e7d5f5e455afe017ae5bfa93e341933da5af58771276ad2cf0",
+          "45-8.png": "d2e04c57ead34821157d87d2b3557c1ce6af12edaa35540d1f944f807fb9e8db",
+          "46-2.png": "3b23cd898634583f9f57c12792e211c4ccbd400f2c856d6b11f8912c970f122d",
+          "46-4.png": "fddc1f149f90144c885e69fa71e43892244e5ee4b639173ab4e2e51a2106703c",
+          "46-8.png": "1503650b1d08bd3e465377896bc4f566f1fdd1d2b895fbd8a31097012d33eebd",
+          "47-2.png": "81f3494874cef214046530b26d1b6b87c443ad883da3107f706f174b8998c863",
+          "47-4.png": "d162c62e7736bb26f68abb7e22c2c879ec089cb69c398017ca808f40f951e127",
+          "47-8.png": "114c95b5143b25099794811256a96871ab0d572ff392cbebc15294c26674d822",
+          "48-2.png": "c2357e2ff486ff3ff422671825923612656b6d2753943aebee570b6d2ab41aa0",
+          "48-4.png": "da28a97e2a1bae966c09a77a27f20c589070d5dc735588d84299a34c3e148791",
+          "48-8.png": "e6ca0a9e06cf4885859e2e919ee6d83ed4cc0fcb76a5aaab5750d92f4c1bacae",
+          "49-2.png": "d72f49e82e38e1e626558e4cd7514f0e21b40accaa48d58f79ef170ae3b09c2c",
+          "49-4.png": "b5eb1afd9ba118c957de8305eedc567b83877e6533fa3a60e56369e997956774",
+          "49-8.png": "f21509c9931810dd6297123f6471cdcbcaf9e85eee92ca33f30ac21ddce049c7",
+          "5-2.png": "3b019ca0a0cd28c1271c8377ae7ff89ce40f1001669919f3d68908fa45709c65",
+          "5-4.png": "469d765b8e41dd1024367b4e3bca0ebbf24c00ae6951d46c0a7d93f8fc27c3fc",
+          "5-8.png": "386b12f06ea07e89137eb5e1eb9b736b8f287fd8acf6f41043ad0e883c3539f6",
+          "50-2.png": "413736f37cb39ab72d160b242b0d3a5a210aa61fb8c2fcff148243a36325b81d",
+          "50-4.png": "f6e4e0434d87585f9ec580361d417ad6db75122a195b9b222477c9fb73156e4b",
+          "50-8.png": "98bd7aadcaab12641d67ba42ce0ce565baddc3d96d1192ffe2cf3e6aa0ed7390",
+          "51-2.png": "d8cc1386c8c225e3f6af4d68362d3183775c72e8b5e4dd5078050954b22bcb01",
+          "51-4.png": "cafdf0b4f29ff6c63df306c0822959de756b9ce6413bb2ff23fd6785ba3a2eee",
+          "51-8.png": "ba4dc27993fb04cf55da73d7240bf97c96927e7e3a5e29d72414b472f5344023",
+          "52-2.png": "7e709978bc55c5d22ec7fe69fed3c5dab3eb670bfb00673f49422645b4b406db",
+          "52-4.png": "0ff035a333ab9307f90ef35dbccfefac0c0030a253dcceaebd1044b7da911491",
+          "52-8.png": "ffcd0cb02d6c03133085abb79c7c1e31ad4661b0a10f59023cf6fcdcaec21128",
+          "53-2.png": "7f77e2fdac3794f734c95aec459fa61028e70e4589052c78703aa4e2fdf99aec",
+          "53-4.png": "62cba10654b25de5adc657520152ab0e30ade17144949a3aa6f6925661612cec",
+          "53-8.png": "b6f2dc945f8a57950a295618f84378c7d7b50822908acddae7add81cb60630ac",
+          "54-2.png": "f1bbfe520ed7068408bd8d35dc71d481850a0eddecc9471987bfaf7994e6c81d",
+          "54-4.png": "fbd9c399cd55fe9f851e4cffedc57180131a5f12e0e5fcc82a102ec9114b615e",
+          "54-8.png": "09653a239f5327a2c66507897a7327ba00a1ded48cb1ecf6ee7cc8d228d95fec",
+          "55-2.png": "32fea59b0a90099329fc98d5395b52a0084edce5af24ff6cf4706ae29e50c1ec",
+          "55-4.png": "7913787b40ad5d60f89dbdab1ae70a12a6c3011a429efd730ffb36d18c5093d0",
+          "55-8.png": "50c491f0ec4f4a8f9b90cda8ec8458287717cfd55e3d919b9ff854bd0576e01a",
+          "56-2.png": "7d8d523999a4dc8f142493a242191e76dd068a578ab327830ebbee307150ee9f",
+          "56-4.png": "2a41d1f370a5c0d5b1d2a354eec60e98de573a02693395fa398d80da8e246e41",
+          "56-8.png": "f97de1b1153dac241ff195f467c3c7582c43ac85e12e8d8158e450ef36356b44",
+          "57-2.png": "cb087408bcde236aeb8009eb04ad26f3f8ce89bb8d2ac01883eaa9a304334bc0",
+          "57-4.png": "63480f38f41f3be262a31ef54974abe965c0a15abe4806eaded1e057389d1ece",
+          "57-8.png": "02e779aac7bfd366ec6cbed764b415e5ccf63ae2ca860c5d907dab2453bd39ed",
+          "58-2.png": "d1ba031751206fe0343fd5870c563a1eaa9eac9c732c84e15235cedc0e6083e8",
+          "58-4.png": "bc7b375128cf1080a3518d1f0d0f650f1607a0a77333d7b15a6ddeb99df74bab",
+          "58-8.png": "b9068c319eded848da6db3d34bef45c428e08be2474678f03e213504d2a9cdd3",
+          "59-2.png": "e63401797359ccebc10c97b02fd3129d641e0ef4a13261f0fb609c91ba122d61",
+          "59-4.png": "c0f049d719cc6609d98a0f3415f4363cb93f32d6effc6fb74f87d9f4616a684f",
+          "59-8.png": "4942c5b145e585c30b6d4d1023f806fcc96cd365388ab42de10b631ff9fb42ac",
+          "6-2.png": "92cbafb6aaf85f280f49de12d9c5d0ff1d881748b43f4ad9ff4c19edb787c995",
+          "6-4.png": "04e79814618d40c52cf593797aa46d9c271cf73988c7d7db977f869fa80cef21",
+          "6-8.png": "253b938ebee9ff0806edc158847b9bf98e37a81758ebfdb2b9ef98f2fb102736",
+          "60-2.png": "921fd27d174d904f030c47d674bede4ff1d3fb0d000d2a62dcee5902fefdea0d",
+          "60-4.png": "0109435d271bd9f0ae7b5e36fa17fbf6873ef09fb3ded3112b2affd63f66a6b3",
+          "60-8.png": "6d6d4828362ff765675ebb252c56e35320e98b2718e8885c80af16ceb7cdc20e",
+          "61-2.png": "52cea7fffb8978c2933e388c5fe13be403b9e364155adaf287112ad1825af613",
+          "61-4.png": "d20843044a43bcc6ec739b6b865b222385373cedf4491fb3e6490b93a311e9cc",
+          "61-8.png": "5cf92df8fcd88ef5a8535fbe743516bc475c1d91cfa34a71bf2e020028dabb3a",
+          "62-2.png": "948e1afd07da044e1b1574d597b441e038c1f8b1bdc567b2de51abcd24d687f1",
+          "62-4.png": "93499be1278b4992e4c821a7bb15c3b080bb6e1bf3924233e5a285e21c0377db",
+          "62-8.png": "adadb5cf99cee00bcf108ce3cd481a5344236a428ea57651f2b2cf1a2cb91178",
+          "63-2.png": "5798101c354f33c86d308dbc00361019d747df4493b2cfe02bd6859b0a7266c8",
+          "63-4.png": "77c718bb22c7f82ce2af96004b44d3bdd403bfe3ea2c6530369fda1b9943015a",
+          "63-8.png": "b394b8bc5d5446f771d0366679c0499707b204db4f7a1810a5f5658d671695ff",
+          "64-2.png": "4f140b107ab86dd2f9afe3526652001f6cef7be64a6f71c10fef0c153825f240",
+          "64-4.png": "a902fd3f3c2905b48e2fbebf2c1dbc66f64fee03fa3e4a71b3bd171fea062a6f",
+          "64-8.png": "8f36e3e6ab74a674509f3360ad2468570d9fc72da202a1996201170163ab937f",
+          "65-2.png": "df75f2fc221659c4455ebea481ec44a98616095d19db47eb3f43cd3a272de563",
+          "65-4.png": "d7b1b1c41c71d98ad1ed794a67602257d59fd37bfb1a5d3210e2b291852ea735",
+          "65-8.png": "cb226f0601c60a54f906fe4da78ed195bfc00432aff1866992bdae81b7018b35",
+          "66-2.png": "5bf06205ac20d7b464a55435f2dfb857c0ddedee93a1d263e54015faf4d8b4bd",
+          "66-4.png": "0e920f5952c06e81bceb2eec104d233c5d81a91f0bbc7d2fe51cef0dd765401f",
+          "66-8.png": "bee97787582dedc8c62937378e8cf5bc5b2f16332f1b9e2c1b2c1622bd7269f9",
+          "67-2.png": "dba0c6b7f0b24723b1078753472c636b851db3e93981e4f7c817ca0c949fe6ff",
+          "67-4.png": "c70eb46154276897082644eb02e5d00ce0c6599dc7c0ed17413a72c976b9c9c7",
+          "67-8.png": "a1d8b1e3c9abde226563be56bd305d38beee723d7e588371fd8f53008523d304",
+          "68-2.png": "83be818fb56048e838ceeff5d5f53c182c6b73d9089dcedef08f6c76ed412dbd",
+          "68-4.png": "958e0e45dacb0661c052e8fcf90ad1de9e75e7ac01bc9db988d7a751a08ac46b",
+          "68-8.png": "5ec7a430ef2a3e228884eaaf87c9dba95627f472c3a00b846e45ebbe99971de8",
+          "69-2.png": "aadb9fed1575c5d1ba0aaefcc9050f0ef5c2221fdbc7380c6490d143878d9141",
+          "69-4.png": "8e16a24c207b1cf24baa62bd151fd897edba38fb4acac0486bca7677bec79216",
+          "69-8.png": "2662dfa39e0805325cc90e051cdf804eb35b26cb243e83695a4852883c89ff72",
+          "7-2.png": "42952d3e3ae8c8225c6082c350d16212b8de1264eca319d82af13c0805a84a29",
+          "7-4.png": "e586b7d5291ae1ddb0903330281f498e5deb3f2ff6210d18d980a2d0c408e0d0",
+          "7-8.png": "f554f33872f016b0fa789d0cc5ae9fa3ddb1547e2f52c97bc742b027824ef797",
+          "70-2.png": "535df79ea432b547768127823e615144e6bdebc0c54aa1c442f82b93c36bd1dd",
+          "70-4.png": "c351ed9412802cee78aa9d6195590a4aff750bdacd607f43c34218c1e96beeea",
+          "70-8.png": "14e51e20c8045e1c59c3577a58d55d0b92d88dd1e69fb444b1f39c6c610b49f7",
+          "71-2.png": "cba372b4a5bf0cc9fd6aa46e8994dd39cb7567fbf35577f47a6f6bf5655fe68d",
+          "71-4.png": "506085a4c2cc57b9750265047b0332b0cd3fc8ea9e3fa46756ed30cdbd976646",
+          "71-8.png": "9f2774779a47f5c349ddbc5457342ee523dcf844019b05b833a12b38e5fd05e5",
+          "72-2.png": "8f45748e7c9a21aad884d0a2e2784459b33929f640fb448adc6916fbd1cf578c",
+          "72-4.png": "744e4b2a258d4eaf51ae10ec3344fc5d9a536762a644caef7a66ee5b5fdfe45e",
+          "72-8.png": "aa01aa2503c4b45f80e273c4222ec7c8cc4349ae05688b43edb24ee92ab12759",
+          "73-2.png": "93268fe5e6010152e39f029a535e3f24da68320e24828c9f465f049d6015e8c1",
+          "73-4.png": "dc7f7c209f546e9f9b09c32332cefbae3b11dfc7d7ed048d952301678e4342a9",
+          "73-8.png": "29485477dfeeede403826dd22ab609bfa45e7c621f45db4d1098e76e2b323962",
+          "74-2.png": "5cf0d31f524970e49bc16df43111bbf3cf34cb9589447d001d21790555e736dd",
+          "74-4.png": "d62505a0219511f444551b1e271d174fb27c0c8107f4fa3f9826b255029f7714",
+          "74-8.png": "3b962cf1dba0694408f261f520c00bc90a876493e8fb0c0fea28041039354060",
+          "75-2.png": "3c8fca45416abf7b8643da3c1b79f48704ef4d9c0d3ed8c7b1594c63fa37f073",
+          "75-4.png": "0c99a74345c4422607dd21fdc3bf14049406204a0731a83b833fe3f09a901799",
+          "75-8.png": "6f0515aa90f8887ddb973c9477ecc7cf7549535036d47825e496c5e0c4dc2016",
+          "76-2.png": "64519626632b529ffe71776ebc8532ee0cec4e18c4b1f047ad1a6e8feeb1d821",
+          "76-4.png": "4882012df8ceb1270e167022d6dc0b58d885f88d7658dba32901d8a608e5f3e1",
+          "76-8.png": "4b637fe1ff5e0a8ab375778acc94e93a8edcfa75eb0230b58c9b12a0bff9d5eb",
+          "77-2.png": "ee4fba18f320f8e3916ad0ba9b8635cc4b73444e9840bff77ef0369409eb4eb3",
+          "77-4.png": "6bf12dc43310667339ec737a033da3b9791f2b1a825d1fa618910a652dee730b",
+          "77-8.png": "46d586b26576c7d975ddb712d9cabab582682f01a5f9406baca3cf919ded1638",
+          "78-2.png": "4f053ad6707ba1a5d50627c540d198b5084d61de3c0dc788a2cf0f85746e2fc8",
+          "78-4.png": "ab06fe1fdc97a5deb68d44e34eadc14a60d658c3a0203e96cd3f1452b4a6468b",
+          "78-8.png": "bca651f1483ee3a1a89fc08e4411df323891d8dd0c63bcf28b079ac8456ca479",
+          "79-2.png": "ad836460875d421d3d87fe394a493e98017ae9b356e3ed4f0c909b6c033c277b",
+          "79-4.png": "487858f813b9313bea3b1184fc78f6603a1378a5b696a8fa02f3703c30cf4dcb",
+          "79-8.png": "97e608559ac262530e7c1a12f30546c56f65adb6debca570085a00026bbd591c",
+          "8-2.png": "4762fc07d00a61a3906752d1e978692135aec93ac078211f193cc442781ca3bf",
+          "8-4.png": "04ffade6f53535df09b556168f100c1bab9ed46964aac7bab4b47d99b120e5ea",
+          "8-8.png": "d07af1437351a80f5d4ad85b20ce6208d8f346aad2bf028d149054ef3968e7d4",
+          "80-2.png": "883c461196b11b58cb27779cfd023abda91892b2223454ac5db744648a6bd4e4",
+          "80-4.png": "aad7845f9c88967c97adb366f58f041be0385ec69d88ca62196ff49b51560934",
+          "80-8.png": "52e6deaed091b8d09b5467bd05f78750f68aaba34b6bb153fe64eab87d55c5ea",
+          "81-2.png": "aefa2b5110b9d378baf4988a869beacd5daa6738a069560eb64101e306452046",
+          "81-4.png": "e7744655c144424e635117a5f3f3bff80ba4d44487674dc13365a772a1e760e2",
+          "81-8.png": "9ca596fe38f0d391ed9917024564fc934edb5784a8730d5e1da769270ef27555",
+          "82-2.png": "acd67d4badc500d3fed121a297e4e34fea7ec41ddf18925c2e5f9fb6761568a2",
+          "82-4.png": "dff27a0e37320795b53b44585eedde352ca62aa3fafb5fc9a9161abea25c440e",
+          "82-8.png": "a0c154bd662fff926bb2498212770122a329e158a48aa04afaa574244f4c7e1a",
+          "83-2.png": "7ce7cdd1241d59860c80b2d765835a43052781da8e7cb10e9621df286fc2d60d",
+          "83-4.png": "d58c7fa253c93df6885767b2b6989de32099362b595b396988068c2a0d8adb8b",
+          "83-8.png": "a831544daaac0c7b66c1a5557678580c28b02fdb2053452b0a8a158419013fcd",
+          "84-2.png": "6857841e265fad9ae402ff388cac56321b1ac25789996d959a00aac6c14e94aa",
+          "84-4.png": "a397c017d19c453a39187c5bfee4c4844a0f724c0a258a1c63b3184d4ab63e4a",
+          "84-8.png": "f900990c0888d80abcc1f3fa2571573d48342db966a19a1559e33045218017a3",
+          "85-2.png": "2dd59202dade7a6a06e6e699553c8eb4ece929a6ce3458ba5b89e442526bcc54",
+          "85-4.png": "05f14ed33a1662cd0de90ab34da250c1aecaf5a08c4cc923d62f6f1671130c10",
+          "85-8.png": "ba55cd3804c9fba1de4b243eadb3ca0f3581c8aaeef2849d612b62db1269e0d1",
+          "86-2.png": "4bcbe060f4c13ab4dac297723fca2eb0eea4d4334221811549636a01f7213369",
+          "86-4.png": "6d8c46bb9b3e442ffe37ea1ff28353234e88cf4a692bab3958ca740fac11e78e",
+          "86-8.png": "10c60ac8769af96188882452e8f8154878fe887347817beab6a6c7f8ead6ba2b",
+          "87-2.png": "64a8178ecb837e08eff91ec1ca4d62a9932cda7291852787b4f66939a8194a48",
+          "87-4.png": "d42d3315f32f8d1359762916fb9c7c88b65e8c6be5d346a33cf3226ea1a725ff",
+          "87-8.png": "98eb01782f12831a44993ea8eb93fc5284147e8cf89417de1eb5c3cc6bacbd67",
+          "88-2.png": "2efa8c8c4599bca23f4073ad818988b24fd7423e94e8676b64f1de7a2919ae56",
+          "88-4.png": "6611a6b9f52cefe0eddd59392e288e5d3db5d9e4175f8abdea05d4818c3938d8",
+          "88-8.png": "2d44685bcc47f72327a556f6a6f8c44c3651451dd1e0173f6a23328d87b580ad",
+          "89-2.png": "b6cf79741673be6814f16eb9892d2759637638fda4a59640fe802b591db4bab4",
+          "89-4.png": "33307513108ab323b80c0d08688599e998ced9201524daa836829db15fb83a83",
+          "89-8.png": "a2a1327cdf6ce17d30132f3e3687167425aba90dd42c1a5385c9f27bf9e49dbf",
+          "9-2.png": "740b428e3526a2059b5785f4a3dcdfe02c3aa504fe7aadae1e0c6470493534c9",
+          "9-4.png": "e67397ae488f2836af8b75febe73c7c4cf57f6c2b1e06c20c76307a7b56e86af",
+          "9-8.png": "88a70554e164cd4bd4f4d587df85ead5e94fb70c460ffd4295fad125cef72d22",
+          "90-2.png": "69e8db0c777ae3803721c44c4b573e578307847c49ba3f95ae1c090d51434b15",
+          "90-4.png": "63a26f1235184273b14cf35adb62cbeaa6f3860dac2f27be1384ca1d0ecf3080",
+          "90-8.png": "f2b988516280b247eb82f9db0952760cd731ffa813eb991fa3bee17cb61c3009",
+          "91-2.png": "3e75bff866fe6edd6978817b1b63a21536c4686c1c402950d93d37f584dd507a",
+          "91-4.png": "abebe3292fe286dc3d0c43f812a3bdcdb3bc9fad485298527ee17036c5fef2fa",
+          "91-8.png": "0b7a1d21bcc8796be419b89b40a4257e46e25cb64f3ff2fb907fb061cba7c048",
+          "92-2.png": "38a3d826eedf0bef38ffbc952b89f6089e38bc1e5409948c60c87a9cd69b642b",
+          "92-4.png": "4764244374280459e09c7ae4711945b88c3e8edac4f0da5ee30ac65133dddd2d",
+          "92-8.png": "9362c24f4d6ca67cc4b58b7eca72fbdb1be1ae8aaa5044eb6514f481208b1d22",
+          "93-2.png": "c6e7ee2e9fbfbce8d948b85cc6f85acded9c86c125f139892980217ac78ba703",
+          "93-4.png": "d4cbc2ebf02335e33a745e8afe8282e6553c78cdb1f277e130ca19ebabd2bafd",
+          "93-8.png": "2939f03eed49b55592a68e97ec248628e7cc90eba182bb83e977d52e1975ff1d",
+          "94-2.png": "90e2de4e4d0ba9b958fb86fce63d4e0aa109c4cbe98ab08af4d506ea4f2cbe94",
+          "94-4.png": "c8e55ff98fa82919ec00601e6399aca51ae73b5051c79bbb1892d99f5f071761",
+          "94-8.png": "175b087daf8e749864b8893b704d41a36e75068c79299dcbb5b3a7e642949f41",
+          "95-2.png": "4fb96ed3b9df901a6b86084d0c666c7f40fdfe8b6224e419448aae6a304bf525",
+          "95-4.png": "b5edf7897daf4c3c338a36010a23dfaffc0062c57cbf6305518fe059aa528d19",
+          "95-8.png": "7ea85fc1a8d0d2cfb787ea4c07eeb1c23a03e638402bf63786a600d372405322",
+          "96-2.png": "210f7747c597dd923def473a7a06010dbb7556fffd107ef6c9f819397cd88be9",
+          "96-4.png": "dce9dd19238c8352755917181f2ea58b2d9346de676aa6bb3b4c4a28f8e9f702",
+          "96-8.png": "78ba737bc8524c714d40c877a283c6c53bb78d351a5f078a1f1db866439f3ac3",
+          "97-2.png": "f7223bd4fa67b75bcd17504aa6f03d242fa0620067488d2aa397da3fba7ea80d",
+          "97-4.png": "d748697c0eeeb70ae1d879194a77593a9d4eaf3001abb2da1a2b63d782ed7fe3",
+          "97-8.png": "49386f94bdde758fd7bef1e40562804fba2be8cb9fefc052ca0b1d7267f61556",
+          "98-2.png": "85b9ed7ac77f98814b1adc6b95b8a60b17f7ef569feb287ff4135095eac68eaf",
+          "98-4.png": "c13419030cd439465173fae75e975f5456d5ef67f385c26614bda4dcda7ec3be",
+          "98-8.png": "baa53d03f5177498a53858ef3bd1f8871f29ec612864b1dc54e61d8cb222df38",
+          "99-2.png": "5754b209227e5bbfa3acebe8896611fac5274e2cde93e410277d632f5613f623",
+          "99-4.png": "62163e784d0f6452333db054b5b9ea71703062f6b03f8bd59ff5fdcbccfed1f7",
+          "99-8.png": "328225481f072586aba6ecb2a6f5676cd9a3543c80f848ac03b4a7ad5105c7c6"
+        },
+        "arms": {
+          "rust": {
+            "matches": 630,
+            "stderr": "decode_ms=1.491 resize_ms=0.724 encode_ms=10.018"
+          },
+          "rust-32": {
+            "matches": 630,
+            "stderr": "decode_ms=1.355 resize_ms=0.822 encode_ms=11.058"
+          },
+          "rust-256": {
+            "matches": 630,
+            "stderr": "decode_ms=1.333 resize_ms=0.734 encode_ms=9.640"
+          },
+          "squid": {
+            "matches": 630,
+            "stderr": "decode_ms=1.351 resize_ms=5.540 encode_ms=9.643"
+          },
+          "squid-old": {
+            "matches": 630,
+            "stderr": "decode_ms=1.521 resize_ms=10.431 encode_ms=10.470"
+          }
+        }
+      },
+      "partial_batch": {
+        "input_count": 1,
+        "output_count": 3,
+        "input_sha256": {
+          "partial-batch.png": "da7ccd082d84345c5d65d2e3b5cee6bb5dab1b608819fb919f9cf5a16464410b"
+        },
+        "output_sha256": {
+          "0-2.png": "cb7f463365362490f7a98631be873cad49f235a923a8bb80b771789890ec2083",
+          "0-4.png": "65114d111537e074c71c5eaca312d3b6d3369a0a439612e8c26c357b047127ac",
+          "0-8.png": "8ec81da5c8bb7992a3b093f4823595b6864adbbb0e037b430221ac47b090e7eb"
+        },
+        "arms": {
+          "rust": {
+            "matches": 3,
+            "stderr": "decode_ms=0.096 resize_ms=0.039 encode_ms=0.062"
+          },
+          "rust-32": {
+            "matches": 3,
+            "stderr": "decode_ms=0.068 resize_ms=0.031 encode_ms=0.056"
+          },
+          "rust-256": {
+            "matches": 3,
+            "stderr": "decode_ms=0.066 resize_ms=0.028 encode_ms=0.056"
+          },
+          "squid": {
+            "matches": 3,
+            "stderr": "decode_ms=0.062 resize_ms=0.066 encode_ms=0.060"
+          },
+          "squid-old": {
+            "matches": 3,
+            "stderr": "decode_ms=0.063 resize_ms=0.130 encode_ms=0.068"
+          }
+        }
+      },
+      "fused_batch": {
+        "input_count": 1,
+        "output_count": 3,
+        "input_sha256": {
+          "fused-batch.png": "e4f870efae6f6465c25f69d95e4e0eab1b09498aa469210ad9f1d473e03cadfe"
+        },
+        "output_sha256": {
+          "0-2.png": "befd3cbc09a1eaa787514006771cdd85191849aae1bc74ef6b21e8e060d3a0dd",
+          "0-4.png": "c43f4691801b6a94fc03ebc47133303b89c6b65f53a26744b88c480c7769752c",
+          "0-8.png": "3e7930ec8edd7a3ce221049dacc4ca00642078054813dfadf6c0fdcfc3c8fedd"
+        },
+        "arms": {
+          "rust": {
+            "matches": 3,
+            "stderr": "decode_ms=0.205 resize_ms=0.044 encode_ms=0.121"
+          },
+          "rust-32": {
+            "matches": 3,
+            "stderr": "decode_ms=0.180 resize_ms=0.066 encode_ms=0.111"
+          },
+          "rust-256": {
+            "matches": 3,
+            "stderr": "decode_ms=0.176 resize_ms=0.062 encode_ms=0.112"
+          },
+          "squid": {
+            "matches": 3,
+            "stderr": "decode_ms=0.176 resize_ms=0.079 encode_ms=0.114"
+          },
+          "squid-old": {
+            "matches": 3,
+            "stderr": "decode_ms=0.180 resize_ms=0.138 encode_ms=0.154"
+          }
+        },
+        "independent_reference": "before-old"
+      },
+      "hostile_io": {
+        "truncated-idat": {
+          "input_sha256": "612879925c79f06a4c949440a72a00dbe6c6e85fa882287bb04649de4fb8249b",
+          "arms": {
+            "rust": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-32": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-256": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid-old": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            }
+          },
+          "output_redirect": null
+        },
+        "truncated-trailer-1": {
+          "input_sha256": "c77cc13fae779e6dfe789331ed1b745b6ba9fcd832a0a7a679570319f745be5b",
+          "arms": {
+            "rust": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-32": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-256": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid-old": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            }
+          },
+          "output_redirect": null
+        },
+        "truncated-trailer-4": {
+          "input_sha256": "13507053df07610f6faf9a887087d31970262b2e3c90c4366deacf3c452b24d1",
+          "arms": {
+            "rust": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-32": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-256": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid-old": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            }
+          },
+          "output_redirect": null
+        },
+        "historical-truncated": {
+          "input_sha256": "d9a5ace033290b8bc6e65345d981f76d4c8ccee4b6dc5fb94d9dc8a9396e946b",
+          "arms": {
+            "rust": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-32": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "rust-256": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            },
+            "squid-old": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: unexpected end of file"
+            }
+          },
+          "output_redirect": null
+        },
+        "dev-full": {
+          "input_sha256": "ff60e201323de7847a777e806276379f6d894a71559635ff3983d7b4454bb7b3",
+          "arms": {
+            "rust": {
+              "exit_code": 1,
+              "output_pngs": [
+                "0-2.png",
+                "0-4.png"
+              ],
+              "stderr": "Error: No space left on device (os error 28)"
+            },
+            "rust-32": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: No space left on device (os error 28)"
+            },
+            "rust-256": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: No space left on device (os error 28)"
+            },
+            "squid": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: No space left on device (os error 28)"
+            },
+            "squid-old": {
+              "exit_code": 1,
+              "output_pngs": [],
+              "stderr": "Error: No space left on device (os error 28)"
+            }
+          },
+          "output_redirect": "0-8.png -> /dev/full"
+        }
+      }
+    },
+    "edge_report": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/verification-results.json",
+      "bytes": 92367,
+      "sha256": "28673a40f6094c43c5fa5c74609ac7eba562b106d187bb83651539d9ab7fe544"
+    }
+  },
+  "reproduction": {
+    "commands": [
+      "From /home/mewhhaha/src/squid-lang with the four candidate files present:",
+      "Q=/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final",
+      "P=/var/tmp/squid-pack-final.Y7t5wS",
+      "R=/var/tmp/squid-replay-memory-policy.keZNg0/final",
+      "W=/var/tmp/squid-literal-copt.gJoRla/wtime-packed",
+      "mkdir -p \"$Q\"/{repo,tmp,logs,suite/inputs,modules,no-network}",
+      "git rev-parse HEAD >\"$Q/head.txt\"",
+      "git archive \"$(cat \"$Q/head.txt\")\" benchmarks/case-studies benchmarks/goose-suite/measure_proc.c std | tar -xf - -C \"$Q/repo\"",
+      "for f in thumbnail.sq src/main.rs src/thumbnails.rs run.py; do cp \"benchmarks/case-studies/$f\" \"$Q/repo/benchmarks/case-studies/$f\"; done",
+      "cd \"$Q/repo\"",
+      "find benchmarks/case-studies benchmarks/goose-suite std -type f -print0 | sort -z | xargs -0 sha256sum >\"$Q/source.sha256\"",
+      "for f in \"$R\"/inputs/nasa*.png \"$R\"/inputs/nyc311.csv; do ln -s \"$f\" \"$Q/suite/inputs/\"; done",
+      "ln -s \"$P/inputs/pen.pack\" \"$Q/suite/inputs/pen.pack\"",
+      "printf '#!/bin/sh\\necho \"Unexpected curl call during offline qualification\" >&2\\nexit 99\\n' >\"$Q/no-network/curl\"",
+      "chmod +x \"$Q/no-network/curl\"",
+      "sha256sum /home/mewhhaha/src/squid-lang/compiler-goose/build/squidc-goose >\"$Q/compiler.sha256\"",
+      "export TMPDIR=\"$Q/tmp\" CARGO_NET_OFFLINE=true PATH=\"$Q/no-network:$PATH\" SQUID_PACK_GUEST_ARCHIVE=\"$R/modules/libpack_guest.a\" CARGO_TARGET_DIR=\"$Q/suite/cargo\"",
+      "rustfmt +1.99.0 --edition 2024 --check benchmarks/case-studies/src/{main,thumbnails}.rs >\"$Q/logs/rustfmt.log\" 2>&1",
+      "cargo +1.99.0 clippy --release --locked --offline --manifest-path benchmarks/case-studies/Cargo.toml -- -D warnings -A clippy::chunks_exact_to_as_chunks >\"$Q/logs/clippy.log\" 2>&1",
+      "python3 -B benchmarks/case-studies/run.py --std-root \"$Q/repo/std\" --toolchain \"$P/toolchain\" --compiler /home/mewhhaha/src/squid-lang/compiler-goose/build/squidc-goose --replay-aot \"$W\" --replay-base-pages --thumbnail-aot \"$W\" --qsv \"$P/tools/qsv/qsv\" --gix \"$P/tools/gitoxide/gix\" --pack \"$Q/suite/inputs/pen.pack\" --work \"$Q/suite\" --runs 3 --cpu 7 --output \"$Q/suite-results.json\" >\"$Q/logs/suite.log\" 2>&1",
+      "\"$P/toolchain/bin/wtime-aot\" --backend x64 --guard-pages --blot-cdylib \"$Q/suite/modules/thumbnail.wasm\" -o \"$Q/modules/thumbnail-old.so\"",
+      "wasm2wat --generate-names \"$Q/suite/modules/thumbnail.wasm\" >\"$Q/modules/thumbnail.wat\"",
+      "readelf -WS \"$Q/suite/cargo/release/squid-case-studies\" >\"$Q/modules/runner.elf\"",
+      "sha256sum -c \"$Q/compiler.sha256\"",
+      "",
+      "cd \"$Q\"",
+      "cp -a ../qual/edges \"$Q/edges\"",
+      "python3 -B verify-final.py >logs/verification.log",
+      "python3 -B wat-check.py thumbnail >logs/wat-check.log",
+      "python3 -B loop-summary.py",
+      "python3 -B bench_final.py thumbnail-scored >logs/thumbnail-scored.log",
+      "python3 -B verify-overlay.py >logs/overlay.log",
+      "(cd repo && sha256sum -c ../source.sha256 >../logs/source-verification.log)",
+      "",
+      "# Optional strict control. Expected exit 101 for the existing pack/stream.rs lint.",
+      "cd \"$Q/repo\"",
+      "cargo +1.99.0 clippy --release --locked --offline --manifest-path benchmarks/case-studies/Cargo.toml -- -D warnings >\"$Q/logs/clippy-strict-control.log\" 2>&1",
+      "",
+      "cd \"$Q\"",
+      "mkdir -p tools",
+      "cp --reflink=auto /home/mewhhaha/src/squid-lang/compiler-goose/build/squidc-goose tools/squidc-goose",
+      "python3 -B bench_final.py thumbnail-cpu5-confirmation 5 >logs/thumbnail-cpu5-confirmation.log",
+      "python3 -B make-report.py"
+    ],
+    "scripts": {
+      "bench_final.py": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/bench_final.py",
+        "bytes": 5156,
+        "sha256": "0ab2dc885c127a794f5588e685d5b3efcb45efb2e751e90ea26c75eb00356e7e"
+      },
+      "verify-final.py": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/verify-final.py",
+        "bytes": 5450,
+        "sha256": "145a102320957f7661952ccd4eada3e677e154b0c21a15b36452a6170aa42f31"
+      },
+      "verify-overlay.py": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/verify-overlay.py",
+        "bytes": 1700,
+        "sha256": "ef23b73b6a8b8dfc9440e7f21b281d98836868bc36761ca879471b2c1789466b"
+      },
+      "wat-check.py": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/wat-check.py",
+        "bytes": 1898,
+        "sha256": "473068cb659a1cbf1b04d103d95bc41302d397fc09d7df35c61426a7adbe1e57"
+      },
+      "loop-summary.py": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/loop-summary.py",
+        "bytes": 1531,
+        "sha256": "e9816a7d8e03db63bb59ca27a8341381ec03077be56ba8a782e9cf8fb18f0a16"
+      },
+      "make-report.py": {
+        "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/make-report.py",
+        "bytes": 8982,
+        "sha256": "3de32a6659b00951f04a504077e77bfd679eb0a2400583a47f9b8063d06e6942"
+      }
+    }
+  },
+  "measurements": {
+    "full_tsv": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/thumbnail-fused-simd-results.tsv",
+      "bytes": 7490,
+      "sha256": "3a657a6ec664c1564816ee08aa3b4d4dc211274f79d406d126a34a0f62b463bb"
+    },
+    "initial_raw_sweep": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/thumbnail-scored.json",
+      "bytes": 62553,
+      "sha256": "2a9256a84cf4f350f4191360f19dc2fcb78fd56e257c3bf4922d276a8c9a306d"
+    },
+    "cpu5_confirmation": {
+      "path": "/var/tmp/squid-thumbnail-matched.2C7f7G/qual-final/thumbnail-cpu5-confirmation.json",
+      "bytes": 32538,
+      "sha256": "2529242cea43b5aa4717f9fc8adc285a4a8f9f6a003633f6ababa3a4e593254d"
+    }
+  }
+}
