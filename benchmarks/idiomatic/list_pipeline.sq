@@ -1,7 +1,6 @@
-import * as array from "std/array"
 import * as iter from "std/iter"
 io run (seed: U32): U32 =>
-  let values = array.generate 4096 (func index => return (seed + index) % 1024)
+  let values = spark #[(seed + index) & 0x3ff | index <- 0 .. 4096]
   return iter.from_array values
     |> iter.map (func value => return value * 3)
     |> iter.filter (func value => return value % 2 == 0)
