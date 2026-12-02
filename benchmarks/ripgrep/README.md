@@ -904,6 +904,52 @@ propagating the verified span through calls. The latter would need an
 exact fallback for short bindings and any load outside the span.
 [Paired results, training source, and range-check prototype](simd-window-profile-results.json)
 
+### Dense-log phase comparison
+
+Hardware samples attributed **34–36%** of Squid's user cycles to
+newline detection and about **22%** to checking the predicted literal
+position. The sampled Squid module had the same executable bytes as
+the preceding PGO build. Matched Rust with the same 2 MiB windows and
+page retirement spent **29–30%** of its sampled cycles in AVX2 byte
+search. The Rust build used line tables for attribution and had
+**0.5–2.7%** higher paired dense CPU than the scored Rust binary.
+
+The Squid loop reads 16 bytes, checks the view and host mapping, then
+extracts a bitmask. Testing for zero before extracting the mask moved
+profiled dense CPU by **−0.8% to +1.4%**. Resolving the newline
+immediately after each hit and carrying only an unfinished line
+between calls also produced mixed results. The 64-byte loop variants
+raised profiled dense CPU **21–24%** in the first screen.
+
+Wtime's existing load grouping applies outside outlined functions.
+Applying it to the paired-load expression inside an outlined
+function let Clang emit a single AVX2 compare and bitmask. The
+profiled full scan used **5.6–7.7% more dense CPU** than the
+16-byte control. The explicit mask fusion more than doubled dense CPU.
+Keeping the entire guest function together raised dense CPU by
+**0.9–1.6%** with PGO. All three builds matched the six scored outputs,
+13 edge cases, and 133 independent boundary fixtures.
+
+The exact dense-log trace had **898,578** newline searches across
+**898,548** matched lines. In a separate C replay of those searches,
+one span check saved **0.35–0.60 ns per search** at 16-byte width.
+An inline AVX2 implementation saved **0.56–0.86 ns** against the
+per-load checks. A libc `memchr` call was slower. These timings put
+the projected full-run saving at about **0.3–0.5 ms** for one span
+check and **0.5–0.8 ms** for the inline AVX2 search, including its
+span check. They measure the leaf with the recorded offsets in
+order. The full scanner also pays for obtaining each offset and
+passing the range facts into the search.
+
+The incremental experiment is to carry one read-only range proof
+through the existing 16-byte loop. An architecture with a portable
+bounded byte-search operation could lower to the native width and
+retain the original checked path for partial bindings. That needs
+compiler and backend support because portable Wasm exposes 128-bit
+vectors and no byte-search instruction. The measured leaf saving
+sets the scale for that work.
+[Phase samples, paired trials, and reproducers](dense-log-phase-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
