@@ -217,10 +217,14 @@ is tag `4` followed by its value parameter tag and value result tag. Numeric arr
 array tags `19 = Array U8`, `20 = Array I32`, `21 = Array U64`, `22 = Array I64`,
 `23 = Array F64`. Scoped zero-copy read-only host view tags are `24 = View U8`,
 `25 = View U32`, `26 = View I32`, `27 = View U64`, `28 = View I64`,
-`29 = View F32`, `30 = View F64`, and `31 = HostPair` (followed by a scalar meta
-tag and a view tag `24..30`). Modules using host views define linear memory 1
-exported as `squid:host_ro` (read-only from guest code, mapped directly by the
-host for the duration of a single invocation). Modules using `par_spark` or
+`29 = View F32`, `30 = View F64`, and `31 = HostPair` (followed by a meta tag
+and a view tag `24..30`). The meta type can be a scalar other than `U64`,
+`I64`, or `F64`, or one of the numeric array types. A host pair encodes one
+`i64` argument. Its low 32 bits hold the scalar bits or the numeric array
+packet offset in memory 0.
+Its high 32 bits hold the view's element count. Modules using host views
+export linear memory 1 as `squid:host_ro`. The guest can read it, and the host
+maps it directly for one invocation. Modules using `par_spark` or
 `par_reduce` import `"squid:par"."dispatch": (i32) -> i32` and export
 `"squid:par_run": (i32) -> i32` so native AOT hosts execute outlined pure chunk
 workers across an OS thread pool (`SQUID_THREADS`) while single-threaded hosts

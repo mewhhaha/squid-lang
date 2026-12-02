@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and native SIMD Rust on the thumbnail batch. These comparisons cover CPU time, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Pack follow-up](#pack-command-loans-and-plan-allocation)
+The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and native SIMD Rust on the thumbnail batch. These comparisons cover CPU time, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Pack follow-up](#decoding-deltas-into-an-owned-guest-buffer)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -1621,6 +1621,48 @@ access, bounds, and cleanup when the call traps. The earlier calibrated
 profile estimated the two-pass cost at **1.1–1.4 ms** on the larger pack,
 against roughly **2 ms** of total CPU difference in the new comparison.
 [Current ABI reproducers](pack-command-view-results.json) ·
+[Phase profile](pack-operand-packet-results.json)
+
+### Decoding deltas into an owned guest buffer
+
+A `HostPair` entry can take `own (#[U8], &[U8])`. The prototype used a
+guest transport packet as the cache ring and lent the inflated delta commands
+for one call. When the base preceded the destination, the decoder could
+truncate the logical array and append the result. `Array.extend_view`
+emitted Wasm `memory.copy 0 1` for the borrowed literal bytes. When the base
+followed the destination after a ring wrap, the decoder used indexed writes
+to preserve the source bytes. The ring occupied a separate guest instance
+because array replies used by the other paths can overwrite transport packets.
+
+| Prototype | Paired CPU change versus maintained Squid |
+| --- | ---: |
+| Borrow commands and overwrite the ring byte by byte | +29.4% to +55.9% |
+| Borrow commands and overwrite with SIMD | +4.2% to +5.8% |
+| Append in bulk, with SIMD for wraparound | +0.8% to +1.1% |
+| Keep the plan and lend a header for a scalar reply | −0.37% to −0.05% |
+| Keep the plan and pass the leading header bytes in a `U64` | −0.78% to +0.15% |
+
+The ring comparisons used 11 paired rounds per pack on each of two physical
+cores. The header comparison used 13. Combining bulk append with a packed
+header used **1.5–2.2% more CPU** and **1.4–3.8% more peak RSS** than matched
+Rust. The maintained path used **1.5–2.2% more CPU** and **2.7–4.0% more peak
+RSS** than matched Rust in that comparison. All timed indexes matched Git
+byte for byte. The verification covered 19 suite boundary witnesses, five
+delta edge cases, and repeated calls that preserved every packet byte
+outside the output range. The header checks covered 247 accepted encodings,
+including seven that needed the packet fallback, plus 38 oversized and
+1,425 truncated encodings. [Paired samples, source patches, and reproducers](pack-owned-loan-results.json)
+
+The smallest change is the scoped header read. Its measured saving was
+under **0.4%**, and it requires a newer AOT backend than the packaged one.
+The maintained decoder keeps the copy plan. A general bulk overwrite
+operation for an owned array could make both ring directions use the same
+source code and remove the per-lane checks. It would still leave the ring
+in guest transport memory. Writing directly to the existing native cache
+would require an exclusive host view with bounds, aliasing, and trap-cleanup
+rules. The earlier **1.1–1.4 ms** estimate for eliminating the plan pass on
+the larger pack is an estimate of that phase's cost. The full indexer still
+needs to measure what a writable view would save. [Guest ABI](../../docs/host/guest-abi.md) ·
 [Phase profile](pack-operand-packet-results.json)
 
 ## Reproduce
