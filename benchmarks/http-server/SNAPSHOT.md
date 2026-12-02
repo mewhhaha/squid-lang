@@ -18,6 +18,65 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### The same HTTP plans with two client stacks
+
+The original Go `net/http` driver put Squid's mixed p99 at
+**713–779 µs**, **19–26% higher** than uncached SWS. A diagnostic
+client used the same request plan, connection limit, concurrency,
+and timing endpoints, with one request in flight per worker. It sent
+prebuilt HTTP/1.1 requests on reusable TCP connections and read the
+complete response before sending the next request.
+
+| Server | Original mixed p99 | Mixed p99 with the bounded client |
+| --- | ---: | ---: |
+| Squid, profiled file-region host | 713–779 µs | 228–231 µs |
+| Matched Rust trie, same host | 691–766 µs | 225–232 µs |
+| Uncached SWS | 593–654 µs | 457–503 µs |
+| Cached SWS | 702–761 µs | 232–238 µs |
+
+These are median latencies from two nine-round runs with different
+core placements. In the paired diagnostic comparison, Squid's mixed
+p99 was **47–54% lower** than uncached SWS and **3.8–4.5% lower** than
+cached SWS. Its p99 still trailed the matched Rust trie by **4–12%**
+in the paired samples. With the original driver, mixed Squid CPU per
+request was between **0.05% and 3.6% higher** than the matched trie.
+Both driver stacks measured throughput, response latency, server CPU,
+and server peak RSS. The original scoreboard uses the original
+driver. [Paired runs and exact build identities](load-client-comparison-results.json)
+
+The allocation diagnostics compared three changes using the same
+servers. Preparing Go requests ahead of time reduced mixed allocations
+from **274 MB to 233 MB**, with mixed Squid p99 rising in that screen.
+Writing the request directly to a reusable connection while keeping Go's
+standard response decoder took about **54 MB**. The bounded decoder
+took about **1.6 MB** and recorded **one** collection in the concurrent
+runs. Returning idle TCP connections to a pool produced a small change
+compared with replacing the transport. Every alternate scored trial
+verified status and body length, and the separate byte audit reproduced
+every body hash in the original plans. The preflight also checked the
+283 original responses and 54 range and conditional responses.
+[Client variants, allocation counters, and framing checks](load-client-comparison-results.json)
+
+A size-optimized borrowed guest reduced Wasm from **15,550 to
+10,384 bytes** and saved roughly **6–8 ns** per mixed lookup. The
+same-host comparison with the original driver changed mixed CPU by
+**0.33% lower to 0.22% higher**. The lookup build remains an
+experiment. [Lookup samples and alias witnesses](load-client-comparison-results.json)
+
+With the original driver, polling for I/O every eight Tokio tasks
+changed mixed p99 by **2.8% lower to 1.7% higher** and added
+**0.5–1.7% CPU**. Checking the global queue after every task reduced
+p99 by **0.2–0.7%** and throughput by **0.4–1.2%**. The server
+keeps its existing scheduler settings.
+[Scheduler trials and response checks](load-client-comparison-results.json)
+
+The separate decoder and pooled transport give a low-effort way to
+check rankings that depend on the load client. A larger latency study
+would collect the same request and first-byte timings with the client
+on a separate machine. The loopback comparisons measure the effect of
+the client stack on this workstation. The original-driver p99 gap
+remains open.
+
 ### Client garbage collection and snapshot lookup
 
 Changing the load client's garbage collection policy had a large
