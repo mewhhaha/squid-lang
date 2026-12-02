@@ -1,6 +1,6 @@
 --- a/src/handler.rs
 +++ b/src/handler.rs
-@@ -207,6 +207,103 @@
+@@ -207,6 +207,125 @@
  }
 
  impl RequestHandler {
@@ -41,19 +41,41 @@
 +        if !matches!(*req.method(), Method::GET | Method::HEAD) {
 +            return None;
 +        }
-+        let asset = crate::fs::snapshot::find_asset(&self.opts.root_dir, req.uri().path())
-+            .ok()
-+            .flatten()?;
++        let asset = match crate::fs::snapshot::find_asset(&self.opts.root_dir, req.uri().path())
++            .ok()?
++        {
++            Some(asset) => asset,
++            None => {
++                if !crate::fs::snapshot::is_known_missing(&self.opts.root_dir, req.uri().path()) {
++                    return None;
++                }
++                log_addr::pre_process(&self.opts, req, remote_addr);
++                return Some(self.snapshot_error(req, StatusCode::NOT_FOUND));
++            }
++        };
 +        let file = asset.file().ok()?;
 +
 +        log_addr::pre_process(&self.opts, req, remote_addr);
 +        let response = match asset.respond(file, req) {
 +            Ok(response) => self.finish_response(req, response, Some(&asset.path), false),
-+            Err(status) => error_page::error_response(
-+                req.uri(), req.method(), &status, &self.opts.page404, &self.opts.page50x,
-+            ).and_then(|response| self.finish_response(req, response, None, false)),
++            Err(status) => self.snapshot_error(req, status),
 +        };
 +        Some(response)
++    }
++
++    fn snapshot_error(
++        &self,
++        req: &Request<Body>,
++        status: StatusCode,
++    ) -> Result<Response<Body>, Error> {
++        error_page::error_response(
++            req.uri(),
++            req.method(),
++            &status,
++            &self.opts.page404,
++            &self.opts.page50x,
++        )
++        .and_then(|response| self.finish_response(req, response, None, false))
 +    }
 +
 +    fn finish_response(
@@ -104,8 +126,38 @@
      /// Main entry point for incoming requests.
      pub fn handle<'a>(
          &'a self,
-@@ -355,42 +452,7 @@
-                     ),
+@@ -343,54 +462,27 @@
+                 .await
+                 {
+                     Ok(result) => (result.resp, Some(result.file_path)),
+-                    Err(status) => (
+-                        error_page::error_response(
+-                            req.uri(),
+-                            req.method(),
+-                            &status,
+-                            &self.opts.page404,
+-                            &self.opts.page50x,
+-                        )?,
+-                        None,
+-                    ),
++                    Err(status) => {
++                        if status == StatusCode::NOT_FOUND
++                            && matches!(*req.method(), hyper::Method::GET | hyper::Method::HEAD)
++                            && self.snapshot_ready_allowed()
++                        {
++                            crate::fs::snapshot::remember_missing(base_path, uri_path);
++                        }
++                        (
++                            error_page::error_response(
++                                req.uri(),
++                                req.method(),
++                                &status,
++                                &self.opts.page404,
++                                &self.opts.page50x,
++                            )?,
++                            None,
++                        )
++                    },
                  };
 
 -                // Check for a fallback response

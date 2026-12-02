@@ -432,6 +432,8 @@ Static Web Server 2.44.0 with Squid URL path handling reached 71,737 requests/s 
 
 The profiled file-region snapshot used **19–20% less mixed CPU** than cached SWS and **9.5–9.8% less peak RSS** than uncached SWS in the latest repeats. Uncached SWS kept lower mixed p99, and the matched Rust trie used **0.5–1.2% less CPU** on mixed traffic. In the slowest sampled requests under separate diagnostic runs, the server handed off the response in about **5–6 µs** after preparation. Bytes then waited roughly **0.9–1.9 ms** for the client's first read to return. [Scored comparisons](benchmarks/http-server/SNAPSHOT.md#worker-placement-and-response-latency) · [Socket timing](benchmarks/http-server/SNAPSHOT.md#first-write-and-client-receive-timing)
 
+Caching confirmed misses in an immutable snapshot saved **2.3–2.5% mixed CPU** in the maintained runner and **1.8–1.9%** on the profiled file-region host. The maintained runner's mixed p99 rose **1.4–10.8%**. The cache is optional and applies equally to both snapshot engines. [Miss-cache comparisons](benchmarks/http-server/SNAPSHOT.md#confirmed-misses-in-immutable-snapshots)
+
 ## CLI case study with ripgrep
 
 The read-only window runner cut sparse-log CPU by **23–27%** and dense-log CPU by **21–22%** versus copied Squid. It leads both stock ripgrep modes on the log workloads. Independently optimized Rust still leads on sparse CPU and can lead on dense CPU, while direct Rust uses less peak memory on both logs. [Current windowed results](benchmarks/ripgrep/README.md#read-only-file-windows-in-the-runner)

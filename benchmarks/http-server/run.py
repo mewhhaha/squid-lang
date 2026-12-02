@@ -92,18 +92,21 @@ def request(port, case):
 
 
 @contextmanager
-def server(binary, module, root, cpus, log, *, manifest=None, config=None, ferron=None):
+def server(binary, module, root, cpus, log, *, manifest=None, config=None, ferron=None,
+           immutable_misses=False):
     with socket.socket() as listener, log.open("w+") as transcript:
         listener.bind(("127.0.0.1", 0))
         listener.listen(socket.SOMAXCONN)
         port = listener.getsockname()[1]
         fd = listener.fileno()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SERVER_", "LISTEN_"))
-               and k not in {"SQUID_HTTP_MODULE", "HTTP_ASSET_MANIFEST"}}
+               and k not in {"SQUID_HTTP_MODULE", "HTTP_ASSET_MANIFEST", "HTTP_IMMUTABLE_MISSES"}}
         if module is not None:
             env["SQUID_HTTP_MODULE"] = str(module)
         if manifest is not None:
             env["HTTP_ASSET_MANIFEST"] = str(manifest)
+        if immutable_misses:
+            env["HTTP_IMMUTABLE_MISSES"] = "1"
         args = ["taskset", "-c", cpus, str(binary)]
         if ferron:
             listener.close()

@@ -215,6 +215,10 @@ def validation(out, variants, root, cpus, workloads):
     for name, (binary, module, options) in variants.items():
         profiles = {}
         with server(binary, module, root, cpus, out / f"verify-{name}.log", **options) as (_, port):
+            if options.get("immutable_misses"):
+                for case in workloads["mixed"]:
+                    if case.status == 404:
+                        request(port, case)
             for profile, cases in workloads.items():
                 # These SWS-specific controls exercise its Unix path policy.
                 if name.startswith("ferron") and profile == "controls":
@@ -268,8 +272,12 @@ def verify_path_and_options(out, reference, snapshot, args):
         if not args.skip_build:
             catalog(root, target, args.toolchain, args.compiler, aot=args.aot, force_hash=force_hash)
         manifest = target / "assets.txt"
-        variants[f"squid-{variant}"] = (snapshot, target / "snapshot.so", {"manifest": manifest})
-    variants["rust-hash"] = (snapshot, None, {"manifest": root.parent / "hash" / "assets.txt"})
+        variants[f"squid-{variant}"] = (snapshot, target / "snapshot.so", {
+            "manifest": manifest, "immutable_misses": args.immutable_misses,
+        })
+    variants["rust-hash"] = (snapshot, None, {
+        "manifest": root.parent / "hash" / "assets.txt", "immutable_misses": args.immutable_misses,
+    })
     expected = None
     expected_options = None
     for name, (binary, module, options) in variants.items():
@@ -296,6 +304,8 @@ def main():
     parser.add_argument("--compiler", type=Path, help="override the bundled Squid compiler")
     parser.add_argument("--aot", type=Path, help="override the bundled Wtime AOT compiler")
     parser.add_argument("--host-profile", type=Path, help="merged LLVM profile for the snapshot host")
+    parser.add_argument("--immutable-misses", action="store_true",
+                        help="cache confirmed misses while snapshot document roots are immutable")
     parser.add_argument("--ferron-archive", type=Path, required=True, help="pinned release's Linux x64 tarball")
     parser.add_argument("--server-cpus", required=True)
     parser.add_argument("--client-cpus", required=True)
@@ -337,11 +347,12 @@ def main():
         run("go", "build", "-trimpath", "-o", out / "http-load", HERE / "load.go")
     config = out / "sws-cache.toml"
     config.write_text("[advanced.memory-cache]\ncapacity = 1024\nttl = 3600\ntti = 3600\nmax-file-size = 8\n")
+    snapshot_options = {"manifest": manifest, "immutable_misses": args.immutable_misses}
     variants = {
         "sws": (reference, None, {}),
         "sws-cache": (reference, None, {"config": config}),
-        "rust-snapshot": (snapshot, None, {"manifest": manifest}),
-        "squid-snapshot": (snapshot, module, {"manifest": manifest}),
+        "rust-snapshot": (snapshot, None, snapshot_options),
+        "squid-snapshot": (snapshot, module, snapshot_options),
         "ferron": (ferron, None, {"ferron": "files"}),
         "ferron-cache": (ferron, None, {"ferron": "cache"}),
     }
@@ -349,6 +360,7 @@ def main():
     percent_paths, options_response = verify_path_and_options(out, reference, snapshot, args)
     result = dict(revision=REVISION, server_cpus=args.server_cpus, client_cpus=args.client_cpus,
                   kernel=output("uname", "-sr"), ferron_release="3.0.0-rc.11",
+                  immutable_misses=args.immutable_misses,
                   ferron_archive_sha256=FERRON_SHA256, assets=len(manifest.read_text().splitlines()),
                   response_witnesses=response_witnesses,
                   percent_path_witness=percent_paths,

@@ -3,7 +3,8 @@
 use bytes::Bytes;
 use headers::{HeaderValue, LastModified};
 use hyper::{Body, Method, Request, Response, StatusCode};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -47,6 +48,7 @@ struct Snapshot {
     root: PathBuf,
     files: Vec<Asset>,
     rust_index: Option<HashMap<String, usize>>,
+    cache_misses: bool,
 }
 
 impl Snapshot {
@@ -93,6 +95,8 @@ impl Snapshot {
             root,
             files,
             rust_index,
+            cache_misses: std::env::var_os("HTTP_IMMUTABLE_MISSES")
+                .is_some_and(|value| value == "1"),
         })
     }
 
@@ -111,6 +115,60 @@ impl Snapshot {
 }
 
 static SNAPSHOT: OnceLock<Result<Snapshot, String>> = OnceLock::new();
+
+const MISS_CAPACITY: usize = 256;
+const MAX_MISS_PATH: usize = 2048;
+
+thread_local! {
+    static MISSING: RefCell<HashSet<Box<str>>> = RefCell::new(HashSet::new());
+}
+
+fn cache_misses_for(base: &Path) -> bool {
+    SNAPSHOT
+        .get()
+        .and_then(|state| state.as_ref().ok())
+        .is_some_and(|state| state.cache_misses && state.root == base)
+}
+
+pub(crate) fn is_known_missing(base: &Path, path: &str) -> bool {
+    cache_misses_for(base) && MISSING.with(|entries| entries.borrow().contains(path))
+}
+
+fn absent(path: &Path) -> bool {
+    matches!(
+        path.symlink_metadata().map_err(|error| error.kind()),
+        Err(std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+    )
+}
+
+pub(crate) fn remember_missing(base: &Path, path: &str) {
+    if path.len() > MAX_MISS_PATH || !cache_misses_for(base) {
+        return;
+    }
+    let Ok(mut file) = sanitize_path(base, path) else {
+        return;
+    };
+    if !absent(&file) {
+        return;
+    }
+    let Some(name) = file.file_name() else {
+        return;
+    };
+    // The upstream handler also tries the .html sibling of an absent path.
+    let mut html = name.to_os_string();
+    html.push(".html");
+    file.set_file_name(html);
+    if !absent(&file) {
+        return;
+    }
+    MISSING.with(|entries| {
+        let mut entries = entries.borrow_mut();
+        if entries.len() >= MISS_CAPACITY {
+            entries.clear();
+        }
+        entries.insert(path.into());
+    });
+}
 
 pub(crate) fn find_asset(base: &Path, path: &str) -> Result<Option<&'static Asset>, StatusCode> {
     let loaded = SNAPSHOT.get_or_init(|| Snapshot::load(base).map_err(|e| e.to_string()));

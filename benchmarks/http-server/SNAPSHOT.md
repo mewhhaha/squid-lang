@@ -18,6 +18,60 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Confirmed misses in immutable snapshots
+
+The runner's `--immutable-misses` option lets both snapshot engines
+remember a `GET` or `HEAD` miss after the upstream filesystem handler
+returns 404. The adapter verifies that the resolved path and its
+`.html` sibling are absent. It keeps a bounded per-worker set and uses
+the upstream error body and response headers for subsequent requests.
+The option assumes the document root is immutable for the life of the
+server. [Snapshot cache](snapshot.rs) · [Request handler](snapshot-host.patch)
+
+In the original mixed plan, eight of 152 requests return 404. Isolating
+those requests put a miss about **3.9 µs** above a small hit in server CPU
+at 32 clients. With the cache enabled, a separate trace counted **64**
+metadata calls for missing paths during warmup and measurement, down
+from **7,368**. Two seven-round full comparisons on the same freshly
+profiled file-region host measured **1.8–1.9% less mixed CPU**. Mixed
+p99 ranged from **3.0% lower to 5.7% higher**. On the maintained
+copied-packet host, two 13-round repeats saved **2.3–2.5% mixed CPU**
+and measured **1.4–10.8% higher p99**.
+
+The cached Squid build used **17.8–19.3% less mixed CPU** than cached SWS
+and served **3.1–12.0% more requests per second**. The Rust trie on the
+same host and miss policy still used **1.1–1.5% less CPU**. Squid also
+trailed the fastest stock p99 on both placements. All compared servers
+used the original request plans and returned the same body bytes,
+including Ferron with the shared 404 page.
+[Paired runs and metadata trace](immutable-miss-results.json)
+
+The maintained runner passed all 283 original response checks, four
+escaped filename cases, and the cached `OPTIONS` check. Warmed misses
+also matched upstream for `HEAD`, range requests, and query strings.
+The tests confirmed directory redirects, `.html` resolution, and a
+live custom error body. A pipelined hit between two warmed misses
+matched upstream through connection close. The default configuration
+also served a file added after an earlier miss.
+[Response witnesses](immutable-miss-results.json)
+
+A separate receive trace found that 404s made up **5–6%** of the
+slowest sampled requests, with either setting. The longest interval
+was between kernel arrival and the first-byte callback for **75–81%**
+of the tail samples. That explains why removing metadata calls saved
+CPU while leaving the p99 problem open.
+[Diagnostic traces](immutable-miss-results.json)
+
+Reusing generated error page bodies did not consistently save CPU. A
+native prototype combined binding, lookup and cleanup in one Wtime
+call. It saved **7.7–8.8 ns** per lookup, an estimated **0.15–0.17%** of
+mixed request CPU. Full-server CPU showed no repeatable gain from the
+prototype. An interface for this operation would also need consistent
+lifetime and trap behavior across the AOT backends. A larger latency
+gain still depends on the response and client receive path identified
+by the earlier traces.
+[Lookup timings, runtime prototype, and trap witnesses](immutable-miss-results.json)
+
 ### File-write scheduling and client receive time
 
 The current Wtime C backend led cached SWS by **9.7% in mixed
@@ -906,6 +960,12 @@ The recorded recipe instruments the release build, serves the
 separate training corpus, and merges the resulting data with
 `llvm-profdata`. The standard runner rebuilt and checked all six
 variants with a profile path containing spaces. [Training recipe and run](profile-guided-results.json)
+
+Pass `--immutable-misses` when the entire snapshot document root is
+read-only for the run. The runner enables the same miss cache for the
+Squid and Rust snapshots and records the setting with the result.
+Upstream responses, including a configured error page outside that root,
+still supply the body and headers for each miss.
 
 ```sh
 python3 benchmarks/http-server/snapshot.py \
