@@ -6,6 +6,8 @@
 //! join ", " #["squid", "wasm", "docs"] // => "squid, wasm, docs"
 //! ```
 
+import * as simd from "./simd"
+
 // Text is a #[U32] of Unicode scalar values. Equality compares scalar
 // sequences exactly; it does not normalize Unicode.
 const empty: Text = ""
@@ -17,7 +19,18 @@ func concat (left: Text) -> (right: Text) : Text => @array.concat left right
 func equal (left: Text) -> (right: Text) : Bool =>
   if left.length != right.length:
     return false
-  for index in 0..left.length:
+  let n = left.length
+  let start = 0
+  if n >= 4:
+    for ever:
+      if start + 4 > n:
+        break
+      let a = simd.load start left
+      let b = simd.load start right
+      if not (simd.all_true (simd.u32_eq a b)):
+        return false
+      start := self + 4
+  for index in start..left.length:
     if left[index] != right[index]:
       return false
   return true
@@ -26,19 +39,48 @@ func valid_scalar value =>
   value <= 0x10FFFF and (value < 0xD800 or value > 0xDFFF)
 // Both take the array over: a Text is its scalars, so nothing is copied.
 func from_scalars (values: own #[U32]) : Maybe Text =>
-  for value in values:
-    if not (valid_scalar value):
+  let n = values.length
+  let start = 0
+  if n >= 8:
+    for ever:
+      if start + 8 > n:
+        break
+      let a = simd.load start values
+      let b = simd.load (start + 4) values
+      let high = simd.u32_gt (simd.u32_max a b) (simd.u32_splat 0x10FFFF)
+      let mask = simd.u32_splat 0xFFFFF800
+      let target = simd.u32_splat 0xD800
+      let sa = simd.u32_eq (simd.u32_and a mask) target
+      let sb = simd.u32_eq (simd.u32_and b mask) target
+      if simd.any_true (simd.u32_or high (simd.u32_or sa sb)):
+        return $Nothing
+      start := self + 8
+  if n - start >= 4:
+    let lanes = simd.load start values
+    let high = simd.u32_gt lanes (simd.u32_splat 0x10FFFF)
+    let block = simd.u32_and lanes (simd.u32_splat 0xFFFFF800)
+    let surrogate = simd.u32_eq block (simd.u32_splat 0xD800)
+    if simd.any_true (simd.u32_or high surrogate):
+      return $Nothing
+    start := self + 4
+  for index in start..values.length:
+    if not (valid_scalar values[index]):
       return $Nothing
   return $Some values
 func scalars (value: own Text) => value
 
 // Unicode White_Space, excluding the zero-width space and BOM.
-func is_whitespace (value: U32): Bool => return
-  (value >= 9 and value <= 13)
-  or value == 0x20 or value == 0x85 or value == 0xA0
-  or value == 0x1680 or (value >= 0x2000 and value <= 0x200A)
-  or value == 0x2028 or value == 0x2029 or value == 0x202F
-  or value == 0x205F or value == 0x3000
+func is_whitespace (value: U32): Bool =>
+  // One unsigned range test rejects U+0021 through U+0084.
+  if value - 33 < 100:
+    return false
+  if value <= 32:
+    return value == 32 or value - 9 <= 4
+  return
+    value == 0x85 or value == 0xA0
+    or value == 0x1680 or (value >= 0x2000 and value <= 0x200A)
+    or value == 0x2028 or value == 0x2029 or value == 0x202F
+    or value == 0x205F or value == 0x3000
 
 // Borrowed, nonempty words separated by Unicode whitespace. The input owns
 // the scalars; taking a word or copying the cursor does not copy the text.
@@ -73,7 +115,26 @@ func Lines.next (cursor: Lines): Maybe (&[U32], Lines) =>
   let start = cursor.index
   if start >= source.length:
     return $Nothing
+  let pos = start
+  // Resolve short lines in the first scalar scan. Larger windows amortize
+  // the view check and skip eight scalars when neither vector contains LF.
   for index in start..source.length:
+    if source[index] == 10:
+      let end = if index > start and source[index - 1] == 13 then index - 1 else index
+      return $Some (&source[start..end], $Lines { source, index: index + 1 })
+    pos := index + 1
+    if pos - start == 8:
+      break
+  for ever:
+    if pos + 8 > source.length:
+      break
+    let a = simd.load pos source
+    let b = simd.load (pos + 4) source
+    let lf = simd.u32_splat 10
+    if simd.any_true (simd.u32_or (simd.u32_eq a lf) (simd.u32_eq b lf)):
+      break
+    pos := self + 8
+  for index in pos..source.length:
     if source[index] == 10:
       let end = if index > start and source[index - 1] == 13 then index - 1 else index
       return $Some (&source[start..end], $Lines { source, index: index + 1 })
@@ -86,10 +147,10 @@ func parse_u32 value: Maybe U32 =>
     return $Nothing
   let result = 0
   for ch in value:
-    if ch < 48 or ch > 57:
-      return $Nothing
     let digit: U32 = ch - 48
-    if result > (0xFFFF_FFFF - digit) / 10:
+    if digit > 9:
+      return $Nothing
+    if result >= 429496729 and (result != 429496729 or digit > 5):
       return $Nothing
     result := self * 10 + digit
   return $Some result
@@ -101,18 +162,21 @@ func push scalar -> (out: own Builder) : Builder =>
   out := @storage.push self scalar
   return out
 func append (value: Text) -> (out: own Builder) : Builder =>
-  for scalar in value:
-    out := @storage.push self scalar
-  return out
+  return Array.extend out value
 func finish (out: own Builder) : Text => out
 func join (separator: Text) -> (pieces: #[Text]) : Text =>
-  let out = builder ()
-  let first = true
+  if pieces.length == 0:
+    return ""
+  if pieces.length == 1:
+    return pieces[0].copy
+  let total = separator.length * (pieces.length - 1)
   for piece in pieces:
-    if not first:
-      out := append separator self
-    out := append piece self
-    first := false
+    total := self + piece.length
+  let out: Builder = Array.with_capacity total
+  out := Array.extend self pieces[0]
+  for i in 1..pieces.length:
+    out := Array.extend self separator
+    out := Array.extend self pieces[i]
   return finish out
 
 @[inline]
@@ -151,20 +215,40 @@ func append_u32 (value: U32) -> (out: own Builder) : Builder =>
 func from_u32 (value: U32) : Text =>
   return finish (append_u32 value (Array.with_capacity 10))
 
+// Emit exactly width (1..9) low decimal digits, including leading zeroes.
+private func append_padded (value: U32) -> (width: U32) -> (out: own Builder): Builder =>
+  let packed: U64 = 0
+  let current = value
+  for _ in 0..(width >> 1):
+    let q = current / 100
+    let pair = current - q * 100
+    let tens = (pair * 52429) >> 19
+    packed := (self << 8) | U32.to_u64 (((pair - tens * 10) << 4) | tens)
+    current := q
+  if (width & 1) != 0:
+    packed := (self << 4) | U32.to_u64 (current % 10)
+  for _ in 0..width:
+    out := @storage.push self (48 + U64.to_u32 (packed & 15))
+    packed := self >> 4
+  return out
+
 private func append_u64 (value: U64) -> (out: own Builder): Builder =>
   if value <= 0xffff_ffff:
     return append_u32 (U64.to_u32 value) out
-  let divisor: U64 = 1
-  for ever:
-    // Multiplication is safe only while the next divisor fits in the value.
-    if value / divisor < 10:
-      break
-    divisor := self * 10
-  for ever:
-    out := push (48 + U64.to_u32 ((value / divisor) % 10)) self
-    if divisor == 1:
-      return out
-    divisor := self / 10
+  let high = value / 1000000000
+  let low = U64.to_u32 (value - high * 1000000000)
+  if high <= 0xffff_ffff:
+    out := append_u32 (U64.to_u32 high) self
+  else:
+    let head = high / 1000000000
+    out := append_u32 (U64.to_u32 head) self
+    out := append_padded (U64.to_u32 (high - head * 1000000000)) 9 self
+  return append_padded low 9 out
+
+private func append_i32 (value: I32) -> (out: own Builder): Builder =>
+  if value < 0:
+    return append_u32 (0u32 - I32.to_u32 value) (push 45 out)
+  return append_u32 (I32.to_u32 value) out
 
 private func append_i64 (value: I64) -> (out: own Builder): Builder =>
   if value < 0:
@@ -176,9 +260,14 @@ private func append_i64 (value: I64) -> (out: own Builder): Builder =>
 func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
   if places > 6 or not (F32.is_finite value):
     return $Nothing
-  let factor = 1
-  for ignored in 0..places:
-    factor := self * 10
+  let factor: U32 = case places of
+    0 => 1
+    1 => 10
+    2 => 100
+    3 => 1000
+    4 => 10000
+    5 => 100000
+    _ => 1000000
   let x = F32.abs value * F32.from factor
   if not (F32.is_finite x) or x >= 4294967296.0:
     return $Nothing
@@ -187,17 +276,14 @@ func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
   if scaled >= 4294967296.0:
     return $Nothing
   let rounded = F32.to_u32 scaled
-  let out = builder ()
+  let whole = rounded / factor
+  let out: Builder = Array.with_capacity 18
   if value < 0.0:
-    out := append "-" self
-  out := append_u32 (rounded / factor) self
+    out := push 45 self
+  out := append_u32 whole self
   if places > 0:
     out := push 46 self
-    let divisor = factor / 10
-    for ignored in 0..places:
-      out := push (48 + (rounded / divisor) % 10) self
-      if divisor > 1:
-        divisor := self / 10
+    out := append_padded (rounded - whole * factor) places self
   return $Some (finish out)
 
 // Libraries and applications can provide their own Format implementations.
@@ -206,7 +292,7 @@ const Unit.Format: Format Unit = { format: func _ => "()" }
 const U8.Format: Format U8 = { format: func value => from_u32 (U8.to_u32 value) }
 const U32.Format: Format U32 = { format: func value => from_u32 value }
 const I32.Format: Format I32 = {
-  format: func value => finish (append_i64 (I32.to_i64 value) (Array.with_capacity 11)),
+  format: func value => finish (append_i32 value (Array.with_capacity 11)),
 }
 const U64.Format: Format U64 = {
   format: func value => finish (append_u64 value (Array.with_capacity 20)),
@@ -219,52 +305,80 @@ const Bool.Format: Format Bool = {
 }
 func format (value: a): Text where { Format a } => Format.format value
 func format_sequence (values: #[a]): Text where { Format a } =>
-  let out = append "[" (builder ())
+  let out = push 91 (builder ())
   let first = true
   for value in values:
     if not first:
-      out := append ", " self
+      out := push 44 self
+      out := push 32 self
     out := append (format value) self
     first := false
-  return finish (append "]" out)
+  return finish (push 93 out)
 const Array.Format: Format #[a] where { Format a } = {
   format: func values => format_sequence values,
 }
 
+private func quote_escape (scalar: U32): U32 =>
+  case scalar of
+    92 => 92
+    34 => 34
+    10 => 110
+    13 => 114
+    9 => 116
+    _ => 0
+
 func quote (value: Text): Text =>
-  let out = push 34 (builder ())
-  for scalar in value:
-    let escape = case scalar of
-      92 => 92
-      34 => 34
-      10 => 110
-      13 => 114
-      9 => 116
-      _ => 0
-    if escape == 0:
-      out := push scalar self
-    else:
+  if value.length <= 8:
+    let out = push 34 (Array.with_capacity (2 * value.length + 2))
+    for scalar in value:
+      let escape = quote_escape scalar
+      if escape == 0:
+        out := push scalar self
+      else:
+        out := push 92 self
+        out := push escape self
+    return finish (push 34 out)
+  // Alternate maximal clean and escaped runs. Only clean runs need a copy.
+  let out = push 34 (Array.with_capacity (value.length + 2))
+  let pos = 0
+  for ever:
+    let start = pos
+    for i in start..value.length:
+      let scalar = value[i]
+      if (scalar <= 34 or scalar == 92) and quote_escape scalar != 0:
+        break
+      pos := i + 1
+    if pos > start:
+      out := Array.extend_view self (&value[start..pos])
+    if pos == value.length:
+      break
+    for i in pos..value.length:
+      let escape = quote_escape value[i]
+      if escape == 0:
+        break
       out := push 92 self
       out := push escape self
+      pos := i + 1
+    if pos == value.length:
+      break
   return finish (push 34 out)
 
-private func hex_bits (bits: U32): Text =>
-  let digits: Text = "0123456789abcdef"
-  let hex = @array.generate 8 (func index => digits[(bits >> (28 - index * 4)) & 15])
-  return concat "0x" hex
+private func hex_digit (nibble: U32): U32 =>
+  if nibble < 10 then 48 + nibble else 87 + nibble
 
-private func decimal_f32 (negative: Bool) -> (whole: U32) -> (digits: U32) -> (factor: U32): Text =>
-  let out = builder ()
+private func hex_bits (bits: U32): Text =>
+  let out = append "0x" (Array.with_capacity 10)
+  for index in 0..8:
+    out := @storage.push self (hex_digit ((bits >> (28 - index * 4)) & 15))
+  return finish out
+
+private func decimal_f32 (negative: Bool) -> (whole: U32) -> (digits: U32) -> (places: U32): Text =>
+  let out: Builder = Array.with_capacity 21
   if negative:
     out := push 45 self
   out := append_u32 whole self
   out := push 46 self
-  let divisor = factor / 10
-  for ever:
-    out := push (48 + (digits / divisor) % 10) self
-    if divisor == 1:
-      return finish out
-    divisor := self / 10
+  return finish (append_padded digits places out)
 
 func from_f32 (value: F32): Text =>
   if not (F32.eq value value):
@@ -281,14 +395,14 @@ func from_f32 (value: F32): Text =>
   let abs_bits = bits & 0x7fff_ffff
   let exponent = abs_bits >> 23
   if exponent >= 150:
-    return decimal_f32 negative (F32.to_u32 magnitude) 0 10
+    return decimal_f32 negative (F32.to_u32 magnitude) 0 1
   let mantissa = (abs_bits & 0x7f_ffff) | 0x80_0000
   let shift = 152 - exponent
   let center = mantissa << 2
   let whole = if shift >= 32 then 0 else center >> shift
   let frac_center = if shift >= 32 then center else center & ((1 << shift) - 1)
   if frac_center == 0:
-    return decimal_f32 negative whole 0 10
+    return decimal_f32 negative whole 0 1
   let boundary = (abs_bits & 0x7f_ffff) == 0
   let frac_lo: U64 = U32.to_u64 (frac_center - (if boundary then 1 else 2))
   let frac_hi: U64 = U32.to_u64 (frac_center + 2)
@@ -310,7 +424,7 @@ func from_f32 (value: F32): Text =>
     if q_min <= q_max:
       let raw = U64.to_u32 ((frac_mid * factor64 + half_pow) >> shift64)
       let digits = if raw < q_min then q_min else if raw > q_max then q_max else raw
-      return decimal_f32 negative whole digits factor
+      return decimal_f32 negative whole digits (places + 1)
   return hex_bits bits
 
 const F32.Format: Format F32 = { format: func value => from_f32 value }
@@ -326,23 +440,22 @@ private func from_f64 (value: F64): Text =>
   if F64.eq value 0.0:
     return if negative then "-0.0" else "0.0"
   let exponent_bits = (bits >> 52) & 0x7ff
-  let exponent = U64.to_i64 (if exponent_bits == 0 then 1 else exponent_bits) - 1023
-  let prefix = if exponent_bits == 0 then "0x0." else "0x1."
-  let out = builder ()
+  let biased = U64.to_u32 (if exponent_bits == 0 then 1 else exponent_bits)
+  let magnitude = if biased >= 1023 then biased - 1023 else 1023 - biased
+  let exp_width = if magnitude >= 1000 then 4 else if magnitude >= 100 then 3 else if magnitude >= 10 then 2 else 1
+  let fraction = bits & 0x000f_ffff_ffff_ffff
+  // Drop only whole trailing zero nibbles, keeping one digit for zero.
+  let width = if fraction == 0 then 1 else 13 - ((@u64.trailing_zeros fraction) >> 2)
+  let out: Builder = Array.with_capacity ((if negative then 1 else 0) + 6 + width + exp_width)
   if negative:
     out := push 45 self
-  out := append prefix self
-  let digits: Text = "0123456789abcdef"
-  let fraction = bits & 0x000f_ffff_ffff_ffff
-  for index in 0..13:
-    out := push digits[U64.to_u32 ((fraction >> 48) & 15)] self
-    fraction := (self << 4) & 0x000f_ffff_ffff_ffff
-    if fraction == 0:
-      break
+  out := append (if exponent_bits == 0 then "0x0." else "0x1.") self
+  for _ in 0..width:
+    out := @storage.push self (hex_digit (U64.to_u32 (fraction >> 48) & 15))
+    fraction := self << 4
   out := push 112 self
-  if exponent >= 0:
-    out := push 43 self
-  return finish (append_i64 exponent out)
+  out := push (if biased >= 1023 then 43 else 45) self
+  return finish (append_u32 magnitude out)
 
 const F64.Format: Format F64 = { format: func value => from_f64 value }
 

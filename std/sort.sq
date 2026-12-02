@@ -1,25 +1,27 @@
-//! In-place introsort (median-of-3 quicksort with insertion-sort cutoff and
-//! heapsort worst-case fallback), binary search, and slice order checks.
-//!
-//! Sorting functions take ownership, sort in place with O(log n) auxiliary
-//! stack space, and return the array with its original length guarantee.
+//! In-place pattern-defeating quicksort, binary search, and slice order checks.
+//! Sorting consumes the array and preserves its length proof.
 
+// Called with n > 24. The seed exposes no U32 leading-zero intrinsic.
 private func log2_u32 (n: U32): U32 =>
-  let r: U32 = 0
   let v = n
-  for ever:
-    if v <= 1:
-      return r
-    v := self >> 1
-    r := self + 1
+  let r = 0
+  if v >= 65536:
+    v := self >> 16
+    r := self + 16
+  if v >= 256:
+    v := self >> 8
+    r := self + 8
+  if v >= 16:
+    v := self >> 4
+    r := self + 4
+  if v >= 4:
+    v := self >> 2
+    r := self + 2
+  return if v >= 2 then r + 1 else r
 
 private func float_less (a: t) -> (b: t): Bool where { associated "ne" t t Bool, associated "lt" t t Bool } =>
-  let a_nan = a != a
-  let b_nan = b != b
-  if a_nan:
-    return false
-  if b_nan:
-    return true
+  if b != b:
+    return not (a != a)
   return a < b
 
 // Implement less as a strict ordering. Values for which neither direction
@@ -43,310 +45,653 @@ func compare (left: a) -> (right: a): -1 | 0 | 1 where { Ord a } =>
   return 0
 
 func reverse (xs: own #[?n; a]): #[?n; a] =>
-  let n = xs.length
-  if n > 1:
-    let lo: U32 = 0
-    let hi = n - 1
-    for ever:
-      if lo >= hi:
-        break
-      let tmp = xs[lo]
-      xs[lo] := xs[hi]
-      xs[hi] := tmp
-      lo := self + 1
-      hi := self - 1
-  return xs
+  return reverse_range 0 xs.length xs
 
-// --- Generic comparator introsort (cmp a b < 0i32 means a < b) ---
-
-private func sift_down_by (cmp: a -> a -> I32) -> (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] =>
-  let root = start
+// Reverse a half-open range, preserving the actual elements of an equivalence class.
+private func reverse_range (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
+  let i = lo
+  let j = hi
   for ever:
-    let left = (root << 1) + 1
-    if left >= len:
+    if j - i <= 1:
       break
-    let best = root
-    if cmp xs[base + best] xs[base + left] < 0i32:
-      best := left
-    let right = left + 1
-    if right < len and cmp xs[base + best] xs[base + right] < 0i32:
-      best := right
-    if best == root:
-      break
-    let tmp = xs[base + root]
-    xs[base + root] := xs[base + best]
-    xs[base + best] := tmp
-    root := best
-  return xs
-
-private func heapsort_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
-  let len = hi - lo + 1
-  if len > 1:
-    let i = len >> 1
-    for ever:
-      if i == 0:
-        break
-      i := self - 1
-      xs := sift_down_by cmp lo len i self
-    let end = len - 1
-    for ever:
-      if end == 0:
-        break
-      let tmp = xs[lo]
-      xs[lo] := xs[lo + end]
-      xs[lo + end] := tmp
-      xs := sift_down_by cmp lo end 0 self
-      end := self - 1
-  return xs
-
-private func insertion_range_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
-  let i = lo + 1
-  for ever:
-    if i > hi:
-      break
-    let key = xs[i]
-    let j = i
-    for ever:
-      if j <= lo:
-        break
-      let prev = xs[j - 1]
-      if cmp prev key <= 0i32:
-        break
-      xs[j] := prev
-      j := self - 1
-    xs[j] := key
+    j := self - 1
+    let t = xs[i]
+    xs[i] := xs[j]
+    xs[j] := t
     i := self + 1
+  return xs
+
+private func exchange (i: U32) -> (j: U32) -> (xs: own #[?n; a]): #[?n; a] =>
+  let t = xs[i]
+  xs[i] := xs[j]
+  xs[j] := t
+  return xs
+
+private func break_pattern (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
+  let len = hi - lo
+  if len > 24:
+    let step = len >> 2
+    xs := exchange lo (lo + step) self
+    xs := exchange (hi - 1) (hi - 1 - step) self
+    if len >= 128:
+      xs := exchange (lo + 1) (lo + step + 1) self
+      xs := exchange (hi - 2) (hi - 2 - step) self
+  return xs
+
+private func median (i: U32) -> (j: U32) -> (k: U32) -> (xs: #[a]): U32 where { Ord a } =>
+  let a0 = xs[i]
+  let a1 = xs[j]
+  let a2 = xs[k]
+  if Ord.less a0 a1:
+    if Ord.less a1 a2:
+      return j
+    return if Ord.less a0 a2 then k else i
+  if Ord.less a0 a2:
+    return i
+  return if Ord.less a1 a2 then k else j
+
+private func choose_pivot (lo: U32) -> (hi: U32) -> (xs: #[a]): U32 where { Ord a } =>
+  let len = hi - lo
+  let mid = lo + (len >> 1)
+  let last = hi - 1
+  if len < 128:
+    return median lo mid last xs
+  let step = len >> 3
+  let i = lo
+  let j = mid
+  let k = last
+  for group in 0 .. 3:
+    let base = if group == 0 then lo else if group == 1 then mid - step else last - 2 * step
+    let index = median base (base + step) (base + 2 * step) xs
+    if group == 0:
+      i := index
+    else:
+      if group == 1:
+        j := index
+      else:
+        k := index
+  return median i j k xs
+
+// The prefix preceding start is sorted. A non-leftmost leaf inherits xs[lo - 1] as its
+// lower bound. Only physical index zero needs an explicit underflow check.
+private func insert (start: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  let i = start
+  for ever:
+    if i == hi:
+      break
+    let low = xs[i]
+    let j = i
+    i := self + 1
+    if i < hi:
+      let high = xs[i]
+      if Ord.less high low:
+        let t = high
+        high := low
+        low := t
+      // Shift once by two wherever both incoming keys precede the prefix.
+      for ever:
+        if j == 0:
+          break
+        let previous = xs[j - 1]
+        if not (Ord.less high previous):
+          break
+        xs[j + 1] := previous
+        j := self - 1
+      xs[j + 1] := high
+      i := self + 1
+    for ever:
+      if j == 0:
+        break
+      let previous = xs[j - 1]
+      if not (Ord.less low previous):
+        break
+      xs[j] := previous
+      j := self - 1
+    xs[j] := low
+  return xs
+
+private func sift (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  let root = start
+  let key = xs[base + start]
+  for ever:
+    if root >= (len >> 1):
+      break
+    let child = 2 * root + 1
+    if child + 1 < len and Ord.less xs[base + child] xs[base + child + 1]:
+      child := self + 1
+    let v = xs[base + child]
+    if not (Ord.less key v):
+      break
+    xs[base + root] := v
+    root := child
+  xs[base + root] := key
+  return xs
+
+private func heap_sort (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  let len = hi - lo
+  let i = len >> 1
+  for ever:
+    if i == 0:
+      break
+    i := self - 1
+    xs := sift lo len i self
+  let end = len - 1
+  for ever:
+    if end == 0:
+      break
+    xs := exchange lo (lo + end) self
+    xs := sift lo end 0 self
+    end := self - 1
+  return xs
+
+func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  let n = xs.length
+  if n <= 1:
+    return xs
+  if n <= 24:
+    if n < 4:
+      return insert 0 n xs
+    // Sort four cached values before inserting the remaining pairs.
+    let a0 = xs[0]
+    let a1 = xs[1]
+    let a2 = xs[2]
+    let a3 = xs[3]
+    if Ord.less a1 a0:
+      let t = a0
+      a0 := a1
+      a1 := t
+    if Ord.less a3 a2:
+      let t = a2
+      a2 := a3
+      a3 := t
+    if Ord.less a2 a0:
+      let t = a0
+      a0 := a2
+      a2 := t
+    if Ord.less a3 a1:
+      let t = a1
+      a1 := a3
+      a3 := t
+    if Ord.less a2 a1:
+      let t = a1
+      a1 := a2
+      a2 := t
+    xs[0] := a0
+    xs[1] := a1
+    xs[2] := a2
+    xs[3] := a3
+    return insert 4 n xs
+
+  // Check a monotone prefix. Random inputs leave this scan after a few keys.
+  let run = 1
+  for ever:
+    if run == n:
+      return xs
+    if Ord.less xs[run] xs[run - 1]:
+      break
+    run := self + 1
+  // Only test the other direction if the prefix was constant.
+  if not (Ord.less xs[0] xs[run - 1]):
+    let i = run + 1
+    for ever:
+      if i == n:
+        break
+      if Ord.less xs[i - 1] xs[i]:
+        break
+      i := self + 1
+    if i == n:
+      return reverse xs
+
+  if n - run <= 8:
+    if n - run >= 3:
+      let at_front = true
+      for i in run .. n:
+        if Ord.less xs[0] xs[i]:
+          at_front := false
+          break
+      if at_front:
+        xs := reverse_range 0 run self
+        xs := reverse self
+        return insert 1 (n - run) xs
+    return insert run n xs
+
+  if run >= (n >> 1) and not (Ord.less xs[0] xs[n - 1]):
+    let i = run + 1
+    for ever:
+      if i == n or Ord.less xs[i] xs[i - 1]:
+        break
+      i := self + 1
+    if i == n:
+      xs := reverse_range 0 run self
+      xs := reverse_range run n self
+      return reverse xs
+  return pdq xs
+
+private func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  let n = xs.length
+  // One suspended (lo, hi-exclusive, bad) triple per nested smaller side.
+  // Each descent at least halves the remaining length, so 32 triples suffice.
+  let frames = @array.fill 96 0
+  let sp: U32 = 0
+  let lo: U32 = 0
+  let hi = n
+  let bad = log2_u32 n
+  for ever:
+    let len = hi - lo
+    if len <= 24:
+      if len > 1:
+        xs := insert (lo + 1) hi self
+    else:
+      let pivot_index = choose_pivot lo hi xs
+      let pivot = xs[pivot_index]
+      if lo > 0 and not (Ord.less xs[lo - 1] pivot):
+        // The predecessor bounds this range. Compact the minimum class.
+        let begin = lo
+        for i in lo .. hi:
+          let value = xs[i]
+          if not (Ord.less pivot value):
+            if i != begin:
+              xs[i] := xs[begin]
+              xs[begin] := value
+            begin := self + 1
+        if begin > lo:
+          lo := begin
+          continue
+
+      // Leave a hole at lo. The saved pivot fills its final slot after the scan.
+      if pivot_index != lo:
+        xs[pivot_index] := xs[lo]
+      let first = lo + 1
+      let last = hi
+      let already_partitioned = true
+      for ever:
+        if first >= last:
+          break
+        let left_value = xs[first]
+        if Ord.less left_value pivot:
+          first := self + 1
+        else:
+          for ever:
+            last := self - 1
+            if first == last:
+              break
+            let right_value = xs[last]
+            if Ord.less right_value pivot:
+              xs[first] := right_value
+              xs[last] := left_value
+              first := self + 1
+              already_partitioned := false
+              break
+      let cut = first - 1
+      if cut != lo:
+        xs[lo] := xs[cut]
+      xs[cut] := pivot
+      let left = cut - lo
+      let right = hi - first
+      // An ordered half can be retired independently. Put the key back even
+      // if the budget expires halfway through a move.
+      if already_partitioned:
+        for side in 0 .. 2:
+          let begin = if side == 0 then lo else first
+          let end = if side == 0 then cut else hi
+          let shifts: U32 = 8
+          let finished = true
+          if end > begin:
+            for i in (begin + 1) .. end:
+              let key = xs[i]
+              let j = i
+              for ever:
+                if j == begin:
+                  break
+                let prev = xs[j - 1]
+                if not (Ord.less key prev):
+                  break
+                if shifts == 0:
+                  finished := false
+                  break
+                xs[j] := prev
+                j := self - 1
+                shifts := self - 1
+              if j != i:
+                xs[j] := key
+              if not finished:
+                break
+          if finished:
+            if side == 0:
+              left := 0
+            else:
+              right := 0
+      if (left > 1 or right > 1) and (cut - lo < (len >> 3) or hi - first < (len >> 3)):
+        bad := self - 1
+        if bad == 0:
+          xs := heap_sort lo hi self
+          left := 0
+          right := 0
+        else:
+          if left > 24:
+            xs := break_pattern lo cut self
+          if right > 24:
+            xs := break_pattern first hi self
+      if left > 1 or right > 1:
+        if left <= 1:
+          lo := first
+        else:
+          if right <= 1:
+            hi := cut
+          else:
+            if left <= right:
+              frames[sp] := first
+              frames[sp + 1] := hi
+              hi := cut
+            else:
+              frames[sp] := lo
+              frames[sp + 1] := cut
+              lo := first
+            frames[sp + 2] := bad
+            sp := self + 3
+        continue
+    if sp == 0:
+      break
+    sp := self - 3
+    lo := frames[sp]
+    hi := frames[sp + 1]
+    bad := frames[sp + 2]
+  return xs
+
+private func median_by (cmp: a -> a -> I32) -> (i: U32) -> (j: U32) -> (k: U32) -> (xs: #[a]): U32 =>
+  let a0 = xs[i]
+  let a1 = xs[j]
+  let a2 = xs[k]
+  if cmp a0 a1 < 0i32:
+    if cmp a1 a2 < 0i32:
+      return j
+    return if cmp a0 a2 < 0i32 then k else i
+  if cmp a0 a2 < 0i32:
+    return i
+  return if cmp a1 a2 < 0i32 then k else j
+
+private func choose_pivot_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: #[a]): U32 =>
+  let len = hi - lo
+  let mid = lo + (len >> 1)
+  let last = hi - 1
+  if len < 128:
+    return median_by cmp lo mid last xs
+  let step = len >> 3
+  let i = lo
+  let j = mid
+  let k = last
+  for group in 0 .. 3:
+    let base = if group == 0 then lo else if group == 1 then mid - step else last - 2 * step
+    let index = median_by cmp base (base + step) (base + 2 * step) xs
+    if group == 0:
+      i := index
+    else:
+      if group == 1:
+        j := index
+      else:
+        k := index
+  return median_by cmp i j k xs
+
+// The prefix preceding start is sorted. A non-leftmost leaf inherits xs[lo - 1] as its
+// lower bound. Only physical index zero needs an explicit underflow check.
+private func insert_by (cmp: a -> a -> I32) -> (start: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
+  let i = start
+  for ever:
+    if i == hi:
+      break
+    let low = xs[i]
+    let j = i
+    i := self + 1
+    if i < hi:
+      let high = xs[i]
+      if cmp high low < 0i32:
+        let t = high
+        high := low
+        low := t
+      // Shift once by two wherever both incoming keys precede the prefix.
+      for ever:
+        if j == 0:
+          break
+        let previous = xs[j - 1]
+        if cmp high previous >= 0i32:
+          break
+        xs[j + 1] := previous
+        j := self - 1
+      xs[j + 1] := high
+      i := self + 1
+    for ever:
+      if j == 0:
+        break
+      let previous = xs[j - 1]
+      if cmp low previous >= 0i32:
+        break
+      xs[j] := previous
+      j := self - 1
+    xs[j] := low
+  return xs
+
+private func sift_by (cmp: a -> a -> I32) -> (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] =>
+  let root = start
+  let key = xs[base + start]
+  for ever:
+    if root >= (len >> 1):
+      break
+    let child = 2 * root + 1
+    if child + 1 < len and cmp xs[base + child] xs[base + child + 1] < 0i32:
+      child := self + 1
+    let v = xs[base + child]
+    if cmp key v >= 0i32:
+      break
+    xs[base + root] := v
+    root := child
+  xs[base + root] := key
+  return xs
+
+private func heap_sort_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
+  let len = hi - lo
+  let i = len >> 1
+  for ever:
+    if i == 0:
+      break
+    i := self - 1
+    xs := sift_by cmp lo len i self
+  let end = len - 1
+  for ever:
+    if end == 0:
+      break
+    xs := exchange lo (lo + end) self
+    xs := sift_by cmp lo end 0 self
+    end := self - 1
   return xs
 
 func sort_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
   let n = xs.length
-  if n > 1:
-    let lo_st = @array.fill 96 0
-    let hi_st = @array.fill 96 0
-    let dp_st = @array.fill 96 0
-    let sp: U32 = 1
-    lo_st[0] := 0
-    hi_st[0] := n - 1
-    dp_st[0] := log2_u32 n * 2
+  if n <= 1:
+    return xs
+  if n <= 24:
+    return insert_by cmp 1 n xs
 
-    for ever:
-      if sp == 0:
-        break
-      sp := self - 1
-      let lo = lo_st[sp]
-      let hi = hi_st[sp]
-      let depth = dp_st[sp]
-      let len = hi - lo + 1
-      if len <= 16:
-        xs := insertion_range_by cmp lo hi self
-      else:
-        if depth == 0:
-          xs := heapsort_range_by cmp lo hi self
-        else:
-          let next_depth = depth - 1
-          let mid = lo + (len >> 1)
-          if cmp xs[mid] xs[lo] < 0i32:
-            let t = xs[lo]
-            xs[lo] := xs[mid]
-            xs[mid] := t
-          if cmp xs[hi] xs[lo] < 0i32:
-            let t = xs[lo]
-            xs[lo] := xs[hi]
-            xs[hi] := t
-          if cmp xs[hi] xs[mid] < 0i32:
-            let t = xs[mid]
-            xs[mid] := xs[hi]
-            xs[hi] := t
-          let pivot = xs[mid]
-          let i = lo
-          let j = hi
-          for ever:
-            for ever:
-              if cmp xs[i] pivot >= 0i32:
-                break
-              i := self + 1
-            for ever:
-              if cmp pivot xs[j] >= 0i32:
-                break
-              j := self - 1
-            if i >= j:
-              break
-            let t = xs[i]
-            xs[i] := xs[j]
-            xs[j] := t
-            i := self + 1
-            j := self - 1
-          // Push larger partition first so smaller is processed first (O(log n) stack)
-          let left_len = j - lo + 1
-          let right_len = hi - j
-          if left_len >= right_len:
-            if lo < j:
-              lo_st[sp] := lo
-              hi_st[sp] := j
-              dp_st[sp] := next_depth
-              sp := self + 1
-            if j + 1 < hi:
-              lo_st[sp] := j + 1
-              hi_st[sp] := hi
-              dp_st[sp] := next_depth
-              sp := self + 1
-          else:
-            if j + 1 < hi:
-              lo_st[sp] := j + 1
-              hi_st[sp] := hi
-              dp_st[sp] := next_depth
-              sp := self + 1
-            if lo < j:
-              lo_st[sp] := lo
-              hi_st[sp] := j
-              dp_st[sp] := next_depth
-              sp := self + 1
-  return xs
-
-// Natural-order introsort resolves Ord at each concrete element type.
-
-private func sift_down (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
-  let root = start
+  // Check a monotone prefix. Random inputs leave this scan after a few keys.
+  let run = 1
   for ever:
-    let left = (root << 1) + 1
-    if left >= len:
+    if run == n:
+      return xs
+    if cmp xs[run] xs[run - 1] < 0i32:
       break
-    let best = root
-    if Ord.less xs[base + best] xs[base + left]:
-      best := left
-    let right = left + 1
-    if right < len and Ord.less xs[base + best] xs[base + right]:
-      best := right
-    if best == root:
-      break
-    let tmp = xs[base + root]
-    xs[base + root] := xs[base + best]
-    xs[base + best] := tmp
-    root := best
-  return xs
-
-private func heapsort (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
-  let len = hi - lo + 1
-  if len > 1:
-    let i = len >> 1
+    run := self + 1
+  // Only test the other direction if the prefix was constant.
+  if cmp xs[0] xs[run - 1] >= 0i32:
+    let i = run + 1
     for ever:
-      if i == 0:
+      if i == n:
         break
-      i := self - 1
-      xs := sift_down lo len i self
-    let end = len - 1
-    for ever:
-      if end == 0:
+      if cmp xs[i - 1] xs[i] < 0i32:
         break
-      let tmp = xs[lo]
-      xs[lo] := xs[lo + end]
-      xs[lo + end] := tmp
-      xs := sift_down lo end 0 self
-      end := self - 1
-  return xs
+      i := self + 1
+    if i == n:
+      return reverse xs
 
-private func insertion (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
-  let i = lo + 1
-  for ever:
-    if i > hi:
-      break
-    let key = xs[i]
-    let j = i
-    for ever:
-      if j <= lo:
-        break
-      let prev = xs[j - 1]
-      if not (Ord.less key prev):
-        break
-      xs[j] := prev
-      j := self - 1
-    xs[j] := key
-    i := self + 1
-  return xs
+  if n - run <= 8:
+    if n - run >= 3:
+      let at_front = true
+      for i in run .. n:
+        if cmp xs[0] xs[i] < 0i32:
+          at_front := false
+          break
+      if at_front:
+        xs := reverse_range 0 run self
+        xs := reverse self
+        return insert_by cmp 1 (n - run) xs
+    return insert_by cmp run n xs
 
-// Sort using the element type's Ord implementation.
-func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  if run >= (n >> 1) and cmp xs[0] xs[n - 1] >= 0i32:
+    let i = run + 1
+    for ever:
+      if i == n or cmp xs[i] xs[i - 1] < 0i32:
+        break
+      i := self + 1
+    if i == n:
+      xs := reverse_range 0 run self
+      xs := reverse_range run n self
+      return reverse xs
+  return pdq_by cmp xs
+
+private func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
   let n = xs.length
-  if n > 1:
-    let lo_st = @array.fill 96 0
-    let hi_st = @array.fill 96 0
-    let dp_st = @array.fill 96 0
-    let sp: U32 = 1
-    lo_st[0] := 0
-    hi_st[0] := n - 1
-    dp_st[0] := log2_u32 n * 2
+  // One suspended (lo, hi-exclusive, bad) triple per nested smaller side.
+  // Each descent at least halves the remaining length, so 32 triples suffice.
+  let frames = @array.fill 96 0
+  let sp: U32 = 0
+  let lo: U32 = 0
+  let hi = n
+  let bad = log2_u32 n
+  for ever:
+    let len = hi - lo
+    // The named comparator amortizes partitioning over larger paired leaves.
+    if len <= 64:
+      if len > 1:
+        xs := insert_by cmp (lo + 1) hi self
+    else:
+      let pivot_index = choose_pivot_by cmp lo hi xs
+      let pivot = xs[pivot_index]
+      if lo > 0 and cmp xs[lo - 1] pivot >= 0i32:
+        // The predecessor bounds this range. Compact the minimum class.
+        let begin = lo
+        for i in lo .. hi:
+          let value = xs[i]
+          if cmp pivot value >= 0i32:
+            if i != begin:
+              xs[i] := xs[begin]
+              xs[begin] := value
+            begin := self + 1
+        if begin > lo:
+          lo := begin
+          continue
 
-    for ever:
-      if sp == 0:
-        break
-      sp := self - 1
-      let lo = lo_st[sp]
-      let hi = hi_st[sp]
-      let depth = dp_st[sp]
-      let len = hi - lo + 1
-      if len <= 16:
-        xs := insertion lo hi self
-      else:
-        if depth == 0:
-          xs := heapsort lo hi self
+      // Leave a hole at lo. The saved pivot fills its final slot after the scan.
+      if pivot_index != lo:
+        xs[pivot_index] := xs[lo]
+      let first = lo + 1
+      let last = hi
+      let already_partitioned = true
+      for ever:
+        if first == last:
+          break
+        let l = xs[first]
+        for ever:
+          if cmp l pivot >= 0i32:
+            break
+          first := self + 1
+          if first == last:
+            break
+          l := xs[first]
+        if first == last:
+          break
+        for ever:
+          last := self - 1
+          if first == last:
+            break
+          let r = xs[last]
+          if cmp r pivot < 0i32:
+            xs[first] := r
+            xs[last] := l
+            first := self + 1
+            already_partitioned := false
+            break
+      let cut = first - 1
+      if cut != lo:
+        xs[lo] := xs[cut]
+      xs[cut] := pivot
+      let left = cut - lo
+      let right = hi - first
+      // An ordered half can be retired independently. Put the key back even
+      // if the budget expires halfway through a move.
+      if already_partitioned:
+        for side in 0 .. 2:
+          let begin = if side == 0 then lo else first
+          let end = if side == 0 then cut else hi
+          let shifts: U32 = 8
+          let finished = true
+          if end > begin:
+            for i in (begin + 1) .. end:
+              let key = xs[i]
+              let j = i
+              for ever:
+                if j == begin:
+                  break
+                let prev = xs[j - 1]
+                if cmp key prev >= 0i32:
+                  break
+                if shifts == 0:
+                  finished := false
+                  break
+                xs[j] := prev
+                j := self - 1
+                shifts := self - 1
+              if j != i:
+                xs[j] := key
+              if not finished:
+                break
+          if finished:
+            if side == 0:
+              left := 0
+            else:
+              right := 0
+      if (left > 1 or right > 1) and (cut - lo < (len >> 3) or hi - first < (len >> 3)):
+        bad := self - 1
+        if bad == 0:
+          xs := heap_sort_by cmp lo hi self
+          left := 0
+          right := 0
         else:
-          let next_depth = depth - 1
-          let mid = lo + (len >> 1)
-          if Ord.less xs[mid] xs[lo]:
-            let t = xs[lo]
-            xs[lo] := xs[mid]
-            xs[mid] := t
-          if Ord.less xs[hi] xs[lo]:
-            let t = xs[lo]
-            xs[lo] := xs[hi]
-            xs[hi] := t
-          if Ord.less xs[hi] xs[mid]:
-            let t = xs[mid]
-            xs[mid] := xs[hi]
-            xs[hi] := t
-          let pivot = xs[mid]
-          let i = lo
-          let j = hi
-          for ever:
-            for ever:
-              if not (Ord.less xs[i] pivot):
-                break
-              i := self + 1
-            for ever:
-              if not (Ord.less pivot xs[j]):
-                break
-              j := self - 1
-            if i >= j:
-              break
-            let t = xs[i]
-            xs[i] := xs[j]
-            xs[j] := t
-            i := self + 1
-            j := self - 1
-          let left_len = j - lo + 1
-          let right_len = hi - j
-          if left_len >= right_len:
-            if lo < j:
-              lo_st[sp] := lo
-              hi_st[sp] := j
-              dp_st[sp] := next_depth
-              sp := self + 1
-            if j + 1 < hi:
-              lo_st[sp] := j + 1
-              hi_st[sp] := hi
-              dp_st[sp] := next_depth
-              sp := self + 1
+          if left > 24:
+            xs := break_pattern lo cut self
+          if right > 24:
+            xs := break_pattern first hi self
+      if left > 1 or right > 1:
+        if left <= 1:
+          lo := first
+        else:
+          if right <= 1:
+            hi := cut
           else:
-            if j + 1 < hi:
-              lo_st[sp] := j + 1
-              hi_st[sp] := hi
-              dp_st[sp] := next_depth
-              sp := self + 1
-            if lo < j:
-              lo_st[sp] := lo
-              hi_st[sp] := j
-              dp_st[sp] := next_depth
-              sp := self + 1
+            if left <= right:
+              frames[sp] := first
+              frames[sp + 1] := hi
+              hi := cut
+            else:
+              frames[sp] := lo
+              frames[sp + 1] := cut
+              lo := first
+            frames[sp + 2] := bad
+            sp := self + 3
+        continue
+    if sp == 0:
+      break
+    sp := self - 3
+    lo := frames[sp]
+    hi := frames[sp + 1]
+    bad := frames[sp + 2]
   return xs
 
 func is_sorted (xs: #[a]): Bool where { Ord a } =>
@@ -366,16 +711,19 @@ func is_sorted_by (cmp: a -> a -> I32) -> (xs: #[a]): Bool =>
   return true
 
 func lower_bound_u32 (target: U32) -> (xs: #[U32]): U32 =>
-  let lo: U32 = 0
-  let hi = xs.length
+  let size = xs.length
+  if size == 0:
+    return 0
+  let base = 0
   for ever:
-    if lo >= hi:
-      return lo
-    let mid = lo + ((hi - lo) >> 1)
-    if xs[mid] < target:
-      lo := mid + 1
-    else:
-      hi := mid
+    if size <= 1:
+      break
+    let half = size >> 1
+    // base is zero or an index whose key is strictly below target.
+    let mid = base + half
+    base := if xs[mid] < target then mid else self
+    size := self - half
+  return if xs[base] < target then base + 1 else base
 
 func binary_search_u32 (target: U32) -> (xs: #[U32]): Maybe U32 =>
   let idx = lower_bound_u32 target xs

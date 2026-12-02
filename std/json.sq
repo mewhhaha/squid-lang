@@ -3,8 +3,9 @@
 //! Parsed JSON values live in a single flat [`JsonDoc`] arena (`tags`,
 //! `data_a`, `data_b`, `nums`, `str_bytes`, `children`) indexed by `U32` node
 //! handles, avoiding recursive heap boxing. Both parsing and serialization use
-//! explicit iterative stacks.
+//! iterative traversal. Open containers link to their parents in the arena.
 
+import * as simd from "./simd"
 import * as bytes from "./bytes"
 
 const TAG_NULL: 0 = 0
@@ -35,135 +36,283 @@ type JsonDoc is data = $JsonDoc {
   root: U32,
 }
 
+private func whitespace (ch: U8): Bool =>
+  return ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r'
+
 private func skip_ws (src: #[U8]) -> (pos: U32): U32 =>
   let n = src.length
-  let i = pos
+  if pos >= n or not (whitespace src[pos]):
+    return pos
+  let i = pos + 1
+  if i >= n or not (whitespace src[i]):
+    return i
   for ever:
-    if i >= n:
-      return i
-    let ch = src[i]
-    if ch != ' ' and ch != '\t' and ch != '\n' and ch != '\r':
-      return i
-    i := self + 1
+    if n - i < 16:
+      break
+    let x = simd.load_u8x16 i src
+    let spaces = simd.u8_eq x (simd.u8_splat ' ')
+    let tabs = simd.u8_eq x (simd.u8_splat '\t')
+    let lf = simd.u8_eq x (simd.u8_splat '\n')
+    let cr = simd.u8_eq x (simd.u8_splat '\r')
+    let mask = simd.u8_bitmask (simd.u64_or (simd.u64_or spaces tabs) (simd.u64_or lf cr))
+    if mask != 65535:
+      return i + bytes.first_mask_bit (mask ^ 65535)
+    i := self + 16
+  for j in i..n:
+    if not (whitespace src[j]):
+      return j
+  return n
 
-private func hex_val (ch: U8): I32 =>
-  if ch >= '0' and ch <= '9':
-    return (ch - '0').to_i32
-  if ch >= 'a' and ch <= 'f':
-    return (ch - 'a').to_i32 + 10i32
-  if ch >= 'A' and ch <= 'F':
-    return (ch - 'A').to_i32 + 10i32
-  return -1i32
+// Find the first byte requiring an escape in a serialized string.
+private func clean_end (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
+  let i = start
+  for ever:
+    if end - i < 16:
+      break
+    let x = simd.load_u8x16 i buf
+    let quote = simd.u8_eq x (simd.u8_splat '"')
+    let slash = simd.u8_eq x (simd.u8_splat '\\')
+    let ctl = simd.u8_lt x (simd.u8_splat 32)
+    let stop = simd.u64_or (simd.u64_or quote slash) ctl
+    let mask = simd.u8_bitmask stop
+    if mask != 0:
+      return i + bytes.first_mask_bit mask
+    i := self + 16
+  for j in i..end:
+    let ch = buf[j]
+    if ch == '"' or ch == '\\' or ch < 32:
+      return j
+  return end
 
-private func push_utf8 (out: own #[U8]) -> (cp: U32): #[U8] =>
-  if cp < 0x80:
-    return out.push cp.to_u8
-  if cp < 0x800:
-    out := self.push (0xc0 | (cp >> 6)).to_u8
-    return out.push (0x80 | (cp & 0x3f)).to_u8
-  if cp < 0x10000:
-    out := self.push (0xe0 | (cp >> 12)).to_u8
-    out := self.push (0x80 | ((cp >> 6) & 0x3f)).to_u8
-    return out.push (0x80 | (cp & 0x3f)).to_u8
-  out := self.push (0xf0 | (cp >> 18)).to_u8
-  out := self.push (0x80 | ((cp >> 12) & 0x3f)).to_u8
-  out := self.push (0x80 | ((cp >> 6) & 0x3f)).to_u8
-  return out.push (0x80 | (cp & 0x3f)).to_u8
+// Width of a validated non-ASCII scalar, or zero at its invalid lead.
+private func utf8_width (src: #[U8]) -> (i: U32): U32 =>
+  let c = src[i]
+  let left = src.length - i
+  if c < 0xc2 or c > 0xf4 or left < 2:
+    return 0
+  let b = src[i + 1]
+  if (b & 0xc0) != 0x80:
+    return 0
+  if c < 0xe0:
+    return 2
+  if left < 3 or (src[i + 2] & 0xc0) != 0x80:
+    return 0
+  if c < 0xf0:
+    return if (c == 0xe0 and b < 0xa0) or (c == 0xed and b >= 0xa0) then 0 else 3
+  if left < 4 or (src[i + 3] & 0xc0) != 0x80 or (c == 0xf0 and b < 0x90) or (c == 0xf4 and b >= 0x90):
+    return 0
+  return 4
+
+private const HEX_VALUE: #[U8] = #[
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255, 255, 255, 255, 255, 255,
+  255, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+]
+
+private const SIMPLE_ESCAPE: #[U8] = #[
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 47,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 92, 0, 0, 0,
+  0, 0, 8, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 10, 0,
+  0, 0, 13, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
 
 private func parse_hex4 (src: #[U8]) -> (pos: U32): I32 =>
-  if pos + 4 > src.length:
+  if pos > src.length or src.length - pos < 4:
     return -1i32
-  let h0 = hex_val src[pos]
-  let h1 = hex_val src[pos + 1]
-  let h2 = hex_val src[pos + 2]
-  let h3 = hex_val src[pos + 3]
-  if h0 < 0i32 or h1 < 0i32 or h2 < 0i32 or h3 < 0i32:
+  let a = HEX_VALUE[src[pos].to_u32]
+  let b = HEX_VALUE[src[pos + 1].to_u32]
+  let c = HEX_VALUE[src[pos + 2].to_u32]
+  let d = HEX_VALUE[src[pos + 3].to_u32]
+  if (a | b | c | d) > 15:
     return -1i32
-  return (h0 << 12i32) | (h1 << 8i32) | (h2 << 4i32) | h3
+  return (a.to_i32 << 12i32) | (b.to_i32 << 8i32) | (c.to_i32 << 4i32) | d.to_i32
 
-// Parse a JSON string starting at `src[pos] == '"'`, appending unescaped UTF-8
-// into `str_buf`. Returns (str_buf, next_pos, start_off, end_off, err_code).
-// err_code == 0 means success.
-private func parse_string (src: #[U8]) -> (pos: U32) -> (str_buf: own #[U8]): (#[U8], U32, U32, U32, U32) =>
-  let n = src.length
-  let start_off = str_buf.length
-  let next_pos = pos
-  let err_code: U32 = 0
-  let i = pos + 1
-  if pos >= n or src[pos] != '"':
-    err_code := 1
+private const STRING_STOP: #[U8] = #[
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+]
+
+// The source and destination advances are equal throughout an ASCII span.
+// Return the number of bytes copied, stopping before any byte needing action.
+private func copy_literal (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (w: U32): (#[U8], U32) =>
+  let left = src.length - start
+  let room = out.length - w
+  let limit = if room < left then room else left
+  let prefix = if limit < 8 then limit else 8
+  for k in 0..prefix:
+    let c = src[start + k]
+    if STRING_STOP[c.to_u32] != 0:
+      return (out, k)
+    out[w + k] := c
+  let j = prefix
   for ever:
-    if err_code != 0:
+    if limit - j < 16:
       break
-    if i >= n:
-      next_pos := i
-      err_code := 2
+    let x = simd.load_u8x16 (start + j) src
+    let quote = simd.u8_eq x (simd.u8_splat '"')
+    let slash = simd.u8_eq x (simd.u8_splat '\\')
+    let control = simd.u8_lt x (simd.u8_splat 32)
+    let stop = simd.u64_or x (simd.u64_or control (simd.u64_or quote slash))
+    if simd.u8_bitmask stop != 0:
       break
-    let ch = src[i]
-    if ch == '"':
-      next_pos := i + 1
-      break
-    if ch < 0x20u8:
-      next_pos := i
-      err_code := 3
-      break
-    if ch != '\\':
-      str_buf := self.push ch
-      i := self + 1
-    else:
-      i := self + 1
-      if i >= n:
-        next_pos := i
-        err_code := 4
+    out := simd.store_u8x16 (w + j) x self
+    j := self + 16
+  for k in j..limit:
+    let c = src[start + k]
+    if STRING_STOP[c.to_u32] != 0:
+      return (out, k)
+    out[w + k] := c
+  return (out, limit)
+
+// Consume a run starting at a backslash. Error 11 leaves the cursor on the
+// unconsumed escape so the caller can grow the destination and resume.
+private func write_escapes (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
+  let n = src.length
+  let i = start
+  let w = used
+  for ever:
+    // Each iteration writes exactly one output byte for a simple escape or
+    // an escaped ASCII scalar. Multi-byte scalars are handled below.
+    for j in w..out.length:
+      if n - i < 2 or src[i] != '\\':
         break
-      let esc = src[i]
-      i := self + 1
-      if esc == 'u':
-        let code = parse_hex4 src i
-        if code < 0i32:
-          next_pos := i
-          err_code := 5
-          break
-        i := self + 4
-        let cp = code.to_u32
-        if cp >= 0xd800 and cp <= 0xdbff:
-          if i + 6 > n or src[i] != '\\' or src[i + 1] != 'u':
-            next_pos := i
-            err_code := 6
-            break
-          let low = parse_hex4 src (i + 2)
-          if low < 0xdc00i32 or low > 0xdfffi32:
-            next_pos := i
-            err_code := 7
-            break
-          i := self + 6
-          let full = 0x10000 + ((cp - 0xd800) << 10) + (low.to_u32 - 0xdc00)
-          str_buf := push_utf8 self full
-        else:
-          if cp >= 0xdc00 and cp <= 0xdfff:
-            next_pos := i
-            err_code := 8
-            break
-          str_buf := push_utf8 self cp
+      let esc = src[i + 1]
+      let byte = SIMPLE_ESCAPE[esc.to_u32]
+      if byte != 0:
+        i := self + 2
       else:
-        let mapped: I32 =
-          case esc of
-            '"' => 34i32
-            '\\' => 92i32
-            '/' => 47i32
-            'b' => 8i32
-            'f' => 12i32
-            'n' => 10i32
-            'r' => 13i32
-            't' => 9i32
-            _ => -1i32
-        if mapped < 0i32:
-          next_pos := i
-          err_code := 9
+        if esc != 'u' or n - i < 6 or src[i + 2] != '0' or src[i + 3] != '0':
           break
-        str_buf := self.push mapped.to_u8
-  let end_off = str_buf.length
-  return (str_buf, next_pos, start_off, end_off, err_code)
+        let hi = HEX_VALUE[src[i + 4].to_u32]
+        let lo = HEX_VALUE[src[i + 5].to_u32]
+        if hi > 7 or lo > 15:
+          break
+        byte := (hi << 4u8) | lo
+        i := self + 6
+      out[j] := byte
+      w := j + 1
+    if i == n or src[i] != '\\':
+      return (out, i, w, 0)
+    if w == out.length:
+      return (out, i, w, 11)
+    if n - i < 2:
+      return (out, i, w, 4)
+    if src[i + 1] != 'u':
+      return (out, i, w, 9)
+    let code = parse_hex4 src (i + 2)
+    if code < 0i32:
+      return (out, i, w, 5)
+    let cp = code.to_u32
+    let next = i + 6
+    if cp >= 0xd800 and cp <= 0xdfff:
+      if cp >= 0xdc00:
+        return (out, i, w, 8)
+      if n - next < 6 or src[next] != '\\' or src[next + 1] != 'u':
+        return (out, i, w, 6)
+      let low = parse_hex4 src (next + 2)
+      if low < 0xdc00i32 or low > 0xdfffi32:
+        return (out, i, w, 7)
+      cp := 0x10000 + ((self - 0xd800) << 10) + (low.to_u32 - 0xdc00)
+      next := self + 6
+    let width = if cp < 0x800 then 2 else if cp < 0x10000 then 3 else 4
+    if out.length - w < width:
+      return (out, i, w, 11)
+    if width == 2:
+      out[w] := (0xc0 | (cp >> 6)).to_u8
+    else:
+      if width == 3:
+        out[w] := (0xe0 | (cp >> 12)).to_u8
+      else:
+        out[w] := (0xf0 | (cp >> 18)).to_u8
+        out[w + 1] := (0x80 | ((cp >> 12) & 63)).to_u8
+      out[w + width - 2] := (0x80 | ((cp >> 6) & 63)).to_u8
+    out[w + width - 1] := (0x80 | (cp & 63)).to_u8
+    w := self + width
+    i := next
+
+private func parse_string (src: #[U8]) -> (pos: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
+  let n = src.length
+  let i = pos + 1
+  let w = used
+  for ever:
+    if i == n:
+      return (out, i, w, 2)
+    let c = src[i]
+    if c == '"':
+      return (out, i + 1, w, 0)
+    let grow = false
+    if c == '\\':
+      let (dst, next, written, err) = write_escapes src i out w
+      out := dst
+      i := next
+      w := written
+      if err != 0 and err != 11:
+        return (out, i, w, err)
+      grow := err == 11
+    else:
+      if c < 32:
+        return (out, i, w, 3)
+      if c >= 128:
+        let width = utf8_width src i
+        if width == 0:
+          return (out, i, w, 10)
+        if out.length - w < width:
+          grow := true
+        else:
+          for k in 0..width:
+            out[w + k] := src[i + k]
+          i := self + width
+          w := self + width
+      else:
+        let (dst, copied) = copy_literal src i out w
+        out := dst
+        i := self + copied
+        w := self + copied
+        grow := copied == 0
+    if grow:
+      let needed = n - i - (out.length - w)
+      let step = if out.length < 256 then 256 else out.length
+      let add = if needed < step then needed else step
+      out := Array.extend self (@array.fill add 0u8)
 
 private func str_error_text (code: U32): Text =>
   if code == 1:
@@ -182,244 +331,193 @@ private func str_error_text (code: U32): Text =>
     return "invalid low surrogate"
   if code == 8:
     return "unpaired low surrogate"
+  if code == 10:
+    return "invalid UTF-8 in string"
   return "invalid escape character"
 
-// Validate RFC 8259 number syntax and return end position (or 0 on invalid).
-private func scan_number (src: #[U8]) -> (pos: U32): U32 =>
+private func digit (c: U8): Bool => c.to_u32 - 48 <= 9
+
+// Accumulate up to nine integer digits while checking RFC syntax. The
+// sentinel asks bytes.parse_f64 to round fractions, exponents or longer integers.
+private func scan_number (src: #[U8]) -> (pos: U32): (U32, U32) =>
   let n = src.length
-  let i = pos
-  if i < n and src[i] == '-':
-    i := self + 1
-  if i >= n:
-    return 0
-  if src[i] == '0':
-    i := self + 1
-  else:
-    if src[i] < '1' or src[i] > '9':
-      return 0
+  let i = if src[pos] == '-' then pos + 1 else pos
+  if i == n or not (digit src[i]):
+    return (0, 0)
+  let whole = src[i].to_u32 - 48
+  let start = i
+  i := self + 1
+  if whole != 0:
     for ever:
-      if i >= n or src[i] < '0' or src[i] > '9':
+      if i == n or not (digit src[i]):
         break
+      whole := self * 10 + src[i].to_u32 - 48
       i := self + 1
+  if i - start > 9:
+    whole := 0xffffffff
   if i < n and src[i] == '.':
+    whole := 0xffffffff
     i := self + 1
-    if i >= n or src[i] < '0' or src[i] > '9':
-      return 0
+    let first = i
     for ever:
-      if i >= n or src[i] < '0' or src[i] > '9':
+      if i == n or not (digit src[i]):
         break
       i := self + 1
+    if first == i:
+      return (0, 0)
   if i < n and (src[i] == 'e' or src[i] == 'E'):
+    whole := 0xffffffff
     i := self + 1
     if i < n and (src[i] == '+' or src[i] == '-'):
       i := self + 1
-    if i >= n or src[i] < '0' or src[i] > '9':
-      return 0
+    let first = i
     for ever:
-      if i >= n or src[i] < '0' or src[i] > '9':
+      if i == n or not (digit src[i]):
         break
       i := self + 1
-  return i
+    if first == i:
+      return (0, 0)
+  return (i, whole)
 
 // Iterative RFC 8259 parser into flat JsonDoc arena.
-// Container stack frame stores (node_id, kind: 0=array 1=object, tmp_start).
 func parse (src: #[U8]): Result [JsonDoc, Text] =>
   let n = src.length
-  let tags: #[U8] = Array.with_capacity 64
-  let data_a: #[U32] = Array.with_capacity 64
-  let data_b: #[U32] = Array.with_capacity 64
-  let nums: #[F64] = Array.with_capacity 32
-  let str_bytes: #[U8] = Array.with_capacity 128
-  let children: #[U32] = Array.with_capacity 64
+  let nodes = 4 + (if n < 4096 then n >> 2 else 1024)
+  let strings = if n < 4096 then n else 4096
+  let tags: #[U8] = Array.with_capacity nodes
+  let data_a: #[U32] = Array.with_capacity nodes
+  let data_b: #[U32] = Array.with_capacity nodes
+  let nums: #[F64] = Array.with_capacity (nodes >> 1)
+  let str_bytes: #[U8] = @array.fill strings 0u8
+  let str_used: U32 = 0
+  let children: #[U32] = Array.with_capacity nodes
   // Temporary stack for nested container child IDs before finalizing contiguous slices
-  let tmp_kids: #[U32] = Array.with_capacity 64
-  let st_node: #[U32] = Array.with_capacity 16
-  let st_kind: #[U8] = Array.with_capacity 16
-  let st_tstart: #[U32] = Array.with_capacity 16
+  let tmp_kids: #[U32] = Array.with_capacity nodes
+  // While a container is open its data slots hold the parent ID and the
+  // start of its pending children. Closing it publishes the final span.
+  let parent: U32 = 0
+  let depth: U32 = 0
 
-  let pos = skip_ws src 0
-  let root_id: U32 = 0
-  let have_root = false
-
-  // State machine:
-  // mode 0 = expecting a value
-  // mode 1 = just finished a value (attach to top container, expect ',' or close)
+  // mode 0 expects a value, mode 1 an object key, mode 2 a delimiter.
   let mode: U32 = 0
   let last_val: U32 = 0
-
+  let pos: U32 = 0
   for ever:
-    if mode == 0:
+    if pos < n and src[pos] <= 32:
       pos := skip_ws src self
-      if pos >= n:
+    if mode == 2:
+      if depth == 0:
+        break
+      if pos == n:
+        return $Err "unterminated container"
+      tmp_kids := self.push last_val
+      let object = tags[parent] == TAG_OBJECT
+      let ch = src[pos]
+      pos := self + 1
+      if ch == ',':
+        mode := if object then 1 else 0
+      else:
+        if ch != (if object then '}' else ']'):
+          return $Err "expected ',' or closing delimiter"
+        let cid = parent
+        let first = data_b[cid]
+        parent := data_a[cid]
+        depth := self - 1
+        let count = tmp_kids.length - first
+        data_a[cid] := children.length
+        data_b[cid] := if object then count >> 1 else count
+        children := Array.extend_view self (&tmp_kids[first..tmp_kids.length])
+        tmp_kids := Array.truncate self first
+        last_val := cid
+    else:
+      let key = mode == 1
+      if key and (pos == n or src[pos] != '"'):
+        return $Err "expected '\"'"
+      if pos == n:
         return $Err "unexpected end of input"
       let ch = src[pos]
-      if ch == '{':
-        if st_node.length >= MAX_DEPTH:
-          return $Err "maximum JSON nesting depth exceeded"
-        let id = tags.length
-        tags := self.push TAG_OBJECT
-        data_a := self.push 0
-        data_b := self.push 0
-        pos := skip_ws src (self + 1)
-        if pos < n and src[pos] == '}':
-          pos := self + 1
-          last_val := id
-          mode := 1
-        else:
-          st_node := self.push id
-          st_kind := self.push 1u8
-          st_tstart := self.push tmp_kids.length
-          // Parse first key
-          let (sb, p2, ks, ke, err) = parse_string src pos str_bytes
-          str_bytes := sb
-          if err != 0:
-            return $Err (str_error_text err)
-          let key_id = tags.length
-          tags := self.push TAG_STRING
-          data_a := self.push ks
-          data_b := self.push ke
-          tmp_kids := self.push key_id
-          pos := skip_ws src p2
-          if pos >= n or src[pos] != ':':
+      let id = tags.length
+      let tag: U8 = TAG_NULL
+      let a: U32 = 0
+      let b: U32 = 0
+      mode := 2
+      if ch == '"':
+        a := str_used
+        let (sb, next, written, err) = parse_string src pos str_bytes str_used
+        if err != 0:
+          return $Err (str_error_text err)
+        str_bytes := sb
+        str_used := written
+        b := written
+        tag := TAG_STRING
+        pos := next
+        if key:
+          if pos < n and src[pos] <= 32:
+            pos := skip_ws src self
+          if pos == n or src[pos] != ':':
             return $Err "expected ':' after object key"
           pos := self + 1
+          tmp_kids := self.push id
+          mode := 0
       else:
-        if ch == '[':
-          if st_node.length >= MAX_DEPTH:
+        if ch == '{' or ch == '[':
+          if depth >= MAX_DEPTH:
             return $Err "maximum JSON nesting depth exceeded"
-          let id = tags.length
-          tags := self.push TAG_ARRAY
-          data_a := self.push 0
-          data_b := self.push 0
-          pos := skip_ws src (self + 1)
-          if pos < n and src[pos] == ']':
-            pos := self + 1
-            last_val := id
-            mode := 1
-          else:
-            st_node := self.push id
-            st_kind := self.push 0u8
-            st_tstart := self.push tmp_kids.length
-        else:
-          if ch == '"':
-            let (sb, p2, ss, se, err) = parse_string src pos str_bytes
-            str_bytes := sb
-            if err != 0:
-              return $Err (str_error_text err)
-            let id = tags.length
-            tags := self.push TAG_STRING
-            data_a := self.push ss
-            data_b := self.push se
-            pos := p2
-            last_val := id
-            mode := 1
-          else:
-            if ch == 't':
-              if pos + 4 > n or src[pos + 1] != 'r' or src[pos + 2] != 'u' or src[pos + 3] != 'e':
-                return $Err "invalid token"
-              let id = tags.length
-              tags := self.push TAG_TRUE
-              data_a := self.push 0
-              data_b := self.push 0
-              pos := self + 4
-              last_val := id
-              mode := 1
-            else:
-              if ch == 'f':
-                if pos + 5 > n or src[pos + 1] != 'a' or src[pos + 2] != 'l' or src[pos + 3] != 's' or src[pos + 4] != 'e':
-                  return $Err "invalid token"
-                let id = tags.length
-                tags := self.push TAG_FALSE
-                data_a := self.push 0
-                data_b := self.push 0
-                pos := self + 5
-                last_val := id
-                mode := 1
-              else:
-                if ch == 'n':
-                  if pos + 4 > n or src[pos + 1] != 'u' or src[pos + 2] != 'l' or src[pos + 3] != 'l':
-                    return $Err "invalid token"
-                  let id = tags.length
-                  tags := self.push TAG_NULL
-                  data_a := self.push 0
-                  data_b := self.push 0
-                  pos := self + 4
-                  last_val := id
-                  mode := 1
-                else:
-                  let end_p = scan_number src pos
-                  if end_p == 0:
-                    return $Err "unexpected token"
-                  case bytes.parse_f64 src pos end_p of
-                    $Some fv =>
-                      let num_idx = nums.length
-                      nums := self.push fv
-                      let id = tags.length
-                      tags := self.push TAG_NUMBER
-                      data_a := self.push num_idx
-                      data_b := self.push 0
-                      pos := end_p
-                      last_val := id
-                      mode := 1
-                    $Nothing =>
-                      return $Err "invalid number"
-    else:
-      // mode == 1: completed a value `last_val`
-      if st_node.length == 0:
-        root_id := last_val
-        have_root := true
-        break
-      tmp_kids := self.push last_val
-      let top = st_node.length - 1
-      let kind = st_kind[top]
-      pos := skip_ws src self
-      if pos >= n:
-        return $Err "unterminated container"
-      let ch = src[pos]
-      if ch == ',':
-        pos := skip_ws src (self + 1)
-        if kind == 1u8:
-          // Object: parse next key + ':'
-          let (sb, p2, ks, ke, err) = parse_string src pos str_bytes
-          str_bytes := sb
-          if err != 0:
-            return $Err (str_error_text err)
-          let key_id = tags.length
-          tags := self.push TAG_STRING
-          data_a := self.push ks
-          data_b := self.push ke
-          tmp_kids := self.push key_id
-          pos := skip_ws src p2
-          if pos >= n or src[pos] != ':':
-            return $Err "expected ':' after object key"
+          let object = ch == '{'
+          tag := if object then TAG_OBJECT else TAG_ARRAY
           pos := self + 1
-        mode := 0
-      else:
-        let close_ch = if kind == 1u8 then '}' else ']'
-        if ch != close_ch:
-          return $Err "expected ',' or closing delimiter"
-        pos := self + 1
-        let cid = st_node[top]
-        let tstart = st_tstart[top]
-        let count_raw = tmp_kids.length - tstart
-        let cstart = children.length
-        for k in tstart .. tmp_kids.length:
-          children := self.push tmp_kids[k]
-        // Pop temp kids & container frame
-        tmp_kids := Array.truncate self tstart
-        st_node := Array.truncate self top
-        st_kind := Array.truncate self top
-        st_tstart := Array.truncate self top
-        data_a[cid] := cstart
-        data_b[cid] := if kind == 1u8 then count_raw >> 1 else count_raw
-        last_val := cid
-
-  if not have_root:
-    return $Err "empty JSON input"
-  pos := skip_ws src self
+          if pos < n and src[pos] <= 32:
+            pos := skip_ws src self
+          if pos < n and src[pos] == (if object then '}' else ']'):
+            pos := self + 1
+          else:
+            a := parent
+            b := tmp_kids.length
+            parent := id
+            depth := self + 1
+            mode := if object then 1 else 0
+        else:
+          if ch == 't':
+            if n - pos < 4 or src[pos + 1] != 'r' or src[pos + 2] != 'u' or src[pos + 3] != 'e':
+              return $Err "invalid token"
+            tag := TAG_TRUE
+            pos := self + 4
+          else:
+            if ch == 'f':
+              if n - pos < 5 or src[pos + 1] != 'a' or src[pos + 2] != 'l' or src[pos + 3] != 's' or src[pos + 4] != 'e':
+                return $Err "invalid token"
+              tag := TAG_FALSE
+              pos := self + 5
+            else:
+              if ch == 'n':
+                if n - pos < 4 or src[pos + 1] != 'u' or src[pos + 2] != 'l' or src[pos + 3] != 'l':
+                  return $Err "invalid token"
+                pos := self + 4
+              else:
+                let (next, integer) = scan_number src pos
+                if next == 0:
+                  return $Err "unexpected token"
+                let fv = integer.to_f64
+                if integer == 0xffffffff:
+                  let $Some parsed = bytes.parse_f64 src pos next else:
+                    return $Err "invalid number"
+                  fv := parsed
+                else:
+                  if ch == '-':
+                    fv := F64.neg self
+                tag := TAG_NUMBER
+                a := nums.length
+                nums := self.push fv
+                pos := next
+      tags := self.push tag
+      data_a := self.push a
+      data_b := self.push b
+      last_val := id
   if pos != n:
     return $Err "trailing characters after JSON value"
-  return $Ok ($JsonDoc { tags, data_a, data_b, nums, str_bytes, children, root: root_id })
+  str_bytes := Array.truncate self str_used
+  return $Ok ($JsonDoc { tags, data_a, data_b, nums, str_bytes, children, root: last_val })
+
 
 func parse_text (src: Text): Result [JsonDoc, Text] => parse (bytes.from_text src)
 
@@ -474,10 +572,8 @@ func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
     return $Nothing
   let s = data_a[node]
   let e = data_b[node]
-  let out = @array.fill (e - s) 0u8
-  for i in s .. e:
-    out[i - s] := str_bytes[i]
-  return $Some out
+  let out: #[U8] = Array.with_capacity (e - s)
+  return $Some (Array.extend_view out (&str_bytes[s..e]))
 
 func as_text (doc: JsonDoc) -> (node: U32): Maybe Text =>
   case as_bytes doc node of
@@ -533,71 +629,57 @@ const HEX_LOWER: #[U8] = b"0123456789abcdef"
 // Append one quoted JSON string from a valid UTF-8 byte range [s, e).
 func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U32): #[U8] =>
   out := self.push '"'
-  for i in s .. e:
-    let ch = buf[i]
-    if ch == '"':
-      out := self.push '\\'
-      out := self.push '"'
-    else:
-      if ch == '\\':
-        out := self.push '\\'
-        out := self.push '\\'
-      else:
-        if ch == 8u8:
-          out := self.push '\\'
-          out := self.push 'b'
-        else:
-          if ch == 12u8:
-            out := self.push '\\'
-            out := self.push 'f'
-          else:
-            if ch == 10u8:
-              out := self.push '\\'
-              out := self.push 'n'
-            else:
-              if ch == 13u8:
-                out := self.push '\\'
-                out := self.push 'r'
-              else:
-                if ch == 9u8:
-                  out := self.push '\\'
-                  out := self.push 't'
-                else:
-                  if ch < 0x20u8:
-                    out := bytes.extend b"\\u00" self
-                    out := self.push HEX_LOWER[(ch >> 4u8).to_u32]
-                    out := self.push HEX_LOWER[(ch & 15u8).to_u32]
-                  else:
-                    out := self.push ch
-  return out.push '"'
+  let i = s
+  for ever:
+    if i >= e:
+      return out.push '"'
+    let first = buf[i]
+    let stop = if first < 32 or first == '"' or first == '\\' then i else clean_end buf i e
+    if stop > i:
+      out := Array.extend_view self (&buf[i..stop])
+    if stop == e:
+      return out.push '"'
+    let ch = buf[stop]
+    let esc: U8 =
+      case ch of
+        '"' => '"'
+        '\\' => '\\'
+        8 => 'b'
+        12 => 'f'
+        10 => 'n'
+        13 => 'r'
+        9 => 't'
+        _ => 'u'
+    out := self.push '\\'
+    out := self.push esc
+    if esc == 'u':
+      out := self.push '0'
+      out := self.push '0'
+      out := self.push HEX_LOWER[(ch >> 4u8).to_u32]
+      out := self.push HEX_LOWER[(ch & 15u8).to_u32]
+    i := stop + 1
 
 private func append_json_number (out: own #[U8]) -> (v: F64): #[U8] =>
   // Emit NaN/Inf as null per RFC 8259
   if v != v or v > 1.7976931348623157e308f64 or v < -1.7976931348623157e308f64:
     return bytes.extend b"null" out
-  let i = F64.to_i64 v
-  if i.to_f64 == v and v >= -9007199254740991.0f64 and v <= 9007199254740991.0f64:
-    if v == 0.0f64:
-      return out.push '0'
-    return bytes.append_i64 i out
+  if v >= -9007199254740991.0f64 and v <= 9007199254740991.0f64:
+    let i = F64.to_i64 v
+    if i.to_f64 == v:
+      if v == 0.0f64:
+        return out.push '0'
+      return bytes.append_i64 i out
   // General floating point with up to 12 fractional digits, trimming trailing zeros
-  let raw = bytes.append_f64_fixed 12 v (Array.with_capacity 32)
-  let end = raw.length
-  let has_dot = false
-  for k in 0 .. end:
-    if raw[k] == '.':
-      has_dot := true
+  let start = out.length
+  out := bytes.append_f64_fixed 12 v self
+  let end = out.length
+  for ever:
+    if end <= start or out[end - 1] != '0':
       break
-  if has_dot:
-    for ever:
-      if end <= 1 or raw[end - 1] != '0':
-        break
-      end := self - 1
-    if end > 0 and raw[end - 1] == '.':
-      end := self - 1
-  for k in 0 .. end:
-    out := self.push raw[k]
-  return out
+    end := self - 1
+  if end > start and out[end - 1] == '.':
+    end := self - 1
+  return Array.truncate out end
 
 // Iterative serializer for any node in `doc`.
 func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
