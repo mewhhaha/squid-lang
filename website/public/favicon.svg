@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <title>Squid</title>
   <rect width="512" height="512" rx="112" fill="#2ADA9E"/>
-  <g transform="translate(256 256) scale(0.98) translate(-256 -256)">
-  <g stroke="#040304" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
-    <path fill="#FDF9F4" d="
+  <!-- The mark as a one-colour silhouette: the body, with the eyes cut out of it. -->
+  <path fill="#040304" fill-rule="evenodd" transform="translate(256 256) scale(0.98) translate(-256 -256)" d="
       M 256,30
       C 264,30 273,52 288,70
       C 304,90 326,104 344,122
@@ -66,15 +65,7 @@
       C 194,151 182,148 172,143
       C 159,138 158,132 168,122
       C 186,104 208,90 224,70
-      C 239,52 248,30 256,30 Z"/>
-    <path fill="none" d="M 210,154 C 211,144 214,128 219,116 M 302,154 C 301,144 298,128 293,116 M 212,259 C 231,266 281,266 300,259"/>
-  </g>
-  <path fill="#040304" d="
+      C 239,52 248,30 256,30 Z
     M 251,298 C 251,311 244,321 233,321 C 222,321 215,311 215,298 C 215,285 222,277 233,277 C 244,277 251,285 251,298 Z
     M 297,298 C 297,311 290,321 279,321 C 268,321 261,311 261,298 C 261,285 268,277 279,277 C 290,277 297,285 297,298 Z"/>
-  <g fill="#FDF9F4">
-    <circle cx="229" cy="290" r="6"/>
-    <circle cx="275" cy="290" r="6"/>
-  </g>
-</g>
 </svg>
