@@ -1,108 +1,146 @@
-import * as ecs from "ink/ecs"
-
 type Row = { x: U32, z: U32, vx: U32, vz: U32 }
+type LiveRange = { first: U32, end: U32 }
 
 func spawned (id: U32) -> (x: U32) -> (z: U32): Row =>
   return {x, z, vx: id % 7 + 1, vz: id % 5 + 2}
 
-func move_rows (selection: ecs.LiveRanges) -> (rows: own ecs.Pool Row): ecs.Pool Row =>
-  if rows.flags == 0 or rows.flags == 2:
-    let $ecs.Pool {extent, flags, meta, values} = rows
-    let size = values.length
-    for run in selection.ranges:
-      let first = run.first
-      let end = run.end
-      if end > size:
-        return panic "live range exceeds component storage"
-      for id in first .. end:
-        values[id] := {x: self.x + self.vx, z: self.z + self.vz, vx: self.vx, vz: self.vz}
-    return $ecs.Pool {extent, flags, meta, values}
-  for range in selection.ranges:
-    for id in range.first .. range.end:
-      let $Some row = ecs.read rows id else:
-        return panic "movement member has no row"
-      rows := ecs.write_row self id {x: row.x + row.vx, z: row.z + row.vz, vx: row.vx, vz: row.vz}
+func live_ranges (alive: #[U32]) -> (extent: U32) -> (ranges: own #[LiveRange]): #[LiveRange] =>
+  ranges := @storage.truncate self 0
+  let first: U32 = 0
+  for index in 0 .. alive.length:
+    let base = index * 32
+    let bits = alive[index]
+    if bits == 0:
+      if first < base:
+        ranges := @storage.push self {first, end: base}
+      first := min extent (base + 32)
+    else:
+      let holes = bits ^ 0xffffffff
+      for ever:
+        if holes == 0:
+          break
+        let dead = base + @u32.trailing_zeros holes
+        if dead >= extent:
+          break
+        if first < dead:
+          ranges := @storage.push self {first, end: dead}
+        first := dead + 1
+        holes := self & (self - 1)
+  if first < extent:
+    ranges := @storage.push self {first, end: extent}
+  return ranges
+
+func move_rows (ranges: #[LiveRange]) -> (rows: own #[Row]): #[Row] =>
+  let length = rows.length
+  for range in ranges:
+    let first = range.first
+    let end = range.end
+    if end > length:
+      return panic "live range exceeds component storage"
+    for id in first .. end:
+      rows[id] := {x: self.x + self.vx, z: self.z + self.vz, vx: self.vx, vz: self.vz}
   return rows
 
-func append_row (id: U32) -> (row: Row) -> (output: own #[U32]) =>
-  output := @storage.push self id
-  output := @storage.push self row.x
-  output := @storage.push self row.z
-  output := @storage.push self row.vx
-  output := @storage.push self row.vz
+func checkpoint (ranges: #[LiveRange]) -> (count: U32) -> (rows: #[Row]) -> (tick: U32) -> (output: own #[U32]): #[U32] =>
+  if count > (0xffffffff - 2) / 5:
+    return panic "replay checkpoint is too large"
+  let words = 2 + 5 * count
+  if output.length < words:
+    output := @storage.reserve self words
+    for _ in output.length .. words:
+      output := @storage.push self 0
+  if output.length > words:
+    output := @storage.truncate self words
+  if output.length < 2:
+    return panic "missing replay checkpoint header"
+  output[0] := tick
+  output[1] := count
+  let at: U32 = 2
+  let length = rows.length
+  for range in ranges:
+    let first = range.first
+    let end = range.end
+    if end > length:
+      return panic "live range exceeds component storage"
+    for id in first .. end:
+      if at >= output.length or output.length - at < 5:
+        return panic "replay checkpoint exceeds live count"
+      let row = rows[id]
+      output[at] := id
+      output[at + 1] := row.x
+      output[at + 2] := row.z
+      output[at + 3] := row.vx
+      output[at + 4] := row.vz
+      at := self + 5
+  if at != words:
+    return panic "replay checkpoint is short"
   return output
 
-func checkpoint (selection: ecs.LiveRanges) -> (rows: ecs.Pool Row) -> (tick: U32) -> (output: own #[U32]) =>
-  output := @storage.reserve self (2 + 5 * selection.count)
-  output := @storage.push self tick
-  output := @storage.push self selection.count
-  if rows.flags == 0 or rows.flags == 2:
-    let values = rows.values
-    for run in selection.ranges:
-      let end = run.end
-      if end > values.length:
-        return panic "live range exceeds component storage"
-      for id in run.first .. end:
-        output := append_row id values[id] self
-    return output
-  for range in selection.ranges:
-    for id in range.first .. range.end:
-      let $Some row = ecs.read rows id else:
-        return panic "checkpoint member has no row"
-      output := append_row id row self
-  return output
-
-// One binary tape owns the positions and ordered events. A snapshot contains
-// exactly the live rows in logical ID order, with no host object identities.
+// Entity IDs index stable rows. Membership edits rebuild ordered live ranges,
+// and payload updates leave that selection valid.
 io replay (exchange: #[U32] -> #[U32] ! {Foreign}): Unit ! {Foreign} =>
   use tape <- exchange #[]
+  if tape.length < 2:
+    return panic "truncated replay tape"
   let initial = tape[0]
   let ticks = tape[1]
-  let alive = ecs.entities ()
-  let rows: ecs.Pool Row = ecs.pool ()
+  if initial > (tape.length - 2) / 2 or ticks == 0xffffffff:
+    return panic "invalid replay dimensions"
+  let rows: #[Row] = Array.with_capacity initial
+  let alive: #[U32] = @array.fill (initial >> 5) 0xffffffff
+  let leftover = initial & 31
+  if leftover != 0:
+    alive := @storage.push self ((1 << leftover) - 1)
+  let count = initial
   let at: U32 = 2
   for id in 0 .. initial:
-    alive := ecs.spawn_entity self
-    rows := ecs.put_row alive self id (spawned id tape[at] tape[at + 1])
+    rows := @storage.push self (spawned id (tape.at at) (tape.at (at + 1)))
     at := self + 2
   let buffer: #[U32] = #[]
-  let selection = ecs.live_ranges alive rows
+  let ranges = live_ranges alive initial #[]
   for tick in 1 .. ticks + 1:
     let membership_changed = false
-    let event_count = tape[at]
+    let event_count = tape.at at
     at := self + 1
+    if event_count > (tape.length - at) / 4:
+      return panic "truncated replay events"
     for _ in 0 .. event_count:
-      let tag = tape[at]
-      let id = tape[at + 1]
-      let x = tape[at + 2]
-      let z = tape[at + 3]
+      let tag = tape.at at
+      let id = tape.at (at + 1)
+      let x = tape.at (at + 2)
+      let z = tape.at (at + 3)
       at := self + 4
+      let page = id >> 5
+      let shift = id & 31
       if tag == 0:
-        if id != alive.length:
+        if id != rows.length:
           return panic "spawn identity is out of order"
-        alive := ecs.spawn_entity self
-        rows := ecs.put_row alive self id (spawned id x z)
+        rows := @storage.push self (spawned id x z)
+        if shift == 0:
+          alive := @storage.push self 1
+        else:
+          if page >= alive.length:
+            return panic "missing replay presence word"
+          alive[page] := self | (1 << shift)
+        count := self + 1
         membership_changed := true
       else:
-        if not (ecs.live alive id):
+        if id >= rows.length or page >= alive.length or (alive[page] & (1 << shift)) == 0:
           return panic "event targets a dead entity"
         if tag == 1:
-          let $Some row = ecs.read rows id else:
-            return panic "velocity update has no row"
-          rows := ecs.write_row self id {x: row.x, z: row.z, vx: x, vz: z}
+          rows[id] := {x: self.x, z: self.z, vx: x, vz: z}
         else:
           if tag != 2:
             return panic "unknown replay event"
-          alive := ecs.despawn_entity self id
-          rows := ecs.remove_row self id
+          alive[page] := self & ((1 << shift) ^ 0xffffffff)
+          count := self - 1
           membership_changed := true
     if membership_changed:
-      selection := ecs.live_ranges alive rows
-    rows := move_rows selection self
+      ranges := live_ranges alive rows.length self
+    rows := move_rows ranges self
     if tick % 8 == 0 or tick == ticks:
-      buffer := checkpoint selection rows tick self
+      buffer := checkpoint ranges count rows tick self
       use _ <- exchange buffer
-      buffer := Array.truncate self 0
   if at != tape.length:
     return panic "unexpected trailing replay words"
   return ()

@@ -1,10 +1,10 @@
 # Four Squid case studies
 
-Squid leads both CSV references on CPU, wall time, and peak RSS at 20,000 and 200,000 NYC 311 rows. It leads Bevy on replay CPU and wall time, and native SIMD Rust on batch thumbnails in the paired runs. The forward pack scan leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Rust using the same forward scan still leads Squid on both packs. [Latest pack comparison](#linking-the-pack-guest-into-the-runner)
+The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and native SIMD Rust on the thumbnail batch. These comparisons cover CPU time, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Pack follow-up](#sharing-a-guest-for-pack-headers-and-deltas)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
-The table records the initial implementations. See the [CSV](#hashing-csv-fields-a-word-at-a-time), [replay](#static-pie-replay-launcher), [thumbnail](#thumbnail-follow-up), and [pack](#linking-the-pack-guest-into-the-runner) follow-ups for newer measurements.
+The table records the initial implementations. See the [CSV](#owning-the-csv-group-table), [replay](#stable-rows-and-reusable-checkpoints), [thumbnail](#simd-filtering-and-streamed-png-rows), and [pack](#sharing-a-guest-for-pack-headers-and-deltas) follow-ups for newer measurements.
 
 | Workload | Squid median wall | Reference median wall | Checked output |
 | --- | ---: | --- | --- |
@@ -250,6 +250,32 @@ passed. The additional lane checks compared **367,624 results per
 build** under Clang and GCC, including every byte swizzle index.
 AArch64 compilation emitted the expected table lookup and rounded
 average instructions. [Wtime change](https://github.com/mewhhaha/wtime/commit/a1c2b56) · [Paired samples, profiles, and fixtures](c-simd-packed-results.json)
+
+### Owning the CSV group table
+
+The streaming parser stores a bucket's head index in one flat array. The
+group records retain their hashes and collision links, so insertion and
+resizing reuse the same records. The parser compares full keys on a hash
+match and orders the distinct groups once, when writing the output.
+
+| Rows | Squid CPU | Prior Squid CPU | Streaming Rust CPU | Squid peak RSS | Streaming Rust peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20,000 | **0.883 ms** | 1.001 ms | 1.405 ms | **1.93 MiB** | 2.59 MiB |
+| 200,000 | **5.156 ms** | 6.459 ms | 10.144 ms | **1.93 MiB** | 2.59 MiB |
+
+Across 41 paired rounds, the current build spent **12% less CPU** on
+20,000 rows and **20% less CPU** on 200,000 than the previous Squid
+module in the same runner. The 11-round suite also compared both files
+with qsv and whole-file Rust. The sorted counts matched on every run.
+A 600-group case checks ordering and duplicate counts across two table
+resizes. [Paired timings and suite witnesses](current-compiler-results.json)
+
+The current bounds checker rejects unchecked reads imported from
+`std/sort.sq` and `std/map.sq`. This parser uses checked reads and sorts
+its own scalar records in place. A reusable sort for generic owned values
+could use an element swap that preserves nested ownership. Adding that
+operation would involve the compiler, with benefits for other collection
+code and little expected effect on this parser's measured runtime.
 
 ## Deterministic game-state replay
 
@@ -500,8 +526,8 @@ outputs and 17 boundary witnesses.
 To reproduce the base-page run, add `--replay-aot /path/to/wtime-aot
 --replay-base-pages` to the [suite command](#reproduce). Build the replay
 AOT tool from Wtime commit `662df59` or a later revision with
-`WT_LINEAR_MEMORY_NO_THP` support. This policy is opt-in so deployments
-can choose it when peak memory matters. A longer-term policy would
+`WT_LINEAR_MEMORY_NO_THP` support. The original experiment opted in
+when peak memory mattered. A longer-term policy would
 choose page sizes by the amount of memory a guest actually touches.
 That would require tracking residency or making the allocation policy
 part of the embedder API, along with testing dense and long-lived guests.
@@ -522,6 +548,36 @@ Peak RSS reached 2.75 MiB in **45 of 324** default-allocation runs and
 large-tape rounds on each core. The base-page build also reproduced the
 six original suite outputs and all 17 boundary witnesses.
 [Paired samples and full suite witnesses](replay-wtime-recheck.json)
+
+### Stable rows and reusable checkpoints
+
+Entity IDs index an owned array of component rows. A presence bitset
+rebuilds the ordered live ranges after a spawn or despawn. Checkpoint
+serialization keeps the previous buffer and writes each record into a
+checked window. This avoids five append operations per entity on
+every checkpoint. Both tapes reproduced every recorded checkpoint.
+
+| Tape | Less CPU than Bevy | Less wall time than Bevy | Less peak RSS than Bevy |
+| --- | ---: | ---: | ---: |
+| 118 entities | 14–15% | about 10% | 29% |
+| 3,776 entities | about 60% | 33–35% | 34–35% |
+
+These are median comparisons against the fastest tested Bevy build for
+each metric, across two pinned cores. Compared with the previous Squid
+Wasm on base pages, paired CPU fell **11–12%** on the small tape and
+**9–11%** on the large tape. The large replay phase itself fell from
+**0.79–0.81 ms** to **0.67–0.68 ms**. The suite also checks replay
+through an empty membership word and across checkpoint buffer shrink
+and growth. [Paired runs and exact build identities](current-compiler-results.json)
+
+The runner requests base pages when its replay AOT backend supports them.
+In 324 timed processes for each policy, peak RSS reached 2.75 MiB in
+43 runs with the default mapping and in zero runs with base pages. Older
+AOT tools fall back to their own page policy. Pass `--replay-base-pages`
+to require support. A more general Wtime change would expose the
+linear-memory page policy to embedders. It would need separate
+qualification on dense and long-lived workloads that can benefit from
+huge pages. [Page-policy comparison](current-compiler-results.json)
 
 ## Batch thumbnails
 
@@ -1474,6 +1530,12 @@ checks. [Paired results, phase samples, and build identities](pack-index-reuse-r
 
 ### Sharing a guest for pack headers and deltas
 
+The current compiler rebuild on both packs used **1.8–1.9% more CPU**,
+**about 1.8% more wall time**, and **2.3–3.7% more peak RSS** than matched
+Rust across 17 paired runs. Squid used **27–31% less CPU** than Gitoxide
+and led both stock tools on all three metrics. Every arm reproduced the
+recorded Git indexes. [Current rebuild and samples](current-compiler-results.json)
+
 The maintained Squid indexer used **1.8–2.6% more CPU** and
 **1.6–3.2% more peak RSS** than matched Rust in the fresh runs. It
 used **27–32% less CPU** than Gitoxide and led both stock tools on
@@ -1516,12 +1578,25 @@ packs. [Phase measurements](pack-operand-packet-results.json) ·
 
 ## Reproduce
 
-Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.
+Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
+to `compiler-goose/build/squidc-goose`. Use the AOT backend from the
+[Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2),
+[qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with
+Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0),
+Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. For the recorded
+replay, also build `tools/wtime-aot` from Wtime
+[`a1c2b56`](https://github.com/mewhhaha/wtime/commit/a1c2b5634d71c92b2de6fe11bbaa33a4e8cac360).
+Replay targets `x86-64-v3`. The replay runner and timer need the static
+C library development archives for `-static-pie`. The recorded build
+used Clang 23.1.5. The runner fetches the projected CSV and photographs
+into its work directory, generates the event tapes from the checked-in
+seed positions, builds the comparison arms, and verifies all output
+hashes before accepting times.
 
 ```sh
 python3 benchmarks/case-studies/run.py \
   --toolchain /path/to/squid-0.8.2-linux-x64 \
-  --compiler compiler-goose/build/squidc-goose \
+  --replay-aot /path/to/wtime-aot --replay-base-pages \
   --qsv /path/to/qsv --gix /path/to/gix \
   --work /var/tmp/squid-case-studies --output /var/tmp/case-study-results.json
 ```

@@ -448,13 +448,13 @@ Proving inferred scanner calls are allocation-free cut sparse-log CPU by **4–5
 
 ## CSV, game replay, thumbnails, and Git pack case studies
 
-Borrowing CSV keys and reading into the guest packet brought Squid to **1.62 ms** on 20,000 rows and **8.47 ms** on 200,000 rows. Matched Rust took **1.79 ms** and **12.33 ms**, and qsv took **17.54 ms** and **39.86 ms**. All three produced the same groups. [CSV follow-up](benchmarks/case-studies/README.md#csv-follow-up)
+The streaming CSV parser uses one owned bucket table. It took **0.93 ms** on 20,000 rows and **5.22 ms** on 200,000 rows in the current suite. Streaming Rust took **1.48 ms** and **10.54 ms**, and qsv took **17.02 ms** and **38.35 ms**. Every arm produced the same sorted counts. [CSV measurements](benchmarks/case-studies/README.md#owning-the-csv-group-table)
 
 Inflating full objects directly into the byte ring or into a fixed-size hashing buffer cut peak RSS by **17–22%** to **4.98–5.56 MiB** across the two Git packs. Squid led Git and Gitoxide on CPU, wall time and peak RSS. Selecting the copy input directly saved up to **1.4% CPU** in the follow-up. Squid still used more CPU than Rust with the same cache, and every arm emitted the same Git v2 index. [Pack measurements](benchmarks/case-studies/README.md#selecting-the-copy-input-from-the-plan)
 
-The statically linked PIE runner brought Squid's replay CPU to **0.321 ms** for 118 entities and **1.326 ms** for 3,776 entities. The same runner took **0.351 ms** and **2.951 ms** with Bevy. Squid also led on wall time, tied small-tape peak RSS and used about 20% less peak RSS on the large tape. Every checkpoint matched byte for byte. [Static PIE replay results](benchmarks/case-studies/README.md#static-pie-replay-launcher)
+Stable rows and a reusable checkpoint buffer cut paired Squid replay CPU by **9–12%** across the two tapes. Squid used **14–15% less CPU** than the fastest Bevy reference on the 118-entity tape and **about 60% less** on the 3,776-entity tape. It led both in wall time and peak RSS. Every checkpoint matched byte for byte. [Replay measurements](benchmarks/case-studies/README.md#stable-rows-and-reusable-checkpoints)
 
-SIMD horizontal filtering and decoding rows directly into guest packets brought the three-photo workload to **250.21 ms**. Native SIMD Rust with the same row decoder took **256.98 ms**. Squid used **27.93 MiB** peak RSS versus **90.95 MiB** for Rust. All nine PNGs matched byte for byte. [Thumbnail results](benchmarks/case-studies/README.md#simd-filtering-and-streamed-png-rows)
+The current three-photo run took **244.01 ms** in Squid and **248.27 ms** in native SIMD Rust with the same row decoder. Peak RSS was **27.85 MiB** and **90.81 MiB** respectively. All nine PNGs matched byte for byte. [Current suite](benchmarks/case-studies/current-compiler-results.json)
 
 ## Regression & Boundary Suites
 

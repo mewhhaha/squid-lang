@@ -1,13 +1,11 @@
-import * as sort from "std/sort"
 import * as text from "std/text"
 import * as simd from "std/simd"
 import * as bytes from "std/bytes"
-import * as map from "std/map"
 
 type Field = { start: U32, end: U32, next: U32, separator: U8, escaped: Bool }
 type Span = { start: U32, end: U32, escaped: Bool }
 type Row = { agency: Span, borough: Span, complaint: Span, next: U32 }
-type Group = { start: U32, split: U32, end: U32, count: U32, next: U32 }
+type Group = { start: U32, split: U32, end: U32, count: U32, next: U32, hash: U32 }
 // The borough occupies first..split and the complaint occupies next..end.
 type Key = { first: U32, split: U32, next: U32, end: U32 }
 
@@ -212,17 +210,28 @@ func matches (keys: #[U8]) -> (group: Group) -> (input: #[U8]) -> (key: Key): Bo
   return bytes.equal_spans keys group.start input key.first (key.split - key.first) and
     bytes.equal_spans keys group.split input key.next (key.end - key.next)
 
-func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
+func grow_heads (capacity: U32) -> (groups: own #[Group]) =>
+  let heads = @array.fill capacity 0u32
+  for index in 0 .. groups.length:
+    let group = groups[index]
+    let bucket = group.hash & (capacity - 1)
+    if bucket >= heads.length:
+      return panic "CSV hash bucket out of bounds"
+    groups[index].next := heads[bucket]
+    heads[bucket] := index + 1
+  return (groups, heads)
+
+func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own #[U32]) =>
   let split = key.split - key.first
   let first = hash_field input key.first key.split 0x243f6a8885a308d3u64
   let hash = (hash_field input key.next key.end first).to_u32
-  let head = Maybe.unwrap_or 0 (map.u32_get hash heads)
-  let link = head
+  let bucket = hash & (heads.length - 1)
+  let link = heads.at bucket
   for ever:
     if link == 0:
       break
     let group = groups.at (link - 1)
-    if matches keys group input key:
+    if group.hash == hash and matches keys group input key:
       break
     link := group.next
   if link == 0:
@@ -232,8 +241,15 @@ func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own
     else:
       keys := Array.extend_view self (&input[key.first..key.split])
       keys := Array.extend_view self (&input[key.next..key.end])
-    groups := @storage.push self {start: position, split: position + split, end: keys.length, count: 1, next: head}
-    heads := map.u32_insert hash groups.length self
+    if bucket >= heads.length:
+      return panic "CSV hash bucket out of bounds"
+    let head = heads[bucket]
+    groups := @storage.push self {start: position, split: position + split, end: keys.length, count: 1, next: head, hash}
+    heads[bucket] := groups.length
+    if groups.length > heads.length:
+      let (grown_groups, grown_heads) = grow_heads (heads.length * 2) groups
+      groups := grown_groups
+      heads := grown_heads
   else:
     let idx = link - 1
     if idx >= groups.length:
@@ -244,7 +260,7 @@ func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own
     groups[idx].count := count + 1
   return (keys, groups, heads)
 
-func count_escaped_key (input: #[U8]) -> (borough: Span) -> (complaint: Span) -> (scratch: own #[U8]) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own map.U32Map) =>
+func count_escaped_key (input: #[U8]) -> (borough: Span) -> (complaint: Span) -> (scratch: own #[U8]) -> (keys: own #[U8]) -> (groups: own #[Group]) -> (heads: own #[U32]) =>
   scratch := @storage.truncate self 0
   scratch := key_into input borough self
   let split = scratch.length
@@ -269,6 +285,48 @@ func compare_group (keys: #[U8]) -> (a: Group) -> (b: Group): I32 =>
     return borough
   return compare_field keys a.split a.end b.split b.end
 
+func sift_groups (keys: #[U8]) -> (limit: U32) -> (start: U32) -> (groups: own #[Group]): #[Group] =>
+  let parent = start
+  for ever:
+    if parent >= limit / 2:
+      break
+    let left = parent * 2 + 1
+    let right = left + 1
+    let child = left
+    if right < limit and compare_group keys (groups.at left) (groups.at right) < 0:
+      child := right
+    if parent >= groups.length or child >= groups.length:
+      return panic "CSV heap index out of bounds"
+    let prior = groups[parent]
+    let next = groups[child]
+    if compare_group keys prior next >= 0:
+      break
+    groups[parent] := next
+    groups[child] := prior
+    parent := child
+  return groups
+
+func sort_groups (keys: #[U8]) -> (groups: own #[Group]): #[Group] =>
+  let length = groups.length
+  let start = length / 2
+  for ever:
+    if start == 0:
+      break
+    start := self - 1
+    groups := sift_groups keys length start self
+  let end = length
+  for ever:
+    if end <= 1:
+      break
+    end := self - 1
+    if end >= groups.length:
+      return panic "CSV heap length out of bounds"
+    let first = groups[0]
+    groups[0] := groups[end]
+    groups[end] := first
+    groups := sift_groups keys end 0 self
+  return groups
+
 func write_field (keys: #[U8]) -> (start: U32) -> (end: U32) -> (out: own #[U8]): #[U8] =>
   if end > keys.length:
     return panic "CSV write_field out of bounds"
@@ -290,8 +348,7 @@ func write_field (keys: #[U8]) -> (start: U32) -> (end: U32) -> (out: own #[U8])
   return out
 
 func publish (keys: #[U8]) -> (groups: own #[Group]): #[U8] =>
-  let compare = func (a: Group) -> (b: Group): I32 => compare_group keys a b
-  let ordered = sort.sort_by compare groups
+  let ordered = sort_groups keys groups
   let out = bytes.from_text "borough,complaint_type,requests\n"
   for group in ordered:
     out := write_field keys group.start group.split self
@@ -314,7 +371,7 @@ func check_header (input: #[U8]) -> (row: Row): Unit =>
 // A read discards consumed bytes and fills the window after any unfinished record.
 // The reply starts with an EOF flag. The result is the sorted CSV report.
 io stream_counts (read: U32 -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
-  let heads = map.u32_with_capacity 256
+  let heads = @array.fill 256 0u32
   let keys: #[U8] = #[]
   let groups: #[Group] = #[]
   let scratch: #[U8] = #[]

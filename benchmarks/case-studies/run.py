@@ -12,7 +12,6 @@ import re
 import statistics
 import struct
 import subprocess
-import tarfile
 import tempfile
 import urllib.parse
 import zlib
@@ -26,7 +25,6 @@ SQL = """SELECT borough, complaint_type, COUNT(*) AS requests
 FROM nyc311 WHERE agency = 'NYPD' AND borough IS NOT NULL AND borough <> ''
 AND complaint_type IS NOT NULL AND complaint_type <> ''
 GROUP BY borough, complaint_type ORDER BY borough, complaint_type"""
-INK = "98a0bfde8c0c5b5abc41b1514a17e18717141772"
 PEN = "630f25b61dd3137be6329be28387940ffe1637e8"
 REPLAY_LINK_FLAGS = ("-march=x86-64-v3", "-static-pie")
 REPLAY_BASE_PAGES_FLAG = "-DWT_LINEAR_MEMORY_NO_THP"
@@ -117,15 +115,20 @@ def prepare(args):
     return pack
 
 
-def link_c_guest(aot, wasm, output, options, inputs=(), libraries=()):
+def link_c_guest(aot, wasm, output, options, inputs=(), libraries=(), *, prefer_base_pages=False):
     with tempfile.TemporaryDirectory(prefix=f"{wasm.stem}-c-", dir=output.parent) as temp:
         generated = Path(temp) / "generated"
         run(aot, "--backend", "c", "--blot-cdylib", wasm, "-o", generated)
-        if (REPLAY_BASE_PAGES_FLAG in options
-                and "WT_LINEAR_MEMORY_NO_THP" not in (generated / "rt_exports.c").read_text()):
-            raise ValueError(f"{aot} does not support base pages for C linear memory")
+        if prefer_base_pages or REPLAY_BASE_PAGES_FLAG in options:
+            supports_base_pages = "WT_LINEAR_MEMORY_NO_THP" in (generated / "rt_exports.c").read_text()
+            if REPLAY_BASE_PAGES_FLAG in options:
+                if not supports_base_pages:
+                    raise ValueError(f"{aot} does not support base pages for C linear memory")
+            elif supports_base_pages:
+                options = (*options, REPLAY_BASE_PAGES_FLAG)
         run("clang", "-O3", "-flto=thin", "-fuse-ld=lld", *options,
             *inputs, *sorted(generated.glob("*.c")), *libraries, "-o", output)
+    return options
 
 
 def archive_pack_guest(aot, wasm, output):
@@ -148,13 +151,6 @@ def build(args):
     compiler = args.compiler
     aot = args.toolchain / "bin/wtime-aot"
     std = args.std_root
-    ink = args.work / f"ink-{INK}"
-    if not (ink / "lib/ecs.sq").is_file():
-        ink.mkdir(exist_ok=True)
-        result = run("git", "-C", ROOT.parent / "ink", "archive", INK, stdout=subprocess.PIPE)
-        from io import BytesIO
-        with tarfile.open(fileobj=BytesIO(result.stdout)) as archive:
-            archive.extractall(ink, filter="data")
     modules = args.work / "modules"
     modules.mkdir(exist_ok=True)
     for name in ("csv311", "replay", "thumbnail", "pack"):
@@ -163,7 +159,7 @@ def build(args):
         with (modules / f"{name}.log").open("w") as log:
             run(compiler, "build-project", HERE / f"{name}.sq", wasm,
                 "--std-root", std, "--prelude", std / "prelude.sq",
-                "--alias", f"ink/={ink / 'lib'}", "--transport-mb", "128", stdout=log)
+                "--transport-mb", "128", stdout=log)
         if name in ("csv311", "thumbnail"):
             if name == "csv311":
                 native = modules / "csv311-wtime.wasm"
@@ -178,9 +174,12 @@ def build(args):
         env={**os.environ, "CARGO_TARGET_DIR": str(cargo), "SQUID_PACK_GUEST_ARCHIVE": str(pack_archive)})
     replay_wasm = modules / "replay-wtime.wasm"
     replay_wasm.write_bytes(wtime_aot.adapt((modules / "replay.wasm").read_bytes(), b"call_array_u32_array_u32"))
-    link_c_guest(args.replay_aot, replay_wasm, modules / "replay-native", args.replay_link_flags,
-                 (HERE / "replay_native.c",),
-                 (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"))
+    args.replay_link_flags = link_c_guest(
+        args.replay_aot, replay_wasm, modules / "replay-native", args.replay_link_flags,
+        (HERE / "replay_native.c",),
+        (cargo / "release" / "libsquid_case_studies.a", "-ldl", "-lpthread", "-lm"),
+        prefer_base_pages=True,
+    )
     run("clang", "-O3", HERE / "byte_stream_native.c", "-ldl", "-o", modules / "byte-stream-native")
     timer = args.work / "measure_proc"
     # The launcher's resident footprint can set the floor for a child's wait4 peak RSS.
@@ -293,6 +292,19 @@ def verify_boundaries(args, binary, modules):
         verify_csv(
             short_csv,
             b'borough,complaint_type,requests\nBRONX,"Sidewalk ""blocked""",1\nBRONX,Traffic,4\n',
+        )
+        many_groups = work / "many-groups.csv"
+        # Repeated keys straddle two table resizes and the input is in reverse order.
+        complaints = [f"Complaint {i:04d}".encode() for i in range(600)]
+        many_groups.write_bytes(
+            b"agency,borough,complaint_type\n"
+            + b"".join(b"NYPD,BRONX," + key + b"\n" for key in reversed(complaints))
+            + b"".join(b"NYPD,BRONX," + key + b"\n" for key in complaints)
+        )
+        verify_csv(
+            many_groups,
+            b"borough,complaint_type,requests\n"
+            + b"".join(b"BRONX," + key + b",2\n" for key in complaints),
         )
         extra_csv = work / "extra-field.csv"
         extra_csv.write_bytes(
@@ -490,6 +502,31 @@ def verify_boundaries(args, binary, modules):
             if output.read_bytes() != expected:
                 raise ValueError(f"{arm} empty membership checkpoint differs")
 
+        sparse_tape = work / "sparse-membership.u32"
+        sparse_output = work / "sparse-checkpoints.u32"
+        # Tick 16 clears an entire membership word between two partially live words.
+        sparse = [66, 17]
+        for entity in range(66):
+            sparse.extend((entity, entity * 2))
+        sparse.extend([0] * 15)
+        sparse.append(34)
+        for entity in range(31, 65):
+            sparse.extend((2, entity, 0, 0))
+        sparse.extend((1, 0, 66, 7, 11))
+        sparse_tape.write_bytes(struct.pack(f"<{len(sparse)}I", *sparse))
+        sparse_expected = []
+        for tick, live in ((8, list(range(66))), (16, [*range(31), 65]), (17, [*range(31), 65, 66])):
+            sparse_expected.extend((tick, len(live)))
+            for entity in live:
+                vx, vz = entity % 7 + 1, entity % 5 + 2
+                x, z, elapsed = (7, 11, 1) if entity == 66 else (entity, entity * 2, tick)
+                sparse_expected.extend((entity, x + vx * elapsed, z + vz * elapsed, vx, vz))
+        expected = struct.pack(f"<{len(sparse_expected)}I", *sparse_expected)
+        for arm in ("squid", "rust"):
+            run(modules / "replay-native", arm, sparse_output, sparse_tape)
+            if sparse_output.read_bytes() != expected:
+                raise ValueError(f"{arm} sparse membership checkpoint differs")
+
         zero_ticks = work / "zero-ticks.u32"
         zero_ticks.write_bytes(struct.pack("<2I", 0, 0))
         empty_output = work / "zero-ticks.out"
@@ -532,6 +569,7 @@ def verify_boundaries(args, binary, modules):
             "csv_wide_stream_window_sha256": wide_window,
             "csv_hashed_fields_sha256": sha(word_fields),
             "csv_short_rows_sha256": sha(short_csv),
+            "csv_many_groups_sha256": sha(many_groups),
             "forward_ref_delta_sha256": forward_ref_delta,
             "offset_tree_sha256": offset_tree,
             "pack_reader_window_sha256": pack_reader_window,
@@ -541,6 +579,7 @@ def verify_boundaries(args, binary, modules):
             "pack_fragmented_plan_sha256": pack_fragmented_plan,
             **reread_witnesses,
             "replay_membership_sha256": sha(output),
+            "replay_sparse_membership_sha256": sha(sparse_output),
             "replay_zero_ticks_sha256": sha(empty_output),
             "thumbnail_partial_batch": thumbnail_witness,
         }
@@ -597,7 +636,7 @@ def main():
     parser.add_argument("--compiler", type=Path)
     parser.add_argument("--replay-aot", type=Path, help="use this wtime-aot for ECS replay")
     parser.add_argument("--replay-base-pages", action="store_true",
-                        help="request base pages for ECS replay's Wasm linear memory")
+                        help="require base pages for ECS replay's Wasm linear memory")
     parser.add_argument("--std-root", type=Path, default=ROOT / "std")
     parser.add_argument("--qsv", type=Path, required=True)
     parser.add_argument("--gix", type=Path, required=True)
@@ -614,7 +653,7 @@ def main():
         if path is not None:
             setattr(args, name, path.resolve())
     if args.compiler is None:
-        args.compiler = args.toolchain / "bin/squidc"
+        args.compiler = ROOT / "compiler-goose/build/squidc-goose"
     if args.replay_aot is None:
         args.replay_aot = args.toolchain / "bin/wtime-aot"
     args.replay_link_flags = REPLAY_LINK_FLAGS
