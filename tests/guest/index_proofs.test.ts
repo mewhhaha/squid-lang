@@ -957,3 +957,35 @@ io trapping_at (i: U32): U32 =>
     guest.dispose();
   }
 });
+
+Deno.test("checked constant table reads through forwarding functions use static data", async () => {
+  const source = `const BYTES: #[U8] = #[6u8, 255u8]
+const WORDS: #[U64] = #[0x1234567887654321u64, 99u64]
+
+io read_byte (i: U32): U32 =>
+  return (BYTES.at i).to_u32
+
+io read_word (i: U32): U64 =>
+  return Array.at WORDS i
+
+io read_argument (xs: #[U8]): U32 =>
+  return (Array.at xs 1).to_u32
+`;
+  const result = await strictCompile(source, false);
+  assert.equal(result.success, true, result.diagnostics.join(", "));
+  assert(result.wasm);
+  const module = new WebAssembly.Module(result.wasm);
+  const [names] = WebAssembly.Module.customSections(module, "name");
+  assert(names);
+  assert.doesNotMatch(new TextDecoder().decode(names), /pool\.(BYTES|WORDS)/);
+  const guest = await instantiateGuest(result.wasm);
+  try {
+    assert.equal(guest.call("read_byte", 1), 255);
+    assert.equal(guest.call("read_word", 0), 0x1234567887654321n);
+    assert.equal(guest.call("read_argument", new Uint8Array([33, 44])), 44);
+    assert.throws(() => guest.call("read_byte", 2));
+    assert.throws(() => guest.call("read_word", 0xffffffff));
+  } finally {
+    guest.dispose();
+  }
+});

@@ -214,6 +214,17 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     if chain_len > 0 && m.node(cursor).tag == squid_check_core::Tag.project {
         let proj = m.node(cursor);
+        if chain_len == 1 && m.node(proj.a).tag == squid_check_core::Tag.reference {
+            let ty, lowered = lowerInEnv(g, m, m.typeOf(proj.a), f.env);
+            if lowered && tagOf(g, ty) == squid_direct_types::Tag.array {
+                let identity, _ = g.receiverIdentity(ty);
+                let target, found = g.dispatchTarget(m, identity, m.projection(proj.b).field, squid_check_types::Operator.none);
+                if found {
+                    let value, used, error = tryRodataReadForwarder(g, f, target, proj.a, chain_args[0], id);
+                    if used { return value, error; }
+                }
+            }
+        }
         let receiver, error = expr(g, f, proj.a);
         if error != squid_direct_types::Error.none { return receiver, error; }
         let field_val, target, is_method, error = projectFieldOrMethod(g, f, cursor, receiver);
@@ -1528,6 +1539,33 @@ recursive fn poolBody(g: Generator&, f: Fn&, instance_id: u32) -> Val, Error {
     return result, squid_direct_types::Error.none;
 }
 
+// A forwarding check can read an immutable literal without constructing
+// an array handle. Match the body so user-defined wrappers qualify too.
+fn tryRodataReadForwarder(g: Generator&, f: Fn&, target: BindingRef, receiver: u32, index: u32, id: u32) -> Val, bool, Error {
+    let m .= g.units[f.unit - 1];
+    if m.node(receiver).tag != squid_check_core::Tag.reference || !g.hasUnit(target.unit) {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    let resolved = followAliasTarget(g, target);
+    if !g.hasUnit(resolved.unit) { return neverVal(), false, squid_direct_types::Error.none; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !body.is_function { return neverVal(), false, squid_direct_types::Error.none; }
+    let params = tm.bodyParameters(body);
+    if params.len != 2 { return neverVal(), false, squid_direct_types::Error.none; }
+    let inner = scratchReturned(tm, unwrapSingleBody(tm, body.root));
+    if inner == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+    let reads, array_node, index_node = matchArrayGet(tm, inner);
+    if !reads || localRef(tm, array_node) != params[0].binding || localRef(tm, index_node) != params[1].binding {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    let rd, found = tryResolveRodata(g, f, receiver);
+    if !found { return neverVal(), false, squid_direct_types::Error.none; }
+    g.recordInlined(resolved.unit, resolved.binding);
+    let value, error = emitRodataRead(g, f, rd, index, id);
+    return value, true, error;
+}
+
 recursive fn call(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
     let previous_call = f.current_call;
     f.current_call = id;
@@ -1542,6 +1580,10 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) 
     let info = m.call(id);
     let target = g.resolve(m, info.target);
     let arguments = info.arguments;
+    if arguments.len == 2 {
+        let value, used, error = tryRodataReadForwarder(g, f, target, arguments[0], arguments[1], id);
+        if used { return value, error; }
+    }
     // Fast path: intercept 2-arg forwarding wrappers around `@array.generate`
     // (such as `std/array.generate`) when given a direct closure literal so we
     // never construct a closure or emit per-element `call_indirect`.

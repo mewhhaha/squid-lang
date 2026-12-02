@@ -9,12 +9,12 @@ func fingerprint (path: #[U8]) -> (start: U32): U32 =>
 func matches (id: U32) -> (path: #[U8]) -> (start: U32): Bool =>
   if id == 0:
     return false
-  let offset = asset_offsets[id - 1]
-  let length = asset_offsets[id] - offset
-  if path.length - start != length:
+  let offset = asset_offsets.at (id - 1)
+  let length = asset_offsets.at id - offset
+  if start > path.length or path.length - start != length:
     return false
   for i in 0..length:
-    if path[start + i] != asset_keys[offset + i]:
+    if path.at (start + i) != asset_keys.at (offset + i):
       return false
   return true
 
@@ -25,10 +25,10 @@ func find (path: #[U8]) -> (start: U32): Maybe U32 =>
   for _ in 0..(asset_bucket_mask + 1):
     let slot = bucket * 4
     let (a, b, c, d) = simd.u32_eq needle (simd.load slot asset_hashes)
-    let first = asset_ids[slot]
-    let second = asset_ids[slot + 1]
-    let third = asset_ids[slot + 2]
-    let fourth = asset_ids[slot + 3]
+    let first = asset_ids.at slot
+    let second = asset_ids.at (slot + 1)
+    let third = asset_ids.at (slot + 2)
+    let fourth = asset_ids.at (slot + 3)
     if a != 0 and matches first path start:
       return $Some first
     if b != 0 and matches second path start:

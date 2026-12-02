@@ -249,10 +249,53 @@ on the two path mixes. Both backends passed the 302 path checks, short
 binding traps, and recovery after rebinding. In the full mixed runs,
 the guarded C build used about **1% less CPU** than the same host with
 the earlier guest and **2.6–3.2% more** than the same-host Rust trie. Its
-mixed p99 was **5.5–14.4% higher** than cached SWS. Explicit guards give
-the compiler the table facts today. Preserving those facts through the
-checked method call would let ordinary `Array.at` use the same path.
+mixed p99 was **5.5–14.4% higher** than cached SWS. The explicit guards
+showed what the compiler could recover at the forwarding call site.
 [Paired runs, source probes, and response witnesses](header-and-region-results.json)
+
+#### Checked reads from constant tables
+
+The compiler now keeps immutable numeric literal tables in static Wasm
+data when a two-argument function forwards directly to an indexed read.
+The same optimization applies to dot syntax and qualified calls such as
+`Array.at values index`. A dynamic index still traps when it is out of
+bounds. Dynamic arrays continue to use their array handles.
+
+The shared guest's Squid source stayed the same. Its Wasm shrank from
+**43,645 to 15,571 bytes**. In 20 rotated rounds, joined C lookup fell
+from **176–181 ns to 56–58 ns** and bound x64 lookup fell from
+**140–144 ns to 71–73 ns**. Both backends passed all 302 path checks,
+including invalid host bindings and recovery.
+
+Over two seven-round runs of the original request plans, the same
+profiled host with the new C guest used **2.2–4.3% less mixed CPU**
+than with the old compiler's guest. Mixed CPU was within **0.2%** of
+the matched Rust trie. Compared with cached SWS, it used **18.6–20.4%
+less CPU** and about **20% less peak RSS** on mixed traffic. Its
+throughput and p99 changed order against cached SWS across placements.
+With the newer Wtime C backend, mixed p99 was **1.5–7.1% lower**
+than cached SWS, while the paired CPU comparison with the Rust trie
+still changed order across placements.
+
+Both placements matched the 283 response and 54 conditional witnesses.
+The candidate also passed the socket edge cases and completed an exact
+8 MiB response after SIGTERM.
+
+The maintained trie and hash catalogs now use checked reads for
+generated table indexes and compile with strict index proofs enabled.
+Both matched 283 responses, four percent-escaped filename checks, and
+the cached OPTIONS response. The ordinary copied-packet x64 trie used
+**4.6% less mixed CPU** in one seven-round run against the same source
+with the old compiler. The small traffic results varied and the Rust
+trie still used less CPU on all three plans in that run.
+
+The joined lookup now accounts for about 1% of measured mixed server
+CPU. A short follow-up can isolate receive scheduling against the
+recorded event trace. An architectural change to file-write scheduling
+could address the mixed tail latency, with more implementation effort
+to preserve backpressure and graceful shutdown. The measured 32 KiB
+write cap above gives a bound for that proposed tradeoff.
+[Raw samples, build identities, and reproduction commands](checked-table-results.json)
 
 ### Profile-guided file-region build
 
