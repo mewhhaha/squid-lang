@@ -34,7 +34,12 @@ Deno.test("registers the native Squid language server with an absolute path", ()
   equal(installed.match(/^\[language-server\.squid\]$/gm)?.length, 1);
   ok(installed.includes(`command = "${options.executable}"`));
   ok(installed.includes('args = ["lsp"]'));
-  ok(installed.includes("auto-format = false"));
+  ok(installed.includes("auto-format = true"));
+  ok(
+    installed.includes(
+      `formatter = { command = "${options.executable}", args = ["fmt", "--stdin"] }`,
+    ),
+  );
   ok(
     installed.includes(
       'path = "/projects/squid-lang/editor/tree-sitter-squid"',
@@ -48,7 +53,7 @@ Deno.test("replaces the legacy block and preserves neighboring settings exactly"
   const installed = installSquidLanguage(before + legacy + after, options);
   equal(installed, before + installSquidLanguage("", options) + after);
   ok(!installed.includes("host/lsp.ts"));
-  ok(!installed.includes("auto-format = true"));
+  ok(installed.includes("auto-format = true"));
 });
 
 Deno.test("reinstalling does not duplicate or move the managed block", () => {

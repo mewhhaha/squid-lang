@@ -37,7 +37,7 @@ Usage:
   squid build <ENTRY.sq> [OUTPUT.wasm] [--wasi [--export NAME]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]
-  squid fmt [--check] [--stdout] <FILE.sq|DIR...>
+  squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>
   squid lint [--json] [--deny-warnings] <FILE.sq|DIR...>
   squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--json]
   squid lsp [project options]
@@ -588,15 +588,30 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     if let Some(dest) = &destination {
         compiler_args.push(dest.clone());
     }
+    if wasi {
+        compiler_args.push("--single-shot".to_string());
+    }
     compiler_args.extend(options);
 
-    let res = match run_squidc(tc, &compiler_args) {
+    let mut res = match run_squidc(tc, &compiler_args) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
             return 1;
         }
     };
+    // Backwards-compatible fallback when pairing a newer `squid` CLI with an older `squidc`
+    // binary that has not yet been rebuilt with `--single-shot`.
+    if wasi && !res.success && res.stdout.trim().is_empty() && res.stderr.trim().is_empty() {
+        compiler_args.retain(|a| a != "--single-shot");
+        res = match run_squidc(tc, &compiler_args) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{e}");
+                return 1;
+            }
+        };
+    }
 
     if json {
         if !res.stdout.is_empty() {

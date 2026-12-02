@@ -189,7 +189,7 @@ fn lex_line(line: &str) -> Vec<Token> {
         // Multi-char symbols (longest match first)
         let rem = &line[i..];
         let multi = [
-            "...", "<<<", ">>>", ":=", "=>", "->", "<-", "|>", "<|", "==", "!=", "<=", ">=",
+            "...", "..=", "<<<", ">>>", ":=", "=>", "->", "<-", "|>", "<|", "==", "!=", "<=", ">=",
             "<<", ">>", "**", "..",
         ]
         .iter()
@@ -249,6 +249,8 @@ fn is_unary_context(prev: Option<&Token>) -> bool {
                 | "^"
                 | "<<"
                 | ">>"
+                | ".."
+                | "..="
                 | "=="
                 | "!="
                 | "<"
@@ -1228,46 +1230,1293 @@ fn normalize_line_parens(mut tokens: Vec<Token>, next_line_continues: bool) -> V
     tokens
 }
 
-/// Format a Squid source file with deterministic spacing, LF endings,
-/// collapsed blank lines, normalized parentheses, and trailing newline,
-/// preserving comments and AST structure.
+const MAX_LINE_WIDTH: usize = 100;
+
+fn count_leading_spaces(line: &str) -> usize {
+    let mut n = 0usize;
+    for ch in line.chars() {
+        if ch == ' ' {
+            n += 1;
+        } else if ch == '\t' {
+            n += 2;
+        } else {
+            break;
+        }
+    }
+    n
+}
+
+fn find_receive_bar_indices(tokens: &[Token]) -> Vec<bool> {
+    let mut is_recv = vec![false; tokens.len()];
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i].text == "|" && tokens[i].kind != TokKind::Comment {
+            let prev = if i > 0 { Some(&tokens[i - 1]) } else { None };
+            let next = tokens.get(i + 1);
+            if is_unary_context(prev)
+                && next.is_some_and(|n| n.kind != TokKind::Comment && n.start == tokens[i].end)
+            {
+                let mut depth = 0i32;
+                let mut j = i + 1;
+                while j < tokens.len() {
+                    if tokens[j].kind == TokKind::Comment {
+                        break;
+                    }
+                    match tokens[j].text.as_str() {
+                        "(" | "[" | "{" => depth += 1,
+                        ")" | "]" | "}" => {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        }
+                        "|" if depth == 0 => {
+                            if tokens[j - 1].end == tokens[j].start {
+                                is_recv[i] = true;
+                                is_recv[j] = true;
+                            }
+                            i = j;
+                            break;
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    is_recv
+}
+
+fn format_tokens_spacing(tokens: &[Token]) -> String {
+    let recv_bars = find_receive_bar_indices(tokens);
+    let mut line_out = String::new();
+    let mut in_backtick = false;
+    let mut in_recv = false;
+    let mut prev_prev: Option<&Token> = None;
+
+    for (idx, tok) in tokens.iter().enumerate() {
+        let prev = if idx > 0 { Some(&tokens[idx - 1]) } else { None };
+        let next = tokens.get(idx + 1);
+        let val = tok.text.as_str();
+
+        if let Some(p) = prev {
+            let adjacent = p.end == tok.start;
+            let pval = p.text.as_str();
+
+            let space = if tok.kind == TokKind::Comment {
+                line_out.push_str("  ");
+                false
+            } else if in_backtick && val == "`" {
+                false
+            } else if pval == "`" && in_backtick {
+                false
+            } else if in_recv && val == "|" && recv_bars[idx] {
+                false
+            } else if pval == "|" && recv_bars[idx - 1] && in_recv {
+                false
+            } else if matches!(val, ")" | "]" | "," | ";") {
+                false
+            } else if val == ":" {
+                // Type witness `:value` when adjacent to following token after operator/space
+                !adjacent && next.is_some_and(|n| n.start == tok.end)
+            } else if pval == ":" && adjacent && !is_unary_context(prev_prev) {
+                true
+            } else if pval == ":" && adjacent && is_unary_context(prev_prev) {
+                false
+            } else if matches!(pval, "(" | "[") {
+                false
+            } else if val == "}" && pval == "{" {
+                false
+            } else if val == "." {
+                !adjacent
+            } else if pval == "." {
+                !adjacent
+            } else if matches!(pval, "#" | "%" | "~" | "&") && val == "[" && adjacent {
+                false
+            } else if pval == "*"
+                && adjacent
+                && matches!(val, "#" | "%" | "~" | "(")
+                && is_unary_context(prev_prev)
+            {
+                false
+            } else if pval == "#" && adjacent && matches!(tok.kind, TokKind::Ident) {
+                false
+            } else if pval == "@" && adjacent {
+                false
+            } else if pval == "$" && adjacent && matches!(tok.kind, TokKind::Ident) {
+                false
+            } else if pval == "^"
+                && adjacent
+                && (is_unary_context(prev_prev) || prev_prev.is_some_and(|pp| pp.end < p.start))
+            {
+                false
+            } else if pval == "?"
+                && tok.kind == TokKind::Ident
+                && next.is_some_and(|n| n.text == ";")
+                && prev_prev.is_some_and(|t| t.text == "[")
+                && idx >= 3
+                && tokens[idx - 3].text == "#"
+            {
+                false
+            } else if pval == "..." {
+                false
+            } else if pval == "!" && val == "{" && adjacent {
+                false
+            } else if pval == "-" && adjacent && is_unary_context(prev_prev) {
+                false
+            } else if pval == "&" && adjacent && is_unary_context(prev_prev) {
+                // Unary borrow slice prefix: `&source[0..n]`
+                false
+            } else if matches!(val, ".." | "..=") || matches!(pval, ".." | "..=") {
+                // Canonical tight range syntax: `0..n`, `0..=255`, `'a'..='z'`, `-10..=-1`.
+                false
+            } else if matches!(val, "(" | "[") {
+                !adjacent
+                    || matches!(
+                        pval,
+                        "=" | ":="
+                            | "=>"
+                            | "->"
+                            | "<-"
+                            | ","
+                            | "{"
+                            | "func"
+                            | "const"
+                            | "let"
+                            | "for"
+                            | "as"
+                            | "`"
+                            | "if"
+                            | "else"
+                            | "return"
+                            | "case"
+                            | "use"
+                            | "and"
+                            | "or"
+                            | "not"
+                    )
+            } else {
+                true
+            };
+
+            if space {
+                line_out.push(' ');
+            }
+        }
+
+        if val == "`" {
+            in_backtick = !in_backtick;
+        }
+        if val == "|" && recv_bars[idx] {
+            in_recv = !in_recv;
+        }
+        line_out.push_str(val);
+        prev_prev = prev;
+    }
+
+    line_out
+}
+
+fn line_ends_with_suite_opener(code_tokens: &[&Token], next_first_tok: Option<&str>) -> bool {
+    let Some(last) = code_tokens.last() else {
+        return false;
+    };
+    match last.text.as_str() {
+        ":" | "of" => true,
+        "=>" => {
+            if next_first_tok == Some("type") {
+                return false;
+            }
+            !code_tokens
+                .iter()
+                .any(|t| matches!(t.text.as_str(), "forall" | "exists"))
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameKind {
+    Root,
+    Suite,
+    Continuation,
+    Delim,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct IndentFrame {
+    orig_indent: usize,
+    canon_indent: usize,
+    owner_canon: usize,
+    delim_depth: usize,
+    kind: FrameKind,
+}
+
+/// Normalize indentation to strict 2-space block steps mirroring Squid's lexer
+/// layout rules (`:`, `of`, `=>` suites, multiline delimiters, and continuations).
+/// Never column-aligns `case` arms or continuation lines to expression columns.
+fn normalize_indentation(lines: Vec<String>) -> Vec<String> {
+    let mut parsed: Vec<(usize, String, Vec<Token>)> = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.trim().is_empty() {
+            parsed.push((0, String::new(), Vec::new()));
+        } else {
+            let orig = count_leading_spaces(&line);
+            let trimmed = line.trim().to_string();
+            let toks = lex_line(&trimmed);
+            parsed.push((orig, trimmed, toks));
+        }
+    }
+
+    let mut frames: Vec<IndentFrame> = vec![IndentFrame {
+        orig_indent: 0,
+        canon_indent: 0,
+        owner_canon: 0,
+        delim_depth: 0,
+        kind: FrameKind::Root,
+    }];
+    let mut delim_depth = 0usize;
+    let mut prev_was_suite = false;
+    let mut prev_code_orig = 0usize;
+    let mut prev_code_canon = 0usize;
+    let mut out: Vec<String> = Vec::with_capacity(parsed.len());
+
+    for i in 0..parsed.len() {
+        let (orig, ref trimmed, ref toks) = parsed[i];
+        if trimmed.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let code_tokens: Vec<&Token> = toks
+            .iter()
+            .filter(|t| t.kind != TokKind::Comment)
+            .collect();
+
+        // Comment-only line.
+        if code_tokens.is_empty() {
+            let canon = if trimmed.starts_with("//!") && orig == 0 {
+                0
+            } else if prev_was_suite && orig > prev_code_orig {
+                prev_code_canon + 2
+            } else if delim_depth > 0 {
+                // Inside a multiline container, check if next non-blank line closes it.
+                let next_closes = parsed[i + 1..]
+                    .iter()
+                    .find(|(_, t, _)| !t.is_empty())
+                    .is_some_and(|(_, _, nt)| {
+                        nt.iter()
+                            .find(|t| t.kind != TokKind::Comment)
+                            .is_some_and(|t| matches!(t.text.as_str(), ")" | "]" | "}"))
+                    });
+                if next_closes {
+                    let top = frames.last().unwrap();
+                    if orig <= top.orig_indent {
+                        top.owner_canon
+                    } else {
+                        top.canon_indent
+                    }
+                } else {
+                    frames.last().unwrap().canon_indent
+                }
+            } else {
+                // Match the enclosing frame at or below `orig`.
+                let mut idx = frames.len() - 1;
+                while idx > 0 && orig < frames[idx].orig_indent {
+                    idx -= 1;
+                }
+                frames[idx].canon_indent
+            };
+            out.push(format!("{}{}", " ".repeat(canon), trimmed));
+            continue;
+        }
+
+        // Count leading closing delimiters on this line (e.g. `}`, `],`, `])`).
+        let mut leading_closes = 0usize;
+        for t in &code_tokens {
+            if matches!(t.text.as_str(), ")" | "]" | "}") {
+                leading_closes += 1;
+            } else {
+                break;
+            }
+        }
+
+        let canon = if leading_closes > 0 && delim_depth > 0 {
+            let target_depth = delim_depth.saturating_sub(leading_closes);
+            // Pop any suites/continuations and closed delimiter frames down to target_depth.
+            let mut owner = 0usize;
+            while frames.len() > 1 && frames.last().unwrap().delim_depth > target_depth {
+                let popped = frames.pop().unwrap();
+                if popped.kind == FrameKind::Delim {
+                    owner = popped.owner_canon;
+                }
+            }
+            owner
+        } else if prev_was_suite && orig > prev_code_orig {
+            let new_canon = prev_code_canon + 2;
+            frames.push(IndentFrame {
+                orig_indent: orig,
+                canon_indent: new_canon,
+                owner_canon: prev_code_canon,
+                delim_depth,
+                kind: FrameKind::Suite,
+            });
+            new_canon
+        } else if delim_depth > 0 && frames.last().unwrap().kind == FrameKind::Delim {
+            frames.last().unwrap().canon_indent
+        } else {
+            // Normal line at current delimiter depth: pop frames deeper than `orig`.
+            while frames.len() > 1 {
+                let top = *frames.last().unwrap();
+                if top.delim_depth != delim_depth {
+                    break;
+                }
+                if top.kind == FrameKind::Delim {
+                    break;
+                }
+                if orig < top.orig_indent {
+                    frames.pop();
+                } else {
+                    break;
+                }
+            }
+            let top = *frames.last().unwrap();
+            if orig == top.orig_indent {
+                top.canon_indent
+            } else if orig > top.orig_indent {
+                // Continuation line (e.g. `|>`, `| $Variant`, `then`, `else`, `->`, `where`, `or`).
+                let base_canon = if top.kind == FrameKind::Continuation {
+                    top.canon_indent
+                } else {
+                    top.canon_indent
+                };
+                let new_canon = base_canon + 2;
+                frames.push(IndentFrame {
+                    orig_indent: orig,
+                    canon_indent: new_canon,
+                    owner_canon: top.canon_indent,
+                    delim_depth,
+                    kind: FrameKind::Continuation,
+                });
+                new_canon
+            } else {
+                top.canon_indent
+            }
+        };
+
+        out.push(format!("{}{}", " ".repeat(canon), trimmed));
+
+        // Update delimiter depth after processing this line.
+        let mut cur_depth = delim_depth;
+        for t in &code_tokens {
+            match t.text.as_str() {
+                "(" | "[" | "{" => {
+                    cur_depth += 1;
+                    if cur_depth > delim_depth {
+                        frames.push(IndentFrame {
+                            orig_indent: orig,
+                            canon_indent: canon + 2,
+                            owner_canon: canon,
+                            delim_depth: cur_depth,
+                            kind: FrameKind::Delim,
+                        });
+                    }
+                }
+                ")" | "]" | "}" => {
+                    if cur_depth > 0 {
+                        cur_depth -= 1;
+                        while frames.len() > 1 && frames.last().unwrap().delim_depth > cur_depth {
+                            frames.pop();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        delim_depth = cur_depth;
+
+        // Determine if this code line opens a suite for the next code line.
+        let next_first_tok = parsed[i + 1..]
+            .iter()
+            .filter_map(|(_, _, nt)| nt.iter().find(|t| t.kind != TokKind::Comment))
+            .next()
+            .map(|t| t.text.as_str());
+        prev_was_suite = line_ends_with_suite_opener(&code_tokens, next_first_tok);
+        prev_code_orig = orig;
+        prev_code_canon = canon;
+    }
+
+    out
+}
+
+fn has_balanced_delims(tokens: &[&Token]) -> bool {
+    let mut depth = 0i32;
+    for t in tokens {
+        match t.text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+fn find_top_level_tokens(tokens: &[&Token], needle: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    for (i, t) in tokens.iter().enumerate() {
+        match t.text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            s if depth == 0 && s == needle => out.push(i),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn slice_tokens_text(tokens: &[&Token], start: usize, end: usize) -> String {
+    if start >= end || start >= tokens.len() {
+        return String::new();
+    }
+    let slice: Vec<Token> = tokens[start..end.min(tokens.len())]
+        .iter()
+        .map(|t| (*t).clone())
+        .collect();
+    format_tokens_spacing(&slice)
+}
+
+fn is_func_header_tokens(code: &[&Token]) -> bool {
+    let mut i = 0usize;
+    if i + 1 < code.len() && code[i].text == "#" && matches!(code[i + 1].text.as_str(), "kernel" | "process") {
+        i += 2;
+    }
+    while i < code.len()
+        && matches!(
+            code[i].text.as_str(),
+            "private" | "public" | "pub" | "comptime"
+        )
+    {
+        i += 1;
+    }
+    matches!(code.get(i).map(|t| t.text.as_str()), Some("func" | "io"))
+}
+
+fn is_data_type_header(code: &[&Token]) -> bool {
+    let mut i = 0usize;
+    while i < code.len() && matches!(code[i].text.as_str(), "private" | "public" | "pub") {
+        i += 1;
+    }
+    if code.get(i).map(|t| t.text.as_str()) != Some("type") {
+        return false;
+    }
+    let has_is_data = code
+        .windows(2)
+        .any(|w| w[0].text == "is" && w[1].text == "data");
+    has_is_data && code.iter().any(|t| t.text == "=")
+}
+
+fn try_stack_data_type_line(indent: usize, code: &[&Token], line_len: usize) -> Option<Vec<String>> {
+    if !is_data_type_header(code) {
+        return None;
+    }
+    let eq_idx = code.iter().position(|t| t.text == "=")?;
+    if eq_idx + 1 >= code.len() {
+        return None;
+    }
+    let rhs = &code[eq_idx + 1..];
+    let bars = find_top_level_tokens(rhs, "|");
+    if bars.is_empty() || line_len <= MAX_LINE_WIDTH {
+        return None;
+    }
+    let header = slice_tokens_text(code, 0, eq_idx + 1);
+    let mut parts: Vec<String> = Vec::new();
+    let mut prev = 0usize;
+    for b in bars {
+        let seg = slice_tokens_text(rhs, prev, b);
+        if !seg.is_empty() {
+            parts.push(seg);
+        }
+        prev = b + 1;
+    }
+    let tail = slice_tokens_text(rhs, prev, rhs.len());
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    if parts.len() < 2 {
+        return None;
+    }
+    let base = " ".repeat(indent);
+    let inner = " ".repeat(indent + 2);
+    let mut res = vec![format!("{base}{header}")];
+    for p in parts {
+        res.push(format!("{inner}| {p}"));
+    }
+    Some(res)
+}
+
+fn try_stack_pipe_line(indent: usize, code: &[&Token], line_len: usize) -> Option<Vec<String>> {
+    if !has_balanced_delims(code) {
+        return None;
+    }
+    if line_ends_with_suite_opener(code, None) {
+        return None;
+    }
+    let pipes = find_top_level_tokens(code, "|>");
+    // Require pipes to be infix (not already a leading `|> stage` continuation line).
+    if pipes.is_empty() || pipes[0] == 0 {
+        return None;
+    }
+    if pipes.len() < 2 && line_len <= MAX_LINE_WIDTH {
+        return None;
+    }
+    let base = " ".repeat(indent);
+    let inner = " ".repeat(indent + 2);
+    let mut res = Vec::with_capacity(pipes.len() + 1);
+    let head = slice_tokens_text(code, 0, pipes[0]);
+    res.push(format!("{base}{head}"));
+    for (pi, &pipe_pos) in pipes.iter().enumerate() {
+        let end = pipes.get(pi + 1).copied().unwrap_or(code.len());
+        let stage = slice_tokens_text(code, pipe_pos + 1, end);
+        res.push(format!("{inner}|> {stage}"));
+    }
+    Some(res)
+}
+
+fn try_stack_if_then_else_line(
+    indent: usize,
+    code: &[&Token],
+    line_len: usize,
+) -> Option<Vec<String>> {
+    if line_len <= MAX_LINE_WIDTH || !has_balanced_delims(code) {
+        return None;
+    }
+    if line_ends_with_suite_opener(code, None) {
+        return None;
+    }
+    let if_positions = find_top_level_tokens(code, "if");
+    let then_positions = find_top_level_tokens(code, "then");
+    let else_positions = find_top_level_tokens(code, "else");
+    if if_positions.is_empty() || then_positions.is_empty() || else_positions.is_empty() {
+        return None;
+    }
+    if then_positions.len() != else_positions.len() {
+        return None;
+    }
+    // Collect break points at top-level `then` and `else` (keeping `else if ...` together).
+    let mut breaks: Vec<usize> = Vec::new();
+    let mut depth = 0i32;
+    for (idx, t) in code.iter().enumerate() {
+        match t.text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            "then" | "else" if depth == 0 && idx > 0 => breaks.push(idx),
+            _ => {}
+        }
+    }
+    if breaks.len() < 2 {
+        return None;
+    }
+    let base = " ".repeat(indent);
+    let inner = " ".repeat(indent + 2);
+    let mut res = Vec::with_capacity(breaks.len() + 1);
+    res.push(format!("{base}{}", slice_tokens_text(code, 0, breaks[0])));
+    for (bi, &pos) in breaks.iter().enumerate() {
+        let end = breaks.get(bi + 1).copied().unwrap_or(code.len());
+        res.push(format!("{inner}{}", slice_tokens_text(code, pos, end)));
+    }
+    Some(res)
+}
+
+fn try_stack_container_line(indent: usize, code: &[&Token], line_len: usize) -> Option<Vec<String>> {
+    if line_len <= MAX_LINE_WIDTH || !has_balanced_delims(code) {
+        return None;
+    }
+    if line_ends_with_suite_opener(code, None) {
+        return None;
+    }
+    // Find a top-level (depth 0 -> 1) `{ ... }` or storage/array `[ ... ]` with 2+ items.
+    let mut depth = 0i32;
+    let mut best: Option<(usize, usize, Vec<usize>)> = None;
+    let mut i = 0usize;
+    while i < code.len() {
+        let txt = code[i].text.as_str();
+        if depth == 0 && matches!(txt, "{" | "[") {
+            let close_ch = if txt == "{" { "}" } else { "]" };
+            // For `[`, only stack collection/array literals (`#[`, `%[`, `~[`, `&[`, or bare `[`).
+            let is_index_access = txt == "["
+                && i > 0
+                && code[i - 1].end == code[i].start
+                && !matches!(code[i - 1].text.as_str(), "#" | "%" | "~" | "&");
+            let mut inner_depth = 1i32;
+            let mut commas = Vec::new();
+            let mut has_pipe_or_semi = false;
+            let mut j = i + 1;
+            let mut close_idx = None;
+            while j < code.len() {
+                match code[j].text.as_str() {
+                    "(" | "[" | "{" => inner_depth += 1,
+                    ")" | "]" | "}" => {
+                        inner_depth -= 1;
+                        if inner_depth == 0 {
+                            if code[j].text == close_ch {
+                                close_idx = Some(j);
+                            }
+                            break;
+                        }
+                    }
+                    "," if inner_depth == 1 => commas.push(j),
+                    "|" | ";" if inner_depth == 1 => has_pipe_or_semi = true,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if let Some(end_idx) = close_idx {
+                if !is_index_access && !has_pipe_or_semi && !commas.is_empty() {
+                    // Prefer the largest span container on the line.
+                    let span_len = end_idx - i;
+                    if best.as_ref().is_none_or(|(bi, be, _)| span_len > be - bi) {
+                        best = Some((i, end_idx, commas));
+                    }
+                }
+                i = end_idx + 1;
+                continue;
+            }
+        }
+        match txt {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let (open_idx, close_idx, commas) = best?;
+    // Extract comma-separated items inside open_idx..close_idx.
+    let mut items: Vec<String> = Vec::new();
+    let mut prev = open_idx + 1;
+    for c in commas {
+        let seg = slice_tokens_text(code, prev, c);
+        if !seg.is_empty() {
+            items.push(seg);
+        }
+        prev = c + 1;
+    }
+    let last = slice_tokens_text(code, prev, close_idx);
+    if !last.is_empty() {
+        items.push(last);
+    }
+    if items.len() < 2 {
+        return None;
+    }
+
+    let base = " ".repeat(indent);
+    let inner = " ".repeat(indent + 2);
+    let prefix = slice_tokens_text(code, 0, open_idx + 1);
+    let suffix = slice_tokens_text(code, close_idx, code.len());
+    let mut res = Vec::with_capacity(items.len() + 2);
+    res.push(format!("{base}{prefix}"));
+    for item in items {
+        res.push(format!("{inner}{item},"));
+    }
+    res.push(format!("{base}{suffix}"));
+    Some(res)
+}
+
+/// Normalize already-multiline `{ ... }` and `#[...]` containers so opening
+/// delimiters end their line, each item is on its own line, and closing
+/// delimiters start their own line.
+fn normalize_multiline_containers(lines: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.trim().is_empty() {
+            out.push(line);
+            continue;
+        }
+        let indent = count_leading_spaces(&line);
+        let trimmed = line.trim();
+        let toks = lex_line(trimmed);
+        if toks.iter().any(|t| t.kind == TokKind::Comment) {
+            out.push(line);
+            continue;
+        }
+        let code: Vec<&Token> = toks.iter().collect();
+        // Check if this line has an unclosed `{` or `[` with trailing tokens on the same line.
+        let mut stack: Vec<(usize, &str)> = Vec::new();
+        for (idx, t) in code.iter().enumerate() {
+            match t.text.as_str() {
+                "(" | "[" | "{" => stack.push((idx, t.text.as_str())),
+                ")" | "]" | "}" => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        }
+        if let Some(&(open_idx, open_ch)) = stack.last()
+            && matches!(open_ch, "{" | "[")
+            && open_idx + 1 < code.len()
+        {
+            // Split right after the unclosed `{` or `[`.
+            let prefix = slice_tokens_text(&code, 0, open_idx + 1);
+            let rest = slice_tokens_text(&code, open_idx + 1, code.len());
+            if !rest.is_empty() {
+                out.push(format!("{}{}", " ".repeat(indent), prefix));
+                out.push(format!("{}{}", " ".repeat(indent + 2), rest));
+                continue;
+            }
+        }
+        // Check if this line closes an earlier `{` or `[` after some item tokens on the same line.
+        let mut depth = 0i32;
+        let mut first_unmatched_close: Option<usize> = None;
+        for (idx, t) in code.iter().enumerate() {
+            match t.text.as_str() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    if depth == 0 {
+                        if matches!(t.text.as_str(), "}" | "]") {
+                            first_unmatched_close = Some(idx);
+                        }
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        if let Some(close_idx) = first_unmatched_close
+            && close_idx > 0
+        {
+            let before = slice_tokens_text(&code, 0, close_idx);
+            let after = slice_tokens_text(&code, close_idx, code.len());
+            if !before.is_empty() && !after.is_empty() {
+                let close_indent = indent.saturating_sub(2);
+                out.push(format!("{}{}", " ".repeat(indent), before));
+                out.push(format!("{}{}", " ".repeat(close_indent), after));
+                continue;
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// Stack long lines (`> MAX_LINE_WIDTH`), pipe chains, data variants,
+/// curried `func`/`io` signatures, long `if ... then ... else ...` expressions,
+/// and records/arrays.
+fn apply_vertical_stacking(lines: Vec<String>) -> (Vec<String>, bool) {
+    let mut lines = normalize_multiline_containers(lines);
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut changed = false;
+    let mut i = 0usize;
+
+    while i < lines.len() {
+        let line = &lines[i];
+        if line.trim().is_empty() {
+            out.push(String::new());
+            i += 1;
+            continue;
+        }
+        let indent = count_leading_spaces(line);
+        let trimmed = line.trim();
+        let toks = lex_line(trimmed);
+        let has_comment = toks.iter().any(|t| t.kind == TokKind::Comment);
+        let code: Vec<&Token> = toks
+            .iter()
+            .filter(|t| t.kind != TokKind::Comment)
+            .collect();
+
+        if code.is_empty() || has_comment {
+            out.push(line.clone());
+            i += 1;
+            continue;
+        }
+
+        // 1. Multiline `type ... is data = $A\n  | $B` normalization: put first variant on next line.
+        if is_data_type_header(&code) {
+            if let Some(eq_idx) = code.iter().position(|t| t.text == "=")
+                && eq_idx + 1 < code.len()
+            {
+                let next_non_blank = lines[i + 1..]
+                    .iter()
+                    .find(|l| !l.trim().is_empty())
+                    .map(|l| l.trim());
+                if next_non_blank.is_some_and(|l| l.starts_with('|')) {
+                    let header = slice_tokens_text(&code, 0, eq_idx + 1);
+                    let first_variant = slice_tokens_text(&code, eq_idx + 1, code.len());
+                    let base = " ".repeat(indent);
+                    let inner = " ".repeat(indent + 2);
+                    out.push(format!("{base}{header}"));
+                    out.push(format!("{inner}| {first_variant}"));
+                    changed = true;
+                    i += 1;
+                    continue;
+                }
+            }
+            if let Some(stacked) = try_stack_data_type_line(indent, &code, line.len()) {
+                out.extend(stacked);
+                changed = true;
+                i += 1;
+                continue;
+            }
+        }
+
+        // 2. Long curried `func` / `io` signatures.
+        if is_func_header_tokens(&code) && line.len() > MAX_LINE_WIDTH && has_balanced_delims(&code) {
+            let arrows = find_top_level_tokens(&code, "=>");
+            if let Some(&fat_arrow) = arrows.first() {
+                let base = " ".repeat(indent);
+                let inner = " ".repeat(indent + 2);
+                let has_inline_body = fat_arrow + 1 < code.len();
+                let header_tokens = &code[..=fat_arrow];
+                let header_text = slice_tokens_text(header_tokens, 0, header_tokens.len());
+                let body_text = if has_inline_body {
+                    Some(slice_tokens_text(&code, fat_arrow + 1, code.len()))
+                } else {
+                    None
+                };
+
+                // First try just moving the inline body onto the next line.
+                if let Some(body) = &body_text
+                    && indent + header_text.len() <= MAX_LINE_WIDTH
+                {
+                    let body_tokens = &code[fat_arrow + 1..];
+                    let body_opens_suite = line_ends_with_suite_opener(body_tokens, None);
+                    out.push(format!("{base}{header_text}"));
+                    out.push(format!("{inner}{body}"));
+                    if body_opens_suite {
+                        let mut k = i + 1;
+                        while k < lines.len() {
+                            if lines[k].trim().is_empty() {
+                                k += 1;
+                                continue;
+                            }
+                            if count_leading_spaces(&lines[k]) > indent {
+                                lines[k] = format!("  {}", lines[k]);
+                                k += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    changed = true;
+                    i += 1;
+                    continue;
+                }
+
+                // Header itself exceeds MAX_LINE_WIDTH: stack `->` params and/or `where { ... }`.
+                let where_positions = find_top_level_tokens(header_tokens, "where");
+                let where_idx = where_positions.first().copied();
+                let sig_end = where_idx.unwrap_or(fat_arrow);
+                let arrow_params = find_top_level_tokens(&header_tokens[..sig_end], "->");
+
+                let mut header_lines: Vec<String> = Vec::new();
+                if let Some(w_idx) = where_idx {
+                    let sig_text = slice_tokens_text(header_tokens, 0, w_idx);
+                    if !arrow_params.is_empty() && indent + sig_text.len() > MAX_LINE_WIDTH {
+                        header_lines.push(format!(
+                            "{base}{}",
+                            slice_tokens_text(header_tokens, 0, arrow_params[0])
+                        ));
+                        for (ai, &apos) in arrow_params.iter().enumerate() {
+                            let aend = arrow_params.get(ai + 1).copied().unwrap_or(w_idx);
+                            header_lines.push(format!(
+                                "{inner}{}",
+                                slice_tokens_text(header_tokens, apos, aend)
+                            ));
+                        }
+                    } else {
+                        header_lines.push(format!("{base}{sig_text}"));
+                    }
+                    header_lines.push(format!(
+                        "{inner}{}",
+                        slice_tokens_text(header_tokens, w_idx, header_tokens.len())
+                    ));
+                } else if !arrow_params.is_empty() {
+                    header_lines.push(format!(
+                        "{base}{}",
+                        slice_tokens_text(header_tokens, 0, arrow_params[0])
+                    ));
+                    for (ai, &apos) in arrow_params.iter().enumerate() {
+                        let aend = arrow_params
+                            .get(ai + 1)
+                            .copied()
+                            .unwrap_or(header_tokens.len());
+                        header_lines.push(format!(
+                            "{inner}{}",
+                            slice_tokens_text(header_tokens, apos, aend)
+                        ));
+                    }
+                }
+
+                if header_lines.len() >= 2 {
+                    out.extend(header_lines);
+                    if let Some(body) = body_text {
+                        // Body must be indented strictly deeper than the `=>` continuation line (`indent + 2`).
+                        let body_tokens = &code[fat_arrow + 1..];
+                        let body_opens_suite = line_ends_with_suite_opener(body_tokens, None);
+                        out.push(format!("{}{}", " ".repeat(indent + 4), body));
+                        if body_opens_suite {
+                            let mut k = i + 1;
+                            while k < lines.len() {
+                                if lines[k].trim().is_empty() {
+                                    k += 1;
+                                    continue;
+                                }
+                                if count_leading_spaces(&lines[k]) > indent {
+                                    lines[k] = format!("    {}", lines[k]);
+                                    k += 1;
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    } else {
+                        // Shift the existing suite body right after this header by +2 so `lexer.goose` sees valid suite indent.
+                        let mut k = i + 1;
+                        while k < lines.len() {
+                            if lines[k].trim().is_empty() {
+                                k += 1;
+                                continue;
+                            }
+                            if count_leading_spaces(&lines[k]) > indent {
+                                lines[k] = format!("  {}", lines[k]);
+                                k += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    changed = true;
+                    i += 1;
+                    continue;
+                } else if let Some(body) = body_text {
+                    let body_tokens = &code[fat_arrow + 1..];
+                    let body_opens_suite = line_ends_with_suite_opener(body_tokens, None);
+                    out.push(format!("{base}{header_text}"));
+                    out.push(format!("{inner}{body}"));
+                    if body_opens_suite {
+                        let mut k = i + 1;
+                        while k < lines.len() {
+                            if lines[k].trim().is_empty() {
+                                k += 1;
+                                continue;
+                            }
+                            if count_leading_spaces(&lines[k]) > indent {
+                                lines[k] = format!("  {}", lines[k]);
+                                k += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    changed = true;
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+
+        // 3. Pipe chains `|>`.
+        if let Some(stacked) = try_stack_pipe_line(indent, &code, line.len()) {
+            out.extend(stacked);
+            changed = true;
+            i += 1;
+            continue;
+        }
+
+        // 4. Long `if ... then ... else ...` expressions.
+        if let Some(stacked) = try_stack_if_then_else_line(indent, &code, line.len()) {
+            out.extend(stacked);
+            changed = true;
+            i += 1;
+            continue;
+        }
+
+        // 5. Long single-line records `{ ... }` and storage/array literals `#[...]`.
+        if let Some(stacked) = try_stack_container_line(indent, &code, line.len()) {
+            out.extend(stacked);
+            changed = true;
+            i += 1;
+            continue;
+        }
+
+        out.push(line.clone());
+        i += 1;
+    }
+
+    (out, changed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TopKind {
+    ModuleDoc,
+    Import,
+    Export,
+    Decl,
+    CommentOnly,
+}
+
+fn classify_top_line(line: &str) -> TopKind {
+    let trimmed = line.trim();
+    if trimmed.starts_with("//!") {
+        return TopKind::ModuleDoc;
+    }
+    if trimmed.starts_with("//") {
+        return TopKind::CommentOnly;
+    }
+    let toks = lex_line(trimmed);
+    let mut head = 0usize;
+    while head < toks.len()
+        && matches!(
+            toks[head].text.as_str(),
+            "private" | "public" | "pub" | "comptime"
+        )
+    {
+        head += 1;
+    }
+    match toks.get(head).map(|t| t.text.as_str()) {
+        Some("import") => TopKind::Import,
+        Some("export") => TopKind::Export,
+        _ => TopKind::Decl,
+    }
+}
+
+fn line_opens_block_or_container(line: &str) -> bool {
+    let toks = lex_line(line.trim());
+    let Some(last) = toks.iter().rev().find(|t| t.kind != TokKind::Comment) else {
+        return false;
+    };
+    matches!(last.text.as_str(), ":" | "of" | "=>" | "{" | "[" | "(")
+}
+
+fn line_starts_closing_or_else(line: &str) -> bool {
+    let toks = lex_line(line.trim());
+    let Some(first) = toks.iter().find(|t| t.kind != TokKind::Comment) else {
+        return false;
+    };
+    matches!(first.text.as_str(), "}" | "]" | ")" | "else")
+}
+
+fn is_attribute_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("@[") && trimmed.ends_with(']')
+}
+
+/// Apply opinionated blank-line rhythm:
+/// - No leading/trailing blank lines; collapse 2+ blank lines to 1.
+/// - No blank lines right after block/container openers (`:`, `of`, `=>`, `{`, `[`, `(`)
+///   or right before closing delimiters / `else:` / between `@[attr]` and its declaration.
+/// - Group consecutive `import`s and `export`s together with 1 blank line separating them
+///   from declarations; always separate multi-line top-level declarations with 1 blank line
+///   while keeping consecutive single-line declarations compact if written together.
+fn normalize_blank_lines(lines: Vec<String>) -> Vec<String> {
+    // First pass: trim leading/trailing blanks, collapse runs, strip blanks after openers / before closers / after @[attr].
+    let mut cleaned: Vec<String> = Vec::with_capacity(lines.len());
+    for (idx, line) in lines.iter().enumerate() {
+        if line.trim().is_empty() {
+            if cleaned.is_empty() || cleaned.last().is_some_and(|l| l.is_empty()) {
+                continue;
+            }
+            let prev = cleaned.last().unwrap();
+            if line_opens_block_or_container(prev) || is_attribute_line(prev) {
+                continue;
+            }
+            let next_non_blank = lines[idx + 1..].iter().find(|l| !l.trim().is_empty());
+            if let Some(next) = next_non_blank
+                && line_starts_closing_or_else(next)
+            {
+                continue;
+            }
+            cleaned.push(String::new());
+        } else {
+            cleaned.push(line.clone());
+        }
+    }
+    while cleaned.last().is_some_and(|l| l.is_empty()) {
+        cleaned.pop();
+    }
+
+    // Second pass: group top-level items (indent == 0) and enforce canonical vertical spacing.
+    struct TopItem {
+        lines: Vec<String>,
+        kind: TopKind,
+        is_multiline: bool,
+        had_blank_before: bool,
+    }
+
+    let mut items: Vec<TopItem> = Vec::new();
+    let mut i = 0usize;
+    let mut saw_blank = false;
+
+    while i < cleaned.len() {
+        if cleaned[i].is_empty() {
+            saw_blank = true;
+            i += 1;
+            continue;
+        }
+        let had_blank_before = saw_blank;
+        saw_blank = false;
+
+        // Module doc block (`//! ...`).
+        if cleaned[i].starts_with("//!") {
+            let mut block = Vec::new();
+            while i < cleaned.len() && cleaned[i].starts_with("//!") {
+                block.push(cleaned[i].clone());
+                i += 1;
+            }
+            items.push(TopItem {
+                is_multiline: block.len() > 1,
+                lines: block,
+                kind: TopKind::ModuleDoc,
+                had_blank_before,
+            });
+            continue;
+        }
+
+        // Collect attached leading `//` comments and `@[...]` attributes at indent 0.
+        let mut block: Vec<String> = Vec::new();
+        while i < cleaned.len()
+            && !cleaned[i].is_empty()
+            && count_leading_spaces(&cleaned[i]) == 0
+            && (cleaned[i].starts_with("//") || is_attribute_line(&cleaned[i]))
+            && !cleaned[i].starts_with("//!")
+        {
+            block.push(cleaned[i].clone());
+            i += 1;
+        }
+
+        // If the comments were followed by a blank line or EOF, emit as standalone comment block.
+        if i >= cleaned.len() || cleaned[i].is_empty() {
+            items.push(TopItem {
+                is_multiline: block.len() > 1,
+                lines: block,
+                kind: TopKind::CommentOnly,
+                had_blank_before,
+            });
+            continue;
+        }
+
+        // Collect the top-level declaration line and all of its indented body lines
+        // (including internal blank lines and closing delimiter lines at indent 0).
+        let decl_start_idx = block.len();
+        let kind = classify_top_line(&cleaned[i]);
+        let mut decl_code_lines = 0usize;
+        let mut delim_depth = 0i32;
+
+        loop {
+            let line = &cleaned[i];
+            block.push(line.clone());
+            if !line.trim().is_empty() {
+                decl_code_lines += 1;
+                for t in lex_line(line.trim()) {
+                    if t.kind == TokKind::Comment {
+                        continue;
+                    }
+                    match t.text.as_str() {
+                        "(" | "[" | "{" => delim_depth += 1,
+                        ")" | "]" | "}" => delim_depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            i += 1;
+            if i >= cleaned.len() {
+                break;
+            }
+            if delim_depth > 0 {
+                continue;
+            }
+            // Look ahead past any blank lines to see if the next non-blank line belongs to this item.
+            if cleaned[i].is_empty() {
+                let next_nb = cleaned[i + 1..].iter().find(|l| !l.is_empty());
+                if let Some(next) = next_nb
+                    && count_leading_spaces(next) > 0
+                {
+                    continue;
+                }
+                break;
+            }
+            if count_leading_spaces(&cleaned[i]) > 0 {
+                continue;
+            }
+            // Also keep `else:` at indent 0 attached if any.
+            if cleaned[i].starts_with("else") {
+                continue;
+            }
+            break;
+        }
+
+        // Trim any trailing blank lines accidentally pulled inside a block.
+        while block.last().is_some_and(|l| l.is_empty()) {
+            block.pop();
+        }
+        let has_attrs = block[..decl_start_idx]
+            .iter()
+            .any(|l| is_attribute_line(l));
+        items.push(TopItem {
+            is_multiline: decl_code_lines > 1 || has_attrs,
+            lines: block,
+            kind,
+            had_blank_before,
+        });
+    }
+
+    let mut result: Vec<String> = Vec::with_capacity(cleaned.len() + items.len());
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            let prev = &items[idx - 1];
+            let blank = match (prev.kind, item.kind) {
+                (TopKind::ModuleDoc, _) => true,
+                (TopKind::Import, TopKind::Import) => false,
+                (TopKind::Import, _) => true,
+                (_, TopKind::Import) => true,
+                (TopKind::Export, TopKind::Export) => false,
+                (TopKind::Export, _) => true,
+                (_, TopKind::Export) => true,
+                _ => prev.is_multiline || item.is_multiline || item.had_blank_before,
+            };
+            if blank {
+                result.push(String::new());
+            }
+        }
+        result.extend(item.lines.iter().cloned());
+    }
+
+    result
+}
+
+/// Format a Squid source file with deterministic spacing, strict 2-space
+/// indentation, vertical stacking, opinionated blank-line rhythm, LF endings,
+/// normalized parentheses, and trailing newline, preserving comments and AST
+/// structure.
 pub fn format_source(source: &str) -> String {
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
     let raw_lines: Vec<&str> = normalized.split('\n').collect();
-    let mut out_lines: Vec<String> = Vec::new();
-    let mut blank_run = 0usize;
+    let mut pass1_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
     let mut non_expr_block_indent: Option<usize> = None;
     let mut in_func_header = false;
 
     for (line_idx, raw_line) in raw_lines.iter().enumerate() {
         let trimmed_end = raw_line.trim_end_matches([' ', '\t']);
         if trimmed_end.trim().is_empty() {
-            if !out_lines.is_empty() && blank_run == 0 {
-                out_lines.push(String::new());
-                blank_run = 1;
-            }
+            pass1_lines.push(String::new());
             continue;
         }
-        blank_run = 0;
 
-        // Preserve leading indentation (expand tabs to 2 spaces).
-        let mut indent = String::new();
-        for ch in trimmed_end.chars() {
-            if ch == ' ' {
-                indent.push(' ');
-            } else if ch == '\t' {
-                indent.push_str("  ");
-            } else {
-                break;
-            }
-        }
+        let indent_len = count_leading_spaces(trimmed_end);
+        let indent = " ".repeat(indent_len);
 
         let mut tokens = lex_line(trimmed_end);
         if tokens.is_empty() {
             continue;
         }
 
-        let indent_len = indent.len();
         if let Some(block_indent) = non_expr_block_indent
             && indent_len <= block_indent
         {
@@ -1319,139 +2568,24 @@ pub fn format_source(source: &str) -> String {
             tokens = normalize_line_parens(tokens, next_line_continues);
         }
 
-        let mut line_out = indent;
-        let mut in_backtick = false;
-        let mut prev_prev: Option<&Token> = None;
+        let formatted_body = format_tokens_spacing(&tokens);
+        pass1_lines.push(format!("{indent}{formatted_body}"));
+    }
 
-        for (idx, tok) in tokens.iter().enumerate() {
-            let prev = if idx > 0 { Some(&tokens[idx - 1]) } else { None };
-            let next = tokens.get(idx + 1);
-            let val = tok.text.as_str();
-
-            if let Some(p) = prev {
-                let adjacent = p.end == tok.start;
-                let pval = p.text.as_str();
-
-                let space = if tok.kind == TokKind::Comment {
-                    // Two spaces before inline comments.
-                    line_out.push_str("  ");
-                    false
-                } else if in_backtick && val == "`" {
-                    false
-                } else if pval == "`" && in_backtick {
-                    false
-                } else if matches!(val, ")" | "]" | "," | ";") {
-                    false
-                } else if val == ":" {
-                    // Type witness `:value` when adjacent to following token after operator/space
-                    !adjacent && next.is_some_and(|n| n.start == tok.end)
-                } else if pval == ":" && adjacent && !is_unary_context(prev_prev) {
-                    // Keep `a: T` spaced, but `:Type` tight when preceded by space/open
-                    true
-                } else if pval == ":" && adjacent && is_unary_context(prev_prev) {
-                    false
-                } else if matches!(pval, "(" | "[") {
-                    false
-                } else if val == "}" && pval == "{" {
-                    false
-                } else if val == "." {
-                    !adjacent
-                } else if pval == "." {
-                    !adjacent
-                } else if matches!(pval, "#" | "%" | "~" | "&") && val == "[" && adjacent {
-                    // Storage type/literal prefixes: #[T], %[T], ~[T], &[T]
-                    false
-                } else if pval == "*"
-                    && adjacent
-                    && matches!(val, "#" | "%" | "~" | "(")
-                    && is_unary_context(prev_prev)
-                {
-                    // Shared storage / frozen closure prefixes: *#[T], *%[T], *~[T], *(A -> B)
-                    false
-                } else if pval == "#" && adjacent && matches!(tok.kind, TokKind::Ident) {
-                    // Comptime directives: #for, #if, #fields, #kernel, #process
-                    false
-                } else if pval == "@" && adjacent {
-                    // Intrinsics: @array.fill, @storage.copy
-                    false
-                } else if pval == "$" && adjacent && matches!(tok.kind, TokKind::Ident) {
-                    // Constructor: $Some, $vector.Vec3
-                    false
-                } else if pval == "^"
-                    && adjacent
-                    && (is_unary_context(prev_prev) || prev_prev.is_some_and(|pp| pp.end < p.start))
-                {
-                    // Pinned value pattern `^name` / `[^pinned]` / `$Some ^pinned` and link type `^T`
-                    false
-                } else if pval == "?"
-                    && tok.kind == TokKind::Ident
-                    && next.is_some_and(|n| n.text == ";")
-                    && prev_prev.is_some_and(|t| t.text == "[")
-                    && idx >= 3
-                    && tokens[idx - 3].text == "#"
-                {
-                    // Length binder in #[?n; T].
-                    false
-                } else if pval == "..." {
-                    // Rest / spread binder: `...rest`, `..._` (trailing `,` / `]` handled above)
-                    false
-                } else if pval == "!" && val == "{" && adjacent {
-                    false
-                } else if pval == "-" && adjacent && is_unary_context(prev_prev) {
-                    // Unary minus: -1, -x, (-42)
-                    false
-                } else if val == ".." && adjacent {
-                    // Preserve `0..n` tight when written tight, or `0 .. n` spaced when written spaced
-                    false
-                } else if pval == ".." && adjacent {
-                    false
-                } else if matches!(val, "(" | "[") {
-                    !adjacent
-                        || matches!(
-                            pval,
-                            "=" | ":="
-                                | "=>"
-                                | "->"
-                                | "<-"
-                                | ","
-                                | "{"
-                                | "func"
-                                | "const"
-                                | "let"
-                                | "for"
-                                | "as"
-                                | "`"
-                                | "if"
-                                | "else"
-                                | "return"
-                                | "case"
-                                | "use"
-                                | "and"
-                                | "or"
-                                | "not"
-                        )
-                } else {
-                    true
-                };
-
-                if space {
-                    line_out.push(' ');
-                }
-            }
-
-            if val == "`" {
-                in_backtick = !in_backtick;
-            }
-            line_out.push_str(val);
-            prev_prev = prev;
+    let mut current = normalize_indentation(pass1_lines);
+    for _ in 0..4 {
+        let (stacked, stacked_changed) = apply_vertical_stacking(current);
+        current = if stacked_changed {
+            normalize_indentation(stacked)
+        } else {
+            stacked
+        };
+        if !stacked_changed {
+            break;
         }
-
-        out_lines.push(line_out);
     }
+    let out_lines = normalize_blank_lines(current);
 
-    while out_lines.last().is_some_and(|l| l.is_empty()) {
-        out_lines.pop();
-    }
     if out_lines.is_empty() {
         String::new()
     } else {
@@ -1507,21 +2641,23 @@ fn verify_parse_with_squidc(tc: &Toolchain, formatted: &str) -> Result<(), Strin
 pub fn cmd_fmt(tc: &Toolchain, args: &[String]) -> i32 {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
         println!(
-            "Usage: squid fmt [--check] [--stdout] <FILE.sq|DIR...>\n\n\
-             Format Squid source files in place (or verify with --check)."
+            "Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>\n\n\
+             Format Squid source files in place (or verify with --check, or read stdin with --stdin)."
         );
         return 0;
     }
 
     let mut check_only = false;
     let mut to_stdout = false;
+    let mut from_stdin = false;
     let mut paths: Vec<String> = Vec::new();
     for arg in args {
         match arg.as_str() {
             "--check" => check_only = true,
             "--stdout" => to_stdout = true,
+            "--stdin" | "-" => from_stdin = true,
             "-h" | "--help" => {
-                println!("Usage: squid fmt [--check] [--stdout] <FILE.sq|DIR...>");
+                println!("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>");
                 return 0;
             }
             a if a.starts_with('-') => {
@@ -1532,8 +2668,23 @@ pub fn cmd_fmt(tc: &Toolchain, args: &[String]) -> i32 {
         }
     }
 
+    if from_stdin {
+        use std::io::Read;
+        let mut src = String::new();
+        if let Err(e) = std::io::stdin().read_to_string(&mut src) {
+            eprintln!("Failed to read stdin: {e}");
+            return 1;
+        }
+        let formatted = format_source(&src);
+        if check_only {
+            return if formatted == src { 0 } else { 1 };
+        }
+        print!("{formatted}");
+        return 0;
+    }
+
     if paths.is_empty() {
-        eprintln!("Usage: squid fmt [--check] [--stdout] <FILE.sq|DIR...>");
+        eprintln!("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>");
         return 2;
     }
 
@@ -1764,6 +2915,175 @@ func prec (a: U32) -> (b: U32) -> (c: U32) -> (p: Bool) -> (q: Bool) -> (r: Bool
   if (p and q) or (r and p):
     return 1
   return 0
+"
+        );
+        assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn normalizes_column_aligned_case_arms_to_two_space_indent() {
+        let src = "\
+import * as test from \"std/test\"
+
+import { is_whitespace } from \"std/text\"
+io solve (input: Text): U32 =>
+
+  let c_count = 0
+  let last_position = 6
+  for c in input:
+      if is_whitespace c:
+          continue
+      let position = case c of
+                     'o' => 1
+                     'y' => 2
+                     _ => @panic \"invalid color\"
+      c_count := self + 1
+      last_position := min self position
+
+  return (c_count - 1) * 6 + last_position
+@[test.suite]
+
+test \"rybryb\":
+    use test.eq \"answer\" 32 (solve \"rybryb\")
+";
+        let out = format_source(src);
+        assert_eq!(
+            out,
+            "\
+import * as test from \"std/test\"
+import { is_whitespace } from \"std/text\"
+
+io solve (input: Text): U32 =>
+  let c_count = 0
+  let last_position = 6
+  for c in input:
+    if is_whitespace c:
+      continue
+    let position = case c of
+      'o' => 1
+      'y' => 2
+      _ => @panic \"invalid color\"
+    c_count := self + 1
+    last_position := min self position
+
+  return (c_count - 1) * 6 + last_position
+
+@[test.suite]
+test \"rybryb\":
+  use test.eq \"answer\" 32 (solve \"rybryb\")
+"
+        );
+        assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn stacks_pipe_chains_data_variants_and_if_expressions() {
+        let src = "\
+type Token is data = $Ident Text | $Number U64 | $String Text | $Symbol U32 | $Keyword Text | $Comment Text | $Eof
+func run (input: Text) -> (flag: Bool) -> (other: Bool): U32 =>
+  let total = input |> split_lines |> filter non_empty |> collect
+  let chosen = if flag and total.length > 10 then total.length + 1000 else if other then total.length + 2000 else 0
+  let short_pipe = input |> trim
+  return chosen + short_pipe.length
+";
+        let out = format_source(src);
+        assert_eq!(
+            out,
+            "\
+type Token is data =
+  | $Ident Text
+  | $Number U64
+  | $String Text
+  | $Symbol U32
+  | $Keyword Text
+  | $Comment Text
+  | $Eof
+
+func run (input: Text) -> (flag: Bool) -> (other: Bool): U32 =>
+  let total = input
+    |> split_lines
+    |> filter non_empty
+    |> collect
+  let chosen = if flag and total.length > 10
+    then total.length + 1000
+    else if other
+    then total.length + 2000
+    else 0
+  let short_pipe = input |> trim
+  return chosen + short_pipe.length
+"
+        );
+        assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn stacks_long_records_arrays_and_curried_signatures() {
+        let src = "\
+func compute_weighted_average (first_samples: #[F64]) -> (second_samples: #[F64]) -> (scale_factor: F64): F64 where { Format F64 } =>
+  let cfg = { host: \"localhost\", port: 8080, connect_timeout_ms: 5000, read_timeout_ms: 15000, retries: 3 }
+  let xs = #[1000000, 2000000, 3000000, 4000000, 5000000, 6000000, 7000000, 8000000, 9000000, 10000000]
+  return scale_factor
+";
+        let out = format_source(src);
+        assert_eq!(
+            out,
+            "\
+func compute_weighted_average (first_samples: #[F64])
+  -> (second_samples: #[F64])
+  -> (scale_factor: F64): F64
+  where { Format F64 } =>
+    let cfg = {
+      host: \"localhost\",
+      port: 8080,
+      connect_timeout_ms: 5000,
+      read_timeout_ms: 15000,
+      retries: 3,
+    }
+    let xs = #[
+      1000000,
+      2000000,
+      3000000,
+      4000000,
+      5000000,
+      6000000,
+      7000000,
+      8000000,
+      9000000,
+      10000000,
+    ]
+    return scale_factor
+"
+        );
+        assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn keeps_ranges_borrow_slices_and_receive_tight() {
+        let src = "\
+type Byte = 0 ..= 255
+type Lower = 'a' ..= 'z' | '0' ..= '9'
+func slice_demo (source: Text) -> (ch: U32): (&[U32], Bool) =>
+  let view = &source[0 .. source.length]
+  let ok = case ch of
+    -10 ..= -1 => false
+    0 ..= 255 => true
+    _ => false
+  return (view, ok)
+";
+        let out = format_source(src);
+        assert_eq!(
+            out,
+            "\
+type Byte = 0..=255
+type Lower = 'a'..='z' | '0'..='9'
+
+func slice_demo (source: Text) -> (ch: U32): (&[U32], Bool) =>
+  let view = &source[0..source.length]
+  let ok = case ch of
+    -10..=-1 => false
+    0..=255 => true
+    _ => false
+  return (view, ok)
 "
         );
         assert_eq!(format_source(&out), out);

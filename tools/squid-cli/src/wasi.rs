@@ -1,6 +1,9 @@
 use crate::wasm_abi::{
     AbiFunction, ArrayType, ParamType, ResultType, ScalarType, ValueType, parse_abi_manifest,
 };
+use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::process::{Command, Stdio};
 use wtime_runtime::{Config, Engine};
 
 const WASM_MAGIC: [u8; 8] = [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
@@ -22,13 +25,21 @@ const SEC_DATACOUNT: u8 = 12;
 const VAL_I32: u8 = 0x7F;
 const VAL_I64: u8 = 0x7E;
 
-const FUNC_SHIFT: u32 = 2; // fd_read = 0, fd_write = 1
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WasiInputKind {
     Unit,
     ArrayU8,
     ArrayU32,
+    ViewU8,
+    ViewU32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StdinAllocMode {
+    None,
+    DirectMemory { base: u32 },
+    AllocRaw(u32),
+    TransportAlloc(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,9 +60,115 @@ pub struct WasiWrapResult {
     pub export_name: String,
 }
 
+#[derive(Default)]
+struct ExprRefs {
+    funcs: Vec<u32>,
+    globals: Vec<u32>,
+    uses_tables: bool,
+    uses_tail_calls: bool,
+    uses_relaxed_simd: bool,
+}
+
+#[derive(Default)]
+struct WasmFeaturesUsed {
+    tail_calls: bool,
+    relaxed_simd: bool,
+    memory64: bool,
+}
+
+struct OrigImport<'a> {
+    raw_prefix: &'a [u8], // module, field, kind
+    kind: u8,
+    rest: &'a [u8],       // payload after kind (for non-tag); for tag: attr byte + type_idx
+    tag_attr: u8,
+    tag_type_idx: u32,
+}
+
+struct OrigGlobal<'a> {
+    valtype: u8,
+    mutability: u8,
+    init_expr: &'a [u8],
+}
+
+struct RemapCtx<'a> {
+    func_remap: &'a [Option<u32>],
+    global_remap: &'a [Option<u32>],
+    orig_types: &'a [&'a [u8]],
+    type_remap: Vec<Option<u32>>,
+    new_types: Vec<Vec<u8>>,
+    type_intern: HashMap<Vec<u8>, u32>,
+}
+
+impl<'a> RemapCtx<'a> {
+    fn new(
+        func_remap: &'a [Option<u32>],
+        global_remap: &'a [Option<u32>],
+        orig_types: &'a [&'a [u8]],
+    ) -> Self {
+        Self {
+            func_remap,
+            global_remap,
+            orig_types,
+            type_remap: vec![None; orig_types.len()],
+            new_types: Vec::new(),
+            type_intern: HashMap::new(),
+        }
+    }
+
+    fn intern_type(&mut self, raw: &[u8]) -> u32 {
+        if let Some(&idx) = self.type_intern.get(raw) {
+            return idx;
+        }
+        let idx = self.new_types.len() as u32;
+        let owned = raw.to_vec();
+        self.new_types.push(owned.clone());
+        self.type_intern.insert(owned, idx);
+        idx
+    }
+
+    fn remap_type(&mut self, orig_idx: u32) -> Result<u32, String> {
+        let slot = self
+            .type_remap
+            .get(orig_idx as usize)
+            .ok_or_else(|| format!("out-of-range Wasm type index {orig_idx}"))?;
+        if let Some(new_idx) = *slot {
+            return Ok(new_idx);
+        }
+        let raw = self
+            .orig_types
+            .get(orig_idx as usize)
+            .ok_or_else(|| format!("out-of-range Wasm type index {orig_idx}"))?;
+        let new_idx = self.intern_type(raw);
+        self.type_remap[orig_idx as usize] = Some(new_idx);
+        Ok(new_idx)
+    }
+
+    fn remap_func(&self, orig_idx: u32) -> Result<u32, String> {
+        self.func_remap
+            .get(orig_idx as usize)
+            .and_then(|&v| v)
+            .ok_or_else(|| format!("reference to pruned or invalid function index {orig_idx}"))
+    }
+
+    fn remap_global(&self, orig_idx: u32) -> Result<u32, String> {
+        self.global_remap
+            .get(orig_idx as usize)
+            .and_then(|&v| v)
+            .ok_or_else(|| format!("reference to pruned or invalid global index {orig_idx}"))
+    }
+}
+
 pub fn wrap_module_as_wasi(
     wasm: &[u8],
     requested_export: Option<&str>,
+) -> Result<WasiWrapResult, String> {
+    wrap_module_as_wasi_inner(wasm, requested_export, true)
+}
+
+fn wrap_module_as_wasi_inner(
+    wasm: &[u8],
+    requested_export: Option<&str>,
+    run_wasm_opt: bool,
 ) -> Result<WasiWrapResult, String> {
     if wasm.len() < 8 || wasm[..8] != WASM_MAGIC {
         return Err("input is not a valid WebAssembly binary".to_string());
@@ -60,13 +177,22 @@ pub fn wrap_module_as_wasi(
         .ok_or_else(|| "module does not contain a squid:abi section".to_string())?;
     let target = select_export(&abi.functions, requested_export)?;
 
+    let sections = parse_sections(wasm)?;
+    let single_shot_rodata_end = find_single_shot_rodata_end(&sections);
+
     let input_kind = match &target.parameter {
         ParamType::Value(ValueType::Scalar(ScalarType::Unit)) => WasiInputKind::Unit,
         ParamType::Value(ValueType::Array(ArrayType::U8)) => WasiInputKind::ArrayU8,
         ParamType::Value(ValueType::Array(ArrayType::U32)) => WasiInputKind::ArrayU32,
+        ParamType::Value(ValueType::View(ArrayType::U8)) if single_shot_rodata_end.is_some() => {
+            WasiInputKind::ViewU8
+        }
+        ParamType::Value(ValueType::View(ArrayType::U32)) if single_shot_rodata_end.is_some() => {
+            WasiInputKind::ViewU32
+        }
         other => {
             return Err(format!(
-                "WASI export `{}` has unsupported parameter type `{other}` (expected `Unit`, `Text` (`#[U32]`), or `#[U8]`)",
+                "WASI export `{}` has unsupported parameter type `{other}` (expected `Unit`, `Text` (`#[U32]`), `#[U8]`, `&[U8]`, or `&[U32]`)",
                 target.name
             ));
         }
@@ -90,15 +216,20 @@ pub fn wrap_module_as_wasi(
         }
     };
 
-    let sections = parse_sections(wasm)?;
-    if let Some(import_sec) = sections.iter().find(|s| s.id == SEC_IMPORT) {
-        check_no_function_imports(import_sec.payload)?;
-    }
+    let orig_imports = match sections.iter().find(|s| s.id == SEC_IMPORT) {
+        Some(sec) => parse_non_function_imports(sec.payload)?,
+        None => Vec::new(),
+    };
+    let imported_table_count = orig_imports.iter().filter(|i| i.kind == 0x01).count();
+    let imported_global_count = orig_imports.iter().filter(|i| i.kind == 0x03).count();
 
     let exports = match sections.iter().find(|s| s.id == SEC_EXPORT) {
         Some(sec) => parse_exports(sec.payload)?,
         None => Vec::new(),
     };
+    if exports.iter().any(|e| e.name == "_start") {
+        return Err("module already exports `_start`".to_string());
+    }
 
     let target_fn_orig = exports
         .iter()
@@ -110,62 +241,327 @@ pub fn wrap_module_as_wasi(
         .iter()
         .find(|e| e.kind == 0x00 && e.name == "squid:allocate")
         .map(|e| e.index);
-    let reset_fn_orig = exports
+    let alloc_raw_fn_orig = exports
         .iter()
-        .find(|e| e.kind == 0x00 && e.name == "squid:reset")
-        .map(|e| e.index);
-    let finish_fn_orig = exports
-        .iter()
-        .find(|e| e.kind == 0x00 && e.name == "squid:finish_invocation")
+        .find(|e| e.kind == 0x00 && e.name == "squid:alloc_raw")
         .map(|e| e.index);
 
-    if matches!(input_kind, WasiInputKind::ArrayU8 | WasiInputKind::ArrayU32)
-        && alloc_fn_orig.is_none()
-    {
-        return Err("module takes an array/Text input but does not export `squid:allocate`".to_string());
+    let need_stdin = !matches!(input_kind, WasiInputKind::Unit);
+    let is_view_input = matches!(input_kind, WasiInputKind::ViewU8 | WasiInputKind::ViewU32);
+    if need_stdin && !is_view_input {
+        if single_shot_rodata_end.is_some() && alloc_raw_fn_orig.is_none() {
+            return Err(
+                "single-shot module takes an array/Text input but does not export `squid:alloc_raw`"
+                    .to_string(),
+            );
+        }
+        if single_shot_rodata_end.is_none() && alloc_fn_orig.is_none() {
+            return Err(
+                "module takes an array/Text input but does not export `squid:allocate`".to_string(),
+            );
+        }
     }
 
-    let has_memory_section = sections.iter().any(|s| s.id == SEC_MEMORY);
-    let _ = has_memory_section;
-
-    let (type_count, mut type_payload) = match sections.iter().find(|s| s.id == SEC_TYPE) {
-        Some(sec) => split_vec_section(sec.payload)?,
-        None => (0, Vec::new()),
+    let orig_types = match sections.iter().find(|s| s.id == SEC_TYPE) {
+        Some(sec) => parse_type_entries(sec.payload)?,
+        None => Vec::new(),
     };
-    let wasi_io_type_idx = type_count;
-    // (i32, i32, i32, i32) -> (i32)
-    type_payload.extend_from_slice(&[0x60, 4, VAL_I32, VAL_I32, VAL_I32, VAL_I32, 1, VAL_I32]);
-    let start_type_idx = type_count + 1;
-    // () -> ()
-    type_payload.extend_from_slice(&[0x60, 0, 0]);
-    let new_type_sec = encode_vec_section(type_count + 2, &type_payload);
-
-    let (orig_import_count, orig_import_body) = match sections.iter().find(|s| s.id == SEC_IMPORT) {
-        Some(sec) => split_vec_section(sec.payload)?,
-        None => (0, Vec::new()),
+    let orig_func_types = match sections.iter().find(|s| s.id == SEC_FUNCTION) {
+        Some(sec) => parse_u32_vec(sec.payload)?,
+        None => Vec::new(),
     };
-    let mut import_body = Vec::new();
-    encode_name(&mut import_body, "wasi_snapshot_preview1");
-    encode_name(&mut import_body, "fd_read");
-    import_body.push(0x00);
-    encode_u32_leb(&mut import_body, wasi_io_type_idx);
-    encode_name(&mut import_body, "wasi_snapshot_preview1");
-    encode_name(&mut import_body, "fd_write");
-    import_body.push(0x00);
-    encode_u32_leb(&mut import_body, wasi_io_type_idx);
-    import_body.extend_from_slice(&orig_import_body);
-    let new_import_sec = encode_vec_section(orig_import_count + 2, &import_body);
-
-    let (orig_func_count, mut func_body) = match sections.iter().find(|s| s.id == SEC_FUNCTION) {
-        Some(sec) => split_vec_section(sec.payload)?,
-        None => (0, Vec::new()),
+    let orig_func_bodies = match sections.iter().find(|s| s.id == SEC_CODE) {
+        Some(sec) => parse_code_bodies(sec.payload)?,
+        None => Vec::new(),
     };
+    if orig_func_types.len() != orig_func_bodies.len() {
+        return Err(format!(
+            "function section count ({}) does not match code section count ({})",
+            orig_func_types.len(),
+            orig_func_bodies.len()
+        ));
+    }
+    let orig_func_count = orig_func_types.len();
+
+    let orig_globals = match sections.iter().find(|s| s.id == SEC_GLOBAL) {
+        Some(sec) => parse_globals(sec.payload)?,
+        None => Vec::new(),
+    };
+    let orig_start_fn = match sections.iter().find(|s| s.id == SEC_START) {
+        Some(sec) => {
+            let mut r = ByteReader::new(sec.payload);
+            Some(r.u32_leb()?)
+        }
+        None => None,
+    };
+    let orig_elem_payload = sections.iter().find(|s| s.id == SEC_ELEMENT).map(|s| s.payload);
+    let orig_data_payload = sections.iter().find(|s| s.id == SEC_DATA).map(|s| s.payload);
+
+    // 1. Reachability analysis from WASI entry roots (prunes unused Squid runtime helpers & globals).
+    let mut live_funcs = vec![false; orig_func_count];
+    let mut live_globals = vec![false; imported_global_count + orig_globals.len()];
+    for g in live_globals.iter_mut().take(imported_global_count) {
+        *g = true;
+    }
+    let mut func_queue = VecDeque::new();
+    let mut global_queue = VecDeque::new();
+    let mut keep_tables = imported_table_count > 0;
+    let mut elem_scanned = false;
+    let mut features = WasmFeaturesUsed::default();
+
+    let enqueue_func = |idx: u32, live: &mut [bool], q: &mut VecDeque<u32>| -> Result<(), String> {
+        let slot = live
+            .get_mut(idx as usize)
+            .ok_or_else(|| format!("out-of-range function index {idx}"))?;
+        if !*slot {
+            *slot = true;
+            q.push_back(idx);
+        }
+        Ok(())
+    };
+    let enqueue_global = |idx: u32, live: &mut [bool], q: &mut VecDeque<u32>| -> Result<(), String> {
+        let slot = live
+            .get_mut(idx as usize)
+            .ok_or_else(|| format!("out-of-range global index {idx}"))?;
+        if !*slot {
+            *slot = true;
+            q.push_back(idx);
+        }
+        Ok(())
+    };
+
+    enqueue_func(target_fn_orig, &mut live_funcs, &mut func_queue)?;
+    if let Some(start_idx) = orig_start_fn {
+        enqueue_func(start_idx, &mut live_funcs, &mut func_queue)?;
+    }
+    if let Some(data_payload) = orig_data_payload {
+        let mut refs = ExprRefs::default();
+        scan_data_section(data_payload, &mut refs)?;
+        for f in refs.funcs {
+            enqueue_func(f, &mut live_funcs, &mut func_queue)?;
+        }
+        for g in refs.globals {
+            enqueue_global(g, &mut live_globals, &mut global_queue)?;
+        }
+    }
+    if keep_tables && let Some(elem_payload) = orig_elem_payload {
+        elem_scanned = true;
+        let mut refs = ExprRefs::default();
+        scan_element_section(elem_payload, &mut refs)?;
+        for f in refs.funcs {
+            enqueue_func(f, &mut live_funcs, &mut func_queue)?;
+        }
+        for g in refs.globals {
+            enqueue_global(g, &mut live_globals, &mut global_queue)?;
+        }
+    }
+
+    let drain_reachability = |live_funcs: &mut [bool],
+                              live_globals: &mut [bool],
+                              func_queue: &mut VecDeque<u32>,
+                              global_queue: &mut VecDeque<u32>,
+                              keep_tables: &mut bool,
+                              elem_scanned: &mut bool,
+                              features: &mut WasmFeaturesUsed|
+     -> Result<(), String> {
+        while !func_queue.is_empty() || !global_queue.is_empty() {
+            while let Some(fi) = func_queue.pop_front() {
+                let mut refs = ExprRefs::default();
+                scan_function_body(orig_func_bodies[fi as usize], &mut refs)?;
+                features.tail_calls |= refs.uses_tail_calls;
+                features.relaxed_simd |= refs.uses_relaxed_simd;
+                for f in refs.funcs {
+                    enqueue_func(f, live_funcs, func_queue)?;
+                }
+                for g in refs.globals {
+                    enqueue_global(g, live_globals, global_queue)?;
+                }
+                if refs.uses_tables {
+                    *keep_tables = true;
+                    if !*elem_scanned && let Some(elem_payload) = orig_elem_payload {
+                        *elem_scanned = true;
+                        let mut elem_refs = ExprRefs::default();
+                        scan_element_section(elem_payload, &mut elem_refs)?;
+                        for f in elem_refs.funcs {
+                            enqueue_func(f, live_funcs, func_queue)?;
+                        }
+                        for g in elem_refs.globals {
+                            enqueue_global(g, live_globals, global_queue)?;
+                        }
+                    }
+                }
+            }
+            while let Some(gi) = global_queue.pop_front() {
+                if (gi as usize) >= imported_global_count {
+                    let mut refs = ExprRefs::default();
+                    let mut r =
+                        ByteReader::new(orig_globals[gi as usize - imported_global_count].init_expr);
+                    scan_expr(&mut r, &mut refs)?;
+                    for f in refs.funcs {
+                        enqueue_func(f, live_funcs, func_queue)?;
+                    }
+                    for g in refs.globals {
+                        enqueue_global(g, live_globals, global_queue)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+
+    drain_reachability(
+        &mut live_funcs,
+        &mut live_globals,
+        &mut func_queue,
+        &mut global_queue,
+        &mut keep_tables,
+        &mut elem_scanned,
+        &mut features,
+    )?;
+
+    // Choose the leanest stdin allocation strategy compatible with the target's own arena usage.
+    let stdin_alloc_orig = if !need_stdin {
+        StdinAllocMode::None
+    } else if let Some(rodata_end) = single_shot_rodata_end {
+        if is_view_input {
+            // If `solve` itself reaches `squid:alloc_raw`, coordinate via `alloc_raw` so
+            // allocations never overlap stdin; otherwise read directly into linear memory
+            // with zero runtime helpers and zero globals.
+            let target_uses_arena = alloc_raw_fn_orig
+                .is_some_and(|idx| live_funcs.get(idx as usize).copied().unwrap_or(false));
+            if target_uses_arena {
+                let raw_idx = alloc_raw_fn_orig.unwrap();
+                StdinAllocMode::AllocRaw(raw_idx)
+            } else {
+                StdinAllocMode::DirectMemory { base: rodata_end }
+            }
+        } else {
+            let raw_idx = alloc_raw_fn_orig.unwrap();
+            enqueue_func(raw_idx, &mut live_funcs, &mut func_queue)?;
+            drain_reachability(
+                &mut live_funcs,
+                &mut live_globals,
+                &mut func_queue,
+                &mut global_queue,
+                &mut keep_tables,
+                &mut elem_scanned,
+                &mut features,
+            )?;
+            StdinAllocMode::AllocRaw(raw_idx)
+        }
+    } else {
+        let alloc_idx = alloc_fn_orig.unwrap();
+        enqueue_func(alloc_idx, &mut live_funcs, &mut func_queue)?;
+        drain_reachability(
+            &mut live_funcs,
+            &mut live_globals,
+            &mut func_queue,
+            &mut global_queue,
+            &mut keep_tables,
+            &mut elem_scanned,
+            &mut features,
+        )?;
+        StdinAllocMode::TransportAlloc(alloc_idx)
+    };
+
+    // 2. Assign compact indices for WASI imports, surviving functions, and surviving globals.
+    let need_fd_read = !matches!(input_kind, WasiInputKind::Unit);
+    let need_fd_write = !matches!(output_kind, WasiOutputKind::Unit);
+    let mut wasi_import_count = 0u32;
+    let fd_read_fn = if need_fd_read {
+        let idx = wasi_import_count;
+        wasi_import_count += 1;
+        Some(idx)
+    } else {
+        None
+    };
+    let fd_write_fn = if need_fd_write {
+        let idx = wasi_import_count;
+        wasi_import_count += 1;
+        Some(idx)
+    } else {
+        None
+    };
+
+    let mut func_remap = vec![None; orig_func_count];
+    let mut next_func_idx = wasi_import_count;
+    let mut live_func_list = Vec::new();
+    for (orig_i, &is_live) in live_funcs.iter().enumerate() {
+        if is_live {
+            func_remap[orig_i] = Some(next_func_idx);
+            live_func_list.push(orig_i);
+            next_func_idx += 1;
+        }
+    }
+    let start_fn_idx = next_func_idx;
+
+    let mut global_remap = vec![None; imported_global_count + orig_globals.len()];
+    for (i, slot) in global_remap.iter_mut().take(imported_global_count).enumerate() {
+        *slot = Some(i as u32);
+    }
+    let mut next_global_idx = imported_global_count as u32;
+    let mut live_global_list = Vec::new();
+    for i in 0..orig_globals.len() {
+        if live_globals[imported_global_count + i] {
+            global_remap[imported_global_count + i] = Some(next_global_idx);
+            live_global_list.push(i);
+            next_global_idx += 1;
+        }
+    }
+
+    let mut ctx = RemapCtx::new(&func_remap, &global_remap, &orig_types);
+
+    // 3. Build rewritten sections while interning only referenced types.
+    let new_import_sec = if wasi_import_count > 0 || !orig_imports.is_empty() {
+        let mut import_body = Vec::new();
+        if need_fd_read || need_fd_write {
+            let wasi_io_type_idx =
+                ctx.intern_type(&[0x60, 4, VAL_I32, VAL_I32, VAL_I32, VAL_I32, 1, VAL_I32]);
+            if need_fd_read {
+                encode_name(&mut import_body, "wasi_snapshot_preview1");
+                encode_name(&mut import_body, "fd_read");
+                import_body.push(0x00);
+                encode_u32_leb(&mut import_body, wasi_io_type_idx);
+            }
+            if need_fd_write {
+                encode_name(&mut import_body, "wasi_snapshot_preview1");
+                encode_name(&mut import_body, "fd_write");
+                import_body.push(0x00);
+                encode_u32_leb(&mut import_body, wasi_io_type_idx);
+            }
+        }
+        for imp in &orig_imports {
+            import_body.extend_from_slice(imp.raw_prefix);
+            if imp.kind == 0x04 {
+                import_body.push(imp.tag_attr);
+                let ti = ctx.remap_type(imp.tag_type_idx)?;
+                encode_u32_leb(&mut import_body, ti);
+            } else {
+                import_body.extend_from_slice(imp.rest);
+            }
+        }
+        Some(encode_vec_section(
+            wasi_import_count + orig_imports.len() as u32,
+            &import_body,
+        ))
+    } else {
+        None
+    };
+
+    let mut func_body = Vec::new();
+    for &orig_i in &live_func_list {
+        let ti = ctx.remap_type(orig_func_types[orig_i])?;
+        encode_u32_leb(&mut func_body, ti);
+    }
+    let start_type_idx = ctx.intern_type(&[0x60, 0, 0]);
     encode_u32_leb(&mut func_body, start_type_idx);
-    let new_func_sec = encode_vec_section(orig_func_count + 1, &func_body);
-    let start_fn_idx = FUNC_SHIFT + orig_func_count;
+    let new_func_sec = encode_vec_section((live_func_list.len() + 1) as u32, &func_body);
 
     let new_mem_sec = match sections.iter().find(|s| s.id == SEC_MEMORY) {
-        Some(sec) => sec.payload.to_vec(),
+        Some(sec) => {
+            features.memory64 = memory_section_is_memory64(sec.payload)?;
+            sec.payload.to_vec()
+        }
         None => {
             // Scalar-only Squid module without memory: add 1 scratch page for WASI I/O.
             let mut m = Vec::new();
@@ -177,113 +573,100 @@ pub fn wrap_module_as_wasi(
         }
     };
 
-    let new_global_sec = match sections.iter().find(|s| s.id == SEC_GLOBAL) {
-        Some(sec) => Some(rewrite_global_section(sec.payload)?),
-        None => None,
+    let new_global_sec = if !live_global_list.is_empty() {
+        let mut out = Vec::new();
+        encode_u32_leb(&mut out, live_global_list.len() as u32);
+        for &gi in &live_global_list {
+            let g = &orig_globals[gi];
+            out.push(g.valtype);
+            out.push(g.mutability);
+            let mut r = ByteReader::new(g.init_expr);
+            rewrite_expr(&mut r, &mut out, &mut ctx)?;
+        }
+        Some(out)
+    } else {
+        None
     };
 
-    let mut new_exports = Vec::with_capacity(exports.len() + 2);
-    let mut has_memory_export = false;
-    let mut has_start_export = false;
-    for exp in &exports {
-        if exp.name == "memory" {
-            has_memory_export = true;
-        }
-        if exp.name == "_start" {
-            has_start_export = true;
-        }
-        let shifted_idx = if exp.kind == 0x00 {
-            exp.index + FUNC_SHIFT
-        } else {
-            exp.index
-        };
-        new_exports.push(ExportEntry {
-            name: exp.name.clone(),
-            kind: exp.kind,
-            index: shifted_idx,
-        });
-    }
-    if !has_memory_export {
-        new_exports.push(ExportEntry {
+    // Standalone WASI module only needs `memory` and `_start`.
+    let new_exports = [
+        ExportEntry {
             name: "memory".to_string(),
             kind: 0x02,
             index: 0,
-        });
-    }
-    if has_start_export {
-        return Err("module already exports `_start`".to_string());
-    }
-    new_exports.push(ExportEntry {
-        name: "_start".to_string(),
-        kind: 0x00,
-        index: start_fn_idx,
-    });
+        },
+        ExportEntry {
+            name: "_start".to_string(),
+            kind: 0x00,
+            index: start_fn_idx,
+        },
+    ];
     let new_export_sec = encode_exports(&new_exports);
 
-    let new_start_sec = match sections.iter().find(|s| s.id == SEC_START) {
-        Some(sec) => {
-            let mut r = ByteReader::new(sec.payload);
-            let idx = r.u32_leb()?;
+    let new_start_sec = match orig_start_fn {
+        Some(idx) => {
             let mut out = Vec::new();
-            encode_u32_leb(&mut out, idx + FUNC_SHIFT);
+            encode_u32_leb(&mut out, ctx.remap_func(idx)?);
             Some(out)
         }
         None => None,
     };
 
-    let new_elem_sec = match sections.iter().find(|s| s.id == SEC_ELEMENT) {
-        Some(sec) => Some(rewrite_element_section(sec.payload)?),
+    let new_elem_sec = if keep_tables {
+        match orig_elem_payload {
+            Some(payload) => Some(rewrite_element_section(payload, &mut ctx)?),
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let new_data_sec = match orig_data_payload {
+        Some(payload) => Some(rewrite_data_section(payload, &mut ctx)?),
         None => None,
     };
 
-    let new_data_sec = match sections.iter().find(|s| s.id == SEC_DATA) {
-        Some(sec) => Some(rewrite_data_section(sec.payload)?),
-        None => None,
+    let target_fn_new = ctx.remap_func(target_fn_orig)?;
+    let stdin_alloc = match stdin_alloc_orig {
+        StdinAllocMode::None => StdinAllocMode::None,
+        StdinAllocMode::DirectMemory { base } => StdinAllocMode::DirectMemory { base },
+        StdinAllocMode::AllocRaw(idx) => StdinAllocMode::AllocRaw(ctx.remap_func(idx)?),
+        StdinAllocMode::TransportAlloc(idx) => StdinAllocMode::TransportAlloc(ctx.remap_func(idx)?),
     };
-
-    let type_result_counts = match sections.iter().find(|s| s.id == SEC_TYPE) {
-        Some(sec) => parse_type_result_counts(sec.payload)?,
-        None => Vec::new(),
-    };
-    let func_type_indices = match sections.iter().find(|s| s.id == SEC_FUNCTION) {
-        Some(sec) => parse_u32_vec(sec.payload)?,
-        None => Vec::new(),
-    };
-    let result_arity = |orig_fn_idx: u32| -> usize {
-        func_type_indices
-            .get(orig_fn_idx as usize)
-            .and_then(|&ti| type_result_counts.get(ti as usize))
-            .copied()
-            .unwrap_or(0)
-    };
-
     let start_body = build_wasi_start_body(StartBuildParams {
-        target_fn: target_fn_orig + FUNC_SHIFT,
-        alloc_fn: alloc_fn_orig.map(|i| i + FUNC_SHIFT),
-        reset_fn: reset_fn_orig.map(|i| (i + FUNC_SHIFT, result_arity(i))),
-        finish_fn: finish_fn_orig.map(|i| (i + FUNC_SHIFT, result_arity(i))),
+        target_fn: target_fn_new,
+        stdin_alloc,
+        fd_read_fn,
+        fd_write_fn,
         input_kind,
         output_kind,
     });
 
-    let new_code_sec = match sections.iter().find(|s| s.id == SEC_CODE) {
-        Some(sec) => rewrite_code_section(sec.payload, &start_body)?,
-        None => {
-            let mut out = Vec::new();
-            encode_u32_leb(&mut out, 1);
-            encode_u32_leb(&mut out, start_body.len() as u32);
-            out.extend_from_slice(&start_body);
-            out
-        }
-    };
+    let mut new_code_sec = Vec::new();
+    encode_u32_leb(&mut new_code_sec, (live_func_list.len() + 1) as u32);
+    for &orig_i in &live_func_list {
+        let rewritten = rewrite_function_body(orig_func_bodies[orig_i], &mut ctx)?;
+        encode_u32_leb(&mut new_code_sec, rewritten.len() as u32);
+        new_code_sec.extend_from_slice(&rewritten);
+    }
+    encode_u32_leb(&mut new_code_sec, start_body.len() as u32);
+    new_code_sec.extend_from_slice(&start_body);
 
-    // Assemble final module in canonical Wasm section order.
-    let mut out = Vec::with_capacity(wasm.len() + start_body.len() + 256);
+    let mut type_body = Vec::new();
+    for ty in &ctx.new_types {
+        type_body.extend_from_slice(ty);
+    }
+    let new_type_sec = encode_vec_section(ctx.new_types.len() as u32, &type_body);
+
+    // 4. Assemble final stripped module in canonical Wasm section order (no custom sections).
+    let mut out = Vec::with_capacity(new_code_sec.len() + 256);
     out.extend_from_slice(&WASM_MAGIC);
     write_section(&mut out, SEC_TYPE, &new_type_sec);
-    write_section(&mut out, SEC_IMPORT, &new_import_sec);
+    if let Some(sec) = &new_import_sec {
+        write_section(&mut out, SEC_IMPORT, sec);
+    }
     write_section(&mut out, SEC_FUNCTION, &new_func_sec);
-    if let Some(sec) = sections.iter().find(|s| s.id == SEC_TABLE) {
+    if keep_tables && let Some(sec) = sections.iter().find(|s| s.id == SEC_TABLE) {
         write_section(&mut out, SEC_TABLE, sec.payload);
     }
     write_section(&mut out, SEC_MEMORY, &new_mem_sec);
@@ -304,18 +687,6 @@ pub fn wrap_module_as_wasi(
     if let Some(sec) = &new_data_sec {
         write_section(&mut out, SEC_DATA, sec);
     }
-    for sec in &sections {
-        if sec.id == SEC_CUSTOM {
-            // Drop sections containing raw function indices that would be stale after shifting.
-            if matches!(
-                custom_section_name(sec.payload).as_deref(),
-                Some("squid:cold" | "name")
-            ) {
-                continue;
-            }
-            write_section(&mut out, SEC_CUSTOM, sec.payload);
-        }
-    }
 
     // Validate the emitted WASI module immediately with wtime's Wasm validator.
     let engine = Engine::new(Config::default())
@@ -324,10 +695,69 @@ pub fn wrap_module_as_wasi(
         .compile(&out)
         .map_err(|e| format!("generated WASI module failed Wasm validation: {e}"))?;
 
+    // Optional size optimization via `wasm-opt` when installed on PATH; keep the
+    // already-pruned pure-Rust module if `wasm-opt` is absent or does not improve size.
+    if run_wasm_opt && let Some(optimized) = try_optimize_with_wasm_opt(&out, &features, &engine) {
+        out = optimized;
+    }
+
     Ok(WasiWrapResult {
         bytes: out,
         export_name: target.name.clone(),
     })
+}
+
+fn try_optimize_with_wasm_opt(
+    wasm: &[u8],
+    features: &WasmFeaturesUsed,
+    engine: &Engine,
+) -> Option<Vec<u8>> {
+    let mut cmd = Command::new("wasm-opt");
+    cmd.args([
+        "--enable-bulk-memory",
+        "--enable-simd",
+        "--enable-multivalue",
+        "--enable-sign-ext",
+        "--enable-nontrapping-float-to-int",
+        "--enable-mutable-globals",
+    ]);
+    if features.tail_calls {
+        cmd.arg("--enable-tail-call");
+    }
+    if features.relaxed_simd {
+        cmd.arg("--enable-relaxed-simd");
+    }
+    if features.memory64 {
+        cmd.arg("--enable-memory64");
+    }
+    cmd.args([
+        "-Os",
+        "--converge",
+        "--strip-debug",
+        "--strip-producers",
+        "--strip-target-features",
+        "-",
+        "-o",
+        "-",
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+
+    let mut child = cmd.spawn().ok()?;
+    let mut stdin = child.stdin.take()?;
+    let input = wasm.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let output = child.wait_with_output().ok()?;
+    let _ = writer.join();
+
+    if !output.status.success() || output.stdout.is_empty() || output.stdout.len() >= wasm.len() {
+        return None;
+    }
+    engine.compile(&output.stdout).ok()?;
+    Some(output.stdout)
 }
 
 fn select_export<'a>(
@@ -383,18 +813,16 @@ fn parse_sections(wasm: &[u8]) -> Result<Vec<Section<'_>>, String> {
     Ok(sections)
 }
 
-fn custom_section_name(payload: &[u8]) -> Option<String> {
+fn parse_non_function_imports(payload: &[u8]) -> Result<Vec<OrigImport<'_>>, String> {
     let mut r = ByteReader::new(payload);
-    r.name().ok()
-}
-
-fn check_no_function_imports(payload: &[u8]) -> Result<(), String> {
-    let mut r = ByteReader::new(payload);
-    let count = r.u32_leb()?;
+    let count = r.u32_leb()? as usize;
+    let mut out = Vec::with_capacity(count);
     for _ in 0..count {
+        let entry_start = r.offset;
         let module = r.name()?;
         let field = r.name()?;
         let kind = r.byte()?;
+        let prefix_end = r.offset;
         match kind {
             0x00 => {
                 let _ = r.u32_leb()?;
@@ -405,20 +833,50 @@ fn check_no_function_imports(payload: &[u8]) -> Result<(), String> {
             0x01 => {
                 let _ = r.byte()?;
                 skip_limits(&mut r)?;
+                out.push(OrigImport {
+                    raw_prefix: &payload[entry_start..prefix_end],
+                    kind,
+                    rest: &payload[prefix_end..r.offset],
+                    tag_attr: 0,
+                    tag_type_idx: 0,
+                });
             }
-            0x02 => skip_limits(&mut r)?,
+            0x02 => {
+                skip_limits(&mut r)?;
+                out.push(OrigImport {
+                    raw_prefix: &payload[entry_start..prefix_end],
+                    kind,
+                    rest: &payload[prefix_end..r.offset],
+                    tag_attr: 0,
+                    tag_type_idx: 0,
+                });
+            }
             0x03 => {
                 let _ = r.byte()?;
                 let _ = r.byte()?;
+                out.push(OrigImport {
+                    raw_prefix: &payload[entry_start..prefix_end],
+                    kind,
+                    rest: &payload[prefix_end..r.offset],
+                    tag_attr: 0,
+                    tag_type_idx: 0,
+                });
             }
             0x04 => {
-                let _ = r.byte()?;
-                let _ = r.u32_leb()?;
+                let attr = r.byte()?;
+                let type_idx = r.u32_leb()?;
+                out.push(OrigImport {
+                    raw_prefix: &payload[entry_start..prefix_end],
+                    kind,
+                    rest: &[],
+                    tag_attr: attr,
+                    tag_type_idx: type_idx,
+                });
             }
             _ => return Err(format!("unknown import kind 0x{kind:02x}")),
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 #[derive(Clone, Debug)]
@@ -452,12 +910,6 @@ fn encode_exports(exports: &[ExportEntry]) -> Vec<u8> {
     out
 }
 
-fn split_vec_section(payload: &[u8]) -> Result<(u32, Vec<u8>), String> {
-    let mut r = ByteReader::new(payload);
-    let count = r.u32_leb()?;
-    Ok((count, payload[r.offset..].to_vec()))
-}
-
 fn encode_vec_section(count: u32, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 5);
     encode_u32_leb(&mut out, count);
@@ -465,22 +917,307 @@ fn encode_vec_section(count: u32, body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn rewrite_global_section(payload: &[u8]) -> Result<Vec<u8>, String> {
+fn parse_type_entries(payload: &[u8]) -> Result<Vec<&[u8]>, String> {
     let mut r = ByteReader::new(payload);
-    let count = r.u32_leb()?;
-    let mut out = Vec::with_capacity(payload.len());
-    encode_u32_leb(&mut out, count);
+    let count = r.u32_leb()? as usize;
+    let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        let valtype = r.byte()?;
-        let mutability = r.byte()?;
-        out.push(valtype);
-        out.push(mutability);
-        rewrite_expr(&mut r, &mut out)?;
+        let start = r.offset;
+        let form = r.byte()?;
+        if form != 0x60 {
+            return Err(format!("unsupported Wasm type form 0x{form:02x}"));
+        }
+        let params = r.u32_leb()? as usize;
+        let _ = r.take(params)?;
+        let results = r.u32_leb()? as usize;
+        let _ = r.take(results)?;
+        out.push(&payload[start..r.offset]);
     }
     Ok(out)
 }
 
-fn rewrite_element_section(payload: &[u8]) -> Result<Vec<u8>, String> {
+fn parse_code_bodies(payload: &[u8]) -> Result<Vec<&[u8]>, String> {
+    let mut r = ByteReader::new(payload);
+    let count = r.u32_leb()? as usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let len = r.u32_leb()? as usize;
+        out.push(r.take(len)?);
+    }
+    Ok(out)
+}
+
+fn parse_globals(payload: &[u8]) -> Result<Vec<OrigGlobal<'_>>, String> {
+    let mut r = ByteReader::new(payload);
+    let count = r.u32_leb()? as usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let valtype = r.byte()?;
+        let mutability = r.byte()?;
+        let expr_start = r.offset;
+        let mut scratch = ExprRefs::default();
+        scan_expr(&mut r, &mut scratch)?;
+        out.push(OrigGlobal {
+            valtype,
+            mutability,
+            init_expr: &payload[expr_start..r.offset],
+        });
+    }
+    Ok(out)
+}
+
+fn memory_section_is_memory64(payload: &[u8]) -> Result<bool, String> {
+    let mut r = ByteReader::new(payload);
+    let count = r.u32_leb()?;
+    let mut is_mem64 = false;
+    for _ in 0..count {
+        let flags = r.byte()?;
+        if (flags & 0x04) != 0 {
+            is_mem64 = true;
+            let _ = r.u64_leb()?;
+            if (flags & 0x01) != 0 {
+                let _ = r.u64_leb()?;
+            }
+        } else {
+            let _ = r.u32_leb()?;
+            if (flags & 0x01) != 0 {
+                let _ = r.u32_leb()?;
+            }
+        }
+    }
+    Ok(is_mem64)
+}
+
+fn scan_element_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), String> {
+    let mut r = ByteReader::new(payload);
+    let count = r.u32_leb()?;
+    for _ in 0..count {
+        let flags = r.u32_leb()?;
+        match flags {
+            0 => {
+                scan_expr(&mut r, refs)?;
+                scan_func_index_vec(&mut r, refs)?;
+            }
+            1 | 3 => {
+                let _ = r.byte()?;
+                scan_func_index_vec(&mut r, refs)?;
+            }
+            2 => {
+                let _ = r.u32_leb()?;
+                scan_expr(&mut r, refs)?;
+                let _ = r.byte()?;
+                scan_func_index_vec(&mut r, refs)?;
+            }
+            4 => {
+                scan_expr(&mut r, refs)?;
+                let expr_count = r.u32_leb()?;
+                for _ in 0..expr_count {
+                    scan_expr(&mut r, refs)?;
+                }
+            }
+            5 | 7 => {
+                let _ = r.byte()?;
+                let expr_count = r.u32_leb()?;
+                for _ in 0..expr_count {
+                    scan_expr(&mut r, refs)?;
+                }
+            }
+            6 => {
+                let _ = r.u32_leb()?;
+                scan_expr(&mut r, refs)?;
+                let _ = r.byte()?;
+                let expr_count = r.u32_leb()?;
+                for _ in 0..expr_count {
+                    scan_expr(&mut r, refs)?;
+                }
+            }
+            other => return Err(format!("unsupported element segment flags {other}")),
+        }
+    }
+    Ok(())
+}
+
+fn scan_func_index_vec(r: &mut ByteReader<'_>, refs: &mut ExprRefs) -> Result<(), String> {
+    let count = r.u32_leb()?;
+    for _ in 0..count {
+        refs.funcs.push(r.u32_leb()?);
+    }
+    Ok(())
+}
+
+fn scan_data_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), String> {
+    let mut r = ByteReader::new(payload);
+    let count = r.u32_leb()?;
+    for _ in 0..count {
+        let flags = r.u32_leb()?;
+        match flags {
+            0 => {
+                scan_expr(&mut r, refs)?;
+                let len = r.u32_leb()? as usize;
+                let _ = r.take(len)?;
+            }
+            1 => {
+                let len = r.u32_leb()? as usize;
+                let _ = r.take(len)?;
+            }
+            2 => {
+                let _ = r.u32_leb()?;
+                scan_expr(&mut r, refs)?;
+                let len = r.u32_leb()? as usize;
+                let _ = r.take(len)?;
+            }
+            other => return Err(format!("unsupported data segment flags {other}")),
+        }
+    }
+    Ok(())
+}
+
+fn scan_function_body(body: &[u8], refs: &mut ExprRefs) -> Result<(), String> {
+    let mut r = ByteReader::new(body);
+    let local_groups = r.u32_leb()?;
+    for _ in 0..local_groups {
+        let _ = r.u32_leb()?;
+        let _ = r.byte()?;
+    }
+    scan_expr(&mut r, refs)?;
+    if r.remaining() != 0 {
+        return Err(format!(
+            "unexpected {} trailing bytes in Wasm function body",
+            r.remaining()
+        ));
+    }
+    Ok(())
+}
+
+fn scan_expr(r: &mut ByteReader<'_>, refs: &mut ExprRefs) -> Result<(), String> {
+    let mut depth: u32 = 1;
+    while depth > 0 {
+        let op = r.byte()?;
+        match op {
+            0x00 | 0x01 | 0x05 | 0x0A | 0x0F | 0x19 | 0x1A | 0x1B | 0xD1 | 0xD3 | 0xD4 => {}
+            0x0B => {
+                depth -= 1;
+            }
+            0x02 | 0x03 | 0x04 | 0x06 => {
+                depth += 1;
+                skip_blocktype(r)?;
+            }
+            0x1F => {
+                depth += 1;
+                skip_blocktype(r)?;
+                let n = r.u32_leb()?;
+                for _ in 0..n {
+                    let kind = r.byte()?;
+                    match kind {
+                        0x00 | 0x01 => {
+                            let _ = r.u32_leb()?;
+                            let _ = r.u32_leb()?;
+                        }
+                        0x02 | 0x03 => {
+                            let _ = r.u32_leb()?;
+                        }
+                        _ => return Err(format!("invalid try_table catch kind 0x{kind:02x}")),
+                    }
+                }
+            }
+            0x07 | 0x08 | 0x09 | 0x0C | 0x0D | 0x14 | 0x15 | 0x18 | 0x20 | 0x21 | 0x22 | 0x3F
+            | 0x40 | 0xD5 | 0xD6 => {
+                let _ = r.u32_leb()?;
+            }
+            0x23 | 0x24 => {
+                refs.globals.push(r.u32_leb()?);
+            }
+            0x25 | 0x26 => {
+                refs.uses_tables = true;
+                let _ = r.u32_leb()?;
+            }
+            0x0E => {
+                let n = r.u32_leb()?;
+                for _ in 0..=n {
+                    let _ = r.u32_leb()?;
+                }
+            }
+            0x10 | 0x12 | 0xD2 => {
+                if op == 0x12 {
+                    refs.uses_tail_calls = true;
+                }
+                refs.funcs.push(r.u32_leb()?);
+            }
+            0x11 | 0x13 => {
+                if op == 0x13 {
+                    refs.uses_tail_calls = true;
+                }
+                refs.uses_tables = true;
+                let _ = r.u32_leb()?;
+                let _ = r.u32_leb()?;
+            }
+            0x1C => {
+                let n = r.u32_leb()? as usize;
+                let _ = r.take(n)?;
+            }
+            0x28..=0x3E => {
+                skip_memarg(r)?;
+            }
+            0x41 => skip_sleb(r, 32)?,
+            0x42 => skip_sleb(r, 64)?,
+            0x43 => {
+                let _ = r.take(4)?;
+            }
+            0x44 => {
+                let _ = r.take(8)?;
+            }
+            0x45..=0xC4 => {}
+            0xD0 => skip_sleb(r, 33)?,
+            0xFC => {
+                let sub = r.u32_leb()?;
+                match sub {
+                    0..=7 => {}
+                    8 | 10 => {
+                        let _ = r.u32_leb()?;
+                        let _ = r.u32_leb()?;
+                    }
+                    12 | 14 => {
+                        refs.uses_tables = true;
+                        let _ = r.u32_leb()?;
+                        let _ = r.u32_leb()?;
+                    }
+                    9 | 11 => {
+                        let _ = r.u32_leb()?;
+                    }
+                    13 | 15..=17 => {
+                        refs.uses_tables = true;
+                        let _ = r.u32_leb()?;
+                    }
+                    _ => return Err(format!("unsupported 0xFC sub-opcode {sub}")),
+                }
+            }
+            0xFD => {
+                let sub = r.u32_leb()?;
+                if sub >= 256 {
+                    refs.uses_relaxed_simd = true;
+                }
+                match sub {
+                    0..=11 | 92 | 93 => skip_memarg(r)?,
+                    12 | 13 => {
+                        let _ = r.take(16)?;
+                    }
+                    21..=34 => {
+                        let _ = r.byte()?;
+                    }
+                    84..=91 => {
+                        skip_memarg(r)?;
+                        let _ = r.byte()?;
+                    }
+                    _ => {}
+                }
+            }
+            other => return Err(format!("unsupported Wasm opcode 0x{other:02x}")),
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_element_section(payload: &[u8], ctx: &mut RemapCtx<'_>) -> Result<Vec<u8>, String> {
     let mut r = ByteReader::new(payload);
     let count = r.u32_leb()?;
     let mut out = Vec::with_capacity(payload.len() + 16);
@@ -490,33 +1227,33 @@ fn rewrite_element_section(payload: &[u8]) -> Result<Vec<u8>, String> {
         encode_u32_leb(&mut out, flags);
         match flags {
             0 => {
-                rewrite_expr(&mut r, &mut out)?;
-                rewrite_func_index_vec(&mut r, &mut out)?;
+                rewrite_expr(&mut r, &mut out, ctx)?;
+                rewrite_func_index_vec(&mut r, &mut out, ctx)?;
             }
             1 => {
                 let elemkind = r.byte()?;
                 out.push(elemkind);
-                rewrite_func_index_vec(&mut r, &mut out)?;
+                rewrite_func_index_vec(&mut r, &mut out, ctx)?;
             }
             2 => {
                 let table_idx = r.u32_leb()?;
                 encode_u32_leb(&mut out, table_idx);
-                rewrite_expr(&mut r, &mut out)?;
+                rewrite_expr(&mut r, &mut out, ctx)?;
                 let elemkind = r.byte()?;
                 out.push(elemkind);
-                rewrite_func_index_vec(&mut r, &mut out)?;
+                rewrite_func_index_vec(&mut r, &mut out, ctx)?;
             }
             3 => {
                 let elemkind = r.byte()?;
                 out.push(elemkind);
-                rewrite_func_index_vec(&mut r, &mut out)?;
+                rewrite_func_index_vec(&mut r, &mut out, ctx)?;
             }
             4 => {
-                rewrite_expr(&mut r, &mut out)?;
+                rewrite_expr(&mut r, &mut out, ctx)?;
                 let expr_count = r.u32_leb()?;
                 encode_u32_leb(&mut out, expr_count);
                 for _ in 0..expr_count {
-                    rewrite_expr(&mut r, &mut out)?;
+                    rewrite_expr(&mut r, &mut out, ctx)?;
                 }
             }
             5 => {
@@ -525,19 +1262,19 @@ fn rewrite_element_section(payload: &[u8]) -> Result<Vec<u8>, String> {
                 let expr_count = r.u32_leb()?;
                 encode_u32_leb(&mut out, expr_count);
                 for _ in 0..expr_count {
-                    rewrite_expr(&mut r, &mut out)?;
+                    rewrite_expr(&mut r, &mut out, ctx)?;
                 }
             }
             6 => {
                 let table_idx = r.u32_leb()?;
                 encode_u32_leb(&mut out, table_idx);
-                rewrite_expr(&mut r, &mut out)?;
+                rewrite_expr(&mut r, &mut out, ctx)?;
                 let reftype = r.byte()?;
                 out.push(reftype);
                 let expr_count = r.u32_leb()?;
                 encode_u32_leb(&mut out, expr_count);
                 for _ in 0..expr_count {
-                    rewrite_expr(&mut r, &mut out)?;
+                    rewrite_expr(&mut r, &mut out, ctx)?;
                 }
             }
             7 => {
@@ -546,7 +1283,7 @@ fn rewrite_element_section(payload: &[u8]) -> Result<Vec<u8>, String> {
                 let expr_count = r.u32_leb()?;
                 encode_u32_leb(&mut out, expr_count);
                 for _ in 0..expr_count {
-                    rewrite_expr(&mut r, &mut out)?;
+                    rewrite_expr(&mut r, &mut out, ctx)?;
                 }
             }
             other => return Err(format!("unsupported element segment flags {other}")),
@@ -555,17 +1292,21 @@ fn rewrite_element_section(payload: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn rewrite_func_index_vec(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String> {
+fn rewrite_func_index_vec(
+    r: &mut ByteReader<'_>,
+    out: &mut Vec<u8>,
+    ctx: &RemapCtx<'_>,
+) -> Result<(), String> {
     let count = r.u32_leb()?;
     encode_u32_leb(out, count);
     for _ in 0..count {
         let idx = r.u32_leb()?;
-        encode_u32_leb(out, idx + FUNC_SHIFT);
+        encode_u32_leb(out, ctx.remap_func(idx)?);
     }
     Ok(())
 }
 
-fn rewrite_data_section(payload: &[u8]) -> Result<Vec<u8>, String> {
+fn rewrite_data_section(payload: &[u8], ctx: &mut RemapCtx<'_>) -> Result<Vec<u8>, String> {
     let mut r = ByteReader::new(payload);
     let count = r.u32_leb()?;
     let mut out = Vec::with_capacity(payload.len());
@@ -575,7 +1316,7 @@ fn rewrite_data_section(payload: &[u8]) -> Result<Vec<u8>, String> {
         encode_u32_leb(&mut out, flags);
         match flags {
             0 => {
-                rewrite_expr(&mut r, &mut out)?;
+                rewrite_expr(&mut r, &mut out, ctx)?;
                 let len = r.u32_leb()?;
                 encode_u32_leb(&mut out, len);
                 out.extend_from_slice(r.take(len as usize)?);
@@ -588,7 +1329,7 @@ fn rewrite_data_section(payload: &[u8]) -> Result<Vec<u8>, String> {
             2 => {
                 let mem_idx = r.u32_leb()?;
                 encode_u32_leb(&mut out, mem_idx);
-                rewrite_expr(&mut r, &mut out)?;
+                rewrite_expr(&mut r, &mut out, ctx)?;
                 let len = r.u32_leb()?;
                 encode_u32_leb(&mut out, len);
                 out.extend_from_slice(r.take(len as usize)?);
@@ -599,26 +1340,7 @@ fn rewrite_data_section(payload: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn rewrite_code_section(payload: &[u8], start_body: &[u8]) -> Result<Vec<u8>, String> {
-    let mut r = ByteReader::new(payload);
-    let count = r.u32_leb()?;
-    let mut out = Vec::with_capacity(payload.len() + start_body.len() + 64);
-    encode_u32_leb(&mut out, count + 1);
-
-    for _ in 0..count {
-        let body_len = r.u32_leb()? as usize;
-        let body_bytes = r.take(body_len)?;
-        let rewritten = rewrite_function_body(body_bytes)?;
-        encode_u32_leb(&mut out, rewritten.len() as u32);
-        out.extend_from_slice(&rewritten);
-    }
-
-    encode_u32_leb(&mut out, start_body.len() as u32);
-    out.extend_from_slice(start_body);
-    Ok(out)
-}
-
-fn rewrite_function_body(body: &[u8]) -> Result<Vec<u8>, String> {
+fn rewrite_function_body(body: &[u8], ctx: &mut RemapCtx<'_>) -> Result<Vec<u8>, String> {
     let mut r = ByteReader::new(body);
     let mut out = Vec::with_capacity(body.len() + 16);
 
@@ -632,7 +1354,7 @@ fn rewrite_function_body(body: &[u8]) -> Result<Vec<u8>, String> {
         out.push(valtype);
     }
 
-    rewrite_expr(&mut r, &mut out)?;
+    rewrite_expr(&mut r, &mut out, ctx)?;
     if r.remaining() != 0 {
         return Err(format!(
             "unexpected {} trailing bytes in Wasm function body",
@@ -642,7 +1364,11 @@ fn rewrite_function_body(body: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn rewrite_expr(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String> {
+fn rewrite_expr(
+    r: &mut ByteReader<'_>,
+    out: &mut Vec<u8>,
+    ctx: &mut RemapCtx<'_>,
+) -> Result<(), String> {
     let mut depth: u32 = 1;
     while depth > 0 {
         let op = r.byte()?;
@@ -654,12 +1380,12 @@ fn rewrite_expr(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String>
             }
             0x02 | 0x03 | 0x04 | 0x06 => {
                 depth += 1;
-                copy_blocktype(r, out)?;
+                rewrite_blocktype(r, out, ctx)?;
             }
             0x1F => {
                 // try_table
                 depth += 1;
-                copy_blocktype(r, out)?;
+                rewrite_blocktype(r, out, ctx)?;
                 let n = copy_u32_leb(r, out)?;
                 for _ in 0..n {
                     let kind = r.byte()?;
@@ -676,9 +1402,14 @@ fn rewrite_expr(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String>
                     }
                 }
             }
-            0x07 | 0x08 | 0x09 | 0x0C | 0x0D | 0x14 | 0x15 | 0x18 | 0x20..=0x26 | 0x3F | 0x40
-            | 0xD5 | 0xD6 => {
+            0x07 | 0x08 | 0x09 | 0x0C | 0x0D | 0x14 | 0x15 | 0x18 | 0x20 | 0x21 | 0x22 | 0x25
+            | 0x26 | 0x3F | 0x40 | 0xD5 | 0xD6 => {
                 copy_u32_leb(r, out)?;
+            }
+            0x23 | 0x24 => {
+                // global.get, global.set -> remap pruned global index
+                let idx = r.u32_leb()?;
+                encode_u32_leb(out, ctx.remap_global(idx)?);
             }
             0x0E => {
                 // br_table
@@ -688,13 +1419,14 @@ fn rewrite_expr(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String>
                 }
             }
             0x10 | 0x12 | 0xD2 => {
-                // call, return_call, ref.func -> shift function index by +2
+                // call, return_call, ref.func -> remap pruned function index
                 let idx = r.u32_leb()?;
-                encode_u32_leb(out, idx + FUNC_SHIFT);
+                encode_u32_leb(out, ctx.remap_func(idx)?);
             }
             0x11 | 0x13 => {
-                // call_indirect, return_call_indirect
-                copy_u32_leb(r, out)?;
+                // call_indirect, return_call_indirect -> remap type index, keep table index
+                let type_idx = r.u32_leb()?;
+                encode_u32_leb(out, ctx.remap_type(type_idx)?);
                 copy_u32_leb(r, out)?;
             }
             0x1C => {
@@ -744,14 +1476,45 @@ fn rewrite_expr(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String>
     Ok(())
 }
 
-fn copy_blocktype(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String> {
+fn skip_blocktype(r: &mut ByteReader<'_>) -> Result<(), String> {
+    let first = r.peek()?;
+    if first == 0x40 || matches!(first, 0x7F | 0x7E | 0x7D | 0x7C | 0x7B | 0x70 | 0x6F) {
+        let _ = r.byte()?;
+        Ok(())
+    } else {
+        let _ = r.sleb33()?;
+        Ok(())
+    }
+}
+
+fn rewrite_blocktype(
+    r: &mut ByteReader<'_>,
+    out: &mut Vec<u8>,
+    ctx: &mut RemapCtx<'_>,
+) -> Result<(), String> {
     let first = r.peek()?;
     if first == 0x40 || matches!(first, 0x7F | 0x7E | 0x7D | 0x7C | 0x7B | 0x70 | 0x6F) {
         out.push(r.byte()?);
         Ok(())
     } else {
-        copy_sleb(r, out, 33)
+        let val = r.sleb33()?;
+        if val >= 0 {
+            let remapped = ctx.remap_type(val as u32)?;
+            encode_s64_leb(out, i64::from(remapped));
+        } else {
+            encode_s64_leb(out, val);
+        }
+        Ok(())
     }
+}
+
+fn skip_memarg(r: &mut ByteReader<'_>) -> Result<(), String> {
+    let align = r.u32_leb()?;
+    if (align & 0x40) != 0 {
+        let _ = r.u32_leb()?;
+    }
+    let _ = r.u64_leb()?;
+    Ok(())
 }
 
 fn copy_memarg(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<(), String> {
@@ -773,38 +1536,41 @@ fn copy_u32_leb(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<u32, String
 
 fn copy_u64_leb(r: &mut ByteReader<'_>, out: &mut Vec<u8>) -> Result<u64, String> {
     let start = r.offset;
-    let mut val: u64 = 0;
-    let mut shift = 0u32;
-    for _ in 0..10 {
-        let b = r.byte()?;
-        val |= u64::from(b & 0x7F) << shift;
-        if (b & 0x80) == 0 {
-            out.extend_from_slice(&r.bytes[start..r.offset]);
-            return Ok(val);
-        }
-        shift += 7;
-    }
-    Err("invalid u64 LEB128".to_string())
+    let val = r.u64_leb()?;
+    out.extend_from_slice(&r.bytes[start..r.offset]);
+    Ok(val)
 }
 
-fn copy_sleb(r: &mut ByteReader<'_>, out: &mut Vec<u8>, bits: u32) -> Result<(), String> {
-    let start = r.offset;
+fn skip_sleb(r: &mut ByteReader<'_>, bits: u32) -> Result<(), String> {
     let max_bytes = bits.div_ceil(7);
     for _ in 0..max_bytes {
         let b = r.byte()?;
         if (b & 0x80) == 0 {
-            out.extend_from_slice(&r.bytes[start..r.offset]);
             return Ok(());
         }
     }
     Err(format!("invalid s{bits} LEB128"))
 }
 
+fn copy_sleb(r: &mut ByteReader<'_>, out: &mut Vec<u8>, bits: u32) -> Result<(), String> {
+    let start = r.offset;
+    skip_sleb(r, bits)?;
+    out.extend_from_slice(&r.bytes[start..r.offset]);
+    Ok(())
+}
+
 fn skip_limits(r: &mut ByteReader<'_>) -> Result<(), String> {
     let flags = r.byte()?;
-    let _ = r.u32_leb()?;
-    if (flags & 0x01) != 0 {
+    if (flags & 0x04) != 0 {
+        let _ = r.u64_leb()?;
+        if (flags & 0x01) != 0 {
+            let _ = r.u64_leb()?;
+        }
+    } else {
         let _ = r.u32_leb()?;
+        if (flags & 0x01) != 0 {
+            let _ = r.u32_leb()?;
+        }
     }
     Ok(())
 }
@@ -819,29 +1585,28 @@ fn parse_u32_vec(payload: &[u8]) -> Result<Vec<u32>, String> {
     Ok(out)
 }
 
-fn parse_type_result_counts(payload: &[u8]) -> Result<Vec<usize>, String> {
-    let mut r = ByteReader::new(payload);
-    let count = r.u32_leb()? as usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let form = r.byte()?;
-        if form != 0x60 {
-            return Err(format!("unsupported Wasm type form 0x{form:02x}"));
+fn find_single_shot_rodata_end(sections: &[Section<'_>]) -> Option<u32> {
+    for sec in sections {
+        if sec.id != SEC_CUSTOM {
+            continue;
         }
-        let params = r.u32_leb()? as usize;
-        let _ = r.take(params)?;
-        let results = r.u32_leb()? as usize;
-        let _ = r.take(results)?;
-        out.push(results);
+        let mut r = ByteReader::new(sec.payload);
+        if r.name().ok().as_deref() != Some("squid:single_shot") {
+            continue;
+        }
+        let rest = r.take(r.remaining()).ok()?;
+        if rest.len() >= 5 && rest[0] == 1 {
+            return Some(u32::from_le_bytes([rest[1], rest[2], rest[3], rest[4]]));
+        }
     }
-    Ok(out)
+    None
 }
 
 struct StartBuildParams {
     target_fn: u32,
-    alloc_fn: Option<u32>,
-    reset_fn: Option<(u32, usize)>,
-    finish_fn: Option<(u32, usize)>,
+    stdin_alloc: StdinAllocMode,
+    fd_read_fn: Option<u32>,
+    fd_write_fn: Option<u32>,
     input_kind: WasiInputKind,
     output_kind: WasiOutputKind,
 }
@@ -865,35 +1630,48 @@ const L_USED: u32 = 11; // i32: total bytes allocated in transport bank (for rel
 const L_RAW_OFF: u32 = 12; // i32: byte offset of L_RAW within transport bank
 const L_RES64: u32 = 13; // i64: 64-bit call result / u64 formatting value
 
-const FD_READ: u32 = 0;
-const FD_WRITE: u32 = 1;
-
 fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
     let mut code = Vec::new();
-    // Locals: 13 i32 locals (0..=12) + 1 i64 local (13).
-    code.push(2); // 2 local groups
-    encode_u32_leb(&mut code, 13);
-    code.push(VAL_I32);
-    encode_u32_leb(&mut code, 1);
-    code.push(VAL_I64);
+    if p.input_kind == WasiInputKind::Unit && p.output_kind == WasiOutputKind::Unit {
+        code.push(0); // 0 local groups
+        emit_i32_const(&mut code, 0);
+        emit_call(&mut code, p.target_fn);
+        code.push(0x1A); // drop
+        code.push(0x0B);
+        return code;
+    }
+
+    // Locals: 13 i32 locals (0..=12) + 1 i64 local (13) (all zero-initialized by Wasm).
+    let need_i64 = matches!(
+        p.output_kind,
+        WasiOutputKind::U8
+            | WasiOutputKind::U32
+            | WasiOutputKind::I32
+            | WasiOutputKind::U64
+            | WasiOutputKind::I64
+    );
+    if need_i64 {
+        code.push(2);
+        encode_u32_leb(&mut code, 13);
+        code.push(VAL_I32);
+        encode_u32_leb(&mut code, 1);
+        code.push(VAL_I64);
+    } else {
+        code.push(1);
+        encode_u32_leb(&mut code, 13);
+        code.push(VAL_I32);
+    }
 
     // 1. Fixed page-0 scratch [800..1024) never moves across transport reallocations.
     emit_i32_const(&mut code, SCRATCH_BASE);
     emit_local_set(&mut code, L_SCRATCH);
-    emit_i32_const(&mut code, 0);
-    emit_local_set(&mut code, L_USED);
-    emit_i32_const(&mut code, 0);
-    emit_local_set(&mut code, L_RAW_OFF);
 
-    // 2. Read stdin and prepare the target function's argument.
+    // 2. Read stdin and prepare the target function's argument(s).
     match p.input_kind {
-        WasiInputKind::Unit => {
-            emit_i32_const(&mut code, 0);
-            emit_local_set(&mut code, L_PKT);
-        }
+        WasiInputKind::Unit => {}
         WasiInputKind::ArrayU8 => {
-            let alloc_fn = p.alloc_fn.expect("ArrayU8 requires squid:allocate");
-            emit_read_stdin_bytes(&mut code, alloc_fn, true);
+            let fd_read_fn = p.fd_read_fn.expect("ArrayU8 requires fd_read");
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, true);
             // Store length header at L_RAW + 0; L_RAW is already the packet!
             emit_local_get(&mut code, L_RAW);
             emit_local_get(&mut code, L_LEN);
@@ -902,84 +1680,89 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
             emit_local_set(&mut code, L_PKT);
         }
         WasiInputKind::ArrayU32 => {
-            let alloc_fn = p.alloc_fn.expect("ArrayU32 requires squid:allocate");
-            emit_read_stdin_bytes(&mut code, alloc_fn, false);
-            emit_utf8_to_u32_packet(&mut code, alloc_fn);
+            let fd_read_fn = p.fd_read_fn.expect("ArrayU32 requires fd_read");
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false);
+            emit_utf8_to_u32_buf(&mut code, p.stdin_alloc, true);
+        }
+        WasiInputKind::ViewU8 => {
+            let fd_read_fn = p.fd_read_fn.expect("ViewU8 requires fd_read");
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false);
+        }
+        WasiInputKind::ViewU32 => {
+            let fd_read_fn = p.fd_read_fn.expect("ViewU32 requires fd_read");
+            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false);
+            emit_utf8_to_u32_buf(&mut code, p.stdin_alloc, false);
         }
     }
 
     // 3. Call the target Squid export.
-    emit_local_get(&mut code, L_PKT);
+    match p.input_kind {
+        WasiInputKind::Unit => emit_i32_const(&mut code, 0),
+        WasiInputKind::ArrayU8 | WasiInputKind::ArrayU32 => emit_local_get(&mut code, L_PKT),
+        WasiInputKind::ViewU8 => {
+            emit_local_get(&mut code, L_RAW);
+            emit_local_get(&mut code, L_LEN);
+        }
+        WasiInputKind::ViewU32 => {
+            // Single-shot view entry expects `(start_elem, len)` in memory 0.
+            emit_local_get(&mut code, L_PKT);
+            emit_i32_const(&mut code, 2);
+            code.push(0x76); // i32.shr_u
+            emit_local_get(&mut code, L_OUT);
+        }
+    }
     emit_call(&mut code, p.target_fn);
     match p.output_kind {
+        WasiOutputKind::Unit => code.push(0x1A), // drop
         WasiOutputKind::U64 | WasiOutputKind::I64 => emit_local_set(&mut code, L_RES64),
         _ => emit_local_set(&mut code, L_RES32),
     }
 
     // 4. Write the result to stdout (fd 1).
-    match p.output_kind {
-        WasiOutputKind::Unit => {}
-        WasiOutputKind::Bool => emit_write_bool(&mut code),
-        WasiOutputKind::U8 => {
-            emit_local_get(&mut code, L_RES32);
-            emit_i32_const(&mut code, 0xFF);
-            code.push(0x71); // i32.and
-            code.push(0xAD); // i64.extend_i32_u
-            emit_local_set(&mut code, L_RES64);
-            emit_i32_const(&mut code, 0);
-            emit_local_set(&mut code, L_TMP2);
-            emit_write_u64_with_sign(&mut code);
-        }
-        WasiOutputKind::U32 => {
-            emit_local_get(&mut code, L_RES32);
-            code.push(0xAD); // i64.extend_i32_u
-            emit_local_set(&mut code, L_RES64);
-            emit_i32_const(&mut code, 0);
-            emit_local_set(&mut code, L_TMP2);
-            emit_write_u64_with_sign(&mut code);
-        }
-        WasiOutputKind::I32 => {
-            emit_local_get(&mut code, L_RES32);
-            code.push(0xAC); // i64.extend_i32_s
-            emit_local_set(&mut code, L_RES64);
-            emit_prepare_signed_i64(&mut code);
-            emit_write_u64_with_sign(&mut code);
-        }
-        WasiOutputKind::U64 => {
-            emit_i32_const(&mut code, 0);
-            emit_local_set(&mut code, L_TMP2);
-            emit_write_u64_with_sign(&mut code);
-        }
-        WasiOutputKind::I64 => {
-            emit_prepare_signed_i64(&mut code);
-            emit_write_u64_with_sign(&mut code);
-        }
-        WasiOutputKind::ArrayU8 => {
-            // L_RES32 = ptr; len = i32.load(L_RES32); data at L_RES32 + 4
-            emit_local_get(&mut code, L_RES32);
-            emit_i32_const(&mut code, 4);
-            code.push(0x6A); // i32.add
-            emit_local_set(&mut code, L_OUT);
-            emit_local_get(&mut code, L_RES32);
-            emit_i32_load(&mut code, 0);
-            emit_local_set(&mut code, L_TMP);
-            emit_write_slice(&mut code, L_OUT, L_TMP);
-        }
-        WasiOutputKind::ArrayU32 => emit_write_u32_text(&mut code),
-    }
-
-    // 5. Clean up Squid invocation state if exported.
-    if let Some((finish_fn, results)) = p.finish_fn {
-        emit_call(&mut code, finish_fn);
-        for _ in 0..results {
-            code.push(0x1A); // drop
-        }
-    }
-    if let Some((reset_fn, results)) = p.reset_fn {
-        emit_i32_const(&mut code, 0);
-        emit_call(&mut code, reset_fn);
-        for _ in 0..results {
-            code.push(0x1A); // drop
+    if let Some(fd_write_fn) = p.fd_write_fn {
+        match p.output_kind {
+            WasiOutputKind::Unit => {}
+            WasiOutputKind::Bool => emit_write_bool(&mut code, fd_write_fn),
+            WasiOutputKind::U8 => {
+                emit_local_get(&mut code, L_RES32);
+                emit_i32_const(&mut code, 0xFF);
+                code.push(0x71); // i32.and
+                code.push(0xAD); // i64.extend_i32_u
+                emit_local_set(&mut code, L_RES64);
+                emit_write_u64(&mut code, fd_write_fn, false);
+            }
+            WasiOutputKind::U32 => {
+                emit_local_get(&mut code, L_RES32);
+                code.push(0xAD); // i64.extend_i32_u
+                emit_local_set(&mut code, L_RES64);
+                emit_write_u64(&mut code, fd_write_fn, false);
+            }
+            WasiOutputKind::I32 => {
+                emit_local_get(&mut code, L_RES32);
+                code.push(0xAC); // i64.extend_i32_s
+                emit_local_set(&mut code, L_RES64);
+                emit_prepare_signed_i64(&mut code);
+                emit_write_u64(&mut code, fd_write_fn, true);
+            }
+            WasiOutputKind::U64 => {
+                emit_write_u64(&mut code, fd_write_fn, false);
+            }
+            WasiOutputKind::I64 => {
+                emit_prepare_signed_i64(&mut code);
+                emit_write_u64(&mut code, fd_write_fn, true);
+            }
+            WasiOutputKind::ArrayU8 => {
+                // L_RES32 = ptr; len = i32.load(L_RES32); data at L_RES32 + 4
+                emit_local_get(&mut code, L_RES32);
+                emit_i32_const(&mut code, 4);
+                code.push(0x6A); // i32.add
+                emit_local_set(&mut code, L_OUT);
+                emit_local_get(&mut code, L_RES32);
+                emit_i32_load(&mut code, 0);
+                emit_local_set(&mut code, L_TMP);
+                emit_write_slice(&mut code, L_OUT, L_TMP, fd_write_fn);
+            }
+            WasiOutputKind::ArrayU32 => emit_write_u32_text(&mut code, fd_write_fn),
         }
     }
 
@@ -987,16 +1770,214 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
     code
 }
 
-/// Reads all bytes from fd 0 into `L_RAW` (length stored in `L_LEN`).
-/// If `with_header` is true, reserves 4 bytes at `L_RAW + 0` and writes payload starting at `L_RAW + 4`.
-fn emit_read_stdin_bytes(code: &mut Vec<u8>, alloc_fn: u32, with_header: bool) {
+/// Dispatches stdin reading according to the chosen allocation mode.
+fn emit_read_stdin(
+    code: &mut Vec<u8>,
+    mode: StdinAllocMode,
+    fd_read_fn: u32,
+    with_header: bool,
+) {
+    match mode {
+        StdinAllocMode::None => {}
+        StdinAllocMode::DirectMemory { base } => {
+            debug_assert!(!with_header);
+            emit_read_stdin_direct(code, base, fd_read_fn);
+        }
+        StdinAllocMode::AllocRaw(alloc_raw_fn) => {
+            emit_read_stdin_alloc_raw(code, alloc_raw_fn, fd_read_fn, with_header);
+        }
+        StdinAllocMode::TransportAlloc(alloc_fn) => {
+            emit_read_stdin_bytes(code, alloc_fn, fd_read_fn, with_header);
+        }
+    }
+}
+
+/// Zero-runtime stdin reader: writes contiguously into memory 0 starting at `base`
+/// (past page-0 metadata and rodata), growing directly with `memory.grow` without copies.
+fn emit_read_stdin_direct(code: &mut Vec<u8>, base: u32, fd_read_fn: u32) {
+    emit_i32_const(code, base as i32);
+    emit_local_set(code, L_RAW);
+    // L_CAP = (memory.size(0) << 16) - base
+    code.extend_from_slice(&[0x3F, 0x00]); // memory.size 0
+    emit_i32_const(code, 16);
+    code.push(0x74); // i32.shl
+    emit_i32_const(code, base as i32);
+    code.push(0x6B); // i32.sub
+    emit_local_set(code, L_CAP);
+
+    code.extend_from_slice(&[0x02, 0x40]); // block $done
+    code.extend_from_slice(&[0x03, 0x40]); // loop $read
+
+    // Grow memory in-place if L_LEN == L_CAP.
+    emit_local_get(code, L_LEN);
+    emit_local_get(code, L_CAP);
+    code.push(0x46); // i32.eq
+    code.extend_from_slice(&[0x04, 0x40]); // if
+    emit_local_get(code, L_CAP);
+    emit_i32_const(code, 16);
+    code.push(0x76); // i32.shr_u
+    emit_i32_const(code, 1);
+    code.push(0x6A); // i32.add (1, 2, 4, ... pages)
+    code.extend_from_slice(&[0x40, 0x00]); // memory.grow 0
+    emit_i32_const(code, 0);
+    code.push(0x48); // i32.lt_s
+    code.extend_from_slice(&[0x04, 0x40]); // if grow failed
+    code.push(0x00); // unreachable
+    code.push(0x0B);
+    code.extend_from_slice(&[0x3F, 0x00]); // memory.size 0
+    emit_i32_const(code, 16);
+    code.push(0x74);
+    emit_i32_const(code, base as i32);
+    code.push(0x6B);
+    emit_local_set(code, L_CAP);
+    code.push(0x0B); // end if
+
+    // iov.buf = L_RAW + L_LEN
+    emit_local_get(code, L_SCRATCH);
+    emit_local_get(code, L_RAW);
+    emit_local_get(code, L_LEN);
+    code.push(0x6A);
+    emit_i32_store(code, 0);
+
+    // iov.len = L_CAP - L_LEN
+    emit_local_get(code, L_SCRATCH);
+    emit_local_get(code, L_CAP);
+    emit_local_get(code, L_LEN);
+    code.push(0x6B);
+    emit_i32_store(code, 4);
+
+    // fd_read(0, L_SCRATCH, 1, L_SCRATCH + 8)
+    emit_i32_const(code, 0);
+    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, 1);
+    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, 8);
+    code.push(0x6A);
+    emit_call(code, fd_read_fn);
+    code.extend_from_slice(&[0x0D, 1]); // br_if $done on error
+
+    // nread = i32.load(L_SCRATCH + 8)
+    emit_local_get(code, L_SCRATCH);
+    emit_i32_load(code, 8);
+    emit_local_tee(code, L_TMP);
+    code.push(0x45); // i32.eqz
+    code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
+
+    emit_local_get(code, L_LEN);
+    emit_local_get(code, L_TMP);
+    code.push(0x6A);
+    emit_local_set(code, L_LEN);
+
+    code.extend_from_slice(&[0x0C, 0]); // br $read
+    code.push(0x0B); // end loop
+    code.push(0x0B); // end block
+}
+
+/// Single-shot stdin reader using `squid:alloc_raw` (stable addresses, no transport relocation).
+fn emit_read_stdin_alloc_raw(
+    code: &mut Vec<u8>,
+    alloc_raw_fn: u32,
+    fd_read_fn: u32,
+    with_header: bool,
+) {
     let hdr = if with_header { 4 } else { 0 };
     emit_i32_const(code, 16384);
     emit_local_set(code, L_CAP);
+    emit_i32_const(code, 16384 + hdr);
+    emit_call(code, alloc_raw_fn);
+    emit_local_set(code, L_RAW);
+
+    code.extend_from_slice(&[0x02, 0x40]); // block $done
+    code.extend_from_slice(&[0x03, 0x40]); // loop $read
+
+    // Grow buffer if L_LEN == L_CAP
+    emit_local_get(code, L_LEN);
+    emit_local_get(code, L_CAP);
+    code.push(0x46); // i32.eq
+    code.extend_from_slice(&[0x04, 0x40]); // if
+    emit_local_get(code, L_CAP);
+    emit_i32_const(code, 2);
+    code.push(0x6C); // i32.mul
+    emit_local_tee(code, L_CAP);
+    if hdr != 0 {
+        emit_i32_const(code, hdr);
+        code.push(0x6A);
+    }
+    emit_call(code, alloc_raw_fn);
+    emit_local_set(code, L_NEW);
+    // memory.copy(L_NEW + hdr, L_RAW + hdr, L_LEN)
+    emit_local_get(code, L_NEW);
+    if hdr != 0 {
+        emit_i32_const(code, hdr);
+        code.push(0x6A);
+    }
+    emit_local_get(code, L_RAW);
+    if hdr != 0 {
+        emit_i32_const(code, hdr);
+        code.push(0x6A);
+    }
+    emit_local_get(code, L_LEN);
+    code.extend_from_slice(&[0xFC, 10, 0x00, 0x00]); // memory.copy 0 0
+    emit_local_get(code, L_NEW);
+    emit_local_set(code, L_RAW);
+    code.push(0x0B); // end if
+
+    // iov.buf = L_RAW + hdr + L_LEN
+    emit_local_get(code, L_SCRATCH);
+    emit_local_get(code, L_RAW);
+    emit_local_get(code, L_LEN);
+    code.push(0x6A);
+    if hdr != 0 {
+        emit_i32_const(code, hdr);
+        code.push(0x6A);
+    }
+    emit_i32_store(code, 0);
+
+    // iov.len = L_CAP - L_LEN
+    emit_local_get(code, L_SCRATCH);
+    emit_local_get(code, L_CAP);
+    emit_local_get(code, L_LEN);
+    code.push(0x6B);
+    emit_i32_store(code, 4);
+
+    // fd_read(0, L_SCRATCH, 1, L_SCRATCH + 8)
     emit_i32_const(code, 0);
+    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, 1);
+    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, 8);
+    code.push(0x6A);
+    emit_call(code, fd_read_fn);
+    code.extend_from_slice(&[0x0D, 1]);
+
+    emit_local_get(code, L_SCRATCH);
+    emit_i32_load(code, 8);
+    emit_local_tee(code, L_TMP);
+    code.push(0x45);
+    code.extend_from_slice(&[0x0D, 1]);
+
+    emit_local_get(code, L_LEN);
+    emit_local_get(code, L_TMP);
+    code.push(0x6A);
     emit_local_set(code, L_LEN);
-    emit_i32_const(code, 0);
-    emit_local_set(code, L_RAW_OFF);
+
+    code.extend_from_slice(&[0x0C, 0]);
+    code.push(0x0B);
+    code.push(0x0B);
+}
+
+/// Legacy transport-bank stdin reader (when wrapping a non-single-shot ABI 8 module).
+/// Reads all bytes from fd 0 into `L_RAW` (length stored in `L_LEN`).
+/// If `with_header` is true, reserves 4 bytes at `L_RAW + 0` and writes payload starting at `L_RAW + 4`.
+fn emit_read_stdin_bytes(
+    code: &mut Vec<u8>,
+    alloc_fn: u32,
+    fd_read_fn: u32,
+    with_header: bool,
+) {
+    let hdr = if with_header { 4 } else { 0 };
+    emit_i32_const(code, 16384);
+    emit_local_set(code, L_CAP);
     emit_i32_const(code, 16384 + hdr);
     emit_call(code, alloc_fn);
     emit_local_set(code, L_RAW);
@@ -1078,7 +2059,7 @@ fn emit_read_stdin_bytes(code: &mut Vec<u8>, alloc_fn: u32, with_header: bool) {
     emit_local_get(code, L_SCRATCH);
     emit_i32_const(code, 8);
     code.push(0x6A);
-    emit_call(code, FD_READ);
+    emit_call(code, fd_read_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done (if errno != 0)
 
     // nread = i32.load(L_SCRATCH + 8)
@@ -1098,28 +2079,90 @@ fn emit_read_stdin_bytes(code: &mut Vec<u8>, alloc_fn: u32, with_header: bool) {
     code.push(0x0B); // end block
 }
 
-/// Decodes UTF-8 bytes in `L_RAW[0..L_LEN]` into a Squid `#[U32]` packet stored in `L_PKT`.
-fn emit_utf8_to_u32_packet(code: &mut Vec<u8>, alloc_fn: u32) {
-    // Allocate worst-case 4 + L_LEN * 4 bytes (always 4-byte aligned).
-    emit_local_get(code, L_LEN);
-    emit_i32_const(code, 2);
-    code.push(0x74); // i32.shl
-    emit_i32_const(code, 4);
-    code.push(0x6A); // i32.add
-    emit_local_tee(code, L_TMP);
-    emit_call(code, alloc_fn);
-    emit_local_set(code, L_PKT);
-    // Recompute relocated L_RAW = (L_PKT - L_USED) + L_RAW_OFF in case the bank moved.
-    emit_local_get(code, L_PKT);
-    emit_local_get(code, L_USED);
-    code.push(0x6B); // i32.sub
-    emit_local_get(code, L_RAW_OFF);
-    code.push(0x6A); // i32.add
-    emit_local_set(code, L_RAW);
-    emit_local_get(code, L_USED);
-    emit_local_get(code, L_TMP);
-    code.push(0x6A);
-    emit_local_set(code, L_USED);
+/// Decodes UTF-8 bytes in `L_RAW[0..L_LEN]` into `U32` codepoints at `L_PKT` (count in `L_OUT`).
+/// If `with_header` is true, writes a 4-byte count header at `L_PKT + 0` and data at `L_PKT + 4`.
+fn emit_utf8_to_u32_buf(code: &mut Vec<u8>, mode: StdinAllocMode, with_header: bool) {
+    let hdr = if with_header { 4 } else { 0 };
+    match mode {
+        StdinAllocMode::None => unreachable!(),
+        StdinAllocMode::DirectMemory { .. } => {
+            // L_PKT = align16(L_RAW + L_LEN)
+            emit_local_get(code, L_RAW);
+            emit_local_get(code, L_LEN);
+            code.push(0x6A);
+            emit_i32_const(code, 15);
+            code.push(0x6A);
+            emit_i32_const(code, -16);
+            code.push(0x71); // i32.and
+            emit_local_tee(code, L_PKT);
+            // needed_end = L_PKT + hdr + (L_LEN << 2)
+            emit_local_get(code, L_LEN);
+            emit_i32_const(code, 2);
+            code.push(0x74);
+            code.push(0x6A);
+            if hdr != 0 {
+                emit_i32_const(code, hdr);
+                code.push(0x6A);
+            }
+            emit_local_tee(code, L_NEW);
+            // cur_end = memory.size(0) << 16
+            code.extend_from_slice(&[0x3F, 0x00]);
+            emit_i32_const(code, 16);
+            code.push(0x74);
+            emit_local_tee(code, L_TMP);
+            code.push(0x4B); // i32.gt_u
+            code.extend_from_slice(&[0x04, 0x40]); // if needed_end > cur_end
+            emit_local_get(code, L_NEW);
+            emit_local_get(code, L_TMP);
+            code.push(0x6B);
+            emit_i32_const(code, 65535);
+            code.push(0x6A);
+            emit_i32_const(code, 16);
+            code.push(0x76); // i32.shr_u
+            code.extend_from_slice(&[0x40, 0x00]); // memory.grow 0
+            emit_i32_const(code, 0);
+            code.push(0x48); // i32.lt_s
+            code.extend_from_slice(&[0x04, 0x40]);
+            code.push(0x00); // unreachable
+            code.push(0x0B);
+            code.push(0x0B);
+        }
+        StdinAllocMode::AllocRaw(alloc_raw_fn) => {
+            emit_local_get(code, L_LEN);
+            emit_i32_const(code, 2);
+            code.push(0x74); // i32.shl
+            if hdr != 0 {
+                emit_i32_const(code, hdr);
+                code.push(0x6A);
+            }
+            emit_call(code, alloc_raw_fn);
+            emit_local_set(code, L_PKT);
+        }
+        StdinAllocMode::TransportAlloc(alloc_fn) => {
+            // Allocate worst-case hdr + L_LEN * 4 bytes (always 4-byte aligned).
+            emit_local_get(code, L_LEN);
+            emit_i32_const(code, 2);
+            code.push(0x74); // i32.shl
+            if hdr != 0 {
+                emit_i32_const(code, hdr);
+                code.push(0x6A); // i32.add
+            }
+            emit_local_tee(code, L_TMP);
+            emit_call(code, alloc_fn);
+            emit_local_set(code, L_PKT);
+            // Recompute relocated L_RAW = (L_PKT - L_USED) + L_RAW_OFF in case the bank moved.
+            emit_local_get(code, L_PKT);
+            emit_local_get(code, L_USED);
+            code.push(0x6B); // i32.sub
+            emit_local_get(code, L_RAW_OFF);
+            code.push(0x6A); // i32.add
+            emit_local_set(code, L_RAW);
+            emit_local_get(code, L_USED);
+            emit_local_get(code, L_TMP);
+            code.push(0x6A);
+            emit_local_set(code, L_USED);
+        }
+    }
 
     emit_i32_const(code, 0);
     emit_local_set(code, L_IDX);
@@ -1285,14 +2328,14 @@ fn emit_utf8_to_u32_packet(code: &mut Vec<u8>, alloc_fn: u32) {
     code.push(0x0B); // end 2-byte if
     code.push(0x0B); // end ASCII if
 
-    // Store codepoint at L_PKT + 4 + L_OUT * 4
+    // Store codepoint at L_PKT + hdr + L_OUT * 4
     emit_local_get(code, L_PKT);
     emit_local_get(code, L_OUT);
     emit_i32_const(code, 2);
     code.push(0x74);
     code.push(0x6A);
     emit_local_get(code, L_TMP);
-    emit_i32_store(code, 4);
+    emit_i32_store(code, hdr as u32);
 
     emit_local_get(code, L_OUT);
     emit_i32_const(code, 1);
@@ -1303,10 +2346,12 @@ fn emit_utf8_to_u32_packet(code: &mut Vec<u8>, alloc_fn: u32) {
     code.push(0x0B); // end loop
     code.push(0x0B); // end block
 
-    // Write codepoint count header at L_PKT + 0.
-    emit_local_get(code, L_PKT);
-    emit_local_get(code, L_OUT);
-    emit_i32_store(code, 0);
+    if with_header {
+        // Write codepoint count header at L_PKT + 0.
+        emit_local_get(code, L_PKT);
+        emit_local_get(code, L_OUT);
+        emit_i32_store(code, 0);
+    }
 }
 
 fn emit_prepare_signed_i64(code: &mut Vec<u8>) {
@@ -1326,8 +2371,8 @@ fn emit_prepare_signed_i64(code: &mut Vec<u8>) {
     code.push(0x0B);
 }
 
-/// Formats `L_RES64` (unsigned) with optional '-' if `L_TMP2 != 0` followed by '\n' to stdout.
-fn emit_write_u64_with_sign(code: &mut Vec<u8>) {
+/// Formats `L_RES64` (unsigned) with optional '-' if `signed && L_TMP2 != 0` followed by '\n' to stdout.
+fn emit_write_u64(code: &mut Vec<u8>, fd_write_fn: u32, signed: bool) {
     // Buffer end at L_SCRATCH + 64
     emit_local_get(code, L_SCRATCH);
     emit_i32_const(code, 63);
@@ -1359,16 +2404,18 @@ fn emit_write_u64_with_sign(code: &mut Vec<u8>) {
     code.extend_from_slice(&[0x0D, 0]); // br_if $digits
     code.push(0x0B); // end loop
 
-    // Prepend '-' if L_TMP2 != 0
-    emit_local_get(code, L_TMP2);
-    code.extend_from_slice(&[0x04, 0x40]);
-    emit_local_get(code, L_OUT);
-    emit_i32_const(code, 1);
-    code.push(0x6B);
-    emit_local_tee(code, L_OUT);
-    emit_i32_const(code, 45); // '-'
-    emit_i32_store8(code, 0);
-    code.push(0x0B);
+    if signed {
+        // Prepend '-' if L_TMP2 != 0
+        emit_local_get(code, L_TMP2);
+        code.extend_from_slice(&[0x04, 0x40]);
+        emit_local_get(code, L_OUT);
+        emit_i32_const(code, 1);
+        code.push(0x6B);
+        emit_local_tee(code, L_OUT);
+        emit_i32_const(code, 45); // '-'
+        emit_i32_store8(code, 0);
+        code.push(0x0B);
+    }
 
     // L_TMP = (L_SCRATCH + 64) - L_OUT
     emit_local_get(code, L_SCRATCH);
@@ -1378,10 +2425,10 @@ fn emit_write_u64_with_sign(code: &mut Vec<u8>) {
     code.push(0x6B);
     emit_local_set(code, L_TMP);
 
-    emit_write_slice(code, L_OUT, L_TMP);
+    emit_write_slice(code, L_OUT, L_TMP, fd_write_fn);
 }
 
-fn emit_write_bool(code: &mut Vec<u8>) {
+fn emit_write_bool(code: &mut Vec<u8>, fd_write_fn: u32) {
     emit_local_get(code, L_SCRATCH);
     emit_i32_const(code, 16);
     code.push(0x6A);
@@ -1406,11 +2453,11 @@ fn emit_write_bool(code: &mut Vec<u8>) {
     emit_local_set(code, L_TMP);
     code.push(0x0B);
 
-    emit_write_slice(code, L_OUT, L_TMP);
+    emit_write_slice(code, L_OUT, L_TMP, fd_write_fn);
 }
 
 /// Encodes `ArrayU32` (`Text`) at `L_RES32` to UTF-8 and writes it + '\n' to stdout in chunks.
-fn emit_write_u32_text(code: &mut Vec<u8>) {
+fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     // L_LEN = codepoint count; L_IDX = 0; L_OUT = chunk_len (stored at L_SCRATCH + 16)
     emit_local_get(code, L_RES32);
     emit_i32_load(code, 0);
@@ -1437,7 +2484,7 @@ fn emit_write_u32_text(code: &mut Vec<u8>) {
     emit_i32_const(code, 16);
     code.push(0x6A);
     emit_local_set(code, L_NEW);
-    emit_write_slice(code, L_NEW, L_OUT);
+    emit_write_slice(code, L_NEW, L_OUT, fd_write_fn);
     emit_i32_const(code, 0);
     emit_local_set(code, L_OUT);
     code.push(0x0B);
@@ -1599,12 +2646,12 @@ fn emit_write_u32_text(code: &mut Vec<u8>) {
     emit_i32_const(code, 16);
     code.push(0x6A);
     emit_local_set(code, L_NEW);
-    emit_write_slice(code, L_NEW, L_OUT);
+    emit_write_slice(code, L_NEW, L_OUT, fd_write_fn);
 }
 
 /// Writes `len_local` bytes starting at `ptr_local` to fd 1, looping on short writes.
 /// Clobbers `ptr_local`, `len_local`, and `L_TMP2`.
-fn emit_write_slice(code: &mut Vec<u8>, ptr_local: u32, len_local: u32) {
+fn emit_write_slice(code: &mut Vec<u8>, ptr_local: u32, len_local: u32, fd_write_fn: u32) {
     code.extend_from_slice(&[0x02, 0x40]); // block $done
     code.extend_from_slice(&[0x03, 0x40]); // loop $wr
 
@@ -1627,7 +2674,7 @@ fn emit_write_slice(code: &mut Vec<u8>, ptr_local: u32, len_local: u32) {
     emit_local_get(code, L_SCRATCH);
     emit_i32_const(code, 8);
     code.push(0x6A);
-    emit_call(code, FD_WRITE);
+    emit_call(code, fd_write_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done on error
 
     emit_local_get(code, L_SCRATCH);
@@ -1813,6 +2860,40 @@ impl<'a> ByteReader<'a> {
         Err("overlong u32 LEB128".to_string())
     }
 
+    fn u64_leb(&mut self) -> Result<u64, String> {
+        let mut value: u64 = 0;
+        let mut shift = 0u32;
+        for _ in 0..10 {
+            let b = self.byte()?;
+            if shift == 63 && b > 0x01 {
+                return Err("invalid u64 LEB128".to_string());
+            }
+            value |= u64::from(b & 0x7F) << shift;
+            if (b & 0x80) == 0 {
+                return Ok(value);
+            }
+            shift += 7;
+        }
+        Err("overlong u64 LEB128".to_string())
+    }
+
+    fn sleb33(&mut self) -> Result<i64, String> {
+        let mut value: i64 = 0;
+        let mut shift = 0u32;
+        for _ in 0..5 {
+            let b = self.byte()?;
+            value |= i64::from(b & 0x7F) << shift;
+            shift += 7;
+            if (b & 0x80) == 0 {
+                if shift < 64 && (b & 0x40) != 0 {
+                    value |= !0i64 << shift;
+                }
+                return Ok(value);
+            }
+        }
+        Err("overlong s33 LEB128".to_string())
+    }
+
     fn name(&mut self) -> Result<String, String> {
         let len = self.u32_leb()? as usize;
         let bytes = self.take(len)?;
@@ -1825,6 +2906,118 @@ impl<'a> ByteReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+    use wtime_runtime::{External, Linker, Memory, RunOutcome, Store, Value};
+
+    fn run_wasi_module(wasm: &[u8], stdin_bytes: &[u8]) -> Vec<u8> {
+        let engine = Engine::new(Config::default()).expect("engine");
+        let module = engine.compile(wasm).expect("compile wasi module");
+        let mut store = Store::new(&engine);
+        let mut linker = Linker::new(&engine);
+
+        let mem_cell: Arc<Mutex<Option<Memory>>> = Arc::new(Mutex::new(None));
+        let stdin_buf = Arc::new(stdin_bytes.to_vec());
+        let stdin_pos = Arc::new(Mutex::new(0usize));
+        let stdout_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+
+        for (m, name, _, fty) in module.function_imports() {
+            if m == "wasi_snapshot_preview1" && name == "fd_read" {
+                let mem_ref = Arc::clone(&mem_cell);
+                let in_buf = Arc::clone(&stdin_buf);
+                let in_pos = Arc::clone(&stdin_pos);
+                let f = store
+                    .create_host_func_with_caller(fty.clone(), move |caller, args| {
+                        let mem = mem_ref.lock().unwrap().expect("memory initialized");
+                        let iovs = match args[1] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let iovs_len = match args[2] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let nread_ptr = match args[3] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let mut total = 0u32;
+                        let mut pos = in_pos.lock().unwrap();
+                        for idx in 0..iovs_len {
+                            let hdr = caller.store().read_memory(mem, u64::from(iovs + idx * 8), 8)?;
+                            let ptr = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+                            let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+                            let avail = in_buf.len().saturating_sub(*pos);
+                            let n = avail.min(len);
+                            if n > 0 {
+                                caller.store().write_memory(mem, u64::from(ptr), &in_buf[*pos..*pos + n])?;
+                                *pos += n;
+                                total += n as u32;
+                            }
+                        }
+                        caller.store().write_memory(mem, u64::from(nread_ptr), &total.to_le_bytes())?;
+                        Ok(vec![Value::I32(0)])
+                    })
+                    .expect("create fd_read");
+                linker
+                    .define("wasi_snapshot_preview1", "fd_read", External::Func(f))
+                    .expect("link fd_read");
+            } else if m == "wasi_snapshot_preview1" && name == "fd_write" {
+                let mem_ref = Arc::clone(&mem_cell);
+                let out_buf = Arc::clone(&stdout_buf);
+                let f = store
+                    .create_host_func_with_caller(fty.clone(), move |caller, args| {
+                        let mem = mem_ref.lock().unwrap().expect("memory initialized");
+                        let iovs = match args[1] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let iovs_len = match args[2] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let nwritten_ptr = match args[3] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let mut total = 0u32;
+                        let mut out = out_buf.lock().unwrap();
+                        for idx in 0..iovs_len {
+                            let hdr = caller.store().read_memory(mem, u64::from(iovs + idx * 8), 8)?;
+                            let ptr = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+                            let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+                            if len > 0 {
+                                let data = caller.store().read_memory(mem, u64::from(ptr), len)?;
+                                out.extend_from_slice(&data);
+                                total += len as u32;
+                            }
+                        }
+                        caller.store().write_memory(mem, u64::from(nwritten_ptr), &total.to_le_bytes())?;
+                        Ok(vec![Value::I32(0)])
+                    })
+                    .expect("create fd_write");
+                linker
+                    .define("wasi_snapshot_preview1", "fd_write", External::Func(f))
+                    .expect("link fd_write");
+            }
+        }
+
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate wasi module");
+        if let Ok(External::Memory(mem)) = instance.export(&store, "memory") {
+            *mem_cell.lock().unwrap() = Some(mem);
+        }
+        let start = match instance.export(&store, "_start").expect("_start export") {
+            External::Func(f) => f,
+            _ => panic!("_start is not a function"),
+        };
+        match store.invoke(start, &[]).expect("invoke _start") {
+            RunOutcome::Returned(_) => {}
+            other => panic!("unexpected _start outcome: {other:?}"),
+        }
+        let result = stdout_buf.lock().unwrap().clone();
+        result
+    }
 
     fn build_scalar_squid_module(export_name: &str, return_val: i64) -> Vec<u8> {
         let mut wasm = WASM_MAGIC.to_vec();
@@ -1876,9 +3069,334 @@ mod tests {
             .find(|s| s.id == SEC_EXPORT)
             .expect("export section");
         let exports = parse_exports(exp_sec.payload).expect("parse exports");
+        assert_eq!(exports.len(), 2);
         assert!(exports.iter().any(|e| e.name == "_start" && e.kind == 0x00));
         assert!(exports.iter().any(|e| e.name == "memory" && e.kind == 0x02));
-        assert!(exports.iter().any(|e| e.name == "solve" && e.kind == 0x00 && e.index == 2));
+        assert!(!sections.iter().any(|s| s.id == SEC_CUSTOM));
+
+        // Unit -> U64 imports only fd_write (no fd_read).
+        let imp_sec = sections
+            .iter()
+            .find(|s| s.id == SEC_IMPORT)
+            .expect("import section");
+        let mut r = ByteReader::new(imp_sec.payload);
+        assert_eq!(r.u32_leb().unwrap(), 1);
+        assert_eq!(r.name().unwrap(), "wasi_snapshot_preview1");
+        assert_eq!(r.name().unwrap(), "fd_write");
+
+        assert_eq!(run_wasi_module(&wrapped.bytes, b""), b"42\n");
+    }
+
+    #[test]
+    fn prunes_dead_functions_globals_types_and_tables() {
+        let mut wasm = WASM_MAGIC.to_vec();
+        // Types:
+        // 0: (i32) -> (i64)  [live: solve]
+        // 1: () -> (i32)     [dead: unused helper]
+        // 2: (i32) -> (i64)  [duplicate of 0, unused]
+        // 3: (i32) -> (i32)  [dead: squid:reset]
+        let mut ty = Vec::new();
+        encode_u32_leb(&mut ty, 4);
+        ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I64]);
+        ty.extend_from_slice(&[0x60, 0, 1, VAL_I32]);
+        ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I64]);
+        ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I32]);
+        write_section(&mut wasm, SEC_TYPE, &ty);
+
+        // Functions:
+        // 0: dead_fn (type 1)
+        // 1: solve (type 0) -> returns global 1
+        // 2: squid:reset (type 3) -> reads global 0
+        write_section(&mut wasm, SEC_FUNCTION, &[3, 1, 0, 3]);
+
+        // Unused table + element section referencing dead_fn.
+        write_section(&mut wasm, SEC_TABLE, &[1, 0x70, 0x00, 1]);
+        write_section(&mut wasm, SEC_MEMORY, &[1, 0x01, 1, 1]);
+
+        // Globals:
+        // 0: dead i32 = 99
+        // 1: live i64 = 123456
+        let mut glob = Vec::new();
+        encode_u32_leb(&mut glob, 2);
+        glob.extend_from_slice(&[VAL_I32, 1]);
+        emit_i32_const(&mut glob, 99);
+        glob.push(0x0B);
+        glob.extend_from_slice(&[VAL_I64, 0]);
+        emit_i64_const(&mut glob, 123456);
+        glob.push(0x0B);
+        write_section(&mut wasm, SEC_GLOBAL, &glob);
+
+        // Exports: solve (fn 1), squid:reset (fn 2), squid:memory (mem 0)
+        let exports = [
+            ExportEntry {
+                name: "solve".to_string(),
+                kind: 0x00,
+                index: 1,
+            },
+            ExportEntry {
+                name: "squid:reset".to_string(),
+                kind: 0x00,
+                index: 2,
+            },
+            ExportEntry {
+                name: "squid:memory".to_string(),
+                kind: 0x02,
+                index: 0,
+            },
+        ];
+        write_section(&mut wasm, SEC_EXPORT, &encode_exports(&exports));
+
+        // Element section: table 0 offset 0 -> [fn 0]
+        let mut elem = Vec::new();
+        encode_u32_leb(&mut elem, 1);
+        encode_u32_leb(&mut elem, 0);
+        emit_i32_const(&mut elem, 0);
+        elem.push(0x0B);
+        encode_u32_leb(&mut elem, 1);
+        encode_u32_leb(&mut elem, 0);
+        write_section(&mut wasm, SEC_ELEMENT, &elem);
+
+        // Code bodies:
+        let mut b0 = vec![0];
+        emit_i32_const(&mut b0, 7);
+        b0.push(0x0B);
+
+        let mut b1 = vec![0];
+        b1.push(0x23); // global.get 1
+        encode_u32_leb(&mut b1, 1);
+        b1.push(0x0B);
+
+        let mut b2 = vec![0];
+        b2.push(0x23); // global.get 0
+        encode_u32_leb(&mut b2, 0);
+        b2.push(0x0B);
+
+        let mut code = Vec::new();
+        encode_u32_leb(&mut code, 3);
+        for b in [&b0, &b1, &b2] {
+            encode_u32_leb(&mut code, b.len() as u32);
+            code.extend_from_slice(b);
+        }
+        write_section(&mut wasm, SEC_CODE, &code);
+
+        // Custom sections: squid:abi + name
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1]);
+        encode_name(&mut abi, "solve");
+        abi.extend_from_slice(&[0, 16, 0]);
+        write_section(&mut wasm, SEC_CUSTOM, &abi);
+
+        let mut name_sec = Vec::new();
+        encode_name(&mut name_sec, "name");
+        name_sec.extend_from_slice(&[0, 0]);
+        write_section(&mut wasm, SEC_CUSTOM, &name_sec);
+
+        // Check pure-Rust pruning invariants directly.
+        let pruned = wrap_module_as_wasi_inner(&wasm, None, false).expect("prune");
+        let sections = parse_sections(&pruned.bytes).expect("parse pruned");
+        assert!(!sections.iter().any(|s| s.id == SEC_TABLE));
+        assert!(!sections.iter().any(|s| s.id == SEC_ELEMENT));
+        assert!(!sections.iter().any(|s| s.id == SEC_CUSTOM));
+
+        // Only solve + _start should remain in function section (2 defined functions).
+        let fn_sec = sections.iter().find(|s| s.id == SEC_FUNCTION).unwrap();
+        assert_eq!(parse_u32_vec(fn_sec.payload).unwrap().len(), 2);
+
+        // Only live global (123456) should remain.
+        let glob_sec = sections.iter().find(|s| s.id == SEC_GLOBAL).unwrap();
+        assert_eq!(parse_globals(glob_sec.payload).unwrap().len(), 1);
+
+        // Only 3 distinct types should remain: fd_write, solve, _start.
+        let ty_sec = sections.iter().find(|s| s.id == SEC_TYPE).unwrap();
+        assert_eq!(parse_type_entries(ty_sec.payload).unwrap().len(), 3);
+
+        assert_eq!(run_wasi_module(&pruned.bytes, b""), b"123456\n");
+
+        // Full path (including wasm-opt when available) must produce identical stdout.
+        let full = wrap_module_as_wasi(&wasm, None).expect("full wrap");
+        assert_eq!(run_wasi_module(&full.bytes, b""), b"123456\n");
+    }
+
+    #[test]
+    fn preserves_indirect_calls_and_element_table() {
+        let mut wasm = WASM_MAGIC.to_vec();
+        // Types:
+        // 0: (i32) -> (i64)  [solve]
+        // 1: () -> (i64)     [indirect target]
+        // 2: () -> (i32)     [dead]
+        let mut ty = Vec::new();
+        encode_u32_leb(&mut ty, 3);
+        ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I64]);
+        ty.extend_from_slice(&[0x60, 0, 1, VAL_I64]);
+        ty.extend_from_slice(&[0x60, 0, 1, VAL_I32]);
+        write_section(&mut wasm, SEC_TYPE, &ty);
+
+        // Functions: 0 = dead, 1 = indirect_target, 2 = solve
+        write_section(&mut wasm, SEC_FUNCTION, &[3, 2, 1, 0]);
+        write_section(&mut wasm, SEC_TABLE, &[1, 0x70, 0x00, 1]);
+        write_section(&mut wasm, SEC_MEMORY, &[1, 0x01, 1, 1]);
+
+        let exports = [ExportEntry {
+            name: "solve".to_string(),
+            kind: 0x00,
+            index: 2,
+        }];
+        write_section(&mut wasm, SEC_EXPORT, &encode_exports(&exports));
+
+        // Element section: slot 0 -> fn 1
+        let mut elem = Vec::new();
+        encode_u32_leb(&mut elem, 1);
+        encode_u32_leb(&mut elem, 0);
+        emit_i32_const(&mut elem, 0);
+        elem.push(0x0B);
+        encode_u32_leb(&mut elem, 1);
+        encode_u32_leb(&mut elem, 1);
+        write_section(&mut wasm, SEC_ELEMENT, &elem);
+
+        let mut b0 = vec![0];
+        emit_i32_const(&mut b0, 0);
+        b0.push(0x0B);
+
+        let mut b1 = vec![0];
+        emit_i64_const(&mut b1, 777);
+        b1.push(0x0B);
+
+        let mut b2 = vec![0];
+        emit_i32_const(&mut b2, 0); // table slot 0
+        b2.push(0x11); // call_indirect type 1 table 0
+        encode_u32_leb(&mut b2, 1);
+        encode_u32_leb(&mut b2, 0);
+        b2.push(0x0B);
+
+        let mut code = Vec::new();
+        encode_u32_leb(&mut code, 3);
+        for b in [&b0, &b1, &b2] {
+            encode_u32_leb(&mut code, b.len() as u32);
+            code.extend_from_slice(b);
+        }
+        write_section(&mut wasm, SEC_CODE, &code);
+
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1]);
+        encode_name(&mut abi, "solve");
+        abi.extend_from_slice(&[0, 16, 0]);
+        write_section(&mut wasm, SEC_CUSTOM, &abi);
+
+        let pruned = wrap_module_as_wasi_inner(&wasm, None, false).expect("prune");
+        let sections = parse_sections(&pruned.bytes).expect("parse");
+        assert!(sections.iter().any(|s| s.id == SEC_TABLE));
+        assert!(sections.iter().any(|s| s.id == SEC_ELEMENT));
+        // Dead fn 0 pruned; indirect_target + solve + _start = 3 defined funcs.
+        let fn_sec = sections.iter().find(|s| s.id == SEC_FUNCTION).unwrap();
+        assert_eq!(parse_u32_vec(fn_sec.payload).unwrap().len(), 3);
+        assert_eq!(run_wasi_module(&pruned.bytes, b""), b"777\n");
+
+        let full = wrap_module_as_wasi(&wasm, None).expect("full");
+        assert_eq!(run_wasi_module(&full.bytes, b""), b"777\n");
+    }
+
+    #[test]
+    fn unit_to_unit_omits_import_section() {
+        let mut wasm = WASM_MAGIC.to_vec();
+        let mut ty = Vec::new();
+        encode_u32_leb(&mut ty, 1);
+        ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I32]);
+        write_section(&mut wasm, SEC_TYPE, &ty);
+        write_section(&mut wasm, SEC_FUNCTION, &[1, 0]);
+        let exports = [ExportEntry {
+            name: "main".to_string(),
+            kind: 0x00,
+            index: 0,
+        }];
+        write_section(&mut wasm, SEC_EXPORT, &encode_exports(&exports));
+        let mut body = vec![0];
+        emit_i32_const(&mut body, 0);
+        body.push(0x0B);
+        let mut code = Vec::new();
+        encode_u32_leb(&mut code, 1);
+        encode_u32_leb(&mut code, body.len() as u32);
+        code.extend_from_slice(&body);
+        write_section(&mut wasm, SEC_CODE, &code);
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1]);
+        encode_name(&mut abi, "main");
+        abi.extend_from_slice(&[0, 0, 0]); // Unit -> Unit
+        write_section(&mut wasm, SEC_CUSTOM, &abi);
+
+        let wrapped = wrap_module_as_wasi(&wasm, None).expect("wrap");
+        let sections = parse_sections(&wrapped.bytes).expect("parse");
+        assert!(!sections.iter().any(|s| s.id == SEC_IMPORT));
+        assert_eq!(run_wasi_module(&wrapped.bytes, b""), b"");
+    }
+
+    #[test]
+    fn single_shot_view_u8_zero_runtime_and_grows() {
+        let mut wasm = WASM_MAGIC.to_vec();
+        // Type 0: (start: i32, len: i32) -> (i64)
+        let mut ty = Vec::new();
+        encode_u32_leb(&mut ty, 1);
+        ty.extend_from_slice(&[0x60, 2, VAL_I32, VAL_I32, 1, VAL_I64]);
+        write_section(&mut wasm, SEC_TYPE, &ty);
+        write_section(&mut wasm, SEC_FUNCTION, &[1, 0]);
+        // Memory: min=1, max=16 pages
+        write_section(&mut wasm, SEC_MEMORY, &[1, 0x01, 1, 16]);
+        let exports = [ExportEntry {
+            name: "solve".to_string(),
+            kind: 0x00,
+            index: 0,
+        }];
+        write_section(&mut wasm, SEC_EXPORT, &encode_exports(&exports));
+        // Body: sum bytes in [param0 .. param0 + param1)
+        let mut body = vec![2, 1, VAL_I32, 1, VAL_I64]; // local 2 = i (i32), local 3 = sum (i64)
+        body.extend_from_slice(&[0x02, 0x40, 0x03, 0x40]); // block; loop
+        emit_local_get(&mut body, 2);
+        emit_local_get(&mut body, 1);
+        body.push(0x4F); // i32.ge_u
+        body.extend_from_slice(&[0x0D, 1]); // br_if block
+        emit_local_get(&mut body, 3);
+        emit_local_get(&mut body, 0);
+        emit_local_get(&mut body, 2);
+        body.push(0x6A);
+        emit_i32_load8_u(&mut body, 0);
+        body.push(0xAD); // i64.extend_i32_u
+        body.push(0x7C); // i64.add
+        emit_local_set(&mut body, 3);
+        emit_local_get(&mut body, 2);
+        emit_i32_const(&mut body, 1);
+        body.push(0x6A);
+        emit_local_set(&mut body, 2);
+        body.extend_from_slice(&[0x0C, 0, 0x0B, 0x0B]); // br loop; end; end
+        emit_local_get(&mut body, 3);
+        body.push(0x0B);
+        let mut code = Vec::new();
+        encode_u32_leb(&mut code, 1);
+        encode_u32_leb(&mut code, body.len() as u32);
+        code.extend_from_slice(&body);
+        write_section(&mut wasm, SEC_CODE, &code);
+        // Custom section: squid:abi v8, 1 func (&[U8] (tag 26) -> U64 (tag 16))
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1]);
+        encode_name(&mut abi, "solve");
+        abi.extend_from_slice(&[26, 16, 0]);
+        write_section(&mut wasm, SEC_CUSTOM, &abi);
+        // Custom section: squid:single_shot with rodata_end = 2048
+        let mut ss = Vec::new();
+        encode_name(&mut ss, "squid:single_shot");
+        ss.push(1);
+        ss.extend_from_slice(&2048u32.to_le_bytes());
+        write_section(&mut wasm, SEC_CUSTOM, &ss);
+
+        let wrapped = wrap_module_as_wasi(&wasm, None).expect("wrap single-shot view");
+        let sections = parse_sections(&wrapped.bytes).expect("parse");
+        assert!(!sections.iter().any(|s| s.id == SEC_GLOBAL));
+        assert!(!sections.iter().any(|s| s.id == SEC_CUSTOM));
+        assert_eq!(run_wasi_module(&wrapped.bytes, b"ABC"), b"198\n");
+        let big = vec![3u8; 80_000];
+        assert_eq!(run_wasi_module(&wrapped.bytes, &big), b"240000\n");
     }
 
     #[test]

@@ -51,10 +51,15 @@ export function installSquidLanguage(
   const newline = existing.includes("\r\n") ? "\r\n" : "\n";
   const block = [
     `# >>> squid (managed by ${options.repository}) >>>`,
-    options.definition.trimEnd().replace(
-      /^command = "squid"$/m,
-      () => `command = ${JSON.stringify(options.executable)}`,
-    ),
+    options.definition.trimEnd()
+      .replace(
+        /^command = "squid"$/m,
+        () => `command = ${JSON.stringify(options.executable)}`,
+      )
+      .replace(
+        /^formatter = \{ command = "squid",/m,
+        () => `formatter = { command = ${JSON.stringify(options.executable)},`,
+      ),
     "",
     "[[grammar]]",
     'name = "squid"',

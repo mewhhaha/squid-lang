@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::SystemTime;
 
+#[path = "lsp_features.rs"]
+mod lsp_features;
+
 const KEYWORDS: &[&str] = &[
     "func", "const", "let", "io", "type", "is", "data", "effect", "contract", "opaque", "import",
     "from", "as", "private", "own", "return", "if", "then", "else", "case", "of", "for", "in",
@@ -54,6 +57,7 @@ const PRELUDE_CONSTRUCTORS: &[(&str, &str)] = &[
     ("Err", "err -> Result [ok, err]"),
 ];
 
+#[derive(Clone)]
 struct OpenDoc {
     uri: String,
     path: PathBuf,
@@ -633,13 +637,13 @@ fn format_hole_type(nodes: &[JsonValue], edges: &[JsonValue], id: usize, depth: 
     match kind {
         "unit" => "Unit".to_string(),
         "boolean" => "Bool".to_string(),
-        "unsigned8" => "U8".to_string(),
-        "unsigned32" => "U32".to_string(),
-        "signed32" => "I32".to_string(),
-        "unsigned64" => "U64".to_string(),
-        "signed64" => "I64".to_string(),
-        "floating32" => "F32".to_string(),
-        "floating64" => "F64".to_string(),
+        "u8" | "unsigned8" => "U8".to_string(),
+        "u32" | "unsigned32" => "U32".to_string(),
+        "i32" | "signed32" => "I32".to_string(),
+        "u64" | "unsigned64" => "U64".to_string(),
+        "i64" | "signed64" => "I64".to_string(),
+        "f32" | "floating32" => "F32".to_string(),
+        "f64" | "floating64" => "F64".to_string(),
         "never" => "Never".to_string(),
         "variable" => {
             let v = node.get("variable").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -1058,6 +1062,539 @@ fn query_native_completion(
             }
             None
         }
+    }
+}
+
+/// Detect whether `off` is on (or immediately after) a typed expression hole:
+/// either `@hole` or a standalone `_` in expression position (excluding pattern
+/// positions like `let _ =`, `for _ in`, `_ =>`, `func _ =>`, `(_: T)`, `..._`).
+/// Returns `(start, end, is_underscore)`.
+fn expression_hole_span_at(source: &str, off: usize) -> Option<(usize, usize, bool)> {
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let pos = off.min(n);
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+
+    // 1. Check `@hole` token at or immediately before cursor.
+    let probe = if pos < n && (is_id(bytes[pos]) || bytes[pos] == b'@') {
+        pos
+    } else if pos > 0 && (is_id(bytes[pos - 1]) || bytes[pos - 1] == b'@') {
+        pos - 1
+    } else {
+        return None;
+    };
+
+    let mut start = probe;
+    while start > 0 && is_id(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = probe + 1;
+    while end < n && is_id(bytes[end]) {
+        end += 1;
+    }
+
+    if start > 0 && bytes[start - 1] == b'@' && &source[start..end] == "hole" {
+        return Some((start - 1, end, false));
+    }
+    if bytes[start] == b'@' && end - start == 5 && &source[start..end] == "@hole" {
+        return Some((start, end, false));
+    }
+
+    // 2. Check standalone `_` identifier token.
+    if &source[start..end] != "_" {
+        return None;
+    }
+    if start > 0 && matches!(bytes[start - 1], b'$' | b'@' | b'.' | b'#') {
+        return None;
+    }
+
+    // Reject pattern / binder positions on the same line.
+    let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = source[end..].find('\n').map_or(n, |i| end + i);
+    let before = source[line_start..start].trim_end();
+    let after = source[end..line_end].trim_start();
+
+    // `_ => ...`, `_ -> ...`, `_: T`, `_ = ...` (not `==`), `_ in ...`
+    if after.starts_with("=>")
+        || after.starts_with("->")
+        || (after.starts_with(':') && !after.starts_with(":="))
+        || (after.starts_with('=') && !after.starts_with("=="))
+        || after == "in"
+        || after.starts_with("in ")
+        || after.starts_with("in\t")
+    {
+        return None;
+    }
+    // Rest pattern `..._`
+    if before.ends_with("...") {
+        return None;
+    }
+    // Direct binder keyword right before `_`: `let _`, `const _`, `func _`, `for _`
+    let prev_word = before
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("");
+    if matches!(prev_word, "let" | "const" | "func" | "for" | "type") {
+        return None;
+    }
+    // Inside a destructuring LHS before `=` / `in` / `=>`, e.g. `let (a, _) = pair`
+    // or `for (_, x) in xs:` or `$Some _ => ...`.
+    let trimmed_before = before.trim_start();
+    let has_rhs_sep_before = before.contains(" = ")
+        || before.ends_with('=')
+        || before.contains("=>")
+        || before.contains(":=")
+        || before.contains(" in ");
+    if !has_rhs_sep_before {
+        if (trimmed_before.starts_with("let ") || trimmed_before.starts_with("const "))
+            && after.contains('=')
+            && !after.contains("==")
+        {
+            return None;
+        }
+        if trimmed_before.starts_with("for ") && (after.contains(" in ") || after.ends_with(" in"))
+        {
+            return None;
+        }
+        if after.contains("=>") && !trimmed_before.starts_with("return") {
+            return None;
+        }
+    }
+
+    Some((start, end, true))
+}
+
+fn query_hole_completion(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    off: usize,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Option<(NativeCompletionReply, usize, usize, bool)> {
+    let (hstart, hend, is_underscore) = expression_hole_span_at(&doc.text, off)?;
+    if is_underscore {
+        let mut override_text = String::with_capacity(doc.text.len() + 4);
+        override_text.push_str(&doc.text[..hstart]);
+        override_text.push_str("@hole");
+        override_text.push_str(&doc.text[hend..]);
+        let mut reply = query_native_completion(
+            tc,
+            doc,
+            open_docs,
+            hstart + 5,
+            Some(&override_text),
+            extra_opts,
+            serve,
+        )?;
+        reply.replace_start = hstart;
+        reply.replace_end = hend;
+        Some((reply, hstart, hend, true))
+    } else {
+        let reply = query_native_completion(tc, doc, open_docs, hend, None, extra_opts, serve)?;
+        Some((reply, hstart, hend, false))
+    }
+}
+
+fn strip_outer_parens(s: &str) -> &str {
+    let mut cur = s.trim();
+    loop {
+        if cur.starts_with('(') && cur.ends_with(')') && cur.len() >= 2 {
+            let inner = &cur[1..cur.len() - 1];
+            let mut depth = 0i32;
+            let mut balanced = true;
+            for ch in inner.chars() {
+                match ch {
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' | '}' => {
+                        depth -= 1;
+                        if depth < 0 {
+                            balanced = false;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if balanced && depth == 0 {
+                cur = inner.trim();
+                continue;
+            }
+        }
+        break;
+    }
+    cur
+}
+
+fn strip_where_and_effects(s: &str) -> &str {
+    let mut cur = s.trim();
+    // Strip trailing ` where { ... }` at depth 0.
+    let bytes = cur.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            _ if depth == 0 && cur[i..].starts_with(" where ") => {
+                cur = cur[..i].trim();
+                break;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    // Strip trailing `! { ... }` or `!{ ... }` at depth 0.
+    let bytes = cur.as_bytes();
+    depth = 0;
+    i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'!' if depth == 0 => {
+                let rest = cur[i + 1..].trim_start();
+                if rest.starts_with('{') {
+                    cur = cur[..i].trim();
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    strip_outer_parens(cur)
+}
+
+fn strip_type_wrappers(s: &str) -> String {
+    let mut cur = strip_where_and_effects(s);
+    // Strip `(param: Type)` named binder wrapper if present at depth 0.
+    if let Some(colon) = find_top_level_colon(cur) {
+        let lhs = cur[..colon].trim();
+        if !lhs.is_empty()
+            && lhs
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && lhs.as_bytes()[0].is_ascii_lowercase()
+        {
+            cur = cur[colon + 1..].trim();
+        }
+    }
+    loop {
+        if let Some(rest) = cur.strip_prefix("own ") {
+            cur = rest.trim();
+        } else if let Some(rest) = cur.strip_prefix('*') {
+            cur = strip_outer_parens(rest.trim());
+        } else {
+            break;
+        }
+    }
+    let cur = strip_where_and_effects(cur);
+    if cur == "Text" {
+        "#[U32]".to_string()
+    } else if let Some(elem) = cur.strip_prefix("Array ") {
+        format!("#[{}]", strip_type_wrappers(elem))
+    } else {
+        cur.to_string()
+    }
+}
+
+fn find_top_level_colon(s: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ':' if depth == 0 => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_curried_arrows(ty: &str) -> Vec<String> {
+    let clean = strip_where_and_effects(ty);
+    let mut parts = Vec::new();
+    let bytes = clean.as_bytes();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'-' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == b'>' => {
+                parts.push(strip_type_wrappers(&clean[start..i]));
+                i += 2;
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    parts.push(strip_type_wrappers(&clean[start..]));
+    parts
+}
+
+fn is_type_var_name(s: &str) -> bool {
+    let s = s.trim();
+    if s.is_empty() {
+        return false;
+    }
+    if s == "_" || s.starts_with('?') {
+        return true;
+    }
+    let first = s.as_bytes()[0];
+    first.is_ascii_lowercase() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn split_top_level_commas(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(strip_type_wrappers(&s[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(strip_type_wrappers(&s[start..]));
+    out
+}
+
+fn split_type_application(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' | '[' | '{' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            ')' | ']' | '}' => depth -= 1,
+            c if c.is_ascii_whitespace() && depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(s[st..i].to_string());
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(s[st..].to_string());
+    }
+    out
+}
+
+fn unify_type_strings(
+    cand: &str,
+    exp: &str,
+    bindings: &mut BTreeMap<String, String>,
+    depth: usize,
+) -> bool {
+    if depth > 12 {
+        return false;
+    }
+    let c = strip_type_wrappers(cand);
+    let e = strip_type_wrappers(exp);
+    if c == e {
+        return true;
+    }
+    if is_type_var_name(&e) {
+        return true;
+    }
+    if is_type_var_name(&c) {
+        if c == "_" {
+            return true;
+        }
+        if let Some(existing) = bindings.get(&c).cloned() {
+            return unify_type_strings(&existing, &e, bindings, depth + 1);
+        }
+        bindings.insert(c, e);
+        return true;
+    }
+    // Storage/view/array containers: `#[T]`, `%[T]`, `~[T]`, `&[T]`
+    for prefix in ["#[", "%[", "~[", "&["] {
+        if let (Some(ci), Some(ei)) = (
+            c.strip_prefix(prefix).and_then(|s| s.strip_suffix(']')),
+            e.strip_prefix(prefix).and_then(|s| s.strip_suffix(']')),
+        ) {
+            return unify_type_strings(ci, ei, bindings, depth + 1);
+        }
+    }
+    // Function types
+    let c_arrows = split_curried_arrows(&c);
+    let e_arrows = split_curried_arrows(&e);
+    if c_arrows.len() > 1 && e_arrows.len() > 1 {
+        if !unify_type_strings(&c_arrows[0], &e_arrows[0], bindings, depth + 1) {
+            return false;
+        }
+        let c_rest = c_arrows[1..].join(" -> ");
+        let e_rest = e_arrows[1..].join(" -> ");
+        return unify_type_strings(&c_rest, &e_rest, bindings, depth + 1);
+    }
+    // Tuples `(A, B)`
+    if let (Some(ci), Some(ei)) = (
+        c.strip_prefix('(').and_then(|s| s.strip_suffix(')')),
+        e.strip_prefix('(').and_then(|s| s.strip_suffix(')')),
+    ) {
+        let cs = split_top_level_commas(ci);
+        let es = split_top_level_commas(ei);
+        if cs.len() == es.len() && cs.len() > 1 {
+            return cs
+                .iter()
+                .zip(es.iter())
+                .all(|(a, b)| unify_type_strings(a, b, bindings, depth + 1));
+        }
+    }
+    // Nominal applications: `Maybe a` vs `Maybe U32`, `Result [a, e]` vs `Result [U32, Text]`
+    let c_app = split_type_application(&c);
+    let e_app = split_type_application(&e);
+    if c_app.len() == e_app.len() && c_app.len() >= 2 && c_app[0] == e_app[0] {
+        return c_app[1..].iter().zip(e_app[1..].iter()).all(|(a, b)| {
+            if let (Some(ai), Some(bi)) = (
+                a.strip_prefix('[').and_then(|s| s.strip_suffix(']')),
+                b.strip_prefix('[').and_then(|s| s.strip_suffix(']')),
+            ) {
+                let aa = split_top_level_commas(ai);
+                let bb = split_top_level_commas(bi);
+                aa.len() == bb.len()
+                    && aa
+                        .iter()
+                        .zip(bb.iter())
+                        .all(|(x, y)| unify_type_strings(x, y, bindings, depth + 1))
+            } else {
+                unify_type_strings(a, b, bindings, depth + 1)
+            }
+        });
+    }
+    false
+}
+
+fn substitute_type_vars(ty: &str, bindings: &BTreeMap<String, String>) -> String {
+    if bindings.is_empty() {
+        return ty.to_string();
+    }
+    let clean = strip_type_wrappers(ty);
+    if let Some(bound) = bindings.get(&clean) {
+        return bound.clone();
+    }
+    clean
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum HoleFitTier {
+    DirectExact = 0,
+    DirectCompatible = 1,
+    CallableScopeArgs = 2,
+    CallableReturn = 3,
+    Unknown = 4,
+    Incompatible = 5,
+}
+
+fn classify_hole_candidate(
+    it: &NativeCompletionItem,
+    expected_type: Option<&str>,
+    scope_types: &BTreeMap<String, String>,
+) -> HoleFitTier {
+    match it.match_rank.as_str() {
+        "exact" => return HoleFitTier::DirectExact,
+        "compatible" => return HoleFitTier::DirectCompatible,
+        _ => {}
+    }
+
+    let Some(expected) = expected_type else {
+        return if it.match_rank == "unknown" {
+            HoleFitTier::Unknown
+        } else {
+            HoleFitTier::Incompatible
+        };
+    };
+    let Some(detail) = it.detail.as_deref() else {
+        return if it.match_rank == "unknown" {
+            HoleFitTier::Unknown
+        } else {
+            HoleFitTier::Incompatible
+        };
+    };
+
+    let parts = split_curried_arrows(detail);
+    if parts.len() < 2 {
+        return if it.match_rank == "unknown" {
+            HoleFitTier::Unknown
+        } else {
+            HoleFitTier::Incompatible
+        };
+    }
+
+    let exp_parts = split_curried_arrows(expected);
+    // Case A: Expected itself is a function type (e.g. `input |> _` -> `Text -> ?t0`).
+    if exp_parts.len() >= 2 {
+        let mut bindings = BTreeMap::new();
+        if unify_type_strings(detail, expected, &mut bindings, 0) {
+            return HoleFitTier::DirectCompatible;
+        }
+        // Curried function whose first parameter fits `exp_parts[0]` when `exp_parts[1]` is open.
+        if is_type_var_name(&exp_parts[1]) {
+            let mut b2 = BTreeMap::new();
+            if unify_type_strings(&parts[0], &exp_parts[0], &mut b2, 0) {
+                return HoleFitTier::DirectCompatible;
+            }
+        }
+    }
+
+    // Case B: Expected is a value (or function) type returned after applying 1..k arguments.
+    let ret = parts.last().unwrap();
+    if ret == "Never" {
+        return HoleFitTier::Incompatible;
+    }
+    let mut bindings = BTreeMap::new();
+    if unify_type_strings(ret, expected, &mut bindings, 0) {
+        // Avoid noisy unconstrained polymorphic returns (`Text -> a`) unless the
+        // return type variable also appears in at least one parameter (`a -> a -> a`).
+        if is_type_var_name(ret) {
+            let appears_in_param = parts[..parts.len() - 1]
+                .iter()
+                .any(|p| p == ret || p.contains(&format!(" {ret}")) || p.contains(&format!("[{ret}")));
+            if !appears_in_param {
+                return if it.match_rank == "unknown" {
+                    HoleFitTier::Unknown
+                } else {
+                    HoleFitTier::Incompatible
+                };
+            }
+        }
+        let has_matching_local = parts[..parts.len() - 1].iter().any(|param| {
+            let inst_param = substitute_type_vars(param, &bindings);
+            scope_types.values().any(|local_ty| {
+                let mut lb = BTreeMap::new();
+                unify_type_strings(&inst_param, local_ty, &mut lb, 0)
+            })
+        });
+        return if has_matching_local {
+            HoleFitTier::CallableScopeArgs
+        } else {
+            HoleFitTier::CallableReturn
+        };
+    }
+
+    if it.match_rank == "unknown" {
+        HoleFitTier::Unknown
+    } else {
+        HoleFitTier::Incompatible
     }
 }
 
@@ -2470,36 +3007,77 @@ fn build_hover_json(
         }
     }
 
-    // 2. Hovering on directives (`#kernel`, `#for`), intrinsics (`@hole`, `@panic`, `@storage.push`), or operators/sigils (`:=`, `#[`, `|>`, `$`)
-    if let Some(special) = special_token_at_byte(&doc.text, off) {
-        if special == "@hole" {
-            let mut md = if let Some((sig, desc, sec)) = lookup_spec_doc("@hole") {
-                format_spec_hover(sig, desc, sec)
-            } else {
-                "```squid\n@hole\n```".to_string()
-            };
-            if let Some(reply) =
-                query_native_completion(tc, doc, open_docs, off, None, extra_opts, serve)
-            {
-                if let Some(exp) = &reply.expected_type {
-                    md.push_str(&format!("\n\n**Expected type:** `{exp}`"));
-                }
-                let fitting: Vec<String> = reply
-                    .items
-                    .iter()
-                    .filter(|it| matches!(it.match_rank.as_str(), "exact" | "compatible"))
-                    .take(6)
-                    .map(|it| match &it.detail {
-                        Some(d) => format!("`{}`: `{d}`", it.label),
-                        None => format!("`{}`", it.label),
-                    })
-                    .collect();
-                if !fitting.is_empty() {
-                    md.push_str(&format!("\n\n**Matching candidates:** {}", fitting.join(", ")));
-                }
-            }
-            return hover_markdown_response(&md);
+    // 2. Hovering on typed expression holes (`@hole` or `_`), directives (`#kernel`, `#for`), intrinsics (`@panic`, `@storage.push`), or operators/sigils (`:=`, `#[`, `|>`, `$`)
+    if let Some((reply, _, _, is_underscore)) =
+        query_hole_completion(tc, doc, open_docs, off, extra_opts, serve)
+    {
+        let mut md = if is_underscore {
+            "```squid\n_\n```\n\nTyped hole — accepts any value or function fitting the expected type."
+                .to_string()
+        } else if let Some((sig, desc, sec)) = lookup_spec_doc("@hole") {
+            format_spec_hover(sig, desc, sec)
+        } else {
+            "```squid\n@hole\n```".to_string()
+        };
+        if let Some(exp) = &reply.expected_type {
+            md.push_str(&format!("\n\n**Expected type:** `{exp}`"));
         }
+        let direct: Vec<String> = reply
+            .items
+            .iter()
+            .filter(|it| {
+                matches!(
+                    classify_hole_candidate(it, reply.expected_type.as_deref(), &reply.scope_types),
+                    HoleFitTier::DirectExact | HoleFitTier::DirectCompatible
+                )
+            })
+            .take(6)
+            .map(|it| match &it.detail {
+                Some(d) => format!("`{}`: `{d}`", it.label),
+                None => format!("`{}`", it.label),
+            })
+            .collect();
+        if !direct.is_empty() {
+            md.push_str(&format!("\n\n**Matching candidates:** {}", direct.join(", ")));
+        }
+        let mut callables: Vec<(HoleFitTier, &NativeCompletionItem)> = reply
+            .items
+            .iter()
+            .filter_map(|it| {
+                let tier = classify_hole_candidate(
+                    it,
+                    reply.expected_type.as_deref(),
+                    &reply.scope_types,
+                );
+                if matches!(
+                    tier,
+                    HoleFitTier::CallableScopeArgs | HoleFitTier::CallableReturn
+                ) {
+                    Some((tier, it))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        callables.sort_by_key(|(tier, _)| *tier);
+        let callable_strs: Vec<String> = callables
+            .into_iter()
+            .take(6)
+            .map(|(_, it)| match &it.detail {
+                Some(d) => format!("`{}`: `{d}`", it.label),
+                None => format!("`{}`", it.label),
+            })
+            .collect();
+        if !callable_strs.is_empty() {
+            md.push_str(&format!(
+                "\n\n**Functions returning expected type:** {}",
+                callable_strs.join(", ")
+            ));
+        }
+        return hover_markdown_response(&md);
+    }
+
+    if let Some(special) = special_token_at_byte(&doc.text, off) {
         if let Some((sig, desc, sec)) = lookup_intrinsic_doc(&special) {
             return hover_markdown_response(&format_spec_hover(sig, desc, sec));
         }
@@ -3385,7 +3963,9 @@ fn build_completion_json(
         None
     };
 
-    if let Some(at_start) = at_intrinsic_start {
+    if let Some(at_start) = at_intrinsic_start
+        && &doc.text[at_start..off] != "@hole"
+    {
         let typed = &doc.text[at_start..off];
         let replace_range = format_utf16_range(&doc.text, at_start, off);
         let mut items = Vec::new();
@@ -3416,6 +3996,66 @@ fn build_completion_json(
     let mut native_succeeded = false;
 
     // 3. Native type-aware completions via persistent `squidc serve-project`
+    //    (including typed expression holes `_` and `@hole` with callable-return ranking)
+    let hole_query = if qualifier.is_none() && !is_ctor_trigger && !type_pos {
+        query_hole_completion(tc, doc, open_docs, off, extra_opts, serve)
+    } else {
+        None
+    };
+
+    if let Some((reply, hstart, hend, is_underscore)) = hole_query {
+        let range = format_utf16_range(&doc.text, hstart, hend);
+        let hole_filter_prefix = if is_underscore { "_" } else { "@hole" };
+        let expected_ref = reply.expected_type.as_deref();
+        let mut ranked: Vec<(HoleFitTier, usize, &NativeCompletionItem)> = reply
+            .items
+            .iter()
+            .enumerate()
+            .map(|(idx, it)| {
+                (
+                    classify_hole_candidate(it, expected_ref, &reply.scope_types),
+                    idx,
+                    it,
+                )
+            })
+            .collect();
+        ranked.sort_by_key(|(tier, idx, _)| (*tier, *idx));
+
+        for (rank_idx, (tier, _, it)) in ranked.into_iter().enumerate() {
+            let kind_num = native_completion_kind(&it.kind);
+            let tier_digit = tier as u8;
+            let sort_text = format!("0{tier_digit}{rank_idx:03}");
+            let bare = it.insert_text.strip_prefix('$').unwrap_or(&it.insert_text);
+            let filter_text = format!("{hole_filter_prefix}{bare}");
+            let detail_text = match (&it.detail, tier, expected_ref) {
+                (Some(d), HoleFitTier::CallableScopeArgs | HoleFitTier::CallableReturn, Some(exp)) => {
+                    Some(format!("{d}  (returns {exp})"))
+                }
+                (Some(d), HoleFitTier::DirectExact | HoleFitTier::DirectCompatible, Some(exp)) => {
+                    Some(format!("{d}  (fits {exp})"))
+                }
+                (Some(d), _, _) => Some(d.clone()),
+                (None, _, _) => None,
+            };
+            let detail_part = match &detail_text {
+                Some(d) => format!(",\"detail\":{}", json_escape(d)),
+                None => String::new(),
+            };
+            items.push(format!(
+                "{{\"label\":{},\"kind\":{kind_num}{detail_part},\"insertTextFormat\":1,\"textEdit\":{{\"range\":{range},\"newText\":{}}},\"filterText\":{},\"sortText\":{}}}",
+                json_escape(&it.label),
+                json_escape(&it.insert_text),
+                json_escape(&filter_text),
+                json_escape(&sort_text)
+            ));
+        }
+        return format!(
+            "{{\"isIncomplete\":{},\"items\":[{}]}}",
+            reply.truncated,
+            items.join(",")
+        );
+    }
+
     if let Some(reply) =
         query_native_completion(tc, doc, open_docs, off, None, extra_opts, serve)
     {
@@ -4247,12 +4887,18 @@ fn build_fill_case_arms_action(
     } else {
         (Vec::new(), false)
     };
-    if ctors.is_empty() && col_arms.is_empty() {
+    let domain_arms = if ctors.is_empty() && col_arms.is_empty() {
+        lsp_features::domain_case_arms_for_type(&inferred_ty)
+    } else {
+        Vec::new()
+    };
+    if ctors.is_empty() && col_arms.is_empty() && domain_arms.is_empty() {
         return None;
     }
 
     // Inspect existing arms immediately following `case ... of`
     let mut existing_ctors = BTreeSet::new();
+    let mut existing_domain_pats = BTreeSet::new();
     let mut has_empty_col = false;
     let mut has_rest_col = false;
     let mut has_any_bracket_arm = false;
@@ -4289,15 +4935,18 @@ fn build_fill_case_arms_action(
                 existing_ctors.insert(cname);
             }
         }
-        if lt.starts_with('[') && let Some((pat, _)) = split_case_arm_line(lt) {
+        if let Some((pat, _)) = split_case_arm_line(lt) {
             let has_guard = lt.contains(" if ") && !pat.contains(" if ");
             if !has_guard {
                 let p = pat.trim();
-                has_any_bracket_arm = true;
-                if p == "[]" {
-                    has_empty_col = true;
-                } else if p.contains("...") {
-                    has_rest_col = true;
+                existing_domain_pats.insert(p.to_string());
+                if lt.starts_with('[') {
+                    has_any_bracket_arm = true;
+                    if p == "[]" {
+                        has_empty_col = true;
+                    } else if p.contains("...") {
+                        has_rest_col = true;
+                    }
                 }
             }
         }
@@ -4317,22 +4966,29 @@ fn build_fill_case_arms_action(
             })
             .map(|c| format!("${c}"))
             .collect()
-    } else if is_fixed_col {
-        if has_any_bracket_arm {
-            Vec::new()
+    } else if !col_arms.is_empty() {
+        if is_fixed_col {
+            if has_any_bracket_arm {
+                Vec::new()
+            } else {
+                col_arms
+            }
         } else {
             col_arms
+                .into_iter()
+                .filter(|pat| {
+                    if pat == "[]" {
+                        !has_empty_col
+                    } else {
+                        !has_rest_col
+                    }
+                })
+                .collect()
         }
     } else {
-        col_arms
+        domain_arms
             .into_iter()
-            .filter(|pat| {
-                if pat == "[]" {
-                    !has_empty_col
-                } else {
-                    !has_rest_col
-                }
-            })
+            .filter(|pat| !existing_domain_pats.contains(pat))
             .collect()
     };
 
@@ -5801,20 +6457,35 @@ fn build_code_actions_json(
 
     // 3. Handy cursor-driven refactors & fills (available even with zero errors!)
 
-    // 3a. Fill `@hole` with type-matching candidates from `serve-project`
-    if let Some(special) = special_token_at_byte(&doc.text, req_start)
-        && special == "@hole"
-        && let Some(reply) =
-            query_native_completion(tc, doc, open_docs, req_start, None, extra_opts, serve)
+    // 3a. Fill `@hole` or expression hole `_` with type-matching candidates from `serve-project`
+    if let Some((reply, hstart, hend, is_underscore)) =
+        query_hole_completion(tc, doc, open_docs, req_start, extra_opts, serve)
     {
-        let r = format_utf16_range(&doc.text, reply.replace_start, reply.replace_end);
-        for it in reply
+        let r = format_utf16_range(&doc.text, hstart, hend);
+        let hole_label = if is_underscore { "_" } else { "@hole" };
+        let expected_ref = reply.expected_type.as_deref();
+        let mut ranked: Vec<(HoleFitTier, usize, &NativeCompletionItem)> = reply
             .items
             .iter()
-            .filter(|it| matches!(it.match_rank.as_str(), "exact" | "compatible"))
-            .take(5)
-        {
-            let title = format!("Fill `@hole` with `{}`", it.insert_text);
+            .enumerate()
+            .filter_map(|(idx, it)| {
+                let tier = classify_hole_candidate(it, expected_ref, &reply.scope_types);
+                if matches!(
+                    tier,
+                    HoleFitTier::DirectExact
+                        | HoleFitTier::DirectCompatible
+                        | HoleFitTier::CallableScopeArgs
+                        | HoleFitTier::CallableReturn
+                ) {
+                    Some((tier, idx, it))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        ranked.sort_by_key(|(tier, idx, _)| (*tier, *idx));
+        for (_, _, it) in ranked.into_iter().take(6) {
+            let title = format!("Fill `{hole_label}` with `{}`", it.insert_text);
             if seen_titles.insert(title.clone()) {
                 let edit = format!(
                     "{{\"range\":{r},\"newText\":{}}}",
@@ -6000,7 +6671,16 @@ fn build_code_actions_json(
         actions.push(act);
     }
 
-    // 3n. `Organize imports` source action (whenever imports can be cleaned/sorted/merged)
+    // 3n. Smart quickfixes (`index_proof_required`) and `|>` ↔ nested-call refactors
+    lsp_features::append_extra_code_actions(
+        doc,
+        req_start,
+        req_end,
+        &mut seen_titles,
+        &mut actions,
+    );
+
+    // 3o. `Organize imports` source action (whenever imports can be cleaned/sorted/merged)
     if let Some(org_action) = build_organize_imports_action(doc, &imports) {
         actions.push(org_action);
     }
@@ -6020,6 +6700,7 @@ fn build_inlay_hints_json(
     end_line: usize,
     extra_opts: &[String],
     serve: &mut Option<ServeSession>,
+    index: &mut WorkspaceIndex,
 ) -> String {
     let tokens = lex_source(&doc.text);
     let local_decls = parse_declarations(&doc.text, &tokens);
@@ -6031,6 +6712,9 @@ fn build_inlay_hints_json(
 
     // Cache one `serve-project` scope query per enclosing function to keep inlay hints fast.
     let mut decl_scope_cache: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
+    // Lazily query final inferred (and return-refined) signatures of all top-level functions
+    // via a single synthetic probe at EOF so we never corrupt `decl.name` by probing on the header.
+    let mut file_fn_types: Option<BTreeMap<String, String>> = None;
 
     for decl in &local_decls {
         if decl.decl_end < range_start || decl.decl_start > range_end {
@@ -6082,17 +6766,50 @@ fn build_inlay_hints_json(
                         k += 1;
                     }
                     let param_count = arrow_cnt + 1;
-                    if let Some((_, fn_ty)) = infer_type_via_serve(
-                        tc,
-                        doc,
-                        open_docs,
-                        &decl.name,
-                        decl.name_end,
-                        None,
-                        None,
-                        extra_opts,
-                        serve,
-                    ) {
+                    let fn_ty_map = file_fn_types.get_or_insert_with(|| {
+                        let mut synthetic = doc.text.clone();
+                        if !synthetic.ends_with('\n') {
+                            synthetic.push('\n');
+                        }
+                        synthetic.push_str("func __squid_hint_probe (): Unit => ");
+                        let probe_off = synthetic.len();
+                        synthetic.push_str("()\n");
+                        let mut map = BTreeMap::new();
+                        if let Some(reply) = query_native_completion(
+                            tc,
+                            doc,
+                            open_docs,
+                            probe_off,
+                            Some(&synthetic),
+                            extra_opts,
+                            serve,
+                        ) {
+                            for it in reply.items {
+                                if let Some(d) = it.detail {
+                                    map.entry(it.label).or_insert(d);
+                                }
+                            }
+                            for (k, v) in reply.scope_types {
+                                map.entry(k).or_insert(v);
+                            }
+                        }
+                        map
+                    });
+                    let inferred_fn_ty = fn_ty_map.get(&decl.name).cloned().or_else(|| {
+                        infer_type_via_serve(
+                            tc,
+                            doc,
+                            open_docs,
+                            &decl.name,
+                            decl.name_end,
+                            None,
+                            None,
+                            extra_opts,
+                            serve,
+                        )
+                        .map(|(_, t)| t)
+                    });
+                    if let Some(fn_ty) = inferred_fn_ty {
                         let mut cur = fn_ty.as_str();
                         for _ in 0..param_count {
                             let bytes = cur.as_bytes();
@@ -6206,6 +6923,20 @@ fn build_inlay_hints_json(
             }
         }
     }
+
+    lsp_features::append_extra_inlay_hints(
+        tc,
+        doc,
+        open_docs,
+        &local_decls,
+        &tokens,
+        range_start,
+        range_end,
+        extra_opts,
+        serve,
+        index,
+        &mut hints,
+    );
 
     format!("[{}]", hints.join(","))
 }
@@ -6706,8 +7437,9 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
         match method {
             "initialize" => {
                 let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{{\"prepareProvider\":true}},\"inlayHintProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"refactor.extract\",\"source.organizeImports\",\"source.fixAll\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"typeDefinitionProvider\":true,\"implementationProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"renameProvider\":{{\"prepareProvider\":true}},\"inlayHintProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"foldingRangeProvider\":true,\"codeLensProvider\":{{\"resolveProvider\":false}},\"signatureHelpProvider\":{{\"triggerCharacters\":[\" \",\"(\"],\"retriggerCharacters\":[\" \"]}},\"semanticTokensProvider\":{{\"legend\":{},\"full\":true}},\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.rewrite\",\"refactor.extract\",\"source.organizeImports\",\"source.fixAll\"]}},\"completionProvider\":{{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]}},\"diagnosticProvider\":{{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}},\"serverInfo\":{{\"name\":\"squid\",\"version\":{}}}}}}}",
                     format_id(id),
+                    lsp_features::SEMANTIC_TOKENS_LEGEND_JSON,
                     json_escape(crate::VERSION)
                 );
                 if write_lsp_message(writer, &resp).is_err() {
@@ -6990,7 +7722,9 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                         .and_then(|p| p.get("line"))
                         .and_then(|v| v.as_u64())
                         .unwrap_or(10_000) as usize;
-                    build_inlay_hints_json(tc, doc, &docs, sl, el, extra_opts, &mut serve)
+                    build_inlay_hints_json(
+                        tc, doc, &docs, sl, el, extra_opts, &mut serve, &mut index,
+                    )
                 } else {
                     "[]".to_string()
                 };
@@ -7092,6 +7826,157 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"kind\":\"full\",\"items\":[{}]}}}}",
                     format_id(id),
                     items.join(",")
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/signatureHelp" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(pos) = params.and_then(|p| p.get("position"))
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    lsp_features::build_signature_help_json(
+                        tc, doc, &docs, line, col, extra_opts, &mut serve, &mut index,
+                    )
+                } else {
+                    "null".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "workspace/symbol" => {
+                let query = params
+                    .and_then(|p| p.get("query"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let result = lsp_features::build_workspace_symbols_json(
+                    tc, &docs, query, extra_opts, &mut index,
+                );
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/documentHighlight" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(pos) = params.and_then(|p| p.get("position"))
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    lsp_features::build_document_highlights_json(doc, line, col)
+                } else {
+                    "[]".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/typeDefinition" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(pos) = params.and_then(|p| p.get("position"))
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    lsp_features::build_type_definition_json(
+                        tc, doc, &docs, line, col, extra_opts, &mut serve, &mut index,
+                    )
+                } else {
+                    "null".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/implementation" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(pos) = params.and_then(|p| p.get("position"))
+                    && let Some(doc) = docs.get(uri)
+                {
+                    let line = pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let col = pos.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    lsp_features::build_implementation_json(
+                        tc, doc, &docs, line, col, extra_opts, &mut index,
+                    )
+                } else {
+                    "[]".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/foldingRange" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(doc) = docs.get(uri)
+                {
+                    lsp_features::build_folding_ranges_json(doc)
+                } else {
+                    "[]".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/codeLens" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(doc) = docs.get(uri)
+                {
+                    lsp_features::build_code_lens_json(tc, doc, &docs, extra_opts, &mut index)
+                } else {
+                    "[]".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
+                );
+                let _ = write_lsp_message(writer, &resp);
+            }
+            "textDocument/semanticTokens/full" => {
+                let result = if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && let Some(doc) = docs.get(uri)
+                {
+                    lsp_features::build_semantic_tokens_full_json(doc)
+                } else {
+                    "{\"data\":[]}".to_string()
+                };
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
+                    format_id(id)
                 );
                 let _ = write_lsp_message(writer, &resp);
             }
@@ -7774,7 +8659,10 @@ func fill_fixed (v: #[3; U32]): U32 =>
         if tc.squidc.is_none() {
             return;
         }
-        let tmp_path = std::env::temp_dir().join("squid_lsp_missing_fn_import_test.sq");
+        let tmp_dir = std::env::temp_dir().join("squid_lsp_missing_fn_import_test_dir");
+        let _ = fs::remove_dir_all(&tmp_dir);
+        let _ = fs::create_dir_all(&tmp_dir);
+        let tmp_path = tmp_dir.join("main.sq");
         let uri = path_to_uri(&tmp_path);
         let open = BTreeMap::new();
         let mut index = WorkspaceIndex::new();
@@ -7869,6 +8757,7 @@ func fill_fixed (v: #[3; U32]): U32 =>
             acts5.contains("Replace `sort_u64` with `sort` from \\\"std/sort\\\""),
             "expected closest-export replacement inside import, got: {acts5}"
         );
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
@@ -8193,5 +9082,740 @@ func other (x: U32): U32 => x
         assert!(build_rename_json(&tc, &doc, &open, 2, 14, "func", &[], &mut index).is_err());
 
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_underscore_hole_completion_hover_and_code_actions() {
+        // 1. Unit checks for expression-hole vs pattern-wildcard detection.
+        assert!(expression_hole_span_at("let _ = 1", 4).is_none());
+        assert!(expression_hole_span_at("let (a, _) = pair", 8).is_none());
+        assert!(expression_hole_span_at("  _ => 0", 2).is_none());
+        assert!(expression_hole_span_at("for _ in xs:", 4).is_none());
+        assert!(expression_hole_span_at("func _ => 0", 5).is_none());
+        assert_eq!(expression_hole_span_at("let x: U32 = _", 14), Some((13, 14, true)));
+        assert_eq!(expression_hole_span_at("let y = input |> _", 18), Some((17, 18, true)));
+        assert_eq!(expression_hole_span_at("let z = @hole", 13), Some((8, 13, false)));
+
+        let Ok(tc) = crate::resolve_toolchain() else {
+            return;
+        };
+        if tc.squidc.is_none() {
+            return;
+        }
+
+        // 2. End-to-end completion, hover, and code actions on value hole `_` and pipe hole `_`.
+        let src = "\
+func score_text (s: Text): U32 => s.length
+func check_text (s: Text): Bool => s.length == 0
+func from_u64 (n: U64): U32 => U64.to_u32 n
+
+func demo (input: Text) -> (seed: U32): U32 =>
+  let n: U32 = _
+  let piped = input |> _
+  return n
+";
+        let tmp_path = std::env::temp_dir().join("squid_lsp_underscore_hole_test.sq");
+        fs::write(&tmp_path, src).expect("write tmp");
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let open = BTreeMap::new();
+        let mut serve: Option<ServeSession> = None;
+        let mut index = WorkspaceIndex::new();
+
+        // Value hole `let n: U32 = _` at line 5, char 16 (right after `_`)
+        let comp_val = build_completion_json(&tc, &doc, &open, 5, 16, &[], &mut serve, &mut index);
+        let parsed = parse_json(&comp_val).expect("valid completion json");
+        let items = parsed
+            .get("items")
+            .and_then(|v| v.as_array())
+            .expect("items array");
+        let find_item = |name: &str| {
+            items
+                .iter()
+                .find(|it| it.get("label").and_then(|v| v.as_str()) == Some(name))
+        };
+        let seed_item = find_item("seed").expect("expected direct U32 local `seed`");
+        let score_item =
+            find_item("score_text").expect("expected U32-returning function `score_text`");
+        let from_u64_item =
+            find_item("from_u64").expect("expected U32-returning function `from_u64`");
+        let check_item =
+            find_item("check_text").expect("expected Bool-returning function `check_text`");
+
+        fn sort_of(it: &JsonValue) -> &str {
+            it.get("sortText").and_then(|v| v.as_str()).unwrap_or("")
+        }
+        assert!(
+            sort_of(seed_item) < sort_of(score_item),
+            "direct U32 value `seed` ({}) should outrank callable `score_text` ({})",
+            sort_of(seed_item),
+            sort_of(score_item)
+        );
+        assert!(
+            sort_of(score_item) < sort_of(from_u64_item),
+            "callable matching in-scope `Text` (`score_text`: {}) should outrank `from_u64` ({})",
+            sort_of(score_item),
+            sort_of(from_u64_item)
+        );
+        assert!(
+            sort_of(from_u64_item) < sort_of(check_item),
+            "U32-returning `from_u64` ({}) should outrank Bool-returning `check_text` ({})",
+            sort_of(from_u64_item),
+            sort_of(check_item)
+        );
+        assert_eq!(
+            score_item.get("filterText").and_then(|v| v.as_str()),
+            Some("_score_text")
+        );
+        assert!(
+            score_item
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .contains("returns U32"),
+            "expected `(returns U32)` in detail, got: {:?}",
+            score_item.get("detail")
+        );
+
+        // Pipe hole `let piped = input |> _` at line 6, char 24 (right after `_`)
+        let comp_pipe = build_completion_json(&tc, &doc, &open, 6, 24, &[], &mut serve, &mut index);
+        let parsed_pipe = parse_json(&comp_pipe).expect("valid pipe completion json");
+        let pipe_items = parsed_pipe
+            .get("items")
+            .and_then(|v| v.as_array())
+            .expect("pipe items array");
+        let find_pipe = |name: &str| {
+            pipe_items
+                .iter()
+                .find(|it| it.get("label").and_then(|v| v.as_str()) == Some(name))
+        };
+        let pipe_score = find_pipe("score_text").expect("expected `score_text` in pipe completion");
+        let pipe_u64 = find_pipe("from_u64").expect("expected `from_u64` in pipe completion");
+        assert!(
+            sort_of(pipe_score) < sort_of(pipe_u64),
+            "`score_text: Text -> U32` ({}) should outrank `from_u64: U64 -> U32` ({}) in `input |> _`",
+            sort_of(pipe_score),
+            sort_of(pipe_u64)
+        );
+
+        // Hover on `_` in `let n: U32 = _`
+        let hover = build_hover_json(&tc, &doc, &open, 5, 15, &[], &mut serve, &mut index);
+        assert!(
+            hover.contains("Expected type:") && hover.contains("U32") && hover.contains("score_text"),
+            "expected hole hover with expected type & fitting functions, got: {hover}"
+        );
+
+        // Code action on `_` in `let n: U32 = _`
+        let actions = build_code_actions_json(
+            &tc,
+            &doc,
+            &open,
+            5,
+            15,
+            5,
+            16,
+            &[],
+            &mut serve,
+            &mut index,
+        );
+        assert!(
+            actions.contains("Fill `_` with `seed`") && actions.contains("Fill `_` with `score_text`"),
+            "expected quickfixes filling `_`, got: {actions}"
+        );
+
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_signature_help_curried_nested_pipe_and_intrinsic() {
+        let src = "\
+func add3 (a: U32) -> (b: U32) -> (c: U32): U32 => a + b + c
+
+func demo (x: U32): U32 =>
+  let r1 = add3 1 2 
+  let r2 = add3 (add3 1 2 ) 3
+  let r3 = x |> add3 2 
+  let r4 = @array.fill 
+  return r1
+";
+        let path = PathBuf::from("/tmp/squid_lsp_sig_help_test.sq");
+        let doc = OpenDoc {
+            uri: path_to_uri(&path),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let open = BTreeMap::new();
+        let tc = test_toolchain();
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // `let r1 = add3 1 2 ` -> activeParameter == 2 (third param `c`)
+        let s1 = lsp_features::build_signature_help_json(
+            &tc, &doc, &open, 3, 20, &[], &mut serve, &mut index,
+        );
+        let j1 = parse_json(&s1).expect("valid sig help json");
+        assert_eq!(
+            j1.get("activeParameter").and_then(|v| v.as_u64()),
+            Some(2),
+            "expected activeParameter=2 for `add3 1 2 `, got: {s1}"
+        );
+        let params1 = j1
+            .get("signatures")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|s| s.get("parameters"))
+            .and_then(|v| v.as_array())
+            .expect("parameters array");
+        assert_eq!(params1.len(), 3, "expected 3 parameters in add3, got: {s1}");
+
+        // `let r2 = add3 (add3 1 2 ) 3` -> cursor right before `)` inside inner call (col 26)
+        let s2 = lsp_features::build_signature_help_json(
+            &tc, &doc, &open, 4, 26, &[], &mut serve, &mut index,
+        );
+        let j2 = parse_json(&s2).expect("valid nested sig help json");
+        assert_eq!(
+            j2.get("activeParameter").and_then(|v| v.as_u64()),
+            Some(2),
+            "expected activeParameter=2 inside nested `(add3 1 2 )`, got: {s2}"
+        );
+
+        // `let r3 = x |> add3 2 ` -> piped `x` counts as 1 arg + `2` => activeParameter == 2
+        let s3 = lsp_features::build_signature_help_json(
+            &tc, &doc, &open, 5, 23, &[], &mut serve, &mut index,
+        );
+        let j3 = parse_json(&s3).expect("valid pipe sig help json");
+        assert_eq!(
+            j3.get("activeParameter").and_then(|v| v.as_u64()),
+            Some(2),
+            "expected activeParameter=2 for `x |> add3 2 `, got: {s3}"
+        );
+
+        // `let r4 = @array.fill ` -> intrinsic docs
+        let s4 = lsp_features::build_signature_help_json(
+            &tc, &doc, &open, 6, 23, &[], &mut serve, &mut index,
+        );
+        assert!(
+            s4.contains("@array.fill"),
+            "expected intrinsic signature help for @array.fill, got: {s4}"
+        );
+    }
+
+    #[test]
+    fn lsp_workspace_symbols_search() {
+        let src = "\
+type Color = data
+  $Crimson
+  $Cobalt
+
+func blend_colors (a: Color) -> (b: Color): Color => a
+";
+        let path = PathBuf::from("/tmp/squid_lsp_ws_sym_test.sq");
+        let uri = path_to_uri(&path);
+        let mut docs = BTreeMap::new();
+        docs.insert(
+            uri.clone(),
+            OpenDoc {
+                uri,
+                path,
+                text: src.to_string(),
+                version: 1,
+                last_compiler_diags: Vec::new(),
+            },
+        );
+        let tc = test_toolchain();
+        let mut index = WorkspaceIndex::new();
+
+        let res_fn = lsp_features::build_workspace_symbols_json(&tc, &docs, "blend", &[], &mut index);
+        assert!(
+            res_fn.contains("\"name\":\"blend_colors\""),
+            "expected blend_colors in workspace symbols: {res_fn}"
+        );
+
+        let res_ctor =
+            lsp_features::build_workspace_symbols_json(&tc, &docs, "Crimson", &[], &mut index);
+        assert!(
+            res_ctor.contains("$Crimson") && res_ctor.contains("\"containerName\":\"Color\""),
+            "expected $Crimson constructor symbol: {res_ctor}"
+        );
+
+        let res_type =
+            lsp_features::build_workspace_symbols_json(&tc, &docs, "Color", &[], &mut index);
+        assert!(
+            res_type.contains("\"name\":\"Color\""),
+            "expected Color type symbol: {res_type}"
+        );
+    }
+
+    #[test]
+    fn lsp_document_highlights_scope_and_self() {
+        let src = "\
+func first (): U32 =>
+  let count = 0
+  count := self + 1
+  return count
+
+func second (): U32 =>
+  let count = 99
+  return count
+";
+        let path = PathBuf::from("/tmp/squid_lsp_highlight_test.sq");
+        let doc = OpenDoc {
+            uri: path_to_uri(&path),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+
+        // Cursor on `count` at line 1, col 7 -> should highlight `count` (line 1, write),
+        // `count` (line 2, write), `self` (line 2, read), and `count` (line 3, read) — 4 total,
+        // NOT lines 6 or 7 in `second`.
+        let h1 = lsp_features::build_document_highlights_json(&doc, 1, 7);
+        let j1 = parse_json(&h1).expect("valid highlights json");
+        let arr1 = j1.as_array().expect("highlights array");
+        assert_eq!(arr1.len(), 4, "expected 4 highlights in `first`, got: {h1}");
+        for item in arr1 {
+            let line = item
+                .get("range")
+                .and_then(|r| r.get("start"))
+                .and_then(|p| p.get("line"))
+                .and_then(|v| v.as_u64())
+                .unwrap();
+            assert!(line <= 3, "should not highlight `count` in `second`: {h1}");
+        }
+
+        // Cursor on `self` at line 2, col 12 -> should link back to `count` (all 4 occurrences)
+        let h2 = lsp_features::build_document_highlights_json(&doc, 2, 12);
+        let j2 = parse_json(&h2).expect("valid self highlights json");
+        let arr2 = j2.as_array().expect("self highlights array");
+        assert_eq!(
+            arr2.len(),
+            4,
+            "expected `self` to highlight linked `count` occurrences, got: {h2}"
+        );
+    }
+
+    #[test]
+    fn lsp_type_definition_and_implementation() {
+        let src = "\
+type Show a = { show: a -> Text }
+
+type Point = { x: U32, y: U32 }
+
+const Point.Show: Show Point = { show: func p => \"point\" }
+
+func render (pt: Point): Text =>
+  let copy: Point = pt
+  return Point.Show.show copy
+";
+        let path = PathBuf::from("/tmp/squid_lsp_typedef_impl_test.sq");
+        let uri = path_to_uri(&path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let mut open = BTreeMap::new();
+        open.insert(uri, doc.clone());
+        let tc = test_toolchain();
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // Cursor on `copy` at line 7 (`let copy: Point = pt`) -> type definition jumps to `type Point` (line 2)
+        let td = lsp_features::build_type_definition_json(
+            &tc, &doc, &open, 7, 7, &[], &mut serve, &mut index,
+        );
+        let td_j = parse_json(&td).expect("valid typeDefinition json");
+        let td_line = td_j
+            .get("range")
+            .and_then(|r| r.get("start"))
+            .and_then(|p| p.get("line"))
+            .and_then(|v| v.as_u64());
+        assert_eq!(
+            td_line,
+            Some(2),
+            "expected typeDefinition on `copy` to jump to `type Point` (line 2), got: {td}"
+        );
+
+        // Cursor on `Show` at line 0 (`type Show a = ...`) -> implementation finds `Point.Show` (line 4)
+        let im = lsp_features::build_implementation_json(
+            &tc, &doc, &open, 0, 6, &[], &mut index,
+        );
+        let im_j = parse_json(&im).expect("valid implementation json");
+        let im_arr = im_j.as_array().expect("implementation array");
+        assert_eq!(im_arr.len(), 1, "expected 1 implementation of Show, got: {im}");
+        let im_line = im_arr[0]
+            .get("range")
+            .and_then(|r| r.get("start"))
+            .and_then(|p| p.get("line"))
+            .and_then(|v| v.as_u64());
+        assert_eq!(
+            im_line,
+            Some(4),
+            "expected Point.Show implementation at line 4, got: {im}"
+        );
+    }
+
+    #[test]
+    fn lsp_folding_ranges_and_code_lens() {
+        let src = "\
+import * as text from \"std/text\"
+import * as test from \"std/test\"
+
+// Header comment line 1
+// Header comment line 2
+
+type Describable a is trait = { describe: a -> Text }
+
+const U32.Describable: Describable U32 = { describe: func n => \"u32\" }
+
+func work (n: U32): U32 =>
+  let x = n + 1
+  return x
+
+test \"basic work\":
+  use test.eq \"ok\" 2 (work 1)
+";
+        let path = PathBuf::from("/tmp/squid_lsp_fold_lens_test.sq");
+        let uri = path_to_uri(&path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let mut open = BTreeMap::new();
+        open.insert(uri, doc.clone());
+        let tc = test_toolchain();
+        let mut index = WorkspaceIndex::new();
+
+        let folds = lsp_features::build_folding_ranges_json(&doc);
+        assert!(
+            folds.contains("\"kind\":\"imports\""),
+            "expected imports folding range: {folds}"
+        );
+        assert!(
+            folds.contains("\"kind\":\"comment\""),
+            "expected comment block folding range: {folds}"
+        );
+        assert!(
+            folds.contains("\"kind\":\"region\""),
+            "expected block region folding range: {folds}"
+        );
+
+        let lenses = lsp_features::build_code_lens_json(&tc, &doc, &open, &[], &mut index);
+        assert!(
+            lenses.contains("Run test") && lenses.contains("basic work"),
+            "expected Run test code lens: {lenses}"
+        );
+        assert!(
+            lenses.contains("1 implementation"),
+            "expected trait implementation count code lens: {lenses}"
+        );
+    }
+
+    #[test]
+    fn lsp_semantic_tokens_full_delta_encoding() {
+        let src = "\
+// leading comment
+func bump (arr: own Array U32): U32 =>
+  let acc = 0
+  acc := self + 1
+  let m = $Some acc
+  let _ = @panic \"boom\"
+  return acc
+";
+        let path = PathBuf::from("/tmp/squid_lsp_semtok_test.sq");
+        let doc = OpenDoc {
+            uri: path_to_uri(&path),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+
+        let raw = lsp_features::build_semantic_tokens_full_json(&doc);
+        let parsed = parse_json(&raw).expect("valid semanticTokens json");
+        let nums: Vec<usize> = parsed
+            .get("data")
+            .and_then(|v| v.as_array())
+            .expect("data array")
+            .iter()
+            .map(|n| n.as_u64().unwrap() as usize)
+            .collect();
+        assert_eq!(nums.len() % 5, 0, "semantic tokens must be 5-tuples");
+
+        // Decode delta-encoded tokens to (line, col, len, tok_type, tok_mods)
+        let mut decoded = Vec::new();
+        let mut line = 0usize;
+        let mut col = 0usize;
+        for chunk in nums.chunks_exact(5) {
+            line += chunk[0];
+            col = if chunk[0] == 0 { col + chunk[1] } else { chunk[1] };
+            decoded.push((line, col, chunk[2], chunk[3], chunk[4]));
+        }
+
+        // Comment on line 0 (type 11)
+        assert!(
+            decoded.iter().any(|&(l, _, _, t, _)| l == 0 && t == 11),
+            "expected comment semantic token on line 0: {decoded:?}"
+        );
+        // `arr` own param on line 1 (type 3=parameter, mod bit 4=modification)
+        assert!(
+            decoded
+                .iter()
+                .any(|&(l, _, len, t, m)| l == 1 && len == 3 && t == 3 && (m & 4) != 0),
+            "expected own parameter `arr` with modification bit: {decoded:?}"
+        );
+        // `U32` builtin type on line 1 (type 1=type, mod bit 8=defaultLibrary)
+        assert!(
+            decoded
+                .iter()
+                .any(|&(l, _, len, t, m)| l == 1 && len == 3 && t == 1 && (m & 8) != 0),
+            "expected U32 builtin type token: {decoded:?}"
+        );
+        // `acc` rebound variable on line 3 (type 4=variable, mod bit 4=modification)
+        assert!(
+            decoded
+                .iter()
+                .any(|&(l, _, len, t, m)| l == 3 && len == 3 && t == 4 && (m & 4) != 0),
+            "expected rebound var `acc` with modification bit: {decoded:?}"
+        );
+        // `self` on line 3 (type 4=variable, mod bit 4=modification)
+        assert!(
+            decoded
+                .iter()
+                .any(|&(l, _, len, t, m)| l == 3 && len == 4 && t == 4 && (m & 4) != 0),
+            "expected `self` semantic token on line 3: {decoded:?}"
+        );
+        // `$Some` on line 4 (type 6=enumMember)
+        assert!(
+            decoded
+                .iter()
+                .any(|&(l, _, len, t, _)| l == 4 && len == 5 && t == 6),
+            "expected `$Some` enumMember token on line 4: {decoded:?}"
+        );
+        // `@panic` on line 5 (type 15=macro, mod bit 8=defaultLibrary)
+        assert!(
+            decoded
+                .iter()
+                .any(|&(l, _, len, t, m)| l == 5 && len == 6 && t == 15 && (m & 8) != 0),
+            "expected `@panic` macro token on line 5: {decoded:?}"
+        );
+    }
+
+    #[test]
+    fn lsp_smart_quickfixes_index_proof_literal_case_and_pipe_rewrite() {
+        // 1. Literal domain case expansion helper
+        assert_eq!(
+            lsp_features::domain_case_arms_for_type("\"GET\" | \"POST\" | \"PUT\""),
+            vec!["\"GET\"", "\"POST\"", "\"PUT\""]
+        );
+        assert_eq!(
+            lsp_features::domain_case_arms_for_type("0..4"),
+            vec!["0", "1", "2", "3"]
+        );
+        assert_eq!(
+            lsp_features::domain_case_arms_for_type("0 | 1"),
+            vec!["0", "1"]
+        );
+
+        // 2. `index_proof_required` quickfixes + pipe <-> nested-call rewrites
+        let src = "\
+func demo (arr: Array U32) -> (i: U32): U32 =>
+  let v = arr[i]
+  let p = i |> double |> inc
+  let n = inc (double i)
+  return v + p + n
+";
+        let path = PathBuf::from("/tmp/squid_lsp_quickfixes_test.sq");
+        let uri = path_to_uri(&path);
+        let idx_start = src.find("arr[i]").unwrap();
+        let mut doc = OpenDoc {
+            uri: uri.clone(),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: vec![RawDiagnostic {
+                code: "index_proof_required".to_string(),
+                filename: "/tmp/squid_lsp_quickfixes_test.sq".to_string(),
+                start: idx_start,
+                end: idx_start + "arr[i]".len(),
+                message: "cannot prove index `i` is in bounds for `arr`".to_string(),
+            }],
+        };
+        let open = BTreeMap::new();
+        let tc = test_toolchain();
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // Line 1 (`let v = arr[i]`): should propose guard, `.get`, and `.at` quickfixes
+        let idx_acts = build_code_actions_json(
+            &tc, &doc, &open, 1, 10, 1, 16, &[], &mut serve, &mut index,
+        );
+        assert!(
+            idx_acts.contains("arr.get") && idx_acts.contains("arr.at") && idx_acts.contains("if i < arr.length"),
+            "expected index_proof_required quickfixes (guard/.get/.at), got: {idx_acts}"
+        );
+
+        // Line 2 (`let p = i |> double |> inc`): should offer rewrite to nested call
+        doc.last_compiler_diags.clear();
+        let pipe_acts = build_code_actions_json(
+            &tc, &doc, &open, 2, 12, 2, 12, &[], &mut serve, &mut index,
+        );
+        assert!(
+            pipe_acts.contains("Rewrite pipe") && pipe_acts.contains("inc (double i)"),
+            "expected pipe -> nested call rewrite, got: {pipe_acts}"
+        );
+
+        // Line 3 (`let n = inc (double i)`): should offer rewrite to pipeline `|>`
+        let nest_acts = build_code_actions_json(
+            &tc, &doc, &open, 3, 12, 3, 12, &[], &mut serve, &mut index,
+        );
+        assert!(
+            nest_acts.contains("Rewrite as pipe chain")
+                && nest_acts.contains("i |> double |> inc"),
+            "expected nested call -> pipeline rewrite, got: {nest_acts}"
+        );
+    }
+
+    #[test]
+    fn lsp_richer_inlay_hints_and_live_domain_case_fill() {
+        let tc = test_toolchain();
+        let src = "\
+func flip (b: Bool) =>
+  if b then 0 else 1
+
+func consume (xs: own Array U32): U32 => xs.length
+
+func add1 (n: U32): U32 => n + 1
+
+func demo (xs: own Array U32) -> (m: \"GET\" | \"POST\"): U32 =>
+  let a = 1
+    |> add1
+    |> add1
+  let b = consume xs
+  let c = case m of
+    \"GET\" => 1
+  return a + b + c
+";
+        let tmp_path = std::env::temp_dir().join("squid_lsp_rich_hints_test.sq");
+        fs::write(&tmp_path, src).expect("write tmp");
+        let uri = path_to_uri(&tmp_path);
+        let doc = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let open = BTreeMap::new();
+        let mut serve: Option<ServeSession> = None;
+        let mut index = WorkspaceIndex::new();
+
+        // Always test static `own` call-site hint + pipe stage hint + literal domain case fill
+        let hints = build_inlay_hints_json(&tc, &doc, &open, 0, 20, &[], &mut serve, &mut index);
+        assert!(
+            hints.contains("\"label\":\"own\"") && hints.contains("\"paddingRight\":true"),
+            "expected call-site `own` inlay hint for `consume xs`, got: {hints}"
+        );
+        assert!(
+            hints.contains("-> U32"),
+            "expected pipe-stage intermediate type hint `-> U32`, got: {hints}"
+        );
+
+        // Literal domain `case m of` on line 12: missing `"POST"` arm should be filled
+        let case_acts = build_code_actions_json(
+            &tc, &doc, &open, 12, 10, 12, 10, &[], &mut serve, &mut index,
+        );
+        assert!(
+            case_acts.contains("missing `case` arm") && case_acts.contains("\\\"POST\\\" => @hole"),
+            "expected literal domain case arm fill for `\"POST\"`, got: {case_acts}"
+        );
+
+        // When live `squidc-goose` is available, also verify refined return type hints (`: 0..=1` and `: 0 | 2`)!
+        if tc.squidc.is_some() {
+            let clean_src = "\
+func flip (b: Bool) =>
+  if b then 0 else 1
+
+func parity (b: Bool) =>
+  if b then 0 else 2
+
+func main (): U32 => flip true + parity false
+";
+            let clean_path = std::env::temp_dir().join("squid_lsp_refined_ret_hint_test.sq");
+            fs::write(&clean_path, clean_src).expect("write clean tmp");
+            let clean_doc = OpenDoc {
+                uri: path_to_uri(&clean_path),
+                path: clean_path.clone(),
+                text: clean_src.to_string(),
+                version: 1,
+                last_compiler_diags: Vec::new(),
+            };
+            let clean_hints =
+                build_inlay_hints_json(&tc, &clean_doc, &open, 0, 10, &[], &mut serve, &mut index);
+            let _ = fs::remove_file(&clean_path);
+            assert!(
+                clean_hints.contains(": 0..=1") && clean_hints.contains(": 0 | 2"),
+                "expected refined return type inlay hints `: 0..=1` and `: 0 | 2`, got: {clean_hints}"
+            );
+        }
+
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_initialize_advertises_all_new_capabilities() {
+        let init_msg = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+        let shut_msg = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}";
+        let exit_msg = "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}";
+        let input = format!(
+            "Content-Length: {}\r\n\r\n{}Content-Length: {}\r\n\r\n{}Content-Length: {}\r\n\r\n{}",
+            init_msg.len(),
+            init_msg,
+            shut_msg.len(),
+            shut_msg,
+            exit_msg.len(),
+            exit_msg
+        );
+        let mut reader = io::BufReader::new(input.as_bytes());
+        let mut out = Vec::new();
+        let tc = test_toolchain();
+        let code = run_lsp_loop(&tc, &[], &mut reader, &mut out);
+        assert_eq!(code, 0);
+        let resp_str = String::from_utf8(out).expect("utf8 lsp output");
+        for cap in [
+            "\"signatureHelpProvider\"",
+            "\"workspaceSymbolProvider\":true",
+            "\"documentHighlightProvider\":true",
+            "\"typeDefinitionProvider\":true",
+            "\"implementationProvider\":true",
+            "\"foldingRangeProvider\":true",
+            "\"codeLensProvider\"",
+            "\"semanticTokensProvider\"",
+        ] {
+            assert!(
+                resp_str.contains(cap),
+                "expected initialize response to advertise {cap}, got: {resp_str}"
+            );
+        }
     }
 }

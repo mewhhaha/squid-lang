@@ -11,6 +11,7 @@ roots = ["squid.json", ".git"]
 comment-token = "//"
 grammar = "squid"
 language-servers = ["squid"]
-auto-format = false
+auto-format = true
+formatter = { command = "squid", args = ["fmt", "--stdin"] }
 rainbow-brackets = true
 indent = { tab-width = 2, unit = "  " }
