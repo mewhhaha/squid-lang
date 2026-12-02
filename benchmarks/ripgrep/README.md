@@ -1074,6 +1074,60 @@ full run reproduced all six outputs and all 13 standard edge witnesses.
 Four builds also agreed on 133 additional seam fixtures.
 [Packed SIMD results and fixtures](../case-studies/c-simd-packed-results.json)
 
+### Parent directory reuse and sparse anchor sampling
+
+The Linux host now holds one parent directory descriptor per worker
+and opens adjacent filenames relative to it. Squid and matched Rust
+use the same opener. With the maintained x64 guest, filename search
+used **21.6–22.0% less CPU** and **18.8–19.2% less wall time** than
+the previous host. Peak RSS rose **1.5–3.2%**. The three source count
+workloads used **13.8–19.9% less CPU**. Squid's filename search still
+took **4.2–4.9% longer** than the optimized Rust reader. Squid led
+both stock ripgrep configurations on all four source workloads.
+
+On the original filename workload, the profile counted **9,758**
+relative file opens and a median of **708** parent directory opens.
+The sampled CPU estimate for the open calls fell from **25.5–25.8 ms
+to 12.9–13.3 ms**. Deferring the copy at read boundaries and giving
+filename mode a separate guest path moved CPU and wall time in both
+directions. The separate guest path increased Wasm from **9,131 to
+12,688 bytes**.
+
+On sparse logs, the earlier sampler chose a common byte in four
+of 64 windows and fell back to the paired scan in one. A contiguous
+128-byte sample picked a rarer byte in all five. In a separate input
+replay, the number of occurrences of the selected bytes fell from
+**75,200 to 257**. In the first two paired timing runs with independent
+PGO, the new sample saved **1.4–3.8% sparse CPU** against the previous
+packed C guest. The full-suite repeat measured changes in both
+directions, while the consecutive sample still led prefaulted Rust on
+sparse CPU.
+
+With the same profiled guest, retiring pages every **512 KiB**
+roughly halved peak RSS from the 2 MiB policy. In the 13-round repeats,
+it used **0.9–1.7% less sparse CPU** than prefaulted Rust and about
+**5.2 MiB** peak RSS. The 256 KiB arm brought peak RSS to about
+**4.3 MiB**, **9.5–10.4% more** than buffered direct Rust. It used
+**5.4–7.6% more sparse CPU** than prefaulted Rust.
+
+The directory change removes repeated path resolution with one extra
+descriptor per worker. Carrying the directory handle already used for
+enumeration into file visits could also remove the roughly 708 parent
+opens. That needs a walker API that lends the descriptor through the
+visit, including across worker handoffs. The log results suggest a
+larger opportunity in decoupling guest search windows from page
+retirement. Smaller resident ranges saved memory and increased
+boundary calls, retirement calls, and CPU time. An invocation-scoped
+retirement interface would need to respect the scanner's lookahead
+and trap cleanup.
+
+The maintained runner passed all six scored outputs and all 13
+standard edge witnesses. Another **144** checks covered relative
+roots, non-UTF-8 paths, interrupted opens, short reads and split
+literals. The borrowed variants agreed with ripgrep on **133**
+additional fixture files.
+[Paired samples, profiles, sources and verification](directory-open-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)

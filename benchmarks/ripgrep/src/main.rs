@@ -9,7 +9,11 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
+#[cfg(target_os = "linux")]
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -337,17 +341,82 @@ enum Mode {
     SquidDirect,
 }
 
+#[derive(Default)]
+struct FileOpener {
+    #[cfg(target_os = "linux")]
+    directory: Option<(PathBuf, File)>,
+    #[cfg(target_os = "linux")]
+    basename: Vec<u8>,
+}
+
+impl FileOpener {
+    #[cfg(target_os = "linux")]
+    fn open(&mut self, path: &Path) -> io::Result<File> {
+        let (Some(parent), Some(basename)) = (path.parent(), path.file_name()) else {
+            return File::open(path);
+        };
+        if parent.as_os_str().is_empty() {
+            return File::open(path);
+        }
+        // The benchmark walks an immutable tree. Keep the parent descriptor
+        // while this worker visits adjacent entries in that directory.
+        if !self
+            .directory
+            .as_ref()
+            .is_some_and(|(key, _)| key == parent)
+        {
+            self.directory = File::options()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+                .open(parent)
+                .ok()
+                .map(|dir| (parent.to_owned(), dir));
+        }
+        let Some((_, directory)) = &self.directory else {
+            return File::open(path);
+        };
+        self.basename.clear();
+        self.basename.extend_from_slice(basename.as_bytes());
+        self.basename.push(0);
+        loop {
+            // Directory entry names contain no NUL bytes. The buffer remains
+            // live and terminated for the duration of this call.
+            let fd = unsafe {
+                libc::openat(
+                    directory.as_raw_fd(),
+                    self.basename.as_ptr().cast(),
+                    libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE,
+                )
+            };
+            if fd >= 0 {
+                // This successful open transfers ownership of a new descriptor.
+                return Ok(unsafe { File::from_raw_fd(fd) });
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn open(&mut self, path: &Path) -> io::Result<File> {
+        File::open(path)
+    }
+}
+
 struct Search<'a> {
     mode: Mode,
     finder: Finder<'a>,
     needle: &'a [u8],
     first_only: bool,
     buffer: Vec<u8>,
+    files: FileOpener,
 }
 
 impl Search<'_> {
     fn file(&mut self, path: &Path) -> io::Result<u64> {
-        let file = File::open(path)?;
+        let file = self.files.open(path)?;
         if self.first_only {
             match self.mode {
                 Mode::SquidDirect => {
@@ -518,6 +587,7 @@ fn run() -> io::Result<bool> {
         needle,
         first_only,
         buffer: Vec::new(),
+        files: FileOpener::default(),
     };
     let found = AtomicBool::new(false);
     let output = Mutex::new(io::BufWriter::new(io::stdout()));
