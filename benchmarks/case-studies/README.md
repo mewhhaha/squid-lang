@@ -1665,6 +1665,40 @@ the larger pack is an estimate of that phase's cost. The full indexer still
 needs to measure what a writable view would save. [Guest ABI](../../docs/host/guest-abi.md) ·
 [Phase profile](pack-operand-packet-results.json)
 
+### Compact copy plans and single-pass validation
+
+The recorded pack had **67,689** copy ranges and the larger pack had
+**137,878**. A four-byte plan word with an escape for larger ranges
+reduced the combined plan payload for each pack by **45–47%**. The guest
+still had to encode every range and the host still had to apply it.
+
+| Prototype | Paired CPU change versus maintained Squid |
+| --- | ---: |
+| Check copy source and output bounds when the host applies the plan | −0.67% to +0.15% |
+| Move the same checks and shorten most plan words from eight to four bytes | +0.30% to +0.45% |
+| Move the same checks and send only commands after the host parses the delta header | −0.05% to +0.14% |
+
+These are paired medians from 13 rounds per pack on each of two physical
+cores. Paired peak RSS changed by **−0.93% to +0.58%** across the
+prototypes. Maintained Squid used **1.4–1.9% more CPU**, **1.3–1.9% more
+wall time**, and **2.4–4.0% more peak RSS** than matched Rust. Every
+timed index matched Git byte for byte. All three builds passed the 19
+suite boundary witnesses and 13 delta cases, including wide offsets,
+the default 65,536-byte copy length, fragmented plans, and malformed
+offsets with the source-selection bit set.
+[Paired samples, source patches, and verification](pack-compact-plan-results.json)
+
+The decoder keeps its current plan layout. Moving the range checks is a
+local change whose gains varied by core. Directly decoding into the
+native cache would remove both plan encoding and the separate range
+walk. The earlier profile puts the larger pack's two-pass overhead at
+**1.1–1.4 ms** of CPU against about **2 ms** of end-to-end difference.
+That is a phase estimate. The ABI needs a checked, exclusive destination
+binding with a lifetime that ends on return or trap to test the
+single-pass decoder on both packs.
+[Phase profile](pack-operand-packet-results.json) ·
+[ABI reproducers](pack-command-view-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
