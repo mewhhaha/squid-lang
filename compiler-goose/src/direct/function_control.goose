@@ -16412,6 +16412,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
     }
     var copy_range_done = false;
+    var loop_plan = SparkVecPlan {};
     if body_no_resize && info.kind == squid_check_core::LoopKind.range {
         let matmul2_err = tryEmitBlockedMatmulRowLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
         if matmul2_err != squid_direct_types::Error.none { return neverVal(), matmul2_err; }
@@ -16429,15 +16430,15 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if cp_err != squid_direct_types::Error.none { return neverVal(), cp_err; }
         copy_range_done = cp_done;
         if !copy_range_done {
-            let vec_err = tryEmitVectorForLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
+            let vec_err = tryEmitVectorForLoop(loop_plan, g, f, id, info, carry_in_place, index, w(g, end, 0));
             if vec_err != squid_direct_types::Error.none { return neverVal(), vec_err; }
-            let ainit_err = tryEmitAffineInitLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+            let ainit_err = tryEmitAffineInitLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if ainit_err != squid_direct_types::Error.none { return neverVal(), ainit_err; }
             let red_err = tryEmitVectorReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if red_err != squid_direct_types::Error.none { return neverVal(), red_err; }
             let v3r_err = tryEmitVec3MaybeReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if v3r_err != squid_direct_types::Error.none { return neverVal(), v3r_err; }
-            let esc_err = tryEmitVectorEscapeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+            let esc_err = tryEmitVectorEscapeLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if esc_err != squid_direct_types::Error.none { return neverVal(), esc_err; }
             var aff_ip_mask: u32 = 0;
             for ci in 0..4 {
@@ -16454,11 +16455,11 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if fp_err != squid_direct_types::Error.none { return neverVal(), fp_err; }
     }
     if info.kind == squid_check_core::LoopKind.array && tagOf(g, source.ty) == squid_direct_types::Tag.array {
-        let svec_err = tryEmitArrayStreamVectorReduce(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range.base);
+        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range.base);
         if svec_err != squid_direct_types::Error.none { return neverVal(), svec_err; }
     }
     if !copy_range_done && info.kind == squid_check_core::LoopKind.range {
-        let rvec_err = tryEmitRangeStreamOrMaskedReduce(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+        let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if rvec_err != squid_direct_types::Error.none { return neverVal(), rvec_err; }
     }
     var copy_tail_done = false;

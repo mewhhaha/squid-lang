@@ -1,6 +1,6 @@
 // Generated from actual Goose/host/build inputs by build.py.
-// Regenerated before every build; no Zig oracle digest is reused.
+// Regenerated before every build.
 namespace squid_source_identity;
-let digest:u8[32]=[150,13,39,66,128,29,189,37,36,47,187,212,36,139,172,158,17,87,194,228,246,213,181,240,124,24,143,111,162,5,227,174];
+let digest:u8[32]=[130,44,244,197,5,251,159,134,66,43,138,13,127,127,41,215,126,193,1,37,136,196,118,126,234,211,58,45,189,227,235,127];
 let inference_budget:u64=1000000;
 let artifact_replay:bool=false;

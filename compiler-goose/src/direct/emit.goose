@@ -1452,7 +1452,7 @@ recursive fn namedByParameters(g: Generator&, target: BindingRef, arguments: Tys
     return addInstance(g, key, env, lowered, result, site, site_id);
 }
 
-fn solveObligationsPublic(g: Generator&, m: const Module&, goals_span: squid_check_types::List, env: Env&) -> Error { return solveObligations(g, m, goals_span, env); }
+recursive fn solveObligationsPublic(g: Generator&, m: const Module&, goals_span: squid_check_types::List, env: Env&) -> Error { return solveObligations(g, m, goals_span, env); }
 // A lambda instance whose result type its body determines.
 recursive fn inferClosure(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, captures: Tys, site: const Module&, site_id: u32) -> u32, Error {
     if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }

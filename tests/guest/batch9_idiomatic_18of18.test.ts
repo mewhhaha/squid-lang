@@ -482,3 +482,75 @@ io gcd_not_kw (args: #[U32]): U32 =>
   }, { stdRoot });
 });
 
+
+Deno.test("Batch 9: 16-wide Hillis-Steele i32x4 SIMD for iter.scan_state associative scan-reduce", async () => {
+  const source = `
+import * as iter from "std/iter"
+
+io scan_add_sum (vals: #[U32]): U32 =>
+  return iter.from_array vals
+    |> iter.scan_state 0 (func acc -> value => return acc + value)
+    |> iter.sum
+
+io scan_add_init_fold (vals: #[U32]): U32 =>
+  return iter.from_array vals
+    |> iter.scan_state 0x9e37_79b9 (func st -> value => return st + value)
+    |> iter.fold (func acc -> x => return acc + x) 0x1234_5678
+
+io scan_add_xor_fold (vals: #[U32]): U32 =>
+  return iter.from_array vals
+    |> iter.scan_state 77 (func st -> value => return value + st)
+    |> iter.fold (func acc -> x => return acc ^ x) 0x55aa_1133
+
+io scan_xor_sum (vals: #[U32]): U32 =>
+  return iter.from_array vals
+    |> iter.scan_state 0xdead_beef (func st -> value => return st ^ value)
+    |> iter.sum
+
+io scan_xor_xor_own (vals: #[U32]): U32 =>
+  return iter.from_array vals
+    |> iter.scan_state 0x1357_9bdf (func st -> value => return st ^ value)
+    |> iter.fold_own (func (acc: own U32) -> x => return x ^ acc) 0x2468_ace0
+`;
+
+  function refScan(vals: Uint32Array, initSt: number, scanXor: boolean, initAcc: number, redXor: boolean): number {
+    let st = initSt >>> 0;
+    let acc = initAcc >>> 0;
+    for (let i = 0; i < vals.length; i++) {
+      st = (scanXor ? (st ^ vals[i]) : (st + vals[i])) >>> 0;
+      acc = (redXor ? (acc ^ st) : (acc + st)) >>> 0;
+    }
+    return acc >>> 0;
+  }
+
+  await compileAndRun(source, (guest) => {
+    const lengths = [0, 1, 2, 3, 4, 7, 15, 16, 17, 31, 32, 33, 47, 48, 49, 64, 129, 257];
+    for (const n of lengths) {
+      const vals = new Uint32Array(n);
+      for (let i = 0; i < n; i++) {
+        vals[i] = ((Math.imul(i + 1, 0x9e37_79b1) ^ (i * 17)) + (i % 3 === 0 ? 0x8000_0001 : 0)) >>> 0;
+      }
+      assert.equal(guest.call("scan_add_sum", vals), refScan(vals, 0, false, 0, false), `scan_add_sum(n=${n})`);
+      assert.equal(
+        guest.call("scan_add_init_fold", vals),
+        refScan(vals, 0x9e37_79b9, false, 0x1234_5678, false),
+        `scan_add_init_fold(n=${n})`,
+      );
+      assert.equal(
+        guest.call("scan_add_xor_fold", vals),
+        refScan(vals, 77, false, 0x55aa_1133, true),
+        `scan_add_xor_fold(n=${n})`,
+      );
+      assert.equal(
+        guest.call("scan_xor_sum", vals),
+        refScan(vals, 0xdead_beef, true, 0, false),
+        `scan_xor_sum(n=${n})`,
+      );
+      assert.equal(
+        guest.call("scan_xor_xor_own", vals),
+        refScan(vals, 0x1357_9bdf, true, 0x2468_ace0, true),
+        `scan_xor_xor_own(n=${n})`,
+      );
+    }
+  }, { stdRoot });
+});

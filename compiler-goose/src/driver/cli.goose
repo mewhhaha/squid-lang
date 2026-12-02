@@ -165,6 +165,17 @@ fn processSingle(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
  stats.wasm_bytes=wasm.len;let written=squid_io::write_file(output.value,wasm[..]);lowered.deinit();if written!=squid_error::Error.none {formatIoError(error_detail,"write",output.value,written);return false,written;}return true,squid_error::Error.none;
 }
 fn stageName(command:Command)->const u8[:] {if command==Command.parse_project {return "parse-project";}if command==Command.check_project {return "check-project";}if command==Command.doc_project {return "doc-project";}return "build-project";}
+fn checkExportFile(writer:squid_io::Writer,filename:const u8[:],error_detail:u8[>..]&,include_private:bool)->bool,Error {
+ var input=squid_reuse_project::FileInputs{..};var source:u8[>..<]=[];let read=input.read(filename,33554432,source);if read!=squid_error::Error.none {formatIoError(error_detail,"read",filename,read);return false,read;}
+ var names,error=squid_parse_symbols::initPooled();if error!=squid_error::Error.none {return false,error;}
+ var tokens:squid_parse_token::Token[>..<]=[];var comments:squid_parse_token::Token[>..<]=[];var diagnostics:squid_parse_lexer::Diagnostic[>..<]=[];var lexed=squid_parse_lexer::init(tokens,comments,diagnostics);let error=squid_parse_lexer::lex(source[..],lexed);if error!=squid_error::Error.none {names.deinit();return false,error;}
+ if diagnostics.len!=0 {let error=frontendDiagnostic(writer,filename,"lex",source[..],squid_parse_syntax_diagnostics::lexical(tokens[..],diagnostics[0]),diagnostics[..]);names.deinit();return false,error;}
+ var tree,error=squid_parse_ast::initPooled();if error!=squid_error::Error.none {names.deinit();return false,error;}
+ let error=squid_parse_parser::parse(source[..],tokens[..],names,tree);if error!=squid_error::Error.none {tree.deinit();names.deinit();return false,error;}
+ if tree.diagnostics.len!=0 {let publication,error=squid_parse_syntax_diagnostics::parse(tokens[..],tree.diagnostics.items[0]);if error!=squid_error::Error.none {tree.deinit();names.deinit();return false,error;}let error=frontendDiagnostic(writer,filename,"parse",source[..],publication,tree.diagnostics.items);tree.deinit();names.deinit();return false,error;}
+ let accepted,error=checkExportSignatures(writer,filename,tree,names,include_private);
+ tree.deinit();names.deinit();return accepted,error;
+}
 fn run(args:const Argument[:])->bool,Error {
  let stdout=squid_io::Writer{1};let stderr=squid_io::Writer{2};if args.len<=1||args[1]=="--help" {return true,squid_io::write_all(stdout,usage);}
  if args[1]=="check-exports" {
@@ -175,9 +186,8 @@ fn run(args:const Argument[:])->bool,Error {
   var accepted=true;
   for filename in args[start..] {
    if starts(filename,"--") {return false,squid_io::write_all(stderr,usage);}
-   var stats=Stats{..};
    var error_detail:u8[>..]=[];
-   let ok,error=processSingle(stdout,Command.check_exports,filename,squid_support::none<const u8[:]>(),stats,error_detail,include_private);
+   let ok,error=checkExportFile(stdout,filename,error_detail,include_private);
    if error!=squid_error::Error.none {var written=squid_error::Error.none;if error_detail.len!=0 {written=diagnostic(stdout,filename,"check-exports",squid_error::error_name(error),0,0,error_detail[..]);}else {written=diagnostic(stdout,filename,"check-exports",squid_error::error_name(error),0,0,"Compiler operation failed");}return false,written;}
    if !ok {accepted=false;}
   }

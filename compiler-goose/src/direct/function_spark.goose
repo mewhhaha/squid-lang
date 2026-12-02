@@ -3591,6 +3591,7 @@ fn tryEmitVectorSoaSparkChunk(
 // Advances `index` by the number of elements handled in SIMD so the caller's scalar
 // loop seamlessly executes any 0..3 element tail (or the full loop on guard fallback).
 fn tryEmitVectorForLoop(
+    plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
     loop_id: u32,
@@ -3615,7 +3616,7 @@ fn tryEmitVectorForLoop(
     var lead_bind_exprs: u32[8] = [0; 8];
     var lead_bind_tags: squid_direct_types::Tag[8] = [squid_direct_types::Tag.unit; 8];
     var lead_bind_len: i64 = 0;
-    var plan = SparkVecPlan {};
+    plan = SparkVecPlan {};
     var matched = false;
 
     {
@@ -4923,6 +4924,69 @@ fn matchCurriedApply2(m: const Module&, id: u32) -> bool, u32, u32, u32 {
     return false, 0, 0, 0;
 }
 
+fn emitArrayScan16Reduce(
+    g: Generator&,
+    f: Fn&,
+    st_loc: u32,
+    acc_loc: u32,
+    index: u32,
+    end_local: u32,
+    arr_base: u32,
+    scan_is_xor: bool,
+    is_xor: bool,
+) {
+    let simd_n = local32(g, f);
+    lget(g, end_local); i32Const(g, 0xfffffff0); op(g, OP_i32_and); lset(g, simd_n);
+    lget(g, simd_n); i32Const(g, 0); op(g, OP_i32_gt_u);
+    let guard_if = open(g, f, OP_if_);
+    let ptr = local32(g, f); lget(g, arr_base); lset(g, ptr);
+    let rem = local32(g, f); lget(g, simd_n); lset(g, rem);
+    var vlocs: u32[13] = [0; 13];
+    for k in 0..13 { vlocs[k] = local(g, f, VT_v128); }
+    let vacc0 = vlocs[0]; let vacc1 = vlocs[1]; let vcur = vlocs[2]; let vR = vlocs[3]; let vzero = vlocs[4];
+    let svop = if scan_is_xor { SIMD_v128_xor } else { SIMD_i32x4_add };
+    let vop = if is_xor { SIMD_v128_xor } else { SIMD_i32x4_add };
+    let sop = if is_xor { OP_i32_xor } else { OP_i32_add };
+    v128Const4(g, 0); lset(g, vacc0);
+    v128Const4(g, 0); lset(g, vacc1);
+    v128Const4(g, 0); lset(g, vzero);
+    lget(g, st_loc); simdOp(g, SIMD_i32x4_splat); lset(g, vR);
+    let r_exit = open(g, f, OP_block);
+    let r_top = open(g, f, OP_loop);
+    lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, r_exit);
+    for ustep in 0..4 {
+        let slot = 3 - ustep;
+        lget(g, ptr); simdMemOp(g, SIMD_v128_load, 2, (slot as u32) * 16); lset(g, vcur);
+        lget(g, vcur); lget(g, vzero); lget(g, vcur); emitI32x4Shuffle(g, 0, 4, 5, 6); simdOp(g, svop); lset(g, vcur);
+        lget(g, vcur); lget(g, vzero); lget(g, vcur); emitI32x4Shuffle(g, 0, 1, 4, 5); simdOp(g, svop); lset(g, vcur);
+        lget(g, vcur); lset(g, vlocs[5 + slot]);
+        lget(g, vcur); lget(g, vcur); emitI32x4Shuffle(g, 3, 3, 3, 3); lset(g, vlocs[9 + slot]);
+    }
+    lget(g, vlocs[9]); lset(g, vcur);
+    for k in 1..4 {
+        lget(g, vlocs[5 + k]); lget(g, vcur); simdOp(g, svop); lset(g, vlocs[5 + k]);
+        lget(g, vcur); lget(g, vlocs[9 + k]); simdOp(g, svop); lset(g, vcur);
+    }
+    for k in 0..4 {
+        let target_acc = if (k & 1) == 0 { vacc0 } else { vacc1 };
+        lget(g, target_acc); lget(g, vlocs[5 + k]); lget(g, vR); simdOp(g, svop); simdOp(g, vop); lset(g, target_acc);
+    }
+    lget(g, vR); lget(g, vcur); simdOp(g, svop); lset(g, vR);
+    lget(g, ptr); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr);
+    lget(g, rem); i32Const(g, 16); op(g, OP_i32_sub); lset(g, rem);
+    br(g, f, OP_br, r_top);
+    close(g, f); close(g, f);
+    lget(g, vR); simdLaneOp(g, SIMD_i32x4_extract_lane, 0); lset(g, st_loc);
+    lget(g, vacc0); lget(g, vacc1); simdOp(g, vop); lset(g, vcur);
+    lget(g, acc_loc);
+    for lane in 0..4 { lget(g, vcur); simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8); op(g, sop); }
+    lset(g, acc_loc);
+    lget(g, simd_n); lset(g, index);
+    popCheckedArraysAt(f, guard_if);
+    close(g, f);
+    f.checked_elems_len = 0;
+}
+
 // 16-wide `i32x4` SIMD vectorization for `LoopKind.array` (`for value in arr:`)
 // reductions over `#[U32]`, both direct (`acc := self (+|^) expr(value)`) and through
 // inlined `std/iter` `KnownClosure` push streams (`iter.from_array |> [iter.map f]* |> iter.sum`,
@@ -4950,6 +5014,8 @@ fn tryEmitArrayStreamVectorReduceImpl(
     if ada >= 0 && f.direct_arrays[ada].scalar_packed { return squid_direct_types::Error.none; }
 
     var acc_ci: i64 = -1;
+    var is_scan = false;
+    var scan_is_xor = false;
     var is_xor = false;
     var stage_count: i64 = 0;
     var stage_units: u32[5] = [0; 5];
@@ -4970,8 +5036,18 @@ fn tryEmitArrayStreamVectorReduceImpl(
             if carry_in_place[ci] { continue; }
             if acc_ci >= 0 || carry.backedge == 0 { return squid_direct_types::Error.none; }
             let iv = g.s.vals[iteration.start + ci];
-            if iv.len != 1 || tagOf(g, iv.ty) != squid_direct_types::Tag.u32_ { return squid_direct_types::Error.none; }
-            acc_ci = ci;
+            if iv.len == 1 && tagOf(g, iv.ty) == squid_direct_types::Tag.u32_ {
+                acc_ci = ci;
+            } else if iv.len == 2 && tagOf(g, iv.ty) == squid_direct_types::Tag.tuple {
+                let titems = g.types.tupleItems(iv.ty);
+                if titems.len != 2 || tagOf(g, titems[0]) != squid_direct_types::Tag.u32_ || tagOf(g, titems[1]) != squid_direct_types::Tag.u32_ {
+                    return squid_direct_types::Error.none;
+                }
+                acc_ci = ci;
+                is_scan = true;
+            } else {
+                return squid_direct_types::Error.none;
+            }
         }
         if acc_ci < 0 { return squid_direct_types::Error.none; }
         let acc_iter = carries[acc_ci].iteration;
@@ -5005,6 +5081,198 @@ fn tryEmitArrayStreamVectorReduceImpl(
         }
         if step_rhs == 0 { return squid_direct_types::Error.none; }
 
+        if is_scan {
+            // Match `iter.scan_state init f |> iter.sum / iter.fold / iter.fold_own` over `#[U32]`:
+            // `step` is a KnownClosure:
+            //   func pair -> x =>
+            //     let (st, acc) = pair
+            //     use st2 <- f st x
+            //     use acc2 <- red acc st2
+            //     return (st2, acc2)
+            // where `f` and `red` are pure associative `U32` `+` or `^` binary closures.
+            let aok, step_b, a0, a1 = matchCurriedApply2(m, step_rhs);
+            if aok && localRef(m, a0) == acc_iter && localRef(m, a1) == val_b {
+                let sv, sok = bindGet(g, f, step_b);
+                if sok && sv.len == 2 {
+                    let kc_idx = findKnownClosure(f, w(g, sv, 0), w(g, sv, 1));
+                    if kc_idx >= 0 {
+                        let kc = f.known_closures[kc_idx];
+                        if kc.kind == 2 && g.hasUnit(kc.unit) {
+                            let km .= g.units[kc.unit - 1];
+                            if km.node(kc.id).tag == squid_check_core::Tag.closure {
+                                let c0 = km.closure(kc.id);
+                                let p_pair = c0.parameter.binding;
+                                let inner_id = peelStreamExpr(km, c0.body);
+                                if inner_id != 0 && km.node(inner_id).tag == squid_check_core::Tag.closure {
+                                    let c1 = km.closure(inner_id);
+                                    let p_x = c1.parameter.binding;
+                                    let kbody = unwrapStreamBody(km, c1.body);
+                                    let kbn = km.node(kbody);
+                                    if kbn.tag == squid_check_core::Tag.suite || kbn.tag == squid_check_core::Tag.block_ {
+                                        let kch = km.children(kbody);
+                                        if kch.len == 4 {
+                                            let ks0 = km.node(kch[0]);
+                                            let ks1 = km.node(kch[1]);
+                                            let ks2 = km.node(kch[2]);
+                                            let ks3 = km.node(kch[3]);
+                                            if ks0.tag == squid_check_core::Tag.pattern_bind && ks0.c == 0 &&
+                                                localRef(km, ks0.b) == p_pair &&
+                                                ks1.tag == squid_check_core::Tag.bind && ks1.c < 2 &&
+                                                ks2.tag == squid_check_core::Tag.bind && ks2.c < 2 &&
+                                                ks3.tag == squid_check_core::Tag.return_ {
+                                                let pat0 = km.pattern(ks0.a);
+                                                if pat0.tag == squid_check_core::PatternTag.product {
+                                                    let pch = km.patternChildren(ks0.a);
+                                                    let ret_id = peelStreamExpr(km, kch[3]);
+                                                    if pch.len == 2 && ret_id != 0 && km.node(ret_id).tag == squid_check_core::Tag.product {
+                                                        let pp0 = km.pattern(pch[0]);
+                                                        let pp1 = km.pattern(pch[1]);
+                                                        let rch = km.children(ret_id);
+                                                        if pp0.tag == squid_check_core::PatternTag.bind &&
+                                                            pp1.tag == squid_check_core::PatternTag.bind &&
+                                                            rch.len == 2 &&
+                                                            localRef(km, rch[0]) == ks1.a &&
+                                                            localRef(km, rch[1]) == ks2.a {
+                                                            let st_b = pp0.a;
+                                                            let acc_b = pp1.a;
+                                                            let fok, f_cap_b, fa0, fa1 = matchCurriedApply2(km, ks1.b);
+                                                            let rok, red_cap_b, ra0, ra1 = matchCurriedApply2(km, ks2.b);
+                                                            if fok && rok &&
+                                                                localRef(km, fa0) == st_b && localRef(km, fa1) == p_x &&
+                                                                localRef(km, ra0) == acc_b && localRef(km, ra1) == ks1.a {
+                                                                var f_kc: i64 = -1;
+                                                                var red_kc: i64 = -1;
+                                                                for ci in 0..(kc.cap_count as i64) {
+                                                                    if kc.cap_bindings[ci] == f_cap_b && kc.caps[ci].len == 2 {
+                                                                        f_kc = findKnownClosure(f, w(g, kc.caps[ci], 0), w(g, kc.caps[ci], 1));
+                                                                    }
+                                                                    if kc.cap_bindings[ci] == red_cap_b && kc.caps[ci].len == 2 {
+                                                                        red_kc = findKnownClosure(f, w(g, kc.caps[ci], 0), w(g, kc.caps[ci], 1));
+                                                                    }
+                                                                }
+                                                                // Unwrap 1-hop `iter.fold` wrapper if present:
+                                                                //   func acc -> x => use next <- step acc x; return next
+                                                                if red_kc >= 0 {
+                                                                    let rk0 = f.known_closures[red_kc];
+                                                                    if rk0.kind == 2 && rk0.cap_count == 1 && g.hasUnit(rk0.unit) {
+                                                                        let rm0 .= g.units[rk0.unit - 1];
+                                                                        if rm0.node(rk0.id).tag == squid_check_core::Tag.closure {
+                                                                            let rc0 = rm0.closure(rk0.id);
+                                                                            let ri0 = peelStreamExpr(rm0, rc0.body);
+                                                                            if ri0 != 0 && rm0.node(ri0).tag == squid_check_core::Tag.closure {
+                                                                                let rc1 = rm0.closure(ri0);
+                                                                                let rbody = unwrapStreamBody(rm0, rc1.body);
+                                                                                let rbn = rm0.node(rbody);
+                                                                                if rbn.tag == squid_check_core::Tag.suite || rbn.tag == squid_check_core::Tag.block_ {
+                                                                                    let rbch = rm0.children(rbody);
+                                                                                    if rbch.len == 2 {
+                                                                                        let rs0 = rm0.node(rbch[0]);
+                                                                                        let rs1 = rm0.node(rbch[1]);
+                                                                                        if rs0.tag == squid_check_core::Tag.bind && rs0.c < 2 &&
+                                                                                            rs1.tag == squid_check_core::Tag.return_ &&
+                                                                                            localRef(rm0, peelStreamExpr(rm0, rbch[1])) == rs0.a {
+                                                                                            let wok, wcap, wa0, wa1 = matchCurriedApply2(rm0, rs0.b);
+                                                                                            if wok && localRef(rm0, wa0) == rc0.parameter.binding &&
+                                                                                                localRef(rm0, wa1) == rc1.parameter.binding &&
+                                                                                                rk0.cap_bindings[0] == wcap && rk0.caps[0].len == 2 {
+                                                                                                red_kc = findKnownClosure(f, w(g, rk0.caps[0], 0), w(g, rk0.caps[0], 1));
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                if f_kc >= 0 && red_kc >= 0 {
+                                                                    var scan_ok = false;
+                                                                    var red_ok = false;
+                                                                    let fk = f.known_closures[f_kc];
+                                                                    if fk.kind == 2 && fk.cap_count == 0 && g.hasUnit(fk.unit) {
+                                                                        let fm .= g.units[fk.unit - 1];
+                                                                        if fm.node(fk.id).tag == squid_check_core::Tag.closure {
+                                                                            let fc0 = fm.closure(fk.id);
+                                                                            let fi0 = peelStreamExpr(fm, fc0.body);
+                                                                            if fi0 != 0 && fm.node(fi0).tag == squid_check_core::Tag.closure {
+                                                                                let fc1 = fm.closure(fi0);
+                                                                                let fexpr = peelStreamExpr(fm, fc1.body);
+                                                                                if fexpr != 0 {
+                                                                                    let fn_ = fm.node(fexpr);
+                                                                                    var fop = squid_check_core::Op.none;
+                                                                                    if fn_.tag == squid_check_core::Tag.scalar {
+                                                                                        fop = fn_.op;
+                                                                                    } else if fn_.tag == squid_check_core::Tag.associated {
+                                                                                        if fn_.op != squid_check_core::Op.none {
+                                                                                            fop = fn_.op;
+                                                                                        } else {
+                                                                                            let mop, _, mok = resolveSparkScalarOp(g, fm, fn_.op, fn_.c, true, squid_direct_types::u32_);
+                                                                                            if mok { fop = mop; }
+                                                                                        }
+                                                                                    }
+                                                                                    if fop == squid_check_core::Op.add || fop == squid_check_core::Op.bit_xor {
+                                                                                        let fla = localRef(fm, fn_.a);
+                                                                                        let flb = localRef(fm, fn_.b);
+                                                                                        if (fla == fc0.parameter.binding && flb == fc1.parameter.binding) ||
+                                                                                            (fla == fc1.parameter.binding && flb == fc0.parameter.binding) {
+                                                                                            scan_is_xor = fop == squid_check_core::Op.bit_xor;
+                                                                                            scan_ok = true;
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    let rk = f.known_closures[red_kc];
+                                                                    if scan_ok && rk.kind == 2 && rk.cap_count == 0 && g.hasUnit(rk.unit) {
+                                                                        let rm .= g.units[rk.unit - 1];
+                                                                        if rm.node(rk.id).tag == squid_check_core::Tag.closure {
+                                                                            let rc0 = rm.closure(rk.id);
+                                                                            let ri0 = peelStreamExpr(rm, rc0.body);
+                                                                            if ri0 != 0 && rm.node(ri0).tag == squid_check_core::Tag.closure {
+                                                                                let rc1 = rm.closure(ri0);
+                                                                                let rexpr = peelStreamExpr(rm, rc1.body);
+                                                                                if rexpr != 0 {
+                                                                                    let rn_ = rm.node(rexpr);
+                                                                                    var rop = squid_check_core::Op.none;
+                                                                                    if rn_.tag == squid_check_core::Tag.scalar {
+                                                                                        rop = rn_.op;
+                                                                                    } else if rn_.tag == squid_check_core::Tag.associated {
+                                                                                        if rn_.op != squid_check_core::Op.none {
+                                                                                            rop = rn_.op;
+                                                                                        } else {
+                                                                                            let mop, _, mok = resolveSparkScalarOp(g, rm, rn_.op, rn_.c, true, squid_direct_types::u32_);
+                                                                                            if mok { rop = mop; }
+                                                                                        }
+                                                                                    }
+                                                                                    if rop == squid_check_core::Op.add || rop == squid_check_core::Op.bit_xor {
+                                                                                        let rla = localRef(rm, rn_.a);
+                                                                                        let rlb = localRef(rm, rn_.b);
+                                                                                        if (rla == rc0.parameter.binding && rlb == rc1.parameter.binding) ||
+                                                                                            (rla == rc1.parameter.binding && rlb == rc0.parameter.binding) {
+                                                                                            is_xor = rop == squid_check_core::Op.bit_xor;
+                                                                                            red_ok = true;
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    if scan_ok && red_ok { matched = true; }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
         // Case A: direct inline `acc := acc (+|^) expr(val_b)`
         let rn = m.node(step_rhs);
         var case_a_op = squid_check_core::Op.none;
@@ -5144,8 +5412,16 @@ fn tryEmitArrayStreamVectorReduceImpl(
                 }
             }
         }
+        }
     }
     if !matched { return squid_direct_types::Error.none; }
+
+    if is_scan {
+        let st_loc = w(g, g.s.vals[iteration.start + acc_ci], 0);
+        let acc_loc = w(g, g.s.vals[iteration.start + acc_ci], 1);
+        emitArrayScan16Reduce(g, f, st_loc, acc_loc, index, end_local, arr_base, scan_is_xor, is_xor);
+        return squid_direct_types::Error.none;
+    }
 
     // Validate every map/reduce stage with checkVecExpr (pure U32 -> U32, zero streams).
     plan.is_range = false;
@@ -5259,6 +5535,7 @@ fn tryEmitArrayStreamVectorReduceImpl(
 }
 
 fn tryEmitArrayStreamVectorReduce(
+    plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
     loop_id: u32,
@@ -5270,7 +5547,7 @@ fn tryEmitArrayStreamVectorReduce(
     end_local: u32,
     arr_base: u32,
 ) -> Error {
-    var plan = SparkVecPlan {};
+    plan = SparkVecPlan {};
     return tryEmitArrayStreamVectorReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, source, index, end_local, arr_base);
 }
 
@@ -6401,6 +6678,7 @@ fn tryEmitMaskedRangeU32ReduceImpl(
 }
 
 fn tryEmitRangeStreamOrMaskedReduce(
+    plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
     loop_id: u32,
@@ -6410,11 +6688,11 @@ fn tryEmitRangeStreamOrMaskedReduce(
     index: u32,
     end_local: u32,
 ) -> Error {
-    var zplan = SparkVecPlan {};
-    let zerr = tryEmitZippedStreamVectorReduceImpl(zplan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
+    plan = SparkVecPlan {};
+    let zerr = tryEmitZippedStreamVectorReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
     if zerr != squid_direct_types::Error.none { return zerr; }
-    var mplan = SparkVecPlan {};
-    return tryEmitMaskedRangeU32ReduceImpl(mplan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
+    plan = SparkVecPlan {};
+    return tryEmitMaskedRangeU32ReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
 }
 
 // 7A: 4-wide branchless `v128` SIMD reduction for 16-byte `Maybe Vec3` read-only pool scans:
@@ -6824,6 +7102,7 @@ recursive fn exprHasBitsOp(m: const Module&, id: u32, budget: i64&) -> bool {
     }
 }
 fn tryEmitVectorEscapeLoop(
+    plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
     loop_id: u32,
@@ -6859,7 +7138,7 @@ fn tryEmitVectorEscapeLoop(
     var post_exit_expr: u32[8] = [0; 8];
     var post_exit_len: i64 = 0;
 
-    var plan = SparkVecPlan {};
+    plan = SparkVecPlan {};
     var matched = false;
 
     {
@@ -7519,6 +7798,7 @@ fn tryEmitVectorEscapeLoop(
 // in `i32x4`, evaluates the pure vectorizable store expressions, writes `v128.store`,
 // extracts exact final state `s` on exit, and leaves `< 4` tail to the scalar loop.
 fn tryEmitAffineInitLoop(
+    plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
     loop_id: u32,
@@ -7538,7 +7818,7 @@ fn tryEmitAffineInitLoop(
     var s_step_b: u32[2] = [0; 2];
     var dst_b: u32[2] = [0; 2];
     var val_id: u32[2] = [0; 2];
-    var plan = SparkVecPlan {};
+    plan = SparkVecPlan {};
     var matched = false;
 
     {
