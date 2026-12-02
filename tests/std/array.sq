@@ -26,6 +26,33 @@ private func array_checks (): Unit ! { test.Test } =>
 
 io test_array (): test.Report => test.run array_checks
 
+private func binary_search_checks (): Unit ! { test.Test } =>
+  let empty: #[U32] = #[]
+  use test.is_nothing "empty search" (array.binary_search_u32 0 empty)
+  use test.eq "singleton hit" ($Some 0) (array.binary_search_u32 7 #[7])
+  use test.is_nothing "singleton miss" (array.binary_search_u32 0 #[7])
+
+  let even = #[2, 4, 6, 8, 10, 12, 14, 16]
+  use test.eq "power of two first" ($Some 0) (array.binary_search_u32 2 even)
+  use test.eq "power of two middle" ($Some 4) (array.binary_search_u32 10 even)
+  use test.eq "power of two last" ($Some 7) (array.binary_search_u32 16 even)
+  use test.is_nothing "power of two below" (array.binary_search_u32 1 even)
+  use test.is_nothing "power of two between" (array.binary_search_u32 7 even)
+  use test.is_nothing "power of two above" (array.binary_search_u32 17 even)
+
+  let odd = #[2, 4, 6, 8, 0xffff_ffff]
+  use test.eq "odd first" ($Some 0) (array.binary_search_u32 2 odd)
+  use test.eq "odd middle" ($Some 2) (array.binary_search_u32 6 odd)
+  use test.eq "odd last with unsigned comparison" ($Some 4) (array.binary_search_u32 0xffff_ffff odd)
+  use test.is_nothing "odd below" (array.binary_search_u32 0 odd)
+  use test.is_nothing "odd between" (array.binary_search_u32 5 odd)
+  use test.is_nothing "odd above" (array.binary_search_u32 20 #[2, 4, 6, 8, 10])
+  use test.eq "duplicates return the last occurrence" ($Some 3) (array.binary_search_u32 4 #[2, 4, 4, 4, 6, 8])
+  use test.eq "all entries match" ($Some 2) (array.binary_search_u32 0 #[0, 0, 0])
+  return ()
+
+io test_binary_search (): test.Report => test.run binary_search_checks
+
 io trap_slice_oob (): Unit =>
   let sliced = array.slice 1 2 #[42]
   if sliced.length == 0:

@@ -90,3 +90,30 @@ private func bytes_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_bytes (): test.Report => test.run bytes_checks
+
+private func byte_view_checks (): Unit ! { test.Test } =>
+  let buf = b"!A123456789abcdeBC123456789abcdeD!?"
+  let short = &buf[1..4]
+  use test.eq "short subview starts at zero" ($Some 0) (bytes.index_of_byte_view 'A' 0 3 short)
+  use test.eq "short subview last byte" ($Some 2) (bytes.index_of_byte_view '2' 0 3 short)
+  use test.is_nothing "short subview omits adjacent bytes" (bytes.index_of_byte_view '!' 0 3 short)
+  use test.is_nothing "empty subview" (bytes.index_of_byte_view 'A' 0 0 (&buf[1..1]))
+
+  let block = &buf[1..17]
+  use test.eq "vector lane zero" ($Some 0) (bytes.index_of_byte_view 'A' 0 16 block)
+  use test.eq "vector lane fifteen" ($Some 15) (bytes.index_of_byte_view 'B' 0 16 block)
+  use test.is_nothing "exact vector omits next byte" (bytes.index_of_byte_view 'C' 0 16 block)
+
+  let view = &buf[1..34]
+  use test.eq "start of the second vector" ($Some 16) (bytes.index_of_byte_view 'C' 0 32 view)
+  use test.eq "last byte of the second vector" ($Some 31) (bytes.index_of_byte_view 'D' 0 32 view)
+  use test.eq "last byte of the subview" ($Some 32) (bytes.index_of_byte_view '!' 0 33 view)
+  use test.eq "first of repeated bytes" ($Some 1) (bytes.index_of_byte_view '1' 0 33 view)
+  use test.eq "offset search skips an earlier match" ($Some 17) (bytes.index_of_byte_view '1' 2 33 view)
+  use test.is_nothing "range end is exclusive" (bytes.index_of_byte_view '!' 0 32 view)
+  use test.is_nothing "no match across vectors and tail" (bytes.index_of_byte_view '?' 0 33 view)
+  use test.is_nothing "end outside the subview" (bytes.index_of_byte_view 'A' 0 34 view)
+  use test.is_nothing "reversed range" (bytes.index_of_byte_view 'A' 0xffff_ffff 33 view)
+  return ()
+
+io test_index_of_byte_view (): test.Report => test.run byte_view_checks

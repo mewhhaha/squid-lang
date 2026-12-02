@@ -64,27 +64,28 @@ func match_mask16 (needle: U8) -> (start: U32) -> (buf: Bytes): U32 =>
 // Return 32 for an empty mask.
 func first_mask_bit (mask: U32): U32 => @u32.trailing_zeros mask
 
-// SIMD 16-byte scan for `needle` starting at `start`.
-func index_of_byte (needle: U8) -> (start: U32) -> (buf: Bytes): Maybe U32 =>
-  let n = buf.length
-  let i = start
-  if i >= n:
+// Search [start, end) with indices relative to the view. Invalid ranges miss.
+func index_of_byte_view (needle: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8]): Maybe U32 =>
+  if start >= end or end > buf.length:
     return $Nothing
+  let i = start
   let target = simd.u8_splat needle
   for ever:
-    if n - i < 16:
+    if end - i < 16:
       break
     let chunk = simd.load_u8x16 i buf
     let mask = simd.u8_bitmask (simd.u8_eq chunk target)
     if mask != 0:
       return $Some (i + first_mask_bit mask)
     i := self + 16
-  for ever:
-    if i >= n:
-      return $Nothing
-    if buf[i] == needle:
-      return $Some i
-    i := self + 1
+  for pos in i..end:
+    if buf[pos] == needle:
+      return $Some pos
+  return $Nothing
+
+// SIMD 16-byte scan for `needle` starting at `start`.
+func index_of_byte (needle: U8) -> (start: U32) -> (buf: Bytes): Maybe U32 =>
+  return index_of_byte_view needle start buf.length (&buf[0..buf.length])
 
 // Return the first matching position, or the buffer length if none matches.
 func next_delimiter (a: U8) -> (b: U8) -> (c: U8) -> (start: U32) -> (buf: Bytes): U32 =>

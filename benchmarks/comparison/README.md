@@ -62,10 +62,16 @@ deno run --allow-read --allow-write --allow-run --allow-env=SQUID_CLIENT_TEST_AM
 
 ## Recorded Evidence
 
+- [2026-12-02-par-macro-ab/results.json](../evidence/measurements/2026-12-02-par-macro-ab/results.json):
+  Post-Batch-A/B `par_macro_bench` steady-state in-process medians (`9` rounds
+  × `1, 4, 8` threads, 48/48 bit-exact U64 checksums) with hoisted
+  `emitParWorker` checks, `U8` `spark` SIMD fill, and `wtime-aot` `f1dafd8`
+  x64 `host_ro` optimization (Squid fast `2.0–2.4×` faster on `ripgrep_par`;
+  Squid peak beats C++20 on both `thumbnail_par` and `ripgrep_par` at 8T).
 - [2026-12-02-par-macro/results.json](../evidence/measurements/2026-12-02-par-macro/results.json):
-  Head-to-head `par_macro_bench` steady-state in-process medians (`9` rounds ×
-  `1, 4, 8` threads, 48/48 bit-exact U64 checksums) comparing Squid `fast` /
-  `peak`, native Rust `1.99.0 -O3`, and Clang `23.1.5` C++20 `-O3`.
+  Baseline head-to-head `par_macro_bench` steady-state in-process medians (`9`
+  rounds × `1, 4, 8` threads, 48/48 bit-exact U64 checksums) comparing Squid
+  `fast` / `peak`, native Rust `1.99.0 -O3`, and Clang `23.1.5` C++20 `-O3`.
 
 - [2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json](../evidence/measurements/2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json):
   Raw medians (15 timed samples after warmup; 9 samples for compile speed) on

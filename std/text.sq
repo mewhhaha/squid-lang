@@ -96,7 +96,7 @@ func parse_u32 value: Maybe U32 =>
 
 // Append into an owned #[U32] builder; finishing returns the final Text with zero copy.
 type Builder = #[U32]
-func builder () : Builder => #[]
+func builder () : Builder => Array.with_capacity 64
 func push scalar -> (out: own Builder) : Builder =>
   out := @storage.push self scalar
   return out
@@ -115,19 +115,28 @@ func join (separator: Text) -> (pieces: #[Text]) : Text =>
     first := false
   return finish out
 
-func from_u32 (value: U32) : Text =>
+func append_u32 (value: U32) -> (out: own Builder) : Builder =>
   if value < 10:
-    return #[value + 48]
-  let rev: #[U32] = #[]
+    return push (value + 48) out
+  // Ten decimal digits fit in ten nibbles. The leading 1 marks the end
+  // even when one or more digits are zero.
+  let digits: U64 = 1
   let current = value
   for ever:
-    rev := @storage.push self (current % 10 + 48)
-    current := self / 10
+    let quotient = current / 10
+    digits := (self << 4) | U32.to_u64 (current - quotient * 10)
+    current := quotient
     if current == 0:
       break
-  let count = rev.length
-  return @array.generate count (func i => rev.at (count - 1 - i))
-func append_u32 value -> (out: own Builder) : Builder => append (from_u32 value) out
+  for ever:
+    out := @storage.push self (48 + U64.to_u32 (digits & 15))
+    digits := self >> 4
+    if digits == 1:
+      break
+  return out
+
+func from_u32 (value: U32) : Text =>
+  return finish (append_u32 value (Array.with_capacity 10))
 
 // Fixed decimal places (0..6), rounded half away from zero. Return Nothing
 // for NaN, infinities, excessive precision, or a scaled value outside U32.
@@ -148,7 +157,7 @@ func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
   let out = builder ()
   if value < 0.0:
     out := append "-" self
-  out := append (from_u32 (rounded / factor)) self
+  out := append_u32 (rounded / factor) self
   if places > 0:
     out := push 46 self
     let divisor = factor / 10

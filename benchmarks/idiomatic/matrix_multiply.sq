@@ -1,16 +1,18 @@
 import * as array from "std/array"
 import * as iter from "std/iter"
+
+const SIZE: U32 = 24
+
 io run (seed: U32): U32 =>
-  let size = 24
-  let left = array.generate (size * size) (func index => return (seed + index * 17) % 256)
-  let right = array.generate (size * size) (func index => return (seed + index * 31) % 256)
-  let output = array.fill (size * size) 0
-  if left.length < size * size or right.length < size * size or output.length < size * size:
+  let left = spark #[(seed + index * 17) & 255 | index <- 0..(SIZE * SIZE)]
+  let right = spark #[(seed + index * 31) & 255 | index <- 0..(SIZE * SIZE)]
+  let output = array.fill (SIZE * SIZE) 0
+  if left.length < SIZE * SIZE or right.length < SIZE * SIZE or output.length < SIZE * SIZE:
     return panic "matrix size"
-  for row in 0..size:
-    for column in 0..size:
+  for row in 0..SIZE:
+    for column in 0..SIZE:
       let total = 0
-      for inner in 0..size:
-        total := self + left[row * size + inner] * right[inner * size + column]
-      output[row * size + column] := total
+      for inner in 0..SIZE:
+        total := self + left[row * SIZE + inner] * right[inner * SIZE + column]
+      output[row * SIZE + column] := total
   return iter.from_array output |> iter.sum

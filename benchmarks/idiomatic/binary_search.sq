@@ -1,21 +1,10 @@
 import * as array from "std/array"
-func search (needle: U32) -> (values: Array U32) : U32 =>
-  let low = 0
-  let high = values.length
-  for ever:
-    if Bool.not (low < high):
-      break
-    let middle = low + (high - low) / 2
-    if values[middle] < needle:
-      low := middle + 1
-    else:
-      high := middle
-  if low < values.length and values[low] == needle:
-    return low + 1
-  return 0
+
 io run (seed: U32): U32 =>
-  let values = array.generate 4096 (func index => return index * 3)
+  let values = spark #[index * 3 | index <- 0..4096]
   let total = 0
   for index in 0..4096:
-    total := self + search ((seed + index * 7919) % 16384) values
+    let needle = (seed + index * 7919) & 16383
+    if let $Some found = array.binary_search_u32 needle values:
+      total := self + found + 1
   return total

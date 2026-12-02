@@ -14,6 +14,24 @@ func get index -> values => return
   if index < values.length then $Some (values.at index) else $Nothing
 func set index -> value -> values => Array.set values index value
 
+// Find the last occurrence in a nondecreasing array, or Nothing if absent.
+func binary_search_u32 (needle: U32) -> (values: #[U32]): Maybe U32 =>
+  let size = values.length
+  if size == 0:
+    return $Nothing
+  let base = 0
+  // Keep the last value <= needle in the candidate interval if one exists.
+  for ever:
+    if size <= 1:
+      break
+    let half = size >> 1
+    let mid = base + half
+    base := if values.at mid <= needle then mid else self
+    size := self - half
+  if values.at base == needle:
+    return $Some base
+  return $Nothing
+
 func map transform -> values => return
   generate values.length (func index => transform (values.at index))
 

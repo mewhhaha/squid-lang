@@ -6,7 +6,15 @@ private type Item is data = $Item { z: U32, value: F32, active: Bool }
 
 private func number_checks (): Unit ! { test.Test } =>
   use test.eq_text "decimal zero" "0" (text.from_u32 0)
+  use test.eq_text "decimal one" "1" (text.from_u32 1)
+  use test.eq_text "last single digit" "9" (text.from_u32 9)
+  use test.eq_text "first two-digit number" "10" (text.from_u32 10)
+  use test.eq_text "last two-digit number" "99" (text.from_u32 99)
+  use test.eq_text "first three-digit number" "100" (text.from_u32 100)
   use test.eq_text "maximum U32" "4294967295" (text.from_u32 0xffff_ffff)
+  let out = text.builder () |> text.append "雪:" |> text.append_u32 0 |> text.append_u32 1 |> text.append_u32 9
+  out := self |> text.append_u32 10 |> text.append_u32 99 |> text.append_u32 100 |> text.append_u32 0xffff_ffff
+  use test.eq_text "decimal appends preserve the prefix and digit order" "雪:01910991004294967295" (text.finish out)
   use test.eq_text "fraction" "0.5" (text.from_f32 0.5)
   use test.eq_text "two places" "3.25" (text.from_f32 3.25)
   use test.eq_text "negative fraction" "-2.75" (text.from_f32 (-2.75))

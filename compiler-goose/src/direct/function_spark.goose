@@ -187,9 +187,33 @@ fn emitLoadBool4Mask(g: Generator&, ptr_local: u32, idx_local: u32, mem_offset: 
     simdOp(g, SIMD_i32x4_extend_low_i16x8_u);
     simdOp(g, SIMD_i32x4_neg);
 }
+// Loads 4 packed U8 elements [0..255] at ptr [+ idx] + mem_offset and zero-extends to i32x4 lanes.
+fn emitLoadU8x4(g: Generator&, ptr_local: u32, idx_local: u32, mem_offset: u32 = 0) {
+    lget(g, ptr_local);
+    if idx_local != 0xffffffff {
+        lget(g, idx_local);
+        op(g, OP_i32_add);
+    }
+    simdMemOp(g, SIMD_v128_load32_zero, 0, mem_offset);
+    simdOp(g, SIMD_i16x8_extend_low_i8x16_u);
+    simdOp(g, SIMD_i32x4_extend_low_i16x8_u);
+}
 // Expects [dst_addr, v128_mask] on stack; normalizes to [0|1] bytes and stores 4 bytes at dst_addr + mem_offset.
 fn emitStoreBool4Mask(g: Generator&, f: const Fn&, mem_offset: u32 = 0) {
     v128Const4(g, 1);
+    simdOp(g, SIMD_v128_and);
+    let tmp = local(g, f, VT_v128);
+    ltee(g, tmp);
+    lget(g, tmp);
+    simdOp(g, SIMD_i16x8_narrow_i32x4_u);
+    ltee(g, tmp);
+    lget(g, tmp);
+    simdOp(g, SIMD_i8x16_narrow_i16x8_u);
+    simdLaneMemOp(g, SIMD_v128_store32_lane, 0, mem_offset, 0);
+}
+// Expects [dst_addr, v128_i32x4] on stack; masks each lane to U8 [0..255], packs 4 bytes, and stores at dst_addr + mem_offset.
+fn emitStoreU8x4(g: Generator&, f: const Fn&, mem_offset: u32 = 0) {
+    v128Const4(g, 0xff);
     simdOp(g, SIMD_v128_and);
     let tmp = local(g, f, VT_v128);
     ltee(g, tmp);
@@ -380,9 +404,12 @@ fn findAffineStream(plan: const SparkVecPlan&, unit: u32, node_id: u32) -> i64 {
     }
     return -1;
 }
-// Vector tracing uses the existing i32x4/f32x4 lane representations.
+// Vector tracing uses the existing i32x4/f32x4 lane representations (U8 and Bool pack 1 byte/lane).
+fn isByteSparkTag(tag: squid_direct_types::Tag) -> bool {
+    return tag == squid_direct_types::Tag.boolean || tag == squid_direct_types::Tag.u8_;
+}
 fn isSparkLaneTag(tag: squid_direct_types::Tag) -> bool {
-    return tag == squid_direct_types::Tag.u32_ || tag == squid_direct_types::Tag.f32_ || tag == squid_direct_types::Tag.boolean;
+    return tag == squid_direct_types::Tag.u32_ || tag == squid_direct_types::Tag.f32_ || tag == squid_direct_types::Tag.boolean || tag == squid_direct_types::Tag.u8_;
 }
 fn isContiguousScalarContainer(g: const Generator&, ty: Ty) -> squid_direct_types::Tag, bool {
     let n = g.types.node(ty);
@@ -660,11 +687,32 @@ fn supportedSimdMachineOp(op_: squid_check_core::Op, operand_tag: squid_direct_t
             _ => { return false; },
         }
     }
+    if operand_tag == squid_direct_types::Tag.u8_ {
+        match op_ {
+            add, sub, mul, bit_and, bit_or, bit_xor, bit_not,
+            equal, not_equal, less, less_equal, greater, greater_equal,
+            min, max => { return true; },
+            _ => { return false; },
+        }
+    }
     if operand_tag == squid_direct_types::Tag.boolean {
         match op_ {
             not_, equal, not_equal, less, less_equal, greater, greater_equal => { return true; },
             _ => { return false; },
         }
+    }
+    return false;
+}
+fn supportedSimdNumericConvert(src: squid_direct_types::Tag, dst: squid_direct_types::Tag) -> bool {
+    if src == dst && isSparkLaneTag(src) && src != squid_direct_types::Tag.boolean { return true; }
+    if src == squid_direct_types::Tag.u32_ {
+        return dst == squid_direct_types::Tag.u8_ || dst == squid_direct_types::Tag.f32_;
+    }
+    if src == squid_direct_types::Tag.u8_ {
+        return dst == squid_direct_types::Tag.u32_ || dst == squid_direct_types::Tag.f32_;
+    }
+    if src == squid_direct_types::Tag.f32_ {
+        return dst == squid_direct_types::Tag.u32_ || dst == squid_direct_types::Tag.u8_;
     }
     return false;
 }
@@ -734,7 +782,11 @@ recursive fn checkVecCall(
         let a0_ty, ok0 = lowerInEnv(g, m, m.typeOf(arg_ids[0]), env);
         if !ok0 { return false; }
         let a0_tag = tagOf(g, a0_ty);
-        if !supportedSimdMachineOp(prim.op, a0_tag) { return false; }
+        if prim.op == squid_check_core::Op.numeric_convert {
+            if arg_ids.len != 1 || !supportedSimdNumericConvert(a0_tag, tagOf(g, result_ty)) { return false; }
+        } else if !supportedSimdMachineOp(prim.op, a0_tag) {
+            return false;
+        }
         if a0_tag == squid_direct_types::Tag.f32_ && isCanonicalF32Op(prim.op) { plan.uses_f32_canon = true; }
         if !checkVecExpr(g, f, plan, m, env, arg_ids[0], inline_depth, depth + 1, false) { return false; }
         if arg_ids.len == 2 {
@@ -1147,6 +1199,37 @@ fn emitSimdMachineOp(
         }
         return;
     }
+    if operand_tag == squid_direct_types::Tag.u8_ {
+        match op_ {
+            add => { simdOp(g, SIMD_i32x4_add); v128Const4(g, 0xff); simdOp(g, SIMD_v128_and); },
+            sub => { simdOp(g, SIMD_i32x4_sub); v128Const4(g, 0xff); simdOp(g, SIMD_v128_and); },
+            mul => { simdOp(g, SIMD_i32x4_mul); v128Const4(g, 0xff); simdOp(g, SIMD_v128_and); },
+            bit_and => { simdOp(g, SIMD_v128_and); },
+            bit_or => { simdOp(g, SIMD_v128_or); },
+            bit_xor => { simdOp(g, SIMD_v128_xor); },
+            bit_not => { simdOp(g, SIMD_v128_not); v128Const4(g, 0xff); simdOp(g, SIMD_v128_and); },
+            equal => { simdOp(g, SIMD_i32x4_eq); },
+            not_equal => { simdOp(g, SIMD_i32x4_ne); },
+            less => { simdOp(g, SIMD_i32x4_lt_u); },
+            less_equal => { simdOp(g, SIMD_i32x4_le_u); },
+            greater => { simdOp(g, SIMD_i32x4_gt_u); },
+            greater_equal => { simdOp(g, SIMD_i32x4_ge_u); },
+            min, max => {
+                let rb = local(g, f, VT_v128);
+                let la = local(g, f, VT_v128);
+                lset(g, rb);
+                lset(g, la);
+                lget(g, la);
+                lget(g, rb);
+                lget(g, la);
+                lget(g, rb);
+                if op_ == squid_check_core::Op.min { simdOp(g, SIMD_i32x4_lt_u); } else { simdOp(g, SIMD_i32x4_gt_u); }
+                simdOp(g, SIMD_v128_bitselect);
+            },
+            _ => { abort("unsupported U8 SIMD op"); },
+        }
+        return;
+    }
     // Bool masks (0x00000000 or 0xffffffff per lane).
     match op_ {
         not_ => { simdOp(g, SIMD_v128_not); },
@@ -1193,6 +1276,27 @@ recursive fn emitVecCall(
                 let err1 = emitVecExpr(g, f, plan, m, env, arg_ids[1], child_elide);
                 if err1 != squid_direct_types::Error.none { return err1; }
             }
+        }
+        if prim.op == squid_check_core::Op.numeric_convert {
+            let dst_tag = tagOf(g, result_ty);
+            if a0_tag == dst_tag || (a0_tag == squid_direct_types::Tag.u8_ && dst_tag == squid_direct_types::Tag.u32_) {
+                // Already exact in i32x4 lanes.
+            } else if a0_tag == squid_direct_types::Tag.u32_ && dst_tag == squid_direct_types::Tag.u8_ {
+                v128Const4(g, 0xff);
+                simdOp(g, SIMD_v128_and);
+            } else if (a0_tag == squid_direct_types::Tag.u32_ || a0_tag == squid_direct_types::Tag.u8_) && dst_tag == squid_direct_types::Tag.f32_ {
+                simdOp(g, SIMD_f32x4_convert_i32x4_u);
+            } else if a0_tag == squid_direct_types::Tag.f32_ && (dst_tag == squid_direct_types::Tag.u32_ || dst_tag == squid_direct_types::Tag.u8_) {
+                if squid_direct_writer::relaxedSimdEnabled() { simdOp(g, SIMD_i32x4_relaxed_trunc_f32x4_u); }
+                else { simdOp(g, SIMD_i32x4_trunc_sat_f32x4_u); }
+                if dst_tag == squid_direct_types::Tag.u8_ {
+                    v128Const4(g, 255);
+                    simdOp(g, SIMD_i32x4_min_u);
+                }
+            } else {
+                abort("unsupported SIMD numeric_convert");
+            }
+            return squid_direct_types::Error.none;
         }
         emitSimdMachineOp(g, f, prim.op, a0_tag, elide_nan, plan.nan_vlocal);
         return squid_direct_types::Error.none;
@@ -1717,6 +1821,8 @@ recursive fn emitVecExpr(
             if st.elem_tag == squid_direct_types::Tag.boolean {
                 // Widen 4 byte-packed [0|1] Bool elements to full SIMD lane masks [0x00000000|0xffffffff].
                 emitLoadBool4Mask(g, st.ptr_local, plan.index_local, plan.unroll_step * 4);
+            } else if st.elem_tag == squid_direct_types::Tag.u8_ {
+                emitLoadU8x4(g, st.ptr_local, plan.index_local, plan.unroll_step * 4);
             } else {
                 lget(g, st.ptr_local);
                 if plan.byte_off_local != 0xffffffff {
@@ -1741,7 +1847,7 @@ fn containerBaseAndLen(g: Generator&, f: Fn&, val: Val, id: u32) -> u32, u32, Er
         let ptr = local32(g, f);
         lget(g, backing_base);
         lget(g, w(g, val, 2));
-        if elem_tag != squid_direct_types::Tag.boolean {
+        if !isByteSparkTag(elem_tag) {
             i32Const(g, 2);
             op(g, OP_i32_shl);
         }
@@ -1915,7 +2021,7 @@ fn tryEmitVectorSpark(
                 let stream_ptr = local32(g, f);
                 lget(g, arr_base);
                 lget(g, base_idx);
-                if st.elem_tag != squid_direct_types::Tag.boolean {
+                if !isByteSparkTag(st.elem_tag) {
                     i32Const(g, 2);
                     op(g, OP_i32_shl);
                 }
@@ -1991,11 +2097,11 @@ fn tryEmitVectorSpark(
         for si in 0..plan.streams_len {
             orig_ptrs[si] = plan.streams[si].ptr_local;
             var reused: u32 = 0xffffffff;
-            if orig_ptrs[si] == out_base && (plan.streams[si].elem_tag == squid_direct_types::Tag.boolean) == (out_tag == squid_direct_types::Tag.boolean) {
+            if orig_ptrs[si] == out_base && isByteSparkTag(plan.streams[si].elem_tag) == isByteSparkTag(out_tag) {
                 reused = cur_out;
             } else {
                 for sj in 0..si {
-                    if orig_ptrs[sj] == orig_ptrs[si] && (plan.streams[sj].elem_tag == squid_direct_types::Tag.boolean) == (plan.streams[si].elem_tag == squid_direct_types::Tag.boolean) {
+                    if orig_ptrs[sj] == orig_ptrs[si] && isByteSparkTag(plan.streams[sj].elem_tag) == isByteSparkTag(plan.streams[si].elem_tag) {
                         reused = cur_ptrs[sj];
                         break;
                     }
@@ -2012,13 +2118,13 @@ fn tryEmitVectorSpark(
         br(g, f, OP_br_if, u16_exit);
 
         lget(g, out_base);
-        if out_tag == squid_direct_types::Tag.boolean { lget(g, index); } else { lget(g, byte_off); }
+        if isByteSparkTag(out_tag) { lget(g, index); } else { lget(g, byte_off); }
         op(g, OP_i32_add);
         lset(g, cur_out);
 
         if !info.is_range && need_iter_vlocal {
             lget(g, src_base);
-            if iter_tag == squid_direct_types::Tag.boolean { lget(g, index); } else { lget(g, byte_off); }
+            if isByteSparkTag(iter_tag) { lget(g, index); } else { lget(g, byte_off); }
             op(g, OP_i32_add);
             lset(g, cur_src);
         }
@@ -2032,7 +2138,7 @@ fn tryEmitVectorSpark(
             }
             if !is_dup {
                 lget(g, orig_ptrs[si]);
-                if plan.streams[si].elem_tag == squid_direct_types::Tag.boolean { lget(g, index); } else { lget(g, byte_off); }
+                if isByteSparkTag(plan.streams[si].elem_tag) { lget(g, index); } else { lget(g, byte_off); }
                 op(g, OP_i32_add);
                 lset(g, cur_ptrs[si]);
             }
@@ -2049,6 +2155,9 @@ fn tryEmitVectorSpark(
                 if iter_tag == squid_direct_types::Tag.boolean {
                     emitLoadBool4Mask(g, cur_src, 0xffffffff, (step as u32) * 4);
                     lset(g, iter_vlocal);
+                } else if iter_tag == squid_direct_types::Tag.u8_ {
+                    emitLoadU8x4(g, cur_src, 0xffffffff, (step as u32) * 4);
+                    lset(g, iter_vlocal);
                 } else {
                     lget(g, cur_src);
                     simdMemOp(g, SIMD_v128_load, 2, (step as u32) * 16);
@@ -2060,6 +2169,8 @@ fn tryEmitVectorSpark(
             if step_err != squid_direct_types::Error.none { return false, 0, step_err; }
             if out_tag == squid_direct_types::Tag.boolean {
                 emitStoreBool4Mask(g, f, (step as u32) * 4);
+            } else if out_tag == squid_direct_types::Tag.u8_ {
+                emitStoreU8x4(g, f, (step as u32) * 4);
             } else {
                 simdMemOp(g, SIMD_v128_store, 2, (step as u32) * 16);
             }
@@ -2102,6 +2213,9 @@ fn tryEmitVectorSpark(
         if iter_tag == squid_direct_types::Tag.boolean {
             emitLoadBool4Mask(g, src_base, index, 0);
             lset(g, iter_vlocal);
+        } else if iter_tag == squid_direct_types::Tag.u8_ {
+            emitLoadU8x4(g, src_base, index, 0);
+            lset(g, iter_vlocal);
         } else {
             lget(g, src_base);
             lget(g, byte_off);
@@ -2113,7 +2227,7 @@ fn tryEmitVectorSpark(
 
     // Store address first on stack, then computed 4-lane vector, then store!
     lget(g, out_base);
-    if out_tag == squid_direct_types::Tag.boolean {
+    if isByteSparkTag(out_tag) {
         lget(g, index);
     } else {
         lget(g, byte_off);
@@ -2126,6 +2240,8 @@ fn tryEmitVectorSpark(
     if out_tag == squid_direct_types::Tag.boolean {
         // Normalize SIMD lane masks [0x00000000|0xffffffff] -> 4 packed [0|1] bytes and store!
         emitStoreBool4Mask(g, f, 0);
+    } else if out_tag == squid_direct_types::Tag.u8_ {
+        emitStoreU8x4(g, f, 0);
     } else {
         simdMemOp(g, SIMD_v128_store, 2, 0);
     }
@@ -2525,7 +2641,7 @@ fn tryEmitVectorForLoop(
             stream_byte_end = local32(g, f);
             lget(g, stream_ptr);
             lget(g, count);
-            if st.elem_tag != squid_direct_types::Tag.boolean {
+            if !isByteSparkTag(st.elem_tag) {
                 i32Const(g, 2);
                 op(g, OP_i32_shl);
             }
@@ -2562,7 +2678,7 @@ fn tryEmitVectorForLoop(
             stream_ptr = local32(g, f);
             lget(g, arr_base);
             lget(g, base_idx);
-            if st.elem_tag != squid_direct_types::Tag.boolean {
+            if !isByteSparkTag(st.elem_tag) {
                 i32Const(g, 2);
                 op(g, OP_i32_shl);
             }
@@ -2573,7 +2689,7 @@ fn tryEmitVectorForLoop(
             stream_byte_end = local32(g, f);
             lget(g, stream_ptr);
             lget(g, count);
-            if st.elem_tag != squid_direct_types::Tag.boolean {
+            if !isByteSparkTag(st.elem_tag) {
                 i32Const(g, 2);
                 op(g, OP_i32_shl);
             }
@@ -2605,7 +2721,7 @@ fn tryEmitVectorForLoop(
             lget(g, stream_ptr);
             op(g, OP_i32_le_u);
             op(g, OP_i32_or);
-            if dst_count == 1 && st.elem_tag != squid_direct_types::Tag.boolean {
+            if dst_count == 1 && !isByteSparkTag(st.elem_tag) {
                 lget(g, stream_ptr);
                 lget(g, dst_ptrs[0]);
                 op(g, OP_i32_eq);
@@ -2696,11 +2812,11 @@ fn tryEmitVectorForLoop(
         for si in 0..plan.streams_len {
             orig_ptrs[si] = plan.streams[si].ptr_local;
             var reused: u32 = 0xffffffff;
-            if dst_count == 1 && orig_ptrs[si] == dst_ptrs[0] && plan.streams[si].elem_tag != squid_direct_types::Tag.boolean {
+            if dst_count == 1 && orig_ptrs[si] == dst_ptrs[0] && !isByteSparkTag(plan.streams[si].elem_tag) {
                 reused = cur_dsts[0];
             } else {
                 for sj in 0..si {
-                    if orig_ptrs[sj] == orig_ptrs[si] && (plan.streams[sj].elem_tag == squid_direct_types::Tag.boolean) == (plan.streams[si].elem_tag == squid_direct_types::Tag.boolean) {
+                    if orig_ptrs[sj] == orig_ptrs[si] && isByteSparkTag(plan.streams[sj].elem_tag) == isByteSparkTag(plan.streams[si].elem_tag) {
                         reused = cur_ptrs[sj];
                         break;
                     }
@@ -2732,7 +2848,7 @@ fn tryEmitVectorForLoop(
             }
             if !is_dup {
                 lget(g, orig_ptrs[si]);
-                if plan.streams[si].elem_tag == squid_direct_types::Tag.boolean { lget(g, k); } else { lget(g, byte_off); }
+                if isByteSparkTag(plan.streams[si].elem_tag) { lget(g, k); } else { lget(g, byte_off); }
                 op(g, OP_i32_add);
                 lset(g, cur_ptrs[si]);
             }
