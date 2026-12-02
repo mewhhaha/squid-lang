@@ -308,6 +308,16 @@ io test_pipelines (n: U32): #[U32] =>
   let all_pos = if (iter.range 1 10 |> iter.all (func x => return x > 0)) then 1 else 0
   let cnt = iter.range 0 10 |> iter.filter (func x => return x % 2 == 0) |> iter.count
 
+  let scan_sum = iter.range 1 6
+    |> iter.scan_state 0 (func acc -> x => return acc + x)
+    |> iter.sum
+
+  let scan_weighted = iter.range 1 5
+    |> iter.scan 0 (func acc -> x =>
+      let next = acc + x
+      return (next, next * 2))
+    |> iter.sum
+
   let (logged, _) = @state.run 0 (func () =>
     use _ <- iter.range 1 5 |> iter.for_each (func x =>
       use cur <- @state.get (func () => return 0)
@@ -315,7 +325,7 @@ io test_pipelines (n: U32): #[U32] =>
       return ())
     return ())
 
-  return #[r_sum, arr.length, arr_sum, view_sum, packed_prod, seq_sum, zip_sum, enum_sum, take_skip, step_sum, rep_sum, flat_sum, found, has_big, all_pos, cnt, logged]
+  return #[r_sum, arr.length, arr_sum, view_sum, packed_prod, seq_sum, zip_sum, enum_sum, take_skip, step_sum, rep_sum, flat_sum, found, has_big, all_pos, cnt, logged, scan_sum, scan_weighted]
 `;
   await compileAndRun(
     source,
@@ -334,6 +344,8 @@ io test_pipelines (n: U32): #[U32] =>
       // flat_sum: (0) + (0+1) + (0+1+2) = 4
       // found: 5 (5*5=25>20)
       // has_big: 1, all_pos: 1, cnt: 5, logged: 1+2+3+4 = 10
+      // scan_sum: prefix sums of 1..6 = [1, 3, 6, 10, 15] -> sum = 35
+      // scan_weighted: 2 * prefix sums of 1..5 = [2, 6, 12, 20] -> sum = 40
       assert.deepEqual(out, [
         170,
         4,
@@ -352,6 +364,8 @@ io test_pipelines (n: U32): #[U32] =>
         1,
         5,
         10,
+        35,
+        40,
       ]);
     },
     { stdRoot },

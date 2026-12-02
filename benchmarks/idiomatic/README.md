@@ -70,14 +70,17 @@ allocation and drop code. Module compilation/instantiation and JavaScript
 argument validation are excluded from runtime samples. Scalar calls avoid array
 marshalling costs.
 
-Language differences remain visible. Rust iterators can fuse map/filter/scan
-pipelines where Squid's standard functions construct intermediate collections.
-Squid Lists are persistent collections; Rust uses the idiomatic `Vec` for these
-sequential workloads. Text workloads use ASCII but retain native representation:
-Squid Unicode scalar arrays and Rust UTF-8 strings. Tree allocations and
-ownership representations differ. The prime sieve uses each language's ordinary
-boolean collection. Results should not be described as identical low-level
-algorithms or proof that one compiler is universally faster.
+Squid's `std/iter` push pipelines and Rust's iterator chains can map, filter,
+scan, and reduce without allocating intermediate collections. The array
+workloads still build their input buffers with Squid's `#[T]` and Rust's `Vec`.
+Several Squid workloads generate those buffers with `spark`, using low-bit masks
+for power-of-two moduli so the generation can use SIMD. Prefix scan sends each
+running sum directly to the checksum in both languages.
+
+The ASCII text workloads use Squid Unicode scalar arrays and Rust UTF-8 strings.
+Tree allocations and ownership representations differ. The prime sieve uses each
+language's ordinary boolean collection. Results should not be described as
+identical low-level algorithms or proof that one compiler is universally faster.
 
 The JSON report preserves exact commands, toolchain versions, host CPU/affinity,
 compiler/source hashes (including Rust target libraries and bundled host/

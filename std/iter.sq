@@ -196,6 +196,29 @@ func skip (offset: U32) -> (source: (own (U32, acc) -> (a -> (U32, acc) ! {| e})
   let (_, result) = pair
   return result
 
+/// Transform each element while threading running state `s`, emitting each `b`.
+@[inline]
+func scan (initial: s) -> (f: s -> (a -> (s, b) ! {| e})) -> (source: (own (s, acc) -> (a -> (s, acc) ! {| e})) -> (own (s, acc) -> (s, acc) ! {| e})) -> (step: own acc -> (b -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
+  use pair <- source (func (pair: own (s, acc)) -> x =>
+    let (st, acc) = pair
+    use next_pair <- f st x
+    let (st2, y) = next_pair
+    use acc2 <- step acc y
+    return (st2, acc2)) (initial, init)
+  let (_, result) = pair
+  return result
+
+/// Running prefix scan: thread scalar state `s` via `f st x -> next_st` and emit each `next_st`.
+@[inline]
+func scan_state (initial: s) -> (f: s -> (a -> s ! {| e})) -> (source: (own (s, acc) -> (a -> (s, acc) ! {| e})) -> (own (s, acc) -> (s, acc) ! {| e})) -> (step: own acc -> (s -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
+  use pair <- source (func (pair: own (s, acc)) -> x =>
+    let (st, acc) = pair
+    use st2 <- f st x
+    use acc2 <- step acc st2
+    return (st2, acc2)) (initial, init)
+  let (_, result) = pair
+  return result
+
 // ---------------------------------------------------------------------------
 // Consumers
 // ---------------------------------------------------------------------------

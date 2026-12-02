@@ -1,5 +1,6 @@
-import * as array from "std/array"
+import * as iter from "std/iter"
 io run (seed: U32): U32 =>
-  let values = array.generate 8192 (func index => return (seed + index) % 256)
-  let sums = array.prefix_sums values
-  return array.fold_left (func total -> value => return total + value) 0 sums
+  let values = spark #[(seed + index) & 0xff | index <- 0 .. 8192]
+  return iter.from_array values
+    |> iter.scan_state 0 (func acc -> value => return acc + value)
+    |> iter.sum

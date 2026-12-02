@@ -31,6 +31,14 @@ Reproducible cross-language benchmark suite backing the numbers in the root
   checksum verification on every matching workload.
 - [plot_benchmarks.py](plot_benchmarks.py): Generates the SVG graphs embedded in
   [BENCHMARK.md](../../BENCHMARK.md) directly from the recorded JSON evidence.
+- [par_macro_bench.sq](par_macro_bench.sq), [par_macro_bench_rust.rs](par_macro_bench_rust.rs),
+  [par_macro_bench_cpp.cpp](par_macro_bench_cpp.cpp), and [run_par_macro.py](run_par_macro.py):
+  Head-to-head in-process multi-core harness comparing Squid `par_spark` /
+  `par_reduce` (`--opt=fast` `x64` and `--opt=peak` C + Clang `-O3`) against
+  native Rust (`-O3 -C target-cpu=native -C lto=thin`) and C++20 (`-O3
+  -march=native -pthread`) across `1, 4, 8` threads with bit-exact U64 checksum
+  verification across all four kernels (`mandelbrot_par`, `ecs_tick_par`,
+  `thumbnail_par`, and 33 MiB `&[U8]` `ripgrep_par`).
 
 ## Running
 
@@ -43,12 +51,21 @@ target installed.
 CARGO_TARGET_DIR=/tmp/squid_bench_target \
   cargo run --release --manifest-path benchmarks/comparison/Cargo.toml
 
+# Head-to-head multi-core par_spark / par_reduce vs native Rust & C++20
+python3 benchmarks/comparison/run_par_macro.py --rounds 9 --threads 1,4,8 \
+  --out /tmp/par-macro-results.json
+
 # Deno multi-worker KernelPool & Processes showcase
 deno run --allow-read --allow-write --allow-run --allow-env=SQUID_CLIENT_TEST_AMBIENT \
   benchmarks/comparison/bench_multicore_kernel.ts
 ```
 
 ## Recorded Evidence
+
+- [2026-12-02-par-macro/results.json](../evidence/measurements/2026-12-02-par-macro/results.json):
+  Head-to-head `par_macro_bench` steady-state in-process medians (`9` rounds ×
+  `1, 4, 8` threads, 48/48 bit-exact U64 checksums) comparing Squid `fast` /
+  `peak`, native Rust `1.99.0 -O3`, and Clang `23.1.5` C++20 `-O3`.
 
 - [2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json](../evidence/measurements/2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json):
   Raw medians (15 timed samples after warmup; 9 samples for compile speed) on

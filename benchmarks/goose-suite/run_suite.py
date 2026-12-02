@@ -444,6 +444,7 @@ def build_squid(
     tag: str,
     wasm3: bool = False,
     storage_flags: tuple[str, ...] = (),
+    opt: str = "fast",
 ) -> dict:
     bdir = work_dir / "squid"
     bdir.mkdir(parents=True, exist_ok=True)
@@ -453,7 +454,6 @@ def build_squid(
     so = bdir / f"{tag}.so"
     write_sized(SQUID_SRC_DIR / file, src, n, SQUID_N_RE)
 
-    t0 = time.perf_counter()
     cmd = [
         str(squidc),
         "build",
@@ -472,23 +472,53 @@ def build_squid(
     if r["code"] != 0:
         return {"ok": False, "error": f"squidc failed:\n{r['out']}\n{r['err']}"}
 
-    r2 = run_measured(
-        [
-            str(wtime_aot),
-            "--backend",
-            "x64",
-            "--target-cpu",
-            "native",
-            "--guard-pages",
-            "--blot-cdylib",
-            str(wasm),
-            "-o",
-            str(so),
-        ],
-    )
-    aot_ms = r2["ms"]
-    if r2["code"] != 0:
-        return {"ok": False, "error": f"wtime-aot failed:\n{r2['out']}\n{r2['err']}"}
+    if opt == "peak":
+        cache_dir = bdir / f"{tag}_peak_cache"
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        r2 = run_measured(
+            [
+                str(wtime_aot),
+                "build",
+                str(wasm),
+                "--cache",
+                str(cache_dir),
+                "--blot-cdylib",
+                "--backend",
+                "c",
+                "--c-opt",
+                "O2",
+                "--target-cpu",
+                "native",
+            ],
+        )
+        aot_ms = r2["ms"]
+        if r2["code"] != 0:
+            return {"ok": False, "error": f"wtime-aot peak failed:\n{r2['out']}\n{r2['err']}"}
+        built_so_str = r2["out"].strip().splitlines()[-1].strip() if r2["out"].strip() else ""
+        built_so = Path(built_so_str)
+        if not built_so_str or not built_so.is_file():
+            return {"ok": False, "error": f"wtime-aot peak produced no .so: {r2['out']!r}"}
+        shutil.copy2(built_so, so)
+    else:
+        r2 = run_measured(
+            [
+                str(wtime_aot),
+                "--backend",
+                "x64",
+                "--target-cpu",
+                "native",
+                "--guard-pages",
+                "--blot-cdylib",
+                str(wasm),
+                "-o",
+                str(so),
+            ],
+        )
+        aot_ms = r2["ms"]
+        if r2["code"] != 0:
+            return {"ok": False, "error": f"wtime-aot failed:\n{r2['out']}\n{r2['err']}"}
 
     return {
         "ok": True,
@@ -588,6 +618,12 @@ def main() -> None:
     ap.add_argument("--out", default=str(OUT_JSON_DEFAULT))
     ap.add_argument("--merge", action="store_true", help="merge into existing output JSON")
     ap.add_argument("--wasm3", action="store_true")
+    ap.add_argument(
+        "--squid-opt",
+        choices=["fast", "peak", "both"],
+        default="fast",
+        help="Squid wtime-aot tier: fast (x64, default), peak (C backend -O2), or both",
+    )
     args = ap.parse_args()
 
     only = [s.strip() for s in args.only.split(",") if s.strip()]
@@ -646,8 +682,16 @@ def main() -> None:
 
             impls = []
             if "squid" in langs:
+                opts = ["fast", "peak"] if args.squid_opt == "both" else [args.squid_opt]
                 for it in b["squid"]:
-                    impls.append(("squid", it))
+                    for opt in opts:
+                        item = dict(it)
+                        item["opt"] = opt
+                        if args.squid_opt == "both":
+                            item["label"] = f"{it['label']} ({opt})"
+                        elif opt == "peak":
+                            item["label"] = f"{it['label']} (peak)"
+                        impls.append(("squid", item))
             if "goose" in langs:
                 for it in b["goose"]:
                     impls.append(("goose", it))
@@ -671,6 +715,7 @@ def main() -> None:
                     built = build_squid(
                         SQUIDC_DEFAULT, wtime_aot, WORK_DIR, it["file"], n, slug,
                         wasm3=args.wasm3, storage_flags=storage_flags,
+                        opt=it.get("opt", "fast"),
                     )
                     argv = [str(squid_runner), str(built["so"])] if built["ok"] else []
                 elif kind == "goose":
