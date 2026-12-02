@@ -194,6 +194,7 @@ root struct Analyzer {
     captured: Captured[>..<] = [],
     records: Record[>..] = [],
     entries: Entry[>..] = [],
+    open_cache: u8[>..] = [],
     holds_cache: u8[>..] = [],
     nominal_index: dictionary<u64, u32> = dictionary<u64, u32> {},
     expanding: Expansion[>..<] = [],
@@ -240,6 +241,7 @@ root struct Analyzer {
     // generic function that returns what it was lent (0 unknown, 1 no,
     // 2 yes) and how many arguments its type takes; and each member of a
     // type by the type and the member's name.
+    local_binding_index: u32[>..] = [],
     binding_index: dictionary<u64, u32> = dictionary<u64, u32> {},
     // Per binding: 1 for a contract's member, which only passes on what
     // the chosen implementation returns; 2 for an implementation's
@@ -510,14 +512,20 @@ fn analyzeSelected(module: const Module&, out: squid_check_core::Diagnostic[>..<
         analyzer.member_kind.resize(binding_count, 0);
         analyzer.non_escaping_params.resize(binding_count, 0);
         analyzer.non_escaping_arity.resize(binding_count, 0);
+        analyzer.local_binding_index.resize(binding_count, 0);
         for binding, index in module.bindings {
-            if index != 0 { analyzer.binding_index.insert(((binding.target.unit as u64) << 32) | binding.target.binding, index as! u32); }
+            if index == 0 { continue; }
+            let target = binding.target;
+            if target.unit == 0 && target.binding < binding_count {
+                analyzer.local_binding_index[target.binding] = index as! u32;
+            } else {
+                analyzer.binding_index.insert(((target.unit as u64) << 32) | target.binding, index as! u32);
+            }
         }
         for method in module.associated {
             if method.member == 0 { continue; }
-            let found .= analyzer.binding_index.get(((method.target.unit as u64) << 32) | method.target.binding);
-            if !found { continue; }
-            let index: u32 = found;
+            let index = bindingIndex(analyzer, method.target);
+            if index == 0 { continue; }
             let key = ((method.identity.unit as u64) << 32) | method.identity.decl;
             var identity_id = analyzer.identity_ids.count as u32 + 1;
             let known .= analyzer.identity_ids.get(key);
@@ -554,6 +562,7 @@ fn analyzeSelected(module: const Module&, out: squid_check_core::Diagnostic[>..<
     analyzer.heads.resize(node_count, false);
     analyzer.inner.resize(node_count, false);
     analyzer.lent_arguments.resize(node_count, false);
+    analyzer.open_cache.resize(type_count, 0);
     analyzer.holds_cache.resize(type_count, 0);
     analyzer.owns_cache.resize(type_count, 0);
     analyzer.lends_cache.resize(type_count, 0);
@@ -1948,7 +1957,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                     let ob = target.binding;
                     if self_.facts[ob] == spent || partSpent(self_, self_.facts[ob]) { rejectSubject(self_, m, child, squid_check_core::Code.spent_value, ob); }
                     let unforked_outer = self_.in_fork != 0 && self_.function_roots.len != 0 && self_.home[ob] != self_.function_roots[self_.function_roots.len - 1];
-                    let bad_fork_shadow = unforked_outer && (holds(self_, m, m.binding(ob).ty) || openType(m, m.binding(ob).ty, 0));
+                    let bad_fork_shadow = unforked_outer && (holds(self_, m, m.binding(ob).ty) || openType(self_, m, m.binding(ob).ty));
                     if bad_fork_shadow && !self_.dry {
                         rejectSubject(self_, m, child, squid_check_core::Code.aliased_update, ob);
                     }
@@ -2157,7 +2166,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if leaves && n.a != 0 && !result.exits && m.node(n.b).tag == squid_check_core::Tag.block_ && m.node(n.b).c == 1 && (lends(self_, m, m.typeOf(n.a)) || squid_check_storage_types::isShared(m.types, m.typeOf(n.a))) {
             rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin);
         }
-        if leaves && !self_.dry && n.a != 0 && !result.exits && m.node(n.a).tag == squid_check_core::Tag.comptime_meta && m.node(n.a).c == 0 && openType(m, m.typeOf(n.a), 0) && fact != deep {
+        if leaves && !self_.dry && n.a != 0 && !result.exits && m.node(n.a).tag == squid_check_core::Tag.comptime_meta && m.node(n.a).c == 0 && openType(self_, m, m.typeOf(n.a)) && fact != deep {
             if self_.exempt_root == 0 || n.b != self_.exempt_root {
                 rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin);
             }
@@ -2190,11 +2199,11 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         }
         let builder_id = comptimeBreak(self_, m, id);
         let field_break = builder_id != 0;
-        if field_break && n.a != 0 && !holds(self_, m, m.typeOf(n.a)) && !openType(m, m.typeOf(n.a), 0) { fact = deep; }
-        if field_break && !self_.dry && n.a != 0 && !result.exits && openType(m, m.typeOf(builder_id), 0) {
+        if field_break && n.a != 0 && !holds(self_, m, m.typeOf(n.a)) && !openType(self_, m, m.typeOf(n.a)) { fact = deep; }
+        if field_break && !self_.dry && n.a != 0 && !result.exits && openType(self_, m, m.typeOf(builder_id)) {
             let elem_ty = m.typeOf(n.a);
             let exempt = self_.function_roots.len != 0 && self_.exempt_root != 0 && self_.function_roots[self_.function_roots.len - 1] == self_.exempt_root;
-            if !exempt && ((openType(m, elem_ty, 0) && fact != deep) || (owns(self_, m, elem_ty) && !ownedAs(self_, m, fact, elem_ty, 0))) {
+            if !exempt && ((openType(self_, m, elem_ty) && fact != deep) || (owns(self_, m, elem_ty) && !ownedAs(self_, m, fact, elem_ty, 0))) {
                 rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin);
             }
         }
@@ -2448,10 +2457,8 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     storage => { return storageOp(self_, m, id); },
     call, apply => {
         if tag == squid_check_core::Tag.call && m.call(id).own != 0 {
-            var call_binding: u32 = 0;
             let target = m.call(id).target;
-            let found_cb .= self_.binding_index.get(((target.unit as u64) << 32) | target.binding);
-            if found_cb { let idx: u32 = found_cb; call_binding = idx; }
+            let call_binding = bindingIndex(self_, target);
             let exits = ownArguments(self_, m, m.call(id).arguments, m.call(id).own, n.ty, call_binding, lends_to, brief);
             // Every return of the callee gave a value nothing else holds, unless
             // the instantiated result is a shared handle or borrowing view/closure.
@@ -2559,8 +2566,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         var used_at: u32 = 0;
         if tag == squid_check_core::Tag.call {
             let target = m.call(id).target;
-            let found .= self_.binding_index.get(((target.unit as u64) << 32) | target.binding);
-            if found { let index: u32 = found; binding = index; }
+            binding = bindingIndex(self_, target);
             count = m.call(id).arguments.len;
             used_at = m.call(id).callee_type;
         } else {
@@ -2639,7 +2645,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             // With all its arguments the call only borrows them. A part
             // of the result that borrows (a function, when arguments are
             // still missing) may hold them, so then they are shared.
-            let holder = lends(self_, m, n.ty) || (unresolved && openType(m, n.ty, 0)) || (returns_lent && (holds(self_, m, n.ty) || openType(m, n.ty, 0)));
+            let holder = lends(self_, m, n.ty) || (unresolved && openType(self_, m, n.ty)) || (returns_lent && (holds(self_, m, n.ty) || openType(self_, m, n.ty)));
             var non_esc: u32 = 0;
             if !unresolved && binding != 0 && binding < self_.non_escaping_params.len && self_.non_escaping_arity[binding] != 0 && count >= (self_.non_escaping_arity[binding] as i64) {
                 non_esc = self_.non_escaping_params[binding];
@@ -2703,7 +2709,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
             var fact: Fact = none;
             // (a result of a type that is not known yet is its caller's too)
-            if !returns_lent && (owns(self_, m, n.ty) || openType(m, n.ty, 0)) { fact = deep; }
+            if !returns_lent && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
             return Value { fact: fact, exits: exits, .. };
         }
         let exits = visitChildren(self_, m, id);
@@ -2733,7 +2739,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             if !self_.dry && self_.loans.len != 0 && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, false); }
         }
         var fact: Fact = none;
-        if !primitive_result && (owns(self_, m, n.ty) || openType(m, n.ty, 0)) { fact = deep; }
+        if !primitive_result && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
         return Value { fact: fact, exits: exits, .. };
     },
     associated, result_associated => {
@@ -2743,7 +2749,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // `Tag.project`) so loans stay live until last use, while concrete non-borrowing
         // results (e.g. `F32`, `Bool`) end temporary briefs and loans immediately.
         let primitive_result = n.ty != 0 && n.ty <= squid_check_types::never;
-        let holder = !primitive_result && (lends(self_, m, n.ty) || openType(m, n.ty, 0));
+        let holder = !primitive_result && (lends(self_, m, n.ty) || openType(self_, m, n.ty));
         let base = self_.captured.len;
         let ends = self_.briefs.len;
         let held_base = self_.arguments_held.len;
@@ -2765,7 +2771,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             if !self_.dry && self_.loans.len != 0 && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, false); }
         }
         var fact: Fact = none;
-        if !primitive_result && (owns(self_, m, n.ty) || openType(m, n.ty, 0)) { fact = deep; }
+        if !primitive_result && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
         return Value { fact: fact, exits: exits, .. };
     },
     _ => {
@@ -2790,10 +2796,8 @@ fn trusted(self_: const Analyzer&, m: const Module&, binding: u32) -> bool {
         if made != 0 && made < m.nodes.len && m.node(made).tag == squid_check_core::Tag.return_ { made = m.node(made).a; }
         if made == 0 || made >= m.nodes.len || m.node(made).tag != squid_check_core::Tag.reference { return false; }
         let target = m.reference(made);
-        let found .= self_.binding_index.get(((target.unit as u64) << 32) | target.binding);
-        if !found { return false; }
-        let index: u32 = found;
-        current = index;
+        current = bindingIndex(self_, target);
+        if current == 0 { return false; }
     }
     return false;
 }
@@ -2836,18 +2840,18 @@ fn callDownwardSafe(self_: Analyzer&, m: const Module&, call_id: u32, callee: u3
     let ckind = m.bindings[callee].kind;
     if ckind != squid_reuse_principal_interface::Kind.global && ckind != squid_reuse_principal_interface::Kind.external { return false; }
     let res_ty = m.typeOf(call_id);
-    if holds(self_, m, res_ty) || lends(self_, m, res_ty) || openType(m, res_ty, 0) { return false; }
+    if holds(self_, m, res_ty) || lends(self_, m, res_ty) || openType(self_, m, res_ty) { return false; }
     var arity = args.len;
     if recv != 0 { arity += 1; }
     if !arrowsHaveNoConcreteEffects(m, fn_ty, arity) { return false; }
     if recv != 0 && m.node(recv).tag != squid_check_core::Tag.closure {
         let rty = m.typeOf(recv);
-        if owns(self_, m, rty) || calls(self_, m, rty) || openType(m, rty, 0) { return false; }
+        if owns(self_, m, rty) || calls(self_, m, rty) || openType(self_, m, rty) { return false; }
     }
     for arg in args {
         if m.node(arg).tag == squid_check_core::Tag.closure { continue; }
         let aty = m.typeOf(arg);
-        if owns(self_, m, aty) || calls(self_, m, aty) || openType(m, aty, 0) { return false; }
+        if owns(self_, m, aty) || calls(self_, m, aty) || openType(self_, m, aty) { return false; }
     }
     return true;
 }
@@ -2887,15 +2891,10 @@ recursive fn paramNonEscaping(self_: Analyzer&, m: const Module&, id: u32, param
     if n.tag == squid_check_core::Tag.call {
         let target = m.call(id).target;
         let args = m.call(id).arguments;
-        var callee: u32 = 0;
+        let callee = bindingIndex(self_, target);
         var mask: u32 = 0;
-        let found .= self_.binding_index.get(((target.unit as u64) << 32) | target.binding);
-        if found {
-            let idx: u32 = found;
-            callee = idx;
-            if idx < self_.non_escaping_params.len && self_.non_escaping_arity[idx] != 0 && args.len >= (self_.non_escaping_arity[idx] as i64) {
-                mask = self_.non_escaping_params[idx];
-            }
+        if callee != 0 && callee < self_.non_escaping_params.len && self_.non_escaping_arity[callee] != 0 && args.len >= (self_.non_escaping_arity[callee] as i64) {
+            mask = self_.non_escaping_params[callee];
         }
         var has_closure = false;
         for arg in args { if m.node(arg).tag == squid_check_core::Tag.closure { has_closure = true; break; } }
@@ -3082,14 +3081,19 @@ fn receiverIdentity(m: const Module&, ty: u32) -> squid_check_types::NominalIden
 }
 // The binding a reference names, or the member `value.member` selects; 0
 // when this module's tables do not say.
+fn bindingIndex(self_: const Analyzer&, target: squid_check_core::BindingRef) -> u32 {
+    if target.unit == 0 && target.binding < self_.local_binding_index.len {
+        return self_.local_binding_index[target.binding];
+    }
+    let found .= self_.binding_index.get(((target.unit as u64) << 32) | target.binding);
+    if found { return found; }
+    return 0;
+}
 fn calleeBinding(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
     let n = m.node(node);
     if n.tag == squid_check_core::Tag.reference {
         let target = m.reference(node);
-        let found .= self_.binding_index.get(((target.unit as u64) << 32) | target.binding);
-        if !found { return 0; }
-        let index: u32 = found;
-        return index;
+        return bindingIndex(self_, target);
     }
     if n.tag != squid_check_core::Tag.project || m.dispatchSignature(node) == 0 { return 0; }
     let identity, known = receiverIdentity(m, m.typeOf(n.a));
@@ -3149,9 +3153,14 @@ recursive fn occursNode(m: const Module&, variable: u32, ty: u32, data: bool, de
 // may hold storage once the variable has its type. Inside a generic body it
 // is read as plain data, but it is not given to an `own` parameter out of
 // what the function was only lent.
-fn openType(m: const Module&, ty: u32, depth: i64) -> bool {
+fn openType(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
+    if ty == 0 || ty >= m.types.nodes.len { return false; }
+    let cached = self_.open_cache[ty];
+    if cached != 0 { return cached == 2; }
     var memo = WalkMemo {};
-    return openTypeMemo(m, ty, depth, memo);
+    let answer = openTypeMemo(m, ty, 0, memo);
+    self_.open_cache[ty] = if answer { 2 } else { 1 };
+    return answer;
 }
 recursive fn openTypeMemo(m: const Module&, ty: u32, depth: i64, memo: WalkMemo&) -> bool {
     if !tracking(memo, depth) { return openTypeNode(m, ty, depth, memo); }
@@ -3296,11 +3305,11 @@ fn reader(self_: Analyzer&, m: const Module&, binding: u32) -> bool {
         var parameter = scheme.root;
         for position in 0..(arity as i64) {
             let taken_over = position < 32 && (own >> (position as! u32)) & 1 != 0;
-            if !taken_over && occurs(m, variable, m.types.node(parameter).a, true, 0) { in_lent_param = true; }
+            if !taken_over && occurs(m, variable, m.types.node(parameter).a, true, 0) { in_lent_param = true; break; }
             parameter = m.types.node(parameter).b;
         }
         if in_lent_param { has_param_var = true; }
-        if in_result && in_lent_param { found = true; }
+        if in_result && in_lent_param { found = true; break; }
     }
     // Comptime reflection (`#for #fields` / `val.(f)`) can link distinct
     // parameter and result type variables (e.g. `a -> t` or `t -> Maybe a`).
@@ -3567,7 +3576,7 @@ recursive fn patternRetainsCollectionStorage(self_: Analyzer&, m: const Module&,
     let shape = m.pattern(pattern);
     match shape.tag {
         wildcard, constant, value => { return false; },
-        bind => { return holds(self_, m, shape.ty) || openType(m, shape.ty, 0) || isNonUniqueStorage(m, shape.ty); },
+        bind => { return holds(self_, m, shape.ty) || openType(self_, m, shape.ty) || isNonUniqueStorage(m, shape.ty); },
         product => {
             for child in m.patternChildren(pattern) {
                 if patternRetainsCollectionStorage(self_, m, child, depth + 1) { return true; }
@@ -3716,7 +3725,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
     }
     for child, position in arguments {
         let ty = m.typeOf(child);
-        let open = openType(m, ty, 0);
+        let open = openType(self_, m, ty);
         let lent = position >= 32 || (mask >> (position as! u32)) & 1 == 0 || (!holds(self_, m, ty) && !open);
         if lent != (phase == 0) { continue; }
         if lent {
@@ -4057,7 +4066,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
             if !seen_non_field { seen_non_field = true; }
         } else if step.kind == squid_check_core::UpdateKind.comptime_field {
             reflective = true;
-            if openType(m, step.source_type, 0) { reflective_open = true; }
+            if openType(self_, m, step.source_type) { reflective_open = true; }
             if !seen_non_field { seen_non_field = true; first_non_field_comptime = true; }
         }
     }
@@ -4065,7 +4074,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     if selectors.len != 0 { leaf = selectors[selectors.len - 1].result_type; }
     let val_ty = m.typeOf(info.value);
     let shared = holds(self_, m, leaf) && replacement != deep;
-    let reflective_shared = reflective && ((holds(self_, m, val_ty) && !ownedAs(self_, m, replacement, val_ty, 0)) || (openType(m, val_ty, 0) && replacement != deep));
+    let reflective_shared = reflective && ((holds(self_, m, val_ty) && !ownedAs(self_, m, replacement, val_ty, 0)) || (openType(self_, m, val_ty) && replacement != deep));
     var old: Fact = none;
     if local(self_, root.origin) { old = self_.facts[root.origin]; }
     let mark = self_.fields.len;
@@ -4553,7 +4562,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
                 let container = visit(self_, m, child);
                 return Value { fact: none, exits: container.exits, .. };
             }
-            if openType(m, input_ty, 0) {
+            if openType(self_, m, input_ty) {
                 let container = visit(self_, m, child);
                 if !self_.dry {
                     var is_owned = container.origin == 0 && container.fact == deep;
@@ -5379,7 +5388,7 @@ recursive fn closureNonFreezable(self_: Analyzer&, m: const Module&, id: u32) ->
         for binding in m.closureCaptures(id) {
             if binding == 0 || binding >= m.bindings.len { continue; }
             let cap_ty = m.bindings[binding].ty;
-            if holds(self_, m, cap_ty) || openType(m, cap_ty, 0) { return true; }
+            if holds(self_, m, cap_ty) || openType(self_, m, cap_ty) { return true; }
         }
         return false;
     }
@@ -5387,13 +5396,13 @@ recursive fn closureNonFreezable(self_: Analyzer&, m: const Module&, id: u32) ->
         if m.call(id).own != 0 { return true; }
         for arg in m.call(id).arguments {
             let arg_ty = m.typeOf(arg);
-            if holds(self_, m, arg_ty) || openType(m, arg_ty, 0) { return true; }
+            if holds(self_, m, arg_ty) || openType(self_, m, arg_ty) { return true; }
         }
         return false;
     }
     if n.tag == squid_check_core::Tag.apply {
         let arg_ty = m.typeOf(n.b);
-        if holds(self_, m, arg_ty) || openType(m, arg_ty, 0) { return true; }
+        if holds(self_, m, arg_ty) || openType(self_, m, arg_ty) { return true; }
         return closureNonFreezable(self_, m, n.a);
     }
     if n.tag == squid_check_core::Tag.reference {
@@ -5411,7 +5420,7 @@ recursive fn closureNonFreezable(self_: Analyzer&, m: const Module&, id: u32) ->
     if n.tag == squid_check_core::Tag.project {
         if m.dispatchSignature(id) != 0 {
             let recv_ty = m.typeOf(n.a);
-            if holds(self_, m, recv_ty) || openType(m, recv_ty, 0) { return true; }
+            if holds(self_, m, recv_ty) || openType(self_, m, recv_ty) { return true; }
             return false;
         }
         let uty = unwrapUsage(m, n.ty);
@@ -5448,8 +5457,8 @@ recursive fn forkNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 var subject: u32 = 0;
                 if is_local { subject = target.binding; }
                 rejectSubject(self_, m, outer_ref, squid_check_core::Code.aliased_update, subject);
-            } else if holds(self_, m, outer_ty) || openType(m, outer_ty, 0) {
-                let open = openType(m, outer_ty, 0);
+            } else if holds(self_, m, outer_ty) || openType(self_, m, outer_ty) {
+                let open = openType(self_, m, outer_ty);
                 var ok = is_local && ownedAs(self_, m, self_.facts[target.binding], outer_ty, 0);
                 if ok && open && !unique(self_.facts[target.binding]) && self_.facts[target.binding] < first_record { ok = false; }
                 if ok && open && partShared(self_, self_.facts[target.binding]) { ok = false; }

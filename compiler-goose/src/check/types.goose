@@ -118,7 +118,9 @@ fn node(self_: const Store&, id: Id) -> Node { return self_.nodes.items[id]; }
 fn list(self_: const Store&, span: List) -> const Id[:] { return self_.extra.items[span.start..span.start + span.len]; }
 fn saveList(self_: Store&, values: const Id[:]) -> List, Error {
     if values.len > none - self_.extra.len { return List {..}, squid_error::Error.type_limit; }
-    let start = self_.extra.len as u32; self_.extra.append(values);if self_.extra.failure!=squid_error::Error.none {return default<List>(),self_.extra.failure;}
+    let start = self_.extra.len as u32;
+    if values.len != 0 { self_.extra.append(values); }
+    if self_.extra.failure!=squid_error::Error.none {return default<List>(),self_.extra.failure;}
     return List { start, values.len as u32 , ..}, squid_error::Error.none;
 }
 fn tick(self_: Store&) { if self_.mutation_epoch != 0xffffffffffffffff { self_.mutation_epoch += 1; } }
@@ -209,12 +211,26 @@ fn compilerNominalVersionArgument(identity: NominalIdentity) -> squid_support::O
     if identity.unit == none && identity.decl == 18 { return squid_support::Option<u32> { true, 1 , ..}; }
     return squid_support::Option<u32> { false, 0 , ..};
 }
+// A zero height carries no proof. Read the store epochs only when a node
+// actually offers a certificate to validate.
+fn closedHeightForNode(self_: const Store&, id: Id, value: Node) -> u8 {
+    var height = value.closed_height;
+    if id <= never {
+        if id == absent { return 0; }
+        height = 1;
+    } else if height == 0 || value.closed_generation != self_.closed_generation {
+        return 0;
+    }
+    if !self_.use_closed_graphs || self_.closed_generation == 0xffff { return 0; }
+    let epoch = self_.effects.physical_epoch;
+    if epoch == 0xffffffffffffffff || self_.closed_effect_physical_epoch != epoch { return 0; }
+    return height;
+}
 fn closedHeight(self_: const Store&, id: Id) -> u8 {
-    if !self_.use_closed_graphs || self_.closed_generation == 0xffff || self_.effects.physical_epoch == 0xffffffffffffffff || self_.closed_effect_physical_epoch != self_.effects.physical_epoch { return 0; }
-    if id <= never { if id == absent { return 0; } return 1; }
-    let value = node(self_, id);
-    if value.closed_generation == self_.closed_generation { return value.closed_height; }
-    return 0;
+    if id <= never { return closedHeightForNode(self_, id, default<Node>()); }
+    // A disabled store offers no certificates, including for opaque IDs.
+    if !self_.use_closed_graphs { return 0; }
+    return closedHeightForNode(self_, id, node(self_, id));
 }
 fn knownClosed(self_: const Store&, id: Id) -> bool { return closedHeight(self_, id) != 0; }
 fn spanSlot(labels: squid_check_effects::List) -> i64 { return ((labels.start ^ (labels.start >> 8) ^ labels.len) % 4) as i64; }
@@ -277,7 +293,7 @@ fn closedNodeHeight(self_: Store&, value: Node) -> u8 {
     match value.tag {
         absent, variable, forall, existential, bound, rigid => { return 0; },
         function, provider => {
-            let row_height = closedRowHeight(self_, value.c); if row_height == 0 { return 0; }
+            let row_height = if value.c == 0 { 1 as u8 } else { closedRowHeight(self_, value.c) }; if row_height == 0 { return 0; }
             height = closedHeight(self_, value.a); if height == 0 { return 0; } height = max(height, row_height);
             if value.tag == Tag.function { let result = closedHeight(self_, value.b); if result == 0 { return 0; } height = max(height, result); }
         },
@@ -538,13 +554,19 @@ fn bindAssociated(self_: Store&, projection_: Id, result: Id) -> Error {
     self_.associated_equations.insert(projection_, result);if self_.associated_equations.failure!=squid_error::Error.none {return self_.associated_equations.failure;} tick(self_); return squid_error::Error.none;
 }
 fn head(self_: const Store&, root: Id, at: Cursor) -> Id {
-    var id = root; var position = at;
-    while node(self_, id).tag == Tag.variable {
-        let variable = node(self_, id); position = max(position, variable.b); let write = replacement(self_, variable.a, position);
-        if !write.present { break; } id = write.value.replacement; position = write.value.position + 1;
+    if root <= never && self_.associated_equations.count == 0 { return root; }
+    var id = root; var position = at; var value = node(self_, root);
+    while value.tag == Tag.variable {
+        position = max(position, value.b);
+        let write = replacement(self_, value.a, position);
+        if !write.present { break; }
+        id = write.value.replacement; position = write.value.position + 1;
+        value = node(self_, id);
     }
-    if self_.associated_equations.count != 0 { let equation = self_.associated_equations.get(id); if equation { id = equation; } }
-    let value = node(self_, id);
+    if self_.associated_equations.count != 0 {
+        let equation = self_.associated_equations.get(id);
+        if equation { id = equation; value = node(self_, id); }
+    }
     if value.tag == Tag.variable {
         if position == 0 { return self_.variables.items[value.a].principal; }
         let saved = self_.variable_views.get(((value.a as u64) << 32) | position); if saved { return saved; }
@@ -812,18 +834,14 @@ recursive fn resolve(self_: Store&, root: Id, at: Cursor) -> Id, Error {
         if self_.resolution_depth_limit <= 0 { return 0, squid_error::Error.type_limit; }
         return root, squid_error::Error.none;
     }
-    let attribution_start = self_.nodes.len; let result, error = resolveRoot(self_, root, at);
-    saturatedAdd(self_.normalization.resolve_nodes_added, (self_.nodes.len - attribution_start) as u64);
-    return result, error;
-}
-recursive fn resolveRoot(self_: Store&, root: Id, at: Cursor) -> Id, Error {
     if self_.use_closed_graphs {
-        synchronizeClosedGraphs(self_); if closedHeight(self_, root) != 0 { return root, squid_error::Error.none; }
+        synchronizeClosedGraphs(self_);
         let raw = node(self_, root);
+        if closedHeightForNode(self_, root, raw) != 0 { return root, squid_error::Error.none; }
         if at == 0 && raw.tag == Tag.variable && raw.b == 0 && self_.variables.items[raw.a].first == none &&
             !self_.has_projections && self_.resolution_depth_limit > 0 { return root, squid_error::Error.none; }
         if self_.use_resolution_cache && at == 0 && raw.tag == Tag.variable && raw.b == 0 && raw.c != 0 && raw.closed_generation == self_.closed_generation && self_.closed_generation != 0xffff && self_.effects.physical_epoch != 0xffffffffffffffff {
-            let remaining = node(self_, raw.c); if closedHeight(self_, raw.c) != 0 { return raw.c, squid_error::Error.none; }
+            let remaining = node(self_, raw.c); if closedHeightForNode(self_, raw.c, remaining) != 0 { return raw.c, squid_error::Error.none; }
             if remaining.tag == Tag.variable {
                 let last = self_.variables.items[remaining.a].last;
                 if last == none { if remaining.b == 0 || remaining.b > cursor(self_) { return raw.c, squid_error::Error.none; } }
@@ -831,6 +849,11 @@ recursive fn resolveRoot(self_: Store&, root: Id, at: Cursor) -> Id, Error {
             }
         }
     }
+    let attribution_start = self_.nodes.len; let result, error = resolveRoot(self_, root, at);
+    saturatedAdd(self_.normalization.resolve_nodes_added, (self_.nodes.len - attribution_start) as u64);
+    return result, error;
+}
+recursive fn resolveRoot(self_: Store&, root: Id, at: Cursor) -> Id, Error {
     if !self_.use_resolution_cache || root <= never { return resolveDepth(self_, root, at, 0); }
     if at != 0 { return compositeWindow(self_, root, at); }
     if self_.mutation_epoch >= none || self_.effects.mutation_epoch >= none { return resolveDepth(self_, root, at, 0); }
@@ -860,7 +883,8 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
     increment(self_.normalization.resolve_depth_entries);
     // A proven closed subtree has no substitutions. Projected stores still
     // pass through the charged path to preserve their exact inference budget.
-    let height = closedHeight(self_, root);
+    let raw = node(self_, root);
+    let height = closedHeightForNode(self_, root, raw);
     if height != 0 && !self_.has_projections {
         if depth + height > self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
         return root, squid_error::Error.none;
@@ -870,7 +894,7 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
     var chased_non_var = false;
     var chased_value = default<Node>();
     if !self_.has_projections && self_.associated_equations.count == 0 && root > never {
-        var value = node(self_, root);
+        var value = raw;
         if value.tag == Tag.variable {
             if depth >= self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
             var id = root; var position = at;
@@ -881,7 +905,7 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
                 id = write.value.replacement; position = write.value.position + 1;
                 value = node(self_, id);
             }
-            let target_height = closedHeight(self_, id);
+            let target_height = closedHeightForNode(self_, id, value);
             if target_height != 0 {
                 if depth + target_height > self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
                 return id, squid_error::Error.none;
@@ -948,7 +972,7 @@ recursive fn resolveNode(self_: Store&, root: Id, at: Cursor, depth: i64, height
 // A builtin child can finish in the arrow's frame. Preserve the recursive
 // depth check and let projected stores charge their ordinary reads.
 recursive fn resolveFunctionChild(self_: Store&, child: Id, at: Cursor, depth: i64) -> Id, Error {
-    if child >= unit && child <= never && !self_.has_projections && closedHeight(self_, child) != 0 {
+    if child >= unit && child <= never && !self_.has_projections && (self_.associated_equations.count == 0 || closedHeight(self_, child) != 0) {
         if depth >= self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
         return child, squid_error::Error.none;
     }
@@ -1091,7 +1115,7 @@ fn occursUnify(self_: Store&, variable: u32, resolved_root: Id) -> bool, Error {
     return occursResolved(self_, variable, resolved_root);
 }
 fn occursResolved(self_: Store&, variable: u32, resolved_root: Id) -> bool, Error {
-    if closedHeight(self_, resolved_root) != 0 || resolved_root <= never { self_.occurs_steps += 1; return false, squid_error::Error.none; }
+    if resolved_root <= never || closedHeight(self_, resolved_root) != 0 { self_.occurs_steps += 1; return false, squid_error::Error.none; }
     if self_.occurs_seen.len < self_.nodes.len { self_.occurs_seen.resize(self_.nodes.len, 0);if self_.occurs_seen.failure!=squid_error::Error.none {return false,self_.occurs_seen.failure;} }
     self_.occurs_generation += 1;
     if self_.occurs_generation == 0 { for &value in self_.occurs_seen.items { value = 0; } self_.occurs_generation = 1; }
@@ -1849,9 +1873,14 @@ struct RowWork { id: Id, at: Cursor, depth: u32 = 0 }
 fn freeRowVariables(self_: Store&, root: Id) -> u32[>..], Error { return freeRowVariablesMode(self_, root, true); }
 fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Error {
     if bounded && (root <= never || closedHeight(self_, root) != 0) { return [], squid_error::Error.none; }
-    if bounded { let selected = head(self_, root, 0); if selected <= never || node(self_, selected).tag == Tag.variable || node(self_, selected).tag == Tag.type_constructor { return [], squid_error::Error.none; } }
+    let nodes = self_.nodes.items;
+    if bounded {
+        var selected = root;
+        if nodes[root].tag == Tag.variable || self_.associated_equations.count != 0 { selected = head(self_, root, 0); }
+        if selected <= never || nodes[selected].tag == Tag.variable || nodes[selected].tag == Tag.type_constructor { return [], squid_error::Error.none; }
+    }
     self_.normalization.free_row_queries += 1; var result: u32[>..] = [];
-    var stack: RowWork[64] = [default<RowWork>(); 64]; var stack_len: i64 = 1; stack[0] = RowWork { root, 0 , ..};
+    var stack: RowWork[16] = [default<RowWork>(); 16]; var stack_len: i64 = 1; stack[0] = RowWork { root, 0 , ..};
     var overflow: RowWork[>..<] = [];
     var seen_few: u64[16] = [0; 16]; var seen_few_len: i64 = 0; var seen = dictionary<u64, bool> {};
     while stack_len > 0 || overflow.len > 0 {
@@ -1860,10 +1889,15 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
         self_.normalization.free_row_visits += 1;
         if self_.has_projections { let error = chargeProjection(self_); if error != squid_error::Error.none { return [], error; } }
         if work.depth >= 1024 { return [], squid_error::Error.type_limit; } var id = work.id; var at = work.at;
-        while node(self_, id).tag == Tag.variable { let variable = node(self_, id); at = max(at, variable.b); let write = replacement(self_, variable.a, at); if !write.present { break; } id = write.value.replacement; at = write.value.position + 1; }
+        if bounded && id <= never { continue; }
+        var value = nodes[id];
+        while value.tag == Tag.variable {
+            at = max(at, value.b); let write = replacement(self_, value.a, at); if !write.present { break; }
+            id = write.value.replacement; at = write.value.position + 1; value = nodes[id];
+        }
         if bounded {
-            if id <= never || node(self_, id).tag == Tag.variable || node(self_, id).tag == Tag.type_constructor { continue; }
-            let height = closedHeight(self_, id); if height != 0 { if work.depth + height > 1024 { return [], squid_error::Error.type_limit; } continue; }
+            if id <= never || value.tag == Tag.variable || value.tag == Tag.type_constructor { continue; }
+            let height = closedHeightForNode(self_, id, value); if height != 0 { if work.depth + height > 1024 { return [], squid_error::Error.type_limit; } continue; }
         }
         let key = ((id as u64) << 32) | at;
         if seen_few_len < 16 {
@@ -1873,14 +1907,13 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
             if seen.count == 0 { for prior in seen_few { ::insert(seen, prior, true); } }
             if ::contains(seen,key) { continue; } ::insert(seen,key, true);
         }
-        let value = node(self_, id);
         let next_depth = work.depth + 1;
         if value.tag == Tag.function || value.tag == Tag.provider {
             var row_ = self_.effects.node(value.c); var row_at = max(at, row_.cursor);
             loop {
                 for label in self_.effects.list(row_.labels) {
                     for argument in operationArguments(self_, label) {
-                        if stack_len < 64 { stack[stack_len] = RowWork { argument, at, next_depth , ..}; stack_len += 1; }
+                        if stack_len < stack.len { stack[stack_len] = RowWork { argument, at, next_depth , ..}; stack_len += 1; }
                         else { overflow.push(RowWork { argument, at, next_depth , ..}); }
                     }
                 }
@@ -1892,36 +1925,36 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
         }
         match value.tag {
             function => {
-                if stack_len < 64 { stack[stack_len] = RowWork { value.a, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.a, at, next_depth , ..}); }
-                if stack_len < 64 { stack[stack_len] = RowWork { value.b, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.b, at, next_depth , ..}); }
+                if stack_len < stack.len { stack[stack_len] = RowWork { value.a, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.a, at, next_depth , ..}); }
+                if stack_len < stack.len { stack[stack_len] = RowWork { value.b, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.b, at, next_depth , ..}); }
             },
             product => {
                 for child in list(self_, List { value.a, value.b , ..}) {
-                    if stack_len < 64 { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; }
+                    if stack_len < stack.len { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; }
                     else { overflow.push(RowWork { child, at, next_depth , ..}); }
                 }
             },
             usage => {
-                if stack_len < 64 { stack[stack_len] = RowWork { value.a, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.a, at, next_depth , ..}); }
-                if value.c != 0 { if stack_len < 64 { stack[stack_len] = RowWork { value.c, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.c, at, next_depth , ..}); } }
+                if stack_len < stack.len { stack[stack_len] = RowWork { value.a, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.a, at, next_depth , ..}); }
+                if value.c != 0 { if stack_len < stack.len { stack[stack_len] = RowWork { value.c, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.c, at, next_depth , ..}); } }
             },
             scoped, forall, existential, array, list, cursor, resolver, provider => {
-                if stack_len < 64 { stack[stack_len] = RowWork { value.a, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.a, at, next_depth , ..}); }
+                if stack_len < stack.len { stack[stack_len] = RowWork { value.a, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { value.a, at, next_depth , ..}); }
             },
             state_provider => {
                 for child in [value.a, value.b, value.c] {
-                    if stack_len < 64 { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { child, at, next_depth , ..}); }
+                    if stack_len < stack.len { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { child, at, next_depth , ..}); }
                 }
             },
             record => {
                 for i in value.b {
                     let child = recordField(self_, value, i).ty;
-                    if stack_len < 64 { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { child, at, next_depth , ..}); }
+                    if stack_len < stack.len { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { child, at, next_depth , ..}); }
                 }
             },
             nominal, projection, instance_selection => {
                 for child in nominalArguments(self_, value) {
-                    if stack_len < 64 { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { child, at, next_depth , ..}); }
+                    if stack_len < stack.len { stack[stack_len] = RowWork { child, at, next_depth , ..}; stack_len += 1; } else { overflow.push(RowWork { child, at, next_depth , ..}); }
                 }
             },
             _ => {},

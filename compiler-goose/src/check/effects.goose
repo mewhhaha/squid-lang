@@ -87,7 +87,8 @@ fn row(self_: Store&, labels: const Label[:], tail: Tail) -> Id, Error {
     if labels.len == 0 && tail == Tail.closed { return 0, squid_error::Error.none; }
     if labels.len > none - self_.labels.len { return 0, squid_error::Error.effect_limit; }
     let start = self_.labels.len;
-    self_.labels.append(labels);if self_.labels.failure!=squid_error::Error.none {return 0,self_.labels.failure;}
+    if labels.len != 0 { self_.labels.append(labels); }
+    if self_.labels.failure!=squid_error::Error.none {return 0,self_.labels.failure;}
     let result, error = add(self_, Row { List { start as u32, labels.len as u32 }, tail , ..});
     if error != squid_error::Error.none { self_.labels.pop_n(self_.labels.len - start); }
     return result, error;
