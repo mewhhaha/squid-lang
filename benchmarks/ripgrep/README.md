@@ -8,10 +8,15 @@ The borrowed scanner now leads the fastest matched Rust CPU reference
 on both log inputs. It uses **5.3–6.0% less CPU** on dense logs and
 **1.4–2.0% less CPU** on sparse logs in the two paired runs. Direct-read
 Rust still uses less peak memory than the borrowed scanner. On the
-source tree, the newer x64 backend narrowed the four-worker sparse count
-to within **0.5% CPU** of matched Rust. Rust still leads dense counts
-and filename search. [Log measurements](#keeping-successful-offset-predictions-in-one-loop) ·
-[Source measurements](#using-the-current-x64-backend-for-source-search)
+source tree, frequency-ranked anchor pairs, top-level short-needle
+dispatch, miss-gated offset prediction, and confirmation-vector newline
+reuse cut dense-source copied CPU by **3.4–3.5%** versus the previous
+copied scanner across two 15-round warm-tmpfs placements (**−0.9% to
++3.1% CPU** and **−1.8% to +0.3% wall** versus matched direct-read Rust),
+while leading both stock ripgrep modes by **37–58% CPU** and **85–86%
+peak RSS**. Matched Rust still leads filename search by **3.5–4.8% CPU**.
+[Log measurements](#keeping-successful-offset-predictions-in-one-loop) ·
+[Source measurements](#ranked-byte-pairs-and-lf-reuse-on-the-source-tree)
 
 The runner now includes a read-only borrowed-input arm. On the original
 log workloads it used **23–27% less sparse CPU** and **21–22% less dense
@@ -1366,24 +1371,78 @@ candidate confirmation and line advancement together. It must preserve
 ordered results, tail bounds, and the pending line across windows.
 The dense end-to-end gap is about **5 ms CPU**. Hoisting two AVX2
 lane duplications changed CPU by less than **0.5%** in a native replay
-of the prefilter alone. The phase profile leaves candidate confirmation
+of the prefilter alone. The phase profile left candidate confirmation
 and line advancement as the next stages to isolate. [Thread CPU and native replay](source-backend-recheck.json)
+
+### Ranked byte pairs and LF reuse on the source tree
+
+Profiling the copied x64 scanner on Linux 6.12 (`return`) isolated two
+avoidable costs: checking the first and last bytes (`r` and `n`) admitted
+**355,449 false candidates** (53.4% of all candidates), and once armed,
+the line-offset predictor never disarmed on a miss (**97.4% miss rate**
+across 237,700 source probes, versus **83.3% hits** on dense logs).
+Re-checking needle length and bounds inside the hot loop also forced
+calls and stack spills during candidate verification.
+
+[The copied scanner](scan.sq) now selects the two lowest-rank positions
+in the needle using the 256-byte ASCII frequency table from Andrew
+Gallant's `memchr 2.8.3` (`src/arch/all/packedpair/default_rank.rs`,
+`Unlicense OR MIT`), rebasing the existing 32-start AVX2 loop cursor by
+the smaller offset without changing its single-mask layout. (Unlike
+`memchr`'s deduplicating selector, the Squid loop picks the two
+lowest-rank positions directly and relies on full literal confirmation.)
+It dispatches needles of length **1–16** once per packet into call-free
+short paths (skipping newline and predictor setup in filename mode),
+gates offset prediction behind two equal offsets `<= length` and clears
+the guess on two consecutive misses, and reuses each confirmed 16-byte
+load to consume owned `\n` bytes directly (catching **69.15%** of Linux
+`return` line endings in prototype instrumentation without a second
+load). `io scan` also validates non-zero `needle_length` and in-bounds
+`lookahead` explicitly.
+
+Across two distinct four-physical-core placements on warm tmpfs (**15
+rotating rounds plus one warmup** per workload; Placement A: CPUs
+`14,11,10,12`, Placement B: CPUs `15,13,9,8`; Wtime `f1dafd8` x64,
+byte-identical to `a1c2b56` at `33,512 B`), all 1,020 scored trials
+matched their output hashes with zero block I/O and zero major faults:
+
+| Workload | Squid new (A / B CPU) | Stock Squid (A / B CPU) | Direct Rust (A / B CPU) | Paired CPU vs stock | Paired CPU vs direct Rust | Paired wall vs direct Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source dense count, 4 workers | 81.64 / 86.27 ms | 84.99 / 89.75 ms | 79.42 / 85.16 ms | **−3.47% / −3.37%** | +3.10% / **−0.93%** | +0.34% / **−1.81%** |
+| Source filenames, 4 workers | 49.73 / 52.51 ms | 50.01 / 52.32 ms | 47.44 / 51.17 ms | +0.81% / −1.08% | +4.83% / +3.50% | **−9.29% / −2.87%** |
+| Source sparse count, 4 workers | 74.41 / 82.50 ms | 74.57 / 77.22 ms | 73.62 / 78.67 ms | 0.00% / +1.90% | +1.46% / +0.70% | +2.60% / **−3.90%** |
+| Source sparse count, 1 worker | 69.35 / 72.08 ms | 68.72 / 72.64 ms | 69.65 / 73.87 ms | +0.28% / +0.25% | +0.61% / **−0.81%** | +0.89% / **−1.57%** |
+| Logs dense count, 4 workers (`squid-direct`) | 22.74 / 22.34 ms | 21.83 / 21.41 ms | 25.76 / 25.18 ms | +4.63% / +3.10% | **−10.84% / −9.87%** | −4.32% / +13.06% |
+| Logs sparse count, 4 workers (`squid-direct`) | 16.66 / 17.63 ms | 17.02 / 17.99 ms | 17.45 / 18.20 ms | −5.90% / +2.03% | **−10.51% / −3.14%** | +8.72% / −5.05% |
+
+On dense source, Squid led `rg --mmap` by **56.1–58.2% CPU / 58.7–59.2%
+wall / 85.7% RSS** and `rg --no-mmap` by **37.4–38.1% CPU / 36.0–36.1%
+wall / 84.8% RSS**. On dense logs, the separate borrowed C arm remained
+unchanged at **14.90 / 13.75 ms CPU** versus **25.76 / 25.18 ms** for
+direct Rust. In the compiled x64 module, both short 32-start mask loops
+dropped to **0 GP stack stores / 3 reads**, and both candidate regions
+dropped to **0 stores, 0 reads, and 0 calls**. A 15-round userspace cycle
+profile on Placement A cut total dense-source samples by **14.53%**
+(**8,216 → 7,022**, versus **5,501** for direct Rust) and cut
+candidate-verification samples by **62.1%** (**2,784 → 1,056**).
+
+Verification passed all 14 standard differential edge cases, all six
+scored output hashes, 133 seam files, 24 changing-offset dense fixtures,
+every needle length **1–255** in both count and filename modes, seven
+malformed-packet traps (short packet, zero needle, oversized needle,
+oversized lookahead, each followed immediately by a valid scan), and
+three `first_only=1, open_line_matched=1` parity checks against stock.
+An independent adversarial check also verified the Wasm against a
+byte-by-byte oracle on **18,144 valid packets** and the x64 module on
+**23,523 packet checks** across all 681 attainable short-needle anchor
+patterns and 56 multi-window chains.
+[Two-placement samples, profiles, and witnesses](ranked-short-lf-results.json)
 
 ## The scanner
 
-`io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
+`io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
 
-Squid compares the first and last needle bytes at up to 32 candidate starts
-per iteration using two 16-lane SIMD groups. The compiler can check the
-four affine load ranges together before the leading loop. Each group
-combines its comparisons before extracting a mask. The scanner verifies
-the candidate bits in order before moving to the next window. A separate
-loop scans for the next newline after a hit, so repeated hits on one line
-count once. Filename mode returns after the first confirmed hit. Each
-count-mode packet owns a bounded set of candidate starts, carries the
-previous line's hit state, and includes up to `needle length − 1` bytes
-of lookahead. This
-preserves matches and line counts across 256 KiB boundaries. [Squid implementation](scan.sq)
+Squid selects two low-frequency anchor bytes in the needle using `memchr`'s 256-byte ASCII rank table and compares them at up to 32 candidate starts per iteration using two 16-lane SIMD groups (widened to one 32-byte AVX2 mask on x64). The compiler checks the four affine load ranges together before the leading loop. For needles up to 16 bytes, `scan_block` dispatches once per packet into a call-free SIMD verification loop with preloaded needle and mask vectors, and count mode reuses each confirmed 16-byte load to consume in-window newlines before falling back to `next_line_end`. Long needles and packet tails verify candidates in order via the general path. Filename mode returns after the first confirmed hit. Each count-mode packet owns a bounded set of candidate starts, carries the previous line's hit state, and includes up to `needle length − 1` bytes of lookahead. This preserves matches and line counts across 256 KiB boundaries. [Squid implementation](scan.sq)
 
 Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** reads file bytes straight into that packet and reuses the buffer for successive windows. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](src/main.rs)
 

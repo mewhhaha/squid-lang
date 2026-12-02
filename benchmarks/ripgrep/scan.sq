@@ -32,24 +32,24 @@ func first_matching_candidate input -> needle_start -> length -> start -> initia
   return 0
 
 // Each mask owns a distinct window of candidate starts.
-func next_literal input -> needle_start -> length -> vector_end -> first -> last -> from: U32 =>
-  let at = from
-  let offset = length - 1
+func next_literal input -> needle_start -> length -> vector_end -> (off1: U32) -> (dist: U32) -> first -> last -> from: U32 =>
+  let at: U32 = from + off1
+  let end = vector_end + off1
   for ever:
-    if at + 32 > vector_end:
+    if at + 32 > end:
       break
     // The affine windows share the loop's bounds proof.
     let starts_low = simd.load_u8x16 at input
-    let ends_low = simd.load_u8x16 (at + offset) input
+    let ends_low = simd.load_u8x16 (at + dist) input
     let starts_high = simd.load_u8x16 (at + 16) input
-    let ends_high = simd.load_u8x16 (at + offset + 16) input
+    let ends_high = simd.load_u8x16 (at + dist + 16) input
     let low = candidate_mask starts_low ends_low first last
     let high = candidate_mask starts_high ends_high first last
     let mask = low | (high << 16)
     if mask != 0:
       // Check the leading candidate here so the common short match can
       // return directly. The remaining candidates still run in order.
-      let pos = at + bytes.first_mask_bit mask
+      let pos = at - off1 + bytes.first_mask_bit mask
       if length <= 16 and pos + 16 <= input.length:
         let expected = simd.load_u8x16 needle_start input
         let actual = simd.load_u8x16 pos input
@@ -60,18 +60,18 @@ func next_literal input -> needle_start -> length -> vector_end -> first -> last
         if literal_at input needle_start length pos:
           return pos
       if (mask & (mask - 1)) != 0:
-        let hit = first_matching_candidate input needle_start length at (mask & (mask - 1))
+        let hit = first_matching_candidate input needle_start length (at - off1) (mask & (mask - 1))
         if hit != 0:
           return hit
     at := self + 32
-  if at + 16 <= vector_end:
+  if at + 16 <= end:
     let begins = simd.load_u8x16 at input
-    let ends = simd.load_u8x16 (at + offset) input
-    let hit = first_matching_candidate input needle_start length at (candidate_mask begins ends first last)
+    let ends = simd.load_u8x16 (at + dist) input
+    let hit = first_matching_candidate input needle_start length (at - off1) (candidate_mask begins ends first last)
     if hit != 0:
       return hit
     at := self + 16
-  for pos in at .. vector_end:
+  for pos in (at - off1) .. vector_end:
     if literal_at input needle_start length pos:
       return pos
   return 0
@@ -92,19 +92,193 @@ func next_line_end (input: #[U8]) -> newline -> (from: U32) -> (limit: U32): U32
       return pos
   return limit
 
+// memchr 2.8.3 DefaultFrequencyRank, MIT/Unlicense. Smaller ranks are rarer.
+const byte_ranks: #[U8] = #[
+  55, 52, 51, 50, 49, 48, 47, 46, 45, 103, 242, 66, 67, 229, 44, 43,
+  42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 56, 32, 31, 30, 29, 28,
+  255, 148, 164, 149, 136, 160, 155, 173, 221, 222, 134, 122, 232, 202, 215, 224,
+  208, 220, 204, 187, 183, 179, 177, 168, 178, 200, 226, 195, 154, 184, 174, 126,
+  120, 191, 157, 194, 170, 189, 162, 161, 150, 193, 142, 137, 171, 176, 185, 167,
+  186, 112, 175, 192, 188, 156, 140, 143, 123, 133, 128, 147, 138, 146, 114, 223,
+  151, 249, 216, 238, 236, 253, 227, 218, 230, 247, 135, 180, 241, 233, 246, 244,
+  231, 139, 245, 243, 251, 235, 201, 196, 240, 214, 152, 182, 205, 181, 127, 27,
+  212, 211, 210, 213, 228, 197, 169, 159, 131, 172, 105, 80, 98, 96, 97, 81,
+  207, 145, 116, 115, 144, 130, 153, 121, 107, 132, 109, 110, 124, 111, 82, 108,
+  118, 141, 113, 129, 119, 125, 165, 117, 92, 106, 83, 72, 99, 93, 65, 79,
+  166, 237, 163, 199, 190, 225, 209, 203, 198, 217, 219, 206, 234, 248, 158, 239,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+
+func anchors (input: #[U8]) -> (start: U32) -> (length: U32): (U32, U32) =>
+  if length <= 1:
+    return (0, 0)
+  let low: U32 = 0
+  let high: U32 = 1
+  let a = byte_ranks.at (input.at start).to_u32
+  let b = byte_ranks.at (input.at (start + 1)).to_u32
+  let low_rank = a
+  let high_rank = b
+  if b < a:
+    low := 1
+    high := 0
+    low_rank := b
+    high_rank := a
+  for i in 2 .. length:
+    let rank = byte_ranks.at (input.at (start + i)).to_u32
+    if rank < low_rank:
+      high := low
+      high_rank := low_rank
+      low := i
+      low_rank := rank
+    else:
+      if rank < high_rank:
+        high := i
+        high_rank := rank
+  return (min low high, max low high)
+
 // Bytes after limit can finish a literal but belong to the next block.
-func scan_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit: U32) -> (open_line_matched: Bool) -> (first_only: Bool): ScanResult =>
+func scan_general_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit: U32) -> (open_line_matched: Bool) -> (first_only: Bool): ScanResult =>
   let offset = length - 1
   let vector_end = min limit (input.length - offset)
-  let first = simd.u8_splat (input.at needle_start)
-  let last = simd.u8_splat (input.at (needle_start + offset))
+  let (off1, off2) = anchors input needle_start length
+  let dist = off2 - off1
+  let first = simd.u8_splat (input.at (needle_start + off1))
+  let last = simd.u8_splat (input.at (needle_start + off2))
   let newline = simd.u8_splat 10
   let cursor = needle_start + length
   let matched = open_line_matched
-  let predict = length <= 16 and not first_only and limit >= cursor + 4096
-  let expected = if predict then simd.load_u8x16 needle_start input else simd.u8_splat 0
-  let expected_mask = (1 << min length 16) - 1
+  let count: U64 = 0
+  for ever:
+    if matched:
+      let end = next_line_end input newline cursor limit
+      if end >= limit:
+        break
+      count := self + 1
+      cursor := end + 1
+      matched := false
+    let hit = next_literal input needle_start length vector_end off1 dist first last cursor
+    if hit == 0:
+      break
+    if first_only:
+      return { matched_lines: 1, open_line_matched: false }
+    // The CLI rejects needles containing a newline.
+    cursor := hit + length
+    matched := true
+  return { matched_lines: count, open_line_matched: matched }
+
+@[inline] func next_literal_short input -> needle_start -> length -> (vector_end: U32) -> (off1: U32) -> (dist: U32) -> first -> last -> (fast_end: U32) -> expected -> valid -> from: U32 =>
+  let at: U32 = from + off1
+  for ever:
+    if at + 32 > fast_end:
+      break
+    let starts_low = simd.load_u8x16 at input
+    let ends_low = simd.load_u8x16 (at + dist) input
+    let starts_high = simd.load_u8x16 (at + 16) input
+    let ends_high = simd.load_u8x16 (at + dist + 16) input
+    let low = candidate_mask starts_low ends_low first last
+    let high = candidate_mask starts_high ends_high first last
+    let mask = low | (high << 16)
+    for ever:
+      if mask == 0:
+        break
+      let pos = at - off1 + bytes.first_mask_bit mask
+      let actual = simd.load_u8x16 pos input
+      if (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid:
+        return pos
+      mask := self & (self - 1)
+    at := self + 32
+  // There are at most 31 complete vector starts plus up to 15 short starts left.
+  if at + 16 <= fast_end:
+    let begins = simd.load_u8x16 at input
+    let ends = simd.load_u8x16 (at + dist) input
+    let mask = candidate_mask begins ends first last
+    for ever:
+      if mask == 0:
+        break
+      let pos = at - off1 + bytes.first_mask_bit mask
+      let actual = simd.load_u8x16 pos input
+      if (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid:
+        return pos
+      mask := self & (self - 1)
+    at := self + 16
+  for pos in (at - off1) .. vector_end:
+    let equal = true
+    for i in 0 .. length:
+      if (input.at (needle_start + i)) != (input.at (pos + i)):
+        equal := false
+        break
+    if equal:
+      return pos
+  return 0
+
+// Code 1..16 consumes LF and code 17 skips a complete LF-free vector.
+// A zero code leaves newline search at the end of the literal.
+@[inline] func line_tail actual -> newline -> (valid: U32) -> (pos: U32) -> (limit: U32): U32 =>
+  let endings = simd.u8_bitmask (simd.u8_eq actual newline) & (65535 ^ valid)
+  let bit = bytes.first_mask_bit endings
+  if bit < 16 and pos + bit < limit:
+    return bit + 1
+  return if pos + 16 <= limit then 17 else 0
+
+@[inline] func next_literal_short_lf input -> needle_start -> length -> (vector_end: U32) -> (off1: U32) -> (dist: U32) -> first -> last -> (fast_end: U32) -> expected -> valid -> from -> newline -> limit: U64 =>
+  let at: U32 = from + off1
+  for ever:
+    if at + 32 > fast_end:
+      break
+    let starts_low = simd.load_u8x16 at input
+    let ends_low = simd.load_u8x16 (at + dist) input
+    let starts_high = simd.load_u8x16 (at + 16) input
+    let ends_high = simd.load_u8x16 (at + dist + 16) input
+    let low = candidate_mask starts_low ends_low first last
+    let high = candidate_mask starts_high ends_high first last
+    let mask = low | (high << 16)
+    for ever:
+      if mask == 0:
+        break
+      let pos = at - off1 + bytes.first_mask_bit mask
+      let actual = simd.load_u8x16 pos input
+      if (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid:
+        return (pos.to_u64 << 5) | (line_tail actual newline valid pos limit).to_u64
+      mask := self & (self - 1)
+    at := self + 32
+  // There are at most 31 complete vector starts plus up to 15 short starts left.
+  if at + 16 <= fast_end:
+    let begins = simd.load_u8x16 at input
+    let ends = simd.load_u8x16 (at + dist) input
+    let mask = candidate_mask begins ends first last
+    for ever:
+      if mask == 0:
+        break
+      let pos = at - off1 + bytes.first_mask_bit mask
+      let actual = simd.load_u8x16 pos input
+      if (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid:
+        return (pos.to_u64 << 5) | (line_tail actual newline valid pos limit).to_u64
+      mask := self & (self - 1)
+    at := self + 16
+  for pos in (at - off1) .. vector_end:
+    let equal = true
+    for i in 0 .. length:
+      if (input.at (needle_start + i)) != (input.at (pos + i)):
+        equal := false
+        break
+    if equal:
+      return pos.to_u64 << 5
+  return 0
+
+func scan_short_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit: U32) -> (open_line_matched: Bool) -> (vector_end: U32) -> (off1: U32) -> (dist: U32) -> first -> last: ScanResult =>
+  let expected = simd.load_u8x16 needle_start input
+  let valid = (1 << length) - 1
+  let short_end = min vector_end (input.length - 15)
+  let fast_end = short_end + off1
+  let newline = simd.u8_splat 10
+  let cursor = needle_start + length
+  let matched = open_line_matched
+  let predict = limit >= cursor + 4096
   let guess: I32 = -1
+  let learning: I32 = -1
+  let misses: U32 = 0
   let count: U64 = 0
   for ever:
     if matched:
@@ -115,35 +289,62 @@ func scan_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit
       cursor := end + 1
       matched := false
     let hit: U32 = 0
-    // A skipped matching line would need room for the literal and its newline.
+    let line_code: U32 = 0
+    // A predicted offset <= length cannot skip a whole matching line.
     if guess >= 0:
-      let delta = guess.to_u32
-      let pos = cursor + delta
-      if pos < vector_end and pos + 16 <= input.length:
-        let chars = simd.load_u8x16 pos input
-        if (simd.u8_bitmask (simd.u8_eq chars expected) & expected_mask) == expected_mask:
-          if delta <= length:
-            hit := pos
-          else:
-            let prefix = simd.load_u8x16 cursor input
-            let endings = simd.u8_bitmask (simd.u8_eq prefix newline)
-            if (endings & ((1 << delta) - 1)) == 0:
-              hit := pos
+      let pos = cursor + guess.to_u32
+      if pos < short_end:
+        let actual = simd.load_u8x16 pos input
+        if (simd.u8_bitmask (simd.u8_eq actual expected) & valid) == valid:
+          hit := pos
+      if hit != 0:
+        misses := 0
+      else:
+        misses := self + 1
+        if misses == 2:
+          guess := -1
+          learning := -1
+          misses := 0
     if hit == 0:
-      hit := next_literal input needle_start length vector_end first last cursor
+      let result = next_literal_short_lf input needle_start length vector_end off1 dist first last fast_end expected valid cursor newline limit
+      hit := (result >> 5).to_u32
+      line_code := (result & 31).to_u32
     if hit == 0:
       break
-    let delta = hit - cursor
-    // A long search may have crossed unmatched lines. Keep the last
-    // usable offset and check it again on the next line.
-    if predict and delta < 16:
-      guess := delta.to_i32
-    if first_only:
-      return { matched_lines: 1, open_line_matched: false }
-    // The CLI rejects needles containing a newline.
-    cursor := hit + length
-    matched := true
+    if predict and guess < 0:
+      let delta = hit - cursor
+      if delta <= length:
+        if learning == delta.to_i32:
+          guess := learning
+        else:
+          learning := delta.to_i32
+    if line_code != 0 and line_code != 17:
+      cursor := hit + line_code
+      count := self + 1
+    else:
+      cursor := hit + (if line_code == 17 then 16 else length)
+      matched := true
   return { matched_lines: count, open_line_matched: matched }
+
+// Dispatch on the whole needle once per guest scan packet.
+func scan_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit: U32) -> (open_line_matched: Bool) -> (first_only: Bool): ScanResult =>
+  if length > 16 or needle_start + 16 > input.length:
+    return scan_general_block input needle_start length limit open_line_matched first_only
+  let vector_end = min limit (input.length - (length - 1))
+  let (off1, off2) = anchors input needle_start length
+  let dist = off2 - off1
+  let first = simd.u8_splat (input.at (needle_start + off1))
+  let last = simd.u8_splat (input.at (needle_start + off2))
+  if first_only and not open_line_matched:
+    let cursor = needle_start + length
+    let fast_end = min vector_end (input.length - 15) + off1
+    let expected = simd.load_u8x16 needle_start input
+    let valid = (1 << length) - 1
+    let hit = next_literal_short input needle_start length vector_end off1 dist first last fast_end expected valid cursor
+    return { matched_lines: (if hit != 0 then 1 else 0), open_line_matched: false }
+  if first_only:
+    return scan_general_block input needle_start length limit open_line_matched true
+  return scan_short_block input needle_start length limit open_line_matched vector_end off1 dist first last
 
 // The four header bytes carry needle length, line state, lookahead, and mode.
 io scan (packet: #[U8]): U64 =>
@@ -151,8 +352,13 @@ io scan (packet: #[U8]): U64 =>
     return panic "short scan packet"
   let header_bytes: U32 = 4
   let needle_length = packet[0].to_u32
+  if needle_length == 0 or needle_length > packet.length - header_bytes:
+    return panic "invalid needle length"
   let open_line_matched = packet[1] != 0
-  let start_limit = packet.length - packet[2].to_u32
+  let lookahead = packet[2].to_u32
+  if lookahead > packet.length - (header_bytes + needle_length):
+    return panic "invalid lookahead"
+  let start_limit = packet.length - lookahead
   let first_only = packet[3] != 0
   let result = scan_block packet header_bytes needle_length start_limit open_line_matched first_only
   return (result.matched_lines << 1) | (if result.open_line_matched then 1 else 0)
