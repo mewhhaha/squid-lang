@@ -1472,6 +1472,48 @@ The index bytes match Git on both packs. The maintained build reproduces
 all six suite outputs, 17 boundary witnesses, and 14 extra pack path
 checks. [Paired results, phase samples, and build identities](pack-index-reuse-results.json)
 
+### Sharing a guest for pack headers and deltas
+
+The maintained Squid indexer used **1.8–2.6% more CPU** and
+**1.6–3.2% more peak RSS** than matched Rust in the fresh runs. It
+used **27–32% less CPU** than Gitoxide and led both stock tools on
+wall time and peak RSS. Every timed index matched Git byte for byte.
+
+A prototype combined header decoding and the forward delta ring in one
+guest. Returning a scalar header kept the ring reservation live. Separate
+scratch ranges held restored bases, outputs and commands during rereads.
+The prototype handled **121** such deltas on the recorded pack and
+**254** on the larger one. Compared with the two-guest ring on the same
+Wasm, paired CPU moved between **0.4% lower and 0.1% higher**. Peak RSS
+rose **4.6–5.7%**. Sharing only the header and forward ring while keeping
+the other guest for rereads reduced CPU by **up to 0.7%** on the larger
+pack. It still used **1.8–2.2% more CPU** and **2.0–4.2% more peak RSS**
+than maintained matched Rust across the two packs. The maintained
+indexer keeps its existing path.
+
+The transport limit reproduces with two small exports on the current
+compiler. A scalar call leaves the earlier packet intact. Publishing an
+array overwrites that packet at offset 2048. A separate 128 KiB allocation
+moves its bytes to offset 43040. The ring prototype used an older pinned
+compiler and a fixed layout in the transport arena. That layout only
+works while the host controls which operations touch the arena. Both
+prototype layouts passed 16 path checks, including streamed input,
+the oversized-tree path, an invalid zlib checksum and a delta that
+exceeded the staging capacity.
+[Paired samples, sources, build identities, and ABI reproducer](pack-single-guest-results.json)
+
+The scalar-header experiment puts the measured benefit of the local
+change below one percent of total CPU. A larger change could keep the
+cache in a `#process` state owner and give the inflater a checked,
+exclusive byte range for one call. The existing ABI supports read-only
+loans from the host. A writable loan to the host would need bounds,
+lifetime and trap-cleanup guarantees. Earlier phase measurements put
+the cost of producing and applying a separate plan on the larger pack
+at **1.1–1.4 ms more CPU** than Rust's single pass. That estimates the
+opportunity in that phase. End-to-end gains need measurement on both
+packs. [Phase measurements](pack-operand-packet-results.json) ·
+[Guest ABI](../../docs/host/guest-abi.md)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. Use the AOT backend from the [Squid 0.8.2 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2), [qsv 30.0.0](https://github.com/dathere/qsv/releases/tag/30.0.0) with Polars enabled, [Gitoxide 0.62.0](https://github.com/GitoxideLabs/gitoxide/releases/tag/v0.62.0), Git, Clang with LLD, `ar`, Python 3 and Rust 1.99.0. Replay targets `x86-64-v3`. Both the replay runner and the timer need the static C library development archives for `-static-pie`. The builds were verified with Clang 23.1.5. Keep Ink and Pen checked out beside Squid. The runner archives the pinned Ink source, fetches the projected CSV and photographs into its work directory, generates the event tapes from the checked-in seed positions, builds the comparison arms, and verifies all output hashes before accepting times. The Ink checkout needs commit `98a0bfde8c0c5b5abc41b1514a17e18717141772`.

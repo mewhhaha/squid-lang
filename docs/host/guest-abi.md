@@ -25,6 +25,12 @@ It leaves application pools and packet transport alone. The result counts
 the temporary owners reclaimed by that call. Calling it again while idle
 reclaims zero additional owners. The host resets the packet arena separately.
 
+`squid:allocate` can move the packet arena when it grows. Returning an array
+can publish the result at the start of the arena and overwrite an earlier
+packet. Consume packet results before the next operation that can change the
+arena. Keep state needed across invocations in a named guest owner, such as a
+process's state.
+
 During the compiler migration, ordinary programs can still emit earlier
 profiles. The sections below document those existing profiles as well as the
 shared scalar, packet and callback representation. Unconditional data-stack
