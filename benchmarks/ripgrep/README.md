@@ -839,6 +839,31 @@ first read would avoid about 1,220 reads while reading about 10 MiB more
 on this tree, and its measured wall-time result varied by placement.
 [Paired samples, worker traces, and checked-view reproducers](borrowed-view-recheck.json)
 
+### Current compiler and larger borrowed windows
+
+The compiler checkpoint for checked constant tables emitted byte-identical
+Wasm for the three borrowed scanners in this repeat. With Wtime
+`76eaea8`, the 128-byte rejection scanner kept essentially the same CPU
+cost with 512 KiB windows. Increasing the window to 2 MiB narrowed the
+gap to prefaulted matched Rust to **6.6–9.7% CPU** on sparse logs and
+**9.6–10.5% CPU** on dense logs across two 13-round repeats. Peak RSS
+was **58–63% lower** than prefaulted Rust and **3–6% higher** than Rust
+with page retirement. Whole-file views narrowed the sparse CPU gap
+further, while raising peak RSS to about 26 MiB and taking
+**19–22% longer** than retiring Rust on that workload. The 2 MiB
+scanner beat mapped ripgrep on CPU, wall time, and peak RSS. Both log
+counts and all 13 standard edge witnesses matched.
+
+The generated C still emits a native read-only-memory range check for
+each vector load in the unrolled scan. The language's view bounds and
+the host's actual mapped byte count can differ. A focused backend
+experiment can check one proven affine span for consecutive reads and
+measure how much of the remaining CPU gap it covers. A wider compiler
+and ABI change could validate borrowed spans at entry and propagate
+that guarantee through the call graph. That would need escape and
+rebind rules, and tests for short bindings and recovery.
+[Paired log results and artifact identities](borrowed-window-current-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
