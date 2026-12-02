@@ -1,21 +1,19 @@
 # Squid task navigation
 
-Start with [the current handoff](../CONTINUE.md) and the
-[owned-storage rewrite](STORAGE_REWRITE.md). One real Gdev frame has passed in
-Pen; broader qualification and tasks 110–121 remain unfinished.
+Start with [the current handoff](../CONTINUE.md), [DESIGN.md](../DESIGN.md),
+and [PLAN.md](../PLAN.md).
 
-The
-[earlier task program](https://github.com/mewhhaha/squid-lang/blob/e2fbe95b4ece3e2d4fd442d95274bb6156815705/tasks/README.md)
-preserves the 001–109 index, coverage matrix, dependency rules, qualification
-records and benchmark methods. Those task files remain here so unresolved
-requirements and evidence are not lost. Earlier counted-memory and language-task
-directions are superseded by the owned-storage contract, not compatibility
-requirements.
+Active compiler, language, and runtime tracks:
 
-[PLAN.md](../PLAN.md) records the current direction and links the original
-scope. Task [999](999-remove-tasks-and-plan.md) is the separate final completion
-audit; reorganizing documentation does not satisfy its dependencies or remove
-plans.
+- [MEMORY_MODEL.md](MEMORY_MODEL.md): owned-storage memory model and pure shadowing
+- [CONCURRENCY_VNEXT.md](CONCURRENCY_VNEXT.md): `#kernel`, `#process`, and deterministic parallel work
+- [FAST_COMPILE.md](FAST_COMPILE.md): incremental reuse and sub-second compile tracks
+- [LANGUAGE_COHERENCE.md](LANGUAGE_COHERENCE.md): vNext syntax and semantic coherence items
+- [DELETE_SCOPED.md](DELETE_SCOPED.md): legacy scoped-backend pruning checklist
+- [PERFORMANCE_IDEAS.md](PERFORMANCE_IDEAS.md): benchmark and optimizer backlog
+
+Earlier archived task logs remain available in pinned Git history
+([earlier task program](https://github.com/mewhhaha/squid-lang/blob/e2fbe95b4ece3e2d4fd442d95274bb6156815705/tasks/README.md)).
 
 For documentation-only edits, check formatting, links and `git diff --check`.
 For code changes, follow [AGENTS.md](../AGENTS.md) and the active task's

@@ -15,7 +15,7 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 | `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` | Local rebinding uses `:=` (`x := self + 1`) |
 | `1 + 2.0` | `@u32.to_f32 1 + 2.0` | No implicit `U32` / `F32` conversion |
 | `let t = Clock.now ()` | `use t <- Clock.now ()` | Effects require `use <-` and `handler` + `.handle ... .run` / `@handle` |
-| Mutating a borrowed param | `func f (xs: own #[U32]): #[U32] =>` | Mark parameter `own` or copy via `let local = xs.copy` |
+| Updating a borrowed param | `func f (xs: own #[U32]): #[U32] =>` | Mark parameter `own` or copy via `let local = xs.copy` |
 
 ## 2. Scalars & Built-in Types
 
@@ -78,15 +78,15 @@ func unwrap_or_zero (opt: Maybe U32): U32 =>
   return v
 ```
 
-## 4. Ownership, Borrowing & In-Place Mutation
+## 4. Ownership, Borrowing & In-Place Updates
 
-- Locals owning an array (`let a = #[1, 2, 3]`) mutate **in place with zero copies** via `a[i] := val`, `a := self.push val` (or `a := @storage.push self val`), `a := self.truncate n`.
-- `let b = a` **borrows** `a` until `b`'s last read; mutating `a` while `b` is still live fails with `[ALIASED_UPDATE]`.
-  - Fix: `let b = a.copy` (explicit snapshot) or finish reading `b` before mutating `a`.
+- Locals owning an array (`let a = #[1, 2, 3]`) update **in place with zero copies** via `a[i] := val`, `a := self.push val` (or `a := @storage.push self val`), `a := self.truncate n`.
+- `let b = a` **borrows** `a` until `b`'s last read; updating `a` while `b` is still live fails with `[ALIASED_UPDATE]`.
+  - Fix: `let b = a.copy` (explicit snapshot) or finish reading `b` before updating `a`.
 - Passing `a` to an `own` parameter **moves** `a`; reading `a` afterward fails with `[SPENT_VALUE]`.
   - Fix: pass `a.copy` or use the returned value (`let a = append_one a 9`).
 - Non-entry functions returning storage must return a fresh value, `.copy`, or an `own` parameter (`[RESULT_NOT_OWNED]`).
-- Module `const` arrays are deeply immutable; copy (`pool.copy`) before mutating.
+- Module `const` arrays are deeply immutable; copy (`pool.copy`) before updating.
 
 ## 5. Fast SIMD (`spark`), Shared-Memory Parallelism (`par_spark` / `par_reduce`) & `#kernel` / `#process`
 

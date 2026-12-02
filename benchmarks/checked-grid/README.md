@@ -15,4 +15,4 @@ The default seven rounds each use a fresh process per kernel, implementation and
 
 Inspect an artifact directly with `objdump -d --no-show-raw-insn build/checked-grid/trees-squid-inline1.cwasm`. The named function symbols include the Squid function name. A static call count measures emitted instructions. The guest timer measures their runtime effect.
 
-[Measurements and application checks](../../tasks/121-qualify-and-measure-owned-applications.md#checked-arrays-and-release-inlining)
+[Measurements](../evidence/measurements/checked-grid/)

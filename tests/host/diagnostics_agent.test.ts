@@ -312,11 +312,11 @@ Deno.test("diagnostics: real compiler CLI reports Solid-2 style blame and fixes 
         source:
           "io main (): U32 =>\n  let a = #[1, 2, 3]\n  let b = a\n  a[0] := 99\n  return a[0] + b[0]\n",
         patterns: [
-          /\[ALIASED_UPDATE\] Cannot mutate `a` in place while `b` still borrows it/,
+          /\[ALIASED_UPDATE\] Cannot update `a` in place while `b` still borrows it/,
           /in aliased_update\.sq › io main/,
           /at .*aliased_update\.sq:4:3/,
           /--------- borrowed by `b` here/,
-          /\^\^\^\^\^\^\^\^\^\^ mutated while borrowed/,
+          /\^\^\^\^\^\^\^\^\^\^ updated while borrowed/,
           /fix: Snapshot with `let b = a\.copy` \(line 3\)/,
           /doc: squid explain ALIASED_UPDATE/,
         ],
@@ -327,7 +327,7 @@ Deno.test("diagnostics: real compiler CLI reports Solid-2 style blame and fixes 
         source:
           "func bad (a: #[U32]): #[U32] =>\n  a[0] := 99\n  return a\nio main (): U32 => return (bad #[1, 2])[0]\n",
         patterns: [
-          /\[ALIASED_UPDATE\] Cannot mutate borrowed parameter `a` in place without `own`/,
+          /\[ALIASED_UPDATE\] Cannot update borrowed parameter `a` in place without `own`/,
           /in param_update\.sq › func bad/,
           /at .*param_update\.sq:2:3/,
           /----------- borrowed parameter \(not `own`\)/,

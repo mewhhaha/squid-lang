@@ -34,7 +34,7 @@ Run from the repository root after building the development compiler:
 ```sh
 deno task build:compiler:dev
 deno run -A host/derive_cli.ts --source model.sq --schema schema.json \
-  --output model_derived.sq --squidc compiler/zig-out-dev/bin/squidc
+  --output model_derived.sq --squidc compiler-goose/build/squidc-goose-dev
 ```
 
 Keep the output beside the source so relative imports resolve the same way. The

@@ -55,7 +55,7 @@ io main (): #[U32] =>
 
 ### Owned, in place
 
-Pass `own` to mutate arrays and recursive data in place without garbage collection, borrow-checker lifetimes, or accidental aliasing.
+Pass `own` to update arrays and recursive data in place without garbage collection, borrow-checker lifetimes, or accidental aliasing.
 
 ```squid
 type Tree is data = $Leaf U32 | $Branch (Tree, Tree)
@@ -73,9 +73,9 @@ func scale (items: own #[F32]) -> (k: F32): #[F32] =>
 
 | When timelines diverge | Cost | Gives you |
 |---|---|---|
-| `x.copy` | O(n) | An independent, mutable clone |
+| `x.copy` | O(n) | An independent, uniquely owned copy |
 | `freeze x` | O(1) | A read-only `*T` shared freely across scopes |
-| `fork x:` | O(edits) | Speculative mutations that roll back automatically on exit |
+| `fork x:` | O(edits) | Speculative updates that roll back automatically on exit |
 
 → [Owned updates and copies](docs/language/guide.md#owned-updates-and-copies)
 
@@ -85,7 +85,7 @@ Squid puts memory layout directly in the type so you choose dense storage withou
 
 | Write | Means |
 |---|---|
-| `#[T]` | Dynamic contiguous array, mutated in place |
+| `#[T]` | Dynamic contiguous array, updated in place when uniquely owned |
 | `#[n; T]` | Fixed-length array with compile-time bounds-check elimination |
 | `%[T]` | Packed sequential storage: SoA record columns and split-stream sums |
 | `~[T]` | Reversible sequence (`Seq T`) with constant-time reverse and copy. Use `~[]` for an empty sequence when the element type is known. |

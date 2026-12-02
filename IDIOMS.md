@@ -8,7 +8,7 @@ Squid puts memory layout in the type symbol so hot loops stay dense without chan
 
 | Type | Literal / Constructor | Layout & Complexity | Use When |
 |---|---|---|---|
-| `#[T]` (`Array T`) | `#[1, 2, 3]` | Contiguous mutable buffer; O(1) index, amortized O(1) push | Default collection, random access, `spark` SIMD, in-place indexing |
+| `#[T]` (`Array T`) | `#[1, 2, 3]` | Contiguous dynamic buffer; O(1) index, amortized O(1) push | Default collection, random access, `spark` SIMD, in-place updates |
 | `#[n; T]` | `#[4; F32]` | Equal-length-checked fixed array family | Matrices, small fixed vectors, zero-bounds-check hot inner loops |
 | `&[T]` (`View T`) | `&xs[start..end]` | Zero-copy read-only borrowed slice | Passing read-only subranges without copying |
 | `%[T]` (`Packed T`) | `%[1, 2, 3]` | Non-indexable dense sequential storage: SoA columns for records/tuples, dense U8 tag + payload streams for sums | Event/command logs, particle SoA sweeps, sum-type streams scanned with `for` + `case` |
@@ -47,14 +47,14 @@ func mirror_middle (n: U32): U32 =>
 io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
 ```
 
-## 2. Zero-Copy Ownership, `own`, and In-Place Mutation
+## 2. Zero-Copy Ownership, `own`, and In-Place Updates
 
 - **Borrow by default.** An unannotated parameter (`func sum (xs: #[U32])`) borrows with zero copies and leaves ownership with the caller.
-- **Take `own` to mutate and return in place.** Use `xs: own #[T]` (or `state: own State` for large records holding storage) and rebind with `:=` (`xs := self.push v`, `xs[i] := self * 2`, `state.field := ...`). The compiler reuses the buffer or boxed record block in place with zero GC and zero extra allocation.
+- **Take `own` to update and return in place.** Use `xs: own #[T]` (or `state: own State` for large records holding storage) and rebind with `:=` (`xs := self.push v`, `xs[i] := self * 2`, `state.field := ...`). The compiler reuses the buffer or boxed record block in place with zero GC and zero extra allocation.
 - **Make timeline splits explicit.**
-  - `x.copy` — O(n) independent mutable clone (O(1) for `~[T]`).
+  - `x.copy` — O(n) independent uniquely owned copy (O(1) for `~[T]`).
   - `freeze x` — O(1) immutable `*T` shared across scopes and closures.
-  - `fork x:` — O(edits) speculative mutation block that rolls back `x` automatically on exit (pure only; no `Foreign` effects inside `fork`).
+  - `fork x:` — O(edits) speculative update block that rolls back `x` automatically on exit (pure only; no `Foreign` effects inside `fork`).
   - `region:` — O(1) deterministic scratch arena block that rewinds all local scratch allocations on exit (and promotes/detaches an owned returned array), while statically rejecting escaping views, references, closures, or frozen handles.
   - Large local arrays automatically spill from the bounded bump stack to the power-of-two heap when the stack budget fills, and are reclaimed automatically on scope/region exit without manual `--stack-mb` tuning.
 
@@ -122,7 +122,7 @@ io main (): U32 => pick_limit $Fast ($Some 140) + bounded_step #[10, 20] 1 + spl
 ## 4. High-Throughput SIMD, Deterministic Parallelism & Scaling Primitives
 
 - **Vectorize pure elementwise maps with `spark`.** `spark #[expr | i <- 0 .. n]` compiles to 4-wide Wasm `v128` SIMD (and reuses uniquely owned buffers in place when assigned back).
-- **Scale across CPU cores with `par_spark` and `par_reduce`.** `par_spark #[expr | i <- 0 .. n]` and `par_reduce init combine #[expr | i <- 0 .. n]` outline pure parallel chunk workers over native OS threads (`SQUID_THREADS=N`) with deterministic fixed-chunk reduction order (bit-exact across thread counts, even for `F32`/`F64`). Captures must be immutable (`*T`, `&[T]`, or scalars — mutable owners are statically rejected with `PARALLEL_MUTABLE_CAPTURE`).
+- **Scale across CPU cores with `par_spark` and `par_reduce`.** `par_spark #[expr | i <- 0 .. n]` and `par_reduce init combine #[expr | i <- 0 .. n]` outline pure parallel chunk workers over native OS threads (`SQUID_THREADS=N`) with deterministic fixed-chunk reduction order (bit-exact across thread counts, even for `F32`/`F64`). Captures must be shareable (`*T`, `&[T]`, or scalars — non-frozen owned containers are statically rejected with `PARALLEL_MUTABLE_CAPTURE`).
 - **Stream host buffers zero-copy with `&[T]`.** Entrypoints taking `buf: &[U8]` (or `&[U32]`, `&[F32]`, `&[F64]`, `(meta, &[T])`) read directly from read-only host memory (`squid:host_ro`, memory 1) without copying through the transport bank.
 - **Compose zero-alloc pipelines and dense structures.** Use `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for fused zero-allocation pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]` to guide inlining and cold-code placement.
 - **Write direct `for v in xs:` reductions.** `for v in xs: acc := self + v` automatically lowers to 16-wide `v128` SIMD for `U32`/`I32`, 8-wide `v128` for `U64`/`I64`, and exact IEEE-754 left-to-right 4× unrolled loops for `F32`/`F64` across `#[T]`, `%[T]`, and `~[T]`.
@@ -264,7 +264,7 @@ io main (): U32 =>
 | Prefer | Avoid | Why |
 |---|---|---|
 | `let $Some v = opt else: return 0` | Nested `case` pyramids | Keeps the happy path flat |
-| `xs := self.push v` / `xs[i] := self + 1` | Rebuilding arrays per iteration | Mutates uniquely owned storage in place with zero copies |
+| `xs := self.push v` / `xs[i] := self + 1` | Rebuilding arrays per iteration | Updates uniquely owned storage in place with zero copies |
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |
 | `~[T]` for frequent reverse/split/front ops | Copying `#[T]` on every front edit | O(1) `.reverse`/`.copy` and O(log16 m) `.split`/`.concat` |

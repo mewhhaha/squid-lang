@@ -1,9 +1,7 @@
 # Standard library performance
 
-Use the [language guide](../docs/language/guide.md) and
-[owned-storage profile](../docs/compiler/SCOPED_STORAGE.md) for current contracts.
-The rewrite is unfinished: ordinary pure modules can still select ABI 3. Check
-the actual guest manifest before attributing measurements to owned storage.
+Use the [language spec](../docs/language/spec.md) and
+[language guide](../docs/language/guide.md) for current contracts.
 Earlier counted-runtime/List-layout measurements and optimizer details remain in
 [the pinned historical document](https://github.com/mewhhaha/squid-lang/blob/4b594a129df6683c900021f355dd771a3de4a311/std/PERFORMANCE.md).
 
@@ -11,7 +9,7 @@ Earlier counted-runtime/List-layout measurements and optimizer details remain in
 
 Use `Array a` (`#[a]`) for dynamic contiguous rows and `#[N; a]` when the
 length is statically fixed. Current arrays have checked contiguous row storage;
-in-place element writes and length mutations (`@storage.push`, `@storage.pop`,
+in-place element updates and length changes (`@storage.push`, `@storage.pop`,
 `@storage.truncate`) require unique ownership. Use `@storage.copy` when an
 independent snapshot is needed, and `freeze` (`*T`) for O(1) read-only sharing.
 
@@ -46,9 +44,8 @@ spelling, inlining or a small synthetic fixture.
 Qualify correctness before timing. Pair each compiler with its standard library
 and record executable/hello identities, source/settings digests, Wasm hash,
 actual ABI, host/engine version, workload sizes and measurement boundary.
-Release measurements use the qualified release compiler, not native-backend safe
-development builds. See
-[application qualification](../tasks/121-qualify-and-measure-owned-applications.md).
+Release measurements use the qualified release compiler, not development builds.
+See [CONTINUE.md](../CONTINUE.md).
 
 Keep guest runtime, declared/committed memory, compiler CPU, requested
 allocation and process RSS separate. Fixed ABI 8 memory includes reserved

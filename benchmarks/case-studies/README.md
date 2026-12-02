@@ -321,7 +321,7 @@ Of 150 samples in the x64 guest, 41 landed on one instruction in the movement lo
 
 ### Updating records through `self`
 
-The replay now reads the old row through `self` in the same indexed update that replaces it. This puts the read after the mutable-owner check. The compiler can omit writes of unchanged words in a plain array element when the right-hand expression is side-effect-free and the old and new words come from the same local at the same offset. Bounds checks and the mutable-owner check still run.
+The replay now reads the old row through `self` in the same indexed update that replaces it. This puts the read after the unique-owner check. The compiler can omit writes of unchanged words in a plain array element when the right-hand expression is side-effect-free and the old and new words come from the same local at the same offset. Bounds checks and the unique-owner check still run.
 
 | Live entities | Metric | Previous Squid | `self` alone | `self` with store elision | Bevy |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -664,7 +664,7 @@ The original host spent about 6.5 ms copying delta responses. It spent 0.44 ms c
 
 ### Writing results into transport
 
-The compiler can place a pre-sized numeric array in unused space in the current transport bank or in a spare cached bank. It keeps the original stack reservation and publishes the packet in place when the returned array still uses that backing. Growth, alternate results and unavailable transport space use the ordinary copy path. The export and invocation cleanup return any unused bank to the pool. This follow-up changed the compiler alone. [Compiler contract](../../docs/compiler/CONTRACT.md)
+The compiler can place a pre-sized numeric array in unused space in the current transport bank or in a spare cached bank. It keeps the original stack reservation and publishes the packet in place when the returned array still uses that backing. Growth, alternate results and unavailable transport space use the ordinary copy path. The export and invocation cleanup return any unused bank to the pool. This follow-up changed the compiler alone. [Guest ABI](../../docs/host/guest-abi.md)
 
 In 29 same-host pairs, pack indexing fell from **76.81 ms to 72.72 ms** wall and from **76.08 ms to 72.00 ms** CPU. Matched Rust took **71.04 ms** wall and **70.43 ms** CPU. The change closed **71%** of the wall-time gap between the medians. In the nine-run suite, Gitoxide took **85.73 ms**, Git took **146.91 ms**, and Squid took **72.91 ms**. Every index byte matched. The other five workload outputs and all three boundary witnesses matched their original hashes. [Paired samples, suite results and exact build identities](response-staging.json)
 
@@ -1602,7 +1602,7 @@ The scalar-header experiment puts the measured benefit of the local
 change below one percent of total CPU. A larger change could keep the
 cache in a `#process` state owner and give the inflater a checked,
 exclusive byte range for one call. The existing ABI supports read-only
-loans from the host. A writable loan to the host would need bounds,
+loans from the host. An exclusive host destination loan would need bounds,
 lifetime and trap-cleanup guarantees. Earlier phase measurements put
 the cost of producing and applying a separate plan on the larger pack
 at **1.1–1.4 ms more CPU** than Rust's single pass. That estimates the
@@ -1688,7 +1688,7 @@ in guest transport memory. Writing directly to the existing native cache
 would require an exclusive host view with bounds, aliasing, and trap-cleanup
 rules. The earlier **1.1–1.4 ms** estimate for eliminating the plan pass on
 the larger pack is an estimate of that phase's cost. The full indexer still
-needs to measure what a writable view would save. [Guest ABI](../../docs/host/guest-abi.md) ·
+needs to measure what host-backed destination storage would save. [Guest ABI](../../docs/host/guest-abi.md) ·
 [Phase profile](pack-operand-packet-results.json)
 
 ### Compact copy plans and single-pass validation

@@ -7,9 +7,9 @@ Source-only sessions retain their existing request/reply behavior. The
 TypeScript parser wrapper in [host/assets.ts](../../host/assets.ts) remains
 available for custom parsers.
 
-Implementation: [native_assets.zig](../../compiler/src/backend/native_assets.zig),
-[native_asset_readers.zig](../../compiler/src/backend/native_asset_readers.zig),
-[native_asset_wgsl.zig](../../compiler/src/backend/native_asset_wgsl.zig). Independent framing
+Implementation: [native_assets.goose](../../compiler-goose/src/backend/native_assets.goose),
+[native_asset_readers.goose](../../compiler-goose/src/backend/native_asset_readers.goose),
+[native_asset_wgsl.goose](../../compiler-goose/src/backend/native_asset_wgsl.goose). Independent framing
 and conformance tests live in
 [native_asset_protocol.test.ts](../../tests/guest/native_asset_protocol.test.ts).
 
@@ -356,9 +356,8 @@ fixtures pass 472 cases across 54 regular modules, plus 12 split-hauling exports
 with 25 assertions. All 13 public examples and every fresh/retained phase of the
 four synthetic workloads preserve Wasm bytes against the preceding compiler.
 
-[Measurements](../../benchmarks/evidence/qualification/native-assets.csv) and
-[pins](../../benchmarks/evidence/qualification/native-assets-pins.json) separate child compiler CPU from
-the Deno host's CPU. Fresh medians are 1,540/1,470 ms child CPU and 410/10 ms
+Historical qualification measurements (archived in Git history) separated child compiler CPU from
+the Deno host's CPU. Fresh medians were 1,540/1,470 ms child CPU and 410/10 ms
 host CPU (host/native imports). Source-edit child medians are 640/620 ms,
 text-edit 710/720 ms, and no-op 10/10 ms. Host parsing leaves the application
 process; retained semantic compilation costs remain similar. Samples overlap

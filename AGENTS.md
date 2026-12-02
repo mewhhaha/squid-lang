@@ -11,7 +11,7 @@
   compiler and host pass one real Gdev frame with an inspected PNG. Use
   `CONTINUE.md` for exact identities and remaining original-export/backend
   qualification; source inventory success is not whole-runtime qualification.
-- Start with `CONTINUE.md` and `tasks/STORAGE_REWRITE.md`. Recheck real
+- Start with `CONTINUE.md` and `docs/compiler/VNEXT_ROADMAP.md`. Recheck real
   integration after semantic changes; historical evidence qualifies its exact
   candidate, not later revisions.
 - Use the existing sibling checkouts `../pen`, `../ink` and `../gdev`. Preserve
@@ -22,12 +22,12 @@
   model. Preserve ABI 8 and session protocol 2. Language tasks are retired;
   copied-packet host workers remain.
 - The compiler is written in Goose and lives in `compiler-goose/`; its README
-  has the layout, the build, the generators and the tests. Deno hosts its
-  client, formatter and Wasm guest API. The Zig compiler it was ported from
-  was removed on 15 November 2026.
-- Read `docs/language/guide.md` for language behavior and
-  `docs/compiler/CONTRACT.md` for ownership rules. `docs/compiler/` describes
-  the Zig compiler; the Goose modules keep the names of their Zig originals.
+  has the layout, the build, the generators and the tests. The native `squid`
+  CLI lives in `tools/squid-cli/`, and `host/` contains the Deno project client,
+  formatter and Wasm guest API.
+- Read `docs/language/spec.md` for the authoritative language and ownership
+  rules, `docs/language/guide.md` for executable language behavior, and
+  `docs/compiler/VNEXT_ROADMAP.md` for compiler architecture.
 - The compiler's build needs clang, cmake, ninja and Python 3. Its first run
   also builds the patched Goose compiler (about two minutes).
   - `deno task build:compiler:dev` builds the debug compiler,
@@ -46,8 +46,7 @@
   compiler as it is. `deno task test:compiler` is the full gate: the tooling's
   tests, the optimized build, the recorded references, the package and every
   guest and host test. Run it before committing compiler changes.
-- The recorded references preserve the original Zig results and reviewed
-  changes from the Goose compiler. Run
+- The recorded references preserve reviewed baselines from the compiler. Run
   `python3 compiler-goose/tools/test_fixtures.py` for Wasm and result records,
   `test_uniqueness.py` for lowering diagnostics and `test_direct.py` for backend
   bytes. Use `--record` for deliberate updates and document them in the commit.

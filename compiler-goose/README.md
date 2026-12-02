@@ -1,18 +1,13 @@
 # The Squid compiler
 
-This is Squid's compiler. It is written in Goose and was ported from a
-compiler written in Zig, which was removed on 15 November 2026 once the two
-matched. [tasks/GOOSE_PORT.md](../tasks/GOOSE_PORT.md) has the record of the
-port: the comparison, what went with Zig, the known differences and the
-speed.
+This is Squid's compiler, written in Goose. It parses, type-checks, lowers to
+Core, serves projects, and emits WebAssembly directly.
 
 ## Layout
 
 - `src/` is the compiler: the parser, the checker, Core lowering, the
   direct backend (`src/direct/`), the project pipeline, the project server
-  and the command line (`src/driver/`). The module map follows the Zig
-  source it came from; `source-correspondence.json` names the Zig file of
-  each module.
+  and the command line (`src/driver/`).
 - `native/` contains the entry point, file and process calls, the shared
   Linux checker queue in `check_queue.c`, and the pool allocation observer.
 - `tools/` has the generators for the generated modules in `src/support/`
@@ -84,9 +79,9 @@ Two of them read a model that is edited by hand:
   of the Goose type that stay off the wire (`unwired`). When a Goose type
   on the wire gains or loses a field or a variant, `write_dependency_codecs.py`
   stops and names it; add it to the model.
-- `tools/json-union-model.json` gives, for 15 enums, the payload type each
-  variant had in Zig. It decides whether a variant's payload is written
-  bare or as an object in JSON. An enum that is not listed writes objects.
+- `tools/json-union-model.json` gives, for 15 enums, the JSON payload shape
+  of each variant (bare value vs object). An enum that is not listed writes
+  objects.
 
 ## Tests
 
@@ -96,26 +91,12 @@ Two of them read a model that is edited by hand:
   the guest and host suite against the existing optimized compiler, and
   `deno task test:compiler:dev FILES` builds the debug compiler and runs
   those files.
-- The reference suites began with the Zig compiler's output on 15 November
-  2026. They also cover programs and deliberate output changes added since.
+- The reference suites check recorded baselines and reviewed output changes:
   - `python3 compiler-goose/tools/test_fixtures.py` builds each program in
     `tests/fixtures/` and checks its exit code, Wasm and result records.
-  - `python3 compiler-goose/tools/test_uniqueness.py` requires the recorded
-    lowering diagnostics for the 212 programs of `tests/uniqueness/`. The
-    139 named `e…` to `n…` are about `own` parameters, moves at a local's
-    last read, the rules for every function, what stays while `=` exists
-    (`lent`, kept values, function values), `own` in function types,
-    taking a value apart, names that borrow, borrowed values without a
-    name, fields given to an `own` parameter, values whose type is
-    not known yet, views lent, fields that leave in a result and arms
-    that move a local,
-    which Zig never had; their record is this compiler's, read
-    through by hand. Five of Zig's 73 (`b25`, `b41`, `c05`, `c10`, `c07`) are
-    accepted now, the first four because the value they alias moves (in
-    `b25` out of an arm of an `if`) and
-    `c07` because rows a loop walked are the array's own again after it;
-    `b18` and one site of `c22` because they take a fresh tuple apart,
-    and two sites of `b44` because a name borrows one field only.
+  - `python3 compiler-goose/tools/test_uniqueness.py` checks the recorded
+    lowering diagnostics for `tests/uniqueness/` (`own` parameters, moves at
+    last read, borrows, projections, views, and control-flow arms).
   - `python3 compiler-goose/tools/test_direct.py` runs each law of
     `tests/direct/` and requires the recorded bytes.
 

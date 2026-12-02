@@ -63,8 +63,8 @@ io const inferred = func () => return do:
   break 0
 ```
 
-`answer ()` returns 42. Closures capture values; captured owner descriptors
-retain their mutable aliases. Pure local bindings generalize independently at
+`answer ()` returns 42. Closures capture values without observable aliased
+mutation. Pure local bindings generalize independently at
 each use. Higher-order functions propagate the inferred effect rows of
 callbacks. Creating an effectful closure is pure; calling it requires the
 corresponding provider. Deferred work uses ordinary Unit callbacks; `and` and
@@ -376,7 +376,7 @@ Arrays use contiguous checked rows (`#[U8]` and `#[Bool]` are 1-byte packed;
 other scalars and unboxed aggregates are stored flat inline). Helpers such as
 `Array.push` take `own #[a] -> a -> #[a]` to append in place and return the
 updated owner. Views and shared handles (`*#[T]`) are read-only; use `copy`
-when an independent mutable snapshot is needed. See
+when an independent uniquely owned copy is needed. See
 [collection and ownership contracts](../docs/language/guide.md#lists-arrays-and-libraries).
 
 ### Packed sequential arrays (`%[T]` / `Packed T`)
@@ -437,9 +437,7 @@ tree`, `query combine identity start count tree`,
 `set combine index value tree` and `concat combine left right` preserve earlier
 versions. Queries use half-open ranges and return the identity for an empty
 range. Reuse the same algebra and immutable captures for every operation. Build
-is linear; queries, updates and concatenation follow logarithmic paths. The
-[full contracts](../docs/compiler/ROLLING_SUMMARIES.md) specify ordering and
-bounds.
+is linear; queries, updates and concatenation follow logarithmic paths.
 
 [simd.sq](simd.sq) supplies explicit four-lane U32/F32 operations on
 ordinary tuple aliases: arithmetic, shifts, min/max, comparison masks and
@@ -450,18 +448,21 @@ the language guide; source spelling does not guarantee a particular optimizer
 representation. [SIMD semantics](../docs/language/guide.md#simd) specify the
 exact arithmetic and admission limits.
 
-Named owners and lexical lifetime checks govern the owned-storage profile.
-Aliases share writes; retained independent data requires an explicit copy. The
-profile uses planned data stacks without a tracing collector.
+Unique linear ownership and lexical borrow checks govern collections. Updates
+via `:=` apply only to a uniquely owned binding (never through an alias);
+retaining an independent version requires an explicit `.copy`, and read-only
+sharing uses `freeze` (`*T`). The runtime uses planned data stacks without a
+tracing collector.
 
 ### Array library
 
 Arrays expose prelude members without importing `std/array`: `values.length`,
 `values.is_empty`, `values.get(index)`, and `values.set(index)(replacement)`.
 The checked operations return `Maybe`. `values[index]` reads with a bounds
-check. In the owned profile `values[index] := replacement` writes through the
-owner and its aliases; `self` denotes the old element. Nested writes require
-checked fixed rows or valid borrowed links, not arbitrary fresh child owners.
+check. `values[index] := replacement` updates a uniquely owned array in place
+via pure shadowing (failing with `aliased_update` while any borrow or alias is
+live); `self` denotes the old element. Nested writes require checked fixed rows
+or uniquely owned paths.
 
 Receiver members are ordinary receiver-first associated functions. For example,
 `values.get` is `Array.get values`, a function awaiting its index. Record fields
@@ -496,11 +497,11 @@ closures are not promised. Empty arrays infer their element type from use.
 Tuples use `(42, true)` and `(U32, Bool)` syntax; `@product.get pair 0` requires
 a statically known tuple shape.
 
-Owned-profile arrays use checked contiguous rows. Direct element writes mutate
-their owner; named grow/shrink operations follow the owner's capabilities.
-Source folds and predicates preserve iteration order and callback effects.
-Explicit copies and caller destinations express independent versions rather than
-depending on last-reference/COW optimization.
+Owned arrays use checked contiguous rows. Direct element updates (`:=`) and
+grow/shrink operations (`push`, `pop`, `truncate`, `reserve`, `extend`) require
+unique ownership (`own`). Source folds and predicates preserve iteration order
+and callback effects. Explicit copies (`.copy`) express independent versions
+rather than depending on hidden CoW copying.
 
 The const evaluator retains immutable collection values. Appending or
 prepending to the latest version uses unused buffer slots and grows the buffer

@@ -355,7 +355,7 @@ const Array.FromIterator: FromIterator [#[a], cursor, a] = { collect: collect_ar
 const Packed.FromIterator: FromIterator [%[a], cursor, a] = { collect: collect_packed }
 const Seq.FromIterator: FromIterator [~[a], cursor, a] = { collect: collect_seq }
 
-// Mutation dispatch keeps the owner mode explicit in each selected signature.
+// In-place update dispatch keeps the `own` parameter mode explicit in each signature.
 func Array.with_capacity (capacity: U32): #[a] => @storage.with_capacity capacity
 func Array.reserve (values: own #[a]) -> (additional: U32): #[a] =>
   return @storage.reserve values additional

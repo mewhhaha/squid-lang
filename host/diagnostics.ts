@@ -614,7 +614,7 @@ io main (): Opt => return $Some 1`,
     summary:
       "This binding previously transferred ownership of its array/storage to an `own` parameter, `freeze`, or returned record, so reading it again is invalid.",
     why:
-      "Squid achieves zero-GC in-place mutation by enforcing single ownership of mutable storage. Once an `own` call takes a binding, the callee may mutate or reallocate its backing memory in place.",
+      "Squid achieves zero-GC in-place updates by enforcing unique linear ownership. Once an `own` call takes a binding, the callee may reuse or reallocate its backing memory in place.",
     before: `func consume (xs: own #[U32]): U32 => return xs.length
 io main (): U32 =>
   let a = #[1, 2, 3]
@@ -634,11 +634,11 @@ io main (): U32 =>
   ALIASED_UPDATE: {
     code: "ALIASED_UPDATE",
     rawCodes: ["aliased_update", "borrow_conflict"],
-    title: "In-place `:=` or storage mutation on aliased/borrowed value",
+    title: "In-place `:=` or storage update on aliased/borrowed value",
     summary:
-      "This `:=` index write, `@storage.push`, or `@storage.truncate` mutates storage that another live name, borrow, `handler` capture, or caller may still observe.",
+      "This `:=` index write, `@storage.push`, or `@storage.truncate` updates storage that another live name, borrow, `handler` capture, or caller may still observe.",
     why:
-      "Squid's `:=` operator updates array storage in place only when the compiler statically proves unique ownership. Updating through a borrowed parameter or while `let alias = arr` is still used later would expose mutation through an immutable alias.",
+      "Squid's `:=` operator updates array storage in place only when the compiler statically proves unique ownership. Updating through a borrowed parameter or while `let alias = arr` is still used later would break value semantics through an alias.",
     before: `io main (): U32 =>
   let a = #[1, 2, 3]
   let b = a
@@ -650,7 +650,7 @@ io main (): U32 =>
   a[0] := 99
   return a[0] + b[0]`,
     checklist: [
-      "If a local `let b = a` is still read later, snapshot with `let b = a.copy` (or finish reading `b` before mutating `a`).",
+      "If a local `let b = a` is still read later, snapshot with `let b = a.copy` (or finish reading `b` before updating `a`).",
       "If `a` is a function parameter, mark it `own` (`func f (a: own #[U32]): #[U32]`) so the caller transfers unique ownership.",
       "Inside `handler` bindings or captures, avoid aliasing or reading a shadowed local while the handler holds it; copy before entering or finish running the handler first.",
     ],
@@ -662,7 +662,7 @@ io main (): U32 =>
     summary:
       "A function parameter marked `own` (or `freeze`) requires a fresh value or a local that is not borrowed, aliased, or captured from an outer loop.",
     why:
-      "An `own` callee is allowed to mutate or consume the argument's backing storage in place, so the caller cannot still share that storage with another binding or outer loop iteration.",
+      "An `own` callee is allowed to reuse or consume the argument's backing storage in place, so the caller cannot still share that storage with another binding or outer loop iteration.",
     before: `func consume_and_grow (xs: own #[U32]): #[U32] => return xs
 func bad (xs: #[U32]): #[U32] => return consume_and_grow xs`,
     after: `func consume_and_grow (xs: own #[U32]): #[U32] => return xs
@@ -680,7 +680,7 @@ func good (xs: own #[U32]): #[U32] => return consume_and_grow xs`,
     summary:
       "A non-entry function returning array/storage data must return a fresh allocation or a uniquely owned local/parameter, not a borrowed or aliased value.",
     why:
-      "Callers rely on receiving an owned value they can safely mutate or return further without dangling borrows.",
+      "Callers rely on receiving an owned value they can safely update in place or return further without dangling borrows.",
     before: `func pick (xs: #[U32]): #[U32] => return xs`,
     after: `func pick (xs: own #[U32]): #[U32] => return xs`,
     checklist: [
@@ -692,11 +692,11 @@ func good (xs: own #[U32]): #[U32] => return consume_and_grow xs`,
   PARALLEL_MUTABLE_CAPTURE: {
     code: "PARALLEL_MUTABLE_CAPTURE",
     rawCodes: ["parallel_mutable_capture"],
-    title: "Parallel comprehension captures a mutable owner",
+    title: "Parallel comprehension captures a non-frozen owned container",
     summary:
-      "`par_spark` and `par_reduce` bodies run across native OS worker threads and may only capture immutable values: frozen handles (`*T`), borrowed views (`&[T]`), or scalars.",
+      "`par_spark` and `par_reduce` bodies run across native OS worker threads and may only capture shareable values: frozen handles (`*T`), borrowed views (`&[T]`), or scalars.",
     why:
-      "Forbidding mutable owners (`#[T]`, `%[T]`, `~[T]`, or records containing them) guarantees data-race freedom and deterministic results across all thread counts at compile time.",
+      "Forbidding non-frozen owned containers (`#[T]`, `%[T]`, `~[T]`, or records containing them) guarantees data-race freedom and deterministic results across all thread counts at compile time.",
     before: `func sq (xs: #[U32]): #[U32] =>
   return par_spark #[xs[i] * xs[i] | i <- 0u32..xs.length]`,
     after: `func sq (xs: #[U32]): #[U32] =>
@@ -942,9 +942,9 @@ const y = 2`,
     rawCodes: ["unknown_rebinding"],
     title: "Rebinding target `:=` is not a local variable in scope",
     summary:
-      "The left-hand side of `:=` is not a mutable local binding in the current function scope.",
+      "The left-hand side of `:=` is not a local binding in the current function scope.",
     why:
-      "Only local `let` bindings and parameters can be updated with `:=`. Module-level `const` bindings are immutable.",
+      "Only local `let` bindings and parameters can be rebound with `:=`. Module-level `const` bindings are deeply immutable.",
     before: `const count = 0
 io main (): U32 =>
   count := 1
@@ -955,7 +955,7 @@ io main (): U32 =>
   return count`,
     checklist: [
       "Introduce local state with `let name = initial` before updating with `name := next`.",
-      "For persistent cross-turn state, use `#process` instead of mutable module globals.",
+      "For persistent cross-turn state, use `#process` instead of module-level state.",
     ],
   },
   PRIVATE_ACCESS: {
@@ -1911,7 +1911,7 @@ function buildHeadlineAndFix(
     if (inHandlerContext) {
       return {
         headline:
-          `Cannot mutate \`${name}\` in place while captured or aliased inside a \`handler\`.`,
+          `Cannot update \`${name}\` in place while captured or aliased inside a \`handler\`.`,
         primaryLabel: "aliased write inside `handler`",
         fix:
           `Avoid aliasing \`${name}\` outside the \`handler\`, snapshot with \`${copyExpr}\` before entering, or thread state explicitly through the handler.`,
@@ -1921,42 +1921,42 @@ function buildHeadlineAndFix(
       if (holderName) {
         return {
           headline:
-            `Cannot mutate \`${name}\` in place while \`${holderName}\` still borrows it.`,
-          primaryLabel: "mutated while borrowed",
+            `Cannot update \`${name}\` in place while \`${holderName}\` still borrows it.`,
+          primaryLabel: "updated while borrowed",
           fix:
-            `Snapshot with \`let ${holderName} = ${copyExpr}\`${where}, or finish reading \`${holderName}\` before mutating \`${name}\`.`,
+            `Snapshot with \`let ${holderName} = ${copyExpr}\`${where}, or finish reading \`${holderName}\` before updating \`${name}\`.`,
         };
       }
       return {
         headline:
-          `Cannot mutate \`${name}\` in place while an active borrow or capture still observes it.`,
-        primaryLabel: "mutated while borrowed",
+          `Cannot update \`${name}\` in place while an active borrow or capture still observes it.`,
+        primaryLabel: "updated while borrowed",
         fix:
-          `Copy with \`${copyExpr}\` before creating the borrow or capture${where}, or finish using the borrow before mutating \`${name}\`.`,
+          `Copy with \`${copyExpr}\` before creating the borrow or capture${where}, or finish using the borrow before updating \`${name}\`.`,
       };
     }
     if (record.origin_kind === "parameter") {
       const ownParam = formatOwnParameterSuggestion(subjectRaw, name);
       return {
         headline:
-          `Cannot mutate borrowed parameter \`${name}\` in place without \`own\`.`,
-        primaryLabel: "mutates borrowed parameter",
+          `Cannot update borrowed parameter \`${name}\` in place without \`own\`.`,
+        primaryLabel: "updates borrowed parameter",
         fix:
-          `Mark the parameter \`own\` (e.g. \`${ownParam}\`) to mutate in place, or copy locally with \`let local = ${copyExpr}\`.`,
+          `Mark the parameter \`own\` (e.g. \`${ownParam}\`) to update in place, or copy locally with \`let local = ${copyExpr}\`.`,
       };
     }
     if (record.origin_kind === "aliased") {
       return {
         headline:
-          `Cannot mutate \`${name}\` in place because it was already aliased or escaped${where}.`,
+          `Cannot update \`${name}\` in place because it was already aliased or escaped${where}.`,
         primaryLabel: "aliased or captured in-place write",
         fix:
-          `Take an explicit copy (\`let local = ${copyExpr}\`) before mutating with \`:=\`, or avoid sharing/capturing \`${name}\`${where}.`,
+          `Take an explicit copy (\`let local = ${copyExpr}\`) before updating with \`:=\`, or avoid sharing/capturing \`${name}\`${where}.`,
       };
     }
     return {
       headline:
-        `Cannot mutate \`${name}\` in place because another alias or capture may still observe it.`,
+        `Cannot update \`${name}\` in place because another alias or capture may still observe it.`,
       primaryLabel: "aliased in-place write",
       fix:
         `Take an explicit copy (\`let local = ${copyExpr}\`) before updating with \`:=\`, or remove the earlier alias/capture.`,
@@ -2034,7 +2034,7 @@ function buildHeadlineAndFix(
         ? "effectful spark body"
         : "invalid spark expression",
       fix:
-        "Keep `spark #[...]` expressions pure (`! {}`) with simple range generators (`i <- 0 .. n`) and no mutable captures or effect calls.",
+        "Keep `spark #[...]` expressions pure (`! {}`) with simple range generators (`i <- 0 .. n`) and no outer-storage updates or effect calls.",
     };
   }
 

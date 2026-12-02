@@ -277,7 +277,7 @@ For a moved field projection in call position (`fill row.xs`), parenthesize the 
 
 ## ALIASED_UPDATE
 
-**Cause:** `:=` index write, `@storage.push`, or `@storage.truncate` mutates storage that another live binding borrows (secondary `-` label names the borrow holder), that arrived as a non-`own` parameter, or that is captured/aliased inside a `handler`.
+**Cause:** `:=` index write, `@storage.push`, or `@storage.truncate` updates storage that another live binding borrows (secondary `-` label names the borrow holder), that arrived as a non-`own` parameter, or that is captured/aliased inside a `handler`.
 
 ```squid
 // Before
@@ -348,7 +348,7 @@ func pick (xs: #[U32]): #[U32] => return xs.copy
 
 ## PARALLEL_MUTABLE_CAPTURE
 
-**Cause:** A `par_spark` or `par_reduce` body captured a mutable owner (`#[T]`, `%[T]`, `~[T]`, or a record owning one).
+**Cause:** A `par_spark` or `par_reduce` body captured a non-frozen owned container (`#[T]`, `%[T]`, `~[T]`, or a record owning one).
 
 - Borrow a read-only view (`let v = &xs[0u32..xs.length]`) or `freeze` the owner (`*T`) before capturing it.
 

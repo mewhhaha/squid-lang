@@ -1,16 +1,15 @@
 # Repository map
 
 Start with [CONTINUE.md](../CONTINUE.md) for the current compiler and
-integration frontier, [PLAN.md](../PLAN.md) for active requirements, and
-[tasks/STORAGE_REWRITE.md](../tasks/STORAGE_REWRITE.md) for the owned-storage
-rewrite scope.
+integration frontier, [DESIGN.md](../DESIGN.md) and [PLAN.md](../PLAN.md) for
+active direction and requirements, and [tasks/README.md](../tasks/README.md)
+for active task tracks.
 
 ## Code and tests
 
 - [compiler-goose/](../compiler-goose/README.md) is the compiler, written in
   Goose: it parses, checks, lowers to Core, serves projects and emits
-  WebAssembly. It was ported from a Zig compiler that was removed on 15
-  November 2026; [tasks/GOOSE_PORT.md](../tasks/GOOSE_PORT.md) has the record.
+  WebAssembly directly.
 - [tools/squid-cli/](../tools/squid-cli) contains the native CLI and its embedded
   guest ABI runtime. [host/](../host/README.md) contains TypeScript clients and tools.
 - [tests/guest](../tests/guest) exercises compiled guest behavior;
@@ -31,19 +30,13 @@ rewrite scope.
 - [Language](language/guide.md): executable language guide and programming model.
   [The specification draft](language/spec.md) states the full Squid vNext
   specification.
-- [Compiler](compiler/ARCHITECTURE.md): architecture, ownership and
-  implementation contracts. [Compiler status](compiler/STATUS.md) tracks current
-  design state. These were written for the Zig compiler and name its files
-  and commands; the Goose compiler keeps its module names
-  (`check/check.zig` is `compiler-goose/src/check/check.goose`).
-- [Deferred work](compiler/DEFERRED_WORK.md): ordinary callbacks after memoized
-  demands were removed. [Packed sequences](compiler/PACKED_SEQUENCES.md): the
-  immutable List representation pilot, separate from production support.
+- [Compiler](compiler/VNEXT_ROADMAP.md): vNext compiler architecture and
+  pruning roadmap. Protocol and tooling contracts live in
+  [PROJECT_CLIENT.md](compiler/PROJECT_CLIENT.md),
+  [PROJECT_PROTOCOL.md](compiler/PROJECT_PROTOCOL.md),
+  [NATIVE_ASSETS.md](compiler/NATIVE_ASSETS.md), and
+  [EDITOR_COMPLETION.md](compiler/EDITOR_COMPLETION.md).
 - [Host](host/packages.md): embedding APIs, packages, assets and guest ABI.
-- [Qualification](qualification/): candidate-specific qualification reports.
-
-The counted-storage and ABI 8 data-stack backends remain live. Task 120 owns the
-unfinished retirement; moving files does not change that status.
 
 ## Historical evidence
 
@@ -61,5 +54,4 @@ revisions:
 - [Development timing diary](https://github.com/mewhhaha/squid-lang/blob/541ff890f1df53b5fe8572bd7f2bc41230f2fddb/DEVELOPMENT_TURNAROUND.md)
 - [Earlier archived work logs](https://github.com/mewhhaha/squid-lang/tree/e2fbe95b4ece3e2d4fd442d95274bb6156815705)
 
-See the [cleanup record](repository-cleanup.md) for the previous cleanup and the
-[root README](../README.md) for development commands.
+See the [root README](../README.md) for development commands.

@@ -5,9 +5,9 @@ Read this before writing Squid. This describes the current executable language;
 [VNEXT_ROADMAP.md](../compiler/VNEXT_ROADMAP.md) tracks the compiler pruning
 roadmap. Each `squid` code block below is an independent, compilable module.
 
-The Goose compiler emits Wasm directly. Applications use named owners, explicit
-copies and invocation-local borrows with guest ABI 8. The
-[ownership contract](../compiler/CONTRACT.md) describes how values cross calls.
+The Goose compiler emits Wasm directly. Applications use linear owned values,
+explicit copies, and invocation-local borrows with guest ABI 8. See
+[spec.md](spec.md) for ownership rules and how values cross calls.
 The [migration handoff](../../CONTINUE.md) tracks current frontier metrics and
 qualification.
 
@@ -31,8 +31,8 @@ qualification.
   handler (which may capture or linearly shadow outer locals) and installs it
   with `.handle ... .run`, `@handle`, or `layer` without separate
   `@effect.provider` wiring.
-- **Speculative undo scopes:** `fork x:` borrows linear `x` mutably inside an
-  indented suite, logs writes, and restores `x` on exit (rejecting `Foreign`
+- **Speculative undo scopes:** `fork x:` shadows linear `x` inside an indented
+  suite, logs in-place updates, and restores `x` on exit (rejecting `Foreign`
   effects inside `fork`).
 - **Typed compile-time introspection:** `#for field in #fields T:` and
   `#for variant in #variants T:` unroll over a concrete record/sum type's
@@ -80,9 +80,10 @@ behaves the same; release builds use the default optimized tier. See
 Indent suites after `do:`, `if ...:`, and `case ... of`. No suite braces,
 semicolons, or implicit final-expression returns in `do`. `//` starts a line
 comment. Values use `snake_case`; types/constructors use `PascalCase`. Names are
-lexically scoped. Scalar and inline aggregate values copy by value; named array
-owners permit explicit mutation through aliases. `F32.sqrt` names a function,
-not a method on an implicit receiver.
+lexically scoped. Every value is logically immutable: scalar and inline
+aggregate values copy by value, and uniquely owned collections update in place
+only via pure shadowing (`:=`) with no aliased mutation. `F32.sqrt` names a
+function, not a method on an implicit receiver.
 
 Scalars: `Unit` (`()`), `Bool` (`true`, `false`), `U8` (`42u8`, `0xff_u8`),
 `U32` (`42`, `0xFF`, `4_096`, `100u32`), `I32` (`-42i32`), `U64` (`100u64`),
@@ -149,9 +150,8 @@ whole function, including `io` entry functions. Named module functions support f
 references and recursion. Function tags preserve every parameter type and any
 written result type; wrappers may change inferred effects.
 `const f = func ...` remains an ordinary function
-value. The current implementation admits one declaration per name; overloads
-and local named-function hoisting remain part of the
-[language migration](NEXT_MIGRATION.md). Use `let f = func ...` for local closures.
+value. The current implementation admits one declaration per name; see
+[spec.md](spec.md) for the full function and module rules. Use `let f = func ...` for local closures.
 
 Static associated functions use qualified names, for example
 `func Vec2.add (left: Vec2) -> (right: Vec2): Vec2 => ...`.
@@ -750,7 +750,7 @@ Sequences (`~[T]` / `Seq T`) are 16-way Wasm SIMD-routed RRB trees with a
 readable inline focus gap and specialized leaves (flat buffers, split-stream
 packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, and
 `O(1)` `Seq.repeat` / `Seq.ramp` descriptors). They support indexing (`s[i]`),
-indexed mutation (`s[i] := v`), `push`/`pop`/`push_front`/`pop_front`,
+indexed updates (`s[i] := v`), `push`/`pop`/`push_front`/`pop_front`,
 `insert`/`remove`, `O(1)` `reverse`, `O(1)` `freeze` (`*~[T]`) and `copy`
 structural sharing (CoW), `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`,
 leaf-streaming `for` loops, `O(1)` `fork` rollback, comprehensions
@@ -761,11 +761,10 @@ links (`^s[i]`), and `truncate`.
 Arrays have contiguous checked row storage. An owned `#[T]` supports in-place
 element updates (`values[index] := replacement`), growth and truncation
 (`@storage.push`, `@storage.pop`, `@storage.truncate`), and explicit copies
-(`values.copy`). Reads of inline scalar/record rows copy their values; owner
-and borrowed descriptors retain aliases. Copy payloads explicitly
-(`values.copy`) when retaining an independent version. Exact layout and
-lifetime support is in [the owned-storage profile](../compiler/SCOPED_STORAGE.md)
-and [docs/language/spec.md](spec.md).
+(`values.copy`). Reads of inline scalar/record rows copy their values; borrowed
+read-only descriptors prevent updates to their owner while live. Copy payloads
+explicitly (`values.copy`) when retaining an independent version. Exact layout
+and lifetime support is in [docs/language/spec.md](spec.md).
 
 Arrays and views share ordinary prelude members `values.length` and
 `values.is_empty`. Owned arrays support `values[index]`, `values[index] :=
@@ -799,7 +798,7 @@ and the result expression when false. Bindings stay inside the comprehension;
 each generator source sees the scope before its own binding. The owned backend
 constructs results in a checked destination while preserving iteration and
 element evaluation order. Do not depend on a particular temporary builder or
-implicit snapshots of mutable input owners.
+implicit snapshots of outer bindings.
 
 `for` and comprehension generators also accept user-defined iterables. The
 ordinary associated `iter` function creates a cursor once; its `next` function
@@ -827,9 +826,9 @@ body, and `break` or `return` stops further pulls. Array loops and numeric
 ranges keep their direct traversal paths.
 
 A cursor keeps its own traversal position; copying a cursor does not advance the
-original. In the owned profile an Array cursor reads the same owner rather than
-preserving an independent payload snapshot. Borrow and mutation checks still
-apply. Copy the input first when traversal needs an earlier version.
+original. An Array cursor borrows its input owner while live rather than
+preserving an independent payload snapshot; uniqueness and borrow checks still
+apply. Copy the input first when traversal needs an independent version.
 
 `std/array` provides structural and higher-order array operations with the
 collection last for pipelines:
@@ -1253,12 +1252,11 @@ from the standard Wasm memory declaration, which includes reserved regions. Zero
 runtime growth is not a claim that total linear memory fits the temporary budget
 alone.
 
-Runtime allocation/collector measurements from the retired backend are
-historical evidence, not cost guarantees for this profile. Preserve their exact
-source/binary identities in Git history. Qualify the current backend through
-executed ownership, bounds and numerical laws, then measure fresh release
-artifacts separately. See [storage requirements](../compiler/SCOPED_STORAGE.md)
-and [qualification](../../tasks/121-qualify-and-measure-owned-applications.md).
+Runtime allocation/collector measurements from retired backends are
+historical evidence, not cost guarantees for the current compiler. Qualify the
+current backend through executed ownership, bounds and numerical laws, then
+measure fresh release artifacts separately. See [spec.md](spec.md) and
+[CONTINUE.md](../../CONTINUE.md).
 
 Import `std/array` for `generate`, `fill`, `length`, `is_empty`,
 `at index values`, `replace index value values`, `get index values`,
@@ -1617,12 +1615,12 @@ before an open tail. Instantiation preserves their exact declaration and family
 arguments. Reflection still requires complete closed descriptors; unresolved
 arguments cannot become a closed reflected effect set.
 
-[Scoped effect identities](../compiler/SCOPED_EFFECTS.md) specifies the checked
-representation: symbolic family arguments, distinct same-typed capabilities and
-checked scope/capture lifetimes. The direct annotated-family subset accepts
-`@effect.scope (func (state: State U32) => return body)`, with member operations
-such as `state.get ()`. Each entry creates fresh authority. Local aliases and
-providers preserve its identity; its operations must be handled before exit.
+Scoped effect identities carry symbolic family arguments, distinct same-typed
+capabilities, and checked scope/capture lifetimes. The direct annotated-family
+subset accepts `@effect.scope (func (state: State U32) => return body)`, with
+member operations such as `state.get ()`. Each entry creates fresh authority.
+Local aliases and providers preserve its identity; its operations must be
+handled before exit.
 Generic scope factories may use symbolic family payloads such as `State a`;
 returning the same inherited payload shape retains its original lifetime. A
 longer-lived outer capability may pass through an inner scope in structural
@@ -1681,7 +1679,7 @@ use the existing 16-parameter bound. Named forwarding helpers compose those
 relationships through exact checked producers, including imported helpers.
 Factory/projected callbacks remain unsupported. Other hidden capture/store
 contracts and mixed-owner State pairs remain unsupported. See
-[qualification](../qualification/SCOPED_EFFECTS_QUALIFICATION.md).
+[effects-and-io.md](effects-and-io.md).
 
 ## Qualified bindings
 
@@ -1775,10 +1773,9 @@ be discharged at a concrete use. Equality includes nominal identity and exact
 function effect rows. It never infers a contract input from an abstract output.
 Abstract projections may remain in principal schemes under their contract
 requirement; concrete execution requires implementation evidence. Residual
-projections provide no backend layout. Direct, mutual and growing equation
-cycles reject after alias expansion; normalization shares exact graph work
-within the project budget. The complete rules are in
-[associated contracts](../compiler/ASSOCIATED_CONTRACTS.md).
+projections provide no backend layout. Direct, mutual and growing equation cycles reject after alias expansion;
+normalization shares exact graph work within the project budget. See
+[spec.md](spec.md) for the complete trait and associated-type rules.
 
 An explicit implementation supplies every abstract type and function member. Its
 named parameters must be determined by its head; prerequisites cannot introduce
@@ -1951,7 +1948,7 @@ stable pool (`^items[index]`). The named forms are `Ref T`, `View T`, and
 `Link T`. `@storage.load` reads a reference/link and `@storage.read` reads a
 view/array. References, views, links, and shared handles (`*T`) are strictly
 read-only: none of them permit indexed `:=`, field `:=`, `@simd.store`, or
-length mutations. Updates use `:=` on a uniquely owned local or `own` parameter
+length changes. Updates use `:=` on a uniquely owned local or `own` parameter
 (and fail with `aliased_update` while any borrow or alias is live; rebinding a
 scalar/record local with `:=` produces a new version while existing `&local`
 references keep reading the earlier value). `@storage.copy` (`values.copy`)
@@ -1962,24 +1959,21 @@ handle; `@simd.store` likewise requires unique ownership.
 `#[T]` array with room for at least `n` elements, and `values.reserve extra`
 (`@storage.reserve values extra`) ensures capacity for `extra` additional
 elements on a uniquely owned `#[T]` array and returns the updated owner. `Ref`,
-`View`, `Link`, and `*T` values cannot reserve or mutate capacity.
+`View`, `Link`, and `*T` values cannot reserve or change capacity.
 
 These features select a data-stack backend with checked scalar and aggregate
 layouts, generic helpers, known callbacks and lexical storage reuse. Named
 global pools, including computed initializers, persist per instance. Numeric
 arrays cross browser/Pen boundaries by copy; ordinary Foreign callbacks can
 suspend while the guest adapter excludes reentry. Inline records copy by value,
-while stores write through array aliases. Use `values.copy` when an
-independent snapshot is needed. It checks borrowed results and permits shrinking
-after a local borrow’s final use. Language task execution is excluded from this
-model; host worker jobs and data queues remain in scope.
+and in-place array updates require unique ownership (no aliased writes). Use
+`values.copy` when an independent snapshot is needed. It checks borrowed results
+and permits shrinking after a local borrow’s final use. Language task execution
+is excluded from this model; host worker jobs and data queues remain in scope.
 
-The replacement does not yet cover the whole language; unsupported forms fail
-compilation. Ordinary programs still use the original storage path. Ink and Gdev
-use named owners and copied packets; one real Gdev main frame has passed in
-native Pen, while broader application qualification remains pending. See the
-[scoped storage migration](../compiler/SCOPED_STORAGE.md) for the exact
-supported operations, lifetime checks, capacity limits and remaining work.
+Ink and Gdev use owned storage and copied packets; see
+[spec.md](spec.md) and [CONTINUE.md](../../CONTINUE.md) for the supported
+operations, lifetime checks, and current frontier.
 
 Imports precede declarations: `import * as math from "./math"` or
 `import { Point as Position, distance } from "./geometry"`. Relative paths may
@@ -1999,10 +1993,9 @@ constructor, `$Token`. `opaque` takes the kind position used by `data`,
 Callers use public factories, observers and associated declarations; aliases and
 type witnesses preserve opacity. Token remains distinct from U32 inside its
 producer. Public signatures cannot expose private nominal/effect identities or
-predicate implementations. Scalar and reference representations erase the opaque
-wrapper without adding a runtime allocation or tag. See
-[module abstraction](../compiler/MODULE_ABSTRACTION.md) for import and artifact
-rules.
+predicate implementations. Scalar and reference representations erase the opaque wrapper without adding a
+runtime allocation or tag. See [spec.md](spec.md) for module import and
+visibility rules.
 
 Hosts can register typed parsers for external files through `createCompiler`'s
 `assets` option. Source imports those virtual modules normally, for example
@@ -2213,8 +2206,8 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
 2. **`par_spark #[...]` / `par_spark %[...]` & `par_reduce init combine #[expr | pat <- source]`** —
    deterministic shared-memory parallel map (dense `#[T]` or packed SoA `%[T]`,
    1D or row-partitioned 2D/3D ranges) and map-reduce (with selective SoA column
-   loads over `*%[T]`). Captures must be immutable (`*T`, `&[T]`, or scalars;
-   mutable owners are rejected statically with `parallel_mutable_capture`).
+   loads over `*%[T]`). Captures must be shareable (`*T`, `&[T]`, or scalars;
+   non-frozen owned containers are rejected statically with `parallel_mutable_capture`).
    Native AOT hosts (`squid run --aot`) run chunks across an OS thread pool
    (`SQUID_THREADS=N`) and combine `par_reduce` partials in fixed deterministic
    order, keeping even `F32`/`F64` reductions bit-exact across thread counts.
@@ -2267,5 +2260,5 @@ handles, and provider capabilities stay inside their originating instance.
 
 Host callbacks suspend the current invocation through the guest adapter. Keep
 borrowed views within that invocation; retain later state by copying it into a
-named owner. See [the ownership contract](../compiler/SCOPED_STORAGE.md) and
+named owner. See [spec.md](spec.md) and
 [the host boundary](../host/guest-abi.md).

@@ -98,7 +98,7 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "own" => Some((
             "(param: own T)",
-            "Marks a function parameter as taking unique linear ownership. Allows zero-copy in-place mutation (`:=`, `.push`, `.truncate`) without garbage collection or borrow-checker lifetimes. Moving an owned value spends the caller's binding unless `.copy` is passed.",
+            "Marks a function parameter as taking unique linear ownership. Allows zero-copy in-place updates (`:=`, `.push`, `.truncate`) without garbage collection or borrow-checker lifetimes. Moving an owned value spends the caller's binding unless `.copy` is passed.",
             "Squid Spec §9.3 — Ownership",
         )),
         "return" => Some((
@@ -178,7 +178,7 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "fork" => Some((
             "fork x:\n  ...",
-            "Runs speculative in-place mutations on `x` at `O(edits)` cost, rolling back automatically on exit.",
+            "Runs speculative in-place updates on `x` at `O(edits)` cost, rolling back automatically on exit.",
             "Squid Spec §1, §9 — Ownership & Timelines",
         )),
         "region" => Some((
@@ -305,7 +305,7 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "Array" => Some((
             "type Array t  // syntax: #[t] or #[n; t]",
-            "Owned contiguous growable array (`#[T]`) or fixed-length array (`#[n; T]`). Supports `O(1)` indexing, `.length`, and in-place mutation via `:=`, `.push`, `.pop`, `.truncate`, `.reserve`, and `.extend`.",
+            "Owned contiguous growable array (`#[T]`) or fixed-length array (`#[n; T]`). Supports `O(1)` indexing, `.length`, and in-place updates via `:=`, `.push`, `.pop`, `.truncate`, `.reserve`, and `.extend`.",
             "Squid Spec §2, §9 — Arrays",
         )),
         "Packed" => Some((

@@ -628,8 +628,8 @@ oversized successful Wasm reply are not exercised by the raw host; their limits
 and ownership rules remain specified.
 
 Protocol admission adds no compilation pass. Public examples, synthetic
-fresh/retained phases and frozen gdev preserve Wasm bytes in the shared
-[qualification candidate](PENDING_SELECTIONS.md). These short measurements do
+fresh/retained phases and frozen gdev preserved Wasm bytes in the historical
+qualification candidate (archived in Git history). These short measurements do
 not establish a protocol throughput improvement. The pinned executable for that
 qualification has SHA-256
 `b4daa696f19692489ac75bc46f9114cf86b7714777099280af2323f78c21c3ff`.

@@ -383,13 +383,13 @@ EffectLabel = TypePath TypeArg?
 
 ### 6.2 Intrinsic Collection Symbols (`#[T]`, `#[n; T]`, `%[T]`, `~[T]`)
 
-Squid uses four intrinsic collection type symbols, with length mutations gated by
+Squid uses four intrinsic collection type symbols, with length changes gated by
 unique ownership (`own`) rather than separate grow/resize types:
 
 | Symbol | Mode | Length / Bounds & Layout Guarantee |
 | --- | --- | --- |
 | `#[T]` | Dynamic (`Array T`) | Contiguous indexable array; supports in-place element writes and `push` / `pop` / `truncate` / `reserve` / `extend` whenever uniquely owned (`own`), and read-only indexing/iteration when borrowed or frozen (`*#[T]`) |
-| `#[n; T]` | Fixed / length-linked | Statically fixed length (symbolic variable `n` or literal integer); shares length across fields or parameters, proves equal length at zero runtime cost, forbids length mutation, and eliminates redundant bounds checks |
+| `#[n; T]` | Fixed / length-linked | Statically fixed length (symbolic variable `n` or literal integer); shares length across fields or parameters, proves equal length at zero runtime cost, forbids length changes, and eliminates redundant bounds checks |
 | `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `copy` / `freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
 | `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`freeze` (`*~[T]`)/`copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
 
@@ -551,7 +551,7 @@ Range       = Expression ".." Expression
   or packed SoA `%[T]`. Generators may be a single unguarded irrefutable
   collection (`#[T]`, `*[T]`, `%[T]`, `*%[T]`, `&[T]`) or 1D/2D/3D `U32` ranges
   (`y <- y0..y1, x <- x0..x1` or `oy <- 0..h, ox <- 0..w, ch <- 0..3`), whose
-  results flatten in row-major order. Their bodies cannot mutate any storage
+  results flatten in row-major order. Their bodies cannot update any storage
   reachable from outer captures, the generator source, or module globals.
   Eligible scalar, packed SoA record, and affine `U8` kernels vectorize to Wasm
   SIMD (`v128`).
@@ -562,7 +562,7 @@ Range       = Expression ".." Expression
   zero index divisions (unrolling small constant innermost bounds `0..C`,
   `C <= 4`). They require pure (`! {}`) bodies (and pure
   `init_ty -> init_ty -> init_ty ! {}` combiners for `par_reduce`), and reject
-  capturing any mutable owner (`parallel_mutable_capture`): only frozen handles
+  capturing any non-frozen owned container (`parallel_mutable_capture`): only frozen handles
   (`*T`), borrowed views (`&[T]`), and scalars may be captured. Native AOT hosts
   execute fixed deterministic chunks in parallel (`squid:par.dispatch` /
   `squid:par_run`) and combine `par_reduce` partial results in fixed chunk order

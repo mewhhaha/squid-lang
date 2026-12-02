@@ -1,11 +1,11 @@
-# Zig project API
+# Project client API
 
 The optional `assets` registry adds dependency-tracked host parser functions.
 See [typed external assets](../host/assets.md) for the descriptor contract, JSON
 parser, shader adapter, input overlays, manifests and ownership rules.
 
 The package root exports `createCompiler({ entry, executable? })`. It starts the
-packaged Zig compiler by default and supplies the standard prelude. For an
+packaged `squidc` compiler by default and supplies the standard prelude. For an
 explicit executable and no implicit prelude, use `createZigProjectCompiler` from
 `@mewhhaha/squid/zig-project`. Either one runs `squidc serve-project` as a child
 process with a cleared environment and speaks

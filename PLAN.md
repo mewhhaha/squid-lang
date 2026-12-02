@@ -5,11 +5,12 @@ project client, CLI, formatter,
 source generators, editor integration and WebAssembly host. See the
 [repository map](docs/README.md) and [current frontier](CONTINUE.md).
 
-The active program is the [owned-storage rewrite](tasks/STORAGE_REWRITE.md),
-with acceptance requirements in tasks 110–121. It replaces counted guest storage
-and language tasks with named owners, invocation-local borrows, explicit copies
-and copied-packet host workers. The counted backend is still reachable; retiring
-it is unfinished implementation work under task 120.
+The active compiler and language direction lives in [DESIGN.md](DESIGN.md),
+[docs/language/spec.md](docs/language/spec.md),
+[docs/compiler/VNEXT_ROADMAP.md](docs/compiler/VNEXT_ROADMAP.md), and
+[tasks/README.md](tasks/README.md). Values use pure shadowing (`:=`/`self`) on
+linear owned values, read-only borrows, explicit `.copy`, `freeze` (`*T`), and
+copied-packet host workers.
 
 Keep these requirements while simplifying the implementation:
 
@@ -24,7 +25,6 @@ Keep these requirements while simplifying the implementation:
   [language guide](docs/language/guide.md).
 - Bound compiler allocation, semantic work and retained cache growth. Reuse must
   remain correct across edits, failed builds, restarts and changed dependencies.
-  Keep the remaining numerical targets in tasks 086, 093 and 100–104.
 - Measure the responsible compiler/runtime engine with pinned sources,
   compilers, toolchains and workloads. Keep fresh builds, retained edits,
   runtime, output size and allocation measurements distinct. Avoid

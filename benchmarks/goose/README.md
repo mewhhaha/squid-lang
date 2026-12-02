@@ -50,54 +50,12 @@ taskset -c 6 node --experimental-transform-types benchmarks/goose/runtime.ts \
 For Goose, pass `goose`, its Wasm artifact, and the same input JSON.
 Append `--goose-runner /absolute/path/to/goose-to-wasm/scripts/run_wasm.mjs`.
 
-## November 4 historical compiler and runtime comparison
+## Harness and bounded problem sizes
 
-[Array engines and local encoding](results/2026-11-04-array-engines.md) records
-fresh all-seven runtime and cold-build comparisons. Creation receipts, guarded
-SIMD lanes and strided reduction improve merge/custom hash/Sieve another
-**1.19/7.00/1.16x** against the preceding compiler. Local-index ordering shrinks
-Main; the regressing wide-record prototype was removed.
-
-[Preceding array-loop hills, 2026-11-04](results/2026-11-04-sort-hills.md)
-records the sort/Sieve gains, custom-hash regression, newer Goose reference and
-Main control. The [preceding checkpoint](results/2026-11-04-shared-hills.md)
-records the CRC transform and allocation repairs.
-[Recursive sort support](results/2026-11-04-recursive-calls.md) records the
-seven supported adapted pairs. The
-[expanded survey, 2026-11-03](results/2026-11-03-expanded.md) retains earlier
-failed builds and diagnostic source controls. The
-[fixed-span checkpoint](results/2026-11-03-fixed-spans.md) and
-[original baseline](results/2026-11-03.md) retain preceding results. With
-Matplotlib installed, `python3 benchmarks/goose/charts.py` regenerates the
-README's SVG charts from pinned evidence without running benchmarks.
-
-```sh
-python3 benchmarks/goose/compare.py \
-  --node /path/to/node-v24.22.1 \
-  --output build/bench/goose-comparison
-```
-
-The historical driver expects a Zig-era `squidc` installation with its
-`compiler-identity.bin`, plus the matching Goose compiler and adjacent
-`stdlib`. Use `--squidc`, `--goose-root`, `--goose`, `--node` and `--deno`
-to select those installations. Each output directory must be new or empty.
-Reference scripts, catalogs and ports are frozen before measurement. Use
-`--goose-revision REV` to read them from a Git revision matching the installed
-binary while another checkout is under active development. The binary, reference
-revision and current checkout are fingerprinted separately.
-
-Defaults: five fresh builds per case/backend for each of cold source and a
-revision edit; one process warmup and five measured runtime samples; official
-`test` and explicitly bounded runtime profiles. All children have a hard
-30-second cap. A failing runtime cell is stopped after its first failure, while
-other cells finish. Failed/timed-out cells never receive a performance score.
-Use `--cases sort_merge sort_quick` (or other selected cases) for a smaller
-survey. Build diagnostics are retained as structured data, not missing or zero
-timings.
-
-Use `--profiles run` to request unchanged official production iteration counts.
-The first production pilot hit the cap on all three Squid programs. That evidence
-is retained separately; bounded results do not replace it.
+Earlier November 3–4 Zig-compiler comparison records remain in Git history.
+The bounded cases below keep the kernels, production input sizes, fixed buffer
+capacities, and cumulative checksum state across warmup intact while scaling
+repetition counts:
 
 | Bounded case   | Production problem size | Measured iterations | Kernel warmups |
 | -------------- | ----------------------: | ------------------: | -------------: |
