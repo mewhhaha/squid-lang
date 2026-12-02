@@ -1536,6 +1536,14 @@ Rust across 17 paired runs. Squid used **27–31% less CPU** than Gitoxide
 and led both stock tools on all three metrics. Every arm reproduced the
 recorded Git indexes. [Current rebuild and samples](current-compiler-results.json)
 
+Relinking the current pack guest with Wtime `a1c2b56` produced identical
+guest object files and changed the generated runtime object. Across 13
+rounds per pack on each of two cores, paired CPU changed by **−0.11% to
++0.52%** with the newer backend. Its base-page build used **0.07–0.21%
+less CPU** and up to **0.29% more peak RSS** than the packaged backend.
+The benchmark keeps the packaged backend for packs.
+[Backend comparison and object hashes](current-compiler-results.json)
+
 The maintained Squid indexer used **1.8–2.6% more CPU** and
 **1.6–3.2% more peak RSS** than matched Rust in the fresh runs. It
 used **27–32% less CPU** than Gitoxide and led both stock tools on
