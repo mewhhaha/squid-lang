@@ -1719,11 +1719,51 @@ local change whose gains varied by core. Directly decoding into the
 native cache would remove both plan encoding and the separate range
 walk. The earlier profile puts the larger pack's two-pass overhead at
 **1.1–1.4 ms** of CPU against about **2 ms** of end-to-end difference.
-That is a phase estimate. The ABI needs a checked, exclusive destination
+That is a phase estimate. The ABI needed a checked, exclusive destination
 binding with a lifetime that ends on return or trap to test the
 single-pass decoder on both packs.
 [Phase profile](pack-operand-packet-results.json) ·
 [ABI reproducers](pack-command-view-results.json)
+
+### Single-pass delta decoding with an exclusive writable host view
+
+Wtime [`e3b0697`](https://github.com/mewhhaha/wtime/commit/e3b0697a7b423196b77000508867d8bb2d2cca83)
+adds checked exclusive writable host views (`squid:host_rw` / `squid:host_rw_*`)
+in both the C and x64 backends alongside `squid:host_ro`, exporting
+`blot_aot_bind_rw_memory` and `blot_aot_unbind_rw_memory` with bidirectional
+overlap rejection against guest memory 0 reservations, bound RO views, and
+other bound RW views, plus pure-worker dispatch rejection whenever an RW
+binding is active (including empty `(NULL, 0)`).
+
+To gate the end-to-end payoff before wiring surface syntax and ABI tags into
+the Squid compiler and Deno host, a scratch three-memory pack module spliced a
+single-pass `delta_apply` export onto freshly compiled `pack.wasm` (`mem 0`
+copied delta command packet, `mem 1` `squid:host_ro` base, `mem 2`
+`squid:host_rw` exclusive destination) and linked it through the maintained
+C-backend static archive (`Cache::compose` already passes disjoint `(&[u8],
+&mut [u8])` slices, wrapped in an unwind-safe RAII unbind guard). Across **13
+rotated paired rounds plus one warmup** on CPUs 5 and 7 on both packs:
+
+| CPU | Pack | `squid-rw` CPU | Same-binary `squid` (`delta_plan`) | Layout control `squid-base` | Matched `rust` | Paired CPU vs `squid` / `squid-base` | Paired CPU vs `rust` |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 5 | `pen.pack` | **57.16 ms** | 58.04 ms | 58.46 ms | 56.85 ms | **−1.12% / −1.23%** (10/13, 12/13) | +0.63% (was +1.05%) |
+| 5 | `pen-generated.pack` | **111.75 ms** | 112.54 ms | 112.77 ms | 110.21 ms | **−0.87% / −1.18%** (12/13, 12/13) | +1.17% (was +2.08%) |
+| 7 | `pen.pack` | **57.22 ms** | 57.71 ms | 57.47 ms | 56.69 ms | **−0.77% / −0.38%** (12/13, 11/13) | +0.87% (was +2.14%) |
+| 7 | `pen-generated.pack` | **112.67 ms** | 113.17 ms | 112.71 ms | 110.91 ms | **−0.59% / −0.18%** (9/13, 8/13) | +1.59% (was +1.78%) |
+
+On `pen-generated.pack` at CPU 7, the delta stage dropped from **4.529 ms**
+(`delta_plan` + host gather) to **3.801 ms** (`squid-rw`), with guest
+`delta_apply` (`3.127 ms`) within **0.17 ms** of native Rust (`2.960 ms`) and
+all 4,411 bind+unbind pairs taking **0.175 ms** (~40 ns/call). Userspace cycle
+profiles confirmed the ordering (**547.25M RW**, **550.98M plan**, **540.21M
+Rust**; 91.9% inflate/SHA-1/CRC), and peak RSS stayed within **−36 to +32 KiB**
+of maintained Squid. All 224 timed outputs, both Git v2 indexes, 19 suite
+boundary witnesses, the fused thumbnail witness, 18 extra delta packs, 32 Deno
+three-memory donor cases, and four linked native RW safety checks (bidirectional
+overlap rejection, destination canaries, trap recovery) passed. The maintained
+case study keeps `delta_plan` until scoped `MutView U8` syntax, additive ABI 8
+tags, and Deno staging are wired into `compiler-goose/` and `host/guest.ts`.
+[Two-pack gate samples, phase profile, and witnesses](pack-host-rw-results.json)
 
 ## Reproduce
 

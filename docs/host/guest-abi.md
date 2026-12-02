@@ -215,9 +215,9 @@ without normalization or BOM stripping. Scalar type tags are one byte:
 `14 = U8`, `15 = I32`, `16 = U64`, `17 = I64`, `18 = F64`. A callback parameter
 is tag `4` followed by its value parameter tag and value result tag. Numeric array value tags are `5 = Array U32`, `6 = Array F32`, and ABI 8 extended
 array tags `19 = Array U8`, `20 = Array I32`, `21 = Array U64`, `22 = Array I64`,
-`23 = Array F64`. Scoped zero-copy read-only host view tags are `24 = View U8`,
-`25 = View U32`, `26 = View I32`, `27 = View U64`, `28 = View I64`,
-`29 = View F32`, `30 = View F64`, and `31 = HostPair` (followed by a meta tag
+`23 = Array F64`. Scoped zero-copy read-only host view tags are `24 = View U32`,
+`25 = View F32`, `26 = View U8`, `27 = View I32`, `28 = View U64`,
+`29 = View I64`, `30 = View F64`, and `31 = HostPair` (followed by a meta tag
 and a view tag `24..30`). The meta type can be a scalar other than `U64`,
 `I64`, or `F64`, or one of the numeric array types. A host pair encodes one
 `i64` argument. Its low 32 bits hold the scalar bits or the numeric array
