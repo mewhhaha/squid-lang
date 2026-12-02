@@ -12125,11 +12125,20 @@ fn tryEmitHalvingBinarySearchLoop(
     let size_in_v, size_in_ok = bindGet(g, f, size_in_b);
     let base_check_loc = if base_in_ok && base_in_v.len == 1 { w(g, base_in_v, 0) } else { base_loc };
     let size_check_loc = if size_in_ok && size_in_v.len == 1 { w(g, size_in_v, 0) } else { size_loc };
-    let bfact, bknown = constU32(f, base_check_loc);
-    let sfact, sknown = constU32(f, size_check_loc);
-    let lfact, lknown = constU32(f, arr_len);
+    let bfact, bknown = constU32(f, base_check_loc, true);
+    var sfact, sknown = constU32(f, size_check_loc, true);
+    let lfact, lknown = constU32(f, arr_len, true);
+    if !sknown && size_check_loc == arr_len && lknown {
+        sfact = lfact;
+        sknown = true;
+    }
     let static_safe = bknown && bfact.value == 0 && (size_check_loc == arr_len || (sknown && lknown && sfact.value <= lfact.value));
     let can_unroll = static_safe && sknown && sfact.value >= 2 && sfact.value <= 65536;
+    if static_safe {
+        useConstU32(bfact);
+        if sknown { useConstU32(sfact); }
+        if lknown { useConstU32(lfact); }
+    }
 
     if can_unroll {
         // Fully unroll constant-size halving search (`size = 4096` -> 12 straight-line branchless steps)!
@@ -18561,20 +18570,35 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if e_err != squid_direct_types::Error.none { return e_val, e_err; }
         let e_loc, el_err = scalarLocal(g, f, e_val, id);
         if el_err != squid_direct_types::Error.none { return neverVal(), el_err; }
-        count = local32(g, f);
-        lget(g, e_loc);
-        lget(g, start_local);
-        op(g, OP_i32_gt_u);
-        let cmp_if = open(g, f, OP_if_);
-        lget(g, e_loc);
-        lget(g, start_local);
-        op(g, OP_i32_sub);
-        lset(g, count);
-        popCheckedArraysAt(f, cmp_if);
-        op(g, OP_else_);
-        i32Const(g, 0);
-        lset(g, count);
-        close(g, f);
+        let sf, sok = constU32(f, start_local, true);
+        let ef, eok = constU32(f, e_loc, true);
+        if sok && eok {
+            useConstU32(sf);
+            useConstU32(ef);
+            let kcount: u32 = if ef.value > sf.value { ef.value - sf.value } else { 0 };
+            count = constLocal(g, f, kcount);
+            var folded = FoldOrigins {};
+            let m1 = mergeConstOrigins(folded, sf.unit, sf.node, sf.folded);
+            let m2 = mergeConstOrigins(folded, ef.unit, ef.node, ef.folded);
+            if m1 && m2 {
+                recordConstU32(f, count, kcount, 0, 0, folded);
+            }
+        } else {
+            count = local32(g, f);
+            lget(g, e_loc);
+            lget(g, start_local);
+            op(g, OP_i32_gt_u);
+            let cmp_if = open(g, f, OP_if_);
+            lget(g, e_loc);
+            lget(g, start_local);
+            op(g, OP_i32_sub);
+            lset(g, count);
+            popCheckedArraysAt(f, cmp_if);
+            op(g, OP_else_);
+            i32Const(g, 0);
+            lset(g, count);
+            close(g, f);
+        }
     } else {
         let c_val, c_err = expr(g, f, info.source);
         if c_err != squid_direct_types::Error.none { return c_val, c_err; }

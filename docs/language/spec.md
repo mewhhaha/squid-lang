@@ -546,14 +546,21 @@ Range       = Expression ".." Expression
 - Comprehensions (`#[... | ...]`, `%[... | ...]`, `~[... | ...]`) and spreads
   (`#[a, ...xs]`, `%[a, ...xs]`, `~[a, ...xs]`) accept arrays, packed arrays,
   sequences, ranges (`0..n`), and any iterable.
-- `spark #[body | pat <- source]` is a synchronous, pure (`! {}`), ordered
-  data-parallel map over a single unguarded irrefutable array or `U32` range
-  generator. Its body cannot mutate any storage reachable from outer captures,
-  the generator source, or module globals. Eligible scalar kernels vectorize to
-  4-wide Wasm SIMD (`v128`).
-- `par_spark #[body | pat <- source]` and
+- `spark #[body | pat <- source]` and `spark %[body | pat <- source]` are
+  synchronous, pure (`! {}`), ordered data-parallel maps producing dense `#[T]`
+  or packed SoA `%[T]`. Generators may be a single unguarded irrefutable
+  collection (`#[T]`, `*[T]`, `%[T]`, `*%[T]`, `&[T]`) or 1D/2D/3D `U32` ranges
+  (`y <- y0..y1, x <- x0..x1` or `oy <- 0..h, ox <- 0..w, ch <- 0..3`), whose
+  results flatten in row-major order. Their bodies cannot mutate any storage
+  reachable from outer captures, the generator source, or module globals.
+  Eligible scalar, packed SoA record, and affine `U8` kernels vectorize to Wasm
+  SIMD (`v128`).
+- `par_spark #[body | ...]` / `par_spark %[body | ...]` and
   `par_reduce init combine #[body | pat <- source]` are deterministic shared-memory
-  parallel comprehensions. They require pure (`! {}`) bodies (and pure
+  parallel comprehensions. Multi-dimensional `par_spark` ranges partition the
+  outermost dimension across chunks and run inner dimensions sequentially with
+  zero index divisions (unrolling small constant innermost bounds `0..C`,
+  `C <= 4`). They require pure (`! {}`) bodies (and pure
   `init_ty -> init_ty -> init_ty ! {}` combiners for `par_reduce`), and reject
   capturing any mutable owner (`parallel_mutable_capture`): only frozen handles
   (`*T`), borrowed views (`&[T]`), and scalars may be captured. Native AOT hosts

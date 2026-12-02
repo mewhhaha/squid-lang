@@ -109,11 +109,9 @@ io ecs_tick_par (n: U32): U64 =>
   return par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
 
 // 3. 2x2 Box-filter RGB thumbnail downscale over frozen image `*#[U8]`.
-func downsample_channel (src: *#[U8]) -> (w: U32) -> (oy: U32) -> (ox: U32) -> (ch: U32): U8 =>
-  let sy = oy * 2
-  let sx = ox * 2
-  let row0 = (sy * w + sx) * 3 + ch
-  let row1 = row0 + w * 3
+func downsample_channel (src: *#[U8]) -> (row_stride: U32) -> (row2_stride: U32) -> (oy: U32) -> (ox: U32) -> (ch: U32): U8 =>
+  let row0 = oy * row2_stride + ox * 6 + ch
+  let row1 = row0 + row_stride
   let r0b = row0 + 3
   let r1b = row1 + 3
   if row0 < src.length and r0b < src.length and row1 < src.length and r1b < src.length:
@@ -128,7 +126,9 @@ io thumbnail_par (dim: U32): U64 =>
   let src: *#[U8] = freeze src_mut
   let out_w = w / 2
   let out_h = h / 2
-  let thumb = par_spark #[downsample_channel src w oy ox ch | oy <- 0 .. out_h, ox <- 0 .. out_w, ch <- 0 .. 3]
+  let row_stride = w * 3
+  let row2_stride = w * 6
+  let thumb = par_spark #[downsample_channel src row_stride row2_stride oy ox ch | oy <- 0 .. out_h, ox <- 0 .. out_w, ch <- 0 .. 3]
   let checksum: U64 = 0u64
   for i in 0 .. thumb.length:
     checksum := self + thumb[i].to_u64

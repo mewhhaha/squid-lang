@@ -1992,6 +1992,152 @@ fn containerBaseAndLen(g: Generator&, f: Fn&, val: Val, id: u32) -> u32, u32, Er
 
 // Entry point called by `sparkNode` after evaluating source/count and allocating
 // `handle` / `out_base`. Attempts 4-wide Wasm SIMD emission for `[0 .. simd_end)`
+// Helper: resolves scalar/associated op for affine U8 matching (non-recursive).
+fn affineU8Op(g: const Generator&, m: const Module&, n: squid_check_core::Node) -> squid_check_core::Op {
+    if n.tag == squid_check_core::Tag.scalar { return n.op; }
+    if n.tag == squid_check_core::Tag.associated {
+        if n.op != squid_check_core::Op.none { return n.op; }
+        let atn = m.types.node(m.typeOf(n.a)).tag;
+        let aty = if atn == squid_check_types::Tag.unsigned8 { squid_direct_types::u8_ } else if atn == squid_check_types::Tag.unsigned32 { squid_direct_types::u32_ } else { 0 };
+        if aty != 0 {
+            let mop, _, mok = resolveSparkScalarOp(g, m, n.op, n.c, true, aty);
+            if mok { return mop; }
+        }
+    }
+    return squid_check_core::Op.none;
+}
+
+// Peels outer `.to_u8`, `numeric_convert`, and `& 255` wrappers (non-recursive).
+fn peelAffineU8Wrappers(g: const Generator&, m: const Module&, id: u32) -> u32 {
+    var cur = id;
+    for _ in 0..6 {
+        if cur == 0 { return 0; }
+        let n = m.node(cur);
+        if n.tag == squid_check_core::Tag.project {
+            let sp = m.fieldSpelling(m.projection(n.b).field);
+            if sp.present && sp.value == "to_u8" {
+                let atn = m.types.node(m.typeOf(n.a)).tag;
+                if atn == squid_check_types::Tag.unsigned32 || atn == squid_check_types::Tag.unsigned8 {
+                    cur = n.a;
+                    continue;
+                }
+            }
+            break;
+        }
+        let op_ = affineU8Op(g, m, n);
+        if op_ == squid_check_core::Op.numeric_convert {
+            let atn = m.types.node(m.typeOf(n.a)).tag;
+            if atn == squid_check_types::Tag.unsigned32 || atn == squid_check_types::Tag.unsigned8 {
+                cur = n.a;
+                continue;
+            }
+            break;
+        }
+        if op_ == squid_check_core::Op.bit_and && n.b != 0 {
+            let nb = m.node(n.b);
+            if nb.tag == squid_check_core::Tag.constant && nb.a == 255 { cur = n.a; continue; }
+            let na = m.node(n.a);
+            if na.tag == squid_check_core::Tag.constant && na.a == 255 { cur = n.b; continue; }
+        }
+        break;
+    }
+    return cur;
+}
+
+// Matches a single affine U8 leaf/product (`c`, `iter`, `iter * c`, `c * iter`) non-recursively.
+fn matchAffineU8Term(g: const Generator&, m: const Module&, raw_id: u32, iter_b: u32) -> bool, u32, u32 {
+    let id = peelAffineU8Wrappers(g, m, raw_id);
+    if id == 0 { return false, 0, 0; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.constant {
+        let tn = m.types.node(m.typeOf(id)).tag;
+        if tn == squid_check_types::Tag.unsigned32 || tn == squid_check_types::Tag.unsigned8 {
+            return true, 0, n.a & 255;
+        }
+        return false, 0, 0;
+    }
+    if n.tag == squid_check_core::Tag.reference {
+        if iter_b != 0 && localRef(m, id) == iter_b { return true, 1, 0; }
+        return false, 0, 0;
+    }
+    if affineU8Op(g, m, n) == squid_check_core::Op.mul && n.b != 0 {
+        let a_id = peelAffineU8Wrappers(g, m, n.a);
+        let b_id = peelAffineU8Wrappers(g, m, n.b);
+        let na = m.node(a_id);
+        let nb = m.node(b_id);
+        if iter_b != 0 && localRef(m, a_id) == iter_b && nb.tag == squid_check_core::Tag.constant {
+            return true, nb.a & 255, 0;
+        }
+        if iter_b != 0 && localRef(m, b_id) == iter_b && na.tag == squid_check_core::Tag.constant {
+            return true, na.a & 255, 0;
+        }
+        if na.tag == squid_check_core::Tag.constant && nb.tag == squid_check_core::Tag.constant {
+            return true, 0, (na.a * nb.a) & 255;
+        }
+    }
+    return false, 0, 0;
+}
+
+// Matches an affine U8 expression over `iter_b` (`(iter * mul + add) [& 255] [.to_u8]`)
+// exact modulo 256 (100% non-recursive).
+fn matchAffineU8Expr(
+    g: const Generator&,
+    m: const Module&,
+    raw_id: u32,
+    iter_b: u32,
+) -> bool, u32, u32 {
+    let id = peelAffineU8Wrappers(g, m, raw_id);
+    if id == 0 { return false, 0, 0; }
+    let ok0, m0, a0 = matchAffineU8Term(g, m, id, iter_b);
+    if ok0 { return true, m0, a0; }
+    let n = m.node(id);
+    let op_ = affineU8Op(g, m, n);
+    if (op_ == squid_check_core::Op.add || op_ == squid_check_core::Op.sub) && n.b != 0 {
+        let ok1, m1, a1 = matchAffineU8Term(g, m, n.a, iter_b);
+        if !ok1 { return false, 0, 0; }
+        let ok2, m2, a2 = matchAffineU8Term(g, m, n.b, iter_b);
+        if !ok2 { return false, 0, 0; }
+        if op_ == squid_check_core::Op.add {
+            return true, (m1 + m2) & 255, (a1 + a2) & 255;
+        }
+        return true, (m1 - m2) & 255, (a1 - a2) & 255;
+    }
+    return false, 0, 0;
+}
+
+fn markAffineU8Consts(m: const Module&, root_id: u32) {
+    var stack: u32[16] = [0; 16];
+    var sp: i64 = 0;
+    if root_id != 0 { stack[0] = root_id; sp = 1; }
+    while sp > 0 {
+        sp -= 1;
+        let id = stack[sp];
+        let n = m.node(id);
+        if n.tag == squid_check_core::Tag.constant {
+            squid_direct_relocations::unpatchableOperand(m.unit, id);
+        } else if n.tag == squid_check_core::Tag.project {
+            if n.a != 0 && sp < 16 { stack[sp] = n.a; sp += 1; }
+        } else if n.tag == squid_check_core::Tag.scalar || n.tag == squid_check_core::Tag.associated {
+            if n.a != 0 && sp < 16 { stack[sp] = n.a; sp += 1; }
+            if n.b != 0 && sp < 16 { stack[sp] = n.b; sp += 1; }
+        }
+    }
+}
+
+fn v128ConstAffineU8Ramp(g: Generator&, mul_c: u32) {
+    var words: u32[4] = [0; 4];
+    for wi in 0..4 {
+        var wv: u32 = 0;
+        for bi in 0..4 {
+            let lane = (wi * 4 + bi) as u32;
+            let b = (lane * mul_c) & 255;
+            wv |= b << ((bi * 8) as u32);
+        }
+        words[wi] = wv;
+    }
+    v128ConstWords(g, words[0], words[1], words[2], words[3]);
+}
+
 // and returns `(vectorized, next_index_local, error)`.
 // When `vectorized == true`, caller runs the scalar tail from `next_index_local..count`.
 fn tryEmitVectorSpark(
@@ -2054,6 +2200,150 @@ fn tryEmitVectorSpark(
     let has_chunk = chunk_start != 0xffffffff;
     if has_chunk && plan.streams_len != 0 {
         return false, 0, squid_direct_types::Error.none;
+    }
+
+    // 64-byte/iter native `i8x16.add` fast-path for affine U8 range sparks:
+    //   `spark #[((i * mul_c + add_c) & 255).to_u8 | i <- start .. end]`
+    // Replaces 4x i32x4 multiplies + narrows with 4x v128.store + 4x i8x16.add per 64 bytes.
+    if info.is_range && out_tag == squid_direct_types::Tag.u8_ && plan.streams_len == 0 && plan.hoisted_len == 0 {
+        let aff_ok, aff_mul, aff_add = matchAffineU8Expr(g, m, info.body, iter_binding);
+        if aff_ok {
+            markAffineU8Consts(m, info.body);
+            g.s.sparks_vectorized += 1;
+            let idx = local32(g, f);
+            if has_chunk { lget(g, chunk_start); } else { i32Const(g, 0); }
+            lset(g, idx);
+
+            let rem_len = local32(g, f);
+            lget(g, count);
+            if has_chunk { lget(g, chunk_start); op(g, OP_i32_sub); }
+            lset(g, rem_len);
+
+            let simd16_n = local32(g, f);
+            lget(g, rem_len);
+            i32Const(g, 0xfffffff0);
+            op(g, OP_i32_and);
+            lset(g, simd16_n);
+
+            lget(g, simd16_n);
+            i32Const(g, 0);
+            op(g, OP_i32_gt_u);
+            let aff_if = open(g, f, OP_if_);
+
+            let ptr = local32(g, f);
+            lget(g, out_base);
+            if has_chunk { lget(g, chunk_start); op(g, OP_i32_add); }
+            lset(g, ptr);
+
+            // Base byte = ((start_local + chunk_start) * aff_mul + aff_add) & 255
+            let v0 = local(g, f, VT_v128);
+            lget(g, start_local);
+            if has_chunk { lget(g, chunk_start); op(g, OP_i32_add); }
+            if aff_mul != 1 {
+                i32Const(g, aff_mul);
+                op(g, OP_i32_mul);
+            }
+            if aff_add != 0 {
+                i32Const(g, aff_add);
+                op(g, OP_i32_add);
+            }
+            simdOp(g, SIMD_i8x16_splat);
+            if aff_mul != 0 {
+                v128ConstAffineU8Ramp(g, aff_mul);
+                simdOp(g, SIMD_i8x16_add);
+            }
+            lset(g, v0);
+
+            let step16_byte: u32 = (16 * aff_mul) & 255;
+            let step64_byte: u32 = (64 * aff_mul) & 255;
+            let vstep16 = local(g, f, VT_v128);
+            if step16_byte != 0 {
+                let s16w: u32 = step16_byte | (step16_byte << 8) | (step16_byte << 16) | (step16_byte << 24);
+                v128Const4(g, s16w);
+                lset(g, vstep16);
+            }
+
+            let simd64_n = local32(g, f);
+            lget(g, rem_len);
+            i32Const(g, 0xffffffc0);
+            op(g, OP_i32_and);
+            lset(g, simd64_n);
+
+            lget(g, simd64_n);
+            i32Const(g, 0);
+            op(g, OP_i32_gt_u);
+            let aff64_if = open(g, f, OP_if_);
+
+            let v1 = local(g, f, VT_v128);
+            let v2 = local(g, f, VT_v128);
+            let v3 = local(g, f, VT_v128);
+            if step16_byte != 0 {
+                lget(g, v0); lget(g, vstep16); simdOp(g, SIMD_i8x16_add); lset(g, v1);
+                lget(g, v1); lget(g, vstep16); simdOp(g, SIMD_i8x16_add); lset(g, v2);
+                lget(g, v2); lget(g, vstep16); simdOp(g, SIMD_i8x16_add); lset(g, v3);
+            } else {
+                lget(g, v0); lset(g, v1);
+                lget(g, v0); lset(g, v2);
+                lget(g, v0); lset(g, v3);
+            }
+            let vstep64 = local(g, f, VT_v128);
+            if step64_byte != 0 {
+                let s64w: u32 = step64_byte | (step64_byte << 8) | (step64_byte << 16) | (step64_byte << 24);
+                v128Const4(g, s64w);
+                lset(g, vstep64);
+            }
+            let rem64 = local32(g, f);
+            lget(g, simd64_n);
+            lset(g, rem64);
+
+            let blk64 = open(g, f, OP_block);
+            let lp64 = open(g, f, OP_loop);
+            lget(g, rem64); op(g, OP_i32_eqz); br(g, f, OP_br_if, blk64);
+            lget(g, ptr); lget(g, v3); simdMemOp(g, SIMD_v128_store, 0, 48);
+            lget(g, ptr); lget(g, v2); simdMemOp(g, SIMD_v128_store, 0, 32);
+            lget(g, ptr); lget(g, v1); simdMemOp(g, SIMD_v128_store, 0, 16);
+            lget(g, ptr); lget(g, v0); simdMemOp(g, SIMD_v128_store, 0, 0);
+            if step64_byte != 0 {
+                lget(g, v0); lget(g, vstep64); simdOp(g, SIMD_i8x16_add); lset(g, v0);
+                lget(g, v1); lget(g, vstep64); simdOp(g, SIMD_i8x16_add); lset(g, v1);
+                lget(g, v2); lget(g, vstep64); simdOp(g, SIMD_i8x16_add); lset(g, v2);
+                lget(g, v3); lget(g, vstep64); simdOp(g, SIMD_i8x16_add); lset(g, v3);
+            }
+            lget(g, ptr); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr);
+            lget(g, rem64); i32Const(g, 64); op(g, OP_i32_sub); lset(g, rem64);
+            br(g, f, OP_br, lp64);
+            close(g, f);
+            close(g, f);
+            popCheckedArraysAt(f, aff64_if);
+            close(g, f);
+
+            let rem16 = local32(g, f);
+            lget(g, simd16_n);
+            lget(g, simd64_n);
+            op(g, OP_i32_sub);
+            lset(g, rem16);
+            let blk16 = open(g, f, OP_block);
+            let lp16 = open(g, f, OP_loop);
+            lget(g, rem16); op(g, OP_i32_eqz); br(g, f, OP_br_if, blk16);
+            lget(g, ptr); lget(g, v0); simdMemOp(g, SIMD_v128_store, 0, 0);
+            if step16_byte != 0 {
+                lget(g, v0); lget(g, vstep16); simdOp(g, SIMD_i8x16_add); lset(g, v0);
+            }
+            lget(g, ptr); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr);
+            lget(g, rem16); i32Const(g, 16); op(g, OP_i32_sub); lset(g, rem16);
+            br(g, f, OP_br, lp16);
+            close(g, f);
+            close(g, f);
+
+            lget(g, idx);
+            lget(g, simd16_n);
+            op(g, OP_i32_add);
+            lset(g, idx);
+            popCheckedArraysAt(f, aff_if);
+            close(g, f);
+            f.checked_elems_len = 0;
+            return true, idx, squid_direct_types::Error.none;
+        }
     }
 
     // Vectorizable! Emit 4-wide SIMD loop + pre-loop range-affine stream guards.
@@ -4476,6 +4766,29 @@ fn tryEmitVectorReductionLoop(
     return squid_direct_types::Error.none;
 }
 
+// Helper: unwraps `Tag.return_` and single-child `block_`/`suite` containers down to the inner statement list.
+fn unwrapStreamBody(m: const Module&, id: u32) -> u32 {
+    var cur = id;
+    for _ in 0..8 {
+        if cur == 0 { return 0; }
+        let n = m.node(cur);
+        if n.tag == squid_check_core::Tag.return_ {
+            cur = n.a;
+            continue;
+        }
+        if (n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.block_) && m.children(cur).len == 1 {
+            let only = m.children(cur)[0];
+            let on = m.node(only);
+            if on.tag == squid_check_core::Tag.suite || on.tag == squid_check_core::Tag.block_ || on.tag == squid_check_core::Tag.return_ {
+                cur = only;
+                continue;
+            }
+        }
+        return cur;
+    }
+    return cur;
+}
+
 // Helper: peels a `Tag.return_` / single-element `suite`/`block_` down to a `Tag.closure`
 // (or expression) inside module `m`.
 fn peelStreamExpr(m: const Module&, id: u32) -> u32 {
@@ -4564,9 +4877,10 @@ fn tryEmitArrayStreamVectorReduceImpl(
         // Match either 1 statement (`acc := ...`) or 2 statements (`use/let next = step acc val; acc := next`).
         var step_rhs: u32 = 0;
         var self_acc_b = acc_iter;
-        let bn = m.node(info.body);
+        let unwrapped_loop_body = unwrapStreamBody(m, info.body);
+        let bn = m.node(unwrapped_loop_body);
         if bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ {
-            let ch = m.children(info.body);
+            let ch = m.children(unwrapped_loop_body);
             if ch.len == 1 {
                 let s0 = m.node(ch[0]);
                 if s0.tag == squid_check_core::Tag.bind && s0.a == acc_back {
@@ -4678,9 +4992,10 @@ fn tryEmitArrayStreamVectorReduceImpl(
                         //   let y = f p_x
                         //   let next = inner_step p_acc y
                         //   return next
-                        let kbn = km.node(body_id);
+                        let kbody = unwrapStreamBody(km, body_id);
+                        let kbn = km.node(kbody);
                         if kbn.tag != squid_check_core::Tag.suite && kbn.tag != squid_check_core::Tag.block_ { break; }
-                        let kch = km.children(body_id);
+                        let kch = km.children(kbody);
                         if kch.len != 3 { break; }
                         let ks0 = km.node(kch[0]);
                         let ks1 = km.node(kch[1]);
@@ -4714,10 +5029,12 @@ fn tryEmitArrayStreamVectorReduceImpl(
                         let fcl = fm.closure(fk.id);
                         let fexpr = peelStreamExpr(fm, fcl.body);
                         if fexpr == 0 { break; }
+                        var fenv = fk.lambda_env;
+                        g.types.match_(fm, fcl.parameter.ty, squid_direct_types::u32_, fenv);
                         stage_units[stage_count] = fk.unit;
                         stage_params[stage_count] = fcl.parameter.binding;
                         stage_exprs[stage_count] = fexpr;
-                        stage_envs[stage_count] = fk.lambda_env;
+                        stage_envs[stage_count] = fenv;
                         stage_count += 1;
                         kc_idx = next_kc;
                     }

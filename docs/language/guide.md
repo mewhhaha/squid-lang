@@ -2200,19 +2200,24 @@ structure is unchanged before writing.
 
 Squid provides composable, compiler-verified concurrency and deterministic memory primitives:
 
-1. **`spark #[expr | pat <- source]`** — synchronous, pure (`! {}`), ordered
-   data-parallel map over a single unguarded irrefutable array or `U32` range
-   generator. The compiler verifies read-only purity over outer captures, the
-   generator source, and module globals, auto-vectorizing eligible scalar
-   kernels to 4-wide Wasm SIMD (`v128`) and compiling non-numeric pure maps to
-   a preallocated direct loop.
-2. **`par_spark #[expr | pat <- source]` & `par_reduce init combine #[expr | pat <- source]`** —
-   deterministic shared-memory parallel map and map-reduce. Captures must be
-   immutable (`*T`, `&[T]`, or scalars; mutable owners are rejected statically
-   with `parallel_mutable_capture`). Native AOT hosts (`squid run --aot`) run
-   chunks across an OS thread pool (`SQUID_THREADS=N`) and combine `par_reduce`
-   partials in fixed deterministic order, keeping even `F32`/`F64` reductions
-   bit-exact across thread counts.
+1. **`spark #[expr | pat <- source]` & `spark %[expr | pat <- source]`** —
+   synchronous, pure (`! {}`), ordered data-parallel map returning `#[T]` or
+   packed SoA `%[T]`. Accepts an unguarded irrefutable collection generator
+   (`#[T]`, `*[T]`, `%[T]`, `*%[T]`, `&[T]`) or 1D/2D/3D `U32` range generators
+   (`y <- y0..y1, x <- x0..x1`, or `oy <- 0..h, ox <- 0..w, ch <- 0..3` flattened
+   row-major). The compiler verifies read-only purity over outer captures, the
+   generator source, and module globals, auto-vectorizing eligible scalar and
+   packed SoA record kernels to Wasm SIMD (`v128`, including 64-byte/iter
+   `i8x16` affine `U8` fills) and compiling non-numeric pure maps to a
+   preallocated direct loop.
+2. **`par_spark #[...]` / `par_spark %[...]` & `par_reduce init combine #[expr | pat <- source]`** —
+   deterministic shared-memory parallel map (dense `#[T]` or packed SoA `%[T]`,
+   1D or row-partitioned 2D/3D ranges) and map-reduce (with selective SoA column
+   loads over `*%[T]`). Captures must be immutable (`*T`, `&[T]`, or scalars;
+   mutable owners are rejected statically with `parallel_mutable_capture`).
+   Native AOT hosts (`squid run --aot`) run chunks across an OS thread pool
+   (`SQUID_THREADS=N`) and combine `par_reduce` partials in fixed deterministic
+   order, keeping even `F32`/`F64` reductions bit-exact across thread counts.
 3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary
    arrays created inside `region:` rewind automatically on exit (while an owned
    returned array is promoted/detached cleanly), and escaping views, references,
