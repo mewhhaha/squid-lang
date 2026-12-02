@@ -1725,24 +1725,25 @@ single-pass decoder on both packs.
 [Phase profile](pack-operand-packet-results.json) ·
 [ABI reproducers](pack-command-view-results.json)
 
-### Single-pass delta decoding with an exclusive writable host view
+### Single-pass delta decoding with host-backed destination storage
 
 Wtime [`e3b0697`](https://github.com/mewhhaha/wtime/commit/e3b0697a7b423196b77000508867d8bb2d2cca83)
-adds checked exclusive writable host views (`squid:host_rw` / `squid:host_rw_*`)
+adds checked exclusive destination memory (`squid:host_rw` / `squid:host_rw_*`)
 in both the C and x64 backends alongside `squid:host_ro`, exporting
 `blot_aot_bind_rw_memory` and `blot_aot_unbind_rw_memory` with bidirectional
 overlap rejection against guest memory 0 reservations, bound RO views, and
 other bound RW views, plus pure-worker dispatch rejection whenever an RW
 binding is active (including empty `(NULL, 0)`).
 
-To gate the end-to-end payoff before wiring surface syntax and ABI tags into
-the Squid compiler and Deno host, a scratch three-memory pack module spliced a
-single-pass `delta_apply` export onto freshly compiled `pack.wasm` (`mem 0`
-copied delta command packet, `mem 1` `squid:host_ro` base, `mem 2`
-`squid:host_rw` exclusive destination) and linked it through the maintained
-C-backend static archive (`Cache::compose` already passes disjoint `(&[u8],
-&mut [u8])` slices, wrapped in an unwind-safe RAII unbind guard). Across **13
-rotated paired rounds plus one warmup** on CPUs 5 and 7 on both packs:
+To gate the end-to-end payoff before wiring destination-passing (host-backed
+linear `#[U8]` return) lowering and ABI 8 support into the Squid compiler and
+Deno host, a scratch three-memory pack module spliced a single-pass
+`delta_apply` export onto freshly compiled `pack.wasm` (`mem 0` copied delta
+command packet, `mem 1` `squid:host_ro` base, `mem 2` `squid:host_rw`
+destination backing) and linked it through the maintained C-backend static
+archive (`Cache::compose` already passes disjoint `(&[u8], &mut [u8])` slices,
+wrapped in an unwind-safe RAII unbind guard). Across **13 rotated paired rounds
+plus one warmup** on CPUs 5 and 7 on both packs:
 
 | CPU | Pack | `squid-rw` CPU | Same-binary `squid` (`delta_plan`) | Layout control `squid-base` | Matched `rust` | Paired CPU vs `squid` / `squid-base` | Paired CPU vs `rust` |
 |---:|---|---:|---:|---:|---:|---:|---:|
@@ -1761,8 +1762,10 @@ of maintained Squid. All 224 timed outputs, both Git v2 indexes, 19 suite
 boundary witnesses, the fused thumbnail witness, 18 extra delta packs, 32 Deno
 three-memory donor cases, and four linked native RW safety checks (bidirectional
 overlap rejection, destination canaries, trap recovery) passed. The maintained
-case study keeps `delta_plan` until scoped `MutView U8` syntax, additive ABI 8
-tags, and Deno staging are wired into `compiler-goose/` and `host/guest.ts`.
+case study keeps `delta_plan` until destination-passing (host-backed linear
+`#[U8]` return) lowering, additive ABI 8 support, and Deno staging are wired
+into `compiler-goose/` and `host/guest.ts` (preserving Squid's pure
+shadowing / value-semantic model without mutable views).
 [Two-pack gate samples, phase profile, and witnesses](pack-host-rw-results.json)
 
 ## Reproduce
