@@ -1196,6 +1196,39 @@ The host also released or discarded the guest as expected on a trap
 and on injected bind and unbind failures.
 [Verification and artifact identities](borrowed-runner-results.json)
 
+### Combining the read-only call and cleanup
+
+A Wtime C prototype binds the host bytes, runs the export, clears the
+binding, and finishes the invocation in one call. The control uses the
+same runner and C module with separate calls. The profiled library trained
+both paths on inputs and needles outside the scored workloads.
+
+| Prototype | Paired CPU change | Paired wall-time change | Paired peak RSS change |
+| --- | ---: | ---: | ---: |
+| Fused call, ordinary build | −1.8% to −1.0% | −4.6% to +9.6% | −0.6% to +2.3% |
+| Fused call, profiled build | +0.4% to +1.6% | −4.3% to −0.8% | −1.3% to +2.4% |
+| Read into a reusable 256 KiB buffer, profiled build | +36.8% to +48.2% | +21.2% to +29.7% | −17.9% to −14.8% |
+
+Two four-core runs measured 17 and 19 rounds on the original logs.
+The profiled separate-call control used **1.8–2.6% more dense-log CPU**
+than the independently optimized prefaulted Rust control. Its peak RSS
+was **18.7–23.2% higher** than direct-read Rust across both logs. All six
+scored outputs, 14 runner edge cases, and 133 independent seam files
+matched. Nine native checks covered bounds, cleanup after normal and
+trapped calls, and preservation of an existing binding when the scoped
+call was refused. [Paired samples, source patches, and checks](scoped-call-results.json)
+
+The fused path returns a scalar and can finish the invocation
+immediately. A reusable scoped entry would need a result contract that
+keeps array packets live until the host consumes them. The measured
+boundary cost was about **0.26 ms** on the sparse-log trace. A larger
+CPU opportunity is the dense loop's bounded newline search. Sharing
+the view's range proof with that operation would need compiler and
+backend support, with an exact fallback for short bindings. An
+isolated replay of the newline searches estimated **0.3–0.5 ms** for
+removing repeated checks. The saving needs full-workload verification.
+[Dense-log phase profile](dense-log-phase-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
