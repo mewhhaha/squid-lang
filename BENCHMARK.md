@@ -210,15 +210,17 @@ Four idiomatic multi-core kernels ([`par_macro_bench.sq`](benchmarks/comparison/
 
 ### 4. Idiomatic Wasm Suite (`std/iter`, `spark` SIMD & Compiler Optimizations vs Rust Wasm `-O3`)
 
-All 18 workloads in [benchmarks/idiomatic](benchmarks/idiomatic/README.md) run in Deno 2.9.7 / V8 (`3` rounds × `15` samples, `complete: true`, 18/18 × 7 witnesses; [latest JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic-lang/results.json) · [Batch A/B JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic-ab/results.json) · [baseline JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic/results.json)):
+All 18 workloads in [benchmarks/idiomatic](benchmarks/idiomatic/README.md) run in Deno 2.9.7 / V8 (`3` rounds × `31` samples, `complete: true`, 18/18 × 7 witnesses; [latest JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/results.json) · [prev lang JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic-lang/results.json) · [Batch A/B JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic-ab/results.json) · [baseline JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic/results.json)):
 
-- **Overall (all 18 workloads):** **Squid leads Rust Wasm `-O3` at `0.684×` geometric mean (`1.46×` faster overall, up from `0.804×` post-A/B and `1.213×` baseline — a `1.77×` total speedup)**, winning **13/18** workloads (with the other 5 all within `0.1–7.2%` of Rust `-O3`), compiling **`1.94×` faster** (`27.5 ms` vs `53.3 ms` geomean), and emitting **`4.8–8.9 KiB`** Wasm vs **`1.41–1.44 MiB`**.
-- **Latest compiler-upgrade gains (median µs, Squid vs Rust Wasm `-O3`):**
-  - `matrix_multiply`: `7.02 → 1.41 µs` (**`4.98×` faster**, **`0.309×` = `3.24×` faster** than Rust `4.56 µs` — 8-col tiled `U32` matmul SIMD + 16-wide `iter.sum`)
-  - `array_map_reduce`: `5.82 → 2.37 µs` (**`2.46×` faster**, **`0.482×` = `2.07×` faster** than Rust `4.92 µs` — 16-wide `i32x4` SIMD fused `iter.from_array |> iter.map |> iter.sum`)
-  - `binary_search`: `49.77 → 34.97 µs` (**`1.42×` faster**, **`0.935×` = `1.07×` faster** than Rust `37.40 µs` — bounds-check-free 12-step unrolled halving search)
-  - `fibonacci`: `7.83 → 6.82 µs` (**`1.15×` faster**, `1.21× → 1.046×` vs Rust `6.52 µs` — 2-carry alternating pair 4× unroll)
-  - Other Squid leads: `integer_recurrence` (`0.175×`), `expression_eval` (`0.341×`), `tree_reduce` (`0.429×`), `prime_sieve` (`0.670×`), `csv_numbers` (`0.697×`), `list_pipeline` (`0.764×`), `histogram` (`0.794×`), `array_filter` (`0.888×`), `gcd` (`0.993×`), `prefix_scan` (`0.999×`).
+- **Overall (all 18 workloads):** **Squid leads Rust Wasm `-O3` at `0.567×` geometric mean (`1.76×` faster overall, down from `0.684×` at `35aa4a1c`, `0.804×` post-A/B, and `1.213×` baseline — a `2.14×` total speedup)**, winning **17/18** workloads decisively (`1.08×–5.81×` faster) with the sole remaining workload in a 20 ns tie (`prefix_scan` `4.27 µs` vs `4.25 µs`, `1.005×`), compiling **`1.91×` faster** (`29.8 ms` vs `57.1 ms` geomean), and emitting **`4.9–9.7 KiB`** Wasm vs **`1.48–1.50 MiB`**.
+- **Latest compiler & stdlib upgrades (median µs, Squid vs Rust Wasm `-O3`):**
+  - `dot_product`: `1.036× → 0.480×` (**`2.08×` faster**, `4.06 µs` vs `8.46 µs` — 16-wide dual-load `i32x4` SIMD for `iter.zip_arrays` / `iter.zip_views |> iter.map |> iter.sum`)
+  - `fibonacci`: `1.046× → 0.533×` (**`1.88×` faster**, `3.52 µs` vs `6.60 µs` — compile-time constant-prefix advance + zero-swap binary tail for 2-carry shift recurrences)
+  - `decimal_format`: `1.001× → 0.613×` (**`1.63×` faster**, `9.86 µs` vs `16.07 µs` — base-100 2-digit `text.append_u32` + `knownMutable` return propagation unlocking hoisted single-guard append loops; spillover `csv_numbers` **`0.376×` = `2.66×` faster**, `8.04 µs` vs `21.40 µs`)
+  - `gcd`: `0.993× → 0.722×` (**`1.39×` faster**, `113.14 µs` vs `156.81 µs` — algebraic strength reduction of Euclidean `U32` remainder loops to division-free branchless `i32.ctz` Stein's binary GCD)
+  - `option_pipeline`: `1.036× → 0.827×` (**`1.21×` faster**, `8.70 µs` vs `10.52 µs` — polymorphic `ObligationKind.dispatch` solving + evidence-aware `inlineSmall` + `associated` strength reduction + 16-wide branchless masked range `i32x4` SIMD)
+  - `run_length`: `1.072× → 0.905×` (**`1.10×` faster**, `11.67 µs` vs `12.89 µs` — 4-wide Granlund-Montgomery SIMD constant-divisor `U32` `div`/`rem` + 16-wide `array.generate` auto-vectorization)
+  - Full remaining leads: `integer_recurrence` (`0.172×`), `expression_eval` (`0.324×`), `matrix_multiply` (`0.324×`), `tree_reduce` (`0.416×`), `array_map_reduce` (`0.480×`), `prime_sieve` (`0.647×`), `list_pipeline` (`0.761×`), `histogram` (`0.795×`), `array_filter` (`0.864×`), `binary_search` (`0.930×`); `prefix_scan` (`1.005×`, `4.27` vs `4.25 µs`).
 
 ---
 

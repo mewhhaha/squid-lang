@@ -106,7 +106,10 @@ let SIMD_i32x4_max_u: u32 = 185;
 let SIMD_i64x2_all_true: u32 = 195;
 let SIMD_i64x2_extend_low_i32x4_u: u32 = 201;
 let SIMD_i64x2_extend_high_i32x4_u: u32 = 202;
+let SIMD_i64x2_shr_u: u32 = 205;
 let SIMD_i64x2_add: u32 = 206;
+let SIMD_i64x2_extmul_low_i32x4_u: u32 = 222;
+let SIMD_i64x2_extmul_high_i32x4_u: u32 = 223;
 let SIMD_f32x4_abs: u32 = 224;
 let SIMD_f32x4_neg: u32 = 225;
 let SIMD_f32x4_sqrt: u32 = 227;
@@ -734,6 +737,94 @@ fn resolveSparkScalarOp(
     return squid_check_core::Op.none, target, true;
 }
 
+fn matchSparkConstNonZeroU32(m: const Module&, id: u32) -> bool, u32 {
+    if id == 0 { return false, 0; }
+    let n = m.node(id);
+    if n.tag != squid_check_core::Tag.constant || n.a == 0 { return false, 0; }
+    return true, n.a;
+}
+// Expects [vx] (`i32x4`) on stack; leaves exact unsigned [vx / d] or [vx % d] (`i32x4`)
+// for any non-zero compile-time constant U32 divisor `d`, using Granlund-Montgomery
+// widening multiplies (`i64x2.extmul_{low,high}_i32x4_u`).
+fn emitSimdU32ConstDivRem(g: Generator&, f: const Fn&, d: u32, is_rem: bool) {
+    if d == 1 {
+        if is_rem {
+            op(g, OP_drop);
+            v128Const4(g, 0);
+        }
+        return;
+    }
+    let log = floorLog2U32(d);
+    if (d & (d - 1)) == 0 {
+        if is_rem {
+            v128Const4(g, d - 1);
+            simdOp(g, SIMD_v128_and);
+        } else {
+            i32Const(g, log);
+            simdOp(g, SIMD_i32x4_shr_u);
+        }
+        return;
+    }
+    let vx = local(g, f, VT_v128);
+    lset(g, vx);
+    let vm = local(g, f, VT_v128);
+    let d64 = d as u64;
+    let scale = (1 as u64) << (32 + log);
+    let rounding = d64 - scale % d64;
+    let m_simple = scale / d64 + 1;
+    if rounding <= ((1 as u64) << log) && m_simple <= 0xffffffff {
+        v128Const4(g, m_simple as u32);
+        lset(g, vm);
+        lget(g, vx);
+        lget(g, vm);
+        simdOp(g, SIMD_i64x2_extmul_low_i32x4_u);
+        i32Const(g, 32 + log);
+        simdOp(g, SIMD_i64x2_shr_u);
+        lget(g, vx);
+        lget(g, vm);
+        simdOp(g, SIMD_i64x2_extmul_high_i32x4_u);
+        i32Const(g, 32 + log);
+        simdOp(g, SIMD_i64x2_shr_u);
+        emitI32x4Shuffle(g, 0, 2, 4, 6);
+    } else {
+        let shift = log + 1;
+        let mult = reciprocalLow(d64, shift) as u32;
+        v128Const4(g, mult);
+        lset(g, vm);
+        // Low 2 lanes: (((x * mult) >> 32) + x) >> shift
+        lget(g, vx);
+        lget(g, vm);
+        simdOp(g, SIMD_i64x2_extmul_low_i32x4_u);
+        i32Const(g, 32);
+        simdOp(g, SIMD_i64x2_shr_u);
+        lget(g, vx);
+        simdOp(g, SIMD_i64x2_extend_low_i32x4_u);
+        simdOp(g, SIMD_i64x2_add);
+        i32Const(g, shift);
+        simdOp(g, SIMD_i64x2_shr_u);
+        // High 2 lanes: (((x * mult) >> 32) + x) >> shift
+        lget(g, vx);
+        lget(g, vm);
+        simdOp(g, SIMD_i64x2_extmul_high_i32x4_u);
+        i32Const(g, 32);
+        simdOp(g, SIMD_i64x2_shr_u);
+        lget(g, vx);
+        simdOp(g, SIMD_i64x2_extend_high_i32x4_u);
+        simdOp(g, SIMD_i64x2_add);
+        i32Const(g, shift);
+        simdOp(g, SIMD_i64x2_shr_u);
+        emitI32x4Shuffle(g, 0, 2, 4, 6);
+    }
+    if is_rem {
+        let vq = local(g, f, VT_v128);
+        lset(g, vq);
+        lget(g, vx);
+        lget(g, vq);
+        v128Const4(g, d);
+        simdOp(g, SIMD_i32x4_mul);
+        simdOp(g, SIMD_i32x4_sub);
+    }
+}
 fn matchSparkPow2ConstU32(m: const Module&, id: u32) -> bool, u32, u32 {
     if id == 0 { return false, 0, 0; }
     let n = m.node(id);
@@ -750,7 +841,7 @@ fn supportedSimdMachineOp(op_: squid_check_core::Op, operand_tag: squid_direct_t
         match op_ {
             add, sub, mul, div, neg, abs, sqrt, floor, ceil, trunc,
             equal, not_equal, less, less_equal, greater, greater_equal,
-            min, max, bits, convert_f32_u32, convert_f32_i32 => { return true; },
+            min, max, convert_f32_u32, convert_f32_i32 => { return true; },
             _ => { return false; },
         }
     }
@@ -862,6 +953,11 @@ recursive fn checkVecCall(
         let a0_tag = tagOf(g, a0_ty);
         if prim.op == squid_check_core::Op.numeric_convert {
             if arg_ids.len != 1 || !supportedSimdNumericConvert(a0_tag, tagOf(g, result_ty)) { return false; }
+        } else if a0_tag == squid_direct_types::Tag.u32_ && arg_ids.len == 2 &&
+            (prim.op == squid_check_core::Op.div || prim.op == squid_check_core::Op.rem) {
+            let dok, _ = matchSparkConstNonZeroU32(m, arg_ids.ids[1]);
+            if !dok { return false; }
+            return checkVecExpr(g, f, plan, m, env, arg_ids.ids[0], inline_depth, depth + 1, false);
         } else if !supportedSimdMachineOp(prim.op, a0_tag) {
             return false;
         }
@@ -1003,11 +1099,11 @@ recursive fn checkVecExpr(
                 }
                 return checkVecCall(g, f, plan, m, env, disp_target, vecArgs1(n.a), res_ty, inline_depth, depth + 1);
             }
-            let is_pow2_div_rem = a_tag == squid_direct_types::Tag.u32_ && n.b != 0 &&
+            let is_const_div_rem = a_tag == squid_direct_types::Tag.u32_ && n.b != 0 &&
                 (machine == squid_check_core::Op.div || machine == squid_check_core::Op.rem);
-            if is_pow2_div_rem {
-                let pok, _, _ = matchSparkPow2ConstU32(m, n.b);
-                if !pok { return false; }
+            if is_const_div_rem {
+                let dok, _ = matchSparkConstNonZeroU32(m, n.b);
+                if !dok { return false; }
                 return checkVecExpr(g, f, plan, m, env, n.a, inline_depth, depth + 1, false);
             }
             if !supportedSimdMachineOp(machine, a_tag) { return false; }
@@ -1038,11 +1134,11 @@ recursive fn checkVecExpr(
                 }
                 return checkVecCall(g, f, plan, m, env, disp_target, vecArgs1(n.a), res_ty, inline_depth, depth + 1);
             }
-            let is_pow2_div_rem = a_tag == squid_direct_types::Tag.u32_ && n.b != 0 &&
+            let is_const_div_rem = a_tag == squid_direct_types::Tag.u32_ && n.b != 0 &&
                 (machine == squid_check_core::Op.div || machine == squid_check_core::Op.rem);
-            if is_pow2_div_rem {
-                let pok, _, _ = matchSparkPow2ConstU32(m, n.b);
-                if !pok { return false; }
+            if is_const_div_rem {
+                let dok, _ = matchSparkConstNonZeroU32(m, n.b);
+                if !dok { return false; }
                 return checkVecExpr(g, f, plan, m, env, n.a, inline_depth, depth + 1, false);
             }
             if !supportedSimdMachineOp(machine, a_tag) { return false; }
@@ -1367,6 +1463,17 @@ recursive fn emitVecCall(
         let prim = tm.primitive(alias);
         let a0_ty, _ = lowerInEnv(g, m, m.typeOf(arg_ids.ids[0]), env);
         let a0_tag = tagOf(g, a0_ty);
+        if a0_tag == squid_direct_types::Tag.u32_ && arg_ids.len == 2 &&
+            (prim.op == squid_check_core::Op.div || prim.op == squid_check_core::Op.rem) {
+            let dok, dv = matchSparkConstNonZeroU32(m, arg_ids.ids[1]);
+            if dok {
+                squid_direct_relocations::unpatchableOperand(m.unit, arg_ids.ids[1]);
+                let err0 = emitVecExpr(g, f, plan, m, env, arg_ids.ids[0], false);
+                if err0 != squid_direct_types::Error.none { return err0; }
+                emitSimdU32ConstDivRem(g, f, dv, prim.op == squid_check_core::Op.rem);
+                return squid_direct_types::Error.none;
+            }
+        }
         let child_elide = a0_tag == squid_direct_types::Tag.f32_ && isCanonicalF32Consumer(prim.op);
         let err0 = emitVecExpr(g, f, plan, m, env, arg_ids.ids[0], child_elide);
         if err0 != squid_direct_types::Error.none { return err0; }
@@ -1783,17 +1890,12 @@ recursive fn emitVecExpr(
             }
             if a_tag == squid_direct_types::Tag.u32_ && n.b != 0 &&
                 (machine == squid_check_core::Op.div || machine == squid_check_core::Op.rem) {
-                let pok, pc, pshift = matchSparkPow2ConstU32(m, n.b);
-                if pok {
+                let dok, dv = matchSparkConstNonZeroU32(m, n.b);
+                if dok {
+                    squid_direct_relocations::unpatchableOperand(m.unit, n.b);
                     let lerr = emitVecExpr(g, f, plan, m, env, n.a, child_elide);
                     if lerr != squid_direct_types::Error.none { return lerr; }
-                    if machine == squid_check_core::Op.rem {
-                        v128Const4(g, pc - 1);
-                        simdOp(g, SIMD_v128_and);
-                    } else if pshift != 0 {
-                        i32Const(g, pshift);
-                        simdOp(g, SIMD_i32x4_shr_u);
-                    }
+                    emitSimdU32ConstDivRem(g, f, dv, machine == squid_check_core::Op.rem);
                     return squid_direct_types::Error.none;
                 }
             }
@@ -4823,7 +4925,8 @@ fn matchCurriedApply2(m: const Module&, id: u32) -> bool, u32, u32, u32 {
 
 // 16-wide `i32x4` SIMD vectorization for `LoopKind.array` (`for value in arr:`)
 // reductions over `#[U32]`, both direct (`acc := self (+|^) expr(value)`) and through
-// inlined `std/iter` `KnownClosure` push streams (`iter.from_array |> [iter.map f]* |> iter.sum`).
+// inlined `std/iter` `KnownClosure` push streams (`iter.from_array |> [iter.map f]* |> iter.sum`,
+// and `iter.scan_state` prefix-sum reductions).
 fn tryEmitArrayStreamVectorReduceImpl(
     plan: SparkVecPlan&,
     g: Generator&,
@@ -5169,6 +5272,1149 @@ fn tryEmitArrayStreamVectorReduce(
 ) -> Error {
     var plan = SparkVecPlan {};
     return tryEmitArrayStreamVectorReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, source, index, end_local, arr_base);
+}
+
+fn emitHoistPlanScalars(g: Generator&, f: Fn&, plan: SparkVecPlan&) {
+    for hi in 0..plan.hoisted_len {
+        let hl = local(g, f, VT_v128);
+        if plan.hoisted[hi].tag == squid_direct_types::Tag.boolean {
+            i32Const(g, 0);
+            lget(g, plan.hoisted[hi].scalar_local);
+            op(g, OP_i32_sub);
+            simdOp(g, SIMD_i32x4_splat);
+        } else if plan.hoisted[hi].tag == squid_direct_types::Tag.f32_ {
+            lget(g, plan.hoisted[hi].scalar_local);
+            simdOp(g, SIMD_f32x4_splat);
+        } else {
+            lget(g, plan.hoisted[hi].scalar_local);
+            simdOp(g, SIMD_i32x4_splat);
+        }
+        lset(g, hl);
+        plan.hoisted[hi].vlocal = hl;
+    }
+}
+
+// 16-wide (4x unrolled) + 4-wide Wasm SIMD auto-vectorization for
+// `array.generate count (func index => body)` over U32, F32, U8, and Bool.
+// Advances `index` and `ptr` past all 4-wide chunks; the caller's scalar tail
+// loop finishes the remaining 0..3 elements.
+fn tryEmitVectorGenerateLoop(
+    g: Generator&,
+    f: Fn&,
+    count: u32,
+    param_binding: u32,
+    body_node: u32,
+    elem_tag: squid_direct_types::Tag,
+    step: u32,
+    index: u32,
+    ptr: u32,
+) -> Error {
+    if g.runtime_().has_fork || !isSparkLaneTag(elem_tag) {
+        return squid_direct_types::Error.none;
+    }
+    var plan = SparkVecPlan {};
+    plan.spark_unit = f.unit;
+    plan.is_range = true;
+    plan.iter_binding = param_binding;
+    plan.iter_tag = squid_direct_types::Tag.u32_;
+    plan.out_tag = elem_tag;
+    plan.budget = 256;
+    plan.locals_len = 1;
+    plan.locals[0] = SparkVecLocal {
+        unit: f.unit,
+        binding: param_binding,
+        tag: squid_direct_types::Tag.u32_,
+        is_mask: false,
+        invariant: false,
+    };
+    if !checkVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, 0, 0, true) {
+        return squid_direct_types::Error.none;
+    }
+    if plan.streams_len != 0 {
+        return squid_direct_types::Error.none;
+    }
+
+    let vec_end = local32(g, f);
+    lget(g, count);
+    i32Const(g, 0xfffffffc);
+    op(g, OP_i32_and);
+    lset(g, vec_end);
+
+    lget(g, vec_end);
+    i32Const(g, 0);
+    op(g, OP_i32_gt_u);
+    let guard_if = open(g, f, OP_if_);
+
+    emitHoistPlanScalars(g, f, plan);
+    if elem_tag == squid_direct_types::Tag.f32_ && plan.uses_f32_canon && !f.defer_f32_nan {
+        plan.nan_vlocal = local(g, f, VT_v128);
+        v128Const4(g, 0x7fc00000);
+        lset(g, plan.nan_vlocal);
+    }
+    let vidx = local(g, f, VT_v128);
+    v128ConstWords(g, 0, 1, 2, 3);
+    lset(g, vidx);
+    let vstep4 = local(g, f, VT_v128);
+    v128Const4(g, 4);
+    lset(g, vstep4);
+    plan.locals[0].vlocal = vidx;
+
+    let vec_end16 = local32(g, f);
+    lget(g, count);
+    i32Const(g, 0xfffffff0);
+    op(g, OP_i32_and);
+    lset(g, vec_end16);
+
+    let exit16 = open(g, f, OP_block);
+    let top16 = open(g, f, OP_loop);
+    lget(g, index);
+    lget(g, vec_end16);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit16);
+    if elem_tag == squid_direct_types::Tag.u8_ {
+        let v0 = local(g, f, VT_v128);
+        let v1 = local(g, f, VT_v128);
+        let v2 = local(g, f, VT_v128);
+        let v3 = local(g, f, VT_v128);
+        let vs: u32[4] = [v0, v1, v2, v3];
+        for ustep in 0..4 {
+            let eerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+            if eerr != squid_direct_types::Error.none { return eerr; }
+            lset(g, vs[ustep]);
+            lget(g, vidx);
+            lget(g, vstep4);
+            simdOp(g, SIMD_i32x4_add);
+            lset(g, vidx);
+        }
+        emitStoreU8x16(g, f, ptr, v0, v1, v2, v3, 0, false);
+        lget(g, ptr);
+        i32Const(g, 16);
+        op(g, OP_i32_add);
+        lset(g, ptr);
+    } else if elem_tag == squid_direct_types::Tag.boolean {
+        for ustep in 0..4 {
+            lget(g, ptr);
+            let eerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+            if eerr != squid_direct_types::Error.none { return eerr; }
+            emitStoreBool4Mask(g, f, (ustep as u32) * 4);
+            lget(g, vidx);
+            lget(g, vstep4);
+            simdOp(g, SIMD_i32x4_add);
+            lset(g, vidx);
+        }
+        lget(g, ptr);
+        i32Const(g, 16);
+        op(g, OP_i32_add);
+        lset(g, ptr);
+    } else {
+        for ustep in 0..4 {
+            lget(g, ptr);
+            let eerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+            if eerr != squid_direct_types::Error.none { return eerr; }
+            simdMemOp(g, SIMD_v128_store, 2, (ustep as u32) * 16);
+            lget(g, vidx);
+            lget(g, vstep4);
+            simdOp(g, SIMD_i32x4_add);
+            lset(g, vidx);
+        }
+        lget(g, ptr);
+        i32Const(g, 64);
+        op(g, OP_i32_add);
+        lset(g, ptr);
+    }
+    lget(g, index);
+    i32Const(g, 16);
+    op(g, OP_i32_add);
+    lset(g, index);
+    br(g, f, OP_br, top16);
+    close(g, f);
+    close(g, f);
+
+    let exit4 = open(g, f, OP_block);
+    let top4 = open(g, f, OP_loop);
+    lget(g, index);
+    lget(g, vec_end);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit4);
+    lget(g, ptr);
+    let eerr4 = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+    if eerr4 != squid_direct_types::Error.none { return eerr4; }
+    if elem_tag == squid_direct_types::Tag.u8_ {
+        emitStoreU8x4(g, f, 0, false);
+    } else if elem_tag == squid_direct_types::Tag.boolean {
+        emitStoreBool4Mask(g, f, 0);
+    } else {
+        simdMemOp(g, SIMD_v128_store, 2, 0);
+    }
+    lget(g, ptr);
+    i32Const(g, step * 4);
+    op(g, OP_i32_add);
+    lset(g, ptr);
+    lget(g, vidx);
+    lget(g, vstep4);
+    simdOp(g, SIMD_i32x4_add);
+    lset(g, vidx);
+    lget(g, index);
+    i32Const(g, 4);
+    op(g, OP_i32_add);
+    lset(g, index);
+    br(g, f, OP_br, top4);
+    close(g, f);
+    close(g, f);
+
+    popCheckedArraysAt(f, guard_if);
+    close(g, f);
+    f.checked_elems_len = 0;
+    return squid_direct_types::Error.none;
+}
+
+fn matchLengthReceiverNode(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> u32 {
+    if id == 0 { return 0; }
+    let direct = lengthReceiver(m, id);
+    if direct != 0 { return direct; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.project {
+        let rb = localRef(m, n.a);
+        if rb == 0 { return 0; }
+        let rv, rok = bindGet(g, f, rb);
+        if !rok { return 0; }
+        let rtag = tagOf(g, rv.ty);
+        if rtag != squid_direct_types::Tag.array && rtag != squid_direct_types::Tag.view { return 0; }
+        let identity, has_id = g.receiverIdentity(rv.ty);
+        if !has_id { return 0; }
+        let target, exists = g.dispatchTarget(m, identity, m.projection(n.b).field, squid_check_types::Operator.none);
+        if !exists || !g.hasUnit(target.unit) { return 0; }
+        let unit .= g.units[target.unit - 1];
+        let body .= unit.body(target.binding);
+        if !body || !body.is_function { return 0; }
+        let params = unit.bodyParameters(body);
+        if params.len == 1 && lengthReceiver(unit, scratchReturned(unit, body.root)) == params[0].binding {
+            return rb;
+        }
+    } else if n.tag == squid_check_core::Tag.call {
+        let cinfo = m.call(id);
+        if cinfo.arguments.len == 1 {
+            let rb = localRef(m, cinfo.arguments[0]);
+            if rb != 0 {
+                let target = g.resolve(m, cinfo.target);
+                if g.hasUnit(target.unit) {
+                    let unit .= g.units[target.unit - 1];
+                    let body .= unit.body(target.binding);
+                    if body && body.is_function {
+                        let params = unit.bodyParameters(body);
+                        if params.len == 1 && lengthReceiver(unit, scratchReturned(unit, body.root)) == params[0].binding {
+                            return rb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// 16-wide `i32x4` dual-load SIMD vectorization for `LoopKind.range` zipped push
+// streams (`iter.zip_arrays` / `iter.zip_views |> iter.map (func pair => let (a, b) = pair; ...) |> iter.sum`).
+fn tryEmitZippedStreamVectorReduceImpl(
+    plan: SparkVecPlan&,
+    g: Generator&,
+    f: Fn&,
+    loop_id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    carry_in_place: const bool[64]&,
+    index: u32,
+    end_local: u32,
+) -> Error {
+    if g.runtime_().has_fork || info.kind != squid_check_core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+        return squid_direct_types::Error.none;
+    }
+    var acc_ci: i64 = -1;
+    var is_xor = false;
+    var arr_a_b: u32 = 0;
+    var arr_b_b: u32 = 0;
+    var pair_unit: u32 = 0;
+    var pair_a_b: u32 = 0;
+    var pair_b_b: u32 = 0;
+    var pair_expr: u32 = 0;
+    var pair_env = Env {};
+    var stage_count: i64 = 0;
+    var stage_units: u32[4] = [0; 4];
+    var stage_params: u32[4] = [0; 4];
+    var stage_exprs: u32[4] = [0; 4];
+    var stage_envs: Env[4] = [Env {}; 4];
+    var matched = false;
+
+    {
+        let m .= g.units[f.unit - 1];
+        if m.node(info.first).tag != squid_check_core::Tag.constant || m.node(info.first).a != 0 {
+            return squid_direct_types::Error.none;
+        }
+        let pat = m.pattern(info.pattern);
+        if pat.tag != squid_check_core::PatternTag.bind { return squid_direct_types::Error.none; }
+        let iter_b = pat.a;
+
+        let carries = m.loopCarries(loop_id);
+        if carries.len == 0 || carries.len > 64 { return squid_direct_types::Error.none; }
+        for carry, ci in carries {
+            if carry_in_place[ci] { continue; }
+            if acc_ci >= 0 || carry.backedge == 0 { return squid_direct_types::Error.none; }
+            let iv = g.s.vals[iteration.start + ci];
+            if iv.len != 1 || tagOf(g, iv.ty) != squid_direct_types::Tag.u32_ { return squid_direct_types::Error.none; }
+            acc_ci = ci;
+        }
+        if acc_ci < 0 { return squid_direct_types::Error.none; }
+        let acc_iter = carries[acc_ci].iteration;
+        var target_back = carries[acc_ci].backedge;
+
+        var inner_body = unwrapSingleBody(m, info.body);
+        var has_guard = false;
+        var guard_arr_b: u32 = 0;
+        let ibn = m.node(inner_body);
+        if ibn.tag == squid_check_core::Tag.if_stmt && ibn.c == 0 {
+            let merges = m.branchMerges(inner_body);
+            if merges.len != 1 || merges[0].result != target_back || merges[0].else_binding != acc_iter {
+                return squid_direct_types::Error.none;
+            }
+            let cn = m.node(ibn.a);
+            let is_lt = (cn.tag == squid_check_core::Tag.scalar || (cn.tag == squid_check_core::Tag.associated && cn.op != squid_check_core::Op.none)) &&
+                cn.op == squid_check_core::Op.less && localRef(m, cn.a) == iter_b;
+            if !is_lt { return squid_direct_types::Error.none; }
+            guard_arr_b = matchLengthReceiverNode(g, f, m, cn.b);
+            if guard_arr_b == 0 { return squid_direct_types::Error.none; }
+            has_guard = true;
+            target_back = merges[0].then_binding;
+            inner_body = unwrapStreamBody(m, ibn.b);
+        }
+
+        // Match 2 statements (`use next <- step acc_iter (arr_a[i], arr_b[i]); acc := next`).
+        var step_rhs: u32 = 0;
+        let bn = m.node(inner_body);
+        if bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ {
+            let ch = m.children(inner_body);
+            if ch.len == 2 {
+                let s0 = m.node(ch[0]);
+                let s1 = m.node(ch[1]);
+                if s0.tag == squid_check_core::Tag.bind && s0.c < 2 &&
+                    s1.tag == squid_check_core::Tag.bind && s1.c < 2 &&
+                    s1.a == target_back && localRef(m, s1.b) == s0.a {
+                    step_rhs = s0.b;
+                }
+            } else if ch.len == 1 {
+                let s0 = m.node(ch[0]);
+                if s0.tag == squid_check_core::Tag.bind && s0.c < 2 && s0.a == target_back {
+                    step_rhs = s0.b;
+                }
+            }
+        } else if bn.tag == squid_check_core::Tag.bind && bn.c < 2 && bn.a == target_back {
+            step_rhs = bn.b;
+        }
+        if step_rhs == 0 { return squid_direct_types::Error.none; }
+
+        let aok, step_b, a0, a1 = matchCurriedApply2(m, step_rhs);
+        if !aok || localRef(m, a0) != acc_iter { return squid_direct_types::Error.none; }
+        let pnode = m.node(a1);
+        if pnode.tag != squid_check_core::Tag.product { return squid_direct_types::Error.none; }
+        let pch = m.children(a1);
+        if pch.len != 2 { return squid_direct_types::Error.none; }
+        let gok0, ga0, gi0 = matchArrayGet(m, pch[0]);
+        let gok1, ga1, gi1 = matchArrayGet(m, pch[1]);
+        if !gok0 || !gok1 || localRef(m, gi0) != iter_b || localRef(m, gi1) != iter_b {
+            return squid_direct_types::Error.none;
+        }
+        arr_a_b = localRef(m, ga0);
+        arr_b_b = localRef(m, ga1);
+        if arr_a_b == 0 || arr_b_b == 0 { return squid_direct_types::Error.none; }
+        if has_guard && guard_arr_b != arr_a_b && guard_arr_b != arr_b_b {
+            return squid_direct_types::Error.none;
+        }
+
+        let va, aok0 = bindGet(g, f, arr_a_b);
+        let vb, aok1 = bindGet(g, f, arr_b_b);
+        if !aok0 || !aok1 { return squid_direct_types::Error.none; }
+        let ta = tagOf(g, va.ty);
+        let tb = tagOf(g, vb.ty);
+        if (ta != squid_direct_types::Tag.array && ta != squid_direct_types::Tag.view) ||
+            (tb != squid_direct_types::Tag.array && tb != squid_direct_types::Tag.view) {
+            return squid_direct_types::Error.none;
+        }
+        if tagOf(g, g.types.node(va.ty).a) != squid_direct_types::Tag.u32_ ||
+            tagOf(g, g.types.node(vb.ty).a) != squid_direct_types::Tag.u32_ {
+            return squid_direct_types::Error.none;
+        }
+        if ta == squid_direct_types::Tag.array {
+            let da0 = findDirectArrayBySlot(f, w(g, va, 0));
+            if da0 >= 0 && f.direct_arrays[da0].scalar_packed { return squid_direct_types::Error.none; }
+        } else if viewMemKind(g, f, va) != 0 {
+            return squid_direct_types::Error.none;
+        }
+        if tb == squid_direct_types::Tag.array {
+            let da1 = findDirectArrayBySlot(f, w(g, vb, 0));
+            if da1 >= 0 && f.direct_arrays[da1].scalar_packed { return squid_direct_types::Error.none; }
+        } else if viewMemKind(g, f, vb) != 0 {
+            return squid_direct_types::Error.none;
+        }
+
+        // Unwrap stage 0 (`iter.map` taking `(U32, U32) -> U32`), then optional extra `iter.map`s + `iter.sum`.
+        let sv, sok = bindGet(g, f, step_b);
+        if !sok || sv.len != 2 { return squid_direct_types::Error.none; }
+        var kc_idx = findKnownClosure(f, w(g, sv, 0), w(g, sv, 1));
+        var hops: i64 = 0;
+        var have_pair_stage = false;
+        while kc_idx >= 0 && hops < 5 {
+            hops += 1;
+            let kc = f.known_closures[kc_idx];
+            if kc.kind != 2 || !g.hasUnit(kc.unit) { break; }
+            let km .= g.units[kc.unit - 1];
+            if km.node(kc.id).tag != squid_check_core::Tag.closure { break; }
+            let c0 = km.closure(kc.id);
+            let p_acc = c0.parameter.binding;
+            let inner_id = peelStreamExpr(km, c0.body);
+            if inner_id == 0 || km.node(inner_id).tag != squid_check_core::Tag.closure { break; }
+            let c1 = km.closure(inner_id);
+            let p_x = c1.parameter.binding;
+            let body_id = c1.body;
+
+            if have_pair_stage {
+                let term_id = peelStreamExpr(km, body_id);
+                if term_id != 0 {
+                    let tn = km.node(term_id);
+                    var term_op = squid_check_core::Op.none;
+                    if tn.tag == squid_check_core::Tag.scalar {
+                        term_op = tn.op;
+                    } else if tn.tag == squid_check_core::Tag.associated {
+                        if tn.op != squid_check_core::Op.none { term_op = tn.op; }
+                        else {
+                            let mop, _, mok = resolveSparkScalarOp(g, km, tn.op, tn.c, true, squid_direct_types::u32_);
+                            if mok { term_op = mop; }
+                        }
+                    }
+                    if (term_op == squid_check_core::Op.add || term_op == squid_check_core::Op.bit_xor) && kc.cap_count == 0 {
+                        var trhs: u32 = 0;
+                        if localRef(km, tn.a) == p_acc { trhs = tn.b; }
+                        else if localRef(km, tn.b) == p_acc { trhs = tn.a; }
+                        if trhs != 0 && stage_count < 4 {
+                            is_xor = term_op == squid_check_core::Op.bit_xor;
+                            if localRef(km, trhs) != p_x {
+                                stage_units[stage_count] = kc.unit;
+                                stage_params[stage_count] = p_x;
+                                stage_exprs[stage_count] = trhs;
+                                stage_envs[stage_count] = kc.lambda_env;
+                                stage_count += 1;
+                            }
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            let kbody = unwrapStreamBody(km, body_id);
+            let kbn = km.node(kbody);
+            if kbn.tag != squid_check_core::Tag.suite && kbn.tag != squid_check_core::Tag.block_ { break; }
+            let kch = km.children(kbody);
+            if kch.len != 3 { break; }
+            let ks0 = km.node(kch[0]);
+            let ks1 = km.node(kch[1]);
+            let ks2 = km.node(kch[2]);
+            if ks0.tag != squid_check_core::Tag.bind || ks0.c >= 2 { break; }
+            if ks1.tag != squid_check_core::Tag.bind || ks1.c >= 2 { break; }
+            let ret_node = peelStreamExpr(km, kch[2]);
+            if ks2.tag != squid_check_core::Tag.return_ || localRef(km, ret_node) != ks1.a { break; }
+            let y_b = ks0.a;
+            let fn_app = km.node(ks0.b);
+            if fn_app.tag != squid_check_core::Tag.apply || localRef(km, fn_app.b) != p_x { break; }
+            let f_cap_b = localRef(km, fn_app.a);
+            let iok, istep_cap_b, ia0, ia1 = matchCurriedApply2(km, ks1.b);
+            if !iok || localRef(km, ia0) != p_acc || localRef(km, ia1) != y_b { break; }
+
+            var f_kc: i64 = -1;
+            var next_kc: i64 = -1;
+            for ci in 0..(kc.cap_count as i64) {
+                if kc.cap_bindings[ci] == f_cap_b && kc.caps[ci].len == 2 {
+                    f_kc = findKnownClosure(f, w(g, kc.caps[ci], 0), w(g, kc.caps[ci], 1));
+                }
+                if kc.cap_bindings[ci] == istep_cap_b && kc.caps[ci].len == 2 {
+                    next_kc = findKnownClosure(f, w(g, kc.caps[ci], 0), w(g, kc.caps[ci], 1));
+                }
+            }
+            if f_kc < 0 || next_kc < 0 { break; }
+            let fk = f.known_closures[f_kc];
+            if fk.kind != 2 || fk.cap_count != 0 || !g.hasUnit(fk.unit) { break; }
+            let fm .= g.units[fk.unit - 1];
+            if fm.node(fk.id).tag != squid_check_core::Tag.closure { break; }
+            let fcl = fm.closure(fk.id);
+
+            if !have_pair_stage {
+                let fbody = unwrapStreamBody(fm, fcl.body);
+                let fbn = fm.node(fbody);
+                if fbn.tag != squid_check_core::Tag.suite && fbn.tag != squid_check_core::Tag.block_ { break; }
+                let fch = fm.children(fbody);
+                if fch.len != 2 { break; }
+                let fs0 = fm.node(fch[0]);
+                if fs0.tag != squid_check_core::Tag.pattern_bind || fs0.c != 0 || localRef(fm, fs0.b) != fcl.parameter.binding { break; }
+                let ppat = fm.pattern(fs0.a);
+                if ppat.tag != squid_check_core::PatternTag.product { break; }
+                let pitems = fm.patternChildren(fs0.a);
+                if pitems.len != 2 { break; }
+                let pi0 = fm.pattern(pitems[0]);
+                let pi1 = fm.pattern(pitems[1]);
+                if pi0.tag != squid_check_core::PatternTag.bind || pi1.tag != squid_check_core::PatternTag.bind { break; }
+                let pexpr = peelStreamExpr(fm, fch[1]);
+                if pexpr == 0 { break; }
+                let pair_ty, pterr = g.types.tuple([squid_direct_types::u32_, squid_direct_types::u32_]);
+                if pterr != squid_direct_types::Error.none { g.dropFailure(); break; }
+                var penv = fk.lambda_env;
+                g.types.match_(fm, fcl.parameter.ty, pair_ty, penv);
+                g.types.match_(fm, fm.typeOf(pexpr), squid_direct_types::u32_, penv);
+                pair_unit = fk.unit;
+                pair_a_b = pi0.a;
+                pair_b_b = pi1.a;
+                pair_expr = pexpr;
+                pair_env = penv;
+                have_pair_stage = true;
+            } else {
+                if stage_count >= 4 { break; }
+                let fexpr = peelStreamExpr(fm, fcl.body);
+                if fexpr == 0 { break; }
+                var fenv = fk.lambda_env;
+                g.types.match_(fm, fcl.parameter.ty, squid_direct_types::u32_, fenv);
+                stage_units[stage_count] = fk.unit;
+                stage_params[stage_count] = fcl.parameter.binding;
+                stage_exprs[stage_count] = fexpr;
+                stage_envs[stage_count] = fenv;
+                stage_count += 1;
+            }
+            kc_idx = next_kc;
+        }
+    }
+    if !matched { return squid_direct_types::Error.none; }
+
+    // Validate pair stage (U32, U32) -> U32 and all subsequent U32 -> U32 stages.
+    plan.is_range = false;
+    plan.iter_tag = squid_direct_types::Tag.u32_;
+    plan.out_tag = squid_direct_types::Tag.u32_;
+    plan.budget = 256;
+    plan.spark_unit = pair_unit;
+    plan.iter_binding = 0;
+    plan.locals_len = 2;
+    plan.locals[0] = SparkVecLocal { unit: pair_unit, binding: pair_a_b, tag: squid_direct_types::Tag.u32_, is_mask: false, invariant: false };
+    plan.locals[1] = SparkVecLocal { unit: pair_unit, binding: pair_b_b, tag: squid_direct_types::Tag.u32_, is_mask: false, invariant: false };
+    if !checkVecExpr(g, f, plan, g.units[pair_unit - 1], pair_env, pair_expr, 0, 0, false) {
+        return squid_direct_types::Error.none;
+    }
+    if plan.streams_len != 0 || plan.hoisted_len != 0 {
+        return squid_direct_types::Error.none;
+    }
+    for si in 0..stage_count {
+        plan.spark_unit = stage_units[si];
+        plan.iter_binding = stage_params[si];
+        plan.locals_len = 1;
+        plan.locals[0] = SparkVecLocal { unit: stage_units[si], binding: stage_params[si], tag: squid_direct_types::Tag.u32_, is_mask: false, invariant: false };
+        if !checkVecExpr(g, f, plan, g.units[stage_units[si] - 1], stage_envs[si], stage_exprs[si], 0, 0, false) {
+            return squid_direct_types::Error.none;
+        }
+        if plan.streams_len != 0 || plan.hoisted_len != 0 {
+            return squid_direct_types::Error.none;
+        }
+    }
+    squid_direct_relocations::unpatchableOperand(g.units[f.unit - 1].unit, info.first);
+
+    // Resolve bases and lengths of both arrays/views.
+    let va, _ = bindGet(g, f, arr_a_b);
+    let vb, _ = bindGet(g, f, arr_b_b);
+    var base_a: u32 = 0;
+    var len_a: u32 = 0;
+    if tagOf(g, va.ty) == squid_direct_types::Tag.array {
+        let ba, la = ensureCheckedArray(g, f, va);
+        base_a = ba;
+        len_a = la;
+    } else {
+        let ab, al = ensureCheckedArray(g, f, va);
+        checkViewExtent(g, f, w(g, va, 2), w(g, va, 3), al, loop_id);
+        base_a = emitOffsetAddress(g, f, ab, w(g, va, 2), 4);
+        len_a = w(g, va, 3);
+    }
+    var base_b: u32 = 0;
+    var len_b: u32 = 0;
+    if tagOf(g, vb.ty) == squid_direct_types::Tag.array {
+        let bb, lb = ensureCheckedArray(g, f, vb);
+        base_b = bb;
+        len_b = lb;
+    } else {
+        let bb, bl = ensureCheckedArray(g, f, vb);
+        checkViewExtent(g, f, w(g, vb, 2), w(g, vb, 3), bl, loop_id);
+        base_b = emitOffsetAddress(g, f, bb, w(g, vb, 2), 4);
+        len_b = w(g, vb, 3);
+    }
+
+    // simd_n = min(end_local, min(len_a, len_b)) & -16
+    let min_ab = local32(g, f);
+    lget(g, len_a); lget(g, len_b); lget(g, len_a); lget(g, len_b); op(g, OP_i32_lt_u); op(g, OP_select);
+    lset(g, min_ab);
+    let simd_n = local32(g, f);
+    lget(g, end_local); lget(g, min_ab); lget(g, end_local); lget(g, min_ab); op(g, OP_i32_lt_u); op(g, OP_select);
+    i32Const(g, 0xfffffff0);
+    op(g, OP_i32_and);
+    lset(g, simd_n);
+
+    lget(g, simd_n);
+    i32Const(g, 0);
+    op(g, OP_i32_gt_u);
+    let guard_if = open(g, f, OP_if_);
+
+    let ptr_a = local32(g, f); lget(g, base_a); lset(g, ptr_a);
+    let ptr_b = local32(g, f); lget(g, base_b); lset(g, ptr_b);
+    let rem = local32(g, f); lget(g, simd_n); lset(g, rem);
+    let vacc0 = local(g, f, VT_v128); v128Const4(g, 0); lset(g, vacc0);
+    let vacc1 = local(g, f, VT_v128); v128Const4(g, 0); lset(g, vacc1);
+    let vla = local(g, f, VT_v128);
+    let vlb = local(g, f, VT_v128);
+    let vcur = local(g, f, VT_v128);
+    var vop = SIMD_i32x4_add;
+    var sop = OP_i32_add;
+    if is_xor { vop = SIMD_v128_xor; sop = OP_i32_xor; }
+
+    let r_exit = open(g, f, OP_block);
+    let r_top = open(g, f, OP_loop);
+    lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, r_exit);
+
+    // Descending offsets 48, 32, 16, 0 => 1 bounds check per 16 paired U32 elements!
+    for ustep in 0..4 {
+        let slot = 3 - ustep;
+        let off = (slot as u32) * 16;
+        lget(g, ptr_a); simdMemOp(g, SIMD_v128_load, 2, off); lset(g, vla);
+        lget(g, ptr_b); simdMemOp(g, SIMD_v128_load, 2, off); lset(g, vlb);
+        plan.spark_unit = pair_unit;
+        plan.iter_binding = 0;
+        plan.locals_len = 2;
+        plan.locals[0] = SparkVecLocal { unit: pair_unit, binding: pair_a_b, tag: squid_direct_types::Tag.u32_, vlocal: vla, is_mask: false, invariant: false };
+        plan.locals[1] = SparkVecLocal { unit: pair_unit, binding: pair_b_b, tag: squid_direct_types::Tag.u32_, vlocal: vlb, is_mask: false, invariant: false };
+        let perr = emitVecExpr(g, f, plan, g.units[pair_unit - 1], pair_env, pair_expr, false);
+        if perr != squid_direct_types::Error.none { return perr; }
+        for si in 0..stage_count {
+            lset(g, vcur);
+            plan.spark_unit = stage_units[si];
+            plan.iter_binding = stage_params[si];
+            plan.locals_len = 1;
+            plan.locals[0] = SparkVecLocal { unit: stage_units[si], binding: stage_params[si], tag: squid_direct_types::Tag.u32_, vlocal: vcur, is_mask: false, invariant: false };
+            let eerr = emitVecExpr(g, f, plan, g.units[stage_units[si] - 1], stage_envs[si], stage_exprs[si], false);
+            if eerr != squid_direct_types::Error.none { return eerr; }
+        }
+        let target_acc = if (slot & 1) == 0 { vacc0 } else { vacc1 };
+        lget(g, target_acc);
+        simdOp(g, vop);
+        lset(g, target_acc);
+    }
+
+    lget(g, ptr_a); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr_a);
+    lget(g, ptr_b); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr_b);
+    lget(g, rem); i32Const(g, 16); op(g, OP_i32_sub); lset(g, rem);
+    br(g, f, OP_br, r_top);
+    close(g, f);
+    close(g, f);
+
+    let vtot = local(g, f, VT_v128);
+    lget(g, vacc0); lget(g, vacc1); simdOp(g, vop); lset(g, vtot);
+    let cloc = w(g, g.s.vals[iteration.start + acc_ci], 0);
+    lget(g, cloc);
+    for lane in 0..4 {
+        lget(g, vtot);
+        simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8);
+        op(g, sop);
+    }
+    lset(g, cloc);
+
+    lget(g, simd_n);
+    lset(g, index);
+
+    popCheckedArraysAt(f, guard_if);
+    close(g, f);
+    f.checked_elems_len = 0;
+    return squid_direct_types::Error.none;
+}
+
+struct MaskedRangeMatch {
+    matched: bool = false,
+    acc_ci: i64 = -1,
+    iter_b: u32 = 0,
+    is_xor: bool = false,
+    invert_mask: bool = false,
+    has_callee: bool = false,
+    callee_target: BindingRef = BindingRef { binding: 0 },
+    callee_unit: u32 = 0,
+    callee_env: Env = Env {},
+    callee_argc: i64 = 0,
+    callee_args: u32[4] = [0; 4],
+    callee_params: u32[4] = [0; 4],
+    callee_param_tags: squid_direct_types::Tag[4] = [squid_direct_types::Tag.unit; 4],
+    cond_expr: u32 = 0,
+    payload_expr: u32 = 0,
+    has_rhs_stage: bool = false,
+    rhs_param_b: u32 = 0,
+    rhs_expr: u32 = 0,
+}
+
+fn matchMaskedRangeU32Reduce(
+    g: Generator&,
+    f: const Fn&,
+    loop_id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    carry_in_place: const bool[64]&,
+) -> MaskedRangeMatch {
+    var out = MaskedRangeMatch {};
+    let m .= g.units[f.unit - 1];
+    let pat = m.pattern(info.pattern);
+    if pat.tag != squid_check_core::PatternTag.bind { return out; }
+    out.iter_b = pat.a;
+
+    let carries = m.loopCarries(loop_id);
+    if carries.len == 0 || carries.len > 64 { return out; }
+    for carry, ci in carries {
+        if carry_in_place[ci] { continue; }
+        if out.acc_ci >= 0 || carry.backedge == 0 { return out; }
+        let iv = g.s.vals[iteration.start + ci];
+        if iv.len != 1 || tagOf(g, iv.ty) != squid_direct_types::Tag.u32_ { return out; }
+        out.acc_ci = ci;
+    }
+    if out.acc_ci < 0 { return out; }
+    let acc_iter = carries[out.acc_ci].iteration;
+    let acc_back = carries[out.acc_ci].backedge;
+
+    let body_node = unwrapSingleBody(m, info.body);
+    if body_node == 0 { return out; }
+    let bn = m.node(body_node);
+
+    // Shape A: `if cond(i): acc := acc (+|^) val(i)`
+    if bn.tag == squid_check_core::Tag.if_stmt && bn.c == 0 {
+        let merges = m.branchMerges(body_node);
+        if merges.len != 1 || merges[0].result != acc_back || merges[0].else_binding != acc_iter { return out; }
+        let tstmt = unwrapSingleBody(m, bn.b);
+        if tstmt == 0 { return out; }
+        let tn = m.node(tstmt);
+        if tn.tag != squid_check_core::Tag.bind || tn.c >= 2 || tn.a != merges[0].then_binding { return out; }
+        let en = m.node(tn.b);
+        let is_op = en.tag == squid_check_core::Tag.scalar || (en.tag == squid_check_core::Tag.associated && en.op != squid_check_core::Op.none);
+        if !is_op || (en.op != squid_check_core::Op.add && en.op != squid_check_core::Op.bit_xor) { return out; }
+        var val_e: u32 = 0;
+        if localRef(m, en.a) == acc_iter { val_e = en.b; }
+        else if localRef(m, en.b) == acc_iter { val_e = en.a; }
+        else { return out; }
+        out.is_xor = en.op == squid_check_core::Op.bit_xor;
+        out.callee_unit = f.unit;
+        out.callee_env = f.env;
+        out.cond_expr = bn.a;
+        out.payload_expr = val_e;
+        out.matched = true;
+        return out;
+    }
+
+    // Shape B: `[let v = opt_expr;] if let $Some x = v: acc := acc (+|^) rhs(x)`
+    var opt_expr: u32 = 0;
+    var match_node: u32 = 0;
+    if bn.tag == squid_check_core::Tag.match_ {
+        let minputs = m.matchInputs(body_node);
+        if minputs.len == 1 {
+            opt_expr = minputs[0];
+            match_node = body_node;
+        }
+    } else if bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ {
+        let ch = m.children(body_node);
+        if ch.len == 2 {
+            let s0 = m.node(ch[0]);
+            let s1 = m.node(ch[1]);
+            if s0.tag == squid_check_core::Tag.bind && s0.c < 2 && s1.tag == squid_check_core::Tag.match_ {
+                let minputs = m.matchInputs(ch[1]);
+                if minputs.len == 1 && localRef(m, minputs[0]) == s0.a {
+                    opt_expr = s0.b;
+                    match_node = ch[1];
+                }
+            }
+        }
+    }
+    if match_node == 0 || opt_expr == 0 { return out; }
+
+    let minfo = m.matchInfo(match_node);
+    let marms = m.matchArms(match_node);
+    let merges = m.branchMerges(match_node);
+    if !minfo.statement || marms.len != 2 || marms[0].guard_ != 0 || !isNoopWildcardArm(m, marms[1]) { return out; }
+    if merges.len != 1 || merges[0].result != acc_back || merges[0].else_binding != acc_iter { return out; }
+    let rows = m.armRows(marms[0]);
+    if rows.len != 1 || m.rowPatterns(rows[0]).len != 1 { return out; }
+    let p_pat = m.pattern(m.rowPatterns(rows[0])[0]);
+    let arm_stmt = unwrapSingleBody(m, marms[0].body);
+    if p_pat.tag != squid_check_core::PatternTag.constructor || p_pat.b == 0 ||
+        m.pattern(p_pat.b).tag != squid_check_core::PatternTag.bind || arm_stmt == 0 { return out; }
+    let match_tag = m.constructor(p_pat.a).tag;
+    let x_b = m.pattern(p_pat.b).a;
+    let asn = m.node(arm_stmt);
+    if asn.tag != squid_check_core::Tag.bind || asn.c >= 2 || asn.a != merges[0].then_binding { return out; }
+    let en = m.node(asn.b);
+    let is_op = en.tag == squid_check_core::Tag.scalar || (en.tag == squid_check_core::Tag.associated && en.op != squid_check_core::Op.none);
+    if !is_op || (en.op != squid_check_core::Op.add && en.op != squid_check_core::Op.bit_xor) { return out; }
+    var rhs_e: u32 = 0;
+    if localRef(m, en.a) == acc_iter { rhs_e = en.b; }
+    else if localRef(m, en.b) == acc_iter { rhs_e = en.a; }
+    else { return out; }
+
+    let opt_ty, otok = lowerInEnv(g, m, m.typeOf(opt_expr), f.env);
+    if !otok || tagOf(g, opt_ty) != squid_direct_types::Tag.nominal { return out; }
+    let cases, cerr = g.types.variants(opt_ty);
+    if cerr != squid_direct_types::Error.none || cases.len < 2 { return out; }
+    let vpos, vperr = variantPosition(g, f, cases, match_tag, match_node);
+    if vperr != squid_direct_types::Error.none ||
+        tagOf(g, g.types.variant_payloads[cases.payloads + vpos]) != squid_direct_types::Tag.u32_ { return out; }
+
+    var if_unit: u32 = f.unit;
+    var if_env = f.env;
+    var if_node: u32 = 0;
+    let on = m.node(opt_expr);
+    if on.tag == squid_check_core::Tag.if_value {
+        if_node = opt_expr;
+    } else if on.tag == squid_check_core::Tag.call {
+        let cinfo = m.call(opt_expr);
+        if cinfo.arguments.len == 0 || cinfo.arguments.len > 4 { return out; }
+        let target = followAliasTarget(g, g.resolve(m, cinfo.target));
+        if !g.hasUnit(target.unit) { return out; }
+        let tm .= g.units[target.unit - 1];
+        let tbody .= tm.body(target.binding);
+        if !tbody || !tbody.is_function || tbody.runtime { return out; }
+        let tparams = tm.bodyParameters(tbody);
+        if tparams.len != cinfo.arguments.len { return out; }
+        var arg_tys: Ty[4] = [0; 4];
+        for ai in 0..tparams.len {
+            let aty, ok_a = lowerInEnv(g, m, m.typeOf(cinfo.arguments[ai]), f.env);
+            if !ok_a || !isSparkLaneTag(tagOf(g, aty)) { return out; }
+            arg_tys[ai] = aty;
+        }
+        var curried_ty = opt_ty;
+        var ri = tparams.len;
+        while ri > 0 {
+            ri -= 1;
+            let wrapped, werr = g.types.function(arg_tys[ri], curried_ty);
+            if werr != squid_direct_types::Error.none { return out; }
+            curried_ty = wrapped;
+        }
+        var sub_env = Env {};
+        g.types.match_(tm, tm.binding(tbody.binding).ty, curried_ty, sub_env);
+        if tbody.scheme.obligations.len != 0 {
+            if g.solveObligationsPublic(tm, tbody.scheme.obligations, sub_env) != squid_direct_types::Error.none {
+                g.dropFailure();
+                return out;
+            }
+        }
+        let peeled = peelStreamExpr(tm, tbody.root);
+        if peeled == 0 || tm.node(peeled).tag != squid_check_core::Tag.if_value { return out; }
+        out.has_callee = true;
+        out.callee_target = target;
+        if_unit = target.unit;
+        if_env = sub_env;
+        if_node = peeled;
+        out.callee_argc = tparams.len;
+        for ai in 0..tparams.len {
+            out.callee_args[ai] = cinfo.arguments[ai];
+            out.callee_params[ai] = tparams[ai].binding;
+            out.callee_param_tags[ai] = tagOf(g, arg_tys[ai]);
+        }
+    } else {
+        return out;
+    }
+
+    let im .= g.units[if_unit - 1];
+    let ifn = im.node(if_node);
+    let tb_id = peelStreamExpr(im, ifn.b);
+    let eb_id = peelStreamExpr(im, ifn.c);
+    if tb_id == 0 || eb_id == 0 { return out; }
+    let tbn = im.node(tb_id);
+    let ebn = im.node(eb_id);
+    if tbn.tag != squid_check_core::Tag.construct || ebn.tag != squid_check_core::Tag.construct { return out; }
+    let t_tag = im.constructor(tbn.a).tag;
+    let e_tag = im.constructor(ebn.a).tag;
+    if t_tag == match_tag && tbn.b != 0 && e_tag != match_tag && ebn.b == 0 {
+        out.invert_mask = false;
+        out.payload_expr = tbn.b;
+    } else if e_tag == match_tag && ebn.b != 0 && t_tag != match_tag && tbn.b == 0 {
+        out.invert_mask = true;
+        out.payload_expr = ebn.b;
+    } else {
+        return out;
+    }
+    out.cond_expr = ifn.a;
+    out.callee_unit = if_unit;
+    out.callee_env = if_env;
+    out.is_xor = en.op == squid_check_core::Op.bit_xor;
+    if localRef(m, rhs_e) != x_b {
+        out.has_rhs_stage = true;
+        out.rhs_param_b = x_b;
+        out.rhs_expr = rhs_e;
+    }
+    out.matched = true;
+    return out;
+}
+
+// 16-wide (4x unrolled `i32x4`) branchless masked SIMD reduction for counted U32
+// range loops of the form:
+//   (A) `for i in start..end: if cond(i): acc := acc (+|^) val(i)`
+//   (B) `for i in start..end: [let v =] opt(i); if let $Some x = v: acc := acc (+|^) rhs(x)`
+// where `opt(i)` is an inline `if cond then $Some payload else $Nothing` (or swapped)
+// or a direct call to a pure leaf function with that body.
+fn tryEmitMaskedRangeU32ReduceImpl(
+    plan: SparkVecPlan&,
+    g: Generator&,
+    f: Fn&,
+    loop_id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    carry_in_place: const bool[64]&,
+    index: u32,
+    end_local: u32,
+) -> Error {
+    if g.runtime_().has_fork || info.kind != squid_check_core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+        return squid_direct_types::Error.none;
+    }
+    let mr = matchMaskedRangeU32Reduce(g, f, loop_id, info, iteration, carry_in_place);
+    if !mr.matched { return squid_direct_types::Error.none; }
+    let acc_ci = mr.acc_ci;
+    let iter_b = mr.iter_b;
+    let is_xor = mr.is_xor;
+    let invert_mask = mr.invert_mask;
+    let has_callee = mr.has_callee;
+    let callee_target = mr.callee_target;
+    let callee_unit = mr.callee_unit;
+    let callee_env = mr.callee_env;
+    let callee_argc = mr.callee_argc;
+    let callee_args = mr.callee_args;
+    let callee_params = mr.callee_params;
+    let callee_param_tags = mr.callee_param_tags;
+    let cond_expr = mr.cond_expr;
+    let payload_expr = mr.payload_expr;
+    let has_rhs_stage = mr.has_rhs_stage;
+    let rhs_param_b = mr.rhs_param_b;
+    let rhs_expr = mr.rhs_expr;
+
+    // Validate expressions with checkVecExpr (streams forbidden for zero extra bounds checks).
+    plan.is_range = false;
+    plan.iter_tag = squid_direct_types::Tag.u32_;
+    plan.out_tag = squid_direct_types::Tag.u32_;
+    plan.budget = 256;
+
+    if has_callee {
+        plan.spark_unit = f.unit;
+        plan.iter_binding = iter_b;
+        plan.locals_len = 1;
+        plan.locals[0] = SparkVecLocal { unit: f.unit, binding: iter_b, tag: squid_direct_types::Tag.u32_, is_mask: false, invariant: false };
+        for ai in 0..callee_argc {
+            if !checkVecExpr(g, f, plan, g.units[f.unit - 1], f.env, callee_args[ai], 0, 0, false) {
+                return squid_direct_types::Error.none;
+            }
+        }
+        if plan.streams_len != 0 { return squid_direct_types::Error.none; }
+        let caller_hoisted = plan.hoisted_len;
+        plan.spark_unit = callee_unit;
+        plan.iter_binding = 0;
+        plan.locals_len = callee_argc;
+        for ai in 0..callee_argc {
+            plan.locals[ai] = SparkVecLocal {
+                unit: callee_unit,
+                binding: callee_params[ai],
+                tag: callee_param_tags[ai],
+                is_mask: callee_param_tags[ai] == squid_direct_types::Tag.boolean,
+                invariant: false,
+            };
+        }
+        let cm .= g.units[callee_unit - 1];
+        if !checkVecExpr(g, f, plan, cm, callee_env, cond_expr, 0, 0, false) ||
+            !checkVecExpr(g, f, plan, cm, callee_env, payload_expr, 0, 0, false) {
+            return squid_direct_types::Error.none;
+        }
+        if plan.streams_len != 0 || plan.hoisted_len != caller_hoisted {
+            return squid_direct_types::Error.none;
+        }
+    } else {
+        plan.spark_unit = f.unit;
+        plan.iter_binding = iter_b;
+        plan.locals_len = 1;
+        plan.locals[0] = SparkVecLocal { unit: f.unit, binding: iter_b, tag: squid_direct_types::Tag.u32_, is_mask: false, invariant: false };
+        let fm .= g.units[f.unit - 1];
+        if !checkVecExpr(g, f, plan, fm, f.env, cond_expr, 0, 0, false) ||
+            !checkVecExpr(g, f, plan, fm, f.env, payload_expr, 0, 0, false) {
+            return squid_direct_types::Error.none;
+        }
+        if plan.streams_len != 0 { return squid_direct_types::Error.none; }
+    }
+    if has_rhs_stage {
+        plan.spark_unit = f.unit;
+        plan.iter_binding = iter_b;
+        plan.locals_len = 2;
+        plan.locals[0] = SparkVecLocal { unit: f.unit, binding: iter_b, tag: squid_direct_types::Tag.u32_, is_mask: false, invariant: false };
+        plan.locals[1] = SparkVecLocal { unit: f.unit, binding: rhs_param_b, tag: squid_direct_types::Tag.u32_, is_mask: false, invariant: false };
+        if !checkVecExpr(g, f, plan, g.units[f.unit - 1], f.env, rhs_expr, 0, 0, false) {
+            return squid_direct_types::Error.none;
+        }
+        if plan.streams_len != 0 { return squid_direct_types::Error.none; }
+    }
+
+    if has_callee && callee_target.binding != 0 {
+        g.recordInlined(callee_target.unit, callee_target.binding);
+    }
+
+    // simd_n = if end_local > index then (end_local - index) & -16 else 0
+    let simd_n = local32(g, f);
+    lget(g, end_local);
+    lget(g, index);
+    op(g, OP_i32_gt_u);
+    let cnt_if = open(g, f, OP_if_);
+    lget(g, end_local);
+    lget(g, index);
+    op(g, OP_i32_sub);
+    i32Const(g, 0xfffffff0);
+    op(g, OP_i32_and);
+    lset(g, simd_n);
+    popCheckedArraysAt(f, cnt_if);
+    op(g, OP_else_);
+    i32Const(g, 0);
+    lset(g, simd_n);
+    close(g, f);
+
+    lget(g, simd_n);
+    i32Const(g, 0);
+    op(g, OP_i32_gt_u);
+    let guard_if = open(g, f, OP_if_);
+
+    emitHoistPlanScalars(g, f, plan);
+    let rem = local32(g, f);
+    lget(g, simd_n);
+    lset(g, rem);
+    let vidx = local(g, f, VT_v128);
+    lget(g, index);
+    simdOp(g, SIMD_i32x4_splat);
+    v128ConstWords(g, 0, 1, 2, 3);
+    simdOp(g, SIMD_i32x4_add);
+    lset(g, vidx);
+    let vstep4 = local(g, f, VT_v128);
+    v128Const4(g, 4);
+    lset(g, vstep4);
+    let vacc0 = local(g, f, VT_v128); v128Const4(g, 0); lset(g, vacc0);
+    let vacc1 = local(g, f, VT_v128); v128Const4(g, 0); lset(g, vacc1);
+    let vmask = local(g, f, VT_v128);
+    let vpay = local(g, f, VT_v128);
+    var arg_vlocs: u32[4] = [0; 4];
+    for ai in 0..callee_argc { arg_vlocs[ai] = local(g, f, VT_v128); }
+    var vop = SIMD_i32x4_add;
+    var sop = OP_i32_add;
+    if is_xor { vop = SIMD_v128_xor; sop = OP_i32_xor; }
+
+    let r_exit = open(g, f, OP_block);
+    let r_top = open(g, f, OP_loop);
+    lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, r_exit);
+
+    for ustep in 0..4 {
+        if has_callee {
+            plan.spark_unit = f.unit;
+            plan.iter_binding = iter_b;
+            plan.locals_len = 1;
+            plan.locals[0] = SparkVecLocal { unit: f.unit, binding: iter_b, tag: squid_direct_types::Tag.u32_, vlocal: vidx, is_mask: false, invariant: false };
+            for ai in 0..callee_argc {
+                let aerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, callee_args[ai], false);
+                if aerr != squid_direct_types::Error.none { return aerr; }
+                lset(g, arg_vlocs[ai]);
+            }
+            plan.spark_unit = callee_unit;
+            plan.iter_binding = 0;
+            plan.locals_len = callee_argc;
+            for ai in 0..callee_argc {
+                plan.locals[ai] = SparkVecLocal {
+                    unit: callee_unit,
+                    binding: callee_params[ai],
+                    tag: callee_param_tags[ai],
+                    vlocal: arg_vlocs[ai],
+                    is_mask: callee_param_tags[ai] == squid_direct_types::Tag.boolean,
+                    invariant: false,
+                };
+            }
+            let cerr = emitVecExpr(g, f, plan, g.units[callee_unit - 1], callee_env, cond_expr, false);
+            if cerr != squid_direct_types::Error.none { return cerr; }
+            if invert_mask { simdOp(g, SIMD_v128_not); }
+            lset(g, vmask);
+            let perr = emitVecExpr(g, f, plan, g.units[callee_unit - 1], callee_env, payload_expr, false);
+            if perr != squid_direct_types::Error.none { return perr; }
+        } else {
+            plan.spark_unit = f.unit;
+            plan.iter_binding = iter_b;
+            plan.locals_len = 1;
+            plan.locals[0] = SparkVecLocal { unit: f.unit, binding: iter_b, tag: squid_direct_types::Tag.u32_, vlocal: vidx, is_mask: false, invariant: false };
+            let cerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, cond_expr, false);
+            if cerr != squid_direct_types::Error.none { return cerr; }
+            if invert_mask { simdOp(g, SIMD_v128_not); }
+            lset(g, vmask);
+            let perr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, payload_expr, false);
+            if perr != squid_direct_types::Error.none { return perr; }
+        }
+        if has_rhs_stage {
+            lset(g, vpay);
+            plan.spark_unit = f.unit;
+            plan.iter_binding = iter_b;
+            plan.locals_len = 2;
+            plan.locals[0] = SparkVecLocal { unit: f.unit, binding: iter_b, tag: squid_direct_types::Tag.u32_, vlocal: vidx, is_mask: false, invariant: false };
+            plan.locals[1] = SparkVecLocal { unit: f.unit, binding: rhs_param_b, tag: squid_direct_types::Tag.u32_, vlocal: vpay, is_mask: false, invariant: false };
+            let rerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, rhs_expr, false);
+            if rerr != squid_direct_types::Error.none { return rerr; }
+        }
+        lget(g, vmask);
+        simdOp(g, SIMD_v128_and);
+        let target_acc = if (ustep & 1) == 0 { vacc0 } else { vacc1 };
+        lget(g, target_acc);
+        simdOp(g, vop);
+        lset(g, target_acc);
+        lget(g, vidx);
+        lget(g, vstep4);
+        simdOp(g, SIMD_i32x4_add);
+        lset(g, vidx);
+    }
+
+    lget(g, rem); i32Const(g, 16); op(g, OP_i32_sub); lset(g, rem);
+    br(g, f, OP_br, r_top);
+    close(g, f);
+    close(g, f);
+
+    let vtot = local(g, f, VT_v128);
+    lget(g, vacc0); lget(g, vacc1); simdOp(g, vop); lset(g, vtot);
+    let cloc = w(g, g.s.vals[iteration.start + acc_ci], 0);
+    lget(g, cloc);
+    for lane in 0..4 {
+        lget(g, vtot);
+        simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8);
+        op(g, sop);
+    }
+    lset(g, cloc);
+
+    lget(g, index);
+    lget(g, simd_n);
+    op(g, OP_i32_add);
+    lset(g, index);
+
+    popCheckedArraysAt(f, guard_if);
+    close(g, f);
+    f.checked_elems_len = 0;
+    return squid_direct_types::Error.none;
+}
+
+fn tryEmitRangeStreamOrMaskedReduce(
+    g: Generator&,
+    f: Fn&,
+    loop_id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    carry_in_place: const bool[64]&,
+    index: u32,
+    end_local: u32,
+) -> Error {
+    var zplan = SparkVecPlan {};
+    let zerr = tryEmitZippedStreamVectorReduceImpl(zplan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
+    if zerr != squid_direct_types::Error.none { return zerr; }
+    var mplan = SparkVecPlan {};
+    return tryEmitMaskedRangeU32ReduceImpl(mplan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
 }
 
 // 7A: 4-wide branchless `v128` SIMD reduction for 16-byte `Maybe Vec3` read-only pool scans:
@@ -9067,5 +10313,235 @@ recursive fn tryEmitFastPushRangeLoop(
     if plan.dtag == squid_direct_types::Tag.seq {
         return emitFastPushSeqBackend(g, f, plan, splan, loop_id, index, end_local);
     }
+    return squid_direct_types::Error.none;
+}
+
+// Algebraic strength reduction of canonical Euclidean U32 remainder loops into
+// division-free branchless `i32.ctz` Stein's binary GCD.
+fn tryEmitEuclideanGcdLoop(
+    g: Generator&,
+    f: Fn&,
+    loop_id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    outgoing_start: i64,
+    carry_in_place: const bool[64]&,
+    done: bool&,
+) -> Error {
+    if done || g.runtime_().has_fork || info.kind != squid_check_core::LoopKind.forever || info.body == 0 {
+        return squid_direct_types::Error.none;
+    }
+    var a_ci: i64 = -1;
+    var b_ci: i64 = -1;
+    var zero_node: u32 = 0;
+    var not_target = BindingRef { binding: 0 };
+    var matched = false;
+    {
+        let m .= g.units[f.unit - 1];
+        let carries = m.loopCarries(loop_id);
+        if carries.len < 2 || carries.len > 64 { return squid_direct_types::Error.none; }
+        var cis: i64[2] = [-1, -1];
+        var cnt: i64 = 0;
+        for carry, ci in carries {
+            if carry_in_place[ci] { continue; }
+            if cnt >= 2 || carry.backedge == 0 { return squid_direct_types::Error.none; }
+            let iv = g.s.vals[iteration.start + ci];
+            if iv.len != 1 || tagOf(g, iv.ty) != squid_direct_types::Tag.u32_ { return squid_direct_types::Error.none; }
+            cis[cnt] = ci;
+            cnt += 1;
+        }
+        if cnt != 2 { return squid_direct_types::Error.none; }
+        let bn = m.node(info.body);
+        if bn.tag != squid_check_core::Tag.suite && bn.tag != squid_check_core::Tag.block_ { return squid_direct_types::Error.none; }
+        let ch = m.children(info.body);
+        if ch.len != 3 && ch.len != 4 { return squid_direct_types::Error.none; }
+
+        let s0 = m.node(ch[0]);
+        if s0.tag != squid_check_core::Tag.if_stmt || s0.c != 0 || m.branchMerges(ch[0]).len != 0 { return squid_direct_types::Error.none; }
+        let br_id = unwrapSingleBody(m, s0.b);
+        if br_id == 0 { return squid_direct_types::Error.none; }
+        let brn = m.node(br_id);
+        if brn.tag != squid_check_core::Tag.break_ || brn.op == squid_check_core::Op.continue_ || brn.a != loop_id {
+            return squid_direct_types::Error.none;
+        }
+        let bvals = m.breakValues(br_id);
+        if bvals.len != carries.len { return squid_direct_types::Error.none; }
+        for carry, ci in carries {
+            if localRef(m, bvals[ci]) != carry.iteration { return squid_direct_types::Error.none; }
+        }
+
+        // Unwrap optional `not (...)` or `Bool.not (...)` around `b != 0`.
+        var cmp_id = s0.a;
+        var want_op = squid_check_core::Op.equal;
+        let c0 = m.node(cmp_id);
+        if isScalarOrAssocOp(c0) && c0.op == squid_check_core::Op.not_ && c0.b == 0 {
+            cmp_id = c0.a;
+            want_op = squid_check_core::Op.not_equal;
+        } else if c0.tag == squid_check_core::Tag.call || (c0.tag == squid_check_core::Tag.apply && m.node(c0.a).tag == squid_check_core::Tag.reference) {
+            var nt = BindingRef { binding: 0 };
+            var arg_id: u32 = 0;
+            if c0.tag == squid_check_core::Tag.call {
+                let ci = m.call(cmp_id);
+                if ci.arguments.len == 1 {
+                    nt = g.resolve(m, ci.target);
+                    arg_id = ci.arguments[0];
+                }
+            } else {
+                nt = g.resolve(m, m.reference(c0.a));
+                arg_id = c0.b;
+            }
+            if arg_id != 0 && g.hasUnit(nt.unit) {
+                let tm .= g.units[nt.unit - 1];
+                let body .= tm.body(nt.binding);
+                if body && body.is_function && !body.runtime && tm.bodyParameters(body).len == 1 {
+                    let root = unwrapSingleBody(tm, body.root);
+                    if root != 0 {
+                        var rn = tm.node(root);
+                        if rn.tag == squid_check_core::Tag.return_ && rn.a != 0 {
+                            rn = tm.node(unwrapSingleBody(tm, rn.a));
+                        }
+                        if rn.tag == squid_check_core::Tag.if_value && localRef(tm, rn.a) == tm.bodyParameters(body)[0].binding {
+                            let tb_id = unwrapSingleBody(tm, rn.b);
+                            let eb_id = unwrapSingleBody(tm, rn.c);
+                            if tb_id != 0 && eb_id != 0 &&
+                                tm.node(tb_id).tag == squid_check_core::Tag.constant && tm.node(tb_id).a == 0 &&
+                                tm.node(eb_id).tag == squid_check_core::Tag.constant && tm.node(eb_id).a == 1 {
+                                cmp_id = arg_id;
+                                want_op = squid_check_core::Op.not_equal;
+                                not_target = nt;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let cn = m.node(cmp_id);
+        if !isScalarOrAssocOp(cn) || cn.op != want_op || cn.b == 0 { return squid_direct_types::Error.none; }
+        var b_ref: u32 = 0;
+        if m.node(cn.b).tag == squid_check_core::Tag.constant && m.node(cn.b).a == 0 {
+            b_ref = localRef(m, cn.a);
+            zero_node = cn.b;
+        } else if m.node(cn.a).tag == squid_check_core::Tag.constant && m.node(cn.a).a == 0 {
+            b_ref = localRef(m, cn.b);
+            zero_node = cn.a;
+        } else {
+            return squid_direct_types::Error.none;
+        }
+        if b_ref == carries[cis[0]].iteration {
+            b_ci = cis[0]; a_ci = cis[1];
+        } else if b_ref == carries[cis[1]].iteration {
+            b_ci = cis[1]; a_ci = cis[0];
+        } else {
+            return squid_direct_types::Error.none;
+        }
+        let a_iter = carries[a_ci].iteration;
+        let b_iter = carries[b_ci].iteration;
+        let a_back = carries[a_ci].backedge;
+        let b_back = carries[b_ci].backedge;
+        let _, acell = withCellType(g, f, a_iter);
+        let _, bcell = withCellType(g, f, b_iter);
+        if acell || bcell { return squid_direct_types::Error.none; }
+
+        if ch.len == 4 {
+            let s1 = m.node(ch[1]);
+            let s2 = m.node(ch[2]);
+            let s3 = m.node(ch[3]);
+            if s1.tag != squid_check_core::Tag.bind || s1.c >= 2 ||
+                s2.tag != squid_check_core::Tag.bind || s3.tag != squid_check_core::Tag.bind {
+                return squid_direct_types::Error.none;
+            }
+            if s2.c >= 2 {
+                let _, c2 = withCellType(g, f, s2.c - 2);
+                if c2 { return squid_direct_types::Error.none; }
+            }
+            if s3.c >= 2 {
+                let _, c3 = withCellType(g, f, s3.c - 2);
+                if c3 { return squid_direct_types::Error.none; }
+            }
+            let rn = m.node(s1.b);
+            if !isScalarOrAssocOp(rn) || rn.op != squid_check_core::Op.rem ||
+                localRef(m, rn.a) != a_iter || localRef(m, rn.b) != b_iter {
+                return squid_direct_types::Error.none;
+            }
+            matched = (s2.a == a_back && localRef(m, s2.b) == b_iter && s3.a == b_back && localRef(m, s3.b) == s1.a) ||
+                (s3.a == a_back && localRef(m, s3.b) == b_iter && s2.a == b_back && localRef(m, s2.b) == s1.a);
+        } else {
+            let s1 = m.node(ch[1]);
+            let s2 = m.node(ch[2]);
+            if s1.tag != squid_check_core::Tag.bind || s2.tag != squid_check_core::Tag.bind { return squid_direct_types::Error.none; }
+            if s1.c >= 2 {
+                let _, c1 = withCellType(g, f, s1.c - 2);
+                if c1 { return squid_direct_types::Error.none; }
+            }
+            if s2.c >= 2 {
+                let _, c2 = withCellType(g, f, s2.c - 2);
+                if c2 { return squid_direct_types::Error.none; }
+            }
+            var rem_expr: u32 = 0;
+            if s1.a == a_back && localRef(m, s1.b) == b_iter && s2.a == b_back {
+                rem_expr = s2.b;
+            } else if s2.a == a_back && localRef(m, s2.b) == b_iter && s1.a == b_back {
+                rem_expr = s1.b;
+            } else {
+                return squid_direct_types::Error.none;
+            }
+            let rn = m.node(rem_expr);
+            matched = isScalarOrAssocOp(rn) && rn.op == squid_check_core::Op.rem &&
+                localRef(m, rn.a) == a_iter && localRef(m, rn.b) == b_iter;
+        }
+    }
+    if !matched { return squid_direct_types::Error.none; }
+
+    squid_direct_relocations::unpatchableOperand(g.units[f.unit - 1].unit, zero_node);
+    if not_target.binding != 0 { g.recordInlined(not_target.unit, not_target.binding); }
+
+    let loc_a = w(g, g.s.vals[iteration.start + a_ci], 0);
+    let loc_b = w(g, g.s.vals[iteration.start + b_ci], 0);
+    let out_a = w(g, g.s.vals[outgoing_start + a_ci], 0);
+    let out_b = w(g, g.s.vals[outgoing_start + b_ci], 0);
+
+    // If a == 0 || b == 0: out_a = a | b; else: branchless i32.ctz Stein's binary GCD.
+    lget(g, loc_a); op(g, OP_i32_eqz);
+    lget(g, loc_b); op(g, OP_i32_eqz);
+    op(g, OP_i32_or);
+    let z_if = open(g, f, OP_if_);
+    lget(g, loc_a); lget(g, loc_b); op(g, OP_i32_or); lset(g, out_a);
+    popCheckedArraysAt(f, z_if);
+    op(g, OP_else_);
+    var tmps: u32[5] = [0; 5];
+    for k in 0..5 { tmps[k] = local32(g, f); }
+    let cur_a = tmps[0];
+    let cur_b = tmps[1];
+    let shift = tmps[2];
+    let diff = tmps[3];
+    let lt = tmps[4];
+
+    lget(g, loc_a); op(g, squid_direct_writer::OP_i32_ctz); lset(g, cur_a);
+    lget(g, loc_b); op(g, squid_direct_writer::OP_i32_ctz); lset(g, cur_b);
+    lget(g, cur_a); lget(g, cur_b); lget(g, cur_a); lget(g, cur_b); op(g, OP_i32_lt_u); op(g, OP_select); lset(g, shift);
+    lget(g, loc_a); lget(g, cur_a); op(g, OP_i32_shr_u); lset(g, cur_a);
+    lget(g, loc_b); lget(g, cur_b); op(g, OP_i32_shr_u); lset(g, cur_b);
+
+    let g_exit = open(g, f, OP_block);
+    let g_top = open(g, f, OP_loop);
+    lget(g, cur_a); lget(g, cur_b); op(g, OP_i32_lt_u); lset(g, lt);
+    lget(g, cur_b); lget(g, cur_a); op(g, OP_i32_sub);
+    lget(g, cur_a); lget(g, cur_b); op(g, OP_i32_sub);
+    lget(g, lt); op(g, OP_select);
+    ltee(g, diff);
+    lget(g, cur_a); lget(g, cur_b); lget(g, lt); op(g, OP_select); lset(g, cur_a);
+    op(g, OP_i32_eqz);
+    br(g, f, OP_br_if, g_exit);
+    lget(g, diff); lget(g, diff); op(g, squid_direct_writer::OP_i32_ctz); op(g, OP_i32_shr_u); lset(g, cur_b);
+    br(g, f, OP_br, g_top);
+    close(g, f);
+    close(g, f);
+
+    lget(g, cur_a); lget(g, shift); op(g, OP_i32_shl); lset(g, out_a);
+    close(g, f);
+    i32Const(g, 0);
+    lset(g, out_b);
+    done = true;
     return squid_direct_types::Error.none;
 }

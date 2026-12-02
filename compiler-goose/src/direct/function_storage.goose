@@ -2982,6 +2982,8 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, clo
     let ptr = local32(g, f);
     lget(g, base);
     lset(g, ptr);
+    let vg_err = tryEmitVectorGenerateLoop(g, f, count, param_binding, body_node, tagOf(g, elem_ty), step, index, ptr);
+    if vg_err != squid_direct_types::Error.none { return neverVal(), false, vg_err; }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;

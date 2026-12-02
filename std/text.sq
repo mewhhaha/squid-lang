@@ -115,24 +115,37 @@ func join (separator: Text) -> (pieces: #[Text]) : Text =>
     first := false
   return finish out
 
+@[inline]
 func append_u32 (value: U32) -> (out: own Builder) : Builder =>
   if value < 10:
     return push (value + 48) out
-  // Ten decimal digits fit in ten nibbles. The leading 1 marks the end
-  // even when one or more digits are zero.
-  let digits: U64 = 1
+  // Extract two decimal digits per division (0..99) into 4-bit nibbles.
+  // Ten digits fit in 40 bits of a U64; `count` tracks the exact digit count
+  // (2..10) so the emit loop runs with a single hoisted capacity guard.
+  let digits: U64 = 0
+  let count: U32 = 0
   let current = value
   for ever:
-    let quotient = current / 10
-    digits := (self << 4) | U32.to_u64 (current - quotient * 10)
-    current := quotient
-    if current == 0:
+    if current < 100:
+      if current >= 10:
+        let tens = (current * 52429) >> 19
+        let ones = current - tens * 10
+        digits := (self << 8) | U32.to_u64 ((ones << 4) | tens)
+        count := self + 2
+      else:
+        digits := (self << 4) | U32.to_u64 current
+        count := self + 1
       break
-  for ever:
+    let quotient = current / 100
+    let pair = current - quotient * 100
+    let tens = (pair * 52429) >> 19
+    let ones = pair - tens * 10
+    digits := (self << 8) | U32.to_u64 ((ones << 4) | tens)
+    count := self + 2
+    current := quotient
+  for _ in 0..count:
     out := @storage.push self (48 + U64.to_u32 (digits & 15))
     digits := self >> 4
-    if digits == 1:
-      break
   return out
 
 func from_u32 (value: U32) : Text =>

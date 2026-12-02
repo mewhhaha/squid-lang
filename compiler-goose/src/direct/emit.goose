@@ -1630,6 +1630,44 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: squid
                 }
                 continue;
             }
+            if goal.kind == squid_check_types::ObligationKind.dispatch {
+                let receiver, rerr = g.types.lower(m, goal.ty, env);
+                if rerr != squid_direct_types::Error.none { continue; }
+                let identity, has_id = receiverIdentity(g, receiver);
+                if !has_id { continue; }
+                let target, has_target = dispatchTarget(g, m, identity, goal.name, goal.operator);
+                if !has_target || !g.hasUnit(target.unit) { continue; }
+                let tm_d .= g.units[target.unit - 1];
+                let t_sig = tm_d.binding(target.binding).ty;
+                let t_fn = tm_d.types.node(t_sig);
+                if t_fn.tag == squid_check_types::Tag.function {
+                    var tenv = Env {};
+                    g.types.match_(tm_d, t_fn.a, receiver, tenv);
+                    if goal.other == 0 {
+                        let ret_d, rderr = g.types.lower(tm_d, t_fn.b, tenv);
+                        if rderr == squid_direct_types::Error.none {
+                            g.types.match_(m, goal.result, ret_d, env);
+                            if at < 64 { done |= ((1 as u64) << (at as u64)); }
+                        }
+                    } else {
+                        let t_rest = tm_d.types.node(t_fn.b);
+                        if t_rest.tag == squid_check_types::Tag.function {
+                            let rhs_ty, rhserr = g.types.lower(m, goal.other, env);
+                            if rhserr == squid_direct_types::Error.none {
+                                g.types.match_(tm_d, t_rest.a, rhs_ty, tenv);
+                            }
+                            let p2, p2err = g.types.lower(tm_d, t_rest.a, tenv);
+                            let ret_d, rderr = g.types.lower(tm_d, t_rest.b, tenv);
+                            if p2err == squid_direct_types::Error.none && rderr == squid_direct_types::Error.none {
+                                g.types.match_(m, goal.other, p2, env);
+                                g.types.match_(m, goal.result, ret_d, env);
+                                if at < 64 { done |= ((1 as u64) << (at as u64)); }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if goal.kind != squid_check_types::ObligationKind.field && goal.kind != squid_check_types::ObligationKind.writable_field && goal.kind != squid_check_types::ObligationKind.collection {
                 if at < 64 { done |= ((1 as u64) << (at as u64)); }
                 continue;

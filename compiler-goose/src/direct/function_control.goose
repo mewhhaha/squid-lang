@@ -9768,6 +9768,45 @@ fn tryEmitAffineUnrollLoop(
 
     return squid_direct_types::Error.none;
 }
+fn matchBoundedU32Rest(m: const Module&, id: u32) -> bool, u32, u32 {
+    if id == 0 { return false, 0, 0; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.constant {
+        if n.a <= 0xffff { return true, n.a, id; }
+        return false, 0, 0;
+    }
+    if isScalarOrAssocOp(n) && n.b != 0 {
+        if n.op == squid_check_core::Op.bit_and {
+            let nb = m.node(n.b);
+            if nb.tag == squid_check_core::Tag.constant && nb.a <= 0xffff {
+                return true, nb.a, n.b;
+            }
+            let na = m.node(n.a);
+            if na.tag == squid_check_core::Tag.constant && na.a <= 0xffff {
+                return true, na.a, n.a;
+            }
+        } else if n.op == squid_check_core::Op.rem {
+            let nb = m.node(n.b);
+            if nb.tag == squid_check_core::Tag.constant && nb.a >= 1 && nb.a <= 0xffff {
+                return true, nb.a - 1, n.b;
+            }
+        }
+    }
+    return false, 0, 0;
+}
+fn emitSwapRecPairs(g: Generator&, loc_a: u32, loc_b: u32, wop: u8, pairs: i64) {
+    // Each pair advances 2 exact recurrence steps with ZERO register-swap moves:
+    // (a, b) -> (b, a op b) -> (a op b, b op (a op b))!
+    for _ in 0..pairs {
+        lget(g, loc_b);
+        lget(g, loc_a);
+        lget(g, loc_b);
+        op(g, wop);
+        ltee(g, loc_a);
+        op(g, wop);
+        lset(g, loc_b);
+    }
+}
 // 4x unroll tight pure scalar U32 counted range loops (e.g. iterative Fibonacci)
 // with unused iteration index, 1..4 scalar carries, and <= 6 pure U32 statements.
 fn tryEmitPureScalarUnroll4x(
@@ -9782,6 +9821,7 @@ fn tryEmitPureScalarUnroll4x(
     var stmts: u32[6] = [0; 6];
     var stmts_len: i64 = 0;
     var carry_count: i64 = 0;
+    var carry_in: u32[4] = [0; 4];
     var carry_iter: u32[4] = [0; 4];
     var carry_back: u32[4] = [0; 4];
     var start_is_zero = false;
@@ -9803,6 +9843,7 @@ fn tryEmitPureScalarUnroll4x(
             if carry.backedge == 0 { return squid_direct_types::Error.none; }
             let iv = g.s.vals[iteration.start + ci];
             if iv.len != 1 || tagOf(g, iv.ty) != squid_direct_types::Tag.u32_ { return squid_direct_types::Error.none; }
+            carry_in[ci] = carry.incoming;
             carry_iter[ci] = carry.iteration;
             carry_back[ci] = carry.backedge;
         }
@@ -9872,6 +9913,164 @@ fn tryEmitPureScalarUnroll4x(
         }
     }
 
+    if swap_rec_op != squid_check_core::Op.none {
+        let loc_a = w(g, g.s.vals[iteration.start + swap_a_ci], 0);
+        let loc_b = w(g, g.s.vals[iteration.start + swap_b_ci], 0);
+        let wop: u8 = if swap_rec_op == squid_check_core::Op.add { OP_i32_add } else { OP_i32_xor };
+
+        // Optional compile-time constant-prefix advance: when `start == 0`, both
+        // carries are known constants, and `end == K + rest` (`1 <= K <= 64`,
+        // `rest <= 0xffff` -> guaranteed no U32 wrap), fold the first `K` steps.
+        var did_prefix = false;
+        var prefix_k: u32 = 0;
+        var max_rem: u32 = 0xffffffff;
+        if start_is_zero {
+            let inc_a, has_ia = bindGet(g, f, carry_in[swap_a_ci]);
+            let inc_b, has_ib = bindGet(g, f, carry_in[swap_b_ci]);
+            var fa = ConstU32 {};
+            var ka = false;
+            var fb = ConstU32 {};
+            var kb = false;
+            if has_ia && inc_a.len == 1 { fa, ka = constU32(f, w(g, inc_a, 0), true); }
+            if has_ib && inc_b.len == 1 { fb, kb = constU32(f, w(g, inc_b, 0), true); }
+            if ka && kb {
+                let m .= g.units[f.unit - 1];
+                let en = m.node(info.end);
+                if isScalarOrAssocOp(en) && en.op == squid_check_core::Op.add && en.b != 0 {
+                    var k_node: u32 = 0;
+                    var k_val: u32 = 0;
+                    var rest_node: u32 = 0;
+                    let na = m.node(en.a);
+                    let nb = m.node(en.b);
+                    if na.tag == squid_check_core::Tag.constant && na.a >= 1 && na.a <= 64 {
+                        k_node = en.a; k_val = na.a; rest_node = en.b;
+                    } else if nb.tag == squid_check_core::Tag.constant && nb.a >= 1 && nb.a <= 64 {
+                        k_node = en.b; k_val = nb.a; rest_node = en.a;
+                    }
+                    if k_node != 0 {
+                        let bok, mrest, bcnode = matchBoundedU32Rest(m, rest_node);
+                        if bok {
+                            useConstU32(fa);
+                            useConstU32(fb);
+                            squid_direct_relocations::unpatchableOperand(m.unit, k_node);
+                            squid_direct_relocations::unpatchableOperand(m.unit, bcnode);
+                            var ca: u64 = fa.value as u64;
+                            var cb: u64 = fb.value as u64;
+                            for _ in 0..(k_val as i64) {
+                                let nxt: u64 = if swap_rec_op == squid_check_core::Op.add { (ca + cb) & 0xffffffff } else { (ca ^ cb) & 0xffffffff };
+                                ca = cb;
+                                cb = nxt;
+                            }
+                            i32Const(g, ca as u32); lset(g, loc_a);
+                            i32Const(g, cb as u32); lset(g, loc_b);
+                            i32Const(g, k_val); lset(g, index);
+                            did_prefix = true;
+                            prefix_k = k_val;
+                            max_rem = mrest;
+                        }
+                    }
+                }
+            }
+        }
+
+        let rem_total = local32(g, f);
+        if did_prefix {
+            lget(g, end_local);
+            i32Const(g, prefix_k);
+            op(g, OP_i32_sub);
+            lset(g, rem_total);
+        } else if start_is_zero {
+            lget(g, end_local);
+            lset(g, rem_total);
+        } else {
+            lget(g, end_local);
+            lget(g, index);
+            op(g, OP_i32_gt_u);
+            let cif = open(g, f, OP_if_);
+            lget(g, end_local);
+            lget(g, index);
+            op(g, OP_i32_sub);
+            lset(g, rem_total);
+            popCheckedArraysAt(f, cif);
+            op(g, OP_else_);
+            i32Const(g, 0);
+            lset(g, rem_total);
+            close(g, f);
+        }
+
+        if did_prefix && max_rem < 16 {
+            if max_rem >= 8 {
+                lget(g, rem_total);
+                i32Const(g, 8);
+                op(g, OP_i32_and);
+                let g8 = open(g, f, OP_if_);
+                emitSwapRecPairs(g, loc_a, loc_b, wop, 4);
+                popCheckedArraysAt(f, g8);
+                close(g, f);
+            }
+        } else {
+            let rem_u = local32(g, f);
+            lget(g, rem_total);
+            i32Const(g, 0xfffffff8);
+            op(g, OP_i32_and);
+            ltee(g, rem_u);
+            let u_guard = open(g, f, OP_if_);
+            let u_top = open(g, f, OP_loop);
+            emitSwapRecPairs(g, loc_a, loc_b, wop, 4);
+            lget(g, rem_u);
+            i32Const(g, 8);
+            op(g, OP_i32_sub);
+            ltee(g, rem_u);
+            br(g, f, OP_br_if, u_top);
+            close(g, f);
+            popCheckedArraysAt(f, u_guard);
+            close(g, f);
+        }
+
+        // Exact zero-swap binary tail for `rem_total & 7` (4, 2, 1 steps).
+        if max_rem >= 4 {
+            lget(g, rem_total);
+            i32Const(g, 4);
+            op(g, OP_i32_and);
+            let g4 = open(g, f, OP_if_);
+            emitSwapRecPairs(g, loc_a, loc_b, wop, 2);
+            popCheckedArraysAt(f, g4);
+            close(g, f);
+        }
+        if max_rem >= 2 {
+            lget(g, rem_total);
+            i32Const(g, 2);
+            op(g, OP_i32_and);
+            let g2 = open(g, f, OP_if_);
+            emitSwapRecPairs(g, loc_a, loc_b, wop, 1);
+            popCheckedArraysAt(f, g2);
+            close(g, f);
+        }
+        if max_rem >= 1 {
+            lget(g, rem_total);
+            i32Const(g, 1);
+            op(g, OP_i32_and);
+            let g1 = open(g, f, OP_if_);
+            let tmp = local32(g, f);
+            lget(g, loc_a);
+            lget(g, loc_b);
+            op(g, wop);
+            lset(g, tmp);
+            lget(g, loc_b);
+            lset(g, loc_a);
+            lget(g, tmp);
+            lset(g, loc_b);
+            popCheckedArraysAt(f, g1);
+            close(g, f);
+        }
+
+        lget(g, index);
+        lget(g, rem_total);
+        op(g, OP_i32_add);
+        lset(g, index);
+        return squid_direct_types::Error.none;
+    }
+
     let ufactor: u32 = if carry_count <= 2 && stmts_len <= 3 { 8 } else { 4 };
     let umask: u32 = if ufactor == 8 { 0xfffffff8 } else { 0xfffffffc };
     let rem_u = local32(g, f);
@@ -9906,38 +10105,21 @@ fn tryEmitPureScalarUnroll4x(
     lset(g, index);
 
     let u_top = open(g, f, OP_loop);
-    if swap_rec_op != squid_check_core::Op.none {
-        let loc_a = w(g, g.s.vals[iteration.start + swap_a_ci], 0);
-        let loc_b = w(g, g.s.vals[iteration.start + swap_b_ci], 0);
-        let wop: u8 = if swap_rec_op == squid_check_core::Op.add { OP_i32_add } else { OP_i32_xor };
-        // 4 alternating pairs = 8 exact recurrence steps with ZERO swap copies:
-        // (a, b) -> (b, a+b) -> (a+b, a+2b): equivalent to a' = a+b; b' = b+a' !
-        for _ in 0..4 {
-            lget(g, loc_b);
-            lget(g, loc_a);
-            lget(g, loc_b);
-            op(g, wop);
-            ltee(g, loc_a);
-            op(g, wop);
-            lset(g, loc_b);
+    for _ in 0..(ufactor as i64) {
+        for si in 0..stmts_len {
+            let _, serr = stmt(g, f, stmts[si]);
+            if serr != squid_direct_types::Error.none { return serr; }
         }
-    } else {
-        for _ in 0..(ufactor as i64) {
-            for si in 0..stmts_len {
-                let _, serr = stmt(g, f, stmts[si]);
-                if serr != squid_direct_types::Error.none { return serr; }
-            }
-            var next_locs: u32[4] = [0; 4];
-            for ci in 0..carry_count {
-                let bv, bok = bindGet(g, f, carry_back[ci]);
-                assert(bok && bv.len == 1);
-                next_locs[ci] = w(g, bv, 0);
-            }
-            for ci in 0..carry_count {
-                lget(g, next_locs[ci]);
-                lset(g, w(g, g.s.vals[iteration.start + ci], 0));
-                bindPut(g, f, carry_iter[ci], g.s.vals[iteration.start + ci]);
-            }
+        var next_locs: u32[4] = [0; 4];
+        for ci in 0..carry_count {
+            let bv, bok = bindGet(g, f, carry_back[ci]);
+            assert(bok && bv.len == 1);
+            next_locs[ci] = w(g, bv, 0);
+        }
+        for ci in 0..carry_count {
+            lget(g, next_locs[ci]);
+            lset(g, w(g, g.s.vals[iteration.start + ci], 0));
+            bindPut(g, f, carry_iter[ci], g.s.vals[iteration.start + ci]);
         }
     }
     lget(g, rem_u);
@@ -16275,6 +16457,10 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let svec_err = tryEmitArrayStreamVectorReduce(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range.base);
         if svec_err != squid_direct_types::Error.none { return neverVal(), svec_err; }
     }
+    if !copy_range_done && info.kind == squid_check_core::LoopKind.range {
+        let rvec_err = tryEmitRangeStreamOrMaskedReduce(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+        if rvec_err != squid_direct_types::Error.none { return neverVal(), rvec_err; }
+    }
     var copy_tail_done = false;
     var forever_emitted = false;
     if body_no_resize && info.kind == squid_check_core::LoopKind.forever {
@@ -16291,6 +16477,8 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let ct_done, ct_err = tryEmitCopyTailLoop(g, f, id, info, iteration, carry_in_place);
             if ct_err != squid_direct_types::Error.none { return neverVal(), ct_err; }
             copy_tail_done = ct_done;
+            let gcd_err = tryEmitEuclideanGcdLoop(g, f, id, info, iteration, outgoing.start, carry_in_place, forever_emitted);
+            if gcd_err != squid_direct_types::Error.none { return neverVal(), gcd_err; }
         }
     }
     // Preserve CheckedArray entries for non-resizing in-place carries across OP_loop

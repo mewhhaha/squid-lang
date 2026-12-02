@@ -750,6 +750,10 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     }
     if final_err == squid_direct_types::Error.none && s.slots[slot].deliver_count == 1 {
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
+        if s.slots[slot].last_src.len == 2 && s.slots[slot].value.len == 2 &&
+            knownMutable(g, f, s.slots[slot].last_src) {
+            recordMutable(g, f, s.slots[slot].value);
+        }
     }
     close(g, f);
     if final_err == squid_direct_types::Error.none {
@@ -994,6 +998,10 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     }
     if final_err == squid_direct_types::Error.none && s.slots[slot].deliver_count == 1 {
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
+        if s.slots[slot].last_src.len == 2 && s.slots[slot].value.len == 2 &&
+            knownMutable(g, f, s.slots[slot].last_src) {
+            recordMutable(g, f, s.slots[slot].value);
+        }
     }
     close(g, f);
     if final_err == squid_direct_types::Error.none {
@@ -2656,8 +2664,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             has_value = was_forwarded;
         }
         let max_inline_depth: u32 = if is_force_inline { 12 } else { 3 };
-        if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth && evidence_context == 0 {
-            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, is_force_inline);
+        if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
+            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, is_force_inline, evidence_context);
             if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
             if was_inlined {
                 g.recordInlined(target.unit, target.binding);
@@ -3090,6 +3098,15 @@ fn applyPrimitive(g: Generator&, f: Fn&, primitive: squid_check_core::Primitive,
         return partial(g, f, squid_direct_emit::InstanceKind.primitive, target, rest, arguments, id);
     }
     if arguments.len > primitive.arity { return neverVal(), g.fail(m, id, "primitive over-application"); }
+    if arguments.len == 2 {
+        let lhs_v = g.s.vals[arguments.start];
+        let rhs_v = g.s.vals[arguments.start + 1];
+        if lhs_v.len == 1 && rhs_v.len == 1 &&
+            lhs_v.ty == squid_direct_types::u32_ && rhs_v.ty == squid_direct_types::u32_ &&
+            emitU32StrengthReduction(g, f, primitive.op, 0, lhs_v, 0, rhs_v) {
+            return pop(g, f, result, id);
+        }
+    }
     for at in 0..(arguments.len as i64) { push(g, g.s.vals[arguments.start + at]); }
     let emitted = scalarOp(g, f, primitive.op, g.s.vals[arguments.start].ty, id, !elide_nan, result);
     if emitted != squid_direct_types::Error.none { return neverVal(), emitted; }
@@ -3162,7 +3179,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             return true;
         },
         construct => { return canInlineBodyMargin(g, tm, n.b, target, budget, margin); },
-        project => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin); },
+        project, result_associated => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin); },
         match_ => {
             for inp in tm.matchInputs(id) {
                 if !canInlineBodyMargin(g, tm, inp, target, budget, margin) { return false; }
@@ -3297,7 +3314,7 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32) -> bool
     return (mask & bit) != 0;
 }
 
-recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false) -> Val, bool, Error {
+recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false, evidence_context: u32 = 0) -> Val, bool, Error {
     if g.s.instances[f.instance_id].key.kind == squid_direct_emit::InstanceKind.partial {
         return neverVal(), false, squid_direct_types::Error.none;
     }
@@ -3544,7 +3561,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.checked_range = CheckedRange {};
     f.current_call = 0;
     f.field_value = false;
-    f.evidence_context = 0;
+    f.evidence_context = evidence_context;
     f.direct_returns = false;
     f.worker_spec = -1;
     f.worker_scc_idx = -1;
@@ -3604,6 +3621,10 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     if final_err == squid_direct_types::Error.none && s.slots[slot].deliver_count == 1 {
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
+        if s.slots[slot].last_src.len == 2 && s.slots[slot].value.len == 2 &&
+            knownMutable(g, f, s.slots[slot].last_src) {
+            recordMutable(g, f, s.slots[slot].value);
+        }
     }
     close(g, f);
     if final_err == squid_direct_types::Error.none {
@@ -4075,13 +4096,21 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false)
     if n.op != squid_check_core::Op.none && isScalarTag(tag) {
         let machine, error = scalarMember(g, f, m, left.ty, n.c, n.op, id);
         if error != squid_direct_types::Error.none { return neverVal(), error; }
+        var popped_ty = scalarResult(machine, left.ty);
+        if has_result { popped_ty = result; }
+        if has_right && left.ty == squid_direct_types::u32_ && right.ty == squid_direct_types::u32_ &&
+            emitU32StrengthReduction(g, f, machine, n.a, left, n.b, right) {
+            return pop(g, f, popped_ty, id);
+        }
+        if has_right && left.ty == squid_direct_types::u64_ && right.ty == squid_direct_types::u64_ &&
+            emitU64StrengthReduction(g, f, machine, n.a, left, n.b, right) {
+            return pop(g, f, popped_ty, id);
+        }
         push(g, left);
         if has_right { push(g, right); }
         let skip_nan = elide_nan || (f.defer_f32_nan && isCanonicalF32Op(machine));
         let emitted = scalarOp(g, f, machine, left.ty, id, !skip_nan, result);
         if emitted != squid_direct_types::Error.none { return neverVal(), emitted; }
-        var popped_ty = scalarResult(machine, left.ty);
-        if has_result { popped_ty = result; }
         let popped, perr = pop(g, f, popped_ty, id);
         if perr == squid_direct_types::Error.none && machine == squid_check_core::Op.numeric_convert &&
             left.ty == squid_direct_types::u32_ && popped_ty == squid_direct_types::u64_ {

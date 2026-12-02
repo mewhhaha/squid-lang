@@ -2,7 +2,19 @@
 
 ## Current frontier (2 December 2026)
 
-- **Language & compiler performance upgrades (2 December 2026, checkpoints `5a4bd24a` + follow-up):**
+- **Idiomatic Wasm 17/18 + 0.567× geomean compiler & stdlib upgrades (2 December 2026, on top of `35aa4a1c`):**
+  - **Compiler & stdlib (`std/text.sq`, `direct/{emit,function_calls,function_control,function_spark,function_storage}.goose`):**
+    - Base-100 2-digit `text.append_u32` (`std/text.sq`) + single-delivery `knownMutable` return propagation across `inlineSmall`/`tryInlineKnownLambda`/`inlineSmallConst` (`function_calls.goose`), unlocking hoisted single-guard append loops (`decimal_format` `1.63×` faster, `csv_numbers` `2.66×` faster).
+    - 16-wide dual-load `i32x4` SIMD for `iter.zip_arrays`/`iter.zip_views |> iter.map |> iter.sum` (`function_spark.goose`; `dot_product` `2.08×` faster).
+    - Polymorphic `ObligationKind.dispatch` solving (`emit.goose`), evidence-aware polymorphic leaf `inlineSmall`, `associated` U32/U64 strength reduction (`function_calls.goose`), and 16-wide branchless masked range `i32x4` SIMD (`function_spark.goose`; `option_pipeline` `1.21×` faster).
+    - Compile-time constant-prefix advance (`K + rest`) + zero-swap binary tail (`rem & 4/2/1`) for 2-carry shift recurrences (`function_control.goose`; `fibonacci` `1.88×` faster).
+    - 4-wide Granlund-Montgomery SIMD constant-divisor `U32` `div`/`rem` (`i64x2.extmul_{low,high}_i32x4_u`) + 16-wide `array.generate` SIMD (`function_spark.goose`, `function_storage.goose`; `run_length` `1.10×` faster) plus scalar `F32.to_bits` NaN-canonicalization preservation.
+    - Algebraic strength reduction of canonical Euclidean `U32` remainder loops to division-free branchless `i32.ctz` Stein's binary GCD (`function_spark.goose`, `function_control.goose`; `gcd` `1.39×` faster).
+  - **Verified measurements & gate (`squidc-goose` release SHA-256 `6ee1ece743c5429b13465768e9b05ca7140b366011b250bdb0031d8c7a19ace9`, source identity `960d2742801dbd25242fbbd4248bac9e1157c2e4f6d5b5f07c188f6fa205e3ae`):**
+    - **Idiomatic Wasm suite vs Rust Wasm `-O3`** ([`2026-12-02-idiomatic-18of18/results.json`](benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/results.json), 3 rounds × 31 samples, `complete: true`, 18/18 × 7 witnesses bit-exact): **Squid leads Rust `-O3` at `0.567×` geometric mean (`1.76×` faster overall, 17/18 decisive wins by `1.08×–5.81×` + 1 tie `prefix_scan` `4.27` vs `4.25 µs` / `1.005×`)**, compiling **`1.91×` faster** (`29.8 ms` vs `57.1 ms`) into `4.9–9.7 KiB` Wasm vs `1.48–1.50 MiB`.
+    - **Verification gate:** `test_direct.py` (`runtime` 9,157 B, `writer` 354 B), `test_uniqueness.py` (`206/206`), `test_fixtures.py` (`113/113`, recorded 6 expected Wasm-size deltas on `dispatch`, `result_selected_operand`, `primitive-aliases`, `storage`, `terminal_scratch_reads`, `fixed_scalar_spans`), new `tests/guest/batch9_idiomatic_18of18.test.ts` (`6/6`), `batch8` (`4/4`), `spark_simd_phase2` (`4/4`), `vnext_with_traits_comptime` (`20/20`), `associated_execution` (`7/7`), `canonical_specialization_execution` (`3/3`), `squid test tests/std` (`37/37` runnable tests, `454/454` assertions), and `run_par_macro.py --verify-only` (`48/48` bit-exact U64 checksums).
+
+- **Language & compiler performance upgrades (2 December 2026, checkpoints `5a4bd24a` + `35aa4a1c`):**
   - **Language features (`parse/`, `check/`, `direct/`, `docs/language/{guide,spec}.md`):**
     - Packed SoA `spark %[...]` / `par_spark %[...]` with 4-wide `f32x4` SoA SIMD, FBIP in-place column reuse, pass-through column store skipping, deferred prefix NaN canonicalization, and selective column loads in `par_reduce` over `*%[T]`.
     - Multi-dimensional 2D & 3D `spark` / `par_spark` generators (`y <- y0..y1, x <- x0..x1`, `oy <- 0..h, ox <- 0..w, ch <- 0..3`) with outer-row chunk partitioning, zero index divisions, and constant-unrolled innermost bounds.
