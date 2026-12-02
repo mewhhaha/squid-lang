@@ -101,22 +101,22 @@ func bit_len (x: BigUint): U32 =>
     return 0
   return (n - 1) * 64 + (64 - word.leading_zeros limbs[n - 1])
 
-private func cmp_limbs (al: #[U64]) -> (bl: #[U64]): I32 =>
+private func cmp_limbs (al: #[U64]) -> (bl: #[U64]): -1 | 0 | 1 =>
   if al.length < bl.length:
-    return -1i32
+    return -1
   if al.length > bl.length:
-    return 1i32
+    return 1
   let i = al.length
   for ever:
     if i == 0:
-      return 0i32
+      return 0
     i := self - 1
     if al[i] < bl[i]:
-      return -1i32
+      return -1
     if al[i] > bl[i]:
-      return 1i32
+      return 1
 
-func cmp (a: BigUint) -> (b: BigUint): I32 =>
+func cmp (a: BigUint) -> (b: BigUint): -1 | 0 | 1 =>
   let $BigUint { limbs: al } = a
   let $BigUint { limbs: bl } = b
   return cmp_limbs al bl
@@ -1470,7 +1470,7 @@ private func div_rem_knuth_limbs (al: #[U64]) -> (bl: #[U64]): (#[U64], #[U64]) 
 
 // Compute exact (sign, |2^(64*(m+h)) - d * r0|) where sign > 0 iff 2^(64*(m+h)) > d * r0,
 // using half-size cyclic NTT mod 2^(48*N) - 1 whenever 48*N <= 64*(m+h).
-private func recip_residual_p (plan: NttPlan) -> (d: #[U64]) -> (r0: #[U64]) -> (m: U32) -> (h: U32): (I32, #[U64]) =>
+private func recip_residual_p (plan: NttPlan) -> (d: #[U64]) -> (r0: #[U64]) -> (m: U32) -> (h: U32): (-1 | 0 | 1, #[U64]) =>
   let need48 = ((m + 3) * 4 + 2) / 3
   let n = ntt_size need48
   let words = (n >> 2) * 3
@@ -1486,23 +1486,23 @@ private func recip_residual_p (plan: NttPlan) -> (d: #[U64]) -> (r0: #[U64]) -> 
       for i in 0 .. words:
         w[i] := ~w[i]
       let diff = add_limbs (trim_limbs w) t_mod
-      return (1i32, diff)
+      return (1, diff)
     let w_trim = trim_limbs w
     let c = cmp_limbs w_trim t_mod
     if c == 0i32:
-      return (0i32, #[])
+      return (0, #[])
     if c > 0i32:
-      return (-1i32, sub_limbs w_trim t_mod)
-    return (1i32, sub_limbs t_mod w_trim)
+      return (-1, sub_limbs w_trim t_mod)
+    return (1, sub_limbs t_mod w_trim)
   let prod = mul_limbs_p plan d r0
   let target = @array.fill (m + h + 1) 0u64
   target[m + h] := 1u64
   let c = cmp_limbs target prod
   if c > 0i32:
-    return (1i32, sub_limbs target prod)
+    return (1, sub_limbs target prod)
   if c < 0i32:
-    return (-1i32, sub_limbs prod target)
-  return (0i32, #[])
+    return (-1, sub_limbs prod target)
+  return (0, #[])
 
 // Compute approximate floor(2^(64 * 2 * m) / d) within +-2 where d has m limbs and d[m-1] >= 2^63.
 private func recip_limbs_p (plan: NttPlan) -> (d: #[U64]): #[U64] =>
@@ -1756,16 +1756,19 @@ func int_abs (x: BigInt): BigUint =>
   let $BigInt { mag } = x
   return clone mag
 
-func int_cmp (a: BigInt) -> (b: BigInt): I32 =>
+func int_cmp (a: BigInt) -> (b: BigInt): -1 | 0 | 1 =>
   let $BigInt { neg: na, mag: ma } = a
   let $BigInt { neg: nb, mag: mb } = b
   if na and not nb:
-    return -1i32
+    return -1
   if not na and nb:
-    return 1i32
+    return 1
   let c = cmp ma mb
   if na:
-    return 0i32 - c
+    return case c of
+      -1 => 1
+      0 => 0
+      1 => -1
   return c
 
 func int_equal (a: BigInt) -> (b: BigInt): Bool => int_cmp a b == 0i32

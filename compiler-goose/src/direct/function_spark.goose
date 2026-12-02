@@ -2257,6 +2257,7 @@ fn tryEmitVectorSpark(
     let m .= g.units[f.unit - 1];
     let info = m.sparkInfo(id);
     if m.sparkExtraDimCount(id) != 0 { return false, 0, squid_direct_types::Error.none; }
+    if g.types.isDomain(elem_ty) { return false, 0, squid_direct_types::Error.none; }
     let out_tag = tagOf(g, elem_ty);
     if !isSparkLaneTag(out_tag) { return false, 0, squid_direct_types::Error.none; }
 

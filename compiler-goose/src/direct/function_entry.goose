@@ -1072,11 +1072,26 @@ fn isSmallScalarPackedFillExpr(m: const Module&, id: u32) -> bool {
     let ch = m.children(id);
     if ch.len != 2 { return false; }
     let cn = m.node(ch[0]);
-    if cn.tag != squid_check_core::Tag.constant || cn.a == 0 || cn.a > 16 { return false; }
-    let arr_ty = m.types.node(m.typeOf(id));
-    if arr_ty.tag != squid_check_types::Tag.array { return false; }
-    let etag = m.types.node(arr_ty.a).tag;
-    return etag == squid_check_types::Tag.unsigned8 || etag == squid_check_types::Tag.boolean;
+    var ok_cnt = cn.tag == squid_check_core::Tag.constant && cn.a > 0 && cn.a <= 16;
+    if !ok_cnt {
+        let slen, has_slen = coreSizedLengthConst(m, m.typeOf(id));
+        ok_cnt = has_slen && slen > 0 && slen <= 16;
+    }
+    if !ok_cnt { return false; }
+    let elem_opt = squid_check_storage_types::arrayElement(m.types, m.typeOf(id));
+    if !elem_opt.present { return false; }
+    let elem_tid = elem_opt.value;
+    let etag = m.types.node(elem_tid).tag;
+    if etag == squid_check_types::Tag.unsigned8 || etag == squid_check_types::Tag.boolean { return true; }
+    if squid_check_storage_types::isIntDomain(m.types, elem_tid) {
+        let ok_b, _, lo, hi, signed = squid_check_storage_types::intDomainBounds(m.types, elem_tid);
+        if ok_b && (!signed || (lo as! i64) >= 0) && hi <= 255 && !(lo == hi) { return true; }
+    }
+    if squid_check_storage_types::isStrDomain(m.types, elem_tid) {
+        let rec = squid_check_storage_types::strDomainRecord(m.types, elem_tid);
+        if rec != 0 && m.types.node(rec).b >= 2 && m.types.node(rec).b <= 256 { return true; }
+    }
+    return false;
 }
 recursive fn bodyNoScopeAlloc(
     g: Generator&,
@@ -2844,7 +2859,7 @@ fn tryDetectTagLeafPeel(
     if eerr != squid_direct_types::Error.none { g.dropFailure(); return false; }
     if tagOf(g, elem_ty) != squid_direct_types::Tag.nominal { return false; }
     let boxed, berr = isBoxed(g, f, elem_ty, cur);
-    let is_niche, _, _, _, nerr = g.types.nullableNiche(elem_ty);
+    let is_niche, nerr = g.types.anyNiche(elem_ty);
     let cases, cerr = g.types.variants(elem_ty);
     if berr != squid_direct_types::Error.none || boxed || nerr != squid_direct_types::Error.none || is_niche || cerr != squid_direct_types::Error.none || cases.len < 2 {
         return false;
@@ -3457,7 +3472,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
-    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !(squid_direct_writer::singleShotEnabled() && body.exported) {
+    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !squid_direct_writer::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         if spec.drop_param != 0xff && spec.drop_ret_pos == -1 {
             // Worker returns void (the sole array owner lives in the wrapper's frame).
@@ -3959,7 +3974,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
-    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !(squid_direct_writer::singleShotEnabled() && is_exported_body) {
+    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !squid_direct_writer::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         let holds, error = g.holdsMemory(res_ty);
         if error != squid_direct_types::Error.none { return error; }
@@ -4125,7 +4140,7 @@ fn abiName(kind: Abi) -> Chars {
     }
 }
 fn abiKind(g: const Generator&, ty: Ty) -> Abi, bool {
-    let n = g.types.node(ty);
+    let n = g.types.node(g.types.carrier(ty));
     match n.tag {
         unit => { return Abi.unit, true; },
         u32_ => { return Abi.u32_, true; },

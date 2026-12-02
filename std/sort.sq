@@ -35,12 +35,12 @@ const F32.Ord: Ord F32 = { less: float_less }
 const F64.Ord: Ord F64 = { less: float_less }
 
 // Return a negative number, zero, or a positive number according to Ord.
-func compare (left: a) -> (right: a): I32 where { Ord a } =>
+func compare (left: a) -> (right: a): -1 | 0 | 1 where { Ord a } =>
   if Ord.less left right:
-    return -1i32
+    return -1
   if Ord.less right left:
-    return 1i32
-  return 0i32
+    return 1
+  return 0
 
 func reverse (xs: own #[?n; a]): #[?n; a] =>
   let n = xs.length

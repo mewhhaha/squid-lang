@@ -660,6 +660,64 @@ fn parse_type_literal_item(p: Parser&,source: const u8[:],tokens: const Token[:]
  }
  return lo;
 }
+recursive fn parse_type_length_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ if !enter(p,source,tokens) { return 0; }
+ let lt=current(p,source,tokens);
+ if eat(p,source,tokens,t_l_paren) {
+  let inner=parse_type_length_expr(p,source,tokens);
+  expect(p,source,tokens,t_r_paren);
+  p.depth--;
+  return inner;
+ }
+ if lt.tag==t_integer {
+  advance(p,source,tokens);
+  let len_name=str("@storage.Len.",text(p,source,lt));
+  let res: Id = add(p,source,tokens,a_type_name,intern(p,source,tokens,len_name),0,0,lt.start);
+  p.depth--;
+  return res;
+ }
+ if lt.tag==t_identifier || lt.tag==t_type_identifier {
+  let res: Id = add(p,source,tokens,a_type_name,identifier(p,source,tokens),0,0,lt.start);
+  p.depth--;
+  return res;
+ }
+ let res: Id = fail(p,source,tokens,c_expected_type);
+ p.depth--;
+ return res;
+}
+recursive fn parse_type_length_mul(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ var lhs=parse_type_length_atom(p,source,tokens);
+ while p.failure==squid_error::Error.none {
+  let start=current(p,source,tokens).start;
+  var op_name: const u8[:] = "";
+  if at(p,source,tokens,t_star) { op_name="@storage.LenMul"; }
+  else if at(p,source,tokens,t_symbol) && text(p,source,current(p,source,tokens))=="/" { op_name="@storage.LenDiv"; }
+  else { break; }
+  advance(p,source,tokens);
+  let rhs=parse_type_length_atom(p,source,tokens);
+  let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,op_name),0,0,start);
+  let partial=add(p,source,tokens,a_type_apply,head,lhs,0,start);
+  lhs=add(p,source,tokens,a_type_apply,partial,rhs,0,start);
+ }
+ return lhs;
+}
+recursive fn parse_type_length_expr(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ var lhs=parse_type_length_mul(p,source,tokens);
+ while p.failure==squid_error::Error.none && at(p,source,tokens,t_symbol) {
+  let start=current(p,source,tokens).start;
+  let sym=text(p,source,current(p,source,tokens));
+  var op_name: const u8[:] = "";
+  if sym=="+" { op_name="@storage.LenAdd"; }
+  else if sym=="-" { op_name="@storage.LenSub"; }
+  else { break; }
+  advance(p,source,tokens);
+  let rhs=parse_type_length_mul(p,source,tokens);
+  let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,op_name),0,0,start);
+  let partial=add(p,source,tokens,a_type_apply,head,lhs,0,start);
+  lhs=add(p,source,tokens,a_type_apply,partial,rhs,0,start);
+ }
+ return lhs;
+}
 recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if !enter(p,source,tokens) { return 0; }  let start=current(p,source,tokens).start;
  if type_literal_atom_at(p,source,tokens,0) {
@@ -701,19 +759,18 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
    if at(p,source,tokens,t_symbol) && text(p,source,current(p,source,tokens))=="?" {
     advance(p,source,tokens); length_polymorphic=true;
    }
-   let lt=current(p,source,tokens);
-   if length_polymorphic && lt.tag==t_identifier {
-    advance(p,source,tokens);
-    let len_name=str("@storage.Shape.",text(p,source,lt));
-    len_node=add(p,source,tokens,a_type_name,intern(p,source,tokens,len_name),0,0,lt.start);
-   } else if !length_polymorphic && lt.tag==t_integer {
-    advance(p,source,tokens);
-    let len_name=str("@storage.Len.",text(p,source,lt));
-    len_node=add(p,source,tokens,a_type_name,intern(p,source,tokens,len_name),0,0,lt.start);
-   } else if !length_polymorphic && lt.tag==t_identifier {
-    len_node=add(p,source,tokens,a_type_name,lower_identifier(p,source,tokens),0,0,lt.start);
+   if length_polymorphic {
+    let lt=current(p,source,tokens);
+    if lt.tag==t_identifier {
+     advance(p,source,tokens);
+     let len_name=str("@storage.Shape.",text(p,source,lt));
+     len_node=add(p,source,tokens,a_type_name,intern(p,source,tokens,len_name),0,0,lt.start);
+    } else {
+     let __cleanup_result_len_0: Id = fail(p,source,tokens,c_expected_type); { p.depth--; } return __cleanup_result_len_0;
+    }
    } else {
-    let __cleanup_result_len_0: Id = fail(p,source,tokens,c_expected_type); { p.depth--; } return __cleanup_result_len_0;
+    len_node=parse_type_length_expr(p,source,tokens);
+    if p.failure!=squid_error::Error.none { { p.depth--; } return len_node; }
    }
    expect(p,source,tokens,t_semicolon);
   }

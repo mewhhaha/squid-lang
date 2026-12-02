@@ -346,6 +346,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::FieldProje
 fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::FieldProjection,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::Flow)->bool {return equalFields(left,right);}
 fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::Flow,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::FlowNarrow)->bool {return equalFields(left,right);}
+fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::FlowNarrow,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::ForwardedRequirement)->bool {return equalFields(left,right);}
 fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::ForwardedRequirement,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::FrozenCallees)->bool {return equalFields(left,right);}
@@ -1070,6 +1072,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::FlatSp
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::FlatSplitArm,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::FlatSplitChain)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::FlatSplitChain,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::FlatSumDest)->bool {return equalFields(left,right);}
+fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::FlatSumDest,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::Fn)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::Fn,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::FoldOrigins)->bool {return equalFields(left,right);}

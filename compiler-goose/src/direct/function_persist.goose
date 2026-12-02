@@ -1092,9 +1092,16 @@ fn emitStageRoot(
                         let perr = emitPushFlatChild(g, f, work_slot, w_a, 0, g.types.variant_payloads[cases.payloads], tys[..], tmp_a, tmp_b, dst_tmp);
                         if perr != squid_direct_types::Error.none { return perr; }
                     } else if cases.len > 1 {
+                        let is_sn, _, _, _, _, _, _, sn_err = g.types.scalarNiche(t);
+                        if sn_err != squid_direct_types::Error.none { return sn_err; }
+                        let is_fn, _, _, _, _, _, fn_err = g.types.fieldNiche(t);
+                        if fn_err != squid_direct_types::Error.none { return fn_err; }
+                        let is_dn, _, _, _, _, _, dn_err = g.types.disjointNiche(t);
+                        if dn_err != squid_direct_types::Error.none { return dn_err; }
                         let is_niche, _, _, some_pty, nerr = g.types.nullableNiche(t);
                         if nerr != squid_direct_types::Error.none { return nerr; }
-                        if is_niche {
+                        if is_sn || is_fn || is_dn {
+                        } else if is_niche {
                             let pidx = findCollectedTy(tys[..], some_pty);
                             if pidx >= 0 {
                                 lget(g, w_a);

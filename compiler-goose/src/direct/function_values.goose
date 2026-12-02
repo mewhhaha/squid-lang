@@ -304,13 +304,54 @@ fn scalarOperand(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     return expr(g, f, id);
 }
 fn pushScalarOperand(g: Generator&, f: const Fn&, id: u32, value: Val) {
+    let is_c, clo, chi = g.types.domainIsConst(value.ty);
+    if is_c {
+        let cty = g.types.carrier(value.ty);
+        if cty == squid_direct_types::u64_ || cty == squid_direct_types::i64_ {
+            i64Const(g, ((clo as u64) | ((chi as u64) << 32)) as! i64);
+        } else {
+            i32Const(g, clo);
+        }
+        return;
+    }
     if value.len != 0 || !isScalarTag(tagOf(g, value.ty)) { push(g, value); return; }
     let m .= g.units[f.unit - 1];
     squid_direct_relocations::operand(m.unit, id, g.s.code.len);
     let n = m.node(id);
     pushConstant(g, value.ty, n.a, n.b);
 }
+fn unwrapDomainWiden(m: const Module&, id: u32) -> u32 {
+    if id == 0 { return 0; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.numeric_convert && n.b == 0 {
+        return n.a;
+    }
+    return id;
+}
+fn exprIsNonNegSigned(g: const Generator&, f: const Fn&, m: const Module&, id: u32, val: Val) -> bool {
+    if g.types.domainNonNeg(val.ty) { return true; }
+    if id == 0 { return false; }
+    let inner = unwrapDomainWiden(m, id);
+    let inner_ty = m.typeOf(inner);
+    if squid_check_storage_types::isIntDomain(m.types, inner_ty) {
+        let ok, _, lo, _, sgn = squid_check_storage_types::intDomainBounds(m.types, inner_ty);
+        if ok && (!sgn || (lo as! i64) >= 0) { return true; }
+    }
+    let b = localRef(m, inner);
+    if b != 0 {
+        let bv, found = bindGet(g, f, b);
+        if found && g.types.domainNonNeg(bv.ty) { return true; }
+    }
+    return false;
+}
 fn u32OperandConstant(g: const Generator&, f: const Fn&, id: u32, value: Val, allow_folded: bool = false) -> ConstU32, bool {
+    let is_c, clo, _ = g.types.domainIsConst(value.ty);
+    if is_c {
+        let cty = g.types.carrier(value.ty);
+        if cty == squid_direct_types::u32_ || cty == squid_direct_types::i32_ || cty == squid_direct_types::u8_ {
+            return ConstU32 { value: clo, unit: 0, node: 0 }, true;
+        }
+    }
     if value.len == 0 {
         let m .= g.units[f.unit - 1];
         return ConstU32 { value: m.node(id).a, unit: m.unit, node: id }, true;
@@ -446,6 +487,13 @@ fn floorLog2U64(value: u64) -> u64 {
     return log;
 }
 fn u64OperandConstant(g: const Generator&, f: const Fn&, id: u32, value: Val, allow_folded: bool = false) -> ConstU64, bool {
+    let is_c, clo, chi = g.types.domainIsConst(value.ty);
+    if is_c {
+        let cty = g.types.carrier(value.ty);
+        if cty == squid_direct_types::u64_ || cty == squid_direct_types::i64_ {
+            return ConstU64 { value: (clo as u64) | ((chi as u64) << 32), unit: 0, node: 0 }, true;
+        }
+    }
     if value.len == 0 {
         let m .= g.units[f.unit - 1];
         let n = m.node(id);
@@ -903,7 +951,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     }
     // Machine operations take operands of one type; the checker should reject
     // a mix, so never emit one.
-    if has_right && right.ty != left.ty {
+    if has_right && g.types.carrier(right.ty) != g.types.carrier(left.ty) {
         g.failOpenCode(m, id, squid_check_diagnostic_code::Code.type_mismatch);
         g.put(opName(n.op));
         g.put(" applied to a ");
@@ -948,21 +996,80 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
             return pop(g, f, result, id);
         }
     }
-    if has_right && left.ty == squid_direct_types::u32_ &&
+    let lcar = g.types.carrier(left.ty);
+    let rcar = g.types.carrier(result);
+    // Zero-cost domain-to-carrier widening: elide redundant local copy and preserve singleton constants.
+    if !has_right && machine == squid_check_core::Op.numeric_convert && lcar == rcar && !stack_result && left.len == 1 {
+        let is_c, clo, chi = g.types.domainIsConst(left.ty);
+        if is_c {
+            if rcar == squid_direct_types::u32_ || rcar == squid_direct_types::i32_ {
+                recordConstU32(f, w(g, left, 0), clo);
+            } else if rcar == squid_direct_types::u64_ || rcar == squid_direct_types::i64_ {
+                recordConstU64(f, w(g, left, 0), (clo as u64) | ((chi as u64) << 32));
+            }
+        }
+        return Val { ty: result, start: left.start, len: left.len }, squid_direct_types::Error.none;
+    }
+    if has_right && lcar == squid_direct_types::u32_ &&
         emitU32StrengthReduction(g, f, machine, n.a, left, n.b, right) {
         let popped, perr = pop(g, f, result, id);
-        if perr == squid_direct_types::Error.none && result == squid_direct_types::u32_ {
+        if perr == squid_direct_types::Error.none && rcar == squid_direct_types::u32_ {
             recordFoldedU32(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
         }
         return popped, perr;
     }
-    if has_right && left.ty == squid_direct_types::u64_ &&
+    if has_right && lcar == squid_direct_types::u64_ &&
         emitU64StrengthReduction(g, f, machine, n.a, left, n.b, right) {
         let popped, perr = pop(g, f, result, id);
-        if perr == squid_direct_types::Error.none && result == squid_direct_types::u64_ {
+        if perr == squid_direct_types::Error.none && rcar == squid_direct_types::u64_ {
             recordFoldedU64(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
         }
         return popped, perr;
+    }
+    // Non-negative signed I32/I64 domains can use unsigned div/rem/shr and strength reduction.
+    if has_right && lcar == squid_direct_types::i32_ && exprIsNonNegSigned(g, f, m, n.a, left) {
+        if machine == squid_check_core::Op.div || machine == squid_check_core::Op.rem {
+            let rc, rk = u32OperandConstant(g, f, n.b, right, true);
+            if rk && (rc.value as! i32) > 0 && emitU32StrengthReduction(g, f, machine, n.a, left, n.b, right) {
+                if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
+                return pop(g, f, result, id);
+            }
+            if exprIsNonNegSigned(g, f, m, n.b, right) || (rk && (rc.value as! i32) > 0) {
+                pushScalarOperand(g, f, n.a, left);
+                pushScalarOperand(g, f, n.b, right);
+                op(g, if machine == squid_check_core::Op.div { OP_i32_div_u } else { OP_i32_rem_u });
+                if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
+                return pop(g, f, result, id);
+            }
+        } else if machine == squid_check_core::Op.shift_right {
+            pushScalarOperand(g, f, n.a, left);
+            pushScalarOperand(g, f, n.b, right);
+            op(g, OP_i32_shr_u);
+            if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
+            return pop(g, f, result, id);
+        }
+    }
+    if has_right && lcar == squid_direct_types::i64_ && exprIsNonNegSigned(g, f, m, n.a, left) {
+        if machine == squid_check_core::Op.div || machine == squid_check_core::Op.rem {
+            let rc, rk = u64OperandConstant(g, f, n.b, right, true);
+            if rk && (rc.value as! i64) > 0 && emitU64StrengthReduction(g, f, machine, n.a, left, n.b, right) {
+                if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
+                return pop(g, f, result, id);
+            }
+            if exprIsNonNegSigned(g, f, m, n.b, right) || (rk && (rc.value as! i64) > 0) {
+                pushScalarOperand(g, f, n.a, left);
+                pushScalarOperand(g, f, n.b, right);
+                op(g, if machine == squid_check_core::Op.div { OP_i64_div_u } else { OP_i64_rem_u });
+                if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
+                return pop(g, f, result, id);
+            }
+        } else if machine == squid_check_core::Op.shift_right {
+            pushScalarOperand(g, f, n.a, left);
+            pushScalarOperand(g, f, n.b, right);
+            op(g, OP_i64_shr_u);
+            if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
+            return pop(g, f, result, id);
+        }
     }
     pushScalarOperand(g, f, n.a, left);
     if has_right { pushScalarOperand(g, f, n.b, right); }
@@ -971,16 +1078,16 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
     let popped, perr = pop(g, f, result, id);
     if perr != squid_direct_types::Error.none { return popped, perr; }
-    if machine == squid_check_core::Op.numeric_convert && left.ty == squid_direct_types::u32_ && result == squid_direct_types::u64_ {
+    if machine == squid_check_core::Op.numeric_convert && lcar == squid_direct_types::u32_ && rcar == squid_direct_types::u64_ {
         let cf, known = u32OperandConstant(g, f, n.a, left, true);
         if known { recordConstU64(f, w(g, popped, 0), cf.value as u64, cf.unit, cf.node, cf.folded); }
         else if left.len == 1 {
             if isAnyConstU32(f, w(g, left, 0)) { recordConstU64(f, w(g, popped, 0), 0, 0xffffffff, 0); }
             recordExtU32U64(f, w(g, popped, 0), w(g, left, 0));
         }
-    } else if has_right && result == squid_direct_types::u64_ && left.ty == squid_direct_types::u64_ {
+    } else if has_right && rcar == squid_direct_types::u64_ && lcar == squid_direct_types::u64_ {
         recordFoldedU64(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
-    } else if has_right && result == squid_direct_types::u32_ && left.ty == squid_direct_types::u32_ {
+    } else if has_right && rcar == squid_direct_types::u32_ && lcar == squid_direct_types::u32_ {
         recordFoldedU32(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
         if machine == squid_check_core::Op.bit_and {
             let rc, rk = u32OperandConstant(g, f, n.b, right);
@@ -1541,7 +1648,7 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
 // a canonicalizing or NaN-payload-ignoring consumer).
 fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonicalize: bool = true, result: Ty = 0) -> Error {
     let m .= g.units[f.unit - 1];
-    let tag = g.types.node(operand).tag;
+    let tag = tagOf(g, operand);
     let float = tag == squid_direct_types::Tag.f32_;
     if !isScalarTag(tag) {
         g.failOpen(m, id);

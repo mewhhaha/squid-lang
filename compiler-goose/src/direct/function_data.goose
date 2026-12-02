@@ -1174,6 +1174,63 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
     let cases, error = g.types.variants(ty);
     if error != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if payload.ty == squid_direct_types::never { return neverVal(), squid_direct_types::Error.none; }
+    let is_sn, sn_null_tag, _, _, sn_sent, _, _, sn_err = g.types.scalarNiche(ty);
+    if sn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_sn {
+        let position, perr = variantPosition(g, f, cases, tag, id);
+        if perr != squid_direct_types::Error.none { return neverVal(), perr; }
+        let declared = g.types.variant_payloads[cases.payloads + position];
+        let declared_words, dwerr = layoutLen(g, f, declared, id);
+        if dwerr != squid_direct_types::Error.none { return neverVal(), dwerr; }
+        if declared_words != payload.len {
+            return neverVal(), g.fail(m, id, "constructor payload does not match its declared type");
+        }
+        if tag == sn_null_tag {
+            return valOf1(g, ty, constLocal(g, f, sn_sent)), squid_direct_types::Error.none;
+        }
+        return valOf1(g, ty, w(g, payload, 0)), squid_direct_types::Error.none;
+    }
+    let is_fn, fn_null_tag, _, _, fn_sent, fn_word_idx, fn_err = g.types.fieldNiche(ty);
+    if fn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_fn {
+        let position, perr = variantPosition(g, f, cases, tag, id);
+        if perr != squid_direct_types::Error.none { return neverVal(), perr; }
+        let declared = g.types.variant_payloads[cases.payloads + position];
+        let declared_words, dwerr = layoutLen(g, f, declared, id);
+        if dwerr != squid_direct_types::Error.none { return neverVal(), dwerr; }
+        if declared_words != payload.len {
+            return neverVal(), g.fail(m, id, "constructor payload does not match its declared type");
+        }
+        if tag == fn_null_tag {
+            let res, ferr = fresh(g, f, ty, id);
+            if ferr != squid_direct_types::Error.none { return neverVal(), ferr; }
+            let slots, serr = g.types.layout(ty);
+            if serr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+            for wi in 0..(res.len as i64) {
+                if (wi as u32) == fn_word_idx {
+                    i32Const(g, fn_sent);
+                } else {
+                    pushZero(g, slots[wi]);
+                }
+                lset(g, w(g, res, wi));
+            }
+            return res, squid_direct_types::Error.none;
+        }
+        return Val { ty, payload.start, payload.len }, squid_direct_types::Error.none;
+    }
+    let is_dn, _, _, _, _, _, dn_err = g.types.disjointNiche(ty);
+    if dn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_dn {
+        let position, perr = variantPosition(g, f, cases, tag, id);
+        if perr != squid_direct_types::Error.none { return neverVal(), perr; }
+        let declared = g.types.variant_payloads[cases.payloads + position];
+        let declared_words, dwerr = layoutLen(g, f, declared, id);
+        if dwerr != squid_direct_types::Error.none { return neverVal(), dwerr; }
+        if declared_words != payload.len {
+            return neverVal(), g.fail(m, id, "constructor payload does not match its declared type");
+        }
+        return valOf1(g, ty, w(g, payload, 0)), squid_direct_types::Error.none;
+    }
     let is_niche, null_tag, some_tag, _, nerr = g.types.nullableNiche(ty);
     if nerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if is_niche {
@@ -1323,6 +1380,23 @@ fn unwrapVariant(g: Generator&, f: const Fn&, value: Val, tag: u32, id: u32) -> 
     let position, error = variantPosition(g, f, cases, tag, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     let payload_ty = g.types.variant_payloads[cases.payloads + position];
+    let is_sn, sn_null_tag, _, _, _, _, _, sn_err = g.types.scalarNiche(value.ty);
+    if sn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_sn {
+        if tag == sn_null_tag { return Val { payload_ty, 0, 0 }, squid_direct_types::Error.none; }
+        return Val { payload_ty, value.start, value.len }, squid_direct_types::Error.none;
+    }
+    let is_fn, fn_null_tag, _, _, _, _, fn_err = g.types.fieldNiche(value.ty);
+    if fn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_fn {
+        if tag == fn_null_tag { return Val { payload_ty, 0, 0 }, squid_direct_types::Error.none; }
+        return Val { payload_ty, value.start, value.len }, squid_direct_types::Error.none;
+    }
+    let is_dn, _, _, _, _, _, dn_err = g.types.disjointNiche(value.ty);
+    if dn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_dn {
+        return Val { payload_ty, value.start, value.len }, squid_direct_types::Error.none;
+    }
     let is_niche, null_tag, _, _, nerr = g.types.nullableNiche(value.ty);
     if nerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if is_niche {
@@ -1555,7 +1629,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
                 g.types.match_(unit, head_list[0], value.ty, match_env);
                 let lowered, lerr = g.types.lower(unit, head_list[0], match_env);
                 if lerr != squid_direct_types::Error.none { continue; }
-                if lowered != value.ty {
+                if !g.types.sameImplType(lowered, value.ty) {
                     continue;
                 }
                 for member in unit.implementation_members[impl_.members.start..impl_.members.start + impl_.members.len] {

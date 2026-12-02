@@ -96,6 +96,39 @@ fn emitTagStore(g: Generator&, ty: Ty, offset: u32) -> Error {
 // Pushes the constructor tag of multi-constructor nominal `value` onto the Wasm stack,
 // handling boxed sums, 2-variant nullable-pointer niches, and unboxed sums uniformly.
 fn emitValueTag(g: Generator&, f: const Fn&, value: Val, id: u32) -> Error {
+    let is_sn, sn_null_tag, sn_some_tag, _, sn_sent, _, _, sn_err = g.types.scalarNiche(value.ty);
+    if sn_err != squid_direct_types::Error.none { return g.typeFailure(g.units[f.unit - 1], id); }
+    if is_sn {
+        i32Const(g, sn_null_tag);
+        i32Const(g, sn_some_tag);
+        lget(g, w(g, value, 0));
+        i32Const(g, sn_sent);
+        op(g, OP_i32_eq);
+        op(g, OP_select);
+        return squid_direct_types::Error.none;
+    }
+    let is_fn, fn_null_tag, fn_some_tag, _, fn_sent, fn_word_idx, fn_err = g.types.fieldNiche(value.ty);
+    if fn_err != squid_direct_types::Error.none { return g.typeFailure(g.units[f.unit - 1], id); }
+    if is_fn {
+        i32Const(g, fn_null_tag);
+        i32Const(g, fn_some_tag);
+        lget(g, w(g, value, fn_word_idx as i64));
+        i32Const(g, fn_sent);
+        op(g, OP_i32_eq);
+        op(g, OP_select);
+        return squid_direct_types::Error.none;
+    }
+    let is_dn, dn_low_tag, dn_high_tag, dn_split, _, dn_signed, dn_err = g.types.disjointNiche(value.ty);
+    if dn_err != squid_direct_types::Error.none { return g.typeFailure(g.units[f.unit - 1], id); }
+    if is_dn {
+        i32Const(g, dn_low_tag);
+        i32Const(g, dn_high_tag);
+        lget(g, w(g, value, 0));
+        i32Const(g, dn_split);
+        op(g, if dn_signed { OP_i32_lt_s } else { OP_i32_lt_u });
+        op(g, OP_select);
+        return squid_direct_types::Error.none;
+    }
     let is_niche, null_tag, some_tag, _, nerr = g.types.nullableNiche(value.ty);
     if nerr != squid_direct_types::Error.none { return g.typeFailure(g.units[f.unit - 1], id); }
     if is_niche {
@@ -269,6 +302,23 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
             lget(g, w(g, value, 0));
             op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset);
         },
+        domain => {
+            let mbytes = g.types.domainMemBytes(value.ty);
+            if mbytes == 0 { return; }
+            let cty = g.types.carrier(value.ty);
+            let wide = cty == squid_direct_types::u64_ || cty == squid_direct_types::i64_;
+            lget(g, address);
+            lget(g, w(g, value, 0));
+            if mbytes == 1 {
+                op(g, if wide { OP_i64_store8 } else { OP_i32_store8 }); uleb(g, 0); uleb(g, offset);
+            } else if mbytes == 2 {
+                op(g, if wide { OP_i64_store16 } else { OP_i32_store16 }); uleb(g, 1); uleb(g, offset);
+            } else if mbytes == 4 {
+                op(g, if wide { OP_i64_store32 } else { OP_i32_store }); uleb(g, 2); uleb(g, offset);
+            } else {
+                op(g, OP_i64_store); uleb(g, 2); uleb(g, offset);
+            }
+        },
         record => {
             for idx in 0..(n.b as i64) {
                 let fty = g.types.recordField(value.ty, idx).ty;
@@ -300,6 +350,29 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
             if cases.len == 1 {
                 let pty = g.types.variant_payloads[cases.payloads];
                 storeAt(g, f, address, offset, Val { pty, value.start, value.len });
+                return;
+            }
+            let is_sn, _, _, _, _, sn_bytes, _, sn_err = g.types.scalarNiche(value.ty);
+            if sn_err == squid_direct_types::Error.none && is_sn {
+                lget(g, address);
+                lget(g, w(g, value, 0));
+                if sn_bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
+                else if sn_bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
+                else { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
+                return;
+            }
+            let is_fn, _, _, fn_some_pty, _, _, fn_err = g.types.fieldNiche(value.ty);
+            if fn_err == squid_direct_types::Error.none && is_fn {
+                storeAt(g, f, address, offset, Val { fn_some_pty, value.start, value.len });
+                return;
+            }
+            let is_dn, _, _, _, dn_bytes, _, dn_err = g.types.disjointNiche(value.ty);
+            if dn_err == squid_direct_types::Error.none && is_dn {
+                lget(g, address);
+                lget(g, w(g, value, 0));
+                if dn_bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
+                else if dn_bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
+                else { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
                 return;
             }
             let _, payload_off, serr = g.types.sumTagInfo(value.ty);
@@ -498,6 +571,40 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
             lset(g, w(g, value, 0));
             return value, squid_direct_types::Error.none;
         },
+        domain => {
+            let value, error = fresh(g, f, ty, id);
+            if error != squid_direct_types::Error.none { return value, error; }
+            let mbytes = g.types.domainMemBytes(ty);
+            let cty = g.types.carrier(ty);
+            let wide = cty == squid_direct_types::u64_ || cty == squid_direct_types::i64_;
+            if mbytes == 0 {
+                let _, clo, chi = g.types.domainIsConst(ty);
+                if wide {
+                    i64Const(g, ((clo as u64) | ((chi as u64) << 32)) as! i64);
+                } else {
+                    i32Const(g, clo);
+                }
+                lset(g, w(g, value, 0));
+                return value, squid_direct_types::Error.none;
+            }
+            let msigned = g.types.domainMemSigned(ty);
+            lget(g, address);
+            if mbytes == 1 {
+                op(g, if wide { if msigned { OP_i64_load8_s } else { OP_i64_load8_u } } else { if msigned { OP_i32_load8_s } else { OP_i32_load8_u } });
+                emitMemArg(g, 0, offset, mem_idx);
+            } else if mbytes == 2 {
+                op(g, if wide { if msigned { OP_i64_load16_s } else { OP_i64_load16_u } } else { if msigned { OP_i32_load16_s } else { OP_i32_load16_u } });
+                emitMemArg(g, 1, offset, mem_idx);
+            } else if mbytes == 4 {
+                op(g, if wide { if msigned { OP_i64_load32_s } else { OP_i64_load32_u } } else { OP_i32_load });
+                emitMemArg(g, 2, offset, mem_idx);
+            } else {
+                op(g, OP_i64_load);
+                emitMemArg(g, 2, offset, mem_idx);
+            }
+            lset(g, w(g, value, 0));
+            return value, squid_direct_types::Error.none;
+        },
         record => {
             let s .= g.s;
             let mark = s.scratch.len;
@@ -541,6 +648,48 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
                 let loaded, lerr = loadAt(g, f, address, offset, pty, id, mem_idx);
                 if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
                 return Val { ty, loaded.start, loaded.len }, squid_direct_types::Error.none;
+            }
+            let is_sn, _, _, _, _, sn_bytes, sn_signed, sn_err = g.types.scalarNiche(ty);
+            if sn_err == squid_direct_types::Error.none && is_sn {
+                let value, error = fresh(g, f, ty, id);
+                if error != squid_direct_types::Error.none { return value, error; }
+                lget(g, address);
+                if sn_bytes == 1 {
+                    op(g, if sn_signed { OP_i32_load8_s } else { OP_i32_load8_u });
+                    emitMemArg(g, 0, offset, mem_idx);
+                } else if sn_bytes == 2 {
+                    op(g, if sn_signed { OP_i32_load16_s } else { OP_i32_load16_u });
+                    emitMemArg(g, 1, offset, mem_idx);
+                } else {
+                    op(g, OP_i32_load);
+                    emitMemArg(g, 2, offset, mem_idx);
+                }
+                lset(g, w(g, value, 0));
+                return value, squid_direct_types::Error.none;
+            }
+            let is_fn, _, _, fn_some_pty, _, _, fn_err = g.types.fieldNiche(ty);
+            if fn_err == squid_direct_types::Error.none && is_fn {
+                let loaded, lerr = loadAt(g, f, address, offset, fn_some_pty, id, mem_idx);
+                if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+                return Val { ty, loaded.start, loaded.len }, squid_direct_types::Error.none;
+            }
+            let is_dn, _, _, _, dn_bytes, dn_signed, dn_err = g.types.disjointNiche(ty);
+            if dn_err == squid_direct_types::Error.none && is_dn {
+                let value, error = fresh(g, f, ty, id);
+                if error != squid_direct_types::Error.none { return value, error; }
+                lget(g, address);
+                if dn_bytes == 1 {
+                    op(g, if dn_signed { OP_i32_load8_s } else { OP_i32_load8_u });
+                    emitMemArg(g, 0, offset, mem_idx);
+                } else if dn_bytes == 2 {
+                    op(g, if dn_signed { OP_i32_load16_s } else { OP_i32_load16_u });
+                    emitMemArg(g, 1, offset, mem_idx);
+                } else {
+                    op(g, OP_i32_load);
+                    emitMemArg(g, 2, offset, mem_idx);
+                }
+                lset(g, w(g, value, 0));
+                return value, squid_direct_types::Error.none;
             }
             let _, payload_off, serr = g.types.sumTagInfo(ty);
             if serr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
@@ -1758,6 +1907,7 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
     }
     if tagOf(g, arr_ty) != squid_direct_types::Tag.array { return squid_direct_emit::RodataEntry {}, false; }
     let elem_ty = g.types.node(arr_ty).a;
+    if g.types.isDomain(elem_ty) { return squid_direct_emit::RodataEntry {}, false; }
     let elem_tag = tagOf(g, elem_ty);
     var step: u32 = 0;
     match elem_tag {
@@ -2010,6 +2160,15 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
     return dst, squid_direct_types::Error.none;
 }
 
+fn coreSizedLengthConst(m: const Module&, ty: TId) -> u32, bool {
+    let len_ty = collectionProofLength(m, ty);
+    if len_ty == 0 { return 0, false; }
+    let ln = m.types.node(len_ty);
+    if ln.tag == squid_check_types::Tag.nominal && squid_check_storage_types::isLengthLiteral(ln.a, ln.b) {
+        return squid_check_storage_types::lengthLiteralValue(ln.b), true;
+    }
+    return 0, false;
+}
 fn matchArrayFillCall(g: const Generator&, m: const Module&, init_id: u32) -> u32, u32, bool {
     let init_n = m.node(init_id);
     if init_n.tag == squid_check_core::Tag.array_op && m.arrayOperation(init_id) == squid_backend_collection_ops::Op.fill {
@@ -2150,11 +2309,21 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         let cn_id, fv_id, is_fill = matchArrayFillCall(g, m, init_id);
         if !is_fill { return neverVal(), false, squid_direct_types::Error.none; }
         let cn = m.node(cn_id);
-        if cn.tag != squid_check_core::Tag.constant || cn.a < 1 || cn.a > 16384 {
+        var got_count = false;
+        if cn.tag == squid_check_core::Tag.constant && cn.a >= 1 && cn.a <= 16384 {
+            count_val = cn.a;
+            count_node = cn_id;
+            got_count = true;
+        } else {
+            let slen, has_slen = coreSizedLengthConst(m, m.binding(binding).ty);
+            if has_slen && slen >= 1 && slen <= 16384 {
+                count_val = slen;
+                got_count = true;
+            }
+        }
+        if !got_count {
             return neverVal(), false, squid_direct_types::Error.none;
         }
-        count_val = cn.a;
-        count_node = cn_id;
         fill_val_node = fv_id;
     }
     let arr_ty, ty_err = g.types.lower(m, m.binding(binding).ty, f.env);
@@ -2164,7 +2333,13 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     }
     if tagOf(g, arr_ty) != squid_direct_types::Tag.array { return neverVal(), false, squid_direct_types::Error.none; }
     let elem_ty, eerr = elementOf(g, f, arr_ty, id);
-    if eerr != squid_direct_types::Error.none || !isScalarTag(tagOf(g, elem_ty)) {
+    if eerr != squid_direct_types::Error.none {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    let elem_is_sn, _, _, _, _, elem_sn_bytes, elem_sn_signed, elem_sn_err = g.types.scalarNiche(elem_ty);
+    let elem_is_dn, _, _, _, elem_dn_bytes, elem_dn_signed, elem_dn_err = g.types.disjointNiche(elem_ty);
+    let ok_elem = isScalarTag(tagOf(g, elem_ty)) || (elem_sn_err == squid_direct_types::Error.none && elem_is_sn) || (elem_dn_err == squid_direct_types::Error.none && elem_is_dn);
+    if !ok_elem {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     let step, serr = stride(g, f, elem_ty, id);
@@ -2179,8 +2354,12 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     let slot_local = constLocal(g, f, 0);
     let len_local = constLocal(g, f, count_val);
     recordConstU32(f, len_local, count_val);
+    let unsigned_byte_dom = g.types.isDomain(elem_ty) && g.types.domainMemBytes(elem_ty) == 1 && !g.types.domainMemSigned(elem_ty);
+    let unsigned_byte_sn = elem_sn_err == squid_direct_types::Error.none && elem_is_sn && elem_sn_bytes == 1 && !elem_sn_signed;
+    let unsigned_byte_dn = elem_dn_err == squid_direct_types::Error.none && elem_is_dn && elem_dn_bytes == 1 && !elem_dn_signed;
     let pack_scalar = !needs_addr && step == 1 && count_val <= 16 &&
-        (tagOf(g, elem_ty) == squid_direct_types::Tag.u8_ || tagOf(g, elem_ty) == squid_direct_types::Tag.boolean);
+        (tagOf(g, elem_ty) == squid_direct_types::Tag.u8_ || tagOf(g, elem_ty) == squid_direct_types::Tag.boolean ||
+         unsigned_byte_dom || unsigned_byte_sn || unsigned_byte_dn);
     if pack_scalar {
         let pack_lo = local(g, f, VT_i64);
         let pack_hi = if count_val > 8 { local(g, f, VT_i64) } else { 0xffffffff };
@@ -2206,7 +2385,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         } else {
             let val, verr = expr(g, f, fill_val_node);
             if verr != squid_direct_types::Error.none { return val, false, verr; }
-            squid_direct_relocations::unpatchableOperand(m.unit, count_node);
+            if count_node != 0 { squid_direct_relocations::unpatchableOperand(m.unit, count_node); }
             let skip_fill = consumeSkipFillNode(f, init_id);
             let vf, vknown = constU32(f, w(g, val, 0));
             let is_zero_fill = vknown && (vf.value & 0xff) == 0;
@@ -2249,7 +2428,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     } else {
         let val, verr = expr(g, f, fill_val_node);
         if verr != squid_direct_types::Error.none { return val, false, verr; }
-        squid_direct_relocations::unpatchableOperand(m.unit, count_node);
+        if count_node != 0 { squid_direct_relocations::unpatchableOperand(m.unit, count_node); }
         let static_base, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
         let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
         let skip_fill = consumeSkipFillNode(f, init_id);
@@ -2372,6 +2551,16 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if da_idx >= 0 {
                 let klen = constLocal(g, f, f.direct_arrays[da_idx].length);
                 recordConstU32(f, klen, f.direct_arrays[da_idx].length);
+                return valOf1(g, squid_direct_types::u32_, klen), squid_direct_types::Error.none;
+            }
+            let slen, has_slen = coreSizedLengthConst(m, m.typeOf(children[0]));
+            if has_slen {
+                if localRef(m, children[0]) == 0 {
+                    let _, cerr = expr(g, f, children[0]);
+                    if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+                }
+                let klen = constLocal(g, f, slen);
+                recordConstU32(f, klen, slen);
                 return valOf1(g, squid_direct_types::u32_, klen), squid_direct_types::Error.none;
             }
             let rd, is_rd = tryResolveRodata(g, f, children[0]);
@@ -2942,7 +3131,12 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
     let elem_tag = tagOf(g, element);
     // 7B: Skip dead zero/constant memory.fill when an immediately following 0..count loop
     // unconditionally initializes every element before any read.
-    if is_fill && skip_fill && source.len == 1 && (step == 1 || step == 4 || step == 8) && isScalarTag(elem_tag) {
+    if is_fill && skip_fill && source.len == 1 && (step == 1 || step == 2 || step == 4 || step == 8) && isScalarTag(elem_tag) {
+        return handle, squid_direct_types::Error.none;
+    }
+    let cf_cnt, cknown_cnt = constU32(f, count, true);
+    if is_fill && cknown_cnt && cf_cnt.value == 0 {
+        useConstU32(cf_cnt);
         return handle, squid_direct_types::Error.none;
     }
     if is_fill && step == 1 && source.len == 1 {
@@ -2950,6 +3144,14 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
         lget(g, w(g, source, 0));
         lget(g, count);
         memoryFillOp(g);
+        return handle, squid_direct_types::Error.none;
+    }
+    if is_fill && cknown_cnt && cf_cnt.value <= 8 && step > 1 && source.len == 1 {
+        useConstU32(cf_cnt);
+        for i in 0..(cf_cnt.value as i64) {
+            let werr = writeElement(g, f, base, (i as u32) * step, source, id);
+            if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+        }
         return handle, squid_direct_types::Error.none;
     }
     if is_fill && step == 8 && source.len == 1 &&
@@ -2996,6 +3198,20 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
     }
     if is_fill && step == 4 && source.len == 1 && (elem_tag == squid_direct_types::Tag.u32_ || elem_tag == squid_direct_types::Tag.i32_ || elem_tag == squid_direct_types::Tag.boolean || elem_tag == squid_direct_types::Tag.f32_) {
         let bytes = emitScaledBytes(g, f, count, 4);
+        let sf, sknown = constU32(f, w(g, source, 0), true);
+        let dom_c, dom_lo, _ = g.types.domainIsConst(source.ty);
+        if (sknown || dom_c) && elem_tag != squid_direct_types::Tag.f32_ {
+            let sv = if dom_c { dom_lo } else { sf.value };
+            let b = sv & 0xff;
+            if b * 0x01010101 == sv {
+                if !dom_c { useConstU32(sf); }
+                lget(g, base);
+                i32Const(g, b);
+                lget(g, bytes);
+                memoryFillOp(g);
+                return handle, squid_direct_types::Error.none;
+            }
+        }
         let bits = local32(g, f);
         lget(g, w(g, source, 0));
         if elem_tag == squid_direct_types::Tag.f32_ { op(g, OP_i32_reinterpret_f32); }
@@ -3443,6 +3659,16 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if da_idx >= 0 {
                 let klen = constLocal(g, f, f.direct_arrays[da_idx].length);
                 recordConstU32(f, klen, f.direct_arrays[da_idx].length);
+                return valOf1(g, squid_direct_types::u32_, klen), squid_direct_types::Error.none;
+            }
+            let slen, has_slen = coreSizedLengthConst(m, m.typeOf(children[0]));
+            if has_slen {
+                if localRef(m, children[0]) == 0 {
+                    let _, cerr = expr(g, f, children[0]);
+                    if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+                }
+                let klen = constLocal(g, f, slen);
+                recordConstU32(f, klen, slen);
                 return valOf1(g, squid_direct_types::u32_, klen), squid_direct_types::Error.none;
             }
             let rd, is_rd = tryResolveRodata(g, f, children[0]);

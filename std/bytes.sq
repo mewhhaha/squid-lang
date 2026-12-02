@@ -62,7 +62,7 @@ func match_mask16 (needle: U8) -> (start: U32) -> (buf: Bytes): U32 =>
   return simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 start buf) (simd.u8_splat needle))
 
 // Return 32 for an empty mask.
-func first_mask_bit (mask: U32): U32 => @u32.trailing_zeros mask
+func first_mask_bit (mask: U32): 0..=32 => @u32.trailing_zeros mask
 
 // Search [start, end) with indices relative to the view. Invalid ranges miss.
 func index_of_byte_view (needle: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8]): Maybe U32 =>
@@ -261,8 +261,8 @@ func append_i64 (value: I64) -> (out: own Builder): Builder =>
     return append_u64 mag out
   return append_u64 (I64.to_u64 value) out
 
-// Formats finite `value` with `places` decimal digits (0..12) using round-half-away-from-zero.
-func append_f64_fixed (places: U32) -> (value: F64) -> (out: own Builder): Builder =>
+// Formats finite `value` with `places` decimal digits (0..=12) using round-half-away-from-zero.
+func append_f64_fixed (places: 0..=12) -> (value: F64) -> (out: own Builder): Builder =>
   if not (F64.eq value value):
     out := Array.push self 78
     out := Array.push self 97

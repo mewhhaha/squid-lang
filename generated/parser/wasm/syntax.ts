@@ -163,6 +163,7 @@ export type LiteralKind =
   | "data"
   | "|"
   | "+"
+  | "-"
   | "~"
   | "&"
   | "^"
@@ -173,6 +174,8 @@ export type LiteralKind =
   | ";"
   | "!"
   | "wherE"
+  | "..="
+  | ".."
   | "code"
   | "row"
   | "descriptor"
@@ -192,7 +195,6 @@ export type LiteralKind =
   | "spark"
   | "par_spark"
   | "<-"
-  | ".."
   | "par_reduce"
   | "true"
   | "false"
@@ -344,6 +346,9 @@ export type RuleName =
   | "constraint_predicate"
   | "type_application"
   | "type_atom"
+  | "type_literal"
+  | "type_literal_item"
+  | "type_int_literal"
   | "storage_type"
   | "code_type"
   | "code_row"
@@ -829,7 +834,8 @@ export interface TypeArrayCursor extends RuleCursorBase<"type_array"> {
 }
 
 export interface TypeSymbolArrayCursor extends RuleCursorBase<"type_symbol_array"> {
-  field(name: "first"): TokenCursor<"named", "INTEGER"> | TypeExpressionCursor | SourceIdentifierCursor;
+  field(name: "first"): SourceIdentifierCursor | TypeExpressionCursor;
+  field(name: "length_tail"): ReadonlyArray<readonly [TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "-"> | TokenCursor<"named", "SYMBOL">, TypeAtomCursor]> | null;
   field(name: "modifier"): TokenCursor<"literal", "+"> | TokenCursor<"literal", "~"> | null | null;
   field(name: "second"): TypeExpressionCursor | null;
   field(name: "shape"): TokenCursor<"literal", "?"> | null;
@@ -904,7 +910,6 @@ export interface ContractTraitOrPredicateCursor extends RuleCursorBase<"contract
   field(name: "arguments"): ReadonlyArray<TypeAtomCursor> | null;
   field(name: "effects"): EffectRowCursor | null | null;
   field(name: "kind"): QualifiedNameCursor;
-  field(name: "member"): TokenCursor<"named", "STRING"> | null | null;
   field(name: "signature"): TypeExpressionCursor | null;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
@@ -921,7 +926,6 @@ export interface ConstraintPredicateCursor extends RuleCursorBase<"constraint_pr
   field(name: "arguments"): ReadonlyArray<TypeAtomCursor>;
   field(name: "effects"): EffectRowCursor | null;
   field(name: "kind"): QualifiedNameCursor;
-  field(name: "member"): TokenCursor<"named", "STRING"> | null;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -934,6 +938,29 @@ export interface TypeApplicationCursor extends RuleCursorBase<"type_application"
 }
 
 export interface TypeAtomCursor extends RuleCursorBase<"type_atom"> {
+}
+
+export interface TypeLiteralCursor extends RuleCursorBase<"type_literal"> {
+  field(name: "first"): TypeLiteralItemCursor;
+  field(name: "rest"): ReadonlyArray<TypeLiteralItemCursor>;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: "rest"): ReadonlyArray<TypeLiteralItemCursor>;
+  fieldArray(name: string): readonly CursorFieldValue[];
+}
+
+export interface TypeLiteralItemCursor extends RuleCursorBase<"type_literal_item"> {
+  field(name: "hi"): TypeIntLiteralCursor | null;
+  field(name: "lo"): TypeIntLiteralCursor | null;
+  field(name: "range"): TokenCursor<"literal", ".."> | TokenCursor<"literal", "..="> | null;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: string): readonly CursorFieldValue[];
+}
+
+export interface TypeIntLiteralCursor extends RuleCursorBase<"type_int_literal"> {
+  field(name: "neg"): TokenCursor<"literal", "-"> | null | null;
+  field(name: "value"): TokenCursor<"named", "INTEGER"> | null;
+  field(name: string): CursorFieldValue | undefined;
+  fieldArray(name: string): readonly CursorFieldValue[];
 }
 
 export interface StorageTypeCursor extends RuleCursorBase<"storage_type"> {
@@ -1034,7 +1061,7 @@ export interface InfixExpressionCursor extends RuleCursorBase<"infix_expression"
 
 export interface InfixTailCursor extends RuleCursorBase<"infix_tail"> {
   field(name: "argument"): CaseExpressionCursor | DoBlockCursor | IfExpressionCursor | LambdaCursor | PrefixExpressionCursor | RegionBlockCursor;
-  field(name: "operator"): BacktickOperatorCursor | TokenCursor<"literal", "$"> | TokenCursor<"literal", "&"> | TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "^"> | TokenCursor<"literal", "and"> | TokenCursor<"literal", "or"> | TokenCursor<"literal", "|"> | TokenCursor<"literal", "~"> | TokenCursor<"named", "SYMBOL">;
+  field(name: "operator"): BacktickOperatorCursor | TokenCursor<"literal", "$"> | TokenCursor<"literal", "&"> | TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "-"> | TokenCursor<"literal", "^"> | TokenCursor<"literal", "and"> | TokenCursor<"literal", "or"> | TokenCursor<"literal", "|"> | TokenCursor<"literal", "~"> | TokenCursor<"named", "SYMBOL">;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -1046,7 +1073,7 @@ export interface BacktickOperatorCursor extends RuleCursorBase<"backtick_operato
 }
 
 export interface PrefixExpressionCursor extends RuleCursorBase<"prefix_expression"> {
-  field(name: "operator"): TokenCursor<"literal", "&"> | TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "^"> | TokenCursor<"literal", "~"> | TokenCursor<"named", "SYMBOL"> | null;
+  field(name: "operator"): TokenCursor<"literal", "&"> | TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "-"> | TokenCursor<"literal", "^"> | TokenCursor<"literal", "~"> | TokenCursor<"named", "SYMBOL"> | null;
   field(name: "value"): ApplicationCursor;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
@@ -1609,7 +1636,7 @@ export interface CollectionInfixCursor extends RuleCursorBase<"collection_infix"
 
 export interface CollectionInfixTailCursor extends RuleCursorBase<"collection_infix_tail"> {
   field(name: "argument"): CaseExpressionCursor | CollectionIfCursor | CollectionLambdaCursor | DoBlockCursor | PrefixExpressionCursor;
-  field(name: "operator"): BacktickOperatorCursor | TokenCursor<"literal", "$"> | TokenCursor<"literal", "&"> | TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "^"> | TokenCursor<"literal", "and"> | TokenCursor<"literal", "or"> | TokenCursor<"literal", "~"> | TokenCursor<"named", "SYMBOL">;
+  field(name: "operator"): BacktickOperatorCursor | TokenCursor<"literal", "$"> | TokenCursor<"literal", "&"> | TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "-"> | TokenCursor<"literal", "^"> | TokenCursor<"literal", "and"> | TokenCursor<"literal", "or"> | TokenCursor<"literal", "~"> | TokenCursor<"named", "SYMBOL">;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -1723,6 +1750,9 @@ export type AnyRuleCursor =
   | ConstraintPredicateCursor
   | TypeApplicationCursor
   | TypeAtomCursor
+  | TypeLiteralCursor
+  | TypeLiteralItemCursor
+  | TypeIntLiteralCursor
   | StorageTypeCursor
   | CodeTypeCursor
   | CodeRowCursor

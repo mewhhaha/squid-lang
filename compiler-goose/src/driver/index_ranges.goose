@@ -76,6 +76,8 @@ fn arithmetic(op: Op, left: Interval, right: Interval, max_value: u64) -> Interv
             if right.hi > 0 { return Interval {0, min(left.hi, right.hi - 1)}; }
         },
         bit_and => { return Interval {0, min(left.hi, right.hi)}; },
+        min => { return Interval {min(left.lo, right.lo), min(left.hi, right.hi)}; },
+        max => { return Interval {max(left.lo, right.lo), max(left.hi, right.hi)}; },
         shift_right => {
             if right.lo == right.hi {
                 let width_mask:u64 = if max_value == 0xffffffffffffffff {63} else {31};
@@ -157,6 +159,10 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
     if n.tag == squid_check_core::Tag.constant {
         let value = (n.b as u64) << 32 | (n.a as u64);
         return Interval {value, value};
+    }
+    if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.trailing_zeros {
+        let max_bits: u64 = if m.typeOf(n.a) == squid_check_types::u64_type { 64 } else { 32 };
+        return Interval {0, max_bits};
     }
     if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.numeric_convert {
         let src_ok, _, src_lo, src_hi, src_signed = squid_check_storage_types::intDomainBounds(m.types, m.typeOf(n.a));

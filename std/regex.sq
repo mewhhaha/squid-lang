@@ -14,35 +14,35 @@ import * as bytes from "./bytes"
 import * as simd from "./simd"
 
 // AST node tags
-const AST_EMPTY: U8 = 0u8
-const AST_BYTE: U8 = 1u8
-const AST_CLASS: U8 = 2u8
-const AST_ANY: U8 = 3u8
-const AST_ANCHOR_START: U8 = 4u8
-const AST_ANCHOR_END: U8 = 5u8
-const AST_CAT: U8 = 6u8
-const AST_ALT: U8 = 7u8
-const AST_STAR: U8 = 8u8
-const AST_PLUS: U8 = 9u8
-const AST_OPT: U8 = 10u8
-const AST_STAR_LAZY: U8 = 11u8
-const AST_PLUS_LAZY: U8 = 12u8
-const AST_OPT_LAZY: U8 = 13u8
+const AST_EMPTY: 0 = 0
+const AST_BYTE: 1 = 1
+const AST_CLASS: 2 = 2
+const AST_ANY: 3 = 3
+const AST_ANCHOR_START: 4 = 4
+const AST_ANCHOR_END: 5 = 5
+const AST_CAT: 6 = 6
+const AST_ALT: 7 = 7
+const AST_STAR: 8 = 8
+const AST_PLUS: 9 = 9
+const AST_OPT: 10 = 10
+const AST_STAR_LAZY: 11 = 11
+const AST_PLUS_LAZY: 12 = 12
+const AST_OPT_LAZY: 13 = 13
 
 // NFA state tags
-const NFA_SPLIT: U8 = 0u8
-const NFA_BYTE: U8 = 1u8
-const NFA_CLASS: U8 = 2u8
-const NFA_ANY: U8 = 3u8
-const NFA_MATCH: U8 = 4u8
-const NFA_ANCHOR_START: U8 = 5u8
-const NFA_ANCHOR_END: U8 = 6u8
-const NFA_EPS: U8 = 7u8
+const NFA_SPLIT: 0 = 0
+const NFA_BYTE: 1 = 1
+const NFA_CLASS: 2 = 2
+const NFA_ANY: 3 = 3
+const NFA_MATCH: 4 = 4
+const NFA_ANCHOR_START: 5 = 5
+const NFA_ANCHOR_END: 6 = 6
+const NFA_EPS: 7 = 7
 
 // Automatic SIMD prefilter modes (all aligned to candidate match start `i`)
-const PF_NONE: U8 = 0u8
-const PF_BYTE_OFF: U8 = 1u8       // 1..=4 required (byte, offset) pairs across branches
-const PF_TWO_QUADS: U8 = 2u8      // 2-branch alternation, each with a 2..=4 byte literal at fixed offset
+const PF_NONE: 0 = 0
+const PF_BYTE_OFF: 1 = 1       // 1..=4 required (byte, offset) pairs across branches
+const PF_TWO_QUADS: 2 = 2      // 2-branch alternation, each with a 2..=4 byte literal at fixed offset
 
 const NO_STATE: U32 = 0xffff_ffff
 const MAX_DFA_NFA_STATES: U32 = 64

@@ -1157,7 +1157,7 @@ recursive fn collectViewWordOffsets(g: Generator&, ty: Ty, base_off: u32, out: u
         return;
     }
     // Unboxed 1-constructor nominal (e.g. `Lines = $Lines { source: &[U8], index: U32 }`).
-    let is_niche, _, _, _, nerr = g.types.nullableNiche(ty);
+    let is_niche, nerr = g.types.anyNiche(ty);
     if nerr != squid_direct_types::Error.none || is_niche { return; }
     let cases, cerr = g.types.variants(ty);
     if cerr != squid_direct_types::Error.none || cases.len != 1 { return; }
@@ -1708,7 +1708,7 @@ fn localType(g: const Generator&, f: const Fn&, id: u32) -> ValType {
     return g.s.locals[f.locals_base + id];
 }
 fn localCount(g: const Generator&, f: const Fn&) -> u32 { return (g.s.locals.len - f.locals_base) as u32; }
-fn tagOf(g: const Generator&, ty: Ty) -> squid_direct_types::Tag { return g.types.node(ty).tag; }
+fn tagOf(g: const Generator&, ty: Ty) -> squid_direct_types::Tag { return g.types.carrierTag(ty); }
 fn unitVal() -> Val { return Val { ty: squid_direct_types::unit }; }
 fn neverVal() -> Val { return Val { ty: squid_direct_types::never }; }
 // A value of one word that is local `id`.
@@ -3179,11 +3179,12 @@ fn constant(g: Generator&, f: Fn&, id: u32, bits: u32, literal:bool=false, high:
     if !isScalarTag(tagOf(g, ty)) { return neverVal(), g.fail(m, id, "constant of a composite type"); }
     pushConstant(g, ty, bits, high);
     let value, err = pop(g, f, ty, id);
-    if err == squid_direct_types::Error.none && ty == squid_direct_types::u32_ {
+    let cty = g.types.carrier(ty);
+    if err == squid_direct_types::Error.none && (cty == squid_direct_types::u32_ || cty == squid_direct_types::i32_) {
         if literal { recordConstU32(f, w(g, value, 0), bits, m.unit, id); }
         // Staging records its dependencies while evaluating the value.
         else { recordConstU32(f, w(g, value, 0), bits); }
-    } else if err == squid_direct_types::Error.none && ty == squid_direct_types::u64_ {
+    } else if err == squid_direct_types::Error.none && (cty == squid_direct_types::u64_ || cty == squid_direct_types::i64_) {
         let v64 = (bits as u64) | ((high as u64) << 32);
         if literal { recordConstU64(f, w(g, value, 0), v64, m.unit, id); }
         else { recordConstU64(f, w(g, value, 0), v64); }
@@ -3230,7 +3231,16 @@ recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if ref.unit == 0 || ref.unit == m.unit {
         let bound, present, rerr = readBindingVal(g, f, ref.binding, id);
         if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
-        if present { return bound, squid_direct_types::Error.none; }
+        if present {
+            if !g.types.isDomain(bound.ty) {
+                let uty, uerr = g.types.lower(m, m.typeOf(id), f.env);
+                if uerr == squid_direct_types::Error.none && g.types.isDomain(uty) && g.types.carrier(uty) == bound.ty {
+                    return Val { ty: uty, start: bound.start, len: bound.len }, squid_direct_types::Error.none;
+                }
+                if uerr != squid_direct_types::Error.none { g.dropFailure(); }
+            }
+            return bound, squid_direct_types::Error.none;
+        }
         let closure, generalized = g.s.polymorphic.get(polyKey(f, ref.binding));
         if generalized {
             // The closure is built in a copy of the environment that this
@@ -3320,14 +3330,25 @@ recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unu
                 let boxed, berr = isBoxed(g, f, ty, id);
                 let width, werr = layoutLen(g, f, ty, id);
                 if berr == squid_direct_types::Error.none && !boxed && werr == squid_direct_types::Error.none && width == 1 {
+                    let is_sn, sn_null_tag, _, _, sn_sent, _, _, sn_err = g.types.scalarNiche(ty);
+                    let is_fn, fn_null_tag, _, _, fn_sent, _, fn_err = g.types.fieldNiche(ty);
+                    let is_dn, _, _, _, _, _, dn_err = g.types.disjointNiche(ty);
                     let is_niche, null_tag, _, _, nerr = g.types.nullableNiche(ty);
-                    if nerr == squid_direct_types::Error.none {
+                    if nerr == squid_direct_types::Error.none && sn_err == squid_direct_types::Error.none && fn_err == squid_direct_types::Error.none && dn_err == squid_direct_types::Error.none {
                         let ctor_tag = tm.constructor(rn.a).tag;
+                        if is_sn && ctor_tag == sn_null_tag {
+                            g.recordInlined(target.unit, target.binding);
+                            return valOf1(g, ty, constLocal(g, f, sn_sent)), squid_direct_types::Error.none;
+                        }
+                        if is_fn && ctor_tag == fn_null_tag {
+                            g.recordInlined(target.unit, target.binding);
+                            return valOf1(g, ty, constLocal(g, f, fn_sent)), squid_direct_types::Error.none;
+                        }
                         if is_niche && ctor_tag == null_tag {
                             g.recordInlined(target.unit, target.binding);
                             return valOf1(g, ty, constLocal(g, f, 0)), squid_direct_types::Error.none;
                         }
-                        if !is_niche {
+                        if !is_niche && !is_sn && !is_fn && !is_dn {
                             g.recordInlined(target.unit, target.binding);
                             let loc = constLocal(g, f, ctor_tag);
                             recordConstTag(f, loc, ctor_tag);

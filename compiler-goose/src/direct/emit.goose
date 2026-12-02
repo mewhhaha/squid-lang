@@ -736,7 +736,7 @@ fn resolve(g: const Generator&, m: const Module&, target: BindingRef) -> Binding
 
 // The associated-function family of a concrete receiver type.
 fn receiverIdentity(g: const Generator&, ty: Ty) -> NominalIdentity, bool {
-    let n = g.types.node(ty);
+    let n = g.types.node(g.types.carrier(ty));
     match n.tag {
         nominal => { return g.types.nominalIdentity(ty), true; },
         u32_ => { return NominalIdentity { 0, squid_check_types::u32_type }, true; },
@@ -915,7 +915,7 @@ recursive fn contentsHoldMemory(g: Generator&, ty: Ty) -> bool, Error {
     let n = g.types.node(ty);
     var result = false;
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, domain => {},
         function, provider, array, packed, seq, ref, view, link, cell => { result = true; },
         state_provider => {
             let held, error = contentsHoldMemory(g, g.types.words[n.a + 2]);
@@ -967,7 +967,7 @@ recursive fn holdsMemory(g: Generator&, ty: Ty) -> bool, Error {
     let n = g.types.node(ty);
     var result = false;
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, domain => {},
         function, provider, array, packed, seq, ref, view, link, cell => { result = true; },
         state_provider => {
             let held, error = holdsMemory(g, g.types.words[n.a + 2]);
@@ -1853,6 +1853,13 @@ recursive fn packTyGrow(types: const squid_direct_types::Types&, ty: Ty, out: u8
     out.push((squid_direct_types::tagCode(n.tag) + 1) as! u8);
     match n.tag {
         unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        domain => {
+            packU32Grow(out, types.words[n.a]);
+            packU32Grow(out, types.words[n.a + 1]);
+            packU32Grow(out, types.words[n.a + 2]);
+            packU32Grow(out, types.words[n.a + 3]);
+            packU32Grow(out, types.words[n.a + 4]);
+        },
         array, packed, seq, ref, view, link, provider, cell => {
             packTyGrow(types, n.a, out);
         },
@@ -1904,6 +1911,13 @@ recursive fn packTy(types: const squid_direct_types::Types&, ty: Ty, out: u8[>..
     out.push((squid_direct_types::tagCode(n.tag) + 1) as! u8);
     match n.tag {
         unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        domain => {
+            packU32(out, types.words[n.a]);
+            packU32(out, types.words[n.a + 1]);
+            packU32(out, types.words[n.a + 2]);
+            packU32(out, types.words[n.a + 3]);
+            packU32(out, types.words[n.a + 4]);
+        },
         array, packed, seq, ref, view, link, provider, cell => {
             packTy(types, n.a, out);
         },
@@ -1974,6 +1988,18 @@ recursive fn unpackTy(
         return id;
     }
     let code = (tag_b - 1) as u32;
+    if code == 25 {
+        if pos + 20 > pkt.len { ok = false; return 0; }
+        let w0 = binary::u32le(pkt, pos);
+        let w1 = binary::u32le(pkt, pos + 4);
+        let w2 = binary::u32le(pkt, pos + 8);
+        let w3 = binary::u32le(pkt, pos + 12);
+        let w4 = binary::u32le(pkt, pos + 16);
+        pos += 20;
+        let res, err = types.intern(squid_direct_types::Tag.domain, [w0, w1, w2, w3, w4]);
+        if err != squid_direct_types::Error.none { ok = false; return 0; }
+        return res;
+    }
     if code == 8 {
         let a = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         let b = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);

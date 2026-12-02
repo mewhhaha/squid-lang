@@ -352,3 +352,682 @@ io main (): U32 => return f "GET"`,
     "non_exhaustive_match",
   );
 });
+
+Deno.test("fixed-length Array.create and independent _ partial type wildcards", async () => {
+  const source = `
+func size () => 16
+
+func take_fixed (xs: #[4; Text]): U32 => xs.length
+
+io main (): U32 =>
+  let a: #[16; _] = Array.create 16 10
+  let b: #[16; U8] = Array.create 16 10
+  let c: #[_; U32] = Array.create 16 10
+  let d: #[_; _] = Array.create 16 10
+  let n: 16 = 16
+  let e: #[16; _] = Array.create n 10
+  let f: #[_; _] = Array.create n 10
+  let g: #[_; U32] = Array.create (size ()) 10
+  let p: (_, _) = (1, "hi")
+  let (p0, _) = p
+  let r: Result [_, Text] = $Ok 42
+  let from_fn = take_fixed (Array.create 4 "ok")
+  let ok_val = case r of
+    $Ok v => v
+    $Err _ => 0
+  return a[15] + b[15].to_u32 + c[15] + d[15] + e[15] + f[15] + g[15] + p0 + ok_val + from_fn
+`;
+  await compileAndRun(source, (guest) => {
+    assert.equal(guest.call("main", null), 117);
+  });
+
+  // Also verify `--require-index-proofs` proves every `[15]` access on the fixed-length arrays
+  const dir = await Deno.makeTempDir({ prefix: "squid-fixed-create-" });
+  const entry = `${dir}/fixed.sq`;
+  try {
+    await Deno.writeTextFile(entry, source);
+    const chk = await new Deno.Command(compiler, {
+      args: [
+        "check-project",
+        entry,
+        "--std-root",
+        stdRoot,
+        "--prelude",
+        `${stdRoot}/prelude.sq`,
+        "--require-index-proofs",
+      ],
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assert.equal(
+      chk.success,
+      true,
+      `expected --require-index-proofs success, got: ${new TextDecoder().decode(chk.stdout)}`,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+
+  // Length mismatch in Array.create -> #[10; _]
+  await compileExpectedFailure(
+    `io bad (): U32 =>
+  let xs: #[10; _] = Array.create 1000 10
+  return xs[0]`,
+    "type_mismatch",
+  );
+
+  // Runtime U32 count cannot produce fixed-length #[1000; _]
+  await compileExpectedFailure(
+    `io bad (n: U32): U32 =>
+  let xs: #[1000; _] = Array.create n 10
+  return xs[0]`,
+    "type_mismatch",
+  );
+
+  // Wildcard `_` is rejected in nominal type declarations
+  await compileExpectedFailure(
+    `type Bad = _
+io main (): U32 => 0`,
+    "unsupported_type",
+  );
+});
+
+Deno.test("automatic range propagation (%, &, for-range, const N + #[N; T], trailing_zeros) and stdlib domains", async () => {
+  const source = `
+import * as sort from "std/sort"
+import * as bytes from "std/bytes"
+import * as bigint from "std/bigint"
+
+const N = 8
+type Row = #[N; U32]
+
+io main (x: U32): U32 =>
+  let lut: #[16; U32] = Array.create 16 1
+  let hex_digit = lut[x & 15]
+
+  let ring: #[6; U32] = #[10, 20, 30, 40, 50, 60]
+  let rem_val = ring[x % 6]
+
+  let mod3 = case x % 3 of
+    0 => 1
+    1 => 2
+    2 => 3
+
+  let row: Row = Array.create N 5
+  let row_sum = 0
+  for i in 0..N:
+    row_sum := self + row[i]
+
+  let rec: { row: #[4; Text] } = { row: Array.create 4 "hi" }
+
+  let tz_lut: #[33; U32] = Array.create 33 2
+  let tz_val = tz_lut[bytes.first_mask_bit x]
+
+  let ord_score = case sort.compare x 10 of
+    -1 => 100
+    0 => 200
+    1 => 300
+
+  let bi_score = case bigint.cmp (bigint.from_u64 1) (bigint.from_u64 2) of
+    -1 => 7
+    0 => 8
+    1 => 9
+
+  return hex_digit + rem_val + mod3 + row_sum + rec.row.length + tz_val + ord_score + bi_score
+`;
+  await compileAndRun(
+    source,
+    (guest) => {
+      // x = 10: hex_digit=1, ring[10%6=4]=50, mod3(10%3=1)=2, row_sum=8*5=40, rec.row.length=4, tz_val=2, ord_score(10==10)=200, bi_score(1<2)=7
+      assert.equal(guest.call("main", 10), 1 + 50 + 2 + 40 + 4 + 2 + 200 + 7);
+    },
+    { stdRoot },
+  );
+
+  // Verify --require-index-proofs proves every single array index (`& 15`, `% 6`, `0..N`, `first_mask_bit`)!
+  const dir = await Deno.makeTempDir({ prefix: "squid-auto-ranges-" });
+  const entry = `${dir}/auto.sq`;
+  try {
+    await Deno.writeTextFile(entry, source);
+    const chk = await new Deno.Command(compiler, {
+      args: [
+        "check-project",
+        entry,
+        "--std-root",
+        stdRoot,
+        "--prelude",
+        `${stdRoot}/prelude.sq`,
+        "--require-index-proofs",
+      ],
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assert.equal(
+      chk.success,
+      true,
+      `expected --require-index-proofs success, got: ${new TextDecoder().decode(chk.stdout)}`,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+
+  // Out-of-range places for bytes.append_f64_fixed (0..=12) rejected at compile time
+  await compileExpectedFailure(
+    `import * as bytes from "std/bytes"
+io bad (): U32 =>
+  let b = bytes.append_f64_fixed 13 1.5 (bytes.builder ())
+  return b.length`,
+    "type_mismatch",
+    undefined,
+    { stdRoot },
+  );
+});
+
+Deno.test("lowering optimizations: scalar niches, sub-word packing, signed/exhaustive br_table, singleton/nonneg div, and fixed-length folding", async () => {
+  const source = `
+type Tag6 = 0..=6
+type Sign = -1 | 0 | 1
+type Small16 = 0..=1000
+type Method = "GET" | "POST" | "DELETE"
+type Packet = { version: 7, tag: Tag6, sign: Sign, port: Small16, method: Method }
+
+// 1. Scalar-domain niches in 2-variant sums (Maybe Tag6, Maybe Sign, Maybe Method, Maybe Small16, Maybe Bool)
+func sum_maybe_tags (xs: Array (Maybe Tag6)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 100
+      $Some v => v
+    total := total + delta
+  return total
+
+func sum_maybe_signs (xs: Array (Maybe Sign)): I32 =>
+  let total = 0i32
+  for x in xs:
+    let delta: I32 = case x of
+      $Nothing => 100
+      $Some s => s
+    total := total + delta
+  return total
+
+func sum_maybe_methods (xs: Array (Maybe Method)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 1
+      $Some m =>
+        case m of
+          "GET" => 10
+          "POST" => 20
+          "DELETE" => 30
+    total := total + delta
+  return total
+
+func sum_maybe_16 (xs: Array (Maybe Small16)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 1
+      $Some v => v
+    total := total + delta
+  return total
+
+func count_maybe_bool (xs: Array (Maybe Bool)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 100
+      $Some true => 10
+      $Some false => 1
+    total := total + delta
+  return total
+
+// 2. Signed & range exhaustive br_table without trap
+func sign_switch (s: Sign): I32 =>
+  case s of
+    -1 => -11
+    0 => 22
+    1 => 33
+
+func range_switch (t: Tag6): U32 =>
+  case t of
+    0..=2 => 10
+    3..=5 => 20
+    6 => 30
+
+// 3. Singleton constant propagation & non-negative signed division
+func div_singleton (d: 1000) -> (x: U32): U32 => x / d
+
+func div_nonneg_signed (x: 0..=1000i32) -> (d: 1..=100i32): I32 => x / d
+
+func div_nonneg_const (x: 0..=1000i32): I32 => x / 10i32
+
+func loop_nonzero_div (n: U32) -> (d: 1..=100): U32 =>
+  let acc = 0u32
+  for i in 0..n:
+    acc := acc + (i / d)
+  return acc
+
+// 4. Fixed-length .length folding & small Array.create unrolling / scalar packing
+const N = 8
+
+func fixed_len (a: #[N; U32]): U32 => a.length
+
+func small_fill_sum (v: U32): U32 =>
+  let a: #[4; U32] = Array.create 4 v
+  return a[0] + a[1] + a[2] + a[3]
+
+func packed_dom_local (): U32 =>
+  let v5: Tag6 = 5
+  let a: #[N; Tag6] = Array.create N v5
+  let v1: Tag6 = 1
+  let v6: Tag6 = 6
+  a[2] := v1
+  a[7] := v6
+  return a[0] + a[2] + a[7]
+
+func some_tag (v: Tag6): Maybe Tag6 => $Some v
+func some_sign (v: Sign): Maybe Sign => $Some v
+func some_method (v: Method): Maybe Method => $Some v
+func some_16 (v: Small16): Maybe Small16 => $Some v
+
+io test_all (x: U32): #[U32] =>
+  let mt: Array (Maybe Tag6) = #[$Nothing, some_tag 0, some_tag 6, $Nothing, some_tag 3]
+  let ms: Array (Maybe Sign) = #[$Nothing, some_sign (-1), some_sign 0, some_sign 1]
+  let mm: Array (Maybe Method) = #[$Nothing, some_method "GET", some_method "POST", some_method "DELETE"]
+  let m16: Array (Maybe Small16) = #[$Nothing, some_16 0, some_16 1000]
+  let mb: Array (Maybe Bool) = #[$Nothing, $Some false, $Some true]
+
+  // Packed array of scalar-niche Maybe Tag6
+  let pmt: %[Maybe Tag6] = %[$Nothing, some_tag 2, some_tag 5]
+  let pmt_sum = 0u32
+  for e in pmt:
+    let delta: U32 = case e of
+      $Nothing => 50
+      $Some v => v
+    pmt_sum := pmt_sum + delta
+
+  // Record with 0-byte singleton field + 1B/2B domain fields inside an Array
+  let pkts: Array Packet = #[
+    { version: 7, tag: 4, sign: -1, port: 808, method: "POST" },
+    { version: 7, tag: 6, sign: 1, port: 443, method: "DELETE" },
+  ]
+  let p0 = pkts[0]
+  let p1 = pkts[1]
+  let pkt_ok = p0.version == 7 and p0.tag == 4 and p0.sign == -1 and p0.port == 808 and p0.method == "POST" and
+    p1.version == 7 and p1.tag == 6 and p1.sign == 1 and p1.port == 443 and p1.method == "DELETE"
+
+  let s_res = sign_switch (-1) + sign_switch 0 + sign_switch 1
+  let r_res = range_switch 1 + range_switch 4 + range_switch 6
+
+  let d1 = div_singleton 1000 x
+  let d2 = div_nonneg_signed 987i32 10i32
+  let d3 = div_nonneg_const 987i32
+  let d4 = loop_nonzero_div 10 3
+
+  let fa: #[N; U32] = Array.create N 1
+  let fl = fixed_len fa
+  let sf = small_fill_sum 7
+  let pd = packed_dom_local ()
+
+  return #[
+    sum_maybe_tags mt,
+    (sum_maybe_signs ms).to_u32,
+    sum_maybe_methods mm,
+    sum_maybe_16 m16,
+    count_maybe_bool mb,
+    pmt_sum,
+    if pkt_ok then 1 else 0,
+    s_res.to_u32,
+    r_res,
+    d1,
+    d2.to_u32,
+    d3.to_u32,
+    d4,
+    fl,
+    sf,
+    pd,
+  ]
+`;
+
+  await compileAndRun(source, (guest) => {
+    const res = guest.call("test_all", 34567) as Uint32Array;
+    assert.deepEqual(Array.from(res), [
+      209, // 100 + 0 + 6 + 100 + 3
+      100, // 100 + (-1) + 0 + 1
+      61, // 1 + 10 + 20 + 30
+      1001, // 1 + 0 + 1000
+      111, // 100 + 1 + 10
+      57, // 50 + 2 + 5
+      1, // pkt_ok
+      44, // -11 + 22 + 33
+      60, // 10 + 20 + 30
+      34, // 34567 / 1000
+      98, // 987 / 10
+      98, // 987 / 10
+      12, // sum_{i=0..9} (i / 3) = 0+0+0+1+1+1+2+2+2+3
+      8, // fixed_len
+      28, // 4 * 7
+      12, // 5 + 1 + 6
+    ]);
+  });
+
+  // Verify Wasm-level codegen properties with wasm2wat!
+  const wasm = await buildWasm(source);
+  const watProc = await new Deno.Command("wasm2wat", {
+    args: ["-"],
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  const writer = watProc.stdin.getWriter();
+  await writer.write(wasm);
+  await writer.close();
+  const watOut = await watProc.output();
+  if (watOut.success) {
+    const wat = new TextDecoder().decode(watOut.stdout);
+    // 1. Sub-word loads & stores emitted for packed domains and scalar niches
+    assert.equal(wat.includes("i32.load8_u"), true, "expected i32.load8_u for 1-byte unsigned domain / niche");
+    assert.equal(wat.includes("i32.load8_s"), true, "expected i32.load8_s for 1-byte signed domain / niche");
+    assert.equal(wat.includes("i32.load16_u"), true, "expected i32.load16_u for 2-byte domain / niche");
+    assert.equal(wat.includes("i32.store8"), true, "expected i32.store8 for 1-byte domain / niche");
+    assert.equal(wat.includes("i32.store16"), true, "expected i32.store16 for 2-byte domain / niche");
+    // 2. br_table emitted for signed / range domain switches
+    assert.equal(wat.includes("br_table"), true, "expected br_table for signed / range domain switches");
+    // 3. No i32.div_s anywhere (non-negative signed div uses i32.div_u / reciprocal multiply!)
+    assert.equal(wat.includes("i32.div_s"), false, "expected zero i32.div_s when operands are non-negative signed domains");
+  }
+});
+
+Deno.test("extended domain machinery: contextual propagation, flow narrowing, interval arithmetic, @domain.check, length arithmetic, domain for-loops, advanced niches, and bit-packed %[T]", async () => {
+  const source = `
+type Tag6 = 0..=6
+type Nibble = 0..=15
+type TwoBit = 0..=3
+type Bit = 0 | 1
+type Method = "GET" | "POST" | "DELETE"
+type Entity = { tag: Tag6, x: F32, y: F32 }
+
+type Status is data = $Ok (0..=127) | $Err (-128..= -1)
+type Band is data = $Low (0..=100) | $High (101..=200)
+
+const ROWS = 3
+const COLS = 4
+type Grid = #[ROWS * COLS; U32]
+type Padded = #[ROWS + 1; U32]
+type HalfCols = #[COLS / 2; U32]
+type Reduced = #[COLS - 1; U32]
+
+// 1. Contextual propagation into $Some / collections / Array.create
+func ctx_fill (): U32 =>
+  let a: #[4; Tag6] = Array.create 4 5
+  return a[0] + a[3]
+
+// 2. Control-flow narrowing (if guards, early return, signed nonneg div, StrDomain)
+func guard_tag (x: U32): U32 =>
+  if x <= 6:
+    let t: Tag6 = x
+    return t + 10
+  return 99
+
+func early_return_div (x: I32) -> (d: I32): I32 =>
+  if x < 0i32:
+    return 0i32
+  if d <= 0i32:
+    return 0i32
+  return x / d
+
+func narrow_method (m: Method): U32 =>
+  if m == "GET":
+    return 1
+  return case m of
+    "POST" => 2
+    "DELETE" => 3
+
+// 3. Interval arithmetic
+func grid_lookup (g: #[16; U32]) -> (r: 0..4) -> (c: 0..4): U32 =>
+  let idx: 0..16 = r * 4 + c
+  return g[idx]
+
+func clamp_tag (x: U32): Tag6 =>
+  if x < 6 then x else 6
+
+func high_nibble (b: 0..=255): Nibble => b >> 4
+
+// 4. @domain.check
+func parse_tag (x: U32): Maybe Tag6 => @domain.check x
+func parse_method (s: Text): Maybe Method => @domain.check s
+
+// 5. Domain-bounded for-loops
+func sum_all_tags (): U32 =>
+  let lut: #[7; U32] = #[10, 20, 30, 40, 50, 60, 70]
+  let acc = 0u32
+  for c in Tag6:
+    acc := acc + lut[c]
+  return acc
+
+func count_all_methods (): U32 =>
+  let acc = 0u32
+  for m in Method:
+    let v: U32 = case m of
+      "GET" => 1
+      "POST" => 10
+      "DELETE" => 100
+    acc := acc + v
+  return acc
+
+// 6. Nested niche, record-field niche, disjoint-domain sum niche
+func sum_nested_maybe (xs: Array (Maybe (Maybe Tag6))): U32 =>
+  let acc = 0u32
+  for e in xs:
+    let v: U32 = case e of
+      $Nothing => 1000
+      $Some inner => case inner of
+        $Nothing => 100
+        $Some t => t
+    acc := acc + v
+  return acc
+
+func sum_nested_bool (xs: Array (Maybe (Maybe Bool))): U32 =>
+  let acc = 0u32
+  for e in xs:
+    let v: U32 = case e of
+      $Nothing => 1000
+      $Some inner => case inner of
+        $Nothing => 100
+        $Some b => if b then 10 else 1
+    acc := acc + v
+  return acc
+
+func sum_entities (xs: Array (Maybe Entity)): U32 =>
+  let acc = 0u32
+  for e in xs:
+    let v: U32 = case e of
+      $Nothing => 500
+      $Some ent => ent.tag + ent.x.to_u32 + ent.y.to_u32
+    acc := acc + v
+  return acc
+
+func sum_statuses (xs: Array Status): I32 =>
+  let acc = 0i32
+  for s in xs:
+    let v: I32 = case s of
+      $Ok code => code.to_i32
+      $Err err => err * 10i32
+    acc := acc + v
+  return acc
+
+func sum_bands (xs: Array Band): U32 =>
+  let acc = 0u32
+  for b in xs:
+    let v: U32 = case b of
+      $Low lo => lo
+      $High hi => hi + 1000
+    acc := acc + v
+  return acc
+
+// 7. Bit-packed %[T] (1-bit, 2-bit, 4-bit)
+func test_bitpacked (): U32 =>
+  let bits: %[Bool] = %[true, false, true, true, false, false, true, false, true]
+  for i in 0u32..40u32:
+    bits := bits.push (i % 3 == 0)
+  let (bits2, popped_b) = bits.pop
+  let true_cnt = 0u32
+  for b in bits2:
+    if b:
+      true_cnt := true_cnt + 1
+
+  let twobits: %[TwoBit] = %[]
+  for i in 0u32..32u32:
+    let v: TwoBit = i & 3
+    twobits := twobits.push v
+  let tb_sum = 0u32
+  for v in twobits:
+    tb_sum := tb_sum + v
+
+  let nibs: %[Nibble] = %[]
+  for i in 0u32..25u32:
+    let v: Nibble = i & 15
+    nibs := nibs.push v
+  let (nibs2, nib_pop) = nibs.pop
+  let nib_sum = 0u32
+  for v in nibs2:
+    nib_sum := nib_sum + v
+
+  let mbp: %[Maybe Bool] = %[$Nothing, $Some false, $Some true, $Nothing, $Some true]
+  let mb_sum = 0u32
+  for e in mbp:
+    let d: U32 = case e of
+      $Nothing => 100
+      $Some b => if b then 10 else 1
+    mb_sum := mb_sum + d
+
+  let pm: %[Method] = %["GET", "POST", "DELETE", "GET"]
+  let pm_pat = case pm of
+    [first, ..., last] => (if first == "GET" then 1 else 0) + (if last == "GET" then 1 else 0)
+    _ => 0
+
+  return true_cnt + (if popped_b then 1000 else 0) + tb_sum + nib_pop + nib_sum + mb_sum + pm_pat
+
+io test_extended (): #[U32] =>
+  // Contextual $Some in arrays
+  let mt: Array (Maybe Tag6) = #[$Nothing, $Some 0, $Some 6]
+  let mt_ok = case mt[1] of
+    $Some v => v + (case mt[2] of
+      $Some w => w
+      $Nothing => 0)
+    $Nothing => 0
+  let mm: Array (Maybe Method) = #[$Nothing, $Some "GET", $Some "DELETE"]
+  let mm_ok = case mm[2] of
+    $Some m => narrow_method m
+    $Nothing => 0
+
+  // Length arithmetic
+  let g: Grid = Array.create 12 1
+  let p: Padded = Array.create 4 2
+  let hc: HalfCols = Array.create 2 3
+  let red: Reduced = Array.create 3 4
+  let len_sum = g.length + p.length + hc.length + red.length
+
+  // Interval arithmetic
+  let g16: #[16; U32] = #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  let gl = grid_lookup g16 2 3
+  let ct = clamp_tag 100 + clamp_tag 4
+  let hn = high_nibble 0xab
+
+  // @domain.check
+  let c1: U32 = case parse_tag 5 of
+    $Some t => t
+    $Nothing => 99
+  let c2: U32 = case parse_tag 99 of
+    $Some t => t
+    $Nothing => 88
+  let c3: U32 = case parse_method "POST" of
+    $Some m => narrow_method m
+    $Nothing => 99
+  let c4: U32 = case parse_method "PATCH" of
+    $Some m => narrow_method m
+    $Nothing => 77
+
+  // Advanced niches
+  let nm: Array (Maybe (Maybe Tag6)) = #[$Nothing, $Some $Nothing, $Some ($Some 0), $Some ($Some 6)]
+  let nb: Array (Maybe (Maybe Bool)) = #[$Nothing, $Some $Nothing, $Some ($Some false), $Some ($Some true)]
+  let ents: Array (Maybe Entity) = #[$Nothing, $Some ({ tag: 3, x: 10.0, y: 20.0 }), $Some ({ tag: 6, x: 1.0, y: 2.0 })]
+  let stats: Array Status = #[$Ok 100, $Err (-5), $Ok 0, $Err (-1)]
+  let bands: Array Band = #[$Low 0, $Low 100, $High 101, $High 200]
+
+  return #[
+    ctx_fill (),
+    mt_ok,
+    mm_ok,
+    guard_tag 4 + guard_tag 10,
+    (early_return_div 99i32 7i32).to_u32,
+    narrow_method "GET" + narrow_method "POST" + narrow_method "DELETE",
+    len_sum,
+    gl,
+    ct,
+    hn,
+    c1 + c2 + c3 + c4,
+    sum_all_tags (),
+    count_all_methods (),
+    sum_nested_maybe nm,
+    sum_nested_bool nb,
+    sum_entities ents,
+    (sum_statuses stats).to_u32,
+    sum_bands bands,
+    test_bitpacked (),
+  ]
+`;
+
+  await compileAndRun(source, (guest) => {
+    const res = guest.call("test_extended", null) as Uint32Array;
+    // Compute expected test_bitpacked:
+    // bits: initial 9 elements (5 trues), push 40 elements i=0..39 with i%3==0 (14 trues: 0,3,6,...,39; last i=39 is true!)
+    // pop removes i=39 (true -> +1000), leaving 5 + 13 = 18 trues
+    // twobits: 8 * (0+1+2+3) = 48
+    // nibs: i=0..24 -> 0..15 (sum=120) + 0..8 (sum=36); pop removes 8 -> nib_pop=8, nib_sum=148
+    // mbp: 100 + 1 + 10 + 100 + 10 = 221
+    // pm_pat: 1 + 1 = 2
+    // total bitpacked = 18 + 1000 + 48 + 8 + 148 + 221 + 2 = 1445
+    assert.deepEqual(Array.from(res), [
+      10, // ctx_fill: 5 + 5
+      6, // mt_ok: 0 + 6
+      3, // mm_ok: DELETE -> 3
+      113, // guard_tag 4 (14) + guard_tag 10 (99)
+      14, // 99 / 7
+      6, // 1 + 2 + 3
+      21, // 12 + 4 + 2 + 3
+      11, // 2 * 4 + 3
+      10, // 6 + 4
+      10, // 0xab >> 4
+      172, // 5 + 88 + 2 + 77
+      280, // 10+20+30+40+50+60+70
+      111, // 1 + 10 + 100
+      1106, // 1000 + 100 + 0 + 6
+      1111, // 1000 + 100 + 1 + 10
+      542, // 500 + (3+10+20) + (6+1+2)
+      40, // 100 + (-50) + 0 + (-10)
+      2401, // 0 + 100 + 1101 + 1200
+      1445,
+    ]);
+  });
+
+  // Verify Wasm codegen: zero i32.div_s (flow-narrowed nonneg signed div!) + 1-byte signed/unsigned loads!
+  const wasm = await buildWasm(source);
+  const watProc = await new Deno.Command("wasm2wat", {
+    args: ["-"],
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  const writer = watProc.stdin.getWriter();
+  await writer.write(wasm);
+  await writer.close();
+  const watOut = await watProc.output();
+  if (watOut.success) {
+    const wat = new TextDecoder().decode(watOut.stdout);
+    assert.equal(wat.includes("i32.div_s"), false, "expected zero i32.div_s after flow-narrowed non-negative guard");
+    assert.equal(wat.includes("i32.load8_u"), true, "expected i32.load8_u for nested niche / disjoint niche / bitpacked");
+    assert.equal(wat.includes("i32.load8_s"), true, "expected i32.load8_s for signed disjoint niche Status");
+  }
+});

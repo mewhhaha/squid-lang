@@ -12,6 +12,15 @@ import .function;
 let PACKED_FLAT: u32 = 0;
 let PACKED_SOA: u32 = 1;
 let PACKED_SPLIT_SUM: u32 = 2;
+let PACKED_BITPACKED: u32 = 3;
+
+// PACKED_BITPACKED header layout (16-byte aligned):
+//   +0:  sub_slot: u32 (byte-stream owner slot whose entry_length = byte_count, step = 1)
+//   +4:  sub_gen: u32
+//   +8:  cached_base: u32 (byte buffer base pointer)
+//   +12: cached_byte_cap: u32 (allocated byte capacity in sub-slot)
+let PACKED_BP_HDR_BASE: u32 = 8;
+let PACKED_BP_HDR_CAP: u32 = 12;
 
 // PACKED_SOA header layout (16-byte aligned):
 //   +0:            cached `elem_cap: u32` guaranteed across all S columns
@@ -47,6 +56,7 @@ fn packedSplitCapOff(plan: const PackedPlan&, s: i64) -> u32 {
 }
 
 fn packedHeaderBytes(plan: const PackedPlan&) -> u32 {
+    if plan.mode == PACKED_BITPACKED { return 16; }
     if plan.mode == PACKED_SOA {
         return (PACKED_SOA_HDR_SUBS + (plan.stream_count as u32) * 12 + 15) & 0xfffffff0;
     }
@@ -56,6 +66,7 @@ fn packedHeaderBytes(plan: const PackedPlan&) -> u32 {
 struct PackedPlan {
     mode: u32 = 0,
     elem_ty: Ty = 0,
+    bit_width: u32 = 0,
     soa_is_nominal: bool = false,
     soa_nominal_tag: u32 = 0,
     soa_inner_ty: Ty = 0,
@@ -129,13 +140,197 @@ fn computeSoaPlan(g: Generator&, f: const Fn&, elem_ty: Ty, inner_ty: Ty, is_nom
     return plan, true, squid_direct_types::Error.none;
 }
 
+fn bitpackedWidth(g: Generator&, elem_ty: Ty) -> u32 {
+    if elem_ty == squid_direct_types::boolean { return 1; }
+    if g.types.isDomain(elem_ty) && !g.types.domainMemSigned(elem_ty) && g.types.domainMemBytes(elem_ty) == 1 {
+        let ok, _, hi32, is_s = g.types.domainBounds32(elem_ty);
+        if ok && !is_s {
+            if hi32 <= 1 { return 1; }
+            if hi32 <= 3 { return 2; }
+            if hi32 <= 15 { return 4; }
+        }
+    }
+    let is_sn, _, _, some_pty, sn_sent, sn_bytes, sn_signed, sn_err = g.types.scalarNiche(elem_ty);
+    if sn_err == squid_direct_types::Error.none && is_sn && !sn_signed && sn_bytes == 1 && sn_sent <= 15 {
+        var max_v: u32 = sn_sent;
+        var cur = some_pty;
+        var ok_all = true;
+        while g.types.node(cur).tag == squid_direct_types::Tag.nominal && g.types.outlined_computed[cur] == 3 {
+            let cs = g.types.niche_sentinel[cur];
+            if cs > max_v { max_v = cs; }
+            let cases = g.types.variant_cache[cur].value;
+            let some_i = 1 - (g.types.niche_null_idx[cur] as i64);
+            cur = g.types.variant_payloads[cases.payloads + some_i];
+        }
+        if cur == squid_direct_types::boolean {
+            if 1 > max_v { max_v = 1; }
+        } else {
+            let ok, _, hi32, is_s = g.types.domainBounds32(cur);
+            if ok && !is_s { if hi32 > max_v { max_v = hi32; } }
+            else { ok_all = false; }
+        }
+        if ok_all {
+            if max_v <= 1 { return 1; }
+            if max_v <= 3 { return 2; }
+            if max_v <= 15 { return 4; }
+        }
+    }
+    let is_dn, _, _, _, dn_bytes, dn_signed, dn_err = g.types.disjointNiche(elem_ty);
+    if dn_err == squid_direct_types::Error.none && is_dn && !dn_signed && dn_bytes == 1 {
+        let cases, cerr = g.types.variants(elem_ty);
+        if cerr == squid_direct_types::Error.none && cases.len == 2 {
+            let ok0, _, hi0, s0 = g.types.domainBounds32(g.types.variant_payloads[cases.payloads]);
+            let ok1, _, hi1, s1 = g.types.domainBounds32(g.types.variant_payloads[cases.payloads + 1]);
+            if ok0 && ok1 && !s0 && !s1 {
+                let max_v = if hi0 > hi1 { hi0 } else { hi1 };
+                if max_v <= 1 { return 1; }
+                if max_v <= 3 { return 2; }
+                if max_v <= 15 { return 4; }
+            }
+        }
+    }
+    return 0;
+}
+
+fn makeBitpackedPlan(elem_ty: Ty, bw: u32) -> PackedPlan {
+    var plan = PackedPlan { mode: PACKED_BITPACKED, elem_ty: elem_ty, bit_width: bw, stream_count: 1, .. };
+    plan.stream_ty[0] = squid_direct_types::u8_;
+    plan.stream_stride[0] = 1;
+    return plan;
+}
+
+fn emitBitpackedBytes(g: Generator&, f: const Fn&, count_local: u32, bw: u32) -> u32 {
+    let ppb: u32 = 8 / bw;
+    let shift: u32 = if bw == 1 { 3 } else if bw == 2 { 2 } else { 1 };
+    let res = local32(g, f);
+    lget(g, count_local);
+    i32Const(g, ppb - 1);
+    op(g, OP_i32_add);
+    i32Const(g, shift);
+    op(g, OP_i32_shr_u);
+    lset(g, res);
+    return res;
+}
+
+fn emitBitpackedLoadAt(g: Generator&, f: const Fn&, base: u32, idx_local: u32, elem_ty: Ty, bw: u32) -> Val {
+    let ppb: u32 = 8 / bw;
+    let shift: u32 = if bw == 1 { 3 } else if bw == 2 { 2 } else { 1 };
+    let mask: u32 = (1 << bw) - 1;
+    let out = local32(g, f);
+    lget(g, base);
+    lget(g, idx_local);
+    i32Const(g, shift);
+    op(g, OP_i32_shr_u);
+    op(g, OP_i32_add);
+    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    lget(g, idx_local);
+    i32Const(g, ppb - 1);
+    op(g, OP_i32_and);
+    if bw == 2 { i32Const(g, 1); op(g, OP_i32_shl); }
+    else if bw == 4 { i32Const(g, 2); op(g, OP_i32_shl); }
+    op(g, OP_i32_shr_u);
+    i32Const(g, mask);
+    op(g, OP_i32_and);
+    lset(g, out);
+    return valOf1(g, elem_ty, out);
+}
+
+fn emitBitpackedStoreAt(g: Generator&, f: Fn&, base: u32, idx_local: u32, val_loc: u32, bw: u32) {
+    let ppb: u32 = 8 / bw;
+    let shift: u32 = if bw == 1 { 3 } else if bw == 2 { 2 } else { 1 };
+    let mask: u32 = (1 << bw) - 1;
+    let addr = local32(g, f);
+    let bshift = local32(g, f);
+    lget(g, base);
+    lget(g, idx_local);
+    i32Const(g, shift);
+    op(g, OP_i32_shr_u);
+    op(g, OP_i32_add);
+    lset(g, addr);
+    lget(g, idx_local);
+    i32Const(g, ppb - 1);
+    op(g, OP_i32_and);
+    if bw == 2 { i32Const(g, 1); op(g, OP_i32_shl); }
+    else if bw == 4 { i32Const(g, 2); op(g, OP_i32_shl); }
+    ltee(g, bshift);
+    op(g, OP_i32_eqz);
+    let first_lane = open(g, f, OP_if_);
+    lget(g, addr);
+    lget(g, val_loc);
+    i32Const(g, mask);
+    op(g, OP_i32_and);
+    op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+    op(g, OP_else_);
+    lget(g, addr);
+    lget(g, addr);
+    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    i32Const(g, mask);
+    lget(g, bshift);
+    op(g, OP_i32_shl);
+    i32Const(g, 0xffffffff);
+    op(g, OP_i32_xor);
+    op(g, OP_i32_and);
+    lget(g, val_loc);
+    i32Const(g, mask);
+    op(g, OP_i32_and);
+    lget(g, bshift);
+    op(g, OP_i32_shl);
+    op(g, OP_i32_or);
+    op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+    close(g, f);
+}
+
+fn emitPackedBitpackedSyncSubLen(g: Generator&, f: const Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
+    let sub_slot = local32(g, f);
+    lget(g, h_base);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    lset(g, sub_slot);
+    let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
+    let nbytes = emitBitpackedBytes(g, f, h_len, plan.bit_width);
+    lget(g, sub_entry);
+    lget(g, nbytes);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+}
+
+fn emitPackedBitpackedRefreshCache(g: Generator&, f: const Fn&, h_base: u32, zero_cap: bool) {
+    let sub_slot = local32(g, f);
+    lget(g, h_base);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    lset(g, sub_slot);
+    let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
+    lget(g, h_base);
+    lget(g, sub_entry);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, PACKED_BP_HDR_BASE);
+    lget(g, h_base);
+    if zero_cap {
+        i32Const(g, 0);
+    } else {
+        lget(g, sub_entry);
+        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+        i32Const(g, squid_direct_runtime::capacity_mask);
+        op(g, OP_i32_and);
+    }
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, PACKED_BP_HDR_CAP);
+}
+
 fn computePackedPlan(g: Generator&, f: const Fn&, elem_ty: Ty, id: u32) -> PackedPlan, Error {
     var flat_plan = PackedPlan { mode: PACKED_FLAT, elem_ty: elem_ty, .. };
     let is_rec, rerr = g.types.isRecursive(elem_ty);
     if rerr != squid_direct_types::Error.none { return flat_plan, g.typeFailure(g.units[f.unit - 1], id); }
     if is_rec { return flat_plan, squid_direct_types::Error.none; }
+    let bw = bitpackedWidth(g, elem_ty);
+    if bw != 0 {
+        return makeBitpackedPlan(elem_ty, bw), squid_direct_types::Error.none;
+    }
     let n = g.types.node(elem_ty);
     if n.tag == squid_direct_types::Tag.nominal {
+        let is_sn, _, _, _, _, _, _, sn_err = g.types.scalarNiche(elem_ty);
+        let is_fn, _, _, _, _, _, fn_err = g.types.fieldNiche(elem_ty);
+        let is_dn, _, _, _, _, _, dn_err = g.types.disjointNiche(elem_ty);
+        if (sn_err == squid_direct_types::Error.none && is_sn) || (fn_err == squid_direct_types::Error.none && is_fn) || (dn_err == squid_direct_types::Error.none && is_dn) {
+            return flat_plan, squid_direct_types::Error.none;
+        }
         let cases, cerr = g.types.variants(elem_ty);
         if cerr != squid_direct_types::Error.none { return flat_plan, g.typeFailure(g.units[f.unit - 1], id); }
         if cases.len >= 2 && cases.len <= 256 {
@@ -556,6 +751,26 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
         recordMutable(g, f, handle);
         return handle, squid_direct_types::Error.none;
     }
+    if plan.mode == PACKED_BITPACKED {
+        let header_bytes: u32 = 16;
+        let h_base = local32(g, f);
+        i32Const(g, header_bytes);
+        callf(g, rt.stack);
+        lset(g, h_base);
+        let init_bytes = if has_cap { emitBitpackedBytes(g, f, cap_local, plan.bit_width) } else { constLocal(g, f, 0) };
+        let sub_slot, sub_gen = emitPackedCreateSub(g, f, init_bytes, has_cap, 1);
+        lget(g, h_base); lget(g, sub_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+        lget(g, h_base); lget(g, sub_gen); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+        emitPackedBitpackedRefreshCache(g, f, h_base, false);
+        lget(g, h_base);
+        i32Const(g, 0);
+        i32Const(g, header_bytes);
+        callf(g, rt.open);
+        let handle, herr = pop(g, f, ty, id);
+        if herr != squid_direct_types::Error.none { return handle, herr; }
+        recordMutable(g, f, handle);
+        return handle, squid_direct_types::Error.none;
+    }
     let header_bytes = packedHeaderBytes(plan);
     let h_base = local32(g, f);
     i32Const(g, header_bytes);
@@ -861,6 +1076,55 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         return container, squid_direct_types::Error.none;
     }
     let h_entry, h_base, h_len = emitCheckPackedHeaderMutable(g, f, container);
+    if plan.mode == PACKED_BITPACKED {
+        let shift: u32 = if plan.bit_width == 1 { 3 } else if plan.bit_width == 2 { 2 } else { 1 };
+        let byte_idx = local32(g, f);
+        let need_bytes = local32(g, f);
+        let buf_base = local32(g, f);
+        lget(g, h_len);
+        i32Const(g, shift);
+        op(g, OP_i32_shr_u);
+        ltee(g, byte_idx);
+        i32Const(g, 1);
+        op(g, OP_i32_add);
+        lset(g, need_bytes);
+        if !rt.has_fork {
+            lget(g, h_base);
+            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_BP_HDR_CAP);
+            lget(g, need_bytes);
+            op(g, OP_i32_lt_u);
+            let grow_if = open(g, f, OP_if_);
+            emitPackedBitpackedSyncSubLen(g, f, plan, h_base, h_len);
+            let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, 0);
+            lget(g, sub_slot); lget(g, sub_gen); lget(g, need_bytes); i32Const(g, 1); callf(g, rt.reserve);
+            emitPackedBitpackedRefreshCache(g, f, h_base, false);
+            close(g, f);
+            lget(g, h_base);
+            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_BP_HDR_BASE);
+            lset(g, buf_base);
+        } else {
+            let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, 0);
+            let sub_entry = local32(g, f);
+            lget(g, sub_slot); lget(g, sub_gen); callf(g, rt.check); lset(g, sub_entry);
+            let old_bytes = emitBitpackedBytes(g, f, h_len, plan.bit_width);
+            recordBeforeWrite(g, f, sub_slot, sub_entry, squid_direct_runtime::entry_length, 4);
+            lget(g, sub_entry); lget(g, old_bytes); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            lget(g, sub_slot); lget(g, sub_gen); lget(g, need_bytes); i32Const(g, 1); callf(g, rt.reserve);
+            lget(g, sub_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, buf_base);
+            recordBeforeWrite(g, f, sub_slot, buf_base, 0, 1);
+            recordBeforeWrite(g, f, sub_slot, sub_entry, squid_direct_runtime::entry_length, 4);
+            lget(g, sub_entry); lget(g, need_bytes); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            recordBeforeWrite(g, f, w(g, container, 0), h_entry, squid_direct_runtime::entry_length, 4);
+        }
+        emitBitpackedStoreAt(g, f, buf_base, h_len, w(g, value, 0), plan.bit_width);
+        lget(g, h_entry);
+        lget(g, h_len);
+        i32Const(g, 1);
+        op(g, OP_i32_add);
+        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        return container, squid_direct_types::Error.none;
+    }
     if plan.mode == PACKED_SOA {
         var inner_val = value;
         if plan.soa_is_nominal {
@@ -987,7 +1251,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         let tag, known = findConstTag(f, w(g, value, 0));
         let boxed, berr = isBoxed(g, f, elem_ty, id);
         if berr != squid_direct_types::Error.none { return neverVal(), berr; }
-        let niche, _, _, _, nerr = g.types.nullableNiche(elem_ty);
+        let niche, nerr = g.types.anyNiche(elem_ty);
         if nerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
         let direct_tag = known && !boxed && !niche;
         var tag_loc: u32 = 0;
@@ -1154,6 +1418,30 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
     lget(g, h_len);
     op(g, OP_i32_eqz);
     trap(g, f);
+    if plan.mode == PACKED_BITPACKED {
+        let new_len = local32(g, f);
+        lget(g, h_len);
+        i32Const(g, 1);
+        op(g, OP_i32_sub);
+        lset(g, new_len);
+        let buf_base = local32(g, f);
+        if !rt.has_fork {
+            lget(g, h_base);
+            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_BP_HDR_BASE);
+            lset(g, buf_base);
+        } else {
+            let b = emitLoadPackedSubBase(g, f, plan, h_base, 0);
+            lget(g, b);
+            lset(g, buf_base);
+            recordBeforeWrite(g, f, w(g, container, 0), h_entry, squid_direct_runtime::entry_length, 4);
+        }
+        let res = emitBitpackedLoadAt(g, f, buf_base, new_len, ty, plan.bit_width);
+        lget(g, h_entry);
+        lget(g, new_len);
+        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        return res, squid_direct_types::Error.none;
+    }
     if plan.mode == PACKED_SOA {
         let new_len = local32(g, f);
         lget(g, h_len);
@@ -1304,6 +1592,19 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
     lget(g, h_len);
     op(g, OP_i32_lt_u);
     trap(g, f);
+    if plan.mode == PACKED_BITPACKED {
+        let need_bytes = emitBitpackedBytes(g, f, need, plan.bit_width);
+        if !rt.has_fork {
+            emitPackedBitpackedSyncSubLen(g, f, plan, h_base, h_len);
+        }
+        let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, 0);
+        lget(g, sub_slot); lget(g, sub_gen); lget(g, need_bytes); i32Const(g, 1); callf(g, rt.reserve);
+        if !rt.has_fork {
+            emitPackedBitpackedRefreshCache(g, f, h_base, false);
+        }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        return container, squid_direct_types::Error.none;
+    }
     if plan.mode == PACKED_SOA && !rt.has_fork {
         lget(g, need);
         lget(g, h_base);
@@ -1353,6 +1654,9 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
 
 // Helper: reconstruct one element of `src` (packed multi-stream) at cursors `cur_ptrs` and advance them.
 fn emitPackedDecodeStep(g: Generator&, f: Fn&, plan: const PackedPlan&, cur_ptrs: const u32[:], tags_base: u32, idx_local: u32, id: u32) -> Val, Error {
+    if plan.mode == PACKED_BITPACKED {
+        return emitBitpackedLoadAt(g, f, cur_ptrs[0], idx_local, plan.elem_ty, plan.bit_width), squid_direct_types::Error.none;
+    }
     if plan.mode == PACKED_SOA {
         let field_vals = g.reserveVals(plan.soa_field_count);
         for fi in 0..plan.soa_field_count {
@@ -1492,7 +1796,7 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
     }
 
     // Case 2: packed-to-packed multi-stream without inner containers -> bulk per-stream memory.copy!
-    if dst_is_packed && src_is_packed && plan.mode != PACKED_FLAT && !holds {
+    if dst_is_packed && src_is_packed && (plan.mode == PACKED_SOA || plan.mode == PACKED_SPLIT_SUM) && !holds {
         let dst_h_entry, dst_h_base, dst_h_len = emitCheckPackedHeaderMutable(g, f, dst);
         let src_h_base, src_h_len = ensureCheckedArray(g, f, src);
         let next_h_len = local32(g, f);
@@ -1716,6 +2020,23 @@ recursive fn emitPackedDeepCopy(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u
     }
 
     let src_h_base, length = ensureCheckedArray(g, f, value);
+    if plan.mode == PACKED_BITPACKED {
+        let dst, derr = emitPackedWithCapacity(g, f, ty, length, true, id);
+        if derr != squid_direct_types::Error.none { return dst, derr; }
+        let nbytes = emitBitpackedBytes(g, f, length, plan.bit_width);
+        let src_buf = emitLoadPackedSubBase(g, f, plan, src_h_base, 0);
+        let dst_h_entry = emitPackedSubEntryAddr(g, f, w(g, dst, 0));
+        let dst_h_base = local32(g, f);
+        lget(g, dst_h_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, dst_h_base);
+        let dst_buf = emitLoadPackedSubBase(g, f, plan, dst_h_base, 0);
+        let ne = open(g, f, OP_block);
+        lget(g, nbytes); op(g, OP_i32_eqz); opIndex(g, OP_br_if, 0);
+        lget(g, dst_buf); lget(g, src_buf); lget(g, nbytes); memoryCopyOp(g);
+        close(g, f);
+        lget(g, dst_h_entry); lget(g, length); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        emitPackedBitpackedSyncSubLen(g, f, plan, dst_h_base, length);
+        return dst, squid_direct_types::Error.none;
+    }
     if !holds {
         if plan.mode == PACKED_SOA && !rt.has_fork {
             emitPackedSoaSyncSubLens(g, f, plan, src_h_base, length);
@@ -1822,6 +2143,8 @@ recursive fn emitPackedPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u3
         emitPackedSoaSyncSubLens(g, f, plan, h_base, h_len);
     } else if plan.mode == PACKED_SPLIT_SUM && !rt.has_fork {
         emitPackedSplitSyncSubLens(g, f, plan, h_base, h_len);
+    } else if plan.mode == PACKED_BITPACKED && !rt.has_fork {
+        emitPackedBitpackedSyncSubLen(g, f, plan, h_base, h_len);
     }
     let header_bytes = packedHeaderBytes(plan);
     let p_h_base = local32(g, f);
@@ -1854,6 +2177,8 @@ recursive fn emitPackedPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u3
         emitPackedSoaRefreshCache(g, f, plan, p_h_base, zero_cap);
     } else if plan.mode == PACKED_SPLIT_SUM {
         emitPackedSplitRefreshAll(g, f, plan, p_h_base, true);
+    } else if plan.mode == PACKED_BITPACKED {
+        emitPackedBitpackedRefreshCache(g, f, p_h_base, true);
     }
     let p_slot = local32(g, f);
     let p_gen = local32(g, f);
@@ -2863,6 +3188,8 @@ recursive fn emitPackedLoopCore(
         flat_cur = local32(g, f);
         lget(g, base);
         lset(g, flat_cur);
+    } else if plan.mode == PACKED_BITPACKED {
+        flat_cur = emitLoadPackedSubBase(g, f, plan, base, 0);
     } else if plan.mode == PACKED_SOA {
         if info.pattern != 0 {
             let pnode = m.pattern(info.pattern);
@@ -3012,6 +3339,12 @@ recursive fn emitPackedLoopCore(
         i32Const(g, flat_step);
         op(g, OP_i32_add);
         lset(g, flat_cur);
+        if info.pattern != 0 {
+            let terr = test_(g, f, info.pattern, item, false, 0, id);
+            if terr != squid_direct_types::Error.none { return terr; }
+        }
+    } else if plan.mode == PACKED_BITPACKED {
+        let item = emitBitpackedLoadAt(g, f, flat_cur, current, elem_ty, plan.bit_width);
         if info.pattern != 0 {
             let terr = test_(g, f, info.pattern, item, false, 0, id);
             if terr != squid_direct_types::Error.none { return terr; }
@@ -3326,6 +3659,30 @@ recursive fn emitPackedPattern(
     }
 
     let h_base = baseOf(g, f, container);
+    if plan.mode == PACKED_BITPACKED {
+        let bp_base = emitLoadPackedSubBase(g, f, plan, h_base, 0);
+        for i in 0..prefix_len {
+            let child = children[i];
+            if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+            let idx_loc = constLocal(g, f, i as u32);
+            let item = emitBitpackedLoadAt(g, f, bp_base, idx_loc, elem_ty, plan.bit_width);
+            let tested = test_(g, f, child, item, has_fail, fail, id);
+            if tested != squid_direct_types::Error.none { return tested; }
+        }
+        for j in 0..suffix_len {
+            let child = children[rest_idx + 1 + j];
+            if m.pattern(child).tag == squid_check_core::PatternTag.wildcard { continue; }
+            let idx_loc = local32(g, f);
+            lget(g, length);
+            i32Const(g, (suffix_len - j) as u32);
+            op(g, OP_i32_sub);
+            lset(g, idx_loc);
+            let item = emitBitpackedLoadAt(g, f, bp_base, idx_loc, elem_ty, plan.bit_width);
+            let tested = test_(g, f, child, item, has_fail, fail, id);
+            if tested != squid_direct_types::Error.none { return tested; }
+        }
+        return squid_direct_types::Error.none;
+    }
     if plan.mode == PACKED_SOA {
         var col_bases: u32[16] = [0; 16];
         for s in 0..plan.stream_count {

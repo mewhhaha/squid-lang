@@ -132,10 +132,21 @@ export async function formatSource(source: string): Promise<string> {
         }
         if (
           node.kind === "prefix_expression" || node.kind === "storage_type" ||
-          node.kind === "type_symbol_array"
+          node.kind === "type_symbol_array" || node.kind === "type_int_literal"
         ) {
           for (const child of nested) {
-            if (child.field === "operator" || child.field === "shape") {
+            if (
+              child.field === "operator" || child.field === "shape" ||
+              child.field === "neg"
+            ) {
+              tightAfter.add(Number(child.offset));
+            }
+          }
+        }
+        if (node.kind === "type_literal_item") {
+          for (const child of nested) {
+            if (child.field === "range") {
+              tightBefore.add(Number(child.offset));
               tightAfter.add(Number(child.offset));
             }
           }

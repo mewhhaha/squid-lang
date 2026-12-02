@@ -61,14 +61,14 @@ effect_operations = ("{" LAYOUT_NEWLINE? (fields:effect_operation (("," LAYOUT_N
 effect_operation = (name:source_identifier ":" signature:type_expression) ;
 data_type = (("data" name:TYPE_IDENT parameters:type_atom* ("=>" "type" parameters:type_atom)* "=" | "type" name:TYPE_IDENT parameters:type_atom* ("=>" "type" parameters:type_atom)* "is" "data" "=") LAYOUT_NEWLINE? "|"? constructors:constructor ("|" LAYOUT_NEWLINE? constructors:constructor)*) ;
 constructor = (attributes:declaration_attribute* "#" name:TYPE_IDENT payload:type_expression?) ;
-operator_symbol = (SYMBOL | "+" | "~" | "&" | "*" | "^" | "|") ;
+operator_symbol = (SYMBOL | "+" | "-" | "~" | "&" | "*" | "^" | "|") ;
 operator_name = ("(" symbol:operator_symbol ")") ;
 qualified_name = (root:(source_identifier | TYPE_IDENT) rest:("." (source_identifier | TYPE_IDENT))*) ;
 parameter = (name:source_identifier | "(" (owned:owned_parameter | typed:typed_parameter | pattern:pattern)? ")") ;
 owned_parameter = ("own" name:source_identifier) ;
 typed_parameter = (name:source_identifier ":" annotation:type_expression where:where_clause?) ;
 type_array = ("[" (elements:type_expression ("," elements:type_expression)* ","?)? "]") ;
-type_symbol_array = ("#" "[" (shape:"?" first:source_identifier ";" second:type_expression | modifier:("+" | "~")? first:(INTEGER | type_expression) (";" second:type_expression)?) "]") ;
+type_symbol_array = ("#" "[" (shape:"?" first:source_identifier ";" second:type_expression | modifier:("+" | "~")? first:type_expression (length_tail:(("+" | "-" | "*" | SYMBOL) type_atom)* ";" second:type_expression)?) "]") ;
 type_record = ("{" LAYOUT_NEWLINE? (fields:type_field (("," LAYOUT_NEWLINE? | LAYOUT_NEWLINE) fields:type_field)* ("," LAYOUT_NEWLINE? | LAYOUT_NEWLINE)?)? "}") ;
 type_field = (attributes:declaration_attribute* name:source_identifier (":" value:type_expression ("=" default:expression)?)?) ;
 type_expression = (head:type_application results:("->" type_application)* effects:effect_row?) ;
@@ -80,13 +80,16 @@ contract_body = ("{" LAYOUT_NEWLINE? (members:contract_member (("," LAYOUT_NEWLI
 contract_member = (contract_type_member | contract_value_member | contract_trait_or_predicate) ;
 contract_type_member = ("type" name:TYPE_IDENT value:("=" type_expression)?) ;
 contract_value_member = ("const" name:(source_identifier | TYPE_IDENT) ":" signature:type_expression) ;
-contract_trait_or_predicate = (kind:qualified_name (":" signature:type_expression | member:STRING? arguments:type_atom* effects:effect_row?)) ;
+contract_trait_or_predicate = (kind:qualified_name (":" signature:type_expression | arguments:type_atom* effects:effect_row?)) ;
 constraint_body = ("{" LAYOUT_NEWLINE? (predicates:constraint_predicate ("," LAYOUT_NEWLINE? predicates:constraint_predicate)* ","?)? LAYOUT_NEWLINE? "}") ;
 // Predicate names are contextual. `result "member" Input Output ! {row}` uses
 // this common form; checking validates its two arguments and optional row.
-constraint_predicate = (kind:qualified_name member:STRING? arguments:type_atom* effects:effect_row?) ;
+constraint_predicate = (kind:qualified_name arguments:type_atom* effects:effect_row?) ;
 type_application = (head:type_atom arguments:type_atom*) ;
-type_atom = (storage_type | type_symbol_array | code_type | descriptor_type | quantified_type | usage_type | qualified_name | type_binder | type_group | type_array | type_record | proof_type) ;
+type_atom = (storage_type | type_symbol_array | type_literal | code_type | descriptor_type | quantified_type | usage_type | qualified_name | type_binder | type_group | type_array | type_record | proof_type) ;
+type_literal = (first:type_literal_item ("|" rest:type_literal_item)*) ;
+type_literal_item = (STRING | lo:type_int_literal (range:("..=" | "..") hi:type_int_literal)?) ;
+type_int_literal = (neg:"-"? value:INTEGER | CHAR) ;
 storage_type = (operator:("&" | "^" | "*") value:type_atom) ;
 code_type = ("code" "[" result:type_expression "," "row" effects:code_row "]") ;
 code_row = ("{" (labels:type_application ("," labels:type_application)*)? ("|" tail:source_identifier)? "}" | tail:source_identifier) ;
@@ -103,9 +106,9 @@ expression = (value:(package_pack | package_unpack | lambda | do_block | region_
 lambda = ("func" parameter:parameter ("->" parameter:parameter)* result:(":" type_expression)? "=>" ("return" body:expression | body:suite | body:rebinding | body:effect_step | body:expression)) ;
 infix_expression = (head:prefix_expression tails:infix_tail*) ;
 // Standalone $, *, and ^ are also reserved by forwarding, imports, and patterns.
-infix_tail = (operator:(backtick_operator | SYMBOL | "+" | "~" | "&" | "$" | "*" | "^" | "|" | "and" | "or") argument:(lambda | do_block | region_block | case_expression | if_expression | prefix_expression)) ;
+infix_tail = (operator:(backtick_operator | SYMBOL | "+" | "-" | "~" | "&" | "$" | "*" | "^" | "|" | "and" | "or") argument:(lambda | do_block | region_block | case_expression | if_expression | prefix_expression)) ;
 backtick_operator = ("`" name:qualified_name "`") ;
-prefix_expression = (operator:(SYMBOL | "+" | "~" | "&" | "*" | "^")? value:application) ;
+prefix_expression = (operator:(SYMBOL | "+" | "-" | "~" | "&" | "*" | "^")? value:application) ;
 application = (head:atom arguments:(atom | comptime_access | member_access | slice_access)*) ;
 comptime_access = ("·" "(" (name:source_identifier | operator:operator_symbol) ")") ;
 member_access = ("." name:(source_identifier | TYPE_IDENT)) ;
@@ -139,12 +142,12 @@ case_expression = ("case" values:expression ("," values:expression)* "of" body:c
 case_suite = (LAYOUT_NEWLINE LAYOUT_INDENT arms:case_arm* LAYOUT_DEDENT) ;
 case_arm = (alternatives:pattern_row ("|" alternatives:pattern_row)* ("if" guard:expression)? "=>" (body:suite | body:expression) LAYOUT_NEWLINE) ;
 pattern_row = (patterns:pattern ("," patterns:pattern)*) ;
-pattern = (source_identifier | operator_name | INTEGER | CHAR | constructor_pattern | pattern_group | array_pattern | record_pattern | value_pattern | boolean_pattern) ;
+pattern = (source_identifier | operator_name | type_literal_item | constructor_pattern | pattern_group | array_pattern | record_pattern | value_pattern | boolean_pattern) ;
 boolean_pattern = (value:("true" | "false")) ;
 value_pattern = ("^" name:qualified_name) ;
 constructor_pattern = ("#" name:(TYPE_IDENT | qualified_constructor) (fields:record_pattern | payload:constructor_payload)?) ;
 // Braces after a constructor always name its fields, never a record payload.
-constructor_payload = (source_identifier | INTEGER | CHAR | constructor_pattern | pattern_group | array_pattern | value_pattern | boolean_pattern) ;
+constructor_payload = (source_identifier | type_literal_item | constructor_pattern | pattern_group | array_pattern | value_pattern | boolean_pattern) ;
 qualified_constructor = (((source_identifier | TYPE_IDENT) ".")+ TYPE_IDENT) ;
 pattern_group = ("(" (value:pattern ("," value:pattern)* ","?)? ")") ;
 array_pattern = ("[" (elements:array_pattern_element ("," elements:array_pattern_element)* ","?)? "]") ;
@@ -193,7 +196,7 @@ collection_expression = (value:(collection_lambda | do_block | case_expression |
 collection_lambda = ("func" parameter:parameter ("->" parameter:parameter)* result:(":" type_expression)? "=>" ("return" body:collection_expression | body:suite | body:collection_expression)) ;
 collection_if = ("if" condition:collection_infix "then" consequence:collection_expression "else" alternative:collection_expression) ;
 collection_infix = (head:prefix_expression tails:collection_infix_tail*) ;
-collection_infix_tail = (operator:(backtick_operator | SYMBOL | "+" | "~" | "&" | "$" | "*" | "^" | "and" | "or") argument:(collection_lambda | do_block | case_expression | collection_if | prefix_expression)) ;
+collection_infix_tail = (operator:(backtick_operator | SYMBOL | "+" | "-" | "~" | "&" | "$" | "*" | "^" | "and" | "or") argument:(collection_lambda | do_block | case_expression | collection_if | prefix_expression)) ;
 
 source_identifier = (IDENT | "expect_trap" | "own" | "run" | "kernel" | "process" | "prepare" | "init" | "step" | "fields" | "variants" | "code" | "descriptor" | "forall" | "exists" | "row" | "region" | "pack" | "unpack" | "where" | "unique" | "shared" | "borrow" | "borrow_mut" | "once" | "many" | "cleanup" | "concurrent") ;
 

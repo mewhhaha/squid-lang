@@ -35,7 +35,7 @@ type U64Map = squid_direct_map::U64Map;
 // failure is not an error value here.
 enum Error { none, unsupported, diverged }
 
-enum Tag { unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, tuple, record, nominal, function, array, packed, seq, ref, view, link, provider, state_provider, cell }
+enum Tag { unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, tuple, record, nominal, function, array, packed, seq, ref, view, link, provider, state_provider, cell, domain }
 fn tagCode(tag: Tag) -> u32 {
     match tag {
         unit => { return 0; }, boolean => { return 1; }, u32_ => { return 2; }, f32_ => { return 3; }, never => { return 4; },
@@ -49,6 +49,7 @@ fn tagCode(tag: Tag) -> u32 {
         seq => { return 24; },
         ref => { return 12; },
         view => { return 13; }, link => { return 14; }, provider => { return 15; }, state_provider => { return 16; }, cell => { return 17; },
+        domain => { return 25; },
     }
 }
 // Diagnostic spelling of each tag.
@@ -65,8 +66,20 @@ fn tagName(tag: Tag) -> Text {
         seq => { return "seq"; },
         ref => { return "ref"; },
         view => { return "view"; }, link => { return "link"; }, provider => { return "provider"; }, state_provider => { return "state_provider"; }, cell => { return "cell"; },
+        domain => { return "domain"; },
     }
 }
+// Domain flag bits stored in `Tag.domain` payload word 1.
+// bits 0..3: mem_bytes (0, 1, 2, 4, 8)
+let dom_flag_signed: u32       = 1 << 4;
+let dom_flag_has_niche: u32    = 1 << 5;
+let dom_flag_is_const: u32     = 1 << 6;
+let dom_flag_nonzero: u32      = 1 << 7;
+let dom_flag_nonneg: u32       = 1 << 8;
+let dom_flag_no_min: u32       = 1 << 9;
+// bits 10..11: niche_bytes encoding (1 => 1B, 2 => 2B, 3 => 4B)
+let dom_flag_niche_signed: u32 = 1 << 12;
+let dom_flag_has_bounds32: u32 = 1 << 13;
 // Diagnostic spelling of a Core type tag.
 fn coreTypeTagName(tag: TTag) -> Text {
     match tag {
@@ -144,10 +157,20 @@ root struct Types {
     in_mem_layout: bool[>..] = [],
     // Bitmask of outlined cold variants (< 64) for non-recursive multi-constructor nominals.
     outlined_mask: u64[>..] = [],
-    // 0 = uncomputed, 1 = computed (tagged), 2 = computed (2-variant nullable-pointer niche).
+    // 0 = uncomputed, 1 = computed (tagged), 2 = computed (2-variant nullable-pointer niche),
+    // 3 = computed (2-variant scalar-domain niche), 4 = computed (record/tuple field niche),
+    // 5 = computed (2-variant disjoint-domain niche).
     outlined_computed: u8[>..] = [],
-    // For outlined_computed == 2: variant index (0 or 1) of the 0-byte null constructor.
+    // For outlined_computed == 2/3/4: variant index (0 or 1) of the 0-word null constructor;
+    // for outlined_computed == 5: variant index (0 or 1) of the lower-range constructor.
     niche_null_idx: u8[>..] = [],
+    // For outlined_computed == 3/4: sentinel value representing the null constructor;
+    // for outlined_computed == 5: split threshold (< split => low variant, >= split => high variant).
+    niche_sentinel: u32[>..] = [],
+    // For outlined_computed == 3/5: bits 0..2 = memory bytes (1/2/4), bit 3 = sign-extend on load.
+    niche_mem: u8[>..] = [],
+    // For outlined_computed == 4: register word index of the niche field inside the payload.
+    niche_word_idx: u32[>..] = [],
     // Cached record field / tuple item byte offsets and register word offsets.
     field_byte_offs_slot: Slot[>..] = [],
     field_byte_offs: u32[>..] = [],
@@ -406,7 +429,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     if tag == Tag.seq { self_.has_seq_type = true; }
     if arity >= 0 && payload.len != arity { return 0, Error.unsupported; }
     if tag == Tag.nominal && payload.len < 2 { return 0, Error.unsupported; }
-    let listed = tag == Tag.tuple || tag == Tag.record || tag == Tag.nominal || tag == Tag.state_provider;
+    let listed = tag == Tag.tuple || tag == Tag.record || tag == Tag.nominal || tag == Tag.state_provider || tag == Tag.domain;
     var start: u32 = 0;
     if listed {
         let stored, error = storeList(self_, payload);
@@ -419,7 +442,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     var value = Node { tag: tag };
     match tag {
         unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
-        tuple, state_provider => { value = Node { tag, start, payload.len as u32 }; },
+        tuple, state_provider, domain => { value = Node { tag, start, payload.len as u32 }; },
         record => { value = Node { tag, start, (payload.len / 2) as u32 }; },
         nominal => { value = Node { tag, start, (payload.len - 2) as u32 }; },
         function => { value = Node { tag, first, payload[payload.len - 1] }; },
@@ -428,7 +451,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     var cdepth: u8 = 0;
     match tag {
         never => { cdepth = 255; },
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_ => { cdepth = 0; },
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, domain => { cdepth = 0; },
         function => {
             var md = self_.concrete_depth[payload[0]];
             let d1 = self_.concrete_depth[payload[1]];
@@ -489,6 +512,21 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         function, provider, array, packed, seq => { init_flat = Slot { true, 2, 2 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 8; init_falign = 4; init_plain = 2; init_bbytes = 8; init_hmem = 2; },
         ref, link => { init_flat = Slot { true, 2, 3 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 12; init_falign = 4; init_plain = 2; init_bbytes = 12; init_hmem = 2; },
         view => { init_flat = Slot { true, 2, 4 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 16; init_falign = 4; init_plain = 2; init_bbytes = 16; init_hmem = 2; },
+        domain => {
+            let carrier = payload[0];
+            let flags = payload[1];
+            let mbytes = flags & 15;
+            let wide = carrier == u64_ || carrier == i64_;
+            let cbytes: u32 = if wide { 8 } else if carrier == u8_ { 1 } else { 4 };
+            init_flat = if wide { Slot { true, 6, 1 } } else { Slot { true, 0, 1 } };
+            init_reg = init_flat;
+            init_boxed = 1;
+            init_fbytes = mbytes;
+            init_bbytes = mbytes;
+            init_falign = if mbytes == 0 { 1 } else if mbytes >= 4 { 4 } else { mbytes as u8 };
+            init_plain = if mbytes == cbytes && carrier != u8_ { 2 } else { 1 };
+            init_hmem = 1;
+        },
         _ => {},
     }
     let id = self_.nodes.len as Ty;
@@ -510,6 +548,9 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     self_.outlined_mask.push(0);
     self_.outlined_computed.push(0);
     self_.niche_null_idx.push(0);
+    self_.niche_sentinel.push(0);
+    self_.niche_mem.push(0);
+    self_.niche_word_idx.push(0);
     self_.field_byte_offs_slot.push(Slot {});
     self_.field_word_offs_slot.push(Slot {});
     self_.variant_cache.push(VariantSlot {});
@@ -524,6 +565,271 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         }
     }
     return id, Error.none;
+}
+fn carrier(self_: const Types&, ty: Ty) -> Ty {
+    let n = self_.node(ty);
+    if n.tag == Tag.domain { return self_.words[n.a]; }
+    return ty;
+}
+fn carrierTag(self_: const Types&, ty: Ty) -> Tag {
+    return self_.node(carrier(self_, ty)).tag;
+}
+fn isDomain(self_: const Types&, ty: Ty) -> bool {
+    return self_.node(ty).tag == Tag.domain;
+}
+fn domainFlags(self_: const Types&, ty: Ty) -> u32 {
+    return self_.words[self_.node(ty).a + 1];
+}
+fn domainMemBytes(self_: const Types&, ty: Ty) -> u32 {
+    return domainFlags(self_, ty) & 15;
+}
+fn domainMemSigned(self_: const Types&, ty: Ty) -> bool {
+    return (domainFlags(self_, ty) & dom_flag_signed) != 0;
+}
+fn domainIsConst(self_: const Types&, ty: Ty) -> bool, u32, u32 {
+    let n = self_.node(ty);
+    if n.tag != Tag.domain { return false, 0, 0; }
+    if (self_.words[n.a + 1] & dom_flag_is_const) == 0 { return false, 0, 0; }
+    return true, self_.words[n.a + 3], self_.words[n.a + 4];
+}
+fn domainNonZero(self_: const Types&, ty: Ty) -> bool {
+    let n = self_.node(ty);
+    return n.tag == Tag.domain && (self_.words[n.a + 1] & dom_flag_nonzero) != 0;
+}
+fn domainNonNeg(self_: const Types&, ty: Ty) -> bool {
+    let n = self_.node(ty);
+    return n.tag == Tag.domain && (self_.words[n.a + 1] & dom_flag_nonneg) != 0;
+}
+fn domainNoMin(self_: const Types&, ty: Ty) -> bool {
+    let n = self_.node(ty);
+    return n.tag == Tag.domain && (self_.words[n.a + 1] & dom_flag_no_min) != 0;
+}
+fn domainBounds32(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
+    let n = self_.node(ty);
+    if n.tag != Tag.domain { return false, 0, 0, false; }
+    let flags = self_.words[n.a + 1];
+    if (flags & dom_flag_has_bounds32) == 0 { return false, 0, 0, false; }
+    let car = self_.words[n.a];
+    let is_signed = car == i32_ && (flags & dom_flag_nonneg) == 0;
+    return true, self_.words[n.a + 5], self_.words[n.a + 6], is_signed;
+}
+fn scalarNicheInfo(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
+    if ty == boolean { return true, 2, 1, false; }
+    let n = self_.node(ty);
+    if n.tag == Tag.domain {
+        let flags = self_.words[n.a + 1];
+        if (flags & dom_flag_has_niche) == 0 { return false, 0, 0, false; }
+        let nenc = (flags >> 10) & 3;
+        let nbytes: u32 = if nenc == 1 { 1 } else if nenc == 2 { 2 } else { 4 };
+        let nsigned = (flags & dom_flag_niche_signed) != 0;
+        return true, self_.words[n.a + 2], nbytes, nsigned;
+    }
+    if n.tag == Tag.nominal && self_.outlined_computed[ty] == 3 {
+        // Nested scalar niche: collect used sentinels along the chain down to the leaf domain/bool.
+        var used: u32[8] = [0; 8];
+        var used_n: i64 = 0;
+        var cur: Ty = ty;
+        let nmem = self_.niche_mem[ty];
+        let nb = (nmem & 7) as u32;
+        let ns = (nmem & 8) != 0;
+        while self_.node(cur).tag == Tag.nominal && self_.outlined_computed[cur] == 3 {
+            if used_n >= 8 { return false, 0, 0, false; }
+            used[used_n] = self_.niche_sentinel[cur];
+            used_n += 1;
+            let cases = self_.variant_cache[cur].value;
+            let some_i = 1 - (self_.niche_null_idx[cur] as i64);
+            cur = self_.variant_payloads[cases.payloads + some_i];
+        }
+        var leaf_lo: i64 = 0;
+        var leaf_hi: i64 = 0;
+        var is_bool_leaf = false;
+        if cur == boolean {
+            leaf_lo = 0; leaf_hi = 1; is_bool_leaf = true;
+        } else {
+            let ok, lo32, hi32, is_s = domainBounds32(self_, cur);
+            if !ok { return false, 0, 0, false; }
+            if is_s { leaf_lo = (lo32 as! i32) as i64; leaf_hi = (hi32 as! i32) as i64; }
+            else { leaf_lo = lo32 as i64; leaf_hi = hi32 as i64; }
+        }
+        var cands: i64[12] = [0; 12];
+        var cand_n: i64 = 0;
+        if !ns {
+            if is_bool_leaf && nb == 1 {
+                for k in 0..10 { cands[k] = 2 + k; }
+                cand_n = 10;
+            } else if nb == 1 {
+                for k in 0..10 { cands[k] = 255 - k; }
+                cand_n = 10;
+            } else if nb == 2 {
+                for k in 0..10 { cands[k] = 65535 - k; }
+                cand_n = 10;
+            } else {
+                for k in 0..10 { cands[k] = 0xffffffff - k; }
+                cand_n = 10;
+            }
+        } else {
+            if nb == 1 {
+                for k in 0..6 { cands[k] = -128 + k; }
+                for k in 0..6 { cands[6 + k] = 127 - k; }
+                cand_n = 12;
+            } else if nb == 2 {
+                for k in 0..6 { cands[k] = -32768 + k; }
+                for k in 0..6 { cands[6 + k] = 32767 - k; }
+                cand_n = 12;
+            } else {
+                for k in 0..6 { cands[k] = -2147483648 + k; }
+                for k in 0..6 { cands[6 + k] = 2147483647 - k; }
+                cand_n = 12;
+            }
+        }
+        for ci in 0..cand_n {
+            let cv = cands[ci];
+            if cv >= leaf_lo && cv <= leaf_hi { continue; }
+            let cv_u32 = cv as! u32;
+            var taken = false;
+            for ui in 0..used_n {
+                if used[ui] == cv_u32 { taken = true; break; }
+            }
+            if !taken {
+                return true, cv_u32, nb, ns;
+            }
+        }
+    }
+    return false, 0, 0, false;
+}
+fn sameImplType(self_: const Types&, a: Ty, b: Ty) -> bool {
+    return a == b || carrier(self_, a) == carrier(self_, b);
+}
+fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> Ty, Error {
+    if carrier_ty != u8_ && carrier_ty != u32_ && carrier_ty != i32_ && carrier_ty != u64_ && carrier_ty != i64_ {
+        return carrier_ty, Error.none;
+    }
+    var segs: squid_check_storage_types::IntSeg[16] = [squid_check_storage_types::IntSeg { 0, 0 }; 16];
+    let ok, _, seg_n, signed = squid_check_storage_types::readIntDomain(m.types, ty, segs[..]);
+    if !ok || seg_n == 0 { return carrier_ty, Error.none; }
+    let lo = segs[0].lo;
+    let hi = segs[seg_n - 1].hi;
+    let is_const = seg_n == 1 && lo == hi;
+    let lo_s = lo as! i64;
+    let hi_s = hi as! i64;
+    let nonneg = signed && lo_s >= 0;
+    let nonzero = !squid_check_storage_types::intDomainContains(m.types, ty, 0, false);
+    let no_min = signed && ((carrier_ty == i32_ && lo_s > -2147483648) || (carrier_ty == i64_ && lo != 0x8000000000000000));
+    var mem_bytes: u32 = if carrier_ty == u64_ || carrier_ty == i64_ { 8 } else if carrier_ty == u8_ { 1 } else { 4 };
+    var mem_signed = false;
+    if is_const {
+        mem_bytes = 0;
+        mem_signed = false;
+    } else if !signed || nonneg {
+        if hi <= 255 { mem_bytes = 1; }
+        else if hi <= 65535 { mem_bytes = 2; }
+        else if hi <= 0xffffffff { mem_bytes = 4; }
+        else { mem_bytes = 8; }
+        mem_signed = false;
+    } else {
+        if lo_s >= -128 && hi_s <= 127 { mem_bytes = 1; }
+        else if lo_s >= -32768 && hi_s <= 32767 { mem_bytes = 2; }
+        else if lo_s >= -2147483648 && hi_s <= 2147483647 { mem_bytes = 4; }
+        else { mem_bytes = 8; }
+        mem_signed = true;
+    }
+    var has_niche = false;
+    var sentinel: u32 = 0;
+    var nenc: u32 = 0;
+    var nsigned = false;
+    if carrier_ty == u8_ || carrier_ty == u32_ || carrier_ty == i32_ {
+        if !signed || nonneg {
+            if hi <= 255 {
+                if !squid_check_storage_types::intDomainContains(m.types, ty, 255, false) {
+                    has_niche = true; sentinel = 255; nenc = 1; nsigned = false;
+                } else if !squid_check_storage_types::intDomainContains(m.types, ty, 0, false) {
+                    has_niche = true; sentinel = 0; nenc = 1; nsigned = false;
+                } else {
+                    var cand: u64 = 254;
+                    while cand >= 1 {
+                        if !squid_check_storage_types::intDomainContains(m.types, ty, cand, false) {
+                            has_niche = true; sentinel = cand as! u32; nenc = 1; nsigned = false;
+                            break;
+                        }
+                        cand -= 1;
+                    }
+                }
+            }
+            if !has_niche && hi <= 65535 {
+                if hi < 65535 {
+                    has_niche = true; sentinel = 65535; nenc = 2; nsigned = false;
+                } else if lo > 0 {
+                    has_niche = true; sentinel = 0; nenc = 2; nsigned = false;
+                }
+            }
+            if !has_niche && carrier_ty != u8_ {
+                if hi < 0xffffffff {
+                    has_niche = true; sentinel = 0xffffffff; nenc = 3; nsigned = false;
+                } else if lo > 0 {
+                    has_niche = true; sentinel = 0; nenc = 3; nsigned = false;
+                }
+            }
+        } else {
+            if lo_s >= -128 && hi_s <= 127 {
+                if lo_s > -128 {
+                    has_niche = true; sentinel = 0xffffff80; nenc = 1; nsigned = true;
+                } else if hi_s < 127 {
+                    has_niche = true; sentinel = 127; nenc = 1; nsigned = true;
+                }
+            }
+            if !has_niche && lo_s >= -32768 && hi_s <= 32767 {
+                if lo_s > -32768 {
+                    has_niche = true; sentinel = 0xffff8000; nenc = 2; nsigned = true;
+                } else if hi_s < 32767 {
+                    has_niche = true; sentinel = 32767; nenc = 2; nsigned = true;
+                }
+            }
+            if !has_niche {
+                if lo_s > -2147483648 {
+                    has_niche = true; sentinel = 0x80000000; nenc = 3; nsigned = true;
+                } else if hi_s < 0x7fffffff {
+                    has_niche = true; sentinel = 0x7fffffff; nenc = 3; nsigned = true;
+                }
+            }
+        }
+    }
+    var flags: u32 = mem_bytes;
+    if mem_signed { flags |= dom_flag_signed; }
+    if has_niche { flags |= dom_flag_has_niche | (nenc << 10); }
+    if nsigned { flags |= dom_flag_niche_signed; }
+    if is_const { flags |= dom_flag_is_const; }
+    if nonzero { flags |= dom_flag_nonzero; }
+    if nonneg { flags |= dom_flag_nonneg; }
+    if no_min { flags |= dom_flag_no_min; }
+    let has_b32 = carrier_ty == u8_ || carrier_ty == u32_ || carrier_ty == i32_;
+    if has_b32 { flags |= dom_flag_has_bounds32; }
+    let clo: u32 = if is_const { lo as! u32 } else { 0 };
+    let chi: u32 = if is_const { (lo >> 32) as! u32 } else { 0 };
+    let lo32: u32 = if has_b32 { lo as! u32 } else { 0 };
+    let hi32: u32 = if has_b32 { hi as! u32 } else { 0 };
+    return intern(self_, Tag.domain, [carrier_ty, flags, sentinel, clo, chi, lo32, hi32]);
+}
+fn lowerStrDomain(self_: Types&, m: const Module&, ty: TId) -> Ty, Error {
+    let rec_id = squid_check_storage_types::strDomainRecord(m.types, ty);
+    if rec_id == 0 { return u32_, Error.none; }
+    let count = m.types.node(rec_id).b;
+    let is_const = count == 1;
+    let mem_bytes: u32 = if is_const { 0 } else if count <= 256 { 1 } else if count <= 65536 { 2 } else { 4 };
+    var has_niche = false;
+    var sentinel: u32 = 0;
+    var nenc: u32 = 0;
+    if count <= 255 {
+        has_niche = true; sentinel = 255; nenc = 1;
+    } else if count <= 65535 {
+        has_niche = true; sentinel = 65535; nenc = 2;
+    } else if count < 0xffffffff {
+        has_niche = true; sentinel = 0xffffffff; nenc = 3;
+    }
+    var flags: u32 = mem_bytes | dom_flag_has_bounds32;
+    if has_niche { flags |= dom_flag_has_niche | (nenc << 10); }
+    if is_const { flags |= dom_flag_is_const; }
+    let hi32: u32 = if count > 0 { count - 1 } else { 0 };
+    return intern(self_, Tag.domain, [u32_, flags, sentinel, 0, 0, 0, hi32]);
 }
 fn function(self_: Types&, parameter: Ty, result: Ty) -> Ty, Error { return intern(self_, Tag.function, [parameter, result]); }
 fn cell(self_: Types&, element: Ty) -> Ty, Error { return intern(self_, Tag.cell, [element]); }
@@ -729,11 +1035,15 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                 result = unit;
             } else if n.a == 0xffffffff && n.b == squid_check_storage_types::int_domain {
                 if arguments.len < 2 { return 0, fail(self_, m, ty, "int domain arity"); }
-                let carrier, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
+                let cty, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                 if error != Error.none { return 0, error; }
-                result = carrier;
+                let dom_ty, derr = lowerIntDomain(self_, m, ty, cty);
+                if derr != Error.none { return 0, derr; }
+                result = dom_ty;
             } else if n.a == 0xffffffff && n.b == squid_check_storage_types::str_domain {
-                result = u32_;
+                let dom_ty, derr = lowerStrDomain(self_, m, ty);
+                if derr != Error.none { return 0, derr; }
+                result = dom_ty;
             } else {
             let kind = squid_check_storage_types::identity(n.a, n.b);
             if kind.present {
@@ -863,7 +1173,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                         var dummy_open = false;
                         let resolved_harg, herr = lowerInner(self_, self_.units[unit_idx], harg_ids[pi], match_env, dummy_open, depth + 1);
                         if herr != Error.none { matches = false; break; }
-                        if resolved_harg != proj_args[pi] {
+                        if !sameImplType(self_, resolved_harg, proj_args[pi]) {
                             matches = false; break;
                         }
                     }
@@ -1135,7 +1445,7 @@ recursive fn tyHoldsMemory(self_: Types&, ty: Ty) -> bool, Error {
     let n = self_.node(ty);
     var res = false;
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, domain => {},
         function, provider, array, packed, seq, ref, view, link, cell => { res = true; },
         state_provider => {
             let h, err = tyHoldsMemory(self_, self_.words[n.a + 2]);
@@ -1196,15 +1506,173 @@ fn nullableNiche(self_: Types&, ty: Ty) -> bool, u32, u32, Ty, Error {
     let some_i = 1 - null_i;
     return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], Error.none;
 }
-// Computes cold-variant outlining and 2-variant nullable-pointer niche for
-// non-recursive multi-constructor nominal `ty` after all variant `flatSlot`s
-// have finished.
+fn scalarNiche(self_: Types&, ty: Ty) -> bool, u32, u32, Ty, u32, u32, bool, Error {
+    if self_.node(ty).tag != Tag.nominal { return false, 0, 0, 0, 0, 0, false, Error.none; }
+    let _, err = flatSlot(self_, ty);
+    if err != Error.none { return false, 0, 0, 0, 0, 0, false, err; }
+    if self_.outlined_computed[ty] != 3 { return false, 0, 0, 0, 0, 0, false, Error.none; }
+    let cases = self_.variant_cache[ty].value;
+    let null_i = self_.niche_null_idx[ty] as i64;
+    let some_i = 1 - null_i;
+    let nmem = self_.niche_mem[ty];
+    return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], self_.niche_sentinel[ty], (nmem & 7) as u32, (nmem & 8) != 0, Error.none;
+}
+fn fieldNiche(self_: Types&, ty: Ty) -> bool, u32, u32, Ty, u32, u32, Error {
+    if self_.node(ty).tag != Tag.nominal { return false, 0, 0, 0, 0, 0, Error.none; }
+    let _, err = flatSlot(self_, ty);
+    if err != Error.none { return false, 0, 0, 0, 0, 0, err; }
+    if self_.outlined_computed[ty] != 4 { return false, 0, 0, 0, 0, 0, Error.none; }
+    let cases = self_.variant_cache[ty].value;
+    let null_i = self_.niche_null_idx[ty] as i64;
+    let some_i = 1 - null_i;
+    return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], self_.niche_sentinel[ty], self_.niche_word_idx[ty], Error.none;
+}
+fn disjointNiche(self_: Types&, ty: Ty) -> bool, u32, u32, u32, u32, bool, Error {
+    if self_.node(ty).tag != Tag.nominal { return false, 0, 0, 0, 0, false, Error.none; }
+    let _, err = flatSlot(self_, ty);
+    if err != Error.none { return false, 0, 0, 0, 0, false, err; }
+    if self_.outlined_computed[ty] != 5 { return false, 0, 0, 0, 0, false, Error.none; }
+    let cases = self_.variant_cache[ty].value;
+    let low_i = self_.niche_null_idx[ty] as i64;
+    let high_i = 1 - low_i;
+    let nmem = self_.niche_mem[ty];
+    return true, self_.variant_tags[cases.tags + low_i], self_.variant_tags[cases.tags + high_i], self_.niche_sentinel[ty], (nmem & 7) as u32, (nmem & 8) != 0, Error.none;
+}
+fn anyNiche(self_: Types&, ty: Ty) -> bool, Error {
+    if self_.node(ty).tag != Tag.nominal { return false, Error.none; }
+    let _, err = flatSlot(self_, ty);
+    if err != Error.none { return false, err; }
+    let oc = self_.outlined_computed[ty];
+    return oc == 2 || oc == 3 || oc == 4 || oc == 5, Error.none;
+}
+fn tryFindFieldNiche(self_: Types&, p_some: Ty) -> bool, u32, u32, Error {
+    let pn = self_.node(p_some);
+    if pn.tag != Tag.record && pn.tag != Tag.tuple { return false, 0, 0, Error.none; }
+    if self_.recursive_[p_some].present || self_.layouts[p_some].len == 0 { return false, 0, 0, Error.none; }
+    let holds, herr = tyHoldsMemory(self_, p_some);
+    if herr != Error.none || holds { return false, 0, 0, herr; }
+    var word_off: u32 = 0;
+    for fi in 0..(pn.b as i64) {
+        let fty = if pn.tag == Tag.record { recordField(self_, p_some, fi).ty } else { self_.words[pn.a + fi] };
+        let fw = self_.layouts[fty].len;
+        if fw == 1 {
+            let ok, sent, nb, ns = scalarNicheInfo(self_, fty);
+            if ok {
+                var fbytes: u32 = 0;
+                var fsigned = false;
+                if fty == boolean { fbytes = 1; fsigned = false; }
+                else if self_.node(fty).tag == Tag.domain { fbytes = domainMemBytes(self_, fty); fsigned = domainMemSigned(self_, fty); }
+                else if self_.node(fty).tag == Tag.nominal && self_.outlined_computed[fty] == 3 {
+                    let fm = self_.niche_mem[fty];
+                    fbytes = (fm & 7) as u32;
+                    fsigned = (fm & 8) != 0;
+                }
+                if fbytes > 0 && fbytes == nb && fsigned == ns {
+                    return true, sent, word_off, Error.none;
+                }
+            }
+        }
+        word_off += fw;
+    }
+    return false, 0, 0, Error.none;
+}
+// Computes cold-variant outlining, 2-variant scalar-domain niche, record/tuple
+// field niche, disjoint-domain niche, and 2-variant nullable-pointer niche.
 fn computeSumOutlining(self_: Types&, ty: Ty, cases: Variants) -> Error {
     if self_.outlined_computed[ty] != 0 { return Error.none; }
     if self_.recursive_[ty].present || cases.len <= 1 || cases.len > 64 {
         self_.outlined_mask[ty] = 0;
         self_.outlined_computed[ty] = 1;
         return Error.none;
+    }
+    if cases.len == 2 {
+        let p0 = self_.variant_payloads[cases.payloads];
+        let p1 = self_.variant_payloads[cases.payloads + 1];
+        if self_.layouts[p0].len == 0 {
+            let ok, sent, nb, ns = scalarNicheInfo(self_, p1);
+            if ok {
+                self_.outlined_mask[ty] = 0;
+                self_.outlined_computed[ty] = 3;
+                self_.niche_null_idx[ty] = 0;
+                self_.niche_sentinel[ty] = sent;
+                self_.niche_mem[ty] = (nb as u8) | (if ns { 8 } else { 0 });
+                return Error.none;
+            }
+            let fok, fsent, fword, ferr = tryFindFieldNiche(self_, p1);
+            if ferr != Error.none { return ferr; }
+            if fok {
+                self_.outlined_mask[ty] = 0;
+                self_.outlined_computed[ty] = 4;
+                self_.niche_null_idx[ty] = 0;
+                self_.niche_sentinel[ty] = fsent;
+                self_.niche_word_idx[ty] = fword;
+                return Error.none;
+            }
+        }
+        if self_.layouts[p1].len == 0 {
+            let ok, sent, nb, ns = scalarNicheInfo(self_, p0);
+            if ok {
+                self_.outlined_mask[ty] = 0;
+                self_.outlined_computed[ty] = 3;
+                self_.niche_null_idx[ty] = 1;
+                self_.niche_sentinel[ty] = sent;
+                self_.niche_mem[ty] = (nb as u8) | (if ns { 8 } else { 0 });
+                return Error.none;
+            }
+            let fok, fsent, fword, ferr = tryFindFieldNiche(self_, p0);
+            if ferr != Error.none { return ferr; }
+            if fok {
+                self_.outlined_mask[ty] = 0;
+                self_.outlined_computed[ty] = 4;
+                self_.niche_null_idx[ty] = 1;
+                self_.niche_sentinel[ty] = fsent;
+                self_.niche_word_idx[ty] = fword;
+                return Error.none;
+            }
+        }
+        // Disjoint 32-bit domain 2-variant niche (e.g. Result (0..=100) (101..=200) or $Ok (0..=127) | $Err (-128..=-1)).
+        let ok0, lo0, hi0, s0 = domainBounds32(self_, p0);
+        let ok1, lo1, hi1, s1 = domainBounds32(self_, p1);
+        if ok0 && ok1 {
+            if !s0 && !s1 {
+                var matched = false;
+                var low_i: u8 = 0;
+                var split: u32 = 0;
+                var hi_all: u32 = 0;
+                if hi0 < lo1 { matched = true; low_i = 0; split = lo1; hi_all = hi1; }
+                else if hi1 < lo0 { matched = true; low_i = 1; split = lo0; hi_all = hi0; }
+                if matched {
+                    let nb: u8 = if hi_all <= 255 { 1 } else if hi_all <= 65535 { 2 } else { 4 };
+                    self_.outlined_mask[ty] = 0;
+                    self_.outlined_computed[ty] = 5;
+                    self_.niche_null_idx[ty] = low_i;
+                    self_.niche_sentinel[ty] = split;
+                    self_.niche_mem[ty] = nb;
+                    return Error.none;
+                }
+            } else if (s0 || hi0 <= 0x7fffffff) && (s1 || hi1 <= 0x7fffffff) {
+                let lo0_s = if s0 { (lo0 as! i32) as i64 } else { lo0 as i64 };
+                let hi0_s = if s0 { (hi0 as! i32) as i64 } else { hi0 as i64 };
+                let lo1_s = if s1 { (lo1 as! i32) as i64 } else { lo1 as i64 };
+                let hi1_s = if s1 { (hi1 as! i32) as i64 } else { hi1 as i64 };
+                var matched = false;
+                var low_i: u8 = 0;
+                var split: u32 = 0;
+                var lo_all: i64 = 0;
+                var hi_all: i64 = 0;
+                if hi0_s < lo1_s { matched = true; low_i = 0; split = lo1; lo_all = lo0_s; hi_all = hi1_s; }
+                else if hi1_s < lo0_s { matched = true; low_i = 1; split = lo0; lo_all = lo1_s; hi_all = hi0_s; }
+                if matched {
+                    let nb: u8 = if lo_all >= -128 && hi_all <= 127 { 1 } else if lo_all >= -32768 && hi_all <= 32767 { 2 } else { 4 };
+                    self_.outlined_mask[ty] = 0;
+                    self_.outlined_computed[ty] = 5;
+                    self_.niche_null_idx[ty] = low_i;
+                    self_.niche_sentinel[ty] = split;
+                    self_.niche_mem[ty] = nb | 8;
+                    return Error.none;
+                }
+            }
+        }
     }
     let holds, herr = tyHoldsMemory(self_, ty);
     if herr != Error.none { return herr; }
@@ -1241,12 +1709,12 @@ fn computeSumOutlining(self_: Types&, ty: Ty, cases: Variants) -> Error {
     if cases.len == 2 {
         let p0 = self_.variant_payloads[cases.payloads];
         let p1 = self_.variant_payloads[cases.payloads + 1];
-        if self_.flat_bytes_vals[p0] == 0 && ((mask & 2) != 0) {
+        if self_.layouts[p0].len == 0 && self_.flat_bytes_vals[p0] == 0 && ((mask & 2) != 0) {
             self_.outlined_computed[ty] = 2;
             self_.niche_null_idx[ty] = 0;
             return Error.none;
         }
-        if self_.flat_bytes_vals[p1] == 0 && ((mask & 1) != 0) {
+        if self_.layouts[p1].len == 0 && self_.flat_bytes_vals[p1] == 0 && ((mask & 1) != 0) {
             self_.outlined_computed[ty] = 2;
             self_.niche_null_idx[ty] = 1;
             return Error.none;
@@ -1369,6 +1837,25 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                 self_.flat_bytes_vals[ty] = 4;
                 self_.flat_align_vals[ty] = 4;
                 self_.plain_mem_vals[ty] = 2;
+                return Error.none;
+            }
+            if !is_rec && (self_.outlined_computed[ty] == 3 || self_.outlined_computed[ty] == 5) {
+                let nb = (self_.niche_mem[ty] & 7) as u32;
+                self_.block_bytes_vals[ty] = nb;
+                self_.flat_bytes_vals[ty] = nb;
+                self_.flat_align_vals[ty] = nb as u8;
+                self_.plain_mem_vals[ty] = if nb == 4 { 2 } else { 1 };
+                return Error.none;
+            }
+            if !is_rec && self_.outlined_computed[ty] == 4 {
+                let some_i = 1 - (self_.niche_null_idx[ty] as i64);
+                let pty = self_.variant_payloads[cases.payloads + some_i];
+                let err = computeMemLayout(self_, pty);
+                if err != Error.none { return err; }
+                self_.block_bytes_vals[ty] = self_.flat_bytes_vals[pty];
+                self_.flat_bytes_vals[ty] = self_.flat_bytes_vals[pty];
+                self_.flat_align_vals[ty] = self_.flat_align_vals[pty];
+                self_.plain_mem_vals[ty] = self_.plain_mem_vals[pty];
                 return Error.none;
             }
             var max_tag: u32 = 0;
@@ -1586,6 +2073,11 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
         u64_, i64_ => { self_.pushScratchLayout(squid_direct_writer::VT_i64); },
         f64_ => { self_.pushScratchLayout(squid_direct_writer::VT_f64); },
         f32_ => { self_.pushScratchLayout(squid_direct_writer::VT_f32); },
+        domain => {
+            let c = carrier(self_, ty);
+            if c == u64_ || c == i64_ { self_.pushScratchLayout(squid_direct_writer::VT_i64); }
+            else { self_.pushScratchLayout(i32w); }
+        },
         tuple => {
             for at in 0..(n.b as i64) {
                 let item, error = flatSlot(self_, self_.words[n.a + at]);
@@ -1626,10 +2118,19 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
                 }
                 let oerr = computeSumOutlining(self_, ty, cases);
                 if oerr != Error.none { self_.scratch_len = mark; return oerr; }
-                if self_.outlined_computed[ty] == 2 {
-                    // 2-variant nullable-pointer niche: single VT_i32 (0 = null, non-null = outlined payload ptr).
+                if self_.outlined_computed[ty] == 2 || self_.outlined_computed[ty] == 3 || self_.outlined_computed[ty] == 5 {
+                    // 2-variant nullable-pointer, scalar-domain, or disjoint-domain niche: single VT_i32.
                     self_.scratch_len = mark;
                     self_.pushScratchLayout(i32w);
+                    return Error.none;
+                }
+                if self_.outlined_computed[ty] == 4 {
+                    // 2-variant record/tuple field niche: reuse payload's exact register words.
+                    let some_i = 1 - (self_.niche_null_idx[ty] as i64);
+                    let pstart = self_.scratch[mark + some_i * 2];
+                    let plen = self_.scratch[mark + some_i * 2 + 1];
+                    self_.scratch_len = mark;
+                    pushSlot(self_, Slot { true, pstart, plen });
                     return Error.none;
                 }
                 self_.pushScratchLayout(i32w);
