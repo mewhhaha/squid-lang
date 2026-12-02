@@ -18,6 +18,58 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### File-write scheduling and client receive time
+
+The current Wtime C backend led cached SWS by **9.7% in mixed
+throughput** and **20–23% in CPU per request** in both seven-round
+runs. Mixed p99 was **11–15% higher** than uncached SWS. The table
+compares the same Squid build with the matched Rust trie on the
+original four-client-core placements. Each range gives the paired
+change across the two placements.
+
+| Workload | Throughput | p99 | CPU per request | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | +1.2% to +2.6% | −2.6% to +0.1% | −4.1% to +0.5% | +1.1% to +3.8% |
+| Small, 32 clients | −5.7% to +2.2% | −3.2% to +5.7% | −0.5% to +0.2% | +0.7% to +1.3% |
+| Mixed, 32 clients | −0.8% to +5.1% | −7.7% to −0.5% | −1.0% to +0.5% | +1.4% to +1.8% |
+
+Limiting each file write to 32 KiB while Tokio had other work ready
+lowered mixed p99 by **2.3–3.2%** and added **1.3–3.1% CPU**.
+It issued **42% more sendfile calls** in the diagnostic run. A fixed
+32 KiB cap doubled the calls and added **2.1–4.3% CPU**. The kernel
+unsent-byte threshold left the write counts unchanged, with zero
+short writes or blocked calls. A 16 KiB socket send buffer forced
+short writes and raised mixed p99 to **42 ms**. The measurable
+latency gains came with extra CPU.
+
+In the receive trace, the time after the bytes reached the client's
+kernel and before the first-byte callback contained the longest
+interval for **76–78%** of Squid's sampled slowest 1%. The matched
+Rust trie had a similar split. The receive timestamp can describe
+a later segment in the read, so this measures a lower bound on
+the time from first arrival. A separate six-client-core diagnostic
+preserved the request plan and 32 clients. Squid's mixed p99 fell
+from **755–851 µs to 541–588 µs** across the runs, with paired p99
+between **7.8% lower and 1.3% higher** than uncached SWS. The original
+four-core p99 gaps remain in the scored results.
+
+Ferron's stock 404 page was the only response body difference on
+the common plans. Configuring both Ferron modes to return the same
+404 body as SWS made the mixed request plans and total response
+bytes identical. Squid used **55–56% less CPU** and delivered
+**47–50% more throughput** than cached Ferron with that body. Its
+mixed p99 was **8–13% higher**. Each server retained its own
+response headers. [Ferron error page configuration](https://ferron.sh/docs/configuration/content/static-files#error-pages)
+
+The queue-aware cap is a small host change whose measured benefit
+would close only part of the stock p99 gap at a CPU cost. A
+larger transport change would need to reduce the receiver's runnable
+work as well as schedule large writes fairly. A load driver on a
+separate machine could first measure how much of the remaining tail
+transfers to a physical network. Its results would complement the
+original loopback score.
+[Paired trials, receive traces, socket checks, and reproduction commands](write-scheduling-results.json)
+
 ### Worker placement and response latency
 
 The profiled file-region build used **19.2–20.2% less CPU** per mixed
@@ -820,7 +872,7 @@ HTTP rankings depend on the workload. TechEmpower Round 23 ranks `may-minihttp` 
 
 ## Verification and reproduction
 
-All SWS variants use the same 283-response preflight. The snapshots match upstream status, body hashes and headers other than `Date`, including separate checks for 304, 412, 206, and 416 responses. Ferron matched status on all 280 common cases and file bytes on each successful response. It uses its own headers and 404 page. The SWS-only controls exercise its particular Unix path policy. A direct test also checked 612 real paths and aliases and 1,024 misses against the emitted guest. The timed driver verifies each response status and length.
+All SWS variants use the same 283-response preflight. The snapshots match upstream status, body hashes and headers other than `Date`, including separate checks for 304, 412, 206, and 416 responses. Ferron matched status on all 280 common cases and file bytes on each successful response. It uses its own headers and 404 page. Results include hashes of each request plan and response set, plus the paths whose bodies differ from uncached SWS. The SWS-only controls exercise its particular Unix path policy. A direct test also checked 612 real paths and aliases and 1,024 misses against the emitted guest. The timed driver verifies each response status and length.
 
 The runner also sends `OPTIONS` to a cataloged file. The trie and hash
 snapshots must match upstream's `204`, empty body, and `Allow` header.

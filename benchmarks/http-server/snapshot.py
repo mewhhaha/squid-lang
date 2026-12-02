@@ -211,7 +211,9 @@ def build_servers(out, *, host_profile=None):
 
 def validation(out, variants, root, cpus, workloads):
     reference = {}
+    witnesses = {}
     for name, (binary, module, options) in variants.items():
+        profiles = {}
         with server(binary, module, root, cpus, out / f"verify-{name}.log", **options) as (_, port):
             for profile, cases in workloads.items():
                 # These SWS-specific controls exercise its Unix path policy.
@@ -224,8 +226,20 @@ def validation(out, variants, root, cpus, workloads):
                     failures = [case.path for case, a, b in zip(cases, responses, reference[profile], strict=True) if a != b]
                     raise ValueError(f"HTTP response mismatch for {name}: {failures[:5]}")
                 plan = [case.plan(response["length"]) for case, response in zip(cases, responses, strict=True)]
-                (out / f"{name}-{profile}.json").write_text(json.dumps(plan))
+                plan_path = out / f"{name}-{profile}.json"
+                plan_path.write_text(json.dumps(plan))
+                profiles[profile] = {
+                    "responses": len(cases),
+                    "plan_sha256": sha256(plan_path),
+                    "response_sha256": hashlib.sha256(json.dumps(responses).encode()).hexdigest(),
+                    "body_mismatches": [
+                        case.path for case, actual, expected in zip(cases, responses, reference[profile], strict=True)
+                        if actual["sha256"] != expected["sha256"]
+                    ],
+                }
+        witnesses[name] = profiles
         print(f"{name}: validated HTTP responses", flush=True)
+    return witnesses
 
 
 def verify_path_and_options(out, reference, snapshot, args):
@@ -331,11 +345,12 @@ def main():
         "ferron": (ferron, None, {"ferron": "files"}),
         "ferron-cache": (ferron, None, {"ferron": "cache"}),
     }
-    validation(out, variants, root, args.server_cpus, workloads)
+    response_witnesses = validation(out, variants, root, args.server_cpus, workloads)
     percent_paths, options_response = verify_path_and_options(out, reference, snapshot, args)
     result = dict(revision=REVISION, server_cpus=args.server_cpus, client_cpus=args.client_cpus,
                   kernel=output("uname", "-sr"), ferron_release="3.0.0-rc.11",
                   ferron_archive_sha256=FERRON_SHA256, assets=len(manifest.read_text().splitlines()),
+                  response_witnesses=response_witnesses,
                   percent_path_witness=percent_paths,
                   options_witness=options_response,
                   sha256={path.name: sha256(path) for path in [reference, snapshot, wasm, module,
