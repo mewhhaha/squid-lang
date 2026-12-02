@@ -62,10 +62,12 @@ export class Limb {
   private bend(s: number, { time, open }: Pose): number {
     if (this.kind === "arm") {
       const wave = 0.3 * s ** 1.2 * Math.sin(1.15 * time - 3.4 * s + this.phase);
-      return 1.0 + open - 0.9 * s + (0.9 + this.curl) * s ** 3 + wave;
+      // Out from the head, down, then hooked outward and up at the tip.
+      return 0.9 + open - 1.1 * s + (1.9 + this.curl) * s ** 2.5 + wave;
     }
-    const wave = 0.22 * s * Math.sin(0.8 * time - 2.6 * s + this.phase);
-    return 1.05 + 0.6 * open - 1.75 * s + 0.75 * s * s + wave;
+    // Arched out wide, then hanging, with the club turned slightly in.
+    const wave = 0.2 * s * Math.sin(0.8 * time - 2.6 * s + this.phase);
+    return 1.35 + 0.5 * open - 1.9 * s + 0.4 * s * s + wave;
   }
 
   /** Sideways drift out of the limb's own plane. */
@@ -78,14 +80,14 @@ export class Limb {
   /** Tube radius along the limb, as [in the bend plane, across it], so a tentacle's club can be a flat paddle. */
   private radius(s: number): [number, number] {
     if (this.kind === "arm") {
-      const r = 0.102 * (1 - s) ** 0.8 + 0.014;
+      const r = 0.125 * (1 - s) ** 0.85 + 0.014;
       return [r, r];
     }
-    const shaft = 0.05 - 0.014 * s;
+    const shaft = 0.075 - 0.018 * s;
     if (s < 0.74) return [shaft, shaft];
-    const club = Math.sin((Math.PI * (s - 0.74)) / 0.26);
-    const stem = shaft * (1 - 0.6 * (s - 0.74));
-    return [stem + 0.08 * club, stem + 0.015 * club];
+    const club = Math.sin((Math.PI * (s - 0.74)) / 0.26) ** 0.8;
+    const stem = shaft * (1 - 2.6 * (s - 0.74));
+    return [stem + 0.15 * club, stem + 0.02 * club];
   }
 
   update(pose: Pose): void {
@@ -96,9 +98,10 @@ export class Limb {
     const ax = -oz;
     const az = ox;
 
-    const reach = this.kind === "arm" ? 0.2 : 0.26;
+    // Arms ring the underside of the head; the tentacles leave from its sides.
+    const reach = this.kind === "arm" ? 0.4 : 0.5;
     let cx = ox * reach;
-    let cy = this.kind === "arm" ? -1.05 : -0.98;
+    let cy = this.kind === "arm" ? -1.42 : -1.22;
     let cz = oz * reach;
     const step = this.length / SEGMENTS;
 

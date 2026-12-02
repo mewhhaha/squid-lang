@@ -24,22 +24,21 @@ function Home() {
   return (
     <main id="main">
       <section className="hero">
-        <h1 className="wordmark">Squid</h1>
         <SquidStage />
+        <h1 className="wordmark">Squid</h1>
         <div className="hero-copy">
           <p className="lede">
-            It&rsquo;s a small, fast programming language with no garbage collector and no
-            lifetimes. It compiles straight to WebAssembly in milliseconds.
+            A small, fast language with no garbage collector. It compiles straight to WebAssembly.
           </p>
           <div className="actions">
             <Link to="/" hash="get" className="button">
-              Get Squid {VERSION}
+              Get Squid
             </Link>
             <Link to="/tour" className="button button-quiet">
               Take the tour
             </Link>
           </div>
-          <p className="hero-hint">Drag the squid around. Poke it for ink.</p>
+          <p className="hero-hint">Drag the squid. Poke it for ink.</p>
         </div>
       </section>
 

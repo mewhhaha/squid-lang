@@ -3,8 +3,10 @@ import type { SquidScene } from "../squid/scene";
 import { SquidMark } from "./SquidMark";
 
 /**
- * The mascot. The drawn mark shows at once; the 3D squid replaces it when its
- * code arrives, and the mark stays if WebGL is unavailable.
+ * The mascot. It renders two siblings for the hero to lay out: a canvas that
+ * covers the whole hero, so ink can drift anywhere, and a berth that says where
+ * the squid itself floats. The drawn mark fills the berth at once; the 3D squid
+ * replaces it when its code arrives, and the mark stays if WebGL is unavailable.
  */
 export function SquidStage() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -69,18 +71,19 @@ export function SquidStage() {
   }, []);
 
   return (
-    <div className="stage" ref={hostRef} data-status={status}>
-      {/* The berth is laid out by the stylesheet; the drawn mark and the 3D squid both fit inside it. */}
-      <div className="stage-berth" ref={berthRef}>
+    <>
+      <div className="stage" ref={hostRef} data-status={status}>
+        <canvas
+          ref={canvasRef}
+          tabIndex={status === "ready" ? 0 : -1}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a canvas is the picture here; there is no img to prefer
+          role="img"
+          aria-label="The Squid mascot in 3D. Drag it, or use the arrow keys, to turn it around. Press Enter for ink."
+        />
+      </div>
+      <div className="berth" ref={berthRef}>
         <SquidMark />
       </div>
-      <canvas
-        ref={canvasRef}
-        tabIndex={status === "ready" ? 0 : -1}
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a canvas is the picture here; there is no img to prefer
-        role="img"
-        aria-label="The Squid mascot in 3D. Drag it, or use the arrow keys, to turn it around. Press Enter for ink."
-      />
-    </div>
+    </>
   );
 }
