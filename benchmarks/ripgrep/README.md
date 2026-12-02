@@ -4,6 +4,12 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+The borrowed scanner now leads the fastest matched Rust CPU reference
+on both log inputs. It uses **5.3–6.0% less CPU** on dense logs and
+**1.4–2.0% less CPU** on sparse logs in the two paired runs. Direct-read
+Rust still uses less peak memory, and matched Rust still leads the
+source-tree workloads. [Current measurements](#keeping-successful-offset-predictions-in-one-loop)
+
 The runner now includes a read-only borrowed-input arm. On the original
 log workloads it used **23–27% less sparse CPU** and **21–22% less dense
 CPU** than copied Squid. It led both stock ripgrep modes on CPU, wall
@@ -1277,6 +1283,47 @@ entry and retain that proof across newline and candidate searches.
 It would still need checked fallback code for a binding shorter than
 the length in the argument. [Native bounds witness](scoped-call-results.json) ·
 [Dense-loop cost and estimate](dense-log-phase-results.json)
+
+### Keeping successful offset predictions in one loop
+
+On the recorded dense logs, the scanner tested a predicted match offset
+**896,485** times and correctly predicted **746,837** matches. Each of
+those successful offsets was at most one literal long. An earlier
+matching line would need room for the literal and its newline.
+
+The borrowed scanner now keeps confirming the same offset in one loop
+while it works. It computes the limit for a 16-byte load once per block.
+It resumes the ordered search at the current cursor if the hint fails,
+and only learns offsets that fit within the literal length. The ordered
+search handles longer offsets, and a match can still span an input
+window. [Borrowed scanner](scan_borrowed.sq)
+
+| Workload | CPU saved vs previous Squid | CPU saved vs prefaulted matched Rust | Wall-time change vs windowed Rust |
+| --- | ---: | ---: | ---: |
+| Dense logs | 2.1–2.7% | 5.3–6.0% | 13.1–17.5% lower |
+| Sparse logs | 1.5–3.2% | 1.4–2.0% | 3.9% lower to 5.1% higher |
+
+These are paired medians from 23 rounds per workload on each of two
+four-core placements. Both Squid builds use the same host, Wtime C
+backend, `x86-64-v3` target, and Clang ThinLTO. The borrowed scanner
+still leads both stock ripgrep modes on CPU, wall time, and peak RSS for
+both log workloads. Dense median CPU fell from **11.53–12.02 ms** to
+**11.29–11.64 ms**. Wasm grew from **18,913 to 20,542 bytes**, and native
+text grew from **22,515 to 26,163 bytes**. Fresh native and `x86-64-v3`
+builds matched all six scored outputs and passed the 14 standard edge
+checks. Five builds agreed with stock ripgrep on 133 additional seam
+files and 24 dense fixtures with changing offsets. [Paired samples, sources, and witnesses](predicted-line-loop-results.json)
+
+The borrowed scanner's **4.9–5.0 MiB** peak was **23–25%** above direct-read
+Rust on the logs. With the new scanner, reducing resident windows from
+512 to 192 KiB saved **21–23% peak RSS** and added **9–16% CPU**. Dense
+peak RSS fell below direct-read Rust in both runs. Prefaulting each
+256 KiB window cost more CPU and memory than faulting it normally.
+The runner keeps the 512 KiB window. A larger change could let the host
+retire consumed pages during a longer scan so memory and invocation
+size can be set independently. That would need a way to prove the guest
+will no longer need the retired bytes, including literal lookahead, and
+to release the mapping when the invocation traps. [Window trials](predicted-line-loop-results.json)
 
 ## The scanner
 

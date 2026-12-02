@@ -111,50 +111,48 @@ func scan_block (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (limit: U3
   let newline = simd.u8_splat 10
   let lines = &input[0..limit]
   let cursor = from
-  let matched = open_line_matched
-  let predict = length <= 16 and needle.length >= 20 and not first_only and limit >= cursor + 4096
+  let predict = length <= 16 and needle.length >= 20 and not first_only and limit >= from + 4096
+  let predict_end = min vector_end (input.length - min input.length 15)
   let expected = if predict then simd.load_u8x16 4 needle else simd.u8_splat 0
   let expected_mask = (1 << min length 16) - 1
-  let guess: I32 = -1
+  let guess: U32 = 0
   let count: U64 = 0
+  if open_line_matched:
+    let end = next_line_end lines newline cursor
+    if end >= limit:
+      return { matched_lines: count, open_line_matched: true }
+    count := self + 1
+    cursor := end + 1
   for ever:
-    if matched:
-      let end = next_line_end lines newline cursor
-      if end >= limit:
-        break
-      count := self + 1
-      cursor := end + 1
-      matched := false
-    let hit: U32 = 4294967295
-    // A skipped matching line would need room for the literal and its newline.
-    if guess >= 0:
-      let delta = guess.to_u32
-      let pos = cursor + delta
-      if pos < vector_end and pos + 16 <= input.length:
-        let chars = simd.load_u8x16 pos input
-        if (simd.u8_bitmask (simd.u8_eq chars expected) & expected_mask) == expected_mask:
-          if delta <= length:
-            hit := pos
-          else:
-            let prefix = simd.load_u8x16 cursor input
-            let endings = simd.u8_bitmask (simd.u8_eq prefix newline)
-            if (endings & ((1 << delta) - 1)) == 0:
-              hit := pos
-    if hit == 4294967295:
-      hit := next_literal input needle length vector_end first last cursor
+    if predict:
+      // A matching line before this offset would need space for another
+      // literal and its newline. The guess always fits inside that bound.
+      for ever:
+        let pos = cursor + guess
+        if pos >= predict_end:
+          break
+        let actual = simd.load_u8x16 pos input
+        if (simd.u8_bitmask (simd.u8_eq actual expected) & expected_mask) != expected_mask:
+          break
+        let end = next_line_end lines newline (pos + length)
+        if end >= limit:
+          return { matched_lines: count, open_line_matched: true }
+        count := self + 1
+        cursor := end + 1
+    let hit = next_literal input needle length vector_end first last cursor
     if hit == 4294967295:
       break
-    let delta = hit - cursor
-    // A long search may have crossed unmatched lines. Keep the last
-    // usable offset and check it again on the next line.
-    if predict and delta < 16:
-      guess := delta.to_i32
     if first_only:
       return { matched_lines: 1, open_line_matched: false }
-    // The CLI rejects needles containing a newline.
-    cursor := hit + length
-    matched := true
-  return { matched_lines: count, open_line_matched: matched }
+    let delta = hit - cursor
+    if delta <= length:
+      guess := delta
+    let end = next_line_end lines newline (hit + length)
+    if end >= limit:
+      return { matched_lines: count, open_line_matched: true }
+    count := self + 1
+    cursor := end + 1
+  return { matched_lines: count, open_line_matched: false }
 
 // A rare needle byte is sufficient to rule out most start positions.
 func rare_anchor (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (begin: U32): I32 =>
