@@ -7,8 +7,11 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 The borrowed scanner now leads the fastest matched Rust CPU reference
 on both log inputs. It uses **5.3–6.0% less CPU** on dense logs and
 **1.4–2.0% less CPU** on sparse logs in the two paired runs. Direct-read
-Rust still uses less peak memory, and matched Rust still leads the
-source-tree workloads. [Current measurements](#keeping-successful-offset-predictions-in-one-loop)
+Rust still uses less peak memory than the borrowed scanner. On the
+source tree, the newer x64 backend narrowed the four-worker sparse count
+to within **0.5% CPU** of matched Rust. Rust still leads dense counts
+and filename search. [Log measurements](#keeping-successful-offset-predictions-in-one-loop) ·
+[Source measurements](#using-the-current-x64-backend-for-source-search)
 
 The runner now includes a read-only borrowed-input arm. On the original
 log workloads it used **23–27% less sparse CPU** and **21–22% less dense
@@ -1325,6 +1328,47 @@ size can be set independently. That would need a way to prove the guest
 will no longer need the retired bytes, including literal lookahead, and
 to release the mapping when the invocation traps. [Window trials](predicted-line-loop-results.json)
 
+### Using the current x64 backend for source search
+
+The reproduction command uses Wtime `a1c2b56` for the copied x64
+module as well as for the borrowed C module. The copied comparison
+keeps the Wasm, native host, guard-page mode, and `x86-64-v3` target
+identical. The current backend checks 32 candidate starts with AVX2
+and extracts one mask. The packaged binary uses two 16-byte masks.
+
+| Workload | CPU saved vs packaged backend | CPU vs matched direct Rust |
+| --- | ---: | ---: |
+| Source sparse count, 1 worker | 3.6–4.7% | +1.7% to +5.1% |
+| Source sparse count, 4 workers | 3.7–4.5% | +0.1% to +0.5% |
+| Source dense count, 4 workers | 3.4–4.5% | +6.7% to +6.8% |
+| Source filenames, 4 workers | 1.5–2.4% | +4.4% to +5.2% |
+
+These are paired medians from 23 rounds on each of two four-core
+placements. The copied scanner led both stock ripgrep modes across the
+four source workloads on CPU, wall time, and peak RSS. The four-worker
+sparse count finished **1.0–1.9% sooner** than direct Rust and used
+**0.9–1.8% more peak RSS**. The fresh runner reproduced all six outputs
+and passed 14 standard edge checks. It also matched the independent
+133-file seam set and 24 dense fixtures. [Samples, profiles, and artifacts](source-backend-recheck.json)
+
+The sampled dense count spent about **22.3 ms** in guest scanning and
+**15.4 ms** in the corresponding Rust stage. The samples add timing
+overhead to both arms. Squid spent less time reading the files. Reusing
+input loads across two candidate masks raised dense CPU by **11%** in
+the x64 screen. A one-pass line-mask prototype raised it by **1.3–3.8%**.
+Separating count and filename entrypoints and running Binaryen over the
+Wasm also gave mixed results. The copied scanner keeps its existing
+source. [Focused comparisons and source variants](source-backend-recheck.json)
+
+Selecting the newer backend is the low-effort gain. A larger change
+could keep a prevalidated literal-search plan across calls and lower
+candidate confirmation and line advancement together. It must preserve
+ordered results, tail bounds, and the pending line across windows.
+The dense end-to-end gap is about **5 ms CPU**. Hoisting two AVX2
+lane duplications changed CPU by less than **0.5%** in a native replay
+of the prefilter alone. The phase profile leaves candidate confirmation
+and line advancement as the next stages to isolate. [Thread CPU and native replay](source-backend-recheck.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
@@ -1348,7 +1392,7 @@ Both Squid modes use the same compiled module with one guest per worker. **Squid
 - **Linux sources** contain 9,758 C and header files from `net/`, `drivers/net/`, and `fs/` in Linux 6.12, totaling 211.2 MiB. `NETDEV_TX_BUSY` is the sparse literal, and `return` is the dense literal. The filename workload looks for `return` and stops matching after the first hit per file. [Linux 6.12 archive](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz)
 - **Event logs** contain 1,048,576 generated JSON lines split across 16 shards, totaling 100.2 MiB. `retry exhausted` matches 257 lines, and `"level":"info"` matches 898,548 lines.
 
-The preflight compares all six variants for counts and filenames on inputs
+The preflight compares every enabled variant for counts and filenames on inputs
 with CRLF, invalid UTF-8 bytes, NULs, Unicode needles, empty files, missing
 literals, unterminated lines, and literals or their following newlines
 crossing a block boundary. It also checks a SIMD mask containing early
@@ -1365,21 +1409,25 @@ and peak RSS for each CLI invocation. [Measurement code](../goose-suite/measure_
 
 ## Reproduce
 
-Use Linux x64, Python 3.11 or later, Rust 1.99.0, Clang, GNU tar, `taskset`, and an extracted Squid Linux x64 bundle with wtime-aot. The borrowed C build also uses lld. Build the compiler with `sh compiler-goose/build.sh`. Download the pinned ripgrep and kernel archives linked above. The runner checks their SHA-256 digests and writes raw samples to the scratch directory. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
+Use Linux x64, Python 3.11 or later, Rust 1.99.0, Clang with lld, GNU
+tar, and `taskset`. Build the compiler with `sh compiler-goose/build.sh`
+and use Wtime `a1c2b56` for both backends. Download the pinned ripgrep
+and kernel archives linked above. The runner checks their SHA-256
+digests and writes raw samples to the scratch directory. Build
+`wtime-aot` from that Wtime checkout with
+`cargo +1.99.0 build --release --locked --manifest-path tools/wtime-aot/Cargo.toml`.
 
 ```sh
 python3 benchmarks/ripgrep/run.py \
   --out /tmp/squid-ripgrep \
-  --toolchain /path/to/squid-0.8.2-linux-x64 \
+  --aot /path/to/wtime-aot \
+  --borrowed-aot /path/to/wtime-aot \
+  --target-cpu x86-64-v3 \
   --ripgrep-archive /path/to/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz \
   --kernel-archive /path/to/linux-6.12.tar.xz \
   --cpus 3,4,6,1 --rounds 9
 ```
 
-To reproduce the tuned copied-packet build on a compatible CPU, use
-`--aot /path/to/wtime-aot --target-cpu x86-64-v3` in place of
-`--toolchain`. Use Wtime `69336a9` to match the verified build.
-
-Add `--borrowed-aot /path/to/wtime-aot --target-cpu x86-64-v3` to
-build and measure the borrowed Squid and windowed Rust arms. The
-recorded runner results use Wtime `a1c2b56` for both backends.
+Pass `--toolchain /path/to/squid-0.8.2-linux-x64` in place of `--aot`
+to reproduce the packaged copied control. Omit `--borrowed-aot` to run
+only the copied and ordinary Rust and stock arms. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
