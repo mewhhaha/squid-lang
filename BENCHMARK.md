@@ -434,6 +434,8 @@ The profiled file-region snapshot used **19–20% less mixed CPU** than cached S
 
 Caching confirmed misses in an immutable snapshot saved **2.3–2.5% mixed CPU** in the maintained runner and **1.8–1.9%** on the profiled file-region host. The maintained runner's mixed p99 rose **1.4–10.8%**. The cache is optional and applies equally to both snapshot engines. [Miss-cache comparisons](benchmarks/http-server/SNAPSHOT.md#confirmed-misses-in-immutable-snapshots)
 
+Disabling garbage collection in the load client cut mixed p99 by **47–48%** for the profiled Squid snapshot and **47–50%** for the matched Rust trie. These diagnostic runs used the original request plan and client binary. The scored comparisons used the default collector. [Collector and lookup experiments](benchmarks/http-server/SNAPSHOT.md#client-garbage-collection-and-snapshot-lookup)
+
 ## CLI case study with ripgrep
 
 The read-only window runner cut sparse-log CPU by **23–27%** and dense-log CPU by **21–22%** versus copied Squid. It leads both stock ripgrep modes on the log workloads. Independently optimized Rust still leads on sparse CPU and can lead on dense CPU, while direct Rust uses less peak memory on both logs. [Current windowed results](benchmarks/ripgrep/README.md#read-only-file-windows-in-the-runner)

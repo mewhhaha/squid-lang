@@ -18,6 +18,67 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Client garbage collection and snapshot lookup
+
+Changing the load client's garbage collection policy had a large
+effect on the mixed-workload tail. Two 11-round diagnostics reused
+the original client binary, request plan, and CPU placements. Each
+variant still sent all 60,000 requests and received the same status
+codes and body lengths.
+
+| Server | Paired mixed p99 change with client GC disabled |
+| --- | ---: |
+| Squid, profiled file-region host | −48.1% to −46.7% |
+| Matched Rust trie, same host | −49.9% to −46.7% |
+| Stock SWS with cache | −3.9% to +23.0% |
+| Stock SWS | −24.6% to −23.0% |
+
+With `GOGC=500`, Squid's paired mixed p99 fell **43.6–45.1%**.
+It served **24.7–25.9% more requests per second**, with **1.2–1.9%
+less server CPU per request**. A separate instrumented client
+allocated a median **274 MB** at the default setting and completed
+**160 collections**. At `GOGC=500` it completed **15 collections**,
+and heap objects at the end grew from **2.8 MB to 12.5 MB**. With
+collection disabled, heap objects at the end occupied **268 MB**.
+These are client-side diagnostics. The scored comparisons used the
+original client settings. [Paired diagnostics and runtime counters](lookup-and-client-gc-results.json)
+
+A nine-round recheck used the original settings and the same 404
+body for both Ferron modes and SWS. On mixed traffic, profiled Squid
+used **19.3% less CPU** than cached SWS and **54.3% less** than cached
+Ferron. It used **1.1% more CPU** than the matched Rust trie and had
+**23.8% higher p99** than uncached SWS.
+[Stock and matched server comparisons](lookup-and-client-gc-results.json)
+
+Skipping a deterministic four-byte trie step saved **9–12 ns**
+in x64 lookup on the original paths. The matched server comparisons
+on the maintained host saved **0.6–0.8% mixed CPU** and raised
+32-client small-file CPU by **1.4–9.7%**. The wider alias corpus also
+took longer to look up. A smaller shortcut table and a compact
+representation of dot segments preserved those responses and gave
+mixed lookup timings.
+[Lookup timings, output checks, and source probes](lookup-and-client-gc-results.json)
+
+A scoped borrowed-path adapter on the maintained host saved
+**0.8–1.9% mixed CPU** against copied paths in the same C module.
+Mixed p99 rose **1.3–7.8%**, and the Rust snapshot with the same
+host still used less CPU. The x64 borrowing trials also gave mixed
+latency results. Both backends passed short and unbound host-range
+checks and recovered after a trap. The source and adapter trials
+matched 283 original and 54 conditional responses. The lookup
+probes agreed on 15,010 generated aliases and misses.
+[Paired adapter trials and lifetime checks](lookup-and-client-gc-results.json)
+
+The direct lookup saving is under a quarter of one percent of mixed
+server CPU. Larger native-entry savings would need a compiler proof
+that a scalar lookup reads only its input and immutable tables, plus
+runtime support to call it without the per-worker guest state.
+The receive trace and collector diagnostic place much of the
+remaining mixed tail in the load client. Comparing a second client
+implementation on the same request plan would help determine how
+much of the ranking transfers to another runtime.
+[Receive trace](socket-timing-results.json)
+
 ### Confirmed misses in immutable snapshots
 
 The runner's `--immutable-misses` option lets both snapshot engines
