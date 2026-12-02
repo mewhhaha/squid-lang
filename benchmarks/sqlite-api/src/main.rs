@@ -1,13 +1,15 @@
 #[allow(dead_code)]
 #[path = "../../case-studies/src/aot.rs"]
 mod aot;
+mod callback;
 
 use anyhow::{Context, Result, bail, ensure};
+use callback::CallbackGuest;
 use rusqlite::{Connection, OpenFlags, Statement, params};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::env;
-use std::io::{self, Write};
+use std::io;
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -58,87 +60,108 @@ struct Item {
     name: String,
 }
 
-enum Handler {
-    Rust,
-    Squid(aot::Guest),
+type Reply = (u16, Vec<u8>);
+
+struct SqliteCatalog<'db> {
+    list: Statement<'db>,
+    request: Vec<u8>,
+    batch: Vec<u8>,
 }
 
-impl Handler {
-    fn validate(&mut self, query: &Query<'_>) -> Result<Option<(u32, u32)>> {
-        match self {
-            Self::Rust => Ok((|| {
-                if query.category.is_empty()
-                    || query.category.len() > 32
-                    || !query.category.bytes().all(|byte| {
-                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
-                    })
-                {
-                    return None;
-                }
-                let after = decimal(&query.after)?;
-                let limit = decimal(&query.limit)?;
-                (1..=100).contains(&limit).then_some((after, limit))
-            })()),
-            Self::Squid(guest) => {
-                let result = guest.array(
-                    "validate",
-                    1,
-                    &[
-                        query.category.as_bytes(),
-                        b"\0",
-                        query.after.as_bytes(),
-                        b"\0",
-                        query.limit.as_bytes(),
-                    ],
-                )?;
-                if result.is_empty() {
-                    return Ok(None);
-                }
-                ensure!(result.len() == 8, "invalid validation response");
-                let after = u32::from_le_bytes(result[..4].try_into()?);
-                let limit = u32::from_le_bytes(result[4..].try_into()?);
-                Ok(Some((after, limit)))
-            }
-        }
+fn sqlite_exchange<'a>(catalog: &'a mut SqliteCatalog<'_>, command: &[u8]) -> Result<&'a [u8]> {
+    if command.is_empty() {
+        return Ok(&catalog.request);
     }
-
-    fn encode(&mut self, items: &[Item]) -> Result<Vec<u8>> {
-        match self {
-            Self::Rust => Ok(serde_json::to_vec(items)?),
-            Self::Squid(guest) => {
-                let size = items.iter().map(|item| 8 + item.name.len()).sum();
-                guest.with_array_input(
-                    "encode_items",
-                    1,
-                    size,
-                    |packet| {
-                        let mut cursor = io::Cursor::new(packet);
-                        for item in items {
-                            cursor.write_all(&item.id.to_le_bytes())?;
-                            cursor.write_all(&u32::try_from(item.name.len())?.to_le_bytes())?;
-                            cursor.write_all(item.name.as_bytes())?;
-                        }
-                        Ok(())
-                    },
-                    |body| Ok(body.to_vec()),
-                )
-            }
-        }
+    ensure!(command.len() >= 9, "short list command");
+    let after = u32::from_le_bytes(command[..4].try_into()?);
+    let limit = u32::from_le_bytes(command[4..8].try_into()?);
+    let category = std::str::from_utf8(&command[8..])?;
+    catalog.batch.clear();
+    catalog.batch.push(0);
+    if let Err(error) = append_rows(
+        &mut catalog.list,
+        &mut catalog.batch,
+        category,
+        after,
+        limit,
+    ) {
+        eprintln!("SQLite list: {error:#}");
+        catalog.batch.clear();
     }
+    Ok(&catalog.batch)
 }
 
-fn list_items(
-    handler: &mut Handler,
+fn append_rows(
     statement: &mut Statement<'_>,
-    raw: &str,
-) -> Result<(u16, Vec<u8>)> {
+    batch: &mut Vec<u8>,
+    category: &str,
+    after: u32,
+    limit: u32,
+) -> Result<()> {
+    let mut rows = statement.query(params![category, after, limit])?;
+    while let Some(row) = rows.next()? {
+        let id = row.get::<_, u32>(0)?;
+        let name = row.get_ref(1)?.as_str()?.as_bytes();
+        batch.extend_from_slice(&id.to_le_bytes());
+        batch.extend_from_slice(&u32::try_from(name.len())?.to_le_bytes());
+        batch.extend_from_slice(name);
+    }
+    Ok(())
+}
+
+enum Handler<'db> {
+    Rust(Statement<'db>),
+    Squid(CallbackGuest<SqliteCatalog<'db>>),
+}
+
+impl Handler<'_> {
+    fn list_items(&mut self, raw: &str) -> Result<Reply> {
+        let query = query_fields(raw);
+        match self {
+            Self::Rust(statement) => list_items_rust(statement, query),
+            Self::Squid(guest) => {
+                {
+                    let mut state = guest.state_mut();
+                    let request = &mut state.request;
+                    request.clear();
+                    if let Some(query) = query {
+                        request.extend_from_slice(query.category.as_bytes());
+                        request.push(0);
+                        request.extend_from_slice(query.after.as_bytes());
+                        request.push(0);
+                        request.extend_from_slice(query.limit.as_bytes());
+                    }
+                }
+                guest.with_result("serve", |reply| {
+                    let status = reply.get(..4).context("short HTTP status")?;
+                    let status = u16::try_from(u32::from_le_bytes(status.try_into()?))?;
+                    Ok((status, reply[4..].to_vec()))
+                })
+            }
+        }
+    }
+}
+
+fn list_items_rust(statement: &mut Statement<'_>, query: Option<Query<'_>>) -> Result<Reply> {
     let bad_query = || (400, br#"{"error":"invalid query"}"#.to_vec());
-    let Some(query) = query_fields(raw) else {
+    let Some(query) = query else {
         return Ok(bad_query());
     };
-    let Some((after, limit)) = handler.validate(&query)? else {
+    if query.category.is_empty()
+        || query.category.len() > 32
+        || !query
+            .category
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Ok(bad_query());
+    }
+    let (Some(after), Some(limit)) = (decimal(&query.after), decimal(&query.limit)) else {
         return Ok(bad_query());
     };
+    if !(1..=100).contains(&limit) {
+        return Ok(bad_query());
+    }
     let items = statement
         .query_map(params![query.category.as_ref(), after, limit], |row| {
             Ok(Item {
@@ -147,21 +170,17 @@ fn list_items(
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok((200, handler.encode(&items)?))
+    Ok((200, serde_json::to_vec(&items)?))
 }
 
-fn respond(
-    request: Request,
-    handler: &mut Handler,
-    statement: &mut Statement<'_>,
-) -> io::Result<()> {
+fn respond(request: Request, handler: &mut Handler<'_>) -> io::Result<()> {
     let (route, query) = request.url().split_once('?').unwrap_or((request.url(), ""));
     let (status, body) = if route != "/items" {
         (404, br#"{"error":"not found"}"#.to_vec())
     } else if request.method() != &Method::Get {
         (405, br#"{"error":"method not allowed"}"#.to_vec())
     } else {
-        list_items(handler, statement, query).unwrap_or_else(|error| {
+        handler.list_items(query).unwrap_or_else(|error| {
             eprintln!("{error:#}");
             (500, br#"{"error":"catalog unavailable"}"#.to_vec())
         })
@@ -177,19 +196,27 @@ fn respond(
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (db, address, mut handler) = match args.as_slice() {
-        [db, address] => (db, address, Handler::Rust),
-        [db, address, module] => (
-            db,
-            address,
-            Handler::Squid(aot::Guest::load(Path::new(module))?),
-        ),
+    let (db, address, module) = match args.as_slice() {
+        [db, address] => (db, address, None),
+        [db, address, module] => (db, address, Some(module)),
         _ => bail!("Usage: squid-sqlite-api DATABASE LOOPBACK_ADDRESS [CATALOG.so]"),
     };
     let address: SocketAddr = address.to_str().context("invalid address")?.parse()?;
     ensure!(address.ip().is_loopback(), "use a loopback address");
     let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut statement = db.prepare(LIST)?;
+    let list = db.prepare(LIST)?;
+    let mut handler = match module {
+        Some(path) => Handler::Squid(CallbackGuest::load(
+            Path::new(path),
+            SqliteCatalog {
+                list,
+                request: Vec::new(),
+                batch: Vec::new(),
+            },
+            sqlite_exchange,
+        )?),
+        None => Handler::Rust(list),
+    };
     let listener = TcpListener::bind(address)?;
     // On Linux the accepted sockets inherit this setting. Both handlers send
     // multi-write responses without waiting for delayed TCP acknowledgements.
@@ -197,7 +224,7 @@ fn main() -> Result<()> {
     let server = Server::from_listener(listener, None).map_err(|error| anyhow::anyhow!(error))?;
     println!("{}", server.server_addr());
     for request in server.incoming_requests() {
-        if let Err(error) = respond(request, &mut handler, &mut statement) {
+        if let Err(error) = respond(request, &mut handler) {
             eprintln!("send response: {error}");
         }
     }

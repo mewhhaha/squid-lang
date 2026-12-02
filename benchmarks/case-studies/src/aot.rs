@@ -4,14 +4,19 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::null_mut;
 
-type Handle = *mut c_void;
+pub(super) type Handle = *mut c_void;
 type HostCallback = unsafe extern "C" fn(Handle, Handle, u32, u64, u64, *mut u64) -> i32;
 type New = unsafe extern "C" fn(Handle, Option<HostCallback>, u64, *mut u8) -> Handle;
 type DropInstance = unsafe extern "C" fn(Handle);
-type Memory = unsafe extern "C" fn(Handle, *mut *mut u8, *mut usize);
+pub(super) type Memory = unsafe extern "C" fn(Handle, *mut *mut u8, *mut usize);
 type Call = unsafe extern "C" fn(Handle, *const u8, usize, u64, *mut u64, *mut u8) -> i32;
 
-fn checked_memory(memory: Memory, handle: Handle, offset: usize, length: usize) -> Result<*mut u8> {
+pub(super) fn checked_memory(
+    memory: Memory,
+    handle: Handle,
+    offset: usize,
+    length: usize,
+) -> Result<*mut u8> {
     let (mut base, mut size) = (null_mut(), 0);
     unsafe { memory(handle, &mut base, &mut size) };
     ensure!(
@@ -75,13 +80,20 @@ impl FixedBytePackets<'_> {
 impl Guest {
     pub fn load(path: &Path) -> Result<Self> {
         // Only load the case study's locally built wtime shared objects.
+        Self::from_library(path, unsafe { Library::new(path)? }, None)
+    }
+
+    pub(super) fn from_library(
+        path: &Path,
+        library: Library,
+        host: Option<(Handle, HostCallback)>,
+    ) -> Result<Self> {
         unsafe {
-            let library = Library::new(path)?;
             let new: New = *library.get(b"blot_aot_new")?;
             let drop_instance = *library.get(b"blot_aot_drop")?;
             let memory = *library.get(b"blot_aot_mem_data")?;
             let call = *library.get(b"blot_aot_call_export")?;
-            Self::instantiate(path, Some(library), new, drop_instance, memory, call)
+            Self::instantiate(path, Some(library), new, drop_instance, memory, call, host)
         }
     }
 
@@ -112,6 +124,7 @@ impl Guest {
             blot_aot_drop,
             blot_aot_mem_data,
             blot_aot_call_export,
+            None,
         )
     }
 
@@ -122,9 +135,11 @@ impl Guest {
         drop_instance: DropInstance,
         memory: Memory,
         call: Call,
+        host: Option<(Handle, HostCallback)>,
     ) -> Result<Self> {
         let mut trap = 0;
-        let handle = unsafe { new(null_mut(), None, 0, &mut trap) };
+        let (user, callback) = host.map_or((null_mut(), None), |(user, hook)| (user, Some(hook)));
+        let handle = unsafe { new(user, callback, 0, &mut trap) };
         ensure!(
             !handle.is_null(),
             "cannot instantiate {} (trap {trap})",
@@ -139,7 +154,7 @@ impl Guest {
         })
     }
 
-    fn call(&mut self, export: &str, arg: u64) -> Result<u64> {
+    pub(super) fn call(&mut self, export: &str, arg: u64) -> Result<u64> {
         let (mut value, mut trap) = (0, 0);
         let status = unsafe {
             (self.call)(
@@ -158,7 +173,7 @@ impl Guest {
         Ok(value)
     }
 
-    fn range(&mut self, offset: usize, length: usize) -> Result<&mut [u8]> {
+    pub(super) fn range(&mut self, offset: usize, length: usize) -> Result<&mut [u8]> {
         let address = checked_memory(self.memory, self.handle, offset, length)?;
         // No other call can mutate or grow guest memory while this borrow lives.
         Ok(unsafe { std::slice::from_raw_parts_mut(address, length) })

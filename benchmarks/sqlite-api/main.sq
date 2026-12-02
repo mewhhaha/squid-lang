@@ -1,0 +1,21 @@
+import { Catalog, Page, Reply, Rows, Unavailable, list_items } from "./catalog"
+import * as bytes from "std/bytes"
+
+private func packed_word (n: U32): #[U8] =>
+  return #[n.to_u8, (n >> 8).to_u8, (n >> 16).to_u8, (n >> 24).to_u8]
+
+// The only host callback supplies the request for an empty command and
+// executes the prepared list query for a nonempty command.
+io serve (exchange: #[U8] -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
+  use query <- exchange #[]
+  let sqlite = @effect.provider Catalog.list (func ($Page { category, after, limit }) => return do:
+    let command = bytes.extend (packed_word limit) (packed_word after)
+    command := bytes.extend category self
+    use packet <- exchange command
+    if packet.length == 0 or packet.at 0 != 0:
+      break $Err $Unavailable
+    break $Ok ($Rows packet))
+  return do sqlite:
+    use reply <- list_items query
+    let $Reply { status, body } = reply
+    break bytes.extend body (packed_word status)

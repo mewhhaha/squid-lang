@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import sqlite3
 import statistics
 import subprocess
@@ -21,6 +22,7 @@ NAMES = ('The "book"', "Back\\slash", "First\nSecond", "Café 東京 📚", "Bel
 ROWS = 100_000
 QUERY = "SELECT id, name FROM items WHERE category = ? AND id > ? ORDER BY id LIMIT ?"
 BAD_QUERY = b'{"error":"invalid query"}'
+BAD_DATABASE = b'{"error":"catalog unavailable"}'
 
 
 def build(args):
@@ -28,11 +30,14 @@ def build(args):
     module = args.out / "catalog.so"
     with (args.out / "compiler.log").open("w") as log:
         subprocess.run(
-            [args.compiler, "build-project", HERE / "catalog.sq", wasm,
+            [args.compiler, "build-project", HERE / "main.sq", wasm,
              "--std-root", args.std_root, "--prelude", args.std_root / "prelude.sq"],
             stdout=log, check=True,
         )
-    subprocess.run([args.aot, wasm, "--backend", "x64", "--blot-cdylib", "-o", module], check=True)
+    adapt = runpy.run_path(str(HERE.parent / "case-studies/wtime_aot.py"))["adapt"]
+    native_wasm = args.out / "catalog-wtime.wasm"
+    native_wasm.write_bytes(adapt(wasm.read_bytes(), b"call_array_u8_array_u8"))
+    subprocess.run([args.aot, native_wasm, "--backend", "x64", "--blot-cdylib", "-o", module], check=True)
     target = args.out / "cargo"
     subprocess.run(
         ["cargo", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
@@ -44,7 +49,7 @@ def build(args):
     return target / "release/squid-sqlite-api", module, driver
 
 
-def seed(path):
+def seed(path, rows=ROWS):
     with closing(sqlite3.connect(path)) as db, db:
         db.executescript("""
             CREATE TABLE items (
@@ -57,7 +62,7 @@ def seed(path):
         db.executemany("INSERT INTO items VALUES (?, ?, ?)", (
             (row, CATEGORIES[(row - 1) % len(CATEGORIES)],
              NAMES[row - 1] if row <= len(NAMES) else f"Item {row}: {NAMES[(row - 1) % len(NAMES)]}")
-            for row in range(1, ROWS + 1)
+            for row in range(1, rows + 1)
         ))
 
 
@@ -179,20 +184,36 @@ def run(args):
     for arm in (None, module):
         with server(args, executable, database, arm) as (address, _):
             verify(address, checks)
-    print(f"{len(checks)} exact HTTP responses passed on both handlers", flush=True)
+
+    faulty = args.out / "faulty-catalog.db"
+    seed(faulty, rows=8)
+    with closing(sqlite3.connect(faulty)) as db, db:
+        db.execute("UPDATE items SET name = x'ff' WHERE id = 5")
+        music = expected_rows(db, "music")
+    recovery = [
+        ("GET", path("books"), 500, BAD_DATABASE),
+        ("GET", path("music"), 200, music),
+        ("GET", path("books", after=5), 200, b"[]"),
+    ]
+    for arm in (None, module):
+        with server(args, executable, faulty, arm) as (address, _):
+            verify(address, recovery)
+    check_count = len(checks) + len(recovery)
+    print(f"{check_count} exact HTTP responses passed on both handlers", flush=True)
 
     samples = []
     report = {
         "artifacts_sha256": {name: digest(file) for name, file in [
             ("compiler", args.compiler), ("wtime", args.aot), ("database", database),
             ("module", module), ("wasm", args.out / "catalog.wasm"),
+            ("native_wasm", args.out / "catalog-wtime.wasm"),
             ("server", executable), ("load_driver", driver),
         ]},
         "machine": platform.machine(), "kernel": platform.release(),
         "rust": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "go": subprocess.check_output(["go", "version"], text=True).strip(),
         "sqlite_fixture": sqlite3.sqlite_version,
-        "rows": ROWS, "http_checks_per_handler": len(checks), "query_plan": query_plan,
+        "rows": ROWS, "http_checks_per_handler": check_count, "query_plan": query_plan,
         "server_cpus": args.server_cpus, "client_cpus": args.client_cpus,
         "clients": args.clients, "rounds": args.rounds, "requests_per_sample": args.requests,
         "samples": samples,

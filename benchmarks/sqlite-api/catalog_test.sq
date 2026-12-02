@@ -1,0 +1,35 @@
+import { Catalog, CatalogError, Page, Reply, Rows, list_items, Unavailable } from "./catalog"
+import * as bytes from "std/bytes"
+
+func lookup (page: Page): Result [Rows, CatalogError] =>
+  let $Page { category, after, limit } = page
+  if bytes.equal category b"books" and after == 40 and limit == 1:
+    let rows = #[0u8, 42, 0, 0, 0, 4, 0, 0, 0, 'B', 'o', 'o', 'k']
+    return $Ok ($Rows rows)
+  return $Err $Unavailable
+
+const in_memory = @effect.provider Catalog.list lookup
+
+test "catalog formats a page from an in-memory provider":
+  let reply = do in_memory:
+    use value <- list_items b"books\x0040\x001"
+    break value
+  let $Reply { status, body } = reply
+  return status == 200 and bytes.equal body b"[{\"id\":42,\"name\":\"Book\"}]"
+
+test "catalog maps a provider error to an HTTP response":
+  let reply = do in_memory:
+    use value <- list_items b"books\x000\x001"
+    break value
+  let $Reply { status, body } = reply
+  return status == 500 and bytes.equal body b"{\"error\":\"catalog unavailable\"}"
+
+const forbidden = @effect.provider Catalog.list (func (_: Page): Result [Rows, CatalogError] =>
+  return @panic "invalid queries must not reach the catalog")
+
+test "catalog rejects a query before requesting rows":
+  let reply = do forbidden:
+    use value <- list_items b"books\x000\x000"
+    break value
+  let $Reply { status, body } = reply
+  return status == 400 and bytes.equal body b"{\"error\":\"invalid query\"}"
