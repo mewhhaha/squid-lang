@@ -1006,6 +1006,51 @@ wraparound, and the original trap codes. The tighter prototype passed
 **172** Wtime AOT tests with native testing required and two tests
 ignored. [Paired samples, patches, and bounds reproducers](borrowed-span-hoist-results.json)
 
+### Affine host-read loops
+
+Wtime's C backend now proves the cursor's positive stride and each
+selected load address from Wasm local definitions. A loop-entry check
+covers the actual host mapping and any proven view guards. The original
+checked loop handles partial bindings, wrapping offsets, and hardened
+builds. In the unchanged research Wasm this covers **15 loops and 53
+vector load sites** across newline search and candidate rejection. The
+profiled native code section grew from **32.6 KiB to 40.5 KiB**.
+[Wtime implementation](https://github.com/mewhhaha/wtime/commit/3da620da0348e57f97446dbd6ae60c4c7014c197)
+
+Across two full runs, the new backend cut paired CPU on all six borrowed
+workloads. Sparse logs used **4.5–5.2% less CPU** and dense logs used
+**4.1–9.3% less**. The maintained borrowed scanner, built with only its
+export name adapted to the pinned host, used **16.1% less sparse CPU**
+and **8.6% less dense CPU** in a separate run. All three comparisons
+used independent Clang profiles.
+
+On dense logs, borrowed Squid ended within **0.3%** of the fastest
+prefaulted Rust CPU result in both full runs. It used **4.8–6.9% less
+CPU** than retiring Rust, with wall time within **1.0%** and peak RSS
+**2.3–2.5% lower**. On sparse logs, Squid still used **1.0–2.3%
+more CPU** than retiring Rust. The copied Squid scanner leads stock
+ripgrep on the four source workloads. Its filename wall time still
+trails matched direct Rust by **1.2–7.2%** in these two runs.
+
+The ordinary Wtime C build at `-O2` saved **4.7–4.9% sparse CPU**
+and **0.8–1.3% dense CPU** across two runs. A separate flag comparison
+on the same generated C measured about **100 ms** of dense CPU at
+`-O2` and **16–18 ms** at `-O3`, depending on ThinLTO. This points to
+an incremental build-mode improvement. Its compile cost and code size
+need measurement across other guests. Carrying the checked extent
+across the whole invocation remains a larger change. It could also
+remove checks from isolated literal confirmations and reduce the need
+to duplicate each loop. Its effect on the remaining CPU and wall-time
+gaps has yet to be measured.
+
+Both full runs matched all six scored outputs and all 13 standard
+edge witnesses. Four builds agreed on 133 additional seam fixtures.
+The native oracles checked **488,176** operations per backend
+configuration across the shifted-load, mutated-base, and wraparound
+fixtures. Wtime passed **172** AOT tests with native testing required
+and two tests ignored.
+[Paired samples, build identities, and fixtures](host-affine-loop-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
