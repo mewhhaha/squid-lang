@@ -20,9 +20,37 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 const BLOCK: usize = 256 * 1024;
+const MAPPED_BLOCK: usize = 512 * 1024;
 const FIRST_BLOCK: usize = 4 * 1024;
 const FIRST_READ_LIMIT: usize = 64 * 1024;
 type Handle = *mut c_void;
+
+fn count_mapped(
+    file: &File,
+    length: usize,
+    needle_len: usize,
+    mut scan: impl FnMut(&[u8], usize, bool) -> io::Result<(u64, bool)>,
+) -> io::Result<u64> {
+    // The benchmark inputs are immutable for the duration of a search.
+    let bytes = unsafe { MmapOptions::new().len(length).map(file)? };
+    let mut count = 0;
+    let mut line_hit = false;
+    for offset in (0..length).step_by(MAPPED_BLOCK) {
+        let starts = (length - offset).min(MAPPED_BLOCK);
+        let end = offset + starts;
+        let overlap = (length - end).min(needle_len - 1);
+        let (matches, pending) = scan(&bytes[offset..end + overlap], starts, line_hit)?;
+        count += matches;
+        line_hit = pending;
+        if end < length {
+            // The scan's view has ended. The next window begins after these pages.
+            unsafe {
+                bytes.unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, offset, starts)?;
+            }
+        }
+    }
+    Ok(count + u64::from(line_hit))
+}
 
 fn blocks(length: usize, needle_len: usize) -> impl Iterator<Item = (usize, usize, usize)> {
     (0..length).step_by(BLOCK).map(move |offset| {
@@ -117,20 +145,39 @@ impl<'a> CountWindows<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ReadOnlyMemory {
+    bind: unsafe extern "C" fn(Handle, u32, *const u8, usize) -> i32,
+    unbind: unsafe extern "C" fn(Handle, u32) -> i32,
+}
+
 struct Module {
     new: unsafe extern "C" fn(Handle, *const c_void, u64, *mut u8) -> Handle,
     drop: unsafe extern "C" fn(Handle),
     memory: unsafe extern "C" fn(Handle, *mut *mut u8, *mut usize),
     call: unsafe extern "C" fn(Handle, *const u8, usize, u64, *mut u64, *mut u8) -> i32,
+    read_only_memory: Option<ReadOnlyMemory>,
     _library: Library,
 }
 
 impl Module {
-    fn load(path: &Path) -> io::Result<Self> {
+    fn load(path: &Path, borrowed: bool) -> io::Result<Self> {
         // The caller supplies the locally built wtime module. Keep it loaded
         // for the lifetime of every instance created from these symbols.
         unsafe {
             let library = Library::new(path).map_err(io::Error::other)?;
+            let read_only_memory = if borrowed {
+                Some(ReadOnlyMemory {
+                    bind: *library
+                        .get(b"blot_aot_bind_ro_memory")
+                        .map_err(io::Error::other)?,
+                    unbind: *library
+                        .get(b"blot_aot_unbind_ro_memory")
+                        .map_err(io::Error::other)?,
+                })
+            } else {
+                None
+            };
             Ok(Self {
                 new: *library.get(b"blot_aot_new").map_err(io::Error::other)?,
                 drop: *library.get(b"blot_aot_drop").map_err(io::Error::other)?,
@@ -140,6 +187,7 @@ impl Module {
                 call: *library
                     .get(b"blot_aot_call_export")
                     .map_err(io::Error::other)?,
+                read_only_memory,
                 _library: library,
             })
         }
@@ -170,7 +218,11 @@ fn with_guest<T>(call: impl FnOnce(&mut Guest<'static>) -> io::Result<T>) -> io:
                 MODULE.get().expect("Squid mode loaded its module"),
             )?);
         }
-        call(slot.as_mut().unwrap())
+        let result = call(slot.as_mut().unwrap());
+        if result.is_err() {
+            *slot = None;
+        }
+        result
     })
 }
 
@@ -243,6 +295,10 @@ impl<'a> Guest<'a> {
 
     fn scan_packet(&mut self, pointer: u64) -> io::Result<u64> {
         let result = self.call(b"scan", pointer);
+        self.finish_scan(result)
+    }
+
+    fn finish_scan(&mut self, result: io::Result<u64>) -> io::Result<u64> {
         // The scalar result leaves the packet alone. ABI 8 finishes
         // invocation-local ownership separately from the transport bank.
         let cleanup = self.call(b"squid:finish_invocation", 0);
@@ -252,6 +308,55 @@ impl<'a> Guest<'a> {
                 let _ = self.reset_transport();
                 Err(error)
             }
+        }
+    }
+
+    fn scan_borrowed(
+        &mut self,
+        needle: &[u8],
+        input: &[u8],
+        starts: usize,
+        line_hit: bool,
+        first_only: bool,
+    ) -> io::Result<u64> {
+        let memory = self
+            .module
+            .read_only_memory
+            .ok_or_else(|| io::Error::other("missing read-only memory binding"))?;
+        let header = 8 + needle.len().max(16);
+        let pointer = self.reserve_packet(header)?;
+        let offset = u32::try_from(pointer).map_err(io::Error::other)?;
+        let length = u32::try_from(input.len()).map_err(io::Error::other)?;
+        let overlap = u8::try_from(input.len() - starts).map_err(io::Error::other)?;
+        let packet = self.packet(offset as usize, header)?;
+        packet[..4].copy_from_slice(&((header - 4) as u32).to_le_bytes());
+        packet[4..8].copy_from_slice(&[
+            needle.len() as u8,
+            line_hit.into(),
+            overlap,
+            first_only.into(),
+        ]);
+        packet[8..8 + needle.len()].copy_from_slice(needle);
+        if unsafe { (memory.bind)(self.handle, 1, input.as_ptr(), input.len()) } != 0 {
+            self.close();
+            return Err(io::Error::other("cannot bind read-only input"));
+        }
+        let result = self.call(
+            b"scan_borrowed",
+            (u64::from(length) << 32) | u64::from(offset),
+        );
+        if unsafe { (memory.unbind)(self.handle, 1) } != 0 {
+            // Destroy the instance before its host slice can expire.
+            self.close();
+            return Err(io::Error::other("cannot unbind read-only input"));
+        }
+        self.finish_scan(result)
+    }
+
+    fn close(&mut self) {
+        if !self.handle.is_null() {
+            unsafe { (self.module.drop)(self.handle) };
+            self.handle = null_mut();
         }
     }
 
@@ -313,7 +418,7 @@ impl<'a> Guest<'a> {
 
 impl Drop for Guest<'_> {
     fn drop(&mut self) {
-        unsafe { (self.module.drop)(self.handle) };
+        self.close();
     }
 }
 
@@ -333,12 +438,44 @@ fn count_rust(mut bytes: &[u8], finder: &Finder<'_>, needle_len: usize, first_on
     count
 }
 
+fn count_rust_window(
+    bytes: &[u8],
+    starts: usize,
+    finder: &Finder<'_>,
+    mut matched: bool,
+) -> (u64, bool) {
+    let mut count = 0;
+    let mut cursor = 0;
+    while cursor < starts {
+        if matched {
+            let Some(end) = memchr(b'\n', &bytes[cursor..starts]) else {
+                break;
+            };
+            cursor += end + 1;
+            count += 1;
+            matched = false;
+        } else {
+            let Some(hit) = finder.find(&bytes[cursor..]) else {
+                break;
+            };
+            if cursor + hit >= starts {
+                break;
+            }
+            cursor += hit + 1;
+            matched = true;
+        }
+    }
+    (count, matched)
+}
+
 #[derive(Clone, Copy)]
 enum Mode {
     Rust,
     RustDirect,
+    RustWindow,
     SquidCopy,
     SquidDirect,
+    SquidBorrowed,
 }
 
 #[derive(Default)]
@@ -422,7 +559,8 @@ impl Search<'_> {
                 Mode::SquidDirect => {
                     return with_guest(|guest| guest.scan_first_window(&file, self.needle));
                 }
-                Mode::RustDirect => return self.rust_first_window(&file),
+                Mode::RustDirect | Mode::RustWindow => return self.rust_first_window(&file),
+                Mode::SquidBorrowed => return self.borrowed_read(&file),
                 _ => {}
             }
         }
@@ -438,6 +576,36 @@ impl Search<'_> {
         let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
         if length == 0 {
             return Ok(0);
+        }
+        if matches!(self.mode, Mode::SquidBorrowed) {
+            if length < MAPPED_BLOCK {
+                return self.borrowed_read(&file);
+            }
+            return with_guest(|guest| {
+                count_mapped(
+                    &file,
+                    length,
+                    self.needle.len(),
+                    |bytes, starts, pending| {
+                        let result =
+                            guest.scan_borrowed(self.needle, bytes, starts, pending, false)?;
+                        Ok((result >> 1, result & 1 != 0))
+                    },
+                )
+            });
+        }
+        if matches!(self.mode, Mode::RustWindow) {
+            if length < MAPPED_BLOCK {
+                return self.rust_direct(&file);
+            }
+            return count_mapped(
+                &file,
+                length,
+                self.needle.len(),
+                |bytes, starts, pending| {
+                    Ok(count_rust_window(bytes, starts, &self.finder, pending))
+                },
+            );
         }
         // The benchmark inputs are immutable for the duration of a search.
         let bytes = unsafe { MmapOptions::new().len(length).map(&file)? };
@@ -475,6 +643,37 @@ impl Search<'_> {
         }
     }
 
+    fn borrowed_read(&mut self, file: &File) -> io::Result<u64> {
+        with_guest(|guest| {
+            let needle = self.needle;
+            if self.first_only {
+                let mut windows = FirstWindows::new();
+                loop {
+                    self.buffer.resize(windows.capacity, 0);
+                    let Some(length) = windows.read(file, needle.len() - 1, &mut self.buffer)?
+                    else {
+                        return Ok(0);
+                    };
+                    let bytes = &self.buffer[..length];
+                    if guest.scan_borrowed(needle, bytes, length, false, true)? != 0 {
+                        return Ok(1);
+                    }
+                }
+            }
+            self.buffer.resize(BLOCK + needle.len() - 1, 0);
+            let mut windows = CountWindows::new(file);
+            let mut count = 0;
+            let mut line_hit = false;
+            while let Some((starts, overlap)) = windows.read(&mut self.buffer)? {
+                let bytes = &self.buffer[..starts + overlap];
+                let result = guest.scan_borrowed(needle, bytes, starts, line_hit, false)?;
+                count += result >> 1;
+                line_hit = result & 1 != 0;
+            }
+            Ok(count + u64::from(line_hit))
+        })
+    }
+
     fn rust_direct(&mut self, file: &File) -> io::Result<u64> {
         let (mut count, mut matched) = (0, false);
         if self.buffer.is_empty() {
@@ -483,26 +682,9 @@ impl Search<'_> {
         let mut windows = CountWindows::new(file);
         while let Some((starts, overlap)) = windows.read(&mut self.buffer)? {
             let bytes = &self.buffer[..starts + overlap];
-            let mut cursor = 0;
-            while cursor < starts {
-                if matched {
-                    let Some(end) = memchr(b'\n', &bytes[cursor..starts]) else {
-                        break;
-                    };
-                    cursor += end + 1;
-                    count += 1;
-                    matched = false;
-                } else {
-                    let Some(hit) = self.finder.find(&bytes[cursor..]) else {
-                        break;
-                    };
-                    if cursor + hit >= starts {
-                        break;
-                    }
-                    cursor += hit + 1;
-                    matched = true;
-                }
-            }
+            let (matches, pending) = count_rust_window(bytes, starts, &self.finder, matched);
+            count += matches;
+            matched = pending;
         }
         Ok(count + u64::from(matched))
     }
@@ -537,7 +719,7 @@ fn run() -> io::Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let usage = || {
         io::Error::other(
-            "usage: squid-literal-search rust|rust-direct|squid-copy|squid-direct THREADS count|files MODULE NEEDLE ROOT...",
+            "usage: squid-literal-search rust|rust-direct|rust-window|squid-copy|squid-direct|squid-borrowed THREADS count|files MODULE NEEDLE ROOT...",
         )
     };
     let [mode, threads, output, module, needle, root, additional @ ..] = args.as_slice() else {
@@ -546,8 +728,10 @@ fn run() -> io::Result<bool> {
     let mode = match mode.as_bytes() {
         b"rust" => Mode::Rust,
         b"rust-direct" => Mode::RustDirect,
+        b"rust-window" => Mode::RustWindow,
         b"squid-copy" => Mode::SquidCopy,
         b"squid-direct" => Mode::SquidDirect,
+        b"squid-borrowed" => Mode::SquidBorrowed,
         _ => return Err(usage()),
     };
     let threads: usize = threads
@@ -576,9 +760,15 @@ fn run() -> io::Result<bool> {
         walk.add(path);
     }
     walk.standard_filters(false).threads(threads);
-    if matches!(mode, Mode::SquidCopy | Mode::SquidDirect) {
+    if matches!(
+        mode,
+        Mode::SquidCopy | Mode::SquidDirect | Mode::SquidBorrowed
+    ) {
         MODULE
-            .set(Module::load(Path::new(module))?)
+            .set(Module::load(
+                Path::new(module),
+                matches!(mode, Mode::SquidBorrowed),
+            )?)
             .map_err(|_| io::Error::other("guest module already loaded"))?;
     }
     let create = || Search {

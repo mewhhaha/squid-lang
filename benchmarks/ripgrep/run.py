@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -20,6 +21,7 @@ RG_SHA256 = "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
 KERNEL_SHA256 = "b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb"
 RUST = "1.99.0"
 BLOCK = 256 * 1024
+MAPPED_BLOCK = 512 * 1024
 VARIANTS = ["rg-mmap", "rg-buffered", "rust", "rust-direct", "squid-copy", "squid-direct"]
 
 
@@ -96,6 +98,12 @@ def edges(out):
     (stream_tail / "exact.log").write_bytes(b"marker" + b"x" * (BLOCK - 6) + b"\nlast")
     (stream_tail / "split.log").write_bytes(b"x" * (BLOCK - 1) + b"marker\nmarker")
     cases.append(Case("stream-tail-count", stream_tail.name, "marker", 2))
+    mapped = out / "mapped-edges"
+    mapped.mkdir(exist_ok=True)
+    # One literal spans the first window. The following matched line spans the second.
+    prefix = b"x" * (MAPPED_BLOCK - 3) + b"marker\nmarker"
+    (mapped / "split.log").write_bytes(prefix.ljust(2 * MAPPED_BLOCK + 5, b"x") + b"marker\nmarker")
+    cases.append(Case("mapped-tail-count", mapped.name, "marker", 2))
     return cases
 
 
@@ -105,8 +113,9 @@ def command(case, variant, out):
                 "--hidden", "--no-ignore", "--color", "never", "--with-filename", "--null",
                 "--mmap" if variant == "rg-mmap" else "--no-mmap", "--threads", str(case.threads),
                 "--count" if case.mode == "count" else "--files-with-matches", "--", case.needle, case.root]
+    module = "scan-borrowed.so" if variant == "squid-borrowed" else "scan.so"
     return [out / "cargo/release/squid-literal-search", variant, str(case.threads),
-            case.mode, out / "scan.so", case.needle, case.root]
+            case.mode, out / module, case.needle, case.root]
 
 
 def run_trial(case, variant, out, cpus):
@@ -172,7 +181,21 @@ def prepare(args, out):
                    check=True, env={**env, "CARGO_TARGET_DIR": str(out / "cargo")})
     subprocess.run(["clang", "-O2", HERE.parent / "goose-suite/measure_proc.c",
                     "-o", out / "measure_proc"], check=True)
-    return {"compiler_sha256": digest(compiler), "aot_sha256": digest(aot), "aot_flags": aot_flags}
+    toolchain = {"compiler_sha256": digest(compiler), "aot_sha256": digest(aot), "aot_flags": aot_flags}
+    if args.borrowed_aot:
+        borrowed_aot = args.borrowed_aot.resolve()
+        borrowed_wasm = out / "scan-borrowed.wasm"
+        subprocess.run([compiler, "build-project", HERE / "scan_borrowed.sq", borrowed_wasm,
+                        "--std-root", std, "--prelude", std / "prelude.sq"], check=True, env=env)
+        flags = ["--backend", "c", "--blot-cdylib"]
+        if args.target_cpu:
+            flags.extend(("--target-cpu", args.target_cpu))
+        built = subprocess.check_output([borrowed_aot, "build", borrowed_wasm,
+                                         "--cache", out / "borrowed-cache", *flags],
+                                        text=True, env=env).strip()
+        shutil.copyfile(built, out / "scan-borrowed.so")
+        toolchain.update(borrowed_aot_sha256=digest(borrowed_aot), borrowed_aot_flags=flags)
+    return toolchain
 
 
 def main():
@@ -180,6 +203,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="scratch and result directory")
     parser.add_argument("--toolchain", type=Path, help="extracted Linux x64 bundle with wtime-aot")
     parser.add_argument("--aot", type=Path, help="use this wtime-aot executable")
+    parser.add_argument("--borrowed-aot", type=Path, help="add the borrowed Squid and windowed Rust arms")
     parser.add_argument("--target-cpu", help="pass an explicit CPU target to wtime-aot")
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
     parser.add_argument("--ripgrep-archive", type=Path, required=True)
@@ -199,12 +223,16 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     toolchain = None if args.skip_build else prepare(args, out)
+    variants = [*VARIANTS, "rust-window", "squid-borrowed"] if args.borrowed_aot else VARIANTS
+    artifacts = ["rg", "scan.wasm", "scan.so", "measure_proc", "cargo/release/squid-literal-search"]
+    if args.borrowed_aot:
+        artifacts.extend(("scan-borrowed.wasm", "scan-borrowed.so"))
     edge_cases = edges(out)
     for case in edge_cases:
         reference = run_trial(case, "rg-mmap", out, cpus)
-        for variant in VARIANTS[1:]:
+        for variant in variants[1:]:
             parity(reference, run_trial(case, variant, out, cpus), f"{case.name}/{variant}")
-    print(f"Passed {len(edge_cases)} differential edge cases across all {len(VARIANTS)} variants", flush=True)
+    print(f"Passed {len(edge_cases)} differential edge cases across all {len(variants)} variants", flush=True)
 
     cases = [Case("source-sparse-1", "linux-6.12", "NETDEV_TX_BUSY", 1),
              Case("source-sparse-4", "linux-6.12", "NETDEV_TX_BUSY", 4),
@@ -220,17 +248,15 @@ def main():
                   kernel_archive_sha256=KERNEL_SHA256, cpus=cpus, block_bytes=BLOCK, corpora=corpora,
                   build_toolchain=toolchain,
                   rust_version=subprocess.check_output(["rustc", f"+{RUST}", "--version"], text=True).strip(),
-                  artifacts={str(path.relative_to(out)): digest(path) for path in
-                             [out / "rg", out / "scan.wasm", out / "scan.so", out / "measure_proc",
-                              out / "cargo/release/squid-literal-search"]},
+                  artifacts={name: digest(out / name) for name in artifacts},
                   cases=[case.__dict__ for case in cases], trials=[])
     for case in cases:
         reference = run_trial(case, "rg-mmap", out, cpus)
-        for variant in VARIANTS[1:]:
+        for variant in variants[1:]:
             parity(reference, run_trial(case, variant, out, cpus), f"{case.name}/{variant} warm-up")
         for index in range(args.rounds):
-            rotation = index % len(VARIANTS)
-            order = VARIANTS[rotation:] + VARIANTS[:rotation]
+            rotation = index % len(variants)
+            order = variants[rotation:] + variants[:rotation]
             if index % 2:
                 order.reverse()
             for variant in order:

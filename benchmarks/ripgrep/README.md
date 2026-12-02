@@ -4,6 +4,12 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+The runner now includes a read-only borrowed-input arm. On the original
+log workloads it used **23–27% less sparse CPU** and **21–22% less dense
+CPU** than copied Squid. It led both stock ripgrep modes on CPU, wall
+time, and peak RSS for both log workloads. The copied runner remains
+faster on most of the source tree workloads. [Current runner results](#read-only-file-windows-in-the-runner)
+
 The direct filename reader now caps its buffer at 64 KiB. It uses
 **12–13% less peak RSS** on the scored source filename search. Squid
 uses **6–8% more CPU** than Rust with the same limit on that workload.
@@ -1128,6 +1134,68 @@ literals. The borrowed variants agreed with ripgrep on **133**
 additional fixture files.
 [Paired samples, profiles, sources and verification](directory-open-results.json)
 
+### Read-only file windows in the runner
+
+The `squid-borrowed` arm maps each large count input once. It binds a
+512 KiB window and enough lookahead to finish split literals, then
+releases completed pages after the guest's view ends. Small files and
+filename searches read into a reusable buffer. The guest copies only
+its search metadata. It samples the input to choose between the
+line-offset predictor and a rare-byte prefilter. The `rust-window` arm
+uses the same mapping and retirement policy. [Squid scanner](scan_borrowed.sq) ·
+[Native runner](src/main.rs)
+
+| Log workload | CPU saved vs copied Squid | CPU saved vs mapped ripgrep | Borrowed Squid peak RSS |
+| --- | ---: | ---: | ---: |
+| Sparse | 23–27% | 17–19% | 5.25–5.31 MiB |
+| Dense | 21–22% | about 57% | 5.19–5.25 MiB |
+
+These are paired CPU results and median peak RSS from two 13-round
+suite runs. Dense borrowed Squid also used **22–23% less CPU** than
+`rust-window`. Against the independently optimized prefaulted Rust
+control, the unprofiled dense build used **0.4–3.9% more CPU** and
+about **82% less peak RSS**. The separately profiled Squid build cut
+sparse CPU by a further **2.3–3.8%**, leaving it **1.1–2.6%** behind
+the current runner's whole-file Rust arm. The copied Squid filename
+arm still used **3.8–4.3% more CPU** than direct Rust. Its four-worker
+dense source count used **5.2–10.5% more CPU**.
+[Full suite, stronger Rust references, and raw samples](borrowed-runner-results.json)
+
+With the same copied Wasm in both launchers, the copied source arms'
+paired CPU changes ranged from **0.8% lower to 1.5% higher**. Filename
+wall time was **1.8–6.2% higher** in the two comparisons. Restricting
+failure cleanup to the borrowed arm left the filename wall-time
+result near the higher end of that range.
+[Launcher comparison](borrowed-runner-results.json)
+
+A phase trace on the sparse log workload measured **6.06 ms CPU** in
+guest calls, including page faults. Binding, preparing metadata, and
+finishing the 208 windows accounted for about **0.26 ms** together.
+Retiring completed pages took **1.07 ms**. The selected sparse anchors
+occurred 257 times across the windows, equal to the literal match count. Changing the
+mapping advice did little at the tested width. Replacing the whole-file
+map with a new mapping per window raised CPU substantially. Two
+versions that counted lines using combined literal and newline masks
+also used more CPU on dense logs. [Phase data and focused experiments](borrowed-runner-results.json)
+
+The profile-guided build is a local CPU improvement with an
+independent training step. A larger change could batch page retirement
+separately from scanning. It would have to account for the unread
+lookahead and the higher peak RSS from retaining completed pages. A
+native witness confirmed that a single callback can return prefixes
+of an already bound mapping. Wtime rejects rebinding during the
+invocation, and the compiler rejects an entry with both an input view
+and a separate progress callback. The measured binding expense limits
+the gain from eliminating re-entry alone.
+[Callback reproducers and profile](borrowed-runner-results.json)
+
+All six scored outputs matched the recorded witnesses. Both runs
+passed 14 edge cases, including a literal and a pending line across
+mapped window boundaries. An independent corpus added 133 seam files.
+The host also released or discarded the guest as expected on a trap
+and on injected bind and unbind failures.
+[Verification and artifact identities](borrowed-runner-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
@@ -1182,3 +1250,7 @@ python3 benchmarks/ripgrep/run.py \
 To reproduce the tuned copied-packet build on a compatible CPU, use
 `--aot /path/to/wtime-aot --target-cpu x86-64-v3` in place of
 `--toolchain`. Use Wtime `69336a9` to match the verified build.
+
+Add `--borrowed-aot /path/to/wtime-aot --target-cpu x86-64-v3` to
+build and measure the borrowed Squid and windowed Rust arms. The
+recorded runner results use Wtime `a1c2b56` for both backends.

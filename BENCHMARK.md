@@ -434,6 +434,8 @@ The profiled file-region snapshot used **19–20% less mixed CPU** than cached S
 
 ## CLI case study with ripgrep
 
+The read-only window runner cut sparse-log CPU by **23–27%** and dense-log CPU by **21–22%** versus copied Squid. It leads both stock ripgrep modes on the log workloads. Independently optimized Rust still leads on sparse CPU and can lead on dense CPU, while direct Rust uses less peak memory on both logs. [Current windowed results](benchmarks/ripgrep/README.md#read-only-file-windows-in-the-runner)
+
 The direct filename reader caps each worker's input window at 64 KiB, cutting peak RSS by **12–13%** on the scored source search. On sparse-log counts, Squid used **1–4% less wall time** and **14–21% more CPU** than mapped ripgrep in two paired repeats. Prefaulted matched Rust led both log workloads on CPU. [Current results and host-span reproducers](benchmarks/ripgrep/README.md#filename-buffer-and-borrowed-input)
 
 Masked SIMD confirmation and repeated line offsets cut dense-log CPU by **6–7%** and wall time by **5–6%** across two 23-round repeats. Squid led direct-read Rust on dense-log CPU by **3–5%**. Mapped Rust still led both log workloads on CPU. A bounded mapping prototype measured **2–7%** lower sparse-log CPU than mapped stock ripgrep and isolated the guest's repeated mapping overhead. [Current results and mapping profile](benchmarks/ripgrep/README.md#short-literal-confirmation-and-repeated-line-offsets)
