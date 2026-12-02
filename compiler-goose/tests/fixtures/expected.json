@@ -2549,7 +2549,7 @@
     {
      "body_elaborations": 398,
      "body_lowerings": 399,
-     "check_occurs_steps": 3204,
+     "check_occurs_steps": 3202,
      "checker": {
       "associated_steps": 1514,
       "inference_steps": 7345,
@@ -2575,8 +2575,8 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 4555,
-     "type_nodes": 9804,
-     "type_versions": 1403,
+     "type_nodes": 9801,
+     "type_versions": 1401,
      "wasm_bytes": 4691
     }
    ],
@@ -4537,7 +4537,7 @@
     {
      "body_elaborations": 451,
      "body_lowerings": 452,
-     "check_occurs_steps": 4253,
+     "check_occurs_steps": 4252,
      "checker": {
       "associated_steps": 1991,
       "inference_steps": 10337,
@@ -4563,8 +4563,8 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 6657,
-     "type_nodes": 14455,
-     "type_versions": 1993,
+     "type_nodes": 14454,
+     "type_versions": 1992,
      "wasm_bytes": 11165
     }
    ],

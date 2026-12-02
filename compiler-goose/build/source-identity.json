@@ -23,8 +23,8 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/goose-to-wasm/stdlib"
   },
-  "digest": "794f9338068828b20546ec40092b99a7482eabb4c9d4f468a54814c07a75828b",
-  "goose": "/home/mewhhaha/.local/lib/goose-to-wasm/goosew",
+  "digest": "dabb8880c5e96c14bbeba840e6b526ab41c4a0f9ee693109e11feeaf64536913",
+  "goose": "/home/mewhhaha/src/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
     "/home/mewhhaha/src/goose-to-wasm/stdlib"
@@ -250,9 +250,9 @@
       "sha256": "92eaaa3e23438ab86aba3fc68cb4513aa7902da7bcd3c78ae83ff9807ee4a39d"
     },
     {
-      "bytes": 1185245,
+      "bytes": 1185922,
       "path": "src/check/check.goose",
-      "sha256": "9c21e54139143fbc6cd7f8eb033db838a0de7bf8237f4f549c2c551c2755dcaa"
+      "sha256": "6b5aa65b808531a0b2ad373d4bd15ff2c68b47c2000ef49763a3b2e81a8eda38"
     },
     {
       "bytes": 58761,
@@ -285,9 +285,9 @@
       "sha256": "a5f038a4e2eb49a70c204d1a5b3af694de4e8c18d317d6947d8b7283049fd53f"
     },
     {
-      "bytes": 313387,
+      "bytes": 313785,
       "path": "src/check/core_builder.goose",
-      "sha256": "3c45e752e4df976362ca14eb03884083c864c1d84f09e2e290a1e66dbd92be2f"
+      "sha256": "3a533cffd40e3eb3f5d8ba477b576f994fd5ad5f49ed01e08d7b94ac737b7fec"
     },
     {
       "bytes": 13330,
@@ -445,9 +445,9 @@
       "sha256": "caf9cd0e2cd18d1e1fe10fa404769674663959bf997f8bfae8fefe520f3ec884"
     },
     {
-      "bytes": 156982,
+      "bytes": 157284,
       "path": "src/direct/emit.goose",
-      "sha256": "1ead3cd0e82b01ed82e3ebb4504012764d7ba51021f48b5bbd34fac3104daf35"
+      "sha256": "5e8218b6df763b25265e9ef4a96e94904c4a1928cc15383401f4b88464097c1b"
     },
     {
       "bytes": 168321,
@@ -780,9 +780,9 @@
       "sha256": "3801e357f2f687bb92a55640dc2ff5e19fc32d53ec820246bb96b934bf2c1b6f"
     },
     {
-      "bytes": 17859,
+      "bytes": 17870,
       "path": "src/reuse/parse_packet.goose",
-      "sha256": "9bcdd62b835514349e12376dc3b5ba8cb7a85c5b3a2f845c09d34e0242b56a38"
+      "sha256": "4a9700c385af917e5656cd2d795fc41ef7867f80c104020b0adc20439e98a04e"
     },
     {
       "bytes": 22788,

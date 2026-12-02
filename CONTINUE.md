@@ -1,6 +1,25 @@
 # Working on Squid and Gdev
 
-## Current frontier (2 December 2026)
+## Current frontier (3 December 2026)
+
+- **Stdlib Omega Wave (`94146c16`), Compiler Frontend/Lowering Speedups (`a6f59d26`), and Downstream Literal-Domain / Parallel-Worker Fixes (3 December 2026):**
+  - **Stdlib Omega Wave (`94146c16` — `std/{bytes,json,sort,text}.sq`, `compiler-goose/tools/verify_bytes_pow10.py`):**
+    - Upgraded `std/bytes.sq` (exact Eisel-Lemire `parse_f64`/`parse_f64_view` across 696 verified power-of-10 pairs / 1,392 limbs, single-pass `<16`-scalar UTF-8 `from_text` cutting 16-byte mixed CPU time `19.1%–21.2%`, SIMD scanning), `std/json.sq` (fast token/escape scanner and number parser), `std/sort.sq` (Hoare-partitioned `pdqsort`, `1.15–1.28×` faster on 1,024–16,384 boxed records across CPUs 7 & 5), and `std/text.sq` (SIMD search, slice-aware joins/quoting, static `source.length` index-proof preservation). Every stdlib track passed independent two-core correctness and performance audits.
+  - **Compiler Frontend / Checker / Lowering / Uniqueness Wave (`a6f59d26` — Tracks F1 + F2: `check/{types,effects,check,core_builder,uniqueness}.goose`, `parse/{parser,source_operators}.goose`):**
+    - Preserved byte-identical Wasm across all 113 fixtures, 206 uniqueness records, and 326-module Gdev at 1 and 8 workers.
+    - Idle-host paired speedups vs `94146c16`: real 326-module Gdev 1W (CPU 7, 7 pairs) `4,300.9 → 3,936.2 ms` (**−7.4%**, 7/7 wins; parse −18.4%, check −7.2%, lower −11.4%); Gdev 8W (all CPUs, 7 pairs) `749.4 → 728.8 ms` (**−3.5%**, 7/7 wins; check wall −7.5%, worker CPU `2,143.1 → 1,954.9 ms` **−8.0%**); single-project CPU 7 (9 pairs): `chainMono(1000)` −7.5%, `std/array` −5.7%, `fanout(200)` −3.8%, `chainGeneric(300)` −3.6%, `std/text` −3.4%, `std/simd` −1.9%, `diamond(16)` +1.3% (parse −11.6%, check −4.2%).
+  - **Downstream-caught literal-domain & parallel-worker fixes (this checkpoint — `check/{core_builder,check}.goose`, `reuse/parse_packet.goose`, `direct/emit.goose`, `tests/guest/literal_domains.test.ts`):**
+    - Fixed shorthand record-field coercion drop (`core_builder.goose:recordExpressionFields`), pre-widening `expr_types` recording on bare record literals (`check.goose:recordLiteral`), expected record/product propagation into `let` bodies (`check.goose:letStatementBody`), and leaf field-rebind widening (`check.goose:rebindFields`) that caused a 4-byte `$Step` layout mismatch in `../gdev` (`tests/minors_game.sq` & `tests/scenarios.sq`). Updated 2 counter-only fixture records (`explicit-qualifier.sq`, `scoped-loop-refinement.sq`; zero Wasm/exit/diagnostic diffs).
+    - Extended `reuse/parse_packet.goose` `reloc_kind` to 110 entries so parallel `serve-project` parse workers relocate AST tags `103..=109` (`region`, literal-domain types, string/range patterns), fixing `../ink/tests/comptime_codec.sq`.
+    - Fixed `direct/emit.goose` (`packTyGrow`, `packTy`, `unpackTy`) to serialize all 7 payload words (28 bytes) of `Tag.domain` across parallel backend workers.
+    - Added executed-Wasm regression tests in `tests/guest/literal_domains.test.ts` (`10/10` passing).
+  - **Full qualification (`compiler-goose/build/squidc-goose` release SHA-256 `5e6cd6222197fd695cd5e7d92d19fdd0b63ae3b4ebf57013b1eb853e60c1557f`, source identity `dabb8880c5e96c14bbeba840e6b526ab41c4a0f9ee693109e11feeaf64536913`):**
+    - **Squid gate:** `verify_{goosehash_constants,lexer_pow10,bytes_pow10}.py` clean; `test_direct.py` (`runtime` 9,157 B, `writer` 354 B), `test_uniqueness.py` (`206/206`), `test_fixtures.py` (`113/113`); `test:compiler:tasks` (`25/25`), `package:pack`, `deno check host/*.ts`, `deno publish --dry-run --allow-dirty`, `test:editor`, `test:project-client`, `test:std`, `squid-cli` Rust tests (`65/65`), and `deno task test:guest` (**1,429 passed | 0 failed | 75 ignored**).
+    - **`../ink` (non-mutating overlay with `runtimeIndexChecks: true`, installed `pen` SHA-256 `2122d980...`):** **517/517 passed across all 104 modules** (`513` checks in 100 modules + `4` must-not-compile in 4 modules, `3.0 s`).
+    - **`../gdev`:** 8-worker full build in `609.96 ms` (`8,944,065 B`, `3,768` emitted functions, `main.wasm` SHA-256 `0c50cc6efd2d250e3e1a93de5a2f9669268539b3a320ec51497cce44913b76fb`); **1,451/1,451** Squid tests across 227 modules (`1,296` checks + `148` must-trap + `7` must-not-compile); **16/16** Rust `tools/tech` tests.
+    - **Live NVIDIA GeForce RTX 4080 SUPER Vulkan Gdev frame (`scripts/integration/run_pen.py --launch --hardware`):** 6/6 checks PASS (`compiled_wasm_unchanged: true`, `scene_sha256: 156d9f802916ce2bbe1b5d85da494b9da8237282c4f0318bf487c2a3ab67f9af`), visually inspected 640×480 PNG matching golden SHA-256 `19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`.
+
+### Earlier 2 December 2026 frontier
 
 - **Idiomatic Wasm 18/18 clean sweep + 0.557× geomean compiler & stdlib upgrades (2 December 2026, on top of `35aa4a1c` / `6f95bcd6`):**
   - **Compiler & stdlib (`std/text.sq`, `direct/{emit,function_calls,function_control,function_spark,function_storage}.goose`, `driver/cli.goose`):**

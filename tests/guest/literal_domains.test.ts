@@ -1,4 +1,6 @@
 import { strict as assert } from "node:assert";
+import { createProjectCompiler } from "../../host/project_client.ts";
+import { instantiateGuest } from "../../host/guest.ts";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 
 const compiler = Deno.args[0] ??
@@ -1029,5 +1031,163 @@ io test_extended (): #[U32] =>
     assert.equal(wat.includes("i32.div_s"), false, "expected zero i32.div_s after flow-narrowed non-negative guard");
     assert.equal(wat.includes("i32.load8_u"), true, "expected i32.load8_u for nested niche / disjoint niche / bitpacked");
     assert.equal(wat.includes("i32.load8_s"), true, "expected i32.load8_s for signed disjoint niche Status");
+  }
+});
+
+Deno.test("shorthand record fields and field rebindings widen domain values to declared layouts", async () => {
+  const source = `
+func pick_amount (flag: Bool) =>
+  if flag then 4 else 1
+
+func pick_method (write: Bool) =>
+  if write then "POST" else "GET"
+
+type BoxedStep is data = $BoxedStep {
+  amount: U32,
+  interval: F32,
+  reach: F32,
+  speed: F32,
+  label: Text,
+  items: &[U32],
+}
+
+type BareStep = {
+  amount: U32,
+  interval: F32,
+  reach: F32,
+  speed: F32,
+  label: Text,
+  items: &[U32],
+}
+
+func read_boxed (step: BoxedStep): U32 =>
+  let $BoxedStep { amount, interval, reach, speed, label, items } = step
+  let sum = 0u32
+  for x in items:
+    sum := sum + x
+  return amount + interval.to_u32 + reach.to_u32 + speed.to_u32 + label.length + sum
+
+func read_bare (step: BareStep): U32 =>
+  let sum = 0u32
+  for x in step.items:
+    sum := sum + x
+  return step.amount + step.interval.to_u32 + step.reach.to_u32 + step.speed.to_u32 + step.label.length + sum
+
+io test_shorthand_and_rebind (flag: Bool): #[U32] =>
+  let backing: #[U32] = #[100, 200]
+  let items = &backing[0..2]
+  let amount = pick_amount flag
+  let label = pick_method flag
+  let interval = 2.0
+  let reach = 3.0
+  let speed = 5.0
+
+  // 1. Boxed nominal constructor with shorthand IntDomain + StrDomain fields
+  let boxed = $BoxedStep { amount, interval, reach, speed, label, items }
+  let r1 = read_boxed boxed
+
+  // 2. Bare typed record literal with shorthand IntDomain + StrDomain fields
+  let bare: BareStep = { amount, interval, reach, speed, label, items }
+  let r2 = read_bare bare
+
+  // 3. Direct nominal field rebinding from IntDomain and StrDomain
+  boxed.amount := pick_amount (not flag)
+  boxed.label := pick_method (not flag)
+  let r3 = read_boxed boxed
+
+  // 4. Indexed array-of-nominal field rebinding from IntDomain and StrDomain
+  let steps: #[BoxedStep] = #[$BoxedStep { amount, interval, reach, speed, label, items }]
+  let r4 = 0u32
+  if steps.length > 0:
+    steps[0].amount := pick_amount (not flag)
+    steps[0].label := pick_method (not flag)
+    r4 := read_boxed steps[0]
+
+  return #[r1, r2, r3, r4]
+`;
+
+  await compileAndRun(source, (guest) => {
+    // flag=true: amount=4, label="POST"(4), interval=2, reach=3, speed=5, data=100+200 => 318
+    // not flag:  amount=1, label="GET"(3),  interval=2, reach=3, speed=5, data=100+200 => 314
+    assert.deepEqual(Array.from(guest.call("test_shorthand_and_rebind", true) as Uint32Array), [318, 318, 314, 314]);
+    assert.deepEqual(Array.from(guest.call("test_shorthand_and_rebind", false) as Uint32Array), [314, 314, 318, 318]);
+  });
+});
+
+Deno.test("parallel serve-project parse workers relocate region, literal-domain, and string/range pattern AST tags", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "squid-par-domain-tags-" });
+  try {
+    await Deno.writeTextFile(
+      `${dir}/dom_mod.sq`,
+      `
+type Mode = "GET" | "POST"
+type Small = 0..=7 | 10
+
+func score (m: Mode) -> (n: Small): U32 =>
+  let base: U32 = case m of
+    "GET" => 10
+    "POST" => 20
+  let bonus: U32 = case n of
+    0..=3 => 1
+    4..=7 => 2
+    10 => 3
+  let out: U32 = region:
+    let tmp: #[2; U32] = #[base, bonus]
+    return tmp[0] + tmp[1]
+  return out
+`,
+    );
+    await Deno.writeTextFile(
+      `${dir}/sib_a.sq`,
+      `func a (x: U32): U32 => x + 1\n`,
+    );
+    await Deno.writeTextFile(
+      `${dir}/sib_b.sq`,
+      `func b (x: U32): U32 => x + 2\n`,
+    );
+    const entry = `${dir}/main.sq`;
+    await Deno.writeTextFile(
+      entry,
+      `
+import * as bytes from "std/bytes"
+import * as dom from "./dom_mod"
+import * as sa from "./sib_a"
+import * as sb from "./sib_b"
+
+io run_par (flag: Bool): U32 =>
+  let m: dom.Mode = if flag then "POST" else "GET"
+  let n: dom.Small = if flag then 10 else 5
+  let raw = bytes.from_text "42"
+  let parsed = case bytes.parse_u32 raw 0 raw.length of
+    $Some v => v
+    $Nothing => 0
+  return dom.score m n + sa.a (sb.b parsed)
+`,
+    );
+    const project = await createProjectCompiler({
+      executable: compiler,
+      entry,
+      stdRoot,
+      prelude: `${stdRoot}/prelude.sq`,
+      frontendWorkers: 2,
+      semanticWorkers: 2,
+    });
+    try {
+      const built = await project.build();
+      assert.equal(built.success, true, built.success ? "" : JSON.stringify(built.diagnostics));
+      const guest = await instantiateGuest(built.bytes);
+      try {
+        // flag=false: GET(10) + 5->2 + 42+2+1 = 57
+        assert.equal(guest.call("run_par", false), 57);
+        // flag=true:  POST(20) + 10->3 + 42+2+1 = 68
+        assert.equal(guest.call("run_par", true), 68);
+      } finally {
+        guest.dispose();
+      }
+    } finally {
+      await project.dispose();
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

@@ -1859,6 +1859,8 @@ recursive fn packTyGrow(types: const squid_direct_types::Types&, ty: Ty, out: u8
             packU32Grow(out, types.words[n.a + 2]);
             packU32Grow(out, types.words[n.a + 3]);
             packU32Grow(out, types.words[n.a + 4]);
+            packU32Grow(out, types.words[n.a + 5]);
+            packU32Grow(out, types.words[n.a + 6]);
         },
         array, packed, seq, ref, view, link, provider, cell => {
             packTyGrow(types, n.a, out);
@@ -1917,6 +1919,8 @@ recursive fn packTy(types: const squid_direct_types::Types&, ty: Ty, out: u8[>..
             packU32(out, types.words[n.a + 2]);
             packU32(out, types.words[n.a + 3]);
             packU32(out, types.words[n.a + 4]);
+            packU32(out, types.words[n.a + 5]);
+            packU32(out, types.words[n.a + 6]);
         },
         array, packed, seq, ref, view, link, provider, cell => {
             packTy(types, n.a, out);
@@ -1989,14 +1993,16 @@ recursive fn unpackTy(
     }
     let code = (tag_b - 1) as u32;
     if code == 25 {
-        if pos + 20 > pkt.len { ok = false; return 0; }
+        if pos + 28 > pkt.len { ok = false; return 0; }
         let w0 = binary::u32le(pkt, pos);
         let w1 = binary::u32le(pkt, pos + 4);
         let w2 = binary::u32le(pkt, pos + 8);
         let w3 = binary::u32le(pkt, pos + 12);
         let w4 = binary::u32le(pkt, pos + 16);
-        pos += 20;
-        let res, err = types.intern(squid_direct_types::Tag.domain, [w0, w1, w2, w3, w4]);
+        let w5 = binary::u32le(pkt, pos + 20);
+        let w6 = binary::u32le(pkt, pos + 24);
+        pos += 28;
+        let res, err = types.intern(squid_direct_types::Tag.domain, [w0, w1, w2, w3, w4, w5, w6]);
         if err != squid_direct_types::Error.none { ok = false; return 0; }
         return res;
     }
