@@ -68,6 +68,8 @@ struct Slot {
     bound_valid: bool = false,
     bound_len: u32 = 0xffffffff,
     view_mem: u8 = 0xff,
+    view_mems: u8[8] = [0xff; 8],
+    in_place: bool = false,
 }
 
 // named: a function or constant binding; lambda: a closure node of the
@@ -391,6 +393,10 @@ root struct State {
     // Direct .rodata constant scalar array tables: (unit, binding) -> 1-based index into rodata_entries.
     rodata_map: U64Map = U64Map {},
     rodata_entries: RodataEntry[>..] = [],
+    rodata_started: bool = false,
+    rodata_base: u32 = 0,
+    // Single-shot static .bss scratch reserved before .rodata/stdin (16-byte aligned).
+    ss_bss_bytes: u32 = 0,
     // Lazy Design H Seq (~[T]) runtime globals, slab allocator, and per-type helpers.
     seq_rt_ready: bool = false,
     seq_slab_head: u32 = 0,

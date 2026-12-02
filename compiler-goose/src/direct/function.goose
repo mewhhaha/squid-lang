@@ -261,6 +261,20 @@ struct KnownClosure {
     lambda_env: Env = Env {},
     depth: u32 = 0,
 }
+// Flat local destination for an immediately-matched 2-variant nullable-niche sum,
+// avoiding arena allocation, stores, and reloads when consumed directly by pattern_bind/match_.
+struct FlatSumDest {
+    active: bool = false,
+    slot: u32 = 0xffffffff,
+    sum_ty: Ty = 0,
+    null_tag: u32 = 0,
+    some_tag: u32 = 0,
+    payload_ty: Ty = 0,
+    tag_local: u32 = 0,
+    payload: Val = Val {},
+    view_mems: u8[8] = [0xff; 8],
+    some_deliveries: u32 = 0,
+}
 struct Fn {
     response_allocation: u32 = 0,
     // Valid only during emission of a straight-line, pre-sized append loop.
@@ -296,8 +310,8 @@ struct Fn {
     checked_views_len: i64 = 0,
     // Statically known backing memory of Tag.view locals (by word-0 slot local):
     // 0 = guest memory 0, 1 = host read-only memory 1, 2 = dynamic (check slot == host_ro_view_slot).
-    view_mem_locals: u32[32] = [0; 32],
-    view_mem_kinds: u8[32] = [0; 32],
+    view_mem_locals: u32[64] = [0; 64],
+    view_mem_kinds: u8[64] = [0; 64],
     view_mem_len: i64 = 0,
     checked_elems: CheckedElem[8] = [CheckedElem {}; 8],
     checked_elems_len: i64 = 0,
@@ -392,6 +406,18 @@ struct Fn {
     // Direct child Core node eligible to elide F32 NaN canonicalization because
     // its immediate parent is itself a canonicalizing consumer.
     elide_f32_nan_node: u32 = 0,
+    // Immediately-matched nullable-niche sum flattened into Wasm locals (no heap outline).
+    pending_flat_sum: FlatSumDest = FlatSumDest {},
+    pending_flat_sum_node: u32 = 0,
+    pending_flat_sum_used: bool = false,
+    active_flat_sum: FlatSumDest = FlatSumDest {},
+    // In-place flat multi-word return destination for inlineSmall (loop-carry coalescing).
+    pending_dest_val: Val = Val {},
+    pending_dest_node: u32 = 0,
+    pending_dest_used: bool = false,
+    // Terminal loop-carry binding eligible to write straight into its carry.iteration locals.
+    inplace_carry_bind: u32 = 0,
+    inplace_carry_val: Val = Val {},
     // Lazily computed per-body map of local F32 bindings whose NaN payload may be observed.
     nan_elide_computed: bool = false,
     nan_observed: squid_support_intmap::Map = squid_support_intmap::Map {},
@@ -1066,7 +1092,7 @@ fn recordViewMem(f: Fn&, slot_loc: u32, kind: u8) {
             return;
         }
     }
-    if f.view_mem_len >= 32 { return; }
+    if f.view_mem_len >= 64 { return; }
     f.view_mem_locals[f.view_mem_len] = slot_loc;
     f.view_mem_kinds[f.view_mem_len] = kind;
     f.view_mem_len += 1;
@@ -1080,14 +1106,132 @@ fn mergeViewMem(f: Fn&, slot_loc: u32, kind: u8) {
     }
     recordViewMem(f, slot_loc, kind);
 }
-// Returns 0 = guest memory 0, 1 = host read-only memory 1, 2 = dynamic.
-fn viewMemKind(g: const Generator&, f: const Fn&, container: Val) -> u8 {
-    if !g.module.has_host_ro || tagOf(g, container.ty) != squid_direct_types::Tag.view { return 0; }
-    let slot_loc = w(g, container, 0);
+fn viewMemKindAt(f: const Fn&, slot_loc: u32) -> u8 {
     for i in 0..f.view_mem_len {
         if f.view_mem_locals[i] == slot_loc { return f.view_mem_kinds[i]; }
     }
     return 2;
+}
+// Returns 0 = guest memory 0, 1 = host read-only memory 1, 2 = dynamic.
+fn viewMemKind(g: const Generator&, f: const Fn&, container: Val) -> u8 {
+    if !g.module.has_host_ro || tagOf(g, container.ty) != squid_direct_types::Tag.view { return 0; }
+    return viewMemKindAt(f, w(g, container, 0));
+}
+// Collects word offsets of all unboxed Tag.view fields inside `ty` (up to 8).
+recursive fn collectViewWordOffsets(g: Generator&, ty: Ty, base_off: u32, out: u32[8]&, len: i64&, overflow: bool&, depth: i64) {
+    if depth > 8 || overflow { overflow = true; return; }
+    let tag = tagOf(g, ty);
+    if tag == squid_direct_types::Tag.view {
+        if len >= 8 { overflow = true; return; }
+        out[len] = base_off;
+        len += 1;
+        return;
+    }
+    if tag != squid_direct_types::Tag.tuple && tag != squid_direct_types::Tag.record && tag != squid_direct_types::Tag.nominal {
+        return;
+    }
+    let boxed, berr = g.types.boxed(ty);
+    if berr != squid_direct_types::Error.none || boxed { return; }
+    if tag == squid_direct_types::Tag.tuple {
+        let n = g.types.node(ty);
+        var off = base_off;
+        for i in 0..(n.b as i64) {
+            let item_ty = g.types.words[n.a + i];
+            let iw, iwerr = g.types.layout(item_ty);
+            if iwerr != squid_direct_types::Error.none { overflow = true; return; }
+            collectViewWordOffsets(g, item_ty, off, out, len, overflow, depth + 1);
+            off += iw.len as u32;
+        }
+        return;
+    }
+    if tag == squid_direct_types::Tag.record {
+        let n = g.types.node(ty);
+        var off = base_off;
+        for i in 0..(n.b as i64) {
+            let fty = g.types.recordField(ty, i).ty;
+            let fw, fwerr = g.types.layout(fty);
+            if fwerr != squid_direct_types::Error.none { overflow = true; return; }
+            collectViewWordOffsets(g, fty, off, out, len, overflow, depth + 1);
+            off += fw.len as u32;
+        }
+        return;
+    }
+    // Unboxed 1-constructor nominal (e.g. `Lines = $Lines { source: &[U8], index: U32 }`).
+    let is_niche, _, _, _, nerr = g.types.nullableNiche(ty);
+    if nerr != squid_direct_types::Error.none || is_niche { return; }
+    let cases, cerr = g.types.variants(ty);
+    if cerr != squid_direct_types::Error.none || cases.len != 1 { return; }
+    let pty = g.types.variant_payloads[cases.payloads];
+    collectViewWordOffsets(g, pty, base_off, out, len, overflow, depth + 1);
+}
+fn mergeViewMemsIntoArray(g: Generator&, f: const Fn&, val: Val, dst: u8[8]&, first: bool) {
+    if !g.module.has_host_ro || val.len == 0 { return; }
+    var offs: u32[8] = [0; 8];
+    var len: i64 = 0;
+    var overflow = false;
+    collectViewWordOffsets(g, val.ty, 0, offs, len, overflow, 0);
+    if overflow {
+        for k in 0..8 { dst[k] = 2; }
+        return;
+    }
+    for k in 0..len {
+        let vm = viewMemKindAt(f, w(g, val, offs[k] as i64));
+        if first || dst[k] == 0xff { dst[k] = vm; }
+        else if dst[k] != vm { dst[k] = 2; }
+    }
+}
+fn applyViewMemsFromArray(g: Generator&, f: Fn&, val: Val, src: u8[8]) {
+    if !g.module.has_host_ro || val.len == 0 { return; }
+    var offs: u32[8] = [0; 8];
+    var len: i64 = 0;
+    var overflow = false;
+    collectViewWordOffsets(g, val.ty, 0, offs, len, overflow, 0);
+    if overflow { return; }
+    for k in 0..len {
+        if src[k] != 0xff {
+            recordViewMem(f, w(g, val, offs[k] as i64), src[k]);
+        }
+    }
+}
+fn mergeAggregateViewMems(g: Generator&, f: Fn&, from: Val, to: Val) {
+    if !g.module.has_host_ro || from.len == 0 || from.len != to.len { return; }
+    var offs: u32[8] = [0; 8];
+    var len: i64 = 0;
+    var overflow = false;
+    collectViewWordOffsets(g, from.ty, 0, offs, len, overflow, 0);
+    if overflow { return; }
+    for k in 0..len {
+        mergeViewMem(f, w(g, to, offs[k] as i64), viewMemKindAt(f, w(g, from, offs[k] as i64)));
+    }
+}
+fn canFlattenNullableNiche(g: Generator&, f: const Fn&, sum_ty: Ty, id: u32) -> bool, u32, u32, Ty {
+    let is_niche, null_tag, some_tag, payload_ty, nerr = g.types.nullableNiche(sum_ty);
+    if nerr != squid_direct_types::Error.none || !is_niche { return false, 0, 0, 0; }
+    let p_boxed, pberr = isBoxed(g, f, payload_ty, id);
+    if pberr != squid_direct_types::Error.none || p_boxed { return false, 0, 0, 0; }
+    let p_words, pwerr = g.types.layout(payload_ty);
+    if pwerr != squid_direct_types::Error.none || p_words.len == 0 || p_words.len > 16 { return false, 0, 0, 0; }
+    return true, null_tag, some_tag, payload_ty;
+}
+fn emitUnpackNullableToFlat(g: Generator&, f: Fn&, value: Val, dest: FlatSumDest&, id: u32) -> Error {
+    lget(g, w(g, value, 0));
+    let non_null = open(g, f, OP_if_);
+    i32Const(g, dest.some_tag);
+    lset(g, dest.tag_local);
+    let loaded, lerr = readOutlinedPayload(g, f, w(g, value, 0), dest.payload_ty, id);
+    if lerr != squid_direct_types::Error.none { return lerr; }
+    let cerr = copy(g, f, loaded, dest.payload, id);
+    if cerr != squid_direct_types::Error.none { return cerr; }
+    if g.module.has_host_ro {
+        for k in 0..8 { dest.view_mems[k] = 2; }
+    }
+    dest.some_deliveries += 1;
+    popCheckedArraysAt(f, non_null);
+    op(g, OP_else_);
+    i32Const(g, dest.null_tag);
+    lset(g, dest.tag_local);
+    close(g, f);
+    return squid_direct_types::Error.none;
 }
 fn emitMemArg(g: Generator&, align: u32, offset: u32, mem_idx: u32 = 0) {
     if mem_idx == 0 || squid_direct_writer::singleShotEnabled() {
@@ -1772,6 +1916,59 @@ fn copy(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
     }
     return squid_direct_types::Error.none;
 }
+// Parallel-safe word copy when `from` and `to` may share Wasm locals (e.g.
+// in-place tuple rotation `(item, a, b) -> (a, b, c)`). Emits zero moves for
+// unchanged words and uses a temporary local only to break true cycles.
+fn copyParallel(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
+    if from.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
+    if from.len != to.len || isShadowVal(g, to) || from.len <= 1 || from.len > 16 {
+        return copy(g, f, from, to, id);
+    }
+    let count = from.len as i64;
+    var src: u32[16] = [0; 16];
+    var dst: u32[16] = [0; 16];
+    var done: bool[16] = [false; 16];
+    var remaining: i64 = 0;
+    for at in 0..count {
+        src[at] = g.s.words[from.start + at];
+        dst[at] = g.s.words[to.start + at];
+        if src[at] == dst[at] { done[at] = true; }
+        else { remaining += 1; }
+    }
+    while remaining > 0 {
+        var progressed = false;
+        for at in 0..count {
+            if done[at] { continue; }
+            var clobbers = false;
+            for other in 0..count {
+                if !done[other] && other != at && src[other] == dst[at] {
+                    clobbers = true;
+                    break;
+                }
+            }
+            if !clobbers {
+                opIndex(g, OP_local_get, src[at]);
+                opIndex(g, OP_local_set, dst[at]);
+                done[at] = true;
+                remaining -= 1;
+                progressed = true;
+            }
+        }
+        if !progressed {
+            // Break one cycle by spilling its first destination into a fresh temp local.
+            var pick: i64 = 0;
+            for at in 0..count { if !done[at] { pick = at; break; } }
+            let saved = local(g, f, localType(g, f, dst[pick]));
+            opIndex(g, OP_local_get, dst[pick]);
+            opIndex(g, OP_local_set, saved);
+            let old_dst = dst[pick];
+            for other in 0..count {
+                if !done[other] && src[other] == old_dst { src[other] = saved; }
+            }
+        }
+    }
+    return squid_direct_types::Error.none;
+}
 
 // An operand: if it diverges, so does the expression using it.
 recursive fn expr(g: Generator&, f: Fn&, id: u32) -> Val, Error {
@@ -1818,6 +2015,10 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     // Node zero is an absent value, such as a bare `return ()`.
     let elide_f32_nan = id != 0 && f.elide_f32_nan_node == id;
     f.elide_f32_nan_node = 0;
+    let flat_sum_here = id != 0 && f.pending_flat_sum_node == id;
+    f.pending_flat_sum_node = 0;
+    let dest_here = id != 0 && f.pending_dest_node == id;
+    f.pending_dest_node = 0;
     if id == 0 { return unitVal(), squid_direct_types::Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -1827,10 +2028,22 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         reference => { return reference(g, f, id); },
         scalar => { return scalar(g, f, id, elide_f32_nan); },
         logical => { return logical(g, f, id); },
-        call => { return call(g, f, id, elide_f32_nan); },
-        associated => { return associated(g, f, id, elide_f32_nan); },
+        call => {
+            if flat_sum_here { f.pending_flat_sum_node = id; }
+            if dest_here { f.pending_dest_node = id; }
+            return call(g, f, id, elide_f32_nan);
+        },
+        associated => {
+            if flat_sum_here { f.pending_flat_sum_node = id; }
+            if dest_here { f.pending_dest_node = id; }
+            return associated(g, f, id, elide_f32_nan);
+        },
         if_value, if_stmt => { return ifNode(g, f, id); },
-        block_ => { return block_(g, f, id); },
+        block_ => {
+            if flat_sum_here { f.pending_flat_sum_node = id; }
+            if dest_here { f.pending_dest_node = id; }
+            return block_(g, f, id);
+        },
         fork_ => { return forkNode(g, f, id); },
         with_handle => { return withHandleNode(g, f, id); },
         comptime_for => { return comptimeForNode(g, f, id); },
@@ -1850,6 +2063,15 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     at += bcount;
                     continue;
                 }
+                if at + 1 < children.len {
+                    let fval, fused, ferr = tryEmitFlatBindPatternBind(g, f, children[at], children[at + 1]);
+                    if ferr != squid_direct_types::Error.none { f.skip_fill_len = saved_skip; return fval, ferr; }
+                    if fused {
+                        last = fval;
+                        at += 2;
+                        continue;
+                    }
+                }
                 let value, error = stmt(g, f, children[at]);
                 if error != squid_direct_types::Error.none { f.skip_fill_len = saved_skip; return value, error; }
                 last = value;
@@ -1862,8 +2084,15 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         bind => { return bind(g, f, id); },
         return_ => { return returnNode(g, f, id); },
         product, record => { return product(g, f, id); },
-        construct => { return construct(g, f, id); },
-        project => { return project(g, f, id); },
+        construct => {
+            if flat_sum_here { f.pending_flat_sum_node = id; }
+            return construct(g, f, id);
+        },
+        project => {
+            if flat_sum_here { f.pending_flat_sum_node = id; }
+            if dest_here { f.pending_dest_node = id; }
+            return project(g, f, id);
+        },
         match_ => { return match_(g, f, id); },
         pattern_bind => { return patternBind(g, f, id); },
         loop_ => { return loop_(g, f, id); },
@@ -1981,7 +2210,27 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         let prev_noop = f.boxed_noop_alias;
         f.boxed_noop_alias = false;
+        let use_carry_dest = n.c < 2 && f.inplace_carry_bind != 0 && n.a == f.inplace_carry_bind &&
+            f.inplace_carry_val.len >= 2 && !isShadowVal(g, f.inplace_carry_val) &&
+            (rhs_tag == squid_check_core::Tag.call || rhs_tag == squid_check_core::Tag.associated);
+        var saved_dv = Val {};
+        var saved_dn: u32 = 0;
+        var saved_du = false;
+        if use_carry_dest {
+            saved_dv = f.pending_dest_val;
+            saved_dn = f.pending_dest_node;
+            saved_du = f.pending_dest_used;
+            f.pending_dest_val = f.inplace_carry_val;
+            f.pending_dest_node = n.b;
+            f.pending_dest_used = false;
+            f.inplace_carry_bind = 0;
+        }
         let evaluated, eval_err = stmt(g, f, n.b);
+        if use_carry_dest {
+            f.pending_dest_val = saved_dv;
+            f.pending_dest_node = saved_dn;
+            f.pending_dest_used = saved_du;
+        }
         had_noop = f.boxed_noop_alias;
         f.boxed_noop_alias = prev_noop;
         f.elide_f32_nan_node = 0;
@@ -3235,6 +3484,7 @@ fn noteAllocation(f: Fn&) {
 }
 // Code that records the current owner and stack marks into locals.
 fn markInto(g: Generator&, out: u8[>..<]&, owner_mark: u32, stack_mark: u32) {
+    if squid_direct_writer::singleShotEnabled() { return; }
     let owner_top = g.runtime_().owner_top;
     let stack_pointer = g.runtime_().stack_pointer;
     out.push(OP_global_get);
@@ -3248,6 +3498,7 @@ fn markInto(g: Generator&, out: u8[>..<]&, owner_mark: u32, stack_mark: u32) {
 }
 // Releases every owner and stack byte allocated since the marks.
 fn releaseTo(g: Generator&, owner_mark: u32, stack_mark: u32) {
+    if squid_direct_writer::singleShotEnabled() { return; }
     let rt = g.runtime_();
     opIndex(g, OP_global_get, rt.owner_top);
     opIndex(g, OP_local_get, owner_mark);

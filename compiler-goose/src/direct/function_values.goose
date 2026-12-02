@@ -377,6 +377,9 @@ fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
         let d = rhs.value;
         // Keep the native divide-by-zero instruction and its trap.
         if d == 0 { return false; }
+        if d != 1 && (d & (d - 1)) != 0 && squid_direct_writer::singleShotEnabled() {
+            return false;
+        }
         useConstU32(rhs);
         if d == 1 {
             if remainder { i32Const(g, 0); } else { pushScalarOperand(g, f, left_id, left); }
@@ -608,6 +611,9 @@ fn emitU64StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
     if rhs_known {
         let d = rhs.value;
         if d == 0 { return false; }
+        if d != 1 && (d & (d - 1)) != 0 && squid_direct_writer::singleShotEnabled() {
+            return false;
+        }
         useConstU64(rhs);
         if d == 1 {
             if remainder { i64Const(g, 0); } else { pushScalarOperand(g, f, left_id, left); }

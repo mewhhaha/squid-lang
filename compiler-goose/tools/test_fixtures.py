@@ -407,6 +407,18 @@ Loop cleanup now checks the owner slots of an unboxed single-constructor
 carry through its payload. The direct and generic comprehension fixtures
 change in `wasm_bytes` and `wasm_sha256` only.
 
+On 2 December 2026, direct-backend WASI/size lowering added direct local array
+`.length` projections and `match_` merge propagation (guarded against effectful
+`apply`), flat immediately-matched nullable-niche sums, aggregate direct-view
+provenance propagation, in-place multi-word loop-carry coalescing, branchless
+bitmask + `popcnt` packed constant switches, single-shot static `.bss` scratch
+arrays, and single-shot native `div_u`/`rem_u`. Re-recorded `expected.json`:
+0 exit-code diffs, 0 diagnostic diffs, 0 frontend/work-counter diffs; 109 of
+113 fixtures remain bit-for-bit identical while 4 shrink in `wasm_bytes` and
+`wasm_sha256` (`call-result-literals.sq` 6797->6726 B, `direct/comprehensions.sq`
+8815->8765 B, `direct/generic_comprehensions.sq` 7906->7881 B,
+`fixed_scalar_spans.sq` 10847->10822 B).
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

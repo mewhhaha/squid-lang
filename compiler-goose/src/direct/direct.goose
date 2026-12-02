@@ -327,21 +327,24 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         g.s.staged_dep_units[sj] = key;
     }
     g.s.staged_dep_units_valid = true;
-    var ss_rodata_end: u32 = squid_direct_runtime::arena_start;
+    var ss_rodata_end: u32 = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
     if g.module.data.len != 0 {
-        g.module.data_offset = squid_direct_runtime::arena_start;
+        let rbase = if g.s.rodata_started { g.s.rodata_base } else { squid_direct_runtime::arena_start + g.s.ss_bss_bytes };
+        g.module.data_offset = rbase;
+        let rodata_end = (rbase + (g.module.data.len as u32) + 15) & 0xfffffff0;
+        ss_rodata_end = rodata_end;
+    }
+    if g.module.data.len != 0 || g.s.ss_bss_bytes != 0 {
         if !g.module.has_memory {
             g.module.has_memory = true;
             g.module.memory_pages = 1;
             g.module.memory_max_pages = if squid_direct_writer::singleShotEnabled() { 4096 } else { 1 };
         }
-        let rodata_end = (squid_direct_runtime::arena_start + (g.module.data.len as u32) + 15) & 0xfffffff0;
-        ss_rodata_end = rodata_end;
-        let min_pages = (rodata_end + 0xffff) / 0x10000;
+        let min_pages = (ss_rodata_end + 0xffff) / 0x10000;
         if g.module.memory_pages < min_pages { g.module.memory_pages = min_pages; }
         if g.module.memory_max_pages < min_pages { g.module.memory_max_pages = min_pages; }
         if g.s.has_rt {
-            g.module.globals[g.s.rt.arena_top].init = rodata_end;
+            g.module.globals[g.s.rt.arena_top].init = ss_rodata_end;
             if min_pages > 1 {
                 g.module.globals[g.s.rt.page_top].init = min_pages * 65536;
             }

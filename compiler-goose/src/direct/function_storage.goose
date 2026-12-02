@@ -1781,9 +1781,13 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         g.module.memory_pages = 1;
         g.module.memory_max_pages = 1;
     }
+    if !g.s.rodata_started {
+        g.s.rodata_started = true;
+        g.s.rodata_base = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
+    }
     let align: i64 = if step > 8 { step as i64 } else { 8 };
     while (g.module.data.len % align) != 0 { g.module.data.push(0); }
-    let addr = squid_direct_runtime::arena_start + (g.module.data.len as u32);
+    let addr = g.s.rodata_base + (g.module.data.len as u32);
     for child in children {
         let low, high, _ = extractConstScalar(tm, child, elem_tag);
         if step == 1 {
@@ -1944,7 +1948,8 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
         if rt.has_fork {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, squid_direct_runtime::entry_length, 4);
         }
-        let data_start = (rd.addr - squid_direct_runtime::arena_start) as i64;
+        let rbase = if g.s.rodata_started { g.s.rodata_base } else { squid_direct_runtime::arena_start };
+        let data_start = (rd.addr - rbase) as i64;
         if rd.byte_len <= 16 && data_start + (rd.byte_len as i64) <= g.module.data.len {
             var off: u32 = 0;
             while off < rd.byte_len {
@@ -2038,6 +2043,95 @@ fn matchArrayFillCall(g: const Generator&, m: const Module&, init_id: u32) -> u3
     if (r0.unit != 0 && r0.unit != tm.unit) || (r1.unit != 0 && r1.unit != tm.unit) { return 0, 0, false; }
     if r0.binding != params[0].binding || r1.binding != params[1].binding { return 0, 0, false; }
     return call_info.arguments[0], call_info.arguments[1], true;
+}
+
+recursive fn bodyCallsTarget(g: const Generator&, m: const Module&, id: u32, target: BindingRef, budget: i64&, depth: i64) -> bool {
+    if id == 0 { return false; }
+    if budget <= 0 || depth > 4 { return true; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        call => {
+            let cinfo = m.call(id);
+            let resolved = followAliasTarget(g, g.resolve(m, cinfo.target));
+            if resolved == target { return true; }
+            for arg in cinfo.arguments { if bodyCallsTarget(g, m, arg, target, budget, depth) { return true; } }
+            // Primitives (unit == 0) and imported modules (acyclic DAG) cannot call back into `target`.
+            if resolved.unit != target.unit || !g.hasUnit(resolved.unit) { return false; }
+            let tm .= g.units[resolved.unit - 1];
+            let tbody .= tm.body(resolved.binding);
+            if !tbody || !tbody.is_function { return false; }
+            return bodyCallsTarget(g, tm, tbody.root, target, budget, depth + 1);
+        },
+        suite, block_, product, record, array, array_op, storage, break_ => {
+            for ch in m.children(id) { if bodyCallsTarget(g, m, ch, target, budget, depth) { return true; } }
+            return false;
+        },
+        bind, construct => { return bodyCallsTarget(g, m, n.b, target, budget, depth); },
+        return_, project, result_associated => { return bodyCallsTarget(g, m, n.a, target, budget, depth); },
+        scalar, associated, logical => {
+            return bodyCallsTarget(g, m, n.a, target, budget, depth) || bodyCallsTarget(g, m, n.b, target, budget, depth);
+        },
+        if_value, if_stmt => {
+            return bodyCallsTarget(g, m, n.a, target, budget, depth) || bodyCallsTarget(g, m, n.b, target, budget, depth) || bodyCallsTarget(g, m, n.c, target, budget, depth);
+        },
+        pattern_bind => {
+            return bodyCallsTarget(g, m, n.b, target, budget, depth) || bodyCallsTarget(g, m, n.c, target, budget, depth);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { if bodyCallsTarget(g, m, inp, target, budget, depth) { return true; } }
+            for arm in m.matchArms(id) {
+                if bodyCallsTarget(g, m, arm.guard_, target, budget, depth) || bodyCallsTarget(g, m, arm.body, target, budget, depth) { return true; }
+            }
+            return false;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return bodyCallsTarget(g, m, linfo.first, target, budget, depth) || bodyCallsTarget(g, m, linfo.end, target, budget, depth) || bodyCallsTarget(g, m, linfo.body, target, budget, depth);
+        },
+        update => {
+            let ui = m.updateInfo(id);
+            if bodyCallsTarget(g, m, ui.root, target, budget, depth) || bodyCallsTarget(g, m, ui.value, target, budget, depth) { return true; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index && bodyCallsTarget(g, m, sel.index, target, budget, depth) { return true; }
+            }
+            return false;
+        },
+        closure, apply => { return true; },
+        _ => { return false; },
+    }
+}
+
+// Reserves static .bss linear memory in --single-shot mode for a top-level,
+// non-escaping, fixed-size direct array inside a non-recursive exported entry,
+// eliminating runtime.alloc_raw / runtime.stack and letting WASI use DirectMemory stdin.
+fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, bool {
+    if !squid_direct_writer::singleShotEnabled() || g.s.parallel_readonly || g.s.rodata_started {
+        return 0, false;
+    }
+    if f.loop_depth != 0 || f.inline_depth != 0 || f.self_tco_loop != 0xffffffff {
+        return 0, false;
+    }
+    if bytes == 0 || bytes > 65536 || g.s.ss_bss_bytes + bytes > 262144 {
+        return 0, false;
+    }
+    let inst = g.s.instances[f.instance_id];
+    if inst.key.kind != squid_direct_emit::InstanceKind.named { return 0, false; }
+    let m .= g.units[f.unit - 1];
+    let body .= m.body(inst.key.id);
+    if !body || !body.exported { return 0, false; }
+    var bud: i64 = 1024;
+    if bodyCallsTarget(g, m, body.root, BindingRef { f.unit, inst.key.id }, bud, 0) {
+        return 0, false;
+    }
+    let addr = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
+    g.s.ss_bss_bytes = (g.s.ss_bss_bytes + bytes + 15) & 0xfffffff0;
+    if !g.module.has_memory {
+        g.module.has_memory = true;
+        g.module.memory_pages = 1;
+        g.module.memory_max_pages = 4096;
+    }
+    return constLocal(g, f, addr), true;
 }
 
 recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_id: u32, id: u32) -> Val, bool, Error {
@@ -2145,7 +2239,8 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
             if verr != squid_direct_types::Error.none { return v, false, verr; }
             g.s.vals[values.start + at] = v;
         }
-        let base = allocate(g, f, total_bytes);
+        let static_base, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
+        let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
         for i in 0..(count_val as i64) {
             let werr = writeElement(g, f, base, (i as u32) * step, g.s.vals[values.start + i], id);
             if werr != squid_direct_types::Error.none { return neverVal(), false, werr; }
@@ -2155,7 +2250,8 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         let val, verr = expr(g, f, fill_val_node);
         if verr != squid_direct_types::Error.none { return val, false, verr; }
         squid_direct_relocations::unpatchableOperand(m.unit, count_node);
-        let base = allocate(g, f, total_bytes);
+        let static_base, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
+        let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
         let skip_fill = consumeSkipFillNode(f, init_id);
         if !skip_fill {
             let fvn = m.node(fill_val_node);

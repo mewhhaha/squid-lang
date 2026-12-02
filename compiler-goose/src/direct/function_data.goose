@@ -1005,6 +1005,8 @@ fn productType(g: Generator&, f: Fn&, id: u32, values: Vals) -> Ty, Error {
     return ty, squid_direct_types::Error.none;
 }
 recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let flat_here = f.pending_flat_sum_node == id;
+    f.pending_flat_sum_node = 0;
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     let constructor = m.constructor(n.a);
@@ -1044,6 +1046,7 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != squid_direct_types::Error.none { return neverVal(), error; }
         ty = derived;
     }
+    if flat_here { f.pending_flat_sum_node = id; }
     return wrapVariant(g, f, ty, constructor.tag, payload, id);
 }
 // A record from positional product node `id`, whose children follow the
@@ -1174,6 +1177,8 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
     let is_niche, null_tag, some_tag, _, nerr = g.types.nullableNiche(ty);
     if nerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if is_niche {
+        let flat_here = f.pending_flat_sum_node == id && f.pending_flat_sum.active && f.pending_flat_sum.sum_ty == ty;
+        if f.pending_flat_sum_node == id { f.pending_flat_sum_node = 0; }
         let position, perr = variantPosition(g, f, cases, tag, id);
         if perr != squid_direct_types::Error.none { return neverVal(), perr; }
         let declared = g.types.variant_payloads[cases.payloads + position];
@@ -1181,6 +1186,21 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
         if dwerr != squid_direct_types::Error.none { return neverVal(), dwerr; }
         if declared_words != payload.len {
             return neverVal(), g.fail(m, id, "constructor payload does not match its declared type");
+        }
+        if flat_here {
+            if tag == null_tag {
+                i32Const(g, null_tag);
+                lset(g, f.pending_flat_sum.tag_local);
+            } else {
+                let cerr = copy(g, f, payload, f.pending_flat_sum.payload, id);
+                if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+                mergeViewMemsIntoArray(g, f, payload, f.pending_flat_sum.view_mems, f.pending_flat_sum.some_deliveries == 0);
+                f.pending_flat_sum.some_deliveries += 1;
+                i32Const(g, some_tag);
+                lset(g, f.pending_flat_sum.tag_local);
+            }
+            f.pending_flat_sum_used = true;
+            return valOf1(g, ty, f.pending_flat_sum.tag_local), squid_direct_types::Error.none;
         }
         if tag == null_tag {
             return valOf1(g, ty, constLocal(g, f, 0)), squid_direct_types::Error.none;
@@ -1983,6 +2003,10 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     return val, true, verr;
 }
 recursive fn project(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let flat_sum_here = f.pending_flat_sum_node == id;
+    f.pending_flat_sum_node = 0;
+    let dest_here = f.pending_dest_node == id;
+    f.pending_dest_node = 0;
     let soa_val, did_soa, soa_err = tryProjectSoaLoopField(g, f, id);
     if soa_err != squid_direct_types::Error.none { return soa_val, soa_err; }
     if did_soa { return soa_val, squid_direct_types::Error.none; }
@@ -1997,6 +2021,10 @@ recursive fn project(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if m.node(n.a).tag == squid_check_core::Tag.reference {
         let sp = m.fieldSpelling(m.projection(n.b).field);
         if sp.present && sp.value == "length" {
+            let da_idx = findDirectArray(f, localRef(m, n.a));
+            if da_idx >= 0 {
+                return valOf1(g, squid_direct_types::u32_, f.direct_arrays[da_idx].len_local), squid_direct_types::Error.none;
+            }
             let rd, is_rd = tryResolveRodata(g, f, n.a);
             if is_rd {
                 let klen = constLocal(g, f, rd.count);
@@ -2015,7 +2043,12 @@ recursive fn project(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     let rest, error = restType(g, f, callee, 1, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
-    return callTarget(g, f, target, arguments, callee, rest, id);
+    if flat_sum_here { f.pending_flat_sum_node = id; }
+    if dest_here { f.pending_dest_node = id; }
+    let res_v, res_err = callTarget(g, f, target, arguments, callee, rest, id);
+    f.pending_flat_sum_node = 0;
+    f.pending_dest_node = 0;
+    return res_v, res_err;
 }
 
 // A field several constructors declare: select the variant by its tag and

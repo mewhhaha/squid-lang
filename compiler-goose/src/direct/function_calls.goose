@@ -1590,6 +1590,10 @@ recursive fn call(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Va
 recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
     let tail_here = f.tail_call_node == id;
     f.tail_call_node = 0;
+    let flat_sum_here = f.pending_flat_sum_node == id;
+    f.pending_flat_sum_node = 0;
+    let dest_here = f.pending_dest_node == id;
+    f.pending_dest_node = 0;
     let m .= g.units[f.unit - 1];
     let info = m.call(id);
     let target = g.resolve(m, info.target);
@@ -1837,8 +1841,12 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) 
     let rest, error = restType(g, f, callee, values.len, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     if tail_here { f.tail_call_node = id; }
+    if flat_sum_here { f.pending_flat_sum_node = id; }
+    if dest_here { f.pending_dest_node = id; }
     let res_v, res_err = callTarget(g, f, target, values, callee, rest, id, elide_nan);
     f.tail_call_node = 0;
+    f.pending_flat_sum_node = 0;
+    f.pending_dest_node = 0;
     return res_v, res_err;
 }
 // Parameter `index` of `target` as fixed by the evaluated `values` (entries
@@ -2629,6 +2637,10 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         let tail_here = f.tail_call_node == id;
         let is_tail = tail_here && (arguments.len as i64) == param_count;
         f.tail_call_node = 0;
+        let flat_sum_here = (arguments.len as i64) == param_count && f.pending_flat_sum_node == id;
+        f.pending_flat_sum_node = 0;
+        let dest_here = (arguments.len as i64) == param_count && f.pending_dest_node == id;
+        f.pending_dest_node = 0;
         if arguments.len < param_count {
             let rest, error = restType(g, f, callee, arguments.len, id);
             if error != squid_direct_types::Error.none { return neverVal(), error; }
@@ -2665,7 +2677,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         }
         let max_inline_depth: u32 = if is_force_inline { 12 } else { 3 };
         if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
+            if flat_sum_here { f.pending_flat_sum_node = id; }
+            if dest_here { f.pending_dest_node = id; }
             let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, is_force_inline, evidence_context);
+            f.pending_flat_sum_node = 0;
+            f.pending_dest_node = 0;
             if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
             if was_inlined {
                 g.recordInlined(target.unit, target.binding);
@@ -3511,11 +3527,28 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_peel_force_leaf = f.peel_force_leaf;
     let saved_tag_peel_active = f.tag_peel_active;
     let saved_tag_peel_in_progress = f.tag_peel_in_progress;
+    let saved_pfs = f.pending_flat_sum;
+    let saved_pfs_node = f.pending_flat_sum_node;
+    let saved_pfs_used = f.pending_flat_sum_used;
+    let saved_afs = f.active_flat_sum;
+    let saved_dest_val = f.pending_dest_val;
+    let saved_dest_node = f.pending_dest_node;
+    let saved_dest_used = f.pending_dest_used;
+    let saved_ic_bind = f.inplace_carry_bind;
+    let saved_ic_val = f.inplace_carry_val;
 
+    let use_flat_sum = id != 0 && saved_pfs_node == id && saved_pfs.active && after == saved_pfs.sum_ty;
+    let use_dest_val = !use_flat_sum && id != 0 && saved_dest_node == id && saved_dest_val.ty == after && saved_dest_val.len >= 2 && !isShadowVal(g, saved_dest_val);
     let slot = g.newSlot();
-    let made, merr = fresh(g, f, after, id);
-    if merr != squid_direct_types::Error.none { return neverVal(), false, merr; }
-    g.s.slots[slot] = squid_direct_emit::Slot { true, made };
+    if use_flat_sum {
+        g.s.slots[slot] = squid_direct_emit::Slot {};
+    } else if use_dest_val {
+        g.s.slots[slot] = squid_direct_emit::Slot { present: true, value: saved_dest_val, in_place: true };
+    } else {
+        let made, merr = fresh(g, f, after, id);
+        if merr != squid_direct_types::Error.none { return neverVal(), false, merr; }
+        g.s.slots[slot] = squid_direct_emit::Slot { true, made };
+    }
 
     let exit = open(g, f, OP_block);
     let s .= g.s;
@@ -3569,6 +3602,20 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.peel_force_leaf = false;
     f.tag_peel_active = false;
     f.tag_peel_in_progress = false;
+    f.pending_flat_sum = FlatSumDest {};
+    f.pending_flat_sum_node = 0;
+    f.pending_flat_sum_used = false;
+    if use_flat_sum {
+        f.active_flat_sum = saved_pfs;
+        f.active_flat_sum.slot = slot;
+    } else {
+        f.active_flat_sum = FlatSumDest {};
+    }
+    f.pending_dest_val = Val {};
+    f.pending_dest_node = 0;
+    f.pending_dest_used = false;
+    f.inplace_carry_bind = 0;
+    f.inplace_carry_val = Val {};
     f.inlining_targets[f.inlining_targets_len] = target;
     f.inlining_targets_len += 1;
     f.inline_depth += 1;
@@ -3611,15 +3658,42 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             }
         }
     }
+    if use_flat_sum {
+        f.pending_flat_sum = f.active_flat_sum;
+        f.pending_flat_sum_node = body_root;
+        f.pending_flat_sum_used = false;
+    } else if use_dest_val {
+        f.pending_dest_val = saved_dest_val;
+        f.pending_dest_node = body_root;
+        f.pending_dest_used = false;
+    }
     let body_val, b_err = stmt(g, f, body_root);
+    let fallthrough_flat_used = f.pending_flat_sum_used;
+    let fallthrough_flat_sum = f.pending_flat_sum;
+    f.pending_flat_sum_node = 0;
+    f.pending_flat_sum_used = false;
+    f.pending_dest_node = 0;
+    f.pending_dest_used = false;
     f.defer_f32_nan = saved_defer_nan;
     var final_err = b_err;
     if final_err == squid_direct_types::Error.none {
-        let derr = deliver(g, f, body_val, slot, body_root);
-        if derr == squid_direct_types::Error.unsupported { g.recordFailure(g.units[target.unit - 1], body_root); }
-        else if derr != squid_direct_types::Error.none { final_err = derr; }
+        if use_flat_sum {
+            if body_val.ty != squid_direct_types::never {
+                if fallthrough_flat_used {
+                    f.active_flat_sum = fallthrough_flat_sum;
+                } else {
+                    let uerr = emitUnpackNullableToFlat(g, f, body_val, f.active_flat_sum, body_root);
+                    if uerr == squid_direct_types::Error.unsupported { g.recordFailure(g.units[target.unit - 1], body_root); }
+                    else if uerr != squid_direct_types::Error.none { final_err = uerr; }
+                }
+            }
+        } else {
+            let derr = deliver(g, f, body_val, slot, body_root);
+            if derr == squid_direct_types::Error.unsupported { g.recordFailure(g.units[target.unit - 1], body_root); }
+            else if derr != squid_direct_types::Error.none { final_err = derr; }
+        }
     }
-    if final_err == squid_direct_types::Error.none && s.slots[slot].deliver_count == 1 {
+    if final_err == squid_direct_types::Error.none && !use_flat_sum && s.slots[slot].deliver_count == 1 {
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
         if s.slots[slot].last_src.len == 2 && s.slots[slot].value.len == 2 &&
             knownMutable(g, f, s.slots[slot].last_src) {
@@ -3627,8 +3701,13 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         }
     }
     close(g, f);
+    let final_flat_sum = f.active_flat_sum;
     if final_err == squid_direct_types::Error.none {
-        propagateSlotMask(g, f, slot, caller_locals_mark);
+        if use_flat_sum {
+            applyViewMemsFromArray(g, f, final_flat_sum.payload, final_flat_sum.view_mems);
+        } else {
+            propagateSlotMask(g, f, slot, caller_locals_mark);
+        }
     }
 
     s.labels.resize(labels_mark);
@@ -3681,8 +3760,25 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.peel_force_leaf = saved_peel_force_leaf;
     f.tag_peel_active = saved_tag_peel_active;
     f.tag_peel_in_progress = saved_tag_peel_in_progress;
+    f.pending_flat_sum = saved_pfs;
+    f.pending_flat_sum_node = 0;
+    f.pending_flat_sum_used = saved_pfs_used;
+    f.active_flat_sum = saved_afs;
+    f.pending_dest_val = saved_dest_val;
+    f.pending_dest_node = 0;
+    f.pending_dest_used = saved_dest_used;
+    f.inplace_carry_bind = saved_ic_bind;
+    f.inplace_carry_val = saved_ic_val;
 
     if final_err != squid_direct_types::Error.none { return neverVal(), false, final_err; }
+    if use_flat_sum {
+        f.pending_flat_sum = final_flat_sum;
+        f.pending_flat_sum_used = true;
+        return valOf1(g, after, final_flat_sum.tag_local), true, squid_direct_types::Error.none;
+    }
+    if use_dest_val {
+        f.pending_dest_used = true;
+    }
     let ret_val = g.s.slots[slot].value;
     if tagOf(g, ret_val.ty) == squid_direct_types::Tag.array {
         let tm .= g.units[target.unit - 1];
@@ -4073,8 +4169,21 @@ fn curried(g: Generator&, arguments: Vals, result: Ty) -> Ty, Error {
 
 // Operator or member dispatch on the left operand's concrete type.
 recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
+    let flat_sum_here = f.pending_flat_sum_node == id;
+    f.pending_flat_sum_node = 0;
+    let dest_here = f.pending_dest_node == id;
+    f.pending_dest_node = 0;
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    if n.b == 0 && n.c != 0 && m.node(n.a).tag == squid_check_core::Tag.reference {
+        let sp = m.fieldSpelling(n.c);
+        if sp.present && sp.value == "length" {
+            let da_idx = findDirectArray(f, localRef(m, n.a));
+            if da_idx >= 0 {
+                return valOf1(g, squid_direct_types::u32_, f.direct_arrays[da_idx].len_local), squid_direct_types::Error.none;
+            }
+        }
+    }
     let elide_children = n.op != squid_check_core::Op.none && isCanonicalF32Consumer(n.op) && isFloatCoreExpr(g, f, m, n.a);
     if elide_children { f.elide_f32_nan_node = n.a; }
     let left, error = expr(g, f, n.a);
@@ -4146,5 +4255,10 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false)
     }
     let rest, error = restType(g, f, callee, owned.len, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
-    return callTarget(g, f, target, owned, callee, rest, id);
+    if flat_sum_here { f.pending_flat_sum_node = id; }
+    if dest_here { f.pending_dest_node = id; }
+    let res_v, res_err = callTarget(g, f, target, owned, callee, rest, id);
+    f.pending_flat_sum_node = 0;
+    f.pending_dest_node = 0;
+    return res_v, res_err;
 }
