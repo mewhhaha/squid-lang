@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 // Scalar calls include the ABI 8 invocation cleanup when the guest exports it.
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -95,7 +95,7 @@ const order = (round: number): Side[] =>
 for (let round = 0; round < 3; round++) {
   for (const side of order(round)) {
     const started = performance.now();
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: executable[side],
       entry,
       prelude: resolve(libraries[side], "prelude.sq"),

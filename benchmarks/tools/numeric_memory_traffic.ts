@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import {
   numericAggregateSources,
   numericShapes,
@@ -42,7 +42,7 @@ for await (const file of Deno.readDir(`${root}/std`)) {
 const rows = [];
 for (const tier of ["development", "optimized"] as const) {
   for (const [variant, executable] of Object.entries(compilers)) {
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       stdRoot: `${root}/std`,

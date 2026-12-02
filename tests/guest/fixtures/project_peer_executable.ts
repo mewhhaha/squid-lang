@@ -68,7 +68,7 @@ export function projectPeerExecutable(): Promise<string> {
 }
 
 async function compilePeer(): Promise<string> {
-  const source = new URL("./zig_project_peer.ts", import.meta.url);
+  const source = new URL("./project_peer.ts", import.meta.url);
   const inputs = JSON.stringify([
     Deno.version,
     Deno.build.target,

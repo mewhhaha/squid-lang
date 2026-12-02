@@ -8,7 +8,7 @@ import {
   type RawDiagnosticRecord,
 } from "./diagnostics.ts";
 import { expandGeneratorRules } from "./generators.ts";
-import type { ZigProjectCompilerOptions } from "./zig_project_client.ts";
+import type { ProjectCompilerOptions } from "./project_client.ts";
 import {
   extractStandardLibrary,
   findCheckoutCompiler,
@@ -297,7 +297,7 @@ async function runGeneratorProject(
 ): Promise<number> {
   const { createCompiler } = await import("../mod.ts");
   const imports: Record<string, string> = Object.create(null);
-  const config: Omit<ZigProjectCompilerOptions, "executable"> = {
+  const config: Omit<ProjectCompilerOptions, "executable"> = {
     entry,
     stdRoot: null,
     imports,

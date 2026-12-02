@@ -2,11 +2,11 @@
 // function, emitted once in a single pass over its Core body. Values live in
 // Wasm locals laid out by their concrete type; nothing flows between
 // functions except arguments and results.
-// Port of compiler/src/direct/emit.zig.
+// Direct backend module emitter.
 //
-// Ownership differs from Zig. The type table, the Wasm module and the
+// The type table, the Wasm module and the
 // generator state are three root structs owned by direct.compile; Generator
-// is a struct of references to them. Slices Zig allocates in arenas are spans
+// is a struct of references to them. Arena slices are spans
 // of grow-only pools in State, and the function emitter's per-body lists are
 // stacks in State that each body truncates to its own mark.
 namespace squid_direct_emit;
@@ -23,7 +23,7 @@ import direct.relocations;
 import direct.types;
 import direct.runtime;
 import direct.map;
-import support.zigmap;
+import support.intmap;
 import direct.function;
 
 type Ty = u32;
@@ -54,7 +54,7 @@ struct Val { ty: Ty = 0, start: u32 = 0, len: u32 = 0 }
 struct Vals { start: u32 = 0, len: u32 = 0 }
 struct Tys { start: u32 = 0, len: u32 = 0 }
 struct Words { start: u32 = 0, len: u32 = 0 }
-// Zig's `?Val` behind a pointer: a label's result, allocated by the first
+// Optional label result slot, allocated by the first
 // value that reaches it.
 struct Slot {
     present: bool = false,
@@ -328,7 +328,7 @@ root struct State {
     handles: Handle[>..<] = [],
     handle_cells: HandleCell[>..] = [],
     handle_cells_len: i64 = 0,
-    // Binding tables (zigmap) of every body.
+    // Binding tables (intmap) of every body.
     map_pool: u32[>..] = [],
     // Generalized local function values: (body serial, binding) to node.
     polymorphic: U64Map = U64Map {},
@@ -571,7 +571,7 @@ fn spanOf(m: const Module&, id: u32) -> Span {
     if id < m.spans.len { return m.span(id); }
     return Span { 0, 0 };
 }
-// Starts a failure message at node `id` of `m`. Like Zig's `fail`, the first
+// Starts a failure message at node `id` of `m`. The first
 // failure wins: when one is already recorded, the message is discarded.
 fn failOpen(g: Generator&, m: const Module&, id: u32) {
     g.s.composing = !g.s.has_failure;
@@ -622,7 +622,7 @@ fn failSpanCode(g: Generator&, unit: u32, span: Span, code: Code, text: Chars) -
     }
     return squid_direct_types::Error.unsupported;
 }
-// The Zig spelling of a Core node tag.
+// Diagnostic spelling of a Core node tag.
 fn nodeTagName(tag: squid_check_core::Tag) -> Chars {
     if tag == squid_check_core::Tag.block_ { return "block"; }
     if tag == squid_check_core::Tag.match_ { return "match"; }
@@ -845,7 +845,7 @@ fn find(g: Generator&, key: InstanceKey) -> u32, bool {
     }
     return 0, false;
 }
-// Zig's instance_index.put: the key maps to `id` from now on.
+// Record `key -> id` in instance_index.
 fn indexPut(g: Generator&, key: InstanceKey, id: u32) {
     let hashed = hashKey(key);
     let head, known = g.s.instance_index.get(hashed);

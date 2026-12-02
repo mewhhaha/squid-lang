@@ -1,5 +1,5 @@
 import { ok } from "node:assert/strict";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import { equal } from "./compile_helpers.ts";
 const executable = Deno.args[0] ??
@@ -9,7 +9,7 @@ Deno.test("generic receiver calls select members of a caller's type their module
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`, helper = `${directory}/mix.sq`;
   const prelude = new URL("../../std/prelude.sq", import.meta.url);
-  const compiler = await createZigProjectCompiler({ executable, entry, prelude });
+  const compiler = await createProjectCompiler({ executable, entry, prelude });
   try {
     const built = await compiler.build({
       sources: {

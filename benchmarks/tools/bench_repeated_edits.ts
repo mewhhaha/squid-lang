@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { editedSources, gdevWorkloads, sessionOptions } from "./gdev.ts";
 
 const [
@@ -152,7 +152,7 @@ for (let round = 0; round < rounds; round++) {
       semanticWorkers: 1,
       profileBackend: measurementMode === "profile",
     };
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     try {
       const build = async (
         phase: string,
@@ -190,7 +190,7 @@ for (let round = 0; round < rounds; round++) {
       if (!fresh) {
         fresh = [];
         for (let i = 0; i < variants.length; i++) {
-          const control = await createZigProjectCompiler(options);
+          const control = await createProjectCompiler(options);
           try {
             const result = await control.build({
               sources: { ...workload.overlay, ...variants[i] },

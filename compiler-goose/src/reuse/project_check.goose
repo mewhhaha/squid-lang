@@ -20,7 +20,6 @@ import support.native;
 import support.pooled_buffer;
 import support.pooled_map;
 import support.path;
-import support.blake3;
 import check.frozen_types;
 import .project_check_owners;
 import .project_check_engine;

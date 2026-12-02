@@ -3,7 +3,7 @@
 // byte hash oracle and every guest is executed before its sample is accepted.
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { fileDigest } from "../../scripts/compiler_gate_state.ts";
 
 const { values } = parseArgs({
@@ -91,7 +91,7 @@ try {
       ? ["candidate", "baseline"] as const
       : ["baseline", "candidate"] as const;
     for (const variant of order) {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable: binaries[variant],
         entry,
         prelude: null,

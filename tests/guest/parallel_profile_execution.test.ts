@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 for (const profileBackend of [false, true]) {
@@ -14,8 +14,8 @@ for (const profileBackend of [false, true]) {
       frontendWorkers: 4,
       startupTimeoutMs: 5000,
     };
-    const ordinary = await createZigProjectCompiler(options);
-    const profiled = await createZigProjectCompiler({
+    const ordinary = await createProjectCompiler(options);
+    const profiled = await createProjectCompiler({
       ...options,
       profileBackend,
       profileTrace: true,

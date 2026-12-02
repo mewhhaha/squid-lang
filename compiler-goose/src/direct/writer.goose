@@ -1,4 +1,4 @@
-// Lean Wasm module writer (compiler/src/direct/writer.zig). Function bodies
+// Lean Wasm module writer (direct Wasm binary sections). Function bodies
 // are encoded straight to bytes by the emitter; this owner only lays out
 // sections around them.
 namespace squid_direct_writer;

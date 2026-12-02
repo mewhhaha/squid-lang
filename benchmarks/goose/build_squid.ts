@@ -1,6 +1,6 @@
 // Fresh-process adapter. Kernel execution/engine compilation are not build work.
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 const [executable, entry, artifact, stats] = Deno.args.slice(0, 4).map((p) =>
   resolve(p)
 );
@@ -16,7 +16,7 @@ if (
 const profileBackend = Deno.args[4] === "--profile-backend";
 const repo = resolve(new URL("../..", import.meta.url).pathname);
 const started = performance.now();
-const compiler = await createZigProjectCompiler({
+const compiler = await createProjectCompiler({
   executable,
   entry,
   stdRoot: `${repo}/std`,

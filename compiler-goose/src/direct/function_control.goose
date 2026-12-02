@@ -1,5 +1,5 @@
 // Conditionals, blocks, matches and loops of the direct backend's function
-// emitter (compiler/src/direct/function.zig).
+// emitter (control-flow and loop emission).
 namespace squid_direct_function;
 import .function;
 
@@ -340,7 +340,7 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
             }
             return unitVal(), true, squid_direct_types::Error.none;
         }
-        let saved_bindings = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+        let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
         let then_val, terr = stmt(g, f, then_id);
         if terr != squid_direct_types::Error.none { f.bindings = saved_bindings; return then_val, true, terr; }
         var then_vals: Val[4] = [neverVal(); 4];
@@ -349,7 +349,7 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
             assert(tok && tv.len == 1);
             then_vals[at] = tv;
         }
-        f.bindings = squid_support_zigmap::clone(g.s.map_pool, saved_bindings);
+        f.bindings = squid_support_intmap::clone(g.s.map_pool, saved_bindings);
         let else_val, eerr = stmt(g, f, else_id);
         if eerr != squid_direct_types::Error.none { f.bindings = saved_bindings; return else_val, true, eerr; }
         var else_vals: Val[4] = [neverVal(); 4];
@@ -1050,14 +1050,14 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     }
                 }
                 if uo_ok && (!then_diverges || else_falls) {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
                 }
             }
             let ct1, ok1 = withCellType(g, f, merge.then_binding);
-            if ok1 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
+            if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
             else {
                 let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                if ok2 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
+                if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
             }
         }
     }
@@ -2870,8 +2870,8 @@ recursive fn comptimeDefaultNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let with_cells = f.with_cells;
             g.s.serial += 1;
             f.serial = g.s.serial;
-            f.bindings = squid_support_zigmap::Map {};
-            f.with_cells = squid_support_zigmap::Map {};
+            f.bindings = squid_support_intmap::Map {};
+            f.with_cells = squid_support_intmap::Map {};
             f.unit = owner_unit;
             if tagOf(g, frame.target_ty) == squid_direct_types::Tag.nominal {
                 var arg_buf: Ty[32] = [0; 32];
@@ -4246,10 +4246,10 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if slot.present {
                 bindPut(g, f, merge.result, slot.value);
                 let ct1, ok1 = withCellType(g, f, merge.then_binding);
-                if ok1 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
+                if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
                 else {
                     let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                    if ok2 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
+                    if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
                 }
             }
         }
@@ -4434,7 +4434,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 uleb(g, default_depth);
                 for arm, ai in arms {
                     close(g, f);
-                    let saved_b = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+                    let saved_b = squid_support_intmap::clone(g.s.map_pool, f.bindings);
                     if ai == sw_wild {
                         if sw_wild_bind != 0 {
                             refine(g, f, m.binding(sw_wild_bind).ty, in_val.ty);
@@ -4486,38 +4486,38 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         } else {
             // Alternatives bind the same names; later rows copy into the first row's locals.
             let matched = open(g, f, OP_block);
-            var first = squid_support_zigmap::Map {};
+            var first = squid_support_intmap::Map {};
             for row, row_index in rows {
                 let row_fail = open(g, f, OP_block);
-                let before = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+                let before = squid_support_intmap::clone(g.s.map_pool, f.bindings);
                 let patterns = m.rowPatterns(row);
                 for pattern, at in patterns {
                     let tested = test_(g, f, pattern, g.s.vals[values.start + at], true, row_fail, id);
                     if tested != squid_direct_types::Error.none { return neverVal(), tested; }
                 }
                 if row_index == 0 {
-                    // Zig walks its hash map here; the table keeps its order.
+                    // Walk the intmap in deterministic slot order.
                     let table = f.bindings;
                     for slot in 0..(table.capacity as i64) {
-                        if !squid_support_zigmap::used(g.s.map_pool, table, slot as u32) { continue; }
-                        let key = squid_support_zigmap::keyAt(g.s.map_pool, table, slot as u32);
-                        let entry = g.s.vals[squid_support_zigmap::valueAt(g.s.map_pool, table, slot as u32)];
-                        let prior_at, has_prior = squid_support_zigmap::get(g.s.map_pool, before, key);
+                        if !squid_support_intmap::used(g.s.map_pool, table, slot as u32) { continue; }
+                        let key = squid_support_intmap::keyAt(g.s.map_pool, table, slot as u32);
+                        let entry = g.s.vals[squid_support_intmap::valueAt(g.s.map_pool, table, slot as u32)];
+                        let prior_at, has_prior = squid_support_intmap::get(g.s.map_pool, before, key);
                         if has_prior && sameWords(g, g.s.vals[prior_at], entry) { continue; }
                         let owned, error = fresh(g, f, entry.ty, id);
                         if error != squid_direct_types::Error.none { return neverVal(), error; }
                         let copied = copy(g, f, entry, owned, id);
                         if copied != squid_direct_types::Error.none { return neverVal(), copied; }
                         g.s.vals.push(owned);
-                        squid_support_zigmap::put(g.s.map_pool, first, key, (g.s.vals.len - 1) as u32);
+                        squid_support_intmap::put(g.s.map_pool, first, key, (g.s.vals.len - 1) as u32);
                     }
                 } else {
                     // Every name the first row binds: a later row's payload
                     // may sit in the same locals as the first row's.
                     for slot in 0..(first.capacity as i64) {
-                        if !squid_support_zigmap::used(g.s.map_pool, first, slot as u32) { continue; }
-                        let key = squid_support_zigmap::keyAt(g.s.map_pool, first, slot as u32);
-                        let target = g.s.vals[squid_support_zigmap::valueAt(g.s.map_pool, first, slot as u32)];
+                        if !squid_support_intmap::used(g.s.map_pool, first, slot as u32) { continue; }
+                        let key = squid_support_intmap::keyAt(g.s.map_pool, first, slot as u32);
+                        let target = g.s.vals[squid_support_intmap::valueAt(g.s.map_pool, first, slot as u32)];
                         let value, present = bindGet(g, f, key);
                         if present {
                             let copied = copy(g, f, value, target, id);
@@ -4532,9 +4532,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             br(g, f, OP_br, next);
             close(g, f);
             for slot in 0..(first.capacity as i64) {
-                if !squid_support_zigmap::used(g.s.map_pool, first, slot as u32) { continue; }
-                let key = squid_support_zigmap::keyAt(g.s.map_pool, first, slot as u32);
-                bindPut(g, f, key, g.s.vals[squid_support_zigmap::valueAt(g.s.map_pool, first, slot as u32)]);
+                if !squid_support_intmap::used(g.s.map_pool, first, slot as u32) { continue; }
+                let key = squid_support_intmap::keyAt(g.s.map_pool, first, slot as u32);
+                bindPut(g, f, key, g.s.vals[squid_support_intmap::valueAt(g.s.map_pool, first, slot as u32)]);
             }
         }
         if arm.guard_ != 0 {
@@ -4648,14 +4648,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if tb != 0 && eb != 0 &&
                     isUniqueOwned(g, f, tb) && ownedRefUses(g, f, tb) == 0 && ownedFlowUses(g, f, tb) == 1 && !bindingCaptured(g, f, tb) &&
                     isUniqueOwned(g, f, eb) && ownedRefUses(g, f, eb) == 0 && ownedFlowUses(g, f, eb) == 1 && !bindingCaptured(g, f, eb) {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
                 }
             }
             let ct1, ok1 = withCellType(g, f, merge.then_binding);
-            if ok1 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
+            if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
             else {
                 let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                if ok2 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
+                if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
             }
         }
     }
@@ -4967,7 +4967,7 @@ fn assign(g: Generator&, f: Fn&, values: Vals, targets: Vals, id: u32) -> Error 
         if value.ty == squid_direct_types::never || sameWords(g, value, target) { continue; }
         for other_at in 0..(targets.len as i64) {
             let other = g.s.vals[targets.start + other_at];
-            // Zig's `break` leaves only the scan of this target's words.
+            // Break out of only the inner scan of this target's words.
             for word_at in 0..(other.len as i64) {
                 if hasWord(g, value, g.s.words[other.start + word_at]) {
                     var made = Val {};
@@ -8294,7 +8294,7 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
     if carry_outgoing != 0 {
         bindPut(g, f, carry_outgoing, dest);
         if isUniqueOwned(g, f, carry_incoming) {
-            squid_support_zigmap::put(g.s.map_pool, f.unique_owned, carry_outgoing, f.loop_depth + 1);
+            squid_support_intmap::put(g.s.map_pool, f.unique_owned, carry_outgoing, f.loop_depth + 1);
         }
     }
     return true, squid_direct_types::Error.none;
@@ -16075,11 +16075,11 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             // entry and backedge, so carry.iteration is always exclusively owned
             // for in-place FBIP when its sole read is a match/update.
             if g.s.words[slots.start + at] != 0 {
-                squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING);
+                squid_support_intmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING);
             } else if isUniqueBoxed(g, f, carry.incoming) && uses(g, f, carry.incoming) == 1 && !bindingCaptured(g, f, carry.incoming) {
                 var bbudget: i64 = 256;
                 if carryBackedgeIsUniqueBoxed(g, f, m, id, at, carry.iteration, carry.backedge, bbudget) {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING);
                 }
             }
             let it_tag = tagOf(g, g.s.vals[iteration.start + at].ty);
@@ -16090,7 +16090,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 !bindingCaptured(g, f, carry.incoming) {
                 var ubudget: i64 = 256;
                 if carryBackedgeIsUniqueOwned(g, f, m, id, at, carry.iteration, carry.backedge, ubudget) {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_owned, carry.iteration, f.loop_depth + 2);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_owned, carry.iteration, f.loop_depth + 2);
                 }
             }
         }
@@ -17003,7 +17003,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
             }
             if others_in_place {
-                squid_support_zigmap::put(g.s.map_pool, f.unique_owned, carry.outgoing, f.loop_depth + 1);
+                squid_support_intmap::put(g.s.map_pool, f.unique_owned, carry.outgoing, f.loop_depth + 1);
             }
         }
     }
@@ -17419,7 +17419,7 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             var bound_len: i64 = 0;
             if collectOwnedPatternBindings(pm, n.a, bound_ids, bound_len) {
                 for bi in 0..bound_len {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_owned, bound_ids[bi], f.loop_depth + 1);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_owned, bound_ids[bi], f.loop_depth + 1);
                 }
             }
         }
@@ -17964,7 +17964,7 @@ fn emitParWorkerExtraDims(
     lget(g, i0);
     op(g, OP_i32_add);
     lset(g, cur0);
-    let saved_b0 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+    let saved_b0 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let t0 = test_(g, f, info.pattern, valOf1(g, squid_direct_types::u32_, cur0), false, 0, task.node_id);
     if t0 != squid_direct_types::Error.none { f.bindings = saved_b0; return t0; }
 
@@ -17982,7 +17982,7 @@ fn emitParWorkerExtraDims(
     lget(g, i1);
     op(g, OP_i32_add);
     lset(g, cur1);
-    let saved_b1 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+    let saved_b1 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let t1 = test_(g, f, m.sparkExtraDimPattern(task.node_id, 0), valOf1(g, squid_direct_types::u32_, cur1), false, 0, task.node_id);
     if t1 != squid_direct_types::Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return t1; }
 
@@ -18006,7 +18006,7 @@ fn emitParWorkerExtraDims(
     } else if unroll_d2_const > 0 {
         for cval in 0..(unroll_d2_const as i64) {
             let cur2 = constLocal(g, f, cval as u32);
-            let saved_b2 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+            let saved_b2 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
             let t2 = test_(g, f, m.sparkExtraDimPattern(task.node_id, 1), valOf1(g, squid_direct_types::u32_, cur2), false, 0, task.node_id);
             if t2 != squid_direct_types::Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
             f.loop_depth += 2;
@@ -18041,7 +18041,7 @@ fn emitParWorkerExtraDims(
         lget(g, i2);
         op(g, OP_i32_add);
         lset(g, cur2);
-        let saved_b2 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+        let saved_b2 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
         let t2 = test_(g, f, m.sparkExtraDimPattern(task.node_id, 1), valOf1(g, squid_direct_types::u32_, cur2), false, 0, task.node_id);
         if t2 != squid_direct_types::Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
         f.loop_depth += 3;
@@ -18149,7 +18149,7 @@ fn emitParWorkerMap1D(
         if lerr != squid_direct_types::Error.none { return lerr; }
         item = loaded;
     }
-    let saved_bindings = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+    let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let tested = test_(g, f, info.pattern, item, false, 0, task.node_id);
     if tested != squid_direct_types::Error.none { f.bindings = saved_bindings; return tested; }
     f.loop_depth += 1;
@@ -18228,7 +18228,7 @@ fn emitParWorkerReduce(
         if lerr != squid_direct_types::Error.none { return lerr; }
         first_item = loaded;
     }
-    let saved_b0 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+    let saved_b0 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let t0 = test_(g, f, info.pattern, first_item, false, 0, task.node_id);
     if t0 != squid_direct_types::Error.none { f.bindings = saved_b0; return t0; }
     let v0, v0err = stmt(g, f, info.body);
@@ -18273,7 +18273,7 @@ fn emitParWorkerReduce(
         if lerr != squid_direct_types::Error.none { return lerr; }
         item = loaded;
     }
-    let saved_bindings = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+    let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let tested = test_(g, f, info.pattern, item, false, 0, task.node_id);
     if tested != squid_direct_types::Error.none { f.bindings = saved_bindings; return tested; }
     f.loop_depth += 1;
@@ -18570,7 +18570,7 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
             if lerr != squid_direct_types::Error.none { return neverVal(), true, lerr; }
             item = loaded;
         }
-        let saved_bindings = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+        let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
         let tested = test_(g, f, info.pattern, item, false, 0, id);
         if tested != squid_direct_types::Error.none { f.bindings = saved_bindings; return neverVal(), true, tested; }
         f.loop_depth += 1;
@@ -19057,7 +19057,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         lget(g, i0); lget(g, count); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit0);
         let cur0 = local32(g, f);
         lget(g, start_local); lget(g, i0); op(g, OP_i32_add); lset(g, cur0);
-        let saved_b0 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+        let saved_b0 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
         let t0 = test_(g, f, info.pattern, valOf1(g, squid_direct_types::u32_, cur0), false, 0, id);
         if t0 != squid_direct_types::Error.none { f.bindings = saved_b0; return neverVal(), t0; }
         let i1 = constLocal(g, f, 0);
@@ -19067,7 +19067,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         lget(g, i1); lget(g, d_counts[0]); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit1);
         let cur1 = local32(g, f);
         lget(g, d_starts[0]); lget(g, i1); op(g, OP_i32_add); lset(g, cur1);
-        let saved_b1 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+        let saved_b1 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
         let t1 = test_(g, f, g.units[f.unit - 1].sparkExtraDimPattern(id, 0), valOf1(g, squid_direct_types::u32_, cur1), false, 0, id);
         if t1 != squid_direct_types::Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return neverVal(), t1; }
         if edims == 1 {
@@ -19099,7 +19099,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             lget(g, i2); lget(g, d_counts[1]); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit2);
             let cur2 = local32(g, f);
             lget(g, d_starts[1]); lget(g, i2); op(g, OP_i32_add); lset(g, cur2);
-            let saved_b2 = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+            let saved_b2 = squid_support_intmap::clone(g.s.map_pool, f.bindings);
             let t2 = test_(g, f, g.units[f.unit - 1].sparkExtraDimPattern(id, 1), valOf1(g, squid_direct_types::u32_, cur2), false, 0, id);
             if t2 != squid_direct_types::Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return neverVal(), t2; }
             f.loop_depth += 3;
@@ -19216,7 +19216,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         item = loaded;
     }
 
-    let saved_bindings = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+    let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let tested = test_(g, f, info.pattern, item, false, 0, id);
     if tested != squid_direct_types::Error.none {
         f.bindings = saved_bindings;

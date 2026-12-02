@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const kinds = [
@@ -175,11 +175,11 @@ for (const width of widths) {
           sourceLines: source.trimEnd().split("\n").length,
         };
         let compiler:
-          | Awaited<ReturnType<typeof createZigProjectCompiler>>
+          | Awaited<ReturnType<typeof createProjectCompiler>>
           | undefined;
         const coldStart = performance.now();
         try {
-          compiler = await createZigProjectCompiler({
+          compiler = await createProjectCompiler({
             executable,
             entry,
             prelude: null,

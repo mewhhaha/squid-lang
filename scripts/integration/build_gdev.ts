@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "./gdev_project.ts";
 
 const { values, positionals } = parseArgs({
@@ -60,10 +60,10 @@ let buildStarted: number | null = null;
 let sessionOpenMs: number | null = null;
 let totalCompileMs: number | null = null;
 const sessionStarted = performance.now();
-let compiler: Awaited<ReturnType<typeof createZigProjectCompiler>> | undefined;
+let compiler: Awaited<ReturnType<typeof createProjectCompiler>> | undefined;
 let report: Record<string, unknown>;
 try {
-  compiler = await createZigProjectCompiler({
+  compiler = await createProjectCompiler({
     ...project,
     startupTimeoutMs: Math.min(timeoutMs, 5000),
     profileBackend: values.profile || values.trace,

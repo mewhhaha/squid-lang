@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import {
-  createZigProjectCompiler,
-  type ZigProjectBuildOptions,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectBuildOptions,
+} from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 Deno.test("project revisions recheck edited data, keep callers and recover from failed edits", async () => {
@@ -22,9 +22,9 @@ Deno.test("project revisions recheck edited data, keep callers and recover from 
     entry,
     'import { lit } from "./middle"\nio answer () => return if lit () then 41 else 17\n',
   );
-  const compiler = await createZigProjectCompiler(options);
-  async function compare(request: ZigProjectBuildOptions) {
-    const fresh = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
+  async function compare(request: ProjectBuildOptions) {
+    const fresh = await createProjectCompiler(options);
     try {
       const actual = await compiler.build(request);
       const expected = await fresh.build(request);
@@ -134,8 +134,8 @@ Deno.test("a function edit only invalidates its own callers when an independent 
     'import { enabled } from "./reader"\nimport { tune } from "./tuning"\n' +
       "io answer () => return if enabled () then 0 else tune ()\n",
   );
-  const compiler = await createZigProjectCompiler(options);
-  const fresh = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
+  const fresh = await createProjectCompiler(options);
   try {
     const initial = await compiler.build({});
     assert(initial.success, JSON.stringify(initial));
@@ -188,7 +188,7 @@ Deno.test("scalar relocations follow committed edits and decline staged and widt
   };
   await Deno.writeTextFile(entry, main);
   await Deno.writeTextFile(values, base);
-  const client = await createZigProjectCompiler(options);
+  const client = await createProjectCompiler(options);
   try {
     const first = await client.build();
     assert(first.success);
@@ -216,7 +216,7 @@ Deno.test("scalar relocations follow committed edits and decline staged and widt
       assert(actual.success, JSON.stringify(actual));
       if (relocated) assert(Number(actual.stats.relocatedOperands) > 0);
       else assert.equal(actual.stats.relocatedOperands, undefined);
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const oracle = await fresh.build(request);
         assert(oracle.success);
@@ -270,9 +270,9 @@ Deno.test("retained syntax follows disk bytes, parser symbols and prelude edits"
     prelude,
     frontendWorkers: 1,
   };
-  const client = await createZigProjectCompiler(options);
+  const client = await createProjectCompiler(options);
   async function expect(value: number, reused: number) {
-    const oracle = await createZigProjectCompiler(options);
+    const oracle = await createProjectCompiler(options);
     try {
       const actual = await client.build();
       const fresh = await oracle.build();
@@ -352,7 +352,7 @@ Deno.test("entry names can change while dependency fields and imported bindings 
     frontendWorkers: 8,
     prelude: null,
   };
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   let revision = 0;
   async function check(
     source: string,
@@ -360,7 +360,7 @@ Deno.test("entry names can change while dependency fields and imported bindings 
     freshModules?: number,
   ) {
     const request = { sources: { [entry]: source } };
-    const oracle = await createZigProjectCompiler({
+    const oracle = await createProjectCompiler({
       ...options,
       frontendWorkers: 1,
     });
@@ -439,14 +439,14 @@ Deno.test("an imported name change preserves earlier checks and rechecks callers
     executable: Deno.args[0],
     frontendWorkers: 8,
   };
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   let revision = 0;
   async function compare(
     sources: Record<string, string>,
     want: number | null,
     fresh?: number,
   ) {
-    const oracle = await createZigProjectCompiler({
+    const oracle = await createProjectCompiler({
       ...options,
       frontendWorkers: 1,
     });
@@ -543,7 +543,7 @@ Deno.test("an integer call argument can reuse a checked body across edits and re
     executable: Deno.args[0],
     frontendWorkers: 8,
   };
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   let revision = 0;
   async function compare(
     text: string,
@@ -552,7 +552,7 @@ Deno.test("an integer call argument can reuse a checked body across edits and re
     dependency = numbers,
   ) {
     const request = { sources: { [entry]: text, [dep]: dependency } };
-    const oracle = await createZigProjectCompiler({
+    const oracle = await createProjectCompiler({
       ...options,
       frontendWorkers: 1,
     });
@@ -655,7 +655,7 @@ Deno.test("retained structural replay handles panic nodes and skips wire_schema 
     profileBackend: true,
     profileTrace: true,
   };
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   try {
     const runAndCheck = async (
       sources: Record<string, string>,
@@ -674,7 +674,7 @@ Deno.test("retained structural replay handles panic nodes and skips wire_schema 
           e.stage === "direct.wire_schema",
       );
       assert.equal(sawWire, !expectWireSkipped);
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const oracle = await fresh.build({ sources });
         assert(oracle.success, JSON.stringify(oracle));
@@ -775,7 +775,7 @@ Deno.test("persistent trivia and single U32/F32 literal edits skip check and low
     stdRoot: new URL("../../std/", import.meta.url).pathname,
     frontendWorkers: 8,
   };
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   try {
     const checkEdit = async (
       src: string,
@@ -788,7 +788,7 @@ Deno.test("persistent trivia and single U32/F32 literal edits skip check and low
       if (expectZeroElab) {
         assert.equal(actual.stats.frontend.body_elaborations, 0);
       }
-      const oracle = await createZigProjectCompiler(options);
+      const oracle = await createProjectCompiler(options);
       try {
         const fresh = await oracle.build({ sources: { [calc]: src } });
         assert(fresh.success, JSON.stringify(fresh));
@@ -874,7 +874,7 @@ Deno.test("structural body edits before data/effect declarations with new locals
     stdRoot: new URL("../../std/", import.meta.url).pathname,
     frontendWorkers: 8,
   };
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   try {
     const checkEdit = async (
       src: string,
@@ -884,7 +884,7 @@ Deno.test("structural body edits before data/effect declarations with new locals
       const actual = await session.build({ sources: { [leaf]: src } });
       assert(actual.success, JSON.stringify(actual));
       assert.equal(actual.stats.freshModules, expectFresh);
-      const oracle = await createZigProjectCompiler(options);
+      const oracle = await createProjectCompiler(options);
       try {
         const fresh = await oracle.build({ sources: { [leaf]: src } });
         assert(fresh.success, JSON.stringify(fresh));
@@ -962,13 +962,13 @@ io answer (n: U32): U32 =>
   return edited n
 `,
   );
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   async function compare(
     source: string,
     expected?: "selective" | "full" | "type_mismatch" | "aliased_update",
   ) {
     const request = { sources: { [leaf]: source } };
-    const cold = await createZigProjectCompiler(options);
+    const cold = await createProjectCompiler(options);
     try {
       const actual = await session.build(request);
       const oracle = await cold.build(request);
@@ -1092,7 +1092,7 @@ Deno.test("retained replay handles inlined callers, nested curried lambdas, part
     stdRoot: new URL("../../std/", import.meta.url).pathname,
     frontendWorkers: 8,
   };
-  const session = await createZigProjectCompiler(options);
+  const session = await createProjectCompiler(options);
   try {
     const checkEdit = async (
       src: string,
@@ -1106,7 +1106,7 @@ Deno.test("retained replay handles inlined callers, nested curried lambdas, part
         assert.equal(actual.stats.frontend.body_elaborations, 1);
         assert.equal(actual.stats.frontend.body_lowerings, 1);
       }
-      const oracle = await createZigProjectCompiler(options);
+      const oracle = await createProjectCompiler(options);
       try {
         const fresh = await oracle.build({ sources: { [leaf]: src } });
         assert(fresh.success, JSON.stringify(fresh));
@@ -1169,7 +1169,7 @@ Deno.test("editing a folded divisor or mask matches a fresh build and preserves 
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,
     stdRoot: new URL("../../std/", import.meta.url).pathname,
   };
-  const client = await createZigProjectCompiler(options);
+  const client = await createProjectCompiler(options);
   try {
     for (const k of [2, 6, 2]) {
       const source = `
@@ -1185,7 +1185,7 @@ io lookup (n: U32): U32 =>
       const request = { sources: { [entry]: source } };
       const actual = await client.build(request);
       assert(actual.success, JSON.stringify(actual));
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const oracle = await fresh.build(request);
         assert(oracle.success);
@@ -1217,7 +1217,7 @@ Deno.test("editing a specialized range argument updates the checked loop", async
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,
     stdRoot: new URL("../../std/", import.meta.url).pathname,
   };
-  const client = await createZigProjectCompiler(options);
+  const client = await createProjectCompiler(options);
   try {
     for (const count of [2, 4, 2]) {
       const source = `
@@ -1243,7 +1243,7 @@ io dynamic (xs: #[U32]): #[U32] =>
       const request = { sources: { [entry]: source } };
       const updated = await client.build(request);
       assert(updated.success, JSON.stringify(updated));
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const oracle = await fresh.build(request);
         assert(oracle.success, JSON.stringify(oracle));

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { decodeText, encodeText } from "../../host/text.ts";
 import { compileAndRun } from "./compile_helpers.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 // One-shot emission did not freeze dependency capability contracts and missed
@@ -25,7 +25,7 @@ io const answer = func () => return text.concat (words.words true) (text.format 
         executable: Deno.args[0] ?? new URL("compiler-goose/build/squidc-goose", root),
         entry, prelude: new URL("std/prelude.sq", root), stdRoot: new URL("std/", root),
       };
-      const compiler = await createZigProjectCompiler(options);
+      const compiler = await createProjectCompiler(options);
       try {
         for (const [source, expected] of [[original, "Hi, 世界🙂false"],
           ['const words = func value => return if value then "x" else "\\n"\n', "xfalse"],

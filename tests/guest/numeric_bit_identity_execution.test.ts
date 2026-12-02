@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -84,8 +84,8 @@ Deno.test(`U32 identity proofs preserve bits traps and edits`, async () => {
       stderr: "piped",
     }).output();
     assert(packed.success, new TextDecoder().decode(packed.stderr));
-    const compiler = await createZigProjectCompiler(options);
-    const archive = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler(options);
+    const archive = await createProjectCompiler({
       ...options,
       dependencies,
     });

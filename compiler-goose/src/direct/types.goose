@@ -1,6 +1,6 @@
 // Concrete types of one direct compilation, hash-consed across all units, so
 // type equality is handle equality and each layout is computed once.
-// Port of compiler/src/direct/types.zig.
+// Direct backend value and layout types.
 namespace squid_direct_types;
 import std;
 import check.core;
@@ -31,7 +31,7 @@ type TTag = squid_check_types::Tag;
 type Text = const u8[:];
 type U64Map = squid_direct_map::U64Map;
 
-// Zig's `A.Error || error{Unsupported}`, and emit.zig's Diverged. Allocation
+// Backend error/divergence flags. Allocation
 // failure is not an error value here.
 enum Error { none, unsupported, diverged }
 
@@ -51,7 +51,7 @@ fn tagCode(tag: Tag) -> u32 {
         view => { return 13; }, link => { return 14; }, provider => { return 15; }, state_provider => { return 16; }, cell => { return 17; },
     }
 }
-// The Zig spelling of each tag, for diagnostics.
+// Diagnostic spelling of each tag.
 fn tagName(tag: Tag) -> Text {
     match tag {
         unit => { return "unit"; }, boolean => { return "boolean"; }, u32_ => { return "u32"; }, f32_ => { return "f32"; }, never => { return "never"; },
@@ -67,7 +67,7 @@ fn tagName(tag: Tag) -> Text {
         view => { return "view"; }, link => { return "link"; }, provider => { return "provider"; }, state_provider => { return "state_provider"; }, cell => { return "cell"; },
     }
 }
-// The Zig spelling of a Core type tag, for `fail(m, ty, @tagName(n.tag))`.
+// Diagnostic spelling of a Core type tag.
 fn coreTypeTagName(tag: TTag) -> Text {
     match tag {
         absent => { return "absent"; }, unit => { return "unit"; }, boolean => { return "boolean"; }, unsigned32 => { return "u32"; }, floating32 => { return "f32"; },
@@ -94,7 +94,7 @@ let chunk_words: i64 = 65536;
 
 struct VarKey { unit: u32 = 0, ty: TId = 0 }
 // Bindings of Core type variables (by unit and type node) to concrete types.
-// Zig holds a hash map per environment. Here an environment is a persistent
+// An environment is a persistent
 // list in `Types.env_nodes`: binding prepends a node, so a copy of the header
 // is a clone that later bindings to either copy do not disturb.
 struct Env { head: u32 = 0, count: u32 = 0 }
@@ -355,7 +355,7 @@ fn envGet(self_: const Types&, env: Env, unit_id: u32, ty: TId) -> Ty, bool {
     }
     return 0, false;
 }
-// Zig's getOrPut that keeps a present binding. True when it added one.
+// Insert only if absent. Returns true when a new binding was added.
 fn envBind(self_: Types&, env: Env&, unit_id: u32, ty: TId, value: Ty) -> bool {
     let found, present = envGet(self_, env, unit_id, ty);
     if present { return false; }
@@ -364,7 +364,7 @@ fn envBind(self_: Types&, env: Env&, unit_id: u32, ty: TId, value: Ty) -> bool {
     env.count += 1;
     return true;
 }
-// Zig's put: the binding is replaced when present.
+// Insert or replace an existing binding.
 fn envPut(self_: Types&, env: Env&, unit_id: u32, ty: TId, value: Ty) {
     let found, present = envGet(self_, env, unit_id, ty);
     if present && found == value { return; }
@@ -541,7 +541,7 @@ fn lessText(left: Text, right: Text) -> bool {
     return left.len < right.len;
 }
 // Field order is the UTF-8 spelling order, independent of source order.
-// `fields` is sorted in place, as Zig sorts its argument.
+// `fields` is sorted in place.
 fn record(self_: Types&, fields: Field[:]) -> Ty, Error {
     for at in 1..fields.len {
         let moved = fields[at];
@@ -991,7 +991,7 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
         provider => { if have.tag == Tag.provider { matchInner(self_, m, n.a, have.a, env, sub_open, depth + 1); } else { sub_open = true; } },
         state_provider => {
             if have.tag == Tag.state_provider {
-                // Zig zips three children with the stored list (always three).
+                // Zips three children with the stored list (always three).
                 matchInner(self_, m, n.a, self_.words[have.a], env, sub_open, depth + 1);
                 matchInner(self_, m, n.b, self_.words[have.a + 1], env, sub_open, depth + 1);
                 matchInner(self_, m, n.c, self_.words[have.a + 2], env, sub_open, depth + 1);

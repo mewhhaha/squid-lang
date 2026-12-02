@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import {
   numericAggregateSources,
@@ -64,7 +64,7 @@ io const stored_bits_${shape} = func (seed: F32) => return do:
         stdRoot: new URL("../../std", import.meta.url),
         prelude: new URL("../../std/prelude.sq", import.meta.url),
       };
-      const compiler = await createZigProjectCompiler(options);
+      const compiler = await createProjectCompiler(options);
       try {
         const first = await compiler.build({ sources });
         assert(first.success, JSON.stringify(first));
@@ -157,7 +157,7 @@ io const stored_bits_${shape} = func (seed: F32) => return do:
         };
         const changed = await compiler.build({ sources: changedSources });
         assert(changed.success, JSON.stringify(changed));
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const control = await fresh.build({ sources: changedSources });
           assert(control.success, JSON.stringify(control));

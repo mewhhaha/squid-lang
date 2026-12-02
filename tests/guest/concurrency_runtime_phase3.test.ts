@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { compileAndRun, equal } from "./compile_helpers.ts";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const compilerExecutable =
   Deno.args[0] ??
@@ -945,7 +945,7 @@ Deno.test("Phase 3: LayoutReceipt retained-build soundness for kernel helper, ke
   const dir = await Deno.makeTempDir({ prefix: "squid-phase3-receipt-" });
   const entry = `${dir}/main.sq`;
   const dep = `${dir}/dep.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: compilerExecutable,
     entry,
     prelude: preludePath,

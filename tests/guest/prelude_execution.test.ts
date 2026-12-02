@@ -13,7 +13,7 @@ type Maybe value is data = $Some value | $Nothing
 `;
 
 async function fixture(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await Deno.makeTempDir({ dir: new URL("../../build", import.meta.url).pathname, prefix: "zig-native-prelude-" });
+  const dir = await Deno.makeTempDir({ dir: new URL("../../build", import.meta.url).pathname, prefix: "squid-prelude-" });
   try {
     await Deno.writeTextFile(`${dir}/prelude.sq`, prelude);
     await Deno.writeTextFile(`${dir}/helper.sq`, "const base = identity 44\n");

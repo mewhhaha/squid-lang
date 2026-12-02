@@ -1,7 +1,7 @@
 // Actual Gdev main: bounded owned.emit CPU attribution, including incomplete builds.
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type ZigProjectCompilerOptions } from "../../host/zig_project_client.ts";
+import { type ProjectCompilerOptions } from "../../host/project_client.ts";
 import { createSampledCompiler } from "./engine_sampling.ts";
 
 const { values } = parseArgs({
@@ -40,7 +40,7 @@ const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) =>
     b.toString(16).padStart(2, "0")
   ).join("");
-const options: ZigProjectCompilerOptions = {
+const options: ProjectCompilerOptions = {
   executable: resolve(values.compiler!),
   entry: resolve(root, "src/main.sq"),
   prelude: resolve(repo, "std/prelude.sq"),

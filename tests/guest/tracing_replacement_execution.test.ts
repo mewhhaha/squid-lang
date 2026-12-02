@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -8,7 +8,7 @@ const executable = Deno.args[0] ??
 Deno.test("discarded Arrays inside nested collecting loops keep the checksum", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url),
@@ -57,7 +57,7 @@ io const run = func (count: U32) => return do:
 Deno.test("unchanged variants preserve erased payload descriptors and aliases", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url),
@@ -106,7 +106,7 @@ io const alias = func (value: U32) => return do:
 Deno.test("borrowed reference returns preserve field aliases when their parent replaces the owning edge", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url),
@@ -159,7 +159,7 @@ Deno.test("checked field updates preserve variant layouts aliases captures and r
         entry,
         prelude: new URL("../../std/prelude.sq", import.meta.url),
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (const offset of [0, 10, 0]) {
           const sources = {
@@ -206,7 +206,7 @@ io const floating = func (value: F32) => return do:
 `,
           };
           const result = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             assert(result.success && expected.success, JSON.stringify(result));
@@ -247,7 +247,7 @@ Deno.test("allocating loops compute their totals with ordinary and shared machin
   const entry = `${directory}/main.sq`;
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: new URL("../../std/prelude.sq", import.meta.url),

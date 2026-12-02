@@ -23,7 +23,7 @@ export async function compileAndRun(
 ): Promise<void> {
   const parent = new URL("../../build", import.meta.url).pathname;
   await Deno.mkdir(parent, { recursive: true });
-  const dir = await Deno.makeTempDir({ dir: parent, prefix: "zig-native-rich-" });
+  const dir = await Deno.makeTempDir({ dir: parent, prefix: "squid-rich-" });
   try {
     const input = `${dir}/program.sq`;
     const output = `${dir}/program.wasm`;
@@ -50,7 +50,7 @@ export function equal(actual: unknown, expected: unknown): void {
 export async function compileExpectedFailure(source: string, code: string, message?: string, options: { prelude?: string; stdRoot?: string; span?: readonly [number, number] } = {}): Promise<void> {
   const parent = new URL("../../build", import.meta.url).pathname;
   await Deno.mkdir(parent, { recursive: true });
-  const dir = await Deno.makeTempDir({ dir: parent, prefix: "zig-native-failure-" });
+  const dir = await Deno.makeTempDir({ dir: parent, prefix: "squid-failure-" });
   try {
     const input = `${dir}/program.sq`;
     const output = `${dir}/program.wasm`;

@@ -269,7 +269,7 @@ io const lanes = func (x: F32) : Array F32 => return do:
 });
 
 Deno.test("four-lane workers match fresh builds across retained edits", async () => {
-  const { createZigProjectCompiler } = await import("../../host/zig_project_client.ts");
+  const { createProjectCompiler } = await import("../../host/project_client.ts");
   const { instantiateGuest } = await import("../../host/guest.ts");
   const directory = await Deno.makeTempDir({ prefix: "squid-simd-workers-" });
   const entry = `${directory}/main.sq`;
@@ -304,12 +304,12 @@ const extra = func (n: U32) : F32 => return simd.f32_sum (${bias === 5 ? "twice"
       executable: Deno.args[0] ?? new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname, entry,
       prelude: new URL("../../std/prelude.sq", import.meta.url).pathname, stdRoot,
     };
-    const retained = await createZigProjectCompiler(options);
+    const retained = await createProjectCompiler(options);
     const results = new Map<number, unknown>();
     try {
       for (const bias of [3, 5, 3, 3]) {
         const built = await retained.build({ sources: sources(bias) });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const ordinary = await fresh.build({ sources: sources(bias) });
           if (!built.success || !ordinary.success) throw new Error(JSON.stringify({ built, ordinary }));

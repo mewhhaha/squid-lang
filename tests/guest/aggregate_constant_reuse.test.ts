@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 // Retained builds of array, nominal, aliased and imported aggregate constants
@@ -44,12 +44,12 @@ io const unrelated = func () => return other
     ["", "31", "@u32.div 1 0"],
     ["", "31", "3"],
   ];
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (const [prefix, tail, other] of revisions) {
       const sources = { [entry]: source(prefix, tail, other) };
       const result = await retained.build({ sources });
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(result.success && expected.success, JSON.stringify(result));

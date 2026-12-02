@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { fileDigest } from "../../scripts/compiler_gate_state.ts";
 import { editedSources, gdevWorkloads, sessionOptions } from "./gdev.ts";
 import { verifySnapshotFiles } from "./snapshot.ts";
@@ -37,7 +37,7 @@ if (expected.manifest !== await fileDigest(values.manifest!)) {
   throw Error("Output hashes belong to a different workload manifest");
 }
 const binary = resolve(values.binary!);
-const compiler = await createZigProjectCompiler({
+const compiler = await createProjectCompiler({
   ...sessionOptions(binary, workload),
   profileBackend: false,
 });

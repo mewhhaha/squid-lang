@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 const source = `import * as array from "std/array"
 const flatten = func (rows: Array {x: F32, y: F32}): Array F32 => return #[value | row <- rows, value <- #[row.x, row.y]]
@@ -43,7 +43,7 @@ Deno.test(`owned Array comprehensions preserve order and fixed payloads`, async 
   });
   const entry = `${directory}/main.sq`;
   const stdRoot = new URL("../../std", import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,
@@ -103,7 +103,7 @@ Deno.test.ignore(`owned Array comprehensions run during staging`, async () => {
   });
   const entry = `${directory}/main.sq`;
   const stdRoot = new URL("../../std", import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,

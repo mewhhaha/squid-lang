@@ -43,7 +43,7 @@ async function write(bytes: Uint8Array) {
 }
 const hello = {
   kind: "hello",
-  protocol: "squid-zig-project",
+  protocol: "squid-project",
   version: mode === "wrong-version" ? 2 : 1,
   compilerIdentity: identity,
   capabilities: ["project-build", "utf8_bytes", "abort-disposes-process"],

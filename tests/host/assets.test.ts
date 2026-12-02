@@ -7,18 +7,18 @@ import {
 import type {
   AssetModule,
   AssetParser,
-  ZigProjectBuildResult,
+  ProjectBuildResult,
 } from "../../mod.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url);
 const encoder = new TextEncoder();
-function success(result: ZigProjectBuildResult) {
+function success(result: ProjectBuildResult) {
   ok(result.success, JSON.stringify(result));
   return result;
 }
 async function call(
-  result: ZigProjectBuildResult,
+  result: ProjectBuildResult,
   name = "answer",
   value: unknown = null,
 ) {

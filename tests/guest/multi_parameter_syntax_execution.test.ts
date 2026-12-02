@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 
 Deno.test("curried parameter lists retain partial application, generic callbacks, and named record calls", async () => {
@@ -86,7 +86,7 @@ Deno.test("parameter-list sugar and explicit currying have the same generated si
       ) {
         const source =
           `const sum = ${declaration}\nio const answer = func (input: U32) => return sum input 1\n`;
-        const compiler = await createZigProjectCompiler({
+        const compiler = await createProjectCompiler({
           executable,
           entry,
           prelude: null,
@@ -125,7 +125,7 @@ io const answer = func (input: U32) => return calculate { d: 4, c: 3, b: 2, a: i
   ];
   try {
     for (const source of declarations) {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: null,

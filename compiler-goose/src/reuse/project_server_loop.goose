@@ -1,13 +1,13 @@
 // Request metadata is decoded into owned typed runs. Payload views borrow the
 // request buffer and are released before the next read.
-namespace squid_reuse_zig_project_server;
-import .zig_project_server;
+namespace squid_reuse_project_server;
+import .project_server;
 import check.core;
 import direct.types;
 import direct.writer;
 import direct.emit;
 var request_bytes:u8[>..]=[];
-struct Hello {kind:const u8[:]="hello",protocol:const u8[:]="squid-zig-project",version:u32=protocol_version,compilerIdentity:const u8[:],capabilities:const TextSlice[:],maxFrameBytes:i64=squid_reuse_zig_project_frames::max_frame_bytes}
+struct Hello {kind:const u8[:]="hello",protocol:const u8[:]="squid-project",version:u32=protocol_version,compilerIdentity:const u8[:],capabilities:const TextSlice[:],maxFrameBytes:i64=squid_reuse_project_frames::max_frame_bytes}
 struct OpenReply {kind:const u8[:]="open",id:u32,epoch:const u8[:]=epoch,revision:u64=0}
 struct CloseReply {kind:const u8[:]="close",id:u32,epoch:const u8[:]=epoch,revision:u64}
 fn validateFollowing(request:Request,opened:OpenProject&)->Error {
@@ -27,7 +27,7 @@ fn dispatch(writer:squid_io::Writer,compiler:Digest,policy:Policy,opened:squid_s
     if request.kind==RequestKind.close {
         if request.sources.len!=0 || request.assetSources.len!=0 || payload.len!=0 {return false,squid_error::Error.invalid_request;}let error=reply(writer,CloseReply{id:request.id,revision:owner.revisions,..},[]);return true,error;
     }
-    if owner.revisions>=squid_reuse_zig_project_frames::max_revision {return false,squid_error::Error.revision_limit;}if request.assetSources.len!=0 && !owner.assets.present {return false,squid_error::Error.invalid_request;}var source_bytes=payload.len;if request.assetSources.len!=0 {source_bytes=request.assetSources[0].start;}if source_bytes>payload.len {return false,squid_error::Error.invalid_sources;}
+    if owner.revisions>=squid_reuse_project_frames::max_revision {return false,squid_error::Error.revision_limit;}if request.assetSources.len!=0 && !owner.assets.present {return false,squid_error::Error.invalid_request;}var source_bytes=payload.len;if request.assetSources.len!=0 {source_bytes=request.assetSources[0].start;}if source_bytes>payload.len {return false,squid_error::Error.invalid_sources;}
     var sources:Source[>..]=[];let error=sourceViews(request.sources,payload[..source_bytes],sources);if error!=squid_error::Error.none {return false,error;}var assets:Source[>..]=[];let error=rangeViews(request.assetSources,payload,source_bytes,false,assets);if error!=squid_error::Error.none {return false,error;}let error=build(writer,owner,replay,request.id,sources[..],assets[..]);return false,error;
 }
 // One replay arena lifetime; returning releases the three direct root owners.
@@ -37,7 +37,7 @@ fn runEpoch(reader:squid_io::Reader,writer:squid_io::Writer,compiler:Digest,poli
     var replay_state=squid_direct_emit::State{..};
     var replay=squid_reuse_body_image::Replay{valid:false,used:false,needs_reset:false,types:replay_types,module:replay_module,state:replay_state};
     loop {
-        let frame,present,error=squid_reuse_zig_project_frames::readRequestFrame(reader,request_bytes);if error!=squid_error::Error.none {return true,error;}if !present {return true,squid_error::Error.none;}
+        let frame,present,error=squid_reuse_project_frames::readRequestFrame(reader,request_bytes);if error!=squid_error::Error.none {return true,error;}if !present {return true,squid_error::Error.none;}
         var parsed,error=parseRequest(frame.metadata());if error!=squid_error::Error.none {return true,error;}let request=parsed.value;
         if request.id==0 || request.id<=last_id {parsed.deinit();return true,squid_error::Error.request_order;}last_id=request.id;
         let done,error=dispatch(writer,compiler,policy,opened,replay,request,frame.payload());parsed.deinit();

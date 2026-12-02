@@ -1,17 +1,17 @@
 import { strict as assert } from "node:assert";
 import { type Guest, instantiateGuest } from "../../host/guest.ts";
 import {
-  createZigProjectCompiler,
-  type ZigProjectCompiler,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectCompiler,
+} from "../../host/project_client.ts";
 
 async function withCompiler(
-  run: (compiler: ZigProjectCompiler, entry: string) => Promise<void>,
+  run: (compiler: ProjectCompiler, entry: string) => Promise<void>,
 ): Promise<void> {
   const directory = await Deno.makeTempDir({ prefix: "squid-recursion-" });
   const entry = `${directory}/main.sq`;
   const stdRoot = new URL("../../std", import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,
@@ -26,7 +26,7 @@ async function withCompiler(
   }
 }
 
-function build(compiler: ZigProjectCompiler, entry: string, source: string) {
+function build(compiler: ProjectCompiler, entry: string, source: string) {
   return compiler.build({
     sources: { [entry]: source },
     signal: AbortSignal.timeout(5000),

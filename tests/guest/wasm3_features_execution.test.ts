@@ -7,9 +7,9 @@ import {
 import { instantiateGuest } from "../../host/guest.ts";
 import { runCli } from "../../host/cli.ts";
 import {
-  createZigProjectCompiler,
-  type ZigProjectCompilerOptions,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectCompilerOptions,
+} from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -36,7 +36,7 @@ function hasByteSeq(bytes: Uint8Array, seq: readonly number[]): boolean {
 async function withModule(
   prefix: string,
   src: string,
-  extra: Partial<ZigProjectCompilerOptions>,
+  extra: Partial<ProjectCompilerOptions>,
   fn: (
     guest: Awaited<ReturnType<typeof instantiateGuest>>,
     bytes: Uint8Array,
@@ -47,7 +47,7 @@ async function withModule(
   const entry = `${dir}/main.sq`;
   try {
     await Deno.writeTextFile(entry, src);
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude,

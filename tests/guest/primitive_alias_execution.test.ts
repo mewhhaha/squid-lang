@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const fixture = new URL("../../compiler-goose/tests/fixtures/primitive-aliases.sq", import.meta.url);
@@ -45,7 +45,7 @@ Deno.test.ignore(`primitive scalar aliases preserve eager calls partial snapshot
   });
   const entry = `${directory}/main.sq`;
   const library = `${directory}/primitives.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: null,
@@ -286,7 +286,7 @@ Deno.test(`prelude primitive aliases retain operators associated dispatch and no
     prefix: "squid-primitive-prelude-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,

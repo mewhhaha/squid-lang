@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -24,11 +24,11 @@ Deno.test("private semantic workers preserve fresh retained edited Wasm and fail
       entry,
       prelude: null,
     };
-    const retained: Awaited<ReturnType<typeof createZigProjectCompiler>>[] = [];
+    const retained: Awaited<ReturnType<typeof createProjectCompiler>>[] = [];
     try {
       for (const semanticWorkers of [1, 2, 4]) {
         retained.push(
-          await createZigProjectCompiler({ ...options, semanticWorkers }),
+          await createProjectCompiler({ ...options, semanticWorkers }),
         );
       }
       let original: Uint8Array<ArrayBuffer> | undefined;
@@ -57,7 +57,7 @@ Deno.test("private semantic workers preserve fresh retained edited Wasm and fail
         }
         assert.deepEqual(outputs[0], outputs[1]);
         assert.deepEqual(outputs[0], outputs[2]);
-        const fresh = await createZigProjectCompiler({
+        const fresh = await createProjectCompiler({
           ...options,
           semanticWorkers: 4,
         });
@@ -98,7 +98,7 @@ Deno.test("private semantic workers preserve fresh retained edited Wasm and fail
 Deno.test("private semantic worker counts reject invalid options before spawning", async () => {
   for (const semanticWorkers of [0, 17, 1.5, NaN]) {
     await assert.rejects(
-      createZigProjectCompiler({
+      createProjectCompiler({
         executable: "/missing-compiler",
         entry: "/main.sq",
         semanticWorkers,
@@ -114,7 +114,7 @@ Deno.test("semantic worker profiling does not change Wasm", async () => {
   try {
     const outputs = [];
     for (const profileBackend of [false, true]) {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: null,

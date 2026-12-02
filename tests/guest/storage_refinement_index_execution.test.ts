@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const fields = 72;
@@ -27,7 +27,7 @@ Deno.test(`wide fields use scoped indexes or forward complete result words`, asy
   });
   const entry = `${directory}/main.sq`;
   const stdRoot = new URL("../../std", import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,

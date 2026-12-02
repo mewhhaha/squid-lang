@@ -81,7 +81,7 @@
 +    trace(key, 4294967295);
      return 0, false;
  }
- // Zig's instance_index.put: the key maps to `id` from now on.
+ // Record `key -> id` in instance_index.
 @@ -1021,3 +1025,8 @@
      }
      return squid_direct_types::Error.none;

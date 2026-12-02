@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const { values } = parseArgs({
@@ -63,7 +63,7 @@ for (
   ]]
 ) {
   const executable = resolve(path);
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: null,

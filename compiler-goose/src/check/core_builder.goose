@@ -1627,7 +1627,7 @@ fn lessThan(self_:FieldNameOrder,left:i64,right:i64)->bool {return self_.items[l
 fn swap(self_:FieldNameOrder,left:i64,right:i64) {let value=self_.items[left];self_.items[left]=self_.items[right];self_.items[right]=value;}
 fn finish(self_:Tables&,owner:squid_reuse_dependency_payload::Owner&,body_lowerings:i64,effect_variable_count:u32)->Module,Error {
  var result=default<Module>();result.body_lowerings=body_lowerings;result.owner_id=squid_native::fresh_owner_id();result.types.owner_id=squid_native::fresh_owner_id();
- squid_check_source_sort::pdqContext(0,self_.field_names.len,FieldNameOrder{items:self_.field_names[..], ..});
+ squid_check_source_sort::sortContext(0,self_.field_names.len,FieldNameOrder{items:self_.field_names[..], ..});
  let field_names,error=squid_reuse_dependency_payload::copy<squid_check_core::FieldName>(owner,self_.field_names[..]);if error!=squid_error::Error.none {return default<Module>(),error;}result.field_names=field_names;
  let tag_calls,error=squid_reuse_dependency_payload::copy<squid_check_core::Id>(owner,self_.tag_calls[..]);if error!=squid_error::Error.none {return default<Module>(),error;}result.tag_calls=tag_calls;
  let nodes,error=squid_reuse_dependency_payload::copy<squid_check_core::Node>(owner,self_.nodes[..]);if error!=squid_error::Error.none {return default<Module>(),error;}result.nodes=nodes;

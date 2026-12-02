@@ -1,19 +1,19 @@
 import { deepStrictEqual as equal, ok, rejects } from "node:assert/strict";
 import { createCompiler, instantiateGuest } from "../../mod.ts";
 import {
-  createZigProjectCompiler,
-  type ZigProjectBuildResult,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectBuildResult,
+} from "../../host/project_client.ts";
 import type { NativeAssetOptions } from "../../host/native_assets.ts";
 import { fileURLToPath } from "node:url";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url);
-function success(result: ZigProjectBuildResult) {
+function success(result: ProjectBuildResult) {
   ok(result.success, JSON.stringify(result));
   return result;
 }
-async function answer(result: ZigProjectBuildResult, name = "answer") {
+async function answer(result: ProjectBuildResult, name = "answer") {
   const guest = await instantiateGuest(success(result).bytes);
   try {
     return guest.call(name, null);
@@ -177,7 +177,7 @@ Deno.test("native client captures definitions and queued raw/source partitions b
   const definitions: NativeAssetOptions = {
     imports: [{ module, path, kind: "json" }],
   };
-  const pending = createZigProjectCompiler({
+  const pending = createProjectCompiler({
     ...fixture.options,
     nativeAssets: definitions,
   });
@@ -230,12 +230,12 @@ Deno.test("native assets require negotiated capability and conflict with parser 
   const fixture = await peer("no-capability");
   try {
     await rejects(
-      createZigProjectCompiler(fixture.options),
+      createProjectCompiler(fixture.options),
       /does not support native assets/,
     );
     equal((await fixture.records()).length, 1);
     await rejects(
-      createZigProjectCompiler({ ...fixture.options, assets: {} }),
+      createProjectCompiler({ ...fixture.options, assets: {} }),
       /cannot be used together/,
     );
   } finally {
@@ -259,7 +259,7 @@ for (
 ) {
   Deno.test(`native client rejects malformed ${mode} resource replies`, async () => {
     const fixture = await peer(mode);
-    const compiler = await createZigProjectCompiler(fixture.options);
+    const compiler = await createProjectCompiler(fixture.options);
     try {
       await rejects(compiler.build());
       await rejects(

@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const [previousCompiler, candidateCompiler, previousGdev, rounds = "8"] =
   Deno.args;
@@ -82,7 +82,7 @@ for (const layout of ["original", "session"]) {
   });
 }
 async function build(
-  client: Awaited<ReturnType<typeof createZigProjectCompiler>>,
+  client: Awaited<ReturnType<typeof createProjectCompiler>>,
   sources: Record<string, string>,
   start = performance.now(),
 ) {
@@ -108,7 +108,7 @@ async function build(
 }
 const binaries = [resolve(previousCompiler), resolve(candidateCompiler)];
 const open = (executable: string) =>
-  createZigProjectCompiler({ ...project, executable, frontendWorkers: 8 });
+  createProjectCompiler({ ...project, executable, frontendWorkers: 8 });
 const oracles = [];
 for (const { versions } of sources) {
   const hashes: Record<string, string> = {};

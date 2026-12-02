@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -34,12 +34,12 @@ Deno.test("constant recursion walks long tables and traps runaway calls at run t
     [runaway, null],
     [registry(600, 599), 1],
   ];
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (const [index, [text, expected]] of revisions.entries()) {
       const sources = { [entry]: text };
       const result = await retained.build({ sources });
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const reference = await fresh.build({ sources });
         assert(result.success && reference.success, `revision ${index}`);

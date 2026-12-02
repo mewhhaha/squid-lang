@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "./gdev_project.ts";
 
 const { values } = parseArgs({
@@ -46,7 +46,7 @@ switch (values.mode) {
 }
 
 const start = performance.now();
-const client = await createZigProjectCompiler({
+const client = await createProjectCompiler({
   ...project,
   frontendWorkers: workers,
   profileBackend: values.profile,

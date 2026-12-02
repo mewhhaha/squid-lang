@@ -106,7 +106,7 @@ went from 157 files (67,630 lines) to 74 (24,892). About 160,000 lines left
   timings, `wasm_bytes` and `emitted_functions`.
 - **Options removed**: `--explain-allocations`, `--profile-memory`,
   `--require-collector-free`, `--backend`, and in the protocol and
-  host/zig_project_client.ts also `codegenTier`, `codegenWorkers`,
+  host/project_client.ts also `codegenTier`, `codegenWorkers`,
   `shareMachineCode`, checkpoints and restart caches. `execution_policy.zig`
   keeps the semantic (lowering) and frontend worker counts. The codegen tier
   is gone: the direct backend read neither tier.
@@ -283,7 +283,7 @@ of failing cases.
 
 ### runtime mismatch (38 files)
 
-`constant_receipts` 10, `persistent_roots_execution` 9, `body_check_cache` 8, `opaque_wrapper_operations` 8, `collection_execution` 6, `ragged_builders_execution` 6, `restart_cache` 6, `stdlib_execution` 6, `tracing_replacement_execution` 6, `zig_project_protocol` 5, `collection_step_sink_execution` 4, `collection_iteration_execution` 3, `list_row_boundaries_execution` 3, `numeric_scopes_execution` 3, `retained_record_execution` 3, `row_fusion_execution` 3, `acyclic_updates_execution` 2, `body_path_update_cache` 2, `checked_store_execution` 2, `compile_budget` 2, `completed_function_execution` 2, `cyclic_ownership_execution` 2, `exact_builders_execution` 2, `indexed_numeric_projection_execution` 2, `multi_parameter_syntax_execution` 2, `row_products_execution` 2, `storage_globals_execution` 2, `table_projection_execution` 2, `activation_ownership_execution` 1, `aggregate_constant_reuse` 1, `array_publication_execution` 1, `boolean_words_execution` 1, `getter_ownership_execution` 1, `list_span_execution` 1, `numeric_aggregates_execution` 1, `scalar_cursor_execution` 1, `scalar_record_reader_execution` 1, `shared_rc_execution` 1
+`constant_receipts` 10, `persistent_roots_execution` 9, `body_check_cache` 8, `opaque_wrapper_operations` 8, `collection_execution` 6, `ragged_builders_execution` 6, `restart_cache` 6, `stdlib_execution` 6, `tracing_replacement_execution` 6, `project_protocol` 5, `collection_step_sink_execution` 4, `collection_iteration_execution` 3, `list_row_boundaries_execution` 3, `numeric_scopes_execution` 3, `retained_record_execution` 3, `row_fusion_execution` 3, `acyclic_updates_execution` 2, `body_path_update_cache` 2, `checked_store_execution` 2, `compile_budget` 2, `completed_function_execution` 2, `cyclic_ownership_execution` 2, `exact_builders_execution` 2, `indexed_numeric_projection_execution` 2, `multi_parameter_syntax_execution` 2, `row_products_execution` 2, `storage_globals_execution` 2, `table_projection_execution` 2, `activation_ownership_execution` 1, `aggregate_constant_reuse` 1, `array_publication_execution` 1, `boolean_words_execution` 1, `getter_ownership_execution` 1, `list_span_execution` 1, `numeric_aggregates_execution` 1, `scalar_cursor_execution` 1, `scalar_record_reader_execution` 1, `shared_rc_execution` 1
 
 ### implement: providers and effect operations (B1) (31 files)
 

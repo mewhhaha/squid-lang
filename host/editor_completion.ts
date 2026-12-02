@@ -1,22 +1,22 @@
-import type { ZigProjectBuildOptions } from "./zig_project_client.ts";
+import type { ProjectBuildOptions } from "./project_client.ts";
 import { readTypedHole, type TypedHoleDiagnostic } from "./type_diagnostics.ts";
-import type { ZigProjectDiagnostic } from "./zig_project_client.ts";
+import type { ProjectDiagnostic } from "./project_client.ts";
 
-export interface ZigProjectCompletionOptions {
+export interface ProjectCompletionOptions {
   filename: string | URL;
   position: number;
   snapshot: number;
   sources?: Readonly<Record<string, string | null>>;
   /** External overlays for compilers configured with asset parsers. */
-  assetSources?: ZigProjectBuildOptions["assetSources"];
+  assetSources?: ProjectBuildOptions["assetSources"];
   signal?: AbortSignal;
 }
 
 /** Own every caller field before a query can wait behind another operation. */
 export function captureCompletion(
-  options: ZigProjectCompletionOptions,
+  options: ProjectCompletionOptions,
   path: (value: string | URL) => string,
-): ZigProjectCompletionOptions & { filename: string } {
+): ProjectCompletionOptions & { filename: string } {
   if (
     !options || typeof options !== "object" || Array.isArray(options) ||
     Object.keys(options).some((key) =>
@@ -81,7 +81,7 @@ export function captureCompletion(
     signal: options.signal,
   };
 }
-export interface ZigProjectCompletionItem {
+export interface ProjectCompletionItem {
   label: string;
   insertText: string;
   kind:
@@ -101,18 +101,18 @@ type Echo = {
   filename: string;
   position: number;
 };
-export type ZigProjectCompletionResult =
+export type ProjectCompletionResult =
   & Echo
   & (
     | {
       success: true;
       replace: { start: number; end: number };
       context: TypedHoleDiagnostic | null;
-      items: ZigProjectCompletionItem[];
+      items: ProjectCompletionItem[];
       truncated: boolean;
-      diagnostics: ZigProjectDiagnostic[];
+      diagnostics: ProjectDiagnostic[];
     }
-    | { success: false; diagnostics: ZigProjectDiagnostic[] }
+    | { success: false; diagnostics: ProjectDiagnostic[] }
   );
 
 export function readCompletion(
@@ -121,9 +121,9 @@ export function readCompletion(
   epoch: string,
   payload: Uint8Array,
   source: Uint8Array | undefined,
-  readDiagnostic: (value: unknown) => ZigProjectDiagnostic,
+  readDiagnostic: (value: unknown) => ProjectDiagnostic,
   fail: (message: string) => never,
-): ZigProjectCompletionResult {
+): ProjectCompletionResult {
   const encoder = new TextEncoder();
   const text = (
     value: unknown,
@@ -206,7 +206,7 @@ export function readCompletion(
     "module",
   ];
   const matches = ["exact", "compatible", "unknown", "incompatible"];
-  const items = metadata.items.map((raw): ZigProjectCompletionItem => {
+  const items = metadata.items.map((raw): ProjectCompletionItem => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return fail("Invalid completion item");
     }
@@ -229,9 +229,9 @@ export function readCompletion(
     return {
       label,
       insertText,
-      kind: item.kind as ZigProjectCompletionItem["kind"],
+      kind: item.kind as ProjectCompletionItem["kind"],
       detail: text(item.detail, 1024, true),
-      match: item.match as ZigProjectCompletionItem["match"],
+      match: item.match as ProjectCompletionItem["match"],
     };
   });
   let context: TypedHoleDiagnostic | null = null;

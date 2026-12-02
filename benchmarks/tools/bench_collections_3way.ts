@@ -8,7 +8,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 let compilerPath = resolve(
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname,
@@ -249,7 +249,7 @@ async function measureVariantWtimeAot(
 async function compileModule(source: string): Promise<Uint8Array> {
   const dir = await Deno.makeTempDir({ prefix: "squid-bench3-" });
   const entry = `${dir}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: compilerPath,
     entry,
     prelude,

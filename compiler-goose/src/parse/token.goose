@@ -1,4 +1,4 @@
-// Source contract: compiler/src/parse/token.zig. Stable public ordinals.
+// Source contract: token definitions. Stable public ordinals.
 namespace squid_parse_token;
 
 type Tag = u32;

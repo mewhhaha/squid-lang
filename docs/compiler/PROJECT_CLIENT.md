@@ -6,8 +6,8 @@ parser, shader adapter, input overlays, manifests and ownership rules.
 
 The package root exports `createCompiler({ entry, executable? })`. It starts the
 packaged `squidc` compiler by default and supplies the standard prelude. For an
-explicit executable and no implicit prelude, use `createZigProjectCompiler` from
-`@mewhhaha/squid/zig-project`. Either one runs `squidc serve-project` as a child
+explicit executable and no implicit prelude, use `createProjectCompiler` from
+`@mewhhaha/squid/project`. Either one runs `squidc serve-project` as a child
 process with a cleared environment and speaks
 [the project protocol](PROJECT_PROTOCOL.md) to it. Every build loads, checks,
 lowers and compiles the project from its sources with the direct backend; no

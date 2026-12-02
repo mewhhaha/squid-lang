@@ -1,5 +1,5 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import { readDispatchExplanation } from "../../host/type_diagnostics.ts";
 
@@ -81,7 +81,7 @@ io const broken = func (value: F32) : F32 => return do:
   );
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude,
@@ -155,7 +155,7 @@ io const broken = func (value: F32) : F32 => return do:
   );
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude,
@@ -222,7 +222,7 @@ io const distance = func (value: F32) : F32 => return ($Meters value) - 1.0
 `;
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude,
@@ -259,7 +259,7 @@ const main = (annotation: string) =>
 Deno.test.ignore("project diagnostics carry dispatch explanations and recover after correction", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude,
@@ -333,7 +333,7 @@ Deno.test.ignore("dispatch over a compiled dependency's type is explained", asyn
     }).output();
     ok(packed.success, new TextDecoder().decode(packed.stdout));
     await Deno.writeTextFile(entry, main(""));
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude,

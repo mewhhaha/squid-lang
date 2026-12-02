@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 
@@ -58,7 +58,7 @@ io const floating = func () => return @product.get (@effect.run State.get State.
         new TextDecoder().decode(packed.stderr),
     );
     for (const dependencies of [undefined, archive]) {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: null,
@@ -132,7 +132,7 @@ io const fraction = func () : F32 => return do (@effect.provider (Signal.get (Id
         new TextDecoder().decode(packed.stderr),
     );
     for (const dependencies of [undefined, archive]) {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: null,

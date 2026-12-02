@@ -1,5 +1,5 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import type { DiagnosticType } from "../../host/type_diagnostics.ts";
 
@@ -8,7 +8,7 @@ const executable = Deno.args[0] ??
 Deno.test("typed holes reach project diagnostics and preserve the last successful revision", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({ executable, entry });
+  const compiler = await createProjectCompiler({ executable, entry });
   try {
     const original =
       'import { next } from "./library"\nio const answer = func () => return next 41\n';
@@ -58,7 +58,7 @@ Deno.test("typed holes reach project diagnostics and preserve the last successfu
 Deno.test("typed holes expose shared generic requirements and repeated structured rows", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({ executable, entry });
+  const compiler = await createProjectCompiler({ executable, entry });
   try {
     const built = await compiler.build({
       sources: {

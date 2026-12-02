@@ -1,4 +1,4 @@
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 /** Exercise the production byte protocol, including unsaved source inputs. */
 export async function compile(
@@ -6,7 +6,7 @@ export async function compile(
 ): Promise<{ bytes: Uint8Array<ArrayBuffer> }> {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0] ??
       new URL("../../compiler-goose/build/squidc-goose", import.meta.url),
     entry,

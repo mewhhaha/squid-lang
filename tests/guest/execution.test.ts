@@ -28,7 +28,7 @@ async function withCompilation(
 ): Promise<void> {
   const dir = await Deno.makeTempDir({
     dir: buildDir,
-    prefix: "zig-native-e2e-",
+    prefix: "squid-e2e-",
   });
   try {
     const input = `${dir}/program.sq`;

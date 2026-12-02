@@ -1,5 +1,5 @@
 // Instance bodies, exported entries and the host boundary of the direct
-// backend's function emitter (compiler/src/direct/function.zig).
+// backend's function emitter (function entry and ABI emission).
 namespace squid_direct_function;
 import .function;
 
@@ -2603,7 +2603,7 @@ recursive fn emitPeelLeafCall(g: Generator&, f: Fn&, direct: Vals, id: u32) -> V
     let labels_mark = s.labels.len;
     s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
 
-    f.bindings = squid_support_zigmap::Map {};
+    f.bindings = squid_support_intmap::Map {};
     f.labels_base = labels_mark;
     f.fn_return_block = 0;
     f.direct_returns = false;
@@ -2781,7 +2781,7 @@ recursive fn openRecordLeafReturn(g: Generator&, f: Fn&, spec: const squid_direc
     if err != squid_direct_types::Error.none { return 0, neverVal(), err; }
     let done = open(g, f, OP_block);
     let saved = f.bindings;
-    f.bindings = squid_support_zigmap::Map {};
+    f.bindings = squid_support_intmap::Map {};
     for param, pi in params { bindPut(g, f, param.binding, g.s.vals[direct.start + pi]); }
     for ci in 0..pos {
         let b = m.node(ch[ci]);
@@ -2965,7 +2965,7 @@ recursive fn emitTagPeelCall(
     let labels_mark = s.labels.len;
     s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
 
-    f.bindings = squid_support_zigmap::Map {};
+    f.bindings = squid_support_intmap::Map {};
     f.labels_base = labels_mark;
     f.fn_return_block = 0;
     f.direct_returns = false;
@@ -3329,9 +3329,9 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
         let pval = g.s.vals[inputs.start + at];
         bindPut(g, f, parameter.binding, pval);
         if at < 32 && ((own_mask >> (at as u32)) & 1) != 0 {
-            squid_support_zigmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
+            squid_support_intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
             if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, m.binding(parameter.binding).ty, pval.ty) {
-                squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
+                squid_support_intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
             }
         }
     }
@@ -3409,7 +3409,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             i32Const(g, 1);
             op(g, OP_i32_eq);
             let peel_if = open(g, f, OP_if_);
-            let saved_b = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+            let saved_b = squid_support_intmap::clone(g.s.map_pool, f.bindings);
             f.peel_force_leaf = true;
             let pch = m.children(p_suite);
             var perr = squid_direct_types::Error.none;
@@ -3736,9 +3736,9 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
             let pval = g.s.vals[inputs.start + at];
             bindPut(g, f, parameter.binding, pval);
             if at < 32 && ((own_mask >> (at as u32)) & 1) != 0 {
-                squid_support_zigmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
+                squid_support_intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
                 if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, m.binding(parameter.binding).ty, pval.ty) {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
                 }
             }
         }
@@ -3831,7 +3831,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
             } else {
                 bindPut(g, f, binding, cap_val);
                 if tagOf(g, cap_val.ty) == squid_direct_types::Tag.cell {
-                    squid_support_zigmap::put(g.s.map_pool, f.with_cells, binding, g.types.node(cap_val.ty).a);
+                    squid_support_intmap::put(g.s.map_pool, f.with_cells, binding, g.types.node(cap_val.ty).a);
                 }
             }
         }

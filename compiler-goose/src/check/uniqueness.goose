@@ -1,5 +1,5 @@
 // Uniqueness of `:=` paths through storage (tasks/MEMORY_MODEL.md, rules 4
-// and 5; compiler/src/check/uniqueness.zig). A path update that reaches
+// and 5). A path update that reaches
 // storage writes in place, which is only the successor semantics of `:=` when
 // nothing else can observe the old root. This pass proves that inside one
 // body and rejects the rest with `aliased_update`. One fact crosses a call:
@@ -28,7 +28,7 @@
 // of a local in evaluation order; the last read on each path is a last use.
 //
 // The walk is recursive, so every table lives in the Analyzer that `check`
-// owns. What the Zig source keeps in a local list during one visit (a
+// owns. Instead of a local per-visit list (a
 // record's entries, a path's fields, a loop's carry facts, a branch's
 // changed bindings) is a run on one of the Analyzer's stacks here, popped
 // before the visit returns.

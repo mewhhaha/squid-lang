@@ -4,7 +4,7 @@ import { compileAndRun, equal } from "./compile_helpers.ts";
 Deno.test("real array library retains generic empty chunks alongside ordinary filtering and zipping", async () => {
   const dir = await Deno.makeTempDir({
     dir: new URL("../../build", import.meta.url).pathname,
-    prefix: "zig-native-empty-chunks-",
+    prefix: "squid-empty-chunks-",
   });
   try {
     await Deno.writeTextFile(
@@ -72,7 +72,7 @@ io const last = array.fold_left add 0 (array.push 6 (array.slice 1 2 numbers))
 Deno.test.ignore("partial Array methods keep result evidence without constraining shared empty element variables", async () => {
   const dir = await Deno.makeTempDir({
     dir: new URL("../../build", import.meta.url).pathname,
-    prefix: "zig-native-partial-array-",
+    prefix: "squid-partial-array-",
   });
   try {
     const prelude = await Deno.readTextFile(

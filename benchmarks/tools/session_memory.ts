@@ -4,7 +4,7 @@
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { fileDigest } from "../../scripts/compiler_gate_state.ts";
 import { editedSources, gdevWorkloads, sessionOptions } from "./gdev.ts";
 import { verifySnapshotFiles } from "./snapshot.ts";
@@ -65,7 +65,7 @@ const editSources = (revision: number): Promise<Record<string, string>> =>
     }],
   });
 const open = (binary: string) =>
-  createZigProjectCompiler({
+  createProjectCompiler({
     ...sessionOptions(resolve(binary), workload),
     profileBackend: values.profile,
   });

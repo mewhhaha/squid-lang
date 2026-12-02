@@ -3,7 +3,7 @@
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 if (Deno.args.length > 2) throw new Error("Expected [COMPILER [OUTPUT]]");
@@ -107,7 +107,7 @@ const build = func (value: U32) => return ${
                   new TextDecoder().decode(packed.stderr),
               );
             }
-            retained ??= await createZigProjectCompiler(options);
+            retained ??= await createProjectCompiler(options);
             const before = await usage(retained.pid), start = performance.now();
             const result = await retained.build({ sources });
             const wall_ms = performance.now() - start,
@@ -119,7 +119,7 @@ const build = func (value: U32) => return ${
               after.cpu >= before.cpu,
               "Thread CPU accounting moved backwards",
             );
-            const fresh = await createZigProjectCompiler(options);
+            const fresh = await createProjectCompiler(options);
             try {
               const expected = await fresh.build({ sources });
               assert(expected.success, JSON.stringify(expected));

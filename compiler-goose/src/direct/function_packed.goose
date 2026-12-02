@@ -2665,10 +2665,10 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
             if slot.present {
                 bindPut(g, f, merge.result, slot.value);
                 let ct1, ok1 = withCellType(g, f, merge.then_binding);
-                if ok1 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
+                if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
                 else {
                     let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                    if ok2 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
+                    if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
                 }
             }
         }
@@ -2759,10 +2759,10 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
         if slot.present {
             bindPut(g, f, merge.result, slot.value);
             let ct1, ok1 = withCellType(g, f, merge.then_binding);
-            if ok1 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
+            if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
             else {
                 let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                if ok2 { squid_support_zigmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
+                if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
             }
         }
     }

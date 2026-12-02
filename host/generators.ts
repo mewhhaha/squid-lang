@@ -16,7 +16,7 @@ import {
 } from "./guest.ts";
 import { findCheckoutCompiler } from "./packaged_native.ts";
 import { decodeText, encodeText } from "./text.ts";
-import type { ZigProjectDiagnostic } from "./zig_project_client.ts";
+import type { ProjectDiagnostic } from "./project_client.ts";
 
 export type SquidGeneratorPhase = "compile" | "execute" | "result";
 
@@ -482,7 +482,7 @@ type ExecutableGenerator = {
   result: boolean;
 };
 
-function diagnostics(errors: readonly ZigProjectDiagnostic[]): string {
+function diagnostics(errors: readonly ProjectDiagnostic[]): string {
   return errors.map(({ filename, code, message }) =>
     `${filename} [${code}] ${message}`
   ).join("\n");
@@ -599,7 +599,7 @@ async function compile(
     const recordFirst = initial.diagnostics[0].message.includes(
       "parameters of type record",
     );
-    let loweringFailure: readonly ZigProjectDiagnostic[] | undefined;
+    let loweringFailure: readonly ProjectDiagnostic[] | undefined;
     // Try the likely ABI adaptation first, with the checker deciding the
     // signature. The diagnostic wording is only an ordering hint.
     for (const record of recordFirst ? [true, false] : [false, true]) {

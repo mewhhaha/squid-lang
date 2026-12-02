@@ -2,7 +2,7 @@
 // and diagnostics, fresh and after a retained edit, on a project large enough
 // that lowering and assembly actually run on workers.
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -77,7 +77,7 @@ Deno.test("frontend and lowering workers emit identical Wasm and diagnostics for
     const rejections: unknown[] = [];
     const counts = [[1, 1], [2, 1], [4, 1], [1, 4], [4, 4]];
     for (const [semanticWorkers, frontendWorkers] of counts) {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         ...base,
         semanticWorkers,
         frontendWorkers,
@@ -152,7 +152,7 @@ Deno.test("parallel import discovery skips pipes and preserves the serial syntax
     const sources = { ...files, [directory + "/absent.sq"]: null };
     let serial;
     for (const frontendWorkers of [1, 8]) {
-      const compiler = await createZigProjectCompiler({ executable, entry, prelude: null, frontendWorkers });
+      const compiler = await createProjectCompiler({ executable, entry, prelude: null, frontendWorkers });
       try {
         const result = await compiler.build({ sources, signal: AbortSignal.timeout(5000) });
         assert(!result.success);
@@ -204,7 +204,7 @@ Deno.test("project workers preserve the exact associated type budget across impo
     for (const inferenceBudget of [18_136, 18_135]) {
       const outcomes = [];
       for (const frontendWorkers of [1, 4]) {
-        const compiler = await createZigProjectCompiler({
+        const compiler = await createProjectCompiler({
           entry,
           executable,
           inferenceBudget,
@@ -254,7 +254,7 @@ Deno.test("staged imports use parallel workers and observe current Core after a 
     await Deno.writeTextFile(provider, source(40));
     const lanes: { bytes: Uint8Array[]; diagnoses: unknown[] }[] = [];
     for (const frontendWorkers of [1, 4]) {
-      const compiler = await createZigProjectCompiler({ executable, entry, prelude: null, frontendWorkers, profileBackend: true });
+      const compiler = await createProjectCompiler({ executable, entry, prelude: null, frontendWorkers, profileBackend: true });
       const bytes: Uint8Array[] = [];
       const diagnoses = [];
       try {

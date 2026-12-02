@@ -1,5 +1,5 @@
 // Scalar and lane arithmetic, logic and conditionals of the direct backend's
-// function emitter (compiler/src/direct/function.zig).
+// function emitter (value and scalar emission).
 namespace squid_direct_function;
 import .function;
 type Op = squid_check_core::Op;

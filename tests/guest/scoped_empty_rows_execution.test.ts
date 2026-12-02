@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -108,7 +108,7 @@ Deno.test(`empty borrowed row traversal preserves zero-iteration flow and bounds
   const directory = await Deno.makeTempDir({ prefix: "squid-empty-rows-" });
   const entry = `${directory}/main.sq`;
   await Deno.writeTextFile(entry, source);
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,

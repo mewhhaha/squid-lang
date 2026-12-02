@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, throws } from "node:assert/strict";
 import { compileAndRun, equal } from "./compile_helpers.ts";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -357,7 +357,7 @@ io oob_for_simd (n: U32): #[F32] =>
 `;
   try {
     await Deno.writeTextFile(entry, src);
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude,

@@ -2,7 +2,7 @@
 // Observe the public nested-Array workload without changing executable code.
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
 const executable = resolve(
@@ -115,7 +115,7 @@ function observeGlobals(
   assert(WebAssembly.validate(result));
   return result;
 }
-const compiler = await createZigProjectCompiler({
+const compiler = await createProjectCompiler({
   executable,
   entry,
   prelude: `${root}std/prelude.sq`,

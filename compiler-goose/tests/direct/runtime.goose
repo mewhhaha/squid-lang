@@ -1,7 +1,7 @@
 // The direct backend's storage runtime emits the same globals, helpers and
-// names as compiler/src/direct/runtime.zig, for the default budgets and for
+// names as src/direct/runtime.goose, for the default budgets and for
 // small budgets in a module that already has an import and a global.
-// tools/test_direct.py compares the printed text with runtime_reference.zig.
+// tools/test_direct.py compares the printed text with runtime.expected.
 import std;
 import direct.writer;
 import direct.runtime;

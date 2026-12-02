@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest, readGuestAbi } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -65,14 +65,14 @@ Deno.test(`opaque variant layouts preserve private identity and representation e
     entry,
     prelude: null,
   };
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     let successful: Uint8Array<ArrayBuffer> | undefined;
     for (const source of [original, changed, original]) {
       const sources = { [tokens]: source };
       const result = await compiler.build({ sources });
       assert(result.success, JSON.stringify(result));
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(expected.success, JSON.stringify(expected));

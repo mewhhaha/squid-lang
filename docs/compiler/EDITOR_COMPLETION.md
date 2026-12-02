@@ -131,7 +131,7 @@ Add proposed client method:
 
 ```ts
 complete({ filename, position, snapshot, sources?, signal? })
-  -> Promise<ZigProjectCompletionResult>
+  -> Promise<ProjectCompletionResult>
 ```
 
 It joins the existing serial queue, supplies the current epoch/revision when

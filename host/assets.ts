@@ -1,17 +1,17 @@
-/** Typed, dependency-tracked asset modules. No file format is privileged by Zig. */
+/** Typed, dependency-tracked asset modules. No file format is privileged by the compiler. */
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   captureCompletion,
-  type ZigProjectCompletionOptions,
-  type ZigProjectCompletionResult,
+  type ProjectCompletionOptions,
+  type ProjectCompletionResult,
 } from "./editor_completion.ts";
 import type {
-  ZigProjectBuildOptions,
-  ZigProjectBuildResult,
-  ZigProjectCompiler,
-  ZigProjectDiagnostic,
-} from "./zig_project_client.ts";
+  ProjectBuildOptions,
+  ProjectBuildResult,
+  ProjectCompiler,
+  ProjectDiagnostic,
+} from "./project_client.ts";
 
 export interface Stage0Provenance {
   readonly stage: "stage0";
@@ -21,7 +21,7 @@ export interface Stage0Provenance {
   readonly generator?: string;
 }
 
-export interface AssetDiagnostic extends ZigProjectDiagnostic {
+export interface AssetDiagnostic extends ProjectDiagnostic {
   readonly provenance?: Stage0Provenance;
   readonly virtual_source?: string;
 }
@@ -428,8 +428,8 @@ function prepareModule(
 }
 
 function captureAssetSources(
-  overlays: ZigProjectBuildOptions["assetSources"],
-): ZigProjectBuildOptions["assetSources"] {
+  overlays: ProjectBuildOptions["assetSources"],
+): ProjectBuildOptions["assetSources"] {
   if (overlays === undefined) return;
   if (!overlays || typeof overlays !== "object" || Array.isArray(overlays)) {
     throw new TypeError("Asset overlays must be an object");
@@ -468,10 +468,10 @@ function captureAssetSources(
 
 /** Wrap the retained native compiler; each build owns an asset input snapshot. */
 export async function withAssetImports(
-  compiler: ZigProjectCompiler,
+  compiler: ProjectCompiler,
   entry: string,
   imports: AssetImports,
-): Promise<ZigProjectCompiler> {
+): Promise<ProjectCompiler> {
   const base = dirname(entry);
   const definitions: Definition[] = [];
   const names = new Set<string>();
@@ -529,16 +529,16 @@ export async function withAssetImports(
     return result;
   };
   function prepare(
-    options: ZigProjectBuildOptions,
-  ): Promise<ZigProjectBuildResult>;
+    options: ProjectBuildOptions,
+  ): Promise<ProjectBuildResult>;
   function prepare(
-    options: ZigProjectBuildOptions,
-    completion: ZigProjectCompletionOptions & { filename: string },
-  ): Promise<ZigProjectCompletionResult>;
+    options: ProjectBuildOptions,
+    completion: ProjectCompletionOptions & { filename: string },
+  ): Promise<ProjectCompletionResult>;
   async function prepare(
-    options: ZigProjectBuildOptions,
-    completion?: ZigProjectCompletionOptions & { filename: string },
-  ): Promise<ZigProjectBuildResult | ZigProjectCompletionResult> {
+    options: ProjectBuildOptions,
+    completion?: ProjectCompletionOptions & { filename: string },
+  ): Promise<ProjectBuildResult | ProjectCompletionResult> {
     if (closed) throw new Error("Asset compiler is closed");
     options.signal?.throwIfAborted();
     const snapshots = new Map<string, Uint8Array<ArrayBuffer>>();
@@ -914,7 +914,7 @@ export async function withAssetImports(
             (!map || typeof map !== "object" || Array.isArray(map))
           ) throw new TypeError("Source overlays must be objects");
         }
-        const copied: ZigProjectBuildOptions = {
+        const copied: ProjectBuildOptions = {
           ...options,
           signal,
           sources: options.sources &&
@@ -933,7 +933,7 @@ export async function withAssetImports(
         // A parser can ignore cancellation. Reject the public request without
         // waiting for it; its eventual result still observes the aborted signal
         // and cannot publish a native revision or mutate the retained cache.
-        return new Promise<ZigProjectBuildResult>((resolve, reject) => {
+        return new Promise<ProjectBuildResult>((resolve, reject) => {
           const abort = () => reject(signal.reason);
           signal.addEventListener("abort", abort, { once: true });
           enqueue(() => prepare(copied)).then(
@@ -967,7 +967,7 @@ export async function withAssetImports(
         signal.throwIfAborted();
         // Preparation is private. Only a successful build publishes its cache,
         // revision, resources or manifest; completion merely reads the snapshot.
-        return new Promise<ZigProjectCompletionResult>((resolve, reject) => {
+        return new Promise<ProjectCompletionResult>((resolve, reject) => {
           const abort = () => reject(signal.reason);
           signal.addEventListener("abort", abort, { once: true });
           enqueue(() =>

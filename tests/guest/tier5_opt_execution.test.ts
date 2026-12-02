@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -26,7 +26,7 @@ async function withModule(
   const entry = `${dir}/main.sq`;
   try {
     await Deno.writeTextFile(entry, src);
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude,

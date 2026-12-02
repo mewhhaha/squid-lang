@@ -8,14 +8,14 @@ without `@mewhhaha/squid`. It describes protocol version 1 as implemented by thi
 repository:
 
 - the server:
-  [zig_project_server.goose](../../compiler-goose/src/reuse/zig_project_server.goose) and
-  [zig_project_frames.goose](../../compiler-goose/src/reuse/zig_project_frames.goose);
+  [project_server.goose](../../compiler-goose/src/reuse/project_server.goose) and
+  [project_frames.goose](../../compiler-goose/src/reuse/project_frames.goose);
 - the reference client:
-  [host/zig_project_client.ts](../../host/zig_project_client.ts), behind
-  `createCompiler` and `createZigProjectCompiler`
+  [host/project_client.ts](../../host/project_client.ts), behind
+  `createCompiler` and `createProjectCompiler`
   ([PROJECT_CLIENT.md](PROJECT_CLIENT.md));
 - protocol conformance laws:
-  [protocol conformance laws](../../tests/guest/zig_project_protocol.test.ts);
+  [protocol conformance laws](../../tests/guest/project_protocol.test.ts);
 - native typed imports and resource snapshots:
   [NATIVE_ASSETS.md](NATIVE_ASSETS.md);
 - editor completion: [EDITOR_COMPLETION.md](EDITOR_COMPLETION.md).
@@ -123,7 +123,7 @@ The server sends it unprompted, before reading anything. It has no payload.
 | Field              | Value                       |
 | ------------------ | --------------------------- |
 | `kind`             | `"hello"`                   |
-| `protocol`         | `"squid-zig-project"`        |
+| `protocol`         | `"squid-project"`        |
 | `version`          | `1`                         |
 | `compilerIdentity` | 64 lowercase hex characters |
 | `capabilities`     | array of strings (below)    |
@@ -594,13 +594,13 @@ null or different unsigned integer version value with terminal
 under Session; their numeric value must be exactly 1. Other uncoercible values
 are JSON parser errors. There is no negotiation or fallback. The reference
 client rejects a wrong hello version with
-`ZigProjectProtocolError("Zig project hello mismatch")` and reaps the child.
+`ProjectProtocolError("Project hello mismatch")` and reaps the child.
 
 The independent conformance host is
-[zig_project_protocol.test.ts](../../tests/guest/zig_project_protocol.test.ts).
+[project_protocol.test.ts](../../tests/guest/project_protocol.test.ts).
 Run it against any compiler with
 `deno test --allow-read --allow-write --allow-run
-tests/guest/zig_project_protocol.test.ts -- /absolute/path/to/squidc`.
+tests/guest/project_protocol.test.ts -- /absolute/path/to/squidc`.
 
 It imports neither the production client nor its frame codec, and covers version
 admission, canonical request/reply fields, malformed and oversized frames,

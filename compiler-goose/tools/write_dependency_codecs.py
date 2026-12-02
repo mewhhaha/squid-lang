@@ -108,7 +108,7 @@ def scalar_bounds(p):
  if p=='usize':return 0,0x7fffffffffffffff
  if p=='isize':return -0x8000000000000000,0x7fffffffffffffff
  bits=int(p[1:]);return ((0,(1<<bits)-1) if p[0]=='u' else (-(1<<(bits-1)),(1<<(bits-1))-1))
-imports={'support.error','support.option','support.native','support.blake3','reuse.dependency_format','reuse.dependency_payload','check.core','check.types'}
+imports={'support.error','support.option','support.native','support.goosehash','reuse.dependency_format','reuse.dependency_payload','check.core','check.types'}
 for d in ORDER:
  for namespace in re.findall(r'\b(squid_\w+)::',actual(d)):
   if namespace in GF:imports.add(GF[namespace])
@@ -120,7 +120,7 @@ lines=['// Concrete native-schema wire codecs, authored from frozen declarations
 for d in ORDER:
  t=actual(d);name=proc(d);kind=d['kind']
  # The schema's spelling is independent of Goose public/private owner fields.
- lines.append(f'fn describe_{name}(hasher:squid_support_blake3::State&,value:{t}) {{hasher.update({q(d["name"])});hasher.update([0]);')
+ lines.append(f'fn describe_{name}(hasher:squid_support_goosehash::State256&,value:{t}) {{hasher.update({q(d["name"])});hasher.update([0]);')
  if kind=='struct':
   for field,child,target in d['fields']:lines.append(f'hasher.update({q(field)});hasher.update([0]);describe_{proc(child)}(hasher,default<{actual(child)}>());')
  elif kind in ('array','slice','optional'):lines.append(f'describe_{proc(d["children"][0])}(hasher,default<{actual(d["children"][0])}>());')
@@ -237,7 +237,7 @@ for d in ROOTS:
  seen_roots.add(t);name=proc(d)
  lines.append(f'fn writeValue(writer:Encoder&,value:{t},level:i64)->Error {{return write_{name}(writer,value,level);}}\n')
  lines.append(f'fn readValue<O>(reader:Decoder<O>&,witness:{t},level:i64)->{t},Error {{return read_{name}(reader,level);}}\n')
- lines.append(f'fn describe(hasher:squid_support_blake3::State&,value:{t}) {{describe_{name}(hasher,value);}}\n')
+ lines.append(f'fn describe(hasher:squid_support_goosehash::State256&,value:{t}) {{describe_{name}(hasher,value);}}\n')
 (GOOSE/'reuse/dependency_format_codecs.goose').write_text(''.join(lines))
 # Decode allocation journal: one finite ADT and reusable typed pool per actual
 # Goose element type. Rollback/deinit never traverse partially built records.

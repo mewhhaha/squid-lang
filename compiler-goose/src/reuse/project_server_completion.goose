@@ -1,6 +1,6 @@
 // Completion uses the current overlay image without committing a revision.
-namespace squid_reuse_zig_project_server;
-import .zig_project_server;
+namespace squid_reuse_project_server;
+import .project_server;
 import reuse.editor_completion;
 import reuse.hole_diagnostics;
 import reuse.revision_inputs;
@@ -46,7 +46,7 @@ fn complete(writer:squid_io::Writer,opened:OpenProject&,request:Request,sources:
  }
  var item_count=result.items.len;var diagnostic_count=result.diagnostics.len;
  loop {
-  var bytes:u8[>..]=[];let error=encodeMetadata(completionReply(opened,request,result,item_count,diagnostic_count),bytes);if error!=squid_error::Error.none {let __cleanup_result_13_0: Error = error; {result.deinit();} {snapshot.deinit();} {if assets {assets.deinit();}} return __cleanup_result_13_0;}if bytes.len<=262144 {let __cleanup_result_14_0: Error = squid_reuse_zig_project_frames::write(writer,bytes[..],[]); {result.deinit();} {snapshot.deinit();} {if assets {assets.deinit();}} return __cleanup_result_14_0;}
+  var bytes:u8[>..]=[];let error=encodeMetadata(completionReply(opened,request,result,item_count,diagnostic_count),bytes);if error!=squid_error::Error.none {let __cleanup_result_13_0: Error = error; {result.deinit();} {snapshot.deinit();} {if assets {assets.deinit();}} return __cleanup_result_13_0;}if bytes.len<=262144 {let __cleanup_result_14_0: Error = squid_reuse_project_frames::write(writer,bytes[..],[]); {result.deinit();} {snapshot.deinit();} {if assets {assets.deinit();}} return __cleanup_result_14_0;}
   if !result.truncated {let error=result.noteLimit(request.filename.value);if error!=squid_error::Error.none {let __cleanup_result_15_0: Error = error; {result.deinit();} {snapshot.deinit();} {if assets {assets.deinit();}} return __cleanup_result_15_0;}diagnostic_count=result.diagnostics.len;continue;}
   if diagnostic_count>1 {diagnostic_count--;}else if item_count!=0 {item_count--;}else if result.context.present {result.context.value.deinit();result.context=squid_support::none<squid_reuse_hole_diagnostics::Snapshot>();}else {let __cleanup_result_16_0: Error = squid_error::Error.frame_too_large; {result.deinit();} {snapshot.deinit();} {if assets {assets.deinit();}} return __cleanup_result_16_0;}
  }

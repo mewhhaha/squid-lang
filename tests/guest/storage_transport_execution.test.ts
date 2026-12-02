@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const source = `io const transport = func (input: U32): Array U32 => return do:
@@ -32,7 +32,7 @@ io const typed = func (input: F32): F32 => return do:
 Deno.test(`scoped transport preserves nested swaps stack operands and F32 bits`, async () => {
   const directory = await Deno.makeTempDir({ prefix: "squid-transport-" });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: null,

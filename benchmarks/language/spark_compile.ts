@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { instantiateGuest } from "../../host/guest.ts";
 import { Processes } from "../../host/processes.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
 
 const root = resolve(Deno.args[0] ?? "../gdev");
@@ -43,7 +43,7 @@ for (const fixture of fixtures) {
     let versions = [source, edit];
     if (pair % 2) versions = [edit, source];
     let start = performance.now();
-    const client = await createZigProjectCompiler({
+    const client = await createProjectCompiler({
       ...project,
       frontendWorkers: 8,
     });

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 // Compare the exported machine body and signature, independently of private
@@ -73,7 +73,7 @@ async function inspectBuild(
   const entry = `${directory}/main.sq`;
   try {
     await Deno.writeTextFile(entry, source);
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: Deno.args[0],
       entry,
       prelude: null,
@@ -180,7 +180,7 @@ const read: Token -> ${type} = func ${
 io const run = func (value: ${type}) => return read (make value)
 `;
         await Deno.writeTextFile(entry, source);
-        const compiler = await createZigProjectCompiler({
+        const compiler = await createProjectCompiler({
           executable: Deno.args[0],
           entry,
           prelude: null,

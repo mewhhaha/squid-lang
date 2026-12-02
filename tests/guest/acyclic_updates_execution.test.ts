@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 Deno.test(`copied nominal payloads and reference arrays show writes through the retained alias`, async () => {
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry: new URL(
       "../../benchmarks/runtime-boundaries/acyclic-updates.sq",

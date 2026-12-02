@@ -7,7 +7,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { cpuUsage } from "node:process";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import {
   numericAggregateSources,
@@ -128,7 +128,7 @@ for (const tier of ["development", "optimized"] as const) {
         stdRoot: new URL("../../std", import.meta.url),
         prelude: new URL("../../std/prelude.sq", import.meta.url),
       };
-      const compiler = await createZigProjectCompiler(options);
+      const compiler = await createProjectCompiler(options);
       try {
         async function build(phase: string, input = sources) {
           const before = await usage(compiler.pid), started = performance.now();
@@ -157,7 +157,7 @@ for (const tier of ["development", "optimized"] as const) {
           [library]: fixture.shapes.replaceAll("seed + 15.0", "seed + 16.0"),
         };
         const changed = await build("import_edit", changedSources);
-        const control = await createZigProjectCompiler(options);
+        const control = await createProjectCompiler(options);
         try {
           const fresh = await control.build({ sources: changedSources });
           assert(fresh.success, JSON.stringify(fresh));

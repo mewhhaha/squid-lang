@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
 
 const release = "compiler-goose/build/squidc-goose";
@@ -44,7 +44,7 @@ for (let round = 0; round < pairs; round++) {
   if (round % 2) order.reverse();
   for (const i of order) {
     const start = performance.now();
-    const client = await createZigProjectCompiler({
+    const client = await createProjectCompiler({
       ...projects[i],
       frontendWorkers: workers,
     });

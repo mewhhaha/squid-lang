@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import { compileAndRun } from "./compile_helpers.ts";
 
@@ -126,7 +126,7 @@ io const direct = func (input: U32) => return do:
 `;
   try {
     {
-      const compiler = await createZigProjectCompiler({ executable, entry, prelude: null });
+      const compiler = await createProjectCompiler({ executable, entry, prelude: null });
       try {
         const result = await compiler.build({ sources: { [entry]: source } });
         assert(result.success, JSON.stringify(result));

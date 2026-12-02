@@ -1,10 +1,10 @@
 import { deepStrictEqual as equal, ok, rejects } from "node:assert/strict";
 import {
-  createZigProjectCompiler,
-  type ZigProjectBuildResult,
-  type ZigProjectCompiler,
-  type ZigProjectCompilerOptions,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectBuildResult,
+  type ProjectCompiler,
+  type ProjectCompilerOptions,
+} from "../../host/project_client.ts";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
@@ -60,11 +60,11 @@ async function fixture(prefix: string) {
     },
   };
 }
-function success(result: ZigProjectBuildResult) {
+function success(result: ProjectBuildResult) {
   ok(result.success, JSON.stringify(result));
   return result;
 }
-async function answer(result: ZigProjectBuildResult, value: number) {
+async function answer(result: ProjectBuildResult, value: number) {
   const built = success(result);
   const module = await WebAssembly.instantiate(built.bytes);
   const export_ = module.instance.exports.answer;
@@ -121,7 +121,7 @@ async function command(
 async function fresh(
   directory: string,
   entry: string,
-  result: ZigProjectBuildResult,
+  result: ProjectBuildResult,
   label: string,
   aliases: string[] = [],
 ) {
@@ -158,8 +158,8 @@ function reaped(pid: number) {
   }
 }
 
-Deno.test("Zig project client streams bounded profile trace through disposal", async () => {
-  const item = await fixture("squid-zig-project-trace-");
+Deno.test("Project client streams bounded profile trace through disposal", async () => {
+  const item = await fixture("squid-project-trace-");
   const { directory } = item;
   const entry = directory + "/main.sq";
   const readyPath = directory + "/third-ready";
@@ -198,7 +198,7 @@ async function rejectBuild(metadata: Record<string, any>) {
 }
 await writeFrame({
   kind: "hello",
-  protocol: "squid-zig-project",
+  protocol: "squid-project",
   version: 1,
   maxFrameBytes: 67108864,
   compilerIdentity: "a".repeat(64),
@@ -264,14 +264,14 @@ while (true) {
   await Deno.writeTextFile(entry, "io const answer = 1\n");
   try {
     await rejects(
-      createZigProjectCompiler({
+      createProjectCompiler({
         executable,
         entry,
         profileTrace: "yes" as never,
       }),
       /profileTrace must be a boolean/,
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
@@ -367,16 +367,16 @@ while (true) {
   }
 });
 
-Deno.test("Zig project client queues revisions and preserves entry edit/error/missing/correction bytes", async () => {
-  const item = await fixture("squid-zig-project-entry-");
+Deno.test("Project client queues revisions and preserves entry edit/error/missing/correction bytes", async () => {
+  const item = await fixture("squid-project-entry-");
   const { directory } = item;
   const entry = directory + "/main.sq";
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   const original = "io const answer: Unit -> U32 = func () => return 42\n";
   try {
     await Deno.writeTextFile(entry, original);
     const identity = await verified(directory);
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
@@ -432,10 +432,10 @@ Deno.test("Zig project client queues revisions and preserves entry edit/error/mi
   }
 });
 
-Deno.test("Zig project client keeps lexical alias roots through retargeting and compiled dependency admission", async () => {
-  const item = await fixture("squid-zig-project-imports-");
+Deno.test("Project client keeps lexical alias roots through retargeting and compiled dependency admission", async () => {
+  const item = await fixture("squid-project-imports-");
   const { directory } = item;
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   try {
     const left = directory + "/left",
       right = directory + "/right",
@@ -457,7 +457,7 @@ Deno.test("Zig project client keeps lexical alias roots through retargeting and 
       'import {exported_value} from "lib/library"\nio const answer: Unit -> U32 = func () => return @u32.add exported_value 2\n',
     );
     const aliases = ["--alias", "lib/=" + link],
-      options: ZigProjectCompilerOptions = {
+      options: ProjectCompilerOptions = {
         executable,
         entry,
         prelude: null,
@@ -465,7 +465,7 @@ Deno.test("Zig project client keeps lexical alias roots through retargeting and 
       };
     const identity = await verified(directory);
     options.expectedCompilerIdentity = identity;
-    compiler = await createZigProjectCompiler(options);
+    compiler = await createProjectCompiler(options);
     const initial = await compiler.build();
     await answer(initial, 42);
     await fresh(directory, entry, initial, "project-initial", aliases);
@@ -497,7 +497,7 @@ Deno.test("Zig project client keeps lexical alias roots through retargeting and 
       "none",
       ...aliases,
     ]);
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       ...options,
       dependencies: bundle,
     });
@@ -525,8 +525,8 @@ Deno.test("Zig project client keeps lexical alias roots through retargeting and 
   }
 });
 
-Deno.test("Zig project client rejects an incompatible dependency schema during open without fallback", async () => {
-  const item = await fixture("squid-zig-project-decline-");
+Deno.test("Project client rejects an incompatible dependency schema during open without fallback", async () => {
+  const item = await fixture("squid-project-decline-");
   const { directory } = item, entry = directory + "/main.sq";
   try {
     await Deno.writeTextFile(entry, "io const answer = 42\n");
@@ -543,7 +543,7 @@ Deno.test("Zig project client rejects an incompatible dependency schema during o
     const bundle = directory + "/incompatible.sqdep";
     await Deno.writeFile(bundle, incompatible);
     await rejects(
-      createZigProjectCompiler({
+      createProjectCompiler({
         executable,
         entry,
         prelude: null,
@@ -560,9 +560,9 @@ Deno.test("Zig project client rejects an incompatible dependency schema during o
 });
 
 Deno.test("chunk runtime and static chains survive dependency bundles and retained entry edits", async () => {
-  const item = await fixture("squid-zig-project-collections-");
+  const item = await fixture("squid-project-collections-");
   const { directory } = item, entry = directory + "/main.sq";
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   const source = (offset: number) =>
     `import * as lists from "./lists"
 io const answer = func () => return @u32.add (lists.read 40) ${offset}
@@ -594,7 +594,7 @@ const read = func (seed: U32) => return do:
     for (const dependencies of [undefined, bundle]) {
       const label = dependencies ? "cached" : "source";
       await Deno.writeTextFile(entry, source(2));
-      compiler = await createZigProjectCompiler({
+      compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: null,
@@ -623,10 +623,10 @@ const read = func (seed: U32) => return do:
 });
 
 Deno.test("cone-scoped uniqueness and record-pattern replay preserve exact Wasm and reject escaping helper edits", async () => {
-  const item = await fixture("squid-zig-project-cone-replay-");
+  const item = await fixture("squid-project-cone-replay-");
   const { directory } = item, entry = directory + "/main.sq";
   const targetMod = directory + "/target.sq";
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   const prelude = new URL("../../std/prelude.sq", import.meta.url).pathname;
   const makeTarget = (helperBody: string, extraExpr: string) => `type Pair is data = $Pair { a: U32, b: U32 }
 func f1 (x: U32): U32 => x + 1
@@ -670,7 +670,7 @@ func run_all (): U32 =>
       entry,
       `${imps.join("\n")}\nimport * as target from "./target"\nio main (): U32 => ${calls.join(" + ")} + target.run_all ()\n`,
     );
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       executable,
       entry,
       prelude,

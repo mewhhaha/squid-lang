@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import {
   compileAndRun,
   compileExpectedFailure,
@@ -94,7 +94,7 @@ func increment (value: U32) : U32 => return hidden value
 `,
     );
     await Deno.writeTextFile(entry, accepted);
-    const project = await createZigProjectCompiler({
+    const project = await createProjectCompiler({
       executable,
       entry,
       prelude: null,

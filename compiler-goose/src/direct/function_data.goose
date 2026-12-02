@@ -1,5 +1,5 @@
 // Records, updates, products, constructors and projections of the direct
-// backend's function emitter (compiler/src/direct/function.zig).
+// backend's function emitter (data and record emission).
 namespace squid_direct_function;
 import .function;
 
@@ -39,7 +39,7 @@ fn canReuseBoxedRoot(g: Generator&, f: Fn&, m: const Module&, info_root: u32, ro
             let rnode = g.s.local_refs_node[(cur - 1) as i64];
             cur = g.s.local_refs_next[(cur - 1) as i64];
             if rnode != info_root {
-                let _, ok = squid_support_zigmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
+                let _, ok = squid_support_intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
                 if !ok { return false; }
             }
         }
@@ -746,11 +746,11 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
                 let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
                 f.reuse_block = 0;
                 f.reuse_preexisting = false;
-                squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
+                squid_support_intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
             }
             let rb = localRef(m, info.root);
             if rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
-                squid_support_zigmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
+                squid_support_intmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
             }
         }
         let replacement, error = stmt(g, f, info.value);
@@ -1400,7 +1400,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == squid_direct_types::Error.none && !is_cb {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
                 }
             }
         }
@@ -1506,7 +1506,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == squid_direct_types::Error.none && !is_cb {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
                 }
             }
         }

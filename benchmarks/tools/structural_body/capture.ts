@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gdevProject } from "../../../scripts/integration/gdev_project.ts";
-import { createZigProjectCompiler } from "../../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../../host/project_client.ts";
 
 const work = resolve("build/structural-body");
 const dataset = await Deno.makeTempDir({ dir: work, prefix: "capture-" });
@@ -175,7 +175,7 @@ for (const [name, edits] of Object.entries(variants)) {
       "src/main.sq",
       capture ? wrapper : compiler,
     );
-    const client = await createZigProjectCompiler({
+    const client = await createProjectCompiler({
       ...cfg,
       frontendWorkers: 8,
     });

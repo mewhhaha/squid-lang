@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const flags = (checks: readonly string[]) =>
   `#[${checks.map((check) => `if ${check} then 1 else 0`).join(", ")}]`;
@@ -580,11 +580,11 @@ io evaluate (x: U32): #[U32] =>
     }).output();
     assert(packed.success, new TextDecoder().decode(packed.stdout));
     const options = { executable, prelude, entry };
-    const session = await createZigProjectCompiler({
+    const session = await createProjectCompiler({
       ...options,
       dependencies,
     });
-    const cold = await createZigProjectCompiler(options);
+    const cold = await createProjectCompiler(options);
     try {
       const initial = await session.build();
       assert(initial.success, JSON.stringify(initial));

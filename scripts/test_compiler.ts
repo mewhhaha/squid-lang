@@ -21,8 +21,8 @@ export { runPhase } from "./compiler_phase.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const smokeFiles = [
-  "tests/guest/zig_project_protocol.test.ts",
-  "tests/guest/zig_project_client.test.ts",
+  "tests/guest/project_protocol.test.ts",
+  "tests/guest/project_client.test.ts",
   "tests/guest/stage_chain_budget.test.ts",
 ];
 /** The tests of these scripts, run first by the full gate. */

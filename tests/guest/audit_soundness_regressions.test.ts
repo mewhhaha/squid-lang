@@ -1,5 +1,5 @@
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import {
   compileAndRun,
   compileExpectedFailure,
@@ -21,7 +21,7 @@ async function buildProjectFiles(
     for (const [name, content] of Object.entries(files)) {
       await Deno.writeTextFile(`${dir}/${name}`, content);
     }
-    const client = await createZigProjectCompiler({
+    const client = await createProjectCompiler({
       executable,
       entry: `${dir}/${entryName}`,
       prelude,
@@ -692,7 +692,7 @@ io run (n: U32): U32 =>
   try {
     for (const c of cases) {
       await Deno.writeTextFile(entry, c.v1);
-      const retained = await createZigProjectCompiler({
+      const retained = await createProjectCompiler({
         executable,
         entry,
         prelude,
@@ -703,7 +703,7 @@ io run (n: U32): U32 =>
         equal(r1.success, true);
         const r2 = await retained.build({ sources: { [entry]: c.v2 } });
         if (!r2.success) throw new Error(`retained failed: ${JSON.stringify(r2.diagnostics)}`);
-        const cold = await createZigProjectCompiler({
+        const cold = await createProjectCompiler({
           executable,
           entry,
           prelude,

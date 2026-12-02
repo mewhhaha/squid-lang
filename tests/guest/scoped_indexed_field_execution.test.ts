@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -64,7 +64,7 @@ io const run = func (count: U32): Array U32 => return do:
         new URL("../../compiler-goose/tests/fixtures/scoped-opaque/tokens.sq", import.meta.url),
       ),
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,

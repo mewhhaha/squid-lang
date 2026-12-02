@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { ZigProjectCompilerOptions } from "../../host/zig_project_client.ts";
+import type { ProjectCompilerOptions } from "../../host/project_client.ts";
 
 /** Read the same aliases, generated assets and budgets used by Pen. */
 export async function gdevProject(
@@ -8,7 +8,7 @@ export async function gdevProject(
   entry: string,
   executable?: string,
 ): Promise<
-  ZigProjectCompilerOptions & {
+  ProjectCompilerOptions & {
     executable: string;
     entry: string;
     prelude: string;

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -58,8 +58,8 @@ Deno.test("opaque source and compiled forwarding keep privacy through failed edi
         new TextDecoder().decode(packed.stderr),
     );
     const options = { executable, entry, prelude: null };
-    const source = await createZigProjectCompiler(options);
-    const compiled = await createZigProjectCompiler({
+    const source = await createProjectCompiler(options);
+    const compiled = await createProjectCompiler({
       ...options,
       dependencies: bundle,
     });
@@ -109,7 +109,7 @@ Deno.test("opaque source and compiled forwarding keep privacy through failed edi
         const retained = await source.build({
           sources: { [tokens]: changed, [entry]: main },
         });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const rebuilt = await fresh.build({
             sources: { [tokens]: changed, [entry]: main },
@@ -150,7 +150,7 @@ Deno.test("opaque generic field requirements cannot derive hidden producer paylo
       entry,
       'import {make} from "./library"\nconst reveal = func value => return value.value\nio const runtime = func (value:U32) => return reveal (make value)\nio const staged = reveal (make 42)\n',
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
@@ -180,7 +180,7 @@ Deno.test("opaque representation edits invalidate storage while preserving the p
       library,
       "type Token is opaque = U32\nconst make: U32 -> Token = func value => return $Token value\nconst read: Token -> U32 = func ($Token value) => return value\n",
     );
-    const retained = await createZigProjectCompiler(options);
+    const retained = await createProjectCompiler(options);
     try {
       const scalar = await retained.build();
       assert(scalar.success, JSON.stringify(scalar));
@@ -190,7 +190,7 @@ Deno.test("opaque representation edits invalidate storage while preserving the p
       );
       const reference = await retained.build();
       assert(reference.success, JSON.stringify(reference));
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const built = await fresh.build();
         assert(built.success, JSON.stringify(built));
@@ -205,7 +205,7 @@ Deno.test("opaque representation edits invalidate storage while preserving the p
         stderr: "piped",
       }).output();
       assert(packed.success, new TextDecoder().decode(packed.stdout));
-      const imported = await createZigProjectCompiler({
+      const imported = await createProjectCompiler({
         ...options,
         dependencies: bundle,
       });
@@ -267,7 +267,7 @@ func make () => return $Point { other: 90, ${field}: ${value} }
       dir,
       'import { carry } from "./bridge"\nfunc read (n: U32): U32 => return (carry ()).x\n',
     );
-    const workers = await createZigProjectCompiler({
+    const workers = await createProjectCompiler({
       ...options,
       frontendWorkers: 8,
       profileBackend: true,
@@ -276,7 +276,7 @@ func make () => return $Point { other: 90, ${field}: ${value} }
       const revisions = [["x", 7], ["x", 9], ["y", 11], ["x", 7]] as const;
       for (const [step, [field, value]] of revisions.entries()) {
         const sources = { [point]: definition(field, value) };
-        const fresh = await createZigProjectCompiler({
+        const fresh = await createProjectCompiler({
           ...options,
           frontendWorkers: 1,
         });
@@ -347,7 +347,7 @@ Deno.test("forwarded constructor calls preserve the projection budget at the cut
     for (const inferenceBudget of [4077, 4078]) {
       const outputs = [];
       for (const frontendWorkers of [1, 8]) {
-        const client = await createZigProjectCompiler({
+        const client = await createProjectCompiler({
           entry: dir + "/main.sq",
           executable,
           prelude: null,
@@ -409,7 +409,7 @@ Deno.test("workers resolve re-exported constructors in their defining module", a
     );
     const outputs = [];
     for (const frontendWorkers of [1, 8]) {
-      const client = await createZigProjectCompiler({
+      const client = await createProjectCompiler({
         entry: dir + "/main.sq",
         executable,
         prelude: null,

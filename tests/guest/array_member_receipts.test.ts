@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -19,7 +19,7 @@ Deno.test("shape only member calls retain method edits empty elements and captur
         entry,
         prelude,
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (
           const [sibling, extra, count] of [[1, 0, 2], [2, 0, 2], [3, 1, 3], [
@@ -47,7 +47,7 @@ io const callback = func (value: U32) => return rows[0].callback value
 io const sibling = ${sibling}
 `,
           };
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             const actual = await retained.build({ sources });
@@ -106,7 +106,7 @@ io const warm: U32 = #[].count
 io const result: U32 = ${input}.count
 io const sibling = ${sibling}
 `;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude,
@@ -122,7 +122,7 @@ io const sibling = ${sibling}
         [source("2"), 0],
       ]
     ) {
-      const fresh = await createZigProjectCompiler({
+      const fresh = await createProjectCompiler({
         executable,
         entry,
         prelude,

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -41,12 +41,12 @@ Deno.test("calls of every shape execute and follow edits", async () => {
     entry,
     prelude,
   };
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (const offset of [0, 10, 0]) {
       const sources = { [entry]: program(offset) };
       const result = await retained.build({ sources });
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(result.success && expected.success, JSON.stringify(result));

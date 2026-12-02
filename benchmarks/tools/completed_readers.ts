@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const root = resolve(new URL("../..", import.meta.url).pathname);
@@ -156,7 +156,7 @@ for (const callers of [1, 4, 8]) {
         status: "incomplete",
       };
       try {
-        compiler = await createZigProjectCompiler({
+        compiler = await createProjectCompiler({
           executable: executable.path,
           entry,
           imports: { "ink/": resolve(root, "../ink/lib") },

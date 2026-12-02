@@ -6,10 +6,10 @@ import {
   strictEqual,
 } from "node:assert/strict";
 import {
-  createZigProjectCompiler,
-  type ZigProjectCompiler,
-  type ZigProjectCompilerOptions,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectCompiler,
+  type ProjectCompilerOptions,
+} from "../../host/project_client.ts";
 import { projectPeerExecutable } from "./fixtures/project_peer_executable.ts";
 function quote(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
@@ -17,7 +17,7 @@ function quote(value: string): string {
 async function fixture(mode: string) {
   const peer = await projectPeerExecutable();
   const directory = await Deno.makeTempDir({
-    prefix: "squid-zig-project-peer-",
+    prefix: "squid-project-peer-",
   });
   const executable = directory + "/compiler", log = directory + "/log.jsonl";
   await Deno.writeTextFile(
@@ -25,7 +25,7 @@ async function fixture(mode: string) {
     `#!/bin/sh\nexec ${quote(peer)} ${quote(mode)} ${quote(log)} "$@"\n`,
   );
   await Deno.chmod(executable, 0o755);
-  const options: ZigProjectCompilerOptions = {
+  const options: ProjectCompilerOptions = {
     executable,
     entry: directory + "/entry.sq",
     prelude: null,
@@ -83,7 +83,7 @@ Deno.test("client close reaps an exited child before its status observer settles
   let deadline: (() => void) | undefined;
   let holdExit = false, kills = 0;
   let killError: unknown;
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   let closing: Promise<void> | undefined;
   try {
     Deno.Command.prototype.spawn = function (this: Deno.Command) {
@@ -113,7 +113,7 @@ Deno.test("client close reaps an exited child before its status observer settles
         },
       });
     };
-    compiler = await createZigProjectCompiler(item.options);
+    compiler = await createProjectCompiler(item.options);
     Deno.Command.prototype.spawn = spawn;
     holdExit = true;
     // Hold only the client's grace deadline. Fire it after Deno's real child
@@ -164,7 +164,7 @@ Deno.test("client close reaps an exited child before its status observer settles
 });
 Deno.test("source buffers reject unsupported peers without consuming a request ID", async () => {
   const item = await fixture("fragmented");
-  const compiler = await createZigProjectCompiler(item.options);
+  const compiler = await createProjectCompiler(item.options);
   try {
     await rejects(
       compiler.build({
@@ -186,7 +186,7 @@ Deno.test("source buffers reject unsupported peers without consuming a request I
 
 Deno.test("completion captures queued sources and cancellation consumes no unsent ID", async () => {
   const item = await fixture("completion-hold");
-  const compiler = await createZigProjectCompiler(item.options);
+  const compiler = await createProjectCompiler(item.options);
   try {
     const filename = String(item.options.entry);
     const first = compiler.complete({ filename, position: 0, snapshot: 1, sources: { [filename]: "" } });
@@ -210,7 +210,7 @@ Deno.test("completion captures queued sources and cancellation consumes no unsen
 for (const mode of ["completion-revision", "completion-snapshot", "completion-span", "completion-kind", "completion-payload"]) {
   Deno.test(`completion reaps a malformed peer: ${mode}`, async () => {
     const item = await fixture(mode);
-    const compiler = await createZigProjectCompiler(item.options);
+    const compiler = await createProjectCompiler(item.options);
     try {
       const filename = String(item.options.entry);
       await rejects(compiler.complete({ filename, position: 0, snapshot: 1, sources: { [filename]: "" } }));
@@ -221,7 +221,7 @@ for (const mode of ["completion-revision", "completion-snapshot", "completion-sp
 }
 Deno.test("active completion cancellation rejects queued work and reaps the child", async () => {
   const item = await fixture("completion-stall");
-  const compiler = await createZigProjectCompiler(item.options);
+  const compiler = await createProjectCompiler(item.options);
   try {
     const filename = String(item.options.entry), controller = new AbortController();
     const first = compiler.complete({ filename, position: 0, snapshot: 1, signal: controller.signal });
@@ -239,9 +239,9 @@ Deno.test("active completion cancellation rejects queued work and reaps the chil
 for (const mode of ["fragmented", "coalesced", "reject-first"]) {
   Deno.test(`client owns framed ${mode} replies, revisions and normal close`, async () => {
     const item = await fixture(mode);
-    let compiler: ZigProjectCompiler | undefined;
+    let compiler: ProjectCompiler | undefined;
     try {
-      compiler = await createZigProjectCompiler(item.options);
+      compiler = await createProjectCompiler(item.options);
       const pid = compiler.pid;
       const first = compiler.build(),
         second = compiler.build(),
@@ -286,7 +286,7 @@ for (const mode of ["fragmented", "coalesced", "reject-first"]) {
 }
 Deno.test("constructor copies paths and imports before awaiting hello and launches with clearEnv", async () => {
   const item = await fixture("delayed");
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   const previous = Deno.env.get("SQUID_CLIENT_TEST_AMBIENT");
   Deno.env.set("SQUID_CLIENT_TEST_AMBIENT", "must-not-inherit");
   try {
@@ -294,7 +294,7 @@ Deno.test("constructor copies paths and imports before awaiting hello and launch
       producer = new URL("library/", entry);
     const imports: Record<string, URL> = { "lib/": producer };
     const options = { ...item.options, entry, imports };
-    const pending = createZigProjectCompiler(options);
+    const pending = createProjectCompiler(options);
     entry.pathname = "/changed.sq";
     producer.pathname = "/changed-library/";
     imports["other/"] = producer;
@@ -318,9 +318,9 @@ Deno.test("constructor copies paths and imports before awaiting hello and launch
 });
 Deno.test("queued abort rejects immediately without consuming request ID or acknowledgement", async () => {
   const item = await fixture("hold");
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   try {
-    compiler = await createZigProjectCompiler(item.options);
+    compiler = await createProjectCompiler(item.options);
     const first = compiler.build();
     await waiting(item.log, "build");
     const controller = new AbortController(),
@@ -354,9 +354,9 @@ Deno.test("queued abort rejects immediately without consuming request ID or ackn
 });
 Deno.test("active abort disposes the child and all queued work exactly once", async () => {
   const item = await fixture("active-stall");
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   try {
-    compiler = await createZigProjectCompiler(item.options);
+    compiler = await createProjectCompiler(item.options);
     const pid = compiler.pid, controller = new AbortController();
     const first = compiler.build({ signal: controller.signal }),
       second = compiler.build();
@@ -415,9 +415,9 @@ for (
 ) {
   Deno.test(`client terminates malformed peer: ${mode}`, async () => {
     const item = await fixture(mode);
-    let compiler: ZigProjectCompiler | undefined;
+    let compiler: ProjectCompiler | undefined;
     try {
-      compiler = await createZigProjectCompiler(item.options);
+      compiler = await createProjectCompiler(item.options);
       const pid = compiler.pid;
       await rejects(compiler.build(), (error) => {
         ok(error instanceof Error);
@@ -442,7 +442,7 @@ for (const mode of ["wrong-version", "hello-payload", "startup-stall"]) {
     try {
       // The peer must reach its intentional stall and write its PID before
       // timeout. A 150 ms deadline can expire during Deno startup under load.
-      await rejects(createZigProjectCompiler(item.options));
+      await rejects(createProjectCompiler(item.options));
       const rows = await logs(item.log);
       reaped(rows[0].pid);
     } finally {
@@ -464,7 +464,7 @@ Deno.test("client rejects unsupported fuel, analysis, source mode and thread opt
         "threads",
         "priority",
       ]
-    ) await rejects(createZigProjectCompiler({ ...item.options, [key]: 1 }));
+    ) await rejects(createProjectCompiler({ ...item.options, [key]: 1 }));
     await rejects(Deno.stat(item.log), Deno.errors.NotFound);
   } finally {
     await item.cleanup();
@@ -473,9 +473,9 @@ Deno.test("client rejects unsupported fuel, analysis, source mode and thread opt
 
 Deno.test("explicit dispose rejects active and queued work and reaps without an abort signal", async () => {
   const item = await fixture("active-stall");
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   try {
-    compiler = await createZigProjectCompiler(item.options);
+    compiler = await createProjectCompiler(item.options);
     const pid = compiler.pid;
     const checked = Promise.all([
       rejects(compiler.build(), /disposed/),
@@ -501,9 +501,9 @@ Deno.test("explicit dispose rejects active and queued work and reaps without an 
 });
 Deno.test("close validates its own request ID and reaps a malformed acknowledgement", async () => {
   const item = await fixture("close-id");
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   try {
-    compiler = await createZigProjectCompiler(item.options);
+    compiler = await createProjectCompiler(item.options);
     const pid = compiler.pid;
     await compiler.build();
     await rejects(compiler.close(), /request ID mismatch/);
@@ -521,7 +521,7 @@ Deno.test("expected compiler identity mismatch rejects startup and reaps before 
   const item = await fixture("fragmented");
   try {
     await rejects(
-      createZigProjectCompiler({
+      createProjectCompiler({
         ...item.options,
         expectedCompilerIdentity: "b".repeat(64),
       }),
@@ -536,9 +536,9 @@ Deno.test("expected compiler identity mismatch rejects startup and reaps before 
 });
 Deno.test("already aborted and unsupported build options do not advance IDs or revisions", async () => {
   const item = await fixture("fragmented");
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   try {
-    compiler = await createZigProjectCompiler(item.options);
+    compiler = await createProjectCompiler(item.options);
     const signal = AbortSignal.abort();
     await rejects(
       compiler.build({ signal }),
@@ -567,7 +567,7 @@ Deno.test("already aborted and unsupported build options do not advance IDs or r
 
 Deno.test("client copies only valid related source coordinates", async () => {
   const item = await fixture("related-valid");
-  const compiler = await createZigProjectCompiler(item.options);
+  const compiler = await createProjectCompiler(item.options);
   try {
     const result = await compiler.build();
     ok(!result.success);

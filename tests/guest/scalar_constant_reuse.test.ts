@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 Deno.test("retained callers validate scalar constants through edits traps and reverts", async () => {
@@ -17,7 +17,7 @@ const other = ${other}
 io const answer = func (x: U32) => return @u32.add (@u32.add x offset) (@u32.add offset x)
 io const unrelated = func () => return other
 `;
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (
       const [offset, other] of [["21", 0], ["21", 1], ["20", 1], [
@@ -27,7 +27,7 @@ io const unrelated = func () => return other
     ) {
       const sources = { [entry]: source(offset, other) };
       const result = await retained.build({ sources });
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(result.success && expected.success, JSON.stringify(result));
@@ -74,7 +74,7 @@ io const warm = func (value: U32) => return values.adjust value
 io const answer = func (value: U32) => return @u32.add (values.adjust value) 40
 io const folded: U32 = values.adjust 20
 `;
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (
       const [op, amount] of [["add", 1], ["add", 2], ["sub", 2], ["div", 0], [
@@ -88,7 +88,7 @@ io const folded: U32 = values.adjust 20
           `const adjust = func (value: U32) => return @u32.${op} value ${amount}\n`,
       };
       const result = await retained.build({ sources });
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(result.success && expected.success, JSON.stringify(result));

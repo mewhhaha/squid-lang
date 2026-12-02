@@ -1,5 +1,5 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -30,7 +30,7 @@ func invoke (callback: Wrapped -> U32) -> (value: Wrapped): U32 => return callba
 io run (value: U32): U32 => return convert.generic ($Wrapped value) + convert.closed value
 io as_value (value: U32): U32 => return invoke convert.Read.read ($Wrapped value)
 `);
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude,
@@ -84,7 +84,7 @@ io const effectful = func (send: U32 -> U32 ! {Foreign}) => return call (func ()
 `;
   await Deno.writeTextFile(library, librarySource);
   await Deno.writeTextFile(entry, source);
-  const compiler = await createZigProjectCompiler({ executable, entry });
+  const compiler = await createProjectCompiler({ executable, entry });
   try {
     const first = await compiler.build();
     ok(first.success, JSON.stringify(first));
@@ -111,7 +111,7 @@ io const effectful = func (send: U32 -> U32 ! {Foreign}) => return call (func ()
       new TextDecoder().decode(packed.stdout) +
         new TextDecoder().decode(packed.stderr),
     );
-    const bundled = await createZigProjectCompiler({
+    const bundled = await createProjectCompiler({
       executable,
       entry,
       dependencies: bundle,

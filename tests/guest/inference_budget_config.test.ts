@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -10,12 +10,12 @@ Deno.test("runtime inference configuration binds identity and preserves the prod
   const entry = `${directory}/main.sq`;
   const options = { executable, entry, prelude: null };
   const sources = { [entry]: "io const answer = func () => return 42\n" };
-  const production = await createZigProjectCompiler(options);
-  const explicit = await createZigProjectCompiler({
+  const production = await createProjectCompiler(options);
+  const explicit = await createProjectCompiler({
     ...options,
     inferenceBudget: 1_000_000,
   });
-  const bounded = await createZigProjectCompiler({
+  const bounded = await createProjectCompiler({
     ...options,
     inferenceBudget: 1,
   });

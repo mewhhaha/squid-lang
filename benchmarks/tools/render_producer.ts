@@ -2,7 +2,7 @@
 // This measures imported body checking, not whole-game emission.
 // deno run -A benchmarks/tools/render_producer.ts --compiler PATH
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 const repo = resolve(new URL("../../", import.meta.url).pathname);
 const root = resolve(repo, "../gdev");
@@ -47,7 +47,7 @@ let buildMs;
 let buildStarted;
 let report;
 try {
-  compiler = await createZigProjectCompiler({
+  compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: `${repo}/std/prelude.sq`,

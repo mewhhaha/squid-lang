@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const helper = `type Row is data = $Blank | $Present {value: U32, other: U32}
@@ -34,13 +34,13 @@ Deno.test("retained builds rebuild the export wrapper when response staging elig
   let out: #[U8] = @array.fill count 19u8
   return out
 `;
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (const body of [original, staged, original]) {
       const request = { sources: { [entry]: body } };
       const actual = await retained.build(request);
       assert(actual.success, JSON.stringify(actual));
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build(request);
         assert(expected.success, JSON.stringify(expected));
@@ -77,7 +77,7 @@ Deno.test(`runtime results follow imported body edit revert and restart`, async 
     }
   };
   let finalBytes: Uint8Array<ArrayBuffer> | undefined;
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (const delta of [0, 1, 0]) {
       const edited = delta
@@ -87,7 +87,7 @@ Deno.test(`runtime results follow imported body edit revert and restart`, async 
       const built = await retained.build({ sources });
       assert(built.success, JSON.stringify(built));
       await check(built.bytes, delta);
-      const fresh = await createZigProjectCompiler({
+      const fresh = await createProjectCompiler({
         ...options,
       });
       try {
@@ -107,7 +107,7 @@ Deno.test(`runtime results follow imported body edit revert and restart`, async 
     await retained.dispose();
   }
   try {
-    const restarted = await createZigProjectCompiler(options);
+    const restarted = await createProjectCompiler(options);
     try {
       const built = await restarted.build({
         sources: { [entry]: source, [dependency]: helper },

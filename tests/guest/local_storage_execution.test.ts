@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const definitions = `
 type Box f is data = $Box f
@@ -13,7 +13,7 @@ const get = func ($Box mapper) => return mapper
   Deno.test(`closed local initializers preserve loop and branch versions`, async () => {
     const directory = await Deno.makeTempDir();
     const entry = `${directory}/main.sq`;
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: Deno.args[0] ??
         new URL("../../compiler-goose/build/squidc-goose", import.meta.url),
       entry,
@@ -257,14 +257,14 @@ io const run = func (seed: U32) => return do:
       }
     }
   };
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     for (const mark of [1, 2]) {
       const sources = {
         [entry]: source,
         [dependency]: library.replace("value, 1", `value, ${mark}`),
       };
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(expected.success, JSON.stringify(expected));

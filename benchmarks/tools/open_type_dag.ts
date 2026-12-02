@@ -1,7 +1,7 @@
 // Unused generic signatures share an open DAG; only checking grows with depth.
 // deno run -A benchmarks/tools/open_type_dag.ts --squidc PATH [--depths 8,12,16,20]
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const options = new Map<string, string>();
@@ -49,12 +49,12 @@ for (const depth of depths) {
   const source = `${lines.join("\n")}\n`;
   const sourceSha256 = await hash(new TextEncoder().encode(source));
   let compiler:
-    | Awaited<ReturnType<typeof createZigProjectCompiler>>
+    | Awaited<ReturnType<typeof createProjectCompiler>>
     | undefined;
   let guest: Awaited<ReturnType<typeof instantiateGuest>> | undefined;
   const started = performance.now();
   try {
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       executable,
       entry,
       stdRoot: `${repo}/std`,

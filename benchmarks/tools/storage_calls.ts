@@ -1,7 +1,7 @@
 // Bounded storage-bearing DAGs. Each reported build executes independent checks.
 // deno run -A benchmarks/tools/storage_calls.ts --squidc PATH --sizes 1,4,8 --depth 10
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 export type Workload = "reader" | "writer";
@@ -163,11 +163,11 @@ async function main() {
       const entry = `${repo}/build/bench/storage-call-profile.sq`;
       const started = performance.now();
       let compiler:
-        | Awaited<ReturnType<typeof createZigProjectCompiler>>
+        | Awaited<ReturnType<typeof createProjectCompiler>>
         | undefined;
       let guest: Awaited<ReturnType<typeof instantiateGuest>> | undefined;
       try {
-        compiler = await createZigProjectCompiler({
+        compiler = await createProjectCompiler({
           executable: squidc,
           entry,
           stdRoot: `${repo}/std`,

@@ -1,7 +1,7 @@
 // The compile interface: checked, lowered Core modules in, one Wasm module or
 // one diagnostic out. The direct backend (direct/) is the only code generator.
 //
-// Port of compiler/src/compile.zig. The caller provides the buffers: `bytes`
+// Entry point for module compilation. The caller provides the buffers: `bytes`
 // receives the Wasm module, `detail` the diagnostic's detail.
 namespace squid_compile;
 import std;

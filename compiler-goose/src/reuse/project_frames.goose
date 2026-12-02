@@ -1,5 +1,5 @@
 // Original module identity retained for the protocol mapping; implementation is Goose.
-namespace squid_reuse_zig_project_frames;
+namespace squid_reuse_project_frames;
 import support.bytes;
 import support.error;
 import support.io;

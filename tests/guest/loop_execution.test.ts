@@ -8,7 +8,7 @@ import { strict as assert } from "node:assert";
 import { encodeText } from "../../host/text.ts";
 
 // These source cases and outputs are also run against the unchanged compiler
-// in build/zig-native-core-eval/loop_oracle.ts. No hand-constructed IR bypasses
+// in loop oracle. No hand-constructed IR bypasses
 // the native parser, checker, retained bodies, evaluator or Wasm emitter.
 for (const item of loopCases) {
   if (!("expected" in item)) continue;

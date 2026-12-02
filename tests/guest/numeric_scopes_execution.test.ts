@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -41,7 +41,7 @@ Deno.test(`numeric helpers with private scopes keep tails, aliased writes and sc
     prefix: "squid-numeric-scopes-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: null,
@@ -113,7 +113,7 @@ Deno.test("numeric helper admission revalidates retained edits", async () => {
     "@u32.div 12 (@u32.sub 4 index)",
   );
   try {
-    const retained = await createZigProjectCompiler({
+    const retained = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
@@ -122,7 +122,7 @@ Deno.test("numeric helper admission revalidates retained edits", async () => {
       for (const text of [source, changed, source]) {
         const built = await retained.build({ sources: { [entry]: text } });
         assert(built.success, JSON.stringify(built));
-        const fresh = await createZigProjectCompiler({
+        const fresh = await createProjectCompiler({
           executable,
           entry,
           prelude: null,

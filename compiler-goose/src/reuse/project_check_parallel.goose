@@ -23,7 +23,7 @@ fn prepareReadyUnits(source:Project,done:const bool[:],ready:ParallelUnits&)->Er
 }
 fn prepareWorkOrder(source:Project,ready:const u32[:],work:ParallelUnits&)->Error {
  squid_support_pooled_buffer::clear(work);let error=squid_support_pooled_buffer::append(work,ready,parallel_unit_runs);if error!=squid_error::Error.none {return error;}
- let canonical=parallel_unit_runs.realloc_slice(work.storage,work.storage.len);assert(squid_support::same_slice_identity(canonical,work.storage));squid_check_source_sort::pdqContext(0,work.items.len,WorkOrder{source,canonical[..work.items.len], ..});return squid_error::Error.none;
+ let canonical=parallel_unit_runs.realloc_slice(work.storage,work.storage.len);assert(squid_support::same_slice_identity(canonical,work.storage));squid_check_source_sort::sortContext(0,work.items.len,WorkOrder{source,canonical[..work.items.len], ..});return squid_error::Error.none;
 }
 fn discardParallel(self_:Engine&,resolution:i64,associated:i64) {
  let modules=moduleSlots(self_.result);for &slot in modules {if slot.present {slot.value.deinit();slot=squid_support::none<Module>();}}

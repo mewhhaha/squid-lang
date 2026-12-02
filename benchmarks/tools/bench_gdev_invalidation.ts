@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const rounds = Number(Deno.args[0] ?? 6);
 assert(Number.isInteger(rounds) && rounds > 0);
@@ -28,7 +28,7 @@ for (
 const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
 async function open(profileBackend = false) {
-  return await createZigProjectCompiler({ ...project, profileBackend });
+  return await createProjectCompiler({ ...project, profileBackend });
 }
 async function build(
   client: Awaited<ReturnType<typeof open>>,

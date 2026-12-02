@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 
 const stdRoot = new URL("../../std", import.meta.url).pathname;
@@ -574,7 +574,7 @@ io relaxed (input: #[U32]): #[U32] =>
   return simd.store 4 (simd.f32_bits (simd.f32_relaxed_nmadd a b c)) out
 `,
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: Deno.args[0] ??
         new URL("../../compiler-goose/build/squidc-goose", import.meta.url)
           .pathname,

@@ -264,8 +264,8 @@ Deno.test({
   name: "formatter keeps source and forwarded opaque project Wasm identical",
   ignore: Deno.args[0] === undefined,
   async fn() {
-    const { createZigProjectCompiler } = await import(
-      "../../host/zig_project_client.ts"
+    const { createProjectCompiler } = await import(
+      "../../host/project_client.ts"
     );
     const directory = await Deno.makeTempDir({
       prefix: "squid-format-opacity-",
@@ -291,8 +291,8 @@ Deno.test({
         entry,
         prelude: null,
       };
-      const original = await createZigProjectCompiler(options);
-      const rewritten = await createZigProjectCompiler(options);
+      const original = await createProjectCompiler(options);
+      const rewritten = await createProjectCompiler(options);
       try {
         const expected = await original.build();
         const actual = await rewritten.build({ sources: formatted });
@@ -456,8 +456,8 @@ Deno.test("formatter keeps public examples and std modules compiling to identica
     }
   }
   if (!executable) return;
-  const { createZigProjectCompiler } = await import(
-    "../../host/zig_project_client.ts"
+  const { createProjectCompiler } = await import(
+    "../../host/project_client.ts"
   );
   const prelude = `${repo}std/prelude.sq`;
   const stdRoot = `${repo}std`;
@@ -468,8 +468,8 @@ Deno.test("formatter keeps public examples and std modules compiling to identica
       prelude,
       stdRoot,
     };
-    const original = await createZigProjectCompiler(options);
-    const rewritten = await createZigProjectCompiler(options);
+    const original = await createProjectCompiler(options);
+    const rewritten = await createProjectCompiler(options);
     try {
       const expected = await original.build();
       const actual = await rewritten.build({ sources: formatted });

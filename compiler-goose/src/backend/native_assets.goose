@@ -130,7 +130,7 @@ fn discover(candidate: Candidate&,path_cache: squid_reuse_source_overlays::PathC
     for entry in overrides.files().slots {if entry.tag == 0 || !entry.val.present || !squid_backend_native_asset_readers::ends(entry.key,".wgsl") {continue;}let parent = squid_support_path::dirnameEnd(entry.key);if !parent.present || entry.key[..parent.value] != canonical_assets {continue;}let path,error = candidate.join(asset_path,basename(entry.key));if error != squid_error::Error.none {return error;}let appended = appendDiscovered(candidate,definitions,path,Kind.wgsl);if appended != squid_error::Error.none {return appended;}}
     return squid_error::Error.none;
 }
-// Zig 0.17's Linux open/read error names are part of the asset diagnostic.
+// Canonical OS open/read error names are part of the asset diagnostic.
 fn ioName(errno: i32,reading: bool) -> const u8[:] {
     match errno {1=>"PermissionDenied",2,3=>"FileNotFound",5=>{if reading {return "InputOutput";}return "Unexpected";},6,19=>"NoDevice",9=>{if reading {return "NotOpenForReading";}return "Unexpected";},11=>"WouldBlock",12,105=>"SystemResources",13=>"AccessDenied",16=>"DeviceBusy",17=>"PathAlreadyExists",20=>"NotDir",21=>"IsDir",22=>{if reading {return "Unexpected";}return "BadPathName";},23=>"SystemFdQuotaExceeded",24=>"ProcessFdQuotaExceeded",26=>"FileBusy",27,75=>"FileTooBig",28=>"NoSpaceLeft",30=>"ReadOnlyFileSystem",36=>"NameTooLong",40=>"SymLinkLoop",84=>"BadPathName",95=>"FileLocksUnsupported",104=>"ConnectionResetByPeer",107=>"SocketUnconnected",_=>"Unexpected",}
 }

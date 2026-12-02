@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { dirname, resolve } from "node:path";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 assert(
   Deno.args.length === 6,
   "Expected compiler, std, output, baseline compiler, baseline std and frozen gdev root",
@@ -327,7 +327,7 @@ for (let run = 0; run < 3; run++) {
       imports: { "gdev/": packages },
     };
     const opened = performance.now();
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     try {
       for (
         const [name, sources] of [
@@ -352,7 +352,7 @@ for (let run = 0; run < 3; run++) {
         });
         // Compare each edit to an independently populated session.
         if (run === 0 && name === "first_edit") {
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const check = await fresh.build({ sources });
             assert(check.success);

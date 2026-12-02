@@ -4,7 +4,7 @@ import { strict as assert } from "node:assert";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -224,7 +224,7 @@ for (const width of widths) {
               status: "incomplete",
             };
             let compiler:
-              | Awaited<ReturnType<typeof createZigProjectCompiler>>
+              | Awaited<ReturnType<typeof createProjectCompiler>>
               | undefined;
             let guest: Awaited<ReturnType<typeof instantiateGuest>> | undefined;
             const caseStarted = performance.now();
@@ -234,7 +234,7 @@ for (const width of widths) {
                 budgetMs - (performance.now() - started),
               );
               const deadline = Math.min(timeoutMs, remaining);
-              compiler = await createZigProjectCompiler({
+              compiler = await createProjectCompiler({
                 executable,
                 entry,
                 prelude: null,

@@ -4,10 +4,10 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  createZigProjectCompiler,
-  type ZigProjectCompilerOptions,
-  type ZigProjectStats,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectCompilerOptions,
+  type ProjectStats,
+} from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const { values } = parseArgs({
@@ -163,7 +163,7 @@ const numeric = (value: unknown): number | null => {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   return null;
 };
-const metrics = (stats: ZigProjectStats) => {
+const metrics = (stats: ProjectStats) => {
   const profile = object(stats.phaseProfile);
   const checking = object(profile.checking);
   const normalization = object(checking.normalization);
@@ -208,7 +208,7 @@ for (let repetition = 0; repetition < repetitions; repetition++) {
         metrics?: ReturnType<typeof metrics>;
       };
       try {
-        let projectOptions: Partial<ZigProjectCompilerOptions> = {
+        let projectOptions: Partial<ProjectCompilerOptions> = {
           imports: { "ink/": resolve(repo, "../ink/lib") },
         };
         if (probe.name === "render_reader_annotations") {
@@ -234,7 +234,7 @@ for (let repetition = 0; repetition < repetitions; repetition++) {
             },
           };
         }
-        compiler = await createZigProjectCompiler({
+        compiler = await createProjectCompiler({
           ...projectOptions,
           executable,
           entry: probe.entry,

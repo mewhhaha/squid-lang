@@ -483,6 +483,6 @@ fn builtin(name:const u8[:],args:const Value[:])->Value {let x=args[0].n;var y:f
 }
 fn generate(bytes:const u8[:])->Result,Error {var reader=Reader{input:bytes,..};reader.run();if reader.failure!=squid_error::Error.none {let error=reader.failure;if error!=squid_error::Error.invalid_asset {reader.deinit();return Result.source{bytes:default<u8[:]>()},error;}assert(reader.issue.present);var issue=reader.issue.value;issue.message=copyOutput(issue.message);reader.deinit();return Result.issue{value:issue},squid_error::Error.none;}if reader.header.len>0x7fffffffffffffff-reader.body.len {reader.deinit();return Result.source{bytes:default<u8[:]>()},squid_error::Error.out_of_memory;}let source=output_pool.alloc_slice(reader.header.len+reader.body.len);source[..reader.header.len].move_from(reader.header.items);source[reader.header.len..].move_from(reader.body.items);reader.deinit();return Result.source{bytes:source},squid_error::Error.none;}
 
-// Zig's floating @min/@max select the numerical operand when one is NaN.
+// IEEE minNum/maxNum select the numerical operand when one is NaN.
 fn floatMin(a:f64,b:f64)->f64 {if a!=a {return b;}if b!=b {return a;}if a==0.0 && b==0.0 {return squid_native::f64_from_bits(squid_native::f64_bits(a)|squid_native::f64_bits(b));}if b<a {return b;}return a;}
 fn floatMax(a:f64,b:f64)->f64 {if a!=a {return b;}if b!=b {return a;}if a==0.0 && b==0.0 {return squid_native::f64_from_bits(squid_native::f64_bits(a)&squid_native::f64_bits(b));}if a<b {return b;}return a;}

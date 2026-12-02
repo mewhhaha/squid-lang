@@ -1,4 +1,4 @@
-// Command dispatch; mirrors compiler/src/main.zig.
+// Command dispatch; CLI entry point.
 namespace squid_cli;
 import .cli_diagnostics;
 import .cli_project;
@@ -19,7 +19,7 @@ import check.core_builder;
 import compile;
 import reuse.project;
 import reuse.dependency_cli;
-import reuse.zig_project_server;
+import reuse.project_server;
 import runtime.memory;
 import support.error;
 import support.option;
@@ -218,7 +218,7 @@ fn run(args:const Argument[:])->bool,Error {
   squid_config_state::configureSingleShot(single_shot);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
-  let error=squid_reuse_zig_project_server::run(squid_io::Reader{0},stdout,squid_config_state::configured_identity,policy);return error==squid_error::Error.none,error;
+  let error=squid_reuse_project_server::run(squid_io::Reader{0},stdout,squid_config_state::configured_identity,policy);return error==squid_error::Error.none,error;
  }
  let command,valid=parseCommand(args[1]);if !valid {let error=squid_io::write_all(stderr,usage);return false,error;}
  if args.len<3||((isBuild(command)||command==Command.dependencies)&&args.len<4) {let error=squid_io::write_all(stderr,usage);return false,error;}

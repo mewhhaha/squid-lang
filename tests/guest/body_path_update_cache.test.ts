@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url);
@@ -46,7 +46,7 @@ Deno.test(`body path update receipts preserve selector order and writes through 
     entry,
     prelude: null,
   };
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     const prefix = "const earlier = func (value: F32) => return @f32.add value 1.0\n";
     const revisions: readonly (readonly [string, number | null])[] = [
@@ -58,7 +58,7 @@ Deno.test(`body path update receipts preserve selector order and writes through 
       [source("2"), 2],
     ];
     for (const [text, seed] of revisions) {
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const sources = { [entry]: text };
         const ordinary = await fresh.build({ sources });

@@ -2,7 +2,7 @@
 // instance reached from the entry module's exports, with fixed layouts and
 // no cross-call analysis. See tasks/FAST_COMPILE.md.
 //
-// Port of compiler/src/direct/direct.zig. The generator's three stores
+// Direct Wasm backend driver. The generator's three stores
 // (types, the Wasm module and the emitter state) are roots owned by
 // `compile`; the Wasm bytes and a failure's message go to the caller's
 // buffers.

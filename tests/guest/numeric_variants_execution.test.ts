@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const source = `type Choice is data = $Empty | $One U32 | $Pair {x: U32, y: U32}
@@ -78,7 +78,7 @@ Deno.test(`numeric variants preserve active arms lists static values and snapsho
     prefix: "squid-numeric-variants-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url),

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -41,7 +41,7 @@ Deno.test(`ordinary callback values survive imports fresh and retained builds an
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,
   };
-  let compiler = await createZigProjectCompiler(options);
+  let compiler = await createProjectCompiler(options);
   try {
     const initial = await compiler.build();
     assert(
@@ -49,7 +49,7 @@ Deno.test(`ordinary callback values survive imports fresh and retained builds an
       !initial.success ? JSON.stringify(initial.diagnostics) : "",
     );
     await compiler.dispose();
-    compiler = await createZigProjectCompiler(options);
+    compiler = await createProjectCompiler(options);
     const replayed = await compiler.build();
     assert(
       replayed.success,

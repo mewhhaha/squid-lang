@@ -1,5 +1,5 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 
@@ -98,7 +98,7 @@ Deno.test("partial collection shapes preserve fresh and retained output through 
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url),
   };
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     for (
       const [elements, expected] of [["", 0], ["1, 2", 2], ["1.0", 1], [
@@ -111,7 +111,7 @@ Deno.test("partial collection shapes preserve fresh and retained output through 
       };
       const built = await compiler.build({ sources });
       ok(built.success, JSON.stringify(built));
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const rebuilt = await fresh.build({ sources });
         ok(rebuilt.success, JSON.stringify(rebuilt));

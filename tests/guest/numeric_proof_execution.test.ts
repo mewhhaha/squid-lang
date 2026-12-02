@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -56,7 +56,7 @@ io const lookup = func (index: U32) => return do:
         guest.dispose();
       }
     };
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     try {
       await Deno.writeTextFile(entry, main);
       await Deno.writeTextFile(dependency, library);
@@ -73,7 +73,7 @@ io const lookup = func (index: U32) => return do:
       const changed = await compiler.build({ sources: changedSources });
       assert(changed.success, JSON.stringify(changed));
       await observe(changed.bytes, true);
-      const independent = await createZigProjectCompiler({
+      const independent = await createProjectCompiler({
         ...options,
       });
       try {
@@ -105,7 +105,7 @@ io const lookup = func (index: U32) => return do:
           new TextDecoder().decode(packed.stdout),
       );
       for (const dependencies of [undefined, archive]) {
-        const restarted = await createZigProjectCompiler({
+        const restarted = await createProjectCompiler({
           ...options,
           dependencies,
         });
@@ -199,7 +199,7 @@ io const ordered = func (host: U32 -> U32 ! {Foreign}) => return do:
         guest.dispose();
       }
     };
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     try {
       await Deno.writeTextFile(entry, main);
       await Deno.writeTextFile(dependency, library);
@@ -216,7 +216,7 @@ io const ordered = func (host: U32 -> U32 ! {Foreign}) => return do:
       const changed = await compiler.build({ sources: changedSources });
       assert(changed.success, JSON.stringify(changed));
       await observe(changed.bytes, true);
-      const independent = await createZigProjectCompiler({
+      const independent = await createProjectCompiler({
         ...options,
       });
       try {
@@ -248,7 +248,7 @@ io const ordered = func (host: U32 -> U32 ! {Foreign}) => return do:
           new TextDecoder().decode(packed.stdout),
       );
       for (const dependencies of [undefined, archive]) {
-        const restarted = await createZigProjectCompiler({
+        const restarted = await createProjectCompiler({
           ...options,
           dependencies,
         });
@@ -349,7 +349,7 @@ io const ordered = func (host: U32 -> U32 ! {Foreign}) => return do:
         guest.dispose();
       }
     };
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     try {
       await Deno.writeTextFile(entry, main);
       await Deno.writeTextFile(dependency, library);
@@ -366,7 +366,7 @@ io const ordered = func (host: U32 -> U32 ! {Foreign}) => return do:
       const changed = await compiler.build({ sources: changedSources });
       assert(changed.success, JSON.stringify(changed));
       await observe(changed.bytes, true);
-      const independent = await createZigProjectCompiler({
+      const independent = await createProjectCompiler({
         ...options,
       });
       try {
@@ -401,7 +401,7 @@ io const ordered = func (host: U32 -> U32 ! {Foreign}) => return do:
           new TextDecoder().decode(packed.stdout),
       );
       for (const dependencies of [undefined, archive]) {
-        const restarted = await createZigProjectCompiler({
+        const restarted = await createProjectCompiler({
           ...options,
           dependencies,
         });
@@ -446,7 +446,7 @@ io const lookup = func (index: U32) => return do:
       entry,
       prelude: null,
     };
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     const sources = { [entry]: main, [dependency]: library };
     const observe = async (bytes: Uint8Array<ArrayBuffer>, changed = false) => {
       const guest = await instantiateGuest(bytes);
@@ -480,7 +480,7 @@ io const lookup = func (index: U32) => return do:
       const changed = await compiler.build({ sources: edited });
       assert(changed.success, JSON.stringify(changed));
       await observe(changed.bytes, true);
-      const fresh = await createZigProjectCompiler({
+      const fresh = await createProjectCompiler({
         ...options,
       });
       try {
@@ -502,7 +502,7 @@ io const lookup = func (index: U32) => return do:
       assert.deepEqual(restored.bytes, built.bytes);
       await observe(restored.bytes);
       await compiler.dispose();
-      const restarted = await createZigProjectCompiler(options);
+      const restarted = await createProjectCompiler(options);
       try {
         const replay = await restarted.build({ sources });
         assert(replay.success, JSON.stringify(replay));

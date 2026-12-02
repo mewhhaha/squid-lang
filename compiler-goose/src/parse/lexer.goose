@@ -1,4 +1,4 @@
-// Source contract: compiler/src/parse/lexer.zig. Byte spans and layout are public.
+// Source contract: lexer. Byte spans and layout are public.
 namespace squid_parse_lexer;
 import binary;
 import .token;

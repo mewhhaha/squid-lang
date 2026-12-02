@@ -1,10 +1,10 @@
 // Bounded driver for the existing CPU-weighted gdb sampling protocol.
 import {
-  createZigProjectCompiler,
-  type ZigProjectBuildOptions,
-  type ZigProjectCompiler,
-  type ZigProjectCompilerOptions,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectBuildOptions,
+  type ProjectCompiler,
+  type ProjectCompilerOptions,
+} from "../../host/project_client.ts";
 
 async function waitFor(path: string, child: Deno.ChildProcess) {
   let exited = false;
@@ -24,7 +24,7 @@ async function waitFor(path: string, child: Deno.ChildProcess) {
 }
 
 export async function createSampledCompiler(
-  options: ZigProjectCompilerOptions,
+  options: ProjectCompilerOptions,
   output: string,
   repo: string,
   focus?: string,
@@ -72,7 +72,7 @@ os.execv(${JSON.stringify(binary)}, [${JSON.stringify(binary)}] + sys.argv[1:])
       "getconf CLK_TCK failed; process CPU accounting unavailable",
     );
   }
-  let compiler: ZigProjectCompiler | undefined;
+  let compiler: ProjectCompiler | undefined;
   let gdb: Deno.ChildProcess | undefined;
   let log: Promise<void> | undefined;
   const detach = async () => {
@@ -105,7 +105,7 @@ os.execv(${JSON.stringify(binary)}, [${JSON.stringify(binary)}] + sys.argv[1:])
     }
   };
   try {
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       ...options,
       executable: wrapper,
       startupTimeoutMs: Math.min(options.startupTimeoutMs ?? 5000, 5000),
@@ -143,7 +143,7 @@ os.execv(${JSON.stringify(binary)}, [${JSON.stringify(binary)}] + sys.argv[1:])
     return {
       compiler: project,
       dispose,
-      async build(buildOptions: ZigProjectBuildOptions) {
+      async build(buildOptions: ProjectBuildOptions) {
         const before = await ticks();
         const started = Date.now();
         let success = false;

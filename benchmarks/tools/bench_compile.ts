@@ -35,10 +35,10 @@ import { snapshotFiles, verifySnapshotFiles } from "./snapshot.ts";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  createZigProjectCompiler,
-  type ZigProjectBuildResult,
-  type ZigProjectCompiler,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectBuildResult,
+  type ProjectCompiler,
+} from "../../host/project_client.ts";
 import {
   editSuite,
   syntheticCorpus,
@@ -320,7 +320,7 @@ async function processUsage(pid: number): Promise<Usage> {
 }
 
 interface Session {
-  readonly compiler: ZigProjectCompiler;
+  readonly compiler: ProjectCompiler;
   readonly variant: Variant;
   readonly workload: Workload;
 }
@@ -328,7 +328,7 @@ async function openSession(
   variant: Variant,
   workload: Workload,
 ): Promise<Session> {
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     ...sessionOptions(variant.executable, workload),
     frontendWorkers: variant.name === "candidate"
       ? candidateFrontendWorkers
@@ -352,7 +352,7 @@ async function measuredBuild(
   const pid = session.compiler.pid;
   const before = await processUsage(pid);
   const started = performance.now();
-  const result: ZigProjectBuildResult = await session.compiler.build({
+  const result: ProjectBuildResult = await session.compiler.build({
     sources: { ...session.workload.overlay, ...sources },
   });
   const wall_ms = performance.now() - started;

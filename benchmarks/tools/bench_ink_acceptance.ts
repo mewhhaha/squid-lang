@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -21,7 +21,7 @@ const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
   ).join("");
 const rows = [];
 for (const codegenTier of ["development", "optimized"] as const) {
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     imports: { "ink/": `${ink}/lib/` },

@@ -1,5 +1,5 @@
 // Effect operations, providers and handlers of the direct backend's function
-// emitter (compiler/src/direct/function.zig).
+// emitter (effect handler emission).
 namespace squid_direct_function;
 import .function;
 
@@ -130,7 +130,7 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if had_cell { prev_cells[cell_count] = prev_cell_ty; } else { prev_cells[cell_count] = 0; }
             cell_count += 1;
             bindPut(g, f, outer_b, valOf1(g, cell_ty, cell));
-            squid_support_zigmap::put(g.s.map_pool, f.with_cells, outer_b, outer_val.ty);
+            squid_support_intmap::put(g.s.map_pool, f.with_cells, outer_b, outer_val.ty);
         }
     }
     var prev_frame = saved;
@@ -142,14 +142,14 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if perr != squid_direct_types::Error.none {
                 for ci in 0..cell_count {
                     bindPut(g, f, outer_bs[ci], prev_vals[ci]);
-                    squid_support_zigmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
+                    squid_support_intmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
                 }
                 return prov, perr;
             }
             if prov.ty == squid_direct_types::never {
                 for ci in 0..cell_count {
                     bindPut(g, f, outer_bs[ci], prev_vals[ci]);
-                    squid_support_zigmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
+                    squid_support_intmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
                 }
                 return prov, squid_direct_types::Error.none;
             }
@@ -157,7 +157,7 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if shape.tag != squid_direct_types::Tag.provider {
                 for ci in 0..cell_count {
                     bindPut(g, f, outer_bs[ci], prev_vals[ci]);
-                    squid_support_zigmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
+                    squid_support_intmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
                 }
                 return neverVal(), g.fail(g.units[f.unit - 1], child, "with handler provider has non-provider type");
             }
@@ -170,7 +170,7 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     for ci in 0..cell_count {
         bindPut(g, f, outer_bs[ci], prev_vals[ci]);
-        squid_support_zigmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
+        squid_support_intmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
     }
     let cells_mark = g.s.handle_cells_len;
     for ci in 0..cell_count {
@@ -198,7 +198,7 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let werr = writeWithCell(g, f, w(g, prev_vals[ci], 0), prev_cells[ci], final, id);
             if werr != squid_direct_types::Error.none { return neverVal(), werr; }
             bindPut(g, f, after_bs[ci], prev_vals[ci]);
-            squid_support_zigmap::put(g.s.map_pool, f.with_cells, after_bs[ci], prev_cells[ci]);
+            squid_support_intmap::put(g.s.map_pool, f.with_cells, after_bs[ci], prev_cells[ci]);
         } else {
             bindPut(g, f, after_bs[ci], final);
         }
@@ -253,7 +253,7 @@ recursive fn handleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     pushHandle(g, f, saved, f.depth);
     let inner, error = expr(g, f, n.b);
-    // Zig pops only after a successful operand.
+    // Pop only after a successful operand.
     if error != squid_direct_types::Error.none { return inner, error; }
     f.handles_len -= 1;
     if inner.ty == squid_direct_types::never { return inner, squid_direct_types::Error.none; }

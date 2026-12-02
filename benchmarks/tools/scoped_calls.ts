@@ -3,7 +3,7 @@
 // Field refinement: add --fields 72 (sizes count repeated calls); --nominal wraps Row.
 // Optional: --depth 5 --timeout-ms 5000 --profile --squidc PATH
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const args = new Map<string, string | true>();
@@ -198,11 +198,11 @@ for (const width of sizes) {
   const sourceSha256 = await hashBytes(new TextEncoder().encode(source));
   const started = performance.now();
   let compiler:
-    | Awaited<ReturnType<typeof createZigProjectCompiler>>
+    | Awaited<ReturnType<typeof createProjectCompiler>>
     | undefined;
   let guest: Awaited<ReturnType<typeof instantiateGuest>> | undefined;
   try {
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       executable: squidc,
       entry: entryPath,
       prelude: `${stdRoot}/prelude.sq`,

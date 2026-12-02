@@ -1,4 +1,4 @@
-// Source contract: compiler/src/parse/source_operators.zig. Validation follows
+// Source contract: source operator checks. Validation follows
 // lowering order, with lexical-prefix restoration and explicit context authority.
 namespace squid_parse_source_operators;
 import .ast;

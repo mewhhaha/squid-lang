@@ -4,7 +4,7 @@
 //     benchmarks/comparison/bench_multicore_kernel.ts [compiler_path] [--wasm3]
 
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { compileKernelModule } from "../../host/guest.ts";
 import { KernelPool } from "../../host/kernels.ts";
 import { Processes } from "../../host/processes.ts";
@@ -23,7 +23,7 @@ function median(xs: number[]): number {
   return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
 }
 
-const compiler = await createZigProjectCompiler({
+const compiler = await createProjectCompiler({
   executable,
   entry,
   prelude,

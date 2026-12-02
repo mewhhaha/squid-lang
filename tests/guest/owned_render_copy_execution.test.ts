@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import {
   expectedRenderStream,
@@ -182,7 +182,7 @@ for (const operation of ["owned", "emit"] as const) {
       let guest;
       try {
         const entry = resolve(directory, "main.sq");
-        compiler = await createZigProjectCompiler({
+        compiler = await createProjectCompiler({
           executable: Deno.args[0],
           entry,
           imports: { "ink/": inkRoot },

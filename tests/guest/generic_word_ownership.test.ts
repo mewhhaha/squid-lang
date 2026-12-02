@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -9,7 +9,7 @@ const executable = Deno.args[0] ??
   Deno.test(`generic identities preserve concrete aliases`, async () => {
     const directory = await Deno.makeTempDir();
     const entry = `${directory}/main.sq`;
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
@@ -88,7 +88,7 @@ io const captured = func (seed: U32) => return do:
 Deno.test.ignore("unobserved generic identities compile without a concrete type", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: null,

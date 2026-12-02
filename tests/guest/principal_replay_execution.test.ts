@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 // Constants are computed at instantiation, so a constant that divides by zero
 // compiles and its module traps when instantiated.
@@ -30,7 +30,7 @@ io const answer = func (extra: U32) : U32 => return callback extra
         entry,
         prelude: null,
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (
           const [seed, schema] of [[42, 7], [42, 9], [43, 9], [null, 9], [
@@ -40,7 +40,7 @@ io const answer = func (extra: U32) : U32 => return callback extra
         ) {
           const sources = { [entry]: source(seed, schema) };
           const actual = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             assert.equal(actual.success, expected.success);
@@ -92,14 +92,14 @@ const unrelated = func (value: U32) => return @u32.add value ${unused}
         entry,
         prelude: null,
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (
           const [divisor, unused] of [[2, 1], [2, 7], [4, 7], [0, 7], [2, 1]]
         ) {
           const sources = { [library]: source(divisor, unused) };
           const result = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             assert.equal(result.success, expected.success);
@@ -157,12 +157,12 @@ ${layers}
         entry,
         prelude: null,
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (const value of [2, 4, 0, 2, 1]) {
           const sources = { [entry]: source(value) };
           const built = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             assert(built.success, JSON.stringify(built));
@@ -219,7 +219,7 @@ io const third: U32 = local (odd ${seed})
         entry,
         prelude: null,
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (
           const [seed, operation, unrelated] of [
@@ -236,7 +236,7 @@ io const third: U32 = local (odd ${seed})
             [entry]: source(value, String(operation), String(unrelated)),
           };
           const built = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler({
+          const fresh = await createProjectCompiler({
             ...options,
           });
           try {
@@ -298,7 +298,7 @@ io const answer: U32 = local 41
         entry,
         prelude: null,
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (
           const [operation, operand, answer] of ([
@@ -311,7 +311,7 @@ io const answer: U32 = local 41
         ) {
           const sources = { [entry]: source(operation, operand) };
           const result = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             assert.equal(result.success, expected.success);
@@ -369,7 +369,7 @@ io const answer: U32 = case local 41.25 of
         entry,
         prelude: null,
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (
           const [rounding, member, answer] of ([
@@ -382,7 +382,7 @@ io const answer: U32 = case local 41.25 of
         ) {
           const sources = { [entry]: source(rounding, member) };
           const result = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             assert.equal(result.success, expected.success);

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -46,7 +46,7 @@ Deno.test("State provider reads keep replaced fields alive across owner destruct
   const entry = `${directory}/main.sq`;
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: new URL("../../std/prelude.sq", import.meta.url),
@@ -55,7 +55,7 @@ Deno.test("State provider reads keep replaced fields alive across owner destruct
         for (const text of [source, source + callback, source]) {
           const built = await compiler.build({ sources: { [entry]: text } });
           assert(built.success, JSON.stringify(built));
-          const fresh = await createZigProjectCompiler({
+          const fresh = await createProjectCompiler({
             executable,
             entry,
             prelude: new URL("../../std/prelude.sq", import.meta.url),

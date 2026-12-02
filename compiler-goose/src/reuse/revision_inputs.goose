@@ -11,7 +11,7 @@ import parse.token;
 import support.option;
 import support.error;
 import support.native;
-import support.blake3;
+import support.goosehash;
 import support.pooled_buffer;
 import support.pooled_map;
 type Error=squid_error::Error;
@@ -198,7 +198,7 @@ fn resolve(self_:Snapshot&,source:const u8[:],request:const u8[:])->const u8[:],
  if self_.state().import_index.slots.len==0 {self_.state().import_index.grow(8,index_pool);}else if (self_.state().import_index.count+1)*3>self_.state().import_index.slots.len*2 {self_.state().import_index.grow(self_.state().import_index.slots.len*2,index_pool);}
  let position=self_.state().imports.items.len as u32;let owned_source=own(source);let owned_request=own(request);let error=pushResolution(self_.state().imports,Resolution{owned_source,owned_request,result});if error!=squid_error::Error.none {free(owned_source);free(owned_request);let __cleanup_result_3_0: const u8[:] = default<const u8[:]>(); let __cleanup_result_3_1: Error = error; {if !published {result.deinit();}} return __cleanup_result_3_0, __cleanup_result_3_1;}self_.state().import_index.insert(own(key[..]),position,index_pool);published=true;let __cleanup_result_4_0, __cleanup_result_4_1 = value(result); {if !published {result.deinit();}} return __cleanup_result_4_0, __cleanup_result_4_1;
  {if !published {result.deinit();}} }
-fn sourceDigest(self_:Snapshot&,path:const u8[:],bytes:const u8[:])->Digest,Error {assert(self_.valid());let position .= self_.state().file_index.get(path);if !position {return squid_support_blake3::hash(bytes),squid_error::Error.none;}match self_.state().files.items[position].result {bytes payload=>{assert(squid_support::same_slice_identity(payload.value,bytes));},_=>{abort("digest requires successful captured source");}}let position_value:u32=position;let found .= self_.state().digests.get(position_value);if found {return found,squid_error::Error.none;}let digest=squid_support_blake3::hash(bytes);self_.state().digests.insert(position_value,digest,digest_pool);return digest,squid_error::Error.none;}
+fn sourceDigest(self_:Snapshot&,path:const u8[:],bytes:const u8[:])->Digest,Error {assert(self_.valid());let position .= self_.state().file_index.get(path);if !position {return squid_support_goosehash::hash256(bytes),squid_error::Error.none;}match self_.state().files.items[position].result {bytes payload=>{assert(squid_support::same_slice_identity(payload.value,bytes));},_=>{abort("digest requires successful captured source");}}let position_value:u32=position;let found .= self_.state().digests.get(position_value);if found {return found,squid_error::Error.none;}let digest=squid_support_goosehash::hash256(bytes);self_.state().digests.insert(position_value,digest,digest_pool);return digest,squid_error::Error.none;}
 struct Provider {snapshot:Snapshot=Snapshot{}}
 fn provider(self_:Snapshot&)->Provider {assert(self_.valid());return Provider{self_};}
 fn canonical(self_:Provider&,path:const u8[:],output:u8[>..<]&)->Error {let bytes,error=self_.snapshot.canonical(path);if error!=squid_error::Error.none {return error;}output.append(bytes);return squid_error::Error.none;}

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const source = `io const ordered = func (input: U32): Array U32 => return do:
@@ -25,7 +25,7 @@ Deno.test(`stack expressions preserve repeated values reads writes branches and 
     prefix: "squid-stack-expressions-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: null,

@@ -11,10 +11,10 @@ import {
   createSquidGenerator,
   expandGeneratorRules,
   instantiateGuest,
+  type ProjectBuildResult,
   resolveProject,
   runSquidTests,
   squidStdRoot,
-  type ZigProjectBuildResult,
 } from "../../mod.ts";
 import { runCli } from "../../host/cli.ts";
 
@@ -32,7 +32,7 @@ fn main() {
 }
 `;
 
-function success(result: ZigProjectBuildResult) {
+function success(result: ProjectBuildResult) {
   ok(result.success, JSON.stringify(result));
   return result;
 }
@@ -48,7 +48,7 @@ async function workspace(run: (root: string) => Promise<void>) {
   }
 }
 
-async function calls(result: ZigProjectBuildResult, ...names: string[]) {
+async function calls(result: ProjectBuildResult, ...names: string[]) {
   const guest = await instantiateGuest(success(result).bytes);
   try {
     return names.map((name) => guest.call(name, null));
@@ -356,7 +356,7 @@ io rows () => return specs.length
   }));
 
 function checkAssetError(
-  result: ZigProjectBuildResult,
+  result: ProjectBuildResult,
   input: string,
   message: RegExp,
 ) {

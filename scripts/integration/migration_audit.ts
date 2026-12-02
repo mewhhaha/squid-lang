@@ -4,9 +4,9 @@
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  createZigProjectCompiler,
-  type ZigProjectDiagnostic,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectDiagnostic,
+} from "../../host/project_client.ts";
 
 export function demoteEntries(source: string): string {
   return source
@@ -25,7 +25,7 @@ type Row = {
   status: "passed" | "expected-rejection" | "failed";
   milliseconds: number | null;
   batchId: number;
-  diagnostics: readonly ZigProjectDiagnostic[];
+  diagnostics: readonly ProjectDiagnostic[];
 };
 type Options = {
   project: string;
@@ -39,7 +39,7 @@ type Options = {
 
 type BatchResult = {
   success: boolean;
-  diagnostics: readonly ZigProjectDiagnostic[];
+  diagnostics: readonly ProjectDiagnostic[];
 };
 type Batch = {
   id: number;
@@ -201,7 +201,7 @@ export async function auditProject(options: Options) {
     project,
     settings.std ?? resolve(compilerRoot, "std"),
   );
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: options.compiler ??
       resolve(compilerRoot, "compiler-goose/build/squidc-goose-dev"),
     entry,

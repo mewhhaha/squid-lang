@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 Deno.test("identity array sharing rechecks imported wrapper bodies across retained edits", async () => {
@@ -21,7 +21,7 @@ io const run = func (seed: U32) => return do:
     prelude: new URL("../../std/prelude.sq", import.meta.url),
     stdRoot: new URL("../../std", import.meta.url),
   };
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     let original: Uint8Array<ArrayBuffer> | undefined;
     for (
@@ -39,7 +39,7 @@ io const run = func (seed: U32) => return do:
       } finally {
         guest.dispose();
       }
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const control = await fresh.build({ sources });
         assert(control.success, JSON.stringify(control));

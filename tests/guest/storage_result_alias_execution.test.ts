@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 for (const width of [8, 600]) {
@@ -49,7 +49,7 @@ io const answer = func (input: U32): Array U32 => return do:
       prefix: "squid-result-alias-",
     });
     const entry = `${directory}/main.sq`;
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: Deno.args[0],
       entry,
       prelude: null,

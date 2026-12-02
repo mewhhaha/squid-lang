@@ -1,7 +1,7 @@
 import { compileExpectedFailure } from "./compile_helpers.ts";
 import { deepStrictEqual as equal, match, ok } from "node:assert/strict";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 Deno.test("effectful callback rows cannot be erased when passed to pure callback parameters", async () => {
   await compileExpectedFailure(
@@ -28,7 +28,7 @@ io const answer: Unit -> U32 = func unit => return consume Read
   const prelude = new URL("../../std/prelude.sq", import.meta.url).pathname;
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude,

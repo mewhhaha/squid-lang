@@ -2,10 +2,10 @@
 // resolves current inputs and emits a complete module.
 // A revision is committed only after its complete reply has been encoded and
 // bounded. Failure delivering a committed reply terminates this process.
-namespace squid_reuse_zig_project_server;
+namespace squid_reuse_project_server;
 import std;
 import json;
-import reuse.zig_project_frames;
+import reuse.project_frames;
 import reuse.project;
 import reuse.body_image;
 import reuse.project_check;
@@ -31,10 +31,10 @@ import support.native;
 import support.io;
 import support.json;
 import support.json_adapters;
-import .zig_project_server_inputs;
-import .zig_project_server_build;
-import .zig_project_server_completion;
-import .zig_project_server_loop;
+import .project_server_inputs;
+import .project_server_build;
+import .project_server_completion;
+import .project_server_loop;
 type Error=squid_error::Error;
 type Digest=u8[32];
 type Text=squid_support::Option<const u8[:]>;
@@ -175,7 +175,7 @@ fn issue(result:const Emission&,entry:const u8[:])->Diagnostic,Error {
     return default<Diagnostic>(),squid_error::Error.missing_rejection_diagnostic;
 }
 fn encodeMetadata<T>(metadata:T,bytes:u8[>..]&)->Error {return squid_json::toBytes(metadata,bytes);}
-fn reply<T>(writer:squid_io::Writer,metadata:T,payload:const u8[:])->Error {var bytes:u8[>..]=[];let error=encodeMetadata(metadata,bytes);if error!=squid_error::Error.none {return error;}return squid_reuse_zig_project_frames::write(writer,bytes[..],payload);}
+fn reply<T>(writer:squid_io::Writer,metadata:T,payload:const u8[:])->Error {var bytes:u8[>..]=[];let error=encodeMetadata(metadata,bytes);if error!=squid_error::Error.none {return error;}return squid_reuse_project_frames::write(writer,bytes[..],payload);}
 struct RejectionReply {kind:const u8[:]="build",id:u32,epoch:const u8[:]=epoch,revision:u64,success:bool=false,diagnostics:Diagnostic[1]}
 fn reject(writer:squid_io::Writer,id:u32,revision:u64,diagnostic:Diagnostic)->Error {return reply(writer,RejectionReply{id:id,revision:revision,diagnostics:[diagnostic],..},[]);}
 fn operationFailure(writer:squid_io::Writer,opened:OpenProject&,id:u32,code:const u8[:],message:const u8[:])->Error {return reject(writer,id,opened.revisions,Diagnostic{filename:opened.entry,stage:"build-project",code:code,message:message,..});}

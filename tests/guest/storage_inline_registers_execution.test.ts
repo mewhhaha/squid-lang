@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const caller = `import * as values from "./values"
@@ -68,7 +68,7 @@ Deno.test(`inline return registers retain nested results bits traps and source e
     stdRoot,
     prelude: `${stdRoot}/prelude.sq`,
   };
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     let latest: Uint8Array<ArrayBuffer> | undefined;
     let sources: Record<string, string> = {};
@@ -131,7 +131,7 @@ Deno.test(`inline return registers retain nested results bits traps and source e
         }
       }
     }
-    const fresh = await createZigProjectCompiler(options);
+    const fresh = await createProjectCompiler(options);
     try {
       const result = await fresh.build({ sources });
       assert(result.success, JSON.stringify(result));
@@ -196,7 +196,7 @@ Deno.test(`inline return registers survive reusable helpers and enclosing loops`
   });
   const entry = `${directory}/main.sq`;
   const stdRoot = new URL("../../std", import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,

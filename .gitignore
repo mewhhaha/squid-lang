@@ -1,9 +1,6 @@
 node_modules/
 __pycache__/
 /build/
-.zig-cache/
-/compiler/.zig-analyzer/
-/compiler/zig-out*/
 /generated/compiler/
 /editor/tree-sitter-squid/src/
 /editor/tree-sitter-squid/.cache/

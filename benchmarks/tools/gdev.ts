@@ -2,7 +2,7 @@
 // snapshot (private source under build/bench/gdev-snapshot, never committed)
 // built the way pen builds it, and the retained edit scenarios on it.
 import { resolve } from "node:path";
-import type { ZigProjectCompilerOptions } from "../../host/zig_project_client.ts";
+import type { ProjectCompilerOptions } from "../../host/project_client.ts";
 import type { NativeAssetImport } from "../../host/native_assets.ts";
 
 export interface Replacement {
@@ -41,7 +41,7 @@ export interface Workload {
 export function sessionOptions(
   executable: string,
   workload: Workload,
-): ZigProjectCompilerOptions {
+): ProjectCompilerOptions {
   return {
     executable,
     entry: workload.entry,

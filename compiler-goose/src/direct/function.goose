@@ -1,9 +1,9 @@
 // One instance's Wasm body. A single pass over its Core body; every value is a
 // list of Wasm locals in its type's layout, so projections share locals.
-// Port of compiler/src/direct/function.zig. The namespace continues in
+// Direct backend function emitter. The namespace continues in
 // function_*.goose.
 //
-// Zig's `Fn` holds its generator, module and lists. Inside this recursive
+// `Fn` holds per-function lowering state. Inside this recursive
 // code Goose lets references only be passed down, so every function takes
 // the generator `g` and the body state `f`, `f` names its module by unit,
 // and the lists are the tops of the stacks in emit.State from `f`'s marks.
@@ -22,7 +22,7 @@ import direct.types;
 import direct.emit;
 import direct.runtime;
 import direct.map;
-import support.zigmap;
+import support.intmap;
 import .function_ops;
 import .function_values;
 import .function_calls;
@@ -325,22 +325,22 @@ struct Fn {
     scratch_body: u32 = 0,
     scratch_cut: ScratchCut = ScratchCut {},
     // Uniquely-owned boxed bindings eligible for FBIP same-shape reuse.
-    unique_boxed: squid_support_zigmap::Map = squid_support_zigmap::Map {},
+    unique_boxed: squid_support_intmap::Map = squid_support_intmap::Map {},
     // Non-escaping, non-boxed field projection references already emitted on unique_boxed bindings.
-    unique_boxed_safe_refs: squid_support_zigmap::Map = squid_support_zigmap::Map {},
+    unique_boxed_safe_refs: squid_support_intmap::Map = squid_support_intmap::Map {},
     // Outer curried parameters of an inlined multi-arg lambda proven not captured in its peeled body.
     inlined_uncaptured: u32[8] = [0; 8],
     inlined_uncaptured_len: i64 = 0,
     // Transitive depth of cross-function KnownClosure specialization for this body.
     call_spec_depth: u8 = 0,
     // Uniquely-owned local/own-param array/container bindings eligible for in-place spark reuse.
-    unique_owned: squid_support_zigmap::Map = squid_support_zigmap::Map {},
+    unique_owned: squid_support_intmap::Map = squid_support_intmap::Map {},
     loop_depth: u32 = 0,
     indirect_bound_binding: u32 = 0,
     indirect_bound_len: u32 = 0,
     owned_uses_computed: bool = false,
-    owned_uses: squid_support_zigmap::Map = squid_support_zigmap::Map {},
-    owned_flows: squid_support_zigmap::Map = squid_support_zigmap::Map {},
+    owned_uses: squid_support_intmap::Map = squid_support_intmap::Map {},
+    owned_flows: squid_support_intmap::Map = squid_support_intmap::Map {},
     reuse_nodes: u32[4] = [0; 4],
     reuse_nodes_len: i64 = 0,
     reuse_block: u32 = 0,
@@ -370,7 +370,7 @@ struct Fn {
     memory_stores: u32 = 0,
     // Where this body's part of each generator stack begins. Installed
     // providers are the first `handles_len` entries from `handles_base`:
-    // Zig pops the list without restoring it after a failed operand, so the
+    // Pop without restoring after a failed operand, so the
     // count is kept here and the stack itself is only cut when the body ends.
     handles_base: i64 = 0,
     handles_len: u32 = 0,
@@ -380,8 +380,8 @@ struct Fn {
     shadows_base: i64 = 0,
     labels_base: i64 = 0,
     parameter_words: u32 = 0,
-    bindings: squid_support_zigmap::Map = squid_support_zigmap::Map {},
-    with_cells: squid_support_zigmap::Map = squid_support_zigmap::Map {},
+    bindings: squid_support_intmap::Map = squid_support_intmap::Map {},
+    with_cells: squid_support_intmap::Map = squid_support_intmap::Map {},
     depth: u32 = 0,
     // Set when this body allocates environment memory or receives a value
     // that may refer to it; such a body restores the stack on exit unless
@@ -394,7 +394,7 @@ struct Fn {
     elide_f32_nan_node: u32 = 0,
     // Lazily computed per-body map of local F32 bindings whose NaN payload may be observed.
     nan_elide_computed: bool = false,
-    nan_observed: squid_support_zigmap::Map = squid_support_zigmap::Map {},
+    nan_observed: squid_support_intmap::Map = squid_support_intmap::Map {},
     // Local F32 bindings statically proved finite and bounded (|x| <= 2^33).
     finite_f32: u32[32] = [0; 32],
     finite_f32_len: i64 = 0,
@@ -1579,7 +1579,7 @@ fn valOf2(g: Generator&, ty: Ty, a: u32, b: u32) -> Val {
     g.s.words.push(b);
     return Val { ty, (g.s.words.len - 2) as u32, 2 };
 }
-// The length of a value's layout, as Zig's `(try self.layout(ty, id)).len`.
+// The flat-word length of a value's layout.
 fn layoutLen(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> u32, Error {
     let words, error = g.types.layout(ty);
     if error != squid_direct_types::Error.none { return 0, g.typeFailure(g.units[f.unit - 1], id); }
@@ -1589,10 +1589,10 @@ fn w(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.s
 
 fn bindPut(g: Generator&, f: Fn&, binding: u32, value: Val) {
     g.s.vals.push(value);
-    squid_support_zigmap::put(g.s.map_pool, f.bindings, binding, (g.s.vals.len - 1) as u32);
+    squid_support_intmap::put(g.s.map_pool, f.bindings, binding, (g.s.vals.len - 1) as u32);
 }
 fn bindGet(g: const Generator&, f: const Fn&, binding: u32) -> Val, bool {
-    let at, present = squid_support_zigmap::get(g.s.map_pool, f.bindings, binding);
+    let at, present = squid_support_intmap::get(g.s.map_pool, f.bindings, binding);
     if !present { return Val {}, false; }
     return g.s.vals[at], true;
 }
@@ -1898,7 +1898,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
 }
 fn withCellType(g: const Generator&, f: const Fn&, binding: u32) -> Ty, bool {
-    let val, present = squid_support_zigmap::get(g.s.map_pool, f.with_cells, binding);
+    let val, present = squid_support_intmap::get(g.s.map_pool, f.with_cells, binding);
     return val, present && val != 0;
 }
 fn readBindingVal(g: Generator&, f: Fn&, binding: u32, id: u32) -> Val, bool, Error {
@@ -1997,12 +1997,12 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let werr = writeWithCell(g, f, w(g, cell_val, 0), elem_ty, value, id);
             if werr != squid_direct_types::Error.none { return neverVal(), werr; }
             bindPut(g, f, n.a, cell_val);
-            squid_support_zigmap::put(g.s.map_pool, f.with_cells, n.a, elem_ty);
+            squid_support_intmap::put(g.s.map_pool, f.with_cells, n.a, elem_ty);
             return unitVal(), squid_direct_types::Error.none;
         }
     }
     if has_grown && value.ty != squid_direct_types::never {
-        squid_support_zigmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+        squid_support_intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
     }
     if !has_grown && value.ty != squid_direct_types::never {
         let bty = m.binding(n.a).ty;
@@ -2010,10 +2010,10 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if value.ty > squid_direct_types::never {
             if !had_noop && isFreshBoxedRhs(g, f, m, n.b, value.ty) {
                 let pre_flag: u32 = if rhsBoxedPreexisting(g, f, m, n.b) { UNIQUE_BOXED_PREEXISTING } else { 0 };
-                squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | pre_flag);
+                squid_support_intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | pre_flag);
             }
             if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) {
-                squid_support_zigmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+                squid_support_intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
             }
         } else if n.c == 0 && value.ty == squid_direct_types::f32_ && isBoundedFiniteF32(g, f, m, n.b) {
             recordFiniteF32(f, n.a);
@@ -2061,14 +2061,14 @@ fn bindingCaptured(g: Generator&, f: const Fn&, binding: u32) -> bool {
 }
 let UNIQUE_BOXED_PREEXISTING: u32 = 0x80000000;
 fn isUniqueBoxedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
-    let val, present = squid_support_zigmap::get(g.s.map_pool, f.unique_boxed, binding);
+    let val, present = squid_support_intmap::get(g.s.map_pool, f.unique_boxed, binding);
     return present && (val & ~UNIQUE_BOXED_PREEXISTING) == loop_depth + 1;
 }
 fn isUniqueBoxed(g: const Generator&, f: const Fn&, binding: u32) -> bool {
     return isUniqueBoxedAt(g, f, binding, f.loop_depth);
 }
 fn isUniqueBoxedPreexisting(g: const Generator&, f: const Fn&, binding: u32) -> bool {
-    let val, present = squid_support_zigmap::get(g.s.map_pool, f.unique_boxed, binding);
+    let val, present = squid_support_intmap::get(g.s.map_pool, f.unique_boxed, binding);
     return present && (val & UNIQUE_BOXED_PREEXISTING) != 0;
 }
 fn rhsBoxedPreexisting(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
@@ -2204,18 +2204,18 @@ fn emitPanicTrap(g: Generator&, f: Fn&, id: u32) {
     uleb(g, 0);
 }
 fn isUniqueOwnedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
-    let val, present = squid_support_zigmap::get(g.s.map_pool, f.unique_owned, binding);
+    let val, present = squid_support_intmap::get(g.s.map_pool, f.unique_owned, binding);
     return present && val == loop_depth + 1;
 }
 fn isUniqueOwned(g: const Generator&, f: const Fn&, binding: u32) -> bool {
     return isUniqueOwnedAt(g, f, binding, f.loop_depth);
 }
-fn incOwnedMap(g: Generator&, map: squid_support_zigmap::Map&, b: u32) {
+fn incOwnedMap(g: Generator&, map: squid_support_intmap::Map&, b: u32) {
     if b == 0 { return; }
-    let prev, ok = squid_support_zigmap::get(g.s.map_pool, map, b);
+    let prev, ok = squid_support_intmap::get(g.s.map_pool, map, b);
     var next: u32 = 1;
     if ok { next = prev + 1; }
-    squid_support_zigmap::put(g.s.map_pool, map, b, next);
+    squid_support_intmap::put(g.s.map_pool, map, b, next);
 }
 recursive fn scanOwnedUses(
     g: Generator&,
@@ -2362,29 +2362,29 @@ fn ensureOwnedUses(g: Generator&, f: Fn&) -> bool {
         let m .= g.units[f.unit - 1];
         let root = currentBodyRoot(g, f);
         if root == 0 {
-            squid_support_zigmap::put(g.s.map_pool, f.owned_flows, 0xffffffff, 1);
+            squid_support_intmap::put(g.s.map_pool, f.owned_flows, 0xffffffff, 1);
             return false;
         }
         var overflow = false;
         var budget: i64 = 2048;
         scanOwnedUses(g, f, m, root, false, overflow, budget);
         if overflow {
-            squid_support_zigmap::put(g.s.map_pool, f.owned_flows, 0xffffffff, 1);
+            squid_support_intmap::put(g.s.map_pool, f.owned_flows, 0xffffffff, 1);
             return false;
         }
     }
-    let bad, present = squid_support_zigmap::get(g.s.map_pool, f.owned_flows, 0xffffffff);
+    let bad, present = squid_support_intmap::get(g.s.map_pool, f.owned_flows, 0xffffffff);
     return !(present && bad != 0);
 }
 fn ownedRefUses(g: Generator&, f: Fn&, binding: u32) -> u32 {
     if !ensureOwnedUses(g, f) { return 0xffffffff; }
-    let v, ok = squid_support_zigmap::get(g.s.map_pool, f.owned_uses, binding);
+    let v, ok = squid_support_intmap::get(g.s.map_pool, f.owned_uses, binding);
     if ok { return v; }
     return 0;
 }
 fn ownedFlowUses(g: Generator&, f: Fn&, binding: u32) -> u32 {
     if !ensureOwnedUses(g, f) { return 0xffffffff; }
-    let v, ok = squid_support_zigmap::get(g.s.map_pool, f.owned_flows, binding);
+    let v, ok = squid_support_intmap::get(g.s.map_pool, f.owned_flows, binding);
     if ok { return v; }
     return 0;
 }
@@ -2441,10 +2441,10 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
 // register propagation). Bindings NOT marked observed can elide per-op NaN
 // canonicalization while preserving bit-exact 0x7fc00000 semantics everywhere.
 fn markNanObserved(g: Generator&, f: Fn&, b: u32) {
-    if b != 0 { squid_support_zigmap::put(g.s.map_pool, f.nan_observed, b, 1); }
+    if b != 0 { squid_support_intmap::put(g.s.map_pool, f.nan_observed, b, 1); }
 }
 fn isNanObserved(g: const Generator&, f: const Fn&, b: u32) -> bool {
-    let v, ok = squid_support_zigmap::get(g.s.map_pool, f.nan_observed, b);
+    let v, ok = squid_support_intmap::get(g.s.map_pool, f.nan_observed, b);
     return ok && v != 0;
 }
 fn isFloatOrVecCoreType(m: const Module&, ty: TId) -> bool {

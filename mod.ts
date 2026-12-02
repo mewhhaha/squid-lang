@@ -1,13 +1,13 @@
-/** Squid's Zig project compiler and WebAssembly guest API. */
+/** Squid's project compiler and WebAssembly guest API. */
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { captureNativeAssets } from "./host/native_assets.ts";
 import { captureAssetImports } from "./host/assets.ts";
 import {
-  createZigProjectCompiler,
-  type ZigProjectCompiler,
-  type ZigProjectCompilerOptions,
-} from "./host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectCompiler,
+  type ProjectCompilerOptions,
+} from "./host/project_client.ts";
 export type {
   DiagnosticRequirement,
   DiagnosticRequirementKind,
@@ -21,7 +21,7 @@ import {
   extractStandardLibrary,
 } from "./host/packaged_native.ts";
 
-export { createZigProjectCompiler } from "./host/zig_project_client.ts";
+export { createProjectCompiler } from "./host/project_client.ts";
 export { jsonAssetParser } from "./host/assets.ts";
 export {
   createSquidGenerator,
@@ -99,18 +99,18 @@ export type {
   NativeAssetOptions,
 } from "./host/native_assets.ts";
 export type {
+  ProjectBuildOptions,
+  ProjectBuildResult,
+  ProjectBuildStats,
+  ProjectCompiler,
+  ProjectCompilerOptions,
+  ProjectCompletionItem,
+  ProjectCompletionOptions,
+  ProjectCompletionResult,
+  ProjectDiagnostic,
+  ProjectSourceLocation,
   StorageBudgets,
-  ZigProjectBuildOptions,
-  ZigProjectBuildResult,
-  ZigProjectBuildStats,
-  ZigProjectCompiler,
-  ZigProjectCompilerOptions,
-  ZigProjectCompletionItem,
-  ZigProjectCompletionOptions,
-  ZigProjectCompletionResult,
-  ZigProjectDiagnostic,
-  ZigProjectSourceLocation,
-} from "./host/zig_project_client.ts";
+} from "./host/project_client.ts";
 export {
   formatGuestTrap,
   GuestError,
@@ -136,7 +136,7 @@ export const squidCompilerBinary: URL = new URL(
   "./generated/compiler/squidc.gz",
   import.meta.url,
 );
-export type CompilerOptions = Omit<ZigProjectCompilerOptions, "executable"> & {
+export type CompilerOptions = Omit<ProjectCompilerOptions, "executable"> & {
   executable?: string | URL;
 };
 
@@ -144,7 +144,7 @@ export type CompilerOptions = Omit<ZigProjectCompilerOptions, "executable"> & {
  * The packaged compiler and prelude are defaults; null disables the prelude. */
 export async function createCompiler(
   options: CompilerOptions,
-): Promise<ZigProjectCompiler> {
+): Promise<ProjectCompiler> {
   const path = (value: string | URL): string =>
     resolve(value instanceof URL ? fileURLToPath(value) : value);
   if (options.assets !== undefined && options.nativeAssets !== undefined) {
@@ -183,7 +183,7 @@ export async function createCompiler(
   const embeddedLibrary = Deno.build.standalone &&
     (defaultPrelude || defaultRoot);
   if (captured.executable !== undefined && !embeddedLibrary) {
-    return createZigProjectCompiler({
+    return createProjectCompiler({
       ...captured,
       executable: captured.executable,
     });
@@ -211,7 +211,7 @@ export async function createCompiler(
       native = await extractNativeCompiler();
       captured.executable = native.path;
     }
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       ...captured,
       executable: captured.executable,
     });

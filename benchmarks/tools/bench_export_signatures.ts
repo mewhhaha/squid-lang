@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const [exe, gdev, original, exported, rounds = "6"] = Deno.args;
 assert(
@@ -64,7 +64,7 @@ for (const workers of [1, 8]) {
     for (const index of orders[round % orders.length]) {
       const variant = cases[index];
       let start = performance.now();
-      const client = await createZigProjectCompiler({
+      const client = await createProjectCompiler({
         ...options,
         frontendWorkers: workers,
       });

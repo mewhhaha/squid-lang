@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 function producer(reordered: boolean): string {
@@ -64,7 +64,7 @@ io const fallback = func (input: U32): Array U32 => return do:
       stdRoot,
       prelude: `${stdRoot}/prelude.sq`,
     };
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     try {
       const sources = {
         [entry]: caller,

@@ -5,7 +5,7 @@
 import { parseArgs } from "node:util";
 import { dirname, resolve } from "node:path";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const { values } = parseArgs({
   options: {
@@ -82,7 +82,7 @@ const report: Record<string, unknown> = {
   status: "incomplete",
 };
 let directory: string | undefined;
-let compiler: Awaited<ReturnType<typeof createZigProjectCompiler>> | undefined;
+let compiler: Awaited<ReturnType<typeof createProjectCompiler>> | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let failed = false;
 const signal = new AbortController();
@@ -199,7 +199,7 @@ try {
   const entryPath = `${directory}/main.sq`;
   const coldStart = performance.now();
   timer = setTimeout(() => signal.abort(), timeoutMs);
-  compiler = await createZigProjectCompiler({
+  compiler = await createProjectCompiler({
     executable: compilerPath,
     entry: entryPath,
     prelude: null,

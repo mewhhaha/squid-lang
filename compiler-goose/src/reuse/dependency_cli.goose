@@ -17,7 +17,7 @@ import check.check;
 import parse.syntax_diagnostics;
 import support.error;
 import support.option;
-import support.blake3;
+import support.goosehash;
 import support.native;
 import support.io;
 import support.json;
@@ -34,10 +34,10 @@ struct Metrics {frontend_us:i64=0,freeze_us:i64=0,frontend_teardown_us:i64=0,enc
 fn jsonStringify(self_:Metrics,writer:squid_json::Writer&)->Error {return squid_json::jsonStringify(self_,writer);}
 fn elapsed(start:u64)->i64 {let now=squid_native::clock_ns();if now<start {return 0;}return ((now-start)/1000) as i64;}
 fn payloadMetrics(value:const Frozen&,metrics:Metrics&) {metrics.modules=value.modules.len;metrics.dictionary=value.symbols.len;for module in value.modules {metrics.interface_bytes+=squid_reuse_payload_bytes::bytes(module.interface);metrics.core_bytes+=squid_reuse_payload_bytes::bytes(module.core);metrics.interface_bindings+=module.interface.bindings.len;for binding in module.interface.bindings {if binding.kind==squid_reuse_principal_interface::Kind.global || binding.kind==squid_reuse_principal_interface::Kind.external {metrics.interface_global_bindings++;}}}}
-fn word(hash:squid_support_blake3::State&,value:u64) {var bytes:u8[8]=[0;8];for index in 8 {bytes[index]=(value>>(index*8)) as! u8;}hash.update(bytes);}
-fn text(hash:squid_support_blake3::State&,value:const u8[:]) {word(hash,value.len as u64);hash.update(value);}
+fn word(hash:squid_support_goosehash::State256&,value:u64) {var bytes:u8[8]=[0;8];for index in 8 {bytes[index]=(value>>(index*8)) as! u8;}hash.update(bytes);}
+fn text(hash:squid_support_goosehash::State256&,value:const u8[:]) {word(hash,value.len as u64);hash.update(value);}
 fn settings(options:Options)->Digest {
-    var hash=squid_support_blake3::init();text(hash,"squidc-dependencies-v4:selected-implementations:module-visibility:opaque-nominals:project:default-check-and-backend:generic-core:no-evaluated-values:ordered-dictionary");let prelude=selectedSetting(options.prelude_path);text(hash,prelude);let root=selectedSetting(options.std_root);text(hash,root);word(hash,options.aliases.len as u64);for alias in options.aliases {text(hash,alias.prefix);text(hash,alias.root);}word(hash,options.max_source_bytes as u64);word(hash,options.max_total_source_bytes as u64);word(hash,options.max_files as u64);return hash.final();
+    var hash=squid_support_goosehash::init256();text(hash,"squidc-dependencies-v5:goosehash256:selected-implementations:module-visibility:opaque-nominals:project:default-check-and-backend:generic-core:no-evaluated-values:ordered-dictionary");let prelude=selectedSetting(options.prelude_path);text(hash,prelude);let root=selectedSetting(options.std_root);text(hash,root);word(hash,options.aliases.len as u64);for alias in options.aliases {text(hash,alias.prefix);text(hash,alias.root);}word(hash,options.max_source_bytes as u64);word(hash,options.max_total_source_bytes as u64);word(hash,options.max_files as u64);return hash.final();
 }
 reusable[] var aliases:Alias[>..]=[];
 struct CanonicalOptions {prelude_path:Text=squid_support::none<const u8[:]>(),std_root:Text=squid_support::none<const u8[:]>(),aliases:Alias[:]=default<Alias[:]>(),owner:squid_reuse_dependency_payload::Owner=squid_reuse_dependency_payload::Owner{..}}

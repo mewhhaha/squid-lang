@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const [oldPath, newPath] = Deno.args;
 assert(oldPath && newPath, "expected previous and candidate compiler paths");
@@ -69,7 +69,7 @@ async function sha(bytes: Uint8Array<ArrayBuffer>) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
 }
 async function open(path: string, profile = false) {
-  return await createZigProjectCompiler({
+  return await createProjectCompiler({
     ...project,
     executable: resolve(path),
     frontendWorkers: 8,

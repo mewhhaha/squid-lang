@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const source = `import * as array from "std/array"
@@ -39,7 +39,7 @@ Deno.test(`copies, traps and retained source edits keep their results`, async ()
     prefix: "squid-memory-profile-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     ...options(entry),
   });
   try {
@@ -70,7 +70,7 @@ Deno.test(`copies, traps and retained source edits keep their results`, async ()
       sources: { [entry]: shiftedSource },
     });
     assert(shifted.success);
-    const fresh = await createZigProjectCompiler({
+    const fresh = await createProjectCompiler({
       ...options(entry),
     });
     try {
@@ -92,7 +92,7 @@ Deno.test(`copies, traps and retained source edits keep their results`, async ()
 Deno.test.ignore("copied arrays of curried closures keep their results", async () => {
   const directory = await Deno.makeTempDir({ prefix: "squid-memory-closures-" });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler(options(entry));
+  const compiler = await createProjectCompiler(options(entry));
   try {
     const built = await compiler.build({ sources: { [entry]: closures } });
     assert(built.success, JSON.stringify(built));

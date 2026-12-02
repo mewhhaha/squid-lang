@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url);
@@ -77,7 +77,7 @@ Deno.test("higher order summaries preserve callback captures rows and returned s
       stderr: "piped",
     }).output();
     assert(packed.success, new TextDecoder().decode(packed.stdout));
-    const producer = await createZigProjectCompiler(options);
+    const producer = await createProjectCompiler(options);
     let expected: Uint8Array<ArrayBuffer>;
     try {
       const initial = await producer.build();
@@ -86,7 +86,7 @@ Deno.test("higher order summaries preserve callback captures rows and returned s
     } finally {
       await producer.dispose();
     }
-    const retained = await createZigProjectCompiler({
+    const retained = await createProjectCompiler({
       ...options,
       dependencies: bundle,
     });
@@ -107,7 +107,7 @@ Deno.test("higher order summaries preserve callback captures rows and returned s
       ) {
         const sources = { [entry]: program(provider, invalid) };
         const actual = await retained.build({ sources });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const reference = await fresh.build({ sources });
           assert.equal(actual.success, reference.success);
@@ -190,7 +190,7 @@ Deno.test("predicate bearing callback witnesses remain mandatory for invoked and
   try {
     await Deno.writeTextFile(library, source(false));
     await Deno.writeTextFile(entry, program(false));
-    const retained = await createZigProjectCompiler(options);
+    const retained = await createProjectCompiler(options);
     try {
       for (
         const [invalid, unused] of [
@@ -206,7 +206,7 @@ Deno.test("predicate bearing callback witnesses remain mandatory for invoked and
           [entry]: program(unused),
         };
         const actual = await retained.build({ sources });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const expected = await fresh.build({ sources });
           assert.equal(actual.success, expected.success);

@@ -1,13 +1,13 @@
 import {
   captureCompletion,
+  type ProjectCompletionOptions,
+  type ProjectCompletionResult,
   readCompletion,
-  type ZigProjectCompletionOptions,
-  type ZigProjectCompletionResult,
 } from "./editor_completion.ts";
 export type {
-  ZigProjectCompletionItem,
-  ZigProjectCompletionOptions,
-  ZigProjectCompletionResult,
+  ProjectCompletionItem,
+  ProjectCompletionOptions,
+  ProjectCompletionResult,
 } from "./editor_completion.ts";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,9 +40,9 @@ export type {
 export const maxFrameBytes = 64 * 1024 * 1024;
 const maxMetadataBytes = 16 * 1024 * 1024;
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-export type ZigProjectStats = { [key: string]: Json };
-export type ZigProjectBuildStats = ZigProjectStats & {
-  frontend: ZigProjectStats;
+export type ProjectStats = { [key: string]: Json };
+export type ProjectBuildStats = ProjectStats & {
+  frontend: ProjectStats;
   sourceBytes: number;
   /** Modules with fresh Core for this build and modules reused from a session or bundle. */
   freshModules: number;
@@ -53,18 +53,18 @@ export type ZigProjectBuildStats = ZigProjectStats & {
   sparksVectorized?: number;
   sparksScalarFallback?: number;
   /** Phase clocks; empty unless `profileBackend` was set. */
-  phaseProfile: ZigProjectStats;
+  phaseProfile: ProjectStats;
 };
-export interface ZigProjectSourceLocation {
+export interface ProjectSourceLocation {
   filename: string;
   start: number;
   end: number;
   offset_encoding: "utf8_bytes";
 }
-export interface ZigProjectDiagnosticContext extends ZigProjectSourceLocation {
+export interface ProjectDiagnosticContext extends ProjectSourceLocation {
   kind: "callee" | "argument" | "left_operand" | "right_operand";
 }
-export interface ZigProjectDiagnosticBlame {
+export interface ProjectDiagnosticBlame {
   kind: "moved" | "borrowed" | "aliased" | "parameter" | "";
   start: number;
   end: number;
@@ -73,7 +73,7 @@ export interface ZigProjectDiagnosticBlame {
   holderStart: number;
   holderEnd: number;
 }
-export interface ZigProjectDiagnostic {
+export interface ProjectDiagnostic {
   filename: string;
   stage: string;
   code: string;
@@ -87,24 +87,24 @@ export interface ZigProjectDiagnostic {
   /** Present when dispatch failed: the candidates it considered and why. */
   explanation?: DispatchExplanation;
   /** Original callee location for a caller-dependent specialization failure. */
-  related?: ZigProjectSourceLocation | null;
+  related?: ProjectSourceLocation | null;
   /** Source expressions involved in a type, effect, or dispatch mismatch. */
-  contexts?: ZigProjectDiagnosticContext[];
+  contexts?: ProjectDiagnosticContext[];
   /** Secondary blame span (move site, borrow holder, or borrowed parameter). */
-  blame?: ZigProjectDiagnosticBlame;
+  blame?: ProjectDiagnosticBlame;
   origins?: Array<
-    ZigProjectSourceLocation & {
+    ProjectSourceLocation & {
       kind: "quote" | "generator" | "splice" | "invocation";
     }
   >;
   details?: unknown;
 }
-export type ZigProjectBuildResult =
+export type ProjectBuildResult =
   | {
     success: true;
     revision: number;
     bytes: Uint8Array<ArrayBuffer>;
-    stats: ZigProjectBuildStats;
+    stats: ProjectBuildStats;
     /** Content snapshots addressed by the guest's nominal asset handles. */
     assets?: readonly CompiledAsset[];
     assetStats?: AssetBuildStats;
@@ -113,7 +113,7 @@ export type ZigProjectBuildResult =
   | {
     success: false;
     revision: number;
-    diagnostics: ZigProjectDiagnostic[];
+    diagnostics: ProjectDiagnostic[];
   };
 export interface StorageBudgets {
   temporaryBytes?: number;
@@ -122,7 +122,7 @@ export interface StorageBudgets {
   transportBytes?: number;
   ownerCapacity?: number;
 }
-export interface ZigProjectCompilerOptions {
+export interface ProjectCompilerOptions {
   executable: string | URL;
   entry: string | URL;
   prelude?: string | URL | null;
@@ -161,23 +161,23 @@ export interface ZigProjectCompilerOptions {
   /** Parse captured external inputs directly in the native compiler. */
   nativeAssets?: NativeAssetOptions;
 }
-export interface ZigProjectCompiler {
+export interface ProjectCompiler {
   readonly pid: number;
   readonly compilerIdentity: string;
   /** Bounded diagnostic progress; remains available after dispose/cancellation. */
-  readonly profileProgress?: ZigProjectProfileProgress;
-  build(options?: ZigProjectBuildOptions): Promise<ZigProjectBuildResult>;
+  readonly profileProgress?: ProjectProfileProgress;
+  build(options?: ProjectBuildOptions): Promise<ProjectBuildResult>;
   complete(
-    options: ZigProjectCompletionOptions,
-  ): Promise<ZigProjectCompletionResult>;
+    options: ProjectCompletionOptions,
+  ): Promise<ProjectCompletionResult>;
   close(): Promise<void>;
   dispose(): Promise<void>;
 }
-export type ZigProjectProfileEvent =
+export type ProjectProfileEvent =
   | {
     kind: "begin";
     build: number;
-    space: ZigProjectProfileSpace;
+    space: ProjectProfileSpace;
     id: number;
     thread: number;
     stage: string;
@@ -189,7 +189,7 @@ export type ZigProjectProfileEvent =
   | {
     kind: "end";
     build: number;
-    space: ZigProjectProfileSpace;
+    space: ProjectProfileSpace;
     id: number;
     thread: number;
     stage: string;
@@ -205,7 +205,7 @@ export type ZigProjectProfileEvent =
   | {
     kind: "module";
     build: number;
-    space: ZigProjectProfileSpace;
+    space: ProjectProfileSpace;
     unit: number;
     filename: string;
     bytes: number;
@@ -213,7 +213,7 @@ export type ZigProjectProfileEvent =
   | {
     kind: "phases";
     build: number;
-    space: ZigProjectProfileSpace;
+    space: ProjectProfileSpace;
     active: string;
     phase_us: readonly number[];
     at_us: number;
@@ -221,7 +221,7 @@ export type ZigProjectProfileEvent =
   | {
     kind: "detail";
     build: number;
-    space: ZigProjectProfileSpace;
+    space: ProjectProfileSpace;
     thread: number;
     stage: string;
     unit: number;
@@ -230,30 +230,30 @@ export type ZigProjectProfileEvent =
     items: number;
     at_us: number;
   };
-export interface ZigProjectProfileProgress {
-  readonly events: readonly ZigProjectProfileEvent[];
+export interface ProjectProfileProgress {
+  readonly events: readonly ProjectProfileEvent[];
   readonly modules: readonly {
-    space: ZigProjectProfileSpace;
+    space: ProjectProfileSpace;
     unit: number;
     filename: string;
     bytes: number;
   }[];
-  readonly phases: Extract<ZigProjectProfileEvent, { kind: "phases" }> | null;
+  readonly phases: Extract<ProjectProfileEvent, { kind: "phases" }> | null;
   readonly activeRegions: readonly Extract<
-    ZigProjectProfileEvent,
+    ProjectProfileEvent,
     { kind: "begin" }
   >[];
   readonly slowRegions: readonly Extract<
-    ZigProjectProfileEvent,
+    ProjectProfileEvent,
     { kind: "end" }
   >[];
   /** Inclusive completed check.module totals; parallel module spans may overlap. */
-  readonly moduleTimings: readonly ZigProjectModuleTiming[];
+  readonly moduleTimings: readonly ProjectModuleTiming[];
   readonly activeDropped: number;
   readonly dropped: number;
 }
-export interface ZigProjectModuleTiming {
-  readonly space: ZigProjectProfileSpace;
+export interface ProjectModuleTiming {
+  readonly space: ProjectProfileSpace;
   readonly unit: number;
   readonly calls: number;
   readonly us: number;
@@ -261,8 +261,8 @@ export interface ZigProjectModuleTiming {
   readonly cpuUs: number | null;
   readonly cpuAvailable: boolean;
 }
-export type ZigProjectProfileSpace = "source" | "core";
-export interface ZigProjectBuildOptions {
+export type ProjectProfileSpace = "source" | "core";
+export interface ProjectBuildOptions {
   signal?: AbortSignal;
   /** Complete overrides for this build. Missing keys read disk; null hides a file.
    * Paths may name new virtual files. Contents are copied before queueing. */
@@ -272,15 +272,15 @@ export interface ZigProjectBuildOptions {
     Record<string, string | Uint8Array<ArrayBuffer> | null>
   >;
 }
-export class ZigProjectProtocolError extends Error {
+export class ProjectProtocolError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "ZigProjectProtocolError";
+    this.name = "ProjectProtocolError";
   }
 }
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new ZigProjectProtocolError(`${label} must be an object`);
+    throw new ProjectProtocolError(`${label} must be an object`);
   }
   return value as Record<string, unknown>;
 }
@@ -297,7 +297,7 @@ function keys(
 }
 function natural(value: unknown, label: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0) {
-    throw new ZigProjectProtocolError(`Invalid ${label}`);
+    throw new ProjectProtocolError(`Invalid ${label}`);
   }
   return value as number;
 }
@@ -311,7 +311,7 @@ function path(value: unknown, label: string): string {
   ) throw new TypeError(`${label} must be a nonempty path`);
   return resolve(text);
 }
-function stats(value: unknown, label: string): ZigProjectStats {
+function stats(value: unknown, label: string): ProjectStats {
   const object = record(value, label);
   const inspect = (item: unknown): void => {
     if (Array.isArray(item)) {
@@ -321,8 +321,8 @@ function stats(value: unknown, label: string): ZigProjectStats {
     if (item && typeof item === "object") {
       for (const [key, child] of Object.entries(item)) {
         if (key === "const_steps" || key === "remaining_steps") {
-          throw new ZigProjectProtocolError(
-            "Source fuel is unsupported by the Zig project protocol",
+          throw new ProjectProtocolError(
+            "Source fuel is unsupported by the project protocol",
           );
         }
         inspect(child);
@@ -330,9 +330,9 @@ function stats(value: unknown, label: string): ZigProjectStats {
     }
   };
   inspect(object);
-  return object as ZigProjectStats;
+  return object as ProjectStats;
 }
-function buildStats(value: unknown): ZigProjectBuildStats {
+function buildStats(value: unknown): ProjectBuildStats {
   const object = stats(value, "stats");
   for (
     const field of [
@@ -352,25 +352,25 @@ function buildStats(value: unknown): ZigProjectBuildStats {
     natural(load.sourceReads, "sourceLoad sourceReads");
     natural(load.reusedSyntaxModules, "sourceLoad reusedSyntaxModules");
   }
-  return object as ZigProjectBuildStats;
+  return object as ProjectBuildStats;
 }
-function diagnostic(value: unknown): ZigProjectDiagnostic {
+function diagnostic(value: unknown): ProjectDiagnostic {
   const object = record(value, "diagnostic");
   for (const name of ["filename", "stage", "code", "message"]) {
     if (typeof object[name] !== "string") {
-      throw new ZigProjectProtocolError(`Invalid diagnostic ${name}`);
+      throw new ProjectProtocolError(`Invalid diagnostic ${name}`);
     }
   }
   const start = natural(object.start, "diagnostic start");
   const end = natural(object.end, "diagnostic end");
   if (start > end || object.offset_encoding !== "utf8_bytes") {
-    throw new ZigProjectProtocolError("Invalid diagnostic offsets");
+    throw new ProjectProtocolError("Invalid diagnostic offsets");
   }
   if (object.utf16 != null) {
     const utf16 = record(object.utf16, "UTF-16 offsets");
     if (
       natural(utf16.start, "UTF-16 start") > natural(utf16.end, "UTF-16 end")
-    ) throw new ZigProjectProtocolError("Invalid UTF-16 range");
+    ) throw new ProjectProtocolError("Invalid UTF-16 range");
   }
   if (object.related != null) {
     const location = record(object.related, "related location");
@@ -378,17 +378,17 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
     if (
       typeof filename !== "string" || !filename.length ||
       filename.includes("\0") || !filename.isWellFormed()
-    ) throw new ZigProjectProtocolError("Invalid related filename");
+    ) throw new ProjectProtocolError("Invalid related filename");
     const start = natural(location.start, "related start");
     const end = natural(location.end, "related end");
     if (start > end || location.offset_encoding !== "utf8_bytes") {
-      throw new ZigProjectProtocolError("Invalid related offsets");
+      throw new ProjectProtocolError("Invalid related offsets");
     }
     object.related = { filename, start, end, offset_encoding: "utf8_bytes" };
   }
   if (object.origins !== undefined) {
     if (!Array.isArray(object.origins) || object.origins.length > 8) {
-      throw new ZigProjectProtocolError("Invalid generated origins");
+      throw new ProjectProtocolError("Invalid generated origins");
     }
     object.origins = object.origins.map((item) => {
       const location = record(item, "generated origin");
@@ -397,19 +397,19 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
         typeof kind !== "string" ||
         !["quote", "generator", "splice", "invocation"].includes(kind)
       ) {
-        throw new ZigProjectProtocolError("Invalid generated origin kind");
+        throw new ProjectProtocolError("Invalid generated origin kind");
       }
       const filename = location.filename;
       if (
         typeof filename !== "string" || !filename.length ||
         filename.includes("\0") || !filename.isWellFormed()
       ) {
-        throw new ZigProjectProtocolError("Invalid generated origin filename");
+        throw new ProjectProtocolError("Invalid generated origin filename");
       }
       const start = natural(location.start, "generated origin start");
       const end = natural(location.end, "generated origin end");
       if (start > end || location.offset_encoding !== "utf8_bytes") {
-        throw new ZigProjectProtocolError("Invalid generated origin offsets");
+        throw new ProjectProtocolError("Invalid generated origin offsets");
       }
       return { kind, filename, start, end, offset_encoding: "utf8_bytes" };
     });
@@ -423,7 +423,7 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
     try {
       object.hole = readTypedHole(record(object.details, "hole details").hole);
     } catch {
-      throw new ZigProjectProtocolError("Invalid typed-hole diagnostic");
+      throw new ProjectProtocolError("Invalid typed-hole diagnostic");
     }
   }
   if (
@@ -435,7 +435,7 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
         (object.details as Record<string, unknown>).explanation,
       );
     } catch {
-      throw new ZigProjectProtocolError("Invalid dispatch explanation");
+      throw new ProjectProtocolError("Invalid dispatch explanation");
     }
   }
   if (
@@ -444,7 +444,7 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
   ) {
     const contexts = (object.details as Record<string, unknown>).contexts;
     if (!Array.isArray(contexts) || contexts.length > 2) {
-      throw new ZigProjectProtocolError("Invalid diagnostic contexts");
+      throw new ProjectProtocolError("Invalid diagnostic contexts");
     }
     object.contexts = contexts.map((item) => {
       const context = record(item, "diagnostic context");
@@ -452,7 +452,7 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
       if (
         kind !== "callee" && kind !== "argument" &&
         kind !== "left_operand" && kind !== "right_operand"
-      ) throw new ZigProjectProtocolError("Invalid diagnostic context kind");
+      ) throw new ProjectProtocolError("Invalid diagnostic context kind");
       const start = natural(
         context.span && record(context.span, "context span").start,
         "context start",
@@ -462,7 +462,7 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
         "context end",
       );
       if (start > end) {
-        throw new ZigProjectProtocolError("Invalid diagnostic context offsets");
+        throw new ProjectProtocolError("Invalid diagnostic context offsets");
       }
       return {
         kind,
@@ -508,10 +508,10 @@ function diagnostic(value: unknown): ZigProjectDiagnostic {
       }
     }
   }
-  return object as unknown as ZigProjectDiagnostic;
+  return object as unknown as ProjectDiagnostic;
 }
 function abortError(): DOMException {
-  return new DOMException("Zig project build aborted", "AbortError");
+  return new DOMException("Project build aborted", "AbortError");
 }
 interface Job {
   cancelled: boolean;
@@ -524,7 +524,7 @@ interface Frame {
   payload: Uint8Array<ArrayBuffer>;
 }
 
-class ProjectProcess implements ZigProjectCompiler {
+class ProjectProcess implements ProjectCompiler {
   readonly #child: Deno.ChildProcess;
   readonly #reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>;
   readonly #writer: WritableStreamDefaultWriter<Uint8Array<ArrayBuffer>>;
@@ -534,25 +534,25 @@ class ProjectProcess implements ZigProjectCompiler {
   #stderr = "";
   #profilePartial = "";
   #profileDiscarding = false;
-  #profileEvents: ZigProjectProfileEvent[] = [];
+  #profileEvents: ProjectProfileEvent[] = [];
   #profileBuildId: number | null = null;
   #profileActive = new Map<
     number,
-    Extract<ZigProjectProfileEvent, { kind: "begin" }>
+    Extract<ProjectProfileEvent, { kind: "begin" }>
   >();
-  #profileSlow: Extract<ZigProjectProfileEvent, { kind: "end" }>[] = [];
-  #profileModuleTimings = new Map<string, ZigProjectModuleTiming>();
+  #profileSlow: Extract<ProjectProfileEvent, { kind: "end" }>[] = [];
+  #profileModuleTimings = new Map<string, ProjectModuleTiming>();
   #profileActiveDropped = 0;
   #profileModules = new Map<
     string,
     {
-      space: ZigProjectProfileSpace;
+      space: ProjectProfileSpace;
       unit: number;
       filename: string;
       bytes: number;
     }
   >();
-  #profilePhases: Extract<ZigProjectProfileEvent, { kind: "phases" }> | null =
+  #profilePhases: Extract<ProjectProfileEvent, { kind: "phases" }> | null =
     null;
   #profileDropped = 0;
   #buffer = new Uint8Array(0);
@@ -628,7 +628,7 @@ class ProjectProcess implements ZigProjectCompiler {
   get compilerIdentity() {
     return this.#identity;
   }
-  get profileProgress(): ZigProjectProfileProgress {
+  get profileProgress(): ProjectProfileProgress {
     return {
       events: this.#profileEvents.map((event) =>
         event.kind === "phases"
@@ -671,8 +671,8 @@ class ProjectProcess implements ZigProjectCompiler {
       !integer("build") || item.build !== this.#profileBuildId ||
       (item.space !== "source" && item.space !== "core")
     ) return;
-    const space = item.space as ZigProjectProfileSpace;
-    let event: ZigProjectProfileEvent | undefined;
+    const space = item.space as ProjectProfileSpace;
+    let event: ProjectProfileEvent | undefined;
     if (
       (item.kind === "begin" || item.kind === "end") && integer("id") &&
       integer("thread") && string("stage") &&
@@ -870,7 +870,7 @@ class ProjectProcess implements ZigProjectCompiler {
   #failure(error: unknown): Error {
     const text = error instanceof Error ? error.message : String(error);
     return new Error(
-      `Zig project compiler${
+      `Project compiler${
         this.#exit ? ` (exit ${this.#exit.code})` : ""
       }: ${text}${this.#stderr ? `\n${this.#stderr.trimEnd()}` : ""}`,
       { cause: error },
@@ -883,7 +883,7 @@ class ProjectProcess implements ZigProjectCompiler {
       if (this.#position === this.#buffer.length) {
         const next = await this.#reader.read();
         if (next.done) {
-          throw new ZigProjectProtocolError(
+          throw new ProjectProtocolError(
             "Unexpected EOF or truncated response frame",
           );
         }
@@ -912,7 +912,7 @@ class ProjectProcess implements ZigProjectCompiler {
       !metadataLength || metadataLength > maxMetadataBytes ||
       8 + metadataLength + payloadLength > maxFrameBytes
     ) {
-      throw new ZigProjectProtocolError(
+      throw new ProjectProtocolError(
         "Response frame exceeds metadata/64 MiB limits",
       );
     }
@@ -923,7 +923,7 @@ class ProjectProcess implements ZigProjectCompiler {
   }
   #id(): number {
     if (this.#nextId > 0xffff_ffff) {
-      throw new ZigProjectProtocolError("Request ID space exhausted");
+      throw new ProjectProtocolError("Request ID space exhausted");
     }
     return this.#nextId++;
   }
@@ -952,7 +952,7 @@ class ProjectProcess implements ZigProjectCompiler {
     if (
       frame.metadata.kind !== metadata.kind || frame.metadata.id !== metadata.id
     ) {
-      throw new ZigProjectProtocolError(
+      throw new ProjectProtocolError(
         "Response operation or request ID mismatch",
       );
     }
@@ -970,11 +970,11 @@ class ProjectProcess implements ZigProjectCompiler {
           const greeting = await this.#readFrame(), hello = greeting.metadata;
           if (
             greeting.payload.length || hello.kind !== "hello" ||
-            hello.protocol !== "squid-zig-project" || hello.version !== 1 ||
+            hello.protocol !== "squid-project" || hello.version !== 1 ||
             hello.maxFrameBytes !== maxFrameBytes ||
             typeof hello.compilerIdentity !== "string" ||
             !/^[0-9a-f]{64}$/.test(hello.compilerIdentity)
-          ) throw new ZigProjectProtocolError("Zig project hello mismatch");
+          ) throw new ProjectProtocolError("Project hello mismatch");
           const capabilities = hello.capabilities;
           if (
             !Array.isArray(capabilities) ||
@@ -982,13 +982,13 @@ class ProjectProcess implements ZigProjectCompiler {
               (capability) => capabilities.includes(capability),
             )
           ) {
-            throw new ZigProjectProtocolError(
-              "Unsupported Zig project capabilities",
+            throw new ProjectProtocolError(
+              "Unsupported project capabilities",
             );
           }
           if (
             expectedIdentity && hello.compilerIdentity !== expectedIdentity
-          ) throw new ZigProjectProtocolError("Compiler identity mismatch");
+          ) throw new ProjectProtocolError("Compiler identity mismatch");
           this.#identity = hello.compilerIdentity;
           this.#sourceOverlays = capabilities.includes("source-overlays");
           this.#editorCompletion = capabilities.includes(
@@ -999,7 +999,7 @@ class ProjectProcess implements ZigProjectCompiler {
           if (
             this.#nativeAssets && !capabilities.includes("native-assets-v1")
           ) {
-            throw new ZigProjectProtocolError(
+            throw new ProjectProtocolError(
               "Compiler does not support native assets",
             );
           }
@@ -1014,7 +1014,7 @@ class ProjectProcess implements ZigProjectCompiler {
             typeof response.metadata.epoch !== "string" ||
             !response.metadata.epoch.length || response.metadata.revision !== 0
           ) {
-            throw new ZigProjectProtocolError(
+            throw new ProjectProtocolError(
               "Invalid project open acknowledgement",
             );
           }
@@ -1022,7 +1022,7 @@ class ProjectProcess implements ZigProjectCompiler {
         })(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
-            () => reject(new Error("Zig project startup timed out")),
+            () => reject(new Error("Project startup timed out")),
             timeout,
           );
         }),
@@ -1078,8 +1078,8 @@ class ProjectProcess implements ZigProjectCompiler {
     })();
   }
   build(
-    options: ZigProjectBuildOptions = {},
-  ): Promise<ZigProjectBuildResult> {
+    options: ProjectBuildOptions = {},
+  ): Promise<ProjectBuildResult> {
     type Range = {
       path: string;
       start: number;
@@ -1196,11 +1196,11 @@ class ProjectProcess implements ZigProjectCompiler {
         metadata.epoch !== this.#epoch ||
         typeof metadata.success !== "boolean"
       ) {
-        throw new ZigProjectProtocolError(
+        throw new ProjectProtocolError(
           "Response epoch or success mismatch",
         );
       }
-      let value: ZigProjectBuildResult;
+      let value: ProjectBuildResult;
       if (metadata.success) {
         let nativeReply:
           | Awaited<ReturnType<typeof readNativeAssetReply>>
@@ -1212,12 +1212,12 @@ class ProjectProcess implements ZigProjectCompiler {
               metadata,
               frame.payload,
               (message) => {
-                throw new ZigProjectProtocolError(message);
+                throw new ProjectProtocolError(message);
               },
             );
           } catch (error) {
             if (error instanceof Error) {
-              throw new ZigProjectProtocolError(error.message);
+              throw new ProjectProtocolError(error.message);
             }
             throw error;
           }
@@ -1227,7 +1227,7 @@ class ProjectProcess implements ZigProjectCompiler {
             name,
           ) => metadata[name] !== undefined)
         ) {
-          throw new ZigProjectProtocolError(
+          throw new ProjectProtocolError(
             "Unexpected native asset response",
           );
         }
@@ -1236,7 +1236,7 @@ class ProjectProcess implements ZigProjectCompiler {
           revision !== this.#revision + 1 || !wasm.length ||
           !WebAssembly.validate(wasm)
         ) {
-          throw new ZigProjectProtocolError(
+          throw new ProjectProtocolError(
             "Invalid successful revision or Wasm payload",
           );
         }
@@ -1253,7 +1253,7 @@ class ProjectProcess implements ZigProjectCompiler {
           !Array.isArray(metadata.diagnostics) ||
           !metadata.diagnostics.length
         ) {
-          throw new ZigProjectProtocolError(
+          throw new ProjectProtocolError(
             "Invalid rejected build response",
           );
         }
@@ -1277,7 +1277,7 @@ class ProjectProcess implements ZigProjectCompiler {
     if (signal?.aborted) return Promise.reject(abortError());
     if (!this.#accepting) {
       return Promise.reject(
-        this.#terminal ?? new Error("Zig project compiler is closing"),
+        this.#terminal ?? new Error("Project compiler is closing"),
       );
     }
     let job!: Job;
@@ -1328,8 +1328,8 @@ class ProjectProcess implements ZigProjectCompiler {
     });
   }
   complete(
-    options: ZigProjectCompletionOptions,
-  ): Promise<ZigProjectCompletionResult> {
+    options: ProjectCompletionOptions,
+  ): Promise<ProjectCompletionResult> {
     let filename: string;
     const ranges: {
       path: string;
@@ -1427,7 +1427,7 @@ class ProjectProcess implements ZigProjectCompiler {
         captured.get(filename),
         diagnostic,
         (message) => {
-          throw new ZigProjectProtocolError(message);
+          throw new ProjectProtocolError(message);
         },
       );
     });
@@ -1451,12 +1451,12 @@ class ProjectProcess implements ZigProjectCompiler {
         if (
           response.payload.length || response.metadata.epoch !== this.#epoch ||
           response.metadata.revision !== this.#revision
-        ) throw new ZigProjectProtocolError("Invalid close acknowledgement");
+        ) throw new ProjectProtocolError("Invalid close acknowledgement");
         await this.#writer.close();
-        this.#terminal = new Error("Zig project compiler is closed");
+        this.#terminal = new Error("Project compiler is closed");
         await this.#shutdown(false);
         if (!this.#exit?.success) {
-          throw new Error("Zig project compiler failed during close");
+          throw new Error("Project compiler failed during close");
         }
       } catch (error) {
         this.#break(
@@ -1469,14 +1469,14 @@ class ProjectProcess implements ZigProjectCompiler {
     });
   }
   dispose(): Promise<void> {
-    this.#break(new Error("Zig project compiler is disposed"), true);
+    this.#break(new Error("Project compiler is disposed"), true);
     return this.#shutdown(true);
   }
 }
 
-export async function createZigProjectCompiler(
-  options: ZigProjectCompilerOptions,
-): Promise<ZigProjectCompiler> {
+export async function createProjectCompiler(
+  options: ProjectCompilerOptions,
+): Promise<ProjectCompiler> {
   const object = record(options, "compiler options");
   keys(object, [
     "executable",

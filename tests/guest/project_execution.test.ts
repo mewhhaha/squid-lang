@@ -15,7 +15,7 @@ async function project(
 ): Promise<void> {
   const dir = await Deno.makeTempDir({
     dir: buildDir,
-    prefix: "zig-native-project-e2e-",
+    prefix: "squid-project-e2e-",
   });
   try {
     for (const [name, text] of Object.entries(files)) {

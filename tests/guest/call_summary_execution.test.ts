@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import {
   chainGeneric,
   chainMono,
@@ -117,7 +117,7 @@ io const floating = func (value: F32) => return do:
   break result
 `,
     );
-    const retained = await createZigProjectCompiler(options);
+    const retained = await createProjectCompiler(options);
     try {
       for (
         const [double, invalid] of [
@@ -129,7 +129,7 @@ io const floating = func (value: F32) => return do:
       ) {
         const sources = { [library]: source(double, invalid) };
         const current = await retained.build({ sources });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const reference = await fresh.build({ sources });
           assert.equal(current.success, !invalid, JSON.stringify(current));
@@ -302,7 +302,7 @@ Deno.test("summary jobs survive dependencies edits and failed revision recovery"
       stderr: "piped",
     }).output();
     assert(packed.success, new TextDecoder().decode(packed.stdout));
-    const producer = await createZigProjectCompiler(options);
+    const producer = await createProjectCompiler(options);
     let expected: Uint8Array<ArrayBuffer>;
     try {
       const first = await producer.build();
@@ -311,7 +311,7 @@ Deno.test("summary jobs survive dependencies edits and failed revision recovery"
     } finally {
       await producer.dispose();
     }
-    const retained = await createZigProjectCompiler({
+    const retained = await createProjectCompiler({
       ...options,
       dependencies: bundle,
     });
@@ -322,7 +322,7 @@ Deno.test("summary jobs survive dependencies edits and failed revision recovery"
       for (const value of ["2", "true", "1"]) {
         const sources = { [library]: source(value) };
         const current = await retained.build({ sources });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const reference = await fresh.build({ sources });
           assert.equal(current.success, reference.success);
@@ -402,7 +402,7 @@ io const floating_factory = func (value: F32) => return library.floating_factory
       stderr: "piped",
     }).output();
     assert(packed.success, new TextDecoder().decode(packed.stdout));
-    const producer = await createZigProjectCompiler(options);
+    const producer = await createProjectCompiler(options);
     let initial: Uint8Array<ArrayBuffer>;
     try {
       const first = await producer.build();
@@ -411,7 +411,7 @@ io const floating_factory = func (value: F32) => return library.floating_factory
     } finally {
       await producer.dispose();
     }
-    const retained = await createZigProjectCompiler({
+    const retained = await createProjectCompiler({
       ...options,
       dependencies: bundle,
     });
@@ -427,7 +427,7 @@ io const floating_factory = func (value: F32) => return library.floating_factory
           [entry]: program(invalid),
         };
         const current = await retained.build({ sources });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const reference = await fresh.build({ sources });
           assert.equal(current.success, !invalid, JSON.stringify(current));

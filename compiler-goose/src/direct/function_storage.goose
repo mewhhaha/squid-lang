@@ -1,5 +1,5 @@
 // Storage: flat memory forms, containers and array operations of the direct
-// backend's function emitter (compiler/src/direct/function.zig).
+// backend's function emitter (array and storage emission).
 namespace squid_direct_function;
 import .function;
 import .proven;
@@ -3035,7 +3035,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, clo
     op(g, OP_i32_ge_u);
     br(g, f, OP_br_if, exit);
 
-    let saved_bindings = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+    let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let saved_labels_base = f.labels_base;
     let s .= g.s;
     let labels_mark = s.labels.len;
@@ -3386,7 +3386,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let cinfo = g.units[f.unit - 1].closure(closure_node);
                 let param_binding = cinfo.parameter.binding;
                 let body_node = cinfo.body;
-                let saved_bindings = squid_support_zigmap::clone(g.s.map_pool, f.bindings);
+                let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
                 let saved_labels_base = f.labels_base;
                 let saved_fn_return_block = f.fn_return_block;
                 let saved_direct_returns = f.direct_returns;

@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const root = resolve("../gdev");
 const project = await gdevProject(
@@ -56,7 +56,7 @@ function tiles(memory: WebAssembly.Memory): TileOwner[] {
   return owners;
 }
 
-const client = await createZigProjectCompiler(project);
+const client = await createProjectCompiler(project);
 try {
   const result = await client.build({ sources: { [project.entry]: source } });
   if (!result.success) throw Error(JSON.stringify(result.diagnostics));

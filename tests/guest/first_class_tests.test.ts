@@ -2,7 +2,7 @@ import { deepStrictEqual as equal, ok } from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { formatSource } from "../../host/format.ts";
 import {
-  createZigProjectCompiler,
+  createProjectCompiler,
   decodeTestReport,
   instantiateGuest,
   readGuestAbi,
@@ -52,19 +52,19 @@ Deno.test("first-class test blocks are stripped in normal builds and emitted wit
     const formatted = await formatSource(fullSource);
     equal(await formatSource(formatted), formatted);
 
-    const normalProd = await createZigProjectCompiler({
+    const normalProd = await createProjectCompiler({
       executable,
       entry: prodOnly,
       prelude,
       stdRoot,
     });
-    const normalWithTests = await createZigProjectCompiler({
+    const normalWithTests = await createProjectCompiler({
       executable,
       entry: withTests,
       prelude,
       stdRoot,
     });
-    const testSession = await createZigProjectCompiler({
+    const testSession = await createProjectCompiler({
       executable,
       entry: withTests,
       prelude,
@@ -194,7 +194,7 @@ Deno.test("imported modules keep first-class tests private and contextual test/e
         "",
       ].join("\n"),
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry: main,
       prelude,

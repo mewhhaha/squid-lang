@@ -16,7 +16,7 @@ for (const packaged of [false, true]) {
   // which is stale here (4 November) and cannot parse the current prelude on
   // either backend. Regenerate it with `deno task package:pack`.
   const test = packaged ? Deno.test.ignore : Deno.test;
-  test(`${packaged ? "packaged" : "local"} Zig API builds, edits, rejects and recovers`, async () => {
+  test(`${packaged ? "packaged" : "local"} project API builds, edits, rejects and recovers`, async () => {
     const directory = await Deno.makeTempDir();
     const entry = `${directory}/main.sq`;
     const compiler = await createCompiler({

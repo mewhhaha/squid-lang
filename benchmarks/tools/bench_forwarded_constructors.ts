@@ -1,7 +1,7 @@
 // Measure the cost of forwarding a public record catalog through 16 readers.
 import { strict as assert } from "node:assert";
 import { join, resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const [before, after, pairs = "12"] = Deno.args;
@@ -52,7 +52,7 @@ try {
     let reference: string | undefined;
     for (let round = 1; round <= Number(pairs); round++) {
       for (const { mode, executable } of order) {
-        const client = await createZigProjectCompiler({
+        const client = await createProjectCompiler({
           entry,
           executable,
           frontendWorkers: 8,

@@ -1,6 +1,6 @@
 // Encode and bound the complete response before the revision commits.
-namespace squid_reuse_zig_project_server;
-import .zig_project_server;
+namespace squid_reuse_project_server;
+import .project_server;
 import direct.writer;
 import direct.proven;
 import driver.index_proofs;
@@ -260,17 +260,17 @@ fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_
     let stats=BuildStats{sourceLoad:load,relocatedOperands:operands,reusedStagedWasm:reused_wasm,stagedDefinitions:reads[..],frontend:result.result.stats,sourceBytes:result.source_bytes,freshModules:result.fresh_modules,cachedModules:result.cached_modules,emittedFunctions:result.result.compiled.emitted_functions,sparksVectorized:result.result.compiled.sparks_vectorized,sparksScalarFallback:result.result.compiled.sparks_scalar_fallback,phaseProfile:phases};
     var ranges:AssetRange[>..]=[];var dependencies:AssetDependency[>..]=[];var payload_size=wasm.len;
     if assets {
-        if payload_size>squid_reuse_zig_project_frames::max_frame_bytes-8 {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}
-        for resource in assets.resources.items {if resource.bytes.len>squid_reuse_zig_project_frames::max_frame_bytes-8-payload_size {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}payload_size+=resource.bytes.len;}
+        if payload_size>squid_reuse_project_frames::max_frame_bytes-8 {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}
+        for resource in assets.resources.items {if resource.bytes.len>squid_reuse_project_frames::max_frame_bytes-8-payload_size {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}payload_size+=resource.bytes.len;}
         var start=wasm.len;for index in 0..assets.resources.items.len {let resource .= assets.resources.items[index];ranges.push(AssetRange{id:resource.id,path:resource.path,mediaType:resource.mediaType,sha256:assets.resources.items[index].sha256[..],start:start as u32,length:resource.bytes.len as u32});start+=resource.bytes.len;}
         for index in 0..assets.dependencies.items.len {let dependency .= assets.dependencies.items[index];var digest=squid_support::none<const u8[:]>();if dependency.sha256.present {digest=squid_support::some<const u8[:]>(assets.dependencies.items[index].sha256.value[..]);}dependencies.push(AssetDependency{dependency.path,digest});}
     }
     var metadata:u8[>..]=[];let encoded=encodeMetadata(BuildReply{id:id,revision:opened.revisions+1,stats:stats,wasm_bytes:wasm.len,ranges:ranges[..],dependencies:dependencies[..],assets:assets,..},metadata);if encoded!=squid_error::Error.none {return false,operationFailure(writer,opened,id,squid_error::error_name(encoded),"Unable to encode build reply");}
-    let bounded=squid_reuse_zig_project_frames::checkLengths(metadata.len,payload_size);if bounded!=squid_error::Error.none {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}
+    let bounded=squid_reuse_project_frames::checkLengths(metadata.len,payload_size);if bounded!=squid_error::Error.none {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}
     var parts:const u8[:][>..<]=[];if assets {parts.push(wasm);for index in 0..assets.resources.items.len {parts.push(assets.resources.items[index].bytes);}}
     // Metadata and all segment lengths are encoded and bounded before the
     // revision commits. The asset commit keeps the borrowed asset bytes
     // through the final write.
     opened.revisions+=1;if assets {opened.assets.value.commit(assets);}
-    if parts.len!=0 {return true,squid_reuse_zig_project_frames::writeParts(writer,metadata[..],parts[..]);}return true,squid_reuse_zig_project_frames::write(writer,metadata[..],wasm);
+    if parts.len!=0 {return true,squid_reuse_project_frames::writeParts(writer,metadata[..],parts[..]);}return true,squid_reuse_project_frames::write(writer,metadata[..],wasm);
 }

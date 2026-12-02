@@ -2,9 +2,9 @@ import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  createZigProjectCompiler,
-  type ZigProjectCompiler,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectCompiler,
+} from "../../host/project_client.ts";
 import { gdevProject } from "./gdev_project.ts";
 
 const { values } = parseArgs({
@@ -53,7 +53,7 @@ async function digest(bytes: Uint8Array<ArrayBuffer>) {
 }
 const references = new Map<string, string>();
 async function build(
-  compiler: ZigProjectCompiler,
+  compiler: ProjectCompiler,
   step: Step,
   openMs: number,
   fresh: boolean,
@@ -112,7 +112,7 @@ async function build(
 }
 async function session(steps: Step[], fresh: boolean) {
   const start = performance.now();
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     let openMs = performance.now() - start;
     let revision = 0;

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const source = await Deno.readTextFile(
@@ -8,7 +8,7 @@ const source = await Deno.readTextFile(
 Deno.test(`fixed scalar spans preserve invocation lengths lazy reads lifetimes and nested carries`, async () => {
   const directory = await Deno.makeTempDir({ prefix: "squid-fixed-spans-" });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: null,

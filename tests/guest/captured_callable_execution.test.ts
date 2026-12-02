@@ -1,5 +1,5 @@
 import { compileAndRun, compileExpectedFailure, equal } from "./compile_helpers.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 Deno.test("retained callable bound-method sync", async () => {
@@ -230,7 +230,7 @@ io const floating = func (values: Array F32) => return do:
   break selected 1.0
 `);
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable: Deno.args[0] ?? new URL("../../compiler-goose/build/squidc-goose", import.meta.url),
         entry,
         prelude: null,

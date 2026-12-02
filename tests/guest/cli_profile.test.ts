@@ -1,7 +1,7 @@
 // `--profile` opts in to whole-build phase clocks. Unprofiled stats carry no
 // zero-filled placeholders.
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -136,8 +136,8 @@ Deno.test("project API reports clocks only when profiled", async () => {
   const entry = `${directory}/main.sq`;
   await Deno.writeTextFile(entry, source);
   const options = { executable, entry, prelude };
-  const plain = await createZigProjectCompiler(options);
-  const profiled = await createZigProjectCompiler({
+  const plain = await createProjectCompiler(options);
+  const profiled = await createProjectCompiler({
     ...options,
     profileBackend: true,
   });
@@ -170,7 +170,7 @@ Deno.test("independent field requirements take linear candidate scans", async ()
   );
   try {
     await Deno.writeTextFile(entry, lines.join("\n"));
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
@@ -221,7 +221,7 @@ Deno.test("ownership analysis handles shared tuple and record subtrees", async (
   );
   try {
     await Deno.writeTextFile(entry, lines.join("\n"));
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,

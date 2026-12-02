@@ -20,7 +20,7 @@ import { parseArgs } from "node:util";
 import { verifySnapshotFiles } from "./snapshot.ts";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import {
   editedSources,
   gdevWorkloads,
@@ -159,11 +159,11 @@ async function sampleRun(
     )
   );
   let compiler:
-    | Awaited<ReturnType<typeof createZigProjectCompiler>>
+    | Awaited<ReturnType<typeof createProjectCompiler>>
     | undefined;
   let detached = false;
   try {
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       ...sessionOptions(wrapper, workload),
       profileBackend: true,
     });

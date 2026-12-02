@@ -13,8 +13,8 @@ import reuse.dependency_format;
 import reuse.dependency_payload;
 import reuse.frozen_dependency;
 import reuse.principal_interface;
-import support.blake3;
 import support.error;
+import support.goosehash;
 import support.native;
 import support.option;
 struct Owner {lease:u32=0,generation:u64=0}

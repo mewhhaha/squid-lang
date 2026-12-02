@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
 import { captureIntents } from "./capture.ts";
 
@@ -149,7 +149,7 @@ const input = [trace, control].map((rows, i) =>
   }]`
 ).join("\n");
 const base = await Deno.readTextFile(resolve("benchmarks/intent/builders.sq"));
-const compiler = await createZigProjectCompiler(project);
+const compiler = await createProjectCompiler(project);
 const built = await (async () => {
   try {
     return await compiler.build({

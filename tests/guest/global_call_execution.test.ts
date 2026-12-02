@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const fixture = (name: string) =>
   Deno.readTextFile(new URL(`../../compiler-goose/tests/fixtures/${name}`, import.meta.url));
 
 function createCompiler(entry: string) {
-  return createZigProjectCompiler({
+  return createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: null,

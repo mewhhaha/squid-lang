@@ -1,7 +1,7 @@
 // Actual Ink aggregate-return readers and wide-row updates, bounded to five seconds.
 // deno run -A benchmarks/tools/aggregate_readers.ts --compiler PATH
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 const repo = resolve(new URL("../../", import.meta.url).pathname);
 const out = resolve(repo, "build/bench/aggregate-producer");
@@ -87,7 +87,7 @@ for (const kind of ["matrix", "settings"]) {
     const start = performance.now();
     let report: Record<string, unknown>;
     try {
-      compiler = await createZigProjectCompiler({
+      compiler = await createProjectCompiler({
         executable,
         entry,
         stdRoot: `${repo}/std`,

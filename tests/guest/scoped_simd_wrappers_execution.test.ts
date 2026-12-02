@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -31,7 +31,7 @@ Deno.test(`scoped standard SIMD wrappers retain exact lane bits`, async () => {
   const directory = await Deno.makeTempDir({ prefix: "squid-scoped-simd-" });
   const entry = `${directory}/main.sq`;
   await Deno.writeTextFile(entry, source);
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,
@@ -116,7 +116,7 @@ Deno.test.ignore("scoped standard SIMD wrappers require literal in-range selecto
   const directory = await Deno.makeTempDir({ prefix: "squid-scoped-simd-" });
   const entry = `${directory}/main.sq`;
   await Deno.writeTextFile(entry, source);
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,

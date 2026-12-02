@@ -1,7 +1,5 @@
-// Word-key hashes use the same little-endian structural stream as other private keys.
-import support.wyhash;
+// Word-key hashes use GooseHash64's direct word-slice fast path.
+import support.goosehash;
 fn hash(values:const u64[:])->u64 {
-    var state=squid_support_wyhash::init(0);
-    for value in values {state.value(value);}
-    return state.final();
+    return squid_support_goosehash::hashWords(values);
 }

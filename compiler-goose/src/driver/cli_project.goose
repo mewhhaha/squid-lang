@@ -1,4 +1,4 @@
-// Project commands; mirrors processProject in compiler/src/main.zig.
+// Project commands; processProject command handlers.
 namespace squid_cli;
 import .cli;
 import .cli_diagnostics;

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const source = `
 import * as array from "std/array"
@@ -70,7 +70,7 @@ Deno.test("allocation cost matrix programs keep equivalent results in both tiers
   };
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: new URL("../../std/prelude.sq", import.meta.url),

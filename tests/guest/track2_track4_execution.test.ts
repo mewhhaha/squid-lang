@@ -5,7 +5,7 @@ import {
   throws,
 } from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -57,7 +57,7 @@ async function withModule(
   const dir = await Deno.makeTempDir({ prefix });
   const entry = `${dir}/main.sq`;
   await Deno.writeTextFile(entry, source);
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude,

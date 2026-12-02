@@ -1,7 +1,7 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
 import { instantiateGuest } from "../../host/guest.ts";
 import { compile } from "./test_compile.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 Deno.test("trait output types execute nested records arrays and exact callback rows", async () => {
   const artifact = await compile(`
@@ -57,7 +57,7 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
     entry,
     prelude: null,
   };
-  const compiler = await createZigProjectCompiler(options);
+  const compiler = await createProjectCompiler(options);
   try {
     const first = await compiler.build();
     ok(first.success, JSON.stringify(first));

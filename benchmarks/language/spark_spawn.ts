@@ -5,7 +5,7 @@ import { cpus } from "node:os";
 import { compileKernelModule, instantiateGuest } from "../../host/guest.ts";
 import { KernelPool } from "../../host/kernels.ts";
 import { Processes, type ProcessHandle } from "../../host/processes.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
 import { selectFour, unpackRoutes } from "./route_result.js";
 
@@ -21,7 +21,7 @@ async function build(stem: string) {
   const src = await Deno.readFile(
     new URL("./" + stem + ".sq", import.meta.url),
   );
-  const client = await createZigProjectCompiler({
+  const client = await createProjectCompiler({
     ...project,
     frontendWorkers: 8,
   });

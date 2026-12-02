@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "../../scripts/integration/gdev_project.ts";
 import { instrumentMemoryTraffic } from "../tools/guest_copy_observer.ts";
 
 const root = resolve(Deno.args[0] ?? "../gdev");
-const compiler = await createZigProjectCompiler({
+const compiler = await createProjectCompiler({
   ...await gdevProject(
     root,
     resolve("std"),

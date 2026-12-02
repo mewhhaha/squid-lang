@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 Deno.test("imported generic access projections retain field names without concrete record types", async () => {
@@ -31,7 +31,7 @@ io const answer = func (value: U32) => return do:
   return 0
 `,
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: resolve(Deno.args[0] ?? "compiler-goose/build/squidc-goose"),
       entry,
       prelude: null,
@@ -63,7 +63,7 @@ io const answer = func () => return values[0]
 `;
   try {
     await Deno.writeTextFile(entry, source(41));
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: resolve(Deno.args[0] ?? "compiler-goose/build/squidc-goose"),
       entry,
       prelude: null,

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const kernel =
@@ -87,7 +87,7 @@ Deno.test(`cyclic lanes retain exact words aliases tails and trap prefixes`, asy
   const directory = await Deno.makeTempDir({ prefix: "squid-lane-loops-" });
   const entry = `${directory}/main.sq`;
   const stdRoot = new URL("../../std", import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,
@@ -205,7 +205,7 @@ Deno.test.ignore("cyclic lanes call the prelude's U32.add", async () => {
         "const U32.add = func (left: U32) -> (right: U32): U32 => return @u32.bit_xor left right",
       ),
     );
-    const customCompiler = await createZigProjectCompiler({
+    const customCompiler = await createProjectCompiler({
       executable: Deno.args[0],
       entry,
       stdRoot,

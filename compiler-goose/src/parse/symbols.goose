@@ -1,8 +1,8 @@
-// Source contract: compiler/src/parse/symbols.zig. IDs survive table growth.
+// Source contract: interned symbol pool. IDs survive table growth.
 namespace squid_parse_symbols;
 import support.error;
 import support.native;
-import support.wyhash;
+import support.goosehash;
 import support.pooled_buffer;
 type Error=squid_error::Error;
 type Symbol = u32;
@@ -60,7 +60,7 @@ fn restrictView(pool:Pool&,end:i64) {
  states[pool.lease-1].outside_view=false;
 }
 fn outsideView(pool:const Pool&)->bool {return states[pool.lease-1].outside_view;}
-fn wyhash(text: const u8[:]) -> u64 { return squid_support_wyhash::hash(0,text); }
+fn hashBytes(text: const u8[:]) -> u64 { return squid_support_goosehash::hash64(0,text); }
 fn find(pool: const Pool&, text: const u8[:], hash: u64) -> Symbol,bool {
  let items = pool.buckets.items;
  if items.len==0 { return absent,false; }
@@ -75,7 +75,7 @@ fn find(pool: const Pool&, text: const u8[:], hash: u64) -> Symbol,bool {
  }
  return absent,false;
 }
-fn lookup(pool: const Pool&, text: const u8[:]) -> Symbol,bool { return find(pool,text,wyhash(text)); }
+fn lookup(pool: const Pool&, text: const u8[:]) -> Symbol,bool { return find(pool,text,hashBytes(text)); }
 let zero_buckets: Symbol[64] = [0; 64];
 fn zeroBuckets(slice: Symbol[:]) {
  var off: i64 = 0;
@@ -169,7 +169,7 @@ fn appendUniqueSlice(dest: Pool&, src: const Pool&, start: i64, end: i64) -> Err
  }
  return dest.entries.failure;
 }
-fn intern(pool: Pool&, text: const u8[:]) -> Symbol,squid_error::Error { return intern_hashed(pool,text,wyhash(text)); }
+fn intern(pool: Pool&, text: const u8[:]) -> Symbol,squid_error::Error { return intern_hashed(pool,text,hashBytes(text)); }
 reusable[] var intern_bytes: u8[>..]=[];
 fn intern_hashed(pool: Pool&,text: const u8[:],hash: u64) -> Symbol,Error {
  assert(valid(pool)); let existing,found=find(pool,text,hash); if found { return existing,squid_error::Error.none; }

@@ -8,7 +8,7 @@ import support.option;
 type Error=squid_error::Error;
 struct Counts {live_bytes:u64=0,peak_bytes:u64=0,allocated_bytes:u64=0,allocations:u64=0,complete:bool=false}
 // A command's counts are those of its pooled owners: the buffers the compiler
-// takes and releases by hand, as every allocation of the Zig compiler was.
+// takes and releases by hand, manually through pooled owners.
 // An array that belongs to a scope is released with it and is not counted.
 struct Meter {allocated:u64=0,freed:u64=0,allocations:u64=0,observed:bool=false}
 fn start()->Meter {let coverage=squid_native::runtime_observation(0);if (coverage&1)==0 {return Meter{..};}squid_native::runtime_memory_mark();return Meter{allocated:squid_native::runtime_observation(8),freed:squid_native::runtime_observation(9),allocations:squid_native::runtime_observation(4),observed:true};}

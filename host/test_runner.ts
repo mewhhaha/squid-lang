@@ -14,9 +14,9 @@ import {
 } from "./packaged_native.ts";
 import { decodeText } from "./text.ts";
 import {
-  createZigProjectCompiler,
-  type ZigProjectCompilerOptions,
-} from "./zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectCompilerOptions,
+} from "./project_client.ts";
 import {
   serveTestWorker,
   TEST_WORKER_ARG,
@@ -175,7 +175,7 @@ export function readTestMetadata(
 
 export interface TestRunOptions extends
   Pick<
-    ZigProjectCompilerOptions,
+    ProjectCompilerOptions,
     | "prelude"
     | "stdRoot"
     | "imports"
@@ -604,7 +604,7 @@ function pathArgument(path: string | URL): string {
 }
 
 function projectArguments(
-  options: Pick<ZigProjectCompilerOptions, "prelude" | "stdRoot" | "imports">,
+  options: Pick<ProjectCompilerOptions, "prelude" | "stdRoot" | "imports">,
   inputMode: TestRunOptions["inputMode"],
 ): string[] {
   const args = [
@@ -664,7 +664,7 @@ type CompiledTestModule =
   | { message: string; diagnostics: RawDiagnosticRecord[] };
 
 async function compileModule(
-  compiler: ZigProjectCompilerOptions,
+  compiler: ProjectCompilerOptions,
   inputMode: TestRunOptions["inputMode"],
   tier: "development" | "optimized" | undefined,
 ): Promise<CompiledTestModule> {
@@ -677,7 +677,7 @@ async function compileModule(
   ) {
     // Sessions bind the entry path at open. An overlay would change the base
     // directory of relative imports if used to compile a different test file.
-    const session = await createZigProjectCompiler(compiler);
+    const session = await createProjectCompiler(compiler);
     try {
       const result = await session.build();
       if (result.success) return { bytes: result.bytes };
@@ -882,7 +882,7 @@ export async function runSquidTests(
             stdRoot = Object.hasOwn(imports, "std/") ? null : standardRoot;
           }
         }
-        const compiler: ZigProjectCompilerOptions = {
+        const compiler: ProjectCompilerOptions = {
           executable,
           entry: module.path,
           prelude,

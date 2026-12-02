@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const prelude = `func (==) left -> right => return @type.call "eq" left right
@@ -37,7 +37,7 @@ Deno.test(`imported planner closures retain their own field obligations`, async 
   const entry = `${directory}/main.sq`;
   const helperFile = `${directory}/helper.sq`;
   const stdRoot = new URL("../../std", import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,

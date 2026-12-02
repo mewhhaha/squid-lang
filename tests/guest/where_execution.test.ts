@@ -162,7 +162,7 @@ Deno.test("qualified computed values retain one evidence instance", async () => 
 Deno.test.ignore("qualified imports preserve representation predicates and callback row sharing", async () => {
   const directory = await Deno.makeTempDir({
     dir: new URL("../../build", import.meta.url).pathname,
-    prefix: "zig-native-where-import-",
+    prefix: "squid-where-import-",
   });
   try {
     const library = `${directory}/library.sq`;

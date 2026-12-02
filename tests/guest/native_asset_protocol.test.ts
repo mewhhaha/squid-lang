@@ -118,7 +118,7 @@ async function host() {
     hello.metadata.protocol,
     hello.metadata.version,
     hello.metadata.maxFrameBytes,
-  ], ["hello", "squid-zig-project", 1, 67108864]);
+  ], ["hello", "squid-project", 1, 67108864]);
   ok(hello.metadata.capabilities.includes("native-assets-v1"));
   equal(hello.payload.length, 0);
   return {

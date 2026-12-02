@@ -37,7 +37,7 @@ io const folded = ordered ()
 `;
 const compiler=Deno.args[0]??new URL("../../compiler-goose/build/squidc-goose",import.meta.url).pathname;
 for(const asynchronous of [false,true])Deno.test(`imported callable record constructors retain source arrows, captures and State argument order (${asynchronous?"JSPI":"sync"})`,async()=>{
- const dir=await Deno.makeTempDir({dir:new URL("../../build",import.meta.url).pathname,prefix:"zig-native-constructor-import-"});
+ const dir=await Deno.makeTempDir({dir:new URL("../../build",import.meta.url).pathname,prefix:"squid-constructor-import-"});
  try{
   await Deno.writeTextFile(dir+"/model.sq",producerSource);await Deno.writeTextFile(dir+"/main.sq",consumerSource);
   const result=await new Deno.Command(compiler,{args:["build-project",dir+"/main.sq",dir+"/program.wasm","--prelude","none"],stdout:"piped",stderr:"piped"}).output();

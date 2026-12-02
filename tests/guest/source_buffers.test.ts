@@ -1,11 +1,11 @@
 import { deepStrictEqual as equal, ok, rejects } from "node:assert/strict";
 import {
-  createZigProjectCompiler,
-  type ZigProjectBuildResult,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectBuildResult,
+} from "../../host/project_client.ts";
 
 const executable = Deno.args[0];
-async function answer(result: ZigProjectBuildResult, expected: number) {
+async function answer(result: ProjectBuildResult, expected: number) {
   ok(result.success, JSON.stringify(result));
   const { instance } = await WebAssembly.instantiate(result.bytes);
   const exported = instance.exports.answer;
@@ -32,7 +32,7 @@ const value = (n: number) => `const value: U32 = ${n}\n`;
 Deno.test("source buffers compile virtual entry dependencies prelude and aliases without writes", async () => {
   const item = await fixture();
   const root = item.root + "/never-created";
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry: root + "/main.sq",
     prelude: root + "/prelude.sq",
@@ -62,7 +62,7 @@ Deno.test("source buffers are copied when queued and an omitted set returns to d
   const item = await fixture();
   await Deno.writeTextFile(item.entry, main);
   await Deno.writeTextFile(item.dependency, value(41));
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry: item.entry,
   });
@@ -88,7 +88,7 @@ Deno.test("source buffers are copied when queued and an omitted set returns to d
 
 Deno.test("source buffers preserve the last good revision through errors deletion and recovery", async () => {
   const item = await fixture();
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry: item.entry,
   });
@@ -124,7 +124,7 @@ Deno.test("source buffers preserve the last good revision through errors deletio
 
 Deno.test("source buffers use binary frames beyond the metadata limit", async () => {
   const item = await fixture();
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry: item.entry,
   });
@@ -143,7 +143,7 @@ Deno.test("source buffers use binary frames beyond the metadata limit", async ()
 Deno.test("source buffer validation leaves the process usable and detects canonical alias conflicts", async () => {
   const item = await fixture();
   await Deno.symlink(item.root, item.root + "/alias", { type: "dir" });
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry: item.entry,
   });

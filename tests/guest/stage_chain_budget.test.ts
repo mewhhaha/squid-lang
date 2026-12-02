@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import {
-  createZigProjectCompiler,
-  type ZigProjectDiagnostic,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectDiagnostic,
+} from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -24,7 +24,7 @@ function chain(length: number): string {
     stages.join("\n") + `\nio const e = func () => return s${length - 1} ()\n`;
 }
 
-function budget(issue: ZigProjectDiagnostic, entry: string, source: string) {
+function budget(issue: ProjectDiagnostic, entry: string, source: string) {
   assert.equal(issue.code, "inference_budget");
   assert.equal(issue.filename, entry);
   assert(issue.start >= 0 && issue.end > issue.start);
@@ -83,7 +83,7 @@ Deno.test.ignore("fresh and retained stage-chain rejection agrees and the server
     entry,
     prelude: null,
   };
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   let original: Uint8Array<ArrayBuffer> | undefined;
   let passed = false;
   try {
@@ -95,7 +95,7 @@ Deno.test.ignore("fresh and retained stage-chain rejection agrees and the server
         assert.equal(length, 32, JSON.stringify(result));
         assert.equal(result.diagnostics.length, 1);
         budget(result.diagnostics[0], entry, source);
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const reference = await fresh.build({ sources });
           assert(!reference.success);
@@ -103,7 +103,7 @@ Deno.test.ignore("fresh and retained stage-chain rejection agrees and the server
         } finally {
           await fresh.dispose();
         }
-        const production = await createZigProjectCompiler({
+        const production = await createProjectCompiler({
           ...options,
           executable,
           inferenceBudget: 1_000_000,

@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { gdevProject } from "./gdev_project.ts";
 
 const { values } = parseArgs({
@@ -67,7 +67,7 @@ for (let round = 1; round <= rounds; round++) {
   if (round % 2 === 0) order.reverse();
   for (const mode of order) {
     const open = performance.now();
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       ...projects.get(mode)!,
       frontendWorkers: workers,
       profileBackend: values.profile,

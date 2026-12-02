@@ -57,7 +57,7 @@ struct FieldOrder {values:squid_check_core::FieldName[:]}
 fn lessThan(self_:FieldOrder,left:i64,right:i64)->bool {return self_.values[left].symbol<self_.values[right].symbol;}
 fn swap(self_:FieldOrder,left:i64,right:i64) {let saved=self_.values[left];self_.values[left]=self_.values[right];self_.values[right]=saved;}
 fn module(storage:Owner&,owner:Module&,names:const u32[:],units:const u32[:]) {
- let fields=storage.mutable(owner.field_names);for &field in fields {field.symbol=names[field.symbol];}squid_check_source_sort::pdqContext(0,fields.len,FieldOrder {fields, ..});moduleWith(storage,owner,Dictionary {names,units, ..});
+ let fields=storage.mutable(owner.field_names);for &field in fields {field.symbol=names[field.symbol];}squid_check_source_sort::sortContext(0,fields.len,FieldOrder {fields, ..});moduleWith(storage,owner,Dictionary {names,units, ..});
 }
 fn moduleUnits(storage:Owner&,owner:Module&,units:const u32[:])->Error {var rejected=false;moduleWith(storage,owner,Retained {units,rejected, ..});if rejected {return squid_error::Error.invalid_artifact;}return squid_error::Error.none;}
 fn moduleWith<M>(storage:Owner&,owner:Module&,map:M) {

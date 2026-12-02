@@ -1,4 +1,4 @@
-// Source contract: compiler/src/parse/syntax_diagnostics.zig.
+// Source contract: syntax diagnostics.
 namespace squid_parse_syntax_diagnostics;
 import .ast;
 import .lexer;

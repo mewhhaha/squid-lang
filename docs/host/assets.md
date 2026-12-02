@@ -1,6 +1,6 @@
 # Typed external assets
 
-`createCompiler` and `createZigProjectCompiler` accept explicit parser functions
+`createCompiler` and `createProjectCompiler` accept explicit parser functions
 in an `assets` map. The map keys are virtual Squid module paths, relative to the
 entry file. Input paths are also relative to the entry, or absolute local paths.
 Normal source imports refer to those modules. No generated source file is

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const source = `const make = func captured => return do:
@@ -102,10 +102,10 @@ Deno.test(`typed closures preserve runtime captures schemas and descriptor reads
   });
   const entry = `${directory}/main.sq`;
   let compiler:
-    | Awaited<ReturnType<typeof createZigProjectCompiler>>
+    | Awaited<ReturnType<typeof createProjectCompiler>>
     | undefined;
   try {
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       executable: Deno.args[0],
       entry,
       prelude: null,

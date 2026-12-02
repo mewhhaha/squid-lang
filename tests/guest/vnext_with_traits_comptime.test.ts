@@ -1,5 +1,5 @@
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import {
   compileAndRun,
   compileExpectedFailure,
@@ -764,7 +764,7 @@ io main (): U32 =>
   return model.amount item
 `,
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: Deno.args[0],
       entry,
       prelude: null,

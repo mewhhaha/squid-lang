@@ -1,5 +1,5 @@
 // Calls, closures applied, partial applications and generalized locals of the
-// direct backend's function emitter (compiler/src/direct/function.zig).
+// direct backend's function emitter (call and worker emission).
 namespace squid_direct_function;
 import .function;
 
@@ -673,13 +673,13 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.serial = s.serial;
     f.unit = kc.unit;
     f.env = env;
-    f.bindings = squid_support_zigmap::Map {};
-    f.with_cells = squid_support_zigmap::Map {};
-    f.unique_boxed = squid_support_zigmap::Map {};
-    f.unique_boxed_safe_refs = squid_support_zigmap::Map {};
+    f.bindings = squid_support_intmap::Map {};
+    f.with_cells = squid_support_intmap::Map {};
+    f.unique_boxed = squid_support_intmap::Map {};
+    f.unique_boxed_safe_refs = squid_support_intmap::Map {};
     f.inlined_uncaptured = [0; 8];
     f.inlined_uncaptured_len = 0;
-    f.unique_owned = squid_support_zigmap::Map {};
+    f.unique_owned = squid_support_intmap::Map {};
     f.reuse_nodes = [0; 4];
     f.reuse_nodes_len = 0;
     f.reuse_block = 0;
@@ -695,10 +695,10 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.tail_call_node = 0;
     f.tco_inhibit = saved_tco_inhibit + 1;
     f.owned_uses_computed = false;
-    f.owned_uses = squid_support_zigmap::Map {};
-    f.owned_flows = squid_support_zigmap::Map {};
+    f.owned_uses = squid_support_intmap::Map {};
+    f.owned_flows = squid_support_intmap::Map {};
     f.nan_elide_computed = false;
-    f.nan_observed = squid_support_zigmap::Map {};
+    f.nan_observed = squid_support_intmap::Map {};
     f.finite_f32_len = 0;
     f.inlined_body_binding = 0;
     f.inlined_body_root = final_body;
@@ -734,11 +734,11 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     for pi in 0..peeled {
         bindPut(g, f, param_bs[pi], g.s.vals[eval_args.start + pi]);
         if (unique_arg_mask & ((1 as u32) << (pi as u32))) != 0 {
-            squid_support_zigmap::put(g.s.map_pool, f.unique_owned, param_bs[pi], 1);
+            squid_support_intmap::put(g.s.map_pool, f.unique_owned, param_bs[pi], 1);
         }
         if (unique_boxed_mask & ((1 as u32) << (pi as u32))) != 0 {
             let pflag: u32 = if (unique_boxed_pre_mask & ((1 as u32) << (pi as u32))) != 0 { UNIQUE_BOXED_PREEXISTING } else { 0 };
-            squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, param_bs[pi], 1 | pflag);
+            squid_support_intmap::put(g.s.map_pool, f.unique_boxed, param_bs[pi], 1 | pflag);
         }
     }
     let body_val, b_err = stmt(g, f, final_body);
@@ -959,23 +959,23 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.serial = s.serial;
     f.unit = target.unit;
     f.env = env;
-    f.bindings = squid_support_zigmap::Map {};
-    f.with_cells = squid_support_zigmap::Map {};
-    f.unique_boxed = squid_support_zigmap::Map {};
-    f.unique_boxed_safe_refs = squid_support_zigmap::Map {};
+    f.bindings = squid_support_intmap::Map {};
+    f.with_cells = squid_support_intmap::Map {};
+    f.unique_boxed = squid_support_intmap::Map {};
+    f.unique_boxed_safe_refs = squid_support_intmap::Map {};
     f.inlined_uncaptured = [0; 8];
     f.inlined_uncaptured_len = 0;
-    f.unique_owned = squid_support_zigmap::Map {};
+    f.unique_owned = squid_support_intmap::Map {};
     f.loop_depth = 0;
     f.fn_return_block = 0;
     f.self_tco_loop = 0xffffffff;
     f.tail_call_node = 0;
     f.tco_inhibit = saved_tco_inhibit + 1;
     f.owned_uses_computed = false;
-    f.owned_uses = squid_support_zigmap::Map {};
-    f.owned_flows = squid_support_zigmap::Map {};
+    f.owned_uses = squid_support_intmap::Map {};
+    f.owned_flows = squid_support_intmap::Map {};
     f.nan_elide_computed = false;
-    f.nan_observed = squid_support_zigmap::Map {};
+    f.nan_observed = squid_support_intmap::Map {};
     f.finite_f32_len = 0;
     f.inlined_body_binding = target.binding;
     f.inlined_body_root = body_root;
@@ -2066,7 +2066,7 @@ recursive fn restorePolyCapture(g: Generator&, f: Fn&, instance_id: u32, binding
         }
         bindPut(g, f, c, cap_val);
         if tagOf(g, cap_val.ty) == squid_direct_types::Tag.cell {
-            squid_support_zigmap::put(g.s.map_pool, f.with_cells, c, g.types.node(cap_val.ty).a);
+            squid_support_intmap::put(g.s.map_pool, f.with_cells, c, g.types.node(cap_val.ty).a);
         }
         return squid_direct_types::Error.none;
     }
@@ -2080,7 +2080,7 @@ recursive fn restorePolyCapture(g: Generator&, f: Fn&, instance_id: u32, binding
         } else {
             bindPut(g, f, c, item);
             if tagOf(g, item.ty) == squid_direct_types::Tag.cell {
-                squid_support_zigmap::put(g.s.map_pool, f.with_cells, c, g.types.node(item.ty).a);
+                squid_support_intmap::put(g.s.map_pool, f.with_cells, c, g.types.node(item.ty).a);
             }
         }
     }
@@ -3526,13 +3526,13 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.serial = s.serial;
     f.unit = target.unit;
     f.env = env;
-    f.bindings = squid_support_zigmap::Map {};
-    f.with_cells = squid_support_zigmap::Map {};
-    f.unique_boxed = squid_support_zigmap::Map {};
-    f.unique_boxed_safe_refs = squid_support_zigmap::Map {};
+    f.bindings = squid_support_intmap::Map {};
+    f.with_cells = squid_support_intmap::Map {};
+    f.unique_boxed = squid_support_intmap::Map {};
+    f.unique_boxed_safe_refs = squid_support_intmap::Map {};
     f.inlined_uncaptured = [0; 8];
     f.inlined_uncaptured_len = 0;
-    f.unique_owned = squid_support_zigmap::Map {};
+    f.unique_owned = squid_support_intmap::Map {};
     f.reuse_nodes = [0; 4];
     f.reuse_nodes_len = 0;
     f.reuse_block = 0;
@@ -3548,10 +3548,10 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.tail_call_node = 0;
     f.tco_inhibit = saved_tco_inhibit + 1;
     f.owned_uses_computed = false;
-    f.owned_uses = squid_support_zigmap::Map {};
-    f.owned_flows = squid_support_zigmap::Map {};
+    f.owned_uses = squid_support_intmap::Map {};
+    f.owned_flows = squid_support_intmap::Map {};
     f.nan_elide_computed = false;
-    f.nan_observed = squid_support_zigmap::Map {};
+    f.nan_observed = squid_support_intmap::Map {};
     f.finite_f32_len = 0;
     f.inlined_body_binding = target.binding;
     f.inlined_body_root = body_root;
@@ -3592,21 +3592,21 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         let aval = g.s.vals[direct.start + at];
         bindPut(g, f, param_bindings[at], aval);
         if (unique_arg_mask & ((1 as u32) << (at as u32))) != 0 {
-            squid_support_zigmap::put(g.s.map_pool, f.unique_owned, param_bindings[at], 1);
+            squid_support_intmap::put(g.s.map_pool, f.unique_owned, param_bindings[at], 1);
         }
         let from_unique_boxed = (unique_boxed_mask & ((1 as u32) << (at as u32))) != 0;
         if from_unique_boxed {
             let pflag: u32 = if (unique_boxed_pre_mask & ((1 as u32) << (at as u32))) != 0 { UNIQUE_BOXED_PREEXISTING } else { 0 };
-            squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, param_bindings[at], 1 | pflag);
+            squid_support_intmap::put(g.s.map_pool, f.unique_boxed, param_bindings[at], 1 | pflag);
         }
         if at < 32 && ((own_param_mask >> (at as u32)) & 1) != 0 {
-            squid_support_zigmap::put(g.s.map_pool, f.unique_owned, param_bindings[at], 1);
+            squid_support_intmap::put(g.s.map_pool, f.unique_owned, param_bindings[at], 1);
             if !from_unique_boxed {
                 let tm_own .= g.units[target.unit - 1];
                 let own_body .= tm_own.body(target.binding);
                 if own_body && !own_body.exported &&
                     ownBoxedParamSafe(g, f, tm_own, own_body.scheme.obligations, tm_own.binding(param_bindings[at]).ty, aval.ty) {
-                    squid_support_zigmap::put(g.s.map_pool, f.unique_boxed, param_bindings[at], 1 | UNIQUE_BOXED_PREEXISTING);
+                    squid_support_intmap::put(g.s.map_pool, f.unique_boxed, param_bindings[at], 1 | UNIQUE_BOXED_PREEXISTING);
                 }
             }
         }

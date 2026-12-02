@@ -1,5 +1,5 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -18,7 +18,7 @@ Deno.test.ignore("specialization uses survive fresh CLI, retained project reject
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
   const library = `${directory}/library.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude,
@@ -119,7 +119,7 @@ Deno.test.ignore("a concrete invalid operation in a library stays in that librar
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
   const library = `${directory}/library.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude,
@@ -169,7 +169,7 @@ Deno.test.ignore("compiled callback definitions preserve source origins", async 
     const source =
       'import { twice, callback } from "./library"\nio const answer=func()=> return do:\n  let result=twice callback true\n  break 7\n';
     await Deno.writeTextFile(entry, source);
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude,

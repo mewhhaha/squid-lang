@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import {
   storageCallExpected,
@@ -137,10 +137,10 @@ for (const kind of ["reader", "writer", "witnesses", "scratch"] as const) {
     const entry = `${directory}/main.sq`;
     const stdRoot = new URL("../../std", import.meta.url).pathname;
     let compiler:
-      | Awaited<ReturnType<typeof createZigProjectCompiler>>
+      | Awaited<ReturnType<typeof createProjectCompiler>>
       | undefined;
     try {
-      compiler = await createZigProjectCompiler({
+      compiler = await createProjectCompiler({
         executable: Deno.args[0],
         entry,
         stdRoot,

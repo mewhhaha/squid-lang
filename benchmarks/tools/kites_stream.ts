@@ -3,7 +3,7 @@
 // Compiler startup/build default to five seconds; integration caps at 30 seconds.
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const { values } = parseArgs({
@@ -85,7 +85,7 @@ for (
   let elapsed;
   let outcome: Record<string, unknown>;
   try {
-    compiler = await createZigProjectCompiler({
+    compiler = await createProjectCompiler({
       executable: runExecutable,
       entry,
       prelude: `${repo}/std/prelude.sq`,

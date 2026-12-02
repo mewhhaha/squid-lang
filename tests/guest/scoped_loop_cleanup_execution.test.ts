@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -9,7 +9,7 @@ const entry =
 
 {
   Deno.test(`loop cleanup preserves temporary owners and conditional returns`, async () => {
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
@@ -138,7 +138,7 @@ io main (count: U32): U32 =>
     const dir = await Deno.makeTempDir();
     const path = `${dir}/main.sq`;
     await Deno.writeTextFile(path, source);
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry: path,
       stdRoot: new URL("../../std", import.meta.url).pathname,

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -9,7 +9,7 @@ const entry =
     .pathname;
 
 Deno.test(`loop carries forget entry-only inline variant refinements`, async () => {
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,

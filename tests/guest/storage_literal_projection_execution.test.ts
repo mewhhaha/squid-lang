@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 {
@@ -33,7 +33,7 @@ io const trapped = func (): U32 => return do:
     const right = `type Palette is data = $Palette {a: F32, m: U32, z: U32}
 const palette: Palette = $Palette {z: 17, a: 1.5, m: 23}
 `;
-    const compiler = await createZigProjectCompiler(options);
+    const compiler = await createProjectCompiler(options);
     try {
       let latest: Uint8Array<ArrayBuffer> | undefined;
       let sources: Record<string, string> = {};
@@ -76,7 +76,7 @@ const poison: Palette = $Palette {z: 7, a: 1.5, m: @u32.div 19 0}
           }
         }
       }
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const result = await fresh.build({ sources });
         assert(result.success, JSON.stringify(result));

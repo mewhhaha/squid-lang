@@ -1,6 +1,6 @@
 // The direct backend's Wasm writer lays out the same bytes as
-// compiler/src/direct/writer.zig for one module that uses every section.
-// tools/test_direct.py compares the printed bytes with writer_reference.zig.
+// src/direct/writer.goose for one module that uses every section.
+// tools/test_direct.py compares the printed bytes with writer.expected.
 import std;
 import direct.writer;
 

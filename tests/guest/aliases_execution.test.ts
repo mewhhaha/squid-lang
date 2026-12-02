@@ -1,5 +1,5 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 import { compileAndRun, compileExpectedFailure } from "./compile_helpers.ts";
 const executable = Deno.args[0] ??
@@ -29,7 +29,7 @@ Deno.test("imported aliases survive retained revisions, type changes and fresh b
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`,
     dependency = `${directory}/types.sq`;
-  const compiler = await createZigProjectCompiler({ executable, entry });
+  const compiler = await createProjectCompiler({ executable, entry });
   const original =
     "type Number = U32\ntype Pair a = (a, a)\nconst read = func (pair: Pair Number) => return @product.get pair 0\n";
   const sources = {
@@ -52,7 +52,7 @@ Deno.test("imported aliases survive retained revisions, type changes and fresh b
     const fixed = await compiler.build({ sources });
     ok(fixed.success, JSON.stringify(fixed));
     equal(fixed.bytes, first.bytes);
-    const fresh = await createZigProjectCompiler({ executable, entry });
+    const fresh = await createProjectCompiler({ executable, entry });
     try {
       const rebuilt = await fresh.build({ sources });
       ok(rebuilt.success, JSON.stringify(rebuilt));
@@ -127,7 +127,7 @@ Deno.test("aliases preserve interfaces in serialized dependency bundles", async 
       new TextDecoder().decode(packed.stdout) +
         new TextDecoder().decode(packed.stderr),
     );
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       dependencies: bundle,

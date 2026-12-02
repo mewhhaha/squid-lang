@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const controls = `import * as array from "std/array"
 type Range is data = $Range {start: U32, count: U32}
@@ -42,7 +42,7 @@ Deno.test(`pipeline fallback preserves snapshots ragged lengths traps and F32 or
     prefix: "squid-pipeline-controls-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url),

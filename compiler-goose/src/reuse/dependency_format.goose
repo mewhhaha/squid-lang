@@ -2,7 +2,7 @@
 namespace squid_reuse_dependency_format;
 import support.error;
 import support.option;
-import support.blake3;
+import support.goosehash;
 import support.native;
 import .dependency_format_codecs;
 import .dependency_format_owners;
@@ -19,7 +19,7 @@ struct Owned<T> {value:T,owner:Owner=Owner{}}
 reusable[] var encoded_bytes:u8[>..]=[];
 fn release(bytes:u8[:]) {if bytes.len!=0 {encoded_bytes.free_slice(bytes);}}
 fn deinit<T>(self_:Owned<T>&) {self_.owner.deinit();self_=default<Owned<T>>();}
-fn digest(bytes:const u8[:])->Digest {return squid_support_blake3::hash(bytes);}
+fn digest(bytes:const u8[:])->Digest {return squid_support_goosehash::hash256(bytes);}
 fn inspectKey(bytes:const u8[:])->Key,Error {
  if bytes.len<header_size || bytes[..8]!=magic {return default<Key>(),squid_error::Error.invalid_artifact;}var stored:u32=0;for index in 0..4 {stored|=(bytes[8+index] as u32)<<((index*8) as u32);}if stored!=version {return default<Key>(),squid_error::Error.unsupported_version;}
  var result=default<Key>();var at:i64=44;const for <N,A> in fields<Key> {for index in 0..32 {result.A[index]=bytes[at+index];}at+=32;}return result,squid_error::Error.none;
@@ -61,7 +61,7 @@ fn decodeInto<T,O>(owner:O&,bytes:const u8[:],expected:Key,limits:Limits=Limits{
  {if !committed {owner.rollback(mark);}} }
 // Source-authored concrete metadata preserves the native type spellings, enum
 // values and wire fields. Runtime reflection never hashes Goose owner metadata.
-fn schema<T>(value:T)->Digest {var hasher=squid_support_blake3::init();describe(hasher,value);return squid_support_blake3::final(hasher);}
+fn schema<T>(value:T)->Digest {var hasher=squid_support_goosehash::init256();describe(hasher,value);return squid_support_goosehash::final(hasher);}
 
 fn decodeWithOwner<T>(owner:Owner&,bytes:const u8[:],expected:Key,limits:Limits=Limits{})->T,Error {return decodeInto<T,Owner>(owner,bytes,expected,limits);}
 fn decodeWithOwner<T>(owner:squid_reuse_dependency_payload::Owner&,bytes:const u8[:],expected:Key,limits:Limits=Limits{})->T,Error {return decodeInto<T,squid_reuse_dependency_payload::Owner>(owner,bytes,expected,limits);}

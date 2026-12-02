@@ -5,7 +5,7 @@ import direct.writer;
 import inference_limits;
 import source_identity;
 import support.error;
-import support.blake3;
+import support.goosehash;
 import support.bytes;
 type Error=squid_error::Error;
 var configured_identity:u8[32]=squid_source_identity::digest;
@@ -25,7 +25,7 @@ fn refreshIdentity() {
   configured_identity=squid_source_identity::digest;
   return;
  }
- var hash=squid_support_blake3::init();
+ var hash=squid_support_goosehash::init256();
  hash.update(squid_source_identity::digest);
  if limit!=squid_source_identity::inference_budget {
   hash.update("inference-budget");

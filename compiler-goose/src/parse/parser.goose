@@ -1,4 +1,4 @@
-// Source contract: compiler/src/parse/parser.zig. Recursive descent and flat
+// Source contract: parser. Recursive descent and flat
 // operator stack; unsupported checker constructs remain grammar-valid syntax.
 namespace squid_parse_parser;
 import .ast;

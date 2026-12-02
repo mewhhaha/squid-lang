@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { cpuUsage } from "node:process";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 assert(Deno.args.length === 4);
 const [baseline, candidate, stdRoot, output] = Deno.args.map((path) =>
@@ -351,7 +351,7 @@ for (let pair = 0; pair < 7; pair++) {
       wall_ms: fresh.wall_ms,
       metrics: fresh.metrics,
     });
-    const client = await createZigProjectCompiler({
+    const client = await createProjectCompiler({
       executable: variant.compiler,
       entry: input,
       stdRoot,

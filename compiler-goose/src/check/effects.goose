@@ -1,4 +1,4 @@
-// Flat rows and chronological substitutions. Graph IDs retain Zig ordinals.
+// Flat rows and chronological substitutions. Graph IDs use compact dense ordinals.
 namespace squid_check_effects;
 import support.error;
 import support.option;

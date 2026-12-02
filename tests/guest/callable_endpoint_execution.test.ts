@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -29,7 +29,7 @@ Deno.test("returned callable endpoints retain owners through graph publication a
         entry,
         prelude: new URL("../../std/prelude.sq", import.meta.url),
       };
-      const compiler = await createZigProjectCompiler(options);
+      const compiler = await createProjectCompiler(options);
       try {
         for (
           const [text, expected] of [[record, 82], [array, 84], [
@@ -40,7 +40,7 @@ Deno.test("returned callable endpoints retain owners through graph publication a
           const sources = { [entry]: text + main };
           const built = await compiler.build({ sources });
           assert(built.success, JSON.stringify(built));
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const rebuilt = await fresh.build({ sources });
             assert(rebuilt.success, JSON.stringify(rebuilt));

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest, readGuestAbi } from "../../host/guest.ts";
 
 const commonSource = `type IVec is data = $IVec {x: U32, y: U32}
@@ -98,7 +98,7 @@ function toBits(value: number): number {
 Deno.test(`completed plain plans preserve nominal updates and typed bits across modules`, async () => {
   const directory = await Deno.makeTempDir({ prefix: "squid-plain-plans-" });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     imports: { "trial/": directory },
@@ -179,7 +179,7 @@ Deno.test(`completed plain plans keep hidden pools and host effects`, async () =
     prefix: "squid-plain-fallback-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: null,
@@ -288,7 +288,7 @@ Deno.test(`completed plain word ABI preserves scalar floats nullary results vari
     prefix: "squid-plain-boundaries-",
   });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: null,

@@ -102,7 +102,7 @@ async function host() {
   ]);
   equal(hello.payload.length, 0);
   equal(hello.metadata.kind, "hello");
-  equal(hello.metadata.protocol, "squid-zig-project");
+  equal(hello.metadata.protocol, "squid-project");
   equal(hello.metadata.version, 1);
   ok(/^[0-9a-f]{64}$/.test(hello.metadata.compilerIdentity));
   equal(hello.metadata.maxFrameBytes, 67108864);
@@ -889,7 +889,7 @@ Deno.test("wire contract boundary EOF and cancellation dispose the process", asy
   }
 });
 
-Deno.test("wire contract preserves Zig numeric-string and enum-tag allowances", async () => {
+Deno.test("wire contract preserves numeric-string and enum-tag allowances", async () => {
   const peer = await host();
   try {
     const opened = await peer.send({

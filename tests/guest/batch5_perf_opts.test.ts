@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -14,7 +14,7 @@ async function compileAndRun(
 ): Promise<void> {
   const dir = await Deno.makeTempDir({ prefix: "squid-batch5-" });
   const entry = `${dir}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude,
@@ -39,7 +39,7 @@ async function compileAndRun(
 async function compileExpectedFailure(source: string, code: string): Promise<void> {
   const dir = await Deno.makeTempDir({ prefix: "squid-batch5-fail-" });
   const entry = `${dir}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude,

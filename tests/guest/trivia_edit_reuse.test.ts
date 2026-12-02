@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const executable = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url);
@@ -43,12 +43,12 @@ Deno.test("retained trivia and real edits match fresh builds", async () => {
       original,
     ];
     const options = { executable, entry, prelude, stdRoot };
-    const retained = await createZigProjectCompiler(options);
+    const retained = await createProjectCompiler(options);
     try {
       for (const text of revisions) {
         const sources = { [entry]: text };
         const result = await retained.build({ sources });
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const expected = await fresh.build({ sources });
           assert.equal(result.success, expected.success, name);

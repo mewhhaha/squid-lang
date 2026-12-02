@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { type Guest, instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const stdRoot = new URL("../../std", import.meta.url).pathname;
 function step(value: number, polynomial: number, left = false): number {
@@ -60,7 +60,7 @@ Deno.test("fixed bit loops preserve polynomial count boundaries helpers shifts e
   const entry = `${directory}/main.sq`;
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable: Deno.args[0],
         entry,
         stdRoot,
@@ -203,7 +203,7 @@ io const effects = func (host: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => retur
 Deno.test("retained bit proofs observe helper edits rejected revisions and exact reverts", async () => {
   const directory = await Deno.makeTempDir({ prefix: "squid-bit-edits-" });
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     stdRoot,

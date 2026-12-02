@@ -1,7 +1,7 @@
 // Each fixture in compiler-goose/tests/fixtures/direct/ runs its entries to the expected
 // results (tasks/FAST_COMPILE.md).
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 type Call = [name: string, argument: number | boolean, expected: number | boolean];
@@ -101,7 +101,7 @@ const cases: Record<string, Call[]> = {
 
 async function build(fixture: string) {
   const entry = new URL(`../../compiler-goose/tests/fixtures/direct/${fixture}`, import.meta.url).pathname;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0],
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url).pathname,

@@ -1,9 +1,9 @@
-// Request metadata is parsed as Zig's std.json parses it into the request
+// Request metadata is parsed strictly into the request
 // type: integers may be written as strings or in float notation, an enum by
 // name or by tag number, and the failures carry std.json's error names. Every
 // decoded string and vector is owned independently.
-namespace squid_reuse_zig_project_server;
-import .zig_project_server;
+namespace squid_reuse_project_server;
+import .project_server;
 import json;
 import dictionary;
 type TextSlice=const u8[:];
@@ -100,7 +100,7 @@ fn decode(self_:InputReader&,out:u8[>..]&) {
 }
 fn readText(self_:InputReader&,owner:JsonOwner&)->const u8[:],Error {
  if self_.peek()=='[' {let values,error=self_.readSlice(default<u8>(),owner);return values,error;}if self_.peek()!='"' {return default<const u8[:]>(),self_.fail(squid_error::Error.unexpected_token);}
- var decoded:u8[>..]=[];self_.decode(decoded);let owned,error=squid_reuse_zig_project_server::alloc<u8>(owner,decoded.len);if error!=squid_error::Error.none {return default<const u8[:]>(),self_.fail(error);}for byte,index in decoded {owned[index]=byte;}return owned,squid_error::Error.none;
+ var decoded:u8[>..]=[];self_.decode(decoded);let owned,error=squid_reuse_project_server::alloc<u8>(owner,decoded.len);if error!=squid_error::Error.none {return default<const u8[:]>(),self_.fail(error);}for byte,index in decoded {owned[index]=byte;}return owned,squid_error::Error.none;
 }
 fn readValue(self_:InputReader&,sample:const u8[:],owner:JsonOwner&)->const u8[:],Error {return self_.readText(owner);}
 // A number token as written, or a string token decoded: the two forms
@@ -165,7 +165,7 @@ fn readSlice<T>(self_:InputReader&,sample:T,owner:JsonOwner&)->const T[:],Error 
  // Discover the vector length without allocating a recursive growing owner.
  var scan=self_.pos;var count:i64=0;loop {while self_.text[scan]==' ' || self_.text[scan]=='\t' || self_.text[scan]=='\n' || self_.text[scan]=='\r' {scan++;}scan=after(self_.text,scan);count++;while self_.text[scan]==' ' || self_.text[scan]=='\t' || self_.text[scan]=='\n' || self_.text[scan]=='\r' {scan++;}if self_.text[scan]==',' {scan++;continue;}break;}
  if count>4096 {return default<const T[:]>(),self_.fail(squid_error::Error.source_limit);}
- let values,error=squid_reuse_zig_project_server::alloc<T>(owner,count);if error!=squid_error::Error.none {return default<const T[:]>(),self_.fail(error);}for index in values.len {values[index]=default<T>();}
+ let values,error=squid_reuse_project_server::alloc<T>(owner,count);if error!=squid_error::Error.none {return default<const T[:]>(),self_.fail(error);}for index in values.len {values[index]=default<T>();}
  self_.depth++;for index in values.len {let element,error=self_.readValue(default<T>(),owner);if error!=squid_error::Error.none {self_.depth--;return default<const T[:]>(),error;}values[index]=element;if index+1<count {let error=self_.character(',');if error!=squid_error::Error.none {self_.depth--;return default<const T[:]>(),error;}}}
  self_.depth--;let error=self_.character(']');if error!=squid_error::Error.none {return default<const T[:]>(),error;}return values,squid_error::Error.none;
 }
@@ -180,7 +180,7 @@ fn required(sample:squid_backend_native_assets::Definition,name:const u8[:])->bo
 fn readRecord<T>(self_:InputReader&,sample:T,owner:JsonOwner&)->T,Error {
  var value=default<T>();
  if self_.depth>=64 {return value,self_.fail(squid_error::Error.syntax_error);}if self_.peek()!='{' {return value,self_.fail(squid_error::Error.unexpected_token);}self_.pos++;self_.depth++;var seen:dictionary<const u8[:],bool> =dictionary<const u8[:],bool>{};
- if self_.peek()!='}' {loop {if self_.peek()!='"' {self_.depth--;return value,self_.fail(squid_error::Error.unexpected_token);}var key:u8[>..]=[];self_.decode(key);let name,error=squid_reuse_zig_project_server::alloc<u8>(owner,key.len);if error!=squid_error::Error.none {self_.depth--;return value,self_.fail(error);}for byte,index in key {name[index]=byte;}
+ if self_.peek()!='}' {loop {if self_.peek()!='"' {self_.depth--;return value,self_.fail(squid_error::Error.unexpected_token);}var key:u8[>..]=[];self_.decode(key);let name,error=squid_reuse_project_server::alloc<u8>(owner,key.len);if error!=squid_error::Error.none {self_.depth--;return value,self_.fail(error);}for byte,index in key {name[index]=byte;}
    let error=self_.character(':');if error!=squid_error::Error.none {self_.depth--;return value,error;}var matched=false;
    const for <N,A> in fields<T> {if name==wireName(value,N) {matched=true;if seen.contains(name) {self_.depth--;return value,self_.fail(squid_error::Error.duplicate_field);}let decoded,error=self_.readValue(value.A,owner);if error!=squid_error::Error.none {self_.depth--;return value,error;}value.A=decoded;}}if !matched {self_.depth--;return value,self_.fail(squid_error::Error.unknown_field);}seen.insert(name,true);let next=self_.peek();if next==',' {self_.pos++;continue;}break;
  }}self_.pos++;self_.depth--;const for <N,A> in fields<T> {if required(value,N) && !seen.contains(wireName(value,N)) {return value,self_.fail(squid_error::Error.missing_field);}}return value,squid_error::Error.none;

@@ -1,6 +1,6 @@
 import { deepStrictEqual as equal, ok } from "node:assert/strict";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { compileAndRun } from "./compile_helpers.ts";
 
 function source(amount: number): string {
@@ -39,11 +39,11 @@ Deno.test("typed specialization preserves imported captures through relocation a
   const main = `import {amount, other} from "./dep"\n` + source(0)
     .replaceAll("value: 0", "value: amount")
     .replaceAll("value: 1", "value: other");
-  const clients: Awaited<ReturnType<typeof createZigProjectCompiler>>[] = [];
+  const clients: Awaited<ReturnType<typeof createProjectCompiler>>[] = [];
   try {
-    clients.push(await createZigProjectCompiler(options));
+    clients.push(await createProjectCompiler(options));
     clients.push(
-      await createZigProjectCompiler({ ...options, semanticWorkers: 4 }),
+      await createProjectCompiler({ ...options, semanticWorkers: 4 }),
     );
     let restored: Record<string, string> = {};
     let expectedBytes: Uint8Array<ArrayBuffer> | undefined;
@@ -61,7 +61,7 @@ Deno.test("typed specialization preserves imported captures through relocation a
           reordered ? "" : "const untouched = func value => return value\n"
         }`,
       };
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         ok(expected.success, JSON.stringify(expected));
@@ -119,7 +119,7 @@ Deno.test("canonical closure proofs preserve current aggregate captures aliases 
 Deno.test("canonical closure proofs survive retained edits rejected edits and recovery", async () => {
   const directory = await Deno.makeTempDir();
   const entry = `${directory}/main.sq`;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: Deno.args[0] ??
       new URL("../../compiler-goose/build/squidc-goose", import.meta.url),
     entry,

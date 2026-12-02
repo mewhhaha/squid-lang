@@ -20,9 +20,9 @@ import {
   type SyntheticProgram,
 } from "../../benchmarks/tools/corpus.ts";
 import {
-  createZigProjectCompiler,
-  type ZigProjectBuildResult,
-} from "../../host/zig_project_client.ts";
+  createProjectCompiler,
+  type ProjectBuildResult,
+} from "../../host/project_client.ts";
 
 const compiler = Deno.args[0] ??
   new URL("../../compiler-goose/build/squidc-goose", import.meta.url).pathname;
@@ -216,7 +216,7 @@ io answer (n: U32): U32 => return do:
   let (_, _, last) = nested.right
   return if flag then @u32.add number last else 0
 `;
-  const client = await createZigProjectCompiler({
+  const client = await createProjectCompiler({
     executable: compiler,
     entry,
     prelude: null,
@@ -270,8 +270,8 @@ Deno.test("budget: retained edit suite matches fresh builds", async () => {
     prelude,
     stdRoot,
   };
-  const retained = await createZigProjectCompiler(options);
-  const record = async (phase: string, result: ZigProjectBuildResult) => {
+  const retained = await createProjectCompiler(options);
+  const record = async (phase: string, result: ProjectBuildResult) => {
     assert(result.success, JSON.stringify(result));
     const guest = await instantiateGuest(result.bytes);
     try {
@@ -312,7 +312,7 @@ Deno.test("budget: retained edit suite matches fresh builds", async () => {
         `edit:${scenario.name}`,
         await retained.build({ sources }),
       );
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(edited.success && expected.success, scenario.name);
@@ -367,7 +367,7 @@ Deno.test("budget: retained edits with check errors match fresh diagnostics", as
     prelude,
     stdRoot,
   };
-  const retained = await createZigProjectCompiler(options);
+  const retained = await createProjectCompiler(options);
   try {
     for (const [file, source] of Object.entries(editSuite.files)) {
       await Deno.writeTextFile(`${directory}/${file}`, source);
@@ -384,7 +384,7 @@ Deno.test("budget: retained edits with check errors match fresh diagnostics", as
       };
       const rejected = await retained.build({ sources });
       assert(!rejected.success, edit.name);
-      const fresh = await createZigProjectCompiler(options);
+      const fresh = await createProjectCompiler(options);
       try {
         const expected = await fresh.build({ sources });
         assert(!expected.success, edit.name);

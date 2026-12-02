@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -133,7 +133,7 @@ Deno.test(`numeric finite nested selected closures preserve exact operands unkno
         prelude: null,
         dependencies,
       };
-      const compiler = await createZigProjectCompiler(options);
+      const compiler = await createProjectCompiler(options);
       try {
         const built = await compiler.build();
         assert(built.success, JSON.stringify(built));
@@ -159,7 +159,7 @@ Deno.test(`numeric finite nested selected closures preserve exact operands unkno
         });
         assert(edited.success, JSON.stringify(edited));
         await observe(edited.bytes, true);
-        const fresh = await createZigProjectCompiler(options);
+        const fresh = await createProjectCompiler(options);
         try {
           const independent = await fresh.build({
             sources: { [dependency]: changed },

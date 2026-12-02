@@ -5,7 +5,7 @@ import {
   throws,
 } from "node:assert/strict";
 import { readCompletion } from "../../host/editor_completion.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { jsonAssetParser } from "../../host/assets.ts";
 
 const executable = Deno.args[0] ??
@@ -79,7 +79,7 @@ Deno.test("completion has no entry or build dependency and never publishes its r
   const directory = await Deno.makeTempDir();
   const entry = directory + "/main.sq";
   await Deno.writeTextFile(entry, "io const answer = 42\n");
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: null,
@@ -184,7 +184,7 @@ Deno.test("asset completion reads generated names without publishing parser cach
     'import * as config from "./asset"\nio const answer = (config.value).offset\n',
   );
   let parses = 0;
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: null,
@@ -237,7 +237,7 @@ Deno.test("completion retains the deterministic best prefix in an oversized sema
   );
   const text = names.map((name) => `const ${name}: U32 = 0`).join("\n") +
     "\nconst work = func () : U32 => return candidate";
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: null,
@@ -277,7 +277,7 @@ Deno.test("completion bounds asset parser failure messages at a UTF-8 boundary",
     'import * as config from "./asset"\nconst work = config.va',
   );
   await Deno.writeTextFile(directory + "/config.json", "{}");
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: null,
@@ -310,7 +310,7 @@ Deno.test("completion handles bare and prefixed $ constructors and current built
   const directory = await Deno.makeTempDir();
   const entry = directory + "/main.sq";
   await Deno.writeTextFile(entry, "io const answer: U32 = 0\n");
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable,
     entry,
     prelude: new URL("../../std/prelude.sq", import.meta.url),

@@ -1,7 +1,7 @@
 // Measure the compiler's type-checking work independently of the size of Main.
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 const executable = resolve(Deno.args[0] ?? "compiler-goose/build/squidc-goose");
 const directory = await Deno.makeTempDir();
 const entry = resolve(directory, "main.sq");
@@ -103,7 +103,7 @@ try {
     for (const size of sizes) {
       const body = source(kind, size);
       await Deno.writeTextFile(entry, body);
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: null,

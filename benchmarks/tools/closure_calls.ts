@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { instantiateGuest } from "../../host/guest.ts";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const { values } = parseArgs({
@@ -130,7 +130,7 @@ for (const count of [1, 4, 8]) {
   const source = sourceFor(count);
   await Deno.writeTextFile(entry, source);
   const sourceHash = await sha256(new TextEncoder().encode(source));
-  const compiler = await createZigProjectCompiler({
+  const compiler = await createProjectCompiler({
     executable: compilerPath,
     entry,
     imports: { "ink/": inkRoot },

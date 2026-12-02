@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createZigProjectCompiler } from "../../host/zig_project_client.ts";
+import { createProjectCompiler } from "../../host/project_client.ts";
 import { instantiateGuest } from "../../host/guest.ts";
 
 const executable = Deno.args[0] ??
@@ -41,7 +41,7 @@ Deno.test("wide ownership preserves snapshots float bits and static shape reloca
         entry,
         prelude: new URL("../../std/prelude.sq", import.meta.url),
       };
-      const retained = await createZigProjectCompiler(options);
+      const retained = await createProjectCompiler(options);
       try {
         for (const count of [3, 65, 3]) {
           const sources = {
@@ -56,7 +56,7 @@ io const bits = func (value: U32): F32 => return floating value
 `,
           };
           const result = await retained.build({ sources });
-          const fresh = await createZigProjectCompiler(options);
+          const fresh = await createProjectCompiler(options);
           try {
             const expected = await fresh.build({ sources });
             assert(result.success && expected.success, JSON.stringify(result));
@@ -113,7 +113,7 @@ Deno.test("wide ownership selects exact bitmap and size for differently shaped c
   }).join(", ");
   try {
     {
-      const compiler = await createZigProjectCompiler({
+      const compiler = await createProjectCompiler({
         executable,
         entry,
         prelude: new URL("../../std/prelude.sq", import.meta.url),
@@ -180,7 +180,7 @@ Deno.test("declared callbacks use checked usage facts from a large imported cata
     (_, index) => `f${index}: Array catalog.Layer${index}`,
   ).join(", ");
   try {
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable,
       entry,
       prelude: null,
