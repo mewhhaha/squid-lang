@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and native SIMD Rust on the thumbnail batch. These comparisons cover CPU time, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Pack follow-up](#sharing-a-guest-for-pack-headers-and-deltas)
+The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and native SIMD Rust on the thumbnail batch. These comparisons cover CPU time, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Pack follow-up](#pack-command-loans-and-plan-allocation)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -1583,6 +1583,45 @@ at **1.1–1.4 ms more CPU** than Rust's single pass. That estimates the
 opportunity in that phase. End-to-end gains need measurement on both
 packs. [Phase measurements](pack-operand-packet-results.json) ·
 [Guest ABI](../../docs/host/guest-abi.md)
+
+### Pack command loans and plan allocation
+
+The current compiler accepts a single read-only command view with a scalar
+base length. Current Wtime can bind that view for one call. The Wtime
+shipped with Squid 0.8.2 rejects the two-memory module. The measured
+comparison uses current Wtime for both the borrowed and copied arms.
+
+The recorded and larger packs carry **1.32 MB** and **2.06 MB** of delta
+commands. Plans exceeded their initial 16-slot allocation on **472 of
+1,380** and **1,180 of 4,248** deltas. Only about **0.1%** of their ranges
+could merge with an adjacent range.
+
+| Prototype | Paired CPU change | Paired peak RSS change |
+| --- | ---: | ---: |
+| Borrow the command bytes | +0.06% to +0.99% | −3.14% to +0.64% |
+| Reserve from the input and output length bounds | −0.29% to +0.15% | −0.57% to +0.32% |
+| Include the decoded size in the reply and skip the host header parse | +0.20% to +0.79% | −0.14% to +0.21% |
+
+These are paired medians from 13 rounds per pack on each of two physical
+cores, with the borrowing and capacity runs repeated. Borrowing reduced
+peak RSS by **1.9–3.1%** on the larger pack. The maintained copied path
+still used **1.7–2.0% more CPU**, **1.7–2.0% more wall time**, and
+**2.4–3.3% more peak RSS** than matched Rust in the five-arm comparison.
+All runs reproduced both Git indexes. All three prototypes passed the
+19 suite boundary witnesses and five additional delta checks, including
+an empty result and malformed copy operands.
+[Paired samples, source patches, and artifact identities](pack-command-view-results.json)
+
+The reserve change stays inside the existing API and saves at most
+**0.29%** of CPU in these runs. A larger change would decode and apply
+the commands directly into an exclusive host output range. Squid
+rejects indexed writes through a view, and the current entry ABI rejects
+a tuple of two host views. Such an entry would need to define exclusive
+access, bounds, and cleanup when the call traps. The earlier calibrated
+profile estimated the two-pass cost at **1.1–1.4 ms** on the larger pack,
+against roughly **2 ms** of total CPU difference in the new comparison.
+[Current ABI reproducers](pack-command-view-results.json) ·
+[Phase profile](pack-operand-packet-results.json)
 
 ## Reproduce
 
