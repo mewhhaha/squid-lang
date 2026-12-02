@@ -950,6 +950,62 @@ vectors and no byte-search instruction. The measured leaf saving
 sets the scale for that work.
 [Phase samples, paired trials, and reproducers](dense-log-phase-results.json)
 
+### One host span check for the newline loop
+
+The Wtime C prototype checks the declared view and actual read-only
+mapping once before the existing 16-byte newline search. It falls back
+to the checked loop for partial bindings and wrapping offsets. The
+cheaper version compares against the last legal vector start and uses
+the proven nonwrapping base and cursor directly in the native load.
+All backend comparisons start from the same Squid Wasm.
+
+The cheaper guard reduced paired dense-log CPU by **2.8–3.6%** across
+two 23-round runs with independent PGO, and by **0.9%** in the full
+six-workload run. The first guard had mixed results. In the full run
+the cheaper guard used **4.0% more dense-log CPU** than prefaulted
+matched Rust, with **31.5% lower wall time** and **60.3% lower peak
+RSS**. It was within 1% of the matched retiring Rust control on all
+three dense metrics. Sparse-log CPU and wall time were **2.2%** and
+**2.6% higher** than retiring Rust in that run. The copied Squid scanner
+still led on the two strongest stock ripgrep configurations across the
+source workloads. Matched direct Rust retained a **0.5%** wall-time
+lead on the four-worker sparse count and a **0.4%** lead on the
+filename scan.
+
+Prefaulting the entire mapping reduced dense CPU by **2.7–5.6%** against
+on-demand mapping with the same host and guest. It added **6.9–12.2%**
+wall time and **76–93%** peak RSS. The dense CPU gap against prefaulted
+Rust was **2.5–3.1%** in those same trials. Prefaulting each borrowed
+window separately added **13–15%** dense wall time. Mapping each
+window independently also increased wall time. The on-demand,
+retiring-window policy remains the comparison arm.
+
+A source-level scan clamped the end with `min limit input.length`.
+The checker still required an explicit bounds guard for indexed reads
+in the resulting range. The guarded version moved profiled dense CPU
+by **−0.5% to +0.5%** in paired runs. The small reproducer records the
+`index_proof_required` diagnostic. Recognizing the upper bound of
+integer `min` would simplify that source pattern. It would leave the
+actual host binding check in place.
+
+The backend patches remain experiments. A general implementation would
+need to prove the invariant base and limit together with the cursor's
+stride across the lowered loop. Carrying the checked host extent from
+invocation entry through several loops could also remove checks from
+literal confirmation and candidate search. That is a larger compiler
+and runtime change because the proof must survive inlining and
+outlining. The checked paths are still needed for partial bindings.
+The dense run needs about another **0.6 ms** of CPU savings to close
+the gap in the full run. The available measurements quantify the
+newline search and leave the savings from the other loops open.
+
+All six scored outputs, 13 standard edge witnesses, and 133 additional
+seam fixtures matched. The native fixture also checked **142,576**
+operations per build, including short and unbound mappings, 32-bit
+wraparound, and the original trap codes. The tighter prototype passed
+**172** Wtime AOT tests with native testing required and two tests
+ignored. [Paired samples, patches, and bounds reproducers](borrowed-span-hoist-results.json)
+
 ## The scanner
 
 `io scan` decodes the wire header and encodes the result. The inner function borrows one backing array, takes named bounds and line state, and returns a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
