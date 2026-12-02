@@ -1,0 +1,9 @@
+{
+  "squid": "0.8.2",
+  "cpu": "AMD Ryzen 7 7800X3D",
+  "lines": 519,
+  "bytes": 57499,
+  "buildMs": 32,
+  "source": "03f3f8b435b843541aaecc96f9903a19629f4bed726db03ebea10374d7975a7f",
+  "wasm": "38dfc7e5d372812bd08eca8f8975bd7193940a70643a7295b3d884c20c915117"
+}

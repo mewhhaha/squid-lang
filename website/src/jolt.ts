@@ -1,5 +1,8 @@
+import { GAME_BUILD_MS } from "./site";
+
 const SVG = "http://www.w3.org/2000/svg";
-const DURATION = 460;
+/** The shake lasts as long as a full build of the game the site talks about, so a visitor can feel that time. */
+const DURATION = GAME_BUILD_MS;
 /** How far the page is thrown, and how far its red and blue are pulled apart, in pixels at the first jolt. */
 const THROW = 13;
 const SPLIT = 13;
@@ -68,16 +71,17 @@ function build(): SVGFilterElement {
 
 /**
  * Shakes the whole page and pulls its colours apart for a moment, as if the
- * squid had hit the glass. Does nothing for a visitor who asked for less motion.
+ * squid had hit the glass. Does nothing, and says so, for a visitor who asked
+ * for less motion.
  */
-export function jolt(): void {
-  if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+export function jolt(): boolean {
+  if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return false;
   const page = document.getElementById("app");
-  if (!page) return;
+  if (!page) return false;
 
   filter ??= build();
   const [red, green, blue] = offsets;
-  if (!red || !green || !blue) return;
+  if (!red || !green || !blue) return false;
 
   // The filter works on the page and the margin of water painted round it, so
   // a channel that slides sideways brings water in with it, not an empty strip.
@@ -122,4 +126,5 @@ export function jolt(): void {
     }
   };
   frame = requestAnimationFrame(tick);
+  return true;
 }

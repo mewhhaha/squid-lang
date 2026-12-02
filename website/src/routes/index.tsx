@@ -1,8 +1,14 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import excerpts from "virtual:planets-excerpts";
 import { Code } from "../components/Code";
 import { InkEdge } from "../components/InkEdge";
+import { Planets } from "../components/Planets";
+import { Race } from "../components/Race";
 import { SquidStage } from "../components/SquidStage";
-import { clock, install, ownership } from "../content/samples";
+import { install } from "../content/samples";
+import { jolt } from "../jolt";
+import build from "../planets/build.json";
 import { VERSION, links } from "../site";
 
 export const Route = createFileRoute("/")({ component: Home });
@@ -21,14 +27,18 @@ const SPECS: Array<[name: string, value: string]> = [
 ];
 
 function Home() {
+  // The page shakes for as long as the build takes, so the hint can say so afterwards.
+  const [shaken, setShaken] = useState(false);
+
   return (
     <main id="main">
       <section className="hero">
         <h1 className="wordmark">Squid</h1>
-        <SquidStage />
+        <SquidStage onPoke={() => jolt() && setShaken(true)} />
         <div className="hero-copy">
           <p className="lede">
-            A small, fast language with no garbage collector. It compiles straight to WebAssembly.
+            A language that builds a 69,000-line game in 0.6 seconds. No garbage collector. No
+            lifetimes.
           </p>
           <div className="actions">
             <Link to="/" hash="get" className="button">
@@ -38,7 +48,11 @@ function Home() {
               Take the tour
             </Link>
           </div>
-          <p className="hero-hint">Drag the squid. Don&rsquo;t poke it.</p>
+          <p className="hero-hint" aria-live="polite">
+            {shaken
+              ? "That shake lasted 0.6 seconds. So does the build."
+              : "Drag the squid. Don’t poke it."}
+          </p>
         </div>
       </section>
 
@@ -46,85 +60,122 @@ function Home() {
       <div className="ink band">
         <section className="feature">
           <div className="feature-text">
-            <h2>One owner.</h2>
+            <h2>Done before you look up.</h2>
             <p>
-              Every value has exactly one owner. Update it in place with <code>:=</code>, and it is
-              freed the moment its scope ends. There is no collector to wait for and no lifetime to
-              annotate.
+              The compiler writes WebAssembly itself, with no LLVM in between. A whole 3D game, 326
+              modules of it, builds from scratch in 607 ms. Change one file and it is rebuilt in 32
+              to 53.
             </p>
-          </div>
-          <Code
-            lang="squid"
-            code={ownership}
-            label="Squid code that scales an owned array in place"
-          />
-        </section>
-
-        <section className="feature">
-          <div className="feature-text">
-            <h2>Straight to Wasm.</h2>
             <p>
-              The compiler writes compact WebAssembly itself, with no LLVM in between. So builds
-              finish before you look up, and the result keeps pace with native code.
+              What comes out is quick too: across these 16 programs it used 0.68 times the CPU time
+              of expert C++.
             </p>
             <p className="small">
               Measured on a Ryzen 7 7800X3D. <a href={links.benchmarks}>See how</a>.
             </p>
           </div>
-          <dl className="ledger">
-            <div>
-              <dt>607 ms</dt>
-              <dd>to compile a 3D game of 326 modules from scratch</dd>
-            </div>
-            <div>
-              <dt>31 ms</dt>
-              <dd>from source to a native binary, across 16 benchmark programs</dd>
-            </div>
-            <div>
-              <dt>0.68&times;</dt>
-              <dd>the CPU time of expert C++ on those 16 programs</dd>
-            </div>
-          </dl>
+          <Race />
         </section>
 
-        <section className="feature">
-          <div className="feature-text">
-            <h2>Effects you can swap.</h2>
+        <section className="orrery">
+          <div className="orrery-text">
+            <h2>This is a Squid program.</h2>
             <p>
-              Clocks, randomness, files, the network: everything outside your program arrives
-              through a typed effect. Change the handler and the same code runs in a test, in a
-              replay, or for real.
+              Every pixel of it: the orbits, the seas, the clouds, the rings. The page hands it six
+              numbers and gets a picture back, up to sixty times a second.
             </p>
           </div>
-          <Code lang="squid" code={clock} label="Squid code that handles a Clock effect" />
+          <Planets />
+          <div className="orrery-foot">
+            <p className="hint">Drag to turn it. Poke it to deal a new one.</p>
+            <dl className="tally">
+              <div>
+                <dt>{build.lines}</dt>
+                <dd>lines of Squid</dd>
+              </div>
+              <div>
+                <dt>{build.buildMs} ms</dt>
+                <dd>to compile them</dd>
+              </div>
+              <div>
+                <dt>{Math.round(build.bytes / 1024)} KiB</dt>
+                <dd>of WebAssembly</dd>
+              </div>
+            </dl>
+          </div>
+          <p className="orrery-note small">
+            Compiled with Squid {build.squid} on a {build.cpu.replace(/^AMD /, "")}, start to finish
+            of <code>squid build</code>.
+          </p>
         </section>
 
-        <section className="feature">
+        <section className="feature feature-quote">
           <div className="feature-text">
-            <h2>Layout is a symbol.</h2>
+            <h2>Chance is an effect.</h2>
             <p>
-              Choose how data sits in memory by changing one character of its type. The code that
-              reads it stays the same.
+              <code>scatter</code> lays out the planets by rolling dice, and never learns where the
+              dice come from. Here the handler rolls from a seed, so the same seed always deals the
+              same system, and a click only has to change one number.
             </p>
           </div>
-          <dl className="ledger ledger-code">
-            <div>
-              <dt>#[T]</dt>
-              <dd>An array. Contiguous, and updated in place.</dd>
-            </div>
-            <div>
-              <dt>%[T]</dt>
-              <dd>Packed. Records are stored a column at a time.</dd>
-            </div>
-            <div>
-              <dt>~[T]</dt>
-              <dd>A sequence. Reverses and copies in constant time.</dd>
-            </div>
-            <div>
-              <dt>*T</dt>
-              <dd>Frozen. Read-only, and shared without copying.</dd>
-            </div>
-          </dl>
+          <Code
+            lang="squid"
+            code={excerpts.dice}
+            dense
+            label="The part of the planets program that rolls its dice through an effect"
+          />
+        </section>
+
+        <section className="feature feature-quote">
+          <div className="feature-text">
+            <h2>Four kinds of body.</h2>
+            <p>
+              A body is a world, a giant, a moon or the sun, and a <code>case</code> has to answer
+              for all four. Add a fifth and the compiler lists every place that forgot it.
+            </p>
+          </div>
+          <Code
+            lang="squid"
+            code={excerpts.kinds}
+            dense
+            label="The part of the planets program that colours each kind of body"
+          />
+        </section>
+
+        <section className="feature feature-quote">
+          <div className="feature-text">
+            <h2>One owner.</h2>
+            <p>
+              <code>own</code> hands the canvas to <code>plot</code>, which writes into it and hands
+              it back. Nothing is copied, and nothing is left for a collector. The bounds check is
+              the <code>if</code>: an index the compiler cannot prove is in range does not compile.
+            </p>
+          </div>
+          <Code
+            lang="squid"
+            code={excerpts.owner}
+            dense
+            label="The part of the planets program that writes one pixel"
+          />
+        </section>
+
+        <section className="feature feature-quote">
+          <div className="feature-text">
+            <h2>Four pixels at a time.</h2>
+            <p>
+              <code>spark</code> turns a comprehension into WebAssembly SIMD. The empty sky behind
+              the planets is worked out four pixels at once.
+            </p>
+            <p className="small">
+              <a href={links.planets}>Read all {build.lines} lines</a>.
+            </p>
+          </div>
+          <Code
+            lang="squid"
+            code={excerpts.spark}
+            dense
+            label="The part of the planets program that draws the stars"
+          />
         </section>
       </div>
       <InkEdge kind="drips" />

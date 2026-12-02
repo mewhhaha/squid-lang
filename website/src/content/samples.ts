@@ -1,12 +1,5 @@
 // Every Squid sample here passes `squid check`: run `pnpm check:samples` after editing one.
 
-export const ownership = `func scale (items: own #[F32]) -> (k: F32): #[F32] =>
-  for i in 0 .. items.length:
-    items[i] := self * k
-  items := self.push k
-  return items
-`;
-
 export const tree = `type Tree is data = $Leaf U32 | $Branch (Tree, Tree)
 
 func map_tree (t: own Tree) -> (k: U32): Tree => case t of
@@ -18,19 +11,6 @@ func scale (items: own #[F32]) -> (k: F32): #[F32] =>
     items[i] := self * k
   items := self.push k
   return items
-`;
-
-export const clock = `type Clock is effect = { delta: Unit -> F32 }
-
-func step (pos: F32) -> (vel: F32): F32 =>
-  use dt <- Clock.delta ()
-  return pos + vel * dt
-
-io run (): F32 =>
-  handler clock: Clock =>
-    delta () => 0.01666667
-  return (step 10.0).handle clock
-    .run 6.0
 `;
 
 export const packed = `type Event is data = $Hit U32 | $Miss
@@ -102,4 +82,4 @@ squid build app.sq app.wasm --aot -o app
 `;
 
 /** The Squid samples by name, for the checker. */
-export const squidSamples = { ownership, tree, clock, packed, effects, comptime, spark };
+export const squidSamples = { tree, packed, effects, comptime, spark };

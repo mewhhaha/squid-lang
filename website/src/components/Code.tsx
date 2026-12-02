@@ -6,15 +6,17 @@ type CodeProps = {
   lang: "squid" | "shell";
   /** What the snippet is, for people who cannot see it. */
   label: string;
+  /** Set smaller, for code quoted from a real file, whose lines run longer than a sample's. */
+  dense?: boolean;
 };
 
 /** A sheet of paper with highlighted code on it and a button to copy it. */
-export function Code({ code, lang, label }: CodeProps) {
+export function Code({ code, lang, label, dense = false }: CodeProps) {
   const id = useId();
   const html = useMemo(() => highlighter.highlightToHtml(code.trimEnd(), { lang }), [code, lang]);
 
   return (
-    <figure className="sheet">
+    <figure className={dense ? "sheet sheet-dense" : "sheet"}>
       <section
         className="sheet-scroll"
         id={id}

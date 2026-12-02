@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { jolt } from "../jolt";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { SquidScene } from "../squid/scene";
 import { SquidMark } from "./SquidMark";
 
@@ -8,9 +7,11 @@ import { SquidMark } from "./SquidMark";
  * covers the whole hero, so a drag can start anywhere in it, and a berth that
  * says where the squid itself floats. The drawn mark fills the berth at once;
  * the 3D squid replaces it when its code arrives, and the mark stays if WebGL
- * is unavailable. Poking the squid jolts the whole page.
+ * is unavailable. `onPoke` is called when the visitor pokes the squid.
  */
-export function SquidStage() {
+export function SquidStage({ onPoke }: { onPoke: () => void }) {
+  // The scene outlives any one render, so it calls whichever `onPoke` is current.
+  const poke = useEffectEvent(onPoke);
   const hostRef = useRef<HTMLDivElement>(null);
   const berthRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -55,7 +56,7 @@ export function SquidStage() {
         try {
           scene = createSquidScene(canvas, host, berth, {
             reducedMotion: motion.matches,
-            onPoke: jolt,
+            onPoke: () => poke(),
           });
           scene.setRunning(visible);
           setStatus("ready");

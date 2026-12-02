@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { cuts, excerpt } from "./src/planets/excerpts.ts";
 
 // GitHub Pages serves the project site from /<repo>/.
 const base = process.env.BASE_PATH ?? "/squid-lang/";
@@ -62,6 +65,26 @@ function staticShells(): Plugin {
   };
 }
 
+/**
+ * The parts of planets.sq the home page quotes, cut out when the site is built.
+ * The page ships only the lines it shows, and a cut that no longer lands fails the build.
+ */
+function planetsExcerpts(): Plugin {
+  const id = "virtual:planets-excerpts";
+  const file = fileURLToPath(new URL("./src/planets/planets.sq", import.meta.url));
+  return {
+    name: "squid:planets-excerpts",
+    resolveId: (source) => (source === id ? `\0${id}` : undefined),
+    load(resolved) {
+      if (resolved !== `\0${id}`) return undefined;
+      this.addWatchFile(file);
+      const source = readFileSync(file, "utf8");
+      const quoted = Object.entries(cuts).map(([name, runs]) => [name, excerpt(source, runs)]);
+      return `export default ${JSON.stringify(Object.fromEntries(quoted))};`;
+    },
+  };
+}
+
 export default defineConfig({
   base,
   // three.js is the one large chunk, and it loads after first paint, only for the mascot.
@@ -70,6 +93,7 @@ export default defineConfig({
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
     react(),
     preloadFont(),
+    planetsExcerpts(),
     staticShells(),
   ],
 });

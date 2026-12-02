@@ -181,6 +181,20 @@
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   }
 
+  /* Code quoted from a real file has longer lines than a sample, and gets more of the row. */
+  .feature-quote {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  }
+
+  .feature-quote:nth-of-type(even) {
+    grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
+  }
+
+  /* The quotes are one run of evidence, so they sit closer together than features do. */
+  .feature-quote + .feature-quote {
+    margin-top: clamp(3.5rem, 7vw, 6.5rem);
+  }
+
   .feature:nth-of-type(even) > .feature-text {
     order: 1;
   }
@@ -390,12 +404,17 @@
     padding-inline: clamp(1rem, 2.2vw, 1.6rem);
   }
 
+  /* A word in the margin about what can be done to the thing beside it. */
+  .hint,
   .hero-hint {
     --casl: 1;
     --slnt: -10;
-    margin-top: clamp(0.6rem, 2svh, 1rem);
     font-size: 0.9em;
     font-weight: 650;
+  }
+
+  .hero-hint {
+    margin-top: clamp(0.6rem, 2svh, 1rem);
   }
 
   .stage[data-status="failed"] ~ .hero-copy .hero-hint {
@@ -514,6 +533,202 @@
     color: var(--fog);
   }
 
+  /* A race between compilers: bars that grow at one speed and stop when their build is done. */
+
+  .race ol {
+    display: grid;
+    gap: clamp(0.9rem, 2vw, 1.4rem);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .race li {
+    display: grid;
+    grid-template-columns: 3.6em minmax(0, 1fr);
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .race-name {
+    --casl: 1;
+    font-size: 1.15em;
+    font-weight: 850;
+  }
+
+  .race-lane {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  /* The slowest bar spans the lane, less the room its time needs. */
+  .race-bar {
+    flex: none;
+    width: calc(var(--share) * (100% - 5.5em));
+    height: clamp(2rem, 4.5vw, 3rem);
+    border-radius: 0.5rem;
+    background: var(--fog);
+    transform-origin: left;
+  }
+
+  .race li:first-child .race-bar {
+    background: var(--sea);
+  }
+
+  .race-time {
+    --casl: 1;
+    font-weight: 850;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .race li:first-child .race-time {
+    color: var(--sea);
+  }
+
+  .race figcaption {
+    margin-top: 1.4rem;
+    color: var(--fog);
+    font-size: 0.875em;
+  }
+
+  /* Every bar grows at the same speed, 20 times slower than its build ran, and shows its time when it stops. */
+  @media (prefers-reduced-motion: no-preference) {
+    .race [data-state="waiting"] :is(.race-bar, .race-time) {
+      visibility: hidden;
+    }
+
+    .race [data-state="running"] .race-bar {
+      animation: race-grow calc(var(--ms) * 20ms) linear both;
+    }
+
+    .race [data-state="running"] .race-time {
+      animation: race-stop 0.15s calc(var(--ms) * 20ms) both;
+    }
+  }
+
+  @keyframes race-grow {
+    from {
+      scale: 0 1;
+    }
+  }
+
+  @keyframes race-stop {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* The planets: a Squid program drawing on a canvas as wide as the page. */
+
+  .orrery {
+    margin: clamp(4.5rem, 11vw, 10rem) calc(-1 * var(--edge));
+  }
+
+  .orrery-text,
+  .orrery-foot,
+  .orrery-note {
+    padding-inline: var(--edge);
+  }
+
+  .orrery-note {
+    margin-top: 0.9rem;
+  }
+
+  .orrery-text > p {
+    max-width: 34rem;
+  }
+
+  .planets {
+    position: relative;
+    height: clamp(21rem, 70svh, 46rem);
+    overflow: clip;
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 36rem;
+  }
+
+  /* The script sizes and places the canvas so each of the program's pixels covers whole screen pixels. */
+  .planets canvas {
+    position: absolute;
+    image-rendering: pixelated;
+    cursor: grab;
+    touch-action: pan-y;
+    outline: none;
+    opacity: 0;
+    transition: opacity 0.6s;
+    /* The sky thins out towards the top and bottom instead of ending at an edge. */
+    mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  }
+
+  .planets[data-status="ready"] canvas {
+    opacity: 1;
+  }
+
+  .planets canvas[data-dragging] {
+    cursor: grabbing;
+  }
+
+  /* The canvas is masked, which would hide its own focus ring, so the box around it wears one. */
+  .planets:has(canvas:focus-visible)::after {
+    content: "";
+    position: absolute;
+    inset: 0.5rem;
+    border: 3px solid var(--focus);
+    border-radius: 1rem;
+    pointer-events: none;
+  }
+
+  .planets-dry {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    padding: var(--gutter);
+    text-align: center;
+  }
+
+  .orrery-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1.25rem 3rem;
+  }
+
+  .ink .hint {
+    color: var(--paper);
+  }
+
+  .planets[data-status="failed"] + .orrery-foot .hint {
+    display: none;
+  }
+
+  .tally {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem clamp(1.5rem, 4vw, 3rem);
+  }
+
+  .tally > div {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  .tally dt {
+    --casl: 1;
+    color: var(--sea);
+    font-size: clamp(1.5rem, 1.15rem + 1.5vw, 2.4rem);
+    font-weight: 950;
+    letter-spacing: -0.03em;
+    white-space: nowrap;
+  }
+
+  .tally dd {
+    color: var(--fog);
+  }
+
   .ledger-code dt {
     --casl: 0;
     --mono: 1;
@@ -577,6 +792,10 @@
     font-weight: 480;
     line-height: 1.62;
     tab-size: 2;
+  }
+
+  .sheet-dense pre {
+    font-size: clamp(0.75rem, 0.62rem + 0.36vw, 0.875rem);
   }
 
   .sheet code {

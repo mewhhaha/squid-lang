@@ -1,0 +1,519 @@
+// A pocket solar system. The page calls `frame` once for every picture and
+// gets the pixels back. Nothing is kept between calls: a picture is a pure
+// function of the time, the camera and the seed.
+
+type Biome is data = $Meadow | $Lagoon | $Orchid | $Autumn | $Frost
+
+type Kind is data = $World Biome | $Giant | $Moon | $Sun
+
+type Planet is data = $Planet {
+  orbit: F32,
+  phase: F32,
+  size: F32,
+  day: F32,
+  lean: F32,
+  kind: Kind,
+  ringed: Bool,
+  moons: U32,
+  seed: U32,
+}
+
+// Everything random arrives through this effect, so whoever handles it
+// decides which system gets dealt.
+type Dice is effect = { roll: Unit -> F32 }
+
+func biome_at (index: U32): Biome => case index % 5 of
+  0 => $Meadow
+  1 => $Lagoon
+  2 => $Orchid
+  3 => $Autumn
+  _ => $Frost
+
+func scatter (count: U32): %[Planet] !{ Dice } =>
+  let planets: %[Planet] = %[]
+  use deal <- Dice.roll ()
+  use pick <- Dice.roll ()
+  let first = F32.to_u32 (deal * 5.0)
+  let giant = 1 + F32.to_u32 (pick * U32.to_f32 (count - 1))
+  for i in 0..count:
+    use phase <- Dice.roll ()
+    use bulk <- Dice.roll ()
+    use day <- Dice.roll ()
+    use lean <- Dice.roll ()
+    use more <- Dice.roll ()
+    let big = i == giant
+    planets := self.push ($Planet {
+      orbit: 0.4 + 0.6 * U32.to_f32 i / U32.to_f32 (count - 1),
+      phase: phase * tau,
+      size: if big then 0.135 else 0.075 + 0.035 * bulk,
+      day: 0.25 + 0.5 * day,
+      lean: lean * 0.9 - 0.45,
+      kind: if big then $Giant else $World (biome_at (first + i)),
+      ringed: big,
+      moons: if big then 2 else F32.to_u32 (more * 2.4),
+      seed: F32.to_u32 (more * 65536.0) + i * 977,
+    })
+  return planets
+
+// --- Noise ---
+
+@[inline] func hash (x: U32): U32 =>
+  let a = (x ^ (x >> 16)) * 0x7feb352d
+  let b = (a ^ (a >> 15)) * 0x846ca68b
+  return b ^ (b >> 16)
+
+@[inline] func corner (x: U32) -> (y: U32) -> (z: U32) -> (seed: U32): F32 =>
+  let mixed = hash ((x * 0x9e3779b1) ^ (y * 0x85ebca77) ^ (z * 0xc2b2ae3d) ^ seed)
+  return U32.to_f32 (mixed & 0xffff) / 65535.0
+
+@[inline] func ease (t: F32): F32 => t * t * (3.0 - 2.0 * t)
+
+// Smooth noise between 0 and 1. The point must not be negative.
+func noise (x: F32) -> (y: F32) -> (z: F32) -> (seed: U32): F32 =>
+  let fx = floor x
+  let fy = floor y
+  let fz = floor z
+  let ix = F32.to_u32 fx
+  let iy = F32.to_u32 fy
+  let iz = F32.to_u32 fz
+  let tx = ease (x - fx)
+  let ty = ease (y - fy)
+  let tz = ease (z - fz)
+  let near = lerp
+    (lerp (corner ix iy iz seed) (corner (ix + 1) iy iz seed) tx)
+    (lerp (corner ix (iy + 1) iz seed) (corner (ix + 1) (iy + 1) iz seed) tx)
+    ty
+  let far = lerp
+    (lerp (corner ix iy (iz + 1) seed) (corner (ix + 1) iy (iz + 1) seed) tx)
+    (lerp (corner ix (iy + 1) (iz + 1) seed) (corner (ix + 1) (iy + 1) (iz + 1) seed) tx)
+    ty
+  return lerp near far tz
+
+// Layers of noise, each twice as fine and half as strong as the last.
+func cloudy (x: F32) -> (y: F32) -> (z: F32) -> (layers: U32) -> (seed: U32): F32 =>
+  let total: F32 = 0.0
+  let reach: F32 = 0.0
+  let scale: F32 = 1.0
+  let weight: F32 = 0.5
+  for layer in 0..layers:
+    total := self + weight * noise (x * scale + 40.0) (y * scale + 40.0) (z * scale + 40.0) (seed + layer)
+    reach := self + weight
+    scale := self * 2.0
+    weight := self * 0.5
+  return total / reach
+
+// --- Colour, written 0xRRGGBB as on the web ---
+
+@[inline] func channel (a: U32) -> (b: U32) -> (k: U32): U32 => (a * (256 - k) + b * k) >> 8
+
+func mix (a: U32) -> (b: U32) -> (t: F32): U32 =>
+  let k = F32.to_u32 (saturate t * 256.0)
+  return (channel (a >> 16) (b >> 16) k << 16)
+    | (channel ((a >> 8) & 255) ((b >> 8) & 255) k << 8)
+    | channel (a & 255) (b & 255) k
+
+// The canvas wants its bytes as red, green, blue, alpha.
+@[inline] func pixel (rgb: U32): U32 =>
+  0xff000000 | ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16)
+
+const bayer: #[U32] = #[0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+// An ordered dither: a threshold between 0 and 1 that repeats every four pixels.
+@[inline] func dither (x: U32) -> (y: U32): F32 =>
+  let i = (x & 3) + (y & 3) * 4
+  if i < bayer.length:
+    return (U32.to_f32 bayer[i] + 0.5) / 16.0
+  return 0.5
+
+const night = 0x0d0a24
+
+// Four flat tones from shadow to full light, with dithered edges between them.
+func tone (rgb: U32) -> (light: F32) -> (grain: F32): U32 =>
+  let step = floor (light * 4.0 + grain)
+  if step < 1.0:
+    return mix rgb night 0.78
+  if step < 2.0:
+    return mix rgb night 0.5
+  if step < 3.0:
+    return mix rgb night 0.22
+  return rgb
+
+// --- Surfaces ---
+
+type Land is data = $Land {
+  sea: F32,
+  deep: U32,
+  shallow: U32,
+  shore: U32,
+  low: U32,
+  mid: U32,
+  high: U32,
+  peak: U32,
+  air: U32,
+  caps: F32,
+}
+
+func land (biome: Biome): Land => case biome of
+  $Meadow => $Land {
+    sea: 0.46, deep: 0x1c4fa0, shallow: 0x3a96e0, shore: 0xe9d58f, low: 0x6fcf4f,
+    mid: 0x2f9a4a, high: 0x1f6c3f, peak: 0xf3f8ff, air: 0x9fdcff, caps: 0.8,
+  }
+  $Lagoon => $Land {
+    sea: 0.54, deep: 0x0f7f9c, shallow: 0x35d6c8, shore: 0xfff0b8, low: 0x9be04a,
+    mid: 0x3fb85a, high: 0x1c8050, peak: 0xe8ffe0, air: 0xb5fff0, caps: 2.0,
+  }
+  $Orchid => $Land {
+    sea: 0.44, deep: 0x1b6b7a, shallow: 0x3fb7a8, shore: 0xf6c9e0, low: 0xe26fc0,
+    mid: 0xa64fc9, high: 0x6a3aa6, peak: 0xffe9fb, air: 0xd9b8ff, caps: 0.88,
+  }
+  $Autumn => $Land {
+    sea: 0.43, deep: 0x1d4a52, shallow: 0x2f8577, shore: 0xf2dc9a, low: 0xf2b23a,
+    mid: 0xe2702e, high: 0xa63b2a, peak: 0xfff3d6, air: 0xffd9a8, caps: 0.86,
+  }
+  $Frost => $Land {
+    sea: 0.4, deep: 0x2b4fa8, shallow: 0x5c9be6, shore: 0xcfe9ff, low: 0xa8dcf5,
+    mid: 0x7fc4c9, high: 0xe4f4ff, peak: 0xffffff, air: 0xd8f0ff, caps: 0.55,
+  }
+
+func terrain (soil: Land) -> (x: F32) -> (y: F32) -> (z: F32) -> (seed: U32) -> (grain: F32): U32 =>
+  let height = cloudy (x * 1.6) (y * 1.6) (z * 1.6) 5 seed + (grain - 0.5) * 0.05
+  let frost = abs y + (noise (x * 5.0 + 9.0) (y * 5.0 + 9.0) (z * 5.0 + 9.0) seed - 0.5) * 0.25
+  if frost > soil.caps:
+    return soil.peak
+  if height < soil.sea - 0.07:
+    return soil.deep
+  if height < soil.sea:
+    return soil.shallow
+  if height < soil.sea + 0.018:
+    return soil.shore
+  if height < soil.sea + 0.09:
+    return soil.low
+  if height < soil.sea + 0.17:
+    return soil.mid
+  if height < soil.sea + 0.25:
+    return soil.high
+  return soil.peak
+
+func bands (x: F32) -> (y: F32) -> (z: F32) -> (seed: U32) -> (grain: F32): U32 =>
+  let swirl = cloudy (x * 1.3) (y * 3.0) (z * 1.3) 3 seed
+  let at = y * 5.5 + swirl * 1.8 + 20.0 + (grain - 0.5) * 0.22
+  let stripe = hash (F32.to_u32 (floor at) + seed) & 3
+  let cool = (seed & 1) == 0
+  return case stripe of
+    0 => if cool then 0xdff7ee else 0xf7e6c0
+    1 => if cool then 0x8fd8cf else 0xe4b077
+    2 => if cool then 0x4aa9b8 else 0xc47f52
+    _ => if cool then 0x2c7a99 else 0xf0cf9a
+
+func craters (x: F32) -> (y: F32) -> (z: F32) -> (seed: U32): U32 =>
+  let rough = cloudy (x * 2.2) (y * 2.2) (z * 2.2) 3 seed
+  if rough < 0.42:
+    return 0x77718f
+  if rough < 0.56:
+    return 0xa29dba
+  return 0xcfcbe0
+
+func fire (x: F32) -> (y: F32) -> (z: F32) -> (time: F32) -> (edge: F32) -> (grain: F32): U32 =>
+  let heat = cloudy (x * 2.4) (y * 2.4 + time * 0.07) (z * 2.4) 4 7 + edge * 0.3 + (grain - 0.5) * 0.08
+  if heat > 0.84:
+    return 0xfffbe0
+  if heat > 0.7:
+    return 0xffe27a
+  if heat > 0.56:
+    return 0xffb732
+  return 0xf5761f
+
+// --- The canvas ---
+
+type Canvas is data = $Canvas {
+  width: U32,
+  height: U32,
+  pixels: #[U32],
+  depth: #[F32],
+}
+
+// Writes pixel `i` if nothing nearer has been drawn there.
+func plot (canvas: own Canvas) -> (i: U32) -> (near: F32) -> (rgb: U32): Canvas =>
+  if i >= canvas.depth.length or i >= canvas.pixels.length:
+    return canvas
+  if near > canvas.depth[i]:
+    canvas.depth[i] := near
+    canvas.pixels[i] := pixel rgb
+  return canvas
+
+// Where a point lands among the pixels. A point off the canvas gets an index
+// past the end, which `plot` ignores.
+func spot (canvas: Canvas) -> (x: F32) -> (y: F32): U32 =>
+  if x < 0.0 or y < 0.0:
+    return 0xffffffff
+  let px = F32.to_u32 x
+  let py = F32.to_u32 y
+  if px >= canvas.width or py >= canvas.height:
+    return 0xffffffff
+  return py * canvas.width + px
+
+// The pixels a circle of this reach can touch, kept inside the canvas.
+func box (width: U32)
+  -> (height: U32)
+  -> (x: F32)
+  -> (y: F32)
+  -> (reach: F32): (U32, U32, U32, U32) =>
+    return (
+      F32.to_u32 (max 0.0 (x - reach)),
+      min width (F32.to_u32 (max 0.0 (x + reach + 1.0))),
+      F32.to_u32 (max 0.0 (y - reach)),
+      min height (F32.to_u32 (max 0.0 (y + reach + 1.0))),
+    )
+
+// --- The camera ---
+
+type View is data = $View {
+  yaw_sin: F32,
+  yaw_cos: F32,
+  tilt_sin: F32,
+  tilt_cos: F32,
+  mid_x: F32,
+  mid_y: F32,
+  zoom: F32,
+  plump: F32,
+}
+
+// Turns a direction in the system into one as the camera sees it:
+// right, up, and towards the viewer.
+func seen (view: View) -> (x: F32) -> (y: F32) -> (z: F32): (F32, F32, F32) =>
+  let side = x * view.yaw_cos + z * view.yaw_sin
+  let away = z * view.yaw_cos - x * view.yaw_sin
+  return (side, y * view.tilt_cos - away * view.tilt_sin, y * view.tilt_sin + away * view.tilt_cos)
+
+// And back again.
+func unseen (view: View) -> (x: F32) -> (y: F32) -> (z: F32): (F32, F32, F32) =>
+  let up = y * view.tilt_cos + z * view.tilt_sin
+  let away = z * view.tilt_cos - y * view.tilt_sin
+  return (x * view.yaw_cos - away * view.yaw_sin, up, x * view.yaw_sin + away * view.yaw_cos)
+
+type Globe is data = $Globe {
+  x: F32,
+  y: F32,
+  near: F32,
+  radius: F32,
+  kind: Kind,
+  seed: U32,
+  spin: F32,
+  lean: F32,
+  sun_x: F32,
+  sun_y: F32,
+  sun_z: F32,
+}
+
+// Stands a globe at a place in the system and works out where its light comes from.
+func globe (view: View)
+  -> (x: F32)
+  -> (z: F32)
+  -> (size: F32)
+  -> (kind: Kind)
+  -> (seed: U32)
+  -> (spin: F32)
+  -> (lean: F32): Globe =>
+    let (side, up, toward) = seen view x 0.0 z
+    let far = max 0.0001 (F32.length3 side up toward)
+    return $Globe {
+      x: floor (view.mid_x + side * view.zoom) + 0.5,
+      y: floor (view.mid_y - up * view.zoom) + 0.5,
+      near: toward * view.zoom,
+      radius: floor (size * view.zoom * view.plump * (1.0 + 0.2 * toward) * 2.0 + 0.5) / 2.0,
+      kind,
+      seed,
+      spin,
+      lean,
+      sun_x: 0.0 - side / far,
+      sun_y: 0.0 - up / far,
+      sun_z: 0.0 - toward / far,
+    }
+
+// Light on a surface that faces (x, y, z): mostly the sun, and a little from
+// a lamp behind the camera so that no world is ever all night.
+@[inline] func lit (ball: Globe) -> (x: F32) -> (y: F32) -> (z: F32): F32 =>
+  let direct = max 0.0 (x * ball.sun_x + y * ball.sun_y + z * ball.sun_z)
+  let fill = max 0.0 (y * 0.35 + z * 0.94 - x * 0.1)
+  return direct * 0.75 + fill * 0.5
+
+func paint (canvas: own Canvas) -> (view: View) -> (ball: Globe) -> (time: F32): Canvas =>
+  let $Globe { x, y, near, radius, kind, seed, spin, lean } = ball
+  let (spin_sin, spin_cos) = sin_cos (wrap tau spin)
+  let (drift_sin, drift_cos) = sin_cos (wrap tau (spin * 0.7 + time * 0.03))
+  let (lean_sin, lean_cos) = sin_cos lean
+  let (left, right, top, bottom) = box canvas.width canvas.height x y radius
+  for py in top..bottom:
+    for px in left..right:
+      let dx = (U32.to_f32 px + 0.5 - x) / radius
+      let dy = (y - U32.to_f32 py - 0.5) / radius
+      let rim = dx * dx + dy * dy
+      let i = py * canvas.width + px
+      if rim < 1.0 and i < canvas.depth.length and i < canvas.pixels.length:
+        let dz = sqrt (1.0 - rim)
+        if near + dz * radius > canvas.depth[i]:
+          // The point on the globe under this pixel, turned back to how the globe itself lies.
+          let (wx, wy, wz) = unseen view dx dy dz
+          let ax = wx * lean_cos + wy * lean_sin
+          let ay = wy * lean_cos - wx * lean_sin
+          let gx = ax * spin_cos - wz * spin_sin
+          let gz = ax * spin_sin + wz * spin_cos
+          let grain = dither px py
+          let light = lit ball dx dy dz
+          let rgb = case kind of
+            $Sun => fire gx ay gz time dz grain
+            $Moon => tone (craters gx ay gz seed) light grain
+            $Giant => tone (bands gx ay gz seed grain) light grain
+            $World biome => do:
+              let soil = land biome
+              let ground = terrain soil gx ay gz seed grain
+              let cx = ax * drift_cos - wz * drift_sin
+              let cz = ax * drift_sin + wz * drift_cos
+              let cover = cloudy (cx * 2.3) (ay * 3.4) (cz * 2.3) 3 (seed + 50)
+              let sky = if cover > 0.61 + grain * 0.04 then 0xffffff else ground
+              let hazy = if rim > 0.8 then mix sky soil.air 0.45 else sky
+              break tone hazy light grain
+          canvas.depth[i] := near + dz * radius
+          canvas.pixels[i] := pixel rgb
+  return canvas
+
+// The sun's glow: dithered rays that thin out with distance.
+func glow (canvas: own Canvas) -> (ball: Globe) -> (time: F32): Canvas =>
+  let $Globe { x, y, near, radius } = ball
+  let width = canvas.width
+  let reach = radius * 2.1
+  let (left, right, top, bottom) = box canvas.width canvas.height x y reach
+  for py in top..bottom:
+    for px in left..right:
+      let dx = (U32.to_f32 px + 0.5 - x) / radius
+      let dy = (U32.to_f32 py + 0.5 - y) / radius
+      let far = sqrt (dx * dx + dy * dy)
+      if far >= 1.0 and far < 2.1:
+        let ray = noise (dx / far * 2.5 + 8.0) (dy / far * 2.5 + 8.0) (time * 0.25) 3
+        let fade = 1.0 - (far - 1.0) / 1.1
+        let strength = fade * fade * (0.45 + ray * 0.9)
+        if strength > dither px py * 0.9 + 0.08:
+          let rgb = if strength > 0.75 then 0xffd166 else 0xf58a1f
+          canvas := plot self (py * width + px) near rgb
+  return canvas
+
+// A flat ring in the plane of the planet's equator.
+func ring (canvas: own Canvas) -> (view: View) -> (ball: Globe): Canvas =>
+  let $Globe { x, y, near, radius, seed, lean, sun_x, sun_y, sun_z } = ball
+  let (lean_sin, lean_cos) = sin_cos lean
+  let (ax, ay, az) = seen view lean_cos lean_sin 0.0
+  let (bx, by, bz) = seen view 0.0 0.0 1.0
+  let cross = ax * by - bx * ay
+  if abs cross < 0.02:
+    return canvas
+  let width = canvas.width
+  let reach = radius * 2.25
+  let (left, right, top, bottom) = box canvas.width canvas.height x y reach
+  for py in top..bottom:
+    for px in left..right:
+      let dx = (U32.to_f32 px + 0.5 - x) / radius
+      let dy = (y - U32.to_f32 py - 0.5) / radius
+      let a = (dx * by - bx * dy) / cross
+      let b = (ax * dy - dx * ay) / cross
+      let out = sqrt (a * a + b * b)
+      if out > 1.4 and out < 2.2:
+        let lane = hash (F32.to_u32 (out * 13.0) + seed) & 7
+        if lane > 1:
+          // In the planet's shadow if the planet sits between this point and the sun.
+          let qx = a * ax + b * bx
+          let qy = a * ay + b * by
+          let qz = a * az + b * bz
+          let along = qx * sun_x + qy * sun_y + qz * sun_z
+          let aside = out * out - along * along
+          let lit = if along < 0.0 and aside < 1.0 then 0.25 else 1.0
+          let rgb = if lane > 4 then 0xf3dfb5 else 0xc9a57a
+          canvas := plot self (py * width + px) (near + qz * radius) (tone rgb lit 0.5)
+  return canvas
+
+// A dotted line along an orbit.
+func trace (canvas: own Canvas) -> (view: View) -> (orbit: F32): Canvas =>
+  let dots = F32.to_u32 (orbit * view.zoom * 0.8)
+  for dot in 0..dots:
+    let (sine, cosine) = sin_cos (U32.to_f32 dot * tau / U32.to_f32 dots)
+    let (side, up, toward) = seen view (cosine * orbit) 0.0 (sine * orbit)
+    let i = spot canvas (view.mid_x + side * view.zoom) (view.mid_y - up * view.zoom)
+    canvas := plot self i (toward * view.zoom) 0x23906c
+  return canvas
+
+// One pixel of empty sky: mostly nothing, now and then a star.
+func star (i: U32) -> (slide: U32) -> (tick: U32): U32 =>
+  let at = hash (i + slide)
+  let blink = ((at >> 12) + tick) & 31
+  return if (at & 1023) != 0 then 0
+    else if (at & 0x3000) == 0 and blink > 2 then 0xffffffff
+    else if (at & 0x4000) == 0 then 0xffd6a08f
+    else 0xff70443d
+
+io frame (input: #[F32]): #[U32] =>
+  if input.length < 6:
+    return #[]
+  let width = F32.to_u32 input[0]
+  let height = F32.to_u32 input[1]
+  let time = input[2]
+  let turn = input[3]
+  let tip = input[4]
+  let state = F32.to_u32 input[5]
+  if width < 16 or height < 16:
+    return #[]
+
+  // The same seed always deals the same system.
+  handler dice: Dice =>
+    roll () =>
+      state := hash (self + 0x9e3779b9)
+      return U32.to_f32 (state >> 8) / 16777216.0
+  let planets = scatter.handle dice
+    .run 4
+
+  // Lean the camera back far enough that the orbits fill a canvas of this shape.
+  let shape = U32.to_f32 height / U32.to_f32 width
+  let tilt = clamp 0.3 0.95 (shape * 1.35 - 0.22 + tip)
+  let (yaw_sin, yaw_cos) = sin_cos (wrap tau turn)
+  let zoom = min (U32.to_f32 width / 2.5) (U32.to_f32 height / (2.0 * tilt + 0.46))
+  let view = $View {
+    yaw_sin,
+    yaw_cos,
+    tilt_sin: tilt,
+    tilt_cos: sqrt (1.0 - tilt * tilt),
+    mid_x: U32.to_f32 width * 0.5,
+    mid_y: U32.to_f32 height * 0.5,
+    zoom,
+    // On a small canvas the worlds are drawn larger than life, so they stay worth looking at.
+    plump: clamp 1.0 1.6 (150.0 / zoom),
+  }
+
+  let slide = F32.to_u32 (wrap 4096.0 (turn * 40.0))
+  let tick = F32.to_u32 (time * 6.0)
+  let canvas = $Canvas {
+    width,
+    height,
+    pixels: spark #[star i slide tick | i <- 0..width * height],
+    depth: Array.create (width * height) (-100000.0),
+  }
+
+  let sun = globe view 0.0 0.0 0.12 $Sun 1 (time * 0.05) 0.1
+  canvas := paint self view sun time
+  canvas := glow self sun time
+
+  for planet in planets:
+    let $Planet { orbit, phase, size, day, lean, kind, ringed, moons, seed } = planet
+    let angle = wrap tau (phase + time * 0.11 / (orbit * sqrt orbit))
+    let (sine, cosine) = sin_cos angle
+    let here_x = cosine * orbit
+    let here_z = sine * orbit
+    let ball = globe view here_x here_z size kind seed (time * day) lean
+    canvas := paint self view ball time
+    if ringed:
+      canvas := ring self view ball
+    for moon in 0..moons:
+      let lap = size * (2.6 + 0.9 * U32.to_f32 moon)
+      let (moon_sin, moon_cos) = sin_cos (wrap tau (phase * 3.0 + time * (0.9 - 0.3 * U32.to_f32 moon)))
+      let small = globe view (here_x + moon_cos * lap) (here_z + moon_sin * lap) (size * 0.27) $Moon (seed + moon + 3) (time * 0.3) 0.0
+      canvas := paint self view small time
+    canvas := trace self view orbit
+
+  return canvas.pixels
