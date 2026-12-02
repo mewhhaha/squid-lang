@@ -402,6 +402,58 @@ fn build_wtime_config(profile: Option<&str>, fuel: Option<u64>) -> Result<Config
     Ok(cfg)
 }
 
+// Stage the raw compiler module so a wrapper error leaves the destination intact.
+struct WasiBuildFile(PathBuf);
+
+impl WasiBuildFile {
+    fn create(dest: &Path) -> std::io::Result<Self> {
+        loop {
+            let path = make_temp_wasm("wasi-build");
+            if path.file_name() == dest.file_name() {
+                continue;
+            }
+            match fs::File::create_new(&path) {
+                Ok(_) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn finish(&self, dest: &str, export: Option<&str>) -> Result<wasi::WasiWrapResult, String> {
+        let raw = fs::read(&self.0).map_err(|e| format!("reading compiler output: {e}"))?;
+        let wrapped = wasi::wrap_module_as_wasi(&raw, export)?;
+        fs::write(dest, &wrapped.bytes).map_err(|e| format!("writing {dest}: {e}"))?;
+        Ok(wrapped)
+    }
+}
+
+impl Drop for WasiBuildFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+// Keep compiler numbers and diagnostic records intact, including older compilers' JSON lines.
+fn compiler_output_json(stdout: &str) -> String {
+    let output = stdout.trim();
+    if parse_json(output).is_ok() {
+        return output.into();
+    }
+    let records: Vec<_> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            if parse_json(line).is_ok() {
+                line.to_owned()
+            } else {
+                json_escape(line)
+            }
+        })
+        .collect();
+    format!("[{}]", records.join(","))
+}
+
 fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
         println!("{USAGE}");
@@ -585,11 +637,22 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         },
         entry.clone(),
     ];
+    let mut wasi_file = None;
     if let Some(dest) = &destination {
-        compiler_args.push(dest.clone());
-    }
-    if wasi {
-        compiler_args.push("--single-shot".to_string());
+        if wasi {
+            let stage = match WasiBuildFile::create(Path::new(dest)) {
+                Ok(file) => file,
+                Err(e) => {
+                    eprintln!("Failed to stage WASI build for {dest}: {e}");
+                    return 1;
+                }
+            };
+            compiler_args.push(stage.0.to_string_lossy().into_owned());
+            compiler_args.push("--single-shot".to_string());
+            wasi_file = Some(stage);
+        } else {
+            compiler_args.push(dest.clone());
+        }
     }
     compiler_args.extend(options);
 
@@ -613,7 +676,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         };
     }
 
-    if json {
+    if json && (!wasi || !res.success) {
         if !res.stdout.is_empty() {
             print!("{}", res.stdout);
         }
@@ -623,9 +686,11 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         return if res.success { 0 } else { 1 };
     }
 
-    let diags = parse_compiler_diagnostics(&res.stdout);
-    if !diags.is_empty() {
-        eprintln!("{}", format_diagnostics(&diags));
+    if !json {
+        let diags = parse_compiler_diagnostics(&res.stdout);
+        if !diags.is_empty() {
+            eprintln!("{}", format_diagnostics(&diags));
+        }
     }
     if !res.stderr.trim().is_empty() {
         eprintln!("{}", res.stderr.trim_end());
@@ -646,30 +711,37 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     }
 
     if let Some(dest) = &destination {
-        if wasi {
-            let raw = match fs::read(dest) {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("Failed to read {dest}: {e}");
+        if let Some(file) = wasi_file {
+            let wrapped = match file.finish(dest, wasi_export.as_deref()) {
+                Ok(wrapped) => wrapped,
+                Err(error) => {
+                    eprintln!("Failed to emit WASI module: {error}");
+                    if json {
+                        println!(r#"{{"success":false,"wasi":true,"compiler":{},"error":{}}}"#,
+                            compiler_output_json(&res.stdout), json_escape(&error));
+                    }
                     return 1;
                 }
             };
-            let wrapped = match wasi::wrap_module_as_wasi(&raw, wasi_export.as_deref()) {
-                Ok(w) => w,
-                Err(e) => {
-                    eprintln!("Failed to emit WASI module: {e}");
-                    return 1;
-                }
-            };
-            if let Err(e) = fs::write(dest, &wrapped.bytes) {
-                eprintln!("Failed to write WASI module {dest}: {e}");
-                return 1;
+            use wasi::WasmOptStatus;
+            match &wrapped.wasm_opt {
+                WasmOptStatus::NotFound => eprintln!("note: wasm-opt not found on PATH; using built-in WASI optimization"),
+                WasmOptStatus::Failed(reason) => eprintln!("warning: wasm-opt failed; using validated WASI output ({})",
+                    reason.lines().next().unwrap_or(reason)),
+                _ => {}
             }
-            println!(
-                "{dest}: {} bytes (wasi preview1, export `{}`)",
-                wrapped.bytes.len(),
-                wrapped.export_name
-            );
+            if json {
+                let status = match &wrapped.wasm_opt {
+                    WasmOptStatus::Applied { before, after } => format!(r#"{{"status":"applied","before":{before},"after":{after}}}"#),
+                    WasmOptStatus::NotFound => r#"{"status":"not_found"}"#.into(),
+                    WasmOptStatus::NotSmaller => r#"{"status":"not_smaller"}"#.into(),
+                    WasmOptStatus::Failed(error) => format!(r#"{{"status":"failed","error":{}}}"#, json_escape(error)),
+                };
+                println!(r#"{{"success":true,"compiler":{},"wasi":true,"export":{},"bytes":{},"wasm_opt":{status}}}"#,
+                    compiler_output_json(&res.stdout), json_escape(&wrapped.export_name), wrapped.bytes.len());
+            } else {
+                println!("{dest}: {} bytes (wasi preview1, export `{}`)", wrapped.bytes.len(), wrapped.export_name);
+            }
             return 0;
         }
         let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);

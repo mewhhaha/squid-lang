@@ -55,7 +55,17 @@ enum WasiOutputKind {
     ArrayU32,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum WasmOptStatus {
+    Applied { before: usize, after: usize },
+    NotFound,
+    NotSmaller,
+    Failed(String),
+}
+
+#[derive(Debug)]
 pub struct WasiWrapResult {
+    pub wasm_opt: WasmOptStatus,
     pub bytes: Vec<u8>,
     pub export_name: String,
 }
@@ -73,7 +83,6 @@ struct ExprRefs {
 struct WasmFeaturesUsed {
     tail_calls: bool,
     relaxed_simd: bool,
-    memory64: bool,
 }
 
 struct OrigImport<'a> {
@@ -162,13 +171,13 @@ pub fn wrap_module_as_wasi(
     wasm: &[u8],
     requested_export: Option<&str>,
 ) -> Result<WasiWrapResult, String> {
-    wrap_module_as_wasi_inner(wasm, requested_export, true)
+    wrap_module_as_wasi_inner(wasm, requested_export, Command::new("wasm-opt"))
 }
 
 fn wrap_module_as_wasi_inner(
     wasm: &[u8],
     requested_export: Option<&str>,
-    run_wasm_opt: bool,
+    optimizer: Command,
 ) -> Result<WasiWrapResult, String> {
     if wasm.len() < 8 || wasm[..8] != WASM_MAGIC {
         return Err("input is not a valid WebAssembly binary".to_string());
@@ -220,6 +229,13 @@ fn wrap_module_as_wasi_inner(
         Some(sec) => parse_non_function_imports(sec.payload)?,
         None => Vec::new(),
     };
+    let memory = sections.iter().find(|s| s.id == SEC_MEMORY);
+    let private_memory = memory
+        .map(|s| check_defined_wasi_memories(s.payload))
+        .transpose()?
+        .unwrap_or(false)
+        && !orig_imports.iter().any(|i| i.kind == 2);
+    let strip_trap_sites = abi.version == 8 && private_memory;
     let imported_table_count = orig_imports.iter().filter(|i| i.kind == 0x01).count();
     let imported_global_count = orig_imports.iter().filter(|i| i.kind == 0x03).count();
 
@@ -557,11 +573,8 @@ fn wrap_module_as_wasi_inner(
     encode_u32_leb(&mut func_body, start_type_idx);
     let new_func_sec = encode_vec_section((live_func_list.len() + 1) as u32, &func_body);
 
-    let new_mem_sec = match sections.iter().find(|s| s.id == SEC_MEMORY) {
-        Some(sec) => {
-            features.memory64 = memory_section_is_memory64(sec.payload)?;
-            sec.payload.to_vec()
-        }
+    let new_mem_sec = match memory {
+        Some(sec) => sec.payload.to_vec(),
         None => {
             // Scalar-only Squid module without memory: add 1 scratch page for WASI I/O.
             let mut m = Vec::new();
@@ -645,7 +658,9 @@ fn wrap_module_as_wasi_inner(
     let mut new_code_sec = Vec::new();
     encode_u32_leb(&mut new_code_sec, (live_func_list.len() + 1) as u32);
     for &orig_i in &live_func_list {
-        let rewritten = rewrite_function_body(orig_func_bodies[orig_i], &mut ctx)?;
+        let signature = orig_types[orig_func_types[orig_i] as usize]; // checked by remap_type above
+        let params = ByteReader::new(&signature[1..]).u32_leb()?;
+        let rewritten = rewrite_function_body(orig_func_bodies[orig_i], params, strip_trap_sites, &mut ctx)?;
         encode_u32_leb(&mut new_code_sec, rewritten.len() as u32);
         new_code_sec.extend_from_slice(&rewritten);
     }
@@ -697,22 +712,20 @@ fn wrap_module_as_wasi_inner(
 
     // Optional size optimization via `wasm-opt` when installed on PATH; keep the
     // already-pruned pure-Rust module if `wasm-opt` is absent or does not improve size.
-    if run_wasm_opt && let Some(optimized) = try_optimize_with_wasm_opt(&out, &features, &engine) {
-        out = optimized;
-    }
-
+    let wasm_opt = try_optimize_with_wasm_opt(optimizer, &mut out, &features, &engine);
     Ok(WasiWrapResult {
+        wasm_opt,
         bytes: out,
         export_name: target.name.clone(),
     })
 }
 
 fn try_optimize_with_wasm_opt(
-    wasm: &[u8],
+    mut cmd: Command,
+    wasm: &mut Vec<u8>,
     features: &WasmFeaturesUsed,
     engine: &Engine,
-) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("wasm-opt");
+) -> WasmOptStatus {
     cmd.args([
         "--enable-bulk-memory",
         "--enable-simd",
@@ -727,9 +740,6 @@ fn try_optimize_with_wasm_opt(
     if features.relaxed_simd {
         cmd.arg("--enable-relaxed-simd");
     }
-    if features.memory64 {
-        cmd.arg("--enable-memory64");
-    }
     cmd.args([
         "-Os",
         "--converge",
@@ -742,22 +752,46 @@ fn try_optimize_with_wasm_opt(
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null());
+    .stderr(Stdio::piped());
 
-    let mut child = cmd.spawn().ok()?;
-    let mut stdin = child.stdin.take()?;
-    let input = wasm.to_vec();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&input);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return WasmOptStatus::NotFound,
+        Err(e) => return WasmOptStatus::Failed(e.to_string()),
+    };
+    let mut stdin = child.stdin.take().expect("piped wasm-opt stdin");
+    // Feed the input concurrently while draining both output pipes.
+    let (written, output) = std::thread::scope(|scope| {
+        let input = wasm.as_slice();
+        let writer = scope.spawn(move || stdin.write_all(input));
+        let output = child.wait_with_output();
+        (writer.join().expect("wasm-opt stdin writer"), output)
     });
-    let output = child.wait_with_output().ok()?;
-    let _ = writer.join();
-
-    if !output.status.success() || output.stdout.is_empty() || output.stdout.len() >= wasm.len() {
-        return None;
+    let output = match output {
+        Ok(output) => output,
+        Err(e) => return WasmOptStatus::Failed(e.to_string()),
+    };
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return WasmOptStatus::Failed(
+            format!("{} {}", output.status, stderr.trim())
+                .trim_end()
+                .into(),
+        );
     }
-    engine.compile(&output.stdout).ok()?;
-    Some(output.stdout)
+    if let Err(e) = written {
+        return WasmOptStatus::Failed(format!("writing optimizer input: {e}"));
+    }
+    if let Err(e) = engine.compile(&output.stdout) {
+        return WasmOptStatus::Failed(format!("invalid optimizer output: {e}"));
+    }
+    let before = wasm.len();
+    let after = output.stdout.len();
+    if after >= before {
+        return WasmOptStatus::NotSmaller;
+    }
+    *wasm = output.stdout;
+    WasmOptStatus::Applied { before, after }
 }
 
 fn select_export<'a>(
@@ -842,7 +876,7 @@ fn parse_non_function_imports(payload: &[u8]) -> Result<Vec<OrigImport<'_>>, Str
                 });
             }
             0x02 => {
-                skip_limits(&mut r)?;
+                check_wasi_memory_limits(&mut r)?;
                 out.push(OrigImport {
                     raw_prefix: &payload[entry_start..prefix_end],
                     kind,
@@ -966,26 +1000,22 @@ fn parse_globals(payload: &[u8]) -> Result<Vec<OrigGlobal<'_>>, String> {
     Ok(out)
 }
 
-fn memory_section_is_memory64(payload: &[u8]) -> Result<bool, String> {
+fn check_wasi_memory_limits(r: &mut ByteReader<'_>) -> Result<(), String> {
+    if r.peek()? & 4 != 0 {
+        return Err("WASI Preview 1 requires 32-bit linear memory. Build without --memory64 when using --wasi.".into());
+    }
+    skip_limits(r)
+}
+
+// Imported or shared memory may expose diagnostic writes even after the guest traps.
+fn check_defined_wasi_memories(payload: &[u8]) -> Result<bool, String> {
     let mut r = ByteReader::new(payload);
     let count = r.u32_leb()?;
-    let mut is_mem64 = false;
+    let first_is_private = count > 0 && r.peek()? & 2 == 0;
     for _ in 0..count {
-        let flags = r.byte()?;
-        if (flags & 0x04) != 0 {
-            is_mem64 = true;
-            let _ = r.u64_leb()?;
-            if (flags & 0x01) != 0 {
-                let _ = r.u64_leb()?;
-            }
-        } else {
-            let _ = r.u32_leb()?;
-            if (flags & 0x01) != 0 {
-                let _ = r.u32_leb()?;
-            }
-        }
+        check_wasi_memory_limits(&mut r)?;
     }
-    Ok(is_mem64)
+    Ok(first_is_private)
 }
 
 fn scan_element_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), String> {
@@ -1340,21 +1370,41 @@ fn rewrite_data_section(payload: &[u8], ctx: &mut RemapCtx<'_>) -> Result<Vec<u8
     Ok(out)
 }
 
-fn rewrite_function_body(body: &[u8], ctx: &mut RemapCtx<'_>) -> Result<Vec<u8>, String> {
+fn rewrite_function_body(
+    body: &[u8],
+    params: u32,
+    strip_trap_sites: bool,
+    ctx: &mut RemapCtx<'_>,
+) -> Result<Vec<u8>, String> {
     let mut r = ByteReader::new(body);
     let mut out = Vec::with_capacity(body.len() + 16);
 
     // Copy locals declaration verbatim.
     let local_groups = r.u32_leb()?;
     encode_u32_leb(&mut out, local_groups);
+    let mut local_count = params;
     for _ in 0..local_groups {
         let n = r.u32_leb()?;
+        local_count = local_count.checked_add(n).ok_or("too many Wasm locals")?;
         let valtype = r.byte()?;
         encode_u32_leb(&mut out, n);
         out.push(valtype);
     }
 
-    rewrite_expr(&mut r, &mut out, ctx)?;
+    let mut offsets = Vec::new();
+    let mut uses = HashMap::<u32, usize>::new();
+    rewrite_instructions(&mut r, &mut out, ctx, |offset, local| {
+        offsets.push(offset);
+        if let Some(index) = local {
+            if index >= local_count {
+                return Err(format!("out-of-range Wasm local index {index}"));
+            }
+            *uses.entry(index).or_default() += 1;
+        }
+        Ok(())
+    })?;
+    offsets.push(out.len());
+    compact_body(&mut out, &offsets, params, &uses, strip_trap_sites);
     if r.remaining() != 0 {
         return Err(format!(
             "unexpected {} trailing bytes in Wasm function body",
@@ -1364,14 +1414,74 @@ fn rewrite_function_body(body: &[u8], ctx: &mut RemapCtx<'_>) -> Result<Vec<u8>,
     Ok(out)
 }
 
+// Offsets are recorded by the instruction decoder, so immediates (including SIMD
+// constants) and structured control boundaries can never masquerade as instructions.
+fn compact_body(
+    body: &mut Vec<u8>,
+    offsets: &[usize],
+    params: u32,
+    uses: &HashMap<u32, usize>,
+    strip_trap_sites: bool,
+) {
+    let mut write = offsets[0];
+    let mut i = 0;
+    while i + 1 < offsets.len() {
+        let start = offsets[i];
+        let end = offsets[i + 1];
+        if body[start] == 0x21 && i + 2 < offsets.len() && body[end] == 0x20 {
+            // Local indices were re-encoded canonically while remapping the body.
+            let after_get = offsets[i + 2];
+            if body[start + 1..end] == body[end + 1..after_get] {
+                let local = ByteReader::new(&body[start + 1..end])
+                    .u32_leb()
+                    .expect("decoded local");
+                if local < params || uses[&local] != 2 {
+                    body.copy_within(start..end, write);
+                    body[write] = 0x22; // local.tee
+                    write += end - start;
+                }
+                i += 2;
+                continue;
+            }
+        }
+        // Squid ABI 8's trap-site word is private diagnostic scratch. The
+        // standalone command discards its trap manifest and terminates on trap.
+        if strip_trap_sites && i + 4 < offsets.len() && body[start..end] == [0x41, 0x84, 0x06] // i32.const 772
+            && body[end] == 0x41
+            && body[offsets[i + 2]..offsets[i + 3]] == [0x36, 2, 0]
+            && body[offsets[i + 3]] == 0x00
+        {
+            i += 3; // retain the unreachable
+            continue;
+        }
+        if write != start {
+            body.copy_within(start..end, write);
+        }
+        write += end - start;
+        i += 1;
+    }
+    body.truncate(write);
+}
+
 fn rewrite_expr(
     r: &mut ByteReader<'_>,
     out: &mut Vec<u8>,
     ctx: &mut RemapCtx<'_>,
 ) -> Result<(), String> {
+    rewrite_instructions(r, out, ctx, |_, _| Ok(()))
+}
+
+fn rewrite_instructions(
+    r: &mut ByteReader<'_>,
+    out: &mut Vec<u8>,
+    ctx: &mut RemapCtx<'_>,
+    mut visit: impl FnMut(usize, Option<u32>) -> Result<(), String>,
+) -> Result<(), String> {
     let mut depth: u32 = 1;
     while depth > 0 {
         let op = r.byte()?;
+        let start = out.len();
+        let mut local = None;
         out.push(op);
         match op {
             0x00 | 0x01 | 0x05 | 0x0A | 0x0F | 0x19 | 0x1A | 0x1B | 0xD1 | 0xD3 | 0xD4 => {}
@@ -1402,9 +1512,14 @@ fn rewrite_expr(
                     }
                 }
             }
-            0x07 | 0x08 | 0x09 | 0x0C | 0x0D | 0x14 | 0x15 | 0x18 | 0x20 | 0x21 | 0x22 | 0x25
+            0x07 | 0x08 | 0x09 | 0x0C | 0x0D | 0x14 | 0x15 | 0x18 | 0x25
             | 0x26 | 0x3F | 0x40 | 0xD5 | 0xD6 => {
                 copy_u32_leb(r, out)?;
+            }
+            0x20..=0x22 => {
+                let index = r.u32_leb()?;
+                encode_u32_leb(out, index);
+                local = Some(index);
             }
             0x23 | 0x24 => {
                 // global.get, global.set -> remap pruned global index
@@ -1472,6 +1587,7 @@ fn rewrite_expr(
             }
             other => return Err(format!("unsupported Wasm opcode 0x{other:02x}")),
         }
+        visit(start, local)?;
     }
     Ok(())
 }
@@ -1615,20 +1731,21 @@ struct StartBuildParams {
 // Fixed scratch lives at page-0 [800..1024) (224 bytes, unused gap between trap_site_offset 772..776
 // and owner_table 1024..2048), so it never relocates when squid:allocate grows the transport bank.
 const SCRATCH_BASE: i32 = 800;
-const L_SCRATCH: u32 = 0; // i32: scratch base (0..8 iov, 8..12 nio, 16..224 fmt/utf8 buf)
-const L_RAW: u32 = 1; // i32: raw input buffer / packet ptr
-const L_CAP: u32 = 2; // i32: capacity in bytes
-const L_LEN: u32 = 3; // i32: length in bytes
-const L_NEW: u32 = 4; // i32: new buffer on grow / temp ptr
-const L_PKT: u32 = 5; // i32: output packet ptr / arg ptr
-const L_IDX: u32 = 6; // i32: loop index
-const L_OUT: u32 = 7; // i32: output counter / pos / write cursor
-const L_TMP: u32 = 8; // i32: byte / codepoint / rem len
-const L_TMP2: u32 = 9; // i32: secondary temp / is_neg
-const L_RES32: u32 = 10; // i32: 32-bit call result
-const L_USED: u32 = 11; // i32: total bytes allocated in transport bank (for relocation tracking)
-const L_RAW_OFF: u32 = 12; // i32: byte offset of L_RAW within transport bank
-const L_RES64: u32 = 13; // i64: 64-bit call result / u64 formatting value
+const IO_COUNT: i32 = SCRATCH_BASE + 8;
+const DECIMAL_END: i32 = SCRATCH_BASE + 64;
+const L_RAW: u32 = 0; // i32: raw input buffer / packet ptr
+const L_CAP: u32 = 1; // i32: capacity in bytes
+const L_LEN: u32 = 2; // i32: length in bytes
+const L_NEW: u32 = 3; // i32: new buffer on grow / temp ptr
+const L_PKT: u32 = 4; // i32: output packet ptr / arg ptr
+const L_IDX: u32 = 5; // i32: loop index
+const L_OUT: u32 = 6; // i32: output counter / pos / write cursor
+const L_TMP: u32 = 7; // i32: byte / codepoint / rem len
+const L_TMP2: u32 = 8; // i32: secondary temp / is_neg
+const L_RES32: u32 = 9; // i32: 32-bit call result
+const L_USED: u32 = 10; // i32: total bytes allocated in transport bank (for relocation tracking)
+const L_RAW_OFF: u32 = 11; // i32: byte offset of L_RAW within transport bank
+const L_RES64: u32 = 12; // i64: 64-bit call result / u64 formatting value
 
 fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
     let mut code = Vec::new();
@@ -1641,30 +1758,11 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
         return code;
     }
 
-    // Locals: 13 i32 locals (0..=12) + 1 i64 local (13) (all zero-initialized by Wasm).
-    let need_i64 = matches!(
-        p.output_kind,
-        WasiOutputKind::U8
-            | WasiOutputKind::U32
-            | WasiOutputKind::I32
-            | WasiOutputKind::U64
-            | WasiOutputKind::I64
-    );
-    if need_i64 {
-        code.push(2);
-        encode_u32_leb(&mut code, 13);
-        code.push(VAL_I32);
-        encode_u32_leb(&mut code, 1);
-        code.push(VAL_I64);
-    } else {
-        code.push(1);
-        encode_u32_leb(&mut code, 13);
-        code.push(VAL_I32);
+    let wide = matches!(p.output_kind, WasiOutputKind::U64 | WasiOutputKind::I64);
+    code.extend_from_slice(&[if wide { 2 } else { 1 }, L_RES64 as u8, VAL_I32]);
+    if wide {
+        code.extend_from_slice(&[1, VAL_I64]);
     }
-
-    // 1. Fixed page-0 scratch [800..1024) never moves across transport reallocations.
-    emit_i32_const(&mut code, SCRATCH_BASE);
-    emit_local_set(&mut code, L_SCRATCH);
 
     // 2. Read stdin and prepare the target function's argument(s).
     match p.input_kind {
@@ -1715,6 +1813,11 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
     match p.output_kind {
         WasiOutputKind::Unit => code.push(0x1A), // drop
         WasiOutputKind::U64 | WasiOutputKind::I64 => emit_local_set(&mut code, L_RES64),
+        WasiOutputKind::U8 => {
+            emit_i32_const(&mut code, 255);
+            code.push(0x71); // i32.and
+            emit_local_set(&mut code, L_RES32);
+        }
         _ => emit_local_set(&mut code, L_RES32),
     }
 
@@ -1723,33 +1826,10 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
         match p.output_kind {
             WasiOutputKind::Unit => {}
             WasiOutputKind::Bool => emit_write_bool(&mut code, fd_write_fn),
-            WasiOutputKind::U8 => {
-                emit_local_get(&mut code, L_RES32);
-                emit_i32_const(&mut code, 0xFF);
-                code.push(0x71); // i32.and
-                code.push(0xAD); // i64.extend_i32_u
-                emit_local_set(&mut code, L_RES64);
-                emit_write_u64(&mut code, fd_write_fn, false);
-            }
-            WasiOutputKind::U32 => {
-                emit_local_get(&mut code, L_RES32);
-                code.push(0xAD); // i64.extend_i32_u
-                emit_local_set(&mut code, L_RES64);
-                emit_write_u64(&mut code, fd_write_fn, false);
-            }
-            WasiOutputKind::I32 => {
-                emit_local_get(&mut code, L_RES32);
-                code.push(0xAC); // i64.extend_i32_s
-                emit_local_set(&mut code, L_RES64);
-                emit_prepare_signed_i64(&mut code);
-                emit_write_u64(&mut code, fd_write_fn, true);
-            }
-            WasiOutputKind::U64 => {
-                emit_write_u64(&mut code, fd_write_fn, false);
-            }
-            WasiOutputKind::I64 => {
-                emit_prepare_signed_i64(&mut code);
-                emit_write_u64(&mut code, fd_write_fn, true);
+            WasiOutputKind::U8 | WasiOutputKind::U32 | WasiOutputKind::I32
+            | WasiOutputKind::U64 | WasiOutputKind::I64 => {
+                let signed = matches!(p.output_kind, WasiOutputKind::I32 | WasiOutputKind::I64);
+                emit_write_decimal(&mut code, fd_write_fn, wide, signed);
             }
             WasiOutputKind::ArrayU8 => {
                 // L_RES32 = ptr; len = i32.load(L_RES32); data at L_RES32 + 4
@@ -1832,45 +1912,7 @@ fn emit_read_stdin_direct(code: &mut Vec<u8>, base: u32, fd_read_fn: u32) {
     emit_local_set(code, L_CAP);
     code.push(0x0B); // end if
 
-    // iov.buf = L_RAW + L_LEN
-    emit_local_get(code, L_SCRATCH);
-    emit_local_get(code, L_RAW);
-    emit_local_get(code, L_LEN);
-    code.push(0x6A);
-    emit_i32_store(code, 0);
-
-    // iov.len = L_CAP - L_LEN
-    emit_local_get(code, L_SCRATCH);
-    emit_local_get(code, L_CAP);
-    emit_local_get(code, L_LEN);
-    code.push(0x6B);
-    emit_i32_store(code, 4);
-
-    // fd_read(0, L_SCRATCH, 1, L_SCRATCH + 8)
-    emit_i32_const(code, 0);
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 1);
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 8);
-    code.push(0x6A);
-    emit_call(code, fd_read_fn);
-    code.extend_from_slice(&[0x0D, 1]); // br_if $done on error
-
-    // nread = i32.load(L_SCRATCH + 8)
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_load(code, 8);
-    emit_local_tee(code, L_TMP);
-    code.push(0x45); // i32.eqz
-    code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
-
-    emit_local_get(code, L_LEN);
-    emit_local_get(code, L_TMP);
-    code.push(0x6A);
-    emit_local_set(code, L_LEN);
-
-    code.extend_from_slice(&[0x0C, 0]); // br $read
-    code.push(0x0B); // end loop
-    code.push(0x0B); // end block
+    emit_read_iteration(code, fd_read_fn, 0);
 }
 
 /// Single-shot stdin reader using `squid:alloc_raw` (stable addresses, no transport relocation).
@@ -1922,59 +1964,13 @@ fn emit_read_stdin_alloc_raw(
     emit_local_set(code, L_RAW);
     code.push(0x0B); // end if
 
-    // iov.buf = L_RAW + hdr + L_LEN
-    emit_local_get(code, L_SCRATCH);
-    emit_local_get(code, L_RAW);
-    emit_local_get(code, L_LEN);
-    code.push(0x6A);
-    if hdr != 0 {
-        emit_i32_const(code, hdr);
-        code.push(0x6A);
-    }
-    emit_i32_store(code, 0);
-
-    // iov.len = L_CAP - L_LEN
-    emit_local_get(code, L_SCRATCH);
-    emit_local_get(code, L_CAP);
-    emit_local_get(code, L_LEN);
-    code.push(0x6B);
-    emit_i32_store(code, 4);
-
-    // fd_read(0, L_SCRATCH, 1, L_SCRATCH + 8)
-    emit_i32_const(code, 0);
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 1);
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 8);
-    code.push(0x6A);
-    emit_call(code, fd_read_fn);
-    code.extend_from_slice(&[0x0D, 1]);
-
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_load(code, 8);
-    emit_local_tee(code, L_TMP);
-    code.push(0x45);
-    code.extend_from_slice(&[0x0D, 1]);
-
-    emit_local_get(code, L_LEN);
-    emit_local_get(code, L_TMP);
-    code.push(0x6A);
-    emit_local_set(code, L_LEN);
-
-    code.extend_from_slice(&[0x0C, 0]);
-    code.push(0x0B);
-    code.push(0x0B);
+    emit_read_iteration(code, fd_read_fn, hdr);
 }
 
 /// Legacy transport-bank stdin reader (when wrapping a non-single-shot ABI 8 module).
 /// Reads all bytes from fd 0 into `L_RAW` (length stored in `L_LEN`).
 /// If `with_header` is true, reserves 4 bytes at `L_RAW + 0` and writes payload starting at `L_RAW + 4`.
-fn emit_read_stdin_bytes(
-    code: &mut Vec<u8>,
-    alloc_fn: u32,
-    fd_read_fn: u32,
-    with_header: bool,
-) {
+fn emit_read_stdin_bytes(code: &mut Vec<u8>, alloc_fn: u32, fd_read_fn: u32, with_header: bool) {
     let hdr = if with_header { 4 } else { 0 };
     emit_i32_const(code, 16384);
     emit_local_set(code, L_CAP);
@@ -2034,8 +2030,13 @@ fn emit_read_stdin_bytes(
     emit_local_set(code, L_RAW);
     code.push(0x0B); // end if
 
+    emit_read_iteration(code, fd_read_fn, hdr);
+}
+
+/// Finish one stdin iteration inside the reader's outer block and loop.
+fn emit_read_iteration(code: &mut Vec<u8>, fd_read_fn: u32, hdr: i32) {
     // iov.buf = L_RAW + hdr + L_LEN
-    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, SCRATCH_BASE);
     emit_local_get(code, L_RAW);
     emit_local_get(code, L_LEN);
     code.push(0x6A);
@@ -2046,25 +2047,23 @@ fn emit_read_stdin_bytes(
     emit_i32_store(code, 0);
 
     // iov.len = L_CAP - L_LEN
-    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, SCRATCH_BASE + 4);
     emit_local_get(code, L_CAP);
     emit_local_get(code, L_LEN);
     code.push(0x6B); // i32.sub
-    emit_i32_store(code, 4);
+    emit_i32_store(code, 0);
 
-    // fd_read(0, L_SCRATCH, 1, L_SCRATCH + 8)
+    // fd_read(0, SCRATCH_BASE, 1, SCRATCH_BASE + 8)
     emit_i32_const(code, 0);
-    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, SCRATCH_BASE);
     emit_i32_const(code, 1);
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 8);
-    code.push(0x6A);
+    emit_i32_const(code, IO_COUNT);
     emit_call(code, fd_read_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done (if errno != 0)
 
-    // nread = i32.load(L_SCRATCH + 8)
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_load(code, 8);
+    // nread = i32.load(SCRATCH_BASE + 8)
+    emit_i32_const(code, IO_COUNT);
+    emit_i32_load(code, 0);
     emit_local_tee(code, L_TMP);
     code.push(0x45); // i32.eqz
     code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
@@ -2354,84 +2353,63 @@ fn emit_utf8_to_u32_buf(code: &mut Vec<u8>, mode: StdinAllocMode, with_header: b
     }
 }
 
-fn emit_prepare_signed_i64(code: &mut Vec<u8>) {
-    emit_local_get(code, L_RES64);
-    emit_i64_const(code, 0);
-    code.push(0x53); // i64.lt_s
-    code.extend_from_slice(&[0x04, 0x40]); // if negative
-    emit_i32_const(code, 1);
-    emit_local_set(code, L_TMP2);
-    emit_i64_const(code, 0);
-    emit_local_get(code, L_RES64);
-    code.push(0x7D); // i64.sub (wrapping negate works for i64::MIN too!)
-    emit_local_set(code, L_RES64);
-    code.push(0x05);
-    emit_i32_const(code, 0);
-    emit_local_set(code, L_TMP2);
-    code.push(0x0B);
-}
+/// Format the magnitude backwards, leaving room at the end for the newline.
+fn emit_write_decimal(code: &mut Vec<u8>, fd_write_fn: u32, wide: bool, signed: bool) {
+    let value = if wide { L_RES64 } else { L_RES32 };
+    let const_op = if wide { 0x42 } else { 0x41 };
+    if signed {
+        emit_local_get(code, value);
+        code.extend_from_slice(&[const_op, 0, if wide { 0x53 } else { 0x48 }]); // lt_s
+        emit_local_tee(code, L_TMP2);
+        code.extend_from_slice(&[0x04, 0x40, const_op, 0]); // if negative: 0 - value
+        emit_local_get(code, value);
+        code.push(if wide { 0x7d } else { 0x6b }); // wrapping sub handles MIN
+        emit_local_set(code, value);
+        code.push(0x0b);
+    }
 
-/// Formats `L_RES64` (unsigned) with optional '-' if `signed && L_TMP2 != 0` followed by '\n' to stdout.
-fn emit_write_u64(code: &mut Vec<u8>, fd_write_fn: u32, signed: bool) {
-    // Buffer end at L_SCRATCH + 64
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 63);
-    code.push(0x6A);
+    emit_i32_const(code, DECIMAL_END - 1);
     emit_local_tee(code, L_OUT);
-    emit_i32_const(code, 10); // '\n'
+    emit_i32_const(code, 10);
     emit_i32_store8(code, 0);
-
     code.extend_from_slice(&[0x03, 0x40]); // loop $digits
     emit_local_get(code, L_OUT);
     emit_i32_const(code, 1);
-    code.push(0x6B); // i32.sub
+    code.push(0x6b);
     emit_local_tee(code, L_OUT);
-
-    emit_local_get(code, L_RES64);
-    emit_i64_const(code, 10);
-    code.push(0x82); // i64.rem_u
-    code.push(0xA7); // i32.wrap_i64
+    emit_local_get(code, value);
+    code.extend_from_slice(&[const_op, 10, if wide { 0x82 } else { 0x70 }]); // rem_u
+    if wide {
+        code.push(0xa7); // i32.wrap_i64
+    }
     emit_i32_const(code, 48);
-    code.push(0x6A);
+    code.push(0x6a);
     emit_i32_store8(code, 0);
-
-    emit_local_get(code, L_RES64);
-    emit_i64_const(code, 10);
-    code.push(0x80); // i64.div_u
-    emit_local_tee(code, L_RES64);
-    emit_i64_const(code, 0);
-    code.push(0x52); // i64.ne
-    code.extend_from_slice(&[0x0D, 0]); // br_if $digits
-    code.push(0x0B); // end loop
+    emit_local_get(code, value);
+    code.extend_from_slice(&[const_op, 10, if wide { 0x80 } else { 0x6e }]); // div_u
+    emit_local_tee(code, value);
+    if wide {
+        code.extend_from_slice(&[0x50, 0x45]); // i64.eqz, i32.eqz
+    }
+    code.extend_from_slice(&[0x0d, 0, 0x0b]); // br_if $digits; end
 
     if signed {
-        // Prepend '-' if L_TMP2 != 0
         emit_local_get(code, L_TMP2);
         code.extend_from_slice(&[0x04, 0x40]);
         emit_local_get(code, L_OUT);
         emit_i32_const(code, 1);
-        code.push(0x6B);
+        code.push(0x6b);
         emit_local_tee(code, L_OUT);
-        emit_i32_const(code, 45); // '-'
+        emit_i32_const(code, 45);
         emit_i32_store8(code, 0);
-        code.push(0x0B);
+        code.push(0x0b);
     }
 
-    // L_TMP = (L_SCRATCH + 64) - L_OUT
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 64);
-    code.push(0x6A);
-    emit_local_get(code, L_OUT);
-    code.push(0x6B);
-    emit_local_set(code, L_TMP);
-
-    emit_write_slice(code, L_OUT, L_TMP, fd_write_fn);
+    emit_write_loop(code, L_OUT, None, fd_write_fn);
 }
 
 fn emit_write_bool(code: &mut Vec<u8>, fd_write_fn: u32) {
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 16);
-    code.push(0x6A);
+    emit_i32_const(code, SCRATCH_BASE + 16);
     emit_local_set(code, L_OUT);
 
     emit_local_get(code, L_RES32);
@@ -2458,7 +2436,7 @@ fn emit_write_bool(code: &mut Vec<u8>, fd_write_fn: u32) {
 
 /// Encodes `ArrayU32` (`Text`) at `L_RES32` to UTF-8 and writes it + '\n' to stdout in chunks.
 fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
-    // L_LEN = codepoint count; L_IDX = 0; L_OUT = chunk_len (stored at L_SCRATCH + 16)
+    // L_LEN = codepoint count; L_IDX = 0; L_OUT = chunk_len (stored at SCRATCH_BASE + 16)
     emit_local_get(code, L_RES32);
     emit_i32_load(code, 0);
     emit_local_set(code, L_LEN);
@@ -2480,9 +2458,7 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     emit_i32_const(code, 180);
     code.push(0x4F); // i32.ge_u
     code.extend_from_slice(&[0x04, 0x40]);
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 16);
-    code.push(0x6A);
+    emit_i32_const(code, SCRATCH_BASE + 16);
     emit_local_set(code, L_NEW);
     emit_write_slice(code, L_NEW, L_OUT, fd_write_fn);
     emit_i32_const(code, 0);
@@ -2498,11 +2474,9 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     emit_i32_load(code, 4);
     emit_local_tee(code, L_TMP);
 
-    // L_NEW = dest ptr = L_SCRATCH + 16 + L_OUT
-    emit_local_get(code, L_SCRATCH);
+    // L_NEW = dest ptr = SCRATCH_BASE + 16 + L_OUT
+    emit_i32_const(code, SCRATCH_BASE + 16);
     emit_local_get(code, L_OUT);
-    code.push(0x6A);
-    emit_i32_const(code, 16);
     code.push(0x6A);
     emit_local_set(code, L_NEW);
 
@@ -2632,7 +2606,7 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     code.push(0x0B); // end block
 
     // Append trailing '\n' and flush remaining bytes.
-    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, SCRATCH_BASE);
     emit_local_get(code, L_OUT);
     code.push(0x6A);
     emit_i32_const(code, 10);
@@ -2642,9 +2616,7 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
     code.push(0x6A);
     emit_local_set(code, L_OUT);
 
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 16);
-    code.push(0x6A);
+    emit_i32_const(code, SCRATCH_BASE + 16);
     emit_local_set(code, L_NEW);
     emit_write_slice(code, L_NEW, L_OUT, fd_write_fn);
 }
@@ -2652,33 +2624,45 @@ fn emit_write_u32_text(code: &mut Vec<u8>, fd_write_fn: u32) {
 /// Writes `len_local` bytes starting at `ptr_local` to fd 1, looping on short writes.
 /// Clobbers `ptr_local`, `len_local`, and `L_TMP2`.
 fn emit_write_slice(code: &mut Vec<u8>, ptr_local: u32, len_local: u32, fd_write_fn: u32) {
+    emit_write_loop(code, ptr_local, Some(len_local), fd_write_fn);
+}
+
+// A numeric result always has at least one digit and ends at DECIMAL_END.
+// Other slices may be empty and carry their remaining length in a local.
+fn emit_write_loop(code: &mut Vec<u8>, ptr_local: u32, remaining: Option<u32>, fd_write_fn: u32) {
     code.extend_from_slice(&[0x02, 0x40]); // block $done
     code.extend_from_slice(&[0x03, 0x40]); // loop $wr
 
-    emit_local_get(code, len_local);
-    code.push(0x45); // i32.eqz
-    code.extend_from_slice(&[0x0D, 1]); // br_if $done
+    if let Some(len) = remaining {
+        emit_local_get(code, len);
+        code.push(0x45); // i32.eqz
+        code.extend_from_slice(&[0x0D, 1]);
+    }
 
-    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, SCRATCH_BASE);
     emit_local_get(code, ptr_local);
     emit_i32_store(code, 0);
 
-    emit_local_get(code, L_SCRATCH);
-    emit_local_get(code, len_local);
-    emit_i32_store(code, 4);
+    emit_i32_const(code, SCRATCH_BASE + 4);
+    if let Some(len) = remaining {
+        emit_local_get(code, len);
+    } else {
+        emit_i32_const(code, DECIMAL_END);
+        emit_local_get(code, ptr_local);
+        code.push(0x6b);
+    }
+    emit_i32_store(code, 0);
 
-    // fd_write(1, L_SCRATCH, 1, L_SCRATCH + 8)
+    // fd_write(1, SCRATCH_BASE, 1, SCRATCH_BASE + 8)
     emit_i32_const(code, 1);
-    emit_local_get(code, L_SCRATCH);
+    emit_i32_const(code, SCRATCH_BASE);
     emit_i32_const(code, 1);
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_const(code, 8);
-    code.push(0x6A);
+    emit_i32_const(code, IO_COUNT);
     emit_call(code, fd_write_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done on error
 
-    emit_local_get(code, L_SCRATCH);
-    emit_i32_load(code, 8);
+    emit_i32_const(code, IO_COUNT);
+    emit_i32_load(code, 0);
     emit_local_tee(code, L_TMP2);
     code.push(0x45);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done if 0 written
@@ -2686,14 +2670,19 @@ fn emit_write_slice(code: &mut Vec<u8>, ptr_local: u32, len_local: u32, fd_write
     emit_local_get(code, ptr_local);
     emit_local_get(code, L_TMP2);
     code.push(0x6A);
-    emit_local_set(code, ptr_local);
-
-    emit_local_get(code, len_local);
-    emit_local_get(code, L_TMP2);
-    code.push(0x6B);
-    emit_local_set(code, len_local);
-
-    code.extend_from_slice(&[0x0C, 0]); // br $wr
+    if let Some(len) = remaining {
+        emit_local_set(code, ptr_local);
+        emit_local_get(code, len);
+        emit_local_get(code, L_TMP2);
+        code.push(0x6B);
+        emit_local_set(code, len);
+        code.extend_from_slice(&[0x0C, 0]); // br $wr
+    } else {
+        emit_local_tee(code, ptr_local);
+        emit_i32_const(code, DECIMAL_END);
+        code.push(0x49); // i32.lt_u
+        code.extend_from_slice(&[0x0D, 0]); // br_if $wr
+    }
     code.push(0x0B); // end loop
     code.push(0x0B); // end block
 }
@@ -2723,6 +2712,7 @@ fn emit_i32_const(out: &mut Vec<u8>, val: i32) {
     encode_s32_leb(out, val);
 }
 
+#[cfg(test)]
 fn emit_i64_const(out: &mut Vec<u8>, val: i64) {
     out.push(0x42);
     encode_s64_leb(out, val);
@@ -2947,7 +2937,7 @@ mod tests {
                             let ptr = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
                             let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
                             let avail = in_buf.len().saturating_sub(*pos);
-                            let n = avail.min(len);
+                            let n = avail.min(len).min(137); // force short reads
                             if n > 0 {
                                 caller.store().write_memory(mem, u64::from(ptr), &in_buf[*pos..*pos + n])?;
                                 *pos += n;
@@ -2986,6 +2976,7 @@ mod tests {
                             let ptr = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
                             let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
                             if len > 0 {
+                                let len = 1; // force a short write for every multi-byte slice
                                 let data = caller.store().read_memory(mem, u64::from(ptr), len)?;
                                 out.extend_from_slice(&data);
                                 total += len as u32;
@@ -3020,11 +3011,16 @@ mod tests {
     }
 
     fn build_scalar_squid_module(export_name: &str, return_val: i64) -> Vec<u8> {
+        scalar_fixture(export_name, 16, return_val)
+    }
+
+    fn scalar_fixture(export_name: &str, tag: u8, return_val: i64) -> Vec<u8> {
+        let wide = matches!(tag, 16 | 17);
         let mut wasm = WASM_MAGIC.to_vec();
-        // Type section: (i32) -> (i64)
+        // Scalar entry with the unit parameter
         let mut ty = Vec::new();
         encode_u32_leb(&mut ty, 1);
-        ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I64]);
+        ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, if wide { VAL_I64 } else { VAL_I32 }]);
         write_section(&mut wasm, SEC_TYPE, &ty);
         // Function section: 1 func of type 0
         write_section(&mut wasm, SEC_FUNCTION, &[1, 0]);
@@ -3035,23 +3031,27 @@ mod tests {
         exp.push(0x00);
         encode_u32_leb(&mut exp, 0);
         write_section(&mut wasm, SEC_EXPORT, &exp);
-        // Code section: i64.const return_val; end
+        // Return the constant in its ABI lane.
         let mut body = vec![0]; // 0 locals
-        emit_i64_const(&mut body, return_val);
+        if wide {
+            emit_i64_const(&mut body, return_val);
+        } else {
+            emit_i32_const(&mut body, return_val as i32);
+        }
         body.push(0x0B);
         let mut code = Vec::new();
         encode_u32_leb(&mut code, 1);
         encode_u32_leb(&mut code, body.len() as u32);
         code.extend_from_slice(&body);
         write_section(&mut wasm, SEC_CODE, &code);
-        // Custom section: squid:abi v8, 1 func (Unit -> U64), 0 consts
+        // squid:abi v8, one function and zero constants
         let mut abi = Vec::new();
         encode_name(&mut abi, "squid:abi");
         abi.push(8); // version 8
         abi.push(1); // 1 func
         encode_name(&mut abi, export_name);
         abi.push(0); // Unit
-        abi.push(16); // U64
+        abi.push(tag);
         abi.push(0); // 0 consts
         write_section(&mut wasm, SEC_CUSTOM, &abi);
         wasm
@@ -3193,7 +3193,9 @@ mod tests {
         write_section(&mut wasm, SEC_CUSTOM, &name_sec);
 
         // Check pure-Rust pruning invariants directly.
-        let pruned = wrap_module_as_wasi_inner(&wasm, None, false).expect("prune");
+        let pruned =
+            wrap_module_as_wasi_inner(&wasm, None, Command::new("squid-test-absent-wasm-opt"))
+                .expect("prune");
         let sections = parse_sections(&pruned.bytes).expect("parse pruned");
         assert!(!sections.iter().any(|s| s.id == SEC_TABLE));
         assert!(!sections.iter().any(|s| s.id == SEC_ELEMENT));
@@ -3284,7 +3286,9 @@ mod tests {
         abi.extend_from_slice(&[0, 16, 0]);
         write_section(&mut wasm, SEC_CUSTOM, &abi);
 
-        let pruned = wrap_module_as_wasi_inner(&wasm, None, false).expect("prune");
+        let pruned =
+            wrap_module_as_wasi_inner(&wasm, None, Command::new("squid-test-absent-wasm-opt"))
+                .expect("prune");
         let sections = parse_sections(&pruned.bytes).expect("parse");
         assert!(sections.iter().any(|s| s.id == SEC_TABLE));
         assert!(sections.iter().any(|s| s.id == SEC_ELEMENT));
@@ -3394,9 +3398,280 @@ mod tests {
         let sections = parse_sections(&wrapped.bytes).expect("parse");
         assert!(!sections.iter().any(|s| s.id == SEC_GLOBAL));
         assert!(!sections.iter().any(|s| s.id == SEC_CUSTOM));
+        assert_eq!(run_wasi_module(&wrapped.bytes, b""), b"0\n");
         assert_eq!(run_wasi_module(&wrapped.bytes, b"ABC"), b"198\n");
         let big = vec![3u8; 80_000];
         assert_eq!(run_wasi_module(&wrapped.bytes, &big), b"240000\n");
+    }
+
+    #[test]
+    fn decimal_limits_and_bool_survive_one_byte_writes() {
+        for (tag, bits, expected) in [
+            (1, 0, "0"),
+            (14, -1, "255"),
+            (1, -1, "4294967295"),
+            (15, i32::MIN as i64, "-2147483648"),
+            (15, i32::MAX as i64, "2147483647"),
+            (16, -1, "18446744073709551615"),
+            (17, i64::MIN, "-9223372036854775808"),
+            (17, i64::MAX, "9223372036854775807"),
+            (2, 0, "false"),
+            (2, 1, "true"),
+        ] {
+            let raw = scalar_fixture("solve", tag, bits);
+            for opt in ["squid-test-absent-wasm-opt", "wasm-opt"] {
+                let wrapped = wrap_module_as_wasi_inner(&raw, None, Command::new(opt)).unwrap();
+                assert_eq!(
+                    run_wasi_module(&wrapped.bytes, b""),
+                    format!("{expected}\n").as_bytes()
+                );
+                if !matches!(tag, 16 | 17) && opt != "wasm-opt" {
+                    let sections = parse_sections(&wrapped.bytes).unwrap();
+                    let code = sections.iter().find(|s| s.id == SEC_CODE).unwrap();
+                    let bodies = parse_code_bodies(code.payload).unwrap();
+                    assert_eq!(&bodies.last().unwrap()[..3], &[1, L_RES64 as u8, VAL_I32]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn packets_round_trip_through_raw_and_transport_allocators_on_short_io() {
+        for (tag, input, text) in [(19, &b"abc"[..], false), (5, "aé日🦑".as_bytes(), true)] {
+            for single_shot in [false, true] {
+                // solve(packet) returns it untouched. A contiguous bump allocator
+                // supplies enough linear memory for several capacity doublings.
+                let mut raw = WASM_MAGIC.to_vec();
+                write_section(&mut raw, SEC_TYPE, &[1, 0x60, 1, VAL_I32, 1, VAL_I32]);
+                write_section(&mut raw, SEC_FUNCTION, &[2, 0, 0]);
+                write_section(&mut raw, SEC_MEMORY, &[1, 0, 32]);
+                write_section(
+                    &mut raw,
+                    SEC_GLOBAL,
+                    &[1, VAL_I32, 1, 0x41, 0x80, 0x10, 0x0b],
+                );
+                let alloc = if single_shot {
+                    "squid:alloc_raw"
+                } else {
+                    "squid:allocate"
+                };
+                write_section(
+                    &mut raw,
+                    SEC_EXPORT,
+                    &encode_exports(&[
+                        ExportEntry {
+                            name: "solve".into(),
+                            kind: 0,
+                            index: 0,
+                        },
+                        ExportEntry {
+                            name: alloc.into(),
+                            kind: 0,
+                            index: 1,
+                        },
+                    ]),
+                );
+                write_section(
+                    &mut raw,
+                    SEC_CODE,
+                    &[
+                        2, 4, 0, 0x20, 0, 0x0b, // return the packet
+                        11, 0, 0x23, 0, 0x23, 0, 0x20, 0, 0x6a, 0x24, 0, 0x0b,
+                    ],
+                );
+                let mut abi = Vec::new();
+                encode_name(&mut abi, "squid:abi");
+                abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', tag, tag, 0]);
+                write_section(&mut raw, SEC_CUSTOM, &abi);
+                if single_shot {
+                    let mut marker = Vec::new();
+                    encode_name(&mut marker, "squid:single_shot");
+                    marker.extend_from_slice(&[1, 0, 8, 0, 0]);
+                    write_section(&mut raw, SEC_CUSTOM, &marker);
+                }
+                let wrapped = wrap_module_as_wasi_inner(
+                    &raw,
+                    None,
+                    Command::new("squid-test-absent-wasm-opt"),
+                )
+                .unwrap();
+                // Exercise packet headers, growth/copy, UTF-8 chunk flushing, and empty writes.
+                for bytes in [vec![], input.repeat(if text { 120 } else { 23_900 })] {
+                    let mut expected = bytes.clone();
+                    if text {
+                        expected.push(b'\n');
+                    }
+                    assert_eq!(run_wasi_module(&wrapped.bytes, &bytes), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn direct_u32_view_decodes_utf8_and_passes_element_indices() {
+        let mut raw = WASM_MAGIC.to_vec();
+        write_section(
+            &mut raw,
+            SEC_TYPE,
+            &[1, 0x60, 2, VAL_I32, VAL_I32, 1, VAL_I32],
+        );
+        write_section(&mut raw, SEC_FUNCTION, &[1, 0]);
+        write_section(&mut raw, SEC_MEMORY, &[1, 1, 1, 16]);
+        write_section(
+            &mut raw,
+            SEC_EXPORT,
+            &encode_exports(&[ExportEntry {
+                name: "solve".into(),
+                kind: 0,
+                index: 0,
+            }]),
+        );
+        // Read the last decoded codepoint at (start_elem + len - 1) * 4.
+        let body = [
+            0, 0x20, 0, 0x20, 1, 0x6a, 0x41, 1, 0x6b, 0x41, 2, 0x74, 0x28, 2, 0, 0x0b,
+        ];
+        let mut code = vec![1, body.len() as u8];
+        code.extend(body);
+        write_section(&mut raw, SEC_CODE, &code);
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', 24, 1, 0]);
+        write_section(&mut raw, SEC_CUSTOM, &abi);
+        let mut marker = Vec::new();
+        encode_name(&mut marker, "squid:single_shot");
+        marker.extend_from_slice(&[1, 0, 8, 0, 0]);
+        write_section(&mut raw, SEC_CUSTOM, &marker);
+        let wrapped = wrap_module_as_wasi(&raw, None).unwrap();
+        let input = "aé日🦑".repeat(8000);
+        assert_eq!(
+            run_wasi_module(&wrapped.bytes, input.as_bytes()),
+            format!("{}\n", '🦑' as u32).as_bytes()
+        );
+    }
+
+    #[test]
+    fn rejects_defined_and_imported_memory64_before_emitting_start() {
+        for (id, payload) in [
+            (SEC_MEMORY, vec![2, 0, 1, 5, 1, 2]),
+            (SEC_IMPORT, vec![1, 1, b'm', 1, b'x', 2, 4, 1]),
+        ] {
+            let original = scalar_fixture("solve", 1, 0);
+            let mut raw = WASM_MAGIC.to_vec();
+            for sec in parse_sections(&original).unwrap() {
+                if sec.id
+                    == if id == SEC_IMPORT {
+                        SEC_FUNCTION
+                    } else {
+                        SEC_EXPORT
+                    }
+                {
+                    write_section(&mut raw, id, &payload);
+                }
+                write_section(&mut raw, sec.id, sec.payload);
+            }
+            let error = wrap_module_as_wasi(&raw, None).unwrap_err();
+            assert!(
+                error.contains("WASI Preview 1") && error.contains("without --memory64"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn peepholes_respect_instruction_boundaries_and_all_local_accesses() {
+        fn rewrite(code: &[u8]) -> Vec<u8> {
+            let mut ctx = RemapCtx::new(&[], &[], &[]);
+            let mut body = vec![1, 127, VAL_I32]; // parameter 0 and locals 1..127
+            body.extend_from_slice(code);
+            body.push(0x0b);
+            let out = rewrite_function_body(&body, 1, true, &mut ctx).unwrap();
+            out[3..out.len() - 1].to_vec()
+        }
+        let value = [0x41, 5];
+        for (local, extra, keep) in [
+            (0, vec![], true),
+            (127, vec![], false),
+            (1, vec![0x20, 1], true),
+            (1, vec![0x21, 1], true),
+            (1, vec![0x22, 1], true),
+        ] {
+            let mut input = value.to_vec();
+            input.extend([0x21, local, 0x20, local]);
+            input.extend(&extra);
+            let mut expected = value.to_vec();
+            if keep {
+                expected.extend([0x22, local]);
+            }
+            expected.extend(extra);
+            assert_eq!(rewrite(&input), expected);
+        }
+        for code in [
+            vec![0x21, 1, 0x20, 2],
+            vec![0x21, 1, 0x02, 0x40, 0x20, 1, 0x0b],
+            vec![0x43, 0x21, 1, 0x20, 1], // f32.const immediate
+        ] {
+            assert_eq!(rewrite(&code), code);
+        }
+        let trap = [0x41, 0x84, 0x06, 0x41, 0x81, 0x01, 0x36, 2, 0, 0];
+        assert_eq!(rewrite(&trap), [0]);
+        for (index, replacement) in [(1, 0x85), (7, 1), (8, 4), (9, 1)] {
+            let mut other = trap;
+            other[index] = replacement;
+            assert_eq!(rewrite(&other), other);
+        }
+        let mut simd = vec![0xfd, 0x0c]; // v128.const containing the entire trap pattern
+        simd.extend(trap);
+        simd.resize(18, 0);
+        assert_eq!(rewrite(&simd), simd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn optimizer_status_distinguishes_process_size_and_validation_results() {
+        let engine = Engine::new(Config::default()).unwrap();
+        let mut original = WASM_MAGIC.to_vec();
+        write_section(&mut original, SEC_CUSTOM, &[1, b'x']);
+        let run = |cmd| {
+            let mut bytes = original.clone();
+            let status =
+                try_optimize_with_wasm_opt(cmd, &mut bytes, &WasmFeaturesUsed::default(), &engine);
+            (status, bytes)
+        };
+        let shell = |script: &str| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", script]);
+            cmd
+        };
+        assert_eq!(
+            run(Command::new("squid-test-absent-wasm-opt")),
+            (WasmOptStatus::NotFound, original.clone())
+        );
+        assert_eq!(
+            run(shell("cat")),
+            (WasmOptStatus::NotSmaller, original.clone())
+        );
+        let (status, bytes) = run(shell(
+            "cat >/dev/null; echo 'optimizer diagnostic' >&2; exit 7",
+        ));
+        assert!(matches!(status, WasmOptStatus::Failed(e) if e.contains("optimizer diagnostic")));
+        assert_eq!(bytes, original);
+        for script in ["cat >/dev/null", "cat >/dev/null; echo broken"] {
+            let (status, bytes) = run(shell(script));
+            assert!(
+                matches!(status, WasmOptStatus::Failed(e) if e.contains("invalid optimizer output"))
+            );
+            assert_eq!(bytes, original);
+        }
+        assert_eq!(
+            run(shell("head -c 8")),
+            (
+                WasmOptStatus::Applied {
+                    before: original.len(),
+                    after: 8,
+                },
+                WASM_MAGIC.to_vec()
+            )
+        );
     }
 
     #[test]
