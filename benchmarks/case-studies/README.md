@@ -2053,6 +2053,56 @@ Git byte for byte. The native CLI accepted the same source compiled for
 the portable ABI and rejected the prototype module at `squid:host_rw`.
 [Paired samples, compiler and host patches, and witnesses](pack-checked-destination-results.json)
 
+### Removing work from native pack calls
+
+Calling one integer function through aliases in the pack export table
+took **9.3–10.8 ns** per call in isolation. We then measured the real
+header parser on the original **8,960 headers**. The named wrapper and
+host finish took about **32 ns** per header. Skipping the host finish
+took **19 ns**, and calling the compiler-proved state-free body took
+**11 ns**. At that rate the state-free entry saves about **0.05 ms** on
+the small pack and **0.13 ms** on the larger one. In the scored
+runs, the state-free entry changed paired CPU by **−0.46% to +0.77%**.
+It remains a prototype.
+
+A separate compiler variant keeps the output count in a local and drops
+the guest owner record for the append-only destination. The first attempt
+trapped in the pack decoder because loop lowering still emitted a guest
+owner check before the loop. The revised lowering skips that check for
+the proved destination. The two native functions went from 3,178 to
+3,050 Wasm bytes and removed one owner registration, two owner checks,
+and the two per-append length stores. The command input still has a
+normal guest owner. Both copies retain the actual host-span bounds check.
+
+| Candidate | Control | Paired CPU change |
+| --- | --- | ---: |
+| Scalar wrapper without host finish | Scalar wrapper with host finish, same binary | −0.25% to +0.54% |
+| Output count in a local | Registered output owner | −0.31% to +0.20% |
+| Local count and state-free header | Registered output owner | −0.77% to +0.19% |
+
+These are paired medians from 19 rounds per pack on each of two physical
+cores. The local-count arm used **0.38–1.18% more CPU** and **0.22–2.54%
+more peak RSS** than matched Rust. Every one of the **912** timed indexes
+matched Git. Both native backends checked scalar results, state left by a
+trap, and owned result bounds and recovery. The final count arm passed
+20 suite boundary witnesses, both recorded pack indexes, 18 delta packs,
+and five linked loan tests.
+
+On the larger pack, about **92%** of sampled cycles were in shared
+inflation, hashes, and CRC. The Squid delta decoder and its entry took
+about **1.0%** of samples. Hot instructions include command decoding and
+repeated source and destination extent checks. The short-term option is
+to reuse the already-validated input base and length across iterations,
+which needs a loop-invariance proof around calls that append to a
+different owner. The larger option tracks borrowed input and exclusive
+output spans through the compiler and native backend, so one proof can
+cover the view construction and the native copy. The profile bounds the
+likely process-wide gain from optimizing the decoder alone to roughly
+one percentage point. That estimate assumes its entire sampled cost could
+be removed. The current CLI still needs a contract for the private
+native entries.
+[Paired samples, cycle profile, source patches, and witnesses](pack-native-call-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
