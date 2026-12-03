@@ -18,6 +18,70 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Worker count and request target storage
+
+The same HTTP server ran with two Tokio workers, one Tokio worker,
+or Tokio's current-thread runtime. Each run kept the original two-core
+server affinity, four-core client affinity, request plan, and blocking
+pool limit. The current-thread runtime runs the accept loop and requests
+on the same thread. Here are the paired changes for current-thread Squid
+against the two-worker Squid control across the two placements.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −9.5% to −3.2% | −17.9% to −7.4% | 0.0% to +6.8% | −6.4% to −4.8% |
+| Small, 32 clients | −14.1% to −4.4% | +5.6% to +42.0% | −19.0% to −10.7% | −5.7% to −3.8% |
+| Mixed, 32 clients | −13.9% to −3.3% | −41.3% to +27.8% | −29.6% to +22.1% | −5.6% to −4.3% |
+
+With one worker on the multithreaded runtime, mixed throughput fell
+**21.2–21.8%** and p99 rose **14.7–17.4%**. In the current-thread
+runtime, Squid still used **0.3–8.7% more mixed CPU** than Rust using
+the same runtime. A separate mixed diagnostic recorded **89.3 ms**
+of runnable wait across Squid's two workers and **11.2 ms** in the
+current-thread process. That reduction did not predict the mixed
+throughput or p99 ranking across the scored placements.
+
+All **7,920,000** timed reactor responses passed status and length
+checks. Both single-worker variants matched the original **283**
+responses, **54** conditional checks and **six** wire checks per
+engine. The current-thread runtime also drained the exact 8 MiB
+body after SIGTERM and passed the range, client-reset, and buffered
+transport checks.
+
+Hyper's HTTP/1 parser copied the request target into a separate
+allocation when it constructed the URI. The prototype keeps the
+target's byte range from the parser and gives the URI a slice of the
+same reference-counted buffer used for header values. Both engines use
+the same parser and keep the original URI validation.
+
+On the one-client small-file plan, the server went from **one
+allocation per request to effectively zero** after warmup. On the mixed
+plan it went from **3.10 to 2.10** allocations per request. The paired
+Squid CPU changes across two placements were **1.7% lower to 0.6%
+higher** on small files at one client, **3.5–4.1% higher** on small files
+at 32 clients, and **0.2–3.6% higher** on mixed files. Matched Rust's
+mixed CPU was **1.1–2.7% lower**. The mixed p99 comparison with the
+unchanged Squid build varied by placement under background load.
+
+All **5,280,000** timed responses passed status and length checks. The
+prototype matched **283** original responses, **54** conditional checks
+and **six** wire checks per engine. Nine additional request targets
+covered absolute-form URLs, escaped bytes, a long query, and rejection
+of a malformed target. This changes the lifetime of the retained
+storage when an application holds a URI beyond the request. The local
+allocation saving did not translate into a consistent whole-server
+gain for Squid. [Trials, response witnesses, and source patches](shared-target-and-reactor-results.json)
+
+The lookup probe measured **59–117 ns** for the complete borrowed
+call and **15–27 ns** for binding, finishing and unbinding with
+no lookup. A scoped native call could share some of that setup and
+cleanup across the lookup and finish operations. The isolated timings
+put the ceiling for eliminating all of that work below **0.6%** of
+CPU per request in the two-worker server. A larger reactor change would
+need to keep the CPU and memory savings of fewer runnable tasks
+while sustaining concurrent throughput on both placements.
+[Thread and lookup profiles](shared-target-and-reactor-results.json)
+
 ### Reusing encoded headers for file-region responses
 
 The borrowed Squid catalog can use the same prepared HTTP/1.1 header
