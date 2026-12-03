@@ -445,11 +445,17 @@ func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
   let start = cursor.index
   if start >= source.length:
     return $Nothing
-  for index in start..source.length:
-    if source[index] == 10:
-      let end = if index > start and source[index - 1] == 13 then index - 1 else index
-      return $Some (&source[start..end], $Lines { source, index: index + 1 })
-  return $Some (&source[start..source.length], $Lines { source, index: source.length })
+  let index = start
+  let prev: U8 = 0
+  for i in start..source.length:
+    let b = source[i]
+    if b == 10:
+      break
+    prev := b
+    index := i + 1
+  let end = if index > start and index < source.length and prev == 13 then index - 1 else index
+  let next = if index < source.length then index + 1 else source.length
+  return $Some (&source[start..end], $Lines { source, index: next })
 
 func parse_u32_view (buf: &[U8]): Maybe U32 =>
   if buf.length == 0:
@@ -460,7 +466,7 @@ func parse_u32_view (buf: &[U8]): Maybe U32 =>
     if d > 9:
       return $Nothing
     acc := self * 10 + U32.to_u64 d
-    if acc > 0xffffffffu64:
+    if U64.to_u32 (acc >> 32u64) != 0:
       return $Nothing
   return $Some (U64.to_u32 acc)
 
@@ -473,7 +479,7 @@ func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
     if d > 9:
       return $Nothing
     acc := self * 10 + U32.to_u64 d
-    if acc > 0xffffffffu64:
+    if U64.to_u32 (acc >> 32u64) != 0:
       return $Nothing
   return $Some (U64.to_u32 acc)
 

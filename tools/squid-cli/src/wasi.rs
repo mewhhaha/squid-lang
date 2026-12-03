@@ -573,14 +573,38 @@ fn wrap_module_as_wasi_inner(
     encode_u32_leb(&mut func_body, start_type_idx);
     let new_func_sec = encode_vec_section((live_func_list.len() + 1) as u32, &func_body);
 
+    // When a single-shot module uses no runtime globals or allocators and keeps
+    // static data/.bss/stdin at or above byte 256, page-0 [0..224) is unused;
+    // placing scratch at 0 keeps iov/count/decimal addresses in 1-byte SLEB128.
+    let low_scratch = single_shot_rodata_end.is_some_and(|b| b >= 256)
+        && !matches!(
+            stdin_alloc_orig,
+            StdinAllocMode::AllocRaw(_) | StdinAllocMode::TransportAlloc(_)
+        )
+        && live_globals.iter().all(|&g| !g);
+
     let new_mem_sec = match memory {
-        Some(sec) => sec.payload.to_vec(),
+        Some(sec) => {
+            let mut r = ByteReader::new(sec.payload);
+            let stripped = match (r.u32_leb(), r.byte(), r.u32_leb()) {
+                (Ok(1), Ok(0x01), Ok(min)) if low_scratch => {
+                    // Runtime-free single-shot modules do not depend on Squid's ABI-8
+                    // page cap; omitting the max limit saves 2 bytes.
+                    let mut m = Vec::new();
+                    encode_u32_leb(&mut m, 1);
+                    m.push(0x00);
+                    encode_u32_leb(&mut m, min);
+                    Some(m)
+                }
+                _ => None,
+            };
+            stripped.unwrap_or_else(|| sec.payload.to_vec())
+        }
         None => {
             // Scalar-only Squid module without memory: add 1 scratch page for WASI I/O.
             let mut m = Vec::new();
             encode_u32_leb(&mut m, 1);
-            m.push(0x01); // has max
-            encode_u32_leb(&mut m, 1);
+            m.push(0x00);
             encode_u32_leb(&mut m, 1);
             m
         }
@@ -640,21 +664,25 @@ fn wrap_module_as_wasi_inner(
     };
 
     let target_fn_new = ctx.remap_func(target_fn_orig)?;
+    // When a runtime-free single-shot module has no static `.bss`/`.rodata`
+    // (rodata_end == 2048 and no data section) and returns a scalar (so stdin is
+    // dead before output formatting writes `[16..64)`), start DirectMemory stdin
+    // right after `[0..12)` iov/count at byte 16 (1-byte SLEB128 `41 10`).
+    let low_stdin_base = low_scratch
+        && single_shot_rodata_end == Some(2048)
+        && orig_data_payload.is_none()
+        && !matches!(
+            output_kind,
+            WasiOutputKind::ArrayU8 | WasiOutputKind::ArrayU32
+        );
     let stdin_alloc = match stdin_alloc_orig {
         StdinAllocMode::None => StdinAllocMode::None,
-        StdinAllocMode::DirectMemory { base } => StdinAllocMode::DirectMemory { base },
+        StdinAllocMode::DirectMemory { base } => StdinAllocMode::DirectMemory {
+            base: if low_stdin_base { 16 } else { base },
+        },
         StdinAllocMode::AllocRaw(idx) => StdinAllocMode::AllocRaw(ctx.remap_func(idx)?),
         StdinAllocMode::TransportAlloc(idx) => StdinAllocMode::TransportAlloc(ctx.remap_func(idx)?),
     };
-    // When a single-shot module uses no runtime globals or allocators and keeps
-    // static data/.bss/stdin at or above byte 256, page-0 [0..224) is unused;
-    // placing scratch at 0 keeps iov/count/decimal addresses in 1-byte SLEB128.
-    let low_scratch = single_shot_rodata_end.is_some_and(|b| b >= 256)
-        && !matches!(
-            stdin_alloc,
-            StdinAllocMode::AllocRaw(_) | StdinAllocMode::TransportAlloc(_)
-        )
-        && live_globals.iter().all(|&g| !g);
     let scratch_base = if low_scratch { 0 } else { SCRATCH_BASE };
     let start_body = build_wasi_start_body(StartBuildParams {
         target_fn: target_fn_new,
@@ -3488,9 +3516,52 @@ mod tests {
         let code_sec = unopt_sections.iter().find(|s| s.id == SEC_CODE).unwrap();
         let bodies = parse_code_bodies(code_sec.payload).unwrap();
         let start_body = bodies.last().unwrap();
-        // Low scratch emits `i32.const 62` (`41 3e`) for decimal newline instead of `862` (`41 de 06`).
+        // Low scratch emits `i32.const 62` (`41 3e`) for decimal newline instead of `862` (`41 de 06`),
+        // strips the unnecessary memory max limit (`[1, 0x00, 1]`), and starts DirectMemory stdin at
+        // byte 16 (`41 10`) when no static `.bss`/`.rodata` exists.
         assert!(start_body.windows(2).any(|w| w == [0x41, 62]));
         assert!(!start_body.windows(3).any(|w| w == [0x41, 0xde, 0x06]));
+        assert!(start_body.windows(2).any(|w| w == [0x41, 16]));
+        assert!(!start_body.windows(3).any(|w| w == [0x41, 0x80, 0x10]));
+        let mem_sec = unopt_sections.iter().find(|s| s.id == SEC_MEMORY).unwrap();
+        assert_eq!(mem_sec.payload, &[1, 0x00, 1]);
+    }
+
+    #[test]
+    fn single_shot_with_bss_keeps_rodata_end_stdin_base() {
+        let mut wasm = WASM_MAGIC.to_vec();
+        let mut ty = Vec::new();
+        encode_u32_leb(&mut ty, 1);
+        ty.extend_from_slice(&[0x60, 2, VAL_I32, VAL_I32, 1, VAL_I32]);
+        write_section(&mut wasm, SEC_TYPE, &ty);
+        write_section(&mut wasm, SEC_FUNCTION, &[1, 0]);
+        write_section(&mut wasm, SEC_MEMORY, &[1, 0x01, 1, 16]);
+        write_section(
+            &mut wasm,
+            SEC_EXPORT,
+            &encode_exports(&[ExportEntry {
+                name: "solve".to_string(),
+                kind: 0x00,
+                index: 0,
+            }]),
+        );
+        // Return param0 (stdin base) so we verify `.bss` [2048..6048) is not overlapped.
+        let body = [0, 0x20, 0, 0x0b];
+        let mut code = vec![1, body.len() as u8];
+        code.extend(body);
+        write_section(&mut wasm, SEC_CODE, &code);
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', 26, 1, 0]);
+        write_section(&mut wasm, SEC_CUSTOM, &abi);
+        let mut ss = Vec::new();
+        encode_name(&mut ss, "squid:single_shot");
+        ss.push(1);
+        ss.extend_from_slice(&6048u32.to_le_bytes());
+        write_section(&mut wasm, SEC_CUSTOM, &ss);
+
+        let wrapped = wrap_module_as_wasi(&wasm, None).expect("wrap bss module");
+        assert_eq!(run_wasi_module(&wrapped.bytes, b"abc"), b"6048\n");
     }
 
     #[test]

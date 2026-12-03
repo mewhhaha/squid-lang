@@ -3588,8 +3588,11 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_dest_used = f.pending_dest_used;
     let saved_ic_bind = f.inplace_carry_bind;
     let saved_ic_val = f.inplace_carry_val;
+    let saved_iter_pat = f.iter_carry_pat_bind;
+    let saved_iter_val = f.iter_carry_val;
 
-    let use_flat_sum = id != 0 && saved_pfs_node == id && saved_pfs.active && after == saved_pfs.sum_ty;
+    let fail_barrier_clear = !saved_pfs.has_fail_branch || flatFailBarrierClear(g, f, saved_pfs.fail_depth);
+    let use_flat_sum = id != 0 && saved_pfs_node == id && saved_pfs.active && after == saved_pfs.sum_ty && fail_barrier_clear;
     let use_dest_val = !use_flat_sum && id != 0 && saved_dest_node == id && saved_dest_val.ty == after && saved_dest_val.len >= 2 && !isShadowVal(g, saved_dest_val);
     let slot = g.newSlot();
     if use_flat_sum {
@@ -3660,6 +3663,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     if use_flat_sum {
         f.active_flat_sum = saved_pfs;
         f.active_flat_sum.slot = slot;
+        f.active_flat_sum.returned_null = false;
     } else {
         f.active_flat_sum = FlatSumDest {};
     }
@@ -3668,6 +3672,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.pending_dest_used = false;
     f.inplace_carry_bind = 0;
     f.inplace_carry_val = Val {};
+    f.iter_carry_pat_bind = 0;
+    f.iter_carry_val = Val {};
     f.inlining_targets[f.inlining_targets_len] = target;
     f.inlining_targets_len += 1;
     f.inline_depth += 1;
@@ -3721,6 +3727,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     if use_flat_sum {
         f.pending_flat_sum = f.active_flat_sum;
+        f.pending_flat_sum.returned_null = false;
         f.pending_flat_sum_node = body_root;
         f.pending_flat_sum_used = false;
     } else if use_dest_val {
@@ -3741,7 +3748,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if use_flat_sum {
             if body_val.ty != squid_direct_types::never {
                 if fallthrough_flat_used {
-                    f.active_flat_sum = fallthrough_flat_sum;
+                    if fallthrough_flat_sum.has_fail_branch && fallthrough_flat_sum.returned_null {
+                        br(g, f, OP_br, fallthrough_flat_sum.fail_depth);
+                    } else {
+                        f.active_flat_sum = fallthrough_flat_sum;
+                        f.active_flat_sum.returned_null = false;
+                    }
                 } else {
                     let uerr = emitUnpackNullableToFlat(g, f, body_val, f.active_flat_sum, body_root);
                     if uerr == squid_direct_types::Error.unsupported { g.recordFailure(g.units[target.unit - 1], body_root); }
@@ -3762,7 +3774,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         }
     }
     close(g, f);
-    let final_flat_sum = f.active_flat_sum;
+    var final_flat_sum = f.active_flat_sum;
+    final_flat_sum.returned_null = false;
     if final_err == squid_direct_types::Error.none {
         if use_flat_sum {
             applyViewMemsFromArray(g, f, final_flat_sum.payload, final_flat_sum.view_mems);
@@ -3830,12 +3843,15 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.pending_dest_used = saved_dest_used;
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;
+    f.iter_carry_pat_bind = saved_iter_pat;
+    f.iter_carry_val = saved_iter_val;
 
     if final_err != squid_direct_types::Error.none { return neverVal(), false, final_err; }
     if use_flat_sum {
         f.pending_flat_sum = final_flat_sum;
         f.pending_flat_sum_used = true;
-        return valOf1(g, after, final_flat_sum.tag_local), true, squid_direct_types::Error.none;
+        let dummy_loc = if final_flat_sum.has_fail_branch { w(g, final_flat_sum.payload, 0) } else { final_flat_sum.tag_local };
+        return valOf1(g, after, dummy_loc), true, squid_direct_types::Error.none;
     }
     if use_dest_val {
         f.pending_dest_used = true;

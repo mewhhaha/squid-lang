@@ -263,8 +263,9 @@ struct KnownClosure {
     lambda_env: Env = Env {},
     depth: u32 = 0,
 }
-// Flat local destination for an immediately-matched 2-variant nullable-niche sum,
-// avoiding arena allocation, stores, and reloads when consumed directly by pattern_bind/match_.
+// Flat local destination for an immediately-matched 2-variant sum (nullable-niche
+// or flat nominal with a unit variant), avoiding arena allocation, stores, reloads,
+// and (with `has_fail_branch`) even the discriminant tag local and branch test.
 struct FlatSumDest {
     active: bool = false,
     slot: u32 = 0xffffffff,
@@ -276,6 +277,10 @@ struct FlatSumDest {
     payload: Val = Val {},
     view_mems: u8[8] = [0xff; 8],
     some_deliveries: u32 = 0,
+    has_fail_branch: bool = false,
+    fail_depth: u32 = 0,
+    returned_null: bool = false,
+    is_flat_nominal: bool = false,
 }
 struct Fn {
     response_allocation: u32 = 0,
@@ -1209,6 +1214,21 @@ fn mergeAggregateViewMems(g: Generator&, f: Fn&, from: Val, to: Val) {
         mergeViewMem(f, w(g, to, offs[k] as i64), viewMemKindAt(f, w(g, from, offs[k] as i64)));
     }
 }
+fn flatFailBarrierClear(g: const Generator&, f: const Fn&, fail_depth: u32) -> bool {
+    var hi = f.handles_len as i64;
+    while hi > 0 {
+        hi -= 1;
+        if g.s.handles[f.handles_base + hi].depth >= fail_depth { return false; }
+    }
+    var li = g.s.labels.len;
+    while li > 0 {
+        li -= 1;
+        let lbl = g.s.labels[li];
+        if lbl.depth < fail_depth { break; }
+        if lbl.kind == squid_direct_emit::LabelKind.loop_ && lbl.has_release { return false; }
+    }
+    return true;
+}
 fn canFlattenNullableNiche(g: Generator&, f: const Fn&, sum_ty: Ty, id: u32) -> bool, u32, u32, Ty {
     let is_niche, null_tag, some_tag, payload_ty, nerr = g.types.nullableNiche(sum_ty);
     if nerr != squid_direct_types::Error.none || !is_niche { return false, 0, 0, 0; }
@@ -1218,7 +1238,90 @@ fn canFlattenNullableNiche(g: Generator&, f: const Fn&, sum_ty: Ty, id: u32) -> 
     if pwerr != squid_direct_types::Error.none || p_words.len == 0 || p_words.len > 16 { return false, 0, 0, 0; }
     return true, null_tag, some_tag, payload_ty;
 }
+fn canFlatten2VariantUnitSum(g: Generator&, f: const Fn&, sum_ty: Ty, id: u32) -> bool, u32, u32, Ty, bool {
+    let is_nn, nn_null, nn_some, nn_pay = canFlattenNullableNiche(g, f, sum_ty, id);
+    if is_nn { return true, nn_null, nn_some, nn_pay, false; }
+    if tagOf(g, sum_ty) != squid_direct_types::Tag.nominal { return false, 0, 0, 0, false; }
+    let boxed, berr = isBoxed(g, f, sum_ty, id);
+    if berr != squid_direct_types::Error.none || boxed { return false, 0, 0, 0, false; }
+    let is_niche, nerr = g.types.anyNiche(sum_ty);
+    if nerr != squid_direct_types::Error.none || is_niche { return false, 0, 0, 0, false; }
+    let cases, cerr = g.types.variants(sum_ty);
+    if cerr != squid_direct_types::Error.none || cases.len != 2 { return false, 0, 0, 0, false; }
+    let v0_out, vo0 = g.types.variantOutlined(sum_ty, 0);
+    let v1_out, vo1 = g.types.variantOutlined(sum_ty, 1);
+    if vo0 != squid_direct_types::Error.none || vo1 != squid_direct_types::Error.none || v0_out || v1_out {
+        return false, 0, 0, 0, false;
+    }
+    let t0 = g.types.variant_tags[cases.tags];
+    let t1 = g.types.variant_tags[cases.tags + 1];
+    let p0 = g.types.variant_payloads[cases.payloads];
+    let p1 = g.types.variant_payloads[cases.payloads + 1];
+    let w0, w0e = g.types.layout(p0);
+    let w1, w1e = g.types.layout(p1);
+    if w0e != squid_direct_types::Error.none || w1e != squid_direct_types::Error.none {
+        return false, 0, 0, 0, false;
+    }
+    if w0.len == 0 && w1.len > 0 && w1.len <= 16 {
+        return true, t0, t1, p1, true;
+    }
+    if w1.len == 0 && w0.len > 0 && w0.len <= 16 {
+        return true, t1, t0, p0, true;
+    }
+    return false, 0, 0, 0, false;
+}
 fn emitUnpackNullableToFlat(g: Generator&, f: Fn&, value: Val, dest: FlatSumDest&, id: u32) -> Error {
+    if dest.is_flat_nominal {
+        if dest.has_fail_branch {
+            lget(g, w(g, value, 0));
+            if dest.null_tag == 0 {
+                op(g, OP_i32_eqz);
+            } else {
+                i32Const(g, dest.null_tag);
+                op(g, OP_i32_eq);
+            }
+            br(g, f, OP_br_if, dest.fail_depth);
+            let unwrapped, uerr = unwrapVariant(g, f, value, dest.some_tag, id);
+            if uerr != squid_direct_types::Error.none { return uerr; }
+            let cerr = copyParallel(g, f, unwrapped, dest.payload, id);
+            if cerr != squid_direct_types::Error.none { return cerr; }
+            mergeViewMemsIntoArray(g, f, unwrapped, dest.view_mems, dest.some_deliveries == 0);
+            dest.some_deliveries += 1;
+            return squid_direct_types::Error.none;
+        }
+        lget(g, w(g, value, 0));
+        i32Const(g, dest.null_tag);
+        op(g, OP_i32_ne);
+        let non_null = open(g, f, OP_if_);
+        i32Const(g, dest.some_tag);
+        lset(g, dest.tag_local);
+        let unwrapped, uerr = unwrapVariant(g, f, value, dest.some_tag, id);
+        if uerr != squid_direct_types::Error.none { return uerr; }
+        let cerr = copyParallel(g, f, unwrapped, dest.payload, id);
+        if cerr != squid_direct_types::Error.none { return cerr; }
+        mergeViewMemsIntoArray(g, f, unwrapped, dest.view_mems, dest.some_deliveries == 0);
+        dest.some_deliveries += 1;
+        popCheckedArraysAt(f, non_null);
+        op(g, OP_else_);
+        i32Const(g, dest.null_tag);
+        lset(g, dest.tag_local);
+        close(g, f);
+        return squid_direct_types::Error.none;
+    }
+    if dest.has_fail_branch {
+        lget(g, w(g, value, 0));
+        op(g, OP_i32_eqz);
+        br(g, f, OP_br_if, dest.fail_depth);
+        let loaded, lerr = readOutlinedPayload(g, f, w(g, value, 0), dest.payload_ty, id);
+        if lerr != squid_direct_types::Error.none { return lerr; }
+        let cerr = copyParallel(g, f, loaded, dest.payload, id);
+        if cerr != squid_direct_types::Error.none { return cerr; }
+        if g.module.has_host_ro {
+            for k in 0..8 { dest.view_mems[k] = 2; }
+        }
+        dest.some_deliveries += 1;
+        return squid_direct_types::Error.none;
+    }
     lget(g, w(g, value, 0));
     let non_null = open(g, f, OP_if_);
     i32Const(g, dest.some_tag);

@@ -2452,13 +2452,14 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let result = g.newSlot();
     var use_flat = false;
     var saved_afs = FlatSumDest {};
-    if flat_req && !is_region {
+    if flat_req && !is_region && (!f.pending_flat_sum.has_fail_branch || flatFailBarrierClear(g, f, f.pending_flat_sum.fail_depth)) {
         let bty, bok = lowerInEnv(g, m, m.typeOf(id), f.env);
         if bok && bty == f.pending_flat_sum.sum_ty {
             use_flat = true;
             saved_afs = f.active_flat_sum;
             f.active_flat_sum = f.pending_flat_sum;
             f.active_flat_sum.slot = result;
+            f.active_flat_sum.returned_null = false;
         }
     }
     if dest_req && !is_region {
@@ -2529,11 +2530,13 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     s.labels.resize(mark);
     close(g, f);
     if use_flat {
-        let final_flat = f.active_flat_sum;
+        var final_flat = f.active_flat_sum;
+        final_flat.returned_null = false;
         f.active_flat_sum = saved_afs;
         f.pending_flat_sum = final_flat;
         f.pending_flat_sum_used = true;
-        return valOf1(g, final_flat.sum_ty, final_flat.tag_local), squid_direct_types::Error.none;
+        let dummy_loc = if final_flat.has_fail_branch { w(g, final_flat.payload, 0) } else { final_flat.tag_local };
+        return valOf1(g, final_flat.sum_ty, dummy_loc), squid_direct_types::Error.none;
     }
     var res_val = neverVal();
     if g.s.slots[result].present {
@@ -3337,6 +3340,7 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         saved_pfs_node = f.pending_flat_sum_node;
         saved_pfs_used = f.pending_flat_sum_used;
         f.pending_flat_sum = f.active_flat_sum;
+        f.pending_flat_sum.returned_null = false;
         f.pending_flat_sum_node = value_node;
         f.pending_flat_sum_used = false;
     }
@@ -3371,12 +3375,6 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if error != squid_direct_types::Error.none { return value, error; }
     if value.ty == squid_direct_types::never { return neverVal(), squid_direct_types::Error.none; }
     if return_to_flat_sum {
-        if flat_used {
-            f.active_flat_sum = flat_updated;
-        } else {
-            let uerr = emitUnpackNullableToFlat(g, f, value, f.active_flat_sum, id);
-            if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
-        }
         let label = g.s.labels[at];
         var lk = g.s.labels.len;
         while lk > at + 1 {
@@ -3388,6 +3386,17 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         let left = leaveHandles(g, f, label.depth);
         if left != squid_direct_types::Error.none { return neverVal(), left; }
+        if flat_used {
+            if flat_updated.has_fail_branch && flat_updated.returned_null {
+                br(g, f, OP_br, flat_updated.fail_depth);
+                return neverVal(), squid_direct_types::Error.none;
+            }
+            f.active_flat_sum = flat_updated;
+            f.active_flat_sum.returned_null = false;
+        } else {
+            let uerr = emitUnpackNullableToFlat(g, f, value, f.active_flat_sum, id);
+            if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
+        }
         br(g, f, OP_br, label.depth);
         return neverVal(), squid_direct_types::Error.none;
     }
@@ -4273,10 +4282,300 @@ recursive fn isIrrefutableSubpat(m: const Module&, pat_id: u32, depth: i64 = 0) 
     }
 }
 
+fn isNoopMatchBody(m: const Module&, body_id: u32) -> bool {
+    if body_id == 0 { return true; }
+    let bn = m.node(body_id);
+    return bn.tag == squid_check_core::Tag.constant ||
+        ((bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ || bn.tag == squid_check_core::Tag.product) && bn.b == 0);
+}
+
+fn isNullMatchPattern(m: const Module&, pat_id: u32, null_tag: u32, allow_wildcard: bool) -> bool {
+    let pat = m.pattern(pat_id);
+    if allow_wildcard && pat.tag == squid_check_core::PatternTag.wildcard { return true; }
+    if pat.tag == squid_check_core::PatternTag.constructor && m.constructor(pat.a).tag == null_tag {
+        return pat.b == 0 || m.pattern(pat.b).tag == squid_check_core::PatternTag.wildcard;
+    }
+    return false;
+}
+
+// Lowers a 2-arm match on a call/associated/project/construct returning a 2-variant
+// unit-tagged sum (nullable-niche or non-boxed flat nominal, e.g. `if let $Some i = parse_u32_view line:`)
+// by threading `fail_depth` directly into the inlined callee so `return $Nothing`
+// branches straight to the null arm without a discriminant local or tag check.
+recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
+    let m .= g.units[f.unit - 1];
+    let inputs = m.matchInputs(id);
+    if inputs.len != 1 { return neverVal(), false, squid_direct_types::Error.none; }
+    let in_node = inputs[0];
+    let in_tag = m.node(in_node).tag;
+    if in_tag != squid_check_core::Tag.call && in_tag != squid_check_core::Tag.associated &&
+        in_tag != squid_check_core::Tag.project && in_tag != squid_check_core::Tag.construct {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+    let arms = m.matchArms(id);
+    if arms.len != 2 { return neverVal(), false, squid_direct_types::Error.none; }
+    let arm0 = arms[0];
+    let arm1 = arms[1];
+    if arm0.guard_ != 0 || arm1.guard_ != 0 { return neverVal(), false, squid_direct_types::Error.none; }
+    let rows0 = m.armRows(arm0);
+    let rows1 = m.armRows(arm1);
+    if rows0.len != 1 || rows1.len != 1 { return neverVal(), false, squid_direct_types::Error.none; }
+    let pats0 = m.rowPatterns(rows0[0]);
+    let pats1 = m.rowPatterns(rows1[0]);
+    if pats0.len != 1 || pats1.len != 1 { return neverVal(), false, squid_direct_types::Error.none; }
+    let in_ty, in_ok = lowerInEnv(g, m, m.typeOf(in_node), f.env);
+    if !in_ok { return neverVal(), false, squid_direct_types::Error.none; }
+    let can_flat, null_tag, some_tag, payload_ty, is_fn = canFlatten2VariantUnitSum(g, f, in_ty, id);
+    if !can_flat { return neverVal(), false, squid_direct_types::Error.none; }
+
+    let p0_id = pats0[0];
+    let p1_id = pats1[0];
+    let p0 = m.pattern(p0_id);
+    let p1 = m.pattern(p1_id);
+    var swap_arms = false;
+    if p0.tag == squid_check_core::PatternTag.constructor && m.constructor(p0.a).tag == some_tag &&
+        isIrrefutableSubpat(m, p0.b) && isNullMatchPattern(m, p1_id, null_tag, true) {
+        swap_arms = false;
+    } else if p1.tag == squid_check_core::PatternTag.constructor && m.constructor(p1.a).tag == some_tag &&
+        isIrrefutableSubpat(m, p1.b) && isNullMatchPattern(m, p0_id, null_tag, false) {
+        swap_arms = true;
+    } else {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
+
+    let some_arm_idx: i64 = if swap_arms { 1 } else { 0 };
+    let null_arm_idx: i64 = if swap_arms { 0 } else { 1 };
+    let some_pat_id = if swap_arms { p1_id } else { p0_id };
+    let some_subpat = if swap_arms { p1.b } else { p0.b };
+    let some_arm_body = if swap_arms { arm1.body } else { arm0.body };
+    let null_arm_body = if swap_arms { arm0.body } else { arm1.body };
+
+    let pay_val, perr = fresh(g, f, payload_ty, id);
+    if perr != squid_direct_types::Error.none { return neverVal(), true, perr; }
+
+    let info = m.matchInfo(id);
+    let merges = m.branchMerges(id);
+    let null_is_noop = info.statement && isNoopMatchBody(m, null_arm_body);
+    let omit_done = null_is_noop && merges.len == 0;
+    let result = g.newSlot();
+    let merged = newSlots(g, merges.len);
+    var falls = false;
+    var m_arm0_falls = false;
+    var m_arm1_falls = false;
+    var m_t_da: DirectArray[16] = [DirectArray {}; 16];
+    var m_t_da_ok: bool[16] = [false; 16];
+    var m_e_da: DirectArray[16] = [DirectArray {}; 16];
+    var m_e_da_ok: bool[16] = [false; 16];
+    var skip_da_deliver: bool[16] = [false; 16];
+    var skip_da_ty: Ty[16] = [0; 16];
+
+    var done: u32 = 0;
+    if !omit_done { done = open(g, f, OP_block); }
+    let failed = open(g, f, OP_block);
+
+    let saved_pfs = f.pending_flat_sum;
+    let saved_pfs_node = f.pending_flat_sum_node;
+    let saved_pfs_used = f.pending_flat_sum_used;
+    f.pending_flat_sum = FlatSumDest {
+        active: true,
+        slot: 0xffffffff,
+        sum_ty: in_ty,
+        null_tag: null_tag,
+        some_tag: some_tag,
+        payload_ty: payload_ty,
+        tag_local: 0,
+        payload: pay_val,
+        has_fail_branch: true,
+        fail_depth: failed,
+        returned_null: false,
+        is_flat_nominal: is_fn,
+    };
+    f.pending_flat_sum_node = in_node;
+    f.pending_flat_sum_used = false;
+    let in_val, in_err = expr(g, f, in_node);
+    let used = f.pending_flat_sum_used;
+    let filled = f.pending_flat_sum;
+    f.pending_flat_sum = saved_pfs;
+    f.pending_flat_sum_node = saved_pfs_node;
+    f.pending_flat_sum_used = saved_pfs_used;
+    if in_err != squid_direct_types::Error.none { return in_val, true, in_err; }
+
+    if !used && in_val.ty == squid_direct_types::never {
+        close(g, f);
+        if !omit_done { close(g, f); }
+        return neverVal(), true, squid_direct_types::Error.none;
+    }
+
+    var skip_some = false;
+    if used {
+        if filled.returned_null {
+            br(g, f, OP_br, failed);
+            skip_some = true;
+        } else {
+            applyViewMemsFromArray(g, f, filled.payload, filled.view_mems);
+            if some_subpat != 0 {
+                let terr = test_(g, f, some_subpat, filled.payload, false, 0, id);
+                if terr != squid_direct_types::Error.none { return neverVal(), true, terr; }
+            }
+        }
+    } else {
+        let terr = test_(g, f, some_pat_id, in_val, true, failed, id);
+        if terr != squid_direct_types::Error.none { return neverVal(), true, terr; }
+    }
+
+    if !skip_some {
+        let s_body, s_err = stmt(g, f, some_arm_body);
+        if s_err != squid_direct_types::Error.none { return s_body, true, s_err; }
+        if s_body.ty != squid_direct_types::never {
+            falls = true;
+            if some_arm_idx == 0 { m_arm0_falls = true; } else { m_arm1_falls = true; }
+            if !info.statement {
+                let delivered = deliver(g, f, s_body, result, id);
+                if delivered != squid_direct_types::Error.none { return neverVal(), true, delivered; }
+            }
+            if merges.len != 0 {
+                for merge, at in merges {
+                    let binding = if some_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
+                    let value, present = bindGet(g, f, binding);
+                    if present {
+                        var skip_this = false;
+                        if at < 16 {
+                            let da_i = findDirectArray(f, binding);
+                            if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
+                                let da = f.direct_arrays[da_i];
+                                if some_arm_idx == 0 { m_t_da_ok[at] = true; m_t_da[at] = da; }
+                                else { m_e_da_ok[at] = true; m_e_da[at] = da; }
+                                if null_is_noop {
+                                    let nb = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
+                                    let nda = findDirectArray(f, nb);
+                                    if nda >= 0 && !f.direct_arrays[nda].scalar_packed &&
+                                        f.direct_arrays[nda].base == da.base && f.direct_arrays[nda].length == da.length {
+                                        skip_this = true;
+                                        skip_da_deliver[at] = true;
+                                        skip_da_ty[at] = value.ty;
+                                    }
+                                }
+                            }
+                        }
+                        if !skip_this {
+                            let delivered = deliver(g, f, value, merged + (at as u32), id);
+                            if delivered != squid_direct_types::Error.none { return neverVal(), true, delivered; }
+                        }
+                    }
+                }
+            }
+            if !omit_done { br(g, f, OP_br, done); }
+        }
+    }
+    close(g, f);
+
+    if omit_done {
+        falls = true;
+    } else {
+        let n_body, n_err = stmt(g, f, null_arm_body);
+        if n_err != squid_direct_types::Error.none { return n_body, true, n_err; }
+        if n_body.ty != squid_direct_types::never {
+            falls = true;
+            if null_arm_idx == 0 { m_arm0_falls = true; } else { m_arm1_falls = true; }
+            if !info.statement {
+                let delivered = deliver(g, f, n_body, result, id);
+                if delivered != squid_direct_types::Error.none { return neverVal(), true, delivered; }
+            }
+            if merges.len != 0 {
+                for merge, at in merges {
+                    let binding = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
+                    let value, present = bindGet(g, f, binding);
+                    if present {
+                        if at < 16 {
+                            let da_i = findDirectArray(f, binding);
+                            if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
+                                if null_arm_idx == 0 { m_t_da_ok[at] = true; m_t_da[at] = f.direct_arrays[da_i]; }
+                                else { m_e_da_ok[at] = true; m_e_da[at] = f.direct_arrays[da_i]; }
+                            }
+                        }
+                        if at >= 16 || !skip_da_deliver[at] {
+                            let delivered = deliver(g, f, value, merged + (at as u32), id);
+                            if delivered != squid_direct_types::Error.none { return neverVal(), true, delivered; }
+                        }
+                    }
+                }
+            }
+        }
+        close(g, f);
+    }
+
+    for merge, at in merges {
+        let slot = g.s.slots[merged + at];
+        let is_skipped_da = at < 16 && skip_da_deliver[at];
+        if slot.present || is_skipped_da {
+            let slot_ty = if is_skipped_da { skip_da_ty[at] } else { slot.value.ty };
+            var bound_val = if is_skipped_da { Val {} } else { slot.value };
+            if at < 16 {
+                if m_arm0_falls && m_arm1_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    let da = m_t_da[at];
+                    bound_val = valOf2(g, slot_ty, da.slot_local, da.slot_local);
+                    recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
+                } else if m_arm0_falls && !m_arm1_falls && m_t_da_ok[at] {
+                    let da = m_t_da[at];
+                    bound_val = valOf2(g, slot_ty, da.slot_local, da.slot_local);
+                    recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
+                } else if !m_arm0_falls && m_arm1_falls && m_e_da_ok[at] {
+                    let da = m_e_da[at];
+                    bound_val = valOf2(g, slot_ty, da.slot_local, da.slot_local);
+                    recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
+                }
+            }
+            bindPut(g, f, merge.result, bound_val);
+            if tagOf(g, slot_ty) == squid_direct_types::Tag.array {
+                let tv, tok = bindGet(g, f, merge.then_binding);
+                let ev, eok = bindGet(g, f, merge.else_binding);
+                if tok && eok && knownMutable(g, f, tv) && knownMutable(g, f, ev) {
+                    recordMutable(g, f, bound_val);
+                }
+                if tok && eok && tagOf(g, tv.ty) == squid_direct_types::Tag.array && tagOf(g, ev.ty) == squid_direct_types::Tag.array {
+                    let s0 = w(g, bound_val, 0);
+                    let s1 = w(g, bound_val, 1);
+                    let wr_t = findWorkerR(f, w(g, tv, 0), w(g, tv, 1));
+                    let wr_e = findWorkerR(f, w(g, ev, 0), w(g, ev, 1));
+                    if wr_t >= 0 && wr_e >= 0 && f.worker_r[wr_t].base == f.worker_r[wr_e].base && f.worker_r[wr_t].length == f.worker_r[wr_e].length {
+                        recordWorkerR(f, s0, s1, f.worker_r[wr_t].base, f.worker_r[wr_t].length);
+                    }
+                    let wm_t = findWorkerM(f, w(g, tv, 0), w(g, tv, 1));
+                    let wm_e = findWorkerM(f, w(g, ev, 0), w(g, ev, 1));
+                    if wm_t >= 0 && wm_e >= 0 && f.worker_m[wm_t].entry == f.worker_m[wm_e].entry {
+                        recordWorkerM(f, s0, s1, f.worker_m[wm_t].entry);
+                    }
+                }
+                let tb = merge.then_binding;
+                let eb = merge.else_binding;
+                if tb != 0 && eb != 0 &&
+                    isUniqueOwned(g, f, tb) && ownedRefUses(g, f, tb) == 0 && ownedFlowUses(g, f, tb) == 1 && !bindingCaptured(g, f, tb) &&
+                    isUniqueOwned(g, f, eb) && ownedRefUses(g, f, eb) == 0 && ownedFlowUses(g, f, eb) == 1 && !bindingCaptured(g, f, eb) {
+                    squid_support_intmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
+                }
+            }
+            let ct1, ok1 = withCellType(g, f, merge.then_binding);
+            if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
+            else {
+                let ct2, ok2 = withCellType(g, f, merge.else_binding);
+                if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
+            }
+        }
+    }
+    if !falls { return neverVal(), true, squid_direct_types::Error.none; }
+    if info.statement { return unitVal(), true, squid_direct_types::Error.none; }
+    if g.s.slots[result].present { return g.s.slots[result].value, true, squid_direct_types::Error.none; }
+    return neverVal(), true, squid_direct_types::Error.none;
+}
+
 recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let split_val, did_split, split_err = tryEmitSplitSumMatch(g, f, id);
     if split_err != squid_direct_types::Error.none { return split_val, split_err; }
     if did_split { return split_val, squid_direct_types::Error.none; }
+    let bv_val, did_bv, bv_err = tryEmitBranchVariantMatch(g, f, id);
+    if bv_err != squid_direct_types::Error.none { return bv_val, bv_err; }
+    if did_bv { return bv_val, squid_direct_types::Error.none; }
     // Lazy variant payload fast path: when matching an unboxed multi-constructor
     // nominal directly from a `Tag.array` element read (`pos[i]`, `pool.at id`),
     // load ONLY the 4-byte tag before branching and load payload words only inside
@@ -4911,6 +5210,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         op(g, OP_i32_sub);
                                     }
                                     var valid_if: u32 = 0;
+                                    var mask_loc: u32 = 0xffffffff;
                                     if proven_exhaustive {
                                         lset(g, d_loc);
                                     } else {
@@ -4918,6 +5218,10 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         i32Const(g, 32);
                                         op(g, OP_i32_lt_u);
                                         i32Const(g, mask);
+                                        if mask >= 1048576 {
+                                            mask_loc = local32(g, f);
+                                            ltee(g, mask_loc);
+                                        }
                                         lget(g, d_loc);
                                         op(g, OP_i32_shr_u);
                                         op(g, OP_i32_and);
@@ -4930,7 +5234,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         op(g, OP_i32_shl);
                                         i32Const(g, 1);
                                         op(g, OP_i32_sub);
-                                        i32Const(g, mask);
+                                        if mask_loc != 0xffffffff { lget(g, mask_loc); } else { i32Const(g, mask); }
                                         op(g, OP_i32_and);
                                         op(g, squid_direct_writer::OP_i32_popcnt);
                                         i32Const(g, 2);
@@ -4945,7 +5249,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         op(g, OP_i32_shl);
                                         i32Const(g, 1);
                                         op(g, OP_i32_sub);
-                                        i32Const(g, mask);
+                                        if mask_loc != 0xffffffff { lget(g, mask_loc); } else { i32Const(g, mask); }
                                         op(g, OP_i32_and);
                                         op(g, squid_direct_writer::OP_i32_popcnt);
                                         i32Const(g, 2);
@@ -16332,6 +16636,218 @@ recursive fn collectConstIndexRems(
     }
 }
 
+fn isAdd1OfBinding(m: const Module&, id: u32, binding: u32) -> bool {
+    if id == 0 { return false; }
+    let n = m.node(id);
+    if !isScalarOrAssocOp(n) || n.op != squid_check_core::Op.add { return false; }
+    let k_b, ok_b = condConstU32(m, n.b);
+    if ok_b && k_b == 1 && localRef(m, n.a) == binding { return true; }
+    let k_a, ok_a = condConstU32(m, n.a);
+    if ok_a && k_a == 1 && localRef(m, n.b) == binding { return true; }
+    return false;
+}
+
+recursive fn carryTracksRangeIndexWalk(
+    m: const Module&,
+    id: u32,
+    loop_id: u32,
+    iv_b: u32,
+    iter_b: u32,
+    back_b: u32,
+    ci: i64,
+    found_back: bool&,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, staging, reference, panic, closure,
+        constructor_function, primitive_function, contract_method,
+        operation_value, effect_provider, state_provider, comptime_meta => {
+            return true;
+        },
+        break_ => {
+            if n.a == loop_id {
+                if n.op == squid_check_core::Op.continue_ { return false; }
+                let bvs = m.breakValues(id);
+                if ci < 0 || ci >= bvs.len { return false; }
+                let ref_b = localRef(m, bvs[ci]);
+                if ref_b != iter_b && ref_b != iv_b { return false; }
+            }
+            for child in m.breakValues(id) {
+                if !carryTracksRangeIndexWalk(m, child, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) { return false; }
+            }
+            return true;
+        },
+        bind => {
+            if n.a == back_b {
+                if !isAdd1OfBinding(m, n.b, iv_b) { return false; }
+                found_back = true;
+            }
+            return carryTracksRangeIndexWalk(m, n.b, loop_id, iv_b, iter_b, back_b, ci, found_back, budget);
+        },
+        suite, block_, product, record, array, array_op, storage, flat_op => {
+            for child in m.children(id) {
+                if !carryTracksRangeIndexWalk(m, child, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) { return false; }
+            }
+            return true;
+        },
+        if_stmt, if_value => {
+            for merge in m.branchMerges(id) {
+                if merge.result == back_b { return false; }
+            }
+            return carryTracksRangeIndexWalk(m, n.a, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) &&
+                carryTracksRangeIndexWalk(m, n.b, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) &&
+                carryTracksRangeIndexWalk(m, n.c, loop_id, iv_b, iter_b, back_b, ci, found_back, budget);
+        },
+        match_ => {
+            for merge in m.branchMerges(id) {
+                if merge.result == back_b { return false; }
+            }
+            for inp in m.matchInputs(id) {
+                if !carryTracksRangeIndexWalk(m, inp, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !carryTracksRangeIndexWalk(m, arm.guard_, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) ||
+                    !carryTracksRangeIndexWalk(m, arm.body, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        pattern_bind => {
+            return carryTracksRangeIndexWalk(m, n.b, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) &&
+                carryTracksRangeIndexWalk(m, n.c, loop_id, iv_b, iter_b, back_b, ci, found_back, budget);
+        },
+        return_, project, result_associated => {
+            return carryTracksRangeIndexWalk(m, n.a, loop_id, iv_b, iter_b, back_b, ci, found_back, budget);
+        },
+        construct => {
+            return carryTracksRangeIndexWalk(m, n.b, loop_id, iv_b, iter_b, back_b, ci, found_back, budget);
+        },
+        scalar, logical, associated, apply => {
+            return carryTracksRangeIndexWalk(m, n.a, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) &&
+                carryTracksRangeIndexWalk(m, n.b, loop_id, iv_b, iter_b, back_b, ci, found_back, budget);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !carryTracksRangeIndexWalk(m, arg, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) { return false; }
+            }
+            return true;
+        },
+        update => {
+            let change = m.updateInfo(id);
+            if !carryTracksRangeIndexWalk(m, change.root, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) ||
+                !carryTracksRangeIndexWalk(m, change.value, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) {
+                return false;
+            }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index &&
+                    !carryTracksRangeIndexWalk(m, sel.index, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return carryTracksRangeIndexWalk(m, linfo.first, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) &&
+                carryTracksRangeIndexWalk(m, linfo.end, loop_id, iv_b, iter_b, back_b, ci, found_back, budget) &&
+                carryTracksRangeIndexWalk(m, linfo.body, loop_id, iv_b, iter_b, back_b, ci, found_back, budget);
+        },
+        _ => { return false; },
+    }
+}
+
+recursive fn bodyHasContinueForLoop(m: const Module&, id: u32, loop_id: u32, budget: i64&) -> bool {
+    if id == 0 { return false; }
+    if budget <= 0 { return true; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, staging, reference, panic, closure,
+        constructor_function, primitive_function, contract_method,
+        operation_value, effect_provider, state_provider, comptime_meta => {
+            return false;
+        },
+        break_ => {
+            if n.op == squid_check_core::Op.continue_ && (n.a == 0 || n.a == loop_id) {
+                return true;
+            }
+            for child in m.breakValues(id) {
+                if bodyHasContinueForLoop(m, child, loop_id, budget) { return true; }
+            }
+            return false;
+        },
+        suite, block_, product, record, array, array_op, storage, flat_op => {
+            for child in m.children(id) {
+                if bodyHasContinueForLoop(m, child, loop_id, budget) { return true; }
+            }
+            return false;
+        },
+        if_stmt, if_value => {
+            return bodyHasContinueForLoop(m, n.a, loop_id, budget) ||
+                bodyHasContinueForLoop(m, n.b, loop_id, budget) ||
+                bodyHasContinueForLoop(m, n.c, loop_id, budget);
+        },
+        bind, construct => {
+            return bodyHasContinueForLoop(m, n.b, loop_id, budget);
+        },
+        pattern_bind => {
+            return bodyHasContinueForLoop(m, n.b, loop_id, budget) ||
+                bodyHasContinueForLoop(m, n.c, loop_id, budget);
+        },
+        return_, project, result_associated => {
+            return bodyHasContinueForLoop(m, n.a, loop_id, budget);
+        },
+        scalar, logical, associated, apply => {
+            return bodyHasContinueForLoop(m, n.a, loop_id, budget) ||
+                bodyHasContinueForLoop(m, n.b, loop_id, budget);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if bodyHasContinueForLoop(m, arg, loop_id, budget) { return true; }
+            }
+            return false;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if bodyHasContinueForLoop(m, inp, loop_id, budget) { return true; }
+            }
+            for arm in m.matchArms(id) {
+                if bodyHasContinueForLoop(m, arm.guard_, loop_id, budget) ||
+                    bodyHasContinueForLoop(m, arm.body, loop_id, budget) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        update => {
+            let change = m.updateInfo(id);
+            if bodyHasContinueForLoop(m, change.root, loop_id, budget) ||
+                bodyHasContinueForLoop(m, change.value, loop_id, budget) {
+                return true;
+            }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index &&
+                    bodyHasContinueForLoop(m, sel.index, loop_id, budget) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return bodyHasContinueForLoop(m, linfo.first, loop_id, budget) ||
+                bodyHasContinueForLoop(m, linfo.end, loop_id, budget) ||
+                bodyHasContinueForLoop(m, linfo.body, loop_id, budget);
+        },
+        _ => { return true; },
+    }
+}
+
 recursive fn emitLoopCore(
     g: Generator&,
     f: Fn&,
@@ -16349,6 +16865,7 @@ recursive fn emitLoopCore(
     range_in: CheckedRange,
     unroll2: bool,
     input_locals: u32 = 0,
+    ptr_view_step: u32 = 0,
 ) -> Error {
     let m .= g.units[f.unit - 1];
     if has_source && tagOf(g, source.ty) == squid_direct_types::Tag.packed {
@@ -16363,7 +16880,7 @@ recursive fn emitLoopCore(
     }
     let carries = m.loopCarries(id);
     var range = range_in;
-    if has_index { range.end_local = end_loc; }
+    if has_index && ptr_view_step == 0 { range.end_local = end_loc; }
     let reciprocal_mark = f.loop_reciprocals_len;
     let reciprocal_u64_mark = f.loop_reciprocals_u64_len;
     var iv_rem_carries: u32[8] = [0xffffffff; 8];
@@ -16438,6 +16955,14 @@ recursive fn emitLoopCore(
         if err != squid_direct_types::Error.none { return err; }
     }
     let lit_skip = prepareLiteralScanSkip(g, f, id, info, iteration);
+    var has_iv_rem = false;
+    for at in reciprocal_mark..f.loop_reciprocals_len {
+        if iv_rem_carries[at] != 0xffffffff { has_iv_rem = true; break; }
+    }
+    var cont_bud: i64 = 1024;
+    let bottom_inc = has_index && !unroll2 && !lit_skip.active && !has_iv_rem &&
+        !bodyHasContinueForLoop(m, info.body, id, cont_bud);
+    let inc_step: u32 = if ptr_view_step != 0 { ptr_view_step } else { 1 };
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -16450,14 +16975,17 @@ recursive fn emitLoopCore(
         if assigned != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return assigned; }
         br(g, f, OP_br, exit);
         close(g, f);
-        let current = local32(g, f);
-        range.index = current;
-        lget(g, index);
-        lset(g, current);
-        lget(g, index);
-        i32Const(g, 1);
-        op(g, OP_i32_add);
-        lset(g, index);
+        var current: u32 = index;
+        if !bottom_inc {
+            current = local32(g, f);
+            lget(g, index);
+            lset(g, current);
+            lget(g, index);
+            i32Const(g, inc_step);
+            op(g, OP_i32_add);
+            lset(g, index);
+        }
+        if ptr_view_step == 0 { range.index = current; }
         for at in reciprocal_mark..f.loop_reciprocals_len {
             if iv_rem_carries[at] != 0xffffffff {
                 let carry_loc = iv_rem_carries[at];
@@ -16480,7 +17008,13 @@ recursive fn emitLoopCore(
         }
         var item = neverVal();
         if has_source {
-            if source_view_base != 0xffffffff {
+            if ptr_view_step != 0 {
+                let element, elem_err = elementOf(g, f, source.ty, id);
+                if elem_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
+                let loaded, lerr = loadElement(g, f, current, 0, element, id, 1);
+                if lerr != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
+                item = loaded;
+            } else if source_view_base != 0xffffffff {
                 let element, elem_err = elementOf(g, f, source.ty, id);
                 if elem_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
                 let step, step_err = stride(g, f, element, id);
@@ -16760,6 +17294,12 @@ recursive fn emitLoopCore(
                 }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
+            if bottom_inc {
+                lget(g, index);
+                i32Const(g, inc_step);
+                op(g, OP_i32_add);
+                lset(g, index);
+            }
             br(g, f, OP_br, top);
         }
     }
@@ -16877,6 +17417,8 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var carry_in_place: bool[64] = [false; 64];
     var carry_mask_ok: bool[64] = [false; 64];
     var carry_mask_loc: u32[64] = [0xffffffff; 64];
+    var carry_incoming_u32: u32[64] = [0xffffffff; 64];
+    var carry_range_le_first: u32[64] = [0xffffffff; 64];
     {
         let m .= g.units[f.unit - 1];
         let carries = m.loopCarries(id);
@@ -16886,6 +17428,9 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
             if !present { return neverVal(), g.fail(m, id, "loop carry without an incoming value"); }
             g.s.vals[incoming.start + at] = value;
+            if at < 64 && value.len == 1 && value.ty == squid_direct_types::u32_ {
+                carry_incoming_u32[at] = w(g, value, 0);
+            }
         }
         iteration = g.reserveVals(carries.len);
         outgoing = g.reserveVals(carries.len);
@@ -17072,6 +17617,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var has_source = false;
     var source = neverVal();
     var source_view_base: u32 = 0xffffffff;
+    var ptr_view_step: u32 = 0;
     var range = CheckedRange {};
     var body_no_resize_budget: i64 = 2048;
     let body_no_resize = noStorageResizeInFn(g, f, m, info.body, body_no_resize_budget);
@@ -17304,6 +17850,21 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
             }
             range.length_ty = rangeSizedLength(g, f, info);
+            if info.pattern != 0 && m.pattern(info.pattern).tag == squid_check_core::PatternTag.bind && info.first != 0 {
+                let first_loc, fok = resolveBoundLocal(g, f, m, info.first);
+                let end_loc_r = w(g, end, 0);
+                if fok && (first_loc == end_loc_r || findCheckedLe2(f, first_loc, end_loc_r) || findCheckedBound(f, first_loc, end_loc_r) >= 0) {
+                    let iv_b = m.pattern(info.pattern).a;
+                    for carry, ci in carries {
+                        if ci >= 64 || carry_incoming_u32[ci] != first_loc { continue; }
+                        var found_back = false;
+                        var tbud: i64 = 512;
+                        if carryTracksRangeIndexWalk(m, info.body, id, iv_b, carry.iteration, carry.backedge, ci, found_back, tbud) && found_back {
+                            carry_range_le_first[ci] = first_loc;
+                        }
+                    }
+                }
+            }
         },
         array => {
             let container, error = expr(g, f, info.first);
@@ -17311,54 +17872,88 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             has_source = true;
             source = container;
             has_index = true;
-            index = constLocal(g, f, 0);
-            let length, error = lengthOf(g, f, source, id);
-            if error != squid_direct_types::Error.none { return neverVal(), error; }
-            end = valOf1(g, squid_direct_types::u32_, length);
-            if tagOf(g, source.ty) == squid_direct_types::Tag.array {
-                let base, len = ensureCheckedArray(g, f, source);
-                range.slot = w(g, source, 0);
-                range.generation = w(g, source, 1);
-                range.base = base;
-                range.end_local = len;
-            } else if tagOf(g, source.ty) == squid_direct_types::Tag.view {
-                let vslot = w(g, source, 0);
-                let vgen = w(g, source, 1);
+            var used_ptr_view = false;
+            if tagOf(g, source.ty) == squid_direct_types::Tag.view && !squid_direct_writer::memory64Enabled() {
                 let vstart = w(g, source, 2);
                 let vlen = w(g, source, 3);
                 let element, elem_err = elementOf(g, f, source.ty, id);
                 if elem_err != squid_direct_types::Error.none { return neverVal(), elem_err; }
                 let step, step_err = stride(g, f, element, id);
                 if step_err != squid_direct_types::Error.none { return neverVal(), step_err; }
+                let is_cb, cberr = copiedBox(g, f, element, id);
                 let vm = viewMemKind(g, f, source);
-                if vm == 1 {
+                if vm == 1 && cberr == squid_direct_types::Error.none && !is_cb &&
+                    (step == 1 || step == 2 || step == 4 || step == 8 || step == 16) {
                     let base_bytes, is_zero = hostRoViewBaseBytes(g, f, vstart, step);
-                    range.slot = vslot;
-                    range.generation = vgen;
-                    range.base = if is_zero { constLocal(g, f, 0) } else { base_bytes };
-                    range.end_local = vlen;
-                    range.is_view = true;
-                    range.trusted_view = true;
-                    range.host_ro_mem = 1;
-                    range.view_start = vstart;
-                } else if vm == 0 {
-                    let cv = findCheckedView(f, vslot, vgen, vstart, vlen);
-                    if cv >= 0 {
+                    let len_bytes = emitScaledBytes(g, f, vlen, step);
+                    if is_zero {
+                        index = constLocal(g, f, 0);
+                        end = valOf1(g, squid_direct_types::u32_, len_bytes);
+                    } else {
+                        index = local32(g, f);
+                        lget(g, base_bytes);
+                        lset(g, index);
+                        let end_ptr = local32(g, f);
+                        lget(g, index);
+                        lget(g, len_bytes);
+                        op(g, OP_i32_add);
+                        lset(g, end_ptr);
+                        end = valOf1(g, squid_direct_types::u32_, end_ptr);
+                    }
+                    ptr_view_step = step;
+                    used_ptr_view = true;
+                }
+            }
+            if !used_ptr_view {
+                index = constLocal(g, f, 0);
+                let length, error = lengthOf(g, f, source, id);
+                if error != squid_direct_types::Error.none { return neverVal(), error; }
+                end = valOf1(g, squid_direct_types::u32_, length);
+                if tagOf(g, source.ty) == squid_direct_types::Tag.array {
+                    let base, len = ensureCheckedArray(g, f, source);
+                    range.slot = w(g, source, 0);
+                    range.generation = w(g, source, 1);
+                    range.base = base;
+                    range.end_local = len;
+                } else if tagOf(g, source.ty) == squid_direct_types::Tag.view {
+                    let vslot = w(g, source, 0);
+                    let vgen = w(g, source, 1);
+                    let vstart = w(g, source, 2);
+                    let vlen = w(g, source, 3);
+                    let element, elem_err = elementOf(g, f, source.ty, id);
+                    if elem_err != squid_direct_types::Error.none { return neverVal(), elem_err; }
+                    let step, step_err = stride(g, f, element, id);
+                    if step_err != squid_direct_types::Error.none { return neverVal(), step_err; }
+                    let vm = viewMemKind(g, f, source);
+                    if vm == 1 {
+                        let base_bytes, is_zero = hostRoViewBaseBytes(g, f, vstart, step);
                         range.slot = vslot;
                         range.generation = vgen;
-                        range.base = f.checked_views[cv].base;
+                        range.base = if is_zero { constLocal(g, f, 0) } else { base_bytes };
                         range.end_local = vlen;
                         range.is_view = true;
                         range.trusted_view = true;
+                        range.host_ro_mem = 1;
                         range.view_start = vstart;
+                    } else if vm == 0 {
+                        let cv = findCheckedView(f, vslot, vgen, vstart, vlen);
+                        if cv >= 0 {
+                            range.slot = vslot;
+                            range.generation = vgen;
+                            range.base = f.checked_views[cv].base;
+                            range.end_local = vlen;
+                            range.is_view = true;
+                            range.trusted_view = true;
+                            range.view_start = vstart;
+                        } else {
+                            var budget: i64 = 256;
+                            let static_safe = noStorageResizeInFn(g, f, m, info.body, budget);
+                            let vbase = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !static_safe);
+                            source_view_base = vbase;
+                        }
                     } else {
-                        var budget: i64 = 256;
-                        let static_safe = noStorageResizeInFn(g, f, m, info.body, budget);
-                        let vbase = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !static_safe);
-                        source_view_base = vbase;
+                        range.end_local = vlen;
                     }
-                } else {
-                    range.end_local = vlen;
                 }
             }
         },
@@ -17838,12 +18433,12 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 wb_done = wd;
             }
             if !wb_done {
-                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs);
+                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step);
                 if ferr != squid_direct_types::Error.none { f.spec_loop_depth = prev_spec_depth; return neverVal(), ferr; }
             }
             popCheckedArraysAt(f, spec_if);
             op(g, OP_else_);
-            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs);
+            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step);
             f.spec_loop_depth = prev_spec_depth;
             if serr != squid_direct_types::Error.none { return neverVal(), serr; }
             close(g, f);
@@ -17884,13 +18479,13 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if ramp_flag != 0xffffffff {
             lget(g, ramp_flag);
             ramp_if = open(g, f, OP_if_);
-            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs);
+            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step);
             f.read_ramp_base = 0xffffffff;
             if fast_err != squid_direct_types::Error.none { return neverVal(), fast_err; }
             popCheckedArraysAt(f, ramp_if);
             op(g, OP_else_);
         }
-        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs);
+        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step);
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
     }
@@ -17901,6 +18496,10 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let ov = g.s.vals[outgoing.start + at];
         bindPut(g, f, carry.outgoing, ov);
         if ov.len == 1 && ov.ty == squid_direct_types::u32_ {
+            if at < 64 && carry_range_le_first[at] != 0xffffffff && has_index {
+                recordCheckedLe(f, carry_range_le_first[at], w(g, ov, 0));
+                recordCheckedLe(f, w(g, ov, 0), w(g, end, 0));
+            }
             if at < 64 && carry_mask_ok[at] {
                 recordCheckedMask(f, w(g, ov, 0), carry_mask_loc[at], 0, false);
             } else {
@@ -18624,12 +19223,75 @@ recursive fn tryEmitFlatBindPatternBind(g: Generator&, f: Fn&, bind_id: u32, pat
     }
     let sum_ty, sum_ok = lowerInEnv(g, m, m.binding(bn.a).ty, f.env);
     if !sum_ok { return neverVal(), false, squid_direct_types::Error.none; }
-    let can_flat, null_tag, some_tag, payload_ty = canFlattenNullableNiche(g, f, sum_ty, bind_id);
+    let can_flat, null_tag, some_tag, payload_ty, is_fn = canFlatten2VariantUnitSum(g, f, sum_ty, bind_id);
     if !can_flat { return neverVal(), false, squid_direct_types::Error.none; }
+    let use_branch_fail = pn.c != 0 && m.constructor(pat.a).tag == some_tag && isIrrefutableSubpat(m, pat.b);
+    if is_fn && !use_branch_fail { return neverVal(), false, squid_direct_types::Error.none; }
 
-    let tag_loc = local32(g, f);
     let pay_val, perr = buildFlatSumPayload(g, f, payload_ty, pat_bind_id, bind_id);
     if perr != squid_direct_types::Error.none { return neverVal(), false, perr; }
+    if use_branch_fail {
+        let ok = open(g, f, OP_block);
+        let failed = open(g, f, OP_block);
+        let saved_pfs = f.pending_flat_sum;
+        let saved_pfs_node = f.pending_flat_sum_node;
+        let saved_pfs_used = f.pending_flat_sum_used;
+        f.pending_flat_sum = FlatSumDest {
+            active: true,
+            slot: 0xffffffff,
+            sum_ty: sum_ty,
+            null_tag: null_tag,
+            some_tag: some_tag,
+            payload_ty: payload_ty,
+            tag_local: 0,
+            payload: pay_val,
+            has_fail_branch: true,
+            fail_depth: failed,
+            returned_null: false,
+            is_flat_nominal: is_fn,
+        };
+        f.pending_flat_sum_node = bn.b;
+        f.pending_flat_sum_used = false;
+        let val, verr = expr(g, f, bn.b);
+        let used = f.pending_flat_sum_used;
+        let filled = f.pending_flat_sum;
+        f.pending_flat_sum = saved_pfs;
+        f.pending_flat_sum_node = saved_pfs_node;
+        f.pending_flat_sum_used = saved_pfs_used;
+        if verr != squid_direct_types::Error.none { return val, true, verr; }
+        if used {
+            if filled.returned_null {
+                br(g, f, OP_br, failed);
+                if pat.b != 0 {
+                    let terr = test_(g, f, pat.b, filled.payload, false, 0, pat_bind_id);
+                    if terr != squid_direct_types::Error.none { return neverVal(), true, terr; }
+                }
+            } else {
+                applyViewMemsFromArray(g, f, filled.payload, filled.view_mems);
+                if pat.b != 0 {
+                    let terr = test_(g, f, pat.b, filled.payload, false, 0, pat_bind_id);
+                    if terr != squid_direct_types::Error.none { return neverVal(), true, terr; }
+                }
+                br(g, f, OP_br, ok);
+            }
+        } else {
+            refine(g, f, g.units[f.unit - 1].binding(bn.a).ty, val.ty);
+            bindPut(g, f, bn.a, val);
+            let terr = test_(g, f, pn.a, val, true, failed, pat_bind_id);
+            if terr != squid_direct_types::Error.none { return neverVal(), true, terr; }
+            br(g, f, OP_br, ok);
+        }
+        close(g, f);
+        let otherwise, oerr = stmt(g, f, pn.c);
+        if oerr != squid_direct_types::Error.none { return otherwise, true, oerr; }
+        op(g, OP_unreachable_);
+        close(g, f);
+        if used && filled.returned_null {
+            return neverVal(), true, squid_direct_types::Error.none;
+        }
+        return unitVal(), true, squid_direct_types::Error.none;
+    }
+    let tag_loc = local32(g, f);
     let saved_pfs = f.pending_flat_sum;
     let saved_pfs_node = f.pending_flat_sum_node;
     let saved_pfs_used = f.pending_flat_sum_used;
@@ -18664,11 +19326,71 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             (rhs_tag == squid_check_core::Tag.call || rhs_tag == squid_check_core::Tag.associated || rhs_tag == squid_check_core::Tag.project || rhs_tag == squid_check_core::Tag.construct) {
             let sum_ty, sum_ok = lowerInEnv(g, pm, pm.typeOf(n.b), f.env);
             if sum_ok {
-                let can_flat, null_tag, some_tag, payload_ty = canFlattenNullableNiche(g, f, sum_ty, id);
-                if can_flat {
-                    let tag_loc = local32(g, f);
+                let can_flat, null_tag, some_tag, payload_ty, is_fn = canFlatten2VariantUnitSum(g, f, sum_ty, id);
+                let use_branch_fail = can_flat && n.c != 0 && pm.constructor(pat.a).tag == some_tag && isIrrefutableSubpat(pm, pat.b);
+                if can_flat && (!is_fn || use_branch_fail) {
                     let pay_val, perr = buildFlatSumPayload(g, f, payload_ty, id, id);
                     if perr != squid_direct_types::Error.none { return neverVal(), perr; }
+                    if use_branch_fail {
+                        let ok = open(g, f, OP_block);
+                        let failed = open(g, f, OP_block);
+                        let saved_pfs = f.pending_flat_sum;
+                        let saved_pfs_node = f.pending_flat_sum_node;
+                        let saved_pfs_used = f.pending_flat_sum_used;
+                        f.pending_flat_sum = FlatSumDest {
+                            active: true,
+                            slot: 0xffffffff,
+                            sum_ty: sum_ty,
+                            null_tag: null_tag,
+                            some_tag: some_tag,
+                            payload_ty: payload_ty,
+                            tag_local: 0,
+                            payload: pay_val,
+                            has_fail_branch: true,
+                            fail_depth: failed,
+                            returned_null: false,
+                            is_flat_nominal: is_fn,
+                        };
+                        f.pending_flat_sum_node = n.b;
+                        f.pending_flat_sum_used = false;
+                        let value, verr = expr(g, f, n.b);
+                        let used = f.pending_flat_sum_used;
+                        let filled = f.pending_flat_sum;
+                        f.pending_flat_sum = saved_pfs;
+                        f.pending_flat_sum_node = saved_pfs_node;
+                        f.pending_flat_sum_used = saved_pfs_used;
+                        if verr != squid_direct_types::Error.none { return value, verr; }
+                        if used {
+                            if filled.returned_null {
+                                br(g, f, OP_br, failed);
+                                if pat.b != 0 {
+                                    let terr = test_(g, f, pat.b, filled.payload, false, 0, id);
+                                    if terr != squid_direct_types::Error.none { return neverVal(), terr; }
+                                }
+                            } else {
+                                applyViewMemsFromArray(g, f, filled.payload, filled.view_mems);
+                                if pat.b != 0 {
+                                    let terr = test_(g, f, pat.b, filled.payload, false, 0, id);
+                                    if terr != squid_direct_types::Error.none { return neverVal(), terr; }
+                                }
+                                br(g, f, OP_br, ok);
+                            }
+                        } else {
+                            let terr = test_(g, f, n.a, value, true, failed, id);
+                            if terr != squid_direct_types::Error.none { return neverVal(), terr; }
+                            br(g, f, OP_br, ok);
+                        }
+                        close(g, f);
+                        let otherwise, oerr = stmt(g, f, n.c);
+                        if oerr != squid_direct_types::Error.none { return otherwise, oerr; }
+                        op(g, OP_unreachable_);
+                        close(g, f);
+                        if used && filled.returned_null {
+                            return neverVal(), squid_direct_types::Error.none;
+                        }
+                        return unitVal(), squid_direct_types::Error.none;
+                    }
+                    let tag_loc = local32(g, f);
                     let saved_pfs = f.pending_flat_sum;
                     let saved_pfs_node = f.pending_flat_sum_node;
                     let saved_pfs_used = f.pending_flat_sum_used;

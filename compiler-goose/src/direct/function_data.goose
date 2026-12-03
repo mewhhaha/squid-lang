@@ -1234,7 +1234,8 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
     let is_niche, null_tag, some_tag, _, nerr = g.types.nullableNiche(ty);
     if nerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if is_niche {
-        let flat_here = f.pending_flat_sum_node == id && f.pending_flat_sum.active && f.pending_flat_sum.sum_ty == ty;
+        let flat_here = f.pending_flat_sum_node == id && f.pending_flat_sum.active &&
+            !f.pending_flat_sum.is_flat_nominal && f.pending_flat_sum.sum_ty == ty;
         if f.pending_flat_sum_node == id { f.pending_flat_sum_node = 0; }
         let position, perr = variantPosition(g, f, cases, tag, id);
         if perr != squid_direct_types::Error.none { return neverVal(), perr; }
@@ -1246,18 +1247,26 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
         }
         if flat_here {
             if tag == null_tag {
-                i32Const(g, null_tag);
-                lset(g, f.pending_flat_sum.tag_local);
+                if f.pending_flat_sum.has_fail_branch {
+                    f.pending_flat_sum.returned_null = true;
+                } else {
+                    i32Const(g, null_tag);
+                    lset(g, f.pending_flat_sum.tag_local);
+                }
             } else {
                 let cerr = copyParallel(g, f, payload, f.pending_flat_sum.payload, id);
                 if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
                 mergeViewMemsIntoArray(g, f, payload, f.pending_flat_sum.view_mems, f.pending_flat_sum.some_deliveries == 0);
                 f.pending_flat_sum.some_deliveries += 1;
-                i32Const(g, some_tag);
-                lset(g, f.pending_flat_sum.tag_local);
+                f.pending_flat_sum.returned_null = false;
+                if !f.pending_flat_sum.has_fail_branch {
+                    i32Const(g, some_tag);
+                    lset(g, f.pending_flat_sum.tag_local);
+                }
             }
             f.pending_flat_sum_used = true;
-            return valOf1(g, ty, f.pending_flat_sum.tag_local), squid_direct_types::Error.none;
+            let dummy_loc = if f.pending_flat_sum.has_fail_branch { w(g, f.pending_flat_sum.payload, 0) } else { f.pending_flat_sum.tag_local };
+            return valOf1(g, ty, dummy_loc), squid_direct_types::Error.none;
         }
         if tag == null_tag {
             return valOf1(g, ty, constLocal(g, f, 0)), squid_direct_types::Error.none;
@@ -1336,6 +1345,32 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
         return neverVal(), g.failClose();
     }
     if cases.len == 1 { return Val { ty, payload.start, payload.len }, squid_direct_types::Error.none; }
+    let flat_here = f.pending_flat_sum_node == id && f.pending_flat_sum.active &&
+        f.pending_flat_sum.is_flat_nominal && f.pending_flat_sum.sum_ty == ty;
+    if f.pending_flat_sum_node == id { f.pending_flat_sum_node = 0; }
+    if flat_here {
+        if tag == f.pending_flat_sum.null_tag {
+            if f.pending_flat_sum.has_fail_branch {
+                f.pending_flat_sum.returned_null = true;
+            } else {
+                i32Const(g, tag);
+                lset(g, f.pending_flat_sum.tag_local);
+            }
+        } else {
+            let cerr = copyParallel(g, f, payload, f.pending_flat_sum.payload, id);
+            if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+            mergeViewMemsIntoArray(g, f, payload, f.pending_flat_sum.view_mems, f.pending_flat_sum.some_deliveries == 0);
+            f.pending_flat_sum.some_deliveries += 1;
+            f.pending_flat_sum.returned_null = false;
+            if !f.pending_flat_sum.has_fail_branch {
+                i32Const(g, tag);
+                lset(g, f.pending_flat_sum.tag_local);
+            }
+        }
+        f.pending_flat_sum_used = true;
+        let dummy_loc = if f.pending_flat_sum.has_fail_branch { w(g, f.pending_flat_sum.payload, 0) } else { f.pending_flat_sum.tag_local };
+        return valOf1(g, ty, dummy_loc), squid_direct_types::Error.none;
+    }
     let result, error = fresh(g, f, ty, id);
     if error != squid_direct_types::Error.none { return result, error; }
     i32Const(g, tag);

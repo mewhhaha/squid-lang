@@ -1012,3 +1012,309 @@ io test_bss (idx: U32): U32 =>
     assert.equal(fn2(64) >>> 0, 444);
   });
 });
+
+Deno.test("Wave 3: direct branch-on-variant inlining (flat nominal, nullable niche, cold fallback, dynamic return, effects)", async () => {
+  const source = `
+type Trace is effect = U32 -> U32
+type OptU32 is data = $None | $Val U32
+
+func inline_u32 (x: U32): Maybe U32 =>
+  if x == 0:
+    return $Nothing
+  if x == 7:
+    return $Nothing
+  return $Some (x * 10 + 1)
+
+@[cold]
+func cold_u32 (x: U32): Maybe U32 =>
+  if x == 0:
+    return $Nothing
+  return $Some (x + 500)
+
+func dynamic_u32 (mode: U32) -> (saved: Maybe U32): Maybe U32 =>
+  if mode == 0:
+    return $Nothing
+  if mode == 1:
+    return saved
+  return cold_u32 mode
+
+func effect_u32 (x: U32): Maybe U32 =>
+  let total: U32 = 10
+  handler h_trace: Trace => delta =>
+    total := self + delta
+    return total
+  let v = @handle h_trace (func () =>
+    use r <- Trace x
+    return r
+  )
+  if x == 0:
+    return $Nothing
+  return $Some (total + v)
+
+func effect_nested_u32 (x: U32): Maybe U32 ! {Trace} =>
+  use v <- Trace x
+  if x == 0:
+    return $Nothing
+  return $Some v
+
+io test_branch_variant (x: U32): U32 =>
+  // 1. if-let with scalar merge (no else)
+  let s: U32 = 3
+  if let $Some v = inline_u32 x:
+    s := self + v
+  // 2. if-let with DirectArray merge (no else)
+  let arr: #[U32] = #[0, 0, 0, 0, 0, 0, 0, 0]
+  if let $Some v = inline_u32 x:
+    let slot = v & 7
+    arr[slot] := self + 1
+  // 3. Swapped match arms ($Nothing first, $Some second)
+  let swapped: U32 = case inline_u32 x of
+    $Nothing => 70
+    $Some v => v + 2
+  // 4. Cold non-inlined fallback
+  let cold_res: U32 = case cold_u32 x of
+    $Some v => v
+    $Nothing => 9
+  // 5. Direct Tag.construct scrutinees
+  let direct_none: U32 = case $None of
+    $Val v => v
+    $None => 11
+  let direct_some: U32 = case $Val 13u32 of
+    $Val v => v
+    $None => 0
+  // 6. let-else on flat nominal inside a loop
+  let loop_sum: U32 = 0
+  let k: U32 = if x > 4 then 4 else x
+  for ever:
+    let $Some v = inline_u32 k else:
+      break
+    loop_sum := self + v
+    k := self - 1
+  let arr_sum: U32 = 0
+  for i in 0..arr.length:
+    arr_sum := self + arr[i]
+  return s + arr_sum * 100 + swapped + cold_res + direct_none + direct_some + loop_sum
+
+io test_dynamic_and_effects (packed: U32): U32 =>
+  let mode = packed / 100
+  let flag = packed % 100
+  let saved: Maybe U32 = if flag == 0 then $Nothing else $Some 42
+  let d: U32 = 0
+  if let $Some v = dynamic_u32 mode saved:
+    d := v
+  let e1: U32 = case effect_u32 flag of
+    $Some v => v
+    $Nothing => 1000
+  let acc: U32 = 5
+  handler h_outer: Trace => delta =>
+    acc := self + delta
+    return acc
+  let e2: U32 = @handle h_outer (func () =>
+    use r <- effect_nested_u32 flag
+    return case r of
+      $Some v => v
+      $Nothing => 2000
+  )
+  return d * 10000 + e1 + e2 + acc
+`;
+  await buildAndRun(source, (guest) => {
+    // x = 0: s=3, arr_sum=0, swapped=70, cold=9, direct_none=11, direct_some=13, loop_sum=0 => 106
+    assert.equal(guest.call("test_branch_variant", 0), 106);
+    // x = 7: inline_u32(7)=$Nothing => s=3, arr_sum=0, swapped=70, cold=507, direct=24, loop k=4..1 => (41+31+21+11)=104 => 708
+    assert.equal(guest.call("test_branch_variant", 7), 708);
+    // x = 2: inline_u32(2)=$Some 21 => s=24, arr_sum=1 (*100=100), swapped=23, cold=502, direct=24, loop=21+11=32 => 705
+    assert.equal(guest.call("test_branch_variant", 2), 705);
+
+    // dynamic + effects:
+    // mode=0, flag=0: d=0, e1=1000, e2=2000, acc=5 => 3005
+    assert.equal(guest.call("test_dynamic_and_effects", 0), 3005);
+    // mode=1, flag=0: saved=$Nothing -> d=0, e1=1000, e2=2000, acc=5 => 3005
+    assert.equal(guest.call("test_dynamic_and_effects", 100), 3005);
+    // mode=1, flag=3: saved=$Some 42 -> d=42, e1=26, e2=8, acc=8 => 420042
+    assert.equal(guest.call("test_dynamic_and_effects", 103), 420042);
+    // mode=2, flag=4: cold_u32(2)=502 -> d=502, e1=28, e2=9, acc=9 => 5020046
+    assert.equal(guest.call("test_dynamic_and_effects", 204), 5020046);
+  });
+});
+
+Deno.test("Wave 3: pointer-iterated host_ro view loops (U8/U32/U64, subslice, continue, break, multi-page)", async () => {
+  const source = `
+io sum_u8_view (v: &[U8]): U32 =>
+  let acc: U32 = 0
+  for b in v:
+    acc := self + U8.to_u32 b
+  return acc
+
+io sum_u8_subslice_ctrl (v: &[U8]): U32 =>
+  if v.length < 4:
+    return 0
+  let sub = &v[2..v.length - 1]
+  let acc: U32 = 0
+  for b in sub:
+    if b == 45u8:
+      continue
+    if b == 33u8:
+      break
+    acc := self + U8.to_u32 b
+  return acc
+
+io sum_u32_view (v: &[U32]): U32 =>
+  let acc: U32 = 0
+  for x in v:
+    acc := self + x
+  return acc
+
+io sum_u32_subslice (v: &[U32]): U32 =>
+  if v.length < 3:
+    return 0
+  let sub = &v[1..v.length - 1]
+  let acc: U32 = 0
+  for x in sub:
+    acc := self + x * 2
+  return acc
+
+io sum_u64_view (v: &[U64]): U64 =>
+  let acc: U64 = 0u64
+  for x in v:
+    acc := self + x
+  return acc
+`;
+  await buildAndRun(source, (guest) => {
+    const enc = new TextEncoder();
+    assert.equal(guest.call("sum_u8_view", new Uint8Array(0)), 0);
+    assert.equal(guest.call("sum_u8_view", new Uint8Array([42])), 42);
+    assert.equal(guest.call("sum_u8_view", enc.encode("ABC")), 65 + 66 + 67);
+    // Multi-page > 70 KiB host_ro view
+    const big = new Uint8Array(72_000);
+    big.fill(3);
+    assert.equal(guest.call("sum_u8_view", big), 72_000 * 3);
+
+    // Subslice [2..len-1] of "XXA-B!CZ" is "A-B!C"; skips '-', breaks at '!' => 'A' + 'B' = 131
+    assert.equal(guest.call("sum_u8_subslice_ctrl", enc.encode("XXA-B!CZ")), 65 + 66);
+    assert.equal(guest.call("sum_u8_subslice_ctrl", enc.encode("AB")), 0);
+
+    // U32 (stride 4) and U64 (stride 8) views
+    assert.equal(guest.call("sum_u32_view", new Uint32Array(0)), 0);
+    assert.equal(guest.call("sum_u32_view", new Uint32Array([10, 20, 30, 40])), 100);
+    assert.equal(guest.call("sum_u32_subslice", new Uint32Array([10, 20, 30, 40])), 100);
+    assert.equal(guest.call("sum_u64_view", new BigUint64Array([10000000000n, 20000000000n, 5n])), 30000000005n);
+  });
+});
+
+Deno.test("Wave 3: bottom-of-loop increment soundness (continue-free, with continue, nested continue, break, empty)", async () => {
+  const source = `
+// Continue-free range loop (uses bottom-of-loop increment)
+io sum_no_continue (packed: U32): U32 =>
+  let a = packed / 100
+  let b = packed % 100
+  let s: U32 = 0
+  for i in a..b:
+    s := self + i
+  return s
+
+// Negative test: range loop WITH continue MUST still advance index on continue
+io sum_with_continue (n: U32): U32 =>
+  let s: U32 = 0
+  for i in 0..n:
+    if (i & 1) == 0:
+      continue
+    s := self + i
+  return s
+
+// Outer continue-free loop containing an inner loop WITH continue
+io nested_inner_continue (n: U32): U32 =>
+  let s: U32 = 0
+  for i in 0..n:
+    for j in 0..n:
+      if j == i:
+        continue
+      s := self + 1
+  return s
+
+// Early break preserving induction variable in carry
+io find_first_gt (packed: U32): U32 =>
+  let n = packed / 100
+  let target = packed % 100
+  let found: U32 = 999
+  for i in 0..n:
+    if i * i > target:
+      found := i
+      break
+  return found
+`;
+  await buildAndRun(source, (guest) => {
+    assert.equal(guest.call("sum_no_continue", 10), 45);
+    assert.equal(guest.call("sum_no_continue", 505), 0);
+    assert.equal(guest.call("sum_no_continue", 703), 0);
+    // Odd numbers in 0..10: 1 + 3 + 5 + 7 + 9 = 25
+    assert.equal(guest.call("sum_with_continue", 10), 25);
+    // n=5: 5*5 - 5 diagonal skips = 20
+    assert.equal(guest.call("nested_inner_continue", 5), 20);
+    // First i with i*i > 20 is 5
+    assert.equal(guest.call("find_first_gt", 1020), 5);
+    assert.equal(guest.call("find_first_gt", 420), 999);
+  });
+});
+
+Deno.test("Wave 3: range-step carry bounds propagation and std/bytes Lines/parse_u32_view edge cases", async () => {
+  const source = `
+import * as bytes from "std/bytes"
+
+func scan_prefix_len (buf: &[U8]) -> (start: U32) -> (delim: U8): U32 =>
+  if start >= buf.length:
+    return 0
+  let idx = start
+  for i in start..buf.length:
+    if buf[i] == delim:
+      break
+    idx := i + 1
+  let slice = &buf[start..idx]
+  return slice.length
+
+io test_scan_prefix (buf: &[U8]): U32 =>
+  let a = scan_prefix_len buf 0 58u8
+  let b = scan_prefix_len buf 4 58u8
+  let c = scan_prefix_len buf 3 58u8
+  let d = scan_prefix_len buf 10 58u8
+  return a * 1000 + b * 100 + c * 10 + d
+
+io lines_stats (buf: &[U8]): U32 =>
+  let count: U32 = 0
+  let total_len: U32 = 0
+  let cr_seen: U32 = 0
+  for line in bytes.lines buf:
+    count := self + 1
+    total_len := self + line.length
+    for b in line:
+      if b == 13u8:
+        cr_seen := self + 1
+  return count * 10000 + total_len * 10 + cr_seen
+
+io parse_edge (buf: &[U8]): U32 =>
+  return case bytes.parse_u32_view buf of
+    $Some v => v
+    $Nothing => 123456
+`;
+  await buildAndRun(source, (guest) => {
+    const enc = new TextEncoder();
+    assert.equal(guest.call("test_scan_prefix", enc.encode("abc:def")), 3300);
+
+    // Empty input -> 0 lines
+    assert.equal(guest.call("lines_stats", enc.encode("")), 0);
+    // Bare "\n" -> 1 empty line (count=1, len=0, cr=0)
+    assert.equal(guest.call("lines_stats", enc.encode("\n")), 10000);
+    // "\r\n" -> 1 empty line with CR stripped (count=1, len=0, cr=0)
+    assert.equal(guest.call("lines_stats", enc.encode("\r\n")), 10000);
+    // Bare trailing "\r" without LF -> 1 line "ab\r" (CR NOT stripped: count=1, len=3, cr=1)
+    assert.equal(guest.call("lines_stats", enc.encode("ab\r")), 10031);
+    // "a\r\n\nb" -> 3 lines: "a" (1), "" (0), "b" (1) -> count=3, len=2, cr=0
+    assert.equal(guest.call("lines_stats", enc.encode("a\r\n\nb")), 30020);
+
+    // parse_u32_view overflow boundary
+    assert.equal(guest.call("parse_edge", enc.encode("0")), 0);
+    assert.equal(guest.call("parse_edge", enc.encode("4294967295")), 4294967295);
+    assert.equal(guest.call("parse_edge", enc.encode("4294967296")), 123456);
+    assert.equal(guest.call("parse_edge", enc.encode("42949672950")), 123456);
+    assert.equal(guest.call("parse_edge", enc.encode("")), 123456);
+  });
+});
