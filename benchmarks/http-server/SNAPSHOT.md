@@ -18,6 +18,72 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Reusing encoded headers for file-region responses
+
+The borrowed Squid catalog can use the same prepared HTTP/1.1 header
+block for in-memory bodies and large immutable files. The file-region
+writer reuses an open descriptor and sends large bodies from the kernel
+page cache. HEAD requests, ranges, and conditional requests keep their
+existing policy. The HTTP/1 writer can stream the file through positional
+reads when the transport lacks kernel file sends.
+
+The original mixed plan contains 24 full 64 KiB responses among its
+152 requests. In seven rotating rounds per placement, the combined
+writer reduced mixed peak RSS by **14.7%** against the same Squid
+binary serving cached bodies. CPU changed by **0.0% to +1.6%** and p99
+fell **3.0–4.3%** in that series. The earlier five-round screen showed
+p99 changes in opposite directions at the two placements. Squid used
+**2.4–3.6% more mixed CPU** than the matched Rust writer in the
+seven-round series. Compared with the archived profiled Rust file-region
+build, Squid used **0.2–1.3% less CPU** and **1.9–4.6% more peak RSS**.
+Uncached SWS still used less memory in the unprofiled comparison.
+
+An LLVM profile collected from independent file contents, sizes, and
+traffic trained both Squid and native Rust, with cached bodies and file
+regions enabled in separate runs. Across the original plans, profile use
+reduced Squid's mixed CPU by **4.8–8.0%** and peak RSS by **6.1–6.3%**
+against the unprofiled file-region build. Within the profiled build,
+the file regions used **15.5–16.1% less mixed peak RSS** than cached
+bodies. This requires an instrumented build and representative traffic.
+The executable grew from **4.60 MB to 5.03 MB**.
+
+In that series, profiled Squid beat uncached SWS on peak RSS in all
+three plans. The mixed margin was **5.7–6.6%**. Against native Rust
+using the same profile and writer, mixed CPU ranged from **0.1% lower
+to 2.1% higher**. Rust used less CPU on both small-file plans. The
+profiled Rust cached-body writer also used less mixed CPU at both
+placements, with higher peak RSS. The original mixed plan was repeated
+for five rounds at each placement against both profiled Rust layouts
+and all four stock configurations.
+
+| Reference | Server CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Profiled Rust, file regions | −0.2% to +0.3% | −12.9% to +6.2% | −2.5% to +2.1% | −0.2% to +0.1% |
+| Profiled Rust, cached body | +1.0% to +3.0% | −13.4% to −8.7% | +3.7% to +4.0% | −15.6% to −14.9% |
+| Cached SWS | −20.7% to −17.9% | −4.6% to −3.3% | +6.7% to +6.8% | −23.0% to −22.6% |
+| Uncached SWS | −62.5% to −61.7% | −24.7% to −3.7% | +62.4% to +65.7% | −3.8% to −3.7% |
+| Cached Ferron | −55.8% to −54.6% | −8.0% to +5.3% | +31.1% to +46.7% | −74.6% to −74.1% |
+| Uncached Ferron | −67.6% to −66.7% | −20.4% to +2.2% | +68.7% to +91.2% | −70.4% to −70.2% |
+
+The profile and writer recovered the mixed memory gap against stock SWS.
+The prototype still has mixed CPU and p99 losses against the strongest
+references. Reusing the prepared header on top of ordinary file-region
+sends saved **0.2–1.9% mixed CPU** in the unprofiled full series and
+raised p99 **2.5–3.1%**. The kernel writer accounts for the large RSS
+gain. The writer remains a benchmark prototype. Further p99 work needs
+to trace write readiness and client scheduling through the unchanged
+scorer.
+
+The original driver verified **39,480,000** timed statuses and body
+lengths. The response witnesses cover **283** full, **54** conditional, and
+**six** wire responses per mode, plus eight combinations of cache,
+security, and charset headers. The transport probe sent an exact
+8 MiB response through a slow reader after SIGTERM, covered a 200,000-byte
+range and a client reset, and saw zero `sendfile` calls on the forced
+buffered fallback. Both stock Ferron modes served the same 404 body as
+stock SWS throughout the comparisons.
+[Paired timings, artifact hashes, and source patches](inline-file-region-results.json)
+
 ### Combining borrowed request paths with cached response headers
 
 The current compiler can accept the request path as an invocation-local
@@ -57,13 +123,10 @@ body witnesses in the equal-body preflight. The largest pauses coincided
 with elevated CPU pressure, and mixed p99 against Rust changed sign
 between placements.
 
-The borrowed adapter remains a prototype. Its predictable improvement
-is the roughly 27 ns measured at the guest boundary. The combined
-header and file-region writer has more room to reduce mixed-request CPU
-and RSS by reusing the complete response headers and letting the kernel
-send large bodies. Integrating those paths requires preserving range,
-conditional, pipelining, and backpressure behavior. The CPU and latency
-effects of that combination still need an end-to-end measurement.
+The borrowed adapter remains a prototype. Its repeatable improvement
+is the roughly 27 ns measured at the guest boundary. A follow-up measured
+the same adapter with a file-region writer for large responses.
+[File-region comparison](#reusing-encoded-headers-for-file-region-responses)
 [Paired timings, artifact hashes, and the prototype](inline-borrow-results.json)
 
 ### Reusing encoded static response headers
