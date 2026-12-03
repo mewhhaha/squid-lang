@@ -2438,6 +2438,51 @@ walk, with the compiler and runtime enforcing bounds and lifetime
 through traps. The implemented hash change works with the ordinary
 Squid entry and its current ABI.
 
+### Header and delta costs after paired hashing
+
+The current compiler reproduced the recorded pack Wasm byte for byte.
+Linking that artifact reproduced the maintained runner byte for byte.
+Over 31 rounds per pack on each of two physical cores, Squid used
+**1.5–3.0% more CPU** than the two matched Rust builds. It used
+**36.9–41.1% less CPU** and **79.5–82.5% less peak RSS** than the same
+stock Gitoxide release. Squid also led stock Git on the three scored
+metrics. [Paired runner samples and input hashes](pack-index-phases-results.json)
+
+A calibrated phase probe put the excess header cost at **0.32–0.34 ms**
+on the recorded pack and **0.89–0.94 ms** on the larger one. On the
+larger pack, the measured delta application and hashing interval was
+about **1.6–1.7 ms** longer than in matched Rust. Each interval includes
+its nested work. The probe leaves hashing, inflation, and index writing
+in both engines.
+
+| Experiment | Paired CPU change | Paired peak RSS change |
+| --- | ---: | ---: |
+| Parse the following header in the delta-plan call, against separate calls in the same build | −0.67% to −0.13% | −0.60% to +2.56% |
+| Borrow the command bytes, against the copied-input plan in the same build | −0.05% to +0.47% | −0.30% to +0.50% |
+| Write to a private destination span, against copying the same native decoder's output | −3.17% to −1.78% | −16.52% to −7.07% |
+
+The private destination arm saved **0.46–1.69% CPU** against the
+maintained copy-plan runner and used **0.59–1.47% more CPU** than native
+Rust in the same binary. A fused header is a local wire-format change.
+Its sub-percent gains came with extra peak RSS on the larger pack. The
+maintained runner keeps the separate calls and copied commands.
+
+ABI 8 accepts one read-only view paired with scalar or packet metadata.
+The current compiler accepts a `(U32, &[U8])` parameter and rejects a
+pair of views, writes through a view, and a packed nominal `io` result.
+The CLI also rejects the prototype's undeclared `squid:host_rw` export.
+To remove the copy-plan round trip, an ordinary owned array return could
+use a host-supplied destination for the invocation. That requires an ABI
+contract for capacity, exclusive access, completion, and trap cleanup.
+The private result-span measurements bound the benefit of that design on
+both original packs. [Compiler reproducers and native checks](pack-index-phases-results.json)
+
+All **2,036** timed indexes matched Git. Five arms also reproduced
+18 existing delta fixtures, six additional following-header cases,
+and both original packs through pipes. Ten native tests passed,
+including overlapping loans, canaries, and reuse after a trap.
+[Boundary witnesses and build identities](pack-index-phases-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
