@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Matched Rust still leads Squid on pack indexing. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#inflating-delta-commands-into-guest-transport)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Matched Rust still leads Squid on pack indexing. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#reusing-and-extending-the-transport-bank)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -2152,6 +2152,59 @@ boundaries so the compiler and native backend can reuse a validated span
 without losing ownership or bounds information. That needs validation for
 opaque calls and the versioned result-span contract.
 [Paired samples, replay recipe, source patches, and witnesses](pack-checked-view-results.json)
+
+### Reusing and extending the transport bank
+
+At scan completion, page-level measurements found **100 KiB** resident
+in the direct native guest. The resident pages overlapped five transport
+banks backed by different size classes. A reset retires the packets and
+rewinds the current bank so smaller requests can reuse it. On growth the
+allocator extends the active bank in place when it ends at the arena
+cursor. If another allocation blocks the tail, the existing relocation
+path preserves the live prefix. The policy works through the public ABI
+8 entry points.
+
+With this policy, on both packs the guest had **44 KiB** resident at scan
+completion across two observed banks. The scan had already reached the
+highest measured RSS before index writing. Each snapshot arm ran seven
+times with separate instrumentation.
+
+| Workload | Paired peak RSS change | Paired CPU change |
+| --- | ---: | ---: |
+| Recorded pack, native destination | −2.63% to −2.53% | +0.15% to +0.29% |
+| Larger pack, native destination | −0.58% to −0.29% | −0.01% to +0.10% |
+| Both packs, portable copy-plan runner | −0.77% to −0.07% | −0.39% to +0.04% |
+
+Each row compares the corresponding old and new transport policy in 29
+paired rounds per pack on each of two physical cores. Peak RSS fell in
+57 of 58 recorded-pack native pairs. The native arm
+with the retained bank was **0.37–1.28% higher on CPU** and **0.07–0.64%
+higher on peak RSS** than matched Rust across the two native series.
+The portable arm used **0.08–0.55% less** peak RSS than its matched
+Rust control on the recorded pack and **2.16–2.53% more** on the larger
+pack. It used **1.28–2.05% more** CPU across both. All **1,508** timed
+indexes matched Git byte for byte.
+
+Keeping a completed direct delta packet for host reuse removed some
+allocation calls. In the same runner, it changed CPU by **−0.10% to
++0.15%** and peak RSS by **0.00% to +0.22%**, so it remains a probe. The
+general allocator change avoids storing retired size classes and works
+with the portable ABI. A larger change would isolate a growable transport
+region from the guest heap, allowing in-place growth even when a live
+guest owner occupies the current tail. That requires an address-space
+and memory-limit policy across the native and WebAssembly runtimes. The
+remaining **44 KiB** on these packs bounds the likely RSS benefit of a
+transport-only change.
+
+C and x64 checked zero-initialization, movement around a live allocation,
+in-place prefix preservation, and recovery after stale packet and
+alignment traps. The portable and native case-study runners passed the
+20 suite boundary witnesses and 18 delta packs. The exact compiler
+candidate reproduced the six recorded case-study outputs and all their
+input hashes. The full compiler gate includes the in-place and relocating
+growth cases. The candidate built all 326 Gdev modules and its inspected
+640×480 frame matched the NVIDIA reference.
+[Paired samples, resident pages, source patches, and witnesses](pack-transport-residency-results.json)
 
 ## Reproduce
 

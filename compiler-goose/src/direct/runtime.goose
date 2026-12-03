@@ -2260,6 +2260,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         let old_end = temp(h);
         let clear = temp(h);
         let old_bytes = temp(h);
+        let class = temp(h);
         get(h, 0);
         op(h, squid_direct_writer::OP_i32_eqz);
         get(h, 0);
@@ -2297,6 +2298,27 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         set(h, want);
         memorySize(h);
         set(h, old_pages);
+        // The last physical allocation can grow without moving its live
+        // prefix or keeping the old capacity on a free list.
+        gget(h, r.transport_base);
+        gget(h, r.transport_cap);
+        op(h, squid_direct_writer::OP_i32_add);
+        gget(h, r.arena_top);
+        op(h, squid_direct_writer::OP_i32_eq);
+        gget(h, r.transport_cap);
+        k(h, 0);
+        op(h, squid_direct_writer::OP_i32_ne);
+        op(h, squid_direct_writer::OP_i32_and);
+        open(h, squid_direct_writer::OP_if_);
+        emitPow2Class(h, want, class, new_cap);
+        get(h, new_cap);
+        gget(h, r.transport_cap);
+        op(h, squid_direct_writer::OP_i32_sub);
+        call(h, r.alloc_raw);
+        op(h, squid_direct_writer::OP_drop);
+        gget(h, r.transport_base);
+        set(h, new_base);
+        op(h, squid_direct_writer::OP_else_);
         get(h, want);
         call(h, r.alloc_transport);
         set(h, new_cap);
@@ -2313,6 +2335,7 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         gget(h, r.transport_base);
         gget(h, r.transport_cap);
         call(h, r.free_transport);
+        op(h, squid_direct_writer::OP_end);
         op(h, squid_direct_writer::OP_end);
         get(h, new_base);
         gset(h, r.transport_base);
@@ -2365,7 +2388,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         finish(h, module, r.allocate);
     }
 
-    // reset(ignored) -> 0: zero arena_oom_flag and trap_site_id, and release active transport bank back to transport_free_lists.
+    // reset(ignored) -> 0: clear the trap markers and rewind the active transport bank.
+    // Host packets are gone at reset. Keep the reservation for subsequent sizes.
     {
         var h = H { parameters: 1, locals: 1, .. };
         k(h, layout.arena_oom_offset);
@@ -2374,18 +2398,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         k(h, layout.trap_site_offset);
         k(h, 0);
         store(h, 0);
-        gget(h, r.transport_cap);
-        open(h, squid_direct_writer::OP_if_);
         gget(h, r.transport_base);
-        gget(h, r.transport_cap);
-        call(h, r.free_transport);
-        k(h, 0);
-        gset(h, r.transport_base);
-        k(h, 0);
-        gset(h, r.transport_cap);
-        k(h, 0);
         gset(h, r.transport_top);
-        op(h, squid_direct_writer::OP_end);
         k(h, 0);
         finish(h, module, r.reset);
     }

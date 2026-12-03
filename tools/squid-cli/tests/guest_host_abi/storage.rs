@@ -231,12 +231,15 @@ io read (): U32 => 9
     assert_eq!(transport.packet(short)[2..514], payload);
     transport.reset();
 
-    let cached = transport.allocate(8192);
+    let warm_bank = transport.allocate(8192);
     transport.reset();
-    let displaced = input(&mut transport, 3840, 0);
-    assert_eq!(reply(&mut transport, displaced), cached);
+    let warm_input = input(&mut transport, 3840, 0);
+    assert_eq!(warm_input, warm_bank);
+    let warm_output = reply(&mut transport, warm_input);
+    assert_eq!(warm_output, warm_input + 3844);
     assert_eq!(transport.finish(), 0);
-    assert_eq!(transport.packet(cached), payload);
+    assert_eq!(transport.packet(warm_output), payload);
+    assert_eq!(transport.packet(warm_input)[2..514], payload);
     transport.reset();
 
     let alternate = input(&mut transport, 3840, 2);
@@ -261,12 +264,12 @@ io read (): U32 => 9
         }
         assert_eq!(transport.finish(), 0);
         transport.reset();
-        assert_eq!(transport.allocate(8192), cached);
+        assert_eq!(transport.allocate(8192), warm_bank);
         transport.reset();
     }
 
     let wide = transport.call("words", &[Value::I32(64)]);
-    assert_eq!(wide, short);
+    assert_eq!(wide, warm_bank);
     assert_eq!(transport.finish(), 0);
     let header = transport.read(wide, 4);
     assert_eq!(header, 64u32.to_le_bytes());
@@ -318,6 +321,7 @@ fn transport_clears_preexisting_pages_and_preserves_used_prefix() {
     transport.write(previous, &vec![0x9a; (end - previous) as usize]);
     let size = 262144;
     let next = transport.allocate(size);
+    assert_eq!(next, first + 32);
     assert!(next < end && end < next + size);
     assert_eq!(transport.read(next - 32, 32), [0xa5; 32]);
     assert_eq!(transport.read(next, size), vec![0; size as usize]);
@@ -329,6 +333,34 @@ fn transport_clears_preexisting_pages_and_preserves_used_prefix() {
         transport.read(reused, size + 32),
         vec![0; (size + 32) as usize]
     );
+}
+
+#[test]
+fn transport_relocates_around_owners_and_retires_packets_on_reset() {
+    let mut transport =
+        Transport::new(compile(r#"io length (bytes: #[U8]): U32 => bytes.length"#).wasm());
+    let packet = [8, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    let first = transport.allocate(packet.len() as u32);
+    transport.write(first, &packet);
+    // Reading the packet allocates an owner block after the transport bank.
+    assert_eq!(transport.call("length", &[Value::I32(first as i32)]), 8);
+    assert_eq!(transport.finish(), 0);
+
+    let extra = 8192;
+    let appended = transport.allocate(extra);
+    let relocated = appended - packet.len() as u32;
+    assert_ne!(relocated, first);
+    assert_eq!(transport.read(relocated, packet.len() as u32), packet);
+    assert_eq!(transport.read(appended, extra), vec![0; extra as usize]);
+    transport.reset();
+    transport.trap("length", relocated);
+    transport.finish();
+    transport.reset();
+
+    assert_eq!(transport.allocate(packet.len() as u32), relocated);
+    assert_eq!(transport.read(relocated, packet.len() as u32), [0; 12]);
+    transport.write(relocated, &packet);
+    assert_eq!(transport.call("length", &[Value::I32(relocated as i32)]), 8);
 }
 
 #[test]

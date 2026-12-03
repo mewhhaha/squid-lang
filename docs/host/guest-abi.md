@@ -165,7 +165,8 @@ packets and callback replies without resetting the arena between callbacks).
 The requested bytes start at zero. When allocation grows linear memory, the
 runtime clears the part of the request in existing pages and uses WebAssembly's
 zero initialization for the new pages. Moving a bank preserves its used prefix.
-Reset takes an ignored i32 and releases the transport bank. For modules with
+Reset takes an ignored i32 and retires all packets in the transport bank. The
+runtime can keep the bank reserved for the next allocation. For modules with
 `squid:kernels` or `squid:processes`, `numericPacketCapacity()` reports the exact
 declared `transport_budget`; for ABI 8 modules without those optional sections,
 it reports the compiler's nominal 2 MiB default (bounded at runtime by actual
