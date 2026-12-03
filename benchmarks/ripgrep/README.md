@@ -4,6 +4,36 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Native x64 object output
+
+The harness can now link Wtime's x64 output into a fully static runner
+with `--x64-static-host`. The object and shared library start with the
+same code and constant bytes. The linker resolves 49 cross-section
+references, and the 23 ABI symbols use the scanner's prefix. The build
+uses the platform linker's normal section layout.
+
+The linked x64 runner used **36.6–40.6% less peak RSS** than the dynamic
+copied scanner across the six original plans. On the single-worker sparse
+source count, it beat direct Rust in the same static executable by
+**4.4–4.8% CPU** and **4.6–4.7% wall time** at the same peak RSS. The
+four-worker sparse count used **1.4–3.9% less CPU** and **2.9–5.4% more
+peak RSS** than matched Rust. Dense source and filename results against
+the fastest matched controls varied by placement.
+
+For logs, the borrowed Squid runner with 512 KiB windows used **3.0–16.8%
+less CPU**, **10.1–25.4% less wall time**, and **85.9–87.4% less peak RSS**
+than prefaulted Rust. Buffered direct Rust still held the RSS lead. The
+192 KiB borrowed runner narrowed the RSS gap against buffered Rust to
+**18.0–23.0%** and used **2.8–4.4% more CPU** than prefaulted Rust on sparse
+logs. The copied x64 arm still lost sparse-log CPU to mapped ripgrep on
+both placements.
+
+All **1,870** paired timed outputs matched the original witnesses. A
+separate clean harness build passed all 17 edge cases across 14 variants.
+Wtime passed **234** native AOT tests, including two guarded objects in
+one host with separate state, indirect dispatch, and recovery after a
+memory trap. [Paired timings and verification](x64-object-results.json)
+
 ### Linking the native x64 scanner into the runner
 
 An experimental fully static runner used **38.6–42.1% less peak RSS**
@@ -2533,3 +2563,9 @@ for `--borrowed-aot` and add `--static-host`. The build also needs
 arms use the same linked host executable in Squid and matched Rust
 modes. Both mapped-window modes use 512 KiB by default. Pass
 `--static-window-kib 192` to reproduce the lower-memory window.
+
+For the x64 object comparison, build `wtime-aot` from the revision below
+and pass `--x64-static-host`. This adds the copied Squid scanner and direct
+Rust control in one fully static executable. Use `--static-host` with
+`--borrowed-aot` in the same run to include the linked borrowed scanner.
+[Wtime with x64 object output](https://github.com/mewhhaha/wtime/commit/c2e59484508aab111644e3ef9ad64ec198022d37)

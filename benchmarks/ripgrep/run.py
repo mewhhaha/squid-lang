@@ -24,6 +24,8 @@ MAPPED_BLOCK = 512 * 1024
 VARIANTS = ["rg-mmap", "rg-buffered", "rust", "rust-direct", "squid-copy", "squid-direct"]
 STATIC_RUNNER = "cargo-static/x86_64-unknown-linux-gnu/release/squid-literal-search"
 STATIC_VARIANTS = ["rust-static", "rust-direct-static", "rust-window-static", "squid-borrowed-static"]
+X64_STATIC_RUNNER = "cargo-x64-static/x86_64-unknown-linux-gnu/release/squid-literal-search"
+X64_STATIC_VARIANTS = ["rust-direct-x64-static", "squid-direct-x64-static"]
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,9 @@ def command(case, variant, out):
     if variant in STATIC_VARIANTS:
         return [out / STATIC_RUNNER, variant.removesuffix("-static"), str(case.threads),
                 case.mode, "-", case.needle, case.root]
+    if variant in X64_STATIC_VARIANTS:
+        return [out / X64_STATIC_RUNNER, variant.removesuffix("-x64-static"), str(case.threads),
+                case.mode, "-", case.needle, case.root]
     module = "scan-borrowed.so" if variant == "squid-borrowed" else "scan.so"
     return [out / "cargo/release/squid-literal-search", variant, str(case.threads),
             case.mode, out / module, case.needle, case.root]
@@ -193,6 +198,16 @@ def cdylib_flag(aot):
     raise ValueError(f"{aot} does not advertise an AOT shared-library mode")
 
 
+def build_static_runner(out, target_dir, env, **scanner):
+    flags = ["-Ctarget-feature=+crt-static", "-Clinker=clang", "-Clink-arg=-fuse-ld=lld"]
+    subprocess.run(
+        ["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
+         "--target", "x86_64-unknown-linux-gnu", "--target-dir", out / target_dir],
+        check=True, env={**env, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags), **scanner},
+    )
+    return flags
+
+
 def prepare(args, out):
     verify(args.ripgrep_archive, RG_SHA256)
     verify(args.kernel_archive, KERNEL_SHA256)
@@ -206,7 +221,7 @@ def prepare(args, out):
     compiler = args.compiler.resolve()
     aot = args.aot.resolve() if args.aot else args.toolchain.resolve() / "bin/wtime-aot"
     env = {k: v for k, v in os.environ.items() if k not in {
-        "SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN", "SQUID_SEARCH_SCANNER_ARCHIVE",
+        "SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN", "SQUID_SEARCH_SCANNER_ARCHIVE", "SQUID_SEARCH_X64_OBJECT",
     }}
     std = ROOT / "std"
     subprocess.run([compiler, "build-project", HERE / "scan.sq", out / "scan.wasm",
@@ -220,6 +235,12 @@ def prepare(args, out):
     subprocess.run(["clang", "-O2", HERE.parent / "goose-suite/measure_proc.c",
                     "-o", out / "measure_proc"], check=True)
     toolchain = {"compiler_sha256": digest(compiler), "aot_sha256": digest(aot), "aot_flags": aot_flags}
+    if args.x64_static_host:
+        obj = out / "scan.o"
+        flags = [*aot_flags, "--object-prefix", "squid_search"]
+        subprocess.run([aot, *flags, out / "scan.wasm", "-o", obj], check=True, env=env)
+        rustflags = build_static_runner(out, "cargo-x64-static", env, SQUID_SEARCH_X64_OBJECT=str(obj))
+        toolchain.update(x64_static_object_flags=flags, x64_static_rustflags=rustflags)
     if args.borrowed_aot:
         borrowed_aot = args.borrowed_aot.resolve()
         borrowed_wasm = out / "scan-borrowed.wasm"
@@ -247,16 +268,7 @@ def prepare(args, out):
                 object_flags = [*c_flags, "-nostdlib", "-no-pie", "-Wl,-r"]
                 subprocess.run(["clang", *object_flags, *sources, "-o", obj], check=True, env=env)
                 subprocess.run(["llvm-ar", "rcs", archive, obj], check=True, env=env)
-                rustflags = ["-Ctarget-feature=+crt-static", "-Clinker=clang", "-Clink-arg=-fuse-ld=lld"]
-                subprocess.run(
-                    ["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
-                     "--target", "x86_64-unknown-linux-gnu", "--target-dir", out / "cargo-static"],
-                    check=True, env={
-                        **env,
-                        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(rustflags),
-                        "SQUID_SEARCH_SCANNER_ARCHIVE": str(archive),
-                    },
-                )
+                rustflags = build_static_runner(out, "cargo-static", env, SQUID_SEARCH_SCANNER_ARCHIVE=str(archive))
                 toolchain.update(static_object_flags=object_flags, static_rustflags=rustflags)
         toolchain.update(borrowed_aot_sha256=digest(borrowed_aot), borrowed_aot_flags=flags,
                          borrowed_link_flags=link_flags,
@@ -271,6 +283,7 @@ def main():
     parser.add_argument("--aot", type=Path, help="use this wtime-aot executable")
     parser.add_argument("--borrowed-aot", type=Path, help="add the borrowed Squid and windowed Rust arms")
     parser.add_argument("--static-host", action="store_true", help="add the linked borrowed scanner and Rust arms")
+    parser.add_argument("--x64-static-host", action="store_true", help="add the linked native x64 scanner and Rust arms")
     parser.add_argument("--static-window-kib", type=int, default=512, help="mapped input window of the static arms")
     parser.add_argument("--target-cpu", help="pass an explicit CPU target to wtime-aot")
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
@@ -303,6 +316,9 @@ def main():
     if args.static_host:
         variants.extend(STATIC_VARIANTS)
         artifacts.extend((STATIC_RUNNER, "libsearch_scanner.a"))
+    if args.x64_static_host:
+        variants.extend(X64_STATIC_VARIANTS)
+        artifacts.extend((X64_STATIC_RUNNER, "scan.o"))
 
     def trial(case, variant):
         return run_trial(case, variant, out, cpus, static_window_kib=args.static_window_kib)

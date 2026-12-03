@@ -218,14 +218,18 @@ impl Module {
     #[cfg(linked_scanner)]
     fn load(path: &Path, borrowed: bool) -> io::Result<Self> {
         unsafe extern "C" {
+            #[cfg_attr(linked_x64_scanner, link_name = "squid_search_wtime_aot_new")]
             fn wtime_aot_new(
                 user: Handle,
                 host: Option<HostCallback>,
                 budget: u64,
                 trap: *mut u8,
             ) -> Handle;
+            #[cfg_attr(linked_x64_scanner, link_name = "squid_search_wtime_aot_drop")]
             fn wtime_aot_drop(handle: Handle);
+            #[cfg_attr(linked_x64_scanner, link_name = "squid_search_wtime_aot_mem_data")]
             fn wtime_aot_mem_data(handle: Handle, data: *mut *mut u8, size: *mut usize);
+            #[cfg_attr(linked_x64_scanner, link_name = "squid_search_wtime_aot_call_export")]
             fn wtime_aot_call_export(
                 handle: Handle,
                 name: *const u8,
@@ -234,26 +238,37 @@ impl Module {
                 value: *mut u64,
                 trap: *mut u8,
             ) -> i32;
+            #[cfg_attr(
+                linked_x64_scanner,
+                link_name = "squid_search_wtime_aot_bind_ro_memory"
+            )]
             fn wtime_aot_bind_ro_memory(
                 handle: Handle,
                 index: u32,
                 data: *const u8,
                 length: usize,
             ) -> i32;
+            #[cfg_attr(
+                linked_x64_scanner,
+                link_name = "squid_search_wtime_aot_unbind_ro_memory"
+            )]
             fn wtime_aot_unbind_ro_memory(handle: Handle, index: u32) -> i32;
         }
 
-        if !borrowed || path != Path::new("-") {
-            return Err(io::Error::other(
-                "linked runner requires squid-borrowed mode and module '-'",
-            ));
+        let linked_borrowed = !cfg!(linked_x64_scanner);
+        if borrowed != linked_borrowed || path != Path::new("-") {
+            return Err(io::Error::other(if linked_borrowed {
+                "linked borrowed runner requires squid-borrowed mode and module '-'"
+            } else {
+                "linked x64 runner requires squid-copy or squid-direct mode and module '-'"
+            }));
         }
         Ok(Self {
             new: wtime_aot_new,
             drop: wtime_aot_drop,
             memory: wtime_aot_mem_data,
             call: wtime_aot_call_export,
-            read_only_memory: Some(ReadOnlyMemory {
+            read_only_memory: borrowed.then_some(ReadOnlyMemory {
                 bind: wtime_aot_bind_ro_memory,
                 unbind: wtime_aot_unbind_ro_memory,
             }),
