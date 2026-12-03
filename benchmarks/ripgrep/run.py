@@ -22,6 +22,8 @@ RUST = "1.99.0"
 BLOCK = 256 * 1024
 MAPPED_BLOCK = 512 * 1024
 VARIANTS = ["rg-mmap", "rg-buffered", "rust", "rust-direct", "squid-copy", "squid-direct"]
+STATIC_RUNNER = "cargo-static/x86_64-unknown-linux-gnu/release/squid-literal-search"
+STATIC_VARIANTS = ["rust-static", "rust-direct-static", "rust-window-static", "squid-borrowed-static"]
 
 
 @dataclass(frozen=True)
@@ -124,18 +126,25 @@ def command(case, variant, out):
                 "--hidden", "--no-ignore", "--color", "never", "--with-filename", "--null",
                 "--mmap" if variant == "rg-mmap" else "--no-mmap", "--threads", str(case.threads),
                 "--count" if case.mode == "count" else "--files-with-matches", "--", case.needle, case.root]
+    if variant in STATIC_VARIANTS:
+        return [out / STATIC_RUNNER, variant.removesuffix("-static"), str(case.threads),
+                case.mode, "-", case.needle, case.root]
     module = "scan-borrowed.so" if variant == "squid-borrowed" else "scan.so"
     return [out / "cargo/release/squid-literal-search", variant, str(case.threads),
             case.mode, out / module, case.needle, case.root]
 
 
-def run_trial(case, variant, out, cpus):
+def run_trial(case, variant, out, cpus, *, static_window_kib=512):
     metrics = out / f"metrics-{os.getpid()}.txt"
     mask = ",".join(map(str, cpus[:case.threads]))
     # A fresh native wrapper keeps the Python launcher's RSS out of wait4.
     argv = ["taskset", "-c", mask, out / "measure_proc", metrics, *command(case, variant, out)]
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        child = subprocess.run(argv, cwd=out, stdout=stdout, stderr=stderr)
+        env = os.environ.copy()
+        env.pop("SQUID_MAPPED_WINDOW_KIB", None)
+        if variant in STATIC_VARIANTS:
+            env["SQUID_MAPPED_WINDOW_KIB"] = str(static_window_kib)
+        child = subprocess.run(argv, cwd=out, stdout=stdout, stderr=stderr, env=env)
         returncode = child.returncode
         try:
             if returncode not in (0, 1) or not metrics.is_file():
@@ -168,6 +177,15 @@ def parity(reference, sample, name):
         raise ValueError(f"Output differs for {name}: {reference} vs {sample}")
 
 
+def cdylib_flag(aot):
+    help_text = subprocess.run([aot, "--help"], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, check=False).stdout
+    for flag in ("--cdylib", "--blot-cdylib"):
+        if f"{flag}]" in help_text or f"{flag} " in help_text:
+            return flag
+    raise ValueError(f"{aot} does not advertise an AOT shared-library mode")
+
+
 def prepare(args, out):
     verify(args.ripgrep_archive, RG_SHA256)
     verify(args.kernel_archive, KERNEL_SHA256)
@@ -180,11 +198,13 @@ def prepare(args, out):
     generated_logs(out)
     compiler = args.compiler.resolve()
     aot = args.aot.resolve() if args.aot else args.toolchain.resolve() / "bin/wtime-aot"
-    env = {k: v for k, v in os.environ.items() if k not in {"SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN"}}
+    env = {k: v for k, v in os.environ.items() if k not in {
+        "SQUID_HOME", "SQUIDC_BIN", "WTIME_AOT_BIN", "SQUID_SEARCH_SCANNER_ARCHIVE",
+    }}
     std = ROOT / "std"
     subprocess.run([compiler, "build-project", HERE / "scan.sq", out / "scan.wasm",
                     "--std-root", std, "--prelude", std / "prelude.sq"], check=True, env=env)
-    aot_flags = ["--backend", "x64", "--guard-pages", "--blot-cdylib"]
+    aot_flags = ["--backend", "x64", "--guard-pages", cdylib_flag(aot)]
     if args.target_cpu:
         aot_flags.extend(("--target-cpu", args.target_cpu))
     subprocess.run([aot, *aot_flags, out / "scan.wasm", "-o", out / "scan.so"], check=True)
@@ -199,14 +219,38 @@ def prepare(args, out):
         subprocess.run([compiler, "build-project", HERE / "scan_borrowed.sq", borrowed_wasm,
                         "--std-root", std, "--prelude", std / "prelude.sq"], check=True, env=env)
         cpu = args.target_cpu or "native"
-        flags = ["--backend", "c", "--blot-cdylib", "--target-cpu", cpu]
-        link_flags = ["-O3", "-flto=thin", "-fuse-ld=lld", f"-march={cpu}", "-shared", "-fPIC",
-                      "-ffp-contract=off", "-fno-math-errno", "-fno-trapping-math", "-fvisibility=hidden"]
+        flags = ["--backend", "c", cdylib_flag(borrowed_aot), "--target-cpu", cpu]
+        if args.static_host and flags[2] != "--cdylib":
+            raise ValueError("--static-host requires Wtime with the current C launcher symbols")
+        c_flags = ["-O3", "-flto=thin", "-fuse-ld=lld", f"-march={cpu}", "-fPIC", "-ffp-contract=off"]
+        link_flags = [*c_flags, "-shared"]
+        if args.static_host:
+            link_flags.append("-Wl,-Bsymbolic-functions")
+        else:
+            link_flags.extend(("-fno-math-errno", "-fno-trapping-math", "-fvisibility=hidden"))
         with tempfile.TemporaryDirectory(prefix="borrowed-c-", dir=out) as temporary:
             generated = Path(temporary) / "generated"
             subprocess.run([borrowed_aot, *flags, borrowed_wasm, "-o", generated], check=True, env=env)
-            subprocess.run(["clang", *link_flags, *sorted(generated.glob("*.c")), "-o", out / "scan-borrowed.so"],
+            sources = sorted(generated.glob("*.c"))
+            subprocess.run(["clang", *link_flags, *sources, "-o", out / "scan-borrowed.so"],
                            check=True, env=env)
+            if args.static_host:
+                obj = Path(temporary) / "scanner.o"
+                archive = out / "libsearch_scanner.a"
+                object_flags = [*c_flags, "-nostdlib", "-no-pie", "-Wl,-r"]
+                subprocess.run(["clang", *object_flags, *sources, "-o", obj], check=True, env=env)
+                subprocess.run(["llvm-ar", "rcs", archive, obj], check=True, env=env)
+                rustflags = ["-Ctarget-feature=+crt-static", "-Clinker=clang", "-Clink-arg=-fuse-ld=lld"]
+                subprocess.run(
+                    ["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
+                     "--target", "x86_64-unknown-linux-gnu", "--target-dir", out / "cargo-static"],
+                    check=True, env={
+                        **env,
+                        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(rustflags),
+                        "SQUID_SEARCH_SCANNER_ARCHIVE": str(archive),
+                    },
+                )
+                toolchain.update(static_object_flags=object_flags, static_rustflags=rustflags)
         toolchain.update(borrowed_aot_sha256=digest(borrowed_aot), borrowed_aot_flags=flags,
                          borrowed_link_flags=link_flags,
                          clang=subprocess.check_output(["clang", "--version"], env=env, text=True).splitlines()[0])
@@ -219,6 +263,8 @@ def main():
     parser.add_argument("--toolchain", type=Path, help="extracted Linux x64 bundle with wtime-aot")
     parser.add_argument("--aot", type=Path, help="use this wtime-aot executable")
     parser.add_argument("--borrowed-aot", type=Path, help="add the borrowed Squid and windowed Rust arms")
+    parser.add_argument("--static-host", action="store_true", help="add the linked borrowed scanner and Rust arms")
+    parser.add_argument("--static-window-kib", type=int, default=512, help="mapped input window of the static arms")
     parser.add_argument("--target-cpu", help="pass an explicit CPU target to wtime-aot")
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
     parser.add_argument("--ripgrep-archive", type=Path, required=True)
@@ -229,6 +275,10 @@ def main():
     args = parser.parse_args()
     if not args.skip_build and not (args.aot or args.toolchain):
         parser.error("building requires --toolchain or --aot")
+    if args.static_host and not (args.skip_build or args.borrowed_aot):
+        parser.error("--static-host requires a current --borrowed-aot when building")
+    if args.static_window_kib < 1 or args.static_window_kib * 1024 % os.sysconf("SC_PAGE_SIZE"):
+        parser.error("--static-window-kib must specify a positive whole number of pages")
     cpus = [int(cpu) for cpu in args.cpus.split(",")]
     if args.rounds < 1 or len(cpus) != 4 or not set(cpus) <= os.sched_getaffinity(0):
         parser.error("expected positive rounds and four available CPUs")
@@ -238,15 +288,23 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     toolchain = None if args.skip_build else prepare(args, out)
-    variants = [*VARIANTS, "rust-window", "squid-borrowed"] if args.borrowed_aot else VARIANTS
+    borrowed = args.borrowed_aot or args.static_host
+    variants = [*VARIANTS, "rust-window", "squid-borrowed"] if borrowed else VARIANTS
     artifacts = ["rg", "scan.wasm", "scan.so", "measure_proc", "cargo/release/squid-literal-search"]
-    if args.borrowed_aot:
+    if borrowed:
         artifacts.extend(("scan-borrowed.wasm", "scan-borrowed.so"))
+    if args.static_host:
+        variants.extend(STATIC_VARIANTS)
+        artifacts.extend((STATIC_RUNNER, "libsearch_scanner.a"))
+
+    def trial(case, variant):
+        return run_trial(case, variant, out, cpus, static_window_kib=args.static_window_kib)
+
     edge_cases = edges(out)
     for case in edge_cases:
-        reference = run_trial(case, "rg-mmap", out, cpus)
+        reference = trial(case, "rg-mmap")
         for variant in variants[1:]:
-            parity(reference, run_trial(case, variant, out, cpus), f"{case.name}/{variant}")
+            parity(reference, trial(case, variant), f"{case.name}/{variant}")
     print(f"Passed {len(edge_cases)} differential edge cases across all {len(variants)} variants", flush=True)
 
     cases = [Case("source-sparse-1", "linux-6.12", "NETDEV_TX_BUSY", 1),
@@ -265,17 +323,19 @@ def main():
                   rust_version=subprocess.check_output(["rustc", f"+{RUST}", "--version"], text=True).strip(),
                   artifacts={name: digest(out / name) for name in artifacts},
                   cases=[case.__dict__ for case in cases], trials=[])
+    if args.static_host:
+        result["static_mapped_window_bytes"] = args.static_window_kib * 1024
     for case in cases:
-        reference = run_trial(case, "rg-mmap", out, cpus)
+        reference = trial(case, "rg-mmap")
         for variant in variants[1:]:
-            parity(reference, run_trial(case, variant, out, cpus), f"{case.name}/{variant} warm-up")
+            parity(reference, trial(case, variant), f"{case.name}/{variant} warm-up")
         for index in range(args.rounds):
             rotation = index % len(variants)
             order = variants[rotation:] + variants[:rotation]
             if index % 2:
                 order.reverse()
             for variant in order:
-                sample = run_trial(case, variant, out, cpus)
+                sample = trial(case, variant)
                 parity(reference, sample, f"{case.name}/{variant}")
                 result["trials"].append(dict(case=case.name, round=index + 1, variant=variant, **sample))
             print(f"{case.name} round {index+1}/{args.rounds} verified", flush=True)
