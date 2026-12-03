@@ -2,6 +2,8 @@ import { Zero } from "./ops"
 import { Ord } from "./ord"
 import * as order from "./ord"
 
+pub type Reducer [item, state, result] = (state, (state, item) -> state, state -> result)
+
 /// Describe a left-to-right reduction for use with `folds`.
 pub func reducer (initial: state)
   -> (step: state -> item -> state)
@@ -10,6 +12,15 @@ pub func reducer (initial: state)
       let (state, item) = pair
       return step state item
     return (initial, advance, finish)
+
+/// Combine two reducers so each sees every item, preserving both results.
+@[inline]
+pub func both ((left, right): (Reducer [item, s, a], Reducer [item, t, b])): Reducer [item, (s, t), (a, b)] =>
+  let (s0, step_left, finish_left) = left
+  let (t0, step_right, finish_right) = right
+  let step = func ((s, t), item) => (step_left (s, item), step_right (t, item))
+  let finish = func (s, t) => (finish_left s, finish_right t)
+  return ((s0, t0), step, finish)
 
 /// Add the elements using their zero and addition operation.
 pub func sum (): (a, (a, a) -> a, a -> a) where { Zero a, associated "add" a a a } =>

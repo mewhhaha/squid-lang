@@ -23,3 +23,19 @@ test "comprehensions preserve nesting scope short circuiting and result order":
   use test.eq "guard skips binding expression" 0 ((skip ()).length)
   use test.eq "shadowing" #[2, 12, 13] (shadow 2)
   use test.eq "capturing the input" #[2, 3, 4] (captured #[1, 2, 3])
+
+@[test.suite]
+test "comprehension generators use for-loop patterns and ranges":
+  let entries = #[(3u32, true), (99, false), (2, true)]
+  let selected = #[id | (id, true) <- entries]
+  use test.eq "refutable patterns skip unmatched items" #[3u32, 2] selected
+  let coordinates = #[y * 10 + x | y <- 1u32..4u32, x <- 0u32..y]
+  use test.eq "dependent half-open ranges" #[10u32, 20, 21, 30, 31, 32] coordinates
+  let unpacked = #[a + b | pair <- #[(1u32, 2u32), (3, 4)], let (a, b) = pair]
+  use test.eq "destructuring let" #[3u32, 7] unpacked
+  let empty: #[U32] = #[1u32 / 0u32 | _ <- 4u32..2u32]
+  use test.eq "empty range skips the result" 0u32 empty.length
+  let packed = %[i | i <- 1u32..3u32]
+  let ordered = ~[i | i <- 3u32..5u32]
+  use test.eq "packed result" #[1u32, 2] #[i | i <- packed]
+  use test.eq "sequence result" #[3u32, 4] #[i | i <- ordered]

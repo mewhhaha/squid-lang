@@ -1,3 +1,4 @@
+import * as fold from "std/fold"
 import * as iter from "std/iter"
 import * as test from "std/test"
 
@@ -87,3 +88,29 @@ test "fold_until returns the owned accumulator at the stopping point":
   use test.eq "owned prefix" #[1u32, 2u32, 3u32] collected
   use test.is_nothing "empty find" (iter.range 0 0 |> iter.find (func _ => return true))
   use test.is_nothing "no match" (iter.range 0 3 |> iter.find (func _ => return false))
+
+type Meter is data = $Meter U32
+
+func Meter.iter (cursor: Meter): Meter => cursor
+
+func Meter.next ($Meter position): Maybe (U32, Meter) ! { test.Test } =>
+  if position == 8u32:
+    return $Nothing
+  use test.holds "the cursor stops after two pulls" (position <= 4u32)
+  return $Some (position, $Meter (position + 1))
+
+@[test.suite]
+test "cursor traversal, pair transformation, and reducer products compose":
+  use stats <- iter.from_iterable ($Meter 3u32)
+    |> iter.adjacent_pairs_from 1u32
+    |> iter.map (func (previous, current) => previous * 10 + current)
+    |> iter.take 2
+    |> iter.reduce (fold.both (fold.count (), fold.both (fold.min (), fold.sum ())))
+  let (count, (minimum, sum)) = stats
+  use test.eq "count" 2u32 count
+  use test.eq "minimum includes the seed pair" ($Some 13u32) minimum
+  use test.eq "both pairs contribute" 47u32 sum
+
+  let (size, smallest) = iter.range 0 0 |> iter.reduce (fold.both (fold.count (), fold.min ()))
+  use test.eq "empty count" 0u32 size
+  use test.is_nothing "empty minimum" smallest

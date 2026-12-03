@@ -19,7 +19,7 @@ type Symbol=squid_parse_symbols::Symbol;
 struct Operator { symbol: Symbol, precedence: u32, association: u32, span: Span, known: bool, application: bool=false, named: bool=false, callee: Id=0 }
 struct Where { predicates: List=List {}, node: Id=0 }
 struct LambdaParameter { node: Id, pattern: Id, name: Symbol, start: u32 }
-struct Qualifier { kind: u32, name: Symbol=0, value: Id, start: u32 }
+struct Qualifier { kind: u32, pattern: Id=0, value: Id, end: Id=0, start: u32 }
 struct Parser {
  pool: squid_parse_symbols::Pool&, tree: Tree&, recorded:ScratchIdBuffer?=null,
  index: i64=0, expression_end: i64=0x7fffffffffffffff,
@@ -1457,15 +1457,24 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
   values.deinit(); }
  if t.tag==t_private_from||t.tag==t_private_where { let __cleanup_result_62_0: Id = fail(p,source,tokens,c_private_marker); { p.depth--; } return __cleanup_result_62_0; } let __cleanup_result_63_0: Id = fail(p,source,tokens,c_expected_expression); { p.depth--; } return __cleanup_result_63_0;
  { p.depth--; } }
-recursive fn collection_element(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
- let previous=p.expression_end; var nesting=0; var index=p.index; var limit=tokens.len; if previous<limit { limit=previous; }
- while index<limit {
+fn collection_separator(p: Parser&,tokens: const Token[:],separator: Tag) -> i64 {
+ var nesting=0;
+ let limit=if p.expression_end<tokens.len { p.expression_end } else { tokens.len };
+ for index in p.index..limit {
   let tag=tokens[index].tag;
   if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_indent { nesting++; }
   else if tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace||tag==t_dedent { if nesting==0 { break; } nesting--; }
-  else if tag==t_pipe&&nesting==0 { p.expression_end=index; break; }
-  else if (tag==t_comma||tag==t_eof)&&nesting==0 { break; } index++;
+  else if nesting==0 {
+   if tag==separator { return index; }
+   if tag==t_comma||tag==t_eof { break; }
+  }
  }
+ return -1;
+}
+recursive fn collection_element(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let previous=p.expression_end;
+ let separator=collection_separator(p,tokens,t_pipe);
+ if separator>=0 { p.expression_end=separator; }
  let value=expression(p,source,tokens); p.expression_end=previous; return value;
 }
 fn collection_literal(p: Parser&,source: const u8[:],tokens: const Token[:],values: const Id[:],start: u32,collection_kind: u32=0) -> Id { let range=list(p,source,tokens,values); return add(p,source,tokens,a_array,range.start,range.len,collection_kind,start); }
@@ -1530,7 +1539,7 @@ recursive fn collection(p: Parser&,source: const u8[:],tokens: const Token[:],st
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_bracket) {
   if eat(p,source,tokens,t_ellipsis) { if spread>=0 { let __cleanup_result_56_0: Id = fail(p,source,tokens,c_unexpected_token); values.deinit(); return __cleanup_result_56_0; } spread=values.len; }
   values.push(collection_element(p,source,tokens));
-  if eat(p,source,tokens,t_pipe) { if spread>=0 { let __cleanup_result_57_0: Id = fail(p,source,tokens,c_unexpected_token); values.deinit(); return __cleanup_result_57_0; } if values.len==1&&at(p,source,tokens,t_identifier)&&peek(p,tokens,1)==t_left_arrow { let __cleanup_result_58_0: Id = comprehension(p,source,tokens,values.items[0],start,collection_kind); values.deinit(); return __cleanup_result_58_0; } spread=values.len; values.push(expression(p,source,tokens)); break; }
+  if eat(p,source,tokens,t_pipe) { if spread>=0 { let __cleanup_result_57_0: Id = fail(p,source,tokens,c_unexpected_token); values.deinit(); return __cleanup_result_57_0; } if values.len==1&&collection_separator(p,tokens,t_left_arrow)>=0 { let __cleanup_result_58_0: Id = comprehension(p,source,tokens,values.items[0],start,collection_kind); values.deinit(); return __cleanup_result_58_0; } spread=values.len; values.push(expression(p,source,tokens)); break; }
   if !eat(p,source,tokens,t_comma) { break; }
  }
  expect(p,source,tokens,t_r_bracket); if p.failure!=squid_error::Error.none { let __cleanup_result_59_0: Id = 0; values.deinit(); return __cleanup_result_59_0; }
@@ -1754,10 +1763,16 @@ recursive fn spark_expression(p: Parser&,source: const u8[:],tokens: const Token
 recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],result: Id,start: u32,collection_kind: u32=0) -> Id {
  var qualifiers=ScratchQualifierBuffer {};
  while p.failure==squid_error::Error.none {
-  let point=current(p,source,tokens).start; var kind: u32=1; var name: Symbol=0;
-  if eat(p,source,tokens,t_kw_let) { kind=2; name=lower_identifier(p,source,tokens); expect(p,source,tokens,t_equal); }
-  else if at(p,source,tokens,t_identifier)&&peek(p,tokens,1)==t_left_arrow { kind=0; name=lower_identifier(p,source,tokens); expect(p,source,tokens,t_left_arrow); }
-  let value=expression(p,source,tokens); qualifiers.push(Qualifier {kind,name,value,point});
+  let point=current(p,source,tokens).start;
+  var kind: u32=1; var pat: Id=0; var end: Id=0;
+  if eat(p,source,tokens,t_kw_let) {
+   kind=2; pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal);
+  } else if collection_separator(p,tokens,t_left_arrow)>=0 {
+   kind=0; pat=pattern(p,source,tokens); expect(p,source,tokens,t_left_arrow);
+  }
+  let value=expression(p,source,tokens);
+  if kind==0&&eat(p,source,tokens,t_dot_dot) { end=expression(p,source,tokens); }
+  qualifiers.push(Qualifier {kind:kind,pattern:pat,value:value,end:end,start:point});
   if !eat(p,source,tokens,t_comma) { break; } if at(p,source,tokens,t_r_bracket) { let __cleanup_result_62_0: Id = fail(p,source,tokens,c_expected_expression); qualifiers.deinit(); return __cleanup_result_62_0; }
  }
  expect(p,source,tokens,t_r_bracket); let accumulator=collection_name(p,source,tokens,start); let empty=collection_literal(p,source,tokens,[],start,collection_kind); let initial=collection_binding(p,source,tokens,accumulator,empty,start);
@@ -1768,9 +1783,9 @@ recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:]
  let rebind=add(p,source,tokens,a_rebind_stmt,target,appended,0,start); var body=list_node(p,source,tokens,a_block,[rebind],start); var index=qualifiers.len;
  while index!=0&&p.failure==squid_error::Error.none {
   index--; let q=qualifiers.items[index]; var statement: Id=0;
-  if q.kind==0 { let pat=add(p,source,tokens,a_pattern_name,q.name,0,0,q.start); statement=collection_loop(p,source,tokens,pat,q.value,0,body,false,q.start); }
+  if q.kind==0 { statement=collection_loop(p,source,tokens,q.pattern,q.value,q.end,body,false,q.start); }
   else if q.kind==1 { statement=add(p,source,tokens,a_if_stmt,q.value,body,0,q.start); }
-  else { let binding=collection_binding(p,source,tokens,q.name,q.value,q.start); var joined=ScratchIdBuffer {};  joined.append([binding]); for child in p.tree.children(body) { joined.push(child); } body=list_node(p,source,tokens,a_block,joined.items,q.start); joined.deinit(); continue;  joined.deinit(); }
+  else { let binding=add(p,source,tokens,a_let_stmt,q.pattern,q.value,extra(p,source,tokens,[0 as u32,0,0,0,0]),q.start); var joined=ScratchIdBuffer {};  joined.append([binding]); for child in p.tree.children(body) { joined.push(child); } body=list_node(p,source,tokens,a_block,joined.items,q.start); joined.deinit(); continue; }
   body=list_node(p,source,tokens,a_block,[statement],q.start);
  }
  let final=add(p,source,tokens,a_name,accumulator,0,0,start);

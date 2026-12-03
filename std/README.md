@@ -680,6 +680,23 @@ preserving the cursor's order. Arrays, packed arrays, sequences, and `std/map`'s
 `Map` (from `(key, value)` pairs) have `FromIterator` instances. A custom
 instance receives the cursor and a function that advances it.
 
+Use `iter.from_iterable` to feed any iterable accepted by `for` into a push
+pipeline. Seeded `iter.adjacent_pairs_from` emits `(previous, current)` for each
+item, with the seed as the first predecessor.
+
+`iter.reduce` runs a reducer from `std/fold` on a stream. `fold.both` combines
+two reducers into another reducer, keeping both states and finalizing both
+results. It can be nested to combine more than two.
+
+```squid
+import * as fold from "std/fold"
+import * as iter from "std/iter"
+
+func route_stats (positions: #[U32]) =>
+  return iter.from_iterable positions
+    |> iter.reduce (fold.both (fold.count (), fold.min ()))
+```
+
 ### Early stopping in push streams
 
 The push functions in `std/iter` pass an owned accumulator and an item to a

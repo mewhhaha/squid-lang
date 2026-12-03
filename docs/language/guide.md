@@ -842,16 +842,19 @@ Comprehensions construct owned arrays with `#[...]`:
 
 ```squid
 const squares: #[U32] = #[x * x | x <- #[1, 2, 3]]
-const pairs: #[U32] = #[x * 10 + y | x <- #[1, 2], y <- #[3, 4]]
+const pairs: #[U32] = #[x * 10 + y | x <- 1u32..3u32, y <- 3u32..5u32]
 const selected: #[U32] = #[square | x <- #[1, 2, 3], x > 1, let square = x * x]
 ```
 
 Generators run from left to right, with the leftmost as the outer loop. Later
-sources can use earlier bindings. A Bool guard skips every subsequent qualifier
-and the result expression when false. Bindings stay inside the comprehension;
-each generator source sees the scope before its own binding. The owned backend
-constructs results in a checked destination while preserving iteration and
-element evaluation order. Do not depend on a particular temporary builder or
+sources and range bounds can use earlier bindings. A generator uses the same
+patterns as `for`: for example, `#[id | (id, true) <- entries]` skips entries
+with a false second field. A `let` qualifier can destructure a value. A Bool guard
+skips the remaining qualifiers and the result expression when false. Bindings
+stay inside the comprehension, and each generator source sees the scope before
+its own binding. The owned backend constructs results in a checked destination
+while preserving iteration and element evaluation order. Do not depend on a
+particular temporary builder or
 implicit snapshots of outer bindings.
 
 `for` and comprehension generators also accept user-defined iterables. The
