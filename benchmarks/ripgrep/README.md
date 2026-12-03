@@ -41,6 +41,42 @@ validate gains on both sparse and dense inputs. All **2,534** timed search
 outputs in the recheck matched the original witnesses.
 [Paired runs, build flags, and artifact digests](native-target-recheck-results.json)
 
+### Dense-source loop and runtime experiments
+
+Moving the dense count loop's range check to the end of the body used
+**10.3–12.7% more CPU** on Linux source in the paired confirmation. The
+hot loop changed from one AVX2 mask for 32 starts to two 16-start masks with
+additional range checks. Cycle samples in the guest's internal code
+rose **51.4–53.4%**. Counting strides before entering the loop also
+increased dense-source CPU, by **11.5–15.0%** in the screen. Sharing the
+filename finder with count mode and moving the line-end check to its
+caller changed dense CPU by **−2.6% to +2.7%** in the first trials and
+saved less than one percent in the full repeat.
+
+A native replay showed that checking the rarer byte first could skip
+the second comparison in **59%** of dense-source vectors. It still
+more than doubled replay CPU. A 128-start gate that rejected entire
+groups saved **13.0%** in the sparse-source model. Through the ordinary
+Squid scan entry it used **11.1–13.7% more CPU** with four workers on the
+original sparse-source plan. The native model isolates the filter and
+estimates how often it can skip comparisons. The
+whole-program measurements also include the generated filter,
+invocation and file-reading costs.
+
+Wtime 0.3 and the archived Wtime build were tested with the same host
+and Wasm. Native profile-guided compilation trained on separate Squid
+and Wtime source trees. On the final source repeat it saved **0.8–1.7%**
+sparse CPU against the same newer runtime without a profile. Its
+dense-source change ranged from **1.3% lower to 0.6% higher**. The
+variants remain experiments. General loop rotation in the AOT
+backend would need to retain the affine range proof and wide masks
+while moving the loop condition. The measured source rewrite bounds
+the cost of losing those optimizations.
+
+All **5,460** timed results matched the original output witnesses.
+Each scored variant also passed the 16 edge plans.
+[Paired samples, source patches, and cycle profiles](dense-loop-recheck-results.json)
+
 Sharing the enumeration descriptor with file visits cut Squid's
 source-search CPU by **3.7–7.2%** and peak RSS by **17–26%** on Linux.
 Choosing refill sizes from the first batch of reads and reusing filename
