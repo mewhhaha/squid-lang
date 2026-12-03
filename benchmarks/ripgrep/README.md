@@ -4,6 +4,44 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Linking the borrowed scanner into a static host
+
+The Linux runner can link the C AOT scanner and GNU C runtime into one
+static PIE. The same executable runs the matched Rust controls. At
+512 KiB per window, static Squid used **28.8–32.5% less peak RSS** and
+**1.2–11.7% less CPU** than the dynamic runner across the two original log
+plans and both placements. The Wasm and the input window rules were
+identical. In snapshots with all four workers at the first retirement,
+both builds had 2.25 MiB of input pages resident. Static linking removed
+about 1.5 MiB from the executable and library mappings.
+
+The 192 KiB static window trades some CPU for memory. In the 23-round
+log repeat, it used **1.94–1.95 MiB** peak RSS on sparse logs and
+**1.98 MiB** on dense logs, **3.0–7.7% less peak RSS** than statically
+linked buffered Rust. It also used **23.7–36.4% less CPU** and
+**22.6–34.6% less wall time** than that buffered control. Against the
+prefaulted Rust build with line-offset prediction, the 192 KiB window
+used **5.4–9.5% more CPU**. The 512 KiB window used **1.3–8.4% less
+CPU** than that prefaulted build. Against ordinary statically linked
+mapped Rust, the 512 KiB sparse CPU comparison ranged from **8.1% lower
+to 3.3% higher** over both series. Both widths led stock ripgrep on the
+three scored metrics on the original logs.
+
+The static runner retains the 512 KiB default. At 192 KiB, the workers
+retire consumed pages more often. Rebuilding the C module with an
+independently trained Clang profile gave mixed results in the confirmation.
+The experimental C build of the copied scanner also used more CPU on
+dense source counts than the existing x64 build. A linkable object from
+the native x64 backend could give the copied scanner the static process
+footprint while using the current native instruction selection. That
+would require an object emitter with relocations and a per-module symbol
+namespace. Lowering the cost of retiring mapped pages is the separate
+opportunity for sparse logs at small windows.
+
+All **4,534** timed outputs and **608** edge comparisons matched. The
+extra edge cases cover split literals and pending matched lines across the
+192, 208, and 512 KiB boundaries. [Paired timings, snapshots, and build identities](static-host-results.json)
+
 ### One checked span for the sparse byte scan
 
 The borrowed scanner's scalar byte loop already lowered to a 32-byte
@@ -2378,3 +2416,11 @@ python3 benchmarks/ripgrep/run.py \
 Pass `--toolchain /path/to/squid-0.8.2-linux-x64` in place of `--aot`
 to reproduce the packaged copied control. Omit `--borrowed-aot` to run
 only the copied and ordinary Rust and stock arms. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
+
+For the static comparison on Linux x86-64, use Wtime
+[`283f6d2`](https://github.com/mewhhaha/wtime/commit/283f6d2f6f52ee0d72f91c8f6929304d095bb1ee)
+for `--borrowed-aot` and add `--static-host`. The build also needs
+`llvm-ar` and the static GNU C runtime development files. The added
+arms use the same linked host executable in Squid and matched Rust
+modes. Both mapped-window modes use 512 KiB by default. Pass
+`--static-window-kib 192` to reproduce the lower-memory window.

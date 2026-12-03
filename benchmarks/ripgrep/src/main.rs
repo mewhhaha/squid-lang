@@ -6,6 +6,7 @@ mod directory;
 
 #[cfg(not(target_os = "linux"))]
 use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
+#[cfg(not(linked_scanner))]
 use libloading::Library;
 use memchr::{memchr, memmem::Finder};
 use memmap2::MmapOptions;
@@ -16,7 +17,7 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -27,19 +28,21 @@ const FIRST_SLOT: usize = FIRST_BLOCK + 4;
 const FIRST_BATCH: usize = 8;
 const FIRST_READ_LIMIT: usize = 32 * 1024;
 type Handle = *mut c_void;
+type HostCallback = unsafe extern "C" fn(Handle, Handle, u32, u64, u64, *mut u64) -> i32;
 
 fn count_mapped(
     file: &File,
     length: usize,
     needle_len: usize,
+    block: usize,
     mut scan: impl FnMut(&[u8], usize, bool) -> io::Result<(u64, bool)>,
 ) -> io::Result<u64> {
     // The benchmark inputs are immutable for the duration of a search.
     let bytes = unsafe { MmapOptions::new().len(length).map(file)? };
     let mut count = 0;
     let mut line_hit = false;
-    for offset in (0..length).step_by(MAPPED_BLOCK) {
-        let starts = (length - offset).min(MAPPED_BLOCK);
+    for offset in (0..length).step_by(block) {
+        let starts = (length - offset).min(block);
         let end = offset + starts;
         let overlap = (length - end).min(needle_len - 1);
         let (matches, pending) = scan(&bytes[offset..end + overlap], starts, line_hit)?;
@@ -202,41 +205,102 @@ struct ReadOnlyMemory {
 }
 
 struct Module {
-    new: unsafe extern "C" fn(Handle, *const c_void, u64, *mut u8) -> Handle,
+    new: unsafe extern "C" fn(Handle, Option<HostCallback>, u64, *mut u8) -> Handle,
     drop: unsafe extern "C" fn(Handle),
     memory: unsafe extern "C" fn(Handle, *mut *mut u8, *mut usize),
     call: unsafe extern "C" fn(Handle, *const u8, usize, u64, *mut u64, *mut u8) -> i32,
     read_only_memory: Option<ReadOnlyMemory>,
+    #[cfg(not(linked_scanner))]
     _library: Library,
 }
 
 impl Module {
+    #[cfg(linked_scanner)]
     fn load(path: &Path, borrowed: bool) -> io::Result<Self> {
+        unsafe extern "C" {
+            fn wtime_aot_new(
+                user: Handle,
+                host: Option<HostCallback>,
+                budget: u64,
+                trap: *mut u8,
+            ) -> Handle;
+            fn wtime_aot_drop(handle: Handle);
+            fn wtime_aot_mem_data(handle: Handle, data: *mut *mut u8, size: *mut usize);
+            fn wtime_aot_call_export(
+                handle: Handle,
+                name: *const u8,
+                length: usize,
+                arg: u64,
+                value: *mut u64,
+                trap: *mut u8,
+            ) -> i32;
+            fn wtime_aot_bind_ro_memory(
+                handle: Handle,
+                index: u32,
+                data: *const u8,
+                length: usize,
+            ) -> i32;
+            fn wtime_aot_unbind_ro_memory(handle: Handle, index: u32) -> i32;
+        }
+
+        if !borrowed || path != Path::new("-") {
+            return Err(io::Error::other(
+                "linked runner requires squid-borrowed mode and module '-'",
+            ));
+        }
+        Ok(Self {
+            new: wtime_aot_new,
+            drop: wtime_aot_drop,
+            memory: wtime_aot_mem_data,
+            call: wtime_aot_call_export,
+            read_only_memory: Some(ReadOnlyMemory {
+                bind: wtime_aot_bind_ro_memory,
+                unbind: wtime_aot_unbind_ro_memory,
+            }),
+        })
+    }
+
+    #[cfg(not(linked_scanner))]
+    fn load(path: &Path, borrowed: bool) -> io::Result<Self> {
+        unsafe fn symbol<T: Copy>(
+            library: &Library,
+            current: &[u8],
+            archived: &[u8],
+        ) -> io::Result<T> {
+            unsafe {
+                library
+                    .get(current)
+                    .or_else(|_| library.get(archived))
+                    .map(|symbol| *symbol)
+                    .map_err(io::Error::other)
+            }
+        }
+
         // The caller supplies the locally built wtime module. Keep it loaded
         // for the lifetime of every instance created from these symbols.
         unsafe {
             let library = Library::new(path).map_err(io::Error::other)?;
             let read_only_memory = if borrowed {
                 Some(ReadOnlyMemory {
-                    bind: *library
-                        .get(b"blot_aot_bind_ro_memory")
-                        .map_err(io::Error::other)?,
-                    unbind: *library
-                        .get(b"blot_aot_unbind_ro_memory")
-                        .map_err(io::Error::other)?,
+                    bind: symbol(
+                        &library,
+                        b"wtime_aot_bind_ro_memory",
+                        b"blot_aot_bind_ro_memory",
+                    )?,
+                    unbind: symbol(
+                        &library,
+                        b"wtime_aot_unbind_ro_memory",
+                        b"blot_aot_unbind_ro_memory",
+                    )?,
                 })
             } else {
                 None
             };
             Ok(Self {
-                new: *library.get(b"blot_aot_new").map_err(io::Error::other)?,
-                drop: *library.get(b"blot_aot_drop").map_err(io::Error::other)?,
-                memory: *library
-                    .get(b"blot_aot_mem_data")
-                    .map_err(io::Error::other)?,
-                call: *library
-                    .get(b"blot_aot_call_export")
-                    .map_err(io::Error::other)?,
+                new: symbol(&library, b"wtime_aot_new", b"blot_aot_new")?,
+                drop: symbol(&library, b"wtime_aot_drop", b"blot_aot_drop")?,
+                memory: symbol(&library, b"wtime_aot_mem_data", b"blot_aot_mem_data")?,
+                call: symbol(&library, b"wtime_aot_call_export", b"blot_aot_call_export")?,
                 read_only_memory,
                 _library: library,
             })
@@ -279,7 +343,7 @@ fn with_guest<T>(call: impl FnOnce(&mut Guest<'static>) -> io::Result<T>) -> io:
 impl<'a> Guest<'a> {
     fn new(module: &'a Module) -> io::Result<Self> {
         let mut trap = 0;
-        let handle = unsafe { (module.new)(null_mut(), null(), 0, &mut trap) };
+        let handle = unsafe { (module.new)(null_mut(), None, 0, &mut trap) };
         if handle.is_null() {
             return Err(io::Error::other(format!(
                 "cannot instantiate guest: trap {trap}"
@@ -582,6 +646,7 @@ struct Search<'a> {
     finder: Finder<'a>,
     needle: &'a [u8],
     first_only: bool,
+    mapped_block: usize,
     buffer: Vec<u8>,
 }
 
@@ -615,19 +680,32 @@ impl Search<'_> {
                 return self.borrowed_read(file);
             }
             return with_guest(|guest| {
-                count_mapped(file, length, self.needle.len(), |bytes, starts, pending| {
-                    let result = guest.scan_borrowed(self.needle, bytes, starts, pending, false)?;
-                    Ok((result >> 1, result & 1 != 0))
-                })
+                count_mapped(
+                    file,
+                    length,
+                    self.needle.len(),
+                    self.mapped_block,
+                    |bytes, starts, pending| {
+                        let result =
+                            guest.scan_borrowed(self.needle, bytes, starts, pending, false)?;
+                        Ok((result >> 1, result & 1 != 0))
+                    },
+                )
             });
         }
         if matches!(self.mode, Mode::RustWindow) {
             if length < MAPPED_BLOCK {
                 return self.rust_direct(file);
             }
-            return count_mapped(file, length, self.needle.len(), |bytes, starts, pending| {
-                Ok(count_rust_window(bytes, starts, &self.finder, pending))
-            });
+            return count_mapped(
+                file,
+                length,
+                self.needle.len(),
+                self.mapped_block,
+                |bytes, starts, pending| {
+                    Ok(count_rust_window(bytes, starts, &self.finder, pending))
+                },
+            );
         }
         // The benchmark inputs are immutable for the duration of a search.
         let bytes = unsafe { MmapOptions::new().len(length).map(file)? };
@@ -941,6 +1019,28 @@ fn run() -> io::Result<bool> {
     if needle.is_empty() || needle.len() > 255 || needle.contains(&b'\n') || threads == 0 {
         return Err(usage());
     }
+    #[cfg(target_os = "linux")]
+    let mapped_block = if let Some(window) = std::env::var_os("SQUID_MAPPED_WINDOW_KIB") {
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        let page_size = usize::try_from(page_size)
+            .ok()
+            .filter(|&value| value != 0)
+            .ok_or_else(io::Error::last_os_error)?;
+        window
+            .to_str()
+            .and_then(|value| value.parse::<usize>().ok())
+            .and_then(|value| value.checked_mul(1024))
+            .filter(|value| *value != 0 && value.is_multiple_of(page_size))
+            .ok_or_else(|| {
+                io::Error::other(
+                    "SQUID_MAPPED_WINDOW_KIB must specify a positive whole number of pages",
+                )
+            })?
+    } else {
+        MAPPED_BLOCK
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mapped_block = MAPPED_BLOCK;
     // Keep small, short-lived guest stacks on base pages. Apply the same
     // process-local policy before starting workers in either engine.
     #[cfg(target_os = "linux")]
@@ -963,6 +1063,7 @@ fn run() -> io::Result<bool> {
         finder: Finder::new(needle),
         needle,
         first_only,
+        mapped_block,
         buffer: Vec::new(),
     };
     let found = AtomicBool::new(false);
