@@ -2352,6 +2352,42 @@ the current CPU gap. [Range replays](pack-plan-reserve-results.json) ·
 [Phase profile](pack-operand-packet-results.json) ·
 [Result-span prototype](pack-checked-destination-results.json)
 
+### Shortening checks in the single-pass decoder
+
+The Wtime C prototype checks each 32-bit copy span by adding its
+offset and count in 64 bits and comparing the sum with the bound.
+A 64-bit offset keeps the overflow-safe subtractive check. The
+same native decoder used **1.7–5.3% less CPU** when replaying the
+5,628 deltas in isolation. Across both packs and cores, whole-pack
+CPU changed by **0.53% lower to 0.21% higher**. The two builds
+passed **41,720** memory-copy checks across 32-bit and 64-bit
+layouts, including empty copies, short leases, address overflow,
+overlap within one memory, and recovery after a trap.
+[Wtime patch, boundary cases, and paired samples](pack-copy-spans-results.json)
+
+Decoding the common two-byte offset and one-byte length directly in
+Squid saved **1.8–6.5%** in the portable plan replay. The full portable
+indexer used up to **0.39% less CPU**, with wall time ranging from
+**0.35% lower to 0.35% higher**. In the single-pass prototype the
+same source change increased whole-pack CPU by **0.11–0.58%**.
+The portable indexer keeps the general operand loop. The probes
+checked every operand mask, including truncated operands, and
+reproduced all **1,468** timed indexes, 18 delta pack fixtures,
+three compiler-history pack indexes, and 20 suite boundary cases.
+[Source patches, output witnesses, and artifact identities](pack-copy-spans-results.json)
+
+The single-pass prototype with widened checks saved **0.15–0.98%**
+CPU against the maintained portable runner in the first series.
+Across both series it used **0.77–1.36% more CPU** than the
+strongest matched Rust control. The CLI validates the portable
+module as ABI 8 and rejects the prototype's undeclared
+`squid:host_rw` export. A supported native result buffer needs a
+declared capability and checked lease cleanup. Carrying the bounds
+proof for that lease into native code could also remove checks from
+the copy loop. The measured replay and whole-pack results put the
+benefit of shortening those checks alone below one percentage
+point. [CLI reproducer and process samples](pack-copy-spans-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
