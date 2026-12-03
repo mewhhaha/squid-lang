@@ -1834,6 +1834,19 @@ and the guard retry produce identical native code for that fixture and
 both lose the write. Wtime x64 and Node's Wasm runtime preserve it. This
 failure is independent of the range proof. [Cross-backend state witness](host-span-c-followup-results.json)
 
+### Preserving global writes when a memory access traps
+
+The Wtime patch emits pending global stores inside the failing memory-check
+arm. The native regression writes a global, traps on an
+unbound borrowed SIMD load, and reads the global from the same instance.
+The fix matched x64 across **12,240** borrowed-range cases and **52**
+ordinary-memory cases. The strict Wtime gate passed **226** tests, with
+two ignored. [Wtime checkpoint](https://github.com/mewhhaha/wtime/commit/c2723ffc51439dd93450cc7c8458fee5253280c2)
+
+All **2,546** timed search outputs matched. The fixed-window C arm used
+about **0.2% more CPU** on the scored filename plan and **1.1–2.0% more**
+on the sparse filename holdout. [Trap witnesses and paired timings](c-memory-trap-results.json)
+
 ### Keeping the SIMD mask together through inlining
 
 Removing the offset predictor made copied source counts use **40–56% more
