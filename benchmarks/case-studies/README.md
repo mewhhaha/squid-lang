@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU and wall time. Thumbnail peak RSS leads the full-frame and 256-row Rust controls and stays within 0.21% of 32-row Rust in the current paired runs. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#encoding-resized-bands-as-they-arrive) · [Pack follow-up](#single-pass-delta-decoding-with-host-backed-destination-storage)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Matched Rust still leads Squid on pack indexing. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#inflating-delta-commands-into-guest-transport)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -1913,6 +1913,54 @@ and host support for checking the output extent and releasing the binding
 on traps. The single-pass gate measures its CPU benefit. The layout and
 backing changes still need to close the RSS gap.
 [Packed record reproducer](pack-header-transport-results.json) · [Single-pass gate](pack-host-rw-results.json)
+
+### Inflating delta commands into guest transport
+
+The host prototype inflates commands straight into the input packet of
+the single-pass decoder. It restores the base first, then gives the
+inflater the checked packet range. Squid's guest bytes are identical to
+the single-pass gate. The packs contain **1.32 MB** and **2.06 MB** of
+decoded commands across 1,380 and 4,248 deltas. The largest command
+packet is 32,830 bytes on both packs.
+
+| Pack | Paired CPU change vs copied commands | Paired peak RSS change vs copied commands | Extra CPU vs matched Rust | Extra peak RSS vs matched Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Recorded, 2,547 objects | −0.20% to −0.08% | +0.16% to +0.62% | +0.38% to +0.92% | +2.47% to +3.22% |
+| Larger, 6,413 objects | −0.70% to −0.51% | −3.24% to −2.89% | +0.69% to +1.14% | +0.30% to +0.74% |
+
+These are paired medians from 19 rounds per pack on each of two physical
+cores. A second 19-round comparison reproduced **1.98–2.69%** lower peak
+RSS on the larger pack, with CPU within **0.16%** of copied commands.
+It still used **0.34–1.06%** more CPU and **0.44–0.52%** more peak RSS than
+matched Rust on that pack. The smaller pack still used **2.80–3.53%**
+more peak RSS than Rust. At scan completion, separate process snapshots
+placed about **100 KiB** more resident memory in Squid's combined guest,
+cache, and other private mappings on each pack. Linux can merge these
+mappings, so the snapshots cannot assign the extra bytes to one mapping.
+
+The runnable Squid entry could borrow the base and return an owned array.
+Copying that result into the host cache cost **2.75–6.03%** more CPU and
+**11.58–25.05%** more peak RSS than the matched Rust arm. Reusing the
+header and command packets changed CPU by **−0.39% to +0.78%** across the
+two packs and cores. A separate handwritten Wasm module isolated a second
+read-only loan for commands. With both variants using the same second
+guest, that loan saved **0.08–0.37%** CPU and changed peak RSS by
+**−0.16% to +0.72%** versus copying. It left both packs behind matched
+Rust. Every timed index matched Git byte for byte. Six prototype modes
+passed all 20 suite boundary witnesses and 18 delta packs. The transport
+and standalone loan also handled forced packet growth and rejected an
+invalid zlib checksum with a valid outer pack checksum.
+
+Direct inflation is a local host change once a guest can receive an
+owned destination in host storage. Its measured upside is up to about
+**3%** peak RSS on the larger pack. The language-level option is to lower
+an ordinary owned array return into an exclusive host destination when
+capacity and lifetime are known. That requires checked extent, ownership,
+and trap cleanup across the compiler and host. The runnable borrowed-base
+entry and prior ABI reproducers show the copy this would remove. A second
+read-only command loan has a smaller measured benefit. The maintained
+indexer continues to use checked copy plans.
+[Paired samples, sources, and witnesses](pack-direct-command-results.json) · [ABI reproducers](pack-command-view-results.json)
 
 ## Reproduce
 
