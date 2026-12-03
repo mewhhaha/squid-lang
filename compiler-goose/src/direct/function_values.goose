@@ -1905,7 +1905,7 @@ fn matchUnsignedConstCmp(
     return 0, 0, 0, 0, 0, false;
 }
 
-recursive fn logical(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn logical(g: Generator&, f: Fn&, id: u32, stack_result: bool = false) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
     // Fold unsigned range tests `(x < lo or x > hi)` -> `(x - lo) >_u (hi - lo)`
     // and `(x >= lo and x <= hi)` -> `(x - lo) <=_u (hi - lo)` for pure U8/U32 locals.
@@ -1921,8 +1921,6 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if lo <= hi {
                     squid_direct_relocations::unpatchableOperand(m.unit, ca);
                     squid_direct_relocations::unpatchableOperand(m.unit, cb);
-                    let result, error = fresh(g, f, squid_direct_types::boolean, id);
-                    if error != squid_direct_types::Error.none { return result, error; }
                     lget(g, la);
                     if lo != 0 {
                         i32Const(g, lo);
@@ -1930,8 +1928,8 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     }
                     i32Const(g, hi - lo);
                     if is_or { op(g, OP_i32_gt_u); } else { op(g, OP_i32_le_u); }
-                    lset(g, w(g, result, 0));
-                    return result, squid_direct_types::Error.none;
+                    if stack_result { return Val { ty: squid_direct_types::boolean }, squid_direct_types::Error.none; }
+                    return pop(g, f, squid_direct_types::boolean, id);
                 }
             }
         }
@@ -1942,55 +1940,38 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         branchless = isPureBranchlessLogicalRhs(g, f, m, n.b);
     }
     if branchless {
-        let result, error = fresh(g, f, squid_direct_types::boolean, id);
-        if error != squid_direct_types::Error.none { return result, error; }
-        let left, lerr = expr(g, f, n.a);
+        let left, lerr = pushCondition(g, f, n.a);
         if lerr != squid_direct_types::Error.none { return left, lerr; }
         if left.ty == squid_direct_types::never { return left, squid_direct_types::Error.none; }
-        let right, rerr = expr(g, f, n.b);
+        let right, rerr = pushCondition(g, f, n.b);
         if rerr != squid_direct_types::Error.none { return right, rerr; }
         if right.ty == squid_direct_types::never { return right, squid_direct_types::Error.none; }
-        push(g, left);
-        push(g, right);
         if n.op == squid_check_core::Op.and_ { op(g, OP_i32_and); }
         else { op(g, OP_i32_or); }
-        lset(g, w(g, result, 0));
-        return result, squid_direct_types::Error.none;
+        if stack_result { return Val { ty: squid_direct_types::boolean }, squid_direct_types::Error.none; }
+        return pop(g, f, squid_direct_types::boolean, id);
     }
-    let result, error = fresh(g, f, squid_direct_types::boolean, id);
-    if error != squid_direct_types::Error.none { return result, error; }
-    let left, error = expr(g, f, n.a);
+    let left, error = pushCondition(g, f, n.a);
     if error != squid_direct_types::Error.none { return left, error; }
-    push(g, left);
-    // The right operand runs only on one branch, so it may diverge there
-    // without making the whole expression diverge.
+    // Both arms produce one Bool directly on the stack. The right operand
+    // may diverge on its own arm without making the expression diverge.
+    let opened = open(g, f, OP_if_, VT_i32);
     if n.op == squid_check_core::Op.and_ {
-        let opened = open(g, f, OP_if_);
         recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
-        let right, error = stmt(g, f, n.b);
+        let right, error = pushCondition(g, f, n.b, true);
         if error != squid_direct_types::Error.none { return right, error; }
-        if right.ty != squid_direct_types::never {
-            let copied = copy(g, f, right, result, id);
-            if copied != squid_direct_types::Error.none { return neverVal(), copied; }
-        }
         popCheckedArraysAt(f, opened);
         op(g, OP_else_);
         i32Const(g, 0);
-        lset(g, w(g, result, 0));
     } else {
-        let opened = open(g, f, OP_if_);
         i32Const(g, 1);
-        lset(g, w(g, result, 0));
         popCheckedArraysAt(f, opened);
         op(g, OP_else_);
         recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
-        let right, error = stmt(g, f, n.b);
+        let right, error = pushCondition(g, f, n.b, true);
         if error != squid_direct_types::Error.none { return right, error; }
-        if right.ty != squid_direct_types::never {
-            let copied = copy(g, f, right, result, id);
-            if copied != squid_direct_types::Error.none { return neverVal(), copied; }
-        }
     }
     close(g, f);
-    return result, squid_direct_types::Error.none;
+    if stack_result { return Val { ty: squid_direct_types::boolean }, squid_direct_types::Error.none; }
+    return pop(g, f, squid_direct_types::boolean, id);
 }

@@ -856,14 +856,17 @@ fn tryIfBranchlessStore(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     return unitVal(), true, squid_direct_types::Error.none;
 }
 
-recursive fn pushCondition(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn pushCondition(g: Generator&, f: Fn&, id: u32, may_diverge: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    if n.tag == squid_check_core::Tag.logical {
+        return logical(g, f, id, true);
+    }
     if n.tag == squid_check_core::Tag.scalar && isComparisonOp(n.op) &&
         isCoreScalar(m, n.a) && isCoreScalar(m, n.b) {
         return scalar(g, f, id, false, true);
     }
-    let value, error = expr(g, f, id);
+    let value, error = if may_diverge { stmt(g, f, id) } else { expr(g, f, id) };
     if error == squid_direct_types::Error.none { push(g, value); }
     return value, error;
 }

@@ -287,6 +287,94 @@ struct Custom { name: Range, payload: Range }
 // A function's name for the standard `name` section.
 struct FunctionName { present: bool = false, text: Range }
 
+// These readers scan instructions the direct emitter has just written.
+fn codeU32(code: const u8[:], at: i64&) -> u32, bool {
+    var value: u32 = 0;
+    for i in 0..5 {
+        if at >= code.len { return 0, false; }
+        let b = code[at];
+        at += 1;
+        if i == 4 && b > 15 { return 0, false; }
+        value |= ((b & 127) as u32) << ((i * 7) as u32);
+        if b < 128 { return value, true; }
+    }
+    return 0, false;
+}
+
+fn skipCodeLeb(code: const u8[:], at: i64&) -> bool {
+    for _ in 0..10 {
+        if at >= code.len { return false; }
+        let b = code[at];
+        at += 1;
+        if b < 128 { return true; }
+    }
+    return false;
+}
+
+fn skipCodeMemarg(code: const u8[:], at: i64&) -> bool {
+    let align, valid = codeU32(code, at);
+    if !valid { return false; }
+    if (align & 64) != 0 && !skipCodeLeb(code, at) { return false; }
+    return skipCodeLeb(code, at);
+}
+
+// Returns false for instructions outside the emitted subset. The optimizer
+// must leave the entire body untouched if it cannot identify every local use.
+fn skipCodeOperand(code: const u8[:], at: i64&, opcode: u8) -> bool {
+    if opcode >= 0x45 && opcode <= 0xc4 { return true; }
+    if opcode >= 0x28 && opcode <= 0x3e { return skipCodeMemarg(code, at); }
+    if opcode == 0x00 || opcode == 0x01 || opcode == 0x05 || opcode == 0x0b ||
+        opcode == 0x0f || opcode == 0x1a || opcode == 0x1b || opcode == 0xd1 {
+        return true;
+    }
+    if (opcode >= 0x02 && opcode <= 0x04) || opcode == 0x0c || opcode == 0x0d ||
+        opcode == 0x10 || opcode == 0x12 || (opcode >= 0x20 && opcode <= 0x26) ||
+        (opcode >= 0x3f && opcode <= 0x42) || opcode == 0xd0 || opcode == 0xd2 {
+        return skipCodeLeb(code, at);
+    }
+    if opcode == 0x11 || opcode == 0x13 {
+        return skipCodeLeb(code, at) && skipCodeLeb(code, at);
+    }
+    if opcode == 0x0e {
+        let count, valid = codeU32(code, at);
+        if !valid { return false; }
+        for _ in 0..((count as i64) + 1) {
+            if !skipCodeLeb(code, at) { return false; }
+        }
+        return true;
+    }
+    if opcode == 0x43 || opcode == 0x44 {
+        at += if opcode == 0x43 { 4 } else { 8 };
+        return at <= code.len;
+    }
+    if opcode == 0xfc || opcode == 0xfd {
+        let sub, valid = codeU32(code, at);
+        if !valid { return false; }
+        if opcode == 0xfc {
+            if sub <= 7 { return true; }
+            if sub == 8 || sub == 10 || sub == 12 || sub == 14 {
+                return skipCodeLeb(code, at) && skipCodeLeb(code, at);
+            }
+            if sub == 9 || sub == 11 || sub == 13 || (sub >= 15 && sub <= 17) {
+                return skipCodeLeb(code, at);
+            }
+            return false;
+        }
+        if sub <= 11 || (sub >= 0x54 && sub <= 0x5d) {
+            if !skipCodeMemarg(code, at) { return false; }
+            if sub >= 0x54 && sub <= 0x5b { at += 1; }
+        } else if sub == 12 || sub == 13 {
+            at += 16;
+        } else if sub >= 0x15 && sub <= 0x22 {
+            at += 1;
+        } else if sub > 0x113 {
+            return false;
+        }
+        return at <= code.len;
+    }
+    return false;
+}
+
 let signature_buckets = 1024;
 
 root struct Module {

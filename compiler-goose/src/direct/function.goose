@@ -892,10 +892,10 @@ fn pushZero(g: Generator&, kind: ValType) {
         _ => { i32Const(g, 0); },
     }
 }
-// Opens a void structured block (block, loop or if) and returns its depth.
-fn open(g: Generator&, f: Fn&, kind: u8) -> u32 {
+// Opens a structured block (void by default) and returns its depth.
+fn open(g: Generator&, f: Fn&, kind: u8, result: u8 = 0x40) -> u32 {
     op(g, kind);
-    g.s.code.push(0x40);
+    g.s.code.push(result);
     f.depth += 1;
     return f.depth;
 }

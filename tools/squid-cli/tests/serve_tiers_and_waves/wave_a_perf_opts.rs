@@ -78,6 +78,66 @@ io read_escaped_const (i: U32): U32 =>
 }
 
 #[test]
+fn forwards_single_use_locals_and_keeps_multiple_reads() {
+    use super::helpers::{build, call, disassemble, guest, open};
+    use squid_cli::project_client::BuildOptions;
+    use squid_cli::test_harness::TempProject;
+
+    let source = r#"
+io use_once (input: U32): U32 =>
+  let widened = input.to_u64
+  return (widened + 10u64).to_u32 + 13u32
+
+io use_twice (input: U32): U32 =>
+  let widened = input.to_u64
+  let sum = widened + 10u64
+  return (sum * widened).to_u32
+
+io guarded (input: U32): Bool =>
+  return input != 0 and 100 / input > 4
+"#;
+    let project = TempProject::new().unwrap();
+    project.write("main.sq", source).unwrap();
+    let mut client = open(&project, BuildOptions::default());
+    let built = build(&mut client);
+    let wat = disassemble(built.wasm());
+    let once = wat
+        .split_once("(func $named.use_once#")
+        .expect("disassembly should contain use_once")
+        .1
+        .split("\n  (func ")
+        .next()
+        .unwrap();
+    assert!(!once.contains("local.set"), "{once}");
+
+    let mut guest = guest(&built);
+    assert_eq!(scalar(&mut guest, "use_once", u32::MAX), 22);
+    assert_eq!(scalar(&mut guest, "use_twice", 8), 144);
+    assert_eq!(call(&mut guest, "guarded", 0), AbiValue::Bool(false));
+    assert_eq!(call(&mut guest, "guarded", 8), AbiValue::Bool(true));
+
+    client.set_files(
+        [("main.sq".into(), Some(source.replace("13u32", "14u32")))]
+            .into_iter()
+            .collect(),
+    );
+    let edited = build(&mut client);
+    assert_eq!(
+        edited
+            .metrics
+            .raw_stats
+            .as_ref()
+            .and_then(|stats| stats.get("relocatedOperands"))
+            .and_then(|count| count.as_u64()),
+        Some(1)
+    );
+    assert_eq!(
+        scalar(&mut super::helpers::guest(&edited), "use_once", u32::MAX),
+        23
+    );
+}
+
+#[test]
 fn static_simd_reads_check_the_full_literal_span() {
     use super::helpers::{disassemble, guest, session};
     use squid_cli::project_client::BuildOptions;

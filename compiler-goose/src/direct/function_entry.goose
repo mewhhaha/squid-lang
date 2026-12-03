@@ -4041,9 +4041,78 @@ fn finish(g: Generator&, function: u32, f: const Fn&) {
 
 var finish_body_scratch: u8[>..<] = [];
 
+// A set immediately followed by the only read of that local can leave the
+// value on the operand stack. Count reads across the whole function, including
+// unreachable blocks and loop backedges, before deleting either instruction.
+fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
+    let local_count = localCount(g, f) as i64;
+    var reads: u8[>..<] = [];
+    for _ in 0..local_count { reads.push(0); }
+    var candidates: squid_direct_writer::Range[>..<] = [];
+    var at = f.code_base;
+    var prev_set: i64 = -1;
+    var prev_local: u32 = 0;
+    let end = g.s.code.len;
+    while at < end {
+        let start = at;
+        let opcode = g.s.code[at];
+        at += 1;
+        if opcode == OP_local_get || opcode == OP_local_set {
+            let index, valid = squid_direct_writer::codeU32(g.s.code[..], at);
+            if !valid || (index as i64) >= local_count { return; }
+            if opcode == OP_local_set {
+                prev_set = start;
+                prev_local = index;
+                continue;
+            }
+            if reads[index] < 2 { reads[index] += 1; }
+            if prev_set >= 0 && prev_local == index {
+                candidates.push(squid_direct_writer::Range { start: prev_set, len: at - prev_set });
+            }
+        } else if !squid_direct_writer::skipCodeOperand(g.s.code[..], at, opcode) {
+            return;
+        }
+        prev_set = -1;
+    }
+
+    var ends: i64[>..<] = [];
+    var removed: i64[>..<] = [];
+    var read = f.code_base;
+    var write = read;
+    for candidate in candidates {
+        var index_at = candidate.start + 1;
+        let index, _ = squid_direct_writer::codeU32(g.s.code[..], index_at);
+        if reads[index] != 1 { continue; }
+        if read != write {
+            while read < candidate.start {
+                g.s.code[write] = g.s.code[read];
+                write += 1;
+                read += 1;
+            }
+        } else {
+            write = candidate.start;
+        }
+        read = candidate.start + candidate.len;
+        ends.push(read);
+        removed.push(read - write);
+    }
+    if ends.len == 0 { return; }
+    while read < end {
+        g.s.code[write] = g.s.code[read];
+        write += 1;
+        read += 1;
+    }
+    g.s.code.resize(write);
+    squid_direct_relocations::compactPending(f.sites_base, ends[..], removed[..]);
+    if g.s.parallel_readonly {
+        squid_direct_emit::compactParallelPatches(ends[..], removed[..]);
+    }
+}
+
 // Encodes the body: local declarations (in runs of one type), the marks a
 // releasing body records on entry, then code.
 fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
+    forwardSingleUseLocals(g, f);
     let mark = finish_body_scratch.len;
     let first = f.locals_base + f.parameter_words;
     let count = g.s.locals.len - first;

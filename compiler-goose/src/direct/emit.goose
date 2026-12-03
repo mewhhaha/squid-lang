@@ -1848,6 +1848,13 @@ fn shiftParallelPatches(mark_at: i64, delta: i64) {
     }
 }
 
+fn compactParallelPatches(ends: const i64[:], removed: const i64[:]) {
+    for i in par_job_patch_base..par_patches.len {
+        let offset = par_patches[i].code_off as i64;
+        par_patches[i].code_off = squid_direct_relocations::compactedOffset(offset, ends, removed) as! u32;
+    }
+}
+
 fn packU32(out: u8[>..<]&, v: u32) {
     out.push(v as! u8);
     out.push((v >> 8) as! u8);

@@ -86,6 +86,23 @@ fn insert(first:i64,at:i64,length:i64) {
         if pending[i].offset>=at { pending[i].offset+=length; }
     }
 }
+fn compactedOffset(offset: i64, ends: const i64[:], removed: const i64[:]) -> i64 {
+    var low: i64 = 0;
+    var high = ends.len;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if ends[mid] <= offset { low = mid + 1; }
+        else { high = mid; }
+    }
+    if low == 0 { return offset; }
+    return offset - removed[low - 1];
+}
+fn compactPending(first: i64, ends: const i64[:], removed: const i64[:]) {
+    if !recording { return; }
+    for i in first..used {
+        pending[i].offset = compactedOffset(pending[i].offset, ends, removed);
+    }
+}
 fn finishBody(first:i64,adjust:i64,index:u32,generation:i64) {
     if !recording { return; }
     for site in pending[first..used] {
