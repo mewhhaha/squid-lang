@@ -1876,6 +1876,57 @@ growth in loops. The restored loop measures the cost of losing fusion in the
 probe, and the maintained scanner already captures that gain.
 [Paired timings, hot instructions, and source patches](count-predictor-results.json)
 
+### Retiring file pages during one guest call
+
+Reading into a reusable 96 KiB buffer reduced peak RSS by **28–29%**
+on the two log workloads. CPU rose **28–33%** against the 512 KiB
+mapped scanner. A separate 192 KiB buffered run profile recorded
+roughly **350 minor faults** versus **1,770** for mapped input. The
+buffer reuses resident pages and copies file contents into them.
+[Buffer sweep and resource samples](callback-window-results.json)
+
+A native prototype binds a file mapping once. The Squid scanner calls
+an ordinary `Foreign` function for the next chunk. The host checks
+the requested cursor, retires previously consumed pages, and returns
+a view over the available prefix of the same mapping. The scanner
+keeps the pending line and search strategy in local state. The host
+releases the binding on success or trap.
+[Prototype and seam checks](callback-window-results.json)
+
+The callback originally lost the returned view's host-memory origin
+at the indirect call. The sparse loop then emitted byte-by-byte
+loads and an owner lookup for the possible guest-memory case.
+Preserving the backing of a view returned by a known host callback
+restores the compiler's SIMD loop. With the same scanner source and
+192 KiB windows, this cut paired CPU by **67% on sparse logs** and
+**11–14% on dense logs** across two placements. It also used
+**14–18% less CPU** than the explicit SIMD source workaround.
+C and x64 matched the reference on **260 short-binding traps** and
+**260 successful calls after traps** across the original and revised
+builds. [Compiler reproducer and process samples](callback-window-results.json)
+
+The resulting 192 KiB prototype used **19–22% less peak RSS** and
+**7–11% more CPU** than the 512 KiB mapped scanner. It used
+**22–24% less CPU** on sparse logs, **39–41% less CPU** on dense
+logs, and **3–5% less peak RSS** than matched direct-read Rust.
+Prefaulted and windowed Rust still beat the prototype on sparse CPU.
+All six scored outputs matched, including the original Linux source
+tree. The prototype passed checks at seven window widths with
+42 additional files covering split literals, pending lines, and
+density changes.
+[Paired controls, inputs, and output witnesses](callback-window-results.json)
+
+The compiler change preserves the origin of a view across a known
+callback. Further gains at small window sizes depend on page retirement.
+The same logs require **528 retirements** at 192 KiB and **192** at
+512 KiB, while both widths incurred roughly **1,770 minor faults**.
+The existing callback makes page retirement possible within one guest
+invocation. Aligning the file mapping to 64 KiB or 2 MiB gave mixed
+CPU and peak RSS results. A lower-overhead retirement policy would
+need to retain the measured RSS benefit while continuing to cover
+unread lookahead.
+[Retirement counts and resource samples](callback-window-results.json)
+
 ## The scanner
 
 `io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
