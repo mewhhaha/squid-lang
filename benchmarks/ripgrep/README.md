@@ -1771,11 +1771,18 @@ host policy change captures most of the measured dense benefit. Closing
 the remaining gap on sparse files calls for less guest work per scanned
 byte, including a fast path for loops over a checked borrowed span.
 
-All **4,524** timed outputs matched, including both holdouts against
-stock ripgrep. Each of the three guest prototypes passed **4,842** batch
-checks, **1,728** continuation checks, and ten trap-recovery checks.
-The host passed 63 filesystem checks, including short reads, interrupted
-reads, split literals, and output errors.
+The same Wasm and fixed-window host used **1.1–3.9% more CPU** through the
+x64 backend on the scored filename search than through C. Its AVX2 loop
+still checks the actual host mapping twice for each 32-start group, once
+for each anchor stream. Wtime's C backend can check an affine range once
+on entry and keeps a checked fallback. The x64 listing identifies the
+repeated work. The paired backend scores measure the whole code generator.
+
+All **5,550** timed outputs matched, including both holdouts against stock
+ripgrep. The five native builds each passed **4,842** batch checks,
+**1,728** continuation checks, and ten trap-recovery checks. The C builds
+passed 63 filesystem checks, including short reads, interrupted reads,
+split literals, and output errors.
 [Read model, paired measurements, and reproducers](filename-continuation-results.json)
 
 ### Keeping the SIMD mask together through inlining
