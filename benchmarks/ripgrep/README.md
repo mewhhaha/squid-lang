@@ -4,11 +4,12 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
-The borrowed scanner now leads the fastest matched Rust CPU reference
-on both log inputs. It uses **5.3–6.0% less CPU** on dense logs and
-**1.4–2.0% less CPU** on sparse logs in the two paired runs. Direct-read
-Rust still uses less peak memory than the borrowed scanner. On the
-source tree, frequency-ranked anchor pairs, top-level short-needle
+The updated borrowed scanner uses **19.0–19.3% less CPU** than matched
+windowed Rust on dense logs and **0.7–1.5% more** on sparse logs in the
+latest paired runs. Direct-read Rust uses less peak memory on both logs.
+[Current log and source results](#reusing-predicted-matches-and-vectorizing-the-byte-loop)
+
+On the source tree, frequency-ranked anchor pairs, top-level short-needle
 dispatch, miss-gated offset prediction, and confirmation-vector newline
 reuse cut dense-source copied CPU by **3.4–3.5%** versus the previous
 copied scanner across two 15-round warm-tmpfs placements (**−0.9% to
@@ -1593,6 +1594,56 @@ It would need a scoped result contract and checked trap recovery. It can
 remove another trip through the host boundary, while the dense-source
 profile puts more of the remaining CPU cost in scanning the file bytes.
 [Linking, typed-call samples, and recovery witness](filename-refill-results.json) · [Dense-source profile](source-backend-recheck.json)
+
+### Reusing predicted matches and vectorizing the byte loop
+
+The copied scanner already loads 16 bytes to confirm a predicted match.
+It now checks that vector for the newline, using the same owned-window
+bounds as its regular confirmation path. A replay found **747,565**
+successful predictions on dense logs and **717** on the dense source
+search. It found an eligible newline or could advance past part of the
+next scan in all but 28 of the successful dense-log predictions.
+
+The borrowed scanner now expresses its rare-byte search as a guarded
+byte loop over the read-only view. The compiler lowers it into a
+32-byte search made from two 16-byte loads and leaves a scalar tail.
+Each candidate still gets a full literal check. The borrowed guest
+shrank from **21,439 to 16,257 bytes** of Wasm. The standard library's
+16-byte helper increased sparse-log CPU in the focused comparison.
+
+| Workload and runner | Paired CPU change vs previous Squid | Paired wall change | Paired peak RSS change |
+| --- | ---: | ---: | ---: |
+| Dense logs, copied | −4.95% to −4.20% | −3.56% to +0.56% | −0.48% to +1.29% |
+| Sparse logs, borrowed | −5.81% to −4.76% | −2.53% to −0.58% | +2.64% to +5.34% |
+
+These are paired medians from 29 timed rounds at each of two placements.
+Borrowed sparse search used **0.74–1.45% more CPU** and **0.54–0.82%
+more peak RSS** than matched windowed Rust. Borrowed dense search used
+**19.02–19.34% less CPU** and **2.42–2.50% more peak RSS** than the same
+control. Both borrowed log runs led both stock ripgrep modes on all
+three metrics. Copied dense source counts used **3.56–3.74% more CPU**
+than matched direct-read Rust. Copied filename search used **2.07–2.40%
+more CPU** than direct-read Rust.
+
+Shrinking the borrowed window from 512 KiB to 384 KiB reduced sparse-log
+peak RSS by **8.17–9.72%** and added **1.04–1.78% CPU** against the same
+scanner at 512 KiB. Smaller windows cost more CPU. Linux mapping advice
+gave mixed results at 512 KiB. The runner keeps its 512 KiB window.
+
+All **2,784** timed outputs matched the recorded witnesses and all
+**9,774** input hashes matched. The copied C and x64 builds and the
+borrowed C build passed 14 edge cases each. The independent oracles
+checked learned offsets, lookahead and newline boundaries, binary
+bytes, malformed or unbound packets, and recovery on the same guest.
+
+The borrowed loop is a source change using existing array-view bounds
+proofs. A broader AOT change could keep a checked read-only span in
+registers across more vector loads. That needs verification of memory
+identity, range limits and trap cleanup for host-backed and ordinary
+Wasm views. The vector-test experiment removed nine mask operations and
+nine scalar flag materializations from the x64 module, with mixed
+source-count gains and higher dense-log CPU.
+[Paired samples, source patches, and witnesses](confirm-and-sparse-byte-results.json)
 
 ## The scanner
 

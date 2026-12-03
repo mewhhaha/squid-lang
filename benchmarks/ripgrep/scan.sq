@@ -300,6 +300,7 @@ func scan_short_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> 
         let actual = simd.load_u8x16 pos input
         if (simd.u8_bitmask (simd.u8_eq actual expected) & valid) == valid:
           hit := pos
+          line_code := line_tail actual newline valid pos limit
       if hit != 0:
         misses := 0
       else:

@@ -180,73 +180,23 @@ func confirm_rare_candidate input -> needle -> length -> expected -> valid -> at
     return (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid
   return literal_at input needle length at
 
-func first_rare_candidate input -> needle -> length -> expected -> valid -> start -> initial_mask: U32 =>
-  let mask = initial_mask
-  for ever:
-    if mask == 0:
-      break
-    let at = start + bytes.first_mask_bit mask
-    if confirm_rare_candidate input needle length expected valid at:
-      return at
-    mask := self & (self - 1)
-  return 4294967295
-
 func next_rare_literal (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (vector_end: U32) -> (anchor: U32) -> (target_byte: U8) -> expected -> (valid: U32) -> (from: U32): U32 =>
-  let at = from
-  let target = simd.u8_splat target_byte
+  let at = from + anchor
+  let end = vector_end + anchor
   for ever:
-    if at + 128 > vector_end:
+    // The compiler vectorizes this bounded byte search.
+    for ever:
+      if at >= end or at >= input.length:
+        break
+      if input[at] == target_byte:
+        break
+      at := self + 1
+    if at >= end or at >= input.length:
       break
-    let matches_0 = simd.u8_eq (simd.load_u8x16 (at + anchor) input) target
-    let matches_1 = simd.u8_eq (simd.load_u8x16 (at + anchor + 16) input) target
-    let matches_2 = simd.u8_eq (simd.load_u8x16 (at + anchor + 32) input) target
-    let matches_3 = simd.u8_eq (simd.load_u8x16 (at + anchor + 48) input) target
-    let matches_4 = simd.u8_eq (simd.load_u8x16 (at + anchor + 64) input) target
-    let matches_5 = simd.u8_eq (simd.load_u8x16 (at + anchor + 80) input) target
-    let matches_6 = simd.u8_eq (simd.load_u8x16 (at + anchor + 96) input) target
-    let matches_7 = simd.u8_eq (simd.load_u8x16 (at + anchor + 112) input) target
-    let combined_0_0 = simd.u64_or matches_0 matches_1
-    let combined_0_1 = simd.u64_or matches_2 matches_3
-    let combined_0_2 = simd.u64_or matches_4 matches_5
-    let combined_0_3 = simd.u64_or matches_6 matches_7
-    let combined_1_0 = simd.u64_or combined_0_0 combined_0_1
-    let combined_1_1 = simd.u64_or combined_0_2 combined_0_3
-    let combined_2_0 = simd.u64_or combined_1_0 combined_1_1
-    if simd.u64_any_true combined_2_0:
-      let mask_0 = (simd.u8_bitmask matches_0) | ((simd.u8_bitmask matches_1) << 16)
-      if mask_0 != 0:
-        let hit = first_rare_candidate input needle length expected valid at mask_0
-        if hit != 4294967295:
-          return hit
-      let mask_2 = (simd.u8_bitmask matches_2) | ((simd.u8_bitmask matches_3) << 16)
-      if mask_2 != 0:
-        let hit = first_rare_candidate input needle length expected valid (at + 32) mask_2
-        if hit != 4294967295:
-          return hit
-      let mask_4 = (simd.u8_bitmask matches_4) | ((simd.u8_bitmask matches_5) << 16)
-      if mask_4 != 0:
-        let hit = first_rare_candidate input needle length expected valid (at + 64) mask_4
-        if hit != 4294967295:
-          return hit
-      let mask_6 = (simd.u8_bitmask matches_6) | ((simd.u8_bitmask matches_7) << 16)
-      if mask_6 != 0:
-        let hit = first_rare_candidate input needle length expected valid (at + 96) mask_6
-        if hit != 4294967295:
-          return hit
-    at := self + 128
-  for ever:
-    if at + 16 > vector_end:
-      break
-    let matches = simd.u8_eq (simd.load_u8x16 (at + anchor) input) target
-    let mask = simd.u8_bitmask matches
-    if mask != 0:
-      let hit = first_rare_candidate input needle length expected valid at mask
-      if hit != 4294967295:
-        return hit
-    at := self + 16
-  for pos in at .. vector_end:
-    if literal_at input needle length pos:
+    let pos = at - anchor
+    if confirm_rare_candidate input needle length expected valid pos:
       return pos
+    at := self + 1
   return 4294967295
 
 func scan_sparse_region (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (limit: U32) -> (open_line_matched: Bool) -> (from: U32): ScanResult =>
