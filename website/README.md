@@ -3,20 +3,48 @@
 The product page for Squid, published at <https://mewhhaha.github.io/squid-lang/>.
 
 It is a small React app: TanStack Router for the two pages (`src/routes`),
-TanStack Highlight with a Squid grammar (`src/highlight/squid.ts`), three.js
-for the mascot (`src/squid`), and a Squid program for the planets
-(`src/planets`). Vite builds it, oxlint and oxfmt keep it tidy.
+TanStack Highlight for the code (`src/highlight`), three.js for the mascot
+(`src/squid`), and a Squid program for the planets (`src/planets`). Vite builds
+it, oxlint and oxfmt keep it tidy.
 
 ```sh
 pnpm install
 pnpm dev             # http://localhost:5173/squid-lang/
 pnpm check           # format, lint, types, the planets and build
-pnpm check:samples   # type-check the Squid samples on the pages with `squid check`
+pnpm check:samples   # compile the tour's samples, each with its own language's compiler
 pnpm build:planets   # compile the planets with `squid build` and record the numbers
 ```
 
-`pnpm check:samples` takes the path to a `squid` binary as an optional
-argument. Run it after editing `src/content/samples.ts`.
+## The tour's samples
+
+Each section of the tour shows one piece of code in Squid, Rust, Haskell and
+TypeScript. The code is in `samples/tour`, one file per section and language:
+`fork.sq`, `fork.rs`, `fork.hs`, `fork.ts`. `src/content/tour.ts` lists the
+sections and the languages, and `src/routes/tour.tsx` holds the words. The
+build reads the files, and fails if a section lacks one.
+
+After editing a sample, run `pnpm check:samples`. It runs `squid check`,
+`rustc`, `ghc` and `tsc` over the files and reports each one. Rust and Haskell
+are skipped, and reported as skipped, on a machine without their compiler.
+`SQUID`, `RUSTC` and `GHC` name other commands to run. GHC from a container,
+for one:
+
+```sh
+GHC="podman run --rm -v .:/src:ro -w /src docker.io/library/haskell:9-slim ghc" pnpm check:samples
+```
+
+The script only compiles. The four versions of a sample are meant to compute
+the same thing, so run them when you change what one does. The remarks under
+the other languages say what differs, and should stay true of the code above
+them.
+
+## Highlighting
+
+`src/highlight/squid.ts` is the Squid grammar and `haskell.ts` a fuller one
+than the highlighter ships. `labelled.ts` adjusts the bundled Rust and
+TypeScript grammars to the same theme. The colours are the `--code-*`
+properties at the top of `src/styles.css`. Orange is kept for what Squid adds:
+`own`, `:=`, `self`, `spark` and the sigil of a collection's layout.
 
 ## The planets
 

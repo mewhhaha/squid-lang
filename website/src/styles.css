@@ -11,6 +11,17 @@
   --fog: #d4cfc8;
   --smoke: #6e6a63;
 
+  /* Inks for code on paper. Each reads at 5:1 or better on --paper. */
+  --code-keyword: var(--sea-deep);
+  --code-squid: var(--bang-deep);
+  --code-type: #2f4bd0;
+  --code-data: #a3257a;
+  --code-number: #0a6a94;
+  --code-string: #8f5200;
+  --code-meta: #7a2fb8;
+  --code-member: #0b6b73;
+  --code-quiet: #57534d;
+
   /* One variable family does display, text and code. These are its axes. */
   --font: "Recursive Variable", ui-rounded, "Segoe UI", system-ui, sans-serif;
   --mono: 0;
@@ -197,6 +208,11 @@
 
   .feature:nth-of-type(even) > .feature-text {
     order: 1;
+  }
+
+  /* Tabbed code changes height with its tab, so it hangs from the top and the tabs stay put. */
+  .feature-compare {
+    align-items: start;
   }
 
   .split {
@@ -802,35 +818,70 @@
     font-weight: inherit;
   }
 
-  .th-keyword,
-  .th-meta {
-    color: var(--sea-deep);
+  /* Code colours. The weights and slants are axes of the one type family. */
+
+  .th-keyword {
+    color: var(--code-keyword);
     font-weight: 700;
   }
 
   .th-type {
+    color: var(--code-type);
     font-weight: 700;
   }
 
+  /* A name being declared or applied. */
   .th-function,
   .th-command {
     font-weight: 850;
   }
 
+  /* A name being bound or given a type leans, like a variable in mathematics. */
+  .th-attr {
+    --slnt: -11;
+    font-weight: 560;
+  }
+
+  .th-property {
+    color: var(--code-member);
+  }
+
+  /* `$Constructors`: data. */
   .th-tag {
-    color: var(--bang-deep);
+    color: var(--code-data);
     font-weight: 700;
   }
 
-  /* The in-place update is the point of the language, so it gets the loud colour. */
-  .th-operator,
-  .th-variable {
-    color: var(--bang-deep);
-    font-weight: 850;
+  .th-number,
+  .th-literal {
+    color: var(--code-number);
   }
 
   .th-string {
-    color: var(--sea-deep);
+    color: var(--code-string);
+  }
+
+  /* Whatever happens while compiling: `#for`, `@[...]`, a Rust macro's variables. */
+  .th-meta {
+    color: var(--code-meta);
+    font-weight: 700;
+  }
+
+  .th-operator {
+    color: var(--code-quiet);
+    font-weight: 600;
+  }
+
+  /* Orange is kept for what Squid adds: `own`, `:=`, `self`, `spark` and the
+     sigil that says how a collection is laid out. */
+  .th-variable {
+    color: var(--code-squid);
+    font-weight: 850;
+  }
+
+  .th-selector {
+    color: var(--code-squid);
+    font-weight: 700;
   }
 
   /* Comments in the family's brush-lettered italic, like a note in the margin. */
@@ -839,6 +890,80 @@
     --crsv: 1;
     --slnt: -12;
     color: var(--smoke);
+  }
+
+  /* A remark at the foot of a sheet, in the hand that writes the page's hints. */
+  .sheet-note {
+    --casl: 1;
+    --slnt: -9;
+    max-width: 44rem;
+    margin-inline: clamp(1.25rem, 2.6vw, 2rem);
+    padding-block: 0.85rem 1.15rem;
+    border-top: 2px dashed color-mix(in oklab, var(--ink) 24%, transparent);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-wrap: pretty;
+  }
+
+  .sheet-note code {
+    --slnt: 0;
+    font-weight: 700;
+  }
+
+  /* The same code in several languages: index tabs along the top of one sheet. */
+
+  .compare {
+    min-width: 0;
+  }
+
+  .tabs {
+    display: flex;
+    gap: clamp(0.15rem, 0.8vw, 0.3rem);
+    /* Start clear of the sheet's rounded corner, and overlap it by a hair so no seam shows. */
+    padding-inline: clamp(0.9rem, 4vw, 1.5rem);
+    margin-bottom: -1px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--fog) transparent;
+  }
+
+  .tabs [role="tab"] {
+    position: relative;
+    flex: none;
+    min-height: 2.6rem;
+    /* The four names fit side by side on a phone 320px wide. */
+    padding: 0.5rem clamp(0.4rem, 2.4vw, 1rem) 0.6rem;
+    border: 0;
+    border-radius: 0.85rem 0.85rem 0 0;
+    background: color-mix(in oklab, var(--paper) 16%, transparent);
+    color: var(--paper);
+    font: inherit;
+    font-size: clamp(0.8125rem, 3.8vw, 0.9375rem);
+    font-weight: 750;
+    cursor: pointer;
+    /* The ring would be cut off by the row's scrolling edge, so it sits inside. */
+    outline-offset: -4px;
+  }
+
+  .tabs [role="tab"]:hover {
+    background: color-mix(in oklab, var(--paper) 32%, transparent);
+  }
+
+  .tabs [aria-selected="true"],
+  .tabs [aria-selected="true"]:hover {
+    --focus: var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  /* A stroke under the chosen tab, so it is not told apart by colour alone. */
+  .tabs [aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto clamp(0.4rem, 2.4vw, 1rem) 0.4rem;
+    border-block-end: 3px solid var(--bang);
+    border-radius: 2px;
   }
 
   .copy {
@@ -963,6 +1088,38 @@
 
   .intro .lede {
     margin-top: 1.25rem;
+  }
+
+  .contents {
+    margin-top: clamp(1.25rem, 3vw, 2rem);
+  }
+
+  .contents ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .contents a {
+    display: block;
+    padding: 0.35rem 0.85rem;
+    border: 2px solid var(--ink);
+    border-radius: 999px;
+    font-size: 0.9375rem;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .contents a:hover {
+    background: var(--ink);
+    color: var(--sea);
+  }
+
+  .tour-proof {
+    margin-top: clamp(3rem, 7vw, 6rem);
   }
 
   .outro {

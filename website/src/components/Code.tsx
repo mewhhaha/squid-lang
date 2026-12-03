@@ -1,17 +1,19 @@
-import { useId, useMemo } from "react";
-import { highlighter } from "../highlight/highlighter";
+import { useId, useMemo, type ReactNode } from "react";
+import { highlighter, type CodeLanguage } from "../highlight/highlighter";
 
 type CodeProps = {
   code: string;
-  lang: "squid" | "shell";
+  lang: CodeLanguage;
   /** What the snippet is, for people who cannot see it. */
   label: string;
-  /** Set smaller, for code quoted from a real file, whose lines run longer than a sample's. */
+  /** Set smaller, for code from a real file, whose lines run longer than a sample's. */
   dense?: boolean;
+  /** A remark about the code, written at the foot of the sheet. */
+  note?: ReactNode;
 };
 
 /** A sheet of paper with highlighted code on it and a button to copy it. */
-export function Code({ code, lang, label, dense = false }: CodeProps) {
+export function Code({ code, lang, label, dense = false, note }: CodeProps) {
   const id = useId();
   const html = useMemo(() => highlighter.highlightToHtml(code.trimEnd(), { lang }), [code, lang]);
 
@@ -40,6 +42,7 @@ export function Code({ code, lang, label, dense = false }: CodeProps) {
         </button>
         <output className="copy-tip" />
       </span>
+      {note ? <figcaption className="sheet-note">{note}</figcaption> : null}
     </figure>
   );
 }

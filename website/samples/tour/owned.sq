@@ -1,0 +1,11 @@
+type Tree is data = $Leaf U32 | $Branch (Tree, Tree)
+
+func map_tree (t: own Tree) -> (k: U32): Tree => case t of
+  $Leaf n => $Leaf (n * k)
+  $Branch (l, r) => $Branch (map_tree l k, map_tree r k)
+
+func scale (items: own #[F32]) -> (k: F32): #[F32] =>
+  for i in 0..items.length:
+    items[i] := self * k
+  items := self.push k
+  return items

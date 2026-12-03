@@ -1,0 +1,4 @@
+func saxpy (a: F32) -> (xs: #[F32]) -> (ys: #[F32]): #[F32] =>
+  if ys.length < xs.length:
+    return #[]
+  return spark #[a * xs[i] + ys[i] | i <- 0..xs.length]

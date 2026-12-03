@@ -11,5 +11,5 @@
     "react/no-danger": "off",
     "import/no-unassigned-import": "off"
   },
-  "ignorePatterns": ["dist", "src/routeTree.gen.ts"]
+  "ignorePatterns": ["dist", "src/routeTree.gen.ts", "samples"]
 }

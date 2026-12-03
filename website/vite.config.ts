@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { languages, tourIds } from "./src/content/tour.ts";
 import { cuts, excerpt } from "./src/planets/excerpts.ts";
 
 // GitHub Pages serves the project site from /<repo>/.
@@ -85,6 +86,31 @@ function planetsExcerpts(): Plugin {
   };
 }
 
+/**
+ * The tour's code, one file per section and language, read from samples/tour
+ * when the site is built. A section without all of its files fails the build.
+ */
+function tourSamples(): Plugin {
+  const module = "virtual:tour-samples";
+  const folder = fileURLToPath(new URL("./samples/tour/", import.meta.url));
+  return {
+    name: "squid:tour-samples",
+    resolveId: (source) => (source === module ? `\0${module}` : undefined),
+    load(resolved) {
+      if (resolved !== `\0${module}`) return undefined;
+      const read = (name: string) => {
+        this.addWatchFile(join(folder, name));
+        return readFileSync(join(folder, name), "utf8");
+      };
+      const samples = tourIds.map((tour) => [
+        tour,
+        Object.fromEntries(languages.map(({ id, ext }) => [id, read(`${tour}.${ext}`)])),
+      ]);
+      return `export default ${JSON.stringify(Object.fromEntries(samples))};`;
+    },
+  };
+}
+
 export default defineConfig({
   base,
   // three.js is the one large chunk, and it loads after first paint, only for the mascot.
@@ -94,6 +120,7 @@ export default defineConfig({
     react(),
     preloadFont(),
     planetsExcerpts(),
+    tourSamples(),
     staticShells(),
   ],
 });

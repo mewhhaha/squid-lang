@@ -1,0 +1,22 @@
+type Rng is effect = { next: Unit -> U32 }
+type Log is effect = { write: U32 -> Unit }
+
+func roll_loot (n: U32): Unit !{ Rng, Log } =>
+  for _ in 0..n:
+    use r <- Rng.next ()
+    use Log.write (r % 100)
+  return ()
+
+io main (): U32 =>
+  let seed: U32 = 42
+  let total: U32 = 0
+  handler rng: Rng =>
+    next () =>
+      seed := self * 1664525 + 1013904223
+      return seed >> 16
+  handler log: Log =>
+    write loot => total := self + loot
+  let env = layer rng log
+  roll_loot.handle env
+    .run 5
+  return total

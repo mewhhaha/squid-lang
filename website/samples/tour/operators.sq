@@ -1,0 +1,15 @@
+type Vec2 is data = $Vec2 { x: F32, y: F32 }
+
+// `+` between two vectors, and `*` with a number on the left.
+func Vec2.add (a: Vec2) -> (b: Vec2): Vec2 =>
+  $Vec2 { x: a.x + b.x, y: a.y + b.y }
+
+func Vec2.rmul (k: F32) -> (v: Vec2): Vec2 =>
+  $Vec2 { x: k * v.x, y: k * v.y }
+
+// A new operator is a function with its name in parentheses.
+func (<*>) (a: Vec2) -> (b: Vec2): F32 => a.x * b.x + a.y * b.y
+
+func step (pos: Vec2) -> (vel: Vec2) -> (dt: F32): Vec2 => pos + dt * vel
+
+func speed (vel: Vec2): F32 => vel <*> vel |> sqrt

@@ -1,0 +1,11 @@
+type Event is data = $Hit U32 | $Miss
+
+func damage (raw: #[U32]): U32 =>
+  let events: %[Event] = %[if x > 0 then $Hit x else $Miss | x <- raw]
+  let total: U32 = 0
+  for ev in events:
+    case ev of
+      $Hit d =>
+        total := self + d
+      $Miss => ()
+  return total

@@ -1,0 +1,18 @@
+type Skip is data = $Skip
+type FieldId is data = $FieldId U32
+
+type Player is data = $Player {
+  @[$FieldId 10] id: U32,
+  @[$FieldId 20] hp: U32 = 100,
+  @[$Skip] cached_score: U32 = 0,
+}
+
+func encode_fields (val: t): #[U32] =>
+  let out: #[U32] = #[]
+  #for field in #fields t:
+    #if not (field.has_tag $Skip):
+      out := self.push (field.tag $FieldId)
+      out := self.push val.(field)
+  return out
+
+io main (): #[U32] => encode_fields ($Player { id: 7 })  // #[10, 7, 20, 100]

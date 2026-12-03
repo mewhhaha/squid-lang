@@ -1,0 +1,14 @@
+func score (board: #[U32]): U32 =>
+  let total: U32 = 0
+  for cell in board:
+    total := self + cell * cell
+  return total
+
+// Scores a move without keeping it.
+func preview (board: own #[U32]) -> (at: U32): (U32, #[U32]) =>
+  let points = fork board:
+    if at < board.length:
+      board[at] := self + 1
+    return score board
+  // Out here the board is as it was.
+  return (points, board)

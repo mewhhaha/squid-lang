@@ -1,0 +1,16 @@
+// Both arrays hold n numbers, so no index can miss.
+func dot (a: #[n; F32]) -> (b: #[n; F32]): F32 =>
+  let sum: F32 = 0.0
+  for i in 0..a.length:
+    sum := self + a[i] * b[i]
+  return sum
+
+// An array of one or more always has a first element.
+func loudest (xs: #[1..; F32]): F32 =>
+  let top = xs.first
+  for x in xs:
+    top := max self x
+  return top
+
+// A count of one or more cannot divide by zero.
+func average (total: U32) -> (count: 1..): U32 => total / count

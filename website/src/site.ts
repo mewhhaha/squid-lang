@@ -20,5 +20,6 @@ export const links = {
   spec: file("docs/language/spec.md"),
   benchmarks: file("BENCHMARK.md"),
   planets: file("website/src/planets/planets.sq"),
+  samples: `${REPO}/tree/main/website/samples/tour`,
   license: file("LICENSE"),
 };

@@ -1,0 +1,14 @@
+type Mode is data = $Fast | $Safe
+
+func limit (mode: Mode) -> (cap: Maybe U32): U32 =>
+  let $Some n = cap else:
+    return 0
+  return case mode, n > 100 of
+    $Fast, true => 100
+    $Fast, false => n
+    $Safe, _ => n / 2
+
+func ends (xs: #[U32]): U32 => case xs of
+  [] => 0
+  [only] => only
+  [first, ...rest, last] => first + last + rest.length

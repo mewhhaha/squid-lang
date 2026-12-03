@@ -1,0 +1,16 @@
+type Kind is data = $Air | $Water | $Earth | $Fire
+
+// Nine bits of fields, stored in one U16.
+@[packed(U16)]
+type Tile is data = $Tile {
+  kind: Kind,
+  height: 0..=15,
+  owner: 0..=3,
+  lit: Bool,
+}
+
+func flood (tile: own Tile): Tile =>
+  tile.kind := $Water
+  tile.height := 0
+  tile.lit := false
+  return tile

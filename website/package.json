@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@fontsource-variable/recursive": "^5.3.0",
+    "@microsoft/focusgroup-polyfill": "^1.6.0",
     "@tanstack/highlight": "^1.2.12",
     "@tanstack/react-router": "^1.170.46",
     "react": "^19.3.1",
