@@ -566,12 +566,15 @@ Primary     = Integer | Float | String | "true" | "false" | "()"
             | "%[" Expression "|" Qualifier,+ "]"
             | "~[" Expression,* "]"
             | "~[" Expression "|" Qualifier,+ "]"
+            | StreamExpr
             | SparkExpr
             | "#fields" TypeAtom | "#variants" TypeAtom
 SparkExpr   = "spark" "#[" CollectionExpr "|" Pattern "<-" (Range | Expression) "]"
+StreamExpr  = LowerName "." "stream" "[" Expression "|" Generator ("," Qualifier)* "]"
 Field       = LowerName (":" Expression)?
-Qualifier   = Pattern "<-" (Range | Expression) | "let" Pattern "=" Expression
+Qualifier   = Generator | "let" Pattern "=" Expression
             | Expression
+Generator   = Pattern "<-" (Range | Expression)
 Range       = Expression ".." Expression
 ```
 
@@ -583,6 +586,11 @@ Range       = Expression ".." Expression
 - Comprehensions (`#[... | ...]`, `%[... | ...]`, `~[... | ...]`) and spreads
   (`#[a, ...xs]`, `%[a, ...xs]`, `~[a, ...xs]`) accept arrays, packed arrays,
   sequences, ranges (`0..n`), and any iterable.
+- A stream comprehension uses a module alias for `std/iter`, as in
+  `iter.stream [x * x | x <- 0..n]`. It returns a push source using that
+  module's `Step` protocol. It evaluates its generators, guards, and result
+  during traversal without building a collection. If a consumer stops, the
+  source returns its final step without evaluating any more qualifiers.
 - `spark #[body | pat <- source]` and `spark %[body | pat <- source]` are
   synchronous, pure (`! {}`), ordered data-parallel maps producing dense `#[T]`
   or packed SoA `%[T]`. Generators may be a single unguarded irrefutable

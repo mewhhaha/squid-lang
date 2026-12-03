@@ -1409,7 +1409,16 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
   if spelling=="_" { advance(p,source,tokens); let __cleanup_result_hole_0: Id = add(p,source,tokens,a_intrinsic,intern(p,source,tokens,"@hole"),0,0,start); { p.depth--; } return __cleanup_result_hole_0; }
  }
  if t.tag==t_identifier||t.tag==t_type_identifier {
-  let token_start=p.index; let name=qualified(p,source,tokens); let id=add(p,source,tokens,a_name,name,0,0,start); if p.failure!=squid_error::Error.none { let __cleanup_result_47_0: Id = 0; { p.depth--; } return __cleanup_result_47_0; }
+  let token_start=p.index; let name=qualified(p,source,tokens);
+  if p.failure==squid_error::Error.none&&t.tag==t_identifier&&p.index==token_start+3&&
+     text(p,source,tokens[token_start+2])=="stream"&&at(p,source,tokens,t_l_bracket) {
+   let pipe=collection_separator(p,tokens,t_pipe,p.index+1);
+   if pipe>=0&&collection_separator(p,tokens,t_left_arrow,pipe+1)>=0 {
+    let result=stream_comprehension(p,source,tokens,text(p,source,t),name,start);
+    p.depth--; return result;
+   }
+  }
+  let id=add(p,source,tokens,a_name,name,0,0,start); if p.failure!=squid_error::Error.none { let __cleanup_result_47_0: Id = 0; { p.depth--; } return __cleanup_result_47_0; }
   for index in token_start..p.index { let item=tokens[index]; if item.tag==t_dot { let member,found=p.pool.lookup(text(p,source,tokens[index+1])); p.tree.operator_origins.push(squid_parse_ast::OperatorOrigin {node:id,span:Span {item.start,item.end},member:member,member_point:tokens[index+1].start}); } } let __cleanup_result_48_0: Id = id; { p.depth--; } return __cleanup_result_48_0;
  }
  if t.tag==t_selector { advance(p,source,tokens); let __cleanup_result_49_0: Id = add(p,source,tokens,a_selector,member_qualified(p,source,tokens),0,0,start); { p.depth--; } return __cleanup_result_49_0; }
@@ -1457,10 +1466,11 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
   values.deinit(); }
  if t.tag==t_private_from||t.tag==t_private_where { let __cleanup_result_62_0: Id = fail(p,source,tokens,c_private_marker); { p.depth--; } return __cleanup_result_62_0; } let __cleanup_result_63_0: Id = fail(p,source,tokens,c_expected_expression); { p.depth--; } return __cleanup_result_63_0;
  { p.depth--; } }
-fn collection_separator(p: Parser&,tokens: const Token[:],separator: Tag) -> i64 {
+fn collection_separator(p: Parser&,tokens: const Token[:],separator: Tag,start: i64=-1) -> i64 {
  var nesting=0;
  let limit=if p.expression_end<tokens.len { p.expression_end } else { tokens.len };
- for index in p.index..limit {
+ let from=if start<0 { p.index } else { start };
+ for index in from..limit {
   let tag=tokens[index].tag;
   if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_indent { nesting++; }
   else if tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace||tag==t_dedent { if nesting==0 { break; } nesting--; }
@@ -1760,8 +1770,7 @@ recursive fn spark_expression(p: Parser&,source: const u8[:],tokens: const Token
  }
  return add(p,source,tokens,a_spark_expr,body,pat,extra(p,source,tokens,[src_first,src_end,out_flags,init_expr,combine_expr,extra_dims[0],extra_dims[1],extra_dims[2],extra_dims[3],extra_dims[4],extra_dims[5]]),start);
 }
-recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],result: Id,start: u32,collection_kind: u32=0) -> Id {
- var qualifiers=ScratchQualifierBuffer {};
+recursive fn comprehension_qualifiers(p: Parser&,source: const u8[:],tokens: const Token[:],qualifiers: ScratchQualifierBuffer&) {
  while p.failure==squid_error::Error.none {
   let point=current(p,source,tokens).start;
   var kind: u32=1; var pat: Id=0; var end: Id=0;
@@ -1773,25 +1782,111 @@ recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:]
   let value=expression(p,source,tokens);
   if kind==0&&eat(p,source,tokens,t_dot_dot) { end=expression(p,source,tokens); }
   qualifiers.push(Qualifier {kind:kind,pattern:pat,value:value,end:end,start:point});
-  if !eat(p,source,tokens,t_comma) { break; } if at(p,source,tokens,t_r_bracket) { let __cleanup_result_62_0: Id = fail(p,source,tokens,c_expected_expression); qualifiers.deinit(); return __cleanup_result_62_0; }
+  if !eat(p,source,tokens,t_comma) { break; }
+  if at(p,source,tokens,t_r_bracket) { fail(p,source,tokens,c_expected_expression); return; }
  }
- expect(p,source,tokens,t_r_bracket); let accumulator=collection_name(p,source,tokens,start); let empty=collection_literal(p,source,tokens,[],start,collection_kind); let initial=collection_binding(p,source,tokens,accumulator,empty,start);
- let target=add(p,source,tokens,a_name,accumulator,0,0,start); let receiver=add(p,source,tokens,a_name,accumulator,0,0,start);
- var append_name: const u8[:]="@array.append";
- if collection_kind==2 || collection_kind==3 { append_name="@storage.push"; }
- let appended=collection_intrinsic(p,source,tokens,append_name,[receiver,result],start);
- let rebind=add(p,source,tokens,a_rebind_stmt,target,appended,0,start); var body=list_node(p,source,tokens,a_block,[rebind],start); var index=qualifiers.len;
+ expect(p,source,tokens,t_r_bracket);
+}
+fn wrap_comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],qualifiers: const Qualifier[:],leaf: Id) -> Id {
+ var body=leaf;
+ var index=qualifiers.len;
  while index!=0&&p.failure==squid_error::Error.none {
-  index--; let q=qualifiers.items[index]; var statement: Id=0;
+  index--; let q=qualifiers[index]; var statement: Id=0;
   if q.kind==0 { statement=collection_loop(p,source,tokens,q.pattern,q.value,q.end,body,false,q.start); }
   else if q.kind==1 { statement=add(p,source,tokens,a_if_stmt,q.value,body,0,q.start); }
   else { let binding=add(p,source,tokens,a_let_stmt,q.pattern,q.value,extra(p,source,tokens,[0 as u32,0,0,0,0]),q.start); var joined=ScratchIdBuffer {};  joined.append([binding]); for child in p.tree.children(body) { joined.push(child); } body=list_node(p,source,tokens,a_block,joined.items,q.start); joined.deinit(); continue; }
   body=list_node(p,source,tokens,a_block,[statement],q.start);
  }
+ return body;
+}
+recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],result: Id,start: u32,collection_kind: u32=0) -> Id {
+ var qualifiers=ScratchQualifierBuffer {};
+ comprehension_qualifiers(p,source,tokens,qualifiers);
+ let accumulator=collection_name(p,source,tokens,start);
+ let empty=collection_literal(p,source,tokens,[],start,collection_kind);
+ let initial=collection_binding(p,source,tokens,accumulator,empty,start);
+ let target=add(p,source,tokens,a_name,accumulator,0,0,start); let receiver=add(p,source,tokens,a_name,accumulator,0,0,start);
+ var append_name: const u8[:]="@array.append";
+ if collection_kind==2 || collection_kind==3 { append_name="@storage.push"; }
+ let appended=collection_intrinsic(p,source,tokens,append_name,[receiver,result],start);
+ let rebind=add(p,source,tokens,a_rebind_stmt,target,appended,0,start);
+ let leaf=list_node(p,source,tokens,a_block,[rebind],start);
+ let body=wrap_comprehension(p,source,tokens,qualifiers.items,leaf);
  let final=add(p,source,tokens,a_name,accumulator,0,0,start);
  let returned=add(p,source,tokens,a_return_stmt,final,0,0,start); if p.failure!=squid_error::Error.none { let __cleanup_result_64_0: Id = 0; qualifiers.deinit(); return __cleanup_result_64_0; }
  var statements=ScratchIdBuffer {};  statements.append([initial]); for child in p.tree.children(body) { statements.push(child); } statements.push(returned); let __cleanup_result_65_0: Id = list_node(p,source,tokens,a_block,statements.items,start); statements.deinit(); qualifiers.deinit(); return __cleanup_result_65_0;
  statements.deinit(); qualifiers.deinit(); }
+
+// Use the iterator module's Step protocol. Like an explicit push source, the
+// generated lambda owns its initial accumulator and honors a downstream stop.
+recursive fn stream_comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],module_name: const u8[:],stream_name: Symbol,start: u32) -> Id {
+ expect(p,source,tokens,t_l_bracket);
+ let item=collection_element(p,source,tokens);
+ expect(p,source,tokens,t_pipe);
+ var qualifiers=ScratchQualifierBuffer {};
+ comprehension_qualifiers(p,source,tokens,qualifiers);
+ let producer=lower_stream_comprehension(p,source,tokens,module_name,item,qualifiers.items,start);
+ qualifiers.deinit();
+ let stream=add(p,source,tokens,a_name,stream_name,0,0,start);
+ return add(p,source,tokens,a_apply,stream,producer,0,start);
+}
+fn lower_stream_comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],module_name: const u8[:],item: Id,qualifiers: const Qualifier[:],start: u32) -> Id {
+ if p.failure!=squid_error::Error.none { return 0; }
+ let serial=p.collection_names;
+ let state=collection_name(p,source,tokens,start);
+ let initial=collection_name(p,source,tokens,start);
+ let step=collection_name(p,source,tokens,start);
+ let outcome=collection_name(p,source,tokens,start);
+ let seed=add(p,source,tokens,a_name,intern(p,source,tokens,str(module_name,".continue_with")),0,0,start);
+ let initial_value=add(p,source,tokens,a_name,initial,0,0,start);
+ let initial_step=add(p,source,tokens,a_apply,seed,initial_value,0,start);
+ let binding=collection_binding(p,source,tokens,state,initial_step,start);
+
+ let previous=add(p,source,tokens,a_name,state,0,0,start);
+ let acc=add(p,source,tokens,a_field_access,previous,intern(p,source,tokens,"value"),0,start);
+ let consumer=add(p,source,tokens,a_name,step,0,0,start);
+ let advance=add(p,source,tokens,a_apply,consumer,acc,0,start);
+ let next=add(p,source,tokens,a_apply,advance,item,0,start);
+ let emit=add(p,source,tokens,a_use_stmt,outcome,next,0,start);
+ let outcome_ref=add(p,source,tokens,a_name,outcome,0,0,start);
+ let state_target=add(p,source,tokens,a_name,state,0,0,start);
+ let update=add(p,source,tokens,a_rebind_stmt,state_target,outcome_ref,0,start);
+ let current_state=add(p,source,tokens,a_name,state,0,0,start);
+ let more=add(p,source,tokens,a_field_access,current_state,intern(p,source,tokens,"more"),0,start);
+ let stopped=add(p,source,tokens,a_unary,intern(p,source,tokens,"not"),more,0,start);
+ let stop_value=add(p,source,tokens,a_name,state,0,0,start);
+ let returned=add(p,source,tokens,a_function_return_stmt,stop_value,0,0,start);
+ let stop_body=list_node(p,source,tokens,a_block,[returned],start);
+ let stop=add(p,source,tokens,a_if_stmt,stopped,stop_body,0,start);
+ let leaf=list_node(p,source,tokens,a_block,[emit,update,stop],start);
+ let loops=wrap_comprehension(p,source,tokens,qualifiers,leaf);
+ let final_state=add(p,source,tokens,a_name,state,0,0,start);
+ let end=add(p,source,tokens,a_function_return_stmt,final_state,0,0,start);
+ var statements=ScratchIdBuffer {};
+ statements.push(binding);
+ for child in p.tree.children(loops) { statements.push(child); }
+ statements.push(end);
+ let body=list_node(p,source,tokens,a_block,statements.items,start);
+ statements.deinit();
+
+ // The names are fresh and the '$' cannot occur inside a source identifier.
+ let acc_name=intern(p,source,tokens,str("stream_acc$",serial));
+ let item_name=intern(p,source,tokens,str("stream_item$",serial));
+ let effect_name=intern(p,source,tokens,str("stream_effect$",serial));
+ let acc_type=add(p,source,tokens,a_type_name,acc_name,0,0,start);
+ let item_type=add(p,source,tokens,a_type_name,item_name,0,0,start);
+ let effect_tail=add(p,source,tokens,a_type_name,effect_name,0,0,start);
+ let effects=add(p,source,tokens,a_effect_row,0,0,effect_tail,start);
+ let step_head=add(p,source,tokens,a_type_name,intern(p,source,tokens,str(module_name,".Step")),0,0,start);
+ let step_type=add(p,source,tokens,a_type_apply,step_head,acc_type,0,start);
+ let own_acc=add(p,source,tokens,a_type_usage,squid_parse_ast::usagekind_own as u32,acc_type,0,start);
+ let item_fn=add(p,source,tokens,a_type_function,item_type,step_type,effects,start);
+ let step_fn=add(p,source,tokens,a_type_function,own_acc,item_fn,0,start);
+ let step_param=add(p,source,tokens,a_parameter,step,step_fn,extra(p,source,tokens,[0 as u32,0,0,0]),start);
+ let seed_param=add(p,source,tokens,a_parameter,initial,acc_type,extra(p,source,tokens,[10 as u32,0,0,0]),start);
+ let consume=add(p,source,tokens,a_lambda,seed_param,body,0,start);
+ return add(p,source,tokens,a_lambda,step_param,consume,0,start);
+}
 recursive fn record(p: Parser&,source: const u8[:],tokens: const Token[:],name: Symbol,start: u32) -> Id {
  expect(p,source,tokens,t_l_brace); var fields=ScratchIdBuffer {};
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_brace) { let point=current(p,source,tokens).start; let key=lower_identifier(p,source,tokens); var value: Id=0; if eat(p,source,tokens,t_colon) { value=expression(p,source,tokens); } fields.push(add(p,source,tokens,a_field,key,value,0,point)); if !eat(p,source,tokens,t_comma) { break; } }

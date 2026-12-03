@@ -38,6 +38,13 @@ func drop_state (outcome: own (Step (s, acc))): Step acc =>
 // Sources
 // ---------------------------------------------------------------------------
 
+/// Expose a producer as a push source. This is the adapter used by `iter.stream [...]`.
+@[inline]
+pub func stream (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return use source step init
+
 /// Push any iterable accepted by `for`, stopping as soon as the consumer does.
 @[inline]
 pub func from_iterable values

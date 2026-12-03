@@ -1,0 +1,46 @@
+import * as flow from "std/iter"
+import * as test from "std/test"
+
+func unavailable (): #[U32] =>
+  panic "source started"
+
+type Rows is data = $Rows U32
+
+func Rows.iter (rows: Rows): Rows => rows
+
+func Rows.next ($Rows row): Maybe (U32, Rows) ! { test.Test } =>
+  if row == 8u32:
+    return $Nothing
+  use test.holds "the consumer stops before pulling another row" (row <= 2u32)
+  return $Some (row, $Rows (row + 1))
+
+@[inline]
+func coordinates (n: U32)
+  -> (step: own acc -> (U32 -> flow.Step acc ! { | e }))
+  -> (initial: own acc): flow.Step acc ! { | e } =>
+    return use (flow.stream [y * 10 + x | y <- 1u32..n, x <- 0u32..y]) step initial
+
+@[test.suite]
+test "stream comprehensions compose with array and scalar consumers":
+  let entries = #[(3u32, true), (99, false), (2, true)]
+  let source = flow.stream [id * 2 | (id, true) <- entries]
+  let selected = source |> flow.collect_array
+  use test.eq "filtered entries" #[6u32, 4] selected
+
+  let sum = coordinates 4 |> flow.sum
+  use test.eq "sum over nested ranges" 144u32 sum
+  let values = coordinates 3 |> flow.collect_array
+  use test.eq "same source definition with an owning consumer" #[10u32, 20, 21] values
+
+  let empty = flow.stream [value | value <- unavailable ()] |> flow.take 0 |> flow.collect_array
+  use test.eq "the source stays suspended for take zero" 0u32 empty.length
+
+@[test.suite]
+test "a stream comprehension stops all its generators":
+  let observed = func row -> column =>
+    if row == 2u32 and column == 2u32:
+      panic "the deciding row was visited again"
+    return row * 10 + column
+  use found <- flow.stream [observed row column | row <- $Rows 1u32, column <- 0u32..3u32]
+    |> flow.find (func value => value == 21u32)
+  use test.eq "find result" ($Some 21u32) found

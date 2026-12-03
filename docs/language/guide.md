@@ -887,6 +887,22 @@ original. An Array cursor borrows its input owner while live rather than
 preserving an independent payload snapshot; uniqueness and borrow checks still
 apply. Copy the input first when traversal needs an independent version.
 
+Use a stream comprehension as a source for the consumers in `std/iter`.
+It supports the same patterns, ranges, and guards as an array comprehension.
+Traversal starts when the consumer runs, and a short-circuiting consumer stops
+all the generators.
+
+```squid
+import * as iter from "std/iter"
+
+func sum_squares (n: U32): U32 =>
+  return iter.stream [x * x | x <- 0u32..n] |> iter.sum
+```
+
+To share a source definition across consumers with different accumulator
+types, declare the step and the owned initial state as parameters of a named
+source function and pass them to the comprehension.
+
 `std/array` provides structural and higher-order array operations with the
 collection last for pipelines:
 
