@@ -1,0 +1,441 @@
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+from io import BytesIO, StringIO
+import json
+import os
+from pathlib import Path
+import shlex
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from scripts import build_compiler, test_compiler
+from scripts.compiler_gate_state import failed_guest_files, file_digest, input_digest, recent_failures
+from scripts.compiler_lease import CompilerBusyError, compiler_lease
+from scripts.compiler_phase import Cancellation, Phase, run_phase, together
+from scripts.integration.project_client import (
+    MAX_FRAME_BYTES, ProjectClient, ProjectProtocolError, WASM_HEADER, encode_frame, read_frame,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+RELEASE = ROOT / build_compiler.RELEASE_COMPILER
+
+
+class BuildTests(unittest.TestCase):
+    def test_build_commands(self):
+        build = ["sh", "compiler-goose/build.sh"]
+        self.assertEqual(build_compiler.build_command(), [*build, "--release"])
+        self.assertEqual(build_compiler.build_command("dev"),
+                         [*build, "--output", build_compiler.DEVELOPMENT_COMPILER])
+        self.assertNotEqual(build_compiler.DEVELOPMENT_COMPILER, build_compiler.RELEASE_COMPILER)
+        self.assertEqual(build_compiler.build_command("pgo", ["--output", "a path"]),
+                         [*build, "--pgo", "--output", "a path"])
+
+    @unittest.skipIf(os.name == "nt", "requires the build shell")
+    def test_forwarded_arguments_and_unknown_argument_diagnostic(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            build = root / "compiler-goose"
+            build.mkdir()
+            driver = build / "driver.py"
+            driver.write_text(
+                "import argparse, json, pathlib\n"
+                "p = argparse.ArgumentParser()\n"
+                "p.add_argument('--release', action='store_true')\n"
+                "p.add_argument('--output')\n"
+                "p.add_argument('--cflag')\n"
+                "a = p.parse_args()\n"
+                "assert pathlib.Path('build/compiler-check.lock/owner.json').is_file()\n"
+                "pathlib.Path('received.json').write_text(json.dumps(vars(a)))\n"
+            )
+            (build / "build.sh").write_text(f'exec {shlex.quote(sys.executable)} compiler-goose/driver.py "$@"\n')
+            with patch.object(build_compiler, "ROOT", root), redirect_stdout(StringIO()):
+                self.assertEqual(build_compiler.main(["--dev", "--cflag=-g", "--output", "a path"]), 0)
+                self.assertEqual(json.loads((root / "received.json").read_text()),
+                                 {"release": False, "output": "a path", "cflag": "-g"})
+                with redirect_stderr(StringIO()) as stderr:
+                    self.assertNotEqual(build_compiler.main(["--incremental"]), 0)
+                self.assertIn("unrecognized arguments: --incremental", stderr.getvalue())
+            self.assertFalse((root / "build/compiler-check.lock").exists())
+
+    def test_lease_fails_fast_and_recovers_dead_owner(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = root / "build/compiler-check.lock"
+            with compiler_lease(root):
+                owner = json.loads((directory / "owner.json").read_text())
+                self.assertEqual(owner["pid"], os.getpid())
+                with self.assertRaisesRegex(CompilerBusyError, "no build was queued"):
+                    with compiler_lease(root):
+                        self.fail("duplicate lease")
+            self.assertFalse(directory.exists())
+            directory.mkdir()
+            child = subprocess.Popen([sys.executable, "-c", "pass"])
+            child.wait()
+            old_owner = json.dumps({"pid": child.pid, "started": "old"})
+            (directory / "owner.json").write_text(old_owner)
+            with compiler_lease(root):
+                self.assertEqual(json.loads((directory / "owner.json").read_text())["pid"], os.getpid())
+            digest = hashlib.sha256(old_owner.encode()).hexdigest()
+            self.assertEqual((root / f"build/compiler-check.stale-{digest}/owner.json").read_text(), old_owner)
+
+    def test_incomplete_lease_is_busy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "build/compiler-check.lock").mkdir(parents=True)
+            with self.assertRaisesRegex(CompilerBusyError, "busy"):
+                with compiler_lease(temp):
+                    self.fail("took incomplete lease")
+
+
+class StateTests(unittest.TestCase):
+    def test_digests_are_buffered_and_detect_same_size_edits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "input"
+            missing = Path(temp) / "missing"
+            for length in (0, 1, 65535, 65536, 65537, 1048575, 1048576, 1048577):
+                with self.subTest(length=length):
+                    data = (bytes(range(251)) * (length // 251 + 1))[:length]
+                    path.write_bytes(data)
+                    expected = hashlib.sha256(data).hexdigest()
+                    self.assertEqual(file_digest(path), expected)
+                    aggregate = hashlib.sha256()
+                    aggregate.update((json.dumps(str(path), ensure_ascii=False) + expected).encode())
+                    aggregate.update((json.dumps(str(missing), ensure_ascii=False) + "missing").encode())
+                    self.assertEqual(input_digest([missing, path, path]), aggregate.hexdigest())
+            previous = input_digest([path])
+            info = path.stat()
+            path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.assertNotEqual(input_digest([path]), previous)
+
+    def test_failed_files_from_native_report(self):
+        report = {"success": False, "failures": [
+            "FAIL tests/lang/a.sq :: test: returned false",
+            "FAIL tests/lang/a.sq: failed to compile",
+            "FAIL tests/lang/a & b.sq (compile error):\nunknown method",
+            "FAIL ../outside.sq: ignore",
+            "FAIL tests/guest/old.test.ts: ignore",
+            "malformed entry",
+        ]}
+        self.assertEqual(failed_guest_files(report, ROOT), ["tests/lang/a & b.sq", "tests/lang/a.sq"])
+
+    def test_recent_failures_recover_from_missing_or_bad_state(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "recent-failures.json"
+            self.assertEqual(recent_failures(path), [])
+            for invalid in ("{", '{"file":"a.sq"}'):
+                path.write_text(invalid)
+                self.assertEqual(recent_failures(path), [])
+            path.write_text('["a.sq", "old.test.ts", null, 2]')
+            self.assertEqual(recent_failures(path), ["a.sq"])
+
+
+class PhaseTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "requires POSIX process groups")
+    def test_phase_budget_kills_descendant_and_preserves_partial_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready = Path(directory) / "ready"
+            escaped = Path(directory) / "escaped"
+            child = ("import signal,time,pathlib,sys\n"
+                     "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                     "print('descendant started', flush=True)\n"
+                     "pathlib.Path(sys.argv[1]).touch()\n"
+                     "time.sleep(1)\n"
+                     "pathlib.Path(sys.argv[2]).touch()\n")
+            parent = ("import subprocess,sys\n"
+                      "print('parent started', flush=True)\n"
+                      "subprocess.run([sys.executable, '-c', *sys.argv[1:]], check=True)\n")
+            token = Cancellation()
+            phases = []
+            worker = threading.Thread(target=lambda: phases.append(run_phase(
+                "slow", [sys.executable, "-c", parent, child, str(ready), str(escaped)],
+                directory, seconds=10, cancellation=token,
+            )))
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                worker.start()
+                try:
+                    deadline = time.monotonic() + 5
+                    while not ready.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(ready.exists(), "descendant did not become ready")
+                    token.deadline = time.monotonic()
+                finally:
+                    if token.deadline is None:
+                        token.cancel()
+                    worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+            phase, = phases
+            self.assertEqual((phase.code, phase.stopped), (124, "budget"))
+            self.assertLess(phase.wall_seconds, 10)
+            log = Path(phase.stdout).read_text()
+            self.assertIn("parent started", log)
+            self.assertIn("descendant started", log)
+            time.sleep(1)
+            self.assertFalse(escaped.exists())
+
+    def test_real_elapsed_phase_deadline_and_spawn_failure(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            phase = run_phase("timer", [sys.executable, "-c", "import time; time.sleep(10)"],
+                              directory, seconds=0.01)
+            self.assertEqual((phase.code, phase.stopped), (124, "budget"))
+            missing = run_phase("missing", [str(Path(directory) / "not-present")], directory)
+            self.assertEqual(missing.code, 127)
+            self.assertIn("not-present", Path(missing.stderr).read_text())
+
+    def test_parallel_failure_waits_for_sibling_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            token = Cancellation()
+            phases = []
+            ready = Path(directory) / "ready"
+
+            def fail():
+                deadline = time.monotonic() + 5
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                if not ready.exists():
+                    raise RuntimeError("sibling did not start")
+                raise RuntimeError("release failed")
+
+            def slow():
+                phases.append(run_phase("native", [
+                    sys.executable, "-c",
+                    "import pathlib,sys,time; pathlib.Path(sys.argv[1]).touch(); time.sleep(10)",
+                    str(ready),
+                ], directory, cancellation=token, seconds=10))
+
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "release failed"):
+                    together([fail, slow], token, workers=2)
+            self.assertEqual((phases[0].code, phases[0].stopped), (130, "cancelled"))
+
+
+class GatePlanTests(unittest.TestCase):
+    def test_full_gate_orders_native_phases_and_parallel_references(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "tests/lang").mkdir(parents=True)
+            (root / "tests/lang/sample.sq").touch()
+            steps = test_compiler.plan(test_compiler.parse_args(["--jobs", "4"]), root)
+        expected = ["harness", "release-build", "verify-goosehash_constants", "verify-lexer_pow10"]
+        references = [name for name, _ in test_compiler.REFERENCE_CHECKS]
+        self.assertEqual([step.name for step in steps],
+                         [*expected, *references, "cli-test", "cli-build", "guests-std", "guests-lang"])
+        self.assertEqual(steps[0].command,
+                         ["python3", "-m", "unittest", "discover", "-s", "tests/tooling", "-p", "test_*.py"])
+        self.assertEqual(steps[1].command[-1], "--release")
+        self.assertEqual(steps[-4].command, ["cargo", "test"])
+        self.assertEqual(steps[-3].command, ["cargo", "build", "--release"])
+        self.assertEqual(steps[-3].cwd, Path("tools/squid-cli"))
+        self.assertEqual([[step.name for step in group] for group in test_compiler.group_steps(steps)],
+                         [[name] for name in expected] + [references]
+                         + [["cli-test"], ["cli-build"], ["guests-std"], ["guests-lang"]])
+        self.assertEqual([step.command[-1] for step in steps if step.parallel_group], ["2", "1", "1"])
+        self.assertEqual(steps[-1].guests, ("tests/lang",))
+        self.assertEqual(steps[-1].compiler, build_compiler.RELEASE_COMPILER)
+
+    def test_tooling_and_reference_sources_exist(self):
+        for _, script in test_compiler.REFERENCE_CHECKS:
+            self.assertTrue((ROOT / script).is_file())
+        for test in ("test_scripts.py", "test_helix_languages.py"):
+            self.assertTrue((ROOT / "tests/tooling" / test).is_file())
+        self.assertTrue((ROOT / "tests/std").is_dir())
+        steps = test_compiler.plan(test_compiler.parse_args([]))
+        if (ROOT / "compiler-goose/tools/verify_bytes_pow10.py").is_file():
+            self.assertIn("verify-bytes_pow10", [step.name for step in steps])
+
+    def test_preflight_runs_first_before_guest_suites(self):
+        steps = test_compiler.plan(test_compiler.parse_args([]), preflight=["tests/std/a.sq"])
+        names = [step.name for step in steps]
+        i = names.index("preflight-regressions")
+        self.assertEqual(names[i + 1], "guests-std")
+        self.assertEqual(steps[i].guests, ("tests/std/a.sq",))
+
+    def test_guest_mode_uses_release_and_tests_cli(self):
+        args = test_compiler.parse_args(["--guest", "--jobs", "1", "--filter", "name", "a.sq"])
+        guests, cargo = test_compiler.plan(args)
+        self.assertEqual(guests.guests, ("a.sq",))
+        self.assertEqual(guests.compiler, build_compiler.RELEASE_COMPILER)
+        self.assertEqual(guests.command[-4:], ["--filter", "name", "--", "a.sq"])
+        self.assertIn("1", guests.command)
+        self.assertEqual(cargo.command, ["cargo", "test"])
+
+    def test_debug_build_supports_default_and_named_tests(self):
+        steps = test_compiler.plan(test_compiler.parse_args(["--dev"]))
+        self.assertEqual([step.name for step in steps], ["development-build", "focused-guests"])
+        self.assertEqual(steps[0].command[-2:], ["--output", build_compiler.DEVELOPMENT_COMPILER])
+        self.assertEqual(steps[1].guests, ("tests/std",))
+        self.assertEqual(steps[1].compiler, build_compiler.DEVELOPMENT_COMPILER)
+        steps = test_compiler.plan(test_compiler.parse_args(["--dev", "a.sq", "--skip-build", "b.sq"]))
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0].guests, ("a.sq", "b.sq"))
+
+    def test_test_command_preserves_file_arguments(self):
+        command = test_compiler.test_command("squid", ["a space.sq"], 2)
+        self.assertEqual(command, ["squid", "test", "--jobs", "2", "--bail", "--json", "--", "a space.sq"])
+
+    def test_invalid_cli_combinations(self):
+        for args, message in (
+            (["--filter", "name"], "cannot be filtered"),
+            (["tests/std/a.sq"], "cannot be filtered"),
+            (["--dev", "--guest"], "not allowed with"),
+            (["--guest", "notes.md"], "Expected a test file"),
+            (["--jobs", str(test_compiler.MAX_JOBS + 1)], "--jobs must be 1 through"),
+            (["--phase-seconds", "nan"], "--phase-seconds must be positive"),
+        ):
+            with self.subTest(args=args), redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as failure:
+                    test_compiler.parse_args(args)
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+
+    def test_gate_records_timing_and_remembers_then_clears_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            compiler = root / build_compiler.DEVELOPMENT_COMPILER
+            compiler.parent.mkdir(parents=True)
+            compiler.touch()
+            sample = root / "a.sq"
+            sample.touch()
+            args = test_compiler.parse_args(["--dev", "--skip-build", "a.sq", "--timings-dir", "timings"])
+
+            def fake_phase(name, command, directory, cwd, env, **_):
+                self.assertEqual(env["SQUIDC_BIN"], str(compiler))
+                self.assertTrue((root / "build/compiler-check.lock/owner.json").is_file())
+                code = int(fake_phase.fails)
+                stdout, stderr = directory / "guest.stdout.log", directory / "guest.stderr.log"
+                stdout.write_text(json.dumps({
+                    "success": not code, "failures": ["FAIL a.sq :: example: failed"] if code else [],
+                }))
+                stderr.touch()
+                return Phase(name, command, 0.1, code, str(stdout), str(stderr))
+
+            fake_phase.fails = True
+            with patch.object(test_compiler, "run_phase", fake_phase), \
+                 redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                with self.assertRaisesRegex(test_compiler.GateFailure, "focused-guests failed"):
+                    test_compiler.run_gate(args, root)
+                timing = root / "timings/timings.json"
+                failures = root / "timings/recent-failures.json"
+                report = json.loads(timing.read_text())
+                self.assertFalse(report["success"])
+                self.assertEqual(report["active"], [])
+                self.assertEqual(report["phases"][0]["code"], 1)
+                self.assertEqual(recent_failures(failures), ["a.sq"])
+                fake_phase.fails = False
+                test_compiler.run_gate(args, root)
+                self.assertTrue(json.loads(timing.read_text())["success"])
+                self.assertEqual(recent_failures(failures), [])
+
+
+class ProjectClientTests(unittest.TestCase):
+    def test_wire_frame_utf8_and_limits(self):
+        metadata = {"kind": "build", "sources": [{"path": "/é.sq"}]}
+        frame = b"".join(encode_frame(metadata, [b"\x00\xff"]))
+        metadata_len, payload_len = struct.unpack_from("<II", frame)
+        self.assertEqual(len(frame), 8 + metadata_len + payload_len)
+        self.assertIn("é".encode(), frame)
+        self.assertEqual(read_frame(BytesIO(frame)), (metadata, b"\x00\xff"))
+        with self.assertRaisesRegex(ProjectProtocolError, "truncated"):
+            read_frame(BytesIO(frame[:-1]))
+        with self.assertRaisesRegex(ProjectProtocolError, "limits"):
+            read_frame(BytesIO(struct.pack("<II", 20, MAX_FRAME_BYTES)))
+
+    @unittest.skipIf(os.name == "nt", "test wire peer uses a shebang")
+    def test_version_two_greeting_and_timed_out_build(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            executable = directory / "peer"
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "import sys,time\n"
+                f"sys.path.insert(0, {str(ROOT)!r})\n"
+                "from scripts.integration.project_client import encode_frame, read_frame, MAX_FRAME_BYTES\n"
+                "def send(meta):\n"
+                "    sys.stdout.buffer.write(b''.join(encode_frame(meta)))\n"
+                "    sys.stdout.buffer.flush()\n"
+                "send(dict(kind='hello', protocol='squid-project', version=2, maxFrameBytes=MAX_FRAME_BYTES, "
+                "compilerIdentity='a'*64, capabilities=['project-build','utf8_bytes','abort-disposes-process']))\n"
+                "request, _ = read_frame(sys.stdin.buffer)\n"
+                "assert request['version'] == 2\n"
+                "send(dict(kind='open', id=request['id'], epoch='test', revision=0))\n"
+                "read_frame(sys.stdin.buffer)\n"
+                "time.sleep(10)\n",
+            )
+            executable.chmod(0o755)
+            with ProjectClient(executable=executable, entry=directory / "main.sq") as client:
+                self.assertEqual(client.compiler_identity, "a" * 64)
+                with self.assertRaisesRegex(TimeoutError, "Project build timed out"):
+                    client.build(timeout_ms=50)
+                with self.assertRaisesRegex(ProjectProtocolError, "closed"):
+                    client.build()
+
+    @unittest.skipUnless(RELEASE.is_file(), "release compiler is not built")
+    def test_live_compile_overlay_diagnostics_and_recovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "main.sq"
+            original = "io answer (): U32 => 42\n"
+            source.write_text(original, encoding="utf-8")
+            with ProjectClient(executable=RELEASE, entry=source, std_root=ROOT / "std",
+                               prelude=ROOT / "std/prelude.sq", native_assets={},
+                               profile_backend=True, profile_trace=True) as client:
+                self.assertRegex(client.compiler_identity, r"^[0-9a-f]{64}$")
+                first = client.build()
+                self.assertTrue(first.success, first.diagnostics)
+                self.assertEqual(first.revision, 1)
+                self.assertTrue(first.wasm.startswith(WASM_HEADER))
+                self.assertEqual(first.diagnostics, [])
+                self.assertGreater(len(first.wasm), len(WASM_HEADER))
+
+                edited = client.build(sources={source: "// café\n" + original.replace("42", "43")})
+                self.assertTrue(edited.success, edited.diagnostics)
+                self.assertEqual(edited.revision, 2)
+                self.assertNotEqual(first.wasm, edited.wasm)
+
+                failed = client.build(sources={source: original.replace("42", "missing_name")})
+                self.assertFalse(failed.success)
+                self.assertEqual(failed.wasm, b"")
+                self.assertEqual(failed.revision, edited.revision)
+                self.assertEqual(failed.diagnostics[0]["filename"], str(source))
+                self.assertEqual(failed.diagnostics[0]["offset_encoding"], "utf8_bytes")
+                self.assertIn("missing_name", failed.diagnostics[0]["message"])
+
+                recovered = client.build()
+                self.assertTrue(recovered.success, recovered.diagnostics)
+                self.assertEqual(recovered.revision, 3)
+                self.assertEqual(recovered.wasm, first.wasm)
+                self.assertEqual(source.read_text(encoding="utf-8"), original)
+                client.close()
+                self.assertTrue(client.profile_progress["events"])
+
+    @unittest.skipUnless(RELEASE.is_file(), "release compiler is not built")
+    def test_live_native_asset_payload_is_split_from_wasm(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = root / "main.sq"
+            asset = root / "a.bin"
+            entry.write_text('import * as a from "./a.bin"\n'
+                             'io const answer = case a.content of\n  $a.Content id => id\n')
+            asset.write_bytes(b"\x00\xff\xfe")
+            options = {"imports": [{"module": "a.bin.sq", "path": "a.bin", "kind": "reference",
+                                    "type": "Content", "export": "content"}]}
+            with ProjectClient(executable=RELEASE, entry=entry, std_root=ROOT / "std",
+                               prelude=ROOT / "std/prelude.sq", native_assets=options) as client:
+                first = client.build()
+                self.assertTrue(first.success, first.diagnostics)
+                item, = first.assets
+                self.assertEqual(item["path"], str(asset))
+                self.assertEqual(item["bytes"], b"\x00\xff\xfe")
+                self.assertEqual(item["start"], len(first.wasm))
+                self.assertEqual(item["sha256"], hashlib.sha256(item["bytes"]).hexdigest())
+
+                edited = client.build(asset_sources={"a.bin": b"\xff\x00"})
+                self.assertTrue(edited.success, edited.diagnostics)
+                self.assertEqual(edited.revision, 2)
+                self.assertEqual(edited.assets[0]["bytes"], b"\xff\x00")
+                self.assertEqual(first.assets[0]["bytes"], asset.read_bytes())

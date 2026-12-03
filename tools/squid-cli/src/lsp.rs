@@ -11,7 +11,7 @@ use crate::spec_docs::{INTRINSIC_DOCS, format_spec_hover, lookup_intrinsic_doc, 
 use crate::{Toolchain, discover_squid_json, fill_project_defaults, run_squidc};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::SystemTime;
@@ -724,48 +724,13 @@ struct ServeSession {
 
 impl ServeSession {
     fn read_frame(stdout: &mut ChildStdout) -> Result<(JsonValue, Vec<u8>), String> {
-        let mut header = [0u8; 8];
-        stdout
-            .read_exact(&mut header)
-            .map_err(|e| format!("serve-project header read failed: {e}"))?;
-        let meta_len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
-        let payload_len =
-            u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-        if meta_len == 0 || meta_len > 16 * 1024 * 1024 || payload_len > 64 * 1024 * 1024 {
-            return Err("serve-project frame size out of bounds".to_string());
-        }
-        let mut meta_bytes = vec![0u8; meta_len];
-        stdout
-            .read_exact(&mut meta_bytes)
-            .map_err(|e| format!("serve-project metadata read failed: {e}"))?;
-        let mut payload = vec![0u8; payload_len];
-        if payload_len > 0 {
-            stdout
-                .read_exact(&mut payload)
-                .map_err(|e| format!("serve-project payload read failed: {e}"))?;
-        }
-        let meta_str =
-            String::from_utf8(meta_bytes).map_err(|e| format!("serve-project invalid utf8: {e}"))?;
-        let json = parse_json(&meta_str)?;
-        Ok((json, payload))
+        let frame = squid_cli::project_client::read_frame(stdout)?;
+        Ok((frame.metadata, frame.payload))
     }
 
     fn write_frame(stdin: &mut ChildStdin, meta: &str, payload: &[u8]) -> Result<(), String> {
-        let mut header = [0u8; 8];
-        let meta_bytes = meta.as_bytes();
-        header[0..4].copy_from_slice(&(meta_bytes.len() as u32).to_le_bytes());
-        header[4..8].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-        stdin
-            .write_all(&header)
-            .and_then(|_| stdin.write_all(meta_bytes))
-            .and_then(|_| {
-                if payload.is_empty() {
-                    Ok(())
-                } else {
-                    stdin.write_all(payload)
-                }
-            })
-            .and_then(|_| stdin.flush())
+        let frame = squid_cli::project_client::encode_frame(meta.as_bytes(), payload)?;
+        stdin.write_all(&frame).and_then(|_| stdin.flush())
             .map_err(|e| format!("serve-project write failed: {e}"))
     }
 

@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
 mod aot_run;
-mod diag;
 mod doc;
 mod docs_cmd;
 mod fmt;
@@ -9,8 +8,8 @@ mod lint;
 mod lsp;
 mod pkg;
 mod spec_docs;
-mod wasi;
-mod wasm_abi;
+
+use squid_cli::{diag, project_client, test_harness::TempProject, wasi, wasm_abi};
 
 use diag::{JsonValue, byte_to_line_col, format_diagnostics, json_escape, parse_compiler_diagnostics, parse_json};
 use std::collections::BTreeMap;
@@ -1136,7 +1135,7 @@ enum TestModuleKind {
 struct DiscoveredModule {
     path: PathBuf,
     kind: TestModuleKind,
-    expected_rejection: Option<String>,
+    directives: TestDirectives,
 }
 
 const IGNORED_DIRS: &[&str] = &[
@@ -1148,21 +1147,58 @@ const IGNORED_DIRS: &[&str] = &[
     "generated",
 ];
 
-fn extract_rejection_marker(source: &str) -> Option<String> {
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+#[derive(Default)]
+struct TestDirectives {
+    no_prelude: bool,
+    flags: Vec<String>,
+    rejection: Option<Vec<String>>,
+    rejection_messages: Vec<String>,
+}
+
+impl TestDirectives {
+    fn parse(source: &str) -> Result<Self, String> {
+        let mut directives = Self::default();
+        for (index, line) in source.trim_start_matches('\u{feff}').lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let Some(comment) = line.strip_prefix("//") else { break };
+            let Some((key, value)) = comment.split_once(':') else { continue };
+            let value = value.trim();
+            match key.trim() {
+                "prelude" if value == "none" => directives.no_prelude = true,
+                "prelude" => return Err(format!("line {}: expected `// prelude: none`", index + 1)),
+                "flags" => for flag in value.split_whitespace() {
+                    if !matches!(flag, "--runtime-index-checks" | "--wasm3" | "--relaxed-simd"
+                        | "--tail-calls" | "--memory64" | "--single-shot" | "--require-index-proofs")
+                    {
+                        return Err(format!("line {}: unsupported test compiler flag `{flag}`", index + 1));
+                    }
+                    directives.flags.push(flag.into());
+                },
+                "rejects" => directives.rejection.get_or_insert_with(Vec::new).extend(
+                    value.split('|').map(str::trim).filter(|code| !code.is_empty()).map(str::to_owned),
+                ),
+                "rejects-message" if !value.is_empty() => directives.rejection_messages.push(value.into()),
+                "rejects-message" => return Err(format!("line {}: expected a rejection message substring", index + 1)),
+                _ => {}
+            }
         }
-        let Some(rest) = trimmed.strip_prefix("//") else {
-            break;
-        };
-        let rest = rest.trim();
-        if let Some(marker) = rest.strip_prefix("rejects:") {
-            return Some(marker.trim().to_string());
-        }
+        Ok(directives)
     }
-    None
+
+    fn expects_rejection(&self) -> bool {
+        self.rejection.is_some() || !self.rejection_messages.is_empty()
+    }
+
+    fn matches_rejection(&self, diagnostic: &diag::RawDiagnostic) -> bool {
+        self.rejection.as_ref().is_none_or(|codes| {
+            codes.is_empty() || codes.iter().any(|code| {
+                diagnostic.code.contains(code) || diagnostic.message.contains(code)
+            })
+        }) && self.rejection_messages.iter().all(|text| diagnostic.message.contains(text))
+    }
 }
 
 fn has_test_declaration(source: &str) -> bool {
@@ -1203,22 +1239,24 @@ fn walk_sq_files(
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|x| x.path())).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
+    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if ignore_dirs && IGNORED_DIRS.contains(&name) {
                 continue;
             }
             walk_sq_files(&path, ignore_dirs, only_test_pattern, tests_root, out);
-        } else if path.extension().and_then(|s| s.to_str()) == Some("sq") {
+        } else if path.extension().and_then(|s| s.to_str()) == Some("sq") && path.is_file() {
             if only_test_pattern {
                 let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
                 let parent = path.parent().unwrap_or_else(|| Path::new(""));
                 let in_tests = parent == tests_root
                     || parent == tests_root.join("traps")
-                    || parent == tests_root.join("rejected");
+                    || parent.starts_with(tests_root.join("rejected"))
+                    || parent.starts_with(tests_root.join("lang"));
                 if !name.ends_with(".test.sq") && !in_tests {
                     continue;
                 }
@@ -1279,10 +1317,11 @@ fn discover_tests(
         let Ok(source) = fs::read_to_string(&path) else {
             continue;
         };
-        let expected_rejection = extract_rejection_marker(&source);
+        let directives = TestDirectives::parse(&source)
+            .map_err(|error| format!("{}: {error}", path.strip_prefix(&cwd).unwrap_or(&path).display()))?;
         let in_rejected = path.components().any(|c| c.as_os_str() == "rejected");
         let in_traps = path.components().any(|c| c.as_os_str() == "traps");
-        let kind = if expected_rejection.is_some() || in_rejected {
+        let kind = if directives.expects_rejection() || in_rejected {
             TestModuleKind::Rejected
         } else if in_traps {
             TestModuleKind::Traps
@@ -1301,7 +1340,7 @@ fn discover_tests(
         modules.push(DiscoveredModule {
             path,
             kind,
-            expected_rejection,
+            directives,
         });
     }
     Ok(modules)
@@ -1480,6 +1519,60 @@ fn run_single_test_case(
     out
 }
 
+struct TestCompilation {
+    success: bool,
+    wasm: Option<Vec<u8>>,
+    diagnostics: Vec<diag::RawDiagnostic>,
+    stderr: String,
+}
+
+fn compile_test_module(tc: &Toolchain, module: &DiscoveredModule, compiler_opts: &[String]) -> Result<TestCompilation, String> {
+    let mut opts = compiler_opts.to_vec();
+    fill_project_defaults(tc, &module.path, &mut opts);
+    if module.directives.no_prelude {
+        opts.extend(["--prelude".into(), "none".into()]);
+    }
+    opts.extend(module.directives.flags.iter().cloned());
+    opts.push("--test".into());
+
+    // This compiler exposes runtime index checks only through serve-project.
+    if opts.iter().any(|arg| arg == "--runtime-index-checks") {
+        let options = project_client::BuildOptions::from_project_flags(&opts)?;
+        let mut client = project_client::ProjectClient::open_with_compiler(tc.require_squidc()?, &module.path, options)?;
+        let build = client.build()?;
+        client.close()?;
+        return Ok(TestCompilation {
+            success: build.ok,
+            wasm: build.wasm,
+            diagnostics: build.diagnostics.into_iter().map(|d| diag::RawDiagnostic {
+                code: d.code, filename: d.filename, start: d.start, end: d.end, message: d.message,
+            }).collect(),
+            stderr: build.stderr,
+        });
+    }
+
+    let temp = TempProject::new().map_err(|e| format!("cannot create test output directory: {e}"))?;
+    let output = temp.path().join("test.wasm");
+    let mut args = vec![
+        "build-project".to_string(),
+        module.path.to_string_lossy().into_owned(),
+        output.to_string_lossy().into_owned(),
+    ];
+    args.extend(opts);
+    let compile = run_squidc(tc, &args)?;
+    let wasm = if compile.success && module.kind != TestModuleKind::Rejected {
+        Some(fs::read(output).map_err(|e| format!("failed to read test Wasm: {e}"))?)
+    } else {
+        None
+    };
+    Ok(TestCompilation {
+        success: compile.success,
+        wasm,
+        diagnostics: parse_compiler_diagnostics(&compile.stdout),
+        stderr: compile.stderr,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_test_module(
     tc: &Toolchain,
@@ -1503,49 +1596,30 @@ fn run_test_module(
         .unwrap_or(&module.path)
         .to_string_lossy()
         .into_owned();
-    let mut opts = compiler_opts.to_vec();
-    fill_project_defaults(tc, &module.path, &mut opts);
-
-    let tmp_wasm = make_temp_wasm("test");
-    let mut build_args = vec![
-        "build-project".to_string(),
-        module.path.to_string_lossy().into_owned(),
-        tmp_wasm.to_string_lossy().into_owned(),
-        "--test".to_string(),
-    ];
-    build_args.extend(opts);
-
-    let compile = match run_squidc(tc, &build_args) {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = fs::remove_file(&tmp_wasm);
+    let (success, wasm, diags, stderr) = match compile_test_module(tc, module, compiler_opts) {
+        Ok(result) => (result.success, result.wasm, result.diagnostics, result.stderr),
+        Err(error) => {
             out.tests_failed = 1;
-            out.failed_lines.push(format!("FAIL {display_path}: {e}"));
+            out.failed_lines.push(format!("FAIL {display_path}: {error}"));
             return out;
         }
     };
 
     if module.kind == TestModuleKind::Rejected {
-        let _ = fs::remove_file(&tmp_wasm);
-        let diags = parse_compiler_diagnostics(&compile.stdout);
-        if compile.success {
+        if success {
             out.tests_failed = 1;
             out.assertions_failed = 1;
             out.failed_lines.push(format!(
                 "FAIL {display_path} (expected compilation rejection, but it compiled)"
             ));
-        } else if let Some(expected) = &module.expected_rejection
-            && !expected.is_empty()
-            && !diags
-                .iter()
-                .any(|d| d.code.contains(expected) || d.message.contains(expected))
-        {
+        } else if !diags.iter().any(|d| module.directives.matches_rejection(d)) {
             out.tests_failed = 1;
             out.assertions_failed = 1;
-            let got: Vec<&str> = diags.iter().map(|d| d.code.as_str()).collect();
+            let expected = module.directives.rejection.as_deref().unwrap_or_default().join(" | ");
+            let messages = &module.directives.rejection_messages;
+            let got = if diags.is_empty() { stderr.trim().to_owned() } else { format_diagnostics(&diags) };
             out.failed_lines.push(format!(
-                "FAIL {display_path}: expected rejection `{expected}`, got {:?}",
-                got
+                "FAIL {display_path}: expected rejection (codes {expected:?}, message substrings {messages:?})\n{got}"
             ));
         } else {
             out.tests_passed = 1;
@@ -1556,32 +1630,18 @@ fn run_test_module(
         return out;
     }
 
-    if !compile.success {
-        let _ = fs::remove_file(&tmp_wasm);
-        let diags = parse_compiler_diagnostics(&compile.stdout);
+    let Some(wasm) = wasm else {
         out.tests_failed = 1;
         out.assertions_failed = 1;
         let detail = if !diags.is_empty() {
             format_diagnostics(&diags)
         } else {
-            compile.stderr.trim().to_string()
+            stderr.trim().to_string()
         };
         out.failed_lines
             .push(format!("FAIL {display_path} (compile error):\n{detail}"));
         return out;
-    }
-
-    let wasm = match fs::read(&tmp_wasm) {
-        Ok(b) => b,
-        Err(e) => {
-            let _ = fs::remove_file(&tmp_wasm);
-            out.tests_failed = 1;
-            out.failed_lines
-                .push(format!("FAIL {display_path}: failed to read wasm: {e}"));
-            return out;
-        }
     };
-    let _ = fs::remove_file(&tmp_wasm);
 
     let guest = match WtimeGuest::compile(&wasm, cfg.clone()) {
         Ok(g) => g,
@@ -1790,7 +1850,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
                 }
                 i += 2;
             }
-            _ if is_compiler_flag_without_value(arg) => {
+            _ if is_compiler_flag_without_value(arg) || matches!(arg, "--runtime-index-checks" | "--single-shot") => {
                 compiler_opts.push(arg.to_string());
                 i += 1;
             }
@@ -1823,7 +1883,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     };
     if modules.is_empty() {
         if json {
-            println!("{{\"success\":true,\"testsPassed\":0,\"testsFailed\":0,\"assertionsPassed\":0,\"assertionsFailed\":0}}");
+            println!("{{\"success\":true,\"modulesPassed\":0,\"modulesFailed\":0,\"testsPassed\":0,\"testsFailed\":0,\"assertionsPassed\":0,\"assertionsFailed\":0}}");
         } else {
             println!("No Squid test modules found.");
         }
@@ -1911,12 +1971,19 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
             .collect()
     };
 
+    let mut modules_passed = 0;
+    let mut modules_failed = 0;
     let mut tests_passed = 0u64;
     let mut tests_failed = 0u64;
     let mut assertions_passed = 0u64;
     let mut assertions_failed = 0u64;
     let mut failed_lines: Vec<String> = Vec::new();
     for outcome in outcomes {
+        if outcome.tests_failed > 0 {
+            modules_failed += 1;
+        } else if outcome.tests_passed > 0 {
+            modules_passed += 1;
+        }
         tests_passed += outcome.tests_passed;
         tests_failed += outcome.tests_failed;
         assertions_passed += outcome.assertions_passed;
@@ -1934,7 +2001,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     if json {
         let failures_json: Vec<String> = failed_lines.iter().map(|s| json_escape(s)).collect();
         println!(
-            "{{\"success\":{success},\"testsPassed\":{tests_passed},\"testsFailed\":{tests_failed},\"assertionsPassed\":{assertions_passed},\"assertionsFailed\":{assertions_failed},\"jobs\":{jobs},\"elapsedMs\":{elapsed_ms:.1},\"failures\":[{}]}}",
+            "{{\"success\":{success},\"modulesPassed\":{modules_passed},\"modulesFailed\":{modules_failed},\"testsPassed\":{tests_passed},\"testsFailed\":{tests_failed},\"assertionsPassed\":{assertions_passed},\"assertionsFailed\":{assertions_failed},\"jobs\":{jobs},\"elapsedMs\":{elapsed_ms:.1},\"failures\":[{}]}}",
             failures_json.join(",")
         );
     } else {
@@ -1945,7 +2012,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
             }
         }
         println!(
-            "\n{} | {} tests passed, {} failed | {} assertions passed, {} failed | {:.1} ms ({jobs} jobs, wtime {WTIME_VERSION})",
+            "\n{} | {modules_passed} modules passed, {modules_failed} failed | {} tests passed, {} failed | {} assertions passed, {} failed | {:.1} ms ({jobs} jobs, wtime {WTIME_VERSION})",
             if success { "PASS" } else { "FAIL" },
             tests_passed,
             tests_failed,

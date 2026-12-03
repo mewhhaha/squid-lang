@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-#[derive(Clone, Debug)]
-#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum JsonValue {
     Null,
     Bool(bool),
@@ -13,6 +12,24 @@ pub enum JsonValue {
     Str(String),
     Array(Vec<JsonValue>),
     Object(BTreeMap<String, JsonValue>),
+}
+
+impl From<&str> for JsonValue {
+    fn from(value: &str) -> Self {
+        Self::Str(value.into())
+    }
+}
+
+impl From<String> for JsonValue {
+    fn from(value: String) -> Self {
+        Self::Str(value)
+    }
+}
+
+impl From<u64> for JsonValue {
+    fn from(value: u64) -> Self {
+        Self::Number(value as f64)
+    }
 }
 
 impl JsonValue {
@@ -39,8 +56,60 @@ impl JsonValue {
 
     pub fn as_u64(&self) -> Option<u64> {
         match self {
-            JsonValue::Number(n) if *n >= 0.0 => Some(*n as u64),
+            JsonValue::Number(n) if *n >= 0.0 && *n < u64::MAX as f64 && n.fract() == 0.0 => {
+                Some(*n as u64)
+            }
             _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut text = String::new();
+        self.write_json(&mut text);
+        text
+    }
+
+    fn write_json(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        match self {
+            Self::Null => out.push_str("null"),
+            Self::Bool(value) => {
+                let _ = write!(out, "{value}");
+            }
+            Self::Number(value) if value.is_finite() => {
+                let _ = write!(out, "{value}");
+            }
+            Self::Number(_) => out.push_str("null"),
+            Self::Str(value) => out.push_str(&json_escape(value)),
+            Self::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i != 0 {
+                        out.push(',');
+                    }
+                    item.write_json(out);
+                }
+                out.push(']');
+            }
+            Self::Object(fields) => {
+                out.push('{');
+                for (i, (key, value)) in fields.iter().enumerate() {
+                    if i != 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&json_escape(key));
+                    out.push(':');
+                    value.write_json(out);
+                }
+                out.push('}');
+            }
         }
     }
 
@@ -55,7 +124,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue, String> {
         pos: 0,
     };
     p.skip_ws();
-    let v = p.parse_value()?;
+    let v = p.parse_value(0)?;
     p.skip_ws();
     if p.pos != p.bytes.len() {
         return Err("trailing characters in JSON".to_string());
@@ -82,11 +151,14 @@ impl<'a> JsonParser<'a> {
         self.bytes.get(self.pos).copied()
     }
 
-    fn parse_value(&mut self) -> Result<JsonValue, String> {
+    fn parse_value(&mut self, depth: usize) -> Result<JsonValue, String> {
+        if depth > 128 {
+            return Err("JSON nesting exceeds 128 levels".into());
+        }
         self.skip_ws();
         match self.peek() {
-            Some(b'{') => self.parse_object(),
-            Some(b'[') => self.parse_array(),
+            Some(b'{') => self.parse_object(depth + 1),
+            Some(b'[') => self.parse_array(depth + 1),
             Some(b'"') => self.parse_string().map(JsonValue::Str),
             Some(b't') => self.expect_lit(b"true", JsonValue::Bool(true)),
             Some(b'f') => self.expect_lit(b"false", JsonValue::Bool(false)),
@@ -105,7 +177,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_object(&mut self) -> Result<JsonValue, String> {
+    fn parse_object(&mut self, depth: usize) -> Result<JsonValue, String> {
         self.pos += 1; // '{'
         let mut map = BTreeMap::new();
         self.skip_ws();
@@ -121,8 +193,10 @@ impl<'a> JsonParser<'a> {
                 return Err(format!("expected ':' at byte {}", self.pos));
             }
             self.pos += 1;
-            let val = self.parse_value()?;
-            map.insert(key, val);
+            let val = self.parse_value(depth)?;
+            if map.insert(key, val).is_some() {
+                return Err("duplicate JSON object key".into());
+            }
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -135,7 +209,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_array(&mut self) -> Result<JsonValue, String> {
+    fn parse_array(&mut self, depth: usize) -> Result<JsonValue, String> {
         self.pos += 1; // '['
         let mut items = Vec::new();
         self.skip_ws();
@@ -144,7 +218,7 @@ impl<'a> JsonParser<'a> {
             return Ok(JsonValue::Array(items));
         }
         loop {
-            items.push(self.parse_value()?);
+            items.push(self.parse_value(depth)?);
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -205,7 +279,9 @@ impl<'a> JsonParser<'a> {
                             if (0xDC00..=0xDFFF).contains(&low) {
                                 self.pos += 6;
                                 let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                                out.push(char::from_u32(combined).unwrap_or(char::REPLACEMENT_CHARACTER));
+                                out.push(
+                                    char::from_u32(combined).unwrap_or(char::REPLACEMENT_CHARACTER),
+                                );
                                 continue;
                             }
                         }
@@ -213,6 +289,8 @@ impl<'a> JsonParser<'a> {
                     }
                     _ => return Err(format!("unknown escape \\{}", esc as char)),
                 }
+            } else if b < 0x20 {
+                return Err("unescaped control character in JSON string".into());
             } else if b < 0x80 {
                 out.push(b as char);
             } else {
@@ -308,7 +386,10 @@ pub fn parse_compiler_diagnostics(stdout: &str) -> Vec<RawDiagnostic> {
                 .unwrap_or("<input>")
                 .to_string();
             let start = val.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            let end = val.get("end").and_then(|v| v.as_u64()).unwrap_or(start as u64) as usize;
+            let end = val
+                .get("end")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(start as u64) as usize;
             let message = val
                 .get("message")
                 .and_then(|v| v.as_str())
@@ -389,7 +470,11 @@ pub fn format_diagnostics(diags: &[RawDiagnostic]) -> String {
                 .map(|s| s.chars().count())
                 .unwrap_or(1)
                 .max(1);
-            let carets = format!("{}{}", " ".repeat(col.saturating_sub(1)), "^".repeat(span_chars));
+            let carets = format!(
+                "{}{}",
+                " ".repeat(col.saturating_sub(1)),
+                "^".repeat(span_chars)
+            );
             lines.push(format!(" {pad} | {carets}"));
         } else {
             lines.push(format!("at {}:{}-{}", d.filename, d.start, d.end));

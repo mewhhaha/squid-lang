@@ -1,25 +1,80 @@
-# Build the optimized compiler and its package payload.
-build:
-  deno task package:build
+set positional-arguments
+
+# Build the optimized compiler and native CLI.
+build: build-compiler build-cli
 
 # Build the debug compiler during compiler development.
-dev:
-  deno task build:compiler:dev
+dev: build-compiler-dev
 
-check:
-  deno task check
+check: check-editor test
 
-test:
-  deno task test
+test: test-compiler
 
-guide:
-  deno task squid guide
+build-compiler *args:
+  python3 scripts/build_compiler.py --release "$@"
+
+build-compiler-dev *args:
+  python3 scripts/build_compiler.py --dev "$@"
+
+build-compiler-pgo *args:
+  python3 scripts/build_compiler.py --pgo "$@"
+
+test-compiler *args:
+  python3 scripts/test_compiler.py "$@"
+
+test-compiler-dev *args:
+  python3 scripts/test_compiler.py --dev "$@"
+
+test-guest *args:
+  python3 scripts/test_compiler.py --guest "$@"
+
+test-std *args:
+  squid test tests/std "$@"
+
+test-lang *args:
+  if [ -d tests/lang ] && [ -n "$(find tests/lang -type f -name '*.sq' -print -quit)" ]; then squid test tests/lang "$@"; fi
+
+test-cli *args:
+  cd tools/squid-cli && cargo test "$@"
+
+test-tooling:
+  python3 -m unittest discover -s tests/tooling -p 'test_*.py'
+
+build-cli *args:
+  cd tools/squid-cli && cargo build --release --locked "$@"
+
+guide *args:
+  squid guide "$@"
 
 compile source="examples/prelude.sq" output="build/example.wasm":
-  deno task squid build {{quote(source)}} {{quote(output)}}
+  squid build {{quote(source)}} {{quote(output)}}
 
 fmt source:
-  deno task squid fmt {{quote(source)}}
+  squid fmt {{quote(source)}}
 
-install:
-  deno task helix:install
+generate-editor:
+  cd editor/tree-sitter-squid && tree-sitter generate --abi 14 --js-runtime native
+
+check-editor: generate-editor
+  cd editor/tree-sitter-squid && XDG_CACHE_HOME="$PWD/.cache" tree-sitter test --config-path cli-config.json
+  cd editor/tree-sitter-squid && XDG_CACHE_HOME="$PWD/.cache" tree-sitter parse --config-path cli-config.json --grammar-path . --quiet ../../examples/syntax.sq ../../examples/ecs.sq ../../examples/host_capabilities.sq ../../examples/host_io.sq
+
+test-editor:
+  python3 -m unittest discover -s tests/tooling -p 'test_helix_languages.py'
+
+install: install-helix
+
+install-helix *args: check-editor test-editor
+  python3 editor/helix/install.py "$@"
+
+build-gdev *args:
+  python3 scripts/integration/build_gdev.py "$@"
+
+time-gdev-edits *args:
+  python3 scripts/integration/time_gdev_edits.py "$@"
+
+time-gdev-parse *args:
+  python3 scripts/integration/time_gdev_parse.py "$@"
+
+time-gdev-staging *args:
+  python3 scripts/integration/time_gdev_staging.py "$@"
