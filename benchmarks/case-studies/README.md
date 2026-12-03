@@ -2287,6 +2287,32 @@ contract so the caller can publish the output only on success.
 [Plan prototype and bounds witnesses](pack-gather-width-results.json) ·
 [Calibrated phase profile](pack-operand-packet-results.json)
 
+### Static SIMD operand tables
+
+Each Git copy command's seven flag bits select an operand layout. The
+previous shuffle decoder built its lookup array in the guest. The current
+compiler can load an immutable literal directly, so the new probe uses a
+static table to expand the operand bytes. With the same `x86-64-v3` target,
+the static variants cut isolated plan-building time by **4–8%**. The
+generic C build used **35–40% more** isolated plan time than its scalar
+control. In 23 paired whole-pack rounds per placement, the `x86-64-v3`
+variants ranged from **0.52% less to 0.40% more** paired CPU than the same
+target's scalar build. All **552** indexes and 35 plan boundary cases
+matched. The indexer keeps the scalar operand decoder.
+[Target-specific samples, artifacts, and witnesses](pack-static-mask-results.json)
+
+A `#run` array generator can express the packed 128-entry table in
+ordinary Squid. The compiler materializes its result through Wasm code.
+The generated-table decoder used **29–35% more** isolated CPU than the
+scalar `x86-64-v3` control. A standalone indexed read of a staged
+128-element `#[U64]` table emitted **7,054 Wasm bytes**. The equivalent
+literal emitted **5,784 bytes** and a static data segment. Both returned
+the same 128 values and trapped on the same three invalid indices. A
+general lowering could put eligible staged arrays in static data while
+preserving their build dependencies and materializing owned results
+when they escape. The whole-pack timings quantify the benefit available
+from this table. [Staging reproducer and Wasm evidence](pack-static-mask-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
