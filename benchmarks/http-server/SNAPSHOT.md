@@ -75,11 +75,11 @@ the independent oracle on **23,580 paths** through both the copied and
 borrowed entry points. Short and absent bindings trapped and a valid
 binding worked afterward.
 
-Across 25 measured rounds on each of two CPU cores, shared slots took
-**6.2–6.3% more mixed lookup CPU** and **11.6–11.8% more alias lookup CPU**
-than the unchanged trie rebuilt with the same compiler. The faster dense
-variant took **1.3–1.4% more mixed lookup CPU** and needed **48,944 bytes**
-of static data. The previous SIMD exact-path probe still saved about
+With identical compiler and linker flags, 25 measured rounds on each of
+two CPU cores put shared slots **6.5–6.6% higher on mixed lookup CPU** and
+**11.5–11.8% higher on alias lookup CPU** than the rebuilt trie. The faster
+dense variant took **1.4–2.8% more mixed lookup CPU** and needed **48,944
+bytes** of static data. The previous SIMD exact-path probe still saved about
 **20%** on mixed lookup, around **12 ns** per call. At the measured server
 CPU cost, a save of that size accounts for about **0.2%** of request CPU.
 The maintained trie stays in place. [Timings, path witnesses, and generators](transition-row-results.json)
