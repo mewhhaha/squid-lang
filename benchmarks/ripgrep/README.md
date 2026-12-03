@@ -1486,6 +1486,53 @@ That is an estimate of the wrapper cost. The full search also has
 guest scanning, file I/O, and output work.
 [Cycle profiles](filename-batch-results.json)
 
+### Advancing the SIMD cursor by candidate starts
+
+The short-literal filename loop now advances from a candidate's first
+byte. The two anchor offsets only locate the filter loads, so a set mask
+bit gives the candidate's position directly. The previous loop advanced
+from the first anchor and had to subtract its offset when checking a
+candidate.
+
+| Workload | Paired CPU change versus prior Squid | Paired CPU change versus matched Rust |
+| --- | ---: | ---: |
+| Source filenames, four workers | −0.89% to −0.81% | +0.52% to +2.99% |
+| Dense source count, four workers | −1.07% to −0.46% | +2.41% to +2.63% |
+| Sparse source count, four workers | −1.33% to −0.12% | −1.65% to −1.15% |
+| Sparse source count, one worker | −1.52% to −0.26% | −0.10% to +0.14% |
+| Dense log count, four workers | −1.12% to +0.16% | −9.78% to −9.48% |
+| Sparse log count, four workers | −1.06% to +0.13% | −2.47% to −1.25% |
+
+These are paired medians from 29 timed rounds on each of two placements.
+Filename search used **0.8–1.3% less wall time** than prior Squid and
+**0.7–3.9% more wall time** than matched Rust. It used **2.5–3.8% more
+peak RSS** than matched Rust. It remained ahead of both stock ripgrep
+modes on all three metrics. On sparse logs, paired CPU against mapped
+ripgrep ranged from **2.66% lower to 0.13% higher**. All six scored
+output hashes matched on every run. The retained build also passed all
+14 standard edge cases, **87,216** checks against a byte oracle, and 14
+malformed-packet traps followed by successful scans.
+[Samples, verification, and artifact identities](filename-cursor-results.json)
+
+A replay of 1,220 batches and 2,490 continuation packets from the same
+files measured **1.5–1.8% less time** inside continuation calls and
+**1.7–2.3% more** inside initial batch calls. One prototype combined an
+overlapping final SIMD vector with the candidate cursor. Against the
+original cursor and tail, it raised continuation time by **1.1–3.8%**
+and initial batch time by **13.4–14.6%**. Applying the cursor change to
+the newline-counting loop raised dense-log CPU by **4.4–5.4%**.
+
+The filename host also tried scanning two continuation windows together.
+It saved **0.8% CPU** on one placement and added **0.6%** on the other
+against the same guest and the original host. Peak RSS fell **1.4–1.8%**
+in that comparison. The scored runner batches initial windows and follows
+each unmatched file independently. Folding either loop's invariant address
+arithmetic in the backend would generalize the local source change.
+That needs the vector bounds proof to survive lowering and a check of the
+generated loop and register pressure on both the filename and count paths.
+The measured source change puts the expected filename saving near one
+percent. [Packet replay and prototype changes](filename-cursor-results.json)
+
 ## The scanner
 
 `io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)

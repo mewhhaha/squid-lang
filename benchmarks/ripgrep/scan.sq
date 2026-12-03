@@ -168,42 +168,45 @@ func scan_general_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -
     matched := true
   return { matched_lines: count, open_line_matched: matched }
 
-@[inline] func next_literal_short input -> needle_start -> length -> (vector_end: U32) -> (off1: U32) -> (dist: U32) -> first -> last -> (fast_end: U32) -> expected -> valid -> from: U32 =>
-  let at: U32 = from + off1
+@[inline] func next_literal_short input -> needle_start -> length -> (vector_end: U32) -> (off1: U32) -> (dist: U32) -> first -> last -> (fast_limit: U32) -> expected -> valid -> from: U32 =>
+  // Keep the cursor at the candidate start. The anchor offsets only locate
+  // the two filter loads, and a set mask bit directly names a candidate.
+  let at: U32 = from
+  let off2 = off1 + dist
   for ever:
-    if at + 32 > fast_end:
+    if at + 32 > fast_limit:
       break
-    let starts_low = simd.load_u8x16 at input
-    let ends_low = simd.load_u8x16 (at + dist) input
-    let starts_high = simd.load_u8x16 (at + 16) input
-    let ends_high = simd.load_u8x16 (at + dist + 16) input
+    let starts_low = simd.load_u8x16 (at + off1) input
+    let ends_low = simd.load_u8x16 (at + off2) input
+    let starts_high = simd.load_u8x16 (at + off1 + 16) input
+    let ends_high = simd.load_u8x16 (at + off2 + 16) input
     let low = candidate_mask starts_low ends_low first last
     let high = candidate_mask starts_high ends_high first last
     let mask = low | (high << 16)
     for ever:
       if mask == 0:
         break
-      let pos = at - off1 + bytes.first_mask_bit mask
+      let pos = at + bytes.first_mask_bit mask
       let actual = simd.load_u8x16 pos input
       if (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid:
         return pos
       mask := self & (self - 1)
     at := self + 32
   // There are at most 31 complete vector starts plus up to 15 short starts left.
-  if at + 16 <= fast_end:
-    let begins = simd.load_u8x16 at input
-    let ends = simd.load_u8x16 (at + dist) input
+  if at + 16 <= fast_limit:
+    let begins = simd.load_u8x16 (at + off1) input
+    let ends = simd.load_u8x16 (at + off2) input
     let mask = candidate_mask begins ends first last
     for ever:
       if mask == 0:
         break
-      let pos = at - off1 + bytes.first_mask_bit mask
+      let pos = at + bytes.first_mask_bit mask
       let actual = simd.load_u8x16 pos input
       if (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid:
         return pos
       mask := self & (self - 1)
     at := self + 16
-  for pos in (at - off1) .. vector_end:
+  for pos in at .. vector_end:
     let equal = true
     for i in 0 .. length:
       if (input.at (needle_start + i)) != (input.at (pos + i)):
@@ -337,10 +340,10 @@ func scan_block (input: #[U8]) -> (needle_start: U32) -> (length: U32) -> (limit
   let last = simd.u8_splat (input.at (needle_start + off2))
   if first_only and not open_line_matched:
     let cursor = needle_start + length
-    let fast_end = min vector_end (input.length - 15) + off1
+    let fast_limit = min vector_end (input.length - 15)
     let expected = simd.load_u8x16 needle_start input
     let valid = (1 << length) - 1
-    let hit = next_literal_short input needle_start length vector_end off1 dist first last fast_end expected valid cursor
+    let hit = next_literal_short input needle_start length vector_end off1 dist first last fast_limit expected valid cursor
     return { matched_lines: (if hit != 0 then 1 else 0), open_line_matched: false }
   if first_only:
     return scan_general_block input needle_start length limit open_line_matched true
@@ -392,10 +395,10 @@ io scan_first_batch (packet: #[U8]): U64 =>
       continue
     let from = at + 4
     let end = from + size - (length - 1)
-    let fast_end = min end (packet.length - 15) + left
+    let fast_limit = min end (packet.length - 15)
     let hit: U32 = 0
     if short:
-      hit := next_literal_short packet 4 length end left distance first last fast_end expected valid from
+      hit := next_literal_short packet 4 length end left distance first last fast_limit expected valid from
     else:
       hit := next_literal packet 4 length end left distance first last from
     if hit != 0:
