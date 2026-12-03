@@ -1,0 +1,1812 @@
+{
+  "method": {
+    "squid_revision": "dd55c99e312ea46f3c98b851becd4b35430a40d0",
+    "static_web_server_revision": "27aa3450b6bf70bd1fa553b2197b53032affcba1",
+    "hyper": "0.14.32",
+    "rust": "1.99.0 (b940084d7 2026-09-28)",
+    "go": "go1.27.4-X:nodwarf5",
+    "kernel": "Linux 7.3.5-2-cachyos",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "ferron": "3.0.0-rc.11",
+    "corpus": "Original 153-file deterministic snapshot corpus on tmpfs with 128 small, 152 mixed and three SWS control requests.",
+    "driver": "Original load.go built with go build -trimpath, validates each status and length. Cached Ferron uses its own response bytes for 404s.",
+    "controls": "Immutable misses on for snapshot arms, off for the stock servers. The matched native trie has the same root and three arrays as the generated Squid catalog.",
+    "measurement": "Fresh server processes with warmup, disjoint physical cores for client and server, rotating/reversed order. Global CPU pressure is recorded before each round.",
+    "build": "Cargo --release --no-default-features --features experimental --bin static-web-server, with RUSTFLAGS=--cfg tokio_unstable. Only the diagnostic builds set HYPER_WIRE_WITNESS=1.",
+    "aot": "Wtime x64 with guard pages and --blot-cdylib. The same guest binary serves all Squid variants."
+  },
+  "artifact_sha256": {
+    "server-upstream": "2b8893b880749e5594182e7899a7a484936c4190be7bd24e992560b2ba532464",
+    "server-snapshot": "aa2bc252e900caadbf65b2d58b376baaff0975b691224673352217b9d62c4473",
+    "server-wire": "68e6962ab639bafe270e5a3340aa3ad1e05d517f81c62bdbf1ee3a2bd34ef31d",
+    "server-wire-trace": "7ef0b18957d31a9e6e80130e54d1ec61e1debc0b986e26cde5f82df35eb35b5f",
+    "assets.txt": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+    "snapshot.sq": "4ff2ce089202924906d11da0c0367cd109e7cc2a2df800f9fd2c04a8a3f98768",
+    "snapshot.wasm": "79d2a2f88a40c44c1f667fee941a829d54dfdff9c4445856ba00e3cb1f38b52e",
+    "snapshot.so": "09af7ac6a5ffd34113d4d826f325f0fd7c7125337f4095c205f3d8bb7b8de4b8",
+    "http-load": "24b280c2675cd141942251ef281b97639d2ead795ee7abd2a6f71ee0551240d9",
+    "ferron": "4455977a925155d927efd112b706298fe566d58cd3935eec84d874cfa4b18c10",
+    "ferron-3.0.0-rc.11-x86_64-unknown-linux-gnu.tar.gz": "8db96c57ae01e8e8a4a6fe36447953aedaedf8078753c46de6370fb228c5d90c",
+    "sws-cache.toml": "a33aa9af0b6a97c3eb7d6a6ad6350b7e0578f9c420a5e2937b14d0ad4c3017ec",
+    "historical-native-trie.rs": "65ee3c41f7ebe9740743895e0d91975ef0fd3272188cead4ff9cd2e6d701019a",
+    "wire-allocations.so": "a122c21b5e53de1e8936690f2fe942e7644d48f69d65693ff595bd69e8f45c96",
+    "squidc-goose": "d86d90a90f50f72b4969a8bed4c872e35e1c88452bd119f22169f8050cb68294",
+    "wtime-aot": "ed673fc07174bb52309c9ae42e76782dbafb92f3af4ff40bbbc71573ea881036"
+  },
+  "stock_witnesses": {
+    "sws": {
+      "small": {
+        "responses": 128,
+        "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+        "response_sha256": "443a9b674abdc57e5f9c365567367db83041f4ea228684cad5538fd03e2895c5",
+        "body_mismatches": []
+      },
+      "mixed": {
+        "responses": 152,
+        "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+        "response_sha256": "36c24311a63cd25027ea9360208fe3d033dbff799e95873004d0a976a9fd17e3",
+        "body_mismatches": []
+      },
+      "controls": {
+        "responses": 3,
+        "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+        "response_sha256": "b9c6c15100be2b4f46eff43a2531577dbe518132f0a5e8cb1788094636240dbc",
+        "body_mismatches": []
+      }
+    },
+    "sws-cache": {
+      "small": {
+        "responses": 128,
+        "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+        "response_sha256": "443a9b674abdc57e5f9c365567367db83041f4ea228684cad5538fd03e2895c5",
+        "body_mismatches": []
+      },
+      "mixed": {
+        "responses": 152,
+        "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+        "response_sha256": "36c24311a63cd25027ea9360208fe3d033dbff799e95873004d0a976a9fd17e3",
+        "body_mismatches": []
+      },
+      "controls": {
+        "responses": 3,
+        "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+        "response_sha256": "b9c6c15100be2b4f46eff43a2531577dbe518132f0a5e8cb1788094636240dbc",
+        "body_mismatches": []
+      }
+    },
+    "ferron": {
+      "small": {
+        "responses": 128,
+        "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+        "response_sha256": "7f46bdab76d53fa902fabf27b2599a17c7e428288a513b3bae08cee76112e7b4",
+        "body_mismatches": []
+      },
+      "mixed": {
+        "responses": 152,
+        "plan_sha256": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+        "response_sha256": "fc2ac98ed7ac5e8f2f2adef17a108636e965f46435615d0d27b30bb737e19fb2",
+        "body_mismatches": [
+          "/missing/1.bin",
+          "/missing/5.bin",
+          "/missing/7.bin",
+          "/missing/4.bin",
+          "/missing/0.bin",
+          "/missing/3.bin",
+          "/missing/6.bin",
+          "/missing/2.bin"
+        ]
+      }
+    },
+    "ferron-cache": {
+      "small": {
+        "responses": 128,
+        "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+        "response_sha256": "75a92fd37f40363373f64ff72c64f61d9fd343c78976da38e71db0f815388c58",
+        "body_mismatches": []
+      },
+      "mixed": {
+        "responses": 152,
+        "plan_sha256": "e64bc381f2ab9ce631fe5034c591c0564b764468b0a3f712fcbd29a227c56c7d",
+        "response_sha256": "5ce6dc82bfa983dccea1f8b2b893d21dddf6e6b878fe8c506582a95e5e0b67b1",
+        "body_mismatches": [
+          "/missing/1.bin",
+          "/missing/5.bin",
+          "/missing/7.bin",
+          "/missing/4.bin",
+          "/missing/0.bin",
+          "/missing/3.bin",
+          "/missing/6.bin",
+          "/missing/2.bin"
+        ]
+      }
+    }
+  },
+  "witnesses": {
+    "verified": {
+      "trace": {
+        "sws": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "224f99a55b1c53905c61711fe661c1391dc3856f81df7e81ca56ad2d521d2d31",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "3ce2edbce292935278c701d4ab5daad739762525127df303cba6153299ca8db5",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "668e7b6423777480ffa505965388ea32e82cc5b48e03da8fb000d1a67fbeb074",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "786d10b51b4d060cb53f0d40e29880f9871ea67148eff16a6ebe7d243cdb3e24"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "4a45c67056bbcf0baa36b33957f334d836e2d6518580787ebac5aff7f4c9e251"
+          }
+        },
+        "baseline-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "224f99a55b1c53905c61711fe661c1391dc3856f81df7e81ca56ad2d521d2d31",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "3ce2edbce292935278c701d4ab5daad739762525127df303cba6153299ca8db5",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "668e7b6423777480ffa505965388ea32e82cc5b48e03da8fb000d1a67fbeb074",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "786d10b51b4d060cb53f0d40e29880f9871ea67148eff16a6ebe7d243cdb3e24"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "4a45c67056bbcf0baa36b33957f334d836e2d6518580787ebac5aff7f4c9e251"
+          }
+        },
+        "template-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "224f99a55b1c53905c61711fe661c1391dc3856f81df7e81ca56ad2d521d2d31",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "3ce2edbce292935278c701d4ab5daad739762525127df303cba6153299ca8db5",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "668e7b6423777480ffa505965388ea32e82cc5b48e03da8fb000d1a67fbeb074",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "786d10b51b4d060cb53f0d40e29880f9871ea67148eff16a6ebe7d243cdb3e24"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "4a45c67056bbcf0baa36b33957f334d836e2d6518580787ebac5aff7f4c9e251"
+          },
+          "active_hook": {
+            "encoded_hits": 260,
+            "encoder_fallbacks": 1
+          }
+        },
+        "template-native-trie-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "224f99a55b1c53905c61711fe661c1391dc3856f81df7e81ca56ad2d521d2d31",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "3ce2edbce292935278c701d4ab5daad739762525127df303cba6153299ca8db5",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "668e7b6423777480ffa505965388ea32e82cc5b48e03da8fb000d1a67fbeb074",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "786d10b51b4d060cb53f0d40e29880f9871ea67148eff16a6ebe7d243cdb3e24"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "4a45c67056bbcf0baa36b33957f334d836e2d6518580787ebac5aff7f4c9e251"
+          },
+          "active_hook": {
+            "encoded_hits": 260,
+            "encoder_fallbacks": 1
+          }
+        }
+      },
+      "scored_binary": {
+        "sws": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "87d11200b06467a2b2778a1a2669a5caf1f317a301248842fc3d9e62ad32f804",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "b4dd57e73f59e71f7fa87a937e290c81c0f1db9dfce548272d88290b4ed365ff",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "0c746cdd2d30dd120b3fc1279e6288f062e098b277b0c8ece68ba69773ce1ffd",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "5e2cc73eb6d7226b39561ceb96539410f57c5e74c3efde538812477f83180854"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "daa17397737449fe4cb47abcb22b3098309f8486e6852aa14f41a80d05495550"
+          }
+        },
+        "baseline-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "87d11200b06467a2b2778a1a2669a5caf1f317a301248842fc3d9e62ad32f804",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "b4dd57e73f59e71f7fa87a937e290c81c0f1db9dfce548272d88290b4ed365ff",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "0c746cdd2d30dd120b3fc1279e6288f062e098b277b0c8ece68ba69773ce1ffd",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "5e2cc73eb6d7226b39561ceb96539410f57c5e74c3efde538812477f83180854"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "daa17397737449fe4cb47abcb22b3098309f8486e6852aa14f41a80d05495550"
+          }
+        },
+        "template-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "87d11200b06467a2b2778a1a2669a5caf1f317a301248842fc3d9e62ad32f804",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "b4dd57e73f59e71f7fa87a937e290c81c0f1db9dfce548272d88290b4ed365ff",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "0c746cdd2d30dd120b3fc1279e6288f062e098b277b0c8ece68ba69773ce1ffd",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "5e2cc73eb6d7226b39561ceb96539410f57c5e74c3efde538812477f83180854"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "daa17397737449fe4cb47abcb22b3098309f8486e6852aa14f41a80d05495550"
+          }
+        },
+        "template-native-trie-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "87d11200b06467a2b2778a1a2669a5caf1f317a301248842fc3d9e62ad32f804",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "b4dd57e73f59e71f7fa87a937e290c81c0f1db9dfce548272d88290b4ed365ff",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "0c746cdd2d30dd120b3fc1279e6288f062e098b277b0c8ece68ba69773ce1ffd",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "5e2cc73eb6d7226b39561ceb96539410f57c5e74c3efde538812477f83180854"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "daa17397737449fe4cb47abcb22b3098309f8486e6852aa14f41a80d05495550"
+          }
+        }
+      }
+    },
+    "deferred": {
+      "trace": {
+        "sws": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "958f11d00399ee5383c9bafea810f5cc97130ff2687ed4426044c38c1807b50c",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "f48b31561c47049a2dc5012e8f24dc365af4a3acda96ea90ae5e68674cc7bee7",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "d3721af791f773d52c9581a911d55e1f41cf6723147c499787bcef9effa8c4ec",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "6f5a7a2008eab684c0fa733a5a2e6177818a3433029a4a45667a532b7c002cd2"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "ff0b7e8de5cf5bc96223a0233fccbb9a762e2a04588774d62bb6945df0b7a08a"
+          }
+        },
+        "baseline-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "958f11d00399ee5383c9bafea810f5cc97130ff2687ed4426044c38c1807b50c",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "f48b31561c47049a2dc5012e8f24dc365af4a3acda96ea90ae5e68674cc7bee7",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "d3721af791f773d52c9581a911d55e1f41cf6723147c499787bcef9effa8c4ec",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "6f5a7a2008eab684c0fa733a5a2e6177818a3433029a4a45667a532b7c002cd2"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "ff0b7e8de5cf5bc96223a0233fccbb9a762e2a04588774d62bb6945df0b7a08a"
+          }
+        },
+        "template-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "958f11d00399ee5383c9bafea810f5cc97130ff2687ed4426044c38c1807b50c",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "f48b31561c47049a2dc5012e8f24dc365af4a3acda96ea90ae5e68674cc7bee7",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "d3721af791f773d52c9581a911d55e1f41cf6723147c499787bcef9effa8c4ec",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "6f5a7a2008eab684c0fa733a5a2e6177818a3433029a4a45667a532b7c002cd2"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "ff0b7e8de5cf5bc96223a0233fccbb9a762e2a04588774d62bb6945df0b7a08a"
+          },
+          "active_hook": {
+            "encoded_hits": 254,
+            "encoder_fallbacks": 1
+          }
+        },
+        "template-native-trie-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "958f11d00399ee5383c9bafea810f5cc97130ff2687ed4426044c38c1807b50c",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "f48b31561c47049a2dc5012e8f24dc365af4a3acda96ea90ae5e68674cc7bee7",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "d3721af791f773d52c9581a911d55e1f41cf6723147c499787bcef9effa8c4ec",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "6f5a7a2008eab684c0fa733a5a2e6177818a3433029a4a45667a532b7c002cd2"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "ff0b7e8de5cf5bc96223a0233fccbb9a762e2a04588774d62bb6945df0b7a08a"
+          },
+          "active_hook": {
+            "encoded_hits": 254,
+            "encoder_fallbacks": 1
+          }
+        }
+      },
+      "scored_binary": {
+        "sws": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "92bce39be06a9699eb8e7c38ddf2bee5bbdb22ada9b33709df764cdef1ab8487",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "6464e2e5ab623f599b4afe7241e3d068e8029b0d455bc51fa191ab1d1b6dfe00",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "4b3ddb223af14f519a7eae14152129417955d36ade6b411cf00805b8eb370bb7",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "4e5b8dd33ef7b57a0331a1644ef33092b022f3ff2391351609746024399535f6"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "d7466503a7cb41ec63c6bd8cd4ff35017848906afcbc9c7ee67fb6c83c014e49"
+          }
+        },
+        "baseline-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "92bce39be06a9699eb8e7c38ddf2bee5bbdb22ada9b33709df764cdef1ab8487",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "6464e2e5ab623f599b4afe7241e3d068e8029b0d455bc51fa191ab1d1b6dfe00",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "4b3ddb223af14f519a7eae14152129417955d36ade6b411cf00805b8eb370bb7",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "4e5b8dd33ef7b57a0331a1644ef33092b022f3ff2391351609746024399535f6"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "d7466503a7cb41ec63c6bd8cd4ff35017848906afcbc9c7ee67fb6c83c014e49"
+          }
+        },
+        "template-squid-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "92bce39be06a9699eb8e7c38ddf2bee5bbdb22ada9b33709df764cdef1ab8487",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "6464e2e5ab623f599b4afe7241e3d068e8029b0d455bc51fa191ab1d1b6dfe00",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "4b3ddb223af14f519a7eae14152129417955d36ade6b411cf00805b8eb370bb7",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "4e5b8dd33ef7b57a0331a1644ef33092b022f3ff2391351609746024399535f6"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "d7466503a7cb41ec63c6bd8cd4ff35017848906afcbc9c7ee67fb6c83c014e49"
+          }
+        },
+        "template-native-trie-snapshot": {
+          "small": {
+            "responses": 128,
+            "plan_sha256": "a061d65f0a71b9199750421eb75e47432acb20cc5a43c5c95900bf9eee20bac4",
+            "response_sha256": "92bce39be06a9699eb8e7c38ddf2bee5bbdb22ada9b33709df764cdef1ab8487",
+            "body_mismatches": []
+          },
+          "mixed": {
+            "responses": 152,
+            "plan_sha256": "e761910cda9de197dc31d418b9c3a8b3b03688d5d181b1b2ea5509f3f6d504a0",
+            "response_sha256": "6464e2e5ab623f599b4afe7241e3d068e8029b0d455bc51fa191ab1d1b6dfe00",
+            "body_mismatches": []
+          },
+          "controls": {
+            "responses": 3,
+            "plan_sha256": "b12a26f23bf712d03986d32becb1d6e19d24d0b43c586c773e3c2e197b579b78",
+            "response_sha256": "4b3ddb223af14f519a7eae14152129417955d36ade6b411cf00805b8eb370bb7",
+            "body_mismatches": []
+          },
+          "conditional": {
+            "responses": 54,
+            "response_sha256": "4e5b8dd33ef7b57a0331a1644ef33092b022f3ff2391351609746024399535f6"
+          },
+          "wire": {
+            "responses": 6,
+            "response_sha256": "d7466503a7cb41ec63c6bd8cd4ff35017848906afcbc9c7ee67fb6c83c014e49"
+          }
+        }
+      }
+    }
+  },
+  "policy_witnesses": {
+    "0": {
+      "options": {
+        "cache-control-headers": "false",
+        "security-headers": "false",
+        "text-charset": "false"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "7af099bb58ed5f629a19e2d572a03bfe015e053edff5c164be165765ad7b6c03",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "7af099bb58ed5f629a19e2d572a03bfe015e053edff5c164be165765ad7b6c03",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "7af099bb58ed5f629a19e2d572a03bfe015e053edff5c164be165765ad7b6c03",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "1": {
+      "options": {
+        "cache-control-headers": "false",
+        "security-headers": "false",
+        "text-charset": "true"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "f100f06ec9e5882b53cd197091fda5de5ca2d91e9f8e67b2b7764b0bc88db264",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "f100f06ec9e5882b53cd197091fda5de5ca2d91e9f8e67b2b7764b0bc88db264",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "f100f06ec9e5882b53cd197091fda5de5ca2d91e9f8e67b2b7764b0bc88db264",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "2": {
+      "options": {
+        "cache-control-headers": "false",
+        "security-headers": "true",
+        "text-charset": "false"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "75afbfa2bf2b137250720d6201dc7f4bbf3325bdae24bed58b9a02a5793870a4",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "75afbfa2bf2b137250720d6201dc7f4bbf3325bdae24bed58b9a02a5793870a4",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "75afbfa2bf2b137250720d6201dc7f4bbf3325bdae24bed58b9a02a5793870a4",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "3": {
+      "options": {
+        "cache-control-headers": "false",
+        "security-headers": "true",
+        "text-charset": "true"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "17cff33d5cead1a32050924c93bb74f4ff426579f6b9a294c248b4d143a7b24a",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "17cff33d5cead1a32050924c93bb74f4ff426579f6b9a294c248b4d143a7b24a",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "17cff33d5cead1a32050924c93bb74f4ff426579f6b9a294c248b4d143a7b24a",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "4": {
+      "options": {
+        "cache-control-headers": "true",
+        "security-headers": "false",
+        "text-charset": "false"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "93ac19aeb29ac7e3895f0bc335255d15418628c2576c0f425277427d79909830",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "93ac19aeb29ac7e3895f0bc335255d15418628c2576c0f425277427d79909830",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "93ac19aeb29ac7e3895f0bc335255d15418628c2576c0f425277427d79909830",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "5": {
+      "options": {
+        "cache-control-headers": "true",
+        "security-headers": "false",
+        "text-charset": "true"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "bd7e803260cd5806a1b65cb4dad9367cafe4bfad63cc422f6b47abfe27f4bbd9",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "bd7e803260cd5806a1b65cb4dad9367cafe4bfad63cc422f6b47abfe27f4bbd9",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "bd7e803260cd5806a1b65cb4dad9367cafe4bfad63cc422f6b47abfe27f4bbd9",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "6": {
+      "options": {
+        "cache-control-headers": "true",
+        "security-headers": "true",
+        "text-charset": "false"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "f5ae01b9dfc9e28897f144a83f568a22c5c3e53638e750fe88f6e0dcd1787a59",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "f5ae01b9dfc9e28897f144a83f568a22c5c3e53638e750fe88f6e0dcd1787a59",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "f5ae01b9dfc9e28897f144a83f568a22c5c3e53638e750fe88f6e0dcd1787a59",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "7": {
+      "options": {
+        "cache-control-headers": "true",
+        "security-headers": "true",
+        "text-charset": "true"
+      },
+      "variants": {
+        "sws": {
+          "responses": 12,
+          "response_sha256": "be6d47f5e8ffbe76ad39d3da35b94ca948e31e6235103c82ea452159527948e1",
+          "encoded_hits": 0
+        },
+        "verified": {
+          "responses": 12,
+          "response_sha256": "be6d47f5e8ffbe76ad39d3da35b94ca948e31e6235103c82ea452159527948e1",
+          "encoded_hits": 12
+        },
+        "deferred": {
+          "responses": 12,
+          "response_sha256": "be6d47f5e8ffbe76ad39d3da35b94ca948e31e6235103c82ea452159527948e1",
+          "encoded_hits": 12
+        }
+      }
+    },
+    "verified": {
+      "escape_witnesses": {
+        "responses": 4,
+        "sha256": "847c28c816245faf8291ec6b5182aa6f757f35551841d3e32b4bf1c9f49d45ba"
+      },
+      "options_witness": {
+        "responses": 1,
+        "sha256": "6c0a0a70b3cc66edb3ffc05ef722bddf20af3084766e8241c4b4defef6f65a85"
+      }
+    },
+    "deferred": {
+      "escape_witnesses": {
+        "responses": 4,
+        "sha256": "847c28c816245faf8291ec6b5182aa6f757f35551841d3e32b4bf1c9f49d45ba"
+      },
+      "options_witness": {
+        "responses": 1,
+        "sha256": "6c0a0a70b3cc66edb3ffc05ef722bddf20af3084766e8241c4b4defef6f65a85"
+      }
+    }
+  },
+  "allocations": {
+    "sample_fields": [
+      "requests_after_warmup",
+      "body_bytes",
+      "calls",
+      "requested_bytes",
+      "calls_at_least_4096_bytes"
+    ],
+    "measurements": {
+      "small-1": {
+        "off": {
+          "samples": [
+            [
+              2000,
+              2048000,
+              10782,
+              1022116,
+              25
+            ],
+            [
+              10000,
+              10240000,
+              26783,
+              1388391,
+              25
+            ]
+          ],
+          "per_request": [
+            2.000125,
+            45.784375,
+            0.0
+          ]
+        },
+        "verified": {
+          "samples": [
+            [
+              2000,
+              2048000,
+              23423,
+              1944393,
+              25
+            ],
+            [
+              10000,
+              10240000,
+              63423,
+              3878636,
+              25
+            ]
+          ],
+          "per_request": [
+            5.0,
+            241.780375,
+            0.0
+          ]
+        },
+        "deferred": {
+          "samples": [
+            [
+              2000,
+              2048000,
+              19799,
+              1904793,
+              25
+            ],
+            [
+              10000,
+              10240000,
+              51799,
+              3647036,
+              25
+            ]
+          ],
+          "per_request": [
+            4.0,
+            217.780375,
+            0.0
+          ]
+        }
+      },
+      "small-32": {
+        "off": {
+          "samples": [
+            [
+              2000,
+              2048000,
+              11661,
+              2159140,
+              149
+            ],
+            [
+              10000,
+              10240000,
+              27664,
+              2525415,
+              149
+            ]
+          ],
+          "per_request": [
+            2.000375,
+            45.784375,
+            0.0
+          ]
+        },
+        "verified": {
+          "samples": [
+            [
+              2000,
+              2048000,
+              24297,
+              3081129,
+              149
+            ],
+            [
+              10000,
+              10240000,
+              64302,
+              5015532,
+              149
+            ]
+          ],
+          "per_request": [
+            5.000625,
+            241.800375,
+            0.0
+          ]
+        },
+        "deferred": {
+          "samples": [
+            [
+              2000,
+              2048000,
+              20428,
+              2980649,
+              149
+            ],
+            [
+              10000,
+              10240000,
+              52437,
+              4723020,
+              149
+            ]
+          ],
+          "per_request": [
+            4.001125,
+            217.796375,
+            0.0
+          ]
+        }
+      },
+      "mixed-32": {
+        "off": {
+          "samples": [
+            [
+              2000,
+              22889776,
+              17343,
+              4399430,
+              189
+            ],
+            [
+              10000,
+              114554128,
+              44285,
+              5882244,
+              189
+            ]
+          ],
+          "per_request": [
+            3.36775,
+            185.35175,
+            0.0
+          ]
+        },
+        "verified": {
+          "samples": [
+            [
+              2000,
+              22889776,
+              27440,
+              5151675,
+              189
+            ],
+            [
+              10000,
+              114554128,
+              73329,
+              7874309,
+              189
+            ]
+          ],
+          "per_request": [
+            5.736125,
+            340.32925,
+            0.0
+          ]
+        },
+        "deferred": {
+          "samples": [
+            [
+              2000,
+              22889776,
+              24518,
+              5095971,
+              189
+            ],
+            [
+              10000,
+              114554128,
+              64120,
+              7674109,
+              189
+            ]
+          ],
+          "per_request": [
+            4.95025,
+            322.26725,
+            0.0
+          ]
+        }
+      }
+    }
+  },
+  "screen": [
+    {
+      "region": "west",
+      "server_cpus": "14,15",
+      "client_cpus": "8,9,10,11",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 1,
+      "pressure": "some avg10=54.41 avg60=60.28 avg300=65.32 total=17718649703\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "maintained-squid",
+        "template-off",
+        "template-verified",
+        "template-deferred",
+        "trie-rust-off",
+        "trie-rust-deferred"
+      ],
+      "runs": {
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 793.395,
+          "p99_us": 5494.591,
+          "requests": 60000,
+          "requests_per_second": 25375.709326568413,
+          "seconds": 2.364465924,
+          "server_cpu_us_per_request": 8.524559833333333,
+          "peak_server_rss_kib": 8544,
+          "client_cpu_seconds": 1.475244
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1294.301,
+          "p99_us": 5687.6,
+          "requests": 60000,
+          "requests_per_second": 20098.242554400877,
+          "seconds": 2.98533565,
+          "server_cpu_us_per_request": 8.3233275,
+          "peak_server_rss_kib": 8568,
+          "client_cpu_seconds": 1.3925160000000003
+        },
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 1283.721,
+          "p99_us": 6358.395,
+          "requests": 60000,
+          "requests_per_second": 19424.098453099374,
+          "seconds": 3.088946452,
+          "server_cpu_us_per_request": 8.4185506,
+          "peak_server_rss_kib": 8864,
+          "client_cpu_seconds": 1.4019450000000004
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 951.664,
+          "p99_us": 5625.51,
+          "requests": 60000,
+          "requests_per_second": 23311.528379819476,
+          "seconds": 2.573833814,
+          "server_cpu_us_per_request": 8.20628425,
+          "peak_server_rss_kib": 8884,
+          "client_cpu_seconds": 1.4374539999999998
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 926.263,
+          "p99_us": 5757.539,
+          "requests": 60000,
+          "requests_per_second": 22855.61754723642,
+          "seconds": 2.625175184,
+          "server_cpu_us_per_request": 8.384295983333333,
+          "peak_server_rss_kib": 8392,
+          "client_cpu_seconds": 1.3954710000000006
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 959.553,
+          "p99_us": 5176.393,
+          "requests": 60000,
+          "requests_per_second": 23091.042458962587,
+          "seconds": 2.598410189,
+          "server_cpu_us_per_request": 7.878821716666667,
+          "peak_server_rss_kib": 8536,
+          "client_cpu_seconds": 1.435765
+        }
+      }
+    },
+    {
+      "region": "west",
+      "server_cpus": "14,15",
+      "client_cpus": "8,9,10,11",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 2,
+      "pressure": "some avg10=62.70 avg60=61.64 avg300=65.32 total=17731761930\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "maintained-squid",
+        "trie-rust-deferred",
+        "trie-rust-off",
+        "template-deferred",
+        "template-verified",
+        "template-off"
+      ],
+      "runs": {
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 1456.66,
+          "p99_us": 7555.397,
+          "requests": 60000,
+          "requests_per_second": 17712.349466199485,
+          "seconds": 3.387467039,
+          "server_cpu_us_per_request": 9.014123933333334,
+          "peak_server_rss_kib": 8288,
+          "client_cpu_seconds": 1.4716299999999984
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 555.736,
+          "p99_us": 4783.746,
+          "requests": 60000,
+          "requests_per_second": 33081.16677310495,
+          "seconds": 1.813720792,
+          "server_cpu_us_per_request": 8.2176369,
+          "peak_server_rss_kib": 8748,
+          "client_cpu_seconds": 1.3685349999999996
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 304.588,
+          "p99_us": 3607.025,
+          "requests": 60000,
+          "requests_per_second": 52094.49765447823,
+          "seconds": 1.151753116,
+          "server_cpu_us_per_request": 8.35840105,
+          "peak_server_rss_kib": 8488,
+          "client_cpu_seconds": 1.276609999999999
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 267.998,
+          "p99_us": 2462.703,
+          "requests": 60000,
+          "requests_per_second": 77330.40083049449,
+          "seconds": 0.775891491,
+          "server_cpu_us_per_request": 8.064539016666666,
+          "peak_server_rss_kib": 8684,
+          "client_cpu_seconds": 1.2835169999999998
+        },
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 653.235,
+          "p99_us": 4995.915,
+          "requests": 60000,
+          "requests_per_second": 29254.466080406124,
+          "seconds": 2.050968896,
+          "server_cpu_us_per_request": 8.730672166666666,
+          "peak_server_rss_kib": 8664,
+          "client_cpu_seconds": 1.3908950000000004
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1392.32,
+          "p99_us": 5997.247,
+          "requests": 60000,
+          "requests_per_second": 19186.838105350198,
+          "seconds": 3.127143705,
+          "server_cpu_us_per_request": 9.051743133333334,
+          "peak_server_rss_kib": 8672,
+          "client_cpu_seconds": 1.4274880000000003
+        }
+      }
+    },
+    {
+      "region": "west",
+      "server_cpus": "14,15",
+      "client_cpus": "8,9,10,11",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 3,
+      "pressure": "some avg10=58.77 avg60=60.83 avg300=64.97 total=17740124563\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "template-verified",
+        "template-deferred",
+        "trie-rust-off",
+        "trie-rust-deferred",
+        "maintained-squid",
+        "template-off"
+      ],
+      "runs": {
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 1394,
+          "p99_us": 5778.009,
+          "requests": 60000,
+          "requests_per_second": 19269.849609852572,
+          "seconds": 3.113672458,
+          "server_cpu_us_per_request": 9.2286006,
+          "peak_server_rss_kib": 8636,
+          "client_cpu_seconds": 1.4145360000000018
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1609.299,
+          "p99_us": 7600.836,
+          "requests": 60000,
+          "requests_per_second": 16565.549558230254,
+          "seconds": 3.621974616,
+          "server_cpu_us_per_request": 8.694448766666667,
+          "peak_server_rss_kib": 8684,
+          "client_cpu_seconds": 1.4389190000000003
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 949.533,
+          "p99_us": 5277.083,
+          "requests": 60000,
+          "requests_per_second": 23235.61047310335,
+          "seconds": 2.582243323,
+          "server_cpu_us_per_request": 8.705392716666667,
+          "peak_server_rss_kib": 8500,
+          "client_cpu_seconds": 1.4567999999999994
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1191.642,
+          "p99_us": 6384.885,
+          "requests": 60000,
+          "requests_per_second": 20348.417501502154,
+          "seconds": 2.948632246,
+          "server_cpu_us_per_request": 7.84463125,
+          "peak_server_rss_kib": 8584,
+          "client_cpu_seconds": 1.4473069999999986
+        },
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 1278.721,
+          "p99_us": 8493.819,
+          "requests": 60000,
+          "requests_per_second": 17734.03032628191,
+          "seconds": 3.383325668,
+          "server_cpu_us_per_request": 8.68028285,
+          "peak_server_rss_kib": 8612,
+          "client_cpu_seconds": 1.3933
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1017.443,
+          "p99_us": 5753.809,
+          "requests": 60000,
+          "requests_per_second": 22084.651220478547,
+          "seconds": 2.716818998,
+          "server_cpu_us_per_request": 8.624110483333334,
+          "peak_server_rss_kib": 8632,
+          "client_cpu_seconds": 1.403569000000001
+        }
+      }
+    },
+    {
+      "region": "west",
+      "server_cpus": "14,15",
+      "client_cpus": "8,9,10,11",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 4,
+      "pressure": "some avg10=70.07 avg60=64.09 avg300=65.45 total=17755939955\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "template-verified",
+        "template-off",
+        "maintained-squid",
+        "trie-rust-deferred",
+        "trie-rust-off",
+        "template-deferred"
+      ],
+      "runs": {
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 1176.251,
+          "p99_us": 6904.622,
+          "requests": 60000,
+          "requests_per_second": 19735.306802263978,
+          "seconds": 3.040236496,
+          "server_cpu_us_per_request": 8.683590483333333,
+          "peak_server_rss_kib": 8676,
+          "client_cpu_seconds": 1.459468000000001
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1358.221,
+          "p99_us": 13418.406,
+          "requests": 60000,
+          "requests_per_second": 14284.821977507167,
+          "seconds": 4.200262355,
+          "server_cpu_us_per_request": 9.855879566666667,
+          "peak_server_rss_kib": 8640,
+          "client_cpu_seconds": 1.5605219999999989
+        },
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 1110.632,
+          "p99_us": 18014.213,
+          "requests": 60000,
+          "requests_per_second": 15587.270986222737,
+          "seconds": 3.849294726,
+          "server_cpu_us_per_request": 8.906362283333333,
+          "peak_server_rss_kib": 8644,
+          "client_cpu_seconds": 1.4612540000000003
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1005.263,
+          "p99_us": 7757.615,
+          "requests": 60000,
+          "requests_per_second": 19557.84270067624,
+          "seconds": 3.067823017,
+          "server_cpu_us_per_request": 8.70948555,
+          "peak_server_rss_kib": 8728,
+          "client_cpu_seconds": 1.4959179999999996
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1265.291,
+          "p99_us": 5581.151,
+          "requests": 60000,
+          "requests_per_second": 20459.728126877028,
+          "seconds": 2.932590288,
+          "server_cpu_us_per_request": 8.687232933333334,
+          "peak_server_rss_kib": 8664,
+          "client_cpu_seconds": 1.4904950000000028
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 862.303,
+          "p99_us": 5604.1,
+          "requests": 60000,
+          "requests_per_second": 24838.334617631852,
+          "seconds": 2.415620891,
+          "server_cpu_us_per_request": 8.506865066666666,
+          "peak_server_rss_kib": 8756,
+          "client_cpu_seconds": 1.3611090000000026
+        }
+      }
+    },
+    {
+      "region": "east",
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,2,6",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 1,
+      "pressure": "some avg10=71.78 avg60=67.00 avg300=66.04 total=17773897873\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "maintained-squid",
+        "template-off",
+        "template-verified",
+        "template-deferred",
+        "trie-rust-off",
+        "trie-rust-deferred"
+      ],
+      "runs": {
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 1429.04,
+          "p99_us": 7557.787,
+          "requests": 60000,
+          "requests_per_second": 18035.228576289686,
+          "seconds": 3.3268222659999998,
+          "server_cpu_us_per_request": 8.511570516666668,
+          "peak_server_rss_kib": 8616,
+          "client_cpu_seconds": 1.3612070000000038
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1468.079,
+          "p99_us": 6178.056,
+          "requests": 60000,
+          "requests_per_second": 18726.347049492942,
+          "seconds": 3.204041869,
+          "server_cpu_us_per_request": 8.636112366666667,
+          "peak_server_rss_kib": 8604,
+          "client_cpu_seconds": 1.342607000000001
+        },
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 666.736,
+          "p99_us": 5714.06,
+          "requests": 60000,
+          "requests_per_second": 28757.884340655015,
+          "seconds": 2.086384356,
+          "server_cpu_us_per_request": 8.852840266666666,
+          "peak_server_rss_kib": 8672,
+          "client_cpu_seconds": 1.4005860000000077
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 923.514,
+          "p99_us": 6007.608,
+          "requests": 60000,
+          "requests_per_second": 23560.66129536365,
+          "seconds": 2.546617824,
+          "server_cpu_us_per_request": 8.213944116666667,
+          "peak_server_rss_kib": 8696,
+          "client_cpu_seconds": 1.3397569999999952
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 816.895,
+          "p99_us": 5930.828,
+          "requests": 60000,
+          "requests_per_second": 24755.43216338755,
+          "seconds": 2.423710465,
+          "server_cpu_us_per_request": 8.61379435,
+          "peak_server_rss_kib": 8428,
+          "client_cpu_seconds": 1.4085140000000003
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1072.353,
+          "p99_us": 6206.876,
+          "requests": 60000,
+          "requests_per_second": 20662.84666077214,
+          "seconds": 2.9037625350000003,
+          "server_cpu_us_per_request": 8.185247733333334,
+          "peak_server_rss_kib": 8684,
+          "client_cpu_seconds": 1.4257200000000019
+        }
+      }
+    },
+    {
+      "region": "east",
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,2,6",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 2,
+      "pressure": "some avg10=61.68 avg60=65.62 avg300=65.80 total=17786113624\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "maintained-squid",
+        "trie-rust-deferred",
+        "trie-rust-off",
+        "template-deferred",
+        "template-verified",
+        "template-off"
+      ],
+      "runs": {
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 1024.332,
+          "p99_us": 6597.244,
+          "requests": 60000,
+          "requests_per_second": 20697.41581835272,
+          "seconds": 2.8989126240000003,
+          "server_cpu_us_per_request": 8.8147266,
+          "peak_server_rss_kib": 8456,
+          "client_cpu_seconds": 1.4177839999999975
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1674.248,
+          "p99_us": 10010.129,
+          "requests": 60000,
+          "requests_per_second": 14479.751250750838,
+          "seconds": 4.143717593,
+          "server_cpu_us_per_request": 9.512165733333333,
+          "peak_server_rss_kib": 8708,
+          "client_cpu_seconds": 1.5836880000000022
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1441.09,
+          "p99_us": 10347.507,
+          "requests": 60000,
+          "requests_per_second": 15148.200518675294,
+          "seconds": 3.960866502,
+          "server_cpu_us_per_request": 9.31950285,
+          "peak_server_rss_kib": 8400,
+          "client_cpu_seconds": 1.5576730000000012
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1000.703,
+          "p99_us": 9776.261,
+          "requests": 60000,
+          "requests_per_second": 17235.406865460507,
+          "seconds": 3.481205896,
+          "server_cpu_us_per_request": 9.017154466666666,
+          "peak_server_rss_kib": 8788,
+          "client_cpu_seconds": 1.4313300000000098
+        },
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 1691.319,
+          "p99_us": 14241.219,
+          "requests": 60000,
+          "requests_per_second": 12067.169303486458,
+          "seconds": 4.9721685749999995,
+          "server_cpu_us_per_request": 9.582310266666667,
+          "peak_server_rss_kib": 8628,
+          "client_cpu_seconds": 1.4916669999999996
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 2035.045,
+          "p99_us": 19783.18,
+          "requests": 60000,
+          "requests_per_second": 9785.57413358783,
+          "seconds": 6.131474677,
+          "server_cpu_us_per_request": 10.4083263,
+          "peak_server_rss_kib": 8592,
+          "client_cpu_seconds": 1.6796040000000048
+        }
+      }
+    },
+    {
+      "region": "east",
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,2,6",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 3,
+      "pressure": "some avg10=87.83 avg60=73.60 avg300=67.70 total=17812081971\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "template-verified",
+        "template-deferred",
+        "trie-rust-off",
+        "trie-rust-deferred",
+        "maintained-squid",
+        "template-off"
+      ],
+      "runs": {
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 1440.94,
+          "p99_us": 10872.063,
+          "requests": 60000,
+          "requests_per_second": 14314.682690947457,
+          "seconds": 4.191500524,
+          "server_cpu_us_per_request": 10.041351166666667,
+          "peak_server_rss_kib": 8644,
+          "client_cpu_seconds": 1.5512530000000027
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1696.238,
+          "p99_us": 19750.311,
+          "requests": 60000,
+          "requests_per_second": 9947.985586198547,
+          "seconds": 6.031371827,
+          "server_cpu_us_per_request": 9.94904655,
+          "peak_server_rss_kib": 8788,
+          "client_cpu_seconds": 1.5337170000000029
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1295.051,
+          "p99_us": 19760.431,
+          "requests": 60000,
+          "requests_per_second": 11182.420445431799,
+          "seconds": 5.365564664,
+          "server_cpu_us_per_request": 9.825619016666666,
+          "peak_server_rss_kib": 8504,
+          "client_cpu_seconds": 1.5602250000000097
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1342.711,
+          "p99_us": 11138.921,
+          "requests": 60000,
+          "requests_per_second": 14925.19698358933,
+          "seconds": 4.020047445,
+          "server_cpu_us_per_request": 8.9985973,
+          "peak_server_rss_kib": 8668,
+          "client_cpu_seconds": 1.4935959999999966
+        },
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 1937.727,
+          "p99_us": 25065.724,
+          "requests": 60000,
+          "requests_per_second": 8322.902634799015,
+          "seconds": 7.209023418,
+          "server_cpu_us_per_request": 10.6789407,
+          "peak_server_rss_kib": 8388,
+          "client_cpu_seconds": 1.6570250000000044
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1869.097,
+          "p99_us": 22077.996,
+          "requests": 60000,
+          "requests_per_second": 10042.34748640803,
+          "seconds": 5.974698653,
+          "server_cpu_us_per_request": 10.4719603,
+          "peak_server_rss_kib": 8524,
+          "client_cpu_seconds": 1.642942000000005
+        }
+      }
+    },
+    {
+      "region": "east",
+      "server_cpus": "4,5",
+      "client_cpus": "0,1,2,6",
+      "plan": "mixed",
+      "clients": 32,
+      "requests": 60000,
+      "round": 4,
+      "pressure": "some avg10=87.10 avg60=80.65 avg300=70.34 total=17847284072\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+      "order": [
+        "template-verified",
+        "template-off",
+        "maintained-squid",
+        "trie-rust-deferred",
+        "trie-rust-off",
+        "template-deferred"
+      ],
+      "runs": {
+        "template-verified": {
+          "body_bytes": 686734544,
+          "p50_us": 897.964,
+          "p99_us": 7272.189,
+          "requests": 60000,
+          "requests_per_second": 21613.491630805398,
+          "seconds": 2.776043826,
+          "server_cpu_us_per_request": 9.865736716666667,
+          "peak_server_rss_kib": 8572,
+          "client_cpu_seconds": 1.4012560000000036
+        },
+        "template-off": {
+          "body_bytes": 686734544,
+          "p50_us": 1057.633,
+          "p99_us": 6165.187,
+          "requests": 60000,
+          "requests_per_second": 21387.20320022824,
+          "seconds": 2.805415904,
+          "server_cpu_us_per_request": 8.623640966666667,
+          "peak_server_rss_kib": 8748,
+          "client_cpu_seconds": 1.4084349999999972
+        },
+        "maintained-squid": {
+          "body_bytes": 686734544,
+          "p50_us": 1140.342,
+          "p99_us": 7849.955,
+          "requests": 60000,
+          "requests_per_second": 19120.718598874482,
+          "seconds": 3.137957378,
+          "server_cpu_us_per_request": 10.92194355,
+          "peak_server_rss_kib": 8504,
+          "client_cpu_seconds": 1.408290000000001
+        },
+        "trie-rust-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 1142.142,
+          "p99_us": 16013.308,
+          "requests": 60000,
+          "requests_per_second": 14865.674324268695,
+          "seconds": 4.03614385,
+          "server_cpu_us_per_request": 11.140310833333332,
+          "peak_server_rss_kib": 8672,
+          "client_cpu_seconds": 1.520035
+        },
+        "trie-rust-off": {
+          "body_bytes": 686734544,
+          "p50_us": 2000.706,
+          "p99_us": 10398.577,
+          "requests": 60000,
+          "requests_per_second": 12845.380676037707,
+          "seconds": 4.670939812,
+          "server_cpu_us_per_request": 8.642626866666667,
+          "peak_server_rss_kib": 8328,
+          "client_cpu_seconds": 1.492711
+        },
+        "template-deferred": {
+          "body_bytes": 686734544,
+          "p50_us": 2281.364,
+          "p99_us": 8956.847,
+          "requests": 60000,
+          "requests_per_second": 11825.000043511072,
+          "seconds": 5.073995753,
+          "server_cpu_us_per_request": 8.39399135,
+          "peak_server_rss_kib": 8632,
+          "client_cpu_seconds": 1.441810000000011
+        }
+      }
+    }
+  ],
+  "screen_paired_summary": [
+    {
+      "region": "west",
+      "plan": "mixed",
+      "clients": 32,
+      "rounds": 4,
+      "percentage_change": {
+        "template-verified / template-off": {
+          "server_cpu_us_per_request": -1.2015057107316707,
+          "p99_us": -8.137968319466903,
+          "requests_per_second": 17.40076650589351,
+          "peak_server_rss_kib": 0.23150293481618567
+        },
+        "template-deferred / template-off": {
+          "server_cpu_us_per_request": -6.1562197746394265,
+          "p99_us": -29.663698991348852,
+          "requests_per_second": 44.93354881966182,
+          "peak_server_rss_kib": 0.9725011155734098
+        },
+        "template-deferred / maintained-squid": {
+          "server_cpu_us_per_request": -4.109578468823144,
+          "p99_us": -38.959022423124544,
+          "requests_per_second": 26.380599559299995,
+          "peak_server_rss_kib": 2.637548592949235
+        },
+        "template-deferred / trie-rust-deferred": {
+          "server_cpu_us_per_request": 1.1465985635152998,
+          "p99_us": -9.541879980695562,
+          "requests_per_second": 13.977106256003722,
+          "peak_server_rss_kib": 0.7428823304799104
+        }
+      }
+    },
+    {
+      "region": "east",
+      "plan": "mixed",
+      "clients": 32,
+      "rounds": 4,
+      "percentage_change": {
+        "template-verified / template-off": {
+          "server_cpu_us_per_request": -0.8012331692993757,
+          "p99_us": -17.761943863742253,
+          "requests_per_second": 32.92954866593762,
+          "peak_server_rss_kib": 0.604662246220411
+        },
+        "template-deferred / template-off": {
+          "server_cpu_us_per_request": -4.940935956812181,
+          "p99_us": -6.6509673159257705,
+          "requests_per_second": 12.437967777997322,
+          "peak_server_rss_kib": 1.6752309566292367
+        },
+        "template-deferred / maintained-squid": {
+          "server_cpu_us_per_request": -5.165809996341353,
+          "p99_us": -3.2052007244699254,
+          "requests_per_second": 1.3993329957429363,
+          "peak_server_rss_kib": 2.7156901399174593
+        },
+        "template-deferred / trie-rust-deferred": {
+          "server_cpu_us_per_request": -2.4266970283886526,
+          "p99_us": -2.773376533509042,
+          "requests_per_second": -3.2150276906929225,
+          "peak_server_rss_kib": 0.5284403102914004
+        }
+      }
+    }
+  ],
+  "rebuild": [
+    "Use snapshot.py at the named Squid revision with --immutable-misses to build the maintained and stock binaries, guest, request plans and the corpus.",
+    "Prepare a fresh tree at the pinned SWS revision with the tracked snapshot.py build_servers source changes. Apply headers-host.patch there, with an unpacked copy of Hyper 0.14.32 named wire-fixed-hyper as its sibling.",
+    "Apply headers-hyper.patch to that Hyper copy. Write integrated-file-region-results.json reproduction.native_rust_trie to the SWS tree as src/fs/native-trie.rs and copy the generated assets.txt to src/fs/native-trie.assets.",
+    "Build as described in method.build. Copy the binary to server-wire with tracing disabled and server-wire-trace with tracing enabled.",
+    "Run the recorded check and measurement scripts with the Squid repository and the scratch directory as their first two arguments."
+  ],
+  "sources": {
+    "headers-host.patch": "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -165,3 +165,6 @@\n     \"cp /tmp/netbsd/usr/lib/libexecinfo.so /usr/local/x86_64-unknown-netbsd/lib\",\n     \"rm -rf base.tar.xz /tmp/netbsd\",\n ]\n+\n+[patch.crates-io]\n+hyper = { path = \"../wire-fixed-hyper\" }\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1279,8 +1279,6 @@\n [[package]]\n name = \"hyper\"\n version = \"0.14.32\"\n-source = \"registry+https://github.com/rust-lang/crates.io-index\"\n-checksum = \"41dfc780fdec9373c01bae43289ea34c972e40ee3c9f6b3c8801a35f35586ce7\"\n dependencies = [\n  \"bytes\",\n  \"futures-channel\",\n--- a/src/control_headers.rs\n+++ b/src/control_headers.rs\n@@ -46,6 +46,18 @@\n     let header_value = get_cache_control_header(uri);\n     resp.headers_mut()\n         .insert(\"cache-control\", header_value.clone());\n+}\n+\n+/// Return the variant of the stable Cache-Control value for this URI.\n+pub(crate) fn cache_control_index(uri: &str) -> usize {\n+    let value = get_cache_control_header(uri);\n+    if std::ptr::eq(value, &CACHE_CONTROL_ONE_HOUR) {\n+        1\n+    } else if std::ptr::eq(value, &CACHE_CONTROL_ONE_YEAR) {\n+        3\n+    } else {\n+        2\n+    }\n }\n \n /// Gets the file extension for a URI.\n--- a/src/handler.rs\n+++ b/src/handler.rs\n@@ -206,6 +206,22 @@\n     pub opts: Arc<RequestHandlerOpts>,\n }\n \n+#[derive(Clone, Copy)]\n+enum WireHeaders {\n+    Disabled,\n+    Verified,\n+    Deferred,\n+}\n+\n+fn wire_headers() -> WireHeaders {\n+    static MODE: std::sync::OnceLock<WireHeaders> = std::sync::OnceLock::new();\n+    *MODE.get_or_init(|| match std::env::var(\"HTTP_WIRE_HEADERS\").as_deref() {\n+        Ok(\"verified\") => WireHeaders::Verified,\n+        Ok(\"deferred\") => WireHeaders::Deferred,\n+        _ => WireHeaders::Disabled,\n+    })\n+}\n+\n impl RequestHandler {\n     pub(crate) fn snapshot_ready_allowed(&self) -> bool {\n         #[cfg(feature = \"basic-auth\")]\n@@ -259,11 +275,50 @@\n         let file = asset.file().ok()?;\n \n         log_addr::pre_process(&self.opts, req, remote_addr);\n+        let mode = if req.version() == hyper::Version::HTTP_11 && req.method() == Method::GET {\n+            wire_headers()\n+        } else {\n+            WireHeaders::Disabled\n+        };\n+        let key = if !matches!(mode, WireHeaders::Disabled) {\n+            let policy = if self.opts.cache_control_headers {\n+                control_headers::cache_control_index(req.uri().path())\n+            } else {\n+                0\n+            };\n+            policy\n+                | ((self.opts.security_headers as usize) << 2)\n+                | ((self.opts.text_charset as usize) << 3)\n+        } else {\n+            0\n+        };\n+        if matches!(mode, WireHeaders::Deferred)\n+            && !crate::mem_cache::cache::MemFile::has_conditional(req)\n+        {\n+            let header = asset.file_header(file);\n+            let template = file.wire_template(header, key, || {\n+                self.finish_response(req, file.static_response(header), Some(&asset.path), false)\n+                    .ok()\n+                    .map(|response| response.into_parts().0.headers)\n+            });\n+            if let Some(template) = template {\n+                return Some(Ok(file.deferred_response(req, template)));\n+            }\n+        }\n         let response = match asset.respond(file, req) {\n             Ok(response) => self.finish_response(req, response, Some(&asset.path), false),\n             Err(status) => self.snapshot_error(req, status),\n         };\n-        Some(response)\n+        Some(response.map(|mut response| {\n+            if matches!(mode, WireHeaders::Verified) && response.status() == StatusCode::OK {\n+                if let Some(template) = file.wire_template(asset.file_header(file), key, || {\n+                    Some(response.headers().clone())\n+                }) {\n+                    response.extensions_mut().insert(template.verified());\n+                }\n+            }\n+            response\n+        }))\n     }\n \n     fn snapshot_error(\n@@ -479,7 +534,7 @@\n                             )?,\n                             None,\n                         )\n-                    },\n+                    }\n                 };\n \n                 self.finish_response(req, resp, file_path.as_ref(), uri_path_md.is_some())\n--- a/src/mem_cache/cache.rs\n+++ b/src/mem_cache/cache.rs\n@@ -284,6 +284,7 @@\n pub(crate) struct PreparedFileHeader {\n     length: HeaderValue,\n     modified: Option<HeaderValue>,\n+    wire: [std::sync::OnceLock<Option<hyper::ext::PreparedResponseHeaders>>; 16],\n }\n \n impl MemFile {\n@@ -293,32 +294,56 @@\n         if let Some(value) = self.last_modified {\n             headers.typed_insert(value);\n         }\n+        let length = headers.remove(hyper::header::CONTENT_LENGTH).unwrap();\n+        let modified = headers.remove(hyper::header::LAST_MODIFIED);\n         PreparedFileHeader {\n-            length: headers.remove(hyper::header::CONTENT_LENGTH).unwrap(),\n-            modified: headers.remove(hyper::header::LAST_MODIFIED),\n-        }\n-    }\n-\n-    pub(crate) fn response_from_header(\n+            length,\n+            modified,\n+            wire: std::array::from_fn(|_| std::sync::OnceLock::new()),\n+        }\n+    }\n+\n+    pub(crate) fn wire_template(\n         &'static self,\n-        head: &PreparedFileHeader,\n+        head: &'static PreparedFileHeader,\n+        key: usize,\n+        build: impl FnOnce() -> Option<HeaderMap>,\n+    ) -> Option<&'static hyper::ext::PreparedResponseHeaders> {\n+        head.wire[key]\n+            .get_or_init(|| hyper::ext::PreparedResponseHeaders::from_static_asset(build()?))\n+            .as_ref()\n+    }\n+\n+    pub(crate) fn static_response(&'static self, head: &PreparedFileHeader) -> Response<Body> {\n+        let mut response = Response::new(Body::from(Bytes::from_static(&self.data)));\n+        self.insert_static_headers(response.headers_mut(), head);\n+        response\n+    }\n+\n+    pub(crate) fn deferred_response(\n+        &'static self,\n         req: &mut hyper::Request<Body>,\n-    ) -> Result<Response<Body>, StatusCode> {\n-        use hyper::header::{\n-            ACCEPT_RANGES, CONTENT_LENGTH, IF_MODIFIED_SINCE, IF_RANGE, IF_UNMODIFIED_SINCE,\n-            LAST_MODIFIED, RANGE,\n-        };\n-\n-        if req.headers().keys().any(|key| {\n-            key == IF_MODIFIED_SINCE || key == IF_UNMODIFIED_SINCE || key == IF_RANGE || key == RANGE\n-        }) {\n-            return self.response_body(req.headers());\n-        }\n+        wire: &'static hyper::ext::PreparedResponseHeaders,\n+    ) -> Response<Body> {\n         let mut response = Response::new(Body::from(Bytes::from_static(&self.data)));\n-        let fields = response.headers_mut();\n-        // Hyper's HTTP/1 encoder saves this map for parsing the next head.\n-        *fields = std::mem::take(req.headers_mut());\n-        fields.clear();\n+        *response.headers_mut() = std::mem::take(req.headers_mut());\n+        response.headers_mut().clear();\n+        response.extensions_mut().insert(wire.deferred());\n+        response\n+    }\n+\n+    pub(crate) fn has_conditional(req: &hyper::Request<Body>) -> bool {\n+        use hyper::header::{IF_MODIFIED_SINCE, IF_RANGE, IF_UNMODIFIED_SINCE, RANGE};\n+        req.headers().keys().any(|key| {\n+            key == IF_MODIFIED_SINCE\n+                || key == IF_UNMODIFIED_SINCE\n+                || key == IF_RANGE\n+                || key == RANGE\n+        })\n+    }\n+\n+    fn insert_static_headers(&self, fields: &mut HeaderMap, head: &PreparedFileHeader) {\n+        use hyper::header::{ACCEPT_RANGES, CONTENT_LENGTH, LAST_MODIFIED};\n         fields.reserve(4);\n         fields.insert(CONTENT_LENGTH, head.length.clone());\n         fields.insert(CONTENT_TYPE, self.content_type.clone());\n@@ -326,6 +351,22 @@\n         if let Some(value) = &head.modified {\n             fields.insert(LAST_MODIFIED, value.clone());\n         }\n+    }\n+\n+    pub(crate) fn response_from_header(\n+        &'static self,\n+        head: &PreparedFileHeader,\n+        req: &mut hyper::Request<Body>,\n+    ) -> Result<Response<Body>, StatusCode> {\n+        if Self::has_conditional(req) {\n+            return self.response_body(req.headers());\n+        }\n+        let mut response = Response::new(Body::from(Bytes::from_static(&self.data)));\n+        let fields = response.headers_mut();\n+        // Hyper's HTTP/1 encoder saves this map for parsing the next head.\n+        *fields = std::mem::take(req.headers_mut());\n+        fields.clear();\n+        self.insert_static_headers(fields, head);\n         Ok(response)\n     }\n }\n--- a/src/fs/snapshot.rs\n+++ b/src/fs/snapshot.rs\n@@ -39,9 +39,19 @@\n         file: &'static MemFile,\n         req: &mut Request<Body>,\n     ) -> Result<Response<Body>, StatusCode> {\n-        let header = self.prepared.get_or_init(|| file.prepare_file_header());\n-        file.response_from_header(header, req)\n-    }\n+        file.response_from_header(self.file_header(file), req)\n+    }\n+\n+    pub(crate) fn file_header(\n+        &'static self,\n+        file: &'static MemFile,\n+    ) -> &'static PreparedFileHeader {\n+        self.prepared.get_or_init(|| file.prepare_file_header())\n+    }\n+}\n+\n+mod native_trie {\n+    include!(\"native-trie.rs\");\n }\n \n struct Snapshot {\n@@ -49,6 +59,7 @@\n     files: Vec<Asset>,\n     rust_index: Option<HashMap<String, usize>>,\n     cache_misses: bool,\n+    native_catalog: bool,\n }\n \n impl Snapshot {\n@@ -61,6 +72,9 @@\n         let mut rust_index = std::env::var_os(\"SQUID_HTTP_MODULE\")\n             .is_none()\n             .then(HashMap::new);\n+        let native_catalog = rust_index.is_some()\n+            && std::env::var_os(\"HTTP_NATIVE_CATALOG\").is_some_and(|value| value == \"1\")\n+            && text == include_str!(\"native-trie.assets\");\n         for key in text.lines() {\n             anyhow::ensure!(\n                 key.split('/').all(|s| !s.is_empty() && !s.starts_with('.')),\n@@ -95,12 +109,16 @@\n             root,\n             files,\n             rust_index,\n+            native_catalog,\n             cache_misses: std::env::var_os(\"HTTP_IMMUTABLE_MISSES\")\n                 .is_some_and(|value| value == \"1\"),\n         })\n     }\n \n     fn index(&self, path: &str) -> Result<Option<usize>, StatusCode> {\n+        if self.native_catalog {\n+            return Ok(native_trie::trie_lookup(path.as_bytes()).checked_sub(1));\n+        }\n         let Some(index) = &self.rust_index else {\n             return super::squid_path::catalog_index(path);\n         };\n",
+    "headers-hyper.patch": "--- a/src/ext.rs\n+++ b/src/ext.rs\n@@ -226,3 +226,113 @@\n         self.entry_order.iter()\n     }\n }\n+\n+/// Reusable validated HTTP/1.1 headers for an immutable response body.\n+#[cfg(all(feature = \"server\", feature = \"http1\"))]\n+#[derive(Clone, Debug)]\n+pub struct PreparedResponseHeaders(std::sync::Arc<PreparedResponseHead>);\n+\n+#[cfg(all(feature = \"server\", feature = \"http1\"))]\n+#[derive(Debug)]\n+struct PreparedResponseHead {\n+    fields: http::HeaderMap,\n+    wire: Vec<u8>,\n+    body_len: u64,\n+}\n+\n+#[cfg(all(feature = \"server\", feature = \"http1\"))]\n+impl PreparedResponseHeaders {\n+    /// Prepare a fixed header block. Framing and other dynamic headers use the ordinary writer.\n+    pub fn from_static_asset(fields: http::HeaderMap) -> Option<Self> {\n+        use http::header::{\n+            ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE,\n+            LAST_MODIFIED, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,\n+        };\n+        let length = fields.get(CONTENT_LENGTH)?.to_str().ok()?;\n+        if length.is_empty() || !length.bytes().all(|byte| byte.is_ascii_digit()) {\n+            return None;\n+        }\n+        let body_len = length.parse().ok()?;\n+        let mut wire = Vec::with_capacity(128);\n+        wire.extend_from_slice(b\"HTTP/1.1 200 OK\\r\\n\");\n+        let mut count = 0;\n+        for (name, value) in fields.iter() {\n+            if !matches!(\n+                *name,\n+                CONTENT_LENGTH\n+                    | CONTENT_TYPE\n+                    | ACCEPT_RANGES\n+                    | LAST_MODIFIED\n+                    | CACHE_CONTROL\n+                    | CONTENT_SECURITY_POLICY\n+                    | STRICT_TRANSPORT_SECURITY\n+                    | X_CONTENT_TYPE_OPTIONS\n+                    | X_FRAME_OPTIONS\n+            ) {\n+                return None;\n+            }\n+            count += 1;\n+            wire.extend_from_slice(name.as_str().as_bytes());\n+            wire.extend_from_slice(b\": \");\n+            wire.extend_from_slice(value.as_bytes());\n+            wire.extend_from_slice(b\"\\r\\n\");\n+        }\n+        if count != fields.keys_len() {\n+            return None;\n+        }\n+        Some(Self(std::sync::Arc::new(PreparedResponseHead {\n+            fields,\n+            wire,\n+            body_len,\n+        })))\n+    }\n+\n+    /// Use the encoded block when the finished response still matches it.\n+    pub fn verified(&'static self) -> StaticResponseHeaders {\n+        StaticResponseHeaders {\n+            head: self,\n+            deferred: false,\n+        }\n+    }\n+\n+    /// Supply the complete headers to the HTTP/1 encoder after middleware runs.\n+    pub fn deferred(&'static self) -> StaticResponseHeaders {\n+        StaticResponseHeaders {\n+            head: self,\n+            deferred: true,\n+        }\n+    }\n+}\n+\n+/// The HTTP/1 representation of stable headers for an immutable response.\n+#[cfg(all(feature = \"server\", feature = \"http1\"))]\n+#[derive(Clone, Copy, Debug)]\n+pub struct StaticResponseHeaders {\n+    head: &'static PreparedResponseHeaders,\n+    deferred: bool,\n+}\n+\n+#[cfg(all(feature = \"server\", feature = \"http1\"))]\n+impl StaticResponseHeaders {\n+    pub(crate) fn for_body(self, len: u64, fields: &http::HeaderMap) -> Option<&'static [u8]> {\n+        let head = &self.head.0;\n+        let field_match = if self.deferred {\n+            fields.is_empty()\n+        } else {\n+            fields.len() == head.fields.len() && fields.iter().eq(head.fields.iter())\n+        };\n+        (head.body_len == len && field_match).then_some(head.wire.as_slice())\n+    }\n+\n+    pub(crate) fn materialize(self, fields: &mut http::HeaderMap) {\n+        if self.deferred {\n+            let mut merged = self.head.0.fields.clone();\n+            merged.extend(std::mem::take(fields));\n+            *fields = merged;\n+        }\n+    }\n+\n+    pub(crate) fn is_deferred(self) -> bool {\n+        self.deferred\n+    }\n+}\n--- a/src/proto/h1/role.rs\n+++ b/src/proto/h1/role.rs\n@@ -378,6 +378,65 @@\n             msg.req_method\n         );\n \n+        if let Some(template) = msg\n+            .head\n+            .extensions\n+            .get::<crate::ext::StaticResponseHeaders>()\n+            .copied()\n+        {\n+            let len = match msg.body.as_ref() {\n+                Some(BodyLength::Known(len)) => Some(*len),\n+                None => Some(0),\n+                Some(BodyLength::Unknown) => None,\n+            };\n+            if msg.head.subject == StatusCode::OK\n+                && msg.head.version == Version::HTTP_11\n+                && msg.req_method == &Some(Method::GET)\n+                && msg.keep_alive\n+                && !msg.title_case_headers\n+                && msg.head.extensions.get::<HeaderCaseMap>().is_none()\n+                && msg\n+                    .head\n+                    .extensions\n+                    .get::<crate::ext::ReasonPhrase>()\n+                    .is_none()\n+            {\n+                if let Some((len, head)) = len.and_then(|len| {\n+                    template\n+                        .for_body(len, &msg.head.headers)\n+                        .map(|head| (len, head))\n+                }) {\n+                    if option_env!(\"HYPER_WIRE_WITNESS\").is_some() {\n+                        eprintln!(\n+                            \"wire-head {} {len}\",\n+                            if template.is_deferred() {\n+                                \"deferred\"\n+                            } else {\n+                                \"verified\"\n+                            }\n+                        );\n+                    }\n+                    dst.reserve(head.len() + date::DATE_VALUE_LENGTH + 10);\n+                    extend(dst, head);\n+                    extend(dst, b\"date: \");\n+                    date::extend(dst);\n+                    extend(dst, b\"\\r\\n\\r\\n\");\n+                    msg.head.headers.clear();\n+                    return Ok(Encoder::length(len));\n+                }\n+            }\n+            if option_env!(\"HYPER_WIRE_WITNESS\").is_some() {\n+                eprintln!(\n+                    \"wire-head fallback {}\",\n+                    if template.is_deferred() {\n+                        \"deferred\"\n+                    } else {\n+                        \"verified\"\n+                    }\n+                );\n+            }\n+            template.materialize(&mut msg.head.headers);\n+        }\n         let mut wrote_len = false;\n \n         // hyper currently doesn't support returning 1xx status codes as a Response\n",
+    "check-wire-template.py": "import json\nimport os\nimport socket\nimport sys\nimport time\nfrom contextlib import closing, redirect_stdout\nfrom http.client import HTTPConnection\nfrom hashlib import sha256\nfrom pathlib import Path\nrepo,work=map(Path,sys.argv[1:3])\nsys.path.insert(0,str(repo/'benchmarks/http-server'))\nimport snapshot\nfrom run import Case, corpus, request, server\n\nmode, binary_name = sys.argv[3:5]\nassert mode in ('verified', 'deferred', 'inline'), mode\nout = work / ('witness-' + mode + '-' + binary_name)\nout.mkdir(exist_ok=True)\nos.environ['HTTP_WIRE_HEADERS'] = mode\nos.environ['HTTP_NATIVE_CATALOG'] = '1'\nroot = work / 'docroot'\nworkloads = corpus(root)\noptions = {'manifest': work / 'assets.txt', 'immutable_misses': True}\nreference = work / 'server-upstream'\nbase = work / 'server-snapshot'\ntemplate = work / binary_name\nguest = work / 'snapshot.so'\nvariants = {'sws': (reference, None, {}),\n            'baseline-squid-snapshot': (base, guest, options),\n            'template-squid-snapshot': (template, guest, options),\n            'template-native-trie-snapshot': (template, None, options)}\n\ndef conditional_responses(port):\n    responses=[]\n    conditions=[{}, {'Range':'bytes=31-63'}, {'Range':'bytes=-74'}, {'Range':'bytes=999999-'},\n                {'Range':'invalid'}, {'If-Modified-Since':'Wed, 01 Jan 2042 00:00:00 GMT'},\n                {'If-Unmodified-Since':'Thu, 01 Jan 1970 00:00:00 GMT'},\n                {'If-Range':'Thu, 01 Jan 1970 00:00:00 GMT','Range':'bytes=1-25'},\n                {'If-Range':'Wed, 01 Jan 2042 00:00:00 GMT','Range':'bytes=1-25'}]\n    for method in ('GET','HEAD'):\n        for path in ('/assets/g0/p000.bin','/%61ssets/g0/p000.bin','/downloads/part00.bin'):\n            with closing(HTTPConnection('127.0.0.1',port,timeout=5)) as connection:\n                for headers in conditions:\n                    connection.request(method,path,headers=headers)\n                    response=connection.getresponse()\n                    responses.append([response.status,sha256(response.read()).hexdigest(),\n                        sorted((name.lower(),value) for name,value in response.getheaders() if name.lower()!='date')])\n    return responses\n\ndef receive(stream, method, status):\n    status_line = stream.readline()\n    assert int(status_line.split()[1]) == status, status_line\n    headers = []\n    length = None\n    while True:\n        line = stream.readline()\n        assert line\n        if line == b\"\\r\\n\":\n            break\n        name, value = line.rstrip(b\"\\r\\n\").split(b\":\", 1)\n        if name.lower() != b\"date\":\n            headers.append((name.decode(), value.decode()))\n        if name.lower() == b\"content-length\":\n            assert length is None\n            length = int(value)\n    assert length is not None, headers\n    body = b\"\" if method == \"HEAD\" else stream.read(length)\n    assert len(body) == (0 if method == \"HEAD\" else length)\n    return status_line.decode(), sorted(headers), sha256(body).hexdigest()\n\ndef verify(port):\n    result = []\n    with closing(socket.create_connection((\"127.0.0.1\", port), timeout=5)) as sock:\n        with sock.makefile(\"rb\") as stream:\n            # Leave a syntactically incomplete header in the first read.\n            head = b\"GET /assets/g0/p000.bin HTTP/1.1\\r\\nHost: localhost\\r\\nX-Witness: \"\n            sock.sendall(head + b\"a\" * 2500)\n            time.sleep(0.01)\n            sock.sendall(b\"a\" * 9000 + b\"\\r\\n\\r\\n\")\n            result.append(receive(stream, \"GET\", 200))\n            # The next responses reuse this connection and cover no-body\n            # framing, a large file region, and a ranged file region.\n            sock.sendall(\n                b\"HEAD /assets/g0/p008.bin HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n\"\n                b\"GET /downloads/part00.bin HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n\"\n                b\"GET /downloads/part00.bin HTTP/1.1\\r\\nHost: localhost\\r\\n\"\n                b\"Range: bytes=100-199\\r\\nConnection: close\\r\\n\\r\\n\"\n            )\n            for method, status in [(\"HEAD\", 200), (\"GET\", 200), (\"GET\", 206)]:\n                result.append(receive(stream, method, status))\n            assert not stream.read(1)\n    with closing(socket.create_connection((\"127.0.0.1\", port), timeout=5)) as sock:\n        with sock.makefile(\"rb\") as stream:\n            sock.sendall(b\"GET /assets/g0/p000.bin HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\")\n            result.append(receive(stream, \"GET\", 200))\n            assert not stream.read(1)\n    with closing(socket.create_connection(('127.0.0.1', port), timeout=5)) as sock:\n        with sock.makefile('rb') as stream:\n            sock.sendall(b'GET /assets/g0/p000.bin HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n')\n            result.append(receive(stream, 'GET', 200))\n            assert not stream.read(1)\n    return result\n\nwith redirect_stdout(sys.stderr):\n    result = snapshot.validation(out, variants, root, '4,5', workloads)\nwitnesses = None\nfor name, (binary, module, opts) in variants.items():\n    log = out / f'condition-{name}.log'\n    with server(binary, module, root, '4,5', log, **opts) as (_, port):\n        responses = {'conditional': conditional_responses(port), 'wire': verify(port)}\n    if witnesses is None:\n        witnesses = responses\n    else:\n        for profile in responses:\n            assert responses[profile] == witnesses[profile], (name, profile, [\n                (i, a, b) for i, (a, b) in enumerate(zip(responses[profile], witnesses[profile], strict=True)) if a != b\n            ])\n    for profile, samples in responses.items():\n        result[name][profile] = dict(responses=len(samples), response_sha256=sha256(json.dumps(samples).encode()).hexdigest())\n    if name.startswith('template-') and binary_name.endswith('-trace'):\n        lines = (out / f'verify-{name}.log').read_text().splitlines() + log.read_text().splitlines()\n        active = sum(line.startswith(f'wire-head {mode} ') for line in lines)\n        fallback = sum(line.startswith(f'wire-head fallback {mode}') for line in lines)\n        assert active > 200 and fallback > 0, (name, active, fallback)\n        result[name]['active_hook'] = {'encoded_hits': active, 'encoder_fallbacks': fallback}\nprint(json.dumps(result, indent=2))\n",
+    "check-wire-policy.py": "from argparse import Namespace\nimport hashlib\nfrom itertools import product\nimport json\nfrom pathlib import Path\nimport os\nimport sys\n\nrepo, work = map(Path, sys.argv[1:3])\nbinary_name = sys.argv[3] if len(sys.argv) > 3 else 'server-wire-trace'\nsys.path.insert(0, str(repo / 'benchmarks/http-server'))\nimport snapshot\nfrom run import Case, request, server\n\nprepared = work / 'percent-paths'\nroot = prepared / 'docroot'\npaths = [('/index.html', b'index'), ('/%69ndex.html', b'index'),\n         ('/index.html//.', b'index'), ('/index.html%2F', b'index'),\n         ('/index.%68tml', b'index'), ('/a%2541.bin', b'literal')]\noptions = {'manifest': prepared / 'trie' / 'assets.txt', 'immutable_misses': True}\nout = work / ('wire-policy-' + binary_name)\nout.mkdir(exist_ok=True)\nvariants = {'sws': (work/'server-upstream', None, '', False),\n            'verified': (work/binary_name, prepared/'trie'/'snapshot.so', 'verified', True),\n            'deferred': (work/binary_name, prepared/'trie'/'snapshot.so', 'deferred', True)}\nif 'inline' in binary_name:\n    variants['inline'] = (work/binary_name, prepared/'trie'/'snapshot.so', 'inline', True)\nresult = {}\nfor case_index, flags in enumerate(product(('false', 'true'), repeat=3)):\n    cfg = out / f'policy-{case_index}.toml'\n    values = dict(zip(('cache-control-headers', 'security-headers', 'text-charset'), flags, strict=True))\n    cfg.write_text('[general]\\n' + ''.join(f'{name} = {value}\\n' for name, value in values.items()))\n    baseline = None\n    measurements = {}\n    for variant, (binary, module, mode, use_options) in variants.items():\n        os.environ['HTTP_WIRE_HEADERS'] = mode\n        log = out / f'{case_index}-{variant}.log'\n        opts = options if use_options else {}\n        with server(binary, module, root, '4,5', log, config=cfg, **opts) as (_, port):\n            responses = [request(port, Case(path, body)) for path, body in paths * 2]\n        if baseline is None:\n            baseline = responses\n        else:\n            assert responses == baseline, (case_index, variant, responses, baseline)\n        measurements[variant] = {'responses': len(responses), 'response_sha256': hashlib.sha256(json.dumps(responses).encode()).hexdigest(),\n                                 'encoded_hits': sum(line.startswith(f'wire-head {mode} ') for line in log.read_text().splitlines())}\n    result[case_index] = {'options': values, 'variants': measurements}\nfor mode in (name for name in variants if name != 'sws'):\n    os.environ['HTTP_WIRE_HEADERS'] = mode\n    escapes, options_method = snapshot.verify_path_and_options(work, work/'server-upstream', work/binary_name,\n        Namespace(skip_build=True, immutable_misses=True, server_cpus='4,5'))\n    result[mode] = {'escape_witnesses': escapes, 'options_witness': options_method}\nprint(json.dumps(result, indent=2))\n",
+    "time-wire-template.py": "import json\nfrom argparse import ArgumentParser, Namespace\nfrom pathlib import Path\nimport os\nimport sys\n\nrepo, work = map(Path, sys.argv[1:3])\nsys.path.insert(0, str(repo / 'benchmarks/http-server'))\nfrom run import cores, trial\n\nparser = ArgumentParser()\nparser.add_argument('mode', choices=('screen', 'full', 'inline'))\nparser.add_argument('rounds', type=int)\nargs = parser.parse_args(sys.argv[3:])\nmodule = work / 'snapshot.so'\nroot = work / 'docroot'\nvariants = {\n    'maintained-squid': ('server-snapshot', module, '', False),\n    'template-off': ('server-wire', module, '', False),\n    'template-verified': ('server-wire', module, 'verified', False),\n    'template-deferred': ('server-wire', module, 'deferred', False),\n    'trie-rust-off': ('server-wire', None, '', True),\n    'trie-rust-deferred': ('server-wire', None, 'deferred', True),\n    'sws': ('server-upstream', None, '', False),\n    'sws-cache': ('server-upstream', None, '', False),\n    'ferron': ('ferron', None, '', False),\n    'ferron-cache': ('ferron', None, '', False),\n}\nprofiles = [('mixed', 32, 60000)]\nif args.mode == 'full':\n    profiles = [('small', 1, 12000), ('small', 32, 60000), *profiles]\nelif args.mode == 'screen':\n    variants = {name: variant for name, variant in variants.items() if not name.startswith(('sws', 'ferron'))}\n\nif args.mode == 'inline':\n    profiles = [('small', 1, 12000), ('small', 32, 60000), *profiles]\n    variants = {\n        'maintained-squid': variants['maintained-squid'],\n        'inline-off': ('server-wire-inline', module, '', False),\n        'inline-squid': ('server-wire-inline', module, 'inline', False),\n        'inline-rust': ('server-wire-inline', None, 'inline', True),\n        'sws-cache': variants['sws-cache'],\n        'ferron-cache': variants['ferron-cache'],\n    }\n\nresult = list()\nfor region, server_cpus, client_cpus in (('west', '14,15', '8,9,10,11'), ('east', '4,5', '0,1,2,6')):\n    assert not cores(server_cpus) & cores(client_cpus)\n    opts = Namespace(server_cpus=server_cpus, client_cpus=client_cpus)\n    for plan, clients, requests in profiles:\n        names = list(variants)\n        for index in range(args.rounds):\n            pressure = Path('/proc/pressure/cpu').read_text()\n            order = names[index % len(names):] + names[:index % len(names)]\n            if index % 2:\n                order.reverse()\n            runs = dict()\n            for name in order:\n                exe, guest, wire, native = variants[name]\n                os.environ['HTTP_WIRE_HEADERS'] = wire\n                os.environ['HTTP_NATIVE_CATALOG'] = str(int(native))\n                options = dict(manifest=work/'assets.txt', immutable_misses=True)\n                fixture = f'sws-{plan}'\n                if name.startswith('ferron'):\n                    options = {'ferron': 'cache' if name.endswith('-cache') else 'files'}\n                    fixture = f'{name}-{plan}'\n                elif name.startswith('sws'):\n                    options = {'config': work/'sws-cache.toml'} if name.endswith('-cache') else {}\n                runs[name] = trial(work, work/exe, guest, root,\n                                   f'wire-{args.mode}-{region}-{plan}-{clients}-{index}-{name}',\n                                   fixture, clients, requests, opts, **options)\n            assert len({run['body_bytes'] for name, run in runs.items() if not name.startswith('ferron')}) == 1\n            result.append(dict(region=region, server_cpus=server_cpus, client_cpus=client_cpus,\n                               plan=plan, clients=clients, requests=requests, round=index+1,\n                               pressure=pressure, order=order, runs=runs))\n            (work/f'wire-{args.mode}.json').write_text(json.dumps(result, indent=2)+'\\n')\n            print(region, plan, clients, index+1, {name: [round(run['server_cpu_us_per_request'], 3), round(run['p99_us'], 1)] for name, run in runs.items()}, flush=True)\n",
+    "wire-allocations.c": "#include <stdatomic.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <stdlib.h>\n\nextern void *__libc_malloc(size_t);\nextern void *__libc_calloc(size_t, size_t);\nextern void *__libc_realloc(void *, size_t);\n\nstatic _Atomic unsigned long long allocation_calls;\nstatic _Atomic unsigned long long requested_bytes;\nstatic _Atomic unsigned long long large_calls;\n\nstatic void record(size_t bytes) {\n    atomic_fetch_add_explicit(&allocation_calls, 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&requested_bytes, bytes, memory_order_relaxed);\n    if (bytes >= 4096) atomic_fetch_add_explicit(&large_calls, 1, memory_order_relaxed);\n}\n\nvoid *malloc(size_t size) {\n    record(size);\n    return __libc_malloc(size);\n}\n\nvoid *calloc(size_t count, size_t size) {\n    record(count * size);\n    return __libc_calloc(count, size);\n}\n\nvoid *realloc(void *ptr, size_t size) {\n    record(size);\n    return __libc_realloc(ptr, size);\n}\n\n__attribute__((destructor))\nstatic void report(void) {\n    fprintf(stderr, \"ALLOC %llu %llu %llu\\n\", atomic_load(&allocation_calls), atomic_load(&requested_bytes), atomic_load(&large_calls));\n}\n",
+    "count-wire-allocations.py": "import json\nfrom pathlib import Path\nimport os\nimport re\nimport subprocess\nimport sys\n\nrepo, work = map(Path, sys.argv[1:3])\nsys.path.insert(0, str(repo / 'benchmarks/http-server'))\nfrom run import server\n\n\ndef load(port, plan, clients, requests):\n    return json.loads(subprocess.check_output(\n        ['taskset', '-c', '8,9,10,11', str(work/'http-load'), '-base', f'http://127.0.0.1:{port}',\n         '-plan', str(work/f'sws-{plan}.json'), '-workers', str(clients), '-count', str(requests)],\n        timeout=120,\n    ))\n\n\nmeasurements = {}\nfor profile, clients in [('small', 1), ('small', 32), ('mixed', 32)]:\n    measured = measurements[f'{profile}-{clients}'] = {}\n    lengths = {}\n    for variant in ('off', 'verified', 'deferred'):\n        samples = []\n        for requests in (2000, 10000):\n            log = work/f'allocation-template-{profile}-{clients}-{variant}-{requests}.log'\n            os.environ['HTTP_WIRE_HEADERS'] = variant\n            os.environ['LD_PRELOAD'] = str(work/'wire-allocations.so')\n            with server(work/'server-wire', work/'snapshot.so', work/'docroot', '14,15', log,\n                        manifest=work/'assets.txt', immutable_misses=True) as (_, port):\n                del os.environ['LD_PRELOAD']\n                load(port, profile, clients, 2000)\n                verified = load(port, profile, clients, requests)['body_bytes']\n                assert lengths.setdefault(requests, verified) == verified\n            matches = re.findall(r'^ALLOC (\\d+) (\\d+) (\\d+)$', log.read_text(), re.M)\n            assert len(matches) == 1, (log, matches)\n            samples.append([requests, verified, *map(int, matches[0])])\n        measured[variant] = {'samples': samples, 'per_request': [\n            (end-start)/8000 for start, end in zip(samples[0][2:], samples[1][2:], strict=True)\n        ]}\n    print(profile, clients, measured, flush=True)\ndata = {'sample_fields': ['requests_after_warmup', 'body_bytes', 'calls', 'requested_bytes', 'calls_at_least_4096_bytes'],\n        'measurements': measurements}\n(work/'wire-allocations.json').write_text(json.dumps(data, indent=2)+'\\n')\n"
+  }
+}

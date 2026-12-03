@@ -18,6 +18,37 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Reusing encoded static response headers
+
+A Hyper and SWS prototype cached the final header block for an immutable
+file after SWS applied its cache, security, and charset policies. Hyper
+still writes `Date` and manages connection framing. One mode verifies the
+finished header map before copying the block. The deferred mode also
+skips rebuilding the map for ordinary HTTP/1.1 GETs. Range and conditional
+requests use the existing response code.
+
+In four rotating rounds at each of two CPU placements, the deferred mode
+used **4.1–5.2% less server CPU** than the maintained snapshot on the
+32-client mixed plan. It used **4.9–6.2% less CPU** than the same build with
+header reuse disabled. Verifying the rebuilt map saved **0.8–1.2%** against
+that control. Against the matched native Rust trie with the same deferred
+mode, Squid ranged from **2.4% less to 1.2% more CPU**. Global CPU contention
+was high throughout the screen, and paired p99 varied substantially.
+
+The original Go driver checked **2,880,000** timed statuses and body
+lengths. Both modes also matched the original **283** full responses, **54**
+conditional and range responses, and **six** wire cases covering split
+headers, pipelining, and connection close. The encoder trace confirmed
+that the deferred path served 254 responses and fell back to the ordinary
+writer on an HTTP/1.1 connection-close request. Eight combinations of the
+header settings matched upstream on repeated requests and path aliases.
+
+Passing the cached block through the response extension map added two
+allocation calls per serial request in deferred mode, from **2.00 to
+4.00**. Carrying the reference in Hyper's existing full-body path is a
+way to test whether avoiding those allocations yields a larger benefit.
+[Paired timings, allocation counts, and prototype patches](wire-template-results.json)
+
 ### Compiling path normalization into the catalog
 
 An experimental catalog generator folds repeated slashes and dot segments
