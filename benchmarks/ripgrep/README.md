@@ -4,6 +4,43 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Sharing a mapped range across search workers
+
+A four-worker prototype divided one 512 KiB mapping window at newline
+boundaries. It retired pages once the workers had released their views.
+A second version let workers advance whenever the live mapped range
+had space. It restarted a file with the ordinary reader when a long
+line prevented a local split.
+
+In the 23-round Btrfs confirmation, the rolling scheduler used
+**18.6–20.9% less peak RSS** than the independent 256 KiB reader and
+**15.2–16.7% less** than buffered Rust when it admitted one 512 KiB range
+at a time. Squid used **7.5–17.6% more CPU** and took **18.9–31.0% longer**
+than the independent reader. The tmpfs repeat showed the same CPU and
+memory tradeoff.
+
+The lockstep version made **833–840** voluntary context switches per
+run, compared with **6–14** for the independent reader. Allowing two
+pieces of the next range to start early brought that count down to
+**159–826**, depending on the placement and workload. Preparing the
+split points before publishing the pieces brought minor faults back to
+**806–807**, near the independent reader's **804–808**. It still added
+**5.6–12.1% CPU** in the confirmation.
+
+Using three independent readers at 256 KiB with the same four-core
+affinity was cheaper. That diagnostic used **9.8–10.6% less peak RSS**
+than four readers. Wall time varied from **5.4% lower to 32.5% higher**.
+The original four-reader settings and this cap are both recorded. A
+production memory budget could cap active mappings while leaving
+workers available for directory traversal and buffered files. It would
+need to sustain throughput when most files need mappings.
+
+All six original workload outputs matched, including the two rolling
+configurations. An independent byte oracle covered **1,128** file
+checks per configuration, including long lines, invalid UTF-8 bytes,
+and literals spanning proposed cuts.
+[Timing pairs, resource counters and scheduler source](shared-mapped-window-results.json)
+
 ### Keeping lookahead inside mapped windows
 
 The mapped reader now lets the next scan handle candidate starts that
