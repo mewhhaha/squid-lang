@@ -547,6 +547,7 @@ struct PendingLiteral {
     is_float: bool = false,
     negative: bool = false,
     is_char: bool = false,
+    is_string: bool = false,
     validated: bool = false,
 }
 struct FlowNarrow {
@@ -1393,10 +1394,25 @@ recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:squid
             self_.dispatch_side=squid_reuse_dispatch_explanation::Side.builtin;
             return squid_support::some(squid_check_types::boolean),squid_error::Error.none;
         }
-        if a_str && squid_check_storage_types::isTextType(self_.types,b) && is_bin_src {
+        if a_str && bn.tag==squid_check_types::Tag.variable && self_.pendingLiteralKind(b)==3 {
+            let cerr=self_.constrain(b,a,source);if cerr!=squid_error::Error.none {return squid_support::none<u32>(),cerr;}
+            b=a;bn=an;
+            if is_eq {
+                self_.dispatch_side=squid_reuse_dispatch_explanation::Side.builtin;
+                return squid_support::some(squid_check_types::boolean),squid_error::Error.none;
+            }
+        } else if b_str && an.tag==squid_check_types::Tag.variable && self_.pendingLiteralKind(a)==3 {
+            let cerr=self_.constrain(a,b,source);if cerr!=squid_error::Error.none {return squid_support::none<u32>(),cerr;}
+            a=b;an=bn;
+            if is_eq {
+                self_.dispatch_side=squid_reuse_dispatch_explanation::Side.builtin;
+                return squid_support::some(squid_check_types::boolean),squid_error::Error.none;
+            }
+        }
+        if a_str && (squid_check_storage_types::isTextType(self_.types,b) || self_.isStringType(b)) && is_bin_src {
             self_.recordCoercion(bin_left,b);
             a=b;an=bn;
-        } else if b_str && squid_check_storage_types::isTextType(self_.types,a) && is_bin_src {
+        } else if b_str && (squid_check_storage_types::isTextType(self_.types,a) || self_.isStringType(a)) && is_bin_src {
             self_.recordCoercion(bin_right,a);
             b=a;bn=an;
         }
@@ -1407,11 +1423,11 @@ recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:squid
     if a_idom || b_idom {
         let ua=if a_idom {squid_check_storage_types::intDomainCarrier(self_.types,a)} else {a};
         let ub=if b_idom {squid_check_storage_types::intDomainCarrier(self_.types,b)} else {b};
-        if a_idom && bn.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(b,self_.types.node(ua).tag) {
+        if a_idom && bn.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(b,ua) {
             let cerr=self_.constrain(b,ua,source);if cerr!=squid_error::Error.none {return squid_support::none<u32>(),cerr;}
             if is_bin_src {self_.recordCoercion(bin_left,ua);}
             a=ua;b=ua;an=self_.types.node(a);bn=an;
-        } else if b_idom && an.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(a,self_.types.node(ub).tag) {
+        } else if b_idom && an.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(a,ub) {
             let cerr=self_.constrain(a,ub,source);if cerr!=squid_error::Error.none {return squid_support::none<u32>(),cerr;}
             if is_bin_src {self_.recordCoercion(bin_right,ub);}
             a=ub;b=ub;an=self_.types.node(a);bn=an;
@@ -1434,10 +1450,10 @@ recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:squid
             a=common;b=common;an=self_.types.node(a);bn=an;
         }
     }
-    if an.tag!=squid_check_types::Tag.variable && bn.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(b,an.tag) {
+    if an.tag!=squid_check_types::Tag.variable && bn.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(b,a) {
         let cerr=self_.constrain(b,a,source);if cerr!=squid_error::Error.none {return squid_support::none<u32>(),cerr;}
         b=a;bn=an;
-    } else if bn.tag!=squid_check_types::Tag.variable && an.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(a,bn.tag) {
+    } else if bn.tag!=squid_check_types::Tag.variable && an.tag==squid_check_types::Tag.variable && self_.canUnifyPendingWith(a,b) {
         let cerr=self_.constrain(a,b,source);if cerr!=squid_error::Error.none {return squid_support::none<u32>(),cerr;}
         a=b;an=bn;
     }
@@ -4598,7 +4614,7 @@ recursive fn projectTraitMethod(self_:Engine&,receiver:u32,template_binding:u32,
     self_.projection_resolved[source]=0;
     return FieldProjection{result,0, ..},squid_error::Error.none;
 }
-recursive fn projectField(self_:Engine&,original:u32,name:u32,source:u32,writable:bool,request:squid_support::Option<PendingObligation>)->FieldProjection,squid_error::Error {let on_path=self_.field_path;self_.field_path=false;let ty,err=self_.types.resolve(original,0);if err!=squid_error::Error.none {return FieldProjection{..},err;}let node=self_.types.node(ty);if node.tag==squid_check_types::Tag.variable || node.tag==squid_check_types::Tag.projection {if !writable {let trait_binding,trait_recv,trait_ambig,terr=self_.findTraitMethodBinding(ty,name,source);if terr!=squid_error::Error.none {return FieldProjection{..},terr;}if trait_ambig {let fresh,ferr=self_.types.fresh();return FieldProjection{fresh,0, ..},ferr;}if trait_binding.present {return self_.projectTraitMethod(trait_recv,trait_binding.value,name,source);}}let result,err=self_.types.fresh();if err!=squid_error::Error.none {return FieldProjection{..},err;}let origin,err=self_.projectionOrigin(source,name,!writable);if err!=squid_error::Error.none {return FieldProjection{..},err;}var kind=squid_check_types::ObligationKind.field;var signature:u32=0;if writable {kind=squid_check_types::ObligationKind.writable_field;}else {let function,err=self_.invocation(ty,result);if err!=squid_error::Error.none {return FieldProjection{..},err;}signature=function;}let sure=writable || on_path;let shared=self_.sharedField(ty,name,sure,result,source);if shared!=squid_error::Error.none {return FieldProjection{..},shared;}let err=self_.appendPending(PendingObligation{ value:squid_check_types::Obligation{ ty:ty, kind:kind, source:source, name:name, result:result, signature:signature, .. }, owner:self_.current, origin:origin, field_only:sure, .. });if err!=squid_error::Error.none {return FieldProjection{..},err;}let projection=self_.projection_catalog.len as u32;self_.projection_catalog.push(Projection{nominal:Identity{0,0, ..},field:name,variants:squid_check_types::List{..}, ..});return FieldProjection{result,projection, ..},squid_error::Error.none;}var variants=IdBuffer{..};let result,error=projectKnownField(self_,ty,node,name,source,writable,request,variants);variants.deinit(equation_type_ids);return result,error;}
+recursive fn projectField(self_:Engine&,original:u32,name:u32,source:u32,writable:bool,request:squid_support::Option<PendingObligation>)->FieldProjection,squid_error::Error {let on_path=self_.field_path;self_.field_path=false;var ty,err=self_.types.resolve(original,0);if err!=squid_error::Error.none {return FieldProjection{..},err;}var node=self_.types.node(ty);if !writable && node.tag==squid_check_types::Tag.variable && self_.pendingLiteralKind(ty)==3 {let disamb,derr=self_.disambiguatePendingStringMember(ty,name,source);if derr!=squid_error::Error.none {return FieldProjection{..},derr;}if disamb!=0 {ty=disamb;node=self_.types.node(ty);}}if node.tag==squid_check_types::Tag.variable || node.tag==squid_check_types::Tag.projection {if !writable {let trait_binding,trait_recv,trait_ambig,terr=self_.findTraitMethodBinding(ty,name,source);if terr!=squid_error::Error.none {return FieldProjection{..},terr;}if trait_ambig {let fresh,ferr=self_.types.fresh();return FieldProjection{fresh,0, ..},ferr;}if trait_binding.present {return self_.projectTraitMethod(trait_recv,trait_binding.value,name,source);}}let result,err=self_.types.fresh();if err!=squid_error::Error.none {return FieldProjection{..},err;}let origin,err=self_.projectionOrigin(source,name,!writable);if err!=squid_error::Error.none {return FieldProjection{..},err;}var kind=squid_check_types::ObligationKind.field;var signature:u32=0;if writable {kind=squid_check_types::ObligationKind.writable_field;}else {let function,err=self_.invocation(ty,result);if err!=squid_error::Error.none {return FieldProjection{..},err;}signature=function;}let sure=writable || on_path;let shared=self_.sharedField(ty,name,sure,result,source);if shared!=squid_error::Error.none {return FieldProjection{..},shared;}let err=self_.appendPending(PendingObligation{ value:squid_check_types::Obligation{ ty:ty, kind:kind, source:source, name:name, result:result, signature:signature, .. }, owner:self_.current, origin:origin, field_only:sure, .. });if err!=squid_error::Error.none {return FieldProjection{..},err;}let projection=self_.projection_catalog.len as u32;self_.projection_catalog.push(Projection{nominal:Identity{0,0, ..},field:name,variants:squid_check_types::List{..}, ..});return FieldProjection{result,projection, ..},squid_error::Error.none;}var variants=IdBuffer{..};let result,error=projectKnownField(self_,ty,node,name,source,writable,request,variants);variants.deinit(equation_type_ids);return result,error;}
 recursive fn projectKnownField(self_:Engine&,ty:u32,node:squid_check_types::Node,name:u32,source:u32,writable:bool,request:squid_support::Option<PendingObligation>,variants:IdBuffer&)->FieldProjection,squid_error::Error {var effective_ty=ty;var effective_node=node;var from_shared=false;if !writable {let unwrapped=squid_check_storage_types::sharedInner(self_.types,ty);if unwrapped.present {let inner,err=self_.types.resolve(unwrapped.value,0);if err!=squid_error::Error.none {return FieldProjection{..},err;}effective_ty=inner;effective_node=self_.types.node(inner);from_shared=true;}}
  if !writable && squid_check_storage_types::isStrDomain(self_.types,effective_ty) && self_.pool.get(name)=="to_text" {
   let text_ty,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);
@@ -4606,6 +4622,15 @@ recursive fn projectKnownField(self_:Engine&,ty:u32,node:squid_check_types::Node
   let projection=self_.projection_catalog.len as u32;
   self_.projection_catalog.push(Projection{nominal:Identity{0xffffffff,0xfffffffe, ..},field:name,variants:squid_check_types::List{..}, ..});
   return FieldProjection{text_ty,projection, ..},squid_error::Error.none;
+ }
+ if !writable && squid_check_storage_types::isStrDomain(self_.types,effective_ty) && self_.pool.get(name)=="to_string" {
+  let str_ty,serr=self_.stringNominalType();
+  if serr!=squid_error::Error.none {return FieldProjection{..},serr;}
+  if str_ty!=0 {
+   let projection=self_.projection_catalog.len as u32;
+   self_.projection_catalog.push(Projection{nominal:Identity{0xffffffff,0xfffffffe, ..},field:name,variants:squid_check_types::List{..}, ..});
+   return FieldProjection{str_ty,projection, ..},squid_error::Error.none;
+  }
  }
  if !writable && squid_check_storage_types::isIntDomain(self_.types,effective_ty) {
   let carrier=squid_check_storage_types::intDomainCarrier(self_.types,effective_ty);
@@ -4681,6 +4706,19 @@ if tag==squid_parse_ast::tag_pattern_string {
    self_.projections[id]=idx as u32;
   }
   return false,squid_error::Error.none;
+ }
+ let str_ty,serr=self_.stringNominalType();
+ if serr!=squid_error::Error.none {return false,serr;}
+ if str_ty!=0 && self_.isStringType(root) {
+  self_.projections[id]=0xffffffff;
+  return false,self_.patternConstrain(ty,str_ty,id);
+ }
+ if str_ty!=0 && self_.types.node(root).tag==squid_check_types::Tag.variable {
+  let fresh,ferr=self_.types.fresh();
+  if ferr!=squid_error::Error.none {return false,ferr;}
+  self_.pending_literals.push(PendingLiteral{ty:fresh,ast_id:id,lit_node:id,owner:self_.current,is_string:true, ..});
+  self_.projections[id]=0xffffffff;
+  return false,self_.patternConstrain(ty,fresh,id);
  }
  let text_ty,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);
  if terr!=squid_error::Error.none {return false,terr;}
@@ -4899,7 +4937,7 @@ fn tryDomainWiden(self_:Engine&,expr_id:u32,actual_ty:u32,expected_ty:u32)->bool
     self_.recordCoercion(expr_id,e);
     return true;
    }
-  } else if squid_check_storage_types::isTextType(self_.types,e) {
+  } else if squid_check_storage_types::isTextType(self_.types,e) || self_.isStringType(e) {
    self_.recordCoercion(expr_id,e);
    return true;
   }
@@ -4974,13 +5012,37 @@ fn joinDomainTypes(self_:Engine&,left_id:u32,left_ty:u32,right_id:u32,right_ty:u
   if r!=u {self_.recordCoercion(right_id,u);}
   return u,squid_error::Error.none;
  }
- if l_str && squid_check_storage_types::isTextType(self_.types,r) {
+ if l_str && (squid_check_storage_types::isTextType(self_.types,r) || self_.isStringType(r)) {
   self_.recordCoercion(left_id,r);
   return r,squid_error::Error.none;
  }
- if r_str && squid_check_storage_types::isTextType(self_.types,l) {
+ if r_str && (squid_check_storage_types::isTextType(self_.types,l) || self_.isStringType(l)) {
   self_.recordCoercion(right_id,l);
   return l,squid_error::Error.none;
+ }
+ if l_str && self_.pendingLiteralKind(r)==3 {
+  let r_in=self_.pendingStringMatchesDomain(r,l);
+  if r_in {
+   let cerr=self_.constrain(r,l,source);if cerr!=squid_error::Error.none {return 0,cerr;}
+   return l,squid_error::Error.none;
+  }
+  var def,serr=self_.stringNominalType();if serr!=squid_error::Error.none {return 0,serr;}
+  if def==0 {let txt,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);if terr!=squid_error::Error.none {return 0,terr;}def=txt;}
+  let cerr=self_.constrain(r,def,source);if cerr!=squid_error::Error.none {return 0,cerr;}
+  self_.recordCoercion(left_id,def);
+  return def,squid_error::Error.none;
+ }
+ if r_str && self_.pendingLiteralKind(l)==3 {
+  let l_in=self_.pendingStringMatchesDomain(l,r);
+  if l_in {
+   let cerr=self_.constrain(l,r,source);if cerr!=squid_error::Error.none {return 0,cerr;}
+   return r,squid_error::Error.none;
+  }
+  var def,serr=self_.stringNominalType();if serr!=squid_error::Error.none {return 0,serr;}
+  if def==0 {let txt,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);if terr!=squid_error::Error.none {return 0,terr;}def=txt;}
+  let cerr=self_.constrain(l,def,source);if cerr!=squid_error::Error.none {return 0,cerr;}
+  self_.recordCoercion(right_id,def);
+  return def,squid_error::Error.none;
  }
  let err=self_.constrain(left_ty,right_ty,source);
  return left_ty,err;
@@ -5619,7 +5681,7 @@ fn refineFunctionReturn(self_:Engine&,binding:u32)->squid_error::Error {
  if self_.tree.node(last_lam).c!=0 {return squid_error::Error.none;}
  let ret_ty=cur_ty;
  let is_int=ret_ty==squid_check_types::u8_type || ret_ty==squid_check_types::i8_type || ret_ty==squid_check_types::u16_type || ret_ty==squid_check_types::i16_type || ret_ty==squid_check_types::u32_type || ret_ty==squid_check_types::i32_type || ret_ty==squid_check_types::u64_type || ret_ty==squid_check_types::i64_type;
- let is_str=squid_check_storage_types::isTextType(self_.types,ret_ty);
+ let is_str=squid_check_storage_types::isTextType(self_.types,ret_ty) || self_.isStringType(ret_ty);
  if !is_int && !is_str {return squid_error::Error.none;}
  var segs:squid_check_storage_types::IntSeg[>..<]=[];
  var syms:u32[>..<]=[];
@@ -6017,6 +6079,11 @@ fn intrinsicArity(name:const u8[:])->squid_support::Option<i64> {
 // this obligation to its caller; an ordinary unconstrained name defaults to Array.
 recursive fn constrainIndexed(self_:Engine&,owner:u32,element:u32,source:u32,mode:u32=squid_check_storage_types::indexed_read)->squid_error::Error {
  let root,err=self_.types.resolve(owner,0);if err!=squid_error::Error.none {return err;}
+ if self_.pendingLiteralKind(root)==3 {
+  let text_ty,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);if terr!=squid_error::Error.none {return terr;}
+  let e1=self_.constrain(owner,text_ty,source);if e1!=squid_error::Error.none {return e1;}
+  return self_.constrain(element,squid_check_types::u32_type,source);
+ }
  let actual=squid_check_storage_types::collectionElement(self_.types,self_.types.head(root,0),mode);
  if actual.present {return self_.constrain(element,actual.value,source);}
  if self_.types.node(root).tag==squid_check_types::Tag.variable {
@@ -6032,7 +6099,7 @@ recursive fn constrainIndexed(self_:Engine&,owner:u32,element:u32,source:u32,mod
  let sequence,err=self_.types.sequence(squid_check_types::Tag.array,element);if err!=squid_error::Error.none {return err;}
  return self_.constrain(owner,sequence,source);
 }
-recursive fn constrainCollection(self_:Engine&,owner:u32,element:u32,source:u32)->squid_error::Error {let actual=squid_check_storage_types::iterableElement(self_.types,self_.types.head(owner,0));if actual.present {return self_.constrain(element,actual.value,source);}let tag=self_.types.node(self_.types.head(owner,0)).tag;if tag==squid_check_types::Tag.variable {return self_.appendPending(PendingObligation{ value:squid_check_types::Obligation{ ty:owner, kind:squid_check_types::ObligationKind.collection, source:source, result:element, .. }, owner:self_.current, .. });}let sequence,err=self_.types.sequence(squid_check_types::Tag.array,element);if err!=squid_error::Error.none {return err;}return self_.constrain(owner,sequence,source);}
+recursive fn constrainCollection(self_:Engine&,owner:u32,element:u32,source:u32)->squid_error::Error {if self_.pendingLiteralKind(owner)==3 {let text_ty,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);if terr!=squid_error::Error.none {return terr;}let e1=self_.constrain(owner,text_ty,source);if e1!=squid_error::Error.none {return e1;}return self_.constrain(element,squid_check_types::u32_type,source);}let actual=squid_check_storage_types::iterableElement(self_.types,self_.types.head(owner,0));if actual.present {return self_.constrain(element,actual.value,source);}let tag=self_.types.node(self_.types.head(owner,0)).tag;if tag==squid_check_types::Tag.variable {return self_.appendPending(PendingObligation{ value:squid_check_types::Obligation{ ty:owner, kind:squid_check_types::ObligationKind.collection, source:source, result:element, .. }, owner:self_.current, .. });}let sequence,err=self_.types.sequence(squid_check_types::Tag.array,element);if err!=squid_error::Error.none {return err;}return self_.constrain(owner,sequence,source);}
 fn arrow2(self_:Engine&,first:u32,second:u32,result:u32)->u32,squid_error::Error {let tail,err=self_.types.function(second,result);if err!=squid_error::Error.none {return 0,err;}return self_.types.function(first,tail);}
 fn arrow3(self_:Engine&,first:u32,second:u32,third:u32,result:u32)->u32,squid_error::Error {let tail,err=arrow2(self_,second,third,result);if err!=squid_error::Error.none {return 0,err;}return self_.types.function(first,tail);}
 recursive fn intrinsic(self_:Engine&,id:u32,name:u32)->u32,squid_error::Error {
@@ -6688,8 +6755,16 @@ recursive fn applicationAfterArity(self_:Engine&,id:u32,node:squid_parse_ast::No
        return exp_root,squid_error::Error.none;
       }
       if squid_check_storage_types::strDomainRecord(self_.types,dom_root)!=0 {
+       let arg_ty,aerr=self_.expression(node.b);if aerr!=squid_error::Error.none {return 0,aerr;}
+       let arg_head=self_.types.head(arg_ty,0);
+       if self_.isStringType(arg_head) || self_.pendingLiteralKind(arg_head)==3 {
+        let str_ty,serr=self_.stringNominalType();if serr!=squid_error::Error.none {return 0,serr;}
+        if str_ty!=0 {
+         let cerr=self_.constrainValue(node.b,arg_ty,str_ty,node.b);if cerr!=squid_error::Error.none {return 0,cerr;}
+         return exp_root,squid_error::Error.none;
+        }
+       }
        let text_ty,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);if terr!=squid_error::Error.none {return 0,terr;}
-       let arg_ty,aerr=self_.expression(node.b,text_ty);if aerr!=squid_error::Error.none {return 0,aerr;}
        let cerr=self_.constrainValue(node.b,arg_ty,text_ty,node.b);if cerr!=squid_error::Error.none {return 0,cerr;}
        return exp_root,squid_error::Error.none;
       }
@@ -7652,6 +7727,12 @@ fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u3
    return c,squid_error::Error.none;
   }
   if squid_check_storage_types::isStrDomain(self_.types,actual) {
+   if self_.preludeStringNominal().present {
+    let fresh,ferr=self_.types.fresh();if ferr!=squid_error::Error.none {return 0,ferr;}
+    self_.pending_literals.push(PendingLiteral{ty:fresh,ast_id:arg_source,lit_node:0,owner:self_.current,is_string:true, ..});
+    self_.recordCoercion(arg_source,fresh);
+    return fresh,squid_error::Error.none;
+   }
    let txt,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);
    if terr!=squid_error::Error.none {return 0,terr;}
    self_.recordCoercion(arg_source,txt);
@@ -8084,7 +8165,7 @@ recursive fn hasContextualNumeric(self_:const Engine&,ty:u32,depth:i64=0)->bool 
    }
   },
   nominal => {
-   if squid_check_storage_types::isDomain(self_.types,root) {return true;}
+   if squid_check_storage_types::isDomain(self_.types,root) || self_.isStringType(root) {return true;}
    let sinfo=squid_check_storage_types::info(self_.types,root);
    if sinfo.present && (sinfo.value.kind==squid_check_storage_types::sized_array || sinfo.value.kind==squid_check_storage_types::min_length_array) {return true;}
    if sinfo.present && (sinfo.value.kind==squid_check_storage_types::packed || sinfo.value.kind==squid_check_storage_types::seq || sinfo.value.kind==squid_check_storage_types::shared) {
@@ -8119,6 +8200,77 @@ fn numericLiteralSyntax(self_:const Engine&,source:u32)->bool {
  let tag=self_.tree.node(id).tag;
  return tag==squid_parse_ast::tag_integer || tag==squid_parse_ast::tag_float;
 }
+fn preludeStringNominal(self_:const Engine&)->squid_support::Option<u32> {
+ let sym,ok=self_.pool.lookup("String");
+ if !ok {return squid_support::none<u32>();}
+ let found .= self_.catalogs.nominal_names.get(Qualified{0,sym, ..});
+ if found {
+  let idx:u32=found;
+  let nom=self_.nominals[idx];
+  if nom.is_opaque && nom.variables.len==0 {
+   if nom.identity.unit!=self_.unit {
+    return squid_support::some(idx);
+   }
+   if self_.is_std && nom.constructors.len==1 {
+    let p=self_.constructors[self_.types.list(nom.constructors)[0]].payload;
+    if p!=0 && self_.types.node(p).tag==squid_check_types::Tag.array && self_.types.node(p).a==squid_check_types::u8_type {
+     return squid_support::some(idx);
+    }
+   }
+  }
+ }
+ return squid_support::none<u32>();
+}
+fn stringNominalType(self_:Engine&)->u32,squid_error::Error {
+ let idx=self_.preludeStringNominal();
+ if !idx.present {return 0,squid_error::Error.none;}
+ return self_.types.nominal(self_.nominals[idx.value].identity,[]);
+}
+fn isStringType(self_:const Engine&,ty:u32)->bool {
+ if ty==0 {return false;}
+ let h=self_.types.head(ty,0);
+ let n=self_.types.node(h);
+ if n.tag!=squid_check_types::Tag.nominal || n.a==0xffffffff {return false;}
+ let idx=self_.preludeStringNominal();
+ if !idx.present {return false;}
+ let ident=self_.nominals[idx.value].identity;
+ return n.a==ident.unit && n.b==ident.decl;
+}
+fn pendingStringMatchesDomain(self_:const Engine&,var_id:u32,dom_ty:u32)->bool {
+ let root=self_.types.head(var_id,0);
+ var any=false;
+ for lit in self_.pending_literals {
+  if lit.validated || !lit.is_string {continue;}
+  if self_.types.head(lit.ty,0)!=root {continue;}
+  any=true;
+  if lit.lit_node==0 {return false;}
+  let node=self_.tree.node(lit.lit_node);
+  if squid_check_storage_types::strDomainIndex(self_.types,dom_ty,node.a)<0 {return false;}
+ }
+ return any;
+}
+fn disambiguatePendingStringMember(self_:Engine&,var_id:u32,name:u32,source:u32)->u32,squid_error::Error {
+ let idx=self_.preludeStringNominal();
+ if !idx.present {return 0,squid_error::Error.none;}
+ let str_ident=self_.nominals[idx.value].identity;
+ let on_str=self_.catalogs.associated_members.contains(AssociatedMember{identity:str_ident,member:name, ..});
+ let on_arr=self_.catalogs.associated_members.contains(AssociatedMember{identity:Identity{0,0xffffffff, ..},member:name, ..});
+ if on_arr && !on_str {
+  let text_ty,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);
+  if terr!=squid_error::Error.none {return 0,terr;}
+  let cerr=self_.constrain(var_id,text_ty,source);
+  if cerr!=squid_error::Error.none {return 0,cerr;}
+  return text_ty,squid_error::Error.none;
+ }
+ if on_str && !on_arr {
+  let str_ty,serr=self_.types.nominal(str_ident,[]);
+  if serr!=squid_error::Error.none {return 0,serr;}
+  let cerr=self_.constrain(var_id,str_ty,source);
+  if cerr!=squid_error::Error.none {return 0,cerr;}
+  return str_ty,squid_error::Error.none;
+ }
+ return 0,squid_error::Error.none;
+}
 fn pendingLiteralKind(self_:const Engine&,id:u32)->u8 {
  if id==0 || self_.pending_literals.len==0 {return 0;}
  let root=self_.types.head(id,0);
@@ -8128,14 +8280,16 @@ fn pendingLiteralKind(self_:const Engine&,id:u32)->u8 {
   i-=1;
   let lit=self_.pending_literals[i];
   if lit.validated {continue;}
-  if self_.types.head(lit.ty,0)==root {return if lit.is_float {2} else {1};}
+  if self_.types.head(lit.ty,0)==root {return if lit.is_string {3} else if lit.is_float {2} else {1};}
  }
  return 0;
 }
-fn canUnifyPendingWith(self_:const Engine&,var_id:u32,concrete_tag:squid_check_types::Tag)->bool {
+fn canUnifyPendingWith(self_:const Engine&,var_id:u32,concrete_ty:u32)->bool {
  let kind=self_.pendingLiteralKind(var_id);
- if kind==1 {return squid_check_types::isInteger(concrete_tag);}
+ let concrete_tag=self_.types.node(concrete_ty).tag;
+ if kind==1 {return squid_check_types::isInteger(concrete_tag) || squid_check_storage_types::isIntDomain(self_.types,concrete_ty);}
  if kind==2 {return concrete_tag==squid_check_types::Tag.floating32 || concrete_tag==squid_check_types::Tag.floating64;}
+ if kind==3 {return self_.isStringType(concrete_ty) || squid_check_storage_types::isTextType(self_.types,concrete_ty) || squid_check_storage_types::isStrDomain(self_.types,concrete_ty);}
  return false;
 }
 fn isSameTypeScalarOp(op:squid_check_types::Operator)->bool {
@@ -8151,6 +8305,29 @@ fn isComparisonScalarOp(op:squid_check_types::Operator)->bool {
  }
 }
 fn validatePendingLiteral(self_:Engine&,lit:const PendingLiteral&,target:u32)->squid_error::Error {
+ if lit.is_string {
+  if self_.isStringType(target) || squid_check_storage_types::isTextType(self_.types,target) {
+   return squid_error::Error.none;
+  }
+  if squid_check_storage_types::isStrDomain(self_.types,target) {
+   if lit.lit_node==0 {
+    return self_.diagnostic(Code.type_mismatch,lit.ast_id);
+   }
+   let node=self_.tree.node(lit.lit_node);
+   if squid_check_storage_types::strDomainIndex(self_.types,target,node.a)<0 {
+    let err=self_.diagnostic(Code.type_mismatch,lit.ast_id);
+    if err!=squid_error::Error.none {return err;}
+    var dbuf:u8[>..<]=[];
+    dbuf.append("String literal \"");
+    dbuf.append(self_.pool.get(node.a));
+    dbuf.append("\" is not in expected domain ");
+    let _=squid_reuse_type_display::append(self_,dbuf,target);
+    self_.diagnostics[self_.diagnostics.len-1].detail=squid_support::some<const u8[:]>(ownDiagnosticText(dbuf));
+   }
+   return squid_error::Error.none;
+  }
+  return self_.diagnostic(Code.type_mismatch,lit.ast_id);
+ }
  if lit.is_float {
   if target!=squid_check_types::f32_type && target!=squid_check_types::f64_type {
    return self_.diagnostic(Code.type_mismatch,lit.ast_id);
@@ -8214,15 +8391,228 @@ fn validatePendingLiteral(self_:Engine&,lit:const PendingLiteral&,target:u32)->s
  }
  return squid_error::Error.none;
 }
+fn isArrayOnlyMember(self_:const Engine&,name:u32)->bool {
+ if name==0 {return false;}
+ let idx=self_.preludeStringNominal();
+ if !idx.present {return false;}
+ let str_ident=self_.nominals[idx.value].identity;
+ let on_str=self_.catalogs.associated_members.contains(AssociatedMember{identity:str_ident,member:name, ..});
+ let on_arr=self_.catalogs.associated_members.contains(AssociatedMember{identity:Identity{0,0xffffffff, ..},member:name, ..});
+ return on_arr && !on_str;
+}
+recursive fn schemeVarRequiresText(self_:const Engine&,decl:u32,formal_var:u32,depth:i64)->bool {
+ if depth>=16 || (decl as i64)>=self_.bindings.len {return false;}
+ let callee=self_.bindings[decl];
+ let obs=callee.scheme.obligations;
+ for oi in obs.start..obs.start+obs.len {
+  let ob=self_.obligations[oi];
+  if ob.kind==squid_check_types::ObligationKind.collection {
+   if self_.types.head(ob.ty,0)==formal_var {return true;}
+  } else if ob.kind==squid_check_types::ObligationKind.field || ob.kind==squid_check_types::ObligationKind.writable_field || ob.kind==squid_check_types::ObligationKind.receiver {
+   if self_.types.head(ob.ty,0)==formal_var && self_.isArrayOnlyMember(ob.name) {return true;}
+  } else if ob.kind==squid_check_types::ObligationKind.callee_use {
+   let root=self_.types.head(ob.ty,0);
+   let node=self_.types.node(root);
+   if node.tag==squid_check_types::Tag.product && (ob.identity.decl as i64)<self_.bindings.len {
+    let sub=self_.bindings[ob.identity.decl];
+    let pcount=sub.summary.public_variables.len;
+    let items=self_.types.list(squid_check_types::List{node.a,node.b, ..});
+    let pub_vars=self_.types.list(sub.summary.public_variables);
+    for ord in 0..pcount {
+     if (ord as i64)<items.len && self_.types.head(items[ord],0)==formal_var {
+      if self_.schemeVarRequiresText(ob.identity.decl,self_.types.head(pub_vars[ord],0),depth+1) {return true;}
+     }
+    }
+   }
+  }
+ }
+ return false;
+}
+fn pendingStringRequiresText(self_:const Engine&,root:u32)->bool {
+ for pending in self_.pending {
+  if pending.solved || pending.suspended {continue;}
+  let ob=pending.value;
+  if ob.kind==squid_check_types::ObligationKind.collection {
+   if self_.types.head(ob.ty,0)==root {return true;}
+  } else if ob.kind==squid_check_types::ObligationKind.field || ob.kind==squid_check_types::ObligationKind.writable_field || ob.kind==squid_check_types::ObligationKind.receiver {
+   if self_.types.head(ob.ty,0)==root && self_.isArrayOnlyMember(ob.name) {return true;}
+  } else if ob.kind==squid_check_types::ObligationKind.callee_use {
+   let uroot=self_.types.head(ob.ty,0);
+   let unode=self_.types.node(uroot);
+   if unode.tag==squid_check_types::Tag.product && (ob.identity.decl as i64)<self_.bindings.len {
+    let callee=self_.bindings[ob.identity.decl];
+    let pcount=callee.summary.public_variables.len;
+    let items=self_.types.list(squid_check_types::List{unode.a,unode.b, ..});
+    let pub_vars=self_.types.list(callee.summary.public_variables);
+    for ord in 0..pcount {
+     if (ord as i64)<items.len && self_.types.head(items[ord],0)==root {
+      if self_.schemeVarRequiresText(ob.identity.decl,self_.types.head(pub_vars[ord],0),0) {return true;}
+     }
+    }
+   }
+  }
+ }
+ return false;
+}
+recursive fn typeHasPendingLiteral(self_:const Engine&,ty:u32,depth:i64)->bool {
+ if ty==0 || depth>=64 {return false;}
+ let id=self_.types.head(ty,0);
+ let node=self_.types.node(id);
+ if node.tag==squid_check_types::Tag.variable {return self_.pendingLiteralKind(id)!=0;}
+ if node.tag==squid_check_types::Tag.array || node.tag==squid_check_types::Tag.usage || node.tag==squid_check_types::Tag.forall || node.tag==squid_check_types::Tag.provider {
+  return self_.typeHasPendingLiteral(node.a,depth+1);
+ }
+ if node.tag==squid_check_types::Tag.function {
+  return self_.typeHasPendingLiteral(node.a,depth+1) || self_.typeHasPendingLiteral(node.b,depth+1);
+ }
+ if node.tag==squid_check_types::Tag.state_provider {
+  return self_.typeHasPendingLiteral(node.a,depth+1) || self_.typeHasPendingLiteral(node.b,depth+1) || self_.typeHasPendingLiteral(node.c,depth+1);
+ }
+ if node.tag==squid_check_types::Tag.product {
+  for item in self_.types.list(squid_check_types::List{node.a,node.b, ..}) {
+   if self_.typeHasPendingLiteral(item,depth+1) {return true;}
+  }
+ }
+ if node.tag==squid_check_types::Tag.record {
+  for idx in 0..node.b {
+   if self_.typeHasPendingLiteral(self_.types.recordField(node,idx).ty,depth+1) {return true;}
+  }
+ }
+ if node.tag==squid_check_types::Tag.nominal || node.tag==squid_check_types::Tag.projection {
+  for arg in self_.types.nominalArguments(node) {
+   if self_.typeHasPendingLiteral(arg,depth+1) {return true;}
+  }
+ }
+ return false;
+}
+fn pendingLitAllowsConcrete(self_:const Engine&,lit:PendingLiteral,target:u32)->bool {
+ let tag=self_.types.node(target).tag;
+ if lit.is_string {
+  if self_.isStringType(target) || squid_check_storage_types::isTextType(self_.types,target) {return true;}
+  if squid_check_storage_types::isStrDomain(self_.types,target) {
+   if lit.lit_node==0 {return false;}
+   return squid_check_storage_types::strDomainIndex(self_.types,target,self_.tree.node(lit.lit_node).a)>=0;
+  }
+  return false;
+ }
+ if lit.is_float {
+  return tag==squid_check_types::Tag.floating32 || tag==squid_check_types::Tag.floating64;
+ }
+ return squid_check_types::isInteger(tag) || squid_check_storage_types::isIntDomain(self_.types,target);
+}
+fn narrowPendingLiteralsFromContracts(self_:Engine&,group:const u32[:],all:bool)->bool,squid_error::Error {
+ var narrowed=false;
+ for index in 0..self_.pending.len {
+  let pending=self_.pending[index];
+  if pending.solved || pending.declared || pending.covered {continue;}
+  if !all && !inList(group,pending.owner) {continue;}
+  if pending.value.kind!=squid_check_types::ObligationKind.contract {continue;}
+  let root,rerr=self_.types.resolve(pending.value.ty,0);
+  if rerr!=squid_error::Error.none {return narrowed,rerr;}
+  let node=self_.types.node(root);
+  if node.tag!=squid_check_types::Tag.product || node.b==0 {continue;}
+  let args=equation_type_ids.alloc_slice(node.b);
+  let raw_items=self_.types.list(squid_check_types::List{node.a,node.b, ..});
+  var has_pending=false;
+  var has_concrete_head=false;
+  for ai in 0..(node.b as i64) {
+   let ar,aerr=self_.types.resolve(raw_items[ai],0);
+   if aerr!=squid_error::Error.none {equation_type_ids.free_slice(args);return narrowed,aerr;}
+   args[ai]=ar;
+   if self_.types.node(ar).tag!=squid_check_types::Tag.variable {has_concrete_head=true;}
+   if self_.typeHasPendingLiteral(ar,0) {has_pending=true;}
+  }
+  if !has_pending || !has_concrete_head {
+   equation_type_ids.free_slice(args);
+   continue;
+  }
+  var selected=squid_support::none<u32>();
+  var ambiguous=false;
+  for ordinal in self_.implementation_order {
+   let declaration=self_.implementations[ordinal];
+   if declaration.contract!=pending.value.identity {continue;}
+   if declaration.private && declaration.identity.unit!=self_.unit {continue;}
+   let matches,merr=squid_check_trait_patterns::matches(self_.types,declaration,args);
+   if merr!=squid_error::Error.none {equation_type_ids.free_slice(args);return narrowed,merr;}
+   if !matches {continue;}
+   if selected.present {ambiguous=true;break;}
+   selected=squid_support::some(ordinal);
+  }
+  if selected.present && !ambiguous {
+   var was_var:bool[>..]=[];
+   was_var.resize(self_.pending_literals.len,false);
+   for li in 0..self_.pending_literals.len {
+    let lit=self_.pending_literals[li];
+    if !lit.validated && self_.types.node(self_.types.head(lit.ty,0)).tag==squid_check_types::Tag.variable {
+     was_var[li]=true;
+    }
+   }
+   let point=self_.types.mark();
+   let declaration=self_.implementations[selected.value];
+   var vars:u32[>..<]=[];
+   let inst,ierr=squid_check_trait_patterns::instantiate(self_.types,declaration,vars);
+   var ok=ierr==squid_error::Error.none;
+   if ok {
+    for ai in 0..(args.len) {
+     let uerr=self_.types.unifyPattern(self_.types.list(inst.head)[ai],args[ai]);
+     if uerr==squid_error::Error.out_of_memory || uerr==squid_error::Error.type_limit {
+      self_.types.rollback(point);equation_type_ids.free_slice(args);return narrowed,uerr;
+     }
+     if uerr!=squid_error::Error.none {ok=false;break;}
+    }
+   } else if ierr==squid_error::Error.out_of_memory || ierr==squid_error::Error.type_limit {
+    self_.types.rollback(point);equation_type_ids.free_slice(args);return narrowed,ierr;
+   }
+   var any_narrowed=false;
+   if ok {
+    for li in 0..self_.pending_literals.len {
+     if !was_var[li] {continue;}
+     let lit=self_.pending_literals[li];
+     let after=self_.types.head(lit.ty,0);
+     if self_.types.node(after).tag==squid_check_types::Tag.variable {continue;}
+     if !self_.pendingLitAllowsConcrete(lit,after) {ok=false;break;}
+     any_narrowed=true;
+    }
+   }
+   if ok && any_narrowed {
+    narrowed=true;
+   } else {
+    self_.types.rollback(point);
+   }
+  }
+  equation_type_ids.free_slice(args);
+ }
+ return narrowed,squid_error::Error.none;
+}
 fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool,squid_error::Error {
  if self_.pending_literals.len==0 {return false,squid_error::Error.none;}
  var changed=false;
+ let contract_narrowed,cerr=self_.narrowPendingLiteralsFromContracts(group,all);
+ if cerr!=squid_error::Error.none {return changed,cerr;}
+ if contract_narrowed {changed=true;}
  for i in 0..self_.pending_literals.len {
   let lit=self_.pending_literals[i];
   if lit.validated {continue;}
   if !all && !inList(group,lit.owner) {continue;}
   let root=self_.types.head(lit.ty,0);
   if self_.types.node(root).tag!=squid_check_types::Tag.variable {continue;}
+  if lit.is_string {
+   var def:u32=0;
+   if !self_.pendingStringRequiresText(root) {
+    let str_ty,serr=self_.stringNominalType();
+    if serr!=squid_error::Error.none {return changed,serr;}
+    def=str_ty;
+   }
+   if def==0 {
+    let txt,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);
+    if terr!=squid_error::Error.none {return changed,terr;}
+    def=txt;
+   }
+   let uerr=self_.types.unify(root,def);
+   if uerr!=squid_error::Error.none {return changed,uerr;}
+   changed=true;
+   continue;
+  }
   var has_int=false;
   var any_negative=false;
   var all_char_u8=true;
@@ -8368,7 +8758,7 @@ fn floatLiteral(self_:Engine&,id:u32,node:squid_parse_ast::Node,expected:u32)->u
  return squid_check_types::f32_type,squid_error::Error.none;
 }
 recursive fn expressionValue(self_:Engine&,id:u32,node:squid_parse_ast::Node,call_result:u32,trailing:u32)->u32,squid_error::Error {match node.tag {
- squid_parse_ast::tag_unit=>{return squid_check_types::unit,squid_error::Error.none;},squid_parse_ast::tag_boolean=>{return squid_check_types::boolean,squid_error::Error.none;},squid_parse_ast::tag_integer=>{return self_.integerLiteral(id,node,self_.expectedExpression(id));},squid_parse_ast::tag_float=>{return self_.floatLiteral(id,node,self_.expectedExpression(id));},squid_parse_ast::tag_string=>{let exp_s=self_.expectedExpression(id);if exp_s!=0 && node.b==0 && squid_check_storage_types::isStrDomain(self_.types,exp_s) {if squid_check_storage_types::strDomainIndex(self_.types,exp_s,node.a)<0 {let derr=self_.diagnostic(Code.type_mismatch,id);if derr!=squid_error::Error.none {return 0,derr;}var dbuf:u8[>..<]=[];dbuf.append("String literal \"");dbuf.append(self_.pool.get(node.a));dbuf.append("\" is not in expected domain ");let _=squid_reuse_type_display::append(self_,dbuf,exp_s);self_.diagnostics[self_.diagnostics.len-1].detail=squid_support::some<const u8[:]>(ownDiagnosticText(dbuf));}return exp_s,squid_error::Error.none;}return self_.types.sequence(squid_check_types::Tag.array,if node.b==1 {squid_check_types::u8_type} else {squid_check_types::u32_type});},squid_parse_ast::tag_group=>{return self_.expression(node.a,call_result,trailing);},squid_parse_ast::tag_name=>{return self_.nameExpression(id);},squid_parse_ast::tag_selector=>{return self_.selectorFunction(id);},squid_parse_ast::tag_field_access=>{return self_.fieldExpression(id);},squid_parse_ast::tag_constructor_ref=>{return self_.constructorExpression(id);},squid_parse_ast::tag_type_witness=>{return self_.witnessExpression(id);},squid_parse_ast::tag_record=>{return self_.recordValue(id);},squid_parse_ast::tag_index_access=>{return self_.indexExpression(id);},squid_parse_ast::tag_array=>{return self_.arrayExpression(id);},squid_parse_ast::tag_intrinsic=>{let value,err=self_.intrinsic(id,node.a);if err!=squid_error::Error.none {return 0,err;}return self_.types.openCovariant(value);},squid_parse_ast::tag_lambda=>{return self_.lambdaExpression(id);},squid_parse_ast::tag_apply=>{return self_.applicationExpression(id,call_result,trailing);},squid_parse_ast::tag_product=>{return self_.productExpression(id);},squid_parse_ast::tag_unary=>{return self_.unaryExpression(id);},squid_parse_ast::tag_binary=>{return self_.binary(id);},squid_parse_ast::tag_case_expr=>{return self_.caseExpression(id);},squid_parse_ast::tag_if_expr=>{return self_.conditionalExpression(id);},squid_parse_ast::tag_block=>{return self_.blockExpression(id);},squid_parse_ast::tag_region_expr=>{return self_.regionExpression(id);},squid_parse_ast::tag_fork_expr=>{return self_.forkExpression(id);},squid_parse_ast::tag_spark_expr=>{return self_.sparkExpression(id);},squid_parse_ast::tag_comptime_for=>{let _,err=self_.comptimeForStatement(id);return self_.expr_types[id],err;},squid_parse_ast::tag_comptime_project=>{return self_.comptimeProjectExpression(id);},_=>{return self_.diagnosticFresh(Code.unsupported,id);},}}
+ squid_parse_ast::tag_unit=>{return squid_check_types::unit,squid_error::Error.none;},squid_parse_ast::tag_boolean=>{return squid_check_types::boolean,squid_error::Error.none;},squid_parse_ast::tag_integer=>{return self_.integerLiteral(id,node,self_.expectedExpression(id));},squid_parse_ast::tag_float=>{return self_.floatLiteral(id,node,self_.expectedExpression(id));},squid_parse_ast::tag_string=>{if node.b==1 {return self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u8_type);}let exp_s=self_.expectedExpression(id);if exp_s!=0 {let eh=self_.types.head(exp_s,0);if squid_check_storage_types::isStrDomain(self_.types,eh) {if squid_check_storage_types::strDomainIndex(self_.types,eh,node.a)<0 {let derr=self_.diagnostic(Code.type_mismatch,id);if derr!=squid_error::Error.none {return 0,derr;}var dbuf:u8[>..<]=[];dbuf.append("String literal \"");dbuf.append(self_.pool.get(node.a));dbuf.append("\" is not in expected domain ");let _=squid_reuse_type_display::append(self_,dbuf,eh);self_.diagnostics[self_.diagnostics.len-1].detail=squid_support::some<const u8[:]>(ownDiagnosticText(dbuf));}return eh,squid_error::Error.none;}if squid_check_storage_types::isTextType(self_.types,eh) {return eh,squid_error::Error.none;}if self_.isStringType(eh) {return eh,squid_error::Error.none;}}if self_.preludeStringNominal().present {let fresh,ferr=self_.types.fresh();if ferr!=squid_error::Error.none {return 0,ferr;}self_.pending_literals.push(PendingLiteral{ty:fresh,ast_id:id,lit_node:id,owner:self_.current,is_string:true, ..});return fresh,squid_error::Error.none;}return self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);},squid_parse_ast::tag_group=>{return self_.expression(node.a,call_result,trailing);},squid_parse_ast::tag_name=>{return self_.nameExpression(id);},squid_parse_ast::tag_selector=>{return self_.selectorFunction(id);},squid_parse_ast::tag_field_access=>{return self_.fieldExpression(id);},squid_parse_ast::tag_constructor_ref=>{return self_.constructorExpression(id);},squid_parse_ast::tag_type_witness=>{return self_.witnessExpression(id);},squid_parse_ast::tag_record=>{return self_.recordValue(id);},squid_parse_ast::tag_index_access=>{return self_.indexExpression(id);},squid_parse_ast::tag_array=>{return self_.arrayExpression(id);},squid_parse_ast::tag_intrinsic=>{let value,err=self_.intrinsic(id,node.a);if err!=squid_error::Error.none {return 0,err;}return self_.types.openCovariant(value);},squid_parse_ast::tag_lambda=>{return self_.lambdaExpression(id);},squid_parse_ast::tag_apply=>{return self_.applicationExpression(id,call_result,trailing);},squid_parse_ast::tag_product=>{return self_.productExpression(id);},squid_parse_ast::tag_unary=>{return self_.unaryExpression(id);},squid_parse_ast::tag_binary=>{return self_.binary(id);},squid_parse_ast::tag_case_expr=>{return self_.caseExpression(id);},squid_parse_ast::tag_if_expr=>{return self_.conditionalExpression(id);},squid_parse_ast::tag_block=>{return self_.blockExpression(id);},squid_parse_ast::tag_region_expr=>{return self_.regionExpression(id);},squid_parse_ast::tag_fork_expr=>{return self_.forkExpression(id);},squid_parse_ast::tag_spark_expr=>{return self_.sparkExpression(id);},squid_parse_ast::tag_comptime_for=>{let _,err=self_.comptimeForStatement(id);return self_.expr_types[id],err;},squid_parse_ast::tag_comptime_project=>{return self_.comptimeProjectExpression(id);},_=>{return self_.diagnosticFresh(Code.unsupported,id);},}}
 fn finishExpression(self_:Engine&,id:u32,value:u32)->u32 {self_.expr_types[id]=value;return value;}
 recursive fn taggedExpression(self_:Engine&,attributes:squid_parse_ast::List,body:u32,depth:i64)->u32,squid_error::Error {if depth>=1024 {return 0,squid_error::Error.type_limit;}if (attributes.len as i64)==0 {if self_.current!=0 && self_.bindings[self_.current].kind==squid_reuse_principal_interface::Kind.global && self_.tree.node(self_.bindings[self_.current].declaration).tag==squid_parse_ast::tag_value_decl {let declaration=self_.tree.value_decl(self_.bindings[self_.current].declaration);if declaration.body==body && declaration.annotation!=0 {let written=self_.tree.node(declaration.annotation);if self_.contextualData(self_.expr_types[declaration.annotation]) || self_.effectFamilyNominal(self_.expr_types[declaration.annotation]).present || (self_.types.head(self_.expr_types[declaration.annotation],0)==squid_check_types::u32_type && self_.isCharLiteralNode(body)) || written.tag==squid_parse_ast::tag_type_usage || (written.tag==squid_parse_ast::tag_type_function && self_.tree.node(written.a).tag==squid_parse_ast::tag_type_binder) {return self_.contextualLambda(body,self_.expr_types[declaration.annotation]);}}}return self_.expression(body);}let attribute=self_.tree.list(attributes)[0];if squid_parse_ast::compilerHintAttr(self_.tree,self_.pool,attribute)!=squid_parse_ast::compiler_hint_none {return self_.taggedExpression(checkedAstSubspan(self_.tree,attributes,1,(attributes.len as i64)),body,depth+1);}let function_ty,err=self_.expression(self_.tree.node(attribute).a);if err!=squid_error::Error.none {return 0,err;}let argument,err=self_.taggedArgument(attributes,body,depth,function_ty);
  if err!=squid_error::Error.none {return 0,err;}
@@ -8715,7 +9105,7 @@ recursive fn operatorArgument(self_:Engine&,id:u32,literal:bool,expected:u32)->u
  if squid_check_storage_types::isIntDomain(self_.types,expected) {
   eff_expected=squid_check_storage_types::intDomainCarrier(self_.types,expected);
  }
- if squid_check_storage_types::isStrDomain(self_.types,expected) {
+ if squid_check_storage_types::isStrDomain(self_.types,expected) || self_.isStringType(expected) || squid_check_storage_types::isTextType(self_.types,expected) {
   var child=id;
   while self_.tree.node(child).tag==squid_parse_ast::tag_group {child=self_.tree.node(child).a;}
   let tag=self_.tree.node(child).tag;
@@ -8741,7 +9131,7 @@ fn closedArrayLocal(self_:const Engine&,resolved:u32)->bool {if !self_.execution
 // The new version of a rebound name. A rebinding keeps one type, so its
 // value is never generalized.
 recursive fn rebound(self_:Engine&,name:u32,value:u32,declaration:u32)->u32,squid_error::Error {let err=self_.solveFields();if err!=squid_error::Error.none {return 0,err;}let binding,err=self_.addBinding(Binding{name:name,declaration:declaration,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:value,scheme:squid_check_types::Scheme{root:value, ..}, ..});if err!=squid_error::Error.none {return 0,err;}self_.env.push(Entry{name,binding, ..});return binding,squid_error::Error.none;}
-recursive fn local(self_:Engine&,name:u32,value:u32,declaration:u32)->u32,squid_error::Error {let err=self_.solveFields();if err!=squid_error::Error.none {return 0,err;}let resolved,err=self_.types.resolve(value,0);if err!=squid_error::Error.none {return 0,err;}let tag=self_.types.node(resolved).tag;var qualified=false;for boundary in self_.qualifications {if boundary.scope==self_.local_qualification_scope {qualified=true;break;}}if !qualified && (tag==squid_check_types::Tag.unit || tag==squid_check_types::Tag.boolean || tag==squid_check_types::Tag.unsigned32 || tag==squid_check_types::Tag.floating32 || tag==squid_check_types::Tag.never || (tag==squid_check_types::Tag.variable && self_.pendingLiteralKind(resolved)!=0)) {let binding,err=self_.addBinding(Binding{name:name,declaration:declaration,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:resolved,scheme:squid_check_types::Scheme{root:resolved, ..}, ..});if err!=squid_error::Error.none {return 0,err;}self_.env.push(Entry{name,binding, ..});return binding,squid_error::Error.none;}if !qualified && self_.closedArrayLocal(resolved) {let binding,err=self_.addBinding(Binding{name:name,declaration:declaration,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:value,scheme:squid_check_types::Scheme{root:resolved, ..}, ..});if err!=squid_error::Error.none {return 0,err;}self_.env.push(Entry{name,binding, ..});self_.frontend_work.closed_array_locals+=1;return binding,squid_error::Error.none;}let excluded,err=self_.environmentFree();if err!=squid_error::Error.none {return 0,err;}let principal,error=self_.scheme(value,excluded,[self_.current],false,self_.current,self_.local_qualification_scope);equation_type_ids.free_slice(excluded);if error!=squid_error::Error.none {return 0,error;}let binding,err=self_.addBinding(Binding{name:name,declaration:declaration,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:value,scheme:principal, ..});if err!=squid_error::Error.none {return 0,err;}self_.env.push(Entry{name,binding, ..});return binding,squid_error::Error.none;}
+recursive fn local(self_:Engine&,name:u32,value:u32,declaration:u32)->u32,squid_error::Error {let err=self_.solveFields();if err!=squid_error::Error.none {return 0,err;}let resolved,err=self_.types.resolve(value,0);if err!=squid_error::Error.none {return 0,err;}let tag=self_.types.node(resolved).tag;var qualified=false;for boundary in self_.qualifications {if boundary.scope==self_.local_qualification_scope {qualified=true;break;}}if !qualified && (tag==squid_check_types::Tag.unit || tag==squid_check_types::Tag.boolean || tag==squid_check_types::Tag.unsigned32 || tag==squid_check_types::Tag.floating32 || tag==squid_check_types::Tag.never || self_.typeHasPendingLiteral(resolved,0)) {let binding,err=self_.addBinding(Binding{name:name,declaration:declaration,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:resolved,scheme:squid_check_types::Scheme{root:resolved, ..}, ..});if err!=squid_error::Error.none {return 0,err;}self_.env.push(Entry{name,binding, ..});return binding,squid_error::Error.none;}if !qualified && self_.closedArrayLocal(resolved) {let binding,err=self_.addBinding(Binding{name:name,declaration:declaration,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:value,scheme:squid_check_types::Scheme{root:resolved, ..}, ..});if err!=squid_error::Error.none {return 0,err;}self_.env.push(Entry{name,binding, ..});self_.frontend_work.closed_array_locals+=1;return binding,squid_error::Error.none;}let excluded,err=self_.environmentFree();if err!=squid_error::Error.none {return 0,err;}let principal,error=self_.scheme(value,excluded,[self_.current],false,self_.current,self_.local_qualification_scope);equation_type_ids.free_slice(excluded);if error!=squid_error::Error.none {return 0,error;}let binding,err=self_.addBinding(Binding{name:name,declaration:declaration,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:value,scheme:principal, ..});if err!=squid_error::Error.none {return 0,err;}self_.env.push(Entry{name,binding, ..});return binding,squid_error::Error.none;}
 // The value restriction: only a written function is generalized.
 fn functionValue(self_:const Engine&,id:u32)->bool {var source=id;while self_.tree.node(source).tag==squid_parse_ast::tag_group {source=self_.tree.node(source).a;}return self_.tree.node(source).tag==squid_parse_ast::tag_lambda;}
 recursive fn templateValue(self_:const Engine&,id:u32)->bool {let node=self_.tree.node(id);match node.tag {squid_parse_ast::tag_lambda,squid_parse_ast::tag_constructor_ref=>{return true;},squid_parse_ast::tag_group=>{return self_.templateValue(node.a);},squid_parse_ast::tag_name,squid_parse_ast::tag_field_access=>{let binding=self_.resolved[id];if binding==0 {return self_.operation_refs[id]!=0;}let kind=self_.bindings[binding].kind;return kind==squid_reuse_principal_interface::Kind.global || kind==squid_reuse_principal_interface::Kind.external;},_=>{return self_.operation_refs[id]!=0;},}}
@@ -8795,7 +9185,7 @@ if err!=squid_error::Error.none {return Flow{..},err;}if required!=0 {let err=se
  if !total && written.fallback==0 {let err=self_.diagnostic(Code.non_exhaustive_match,id);if err!=squid_error::Error.none {return Flow{..},err;}self_.diagnostics[self_.diagnostics.len-1].span.end=self_.diagnostics[self_.diagnostics.len-1].span.start;}self_.resolved[id]=self_.resolved[written.pattern];if self_.resolved[id]!=0 && self_.tree.node(written.pattern).tag==squid_parse_ast::tag_pattern_name {var source=written.value;while self_.tree.node(source).tag==squid_parse_ast::tag_group {source=self_.tree.node(source).a;}self_.bindings[self_.resolved[id]].operation_ref=self_.operation_refs[source];if is_nonpure_comp && local_composites_len<1024 {local_composites[local_composites_len]=LocalComposite{binding:self_.resolved[id],kind:comp_kind,left_expr:comp_left,right_expr:comp_right,left_dotted_name:comp_dotted,consumed:false};local_composites_len+=1;self_.projections[id]=handle_composite_let_tag;}}self_.expr_types[id]=squid_check_types::unit;if exits {self_.expr_types[id]=squid_check_types::never;}return Flow{exits:exits,breaks:exits, ..},squid_error::Error.none;}
 fn deadRebindings(self_:Engine&,scope:i64,first_binding:i64,carried:i64)->squid_error::Error {for entry,offset in self_.env[scope..] {let index=scope+offset;if entry.name==self_.self_name {continue;}let binding=self_.bindings[entry.binding];if binding.predecessor==0 || binding.read {continue;}var writes_storage=false;for version in self_.bindings[first_binding..] {if version.name!=entry.name || version.declaration>=self_.rebindings.len || self_.rebindings[version.declaration].path.len==0 {continue;}let selectors=checkedTypeList(self_.types,self_.access_nodes[version.declaration]);let path_types=checkedTypeList(self_.types,self_.access_types[version.declaration]);let type_span_107=selectors;for part in 0..(type_span_107.len as i64) {let access=self_.types.list(type_span_107)[part];if self_.tree.node(access).tag!=squid_parse_ast::tag_index_access || part>=(path_types.len as i64) {continue;}let owner=self_.types.head(self_.types.list(path_types)[part],0);if self_.types.node(owner).tag==squid_check_types::Tag.array {writes_storage=true;break;}let storage=squid_check_storage_types::info(self_.types,owner);if storage.present && (squid_check_storage_types::isFixedOrShaped(storage.value.kind) || storage.value.kind==squid_check_storage_types::seq) {writes_storage=true;break;}}if writes_storage {break;}}if writes_storage {continue;}var last=true;for next in self_.env[index+1..] {if next.name==entry.name {last=false;break;}}if !last {continue;}var root=binding.predecessor;var enclosing=false;for step in 0..64 {if root==0 {break;}for prior in self_.env[carried..scope] {if prior.binding==root {enclosing=true;break;}}if enclosing {break;}root=self_.bindings[root].predecessor;}if !enclosing {continue;}var read=false;for version in self_.bindings[first_binding..] {if version.name==entry.name && version.read {read=true;break;}}if !read {let err=self_.diagnostic(Code.dead_rebinding,binding.declaration);if err!=squid_error::Error.none {return err;}}}return squid_error::Error.none;}
 recursive fn rebindStatement(self_:Engine&,id:u32)->Flow,squid_error::Error {let node=self_.tree.node(id);if self_.tree.node(node.a).tag!=squid_parse_ast::tag_name {return self_.rebindFields(id);}let name=self_.tree.node(node.a).a;let previous=self_.lookup(name);if !previous.present {let err=self_.diagnostic(Code.unknown_rebinding,id);return Flow{..},err;}if isOuterSparkBinding(self_,name) {let err=self_.diagnostic(Code.spark_capture,id);return Flow{..},err;}if isWithLocked(previous.value) {let err=self_.diagnostic(Code.borrow_conflict,id);return Flow{..},err;}let with_outer=self_.findWithOuterTarget(previous.value);let scope=self_.env.len;self_.env.push(Entry{self_.self_name,previous.value, ..});let wanted=self_.bindings[previous.value].ty;
-let value_raw,error=self_.pureExpression(node.b,if self_.hasContextualNumeric(wanted) || (self_.types.head(wanted,0)==squid_check_types::u32_type && self_.isCharLiteralNode(node.b)) {wanted} else {0});if error!=squid_error::Error.none {self_.env.resize(scope);return Flow{..},error;}removeSelfEntry(self_,scope);var value=value_raw;if self_.tryDomainWiden(node.b,value,wanted) {value=wanted;}if with_outer!=0 {let cerr=self_.constrainValue(node.b,value,self_.bindings[with_outer].ty,id);if cerr!=squid_error::Error.none {return Flow{..},cerr;}recordWithShadowed(with_outer);self_.projection_resolved[id]=with_outer;}let latest_prev=self_.latestSuccessor(previous.value);let binding,err=self_.rebound(name,value,id);if err!=squid_error::Error.none {return Flow{..},err;}self_.bindings[binding].predecessor=latest_prev;if with_outer!=0 {self_.bindings[binding].read=true;}self_.resolved[id]=binding;self_.resolved[node.a]=previous.value;self_.expr_types[node.a]=self_.bindings[previous.value].ty;let root,err=self_.types.resolve(value,0);if err!=squid_error::Error.none {return Flow{..},err;}let exits=root==squid_check_types::never;self_.expr_types[id]=squid_check_types::unit;if exits {self_.expr_types[id]=squid_check_types::never;}return Flow{exits:exits,breaks:exits, ..},squid_error::Error.none;}
+let value_raw,error=self_.pureExpression(node.b,if self_.hasContextualNumeric(wanted) || squid_check_storage_types::isTextType(self_.types,self_.types.head(wanted,0)) || (self_.types.head(wanted,0)==squid_check_types::u32_type && self_.isCharLiteralNode(node.b)) {wanted} else {0});if error!=squid_error::Error.none {self_.env.resize(scope);return Flow{..},error;}removeSelfEntry(self_,scope);var value=value_raw;if self_.tryDomainWiden(node.b,value,wanted) {value=wanted;}if with_outer!=0 {let cerr=self_.constrainValue(node.b,value,self_.bindings[with_outer].ty,id);if cerr!=squid_error::Error.none {return Flow{..},cerr;}recordWithShadowed(with_outer);self_.projection_resolved[id]=with_outer;}let latest_prev=self_.latestSuccessor(previous.value);let binding,err=self_.rebound(name,value,id);if err!=squid_error::Error.none {return Flow{..},err;}self_.bindings[binding].predecessor=latest_prev;if with_outer!=0 {self_.bindings[binding].read=true;}self_.resolved[id]=binding;self_.resolved[node.a]=previous.value;self_.expr_types[node.a]=self_.bindings[previous.value].ty;let root,err=self_.types.resolve(value,0);if err!=squid_error::Error.none {return Flow{..},err;}let exits=root==squid_check_types::never;self_.expr_types[id]=squid_check_types::unit;if exits {self_.expr_types[id]=squid_check_types::never;}return Flow{exits:exits,breaks:exits, ..},squid_error::Error.none;}
 recursive fn returnStatement(self_:Engine&,id:u32)->Flow,squid_error::Error {let node=self_.tree.node(id);if self_.arm_block!=0 && self_.owner==self_.arm_block && self_.arm_nested_return==0 && !inList(self_.tree.children(self_.arm_block),id) {self_.arm_nested_return=id;}var value:u32=0;if self_.return_target!=0 && (self_.contextualData(self_.return_target) || self_.effectFamilyNominal(self_.return_target).present || ((self_.types.head(self_.return_target,0)==squid_check_types::u32_type || self_.types.head(self_.return_target,0)==squid_check_types::f32_type) && self_.numericLiteralSyntax(node.a))) {let result,err=self_.contextualLambda(node.a,self_.return_target);if err!=squid_error::Error.none {return Flow{..},err;}value=result;}else {let result,err=self_.expression(node.a);if err!=squid_error::Error.none {return Flow{..},err;}value=result;}
  if node.b!=0 {let err=self_.diagnostic(Code.resolver_required,id);if err!=squid_error::Error.none {return Flow{..},err;}}if self_.return_target==0 {let err=self_.diagnostic(Code.return_outside_block,id);if err!=squid_error::Error.none {return Flow{..},err;}}else {let err=self_.constrainValue(node.a,value,self_.return_target,id);if err!=squid_error::Error.none {return Flow{..},err;}}self_.expr_types[id]=squid_check_types::never;
  for i in 0..comptime_binder_len {
@@ -9258,7 +9648,13 @@ recursive fn attemptPendingBody(self_:Engine&,index:i64,pending:PendingObligatio
  if kind==squid_check_types::ObligationKind.type_eq {let saved_cur=self_.current;let saved_impl=self_.checking_implementation;self_.current=pending.owner;{let il .= self_.implementation_bindings.get(pending.owner);if il {self_.checking_implementation=squid_support::some(il);}else {self_.checking_implementation=squid_support::none<u32>();}}let solved,err=self_.solveTypeEq(constraint);self_.current=saved_cur;self_.checking_implementation=saved_impl;if err!=squid_error::Error.none {return false,err;}if solved {self_.pending[index].solved=true;}return solved,squid_error::Error.none;}
  if kind==squid_check_types::ObligationKind.contract {let root=self_.types.node(self_.types.head(constraint.ty,0));if root.tag!=squid_check_types::Tag.product {return false,squid_error::Error.none;}let matched,_,err=self_.resolveTraitImpl(constraint.identity,self_.types.list(squid_check_types::List{root.a,root.b, ..}),0,constraint.source);if err!=squid_error::Error.none {return false,err;}if matched {self_.pending[index].solved=true;return true,squid_error::Error.none;}return false,squid_error::Error.none;}
  if kind==squid_check_types::ObligationKind.collection {
-  let root,err=self_.types.resolve(constraint.ty,0);if err!=squid_error::Error.none {return false,err;}
+  var root,err=self_.types.resolve(constraint.ty,0);if err!=squid_error::Error.none {return false,err;}
+  if self_.pendingLiteralKind(root)==3 {
+   let text_ty,terr=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);if terr!=squid_error::Error.none {return false,terr;}
+   let e1=self_.constrain(root,text_ty,constraint.source);if e1!=squid_error::Error.none {return false,e1;}
+   let e2=self_.constrain(squid_check_types::u32_type,constraint.result,constraint.source);if e2!=squid_error::Error.none {return false,e2;}
+   self_.pending[index].solved=true;return true,squid_error::Error.none;
+  }
   let owner=self_.types.node(root);if owner.tag==squid_check_types::Tag.variable || owner.tag==squid_check_types::Tag.projection {return false,squid_error::Error.none;}
   let element=squid_check_storage_types::collectionElement(self_.types,self_.types.head(root,0),constraint.signature);
   if element.present {let err=self_.constrain(element.value,constraint.result,constraint.source);if err!=squid_error::Error.none {return false,err;}}
@@ -9273,16 +9669,21 @@ recursive fn attemptPendingBody(self_:Engine&,index:i64,pending:PendingObligatio
 }
 fn internPendingOperation(self_:Engine&,constraint:squid_check_types::Obligation,arguments:const u32[:])->u32,u32,squid_error::Error {let root,err=self_.types.resolve(constraint.signature,0);if err!=squid_error::Error.none {return 0,0,err;}let signature=self_.types.node(root);if signature.tag!=squid_check_types::Tag.function {return 0,0,squid_error::Error.type_limit;}let label,error=self_.types.internOperation(constraint.identity,arguments);return label,signature.c,error;}
 recursive fn pendingMemberSelection(self_:Engine&,index:i64,pending:PendingObligation)->bool,squid_error::Error {let constraint=pending.value;let kind=constraint.kind;var input=constraint.ty;if kind==squid_check_types::ObligationKind.result_dispatch {input=constraint.result;}var owner,err=self_.types.resolve(input,0);if err!=squid_error::Error.none {return false,err;}var tag=self_.types.node(owner).tag;
+ if tag==squid_check_types::Tag.variable && kind==squid_check_types::ObligationKind.field && self_.pendingLiteralKind(owner)==3 {
+  let disamb,derr=self_.disambiguatePendingStringMember(owner,constraint.name,constraint.source);
+  if derr!=squid_error::Error.none {return false,derr;}
+  if disamb!=0 {owner=disamb;tag=self_.types.node(owner).tag;}
+ }
  if tag==squid_check_types::Tag.variable && kind==squid_check_types::ObligationKind.dispatch && self_.pendingLiteralKind(owner)!=0 {
   let other_r,oerr=self_.types.resolve(constraint.other,0);if oerr!=squid_error::Error.none {return false,oerr;}
   let other_tag=self_.types.node(other_r).tag;
-  if other_tag!=squid_check_types::Tag.variable && self_.canUnifyPendingWith(owner,other_tag) {
+  if other_tag!=squid_check_types::Tag.variable && self_.canUnifyPendingWith(owner,other_r) {
    let cerr=self_.constrain(owner,other_r,constraint.source);if cerr!=squid_error::Error.none {return false,cerr;}
    owner=other_r;tag=other_tag;
   } else if isSameTypeScalarOp(constraint.operator) {
    let res_r,rerr=self_.types.resolve(constraint.result,0);if rerr!=squid_error::Error.none {return false,rerr;}
    let res_tag=self_.types.node(res_r).tag;
-   if res_tag!=squid_check_types::Tag.variable && self_.canUnifyPendingWith(owner,res_tag) {
+   if res_tag!=squid_check_types::Tag.variable && self_.canUnifyPendingWith(owner,res_r) {
     let cerr=self_.constrain(owner,res_r,constraint.source);if cerr!=squid_error::Error.none {return false,cerr;}
     owner=res_r;tag=res_tag;
    }

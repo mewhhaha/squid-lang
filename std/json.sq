@@ -269,7 +269,7 @@ private func write_escapes (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (
     w := self + width
     i := next
 
-private func parse_string (src: #[U8]) -> (pos: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
+private func parse_json_string (src: #[U8]) -> (pos: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
   let n = src.length
   let i = pos + 1
   let w = used
@@ -443,7 +443,7 @@ func parse (src: #[U8]): Result [JsonDoc, Text] =>
       mode := 2
       if ch == '"':
         a := str_used
-        let (sb, next, written, err) = parse_string src pos str_bytes str_used
+        let (sb, next, written, err) = parse_json_string src pos str_bytes str_used
         if err != 0:
           return $Err (str_error_text err)
         str_bytes := sb
@@ -520,6 +520,7 @@ func parse (src: #[U8]): Result [JsonDoc, Text] =>
 
 
 func parse_text (src: Text): Result [JsonDoc, Text] => parse (bytes.from_text src)
+func parse_string (src: String): Result [JsonDoc, Text] => parse src.to_bytes
 
 // --- Document inspection ---
 
@@ -580,6 +581,11 @@ func as_text (doc: JsonDoc) -> (node: U32): Maybe Text =>
     $Some b => bytes.to_text b
     $Nothing => $Nothing
 
+func as_string (doc: JsonDoc) -> (node: U32): Maybe String =>
+  case as_bytes doc node of
+    $Some b => String.from_bytes b
+    $Nothing => $Nothing
+
 func array_len (doc: JsonDoc) -> (node: U32): U32 =>
   let $JsonDoc { tags, data_b } = doc
   if tags[node] != TAG_ARRAY:
@@ -621,6 +627,9 @@ func object_get_bytes (doc: JsonDoc) -> (node: U32) -> (key: #[U8]): Maybe U32 =
 
 func object_get (doc: JsonDoc) -> (node: U32) -> (key: Text): Maybe U32 =>
   object_get_bytes doc node (bytes.from_text key)
+
+func object_get_string (doc: JsonDoc) -> (node: U32) -> (key: String): Maybe U32 =>
+  object_get_bytes doc node key.to_bytes
 
 // --- Serialization ---
 
@@ -758,4 +767,9 @@ func stringify (doc: JsonDoc): Text =>
   let raw = stringify_bytes doc
   return case bytes.to_text raw of
     $Some t => t.copy
+    $Nothing => ""
+
+func stringify_string (doc: JsonDoc): String =>
+  return case String.from_bytes_own (stringify_bytes doc) of
+    $Some s => s.copy
     $Nothing => ""

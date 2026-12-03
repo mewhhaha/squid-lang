@@ -218,15 +218,21 @@ Deno.test("selected primitive aliases trap on constant integer division by zero"
   );
 });
 
-Deno.test("ordinary text values compile while intrinsic validation keeps its literal rule", async () => {
+Deno.test("ordinary string and text values compile while intrinsic validation keeps its literal rule", async () => {
   await compileAndRun(
     `const name = "from"\nio const answer = func () => return name\n`,
+    (guest) => {
+      equal(new TextDecoder().decode(guest.call("answer", null) as Uint8Array), "from");
+    },
+  );
+  await compileAndRun(
+    `const name: Text = "from"\nio const answer = func () => return name\n`,
     (guest) => {
       equal(decodeText(guest.call("answer", null) as Uint32Array), "from");
     },
   );
   await compileExpectedFailure(
-    `const name: String = "from"\nio const answer = 42\n`,
+    `const name: Str = "from"\nio const answer = 42\n`,
     "unsupported_type",
   );
   await compileExpectedFailure(

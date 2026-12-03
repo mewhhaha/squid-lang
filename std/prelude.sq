@@ -51,6 +51,8 @@ type Kernel [ctx, item, out] is opaque = (U32, (U32, U32), (U32, U32), (U32, U32
 type Process [cfg, cmd, reply] is opaque = (U32, (U32, U32))
 // Text stores Unicode scalar values; std/text validates external scalar arrays.
 type Text = #[U32]
+// String stores validated UTF-8 bytes as a zero-overhead opaque wrapper over #[U8].
+type String is opaque = #[U8]
 
 // The expected result selects its type's ordinary `from` member.
 func from value => @type.result "from" value
@@ -853,3 +855,125 @@ func U64.add_with_carry (left: U64) -> (right: U64) -> (carry_in: Bool): (U64, B
   let partial = left + right
   let sum = partial + (if carry_in then 1u64 else 0u64)
   return (sum, partial < left or sum < partial)
+
+// RFC 3629 strict UTF-8 validation over byte slices and owned byte arrays.
+private func utf8_view_valid (raw: &[U8]): Bool =>
+  let n = raw.length
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return true
+    let b0 = raw[i]
+    if b0 < 0x80u8:
+      i := self + 1
+    else:
+      if b0 >= 0xc2u8 and b0 <= 0xdfu8:
+        if n - i < 2 or (raw[i + 1] & 0xc0u8) != 0x80u8:
+          return false
+        i := self + 2
+      else:
+        if b0 >= 0xe0u8 and b0 <= 0xefu8:
+          if n - i < 3:
+            return false
+          let b1 = raw[i + 1]
+          let b2 = raw[i + 2]
+          if (b1 & 0xc0u8) != 0x80u8 or (b2 & 0xc0u8) != 0x80u8:
+            return false
+          if (b0 == 0xe0u8 and b1 < 0xa0u8) or (b0 == 0xedu8 and b1 >= 0xa0u8):
+            return false
+          i := self + 3
+        else:
+          if b0 >= 0xf0u8 and b0 <= 0xf4u8:
+            if n - i < 4:
+              return false
+            let b1 = raw[i + 1]
+            let b2 = raw[i + 2]
+            let b3 = raw[i + 3]
+            if (b1 & 0xc0u8) != 0x80u8 or (b2 & 0xc0u8) != 0x80u8 or (b3 & 0xc0u8) != 0x80u8:
+              return false
+            if (b0 == 0xf0u8 and b1 < 0x90u8) or (b0 == 0xf4u8 and b1 >= 0x90u8):
+              return false
+            i := self + 4
+          else:
+            return false
+
+func String.length (value: String): U32 =>
+  let $String bytes = value
+  return bytes.length
+
+func String.is_empty (value: String): Bool =>
+  let $String bytes = value
+  return bytes.length == 0
+
+func String.copy (value: String): String =>
+  let $String bytes = value
+  return $String (@storage.copy bytes)
+
+func String.as_bytes (value: String): &[U8] =>
+  let $String bytes = value
+  return &bytes[0..bytes.length]
+
+func String.to_bytes (value: String): #[U8] =>
+  let $String bytes = value
+  return @storage.copy bytes
+
+func String.from_bytes_view (raw: &[U8]): Maybe String =>
+  if not (utf8_view_valid raw):
+    return $Nothing
+  return $Some ($String (Array.extend_view (Array.with_capacity raw.length) raw))
+
+func String.from_bytes (raw: #[U8]): Maybe String =>
+  if not (utf8_view_valid (&raw[0..raw.length])):
+    return $Nothing
+  return $Some ($String (@storage.copy raw))
+
+func String.from_bytes_own (raw: own #[U8]): Maybe String =>
+  if not (utf8_view_valid (&raw[0..raw.length])):
+    return $Nothing
+  return $Some ($String raw)
+
+func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
+  let $String bytes = value
+  if start > end or end > bytes.length:
+    return $Nothing
+  if start < bytes.length and (bytes[start] & 0xc0u8) == 0x80u8:
+    return $Nothing
+  if end < bytes.length and (bytes[end] & 0xc0u8) == 0x80u8:
+    return $Nothing
+  return $Some ($String (@array.slice bytes start (end - start)))
+
+func String.concat (left: String) -> (right: String): String =>
+  let $String a = left
+  let $String b = right
+  return $String (@array.concat a b)
+
+func String.eq (left: String) -> (right: String): Bool =>
+  let $String a = left
+  let $String b = right
+  if a.length != b.length:
+    return false
+  for i in 0..a.length:
+    if a[i] != b[i]:
+      return false
+  return true
+
+func String.ne (left: String) -> (right: String): Bool =>
+  return Bool.not (String.eq left right)
+
+func String.lt (left: String) -> (right: String): Bool =>
+  let $String a = left
+  let $String b = right
+  let limit = if a.length < b.length then a.length else b.length
+  for i in 0..limit:
+    if a[i] != b[i]:
+      return a[i] < b[i]
+  return a.length < b.length
+
+func String.le (left: String) -> (right: String): Bool =>
+  return Bool.not (String.lt right left)
+
+func String.gt (left: String) -> (right: String): Bool =>
+  return String.lt right left
+
+func String.ge (left: String) -> (right: String): Bool =>
+  return Bool.not (String.lt left right)

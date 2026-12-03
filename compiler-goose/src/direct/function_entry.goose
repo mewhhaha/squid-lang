@@ -3157,7 +3157,8 @@ recursive fn coreTypeHoldsOwnedUnshared(g: Generator&, m: const Module&, tid: TI
             let owner .= g.units[n.a - 1];
             let ordinal, err = g.types.nominalOrdinal(owner, squid_check_types::NominalIdentity { n.a, n.b });
             if err != squid_direct_types::Error.none { return false; }
-            if owner.nominal(ordinal).is_opaque { return false; }
+            let nom = owner.nominal(ordinal);
+            if nom.is_opaque && owner.name(nom.diagnostic_name) != "String" { return false; }
             let ctors = owner.nominalConstructors(ordinal);
             if ctors.len != 1 { return false; }
             let payload = owner.constructor(ctors[0]).payload;
@@ -4502,6 +4503,18 @@ fn startFunction(g: Generator&, m: const Module&, inits: const u32[:]) -> u32 {
     return function;
 }
 
+fn isPreludeStringDirect(g: Generator&, ty: Ty) -> bool {
+    let c = g.types.carrier(ty);
+    if g.types.node(c).tag != squid_direct_types::Tag.nominal { return false; }
+    let nom_id = g.types.nominalIdentity(c);
+    if !g.hasUnit(nom_id.unit) { return false; }
+    let owner .= g.units[nom_id.unit - 1];
+    let ordinal, err = g.types.nominalOrdinal(owner, nom_id);
+    if err != squid_direct_types::Error.none { return false; }
+    let nom = owner.nominal(ordinal);
+    return nom.is_opaque && owner.name(nom.diagnostic_name) == "String";
+}
+
 // An exported entry: resets temporaries, converts its one ABI argument, calls
 // the instance, converts the result and releases temporaries.
 fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Body&, abi: u8[>..<]&) -> Error {
@@ -4547,7 +4560,11 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
     if isView(parameter_abi) || has_host_pair || (has_callback && isView(second)) {
         ensureHostRoExport(g);
     }
-    let result_abi, supported = abiKind(g, result_ty);
+    var result_abi, supported = abiKind(g, result_ty);
+    if !supported && isPreludeStringDirect(g, result_ty) {
+        result_abi = Abi.array_u8;
+        supported = true;
+    }
     if !supported || isView(result_abi) {
         g.failOpenCode(m, body.root, squid_check_diagnostic_code::Code.entry_type);
         if isView(result_abi) {
@@ -4683,9 +4700,15 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         return squid_direct_types::Error.none;
     }
     if isArray(result_abi) {
+        var packet_val = result;
+        if isPreludeStringDirect(g, packet_val.ty) {
+            let u8_arr, aerr = g.types.intern(squid_direct_types::Tag.array, [squid_direct_types::u8_]);
+            if aerr != squid_direct_types::Error.none { return aerr; }
+            packet_val.ty = u8_arr;
+        }
         var stack_packet: u32 = 0;
         if try_response { stack_packet = local32(g, f); }
-        let packet, error = toPacket(g, f, result, body.root, try_response, stack_packet, reuse_packet_loc);
+        let packet, error = toPacket(g, f, packet_val, body.root, try_response, stack_packet, reuse_packet_loc);
         if error != squid_direct_types::Error.none { return error; }
         if !single_shot {
             if try_response {

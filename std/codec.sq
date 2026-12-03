@@ -84,6 +84,43 @@ const Bool.Codec: Codec Bool = {
     return $Nothing
 }
 
+private func encode_string (value: String): #[U32] =>
+  let raw = value.as_bytes
+  let n = raw.length
+  let word_count = (n + 3) >> 2
+  let out: #[U32] = @array.fill (word_count + 1) 0u32
+  out[0] := n
+  let i: U32 = 0
+  let w: U32 = 1
+  for ever:
+    if i >= n:
+      return out
+    let b0 = raw[i].to_u32
+    let b1 = if i + 1 < n then raw[i + 1].to_u32 else 0u32
+    let b2 = if i + 2 < n then raw[i + 2].to_u32 else 0u32
+    let b3 = if i + 3 < n then raw[i + 3].to_u32 else 0u32
+    out[w] := b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    i := self + 4
+    w := self + 1
+
+private func decode_string (words: #[U32]): Maybe String =>
+  if words.length == 0:
+    return $Nothing
+  let n = words[0]
+  let word_count = (n + 3) >> 2
+  if words.length != word_count + 1:
+    return $Nothing
+  let raw: #[U8] = @array.fill n 0u8
+  for i in 0..n:
+    let word = words[1 + (i >> 2)]
+    raw[i] := ((word >> ((i & 3) << 3)) & 255).to_u8
+  return String.from_bytes_own raw
+
+const String.Codec: Codec String = {
+  encode: encode_string,
+  decode: decode_string,
+}
+
 // Each array element is length-framed so a nested codec can have any width.
 func sequence_encode (values: #[a]): #[U32] where { Codec a } =>
   let out: #[U32] = #[values.length]

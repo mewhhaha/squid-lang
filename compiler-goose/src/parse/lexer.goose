@@ -1422,7 +1422,7 @@ fn contextual(source: const u8[:],result: Result&) {
     let prev=result.tokens[index-1].tag;
     chain_continuation=(context_flags[prev]&2)!=0;
    }
-   if !chain_continuation && (!adjacent||!(type_ident(before)||before==']'||before==')'||before=='}')) { result.tokens[index].tag=squid_parse_token::selector; }
+   if !chain_continuation && (!adjacent||!(type_ident(before)||before==']'||before==')'||before=='}'||before=='"')) { result.tokens[index].tag=squid_parse_token::selector; }
   }
  }
 }

@@ -23,6 +23,7 @@ private func equal_f64 (left: F64) -> (right: F64): Bool =>
 
 const F32.Eq: Eq F32 = { eq: equal_f32 }
 const F64.Eq: Eq F64 = { eq: equal_f64 }
+const String.Eq: Eq String = { eq: String.eq }
 
 func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
   if left.length != right.length:

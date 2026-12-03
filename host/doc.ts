@@ -2305,6 +2305,13 @@ export async function runDocTests(
             } else {
               formatted = `#[${Array.from(words).join(", ")}]`;
             }
+          } else if (fn.result === "Array U8") {
+            const bytes = rawVal as Uint8Array;
+            if (compiled.isTextHint) {
+              formatted = JSON.stringify(new TextDecoder().decode(bytes));
+            } else {
+              formatted = `#[${Array.from(bytes).join(", ")}]`;
+            }
           } else if (fn.result === "Array F32") {
             const floats = rawVal as Float32Array;
             formatted = `#[${

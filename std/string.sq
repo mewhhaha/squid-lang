@@ -1,0 +1,329 @@
+//! Validated UTF-8 [`String`] utilities (`type String is opaque = #[U8]`),
+//! SIMD byte search, Unicode scalar iteration ([`Chars`]), slicing, splitting,
+//! zero-copy [`Builder`], and ASCII numeric parsing/formatting.
+//!
+//! ```squid
+//! join ", " #["squid", "utf8", "wasm"] // => "squid, utf8, wasm"
+//! ```
+
+import * as bytes from "./bytes"
+import * as simd from "./simd"
+
+const empty: String = ""
+
+func length (value: String): U32 => value.length
+func is_empty (value: String): Bool => value.is_empty
+func as_bytes (value: String): &[U8] => value.as_bytes
+func to_bytes (value: String): #[U8] => value.to_bytes
+func from_bytes (raw: #[U8]): Maybe String => String.from_bytes raw
+func from_bytes_own (raw: own #[U8]): Maybe String => String.from_bytes_own raw
+func from_bytes_view (raw: &[U8]): Maybe String => String.from_bytes_view raw
+func from_text (value: Text): String =>
+  return case String.from_bytes_own (bytes.from_text value) of
+    $Some s => s.copy
+    $Nothing => ""
+
+func to_text (value: String): Text =>
+  let out: Text = Array.with_capacity value.length
+  for cp in chars value:
+    out := @storage.push self cp
+  return out
+
+func from_scalar (cp: U32): Maybe String =>
+  if cp > 0x10ffff or (cp >= 0xd800 and cp <= 0xdfff):
+    return $Nothing
+  if cp < 0x80:
+    return String.from_bytes_own #[cp.to_u8]
+  if cp < 0x800:
+    return String.from_bytes_own #[(0xc0 | (cp >> 6)).to_u8, (0x80 | (cp & 63)).to_u8]
+  if cp < 0x10000:
+    return String.from_bytes_own #[
+      (0xe0 | (cp >> 12)).to_u8,
+      (0x80 | ((cp >> 6) & 63)).to_u8,
+      (0x80 | (cp & 63)).to_u8,
+    ]
+  return String.from_bytes_own #[
+    (0xf0 | (cp >> 18)).to_u8,
+    (0x80 | ((cp >> 12) & 63)).to_u8,
+    (0x80 | ((cp >> 6) & 63)).to_u8,
+    (0x80 | (cp & 63)).to_u8,
+  ]
+func concat (left: String) -> (right: String): String => String.concat left right
+func equal (left: String) -> (right: String): Bool => String.eq left right
+func slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
+  String.slice_bytes value start end
+
+// Branchless 16-bit population count for a v128 bitmask.
+private func popcount16 (m: U32): U32 =>
+  let x = m - ((m >> 1) & 0x5555)
+  let x = (x & 0x3333) + ((x >> 2) & 0x3333)
+  let x = (x + (x >> 4)) & 0x0f0f
+  return (x + (x >> 8)) & 31
+
+// Count Unicode scalar values by counting non-continuation UTF-8 bytes.
+func char_count (value: String): U32 =>
+  let raw = value.as_bytes
+  let n = raw.length
+  let count: U32 = 0
+  let i: U32 = 0
+  let cont_mask = simd.u8_splat 0xc0u8
+  let cont_tag = simd.u8_splat 0x80u8
+  for ever:
+    if n - i < 16:
+      break
+    let chunk = simd.load_u8x16 i raw
+    let is_cont = simd.u8_eq (simd.u64_and chunk cont_mask) cont_tag
+    let mask = simd.u8_bitmask is_cont
+    count := self + (16 - popcount16 mask)
+    i := self + 16
+  for k in i..raw.length:
+    if (raw[k] & 0xc0u8) != 0x80u8:
+      count := self + 1
+  return count
+
+// Zero-allocation Unicode scalar iterator over a borrowed UTF-8 String.
+type Chars is data = $Chars { source: &[U8], index: U32 }
+
+func chars (value: String): Chars =>
+  $Chars { source: value.as_bytes, index: 0 }
+
+func Chars.iter (cursor: Chars): Chars => cursor
+
+func Chars.next (cursor: Chars): Maybe (U32, Chars) =>
+  let raw = cursor.source
+  let i = cursor.index
+  if i >= raw.length:
+    return $Nothing
+  let b0 = raw[i].to_u32
+  if b0 < 0x80:
+    return $Some (b0, $Chars { source: raw, index: i + 1 })
+  if b0 < 0xe0:
+    let i1 = i + 1
+    if i1 >= raw.length:
+      return $Nothing
+    let b1 = raw[i1].to_u32
+    let cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f)
+    return $Some (cp, $Chars { source: raw, index: i + 2 })
+  if b0 < 0xf0:
+    let i1 = i + 1
+    let i2 = i + 2
+    if i2 >= raw.length or i1 >= raw.length:
+      return $Nothing
+    let b1 = raw[i1].to_u32
+    let b2 = raw[i2].to_u32
+    let cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)
+    return $Some (cp, $Chars { source: raw, index: i + 3 })
+  let i1 = i + 1
+  let i2 = i + 2
+  let i3 = i + 3
+  if i3 >= raw.length or i2 >= raw.length or i1 >= raw.length:
+    return $Nothing
+  let b1 = raw[i1].to_u32
+  let b2 = raw[i2].to_u32
+  let b3 = raw[i3].to_u32
+  let cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)
+  return $Some (cp, $Chars { source: raw, index: i + 4 })
+
+func starts_with (prefix: String) -> (value: String): Bool =>
+  let p = prefix.as_bytes
+  let s = value.as_bytes
+  if p.length > s.length:
+    return false
+  for i in 0..p.length:
+    if i >= s.length or s[i] != p[i]:
+      return false
+  return true
+
+func ends_with (suffix: String) -> (value: String): Bool =>
+  let suf = suffix.as_bytes
+  let s = value.as_bytes
+  if suf.length > s.length:
+    return false
+  let offset = s.length - suf.length
+  for i in 0..suf.length:
+    let idx = offset + i
+    if idx >= s.length or s[idx] != suf[i]:
+      return false
+  return true
+
+func index_of (needle: String) -> (haystack: String): Maybe U32 =>
+  let n = needle.as_bytes
+  let h = haystack.as_bytes
+  if n.length == 0:
+    return $Some 0
+  if n.length > h.length:
+    return $Nothing
+  let first = n[0]
+  let limit = h.length - n.length + 1
+  let pos: U32 = 0
+  for ever:
+    if pos >= limit:
+      return $Nothing
+    let $Some hit = bytes.index_of_byte_view first pos limit h else:
+      return $Nothing
+    let matched = true
+    for j in 1..n.length:
+      let idx = hit + j
+      if idx >= h.length or h[idx] != n[j]:
+        matched := false
+        break
+    if matched:
+      return $Some hit
+    pos := hit + 1
+
+func contains (needle: String) -> (haystack: String): Bool =>
+  case index_of needle haystack of
+    $Some _ => true
+    $Nothing => false
+
+private func ascii_space (b: U8): Bool =>
+  b == ' ' or b == '\t' or b == '\n' or b == '\r'
+
+func trim (value: String): String =>
+  let raw = value.as_bytes
+  let n = raw.length
+  let start: U32 = 0
+  for ever:
+    if start >= n or not (ascii_space raw[start]):
+      break
+    start := self + 1
+  let end = n
+  for ever:
+    if end <= start:
+      break
+    let prev = end - 1
+    if prev >= raw.length or not (ascii_space raw[prev]):
+      break
+    end := self - 1
+  return case String.slice_bytes value start end of
+    $Some s => s.copy
+    $Nothing => ""
+
+private func slice_or_empty (value: String) -> (start: U32) -> (end: U32): String =>
+  case String.slice_bytes value start end of
+    $Some s => s.copy
+    $Nothing => ""
+
+func split (delim: String) -> (value: String): #[String] =>
+  let d = delim.as_bytes
+  let s = value.as_bytes
+  let out: #[String] = #[]
+  if d.length == 0:
+    out := @storage.push self value.copy
+    return out
+  let first = d[0]
+  let pos: U32 = 0
+  let seg_start: U32 = 0
+  for ever:
+    if s.length - pos < d.length:
+      out := @storage.push self (slice_or_empty value seg_start s.length)
+      return out
+    let limit = s.length - d.length + 1
+    let $Some hit = bytes.index_of_byte_view first pos limit s else:
+      out := @storage.push self (slice_or_empty value seg_start s.length)
+      return out
+    let matched = true
+    for j in 1..d.length:
+      let idx = hit + j
+      if idx >= s.length or s[idx] != d[j]:
+        matched := false
+        break
+    if matched:
+      out := @storage.push self (slice_or_empty value seg_start hit)
+      seg_start := hit + d.length
+      pos := seg_start
+    else:
+      pos := hit + 1
+
+func lines (value: String): #[String] =>
+  let out: #[String] = #[]
+  for line in bytes.lines value.as_bytes:
+    if let $Some s = String.from_bytes_view line:
+      out := @storage.push self s.copy
+  return out
+
+func join (separator: String) -> (pieces: #[String]): String =>
+  if pieces.length == 0:
+    return ""
+  if pieces.length == 1:
+    return pieces[0].copy
+  let sep = separator.as_bytes
+  let total = sep.length * (pieces.length - 1)
+  for piece in pieces:
+    total := self + piece.length
+  let buf: #[U8] = Array.with_capacity total
+  buf := Array.extend_view self pieces[0].as_bytes
+  for i in 1..pieces.length:
+    buf := Array.extend_view self sep
+    buf := Array.extend_view self pieces[i].as_bytes
+  return case String.from_bytes_own buf of
+    $Some s => s.copy
+    $Nothing => ""
+
+// Growable UTF-8 string builder; finish validates UTF-8 with zero copy.
+type Builder is data = $Builder { buf: #[U8] }
+
+func builder (): Builder => $Builder { buf: Array.with_capacity 64 }
+func with_capacity (capacity: U32): Builder => $Builder { buf: Array.with_capacity capacity }
+
+func push_str (part: String) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: Array.extend_view buf part.as_bytes }
+
+func push_char (cp: U32) -> (out: own Builder): Builder =>
+  case from_scalar cp of
+    $Some s => push_str s out
+    $Nothing => out
+
+func push_u32 (value: U32) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: bytes.append_u32 value buf }
+
+func push_i32 (value: I32) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: bytes.append_i32 value buf }
+
+func push_u64 (value: U64) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: bytes.append_u64 value buf }
+
+func push_i64 (value: I64) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: bytes.append_i64 value buf }
+
+func finish (out: own Builder): String =>
+  let $Builder { buf } = out
+  return case String.from_bytes_own buf of
+    $Some s => s.copy
+    $Nothing => ""
+
+func parse_u32 (value: String): Maybe U32 =>
+  bytes.parse_u32_view value.as_bytes
+
+func parse_i32 (value: String): Maybe I32 =>
+  let raw = value.to_bytes
+  return bytes.parse_i32 raw 0 raw.length
+
+func parse_u64 (value: String): Maybe U64 =>
+  let raw = value.to_bytes
+  return bytes.parse_u64 raw 0 raw.length
+
+func parse_i64 (value: String): Maybe I64 =>
+  let raw = value.to_bytes
+  return bytes.parse_i64 raw 0 raw.length
+
+func parse_f64 (value: String): Maybe F64 =>
+  let raw = value.to_bytes
+  return bytes.parse_f64 raw 0 raw.length
+
+func from_u32 (value: U32): String =>
+  finish (push_u32 value (with_capacity 10))
+
+func from_i32 (value: I32): String =>
+  finish (push_i32 value (with_capacity 11))
+
+func from_u64 (value: U64): String =>
+  finish (push_u64 value (with_capacity 20))
+
+func from_i64 (value: I64): String =>
+  finish (push_i64 value (with_capacity 20))

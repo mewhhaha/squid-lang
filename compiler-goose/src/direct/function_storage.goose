@@ -2671,7 +2671,18 @@ recursive fn arrayLiteral(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     return arrayFromValues(g, f, ty, values, id);
 }
 
-fn arrayFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u32) -> Val, Error {
+recursive fn arrayFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u32) -> Val, Error {
+    if tagOf(g, ty) == squid_direct_types::Tag.nominal {
+        let cases, cerr = g.types.variants(ty);
+        if cerr == squid_direct_types::Error.none && cases.len == 1 {
+            let inner_ty = g.types.variant_payloads[cases.payloads];
+            if tagOf(g, inner_ty) == squid_direct_types::Tag.array {
+                let inner_val, ierr = arrayFromValues(g, f, inner_ty, values, id);
+                if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+                return Val { ty, inner_val.start, inner_val.len }, squid_direct_types::Error.none;
+            }
+        }
+    }
     if tagOf(g, ty) == squid_direct_types::Tag.packed {
         return emitPackedFromValues(g, f, ty, values, id);
     }

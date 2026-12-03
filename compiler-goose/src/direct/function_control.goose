@@ -2454,11 +2454,13 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let result = g.newSlot();
     var use_flat = false;
     var saved_afs = FlatSumDest {};
+    var saved_pfs_slot: u32 = 0xffffffff;
     if flat_req && !is_region && (!f.pending_flat_sum.has_fail_branch || flatFailBarrierClear(g, f, f.pending_flat_sum.fail_depth)) {
         let bty, bok = lowerInEnv(g, m, m.typeOf(id), f.env);
         if bok && bty == f.pending_flat_sum.sum_ty {
             use_flat = true;
             saved_afs = f.active_flat_sum;
+            saved_pfs_slot = f.pending_flat_sum.slot;
             f.active_flat_sum = f.pending_flat_sum;
             f.active_flat_sum.slot = result;
             f.active_flat_sum.returned_null = false;
@@ -2533,6 +2535,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     close(g, f);
     if use_flat {
         var final_flat = f.active_flat_sum;
+        final_flat.slot = saved_pfs_slot;
         final_flat.returned_null = false;
         f.active_flat_sum = saved_afs;
         f.pending_flat_sum = final_flat;
@@ -3393,7 +3396,9 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 br(g, f, OP_br, flat_updated.fail_depth);
                 return neverVal(), squid_direct_types::Error.none;
             }
+            let active_slot = f.active_flat_sum.slot;
             f.active_flat_sum = flat_updated;
+            f.active_flat_sum.slot = active_slot;
             f.active_flat_sum.returned_null = false;
         } else {
             let uerr = emitUnpackNullableToFlat(g, f, value, f.active_flat_sum, id);
@@ -5780,7 +5785,7 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
     }
     return squid_direct_types::Error.none;
 }
-recursive fn collectionPattern(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail: bool, fail: u32, id: u32) -> Error {
+recursive fn collectionPattern(g: Generator&, f: Fn&, pattern_id: u32, raw_value: Val, has_fail: bool, fail: u32, id: u32) -> Error {
     let m .= g.units[f.unit - 1];
     let pattern = m.pattern(pattern_id);
     let children = m.patternChildren(pattern_id);
@@ -5789,7 +5794,18 @@ recursive fn collectionPattern(g: Generator&, f: Fn&, pattern_id: u32, value: Va
     let prefix_len: i64 = if has_rest { rest_idx } else { children.len };
     let suffix_len: i64 = if has_rest { children.len - rest_idx - 1 } else { 0 };
     let min_len: u32 = (prefix_len + suffix_len) as u32;
-    let shape = g.types.node(value.ty);
+    var value = raw_value;
+    var shape = g.types.node(value.ty);
+    if shape.tag == squid_direct_types::Tag.nominal {
+        let cases, cerr = g.types.variants(value.ty);
+        if cerr == squid_direct_types::Error.none && cases.len == 1 {
+            let inner_ty = g.types.variant_payloads[cases.payloads];
+            if g.types.node(inner_ty).tag == squid_direct_types::Tag.array {
+                value = Val { inner_ty, raw_value.start, raw_value.len };
+                shape = g.types.node(inner_ty);
+            }
+        }
+    }
     if shape.tag != squid_direct_types::Tag.array &&
         shape.tag != squid_direct_types::Tag.view &&
         shape.tag != squid_direct_types::Tag.packed &&

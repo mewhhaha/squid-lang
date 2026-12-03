@@ -68,6 +68,69 @@ func from_scalars (values: own #[U32]) : Maybe Text =>
       return $Nothing
   return $Some values
 func scalars (value: own Text) => value
+func to_string (value: Text): String =>
+  let out: #[U8] = Array.with_capacity value.length
+  for cp in value:
+    let s = if cp > 0x10ffff or (cp >= 0xd800 and cp <= 0xdfff) then 0xfffdu32 else cp
+    if s < 0x80:
+      out := @storage.push self s.to_u8
+    else:
+      if s < 0x800:
+        out := @storage.push self (0xc0 | (s >> 6)).to_u8
+        out := @storage.push self (0x80 | (s & 63)).to_u8
+      else:
+        if s < 0x10000:
+          out := @storage.push self (0xe0 | (s >> 12)).to_u8
+          out := @storage.push self (0x80 | ((s >> 6) & 63)).to_u8
+          out := @storage.push self (0x80 | (s & 63)).to_u8
+        else:
+          out := @storage.push self (0xf0 | (s >> 18)).to_u8
+          out := @storage.push self (0x80 | ((s >> 12) & 63)).to_u8
+          out := @storage.push self (0x80 | ((s >> 6) & 63)).to_u8
+          out := @storage.push self (0x80 | (s & 63)).to_u8
+  return case String.from_bytes_own out of
+    $Some str => str.copy
+    $Nothing => ""
+
+func from_string (value: String): Text =>
+  let raw = value.as_bytes
+  let out: Text = Array.with_capacity raw.length
+  let i: U32 = 0
+  for ever:
+    if i >= raw.length:
+      break
+    let b0 = raw[i].to_u32
+    let cp: U32 = 0
+    let step: U32 = 1
+    if b0 < 0x80:
+      cp := b0
+      step := 1
+    else:
+      if b0 < 0xe0:
+        let i1 = i + 1
+        if i1 >= raw.length:
+          break
+        cp := ((b0 & 0x1f) << 6) | (raw[i1].to_u32 & 0x3f)
+        step := 2
+      else:
+        if b0 < 0xf0:
+          let i1 = i + 1
+          let i2 = i + 2
+          if i2 >= raw.length or i1 >= raw.length:
+            break
+          cp := ((b0 & 0x0f) << 12) | ((raw[i1].to_u32 & 0x3f) << 6) | (raw[i2].to_u32 & 0x3f)
+          step := 3
+        else:
+          let i1 = i + 1
+          let i2 = i + 2
+          let i3 = i + 3
+          if i3 >= raw.length or i2 >= raw.length or i1 >= raw.length:
+            break
+          cp := ((b0 & 0x07) << 18) | ((raw[i1].to_u32 & 0x3f) << 12) | ((raw[i2].to_u32 & 0x3f) << 6) | (raw[i3].to_u32 & 0x3f)
+          step := 4
+    out := @storage.push self cp
+    i := self + step
+  return out
 
 // Unicode White_Space, excluding the zero-width space and BOM.
 func is_whitespace (value: U32): Bool =>
@@ -290,6 +353,9 @@ func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
 type Format a is trait = { format: a -> Text }
 const Unit.Format: Format Unit = { format: func _ => "()" }
 const U8.Format: Format U8 = { format: func value => from_u32 (U8.to_u32 value) }
+const I8.Format: Format I8 = { format: func value => finish (append_i32 (I8.to_i32 value) (Array.with_capacity 4)) }
+const U16.Format: Format U16 = { format: func value => from_u32 (U16.to_u32 value) }
+const I16.Format: Format I16 = { format: func value => finish (append_i32 (I16.to_i32 value) (Array.with_capacity 6)) }
 const U32.Format: Format U32 = { format: func value => from_u32 value }
 const I32.Format: Format I32 = {
   format: func value => finish (append_i32 value (Array.with_capacity 11)),
@@ -302,6 +368,9 @@ const I64.Format: Format I64 = {
 }
 const Bool.Format: Format Bool = {
   format: func value => if value then "true" else "false",
+}
+const String.Format: Format String = {
+  format: func value => quote (from_string value),
 }
 func format (value: a): Text where { Format a } => Format.format value
 func format_sequence (values: #[a]): Text where { Format a } =>

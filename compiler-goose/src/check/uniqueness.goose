@@ -1506,6 +1506,21 @@ fn calls(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
 }
 // Whether `ty` has a part that owns an array (`want` 0), a part that
 // borrows (1) or a function (2).
+fn isPreludeString(m: const Module&, nominal: squid_check_core::Nominal) -> bool {
+    if !nominal.is_opaque || nominal.variables.len != 0 { return false; }
+    if m.name(nominal.diagnostic_name) != "String" { return false; }
+    let origin = m.name(nominal.diagnostic_origin);
+    return origin == "prelude" || origin == "std/prelude" || (origin.len == 0 && nominal.identity.unit == m.unit);
+}
+fn isPreludeStringTy(self_: Analyzer&, m: const Module&, raw_ty: u32) -> bool {
+    let ty = unwrapUsage(m, raw_ty);
+    if ty == 0 || ty >= m.types.nodes.len { return false; }
+    let n = m.types.node(ty);
+    if n.tag != squid_check_types::Tag.nominal || n.a == 0xffffffff { return false; }
+    let index, found = nominalIndex(self_, m, n.a, n.b);
+    if !found { return false; }
+    return isPreludeString(m, m.nominal(index));
+}
 fn partsIn(self_: Analyzer&, m: const Module&, ty: u32, want: u8, variables: const u32[:], arguments: const bool[:], depth: i64) -> bool {
     var memo = WalkMemo {};
     return partsInMemo(self_, m, ty, want, variables, arguments, depth, memo);
@@ -1571,6 +1586,7 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
     let index, found = nominalIndex(self_, m, n.a, n.b);
     if !found { return conservative; }
     let nominal = m.nominal(index);
+    if isPreludeString(m, nominal) { return want == 0; }
     if nominal.is_opaque { return conservative; }
     let own = m.types.list(nominal.variables);
     let given = m.types.nominalArguments(n);
@@ -1676,6 +1692,7 @@ recursive fn copyHasUncopiedInner(self_: Analyzer&, m: const Module&, ty: u32, v
             let index, found = nominalIndex(self_, m, n.a, n.b);
             if !found { return true; }
             let nom = m.nominal(index);
+            if isPreludeString(m, nom) { return false; }
             if nom.is_opaque { return true; }
             let own = m.types.list(nom.variables);
             let given = m.types.nominalArguments(n);
@@ -1735,6 +1752,7 @@ recursive fn copyResultFact(self_: Analyzer&, m: const Module&, ty: u32, depth: 
                 let index, found = nominalIndex(self_, m, n.a, n.b);
                 if found {
                     let nom = m.nominal(index);
+                    if isPreludeString(m, nom) { return deep; }
                     let ctors = m.nominalConstructors(index);
                     if !nom.is_opaque && nom.variables.len == 0 && ctors.len == 1 {
                         let payload = m.constructor(ctors[0]).payload;
@@ -3923,9 +3941,10 @@ fn memberCopy(self_: Analyzer&, m: const Module&, id: u32) -> Fact, bool {
     let n = m.node(id);
     let spelling = m.fieldSpelling(m.projection(n.b).field);
     if !spelling.present || spelling.value != "copy" { return none, false; }
-    let in_copy = squid_check_storage_types::arrayElement(m.types, m.typeOf(n.a)).present || squid_check_storage_types::packedElement(m.types, m.typeOf(n.a)).present || squid_check_storage_types::seqElement(m.types, m.typeOf(n.a)).present;
-    let out_copy = squid_check_storage_types::arrayElement(m.types, n.ty).present || squid_check_storage_types::packedElement(m.types, n.ty).present || squid_check_storage_types::seqElement(m.types, n.ty).present;
+    let in_copy = squid_check_storage_types::arrayElement(m.types, m.typeOf(n.a)).present || squid_check_storage_types::packedElement(m.types, m.typeOf(n.a)).present || squid_check_storage_types::seqElement(m.types, m.typeOf(n.a)).present || isPreludeStringTy(self_, m, m.typeOf(n.a));
+    let out_copy = squid_check_storage_types::arrayElement(m.types, n.ty).present || squid_check_storage_types::packedElement(m.types, n.ty).present || squid_check_storage_types::seqElement(m.types, n.ty).present || isPreludeStringTy(self_, m, n.ty);
     if !in_copy || !out_copy { return none, false; }
+    if isPreludeStringTy(self_, m, n.ty) { return deep, true; }
     return freshContainer(self_, m, n.ty, false), true;
 }
 // The statements of a block or a suite, one after another. Each is the

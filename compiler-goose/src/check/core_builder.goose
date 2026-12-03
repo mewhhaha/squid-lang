@@ -479,6 +479,11 @@ fn coreStrDomainIndex(self_:const Builder&,ty:u32,sym:u32)->i64 {
  }
  return -1;
 }
+fn isCoreNominalTy(self_:const Builder&,ty:u32)->bool {
+ var cur=ty;
+ if cur!=0 && self_.tables.type_nodes[cur].tag==squid_check_types::Tag.usage {cur=self_.tables.type_nodes[cur].a;}
+ return cur!=0 && self_.tables.type_nodes[cur].tag==squid_check_types::Tag.nominal && coreStrDomainRecord(self_,cur)==0 && coreIntDomainCarrier(self_,cur)==0;
+}
 fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u32,to_ty:u32)->u32,Error {
  if from_ty==to_ty || to_ty==0 {return val_node,squid_error::Error.none;}
  if coreIntDomainCarrier(self_,from_ty)!=0 {
@@ -506,7 +511,7 @@ fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u32,to_ty:u
     body=bnode;
    } else {
     var values=WordBuffer{..};
-    let snode,serr=stringExpressionValues(self_,source,to_ty,self_.source.names.get(sym),false,values);
+    let snode,serr=stringExpressionValues(self_,source,to_ty,self_.source.names.get(sym),isCoreNominalTy(self_,to_ty),values);
     squid_check_core_builder::deinit(values);
     if serr!=squid_error::Error.none {return 0,serr;}
     body=snode;
@@ -625,17 +630,27 @@ fn emitDomainCheck(self_:Builder&,source:u32,arg_node:u32,result_ty:u32)->u32,Er
   for i in 0..rec.b {
    let sym=self_.tables.type_extra[rec.a+i*2];
    let bytes=self_.source.names.get(sym);
+   let raw_str=isCoreNominalTy(self_,arg_ty);
    var children=WordBuffer{..};
-   var at:i64=0;
-   while at<bytes.len {
-    let width=squid_parse_lexer::utf8_width(bytes[at]);
-    let point,derr=squid_parse_lexer::decode_point(bytes[at..at+width]);
-    if derr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,squid_error::Error.core_limit;}
-    at+=width;
-    let cp,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constant,ty:squid_check_types::u32_type,a:point,b:0, ..});
-    if perr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,perr;}
-    let aerr=squid_check_core_builder::append(children,cp);
-    if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,aerr;}
+   if raw_str {
+    for byte in bytes {
+     let cp,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constant,ty:squid_check_types::u8_type,a:byte as u32,b:0, ..});
+     if perr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,perr;}
+     let aerr=squid_check_core_builder::append(children,cp);
+     if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,aerr;}
+    }
+   } else {
+    var at:i64=0;
+    while at<bytes.len {
+     let width=squid_parse_lexer::utf8_width(bytes[at]);
+     let point,derr=squid_parse_lexer::decode_point(bytes[at..at+width]);
+     if derr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,squid_error::Error.core_limit;}
+     at+=width;
+     let cp,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constant,ty:squid_check_types::u32_type,a:point,b:0, ..});
+     if perr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,perr;}
+     let aerr=squid_check_core_builder::append(children,cp);
+     if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,aerr;}
+    }
    }
    let range,rerr=self_.save(children.items);
    squid_check_core_builder::deinit(children);
@@ -663,7 +678,7 @@ fn emitDomainCheck(self_:Builder&,source:u32,arg_node:u32,result_ty:u32)->u32,Er
  }
  return 0,squid_error::Error.core_limit;
 }
-fn stringExpression(self_:Builder&,source:u32,ty:u32)->u32,Error {let syntax=self_.source.tree.node(source);if coreStrDomainRecord(self_,ty)!=0 {let idx=coreStrDomainIndex(self_,ty,syntax.a);return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:ty,a:if idx>=0 {idx as u32} else {0 as u32},b:0, ..});}let bytes=self_.source.names.get(syntax.a);var values=WordBuffer{..};let result,error=stringExpressionValues(self_,source,ty,bytes,syntax.b==1,values);squid_check_core_builder::deinit(values);return result,error;}
+fn stringExpression(self_:Builder&,source:u32,ty:u32)->u32,Error {let syntax=self_.source.tree.node(source);if coreStrDomainRecord(self_,ty)!=0 {let idx=coreStrDomainIndex(self_,ty,syntax.a);return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:ty,a:if idx>=0 {idx as u32} else {0 as u32},b:0, ..});}let bytes=self_.source.names.get(syntax.a);let raw=syntax.b==1 || isCoreNominalTy(self_,ty);var values=WordBuffer{..};let result,error=stringExpressionValues(self_,source,ty,bytes,raw,values);squid_check_core_builder::deinit(values);return result,error;}
 fn stringExpressionValues(self_:Builder&,source:u32,ty:u32,bytes:const u8[:],raw_bytes:bool,values:WordBuffer&)->u32,Error {if raw_bytes {for byte in bytes {let value,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:squid_check_types::u8_type,a:byte as u32, ..});if error!=squid_error::Error.none {return 0,error;}let error=squid_check_core_builder::append(values,value);if error!=squid_error::Error.none {return 0,error;}}}else {var at:i64=0;while at<bytes.len {let width=squid_parse_lexer::utf8_width(bytes[at]);let point,error=squid_parse_lexer::decode_point(bytes[at..at+width]);if error!=squid_error::Error.none {return 0,squid_error::Error.core_limit;}at+=width;let value,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:squid_check_types::u32_type,a:point, ..});if error!=squid_error::Error.none {return 0,error;}let error=squid_check_core_builder::append(values,value);if error!=squid_error::Error.none {return 0,error;}}}let range,error=self_.save(values.items);if error!=squid_error::Error.none {return 0,error;}return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.array,ty:ty,a:range.start,b:range.len, ..});}
 fn fieldDefaultExpr(self_:const Builder&,catalog:u32,field_name:u32)->u32 {
  if catalog==0 || catalog>=self_.source.checked.constructors.len { return 0; }
@@ -704,17 +719,27 @@ recursive fn patternNode(self_:Builder&,source:u32,depth:i64)->u32,Error {if dep
     return self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constant,ty:ty,a:if idx>=0 {idx as u32} else {0 as u32},b:0, ..});
    }
    let bytes=self_.source.names.get(syntax.a);
+   let raw_str=isCoreNominalTy(self_,ty);
    var children=WordBuffer{..};
-   var at:i64=0;
-   while at<bytes.len {
-    let width=squid_parse_lexer::utf8_width(bytes[at]);
-    let point,derr=squid_parse_lexer::decode_point(bytes[at..at+width]);
-    if derr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,squid_error::Error.core_limit;}
-    at+=width;
-    let cp,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constant,ty:squid_check_types::u32_type,a:point,b:0, ..});
-    if perr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,perr;}
-    let aerr=squid_check_core_builder::append(children,cp);
-    if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,aerr;}
+   if raw_str {
+    for byte in bytes {
+     let cp,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constant,ty:squid_check_types::u8_type,a:byte as u32,b:0, ..});
+     if perr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,perr;}
+     let aerr=squid_check_core_builder::append(children,cp);
+     if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,aerr;}
+    }
+   } else {
+    var at:i64=0;
+    while at<bytes.len {
+     let width=squid_parse_lexer::utf8_width(bytes[at]);
+     let point,derr=squid_parse_lexer::decode_point(bytes[at..at+width]);
+     if derr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,squid_error::Error.core_limit;}
+     at+=width;
+     let cp,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constant,ty:squid_check_types::u32_type,a:point,b:0, ..});
+     if perr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,perr;}
+     let aerr=squid_check_core_builder::append(children,cp);
+     if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,aerr;}
+    }
    }
    let range,rerr=self_.save(children.items);
    squid_check_core_builder::deinit(children);

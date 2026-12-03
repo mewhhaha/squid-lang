@@ -231,7 +231,7 @@ export function parserSource(
       if (
         !chainContinuation && (
           !adjacent ||
-          !/[a-zA-Z0-9_\])}]/.test(prepared.source[token.span.start - 1] ?? "")
+          !/[a-zA-Z0-9_\])}"]/.test(prepared.source[token.span.start - 1] ?? "")
         )
       ) replace(token.span.start, token.span.end, "·");
     }

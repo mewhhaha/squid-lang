@@ -1,0 +1,137 @@
+import * as string from "std/string"
+import * as bytes from "std/bytes"
+import * as json from "std/json"
+import * as text from "std/text"
+import * as test from "std/test"
+import { Eq } from "std/equality"
+import { Hash } from "std/hash"
+import { Ord } from "std/ord"
+import { Codec } from "std/codec"
+
+private func core_checks (): Unit ! { test.Test } =>
+  // Unconstrained string literals default to UTF-8 String.
+  let ascii = "hello"
+  let accented = "café"
+  let emoji = "aé€🚀"
+  use test.eq "ascii byte length" 5 ascii.length
+  use test.eq "accented byte length" 5 accented.length
+  use test.eq "multi-byte UTF-8 length (1+2+3+4)" 10 emoji.length
+  use test.eq "char_count on multi-byte" 4 (string.char_count emoji)
+  let long_utf8 = "0123456789abcdefé€🚀0123456789abcdef"
+  use test.eq "SIMD char_count" 35 (string.char_count long_utf8)
+  use test.holds "empty string" string.empty.is_empty
+  use test.holds_not "non-empty string" ascii.is_empty
+
+  // O(1) as_bytes view & owned to_bytes
+  let v = "é".as_bytes
+  use test.eq "as_bytes len" 2 v.length
+  if v.length >= 2:
+    use test.eq "as_bytes[0]" 0xc3u8 v[0]
+    use test.eq "as_bytes[1]" 0xa9u8 v[1]
+  use test.holds "to_bytes matches b-literal" (bytes.equal b"caf\xc3\xa9" accented.to_bytes)
+
+  // Strict RFC 3629 UTF-8 validation
+  use test.eq "valid UTF-8 from_bytes" ($Some "é🚀") (string.from_bytes #[0xc3u8, 0xa9u8, 0xf0u8, 0x9fu8, 0x9au8, 0x80u8])
+  use test.eq "valid UTF-8 from_bytes_own" ($Some "ok") (string.from_bytes_own b"ok")
+  use test.is_nothing "reject overlong 2B" (string.from_bytes #[0xc0u8, 0xafu8])
+  use test.is_nothing "reject overlong 3B" (string.from_bytes #[0xe0u8, 0x80u8, 0xafu8])
+  use test.is_nothing "reject surrogate" (string.from_bytes #[0xedu8, 0xa0u8, 0x80u8])
+  use test.is_nothing "reject >U+10FFFF" (string.from_bytes #[0xf4u8, 0x90u8, 0x80u8, 0x80u8])
+  use test.is_nothing "reject stray continuation" (string.from_bytes #[0x80u8])
+  use test.is_nothing "reject truncated 3B" (string.from_bytes #[0xe2u8, 0x82u8])
+
+  // Operators & comparison
+  use test.holds "eq" ("abc" == "abc")
+  use test.holds "ne" ("abc" != "abd")
+  use test.holds "lt" ("abc" < "abd")
+  use test.holds "le" ("abc" <= "abc")
+  use test.holds "gt" ("é" > "z")
+  use test.holds "ge" ("🚀" >= "€")
+  use test.eq "concat" "hello world" (string.concat "hello " "world")
+
+  // Chars iterator & Text interop
+  let cps: #[U32] = #[]
+  for cp in string.chars emoji:
+    cps := @storage.push self cp
+  use test.eq "chars iterator scalars" #[97, 0xe9, 0x20ac, 0x1f680] cps
+  let t: Text = string.to_text emoji
+  use test.eq "Text scalar count" 4 t.length
+  use test.eq "String <-> Text round-trip" emoji (string.from_text t)
+  use test.eq "text.to_string" emoji (text.to_string t)
+  use test.eq "from_scalar valid" ($Some "🚀") (string.from_scalar 0x1f680)
+  use test.is_nothing "from_scalar surrogate" (string.from_scalar 0xd800)
+
+  // Slicing at UTF-8 boundaries
+  use test.eq "slice valid boundary" ($Some "é€") (string.slice_bytes emoji 1 6)
+  use test.is_nothing "slice mid-scalar start" (string.slice_bytes emoji 2 6)
+  use test.is_nothing "slice mid-scalar end" (string.slice_bytes emoji 1 5)
+  use test.is_nothing "slice inverted" (string.slice_bytes emoji 6 1)
+  return ()
+
+private func ops_checks (): Unit ! { test.Test } =>
+  use test.holds "starts_with" (string.starts_with "caf" "café")
+  use test.holds_not "starts_with miss" (string.starts_with "tea" "café")
+  use test.holds "ends_with" (string.ends_with "fé" "café")
+  use test.holds_not "ends_with miss" (string.ends_with "fe" "café")
+  use test.eq "index_of hit" ($Some 1) (string.index_of "é€" "aé€🚀")
+  use test.eq "index_of SIMD hit" ($Some 20) (string.index_of "needle" "01234567890123456789needle!!")
+  use test.is_nothing "index_of miss" (string.index_of "xyz" "aé€🚀")
+  use test.holds "contains" (string.contains "€" "aé€🚀")
+  use test.eq "trim" "hi é" (string.trim " \t\n hi é \r\n ")
+  use test.eq "split" #["a", "", "é", "b"] (string.split "," "a,,é,b")
+  use test.eq "lines" #["one", "", "三"] (string.lines "one\r\n\n三\n")
+  use test.eq "join" "a /  / 世界🙂" (string.join " / " #["a", "", "世界🙂"])
+  use test.eq "join empty" "" (string.join "," #[])
+
+  // Builder & numeric formatting/parsing
+  let b = string.builder ()
+    |> string.push_str "n="
+    |> string.push_i32 (-42i32)
+    |> string.push_str ",u="
+    |> string.push_u32 99
+    |> string.push_char 0x1f680
+  use test.eq "builder finish" "n=-42,u=99🚀" (string.finish b)
+  use test.eq "from_u32" "4294967295" (string.from_u32 0xffff_ffff)
+  use test.eq "from_i32" "-12345" (string.from_i32 (-12345i32))
+  use test.eq "parse_u32" ($Some 4294967295) (string.parse_u32 "4294967295")
+  use test.eq "parse_i32" ($Some (-77i32)) (string.parse_i32 "-77")
+  use test.eq "parse_u64" ($Some 5000000000u64) (string.parse_u64 "5000000000")
+  use test.eq "parse_i64" ($Some (-5000000000i64)) (string.parse_i64 "-5000000000")
+  use test.is_nothing "parse_u32 invalid" (string.parse_u32 "abc")
+  return ()
+
+private func trait_and_json_checks (): Unit ! { test.Test } =>
+  // Eq, Hash, Ord, Codec on String
+  use test.holds "Eq.eq" (Eq.eq "hello" "hello")
+  use test.holds "Hash consistent" (Hash.hash "hello" == Hash.hash (string.concat "he" "llo"))
+  use test.holds "Ord.cmp less" (Ord.cmp "alpha" "beta").is_less
+  use test.holds "Ord.cmp equal" (Ord.cmp "alpha" "alpha").is_equal
+  use test.holds "Ord.cmp greater" (Ord.cmp "é" "z").is_greater
+
+  let encoded = Codec.encode "héllo🚀"
+  // 10 UTF-8 bytes pack into 1 len word + 3 data words = 4 words!
+  use test.eq "compact codec words" 4 encoded.length
+  let decoded: Maybe String = Codec.decode encoded
+  use test.eq "codec round-trip" ($Some "héllo🚀") decoded
+  let bad_encoded: #[U32] = #[2, 0x0000_afc0]
+  let bad_decoded: Maybe String = Codec.decode bad_encoded
+  use test.is_nothing "codec rejects invalid UTF-8" bad_decoded
+
+  // bytes & json String interop
+  use test.eq "bytes.to_string" ($Some "hi") (bytes.to_string (bytes.from_string "hi"))
+  case json.parse_string "{\"name\":\"café\",\"n\":7}" of
+    $Ok doc =>
+      let r = json.root doc
+      case json.object_get_string doc r "name" of
+        $Some node =>
+          use test.eq "json.as_string" ($Some "café") (json.as_string doc node)
+        $Nothing =>
+          use test.fail "json key" "missing name"
+      use test.eq "json.stringify_string" "{\"name\":\"café\",\"n\":7}" (json.stringify_string doc)
+    $Err _ =>
+      use test.fail "json parse" "unexpected parse error"
+  return ()
+
+io test_core (): test.Report => test.run core_checks
+io test_ops (): test.Report => test.run ops_checks
+io test_traits_and_json (): test.Report => test.run trait_and_json_checks

@@ -1461,3 +1461,7 @@ func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
   if bits == 0x7ff0000000000000u64:
     return $Nothing
   return $Some (F64.from_bits (sign | bits))
+
+func from_string (value: String): Bytes => value.to_bytes
+func to_string (buf: Bytes): Maybe String => String.from_bytes buf
+func to_string_own (buf: own Bytes): Maybe String => String.from_bytes_own buf

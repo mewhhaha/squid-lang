@@ -3751,7 +3751,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                     if fallthrough_flat_sum.has_fail_branch && fallthrough_flat_sum.returned_null {
                         br(g, f, OP_br, fallthrough_flat_sum.fail_depth);
                     } else {
+                        let active_slot = f.active_flat_sum.slot;
                         f.active_flat_sum = fallthrough_flat_sum;
+                        f.active_flat_sum.slot = active_slot;
                         f.active_flat_sum.returned_null = false;
                     }
                 } else {
@@ -3848,6 +3850,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
 
     if final_err != squid_direct_types::Error.none { return neverVal(), false, final_err; }
     if use_flat_sum {
+        final_flat_sum.slot = saved_pfs.slot;
         f.pending_flat_sum = final_flat_sum;
         f.pending_flat_sum_used = true;
         let dummy_loc = if final_flat_sum.has_fail_branch { w(g, final_flat_sum.payload, 0) } else { final_flat_sum.tag_local };

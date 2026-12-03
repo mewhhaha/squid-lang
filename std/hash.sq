@@ -38,6 +38,15 @@ private func hash_f64 (value: F64): U64 =>
 const F32.Hash: Hash F32 = { hash: hash_f32 }
 const F64.Hash: Hash F64 = { hash: hash_f64 }
 
+private func hash_string (value: String): U64 =>
+  let raw = value.as_bytes
+  let acc = mix64 raw.length.to_u64
+  for b in raw:
+    acc := combine self (mix64 b.to_u64)
+  return acc
+
+const String.Hash: Hash String = { hash: hash_string }
+
 private func hash_array (values: #[a]): U64 where { Hash a } =>
   let acc = mix64 values.length.to_u64
   for value in values:

@@ -1,4 +1,4 @@
-import {throws} from "node:assert/strict";
+import { deepEqual, throws } from "node:assert/strict";
 import {compileAndRun,equal} from "./compile_helpers.ts";
 const source = await Deno.readTextFile(new URL("./let_fallbacks.sq",import.meta.url));
 
@@ -29,4 +29,43 @@ for(const asynchronous of [false,true]) Deno.test(`diverging pattern fallback pr
           }
         }
       },{prelude:"none",asynchronous});
+});
+
+Deno.test("nested inlined Maybe returns preserve fused let-else slot across multiple return branches", async () => {
+  const nestedSource = `
+private func inner (x: F32): Maybe F32 =>
+  if x == 0.0:
+    return $Nothing
+  return $Some (x * 2.0 + 1.0)
+
+private func outer (flag: U32) -> (x: F32): Maybe F32 =>
+  if flag == 1:
+    return inner (x + 10.0)
+  return inner x
+
+io probe (mode: U32): #[F32] =>
+  let a = 0.0
+  let ok_a = 0.0
+  let $Some v1 = outer 1 3.0 else:
+    return #[99.0]
+  a := v1
+  ok_a := 1.0
+  let b = 0.0
+  let ok_b = 0.0
+  if mode == 0:
+    let $Some v2 = outer 0 4.0 else:
+      return #[a, ok_a, 0.0, 0.0]
+    b := v2
+    ok_b := 1.0
+  else:
+    let $Some v2 = outer 0 0.0 else:
+      return #[a, ok_a, -1.0, 0.0]
+    b := v2
+    ok_b := 1.0
+  return #[a, ok_a, b, ok_b]
+`;
+  await compileAndRun(nestedSource, (guest) => {
+    deepEqual(Array.from(guest.call("probe", 0) as Float32Array), [27, 1, 9, 1]);
+    deepEqual(Array.from(guest.call("probe", 1) as Float32Array), [27, 1, -1, 0]);
+  });
 });

@@ -78,7 +78,9 @@ private func format_checks (): Unit ! { test.Test } =>
   use test.eq_text "Nothing format" "$Nothing" (text.format nothing)
   use test.eq_text "nested Ok format" "$Ok $Some 7" (text.format ok)
   use test.eq_text "Err format" "$Err false" (text.format err)
-  use test.eq_text "Text uses array format" "[233, 128578]" (text.format "é🙂")
+  let sample_text: Text = "é🙂"
+  use test.eq_text "Text uses array format" "[233, 128578]" (text.format sample_text)
+  use test.eq_text "String uses quoted format" "\"é🙂\"" (text.format "é🙂")
   return ()
 
 io test_formats (): test.Report => test.run format_checks

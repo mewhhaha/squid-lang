@@ -413,14 +413,14 @@ export const DIAGNOSTIC_CATALOG: Record<string, DiagnosticExplanationEntry> = {
     summary:
       "The referenced value, function, or constructor does not exist in the current lexical or imported scope.",
     why:
-      "Most commonly caused by omitting `$` on a sum-type constructor (`Some 1` instead of `$Some 1`), using `None` instead of `$Nothing`, using `String` instead of `Text`, a typo in a local/global name, or forgetting an `import`.",
+      "Most commonly caused by omitting `$` on a sum-type constructor (`Some 1` instead of `$Some 1`), using `None` instead of `$Nothing`, using `str` instead of `String`/`Text`, a typo in a local/global name, or forgetting an `import`.",
     before: `type Opt is data = $Some U32 | $Nothing
 io main (): Opt => return Some 1`,
     after: `type Opt is data = $Some U32 | $Nothing
 io main (): Opt => return $Some 1`,
     checklist: [
       "Prefix every data constructor with `$` in expressions and patterns (`$Some x`, `$Nothing`, `$Vec2 { x: 1.0, y: 2.0 }`).",
-      "Use `Text` (prelude alias for `#[U32]` with `std/text`) instead of `String`/`str`, and capitalized scalar types (`U32`, `F32`, `Bool`, `Unit`).",
+      "Use `String` (UTF-8 opaque `#[U8]` with `std/string`) or `Text` (Unicode scalars `#[U32]` with `std/text`) instead of `str`, and capitalized scalar types (`U32`, `F32`, `Bool`, `Unit`).",
       "Check for typos against declared `func` / `const` / `let` names and verify required `import` statements.",
     ],
   },
@@ -598,11 +598,11 @@ io main (): Opt => return $Some 1`,
     summary:
       "A type expression failed well-formedness, arity, kind, occurs-check, rank, or concrete-representation checking.",
     why:
-      "Squid requires finite, well-kinded types with concrete representations for code emission. Common causes include writing `String` instead of `Text`, passing the wrong number of type arguments (e.g. `Maybe` without `U32`), cyclic type aliases, or letting a local type variable escape.",
-    before: `io main (s: String): U32 => return s.length`,
-    after: `io main (s: Text): U32 => return s.length`,
+      "Squid requires finite, well-kinded types with concrete representations for code emission. Common causes include writing `str` instead of `String`/`Text`, passing the wrong number of type arguments (e.g. `Maybe` without `U32`), cyclic type aliases, or letting a local type variable escape.",
+    before: `io main (s: str): U32 => return s.length`,
+    after: `io main (s: String): U32 => return s.length`,
     checklist: [
-      "Use `Text` (not `String`/`str`) for Unicode scalar strings, and `U32`/`F32`/`Bool`/`Unit`/`#[T]` for built-ins.",
+      "Use `String` (UTF-8) or `Text` (Unicode scalars) instead of `str`, and `U32`/`F32`/`Bool`/`Unit`/`#[T]` for built-ins.",
       "Supply the exact number of type arguments required by generic types (`Maybe U32`, `Result [U32, Text]`).",
       "Add concrete type annotations so every lowered value has a known representation, and avoid cyclic `type` aliases.",
     ],
@@ -1743,12 +1743,12 @@ function buildHeadlineAndFix(
           "Squid's prelude option constructors are `$Nothing` and `$Some x` (not `None`/`Some`).",
       };
     }
-    if (snippet === "String" || snippet === "str") {
+    if (snippet === "str") {
       return {
         headline: `Unknown value \`${snippet}\`.`,
-        primaryLabel: "use `Text` instead",
+        primaryLabel: "use `String` or `Text` instead",
         fix:
-          "Squid's Unicode scalar string type is `Text` (prelude alias for `#[U32]`) with `std/text` helpers.",
+          "Squid's UTF-8 string type is `String` (opaque `#[U8]` with `std/string`) and its Unicode scalar string type is `Text` (`#[U32]` with `std/text`).",
       };
     }
     if (
@@ -1780,12 +1780,12 @@ function buildHeadlineAndFix(
   if (
     canonical === "UNKNOWN_TYPE" || canonical === "UNSUPPORTED_TYPE"
   ) {
-    if (snippet === "String" || snippet === "str") {
+    if (snippet === "str") {
       return {
         headline: `Unknown or unsupported type \`${snippet}\`.`,
-        primaryLabel: "use `Text` instead",
+        primaryLabel: "use `String` or `Text` instead",
         fix:
-          "Squid's Unicode scalar string type is `Text` (prelude alias for `#[U32]`) with `std/text` helpers.",
+          "Squid's UTF-8 string type is `String` (opaque `#[U8]` with `std/string`) and its Unicode scalar string type is `Text` (`#[U32]` with `std/text`).",
       };
     }
     if (

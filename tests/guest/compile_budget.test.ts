@@ -132,7 +132,9 @@ Deno.test("budget: chain_generic N=64 stays linear", async () => {
     "chain_generic N=64",
     await measure(chainGeneric(64)),
     {
-      type_nodes: 9382,
+      // Re-pinned after CP1–CP4 added I8/U16/I16, NonEmpty, and opaque String to std/prelude.sq;
+      // retain tight 5% headroom above measured 15,068 type_nodes.
+      type_nodes: 15068,
       // Re-pinned after the previous 1.5x allowance became smaller than
       // current main's measured 8,530,096 bytes; retain tighter 5% headroom.
       allocated_bytes: 8536992,

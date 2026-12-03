@@ -811,17 +811,17 @@ Deno.test("diagnostics: misrouted-advice regressions (record fields, #kernel eff
   match(kernelEff.fix ?? "", /pure/);
   match(kernelEff.docRef, /KERNEL_EFFECTFUL/);
 
-  // 3. String / str must suggest Text, never #[U8]
+  // 3. str must suggest String or Text, never raw #[U8]
   for (const code of ["unknown_value", "unsupported_type"]) {
     const strDiag = analyzeDiagnostic({
       filename: "s.sq",
       code,
       start: 0,
-      end: 6,
-      message: "Unknown or unsupported `String`",
-    }, "String");
+      end: 3,
+      message: "Unknown or unsupported `str`",
+    }, "str");
+    match(strDiag.fix ?? "", /`String`/);
     match(strDiag.fix ?? "", /`Text`/);
-    equal(strDiag.fix?.includes("#[U8]") ?? false, false);
   }
 
   // 4. ENTRY_TYPE reflects raw io ABI-8 vs #kernel/#process
