@@ -84,6 +84,57 @@ bytes** of static data. The previous SIMD exact-path probe still saved about
 CPU cost, a save of that size accounts for about **0.2%** of request CPU.
 The maintained trie stays in place. [Timings, path witnesses, and generators](transition-row-results.json)
 
+### Header writes and request buffer reuse
+
+A Hyper encoder prototype reserved space once for each ordinary
+lowercase header line. In two seven-round placements, Squid's mixed
+p99 rose **12.1–20.0%** and CPU per request rose **1.7–4.8%**.
+The scorer used the original Go driver. Both the encoder and its
+unchanged control had filesystem miss caching disabled. The comparison
+helper strips the environment variable unless the caller passes its
+`immutable_misses` option. This also applies to the archived path
+normalization comparison above. The later trials enabled the option
+and verified it in the server process.
+
+The receive-buffer prototype used the existing spare capacity for
+the first read of a request header when at least half the usual read
+size remained. Partial headers reserve space the usual way. The
+allocation trace found **zero allocations of 4 KiB or more per warmed
+request** with either build. Total allocation calls were about **2.00**
+per request on the small plan and **3.47–3.48** on the mixed plan.
+Changing when Hyper reserves space left these counts essentially
+unchanged.
+
+With the miss cache enabled, each placement ran seven more rounds
+on all three original plans. These ranges show the median of paired
+changes from each prototype's unchanged Squid control.
+
+| Workload | Header writer CPU | Header writer p99 | Receive buffer CPU | Receive buffer p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −1.3% to +0.5% | −22.2% to −1.6% | −1.3% to −0.8% | −23.3% to −15.4% |
+| Small, 32 clients | −0.8% to +1.1% | −12.0% to −9.8% | +0.4% to +4.2% | −4.3% to +16.2% |
+| Mixed, 32 clients | −1.0% to +3.1% | −3.7% to +18.4% | −1.4% to −0.2% | +0.7% to +0.9% |
+
+Both host changes remain experimental. The earlier SIMD catalog
+prototype on the original profiled host used **0.2–2.5% more mixed
+CPU** than matched Rust and had **5.1–12.1% higher mixed p99**.
+It used **22.9–23.0% less mixed CPU** than cached SWS. Its mixed p99
+ranged from **10.1% lower to 2.2% higher** than cached SWS and from
+**8.0% lower to 2.9% higher** than cached Ferron.
+
+Both prototypes passed five additional wire checks covering a split
+11.5 KiB header, three pipelined responses, and HTTP/1.0 connection
+close. All **33,264,000** timed responses passed status and length
+checks. [Paired samples, allocation counts, and wire witnesses](response-io-results.json)
+
+A serialized response template would require changes across the
+application and protocol writer to preserve range and conditional
+handling, middleware, and connection framing. The previous receive
+traces point to a larger share of the tail after delivery. Moving
+the original driver to a second host would let the transport study
+measure physical-network delivery with separate client and server
+schedulers.
+
 ### TCP framing and the closed-loop client scheduler
 
 The original mixed workload used the unchanged Go load binary and
