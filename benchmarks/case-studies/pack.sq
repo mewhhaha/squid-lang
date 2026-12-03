@@ -174,7 +174,11 @@ io delta_tree (input: #[U8]): #[U8] =>
 io delta_plan (input: #[U8]): #[U64] =>
   let base_len = word input 0
   let instructions = read_delta input 4 input.length base_len
-  let spans: #[U64] = @storage.with_capacity 16
+  // Every range consumes at least one command byte and writes at least one byte.
+  let command_bytes = instructions.end - instructions.start
+  let bounded = if instructions.size < command_bytes then instructions.size else command_bytes
+  let reserve = if bounded > 4096 then 4096 else bounded
+  let spans: #[U64] = @storage.with_capacity (if reserve < 16 then 16 else reserve)
   let at = instructions.start
   let written: U32 = 0
   for ever:

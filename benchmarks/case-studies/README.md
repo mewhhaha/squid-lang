@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Matched Rust still leads Squid on pack CPU time. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#fixed-width-copies-when-the-slices-have-room)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Squid uses **1.4–1.8% more pack CPU** than the strongest matched Rust control. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#reserving-the-delta-plan-before-appending)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -2312,6 +2312,45 @@ general lowering could put eligible staged arrays in static data while
 preserving their build dependencies and materializing owned results
 when they escape. The whole-pack timings quantify the benefit available
 from this table. [Staging reproducer and Wasm evidence](pack-static-mask-results.json)
+
+### Reserving the delta plan before appending
+
+The decoder now reserves room for the smaller of the remaining command
+bytes and the decoded output bytes, clamped to 16–4,096 ranges. Each
+successful append consumes at least one command byte and accounts for
+at least one output byte. The decoder falls back to materializing the
+delta beyond 4,096 ranges. This bound removes capacity growth from the
+append loop. In the isolated replay, all **5,628** plans matched the
+independent decoder and plan CPU fell **3.2–8.0%** across both cores
+and packs. Reserves derived from a fraction of the command bytes
+still grew and gave mixed timings.
+[Squid decoder](pack.sq) · [Plan replays and growth model](pack-plan-reserve-results.json)
+
+In the 37-round paired confirmation on each core, the larger pack used
+**2.5–2.7% less peak RSS** and **0.12–0.16% less CPU**. The smaller
+pack's CPU and peak RSS changed by less than **0.3%**. The first
+29-round comparison also measured lower peak RSS on the larger pack
+by **2.7–3.2%**. In the 37-round confirmation, Squid used **1.4–1.8%
+more CPU** and **0.3–1.2% more peak RSS** than the strongest matched
+Rust control across both packs and cores. In a separate 13-round
+comparison per core and pack, Squid used **28–32% less CPU** than
+Gitoxide and **58–65% less** than Git. All **1,264** timed indexes,
+35 plan boundary cases, 18 delta pack fixtures, 20 suite boundary
+cases, and six suite output witnesses matched.
+[Paired samples, witnesses, and artifact identities](pack-plan-reserve-results.json)
+
+Pairing two fixed-width copies qualified about half the range pairs at
+64 bytes. The paired copy loop gave mixed results in the isolated
+replay. Adjacent ranges with continuous offsets in the same source
+accounted for fewer than **0.1%** of transitions on each pack, leaving
+little room to coalesce copies. Reserving capacity is a local change.
+Eliminating the plan and the second range walk would need a native
+result span with invocation-scoped ownership, checked bounds, and
+cleanup on both success and trap. The earlier phase timings put those
+two steps at **1.1–1.4 ms** of extra CPU on the larger pack, about half
+the current CPU gap. [Range replays](pack-plan-reserve-results.json) ·
+[Phase profile](pack-operand-packet-results.json) ·
+[Result-span prototype](pack-checked-destination-results.json)
 
 ## Reproduce
 
