@@ -2206,6 +2206,50 @@ growth cases. The candidate built all 326 Gdev modules and its inspected
 640×480 frame matched the NVIDIA reference.
 [Paired samples, resident pages, source patches, and witnesses](pack-transport-residency-results.json)
 
+### Profile-guided C and typed packet calls
+
+Clang profiled the generated C guest on two packs built from Squid's
+compiler and standard library history. One took the forward scan and the
+other took the full-catalog fallback. The Pen packs were reserved for timing.
+On the original Pen packs, ThinLTO with profile guidance reduced guest
+cycle samples by **17–19%**. The guest accounted for **2.2–3.0%** of
+process samples in the unprofiled shared build. The profiled build's
+paired end-to-end CPU change ranged from **−0.39% to +0.30%**
+against that build.
+
+The C backend's typed allocation, reset, and finish hooks avoid looking
+up their export names. A second prototype combined reset and allocation
+under one native entry guard. It runs allocation only after a successful
+reset and restores the host state on either trap. In an isolated header
+transaction, typed calls saved **3.7 ns**, and adding the combined entry
+saved **8.4 ns** more. The transaction checked the header reply before
+finishing the invocation.
+
+| Candidate | Control | Paired whole-pack CPU change |
+| --- | --- | ---: |
+| Typed shared hooks | Named hooks in the same module | −0.70% to −0.35% |
+| Combined reset and allocation | Separate typed hooks in the same module | −0.50% to +0.26% |
+| Typed linked runner | Maintained linked runner | −0.28% to +1.56% |
+
+The hooked builds used 29 paired rounds per pack on each of two physical
+cores. The linked candidate used **2.0–3.0% more CPU** than matched Rust
+and **0.4–0.5% more peak RSS** than the maintained linked runner. The
+candidates remain experimental. All **2,384** timed indexes matched
+Git byte for byte. Seven build and interface combinations also passed
+18 delta fixtures each. The linked prototype passed all 20 suite boundary
+witnesses. The combined entry matched separate calls when either hook
+trapped, then successfully reused the same guest.
+
+Typed hooks can trim call overhead inside the existing ABI. The measured
+transaction savings are small relative to whole-pack time. A portable
+single-pass decoder would remove the copy-plan response and the host
+range walk. The earlier phase profile estimates **1.1–1.4 ms** of
+extra CPU in those phases on the larger pack. The exclusive output
+range needs an ABI lifetime, bounds checks, and trap cleanup before the
+host can publish it.
+[Paired samples, profiles, and reproducers](pack-pgo-transport-results.json) ·
+[Phase profile](pack-operand-packet-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
