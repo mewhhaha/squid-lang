@@ -18,6 +18,54 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### TCP framing and the closed-loop client scheduler
+
+The original mixed workload used the unchanged Go load binary and
+60,000 requests per trial. Two rotating comparisons paired the
+profiled file-region server with the Rust trie on the same host and
+four stock server configurations. The table shows median paired
+changes for the transport prototypes across the two placements.
+
+| Transport prototype | Comparison control | Paired p99 change | Paired server CPU change | Paired peak RSS change |
+| --- | --- | ---: | ---: | ---: |
+| Send headers without `MSG_MORE` | Same socket shim with default flags | −3.8% to +14.5% | −0.3% to +6.1% | −2.7% to +0.6% |
+| Set `TCP_QUICKACK` at accept | Same socket shim with default flags | −7.6% to +6.7% | +0.2% to +1.8% | −0.5% to +0.7% |
+| Cache file bodies in memory and use the ordinary writer | Default file-region host | −8.0% to +8.8% | +7.3% to +7.8% | +18.2% to +21.3% |
+
+Across seven and nine rounds, the file-region Squid control used
+**19.9–20.4% less CPU** per request than cached SWS. Its p99 ranged from
+**0.6% lower to 7.6% higher** than cached SWS and **6.5% lower to 0.4%
+higher** than matched Rust. Every scored trial checked each response
+status and body length, and matched the total body byte count.
+Preflight checks compared the 283 original
+responses, 54 conditional responses for SWS-derived servers, and the
+common response bodies for Ferron. The no-op shim itself shifted paired
+p99 by several percent. Background CPU contention also differed by
+placement. The case study keeps its current transport.
+[Original-driver samples, pressure readings, and socket witnesses](client-scheduler-results.json)
+
+A separate Go runtime trace recorded the request-writing goroutine,
+the socket-reading goroutine that handled the first response byte,
+and garbage collection. It sampled every seventh request over the same
+plan. With the normal TCP reads, the reader was runnable for at least
+half the time from request write to the first-byte callback in
+**73–79%** of Squid's slowest sampled 1%. A second trace joined Linux
+receive timestamps to the same runtime events. In **73–76%** of
+Squid's slowest samples, the reader spent at least half the interval
+from kernel arrival to the callback ready to run. The median for
+that runnable delay was **1.87–2.03 ms**, with **1.76–1.86 ms** remaining
+after a conservative subtraction of all stop-the-world time that
+overlapped the request. The arrival timestamp can describe a later
+segment in the same receive. Traced timings are diagnostic.
+[Joined tail samples and trace sources](client-scheduler-results.json)
+
+The socket flag change is small and gave mixed results. The measured
+runnable delay locates a larger part of the tail after delivery. A
+transport or client scheduling study on separate machines could
+measure how much of that delay transfers to a physical network.
+It would require a second host and the same response and scheduling
+witnesses. The loopback p99 remains part of the original score.
+
 ### A bounded route cache and a fixed request rate
 
 A per-worker map reused file IDs for paths resolved by the immutable
