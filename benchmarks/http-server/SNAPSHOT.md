@@ -18,6 +18,54 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Combining borrowed request paths with cached response headers
+
+The current compiler can accept the request path as an invocation-local
+`&[U8]` backed by the host HTTP parser. The SWS adapter binds the path,
+calls the existing Squid trie, finishes the invocation, and unbinds the
+bytes. The same host and header writer serve the copied-packet control and
+the matched native Rust trie. Both Squid variants compile the same
+153-file catalog and preserve the same normalization rules.
+
+On the isolated mixed request plan, the C backend reduced lookup CPU
+from **87.7–89.3 ns to 59.5–63.1 ns** per path. That saves about 0.4% of
+the full request CPU budget. In seven rotating rounds per placement, the
+borrowed path used **2.2–2.4% less server CPU** than the copied C path on
+the original mixed plan. It used **0.1–1.1% less CPU** than the matched
+Rust trie in that series. The lead changed sign by placement in the
+five-round repeat, and Rust used less CPU on both small-file plans.
+
+The repeat served the same 404 body from both stock Ferron configurations
+and ran every arm with the original 32-client mixed plan. The table shows
+the median paired change at the two placements.
+
+| Reference | Server CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Matched native Rust | −3.2% to +2.0% | −4.5% to +13.4% | −5.3% to +2.1% | −0.1% to +0.9% |
+| Cached SWS | −18.7% to −14.5% | −4.1% to −0.6% | −2.0% to +5.7% | −2.5% to −2.4% |
+| Uncached SWS | −60.7% to −60.4% | −11.7% to −11.0% | +44.2% to +55.0% | +17.1% to +21.7% |
+| Cached Ferron | −56.0% to −55.8% | −17.1% to −14.2% | +37.3% to +42.5% | −66.9% to −66.3% |
+| Uncached Ferron | −68.0% to −65.2% | −33.3% to −6.3% | +61.6% to +106.3% | −62.4% to −62.3% |
+
+The original driver verified **18,288,000** timed statuses and body
+lengths. The four native builds matched **23,580** independent catalog
+lookups per build and the **283** full, **54**
+conditional, and **six** wire responses per build. Both borrowed builds
+trapped on unbound or undersized views and recovered for the next
+request. Ferron with and without caching matched all **280** status and
+body witnesses in the equal-body preflight. The largest pauses coincided
+with elevated CPU pressure, and mixed p99 against Rust changed sign
+between placements.
+
+The borrowed adapter remains a prototype. Its predictable improvement
+is the roughly 27 ns measured at the guest boundary. The combined
+header and file-region writer has more room to reduce mixed-request CPU
+and RSS by reusing the complete response headers and letting the kernel
+send large bodies. Integrating those paths requires preserving range,
+conditional, pipelining, and backpressure behavior. The CPU and latency
+effects of that combination still need an end-to-end measurement.
+[Paired timings, artifact hashes, and the prototype](inline-borrow-results.json)
+
 ### Reusing encoded static response headers
 
 A Hyper and SWS prototype cached the final header block for an immutable
