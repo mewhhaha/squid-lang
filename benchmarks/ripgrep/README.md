@@ -4,6 +4,37 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Keeping lookahead inside mapped windows
+
+The mapped reader now lets the next scan handle candidate starts that
+need bytes past a page-aligned boundary. The reader keeps the page
+containing those starts and retires the preceding pages. The next view
+starts there and carries the pending line state. Linux can map nearby
+pages as part of a page fault. With the earlier reader, reading a few
+lookahead bytes made another 64 KiB resident per worker at the first
+retirement. Ending the view at the boundary saved **256 KiB** across
+four workers at each tested width on Btrfs and tmpfs.
+[Linux fault-around implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/cdd1fa91a6b8c7cd93b3abf9f3ef05b8ce741b61/mm/memory.c#4982)
+
+In the 23-round confirmation on both placements, the 256 KiB windows
+used **11.5–22.1% less peak RSS** than the previous reader at the same
+width. CPU varied from **1.9% lower to 0.8% higher**. This width used
+**3.3–4.1% less sparse-log CPU** and **19.0–20.4% less dense-log CPU**
+than prefaulted Rust. Its peak RSS was **3.5–8.9% higher** than buffered
+Rust. The 512 KiB windows used **6.4–15.9% less peak RSS** than before.
+The tmpfs repeat used **3.5–5.8% less peak RSS** than buffered Rust at
+256 KiB. Sparse CPU against prefaulted Rust varied by placement there.
+The six original workload witnesses and **666** generated file checks
+cover the updated reader, including literals split at mapped boundaries.
+
+Four workers with 256 KiB windows can expose about 1 MiB of file data
+at once. A scheduler that gives them pieces of one 512 KiB range could
+roughly halve that input footprint and release the entire range in one
+call. It would need to account for lines crossing partition boundaries
+and keep all workers busy during retirement. That estimate covers mapped
+input only, and the synchronization cost still needs measuring.
+[Timing samples, snapshots and seam checks](mapped-lookahead-results.json)
+
 ### Native x64 object output
 
 The harness can now link Wtime's x64 output into a fully static runner

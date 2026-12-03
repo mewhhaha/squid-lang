@@ -30,6 +30,16 @@ const FIRST_READ_LIMIT: usize = 32 * 1024;
 type Handle = *mut c_void;
 type HostCallback = unsafe extern "C" fn(Handle, Handle, u32, u64, u64, *mut u64) -> i32;
 
+#[cfg(target_os = "linux")]
+fn host_page_size() -> Option<usize> {
+    static PAGE_SIZE: OnceLock<Option<usize>> = OnceLock::new();
+    *PAGE_SIZE.get_or_init(|| {
+        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+            .ok()
+            .filter(|&size| size != 0)
+    })
+}
+
 fn count_mapped(
     file: &File,
     length: usize,
@@ -39,20 +49,42 @@ fn count_mapped(
 ) -> io::Result<u64> {
     // The benchmark inputs are immutable for the duration of a search.
     let bytes = unsafe { MmapOptions::new().len(length).map(file)? };
+    let lookahead = needle_len - 1;
+    #[cfg(target_os = "linux")]
+    let page_size = host_page_size();
+    #[cfg(not(target_os = "linux"))]
+    let page_size: Option<usize> = None;
+    let retained = page_size
+        .filter(|&size| lookahead != 0 && lookahead < size && block.is_multiple_of(size))
+        .unwrap_or(0);
+    // At a page-aligned boundary, postpone the starts that still need
+    // lookahead. Reading into the next page could fault in its neighbors.
+    let lag = if retained == 0 { 0 } else { lookahead };
+    let forward = lookahead - lag;
     let mut count = 0;
     let mut line_hit = false;
+    let mut retired = 0;
     for offset in (0..length).step_by(block) {
-        let starts = (length - offset).min(block);
-        let end = offset + starts;
-        let overlap = (length - end).min(needle_len - 1);
-        let (matches, pending) = scan(&bytes[offset..end + overlap], starts, line_hit)?;
+        let start = offset.saturating_sub(lag);
+        let end = offset + (length - offset).min(block);
+        let last = end == length;
+        let limit = if last { end } else { end - lag };
+        let visible_end = end + forward.min(length - end);
+        let (matches, pending) = scan(&bytes[start..visible_end], limit - start, line_hit)?;
         count += matches;
         line_hit = pending;
-        if end < length {
-            // The scan's view has ended. The next window begins after these pages.
+        if !last && end - retained > retired {
+            // The scan's view has ended. Keep the final page if it contains
+            // starts that will be scanned on the next iteration.
+            let next_retired = end - retained;
             unsafe {
-                bytes.unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, offset, starts)?;
+                bytes.unchecked_advise_range(
+                    memmap2::UncheckedAdvice::DontNeed,
+                    retired,
+                    next_retired - retired,
+                )?;
             }
+            retired = next_retired;
         }
     }
     Ok(count + u64::from(line_hit))
@@ -1065,11 +1097,8 @@ fn run() -> io::Result<bool> {
     }
     #[cfg(target_os = "linux")]
     let mapped_block = if let Some(window) = std::env::var_os("SQUID_MAPPED_WINDOW_KIB") {
-        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        let page_size = usize::try_from(page_size)
-            .ok()
-            .filter(|&value| value != 0)
-            .ok_or_else(io::Error::last_os_error)?;
+        let page_size = host_page_size()
+            .ok_or_else(|| io::Error::other("cannot determine native page size"))?;
         window
             .to_str()
             .and_then(|value| value.parse::<usize>().ok())
