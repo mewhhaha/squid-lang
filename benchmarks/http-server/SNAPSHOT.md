@@ -18,6 +18,51 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Compiling path normalization into the catalog
+
+An experimental catalog generator folds repeated slashes and dot segments
+into the transition table. Exact paths first probe a collision-free table
+built for the catalog. Two SIMD byte comparisons confirm the full key, and
+the trie handles aliases and misses. Percent decoding happens in the trie.
+Across two CPU placements, isolated lookup took **16–19% less time** on
+the small request plan and **24–26% less** on the mixed plan. It stayed
+within **0.6%** of the original on an alias-heavy corpus. The mixed plan
+saved about 15 ns per lookup, or roughly **0.3%** of measured server CPU
+per request. The independent path oracle covered 23,580 paths with both
+copied packets and invocation-local borrows. A generated catalog with
+percent escapes and non-UTF-8 path bytes added 7,345 cases.
+[Raw lookup samples, generators, and path witnesses](path-automaton-results.json)
+
+The original Go driver checked **30,888,000 timed responses** in 702
+trials. In the nine-round confirmation at each placement, the mixed
+workload had **0.3–1.6% higher paired CPU time** than the original trie
+built with the same compiler, while p99 ranged from **0.6% lower to
+2.7% higher**. Against matched Rust, mixed p99 was **2.6–25.6% lower** and
+CPU time was **0.6–0.9% higher**. Against cached SWS, mixed CPU time was
+**17.3–21.1% lower** and p99 ranged from **8.8% lower to 6.6% higher**.
+On the 32-client small workload, cached SWS had lower p99 at both
+placements. The earlier comparison also measured Ferron. The results
+keep the catalog change experimental. [HTTP samples and response witnesses](path-automaton-results.json)
+
+The prototype exposed redundant code generation when `simd.load_u8x16`
+read an immutable byte table. Direct SIMD loads from static data removed
+the array construction and preserved the full-width bounds check. The
+same Squid source went from **98,057 to 26,177 Wasm bytes** and from
+**300,392 to 41,520 bytes** as a C-backend shared library. The original
+trie produced byte-identical Wasm. This lowering also applies to the
+other SIMD load operations and to exact two-argument forwarding functions.
+[Compiler diff and artifact hashes](path-automaton-results.json)
+
+Larger catalogs hit a separate compiler limit. A standalone `#[U16]`
+constant with **65,536** elements used 12 locals in its largest function.
+At **131,072** elements the compiler emitted **131,083** locals and
+WABT rejected the module. Extending static-data lowering to large literals
+could remove that failure and enable denser catalog layouts. It would also
+require accounting for their bytes across module memory layouts. The
+packed prototype already fits the current limits, so the dense layout
+would need an end-to-end win to justify the extra resident data.
+[Literal-size reproducer and validation results](path-automaton-results.json)
+
 ### TCP framing and the closed-loop client scheduler
 
 The original mixed workload used the unchanged Go load binary and
