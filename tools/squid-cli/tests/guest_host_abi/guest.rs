@@ -235,6 +235,9 @@ fn abi_decoder_validates_version_shape_tags_and_utf8() {
         vec![9, 0, 0],
         vec![8, 0],
         vec![8, 0, 0, 0],
+        vec![0x88, 0, 0, 0],
+        vec![8, 0x80, 0, 0],
+        vec![8, 1, 0x81, 0, b'f', 0, 0, 0],
         vec![255, 255, 255, 255, 16],
         vec![8, 1, 255, 255, 255, 255, 15],
         vec![8, 1, 1, 255, 0, 0, 0],
@@ -242,11 +245,45 @@ fn abi_decoder_validates_version_shape_tags_and_utf8() {
         vec![8, 1, 1, b'f', 4, 4, 0, 0, 0],
         vec![8, 1, 1, b'f', 7, 1, 0, 1, 0],
         vec![8, 0, 1, 1, b'c', 255],
+        vec![8, 2, 1, b'f', 0, 0, 1, b'f', 0, 0, 0],
+        vec![8, 1, 1, b'f', 0, 0, 1, 1, b'f', 0],
+        vec![8, 0, 2, 1, b'c', 0, 1, b'c', 0],
+        vec![8, 1, 1, b'f', 0, 0, 0],
     ] {
         let bytes = with_custom("squid:abi", &[&payload]);
         assert!(parse_abi_manifest(&bytes).is_err(), "{payload:?}");
         assert!(GuestInstance::new(&bytes).is_err(), "{payload:?}");
     }
+}
+
+#[test]
+fn abi_rejects_undeclared_exports_wrong_kinds_and_mismatched_signatures() {
+    let sections = [
+        section(1, &[1, 0x60, 1, 0x7f, 1, 0x7f]),
+        section(3, &[1, 0]),
+        section(7, &[1, 1, b'f', 0, 0]),
+        section(10, &[1, 4, 0, 0x20, 0, 0x0b]),
+    ];
+    let module = |payload| {
+        let mut bytes = wasm(&sections);
+        bytes.extend(custom("squid:abi", payload));
+        bytes
+    };
+    assert!(
+        parse_abi_manifest(&module(&[8, 0, 0]))
+            .unwrap_err()
+            .contains("undeclared")
+    );
+    assert!(
+        parse_abi_manifest(&module(&[8, 0, 1, 1, b'f', 1]))
+            .unwrap_err()
+            .contains("mismatched")
+    );
+    let bad_type = module(&[8, 1, 1, b'f', 3, 1, 0]);
+    let error = GuestInstance::new(&bad_type).err().unwrap().to_string();
+    assert!(error.contains("mismatched Wasm signature"), "{error}");
+    let mut guest = GuestInstance::new(&module(&[8, 1, 1, b'f', 1, 1, 0])).unwrap();
+    assert_eq!(guest.call("f", U32(6)).unwrap(), U32(6));
 }
 
 #[test]
@@ -345,7 +382,7 @@ fn array_abi_rejects_out_of_memory_pointers_and_impossible_length_headers() {
         ),
     ]);
     let mut guest = GuestInstance::new(&bytes).unwrap();
-    for pointer in [1, 4, 65_536, u32::MAX] {
+    for pointer in [0, 1, 4, 65_536, u32::MAX] {
         assert!(guest.call("array", U32(pointer)).is_err(), "{pointer}");
     }
     assert_eq!(guest.call("array", U32(8)).unwrap(), u32s([]));

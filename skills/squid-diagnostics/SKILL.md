@@ -20,7 +20,7 @@ fix: <minimal concrete fix>
 doc: squid explain <CODE> (skills/squid-diagnostics/SKILL.md#<CODE>)
 ```
 
-Run `squid explain <CODE>` for the built-in CLI lookup or jump straight to the matching `#CODE` section below. Every `## <CODE>` heading in this handbook matches `DIAGNOSTIC_CATALOG` in `host/diagnostics.ts` 1-to-1.
+Run `squid explain <CODE>` for the built-in CLI lookup or jump straight to the matching `#CODE` section below. Every `## <CODE>` heading in this handbook matches `DIAGNOSTIC_CATALOG` in `tools/squid-cli/src/diag.rs` 1-to-1.
 
 ---
 

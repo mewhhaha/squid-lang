@@ -547,3 +547,23 @@ io const next = func (delta: U32) => return @u32.add state[0] delta
     assert_eq!(guest.call("next", U32(1)).unwrap(), U32(42));
     assert_eq!(guest.call("next", U32(2)).unwrap(), U32(43));
 }
+
+#[test]
+fn abi_8_rejects_forged_ownership_and_tasks_sections() {
+    use crate::helpers::custom;
+    use squid_cli::wasm_abi::{WtimeGuest, parse_abi_manifest};
+
+    let built = compile("io next (delta: U32): U32 => return delta + 41");
+    for (name, payload) in [
+        ("squid:ownership", &[1, 0, 1][..]),
+        ("squid:tasks", &[2, 0]),
+    ] {
+        let mut bytes = built.wasm().to_vec();
+        bytes.extend(custom(name, payload));
+        assert!(parse_abi_manifest(&bytes).unwrap_err().contains(name));
+        let error = WtimeGuest::compile(&bytes, Config::default())
+            .err()
+            .unwrap();
+        assert!(error.contains(name), "{error}");
+    }
+}

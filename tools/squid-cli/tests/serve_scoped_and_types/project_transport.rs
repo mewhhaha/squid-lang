@@ -48,6 +48,7 @@ fn fragmented_and_coalesced_replies_preserve_ownership_and_revisions() {
         client.dispose().unwrap();
         client.dispose().unwrap();
         assert_eq!(peer.rows()[0].string("command"), "serve-project");
+        assert_eq!(peer.rows()[0].field("ambient"), &JsonValue::Null);
         assert_eq!(peer.requests("open")[0].number("version"), 1);
         assert_eq!(
             ids_and_revisions(&peer, "build"),
@@ -132,6 +133,8 @@ fn malformed_completion_envelopes_reap_the_peer() {
         "completion-revision",
         "completion-snapshot",
         "completion-payload",
+        "completion-kind",
+        "completion-span",
     ] {
         let peer = FakePeer::new(mode);
         let mut client = peer.open();
@@ -220,12 +223,31 @@ fn malformed_build_envelopes_frames_or_json_reap_the_peer() {
         "failed-revision",
         "invalid-wasm",
         "reject-payload",
+        "missing-offset",
+        "invalid-hole",
+        "related-inverted",
+        "related-negative",
+        "related-fractional",
+        "related-encoding",
+        "related-filename",
+        "related-nul",
+        "related-surrogate",
+        "related-array",
+        "source-fuel",
+        "missing-functions",
+        "fractional-functions",
+        "invalid-stats-object",
+        "invalid-source-load",
+        "invalid-origins",
+        "invalid-utf16-range",
+        "missing-diagnostics",
         "truncated-header",
         "truncated-metadata",
         "truncated-payload",
         "oversized",
         "oversized-metadata",
         "invalid-json",
+        "invalid-json-number",
         "invalid-utf8",
         "stderr",
     ] {
@@ -233,6 +255,7 @@ fn malformed_build_envelopes_frames_or_json_reap_the_peer() {
         let mut client = peer.open();
         let error = client.build().unwrap_err();
         assert!(error.contains("serve-project"), "{mode}: {error}");
+        assert_eq!(client.revision(), 0, "{mode}");
         if mode == "stderr" {
             assert!(error.contains("STDERR-TAIL"));
             assert!(error.len() < 66_000);
@@ -350,6 +373,7 @@ fn rejected_build_preserves_related_source_coordinates() {
     assert_eq!(related.number("start"), 3);
     assert_eq!(related.number("end"), 7);
     assert_eq!(related.string("offset_encoding"), "utf8_bytes");
+    assert_eq!(related.as_object().unwrap().len(), 4);
     assert_eq!(client.revision(), 0);
     client.close().unwrap();
     peer.assert_reaped();

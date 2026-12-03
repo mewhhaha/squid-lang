@@ -17,14 +17,14 @@ serialization, [bigint.sq](bigint.sq) for arbitrary-precision `BigUint` /
 unsigned comparisons, `I16x8`),
 [equality.sq](equality.sq) for structural equality contracts, and
 [codec.sq](codec.sq) for explicit numeric-lane codecs; the
-[derivation guide](../docs/host/derive.md) shows opt-in equality, debug and
-codec generation from checked data declarations. Only the root module's
+[derivation guide](../docs/host/derive.md) shows compiler-generated structural
+traits for data declarations. Only the root module's
 `io`, `io const` and `io let` declarations become Wasm exports; they must fit
 the guest ABI, and Wasm emission keeps the declarations they reach. Unused
-source declarations are still checked. Use `{ prelude: null }` with
-`createCompiler` for a freestanding module, or `--prelude none` with the CLI.
+source declarations are still checked. Use `squid build --prelude none` for a
+freestanding module.
 The project API and CLI resolve relative file imports and map `std/` to this
-directory. Configure additional directory aliases through `imports` or
+directory. Configure additional directory aliases through `BuildOptions::aliases` or
 `--alias`. General module re-exports are not implemented yet.
 
 All examples below use the default prelude. Values/functions use `snake_case`;
@@ -348,12 +348,11 @@ not host calls. `sin`/`cos` support `|radians| <= 8192`; nonfinite/out-of-domain
 arguments produce NaN. `tan` divides those approximations and is ill-conditioned
 near its poles. Keep accumulated game angles wrapped. The compiled numeric
 regressions in
-[native prelude execution tests](../tests/guest/prelude_execution.test.ts) check
-native/JS parity and error over the supported domain.
+[native stdlib execution tests](../tools/squid-cli/tests/guest_types_lowering/stdlib.rs)
+check approximation error over the supported domain and NaN outside it.
 
-Host scalar exports use actual Wasm `f32` parameters/results and return normal
-JavaScript numbers. There is no compiler-specific ECS storage ABI. See
-[the ABI and lifetime boundary](../host/README.md#evaluation-and-wasm-representation).
+Host scalar exports use Wasm `f32` parameters and results. See
+[the guest ABI](../docs/host/guest-abi.md#values-and-wasm-signatures).
 
 ## Arrays
 

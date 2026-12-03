@@ -1,5 +1,5 @@
 name: Compiler
-on:
+"on":
   push:
   pull_request:
   workflow_dispatch:
@@ -12,7 +12,7 @@ concurrency:
   group: compiler-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  test:
+  compiler:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -31,36 +31,6 @@ jobs:
           }
           fetch_sources pen b301f55cc94620a409444ffd001b490844c7886e
           fetch_sources ink 46287c5fb4e7d7b1ae740c9443088afff5f1cb64
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-      - name: Install compiler build and test tools
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes clang wabt
-      - name: Cache Deno
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/deno
-          key: deno-${{ runner.os }}-${{ hashFiles('squid-lang/deno.lock') }}
-          restore-keys: deno-${{ runner.os }}-
-      # The compiler is written in Goose and compiled with goosew (mewhhaha/goose-to-wasm).
-      - name: Cache goosew toolchain
-        uses: actions/cache@v4
-        with:
-          path: squid-lang/compiler-goose/build/goosew
-          key: goosew-${{ runner.os }}-${{ runner.arch }}-v2026.4-8
-      - run: deno task check
-      - run: deno publish --dry-run --allow-dirty
-
-  native-cli:
-    name: Native CLI (zero-Deno)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: squid-lang
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.0
@@ -68,7 +38,23 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang
+          sudo apt-get install -y --no-install-recommends clang wabt
+      - name: Install pinned wtime AOT runner
+        shell: bash
+        env:
+          WTIME_VERSION: v0.1.17
+          WTIME_AOT_SHA: ad5d8cb3841ca4bf35073316e972f06112a17760ecefa355418ea616ab7d1fd6
+        run: |
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          tool_dir="../wtime/tools/wtime-aot/target/release"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/mewhhaha/wtime/releases/download/${WTIME_VERSION}/wtime-aot-x86_64-unknown-linux-gnu.tar.gz" \
+            -o "$archive"
+          printf '%s  %s\n' "$WTIME_AOT_SHA" "$archive" | sha256sum -c -
+          mkdir -p "$tool_dir"
+          tar -xzf "$archive" -C "$tool_dir" wtime-aot
+          printf 'WTIME_AOT_BIN=%s/wtime-aot\n' "$(realpath "$tool_dir")" >> "$GITHUB_ENV"
       - name: Cache goosew toolchain
         uses: actions/cache@v4
         with:
@@ -88,15 +74,20 @@ jobs:
         shell: bash
         run: |
           sh compiler-goose/build.sh --release
+          python3 compiler-goose/tools/verify_goosehash_constants.py
+          python3 compiler-goose/tools/verify_lexer_pow10.py
+          python3 compiler-goose/tools/verify_bytes_pow10.py
           python3 compiler-goose/tools/test_direct.py
           python3 compiler-goose/tools/test_uniqueness.py
           python3 compiler-goose/tools/test_fixtures.py
+      - name: Test Python tooling
+        run: python3 -m unittest discover -s tests/tooling -p 'test_*.py'
       - name: Build and test native squid CLI
         shell: bash
         run: |
           RUSTFLAGS="-D warnings" cargo test --locked --manifest-path tools/squid-cli/Cargo.toml
           RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
-      - name: Run native stdlib tests and CLI smoke checks
+      - name: Run native Squid suites and CLI smoke checks
         shell: bash
         run: |
           set -euo pipefail
@@ -107,6 +98,7 @@ jobs:
           "$SQUID" guide --idioms >/dev/null
           "$SQUID" explain SPENT_VALUE >/dev/null
           "$SQUID" test tests/std
+          "$SQUID" test tests/lang
           printf '/// Adds forty.\nio answer (x: I32): I32 => return x + 40\n' > /tmp/ci_smoke.sq
           test "$("$SQUID" run /tmp/ci_smoke.sq answer 2)" = "42"
           "$SQUID" build /tmp/ci_smoke.sq /tmp/ci_smoke.wasm

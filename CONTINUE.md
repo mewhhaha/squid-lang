@@ -1,5 +1,16 @@
 # Working on Squid and Gdev
 
+## Active qualification
+
+- Build with `just build`. Run the full compiler gate with `just test` or
+  `python3 scripts/test_compiler.py`.
+- Build Gdev with `just build-gdev --frontend-workers 8 --profile` or
+  `python3 scripts/integration/build_gdev.py --frontend-workers 8 --profile`.
+  Use the emitted `main.wasm` with
+  `python3 scripts/integration/run_pen.py --launch --hardware --compiled-main PATH
+  --expected-wasm-sha256 HASH`, using the reviewed artifact's SHA-256, and
+  inspect the frame PNG.
+
 ## Current frontier (3 December 2026)
 
 - **Long-Term Type System & Language Wave — Checkpoints 1–5 (`37e46461`, `e743080f`, `250cd9d8`, `ba816386`, and this commit):**
@@ -319,7 +330,6 @@ Historical qualification records below qualify their exact cited revisions, not 
 ## Remaining / Optional Next Tracks
 
 1. The default Suite 1 compiler is 2.8% behind expert C++ on the primary sweep. On identical Wasm, changing native code generation recovered most of the parser gap and put the scene update ahead of expert C++ in a separate sweep. The LRU hash and serializer append controls quantify two other sources of extra work. [Controls and raw timings](benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
-2. **Legacy Deno host removal (optional):** Once downstream consumers finish migrating off the deprecated Deno host (`host/`), retire `host/` and switch `.github/workflows/compiler.yml` fully to native `squid` + `wtime`.
 
 ## Pinned History & References
 
@@ -329,4 +339,6 @@ Historical qualification records below qualify their exact cited revisions, not 
 - Extended `#for` reflection & Stage-0 generators: `git show 08f35702:CONTINUE.md`
 - `#entry`/`#kernel`/`#process`, `std/test`, `goosew` & Track 5 reuse: `git show b6462804:CONTINUE.md`
 - Benchmarks & tasks: [BENCHMARK.md](BENCHMARK.md) · [tasks/README.md](tasks/README.md) · [tasks/CONCURRENCY_VNEXT.md](tasks/CONCURRENCY_VNEXT.md) · [docs/compiler/VNEXT_ROADMAP.md](docs/compiler/VNEXT_ROADMAP.md) · [tasks/FAST_COMPILE.md](tasks/FAST_COMPILE.md) · [tasks/MEMORY_MODEL.md](tasks/MEMORY_MODEL.md)
-- Qualification commands: `deno task test:compiler` for compiler changes; [scripts/integration/build_gdev.ts](scripts/integration/build_gdev.ts) and [scripts/integration/run_pen.py](scripts/integration/run_pen.py) for integration.
+- Qualification runners are [scripts/test_compiler.py](scripts/test_compiler.py),
+  [scripts/integration/build_gdev.py](scripts/integration/build_gdev.py) and
+  [scripts/integration/run_pen.py](scripts/integration/run_pen.py).

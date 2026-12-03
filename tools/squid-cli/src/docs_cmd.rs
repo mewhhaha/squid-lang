@@ -194,8 +194,12 @@ pub fn run_explain(root: &Path, args: &[String]) -> i32 {
         return 0;
     }
     if args.len() == 1 {
-        let query = args[0].trim().replace('-', "_").to_ascii_uppercase();
-        if let Some((_, _, section)) = entries.iter().find(|(code, _, _)| code == &query) {
+        let query = args[0].trim().replace('-', "_");
+        let query = squid_cli::diag::diagnostic_topic(&query).unwrap_or(&query);
+        if let Some((_, _, section)) = entries
+            .iter()
+            .find(|(code, _, _)| code.eq_ignore_ascii_case(query))
+        {
             println!("{section}");
             return 0;
         }

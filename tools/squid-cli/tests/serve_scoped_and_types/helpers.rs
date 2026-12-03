@@ -682,7 +682,7 @@ def read():
     request = json.loads(sys.stdin.buffer.read(metadata_len))
     return request, sys.stdin.buffer.read(payload_len)
 
-log(dict(pid=os.getpid(), command=sys.argv[1]))
+log(dict(pid=os.getpid(), command=sys.argv[1], ambient=os.environ.get("PATH")))
 hello = dict(kind="hello", protocol="squid-project", version=1,
              compilerIdentity="a" * 64, maxFrameBytes=67108864,
              capabilities=["project-build", "utf8_bytes", "abort-disposes-process",
@@ -733,6 +733,10 @@ while True:
             reply["revision"] += 1
         if mode == "completion-snapshot":
             reply["snapshot"] += 1
+        if mode == "completion-kind":
+            reply["kind"] = "build"
+        if mode == "completion-span":
+            reply["replace"]["end"] = 1
         write(frame(reply, wasm if mode == "completion-payload" else b""))
         continue
 
@@ -754,6 +758,10 @@ while True:
         "invalid-utf8": struct.pack("<II", 1, 0) + b"\xff",
         "stderr": struct.pack("<II", 2, 0) + b"??",
     }
+    if mode == "invalid-json-number":
+        bad = b'{"value":01}'
+        write(struct.pack("<II", len(bad), 0) + bad)
+        break
     if mode in malformed_frames:
         write(malformed_frames[mode])
         break
@@ -765,6 +773,8 @@ while True:
         reply["epoch"] = "another"
 
     failure = (mode in ("related-valid", "reject-payload", "failed-revision")
+               or mode.startswith("related-") or mode in ("missing-offset", "invalid-hole",
+                   "invalid-utf16-range", "invalid-origins", "missing-diagnostics")
                or (mode == "reject-first" and builds == 1))
     reply["success"] = not failure
     if failure:
@@ -774,16 +784,48 @@ while True:
                           end=2, message="fixture rejection", offset_encoding="utf8_bytes",
                           utf16=dict(start=1, end=2), related=related)
         reply["diagnostics"] = [diagnostic]
+        if mode == "missing-offset":
+            del diagnostic["offset_encoding"]
+        if mode == "invalid-hole":
+            diagnostic.update(code="typed_hole", details=dict(hole={}))
+        if mode == "invalid-utf16-range":
+            diagnostic["utf16"]["end"] = 0
+        if mode == "invalid-origins":
+            diagnostic["origins"] = [dict(related, kind="forged")]
+        if mode == "missing-diagnostics":
+            del reply["diagnostics"]
+        related_changes = {
+            "related-inverted": dict(start=8),
+            "related-negative": dict(start=-1),
+            "related-fractional": dict(end=3.5),
+            "related-encoding": dict(offset_encoding="utf16"),
+            "related-filename": dict(filename=42),
+            "related-nul": dict(filename="bad\x00name"),
+            "related-surrogate": dict(filename="\ud800"),
+        }
+        related.update(related_changes.get(mode, {}))
+        if mode == "related-array":
+            diagnostic["related"] = [related]
         if mode == "failed-revision":
             reply["revision"] += 1
         write(frame(reply, wasm if mode == "reject-payload" else b""))
     else:
         stats = dict(emittedFunctions=builds, frontend={}, phaseProfile={},
                      sourceBytes=0, freshModules=0, cachedModules=0, nested=dict(marker=builds))
+        if mode == "source-fuel":
+            stats["nested"]["extra"] = [{"remaining_steps": 1}]
+        if mode == "missing-functions":
+            del stats["emittedFunctions"]
+        if mode == "fractional-functions":
+            stats["emittedFunctions"] = 1.5
+        if mode == "invalid-stats-object":
+            stats["frontend"] = []
+        if mode == "invalid-source-load":
+            stats["sourceLoad"] = {"sourceReads": 0}
         reply["stats"] = stats
         if mode != "same-revision":
             reply["revision"] += 1
-        write(frame(reply, b"bad" if mode == "invalid-wasm" else wasm))
+        write(frame(reply, wasm + b"\x01" if mode == "invalid-wasm" else wasm))
         revision += 1
 "#;
 

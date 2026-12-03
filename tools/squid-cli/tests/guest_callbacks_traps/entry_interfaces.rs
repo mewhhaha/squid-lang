@@ -7,7 +7,11 @@ use super::helpers::{assert_rejection, build, call, reject, reject_with, run, st
 
 fn fixture_options() -> BuildOptions {
     BuildOptions {
-        prelude: Some(repo_root().join("tests/guest/entry-interface-order/prelude.sq")),
+        prelude: Some(
+            repo_root().join(
+                "tools/squid-cli/tests/guest_callbacks_traps/fixtures/entry-interface-order/prelude.sq",
+            ),
+        ),
         ..BuildOptions::default()
     }
 }
@@ -83,7 +87,7 @@ fn check_fixture(name: &str, source: &str, code: &str, start: Option<usize>) {
             (name, source),
             (
                 "library.sq",
-                include_str!("../../../../tests/guest/entry-interface-order/library.sq"),
+                include_str!("fixtures/entry-interface-order/library.sq"),
             ),
         ],
         name,
@@ -100,7 +104,7 @@ fn check_fixture(name: &str, source: &str, code: &str, start: Option<usize>) {
 fn imported_index_reports_generic_entry_type() {
     check_fixture(
         "imported-index.sq",
-        include_str!("../../../../tests/guest/entry-interface-order/imported-index.sq"),
+        include_str!("fixtures/entry-interface-order/imported-index.sq"),
         "entry_type",
         None,
     );
@@ -111,7 +115,7 @@ fn imported_index_reports_generic_entry_type() {
 fn runtime_array_prefix_reports_entry_let_type_at_name() {
     check_fixture(
         "runtime-array-prefix.sq",
-        include_str!("../../../../tests/guest/entry-interface-order/runtime-array-prefix.sq"),
+        include_str!("fixtures/entry-interface-order/runtime-array-prefix.sq"),
         "entry_let_type",
         Some(11),
     );
@@ -122,7 +126,7 @@ fn runtime_array_prefix_reports_entry_let_type_at_name() {
 fn generic_function_prefix_reports_entry_type_at_name() {
     check_fixture(
         "generic-function-prefix.sq",
-        include_str!("../../../../tests/guest/entry-interface-order/generic-function-prefix.sq"),
+        include_str!("fixtures/entry-interface-order/generic-function-prefix.sq"),
         "entry_type",
         Some(13),
     );

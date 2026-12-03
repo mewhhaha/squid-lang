@@ -19,17 +19,18 @@ Core, serves projects, and emits WebAssembly directly.
 
 From the repository root:
 
-- `deno task build:compiler` writes the optimized compiler,
+- `just build-compiler` (or `python3 scripts/build_compiler.py --release`) writes the optimized compiler,
   `compiler-goose/build/squidc-goose`, in about two minutes using `goosew`.
   Pen, the sibling checkouts and the tests' default path run this file.
-- `deno task build:compiler:dev` writes a debug compiler,
+- `just dev` (or `python3 scripts/build_compiler.py --dev`) writes a debug compiler,
   `compiler-goose/build/squidc-goose-dev`, in under a minute.
-- `deno task build:compiler:pgo` writes `compiler-goose/build/squidc-goose-pgo`.
+- `just build-compiler-pgo` (or `python3 scripts/build_compiler.py --pgo`) writes
+  `compiler-goose/build/squidc-goose-pgo`.
   This release target needs Clang's profile runtime and matching
   `llvm-profdata`. It runs five small Squid programs through an instrumented
   compiler, then uses their execution counts to optimize the native compiler.
   The merged profile's SHA-256 is part of the compiler identity. To build
-  Gdev with it, run `deno run -A scripts/integration/build_gdev.ts
+  Gdev with it, run `python3 scripts/integration/build_gdev.py
   --compiler compiler-goose/build/squidc-goose-pgo --frontend-workers 8`.
 
 The regular builds run `compiler-goose/build.sh`, which takes `--release`,
@@ -85,12 +86,15 @@ Two of them read a model that is edited by hand:
 
 ## Tests
 
-- `deno task test:compiler` runs the tooling tests, the optimized build, the
-  three reference suites, packaging and all guest and host tests. Current
-  results are in [the handoff](../CONTINUE.md). `deno task test:guest` runs
-  the guest and host suite against the existing optimized compiler, and
-  `deno task test:compiler:dev FILES` builds the debug compiler and runs
-  those files.
+- `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling
+  tests, release build, verifiers, three reference suites, Rust CLI tests and
+  release build, and the native Squid suites. See [the handoff](../CONTINUE.md)
+  for current qualification results.
+- `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
+  and runs the specified `.sq` files, defaulting to `tests/std`. Use
+  `squid test tests/std` and `squid test tests/lang` to run the native suites
+  against the current toolchain, and `cargo test --locked --manifest-path
+  tools/squid-cli/Cargo.toml` for the Rust suites.
 - The reference suites check recorded baselines and reviewed output changes:
   - `python3 compiler-goose/tools/test_fixtures.py` builds each program in
     `tests/fixtures/` and checks its exit code, Wasm and result records.

@@ -11,13 +11,13 @@ for active task tracks.
   Goose: it parses, checks, lowers to Core, serves projects and emits
   WebAssembly directly.
 - [tools/squid-cli/](../tools/squid-cli) contains the native CLI and its embedded
-  guest ABI runtime. [host/](../host/README.md) contains TypeScript clients and tools.
-- [tests/guest](../tests/guest) exercises compiled guest behavior;
-  [tests/host](../tests/host) covers TypeScript host APIs;
-  [tests/tooling](../tests/tooling) covers build, lint and qualification tools.
-- [scripts/integration](../scripts/integration) contains the Gdev and Pen
-  integration runners. [generated/parser](../generated/parser) holds generated
-  Baba parser assets; the native compiler parses independently.
+  wtime guest ABI runtime. [Rust integration tests](../tools/squid-cli/tests)
+  cover the CLI, host ABI and project client.
+- [tests/std](../tests/std) and [tests/lang](../tests/lang) contain native Squid
+  suites. [tests/tooling](../tests/tooling) covers the Python build, editor and
+  qualification tools.
+- [scripts/integration](../scripts/integration) contains the Python Gdev and Pen
+  integration runners.
 - [benchmarks/](../benchmarks) contains workloads, Goose comparisons and tools.
   Pinned qualification, measurement and integration records live in
   [benchmarks/evidence](../benchmarks/evidence).

@@ -45,21 +45,12 @@ io const main = func (advance: U32 -> U32 ! {Foreign}) => return do:
   return next
 ```
 
-```ts
-import { instantiateGuest } from "./host/guest.ts";
-
-const guest = await instantiateGuest(artifact.bytes);
-try {
-  const advance = guest.capability({
-    parameter: "U32",
-    result: "U32",
-    call: (value) => value + 1,
-  });
-  console.log(guest.call("main", advance)); // 42
-} finally {
-  guest.dispose();
-}
-```
+The native Rust adapter exposes `WtimeGuest` and `WtimeInstance`. A host
+calling an export with a callback argument can use
+`WtimeInstance::call_with_callback`. The native harness exercises scalar
+callbacks and copied packets across this boundary.
+[wtime adapter](../../tools/squid-cli/src/wasm_abi.rs) ·
+[Callback execution tests](../../tools/squid-cli/tests/harness_smoke.rs)
 
 `main` and `advance` are ordinary names. `io` makes `main` a host entrypoint.
 The entry module's `io`, `io const` and `io let` declarations are exactly the
@@ -335,9 +326,9 @@ ABI 8 rejects counted ownership/resource hooks, task imports and task metadata.
 The retired task protocol used scope, spawn, join and cancellation imports.
 The current `@spawn Start program config` calls an ordinary scoped effect.
 A host provider copies the configuration and returns an admission endpoint
-before running either child entry. The Deno process scheduler drives each
-child through the existing guest ABI. The Deno spark pool exchanges numeric
-arrays with separate instances through its own worker channel.
+before running either child entry. A host scheduler drives each child through
+the guest ABI. A spark pool exchanges numeric arrays with separate instances
+through its worker channel.
 [Language forms and registration contracts](../language/guide.md#sparks-processes-and-host-workers)
 
 The still-existing earlier backend and its removal are tracked by task 120. Its

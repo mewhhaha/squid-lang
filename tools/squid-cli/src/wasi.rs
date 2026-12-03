@@ -3192,7 +3192,7 @@ mod tests {
         // 0: (i32) -> (i64)  [live: solve]
         // 1: () -> (i32)     [dead: unused helper]
         // 2: (i32) -> (i64)  [duplicate of 0, unused]
-        // 3: (i32) -> (i32)  [dead: squid:reset]
+        // 3: (i32) -> (i32)  [dead: cleanup helper]
         let mut ty = Vec::new();
         encode_u32_leb(&mut ty, 4);
         ty.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I64]);
@@ -3204,7 +3204,7 @@ mod tests {
         // Functions:
         // 0: dead_fn (type 1)
         // 1: solve (type 0) -> returns global 1
-        // 2: squid:reset (type 3) -> reads global 0
+        // 2: cleanup helper (type 3) -> reads global 0
         write_section(&mut wasm, SEC_FUNCTION, &[3, 1, 0, 3]);
 
         // Unused table + element section referencing dead_fn.
@@ -3224,24 +3224,11 @@ mod tests {
         glob.push(0x0B);
         write_section(&mut wasm, SEC_GLOBAL, &glob);
 
-        // Exports: solve (fn 1), squid:reset (fn 2), squid:memory (mem 0)
-        let exports = [
-            ExportEntry {
-                name: "solve".to_string(),
-                kind: 0x00,
-                index: 1,
-            },
-            ExportEntry {
-                name: "squid:reset".to_string(),
-                kind: 0x00,
-                index: 2,
-            },
-            ExportEntry {
-                name: "squid:memory".to_string(),
-                kind: 0x02,
-                index: 0,
-            },
-        ];
+        let exports = [ExportEntry {
+            name: "solve".to_string(),
+            kind: 0x00,
+            index: 1,
+        }];
         write_section(&mut wasm, SEC_EXPORT, &encode_exports(&exports));
 
         // Element section: table 0 offset 0 -> [fn 0]
@@ -3659,22 +3646,31 @@ mod tests {
                 } else {
                     "squid:allocate"
                 };
-                write_section(
-                    &mut raw,
-                    SEC_EXPORT,
-                    &encode_exports(&[
-                        ExportEntry {
-                            name: "solve".into(),
-                            kind: 0,
-                            index: 0,
-                        },
-                        ExportEntry {
-                            name: alloc.into(),
-                            kind: 0,
-                            index: 1,
-                        },
-                    ]),
-                );
+                let mut exports = vec![
+                    ExportEntry {
+                        name: "solve".into(),
+                        kind: 0,
+                        index: 0,
+                    },
+                    ExportEntry {
+                        name: alloc.into(),
+                        kind: 0,
+                        index: 1,
+                    },
+                ];
+                if !single_shot {
+                    exports.push(ExportEntry {
+                        name: "squid:reset".into(),
+                        kind: 0,
+                        index: 0,
+                    });
+                    exports.push(ExportEntry {
+                        name: "squid:memory".into(),
+                        kind: 2,
+                        index: 0,
+                    });
+                }
+                write_section(&mut raw, SEC_EXPORT, &encode_exports(&exports));
                 write_section(
                     &mut raw,
                     SEC_CODE,

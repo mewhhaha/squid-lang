@@ -316,16 +316,22 @@ squid guide --list
 
 ### Build from source
 
-Install Clang, Python 3, and Rust 1.99. `build.sh` fetches the pinned `goosew` toolchain.
+Install Clang, Python 3 and Rust 1.99. The build fetches the pinned `goosew`
+toolchain. Run `just build` or use the commands below from the repository root.
 
 ```sh
 # Build the Squid compiler (squidc-goose) and the native squid CLI
-sh compiler-goose/build.sh --release
+python3 scripts/build_compiler.py --release
 cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 
-# Run the standard library test suite via wtime
+# Run the Squid test suites via wtime
 ./tools/squid-cli/target/release/squid test tests/std
+./tools/squid-cli/target/release/squid test tests/lang
 ```
+
+For the full compiler gate, install WABT and run `just test` or
+`python3 scripts/test_compiler.py`. The Rust integration tests use pinned Pen
+and Ink sibling sources and a matching `wtime-aot`. [CI setup](.github/workflows/compiler.yml)
 
 ## Documentation
 

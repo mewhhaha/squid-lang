@@ -4,6 +4,7 @@ mod aot_run;
 mod doc;
 mod docs_cmd;
 mod fmt;
+mod generator_check;
 mod lint;
 mod lsp;
 mod pkg;
@@ -19,10 +20,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wasm_abi::{
-    ArrayType, GuestError, GuestValue, ParamType, ResultType, ScalarType, TestKind, ValueType,
-    WtimeGuest, decode_test_report, parse_cli_value, parse_test_metadata,
+    ArrayType, GuestError, GuestValue, HostImports, ParamType, ResultType, ScalarType, TestKind,
+    ValueType, WtimeGuest, decode_test_report, parse_cli_value, parse_test_metadata,
 };
 use wtime_runtime::{Config, FeatureSet};
 
@@ -187,7 +188,7 @@ pub(crate) struct ProjectConfig {
     pub(crate) prelude: Option<String>,
     pub(crate) std_root: Option<String>,
     pub(crate) aliases: BTreeMap<String, String>,
-    tests_files: Option<Vec<String>>,
+    tests_files: Result<Option<Vec<String>>, String>,
     pub(crate) root: PathBuf,
 }
 
@@ -252,15 +253,7 @@ fn parse_squid_json(root: &Path, json: &JsonValue) -> Option<ProjectConfig> {
         }
         _ => None,
     };
-    let tests_files = json
-        .get("tests")
-        .and_then(|t| t.get("files"))
-        .and_then(|f| f.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        });
+    let tests_files = parse_test_paths(json);
     Some(ProjectConfig {
         prelude,
         std_root,
@@ -268,6 +261,42 @@ fn parse_squid_json(root: &Path, json: &JsonValue) -> Option<ProjectConfig> {
         tests_files,
         root: root.to_path_buf(),
     })
+}
+
+fn parse_test_paths(json: &JsonValue) -> Result<Option<Vec<String>>, String> {
+    let Some(tests) = json.get("tests") else {
+        return Ok(None);
+    };
+    let tests = tests
+        .as_object()
+        .ok_or("manifest tests must be an object")?;
+    if let Some(key) = tests.keys().find(|key| key.as_str() != "files") {
+        return Err(format!("manifest tests has unknown field {key}"));
+    }
+    let Some(files) = tests.get("files") else {
+        return Ok(None);
+    };
+    files
+        .as_array()
+        .ok_or_else(|| "manifest tests.files must be an array".to_owned())?
+        .iter()
+        .map(|value| {
+            let path = value
+                .as_str()
+                .filter(|s| !s.is_empty() && !s.contains('\0'))
+                .ok_or("manifest tests.files entries must be nonempty strings")?;
+            if path.starts_with('/')
+                || path.contains(['\\', ':'])
+                || Path::new(path)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err("manifest tests.files entries must be project-relative paths".into());
+            }
+            Ok(path.to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 pub(crate) fn fill_project_defaults(
@@ -656,7 +685,17 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     }
     compiler_args.extend(options);
 
-    let mut res = match run_squidc(tc, &compiler_args) {
+    let compile = if command == "check" {
+        generator_check::check_if_configured(tc, Path::new(&entry), &compiler_args[2..]).and_then(
+            |generated| match generated {
+                Some(result) => Ok(result),
+                None => run_squidc(tc, &compiler_args),
+            },
+        )
+    } else {
+        run_squidc(tc, &compiler_args)
+    };
+    let mut res = match compile {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
@@ -678,7 +717,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
 
     if json && (!wasi || !res.success) {
         if !res.stdout.is_empty() {
-            print!("{}", res.stdout);
+            print!("{}", diag::enrich_compiler_output(&res.stdout));
         }
         if !res.stderr.is_empty() {
             eprint!("{}", res.stderr);
@@ -1290,10 +1329,17 @@ fn discover_tests(
             }
         }
     } else if let Some(proj) = project
-        && let Some(files) = proj.tests_files
+        && let Some(files) = proj.tests_files?
     {
         for rel in files {
             let full = proj.root.join(&rel);
+            if let Ok(target) = full.canonicalize()
+                && !target.starts_with(&proj.root)
+            {
+                return Err(format!(
+                    "manifest tests.files path escapes the project: {rel}"
+                ));
+            }
             if full.is_dir() {
                 walk_sq_files(&full, false, false, &full, &mut raw_files);
             } else if full.is_file() {
@@ -1388,11 +1434,111 @@ fn default_test_jobs() -> usize {
         .clamp(1, 16)
 }
 
+fn invoke_test(
+    guest: &WtimeGuest,
+    name: &str,
+    deadline: Option<Duration>,
+) -> Result<GuestValue, GuestError> {
+    let Some(deadline) = deadline else {
+        return guest.invoke_abi(name, &GuestValue::Unit);
+    };
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let mut timer = None;
+        let result = guest
+            .instantiate_with(&HostImports::default(), |store, _| {
+                let token = store.cancellation_token();
+                timer = Some(scope.spawn(move || {
+                    let elapsed = wait.recv_timeout(deadline)
+                        == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+                    if elapsed {
+                        token.cancel();
+                    }
+                    elapsed
+                }));
+                Ok(())
+            })
+            .and_then(|mut instance| instance.invoke_abi(guest, name, &GuestValue::Unit));
+        let _ = done.send(());
+        if timer.is_some_and(|timer| timer.join().expect("deadline timer")) {
+            Err(GuestError::Runtime(format!(
+                "Timeout after {}s",
+                deadline.as_secs_f64()
+            )))
+        } else {
+            result
+        }
+    })
+}
+
+fn assertion_line(source: &str, test_line: u32, label: &str) -> Option<usize> {
+    if label.is_empty() || test_line == 0 {
+        return None;
+    }
+    let quoted = json_escape(label);
+    let mut matching = source
+        .lines()
+        .enumerate()
+        .skip(test_line as usize - 1)
+        .take_while(|(i, line)| {
+            if *i == test_line as usize - 1 || line.starts_with(char::is_whitespace) {
+                return true;
+            }
+            let keyword = line
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            !line.starts_with("@[")
+                && !line.starts_with('#')
+                && !matches!(
+                    keyword,
+                    "func"
+                        | "const"
+                        | "let"
+                        | "type"
+                        | "effect"
+                        | "impl"
+                        | "contract"
+                        | "test"
+                        | "import"
+                        | "export"
+                        | "private"
+                        | "io"
+                )
+        })
+        .filter_map(|(i, line)| line.contains(&quoted).then_some(i + 1));
+    let line = matching.next()?;
+    matching.next().is_none().then_some(line)
+}
+
+fn trap_position(source: &str, trap: &wasm_abi::TrapMetadataEntry) -> Option<(usize, usize)> {
+    let snippet = source.get(trap.start as usize..trap.end as usize)?;
+    if snippet.is_empty() {
+        return None;
+    }
+    let (line, col, start, end) = byte_to_line_col(source, trap.start as usize);
+    let line_text = source.get(start..end)?;
+    let plausible = match trap.kind {
+        wasm_abi::TrapKind::Panic => [snippet, line_text].into_iter().any(|text| {
+            text.contains("panic") || !trap.message.is_empty() && text.contains(&trap.message)
+        }),
+        wasm_abi::TrapKind::Bounds => [snippet, line_text].into_iter().any(|text| {
+            ["[", ".at", ".replace", "@array.", "@storage."]
+                .into_iter()
+                .any(|hint| text.contains(hint))
+        }),
+        _ => false,
+    };
+    plausible.then_some((line, col))
+}
+
 fn run_single_test_case(
     guest: &WtimeGuest,
     abi: &wasm_abi::AbiManifest,
     display_path: &str,
     case: &wasm_abi::TestMetadata,
+    source: &str,
+    deadline: Option<Duration>,
 ) -> CaseOutcome {
     let mut out = CaseOutcome::default();
     let Some(fn_abi) = abi.functions.iter().find(|f| f.name == case.export_name) else {
@@ -1418,8 +1564,8 @@ fn run_single_test_case(
         format!("{display_path} :: {}", case.display_name)
     };
 
-    match guest.invoke_abi(&case.export_name, &GuestValue::Unit) {
-        Err(GuestError::Trap { message, .. }) => {
+    match invoke_test(guest, &case.export_name, deadline) {
+        Err(GuestError::Trap { message, trap }) => {
             if case.kind == TestKind::Trap {
                 out.passed = 1;
                 out.assertions_passed = 1;
@@ -1427,7 +1573,13 @@ fn run_single_test_case(
             } else {
                 out.failed = 1;
                 out.assertions_failed = 1;
-                out.failed_line = Some(format!("FAIL {label}: unexpected trap: {message}"));
+                let mut detail = format!("FAIL {label}: unexpected trap: {message}");
+                if let Some((line, col)) =
+                    trap.as_ref().and_then(|trap| trap_position(source, trap))
+                {
+                    detail.push_str(&format!("\n    at {display_path}:{line}:{col}"));
+                }
+                out.failed_line = Some(detail);
             }
         }
         Err(GuestError::Runtime(msg)) => {
@@ -1473,6 +1625,9 @@ fn run_single_test_case(
                                     format!("{} / {}", fail.group, fail.label)
                                 };
                                 detail.push_str(&format!("\n  - {prefix}: {}", fail.message));
+                                if let Some(line) = assertion_line(source, case.line, &fail.label) {
+                                    detail.push_str(&format!("\n      at {display_path}:{line}"));
+                                }
                                 if !fail.expected.is_empty() || !fail.actual.is_empty() {
                                     detail.push_str(&format!(
                                         "\n      expected: {}\n      actual:   {}",
@@ -1544,9 +1699,18 @@ fn compile_test_module(tc: &Toolchain, module: &DiscoveredModule, compiler_opts:
         return Ok(TestCompilation {
             success: build.ok,
             wasm: build.wasm,
-            diagnostics: build.diagnostics.into_iter().map(|d| diag::RawDiagnostic {
-                code: d.code, filename: d.filename, start: d.start, end: d.end, message: d.message,
-            }).collect(),
+            diagnostics: build
+                .diagnostics
+                .into_iter()
+                .map(|d| diag::RawDiagnostic {
+                    raw: d.raw,
+                    code: d.code,
+                    filename: d.filename,
+                    start: d.start,
+                    end: d.end,
+                    message: d.message,
+                })
+                .collect(),
             stderr: build.stderr,
         });
     }
@@ -1584,6 +1748,7 @@ fn run_test_module(
     bail: bool,
     stopped: &AtomicBool,
     case_workers: usize,
+    deadline: Option<Duration>,
 ) -> ModuleOutcome {
     let mut out = ModuleOutcome::default();
     if bail && stopped.load(Ordering::Acquire) {
@@ -1705,13 +1870,15 @@ fn run_test_module(
         })
         .collect();
 
+    let source = fs::read_to_string(&module.path).unwrap_or_default();
+    let source = source.as_str();
     let case_threads = case_workers.min(selected.len()).max(1);
     if case_threads == 1 {
         for case in selected {
             if bail && stopped.load(Ordering::Acquire) {
                 break;
             }
-            let res = run_single_test_case(&guest, abi, &display_path, case);
+            let res = run_single_test_case(&guest, abi, &display_path, case, source, deadline);
             let had_failure = res.failed > 0;
             out.push_case(res);
             if bail && had_failure {
@@ -1734,7 +1901,14 @@ fn run_test_module(
                         if idx >= selected.len() {
                             break;
                         }
-                        let res = run_single_test_case(&guest, abi, &display_path, selected[idx]);
+                        let res = run_single_test_case(
+                            &guest,
+                            abi,
+                            &display_path,
+                            selected[idx],
+                            source,
+                            deadline,
+                        );
                         if bail && res.failed > 0 {
                             stopped.store(true, Ordering::Release);
                         }
@@ -1765,6 +1939,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     let mut profile: Option<String> = None;
     let mut fuel: Option<u64> = None;
     let mut jobs: Option<usize> = None;
+    let mut deadline = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -1841,9 +2016,14 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
                     eprintln!("Missing value for {arg}");
                     return 2;
                 };
-                match val.parse::<f64>() {
-                    Ok(secs) if secs.is_finite() && secs > 0.0 => {}
-                    _ => {
+                match val
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(|secs| Duration::try_from_secs_f64(secs).ok())
+                    .filter(|duration| !duration.is_zero())
+                {
+                    Some(duration) => deadline = Some(duration),
+                    None => {
                         eprintln!("Invalid --deadline value (must be positive seconds): {val}");
                         return 2;
                     }
@@ -1881,15 +2061,6 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
             return 1;
         }
     };
-    if modules.is_empty() {
-        if json {
-            println!("{{\"success\":true,\"modulesPassed\":0,\"modulesFailed\":0,\"testsPassed\":0,\"testsFailed\":0,\"assertionsPassed\":0,\"assertionsFailed\":0}}");
-        } else {
-            println!("No Squid test modules found.");
-        }
-        return 0;
-    }
-
     let cfg = match build_wtime_config(profile.as_deref(), fuel) {
         Ok(c) => c,
         Err(e) => {
@@ -1922,6 +2093,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
                 bail,
                 &stopped,
                 case_workers,
+                deadline,
             );
             if bail && outcome.tests_failed > 0 {
                 stopped.store(true, Ordering::Release);
@@ -1954,6 +2126,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
                             bail,
                             &stopped,
                             case_workers,
+                            deadline,
                         );
                         if bail && outcome.tests_failed > 0 {
                             stopped.store(true, Ordering::Release);
@@ -1997,7 +2170,15 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     }
 
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let success = tests_failed == 0;
+    if tests_passed == 0 && tests_failed == 0 {
+        let message = if filter.is_some() {
+            "No tests matched filter"
+        } else {
+            "No test modules found"
+        };
+        failed_lines.push(message.into());
+    }
+    let success = tests_failed == 0 && failed_lines.is_empty();
     if json {
         let failures_json: Vec<String> = failed_lines.iter().map(|s| json_escape(s)).collect();
         println!(

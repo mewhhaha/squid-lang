@@ -1,5 +1,7 @@
 use crate::helpers::{array, field, number, string};
-use squid_cli::diag::{JsonValue, byte_to_line_col, canonical_code};
+use squid_cli::diag::{
+    DIAGNOSTIC_CATALOG, JsonValue, byte_to_line_col, canonical_code, diagnostic_topic,
+};
 use squid_cli::test_harness::{CliOutput, TempProject, repo_root, run_squid};
 use std::collections::BTreeSet;
 use std::fs;
@@ -36,6 +38,14 @@ fn cli_explain_catalog_matches_handbook_and_compiler_diagnostic_families() {
     let headings: Vec<_> = handbook.lines().filter_map(heading_code).collect();
     let codes: BTreeSet<_> = headings.iter().copied().collect();
     assert_eq!(codes.len(), headings.len());
+    assert_eq!(DIAGNOSTIC_CATALOG.len(), codes.len());
+    assert_eq!(
+        DIAGNOSTIC_CATALOG
+            .iter()
+            .map(|(code, _)| *code)
+            .collect::<BTreeSet<_>>(),
+        codes
+    );
     let list = cli(&["explain", "--list"]);
     let listed: BTreeSet<_> = list
         .assert_ok()
@@ -52,47 +62,34 @@ fn cli_explain_catalog_matches_handbook_and_compiler_diagnostic_families() {
         assert!(text.contains("**Cause:**"), "{code}: {text}");
     }
 
-    for (path, emitted) in [
-        (
-            "check/check.goose",
-            &[
-                "unknown_value",
-                "unknown_record_field",
-                "kernel_effectful",
-                "entry_type",
-            ][..],
-        ),
-        (
-            "check/core.goose",
-            &["spent_value", "aliased_update", "parallel_mutable_capture"][..],
-        ),
-        (
-            "check/diagnostic_code.goose",
-            &["type_mismatch", "no_entry"][..],
-        ),
-        (
-            "reuse/project.goose",
-            &["syntax_error", "lexical_error"][..],
-        ),
-        ("reuse/project_check.goose", &["duplicate_name"][..]),
+    let mut missing = Vec::new();
+    for path in [
+        "check/check.goose",
+        "check/core.goose",
+        "check/diagnostic_code.goose",
+        "reuse/project.goose",
+        "reuse/project_check.goose",
     ] {
         let source = fs::read_to_string(root.join("compiler-goose/src").join(path)).unwrap();
-        let (_, definition) = source.split_once("enum Code {").unwrap();
-        let variants: BTreeSet<_> = definition
-            .split_once('}')
-            .unwrap()
-            .0
-            .split(',')
-            .map(str::trim)
-            .collect();
-        for code in emitted {
-            assert!(variants.contains(code), "{path}: missing {code}");
-            assert!(
-                listed.contains(canonical_code(code).as_str()),
-                "{path}: no handbook topic for {code}"
-            );
+        let (_, definition) = source.split_once("enum Code").unwrap();
+        let (_, variants) = definition.split_once('{').unwrap();
+        let (variants, _) = variants.split_once('}').unwrap();
+        for code in variants.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if diagnostic_topic(code).is_none_or(|topic| !listed.contains(topic)) {
+                missing.push(format!("{path}: {code}"));
+            }
         }
     }
+    for raw in [
+        "asset_import",
+        "Io",
+        "GPU_FRONTEND_SYNTAX_ERROR",
+        "GPU_FRONTEND_MALFORMED_DELIMITER",
+        "GPU_FRONTEND_LEXICAL_ERROR",
+    ] {
+        assert!(diagnostic_topic(raw).is_some(), "{raw}");
+    }
+    assert!(missing.is_empty(), "{missing:?}");
 
     for (raw, expected) in [
         ("unexpected_token", "SYNTAX_ERROR"),
@@ -369,7 +366,7 @@ fn cli_reports_compiler_codes_spans_and_ownership_origins() {
 #[test]
 fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
     let project = TempProject::new().unwrap();
-    for (file, build, source, code, old, new, blame, action) in [
+    for (file, build, source, code, old, new, blame, new_text) in [
         (
             "fn_simple.sq",
             false,
@@ -378,7 +375,7 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             "fn",
             "func",
             "start",
-            None,
+            Some("func"),
         ),
         (
             "bare_list.sq",
@@ -408,7 +405,7 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             "None",
             "$Nothing",
             "start",
-            None,
+            Some("$Nothing"),
         ),
         (
             "typo_ident.sq",
@@ -418,7 +415,7 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             "compute_totla",
             "compute_total",
             "start",
-            None,
+            Some("compute_total"),
         ),
         (
             "dot_len.sq",
@@ -428,7 +425,7 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             "xs.len",
             "xs.length",
             "start",
-            None,
+            Some("length"),
         ),
         (
             "spent_whole_local.sq",
@@ -438,7 +435,7 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             "consume a",
             "consume a.copy",
             "origin_start",
-            None,
+            Some(".copy"),
         ),
         (
             "spent_field_projection.sq",
@@ -448,7 +445,7 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             "row.xs",
             "(row.xs.copy)",
             "origin_start",
-            None,
+            Some("(row.xs.copy)"),
         ),
         (
             "aliased_local_borrow.sq",
@@ -458,7 +455,7 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             "let b = a",
             "let b = a.copy",
             "origin_start",
-            None,
+            Some(".copy"),
         ),
         (
             "aliased_nested_param.sq",
@@ -498,6 +495,18 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
         let records = records(&initial);
         let diag = record(&records, "diagnostic");
         assert_eq!(string(diag, "code"), code, "{diag:?}");
+        let repairs = array(diag, "quickFixes");
+        assert_eq!(repairs.len(), 1, "{file}: {diag:?}");
+        assert_eq!(field(&repairs[0], "complete").as_bool(), Some(true));
+        assert_eq!(
+            repairs[0].get("newText").and_then(JsonValue::as_str),
+            new_text
+        );
+        if file == "spent_field_projection.sq" {
+            assert_eq!(number(field(diag, "primarySpan"), "line"), 7);
+            assert_eq!(number(&array(diag, "related")[0], "line"), 6);
+            assert!(string(diag, "fix").contains("(row.xs.copy)"));
+        }
         let start = number(diag, blame) as usize;
         assert_eq!(
             source.get(start..start + old.len()),
@@ -506,9 +515,10 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
         );
         let mut expected = source.clone();
         expected.replace_range(start..start + old.len(), new);
-        if let Some(new_text) = action {
-            let actions = code_actions(&project, &path, &source);
-            let patched = actions.iter().filter_map(|action| {
+        let actions = code_actions(&project, &path, &source);
+        let patched = actions
+            .iter()
+            .filter_map(|action| {
                 let edits = action
                     .get("edit")?
                     .get("changes")?
@@ -516,17 +526,14 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
                     .values()
                     .next()?
                     .as_array()?;
-                if edits.len() != 1 || string(&edits[0], "newText") != new_text {
+                if edits.len() != 1 || string(&edits[0], "newText") != new_text.unwrap() {
                     return None;
                 }
                 Some(apply_edit(&source, &edits[0]))
-            });
-            assert!(
-                patched.into_iter().any(|text| text == expected),
-                "{file}: {actions:?}"
-            );
-        }
-        project.write(file, &expected).unwrap();
+            })
+            .find(|text| *text == expected);
+        let patched = patched.unwrap_or_else(|| panic!("{file}: {actions:?}"));
+        project.write(file, &patched).unwrap();
         invoke(&project, file, build, true).assert_ok();
     }
 
@@ -627,17 +634,22 @@ fn code_actions(project: &TempProject, path: &std::path::Path, source: &str) -> 
 
 #[test]
 fn check_handles_generated_library_sources_and_reports_type_and_ownership_errors() {
-    use crate::helpers::guest;
-    use squid_cli::test_harness::AbiValue;
-
     let project = TempProject::new().unwrap();
-    let mut generator = guest("io generate (bytes: #[U32]): #[U32] => return bytes");
-    let source = "type Shape is data = $Shape { width: U32 }\n";
-    let generated = generator
-        .call_text("generate", AbiValue::Text(source.into()))
+    project
+        .write(
+            "squid.json",
+            r#"{"generators":[{"module":"shape","input":"shape.txt","generator":"generator.sq"}]}"#,
+        )
         .unwrap();
-    assert_eq!(generated, source);
-    project.write("shape.sq", generated).unwrap();
+    project
+        .write(
+            "generator.sq",
+            "io generate (bytes: #[U32]): #[U32] => return bytes\n",
+        )
+        .unwrap();
+    project
+        .write("shape.txt", "type Shape is data = $Shape { width: U32 }\n")
+        .unwrap();
     let import = "import { Shape } from \"./shape\"\n";
     project
         .write(
@@ -665,13 +677,44 @@ fn check_handles_generated_library_sources_and_reports_type_and_ownership_errors
     assert_eq!(run.code, Some(1), "{run:?}");
     let output = records(&run);
     assert_eq!(
-        canonical_code(string(record(&output, "diagnostic"), "code")),
+        string(record(&output, "diagnostic"), "canonicalCode"),
         "TYPE_MISMATCH"
     );
+    assert_eq!(number(record(&output, "diagnostic"), "schemaVersion"), 1);
     project.write("lib.sq", format!("{import}func consume (xs: own #[U32]): U32 => return xs[0]\nfunc measure (s: Shape): U32 =>\n  let a = #[s.width]\n  let n = consume a\n  return @u32.add n a[0]\n")).unwrap();
     let run = invoke(&project, "lib.sq", false, false);
     assert_eq!(run.code, Some(1), "{run:?}");
     assert!(run.stderr.contains("[SPENT_VALUE]"), "{run:?}");
+
+    project
+        .write(
+            "shape.txt",
+            "type Shape is data = $Shape { width: U32 }\nfunc invalid (): U32 => return 1.5\n",
+        )
+        .unwrap();
+    project
+        .write(
+            "lib.sq",
+            format!("{import}func measure (s: Shape): U32 => return s.width\n"),
+        )
+        .unwrap();
+    let run = invoke(&project, "lib.sq", false, true);
+    assert_eq!(run.code, Some(1), "{run:?}");
+    let output = records(&run);
+    let diagnostic = record(&output, "diagnostic");
+    assert_eq!(
+        string(field(diagnostic, "provenance"), "phase"),
+        "generated_source"
+    );
+    assert!(string(diagnostic, "virtual_source").contains("func invalid"));
+    assert_eq!(number(field(diagnostic, "primarySpan"), "line"), 2);
+    assert!(!project.path().join("shape.sq").exists());
+    let run = invoke(&project, "lib.sq", false, false);
+    assert!(
+        run.stderr
+            .contains("from shape.txt via generator.sq (stage0 generated_source)"),
+        "{run:?}"
+    );
 }
 
 #[test]
@@ -780,4 +823,125 @@ fn diagnostics_distinguish_record_members_kernel_effects_and_raw_io_types() {
     assert!(entry.stdout.contains("#kernel"));
     let alias = cli(&["explain", "ALIASED_UPDATE"]);
     assert!(alias.assert_ok().stdout.contains("handler"));
+}
+
+#[test]
+fn diagnostic_json_keeps_source_locations_documentation_and_repairs() {
+    let project = TempProject::new().unwrap();
+    project
+        .write("type.sq", "io main (): U32 => return 1.5\n")
+        .unwrap();
+    let run = invoke(&project, "type.sq", false, true);
+    assert_eq!(run.code, Some(1));
+    let output = records(&run);
+    let diag = record(&output, "diagnostic");
+    assert_eq!(number(diag, "schemaVersion"), 1);
+    assert_eq!(string(diag, "severity"), "error");
+    assert_eq!(string(diag, "rawCode"), "type_mismatch");
+    assert_eq!(string(diag, "canonicalCode"), "TYPE_MISMATCH");
+    assert_eq!(string(diag, "scope"), "io main");
+    assert_eq!(number(field(diag, "primarySpan"), "line"), 1);
+    assert!(number(field(diag, "primarySpan"), "col") >= 1);
+    assert_eq!(string(diag, "docRef"), "squid explain TYPE_MISMATCH");
+    assert!(!string(diag, "headline").is_empty());
+    assert!(array(diag, "quickFixes").is_empty());
+    assert!(array(diag, "related").is_empty());
+    assert_eq!(
+        field(record(&output, "compilation"), "success").as_bool(),
+        Some(false)
+    );
+
+    let related_file = project
+        .write("caller.sq", "import a\nlet x = generated ()\n")
+        .unwrap();
+    let raw = squid_cli::diag::parse_json(&format!(
+        r#"{{"kind":"diagnostic","filename":"/virtual/shape.sq","start":28,"end":31,"code":"type_mismatch","message":"Types do not match","virtual_source":{},"provenance":{{"stage":"stage0","phase":"generated_source","input":"shape.txt","generator":"generator.sq"}},"related":{{"filename":{},"start":10,"end":15}}}}"#,
+        squid_cli::diag::json_escape("func generated (): U32 => return 1.5\n"),
+        squid_cli::diag::json_escape(related_file.to_str().unwrap()),
+    )).unwrap();
+    let enriched = squid_cli::diag::enrich_diagnostic(&raw).unwrap();
+    let related = &array(&enriched, "related")[0];
+    assert_eq!(number(related, "line"), 2);
+    assert_eq!(number(related, "col"), 2);
+    assert_eq!(string(related, "filename"), related_file.to_str().unwrap());
+    assert_eq!(number(field(&enriched, "primarySpan"), "line"), 1);
+    let records = squid_cli::diag::parse_compiler_diagnostics(&raw.to_json());
+    let rendered = squid_cli::diag::format_diagnostics(&records);
+    assert!(rendered.contains("func generated (): U32 => return 1.5"));
+    assert!(rendered.contains("from shape.txt via generator.sq (stage0 generated_source)"));
+    assert!(rendered.contains(&format!("note: related at {}:2:2", related_file.display())));
+}
+
+#[test]
+fn diagnostic_advice_respects_record_fields_effects_and_string_types() {
+    use squid_cli::diag::{enrich_diagnostic, humanize_token, json_escape, parse_json};
+    for (token, text) in [
+        ("kw_func", "'func'"),
+        ("fat_arrow", "'=>'"),
+        ("colon_equal", "':='"),
+        ("eof", "end of file"),
+    ] {
+        assert_eq!(humanize_token(token), text);
+    }
+    for (code, source, extras, expected, excluded) in [
+        (
+            "unknown_record_field",
+            "p.z",
+            "",
+            &["declared"][..],
+            ".length",
+        ),
+        (
+            "missing_member",
+            "p.len",
+            r#","details":{"explanation":{"member":"len","candidates":[{"operand":"{ x: U32, y: U32 }"}]}}"#,
+            &["Available fields", "x", "y"][..],
+            ".length",
+        ),
+        (
+            "kernel_effectful",
+            "#kernel func k (): U32 => return 0",
+            "",
+            &["pure"][..],
+            "`use`",
+        ),
+        (
+            "unknown_value",
+            "str",
+            "",
+            &["`String`", "`Text`"][..],
+            "#[U8]",
+        ),
+        (
+            "unsupported_type",
+            "str",
+            "",
+            &["`String`", "`Text`"][..],
+            "#[U8]",
+        ),
+        (
+            "entry_type",
+            "io",
+            "",
+            &["#[U32]", "#kernel"][..],
+            "handler",
+        ),
+        (
+            "aliased_update",
+            "xs[0] := 9",
+            r#","origin_kind":"aliased""#,
+            &["`handler`"][..],
+            "let b =",
+        ),
+    ] {
+        let raw = parse_json(&format!(
+            r#"{{"filename":"fixture.sq","code":"{code}","start":0,"end":{},"message":"fixture","virtual_source":{}{extras}}}"#,
+            source.len(), json_escape(source),
+        )).unwrap();
+        let diag = enrich_diagnostic(&raw).unwrap();
+        let fix = string(&diag, "fix");
+        assert!(expected.iter().all(|text| fix.contains(text)), "{diag:?}");
+        assert!(!fix.contains(excluded), "{diag:?}");
+        assert!(array(&diag, "quickFixes").is_empty(), "{diag:?}");
+    }
 }

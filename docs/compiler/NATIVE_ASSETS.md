@@ -3,15 +3,13 @@
 `native-assets-v1` extends [project protocol version 1](PROJECT_PROTOCOL.md):
 `squidc` captures external bytes and generates typed Squid modules. Hosts send
 sources and options; parsing and dependency tracking run inside the compiler.
-Source-only sessions retain their existing request/reply behavior. The
-TypeScript parser wrapper in [host/assets.ts](../../host/assets.ts) remains
-available for custom parsers.
+Source-only sessions retain their existing request/reply behavior.
 
 Implementation: [native_assets.goose](../../compiler-goose/src/backend/native_assets.goose),
 [native_asset_readers.goose](../../compiler-goose/src/backend/native_asset_readers.goose),
 [native_asset_wgsl.goose](../../compiler-goose/src/backend/native_asset_wgsl.goose). Independent framing
 and conformance tests live in
-[native_asset_protocol.test.ts](../../tests/guest/native_asset_protocol.test.ts).
+[native_asset_protocol.rs](../../tools/squid-cli/tests/serve_scoped_and_types/native_asset_protocol.rs).
 
 ## Open and acquire inputs
 
@@ -323,6 +321,6 @@ new process; native asset configuration must be supplied again on reopen.
 Run the independent wire/conformance suite with:
 
 ```sh
-deno test --allow-read --allow-write --allow-run \
-  tests/guest/native_asset_protocol.test.ts -- /absolute/path/to/squidc
+SQUIDC_BIN=/absolute/path/to/squidc cargo test --locked \
+  --manifest-path tools/squid-cli/Cargo.toml --test serve_scoped_and_types native_asset_protocol::
 ```

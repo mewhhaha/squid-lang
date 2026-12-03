@@ -272,92 +272,42 @@ consuming a native ID.
 
 ## Helix LSP bridge
 
-Task 050 adds `host/lsp.ts`, a small Deno stdio adapter. Helix speaks
-standard LSP JSON-RPC with Content-Length framing to it; it speaks the separate
-eight-byte native protocol to squidc. Keep logs on stderr. Bound LSP headers to 8
-KiB and Content-Length bodies to 64 MiB before allocation. Malformed/truncated
-framing closes the bridge and reaps its child; valid framing with invalid JSON
-returns ParseError (-32700), and an invalid JSON-RPC request object returns
-InvalidRequest (-32600). The proposed launch is:
+Helix launches the native `squid lsp` server over stdio. The server uses
+LSP JSON-RPC with Content-Length framing and communicates with the compiler
+over the separate [project protocol](PROJECT_PROTOCOL.md).
+
+Build from the repository root and install the grammar, queries, native
+server and formatter registration:
 
 ```sh
-deno run --allow-read --allow-run host/lsp.ts \
-  --compiler /absolute/path/to/squidc \
-  --prelude /absolute/path/to/std/prelude.sq \
-  --std-root /absolute/path/to/std
+just build
+just install-helix
+hx --health squid
 ```
 
-Use absolute paths in the installed configuration. Repeated optional
-`--import prefix=/absolute/root` arguments map directly to native import
-aliases; otherwise only std/ is configured. No source-file writes or parser
-functions are involved. Cache persistence is disabled for the editor child. One
-child serves the active document as its opened entry; switching completion to
-another document closes/reaps it and opens that document. Maintain all open Squid
-buffers as complete overlays, so imports observe unsaved buffers. These children
-are separate from any build client; cancellation never kills a running
-application/build session.
+The installer uses the release CLI built in this checkout and updates the
+managed language block. For a grammar and query refresh, run
+`just install-helix --highlight-only`. Restart Helix to load the updated
+parser. See the [Helix registration](../../editor/helix/languages.toml) and
+[installer](../../editor/helix/install.py).
 
-Implement initialize/initialized, shutdown/exit, didOpen/didChange/didClose,
-textDocument/completion and `$/cancelRequest`. Advertise full text
-synchronization (`openClose: true`, `change: 1`), `positionEncoding: "utf-16"`,
-and `completionProvider: {resolveProvider:false, triggerCharacters:[".","#"]}`.
-Return a CompletionList, with isIncomplete equal to native truncated. Each item
-has label, plain-text textEdit, detail, filterText excluding a constructor's
-`#`, sortText as the three-digit zero-padded response index, and LSP kind mapped
-as value=6, function=3, type=7, constructor=4, field=5, member=2, module=9. Do
-not advertise hover, formatting, signature help, import edits or resolve. For a
-whole `@hole` replacement, filterText starts with the typed hole name without
-`@`, followed by the insertion spelling. This keeps Helix's local filter from
-hiding valid suggestions; textEdit still replaces only the hole.
-
-The bridge translates UTF-16 line/character positions to UTF-8 offsets against
-the captured document and converts native edits back against that same copy;
-handle CRLF and supplementary code points without splitting them. It accepts
-file URIs only. Apply each full-text didChange only when its document version is
-newer; ignore/log an out-of-order notification without regressing the buffer.
-didClose removes the buffer override; didChange increments the workspace
-snapshot token and invalidates older pending replies. Watch `.sq` changes
-recursively under workspace/std/import roots, and root-parent events for symlink
-replacement; changes also invalidate the token. An imported path outside these
-watched roots is reacquired at the next query, but unsolicited stale
-invalidation for its disk edits is outside this initial bridge contract. Stale
-replies produce ContentModified (-32801), explicit cancellation/deadline
-RequestCancelled (-32800), invalid parameters -32602, unknown methods -32601,
-and child startup/protocol failures -32603. Ignore unknown notifications. Use
-the
-[LSP 3.17 specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
-for JSON-RPC lifecycle, completion items and cancellation semantics.
-
-Task 050 updates the existing managed block through
-[helix_languages.ts](../../editor/helix/languages.ts), preserving unrelated user
-configuration and the current Tree-sitter grammar/highlights/rainbows:
-
-For an existing installation, `deno task helix:highlight` refreshes only the
-parser and highlighting queries, preserving language-server and formatter
-settings. Restart Helix afterward to load the new parser.
+For a manual registration with `squid` on PATH, use these values in
+`languages.toml`:
 
 ```toml
 [language-server.squid]
-command = "deno"
-args = ["run", "--allow-read", "--allow-run",
-        "/projects/squid-lang/host/lsp.ts", "--compiler",
-        "/projects/squid-lang/compiler-goose/build/squidc-goose", "--prelude",
-        "/projects/squid-lang/std/prelude.sq", "--std-root", "/projects/squid-lang/std"]
+command = "squid"
+args = ["lsp"]
 
 [[language]]
 name = "squid"
 language-servers = ["squid"]
-# Retain the existing language block's other fields.
+formatter = { command = "squid", args = ["fmt", "--stdin"] }
 ```
 
-Update the existing Squid language block rather than adding a duplicate. Update
-installer health assertions and registration tests from “no language server” to
-configured squid. Helix supports this server table and language assignment in
-[languages.toml](https://docs.helix-editor.com/languages.html). In insert mode,
-manual completion is Ctrl-x in the
-[default keymap](https://docs.helix-editor.com/keymap.html#insert-mode).
-Qualification must use `hx --health squid` and a real unsaved-buffer completion
-session; syntax highlighting alone is insufficient.
+Add the fields to the existing Squid language block if one is present. In
+Helix insert mode, Ctrl-x requests completions. Verify an unsaved-buffer
+completion after installation.
 
 ## Acceptance transcripts for task 050
 
@@ -480,12 +430,13 @@ module with no entry declaration; revision 0 is a required acceptance case.
 
 ## Original specification qualification
 
-Implementation: `d7e2b89`. Deno formatting, seven local links/anchors and the
+Implementation: `d7e2b89`. Formatting, seven local links/anchors and the
 JSON/TOML examples pass review. Incomplete call/member/hole, imported/shadowed
 names, generic evidence, Unicode edits, revisions, cancellation and rapid
 overlay changes have explicit acceptance transcripts. At that milestone the
 documentation supplied no executable feature or demonstrated latency; the
-implementation evidence follows below.
+compiler implementation evidence follows below. The earlier adapter contract
+is in the [original completion document](https://github.com/mewhhaha/squid-lang/blob/7836b9da281bf6fb43aab955ccec4594e0eeb593/docs/compiler/EDITOR_COMPLETION.md#helix-lsp-bridge).
 
 ## Implemented ownership and limits
 
@@ -516,20 +467,8 @@ completion_limit diagnostic and marks truncated; an oversized context is removed
 before proved items. Filename admission is bounded at 4,096 UTF-8 bytes so
 required echoes fit too.
 
-[The client](../../host/editor_completion.ts) validates complete DTOs, echoes,
-UTF-8 edits and owned diagnostic graphs. It captures overlays/options before
-queueing on the existing serial transport. Queued cancellation consumes no ID;
-active cancellation reaps the child and rejects pending work. Native assets and
-host asset-parser sources are available privately without publishing resource
-handles or build caches. Failed/incomplete queries leave successful compilation
-and its Wasm unchanged.
-
-[The bridge](../../host/lsp.ts) owns full document snapshots and process
-generations, converts UTF-16/UTF-8 including CRLF/supplementary code points, and
-rejects stale versions/snapshots/cursors. It watches source/import roots and
-parent replacements, aborts at 250 ms from request receipt and reaps on
-teardown. Framing is independent of the native transport, bounded before
-allocation. Installer updates preserve adjacent unmanaged language configuration
-and the existing grammar/highlight/rainbow assets; they add no formatter.
-See [CONTINUE.md](../../CONTINUE.md) for current compiler gate and editor
-verification status.
+The [native project client](../../tools/squid-cli/src/project_client.rs)
+checks the completion envelope and exposes the reply metadata. The
+[native LSP server](../../tools/squid-cli/src/lsp.rs) tracks open documents and
+converts between editor UTF-16 positions and compiler UTF-8 byte offsets.
+See [CONTINUE.md](../../CONTINUE.md) for recent compiler qualification.

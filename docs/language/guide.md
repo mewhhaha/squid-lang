@@ -677,9 +677,8 @@ enough type information to resolve dispatch; annotate unconstrained parameters.
 unless an implementation explicitly accepts them. `/` supports F32 and U32; U32
 division truncates and a zero divisor fails/traps. Bool supports ordinary
 equality. Structural equality for arrays, records and algebraic data is opt-in
-through [std/equality](../../std/equality.sq) and the
-[derivation tool](../host/derive.md), which can also generate debug formatting
-and explicitly versioned codecs from checked declarations.
+through [std/equality](../../std/equality.sq) and
+[compiler-derived traits](../host/derive.md).
 
 ```squid
 type Count is data = $Count U32
@@ -1338,9 +1337,9 @@ io label (count: U32) => return
 `text.from_scalars` validates an external `Array U32`, returning `Maybe Text`;
 it rejects surrogate values and values above U+10FFFF. Since `Text` is a type
 alias, code can also construct an array without validation. Validate values at
-the host boundary: `encodeText` and `decodeText` from `mod.ts` convert between
-JavaScript strings and the existing `Array U32` guest ABI, rejecting unpaired
-UTF-16 surrogates and invalid scalar values. No numeric ABI change is needed.
+the host boundary. Rust hosts can encode a string as U32 lanes with
+`str::chars`; when decoding guest lanes, `char::from_u32` rejects invalid
+Unicode scalar values.
 `@panic` still requires a literal; send a dynamic assertion message through an
 explicit `Array U32 -> U32 ! {Foreign}` host callback or return the `Text` to
 the host.
@@ -2003,13 +2002,11 @@ predicate implementations. Scalar and reference representations erase the opaque
 runtime allocation or tag. See [spec.md](spec.md) for module import and
 visibility rules.
 
-Hosts can register typed parsers for external files through `createCompiler`'s
-`assets` option. Source imports those virtual modules normally, for example
-`import { value } from "./settings.json"`. Parsers return type descriptions and
-values, or types and references to host resource snapshots. See
-[typed asset imports](../host/assets.md) for JSON and shader integration. This
-is an explicit host parser boundary; the native CLI alone does not choose file
-parsers.
+A native project session can map external files to typed virtual Squid
+modules. Source imports those modules normally, for example
+`import { value } from "./settings.json"`. The session configuration selects
+the file reader. See [typed asset imports](../host/assets.md) for JSON and
+shader integration.
 
 `io`, `io const` and `io let` mark host entrypoints. Exactly the
 entry module's entry declarations become Wasm exports, under their own names; a build needs at
@@ -2099,8 +2096,8 @@ type-valued computation outside `#for`/`#if`, and exposed multi-shot
 continuation values. Do not infer availability from editor highlighting or
 design examples.
 
-Hosts use `host/guest.ts`. The owned-storage integration uses guest ABI 8 and
-session protocol 2. Ordinary programs can still emit earlier profiles while the
+The native CLI uses its Rust wtime adapter. The owned-storage integration
+uses guest ABI 8 and session protocol 2. Ordinary programs can still emit earlier profiles while the
 legacy backend is being retired; the host rejects mixed-profile modules. Numeric
 arrays cross as copied typed arrays; host callbacks are explicit scalar or
 numeric-array capabilities. Async capabilities suspend a guest invocation
@@ -2109,7 +2106,7 @@ stays bound to that invocation: calling it after the invocation ends fails; a
 later host argument cannot rebind it. Records, general arrays and persistent
 guest handles are not host ABI values yet. There are no implicit
 window/filesystem/network imports. For details read `docs/host/guest-abi.md`,
-`docs/language/effects-and-io.md`, `host/README.md`, and `std/README.md`.
+`docs/language/effects-and-io.md` and `std/README.md`.
 
 ## Selectors, conversion, and type witnesses
 

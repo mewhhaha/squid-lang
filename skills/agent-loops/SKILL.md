@@ -11,22 +11,22 @@ Use this operating loop whenever writing, refactoring, or debugging Squid code. 
 
 ```sh
 # 1. Type-check & ownership-check (works on libraries without io entries, including generator projects)
-deno task squid check path/to/module.sq --json
+squid check path/to/module.sq --json
 
 # 2. Run Squid unit & trap tests with structured output
-deno task squid test path/to/tests --json
+squid test path/to/tests --json
 
 # 3. Look up exact guidance for any canonical or raw diagnostic code
-deno task squid explain <CODE>
+squid explain <CODE>
 
 # 4. Format before finishing
-deno task squid fmt path/to/module.sq
+squid fmt path/to/module.sq
 ```
 
 For Wasm compilation of an `io` / `#kernel` / `#process` root:
 
 ```sh
-deno task squid build path/to/entry.sq build/out.wasm --json
+squid build path/to/entry.sq build/out.wasm --json
 ```
 
 ## 2. Reading v1 Enriched Diagnostic JSON
@@ -96,7 +96,7 @@ Key fields to inspect first:
 
 Squid compiles explicit `@panic` messages and bounds-check trap sites into the Wasm `squid:traps` custom section so host runners decode exact failure reasons and source locations:
 
-- In **`squid test`** (`deno task squid test --json`), unexpected traps report the decoded trap kind/message (such as `@panic` payload text or array out-of-bounds index/length) and source file/line alongside the failing test case.
+- In **`squid test`** (`squid test --json`), unexpected traps report the decoded trap kind/message (such as `@panic` payload text or array out-of-bounds index/length) and source file/line alongside the failing test case.
 - In **`pen test-squid`**, host integration runs surface the same `squid:traps` payload and location when a guest frame or kernel traps.
 - For intentional trap tests (`test expect_trap "..."`), verify the test actually triggers the intended trap rather than failing earlier during setup; for unexpected traps, inspect the reported source line and array indices/bounds first.
 

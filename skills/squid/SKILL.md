@@ -40,12 +40,12 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 ## Fast Verification Loop
 
 ```sh
-deno task squid check path/to/file.sq
-deno task squid build path/to/file.sq build/out.wasm
-deno task squid guide --cheatsheet
-deno task squid guide --idioms
-deno task squid guide --list
-deno task squid explain <CODE>
+squid check path/to/file.sq
+squid build path/to/file.sq build/out.wasm
+squid guide --cheatsheet
+squid guide --idioms
+squid guide --list
+squid explain <CODE>
 ```
 
 For machine-readable JSON diagnostics (editor/tooling integration), append `--json`.

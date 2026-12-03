@@ -5966,14 +5966,34 @@ fn build_code_actions_json(
             .unwrap_or("")
             .trim();
 
+        let repair = crate::diag::compiler_quick_fix(&diag.raw, &doc.text);
+        if let Some(fix) = &repair
+            && seen_titles.insert(fix.title.clone())
+        {
+            let range = format_utf16_range(&doc.text, fix.start, fix.end);
+            let edit = format!(
+                "{{\"range\":{range},\"newText\":{}}}",
+                json_escape(&fix.new_text)
+            );
+            actions.push(format_code_action(
+                &fix.title,
+                "quickfix",
+                true,
+                &doc.uri,
+                &[edit],
+            ));
+        }
+
         // 2a. Missing `$` prefix on known constructors (prelude or local data types)
         let is_local_ctor = local_decls
             .iter()
             .any(|d| d.constructors.iter().any(|c| c.name == span_text));
-        if matches!(
-            code_upper.as_str(),
-            "UNKNOWN_VALUE" | "UNKNOWN_NAME" | "UNKNOWN_CONSTRUCTOR"
-        ) && (matches!(span_text, "Some" | "Nothing" | "Ok" | "Err") || is_local_ctor)
+        if repair.is_none()
+            && matches!(
+                code_upper.as_str(),
+                "UNKNOWN_VALUE" | "UNKNOWN_NAME" | "UNKNOWN_CONSTRUCTOR"
+            )
+            && (matches!(span_text, "Some" | "Nothing" | "Ok" | "Err") || is_local_ctor)
         {
             let title = format!("Prefix constructor with `$` (`${span_text}`)");
             if seen_titles.insert(title.clone()) {
@@ -5986,51 +6006,19 @@ fn build_code_actions_json(
             }
         }
 
-        // 2b. `.len` -> `.length`
-        if code_upper == "MISSING_MEMBER" && span_text == "len" {
-            let title = "Replace `.len` with `.length`".to_string();
-            if seen_titles.insert(title.clone()) {
-                let r = format_utf16_range(&doc.text, eff_start, eff_end);
-                let edit = format!("{{\"range\":{r},\"newText\":\"length\"}}");
-                actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
-            }
-        }
-
-        // 2c. Ownership / borrow errors -> add `.copy` AND offer promoting parameter to `own`
         if matches!(
             code_upper.as_str(),
-            "SPENT_VALUE"
-                | "USE_AFTER_MOVE"
-                | "OWN_ARGUMENT"
-                | "RESULT_NOT_OWNED"
-                | "ALIASED_UPDATE"
-                | "BORROW_CONFLICT"
-                | "BORROW_ESCAPE"
-        ) && !span_text.is_empty()
-            && !span_text.ends_with(".copy")
-        {
-            let title = format!("Pass/return a copy (`{span_text}.copy`)");
-            if seen_titles.insert(title.clone()) {
-                let r = format_utf16_range(&doc.text, eff_start, eff_end);
-                let replacement = if span_text.contains(' ') {
-                    format!("({span_text}).copy")
-                } else {
-                    format!("{span_text}.copy")
-                };
-                let edit = format!(
-                    "{{\"range\":{r},\"newText\":{}}}",
-                    json_escape(&replacement)
-                );
-                actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
-            }
+            "ALIASED_UPDATE" | "BORROW_CONFLICT" | "BORROW_ESCAPE"
+        ) {
             let base_var = span_text
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .next()
                 .unwrap_or("");
-            if let Some(act) =
-                build_promote_param_to_own_action(doc, &local_decls, eff_start, base_var, true)
+            if repair.is_none()
+                && let Some(action) =
+                    build_promote_param_to_own_action(doc, &local_decls, eff_start, base_var, true)
             {
-                actions.push(act);
+                actions.push(action);
             }
         }
 
@@ -6058,16 +6046,6 @@ fn build_code_actions_json(
                 {
                     actions.push(act);
                 }
-            }
-        }
-
-        // 2d. Bare `[...]` -> `#[...]`
-        if code_upper == "UNSUPPORTED_EXPRESSION" && span_text.starts_with('[') {
-            let title = "Convert to owned array literal `#[...]`".to_string();
-            if seen_titles.insert(title.clone()) {
-                let r = format_utf16_range(&doc.text, diag.start, diag.start);
-                let edit = format!("{{\"range\":{r},\"newText\":\"#\"}}");
-                actions.push(format_code_action(&title, "quickfix", true, &doc.uri, &[edit]));
             }
         }
 
@@ -9616,6 +9594,7 @@ func demo (arr: Array U32) -> (i: U32): U32 =>
             text: src.to_string(),
             version: 1,
             last_compiler_diags: vec![RawDiagnostic {
+                raw: JsonValue::Null,
                 code: "index_proof_required".to_string(),
                 filename: "/tmp/squid_lsp_quickfixes_test.sq".to_string(),
                 start: idx_start,

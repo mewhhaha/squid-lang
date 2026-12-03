@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use wtime_runtime::{
-    Caller, Config, Engine, Error, ErrorKind, External, ExternalKind, Func, Instance, Linker,
-    Memory, Module, RunOutcome, Store, Value,
+    Caller, Config, Engine, Error, ErrorKind, External, ExternalKind, ExternalType, Func, Instance,
+    Linker, Memory, Module, RunOutcome, Store, ValType, Value,
 };
 
 pub const TEST_REPORT_MAGIC: u32 = 0x4254_5354;
@@ -422,6 +422,16 @@ impl<'a> Reader<'a> {
     }
 
     fn u32_leb(&mut self) -> Result<u32, String> {
+        let start = self.offset;
+        let value = self.wasm_u32()?;
+        if self.offset - start > 1 && self.bytes[self.offset - 1] == 0 {
+            return Err("overlong u32 LEB128".into());
+        }
+        Ok(value)
+    }
+
+    // Wasm permits padded encodings in its framing. Squid metadata uses minimal LEBs.
+    fn wasm_u32(&mut self) -> Result<u32, String> {
         let mut value: u32 = 0;
         let mut shift = 0u32;
         for _ in 0..5 {
@@ -452,23 +462,25 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn wasm_sections(wasm: &[u8]) -> Result<Reader<'_>, String> {
+    wasm.strip_prefix(b"\0asm\x01\0\0\0")
+        .map(Reader::new)
+        .ok_or_else(|| "invalid WebAssembly binary header".into())
+}
+
 pub fn extract_custom_sections<'a>(wasm: &'a [u8], target: &str) -> Result<Vec<&'a [u8]>, String> {
-    if wasm.len() < 8 || &wasm[0..4] != b"\0asm" || &wasm[4..8] != &[1, 0, 0, 0] {
-        return Err("invalid WebAssembly binary header".to_string());
-    }
-    let mut reader = Reader::new(&wasm[8..]);
+    let mut reader = wasm_sections(wasm)?;
     let mut found = Vec::new();
     while reader.remaining() > 0 {
         let section_id = reader.byte()?;
-        let section_size = reader.u32_leb()? as usize;
+        let section_size = reader.wasm_u32()? as usize;
         let payload = reader.take(section_size)?;
         if section_id == 0 {
             let mut sub = Reader::new(payload);
-            let name_len = sub.u32_leb()? as usize;
-            let name_bytes = sub.take(name_len)?;
-            if let Ok(name) = std::str::from_utf8(name_bytes)
-                && name == target
-            {
+            let name_len = sub.wasm_u32()? as usize;
+            let name = std::str::from_utf8(sub.take(name_len)?)
+                .map_err(|_| "invalid UTF-8 custom section name")?;
+            if name == target {
                 found.push(&payload[sub.offset..]);
             }
         }
@@ -556,10 +568,30 @@ pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
     let has_structured = version >= 5 && version <= 7;
     let has_tasks = version == 7;
 
+    if version == 8 {
+        for legacy in [
+            "squid:ownership",
+            "squid:tasks",
+            "squid:cycles",
+            "squid:memory-profile",
+        ] {
+            if !extract_custom_sections(wasm, legacy)?.is_empty() {
+                return Err(format!("ABI 8 cannot declare legacy {legacy} metadata"));
+            }
+        }
+    }
+    let mut names = BTreeSet::new();
+    let mut export_name = |reader: &mut Reader<'_>| -> Result<String, String> {
+        let name = reader.string()?;
+        if !names.insert(name.clone()) {
+            return Err(format!("duplicate squid:abi export {name}"));
+        }
+        Ok(name)
+    };
     let fn_count = reader.u32_leb()?;
     let mut functions = Vec::with_capacity((fn_count as usize).min(reader.remaining()));
     for _ in 0..fn_count {
-        let name = reader.string()?;
+        let name = export_name(&mut reader)?;
         let param_tag = reader.byte()?;
         let parameter = if param_tag == 31 && version == 8 {
             let meta = value_from_tag(reader.byte()?)?;
@@ -618,7 +650,7 @@ pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
     let const_count = reader.u32_leb()?;
     let mut constants = Vec::with_capacity((const_count as usize).min(reader.remaining()));
     for _ in 0..const_count {
-        let name = reader.string()?;
+        let name = export_name(&mut reader)?;
         let tag = reader.byte()?;
         let ty =
             scalar_from_tag(tag).ok_or_else(|| format!("unknown squid:abi scalar tag {tag}"))?;
@@ -627,11 +659,169 @@ pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
     if reader.remaining() != 0 {
         return Err("trailing bytes in squid:abi section".to_string());
     }
-    Ok(Some(AbiManifest {
+    let abi = AbiManifest {
         version,
         functions,
         constants,
-    }))
+    };
+    if version == 8 {
+        validate_abi_exports(wasm, &abi)?;
+    }
+    Ok(Some(abi))
+}
+
+fn validate_abi_exports(wasm: &[u8], abi: &AbiManifest) -> Result<(), String> {
+    let invocation = has_invocation_finish(wasm)?;
+    let single_shot = !extract_custom_sections(wasm, "squid:single_shot")?.is_empty();
+    let traps = !extract_custom_sections(wasm, "squid:traps")?.is_empty();
+    let mut required = BTreeMap::new();
+    let mut declare = |name, kind| {
+        if required.insert(name, kind).is_some() {
+            Err(format!("duplicate squid:abi export {name}"))
+        } else {
+            Ok(())
+        }
+    };
+    let mut packets = false;
+    let mut host_ro = false;
+    for function in &abi.functions {
+        declare(function.name.as_str(), 0)?;
+        let array = |ty| matches!(ty, ValueType::Array(_));
+        let view = |ty| matches!(ty, ValueType::View(_));
+        match function.parameter {
+            ParamType::Value(ty) => {
+                packets |= array(ty);
+                host_ro |= view(ty);
+            }
+            ParamType::Callback { parameter, result } => {
+                packets |= array(parameter) || view(parameter) || array(result);
+                host_ro |= view(result);
+            }
+            ParamType::HostPair { meta, .. } => {
+                packets |= array(meta);
+                host_ro = true;
+            }
+            _ => unreachable!("legacy parameter in ABI 8"),
+        }
+        packets |= matches!(function.result, ResultType::Value(ValueType::Array(_)));
+    }
+    for constant in &abi.constants {
+        declare(constant.name.as_str(), 3)?;
+    }
+    if invocation {
+        declare("squid:finish_invocation", 0)?;
+    }
+    // Kernel wrappers use the packet arena even for scalar wire schemas.
+    let kernels = !extract_custom_sections(wasm, "squid:kernels")?.is_empty();
+    if kernels || packets && !single_shot {
+        declare("squid:memory", 2)?;
+        declare("squid:allocate", 0)?;
+        declare("squid:reset", 0)?;
+    }
+    if host_ro && !single_shot {
+        declare("squid:host_ro", 2)?;
+    }
+    let mut sections = wasm_sections(wasm)?;
+    let mut actual = BTreeSet::new();
+    while sections.remaining() > 0 {
+        let id = sections.byte()?;
+        let size = sections.wasm_u32()? as usize;
+        let payload = sections.take(size)?;
+        if id != 7 {
+            continue;
+        }
+        let mut reader = Reader::new(payload);
+        for _ in 0..reader.wasm_u32()? {
+            let len = reader.wasm_u32()? as usize;
+            let name =
+                std::str::from_utf8(reader.take(len)?).map_err(|_| "invalid Wasm export name")?;
+            let kind = reader.byte()?;
+            reader.wasm_u32()?;
+            if !actual.insert(name) {
+                return Err(format!("duplicate Wasm export {name}"));
+            }
+            let expected = required.remove(name).or(match name {
+                "squid:memory" if traps => Some(2),
+                "squid:par_run" => Some(0), // The compiled module checks for its paired import.
+                "squid:alloc_raw" if single_shot => Some(0),
+                _ => None,
+            });
+            if expected != Some(kind) {
+                return Err(format!("undeclared or mismatched Wasm export {name}"));
+            }
+        }
+        if reader.remaining() != 0 {
+            return Err("trailing bytes in Wasm exports".into());
+        }
+    }
+    if let Some((name, _)) = required.first_key_value() {
+        return Err(format!("missing Wasm export {name} declared by squid:abi"));
+    }
+    Ok(())
+}
+
+fn machine_type(ty: ValueType) -> ValType {
+    match ty {
+        ValueType::Scalar(ScalarType::U64 | ScalarType::I64) => ValType::I64,
+        ValueType::Scalar(ScalarType::F32) => ValType::F32,
+        ValueType::Scalar(ScalarType::F64) => ValType::F64,
+        _ => ValType::I32,
+    }
+}
+
+fn validate_abi_signatures(
+    instance: Instance,
+    store: &Store,
+    abi: &AbiManifest,
+    single_shot: bool,
+) -> Result<(), GuestError> {
+    let check_function = |name, params: &[ValType], results: &[ValType]| {
+        let item = instance.export(store, name).map_err(runtime)?;
+        match store.external_type(item).map_err(runtime)? {
+            ExternalType::Func(ty) if ty.params == params && ty.results == results => Ok(()),
+            _ => Err(runtime(format!("mismatched Wasm signature for {name}"))),
+        }
+    };
+    for function in &abi.functions {
+        let params = match function.parameter {
+            ParamType::Value(ValueType::View(_)) if single_shot => {
+                &[ValType::I32, ValType::I32][..]
+            }
+            ParamType::Value(ty) => &[machine_type(ty)],
+            ParamType::Callback { .. } => &[ValType::EXTERNREF],
+            ParamType::HostPair { .. } => &[ValType::I64],
+            _ => unreachable!("legacy parameter in ABI 8"),
+        };
+        let ResultType::Value(ty) = function.result else {
+            unreachable!("legacy result in ABI 8")
+        };
+        check_function(&function.name, params, &[machine_type(ty)])?;
+    }
+    for constant in &abi.constants {
+        let item = instance.export(store, &constant.name).map_err(runtime)?;
+        if !matches!(store.external_type(item).map_err(runtime)?,
+            ExternalType::Global(ty) if ty.value == machine_type(ValueType::Scalar(constant.ty)))
+        {
+            return Err(runtime(format!(
+                "mismatched Wasm global type for {}",
+                constant.name
+            )));
+        }
+    }
+    for name in [
+        "squid:allocate",
+        "squid:reset",
+        "squid:alloc_raw",
+        "squid:par_run",
+    ] {
+        if instance.export(store, name).is_ok() {
+            check_function(name, &[ValType::I32], &[ValType::I32])?;
+        }
+    }
+    if instance.export(store, "squid:finish_invocation").is_ok() {
+        check_function("squid:finish_invocation", &[], &[ValType::I32])?;
+    }
+    Ok(())
 }
 
 pub fn parse_test_metadata(wasm: &[u8]) -> Result<Option<Vec<TestMetadata>>, String> {
@@ -748,6 +938,9 @@ pub fn decode_test_report(words: &[u32]) -> Result<TestReport, String> {
     }
     let passed = next_word()?;
     let failed = next_word()?;
+    if failed as usize > (words.len() - offset) / 5 {
+        return Err("truncated BTST failure records".into());
+    }
     let mut failures = Vec::with_capacity(failed as usize);
     let read_text = |offset: &mut usize| -> Result<String, String> {
         if *offset >= words.len() {
@@ -760,10 +953,10 @@ pub fn decode_test_report(words: &[u32]) -> Result<TestReport, String> {
         }
         let mut s = String::with_capacity(len);
         for &cp in &words[*offset..*offset + len] {
-            match char::from_u32(cp) {
-                Some(ch) => s.push(ch),
-                None => s.push(char::REPLACEMENT_CHARACTER),
-            }
+            s.push(
+                char::from_u32(cp)
+                    .ok_or_else(|| format!("invalid BTST Unicode scalar U+{cp:04X}"))?,
+            );
         }
         *offset += len;
         Ok(s)
@@ -1063,6 +1256,20 @@ impl WtimeGuest {
         let module = engine
             .compile(wasm)
             .map_err(|e| format!("wtime validation/compile error: {e}"))?;
+        if abi.as_ref().is_some_and(|abi| abi.version == 8)
+            && module
+                .exports()
+                .iter()
+                .any(|(name, _, _)| *name == "squid:par_run")
+            && !module
+                .function_imports()
+                .iter()
+                .any(|(module, name, _, _)| *module == "squid:par" && *name == "dispatch")
+        {
+            return Err(
+                "undeclared Wasm export squid:par_run without a parallel dispatch import".into(),
+            );
+        }
         Ok(Self {
             engine,
             module,
@@ -1141,6 +1348,9 @@ impl WtimeGuest {
         let instance = linker
             .instantiate(&mut store, &self.module)
             .map_err(|e| runtime(format!("instantiation failed: {e}")))?;
+        if let Some(abi) = self.abi.as_ref().filter(|abi| abi.version == 8) {
+            validate_abi_signatures(instance, &store, abi, self.single_shot)?;
+        }
         let func = |name| match instance.export(&store, name) {
             Ok(External::Func(func)) => Some(func),
             _ => None,
@@ -1657,6 +1867,11 @@ fn write_packet(
     if ptr == 0 {
         return Err(runtime("squid:allocate exhausted the transport arena"));
     }
+    if !ptr.is_multiple_of(4) {
+        return Err(runtime(format!(
+            "misaligned transport allocation pointer {ptr}"
+        )));
+    }
     let mut packet = Vec::with_capacity(padded);
     packet.extend_from_slice(&(elem_count as u32).to_le_bytes());
     packet.extend_from_slice(elem_bytes);
@@ -1702,6 +1917,9 @@ fn unmarshal_result(
                 )));
             };
             let ptr = ptr_i32 as u32;
+            if ptr == 0 || !ptr.is_multiple_of(4) {
+                return Err(runtime(format!("invalid array result pointer {ptr}")));
+            }
             let mem = memory
                 .ok_or_else(|| GuestError::Runtime("module missing squid:memory".to_string()))?;
             let header = store

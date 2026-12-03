@@ -280,12 +280,13 @@ impl<'a> JsonParser<'a> {
                                 self.pos += 6;
                                 let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
                                 out.push(
-                                    char::from_u32(combined).unwrap_or(char::REPLACEMENT_CHARACTER),
+                                    char::from_u32(combined)
+                                        .ok_or("invalid JSON surrogate pair")?,
                                 );
                                 continue;
                             }
                         }
-                        out.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                        out.push(char::from_u32(code).ok_or("unpaired JSON surrogate")?);
                     }
                     _ => return Err(format!("unknown escape \\{}", esc as char)),
                 }
@@ -322,11 +323,31 @@ impl<'a> JsonParser<'a> {
         if self.peek() == Some(b'-') {
             self.pos += 1;
         }
-        while let Some(b) = self.peek() {
-            if matches!(b, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-') {
+        let digits = |parser: &mut Self| {
+            let start = parser.pos;
+            while parser.peek().is_some_and(|b| b.is_ascii_digit()) {
+                parser.pos += 1;
+            }
+            parser.pos > start
+        };
+        if self.peek() == Some(b'0') {
+            self.pos += 1;
+        } else if !digits(self) {
+            return Err("invalid JSON number".into());
+        }
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            if !digits(self) {
+                return Err("invalid JSON fractional part".into());
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.pos += 1;
-            } else {
-                break;
+            }
+            if !digits(self) {
+                return Err("invalid JSON exponent".into());
             }
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
@@ -358,6 +379,7 @@ pub fn json_escape(s: &str) -> String {
 
 #[derive(Clone, Debug)]
 pub struct RawDiagnostic {
+    pub raw: JsonValue,
     pub code: String,
     pub filename: String,
     pub start: usize,
@@ -396,6 +418,7 @@ pub fn parse_compiler_diagnostics(stdout: &str) -> Vec<RawDiagnostic> {
                 .unwrap_or("")
                 .to_string();
             out.push(RawDiagnostic {
+                raw: val,
                 code,
                 filename,
                 start,
@@ -407,20 +430,395 @@ pub fn parse_compiler_diagnostics(stdout: &str) -> Vec<RawDiagnostic> {
     out
 }
 
+/// Handbook topics and the raw compiler codes they explain.
+pub const DIAGNOSTIC_CATALOG: &[(&str, &[&str])] = &[
+    (
+        "SYNTAX_ERROR",
+        &[
+            "GPU_FRONTEND_SYNTAX_ERROR",
+            "syntax",
+            "syntax_error",
+            "expected_token",
+            "expected_expression",
+            "expected_type",
+            "expected_pattern",
+            "unexpected_token",
+            "invalid_literal",
+            "private_marker",
+        ],
+    ),
+    ("UNMATCHED_DELIMITER", &["GPU_FRONTEND_MALFORMED_DELIMITER"]),
+    (
+        "LEXICAL_ERROR",
+        &[
+            "GPU_FRONTEND_LEXICAL_ERROR",
+            "lexical_error",
+            "LEX_UNEXPECTED_CHARACTER",
+            "unterminated_string",
+            "unterminated_comment",
+            "GPU_FRONTEND_UNTERMINATED_STRING",
+            "GPU_FRONTEND_UNTERMINATED_COMMENT",
+            "integer_range",
+            "float_range",
+            "float_literal",
+            "invalid_utf8",
+            "string_literal",
+            "string_escape",
+            "reserved_layout",
+            "reserved_selector_marker",
+            "reserved_import_marker",
+            "reserved_clause_marker",
+            "layout_tab",
+            "layout_indent",
+            "layout_suite",
+            "layout_dedent",
+        ],
+    ),
+    ("UNSUPPORTED_EXPRESSION", &["unsupported_expression"]),
+    ("UNKNOWN_VALUE", &["unknown_value", "unknown_name"]),
+    ("MISSING_MEMBER", &["missing_member"]),
+    (
+        "UNKNOWN_RECORD_FIELD",
+        &[
+            "unknown_record_field",
+            "missing_field",
+            "unknown_field",
+            "missing_record_field",
+            "record_constructor",
+        ],
+    ),
+    (
+        "AMBIGUOUS_MEMBER",
+        &[
+            "ambiguous_member",
+            "ambiguous_operator",
+            "ambiguous_associated",
+            "ambiguous_qualified",
+            "ambiguous_state",
+            "missing_associated",
+        ],
+    ),
+    (
+        "MISSING_IMPLEMENTATION",
+        &[
+            "missing_implementation",
+            "incompatible_implementation",
+            "undetermined_implementation",
+            "orphan_implementation",
+            "overlapping_implementation",
+            "recursive_evidence",
+            "recursive_associated_type",
+            "associated_limit",
+            "missing_type_member",
+            "associated_arity",
+            "missing_predicate",
+        ],
+    ),
+    (
+        "UNKNOWN_CONSTRUCTOR",
+        &[
+            "unknown_constructor",
+            "constructor_marker",
+            "constructor_arity",
+            "recursive_tag",
+        ],
+    ),
+    ("TYPE_MISMATCH", &["type_mismatch"]),
+    (
+        "INFINITE_TYPE",
+        &[
+            "infinite_type",
+            "type_arity",
+            "type_parameter",
+            "type_argument",
+            "duplicate_type_parameter",
+            "duplicate_type_field",
+            "recursive_type_alias",
+            "recursive_contract",
+            "contract_arity",
+            "annotation_kind_mismatch",
+            "invalid_annotation",
+            "unsupported_type",
+            "unresolved_type",
+            "skolem_escape",
+            "rank_mismatch",
+            "higher_rank_constraint",
+            "invalid_constraint",
+            "package_expected",
+            "package_witness_mismatch",
+            "package_escape",
+        ],
+    ),
+    ("SPENT_VALUE", &["spent_value", "use_after_move"]),
+    ("ALIASED_UPDATE", &["aliased_update", "borrow_conflict"]),
+    ("OWN_ARGUMENT", &["own_argument"]),
+    ("RESULT_NOT_OWNED", &["result_not_owned"]),
+    ("PARALLEL_MUTABLE_CAPTURE", &["parallel_mutable_capture"]),
+    ("ENTRY_TYPE", &["entry_type"]),
+    (
+        "EFFECT_MISMATCH",
+        &[
+            "effect_mismatch",
+            "const_effect",
+            "let_effect",
+            "initializer_effect",
+        ],
+    ),
+    (
+        "SEALED_EFFECT",
+        &[
+            "sealed_effect",
+            "unknown_effect",
+            "effect_arity",
+            "effect_family",
+            "effect_member",
+            "invalid_effect_annotation",
+            "infinite_effect",
+            "operation_signature",
+            "operation_target",
+            "invalid_provider",
+            "invalid_state_provider",
+            "resolver_required",
+            "type_constructor_required",
+            "effect_identity_scope",
+            "capability_escape",
+            "open_effect_descriptor",
+            "unsupported_polymorphic_effect_label",
+        ],
+    ),
+    (
+        "KERNEL_EFFECTFUL",
+        &[
+            "kernel_effectful",
+            "spark_effectful",
+            "spark_capture",
+            "spark_generator",
+        ],
+    ),
+    (
+        "KERNEL_TYPE",
+        &["kernel_type", "kernel_callable", "simd_lane_literal"],
+    ),
+    ("NO_ENTRY", &["no_entry", "entry_let_type", "entry_module"]),
+    (
+        "NON_EXHAUSTIVE_MATCH",
+        &["non_exhaustive_match", "refutable_pattern"],
+    ),
+    (
+        "FUNCTION_RETURN_REQUIRED",
+        &[
+            "function_return_required",
+            "invalid_return",
+            "return_outside_function",
+        ],
+    ),
+    (
+        "DUPLICATE_NAME",
+        &[
+            "duplicate_name",
+            "duplicate_field",
+            "duplicate_record_field",
+            "duplicate_pattern_binding",
+        ],
+    ),
+    ("UNKNOWN_REBINDING", &["unknown_rebinding"]),
+    (
+        "PRIVATE_ACCESS",
+        &[
+            "private_access",
+            "private_identity_escape",
+            "abstract_representation_access",
+            "descriptor_private",
+            "std_only_intrinsic",
+        ],
+    ),
+    (
+        "CONTROL_FLOW_ERROR",
+        &[
+            "break_scope",
+            "continue_scope",
+            "unreachable_statement",
+            "non_exiting_fallback",
+            "return_outside_block",
+            "return_across_continuation",
+            "case_arm_return",
+            "guard_fallthrough",
+            "dead_rebinding",
+            "call_arity",
+            "intrinsic_arity",
+            "unknown_intrinsic",
+            "function_target",
+            "literal_required",
+            "pattern_arity",
+            "pattern_bindings",
+            "value_pattern_type",
+            "alternative_bindings",
+            "product_arity",
+            "product_index",
+            "product_index_literal",
+            "unknown_product_shape",
+        ],
+    ),
+    (
+        "STORAGE_ERROR",
+        &[
+            "storage_unsupported",
+            "storage_borrow_conflict",
+            "storage_escape",
+            "ownership_unproved",
+            "collector_free_unproved",
+            "own_parameter",
+            "own_function_value",
+            "lent_result_value",
+            "kept_value",
+            "duplicate_owner",
+            "borrow_escape",
+            "once_reused",
+            "multiplicity_unknown",
+            "cleanup_not_safe",
+            "usage_evidence_mismatch",
+            "usage_analysis_limit",
+        ],
+    ),
+    (
+        "COMPTIME_ERROR",
+        &[
+            "const_panic",
+            "const_runtime_dependency",
+            "cycle",
+            "initialization_cycle",
+            "constant_fuel",
+            "constant_recursion",
+            "constant_expression",
+            "integer_divide_by_zero",
+            "array_bounds",
+            "backend_const_only",
+            "stage_unavailable",
+            "code_shape_mismatch",
+            "cross_stage_authority",
+            "staging_budget",
+            "generated_binding_escape",
+        ],
+    ),
+    (
+        "IMPORT_ERROR",
+        &[
+            "import_path",
+            "missing_file",
+            "import_cycle",
+            "duplicate_alias",
+            "invalid_alias",
+            "invalid_prelude",
+            "unknown_export",
+            "module_loader_required",
+            "dependency_failed",
+            "source_validation",
+            "resolution_budget",
+            "declaration_modifier",
+            "unknown_modifier",
+            "unsupported_attribute",
+        ],
+    ),
+    ("ASSET_IMPORT", &["asset_import"]),
+    (
+        "IO_ERROR",
+        &[
+            "Io",
+            "io_error",
+            "source_limit",
+            "file_limit",
+            "backend_limit",
+            "inference_budget",
+            "nesting_limit",
+            "table_limit",
+            "complexity",
+            "capability_analysis_limit",
+            "proof_analysis_limit",
+        ],
+    ),
+    ("TYPED_HOLE", &["typed_hole"]),
+    (
+        "UNSUPPORTED",
+        &[
+            "unsupported",
+            "unchecked",
+            "unresolved_binding",
+            "invalid_call",
+            "invalid_operator",
+            "unknown_operator",
+            "operator_associativity",
+            "operator_header_order",
+            "operator_precedence",
+            "duplicate_operator",
+            "unsupported_prefix",
+            "semantic",
+            "invalid_proof_operand",
+            "proof_scope_escape",
+            "proof_runtime_use",
+            "proof_mismatch",
+            "contradictory_proof",
+            "invalid_numeric_proof",
+            "unbound_alias_row",
+            "task_escape",
+            "task_handle_consumed",
+            "task_capture_transfer",
+            "task_capability_shared",
+            "task_regions_overlap",
+            "task_host_contract",
+            "task_budget",
+            "requests_scope",
+            "yield_scope",
+            "request_loop_scope",
+            "request_loop_body",
+            "request_loop_range",
+            "request_binding",
+            "request_completion",
+            "request_clause_fallthrough",
+            "request_completion_fallthrough",
+            "duplicate_request_handler",
+            "request_case_scope",
+        ],
+    ),
+];
+
+pub fn diagnostic_topic(raw: &str) -> Option<&'static str> {
+    let raw = raw.trim();
+    DIAGNOSTIC_CATALOG
+        .iter()
+        .find_map(|(topic, codes)| {
+            (topic.eq_ignore_ascii_case(raw)
+                || codes.iter().any(|code| code.eq_ignore_ascii_case(raw)))
+            .then_some(*topic)
+        })
+        .or_else(|| {
+            let canonical = canonical_code(raw);
+            DIAGNOSTIC_CATALOG
+                .iter()
+                .find_map(|(topic, _)| (*topic == canonical).then_some(*topic))
+        })
+}
+
 pub fn canonical_code(raw: &str) -> String {
     match raw {
-        "spent_value" | "used_after_move" => "SPENT_VALUE".to_string(),
+        "spent_value" | "use_after_move" | "used_after_move" => "SPENT_VALUE".to_string(),
         "aliased_update" | "borrowed_mutation" => "ALIASED_UPDATE".to_string(),
         "own_argument" => "OWN_ARGUMENT".to_string(),
         "result_not_owned" => "RESULT_NOT_OWNED".to_string(),
         "parallel_mutable_capture" => "PARALLEL_MUTABLE_CAPTURE".to_string(),
         "type_mismatch" => "TYPE_MISMATCH".to_string(),
-        "unknown_value" | "unbound_identifier" => "UNKNOWN_VALUE".to_string(),
+        "unknown_name" | "unknown_value" | "unbound_identifier" => "UNKNOWN_VALUE".to_string(),
         "missing_member" | "unknown_member" => "MISSING_MEMBER".to_string(),
         "unknown_record_field" | "missing_record_field" => "UNKNOWN_RECORD_FIELD".to_string(),
-        "syntax_error" | "unexpected_token" => "SYNTAX_ERROR".to_string(),
-        "unmatched_delimiter" => "UNMATCHED_DELIMITER".to_string(),
-        "lexical_error" => "LEXICAL_ERROR".to_string(),
+        "GPU_FRONTEND_SYNTAX_ERROR" | "syntax" | "syntax_error" | "unexpected_token" => {
+            "SYNTAX_ERROR".to_string()
+        }
+        "GPU_FRONTEND_MALFORMED_DELIMITER" | "unmatched_delimiter" => {
+            "UNMATCHED_DELIMITER".to_string()
+        }
+        "GPU_FRONTEND_LEXICAL_ERROR"
+        | "GPU_FRONTEND_UNTERMINATED_STRING"
+        | "GPU_FRONTEND_UNTERMINATED_COMMENT"
+        | "lexical_error" => "LEXICAL_ERROR".to_string(),
         "effect_mismatch" | "unhandled_effect" => "EFFECT_MISMATCH".to_string(),
         "non_exhaustive_match" => "NON_EXHAUSTIVE_MATCH".to_string(),
         "entry_type" | "entry_let_type" => "ENTRY_TYPE".to_string(),
@@ -454,7 +852,9 @@ pub fn format_diagnostics(diags: &[RawDiagnostic]) -> String {
     for d in diags {
         let code = canonical_code(&d.code);
         let mut lines = vec![format!("[{code}] {}", d.message)];
-        if let Ok(source) = fs::read_to_string(Path::new(&d.filename)) {
+        if let Some(source) =
+            diagnostic_source(&d.raw).or_else(|| fs::read_to_string(Path::new(&d.filename)).ok())
+        {
             let (line, col, line_start, line_end) = byte_to_line_col(&source, d.start);
             lines.push(format!("at {}:{line}:{col}", d.filename));
             let line_text = source
@@ -479,8 +879,480 @@ pub fn format_diagnostics(diags: &[RawDiagnostic]) -> String {
         } else {
             lines.push(format!("at {}:{}-{}", d.filename, d.start, d.end));
         }
-        lines.push(format!("doc: squid explain {code}"));
+        if let Some(provenance) = d.raw.get("provenance")
+            && let (Some(input), Some(generator), Some(stage), Some(phase)) = (
+                provenance.get("input").and_then(JsonValue::as_str),
+                provenance.get("generator").and_then(JsonValue::as_str),
+                provenance.get("stage").and_then(JsonValue::as_str),
+                provenance.get("phase").and_then(JsonValue::as_str),
+            )
+        {
+            lines.push(format!("from {input} via {generator} ({stage} {phase})"));
+        }
+        if let Some(enriched) = enrich_diagnostic(&d.raw) {
+            if let Some(related) = enriched.get("related").and_then(JsonValue::as_array) {
+                for span in related {
+                    if let (Some(path), Some(line), Some(col)) = (
+                        span.get("filename").and_then(JsonValue::as_str),
+                        span.get("line").and_then(JsonValue::as_u64),
+                        span.get("col").and_then(JsonValue::as_u64),
+                    ) {
+                        lines.push(format!("note: related at {path}:{line}:{col}"));
+                    }
+                }
+            }
+            if let Some(fix) = enriched.get("fix").and_then(JsonValue::as_str) {
+                lines.push(format!("fix: {fix}"));
+            }
+        }
+        lines.push(format!(
+            "doc: squid explain {}",
+            diagnostic_topic(&d.code).unwrap_or(&code)
+        ));
         blocks.push(lines.join("\n"));
     }
     blocks.join("\n\n")
+}
+
+pub struct DiagnosticEdit {
+    pub title: String,
+    pub start: usize,
+    pub end: usize,
+    pub new_text: String,
+}
+
+fn identifier_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn diagnostic_offset(record: &JsonValue, key: &str) -> Option<usize> {
+    usize::try_from(record.get(key)?.as_u64()?).ok()
+}
+
+pub fn compiler_quick_fix(record: &JsonValue, source: &str) -> Option<DiagnosticEdit> {
+    let code = canonical_code(record.get("code")?.as_str()?);
+    let start = diagnostic_offset(record, "start")?;
+    let mut end = diagnostic_offset(record, "end")?;
+    if end == start {
+        end += source
+            .get(start..)?
+            .chars()
+            .take_while(|c| identifier_char(*c) || *c == '$')
+            .map(char::len_utf8)
+            .sum::<usize>();
+    }
+    let snippet = source.get(start..end)?;
+    let edit = |title: &str, start, end, new_text: &str| {
+        Some(DiagnosticEdit {
+            title: title.into(),
+            start,
+            end,
+            new_text: new_text.into(),
+        })
+    };
+    let origin = || {
+        let begin = diagnostic_offset(record, "origin_start")?;
+        let end = diagnostic_offset(record, "origin_end")?;
+        Some((begin, end, source.get(begin..end)?))
+    };
+    let subject = || {
+        source.get(
+            diagnostic_offset(record, "subject_start")?..diagnostic_offset(record, "subject_end")?,
+        )
+    };
+    let origin_kind = record.get("origin_kind").and_then(JsonValue::as_str);
+    let name_end = |text: &str, name: &str| {
+        if name.is_empty() || !name.chars().all(identifier_char) {
+            return None;
+        }
+        text.match_indices(name).find_map(|(i, _)| {
+            let end = i + name.len();
+            (!text[..i].ends_with(identifier_char)
+                && !text[end..].starts_with(|c| identifier_char(c) || c == '.'))
+            .then_some(end)
+        })
+    };
+    match code.as_str() {
+        "SYNTAX_ERROR" if snippet == "fn" => {
+            let (_, _, _, line_end) = byte_to_line_col(source, start);
+            let (signature, _) = source.get(end..line_end)?.split_once("=>")?;
+            if signature.contains(['{', ','])
+                || signature.split("->").skip(1).any(|s| {
+                    s.trim_start()
+                        .strip_prefix('(')
+                        .and_then(|param| param.split_once(')'))
+                        .is_none_or(|(param, _)| !param.is_empty() && !param.contains(':'))
+                })
+            {
+                return None;
+            }
+            edit("Replace `fn` with `func`", start, end, "func")
+        }
+        "UNSUPPORTED_EXPRESSION" if snippet.starts_with('[') => {
+            edit("Convert to owned array literal `#[...]`", start, start, "#")
+        }
+        "UNKNOWN_VALUE" | "UNKNOWN_CONSTRUCTOR" => {
+            let replacement = if snippet == "None" {
+                "$Nothing"
+            } else {
+                record
+                    .get("message")?
+                    .as_str()?
+                    .split_once("did you mean `")?
+                    .1
+                    .split_once("`?")?
+                    .0
+            };
+            edit(
+                &format!("Replace with `{replacement}`"),
+                start,
+                end,
+                replacement,
+            )
+        }
+        "MISSING_MEMBER" if snippet.ends_with(".len") => {
+            let explanation = record.get("details")?.get("explanation")?;
+            let receiver = explanation
+                .get("candidates")?
+                .as_array()?
+                .first()?
+                .get("operand")?
+                .as_str()?;
+            if explanation.get("member")?.as_str()? != "len"
+                || !["#[", "Array ", "&["]
+                    .into_iter()
+                    .any(|prefix| receiver.trim_start().starts_with(prefix))
+            {
+                return None;
+            }
+            edit("Replace `.len` with `.length`", end - 3, end, "length")
+        }
+        "SPENT_VALUE" if origin_kind == Some("moved") => {
+            let (begin, end, moved) = origin()?;
+            if moved.contains('.')
+                && moved
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.chars().all(identifier_char))
+                && !moved.ends_with(".copy")
+            {
+                let (_, _, line_start, _) = byte_to_line_col(source, begin);
+                let before = source.get(line_start..begin)?;
+                let preceding = before.split_whitespace().next_back().unwrap_or("");
+                if before.ends_with([' ', '\t'])
+                    && preceding.ends_with(|c| identifier_char(c) || matches!(c, ')' | ']'))
+                    && !matches!(
+                        preceding,
+                        "return"
+                            | "break"
+                            | "if"
+                            | "then"
+                            | "else"
+                            | "in"
+                            | "and"
+                            | "or"
+                            | "not"
+                            | "let"
+                            | "const"
+                            | "use"
+                            | "case"
+                            | "of"
+                    )
+                {
+                    return edit(
+                        "Pass a copy at the move site",
+                        begin,
+                        end,
+                        &format!("({moved}.copy)"),
+                    );
+                }
+                return edit("Pass a copy at the move site", end, end, ".copy");
+            }
+            let at = begin + name_end(moved, subject()?)?;
+            edit("Pass a copy at the move site", at, at, ".copy")
+        }
+        "ALIASED_UPDATE" if origin_kind == Some("borrowed") => {
+            let (begin, end, borrow) = origin()?;
+            let right = borrow.split_once('=')?.1;
+            let at = end - right.len() + name_end(right, subject()?)?;
+            debug_assert!(at >= begin);
+            edit("Snapshot the value at the borrow site", at, at, ".copy")
+        }
+        "ALIASED_UPDATE" | "OWN_ARGUMENT" if origin_kind == Some("parameter") => {
+            let (begin, _, param) = origin()?;
+            let (name, ty) = param
+                .trim()
+                .strip_prefix('(')?
+                .strip_suffix(')')?
+                .split_once(':')?;
+            let ty = ty.trim_start();
+            if name.trim().is_empty()
+                || !name.trim().chars().all(identifier_char)
+                || ty.starts_with("own ")
+            {
+                return None;
+            }
+            let (prefix, suffix) = param.split_once(':')?;
+            let at = begin + prefix.len() + 1 + suffix.len() - suffix.trim_start().len();
+            edit("Mark the parameter as `own`", at, at, "own ")
+        }
+        "RESULT_NOT_OWNED" if !snippet.is_empty() && !snippet.ends_with(".copy") => {
+            if snippet.chars().any(char::is_whitespace) {
+                edit("Return a copy", start, end, &format!("({snippet}).copy"))
+            } else {
+                edit("Return a copy", start, end, &format!("{snippet}.copy"))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn diagnostic_source(record: &JsonValue) -> Option<String> {
+    if let Some(source) = record.get("virtual_source").and_then(JsonValue::as_str) {
+        return Some(source.into());
+    }
+    fs::read_to_string(record.get("filename")?.as_str()?).ok()
+}
+
+fn diagnostic_span(
+    filename: &str,
+    source: Option<&str>,
+    start: usize,
+    end: usize,
+    label: &str,
+) -> JsonValue {
+    let mut fields = BTreeMap::from([
+        ("filename".into(), filename.into()),
+        ("startByte".into(), (start as u64).into()),
+        ("endByte".into(), (end as u64).into()),
+        ("label".into(), label.into()),
+    ]);
+    if let Some(source) = source {
+        let (line, col, ..) = byte_to_line_col(source, start);
+        let (end_line, end_col, ..) = byte_to_line_col(source, end);
+        for (key, value) in [
+            ("line", line),
+            ("col", col),
+            ("endLine", end_line),
+            ("endCol", end_col),
+        ] {
+            fields.insert(key.into(), (value as u64).into());
+        }
+    }
+    JsonValue::Object(fields)
+}
+
+pub fn enrich_diagnostic(record: &JsonValue) -> Option<JsonValue> {
+    let raw_code = record.get("code")?.as_str()?;
+    let code = canonical_code(raw_code);
+    let message = record.get("message")?.as_str()?;
+    let filename = record.get("filename")?.as_str()?;
+    let start = diagnostic_offset(record, "start")?;
+    let end = diagnostic_offset(record, "end")?;
+    let source = diagnostic_source(record);
+    let mut related = Vec::new();
+    if let (Some(origin), Some(end)) = (
+        diagnostic_offset(record, "origin_start"),
+        diagnostic_offset(record, "origin_end"),
+    ) && origin < end
+    {
+        related.push(diagnostic_span(
+            filename,
+            source.as_deref(),
+            origin,
+            end,
+            record
+                .get("origin_kind")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("origin"),
+        ));
+    }
+    if let Some(location) = record.get("related")
+        && let (Some(path), Some(start), Some(end)) = (
+            location.get("filename").and_then(JsonValue::as_str),
+            diagnostic_offset(location, "start"),
+            diagnostic_offset(location, "end"),
+        )
+    {
+        let related_source = if path == filename {
+            source.clone()
+        } else {
+            fs::read_to_string(path).ok()
+        };
+        related.push(diagnostic_span(
+            path,
+            related_source.as_deref(),
+            start,
+            end,
+            "related location",
+        ));
+    }
+    let context = record
+        .get("details")
+        .and_then(|details| details.get("contexts"))
+        .and_then(JsonValue::as_array);
+    if let Some(contexts) = context {
+        for context in contexts {
+            if let Some(span) = context.get("span")
+                && let (Some(start), Some(end)) = (
+                    diagnostic_offset(span, "start"),
+                    diagnostic_offset(span, "end"),
+                )
+                && start < end
+            {
+                related.push(diagnostic_span(
+                    filename,
+                    source.as_deref(),
+                    start,
+                    end,
+                    context
+                        .get("kind")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("related context"),
+                ));
+            }
+        }
+    }
+    let scope = source.as_deref().and_then(|text| {
+        let mut start = start.min(text.len());
+        while !text.is_char_boundary(start) {
+            start -= 1;
+        }
+        let (_, _, _, line_end) = byte_to_line_col(text, start);
+        text[..line_end].lines().rev().find_map(|line| {
+            let (keyword, rest) = line.split_once(' ')?;
+            if !matches!(
+                keyword,
+                "io" | "func" | "test" | "const" | "type" | "effect"
+            ) {
+                return None;
+            }
+            let name = rest
+                .trim_start()
+                .split(|c: char| c.is_whitespace() || c == '(')
+                .next()?;
+            (!name.is_empty()).then(|| format!("{keyword} {name}"))
+        })
+    });
+    let repair = source
+        .as_deref()
+        .and_then(|source| compiler_quick_fix(record, source));
+    let fix = repair
+        .as_ref()
+        .map(|edit| match edit.new_text.as_str() {
+            ".copy" => edit.title.clone(),
+            text => format!("{} (`{text}`)", edit.title),
+        })
+        .or_else(|| diagnostic_advice(&code, record, source.as_deref(), start, end));
+    let headline = if message.is_empty() {
+        record
+            .get("actual_token")
+            .and_then(JsonValue::as_str)
+            .map_or_else(String::new, |token| {
+                format!("Unexpected {}", humanize_token(token))
+            })
+    } else {
+        message.to_owned()
+    };
+    let quick_fixes = repair
+        .into_iter()
+        .map(|edit| {
+            JsonValue::Object(BTreeMap::from([
+                ("title".into(), edit.title.into()),
+                ("startByte".into(), (edit.start as u64).into()),
+                ("endByte".into(), (edit.end as u64).into()),
+                ("newText".into(), edit.new_text.into()),
+                ("complete".into(), JsonValue::Bool(true)),
+            ]))
+        })
+        .collect();
+    let mut enriched = record.as_object()?.clone();
+    enriched.extend([
+        ("schemaVersion".into(), 1u64.into()),
+        ("severity".into(), "error".into()),
+        ("canonicalCode".into(), code.clone().into()),
+        ("rawCode".into(), raw_code.into()),
+        ("headline".into(), headline.into()),
+        (
+            "scope".into(),
+            scope.map_or(JsonValue::Null, JsonValue::from),
+        ),
+        (
+            "primarySpan".into(),
+            diagnostic_span(filename, source.as_deref(), start, end, message),
+        ),
+        ("related".into(), JsonValue::Array(related)),
+        ("quickFixes".into(), JsonValue::Array(quick_fixes)),
+        ("fix".into(), fix.map_or(JsonValue::Null, JsonValue::from)),
+        (
+            "docRef".into(),
+            format!(
+                "squid explain {}",
+                diagnostic_topic(raw_code).unwrap_or(&code)
+            )
+            .into(),
+        ),
+    ]);
+    Some(JsonValue::Object(enriched))
+}
+
+pub fn enrich_compiler_output(stdout: &str) -> String {
+    let mut output = String::new();
+    for line in stdout.split_inclusive('\n') {
+        if let Ok(record) = parse_json(line)
+            && record.get("kind").and_then(JsonValue::as_str) == Some("diagnostic")
+            && let Some(diagnostic) = enrich_diagnostic(&record)
+        {
+            output.push_str(&diagnostic.to_json());
+            if line.ends_with('\n') {
+                output.push('\n');
+            }
+        } else {
+            output.push_str(line);
+        }
+    }
+    output
+}
+
+pub fn humanize_token(token: &str) -> String {
+    match token {
+        "fat_arrow" => "'=>'".into(),
+        "colon_equal" => "':='".into(),
+        "eof" => "end of file".into(),
+        other => other
+            .strip_prefix("kw_")
+            .filter(|word| !word.is_empty())
+            .map_or_else(|| other.into(), |word| format!("'{word}'")),
+    }
+}
+
+fn diagnostic_advice(
+    code: &str,
+    record: &JsonValue,
+    source: Option<&str>,
+    start: usize,
+    end: usize,
+) -> Option<String> {
+    let snippet = source
+        .and_then(|source| source.get(start..end))
+        .unwrap_or("");
+    match code {
+        "UNKNOWN_VALUE" | "UNSUPPORTED_TYPE" if snippet.trim() == "str" => {
+            Some("Use `String` for UTF-8 strings or `Text` for Unicode scalar sequences.".into())
+        }
+        "UNKNOWN_RECORD_FIELD" => Some("Select a field declared on the record.".into()),
+        "MISSING_MEMBER" => {
+            let operand = record.get("details")?.get("explanation")?.get("candidates")?
+                .as_array()?.first()?.get("operand")?.as_str()?;
+            let fields: Vec<_> = operand.strip_prefix('{')?.strip_suffix('}')?
+                .split(',').filter_map(|field| field.split_once(':').map(|(name, _)| name.trim())).collect();
+            (!fields.is_empty()).then(|| format!("Available fields: {}.", fields.join(", ")))
+        }
+        "KERNEL_EFFECTFUL" => Some("Keep `#kernel` and `#process` pure. Handle effects outside the kernel or process.".into()),
+        "ENTRY_TYPE" => Some("Use an ABI-8 scalar or packet such as `#[U32]` at a raw `io` boundary. Use `#kernel` or `#process` for supported structured types.".into()),
+        "ALIASED_UPDATE" if record.get("origin_kind").and_then(JsonValue::as_str) == Some("aliased")
+            || record.get("message").and_then(JsonValue::as_str).is_some_and(|s| s.contains("handler")) => {
+            Some("Avoid sharing or capturing the updated value in a `handler`. Copy it before entering or thread the state explicitly.".into())
+        }
+        _ => None,
+    }
 }

@@ -4,6 +4,8 @@
 //! open, build, complete and close. The client owns the editable overlay;
 //! cancellation terminates the child and restart reopens the same snapshot.
 
+mod validation;
+
 use crate::diag::{JsonValue, parse_json};
 use crate::test_harness::{TempProject, squidc_bin, std_root};
 use std::collections::BTreeMap;
@@ -554,6 +556,7 @@ impl Process {
         let mut child = Command::new(bin)
             .arg("serve-project")
             .args(args)
+            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1012,40 +1015,53 @@ impl ProjectClient {
                 .get("success")
                 .and_then(JsonValue::as_bool)
                 .ok_or("missing build success")?;
-            let revision = metadata
-                .get("revision")
-                .and_then(JsonValue::as_u64)
-                .ok_or("missing build revision")?;
+            let revision =
+                validation::natural(metadata.get("revision")).ok_or("missing build revision")?;
             if revision != self.revision + u64::from(ok) {
                 return Err(format!(
                     "invalid build revision {revision} after {}",
                     self.revision
                 ));
             }
-            let diagnostics = metadata
-                .get("diagnostics")
-                .and_then(JsonValue::as_array)
-                .unwrap_or_default()
-                .iter()
-                .map(Diagnostic::from_json)
-                .collect::<Result<Vec<_>, _>>()?;
-            if !ok && (!payload.is_empty() || diagnostics.is_empty()) {
-                return Err("invalid rejected build payload or diagnostics".into());
-            }
-            let wasm_size = if let Some(size) = metadata.get("wasmBytes") {
-                size.as_u64()
-                    .and_then(|n| usize::try_from(n).ok())
-                    .ok_or("invalid wasmBytes")?
+            let (diagnostics, wasm_size) = if ok {
+                validation::build_stats(metadata.get("stats"))?;
+                let size = if self.options.native_assets.is_some() {
+                    validation::natural(metadata.get("wasmBytes"))
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or("invalid wasmBytes")?
+                } else {
+                    if ["wasmBytes", "assets", "assetStats", "assetDependencies"]
+                        .into_iter()
+                        .any(|key| metadata.get(key).is_some())
+                    {
+                        return Err("unexpected native asset response".into());
+                    }
+                    payload.len()
+                };
+                let bytes = payload.get(..size).ok_or("invalid wasmBytes")?;
+                if !bytes.starts_with(b"\0asm\x01\0\0\0") {
+                    return Err("invalid Wasm build response".into());
+                }
+                crate::test_harness::validate_wasm(bytes)
+                    .map_err(|error| format!("invalid Wasm build response: {error}"))?;
+                (Vec::new(), size)
             } else {
-                payload.len()
+                let diagnostics = metadata
+                    .get("diagnostics")
+                    .and_then(JsonValue::as_array)
+                    .filter(|items| !items.is_empty())
+                    .ok_or("missing rejected build diagnostics")?;
+                if !payload.is_empty() {
+                    return Err("unexpected rejected build payload".into());
+                }
+                (
+                    diagnostics
+                        .iter()
+                        .map(validation::diagnostic)
+                        .collect::<Result<Vec<_>, _>>()?,
+                    0,
+                )
             };
-            if ok
-                && (wasm_size < 8
-                    || wasm_size > payload.len()
-                    || !payload.starts_with(b"\0asm\x01\0\0\0"))
-            {
-                return Err("invalid Wasm build response".into());
-            }
             Ok((ok, revision, diagnostics, wasm_size))
         };
         let (ok, revision, diagnostics, wasm_size) = parse().map_err(|error| self.fail(error))?;
@@ -1083,6 +1099,24 @@ impl ProjectClient {
         if !self.supports("editor-completion-v1") {
             return Err("compiler does not advertise editor-completion-v1".into());
         }
+        let path = self.project_path(filename.as_ref());
+        let filename = json_path(&path)?;
+        if snapshot == 0 || filename.as_str().is_none_or(|name| name.len() > 4096) {
+            return Err("InvalidCompletionRequest: invalid filename or snapshot".into());
+        }
+        let source = self.files.get(&path).and_then(Option::as_deref);
+        if source.is_some_and(|s| !s.is_char_boundary(byte_offset as usize)) {
+            return Err("InvalidCompletionRequest: invalid captured completion position".into());
+        }
+        if self.files.len() > 4096
+            || self
+                .files
+                .values()
+                .flatten()
+                .any(|s| s.len() > 16 * 1024 * 1024)
+        {
+            return Err("InvalidCompletionRequest: completion source budget exceeded".into());
+        }
         let mut payload = Vec::new();
         let ranges = Self::ranges(
             self.files
@@ -1091,16 +1125,13 @@ impl ProjectClient {
             &mut payload,
         )?;
         let fields = object([
-            (
-                "filename",
-                json_path(&self.project_path(filename.as_ref()))?,
-            ),
+            ("filename", filename),
             ("position", u64::from(byte_offset).into()),
             ("snapshot", u64::from(snapshot).into()),
             ("sources", ranges),
         ]);
-        let id = self.send_request("complete", fields, &payload)?;
-        let frame = self.response("complete", id)?;
+        let id = self.send_request("complete", fields.clone(), &payload)?;
+        let mut frame = self.response("complete", id)?;
         if !frame.payload.is_empty()
             || frame.metadata.get("revision").and_then(JsonValue::as_u64) != Some(self.revision)
             || frame.metadata.get("snapshot").and_then(JsonValue::as_u64)
@@ -1108,6 +1139,12 @@ impl ProjectClient {
         {
             return Err(self.fail(format!("invalid completion reply: {:?}", frame.metadata)));
         }
+        validation::completion(
+            &mut frame.metadata,
+            &fields,
+            self.files.get(&path).and_then(Option::as_deref),
+        )
+        .map_err(|error| self.fail(error))?;
         Ok(frame.metadata)
     }
 

@@ -60,6 +60,15 @@ fn btst_v1_preserves_multiple_failures_and_unicode_scalars() {
 #[test]
 fn btst_v1_rejects_malformed_headers_records_and_trailing_words() {
     let words = packet(0, &[ASCII_FAILURE]);
+    for scalar in [0xd800, 0xdfff, 0x11_0000, u32::MAX] {
+        let invalid = [words[0], 1, 0, 1, 1, scalar, 0, 0, 0, 0];
+        assert!(
+            decode_test_report(&invalid)
+                .unwrap_err()
+                .contains("Unicode scalar")
+        );
+    }
+    assert!(decode_test_report(&[words[0], 1, 0, u32::MAX]).is_err());
     let mut bad_magic = words.clone();
     bad_magic[0] = 0;
     let mut bad_version = words.clone();
@@ -146,6 +155,8 @@ fn test_metadata_rejects_malformed_sections() {
         (&[1, 1, 0, 1, 0xff, 0, 0, 0], "UTF-8"),
         (&[1, 0, 1], "trailing"),
         (&[1, 128, 128, 128, 128, 16], "LEB128"),
+        (&[1, 128, 0], "overlong"),
+        (&[1, 1, 0, 0, 0, 0, 128, 0], "overlong"),
     ] {
         let error = parse_test_metadata(&with_custom("squid:tests", &[payload])).unwrap_err();
         assert!(
@@ -503,19 +514,27 @@ fn cli_filter_skips_unrelated_builds_and_bail_stops_queued_work() {
             .unwrap()
             .contains("test_a_fails")
     );
-    for (fixture, args) in [
-        (&project, vec!["--filter", "unmatched"]),
-        (&TempProject::new().unwrap(), vec![]),
+    for args in [
+        vec!["--filter", "unmatched"],
+        vec!["tests/a.sq", "--filter", "unmatched"],
+        vec!["--filter", "mentions target"],
     ] {
-        let output = run_in(fixture, &args);
+        let output = run_in(&project, &args);
+        assert_eq!(output.code, Some(1), "{output:?}");
         assert!(
-            output
-                .assert_ok()
-                .stdout
-                .contains("No Squid test modules found."),
+            output.stderr.contains("No tests matched filter"),
             "{output:?}"
         );
     }
+    let unmatched_json = run_in(&project, &["--filter", "unmatched", "--json"]);
+    let report = summary(&unmatched_json, 1, [0; 6]);
+    assert_eq!(
+        array(&report, "failures")[0].as_str(),
+        Some("No tests matched filter")
+    );
+    let empty = run_in(&TempProject::new().unwrap(), &[]);
+    assert_eq!(empty.code, Some(1), "{empty:?}");
+    assert!(empty.stderr.contains("No test modules found"), "{empty:?}");
 }
 
 #[cfg_attr(windows, ignore = "The original fixture is Unix-only")]
@@ -572,6 +591,16 @@ fn cli_fuel_interrupts_non_yielding_wasm_and_runs_the_next_test() {
             format!("io test_a_loop (): Unit =>\n  for ever:\n    continue\n  return ()\n{UNIT}"),
         )
         .unwrap();
+    let timed = run_in(
+        &project,
+        &["deadline.sq", "--deadline", "0.15", "--jobs", "1", "--json"],
+    );
+    let report = summary(&timed, 1, [0, 1, 1, 1, 1, 1]);
+    let failure = array(&report, "failures")[0].as_str().unwrap();
+    assert!(
+        failure.contains("test_a_loop") && failure.contains("Timeout after 0.15s"),
+        "{failure}"
+    );
     let result = run_in(
         &project,
         &["deadline.sq", "--fuel", "10000", "--jobs", "1", "--json"],
@@ -699,7 +728,10 @@ test "btst assertion location":
     for expected in [
         "panics",
         "panic: audit: lost receipt",
+        "scalar_panic.sq:2:3",
         "out of bounds",
+        "traps_provenance.sq:5:11",
+        "traps_provenance.sq:11",
         "expected sum: expected equal values",
         "expected: 42",
         "actual:   41",
@@ -758,4 +790,28 @@ io ok_value (): U32 => return 42
             .message,
         "second panic"
     );
+}
+
+#[test]
+fn test_manifest_rejects_invalid_shapes_and_nonlocal_paths() {
+    for (tests, expected) in [
+        ("null", "must be an object"),
+        (r#"{"extra":true}"#, "unknown field extra"),
+        (r#"{"files":"check.sq"}"#, "must be an array"),
+        (r#"{"files":[""]}"#, "nonempty string"),
+        (r#"{"files":[42]}"#, "nonempty string"),
+        (r#"{"files":["../check.sq"]}"#, "project-relative"),
+        (r#"{"files":["../reentry/check.sq"]}"#, "project-relative"),
+        (r#"{"files":["/check.sq"]}"#, "project-relative"),
+        (r#"{"files":["C:/check.sq"]}"#, "project-relative"),
+        (r#"{"files":["test\\check.sq"]}"#, "project-relative"),
+    ] {
+        let project = TempProject::new().unwrap();
+        project
+            .write("squid.json", format!(r#"{{"tests":{tests}}}"#))
+            .unwrap();
+        let run = run_in(&project, &[]);
+        assert_eq!(run.code, Some(1), "{tests}: {run:?}");
+        assert!(run.stderr.contains(expected), "{tests}: {run:?}");
+    }
 }

@@ -23,29 +23,32 @@
   copied-packet host workers remain.
 - The compiler is written in Goose and lives in `compiler-goose/`; its README
   has the layout, the build, the generators and the tests. The native `squid`
-  CLI lives in `tools/squid-cli/`, and `host/` contains the Deno project client,
-  formatter and Wasm guest API.
+  CLI lives in `tools/squid-cli/` with the project client, formatter, language
+  server and embedded wtime guest runtime.
 - Read `docs/language/spec.md` for the authoritative language and ownership
   rules, `docs/language/guide.md` for executable language behavior, and
   `docs/compiler/VNEXT_ROADMAP.md` for compiler architecture.
-- The compiler's build needs clang, cmake, ninja and Python 3. Its first run
-  also builds the patched Goose compiler (about two minutes).
-  - `deno task build:compiler:dev` builds the debug compiler,
-    `compiler-goose/build/squidc-goose-dev`, in about a minute and a half. Use
-    it while developing.
-  - `deno task build:compiler` builds the optimized compiler,
-    `compiler-goose/build/squidc-goose`, in about seven minutes. Pen, the
-    sibling checkouts and the tests' default path run this one.
+- The native toolchain needs Clang, Python 3 and Rust 1.99. Install WABT for
+  Rust tests that disassemble Wasm. The compiler build fetches pinned
+  `goosew` when needed.
+  - `just dev` (or `python3 scripts/build_compiler.py --dev`) builds
+    `compiler-goose/build/squidc-goose-dev` for development.
+  - `just build-compiler` (or `python3 scripts/build_compiler.py --release`)
+    builds `compiler-goose/build/squidc-goose`, the default for Pen and tests.
+    `just build` also builds the release CLI.
 - Keep `build/`, `compiler-goose/build/`, and other build output directories
   tidy. Remove superseded binaries and disposable build outputs after
   verification to free disk space. Keep artifacts needed by active work,
   sibling checkouts, or benchmark baselines.
-- `deno task test:compiler:dev [FILES...]` builds the debug compiler and runs
-  the named guest test files against it (three smoke files when none is named).
-  `deno task test:guest` runs the guest and host suite against the optimized
-  compiler as it is. `deno task test:compiler` is the full gate: the tooling's
-  tests, the optimized build, the recorded references, the package and every
-  guest and host test. Run it before committing compiler changes.
+- `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
+  and runs the named `.sq` files, defaulting to `tests/std`. Run the Squid
+  suites directly with `squid test tests/std` and `squid test tests/lang`.
+  Run the Rust CLI and integration suites with `cargo test --locked` in
+  `tools/squid-cli/`.
+- `just test` (or `python3 scripts/test_compiler.py`) is the full compiler
+  gate. It runs Python tooling tests, the release compiler build, verifiers,
+  recorded references, Rust tests, the release CLI build and native Squid
+  suites. Run it before committing compiler changes.
 - The recorded references preserve reviewed baselines from the compiler. Run
   `python3 compiler-goose/tools/test_fixtures.py` for Wasm and result records,
   `test_uniqueness.py` for lowering diagnostics and `test_direct.py` for backend
@@ -55,7 +58,7 @@
 - Keep semantic regression laws in the recorded references and in
   executed-Wasm tests.
 - For the current integration frontier, use the tracked
-  `scripts/integration/build_gdev.ts`, `report.py` and `run_pen.py` runners as
+  `scripts/integration/build_gdev.py`, `report.py` and `run_pen.py` runners as
   described in `CONTINUE.md`. Run a coherent affected batch after a fix; reserve
   full qualification for the final candidate. Inspect the real PNG before
   claiming the frame milestone.

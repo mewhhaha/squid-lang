@@ -192,7 +192,7 @@ the world all at once:
 
 1. **Checkpoint 1 (Zero-risk prune):** Execute **Batch 1A** (delete the 6
    zero-use academic subsystems in `check/`), regenerate `support/` adapters,
-   verify `deno task test:compiler` + `Gdev` frame pass. Expect immediate
+   verify `just test` and the Gdev frame. Expect immediate
    compile-time & binary-size drop.
 2. **Checkpoint 2 (Backend & legacy cleanup):** Retire counted backend (task
    120), delete `List`/`@cursor`/`@requests`/`monad`/custom fixities, and finish

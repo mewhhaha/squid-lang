@@ -100,13 +100,13 @@ fn completion_rejects_bad_source_positions_and_oversized_names() {
     project.write("main.sq", "io const answer = 42").unwrap();
     let mut client = project.open("main.sq", no_prelude()).unwrap();
     client.update("main.sq", "雪");
-    let reply = client.complete("main.sq", 1, 1).unwrap();
-    assert_eq!(field(&reply, "success").as_bool(), Some(false));
-    let diagnostic = &array(&reply, "diagnostics")[0];
-    assert_eq!(string(diagnostic, "code"), "invalid_position");
-    assert_eq!(number(diagnostic, "start"), 0);
-    assert_eq!(number(diagnostic, "end"), 0);
-    assert_eq!(number(&reply, "revision"), 0);
+    let error = client.complete("main.sq", 1, 1).unwrap_err();
+    assert!(
+        error.contains("invalid captured completion position"),
+        "{error}"
+    );
+    assert_eq!(client.revision(), 0);
+    assert!(client.pid().is_some());
     let error = client
         .complete(format!("/{}", "雪".repeat(1366)), 0, 2)
         .unwrap_err();
@@ -289,7 +289,7 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
     );
     let open = br#"{"kind":"open","id":1,"revision":0,"epoch":"1"}"#;
     let valid = format!(
-        r#"{{"kind":"complete","id":2,"revision":0,"epoch":"1","snapshot":7,"filename":{},"position":3,"success":true,"replace":{{"start":3,"end":3}},"context":null,"items":[],"truncated":false,"diagnostics":[]}}"#,
+        r#"{{"kind":"complete","id":2,"revision":0,"epoch":"1","snapshot":7,"filename":{},"position":3,"success":true,"replace":{{"start":3,"end":3}},"context":null,"items":[{{"label":"value","insertText":"value","kind":"value","detail":"U32","match":"exact"}}],"truncated":false,"diagnostics":[]}}"#,
         json_escape(entry.to_str().unwrap())
     );
     let script = |reply: &str, payload: &[u8]| {
@@ -309,6 +309,7 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
     };
     let path = script(&valid, &[]);
     let mut client = ProjectClient::open_with_compiler(&path, &entry, no_prelude()).unwrap();
+    client.update("main.sq", "雪\n");
     assert_eq!(
         client.complete("main.sq", 3, 7).unwrap(),
         parse_json(&valid).unwrap()
@@ -331,6 +332,56 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
         assert!(error.contains(expected), "{field}: {error}");
         assert!(client.pid().is_none());
     }
+    let item =
+        r#"{"label":"value","insertText":"value","kind":"value","detail":"U32","match":"exact"}"#;
+    let node = r#"{"kind":"u32","name":null,"identity":null,"variable":null,"children":{"start":0,"len":0},"effects":null}"#;
+    let graph = format!(
+        r#"{{"expected":0,"nodes":[{node}],"edges":[],"scope":[],"requirements":[],"enclosing":{{"start":0,"len":0}},"truncated":false}}"#
+    );
+    let valid_graph = valid.replace(r#""context":null"#, &format!(r#""context":{graph}"#));
+    let path = script(&valid_graph, &[]);
+    let mut client = ProjectClient::open_with_compiler(path, &entry, no_prelude()).unwrap();
+    client.update("main.sq", "雪\n");
+    assert_eq!(
+        client.complete("main.sq", 3, 7).unwrap(),
+        parse_json(&valid_graph).unwrap()
+    );
+    client.dispose().unwrap();
+
+    for bad in [
+        valid.replace(&json_escape(entry.to_str().unwrap()), r#""/other""#),
+        valid.replace(r#""position":3"#, r#""position":4"#),
+        valid.replace(r#""context":null"#, r#""context":{}"#),
+        valid.replace(r#""start":3"#, r#""start":1"#),
+        valid.replace(r#""end":3"#, r#""end":99"#),
+        valid.replace(r#""label":"value""#, r#""label":"value","extra":1"#),
+        valid.replace(r#""kind":"value""#, r#""kind":"snippet""#),
+        valid.replace(r#""match":"exact""#, r#""match":"guessed""#),
+        valid.replace(r#""insertText":"value""#, r#""insertText":"\ud800""#),
+        valid.replace(r#""insertText":"value""#, r#""insertText":"\u0000""#),
+        valid.replace(r#""insertText":"value""#, r#""insertText":"""#),
+        valid.replace(
+            r#""detail":"U32""#,
+            &format!(r#""detail":"{}""#, "雪".repeat(342)),
+        ),
+        valid.replace(item, &vec![item; 129].join(",")),
+        valid.replace(
+            r#""diagnostics":[]"#,
+            &format!(r#""diagnostics":[{}]"#, vec!["{}"; 17].join(",")),
+        ),
+        valid_graph.replace(r#""expected":0"#, r#""expected":1"#),
+        valid_graph.replace(r#""effects":null"#, r#""effects":0"#),
+        valid_graph.replace(r#""len":0"#, r#""len":1"#),
+        valid_graph.replace(r#""kind":"u32""#, r#""kind":"invalid""#),
+        valid.replace(r#""success":true"#, r#""success":false"#),
+    ] {
+        let path = script(&bad, &[]);
+        let mut client = ProjectClient::open_with_compiler(path, &entry, no_prelude()).unwrap();
+        client.update("main.sq", "雪\n");
+        assert!(client.complete("main.sq", 3, 7).is_err(), "{bad}");
+        assert!(client.pid().is_none(), "{bad}");
+    }
+
     let path = script(&valid, &[1]);
     let mut client = ProjectClient::open_with_compiler(path, &entry, no_prelude()).unwrap();
     let error = client.complete("main.sq", 3, 7).unwrap_err();

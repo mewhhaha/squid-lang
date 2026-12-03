@@ -3,19 +3,16 @@
 `squidc serve-project` keeps one Squid project open in a child process and builds
 it on request. A build reads its current sources, reuses eligible checked
 modules and Core, and emits the complete Wasm. A host talks to it over the child's stdin
-and stdout in length-prefixed frames. This document is enough to write a host
-without `@mewhhaha/squid`. It describes protocol version 1 as implemented by this
-repository:
+and stdout in length-prefixed frames. The `serve-project` wire version is 1.
 
 - the server:
   [project_server.goose](../../compiler-goose/src/reuse/project_server.goose) and
   [project_frames.goose](../../compiler-goose/src/reuse/project_frames.goose);
 - the reference client:
-  [host/project_client.ts](../../host/project_client.ts), behind
-  `createCompiler` and `createProjectCompiler`
+  [Rust ProjectClient](../../tools/squid-cli/src/project_client.rs)
   ([PROJECT_CLIENT.md](PROJECT_CLIENT.md));
 - protocol conformance laws:
-  [protocol conformance laws](../../tests/guest/project_protocol.test.ts);
+  [protocol conformance laws](../../tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs);
 - native typed imports and resource snapshots:
   [NATIVE_ASSETS.md](NATIVE_ASSETS.md);
 - editor completion: [EDITOR_COMPLETION.md](EDITOR_COMPLETION.md).
@@ -60,10 +57,9 @@ error name.
   in its error messages.
 - **Environment.** The server reads no environment variables. The reference
   client starts the child with a cleared environment.
-- **Where squidc comes from.** `@mewhhaha/squid` bundles a gzipped Linux x86-64
-  `squidc` (`generated/compiler/squidc.gz`). The reference client unpacks it to a
-  temporary `squidc-*` file before spawning it. A host can run any `squidc`
-  instead; the hello's `compilerIdentity` says which one it got.
+- **Compiler executable.** The Rust client can open a specific executable with
+  `ProjectClient::open_with_compiler`. The hello's `compilerIdentity` identifies
+  the binary's compiler configuration.
 
 ## Frames
 
@@ -229,8 +225,8 @@ workers see only the dependency names. An entry-only edit can therefore add,
 remove or shadow names and reuse those workers’ results. The session checks
 the current entry against the dependencies before committing it.
 
-`@mewhhaha/squid`'s `createCompiler` passes its own `std/` as `stdRoot` and
-`std/prelude.sq` as `prelude`, unless the caller passes `null`.
+The Rust client's default `BuildOptions` use the checkout's standard library
+and prelude. Set `BuildOptions::prelude` to `None` to omit the prelude.
 
 ## build
 
@@ -485,10 +481,8 @@ objects: the source expressions that explain the mismatch, as UTF-8 byte offsets
 in the diagnostic's `filename`. `kind` is `callee`, `argument`, `left_operand`
 or `right_operand`.
 
-The reference decoders, `readTypedHole` and `readDispatchExplanation` in
-[host/type_diagnostics.ts](../../host/type_diagnostics.ts), enforce these bounds
-before exposing convenience fields to callers; the client also checks the
-details' `contexts` before exposing them.
+Consumers that decode these graphs validate the counts and references before
+traversal. The native client retains the diagnostic details in its reply.
 
 **Failed operations.** An error while preparing the revision, or while encoding
 or bounding its reply, is reported as a rejection with `stage`
@@ -584,11 +578,6 @@ tunables and WGSL inputs and captures reference resources itself. A host sends
 [NATIVE_ASSETS.md](NATIVE_ASSETS.md) for reader interfaces, discovery, budgets,
 errors, snapshot ownership and supported WGSL reflection.
 
-The host `assets` option ([docs/host/assets.md](../host/assets.md)) runs custom
-parser functions, sends their generated Squid as source overlays, and retains its
-own resource manifest. It uses source-only replies. The reference client
-requires a caller to choose either `assets` or `nativeAssets` for one session.
-
 ## Versioning
 
 The server advertises `version: 1` in hello. The host must check that exact
@@ -596,17 +585,18 @@ version before sending `open` with `version: 1`. The server rejects a missing,
 null or different unsigned integer version value with terminal
 `VersionMismatch`, exit 1 and no reply. Numeric strings are parsed as described
 under Session; their numeric value must be exactly 1. Other uncoercible values
-are JSON parser errors. There is no negotiation or fallback. The reference
-client rejects a wrong hello version with
-`ProjectProtocolError("Project hello mismatch")` and reaps the child.
+are JSON parser errors. The native client rejects a wrong hello version
+and reaps the child.
 
-The independent conformance host is
-[project_protocol.test.ts](../../tests/guest/project_protocol.test.ts).
-Run it against any compiler with
-`deno test --allow-read --allow-write --allow-run
-tests/guest/project_protocol.test.ts -- /absolute/path/to/squidc`.
+Run the [Rust protocol suite](../../tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs)
+against a built compiler.
 
-It imports neither the production client nor its frame codec, and covers version
+```sh
+SQUIDC_BIN=/absolute/path/to/squidc cargo test --locked \
+  --manifest-path tools/squid-cli/Cargo.toml --test serve_tiers_and_waves project_protocol::
+```
+
+The suite covers version
 admission, canonical request/reply fields, malformed and oversized frames,
 ordering, epochs/revisions, source ranges, positioned Unicode diagnostics, owned
 hole/dispatch details, rejection recovery, cancellation, and close. Integer/enum
