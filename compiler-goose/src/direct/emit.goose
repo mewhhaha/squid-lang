@@ -791,6 +791,31 @@ fn dispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, me
     g.s.dispatch_cache.put(hashed, g.s.dispatch_nodes.len as u32);
     return target, found;
 }
+fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowered_ty: Ty, member: u32, operator: Operator) -> BindingRef, bool, bool {
+    if core_ty != 0 && core_ty < m.types.nodes.len {
+        let si = squid_check_storage_types::info(m.types, core_ty);
+        if si.present {
+            if squid_check_storage_types::isMinArray(si.value.kind) {
+                let t, ok = dispatchTarget(g, m, NominalIdentity { 0xffffffff, squid_check_storage_types::min_length_array }, member, operator);
+                if ok { return t, true, true; }
+            } else if squid_check_storage_types::isFixedOrShaped(si.value.kind) {
+                let t, ok = dispatchTarget(g, m, NominalIdentity { 0xffffffff, squid_check_storage_types::sized_array }, member, operator);
+                if ok { return t, true, true; }
+            }
+        }
+    }
+    let identity, has_identity = receiverIdentity(g, lowered_ty);
+    if !has_identity { return BindingRef { 0, 0 }, false, false; }
+    let t, ok = dispatchTarget(g, m, identity, member, operator);
+    if ok { return t, true, true; }
+    if g.types.node(g.types.carrier(lowered_ty)).tag == squid_direct_types::Tag.array {
+        let mt, mok = dispatchTarget(g, m, NominalIdentity { 0xffffffff, squid_check_storage_types::min_length_array }, member, operator);
+        if mok { return mt, true, true; }
+        let st, sok = dispatchTarget(g, m, NominalIdentity { 0xffffffff, squid_check_storage_types::sized_array }, member, operator);
+        if sok { return st, true, true; }
+    }
+    return BindingRef { 0, 0 }, false, true;
+}
 fn findDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
     var owner_unit = m.unit;
     if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
@@ -1658,10 +1683,8 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: squid
             if goal.kind == squid_check_types::ObligationKind.dispatch {
                 let receiver, rerr = g.types.lower(m, goal.ty, env);
                 if rerr != squid_direct_types::Error.none { continue; }
-                let identity, has_id = receiverIdentity(g, receiver);
-                if !has_id { continue; }
-                let target, has_target = dispatchTarget(g, m, identity, goal.name, goal.operator);
-                if !has_target || !g.hasUnit(target.unit) { continue; }
+                let target, has_target, has_id = dispatchTargetForReceiver(g, m, goal.ty, receiver, goal.name, goal.operator);
+                if !has_id || !has_target || !g.hasUnit(target.unit) { continue; }
                 let tm_d .= g.units[target.unit - 1];
                 let t_sig = tm_d.binding(target.binding).ty;
                 let t_fn = tm_d.types.node(t_sig);
@@ -1723,10 +1746,8 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: squid
             }
             // A receiver member: its result at this receiver.
             if g.s.solve_depth >= 32 { continue; }
-            let identity, has_identity = receiverIdentity(g, receiver);
-            if !has_identity { continue; }
-            let target, has_target = dispatchTarget(g, m, identity, goal.name, squid_check_types::Operator.none);
-            if !has_target { continue; }
+            let target, has_target, has_identity = dispatchTargetForReceiver(g, m, goal.ty, receiver, goal.name, squid_check_types::Operator.none);
+            if !has_identity || !has_target { continue; }
             g.s.solve_depth += 1;
             let callee, error = calleeFromArguments(g, target, saveTys(g, [receiver]), m, 0, 0);
             g.s.solve_depth -= 1;

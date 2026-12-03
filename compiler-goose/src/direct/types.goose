@@ -1076,6 +1076,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
         nominal => {
             let arguments = m.types.nominalArguments(n);
             if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+               squid_check_storage_types::isLenOp(n.a, n.b) ||
                squid_check_storage_types::isDomainWord(n.a, n.b) ||
                (n.a == 0xffffffff && n.b == squid_check_storage_types::domain_seg) {
                 result = unit;
@@ -1108,7 +1109,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     let made, error = intern(self_, Tag.view, [element]);
                     if error != Error.none { return 0, error; }
                     result = made;
-                } else if squid_check_storage_types::isFixedOrShaped(kind.value) {
+                } else if squid_check_storage_types::isFixedOrShaped(kind.value) || squid_check_storage_types::isMinArray(kind.value) {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }

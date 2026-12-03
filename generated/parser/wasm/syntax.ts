@@ -175,6 +175,7 @@ export type LiteralKind =
   | "!"
   | "wherE"
   | "..="
+  | "..<"
   | ".."
   | "code"
   | "row"
@@ -949,9 +950,9 @@ export interface TypeLiteralCursor extends RuleCursorBase<"type_literal"> {
 }
 
 export interface TypeLiteralItemCursor extends RuleCursorBase<"type_literal_item"> {
-  field(name: "hi"): TypeIntLiteralCursor | null;
+  field(name: "hi"): SourceIdentifierCursor | TypeGroupCursor | TypeIntLiteralCursor | null | null;
   field(name: "lo"): TypeIntLiteralCursor | null;
-  field(name: "range"): TokenCursor<"literal", ".."> | TokenCursor<"literal", "..="> | null;
+  field(name: "range"): TokenCursor<"literal", ".."> | TokenCursor<"literal", "..<"> | TokenCursor<"literal", "..="> | null;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: string): readonly CursorFieldValue[];
 }
@@ -1031,6 +1032,7 @@ export interface TypeBinderCursor extends RuleCursorBase<"type_binder"> {
 }
 
 export interface TypeGroupCursor extends RuleCursorBase<"type_group"> {
+  field(name: "length_tail"): ReadonlyArray<readonly [TokenCursor<"literal", "*"> | TokenCursor<"literal", "+"> | TokenCursor<"literal", "-"> | TokenCursor<"named", "SYMBOL">, TypeAtomCursor]> | null;
   field(name: "value"): ReadonlyArray<TypeExpressionCursor>;
   field(name: string): CursorFieldValue | undefined;
   fieldArray(name: "value"): ReadonlyArray<TypeExpressionCursor>;

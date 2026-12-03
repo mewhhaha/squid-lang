@@ -20,6 +20,11 @@ let shaped_array: Kind = 31;
 let int_domain: Kind = 32;
 let str_domain: Kind = 33;
 let domain_seg: Kind = 34;
+let len_add: Kind = 35;
+let len_sub: Kind = 36;
+let len_mul: Kind = 37;
+let len_div: Kind = 38;
+let min_length_array: Kind = 39;
 let domain_word_base: u32 = 0x80000000;
 let shape_binder_prefix: const u8[:] = "@storage.Shape.";
 let length_literal_base: u32 = 0x10000000;
@@ -104,10 +109,12 @@ fn scopedLengthOccurs(store, id: squid_check_types::Id, unit: u32, scope: u32) -
     return false;
 }
 fn arity(kind: Kind) -> u32 {
-    if hasLength(kind) || kind == shaped_array { return 2; }
+    if hasLength(kind) || kind == shaped_array || kind == min_length_array || (kind >= len_add && kind <= len_div) { return 2; }
     return 1;
 }
 fn isSized(kind: Kind) -> bool { return kind == sized_array; }
+fn isMinArray(kind: Kind) -> bool { return kind == min_length_array; }
+fn isLenOp(unit: u32, declaration: u32) -> bool { return unit == 0xffffffff && declaration >= len_add && declaration <= len_div; }
 fn isFixedOrShaped(kind: Kind) -> bool { return kind == sized_array || kind == shaped_array; }
 fn hasLength(kind: Kind) -> bool { return isSized(kind) || kind == sized_view; }
 fn isView(kind: Kind) -> bool { return kind == view || kind == sized_view; }
@@ -122,6 +129,7 @@ fn named(spelling: const u8[:]) -> squid_support::Option<Kind> {
     if text == "SizedView" { return squid_support::some(sized_view); }
     if spelling == "@storage.ShapedArray" { return squid_support::some(shaped_array); }
     if text == "SizedArray" { return squid_support::Option<Kind> { true, sized_array , ..}; }
+    if text == "MinArray" { return squid_support::some(min_length_array); }
     if text == "Packed" { return squid_support::Option<Kind> { true, packed , ..}; }
     if text == "Index" { return squid_support::some(bounded_index); }
     if text == "Seq" { return squid_support::Option<Kind> { true, seq , ..}; }
@@ -139,11 +147,16 @@ fn name(kind: Kind) -> const u8[:] {
         29 => { return "Index"; },
         30 => { return "SizedView"; },
         31 => { return "ShapedArray"; },
+        35 => { return "LenAdd"; },
+        36 => { return "LenSub"; },
+        37 => { return "LenMul"; },
+        38 => { return "LenDiv"; },
+        39 => { return "MinArray"; },
         _ => { assert(false); return ""; },
     }
 }
 fn identity(unit: u32, declaration: u32) -> squid_support::Option<Kind> {
-    if unit == 0xffffffff && declaration >= ref && declaration <= shaped_array {
+    if unit == 0xffffffff && ((declaration >= ref && declaration <= shaped_array) || declaration == min_length_array) {
         return squid_support::Option<Kind> { true, declaration , ..};
     }
     return squid_support::Option<Kind> { false, 0 , ..};
@@ -230,11 +243,73 @@ fn unwrapShared(store, id: squid_check_types::Id) -> squid_check_types::Id {
     if inner.present { return inner.value; }
     return id;
 }
+fn minLengthOf(store, raw_id: squid_check_types::Id) -> squid_support::Option<u32> {
+    if raw_id == 0 { return squid_support::none<u32>(); }
+    var id = raw_id;
+    let rn = store.node(id);
+    if rn.tag == squid_check_types::Tag.usage { id = rn.a; }
+    id = unwrapShared(store, id);
+    let node = store.node(id);
+    if node.tag != squid_check_types::Tag.nominal || node.a != 0xffffffff { return squid_support::none<u32>(); }
+    let args = store.nominalArguments(node);
+    if args.len != 2 { return squid_support::none<u32>(); }
+    if node.b == min_length_array {
+        let ln = store.node(args[0]);
+        if ln.tag == squid_check_types::Tag.nominal && isLengthLiteral(ln.a, ln.b) {
+            return squid_support::some(lengthLiteralValue(ln.b));
+        }
+        return squid_support::none<u32>();
+    }
+    if node.b == sized_array || node.b == sized_view {
+        return lengthExprMinValue(store, args[0], 0);
+    }
+    return squid_support::none<u32>();
+}
+recursive fn lengthExprMinValue(store, id: squid_check_types::Id, depth: i64) -> squid_support::Option<u32> {
+    if id == 0 || depth >= 16 { return squid_support::none<u32>(); }
+    let n = store.node(id);
+    if n.tag != squid_check_types::Tag.nominal || n.a != 0xffffffff { return squid_support::none<u32>(); }
+    if isLengthLiteral(n.a, n.b) { return squid_support::some(lengthLiteralValue(n.b)); }
+    if n.b == int_domain {
+        let s = intDomainSingleton(store, id);
+        if s.present && s.value < ((length_literal_limit - length_literal_base) as u64) {
+            return squid_support::some(s.value as u32);
+        }
+        return squid_support::none<u32>();
+    }
+    if n.b == len_add {
+        let args = store.nominalArguments(n);
+        if args.len == 2 {
+            let la = lengthExprMinValue(store, args[0], depth + 1);
+            let lb = lengthExprMinValue(store, args[1], depth + 1);
+            let va: u64 = if la.present { la.value as u64 } else { 0 };
+            let vb: u64 = if lb.present { lb.value as u64 } else { 0 };
+            let total = va + vb;
+            if total > 0 && total <= 0x6fffffff { return squid_support::some(total as u32); }
+        }
+    }
+    return squid_support::none<u32>();
+}
+fn normalizeLengthArg(store: squid_check_types::Store&, id: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
+    if id == 0 { return 0, squid_error::Error.none; }
+    let s = intDomainSingleton(store, id);
+    if s.present && s.value < ((length_literal_limit - length_literal_base) as u64) {
+        return makeLengthLiteral(store, s.value as u32);
+    }
+    return id, squid_error::Error.none;
+}
+fn makeLengthOp(store: squid_check_types::Store&, op_kind: Kind, raw_lhs: squid_check_types::Id, raw_rhs: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
+    let lhs, e1 = normalizeLengthArg(store, raw_lhs);
+    if e1 != squid_error::Error.none { return 0, e1; }
+    let rhs, e2 = normalizeLengthArg(store, raw_rhs);
+    if e2 != squid_error::Error.none { return 0, e2; }
+    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, op_kind, .. }, [lhs, rhs]);
+}
 fn arrayElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
     let node = store.node(id);
     if node.tag == squid_check_types::Tag.array { return squid_support::Option<squid_check_types::Id> { true, node.a , ..}; }
     let value = info(store, id);
-    if value.present && isFixedOrShaped(value.value.kind) {
+    if value.present && (isFixedOrShaped(value.value.kind) || value.value.kind == min_length_array) {
         return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
     }
     return squid_support::Option<squid_check_types::Id> { false, 0 , ..};

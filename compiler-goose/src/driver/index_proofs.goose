@@ -311,9 +311,10 @@ fn literalLengthFromType(m: const Module&, raw_ty: u32) -> u32, bool {
     return 0, false;
 }
 
-fn provenPath(units: const Module[:], m: const Module&, definitions: const u32[:], target_path: OwnerPath, index_node: u32, facts: const Fact[:]) -> bool {
+fn provenPath(units: const Module[:], m: const Module&, definitions: const u32[:], target_path: OwnerPath, owner_ty: u32, index_node: u32, facts: const Fact[:]) -> bool {
     if target_path.binding == 0 || index_node == 0 { return false; }
     if lastOwnerInvalidation(m, definitions, target_path.binding, facts) >= 0 { return false; }
+    let owner_len = squid_direct_function::collectionProofLength(m, owner_ty);
     let idx_b = local(m, index_node);
     var fi: i64 = facts.len;
     while fi > 0 {
@@ -323,7 +324,9 @@ fn provenPath(units: const Module[:], m: const Module&, definitions: const u32[:
             let ltarget = lengthTargetNode(units, m, origin(m, definitions, current.loop_end));
             if ltarget != 0 {
                 let lpath = extractOwnerPath(m, definitions, ltarget);
-                if sameOwnerPath(m, definitions, target_path, lpath) {
+                let ltarget_len = if owner_len != 0 { squid_direct_function::collectionProofLength(m, m.typeOf(ltarget)) } else { 0 };
+                let same_len = owner_len != 0 && ltarget_len != 0 && squid_direct_function::sameSizedLength(m, owner_len, ltarget_len);
+                if sameOwnerPath(m, definitions, target_path, lpath) || same_len {
                     if idx_b != 0 && idx_b == current.index { return true; }
                     if isStrictlyLessThanNode(units, m, definitions, index_node, current.loop_end, facts) { return true; }
                 }
@@ -352,7 +355,9 @@ fn provenPath(units: const Module[:], m: const Module&, definitions: const u32[:
             }
             if len_node != 0 {
                 let lpath = extractOwnerPath(m, definitions, len_node);
-                if sameOwnerPath(m, definitions, target_path, lpath) {
+                let lnode_len = if owner_len != 0 { squid_direct_function::collectionProofLength(m, m.typeOf(len_node)) } else { 0 };
+                let same_len = owner_len != 0 && lnode_len != 0 && squid_direct_function::sameSizedLength(m, owner_len, lnode_len);
+                if sameOwnerPath(m, definitions, target_path, lpath) || same_len {
                     if strict {
                         if sameTerm(units, m, definitions, index_node, lo_node) ||
                             hasLeFact(units, m, definitions, index_node, lo_node, facts) { return true; }
@@ -602,6 +607,13 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
     if operator == squid_check_core::Op.bit_and {
         return maskWithinLength(units, m, definitions, binding, node.a, facts) ||
             maskWithinLength(units, m, definitions, binding, node.b, facts);
+    }
+    // `owner.length - k` where `1 <= k <= min_length(owner)` cannot underflow and stays `< owner.length`.
+    if operator == squid_check_core::Op.sub && keepsLength(m, definitions, binding, lengthOwner(units, m, origin(m, definitions, node.a))) {
+        var b2: i64 = 128;
+        let right = numberRange(units, m, definitions, node.b, facts, [], b2);
+        let len_r = lengthRange(units, m, definitions, owner, facts, b2);
+        if right.lo >= 1 && right.hi <= len_r.lo { return true; }
     }
     // A non-wrapping subtraction can only decrease a proven index.
     if operator != squid_check_core::Op.sub || !proven(m, definitions, binding, local(m, node.a), facts) { return false; }
@@ -2043,7 +2055,7 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
         }
         if owner_binding == 0 {
             let opath = extractOwnerPath(m, definitions, owner);
-            if opath.binding != 0 && provenPath(units, m, definitions, opath, index, facts) { return Failure {..}; }
+            if opath.binding != 0 && provenPath(units, m, definitions, opath, m.typeOf(owner), index, facts) { return Failure {..}; }
         }
         var budget: i64 = 256;
         let length = lengthRange(units, m, definitions, owner, facts, budget);
@@ -2501,7 +2513,7 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
                         }
                         if !step_ok {
                             let p = updatePrefixOwnerPath(m, definitions, root, selectors, ordinal);
-                            if p.binding != 0 && provenPath(units, m, definitions, p, step.index, facts[..]) {
+                            if p.binding != 0 && provenPath(units, m, definitions, p, step.source_type, step.index, facts[..]) {
                                 step_ok = true;
                             }
                         }

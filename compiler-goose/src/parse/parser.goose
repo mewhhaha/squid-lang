@@ -671,18 +671,86 @@ fn parse_type_int_lit(p: Parser&,source: const u8[:],tokens: const Token[:]) -> 
  if eat(p,source,tokens,t_char_literal) { return char_literal_node(p,source,tokens,t,a_type_int_lit); }
  return fail(p,source,tokens,c_expected_type);
 }
-fn parse_type_literal_item(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+fn is_length_ident_keyword(s: const u8[:]) -> bool {
+ return s=="where"||s=="is"||s=="data"||s=="trait"||s=="opaque"||s=="effect"||s=="then"||s=="else"||s=="of"||s=="in"||s=="and"||s=="or"||s=="own";
+}
+fn parenthesized_length_expr_ahead(p: const Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
+ var scan=p.index;
+ var nest: i64=0;
+ var has_op=false;
+ var prev_tag=t_l_paren;
+ while scan<tokens.len {
+  let tok=tokens[scan];
+  let st=tok.tag;
+  if st==t_r_paren && nest==0 { return has_op; }
+  if st==t_l_paren { nest++; prev_tag=st; scan++; continue; }
+  if st==t_r_paren { if nest==0 { return false; } nest--; prev_tag=st; scan++; continue; }
+  if st==t_integer || st==t_identifier || st==t_type_identifier {
+   if st==t_identifier && is_length_ident_keyword(text(p,source,tok)) { return false; }
+   if prev_tag==t_integer || prev_tag==t_identifier || prev_tag==t_type_identifier || prev_tag==t_r_paren { return false; }
+   prev_tag=st; scan++; continue;
+  }
+  if st==t_symbol {
+   let sym=text(p,source,tok);
+   if (sym=="+"||sym=="-"||sym=="/") && (prev_tag==t_integer||prev_tag==t_identifier||prev_tag==t_type_identifier||prev_tag==t_r_paren) {
+    if nest==0 { has_op=true; }
+    prev_tag=st; scan++; continue;
+   }
+   return false;
+  }
+  if st==t_star {
+   if prev_tag==t_integer {
+    if nest==0 { has_op=true; }
+    prev_tag=st; scan++; continue;
+   }
+   return false;
+  }
+  return false;
+ }
+ return false;
+}
+recursive fn parse_type_literal_item(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let start=current(p,source,tokens).start;
  if at(p,source,tokens,t_string) {
   let sym=string_symbol(p,source,tokens);
   return add(p,source,tokens,a_type_str_lit,sym,0,0,start);
  }
  let lo=parse_type_int_lit(p,source,tokens);
- if p.failure==squid_error::Error.none&&eat(p,source,tokens,t_dot_dot) {
-  var inclusive: u32=0;
-  if eat(p,source,tokens,t_equal) { inclusive=1; }
-  let hi=parse_type_int_lit(p,source,tokens);
-  return add(p,source,tokens,a_type_int_range,lo,hi,inclusive,start);
+ if p.failure==squid_error::Error.none&&at(p,source,tokens,t_dot_dot) {
+  let dd_end=current(p,source,tokens).end;
+  advance(p,source,tokens);
+  let lo_node=p.tree.node(lo);
+  let lo_is_zero=lo_node.tag==a_type_int_lit&&lo_node.a==0&&lo_node.b==0&&lo_node.c==0;
+  if at(p,source,tokens,t_equal)&&current(p,source,tokens).start==dd_end {
+   advance(p,source,tokens);
+   let hi=parse_type_int_lit(p,source,tokens);
+   return add(p,source,tokens,a_type_int_range,lo,hi,1,start);
+  }
+  if at(p,source,tokens,t_symbol)&&current(p,source,tokens).start==dd_end&&text(p,source,current(p,source,tokens))=="<" {
+   advance(p,source,tokens);
+   if type_literal_int_at(p,source,tokens,0) {
+    let hi=parse_type_int_lit(p,source,tokens);
+    return add(p,source,tokens,a_type_int_range,lo,hi,0,start);
+   }
+   if lo_is_zero {
+    let len_node=parse_type_length_atom(p,source,tokens);
+    if p.failure!=squid_error::Error.none { return len_node; }
+    let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,"@storage.Index"),0,0,start);
+    return add(p,source,tokens,a_type_apply,head,len_node,0,start);
+   }
+   return fail(p,source,tokens,c_expected_type);
+  }
+  if type_literal_int_at(p,source,tokens,0) {
+   let hi=parse_type_int_lit(p,source,tokens);
+   return add(p,source,tokens,a_type_int_range,lo,hi,0,start);
+  }
+  if lo_is_zero&&at(p,source,tokens,t_identifier)&&!is_length_ident_keyword(text(p,source,current(p,source,tokens))) {
+   let len_node=parse_type_length_atom(p,source,tokens);
+   if p.failure!=squid_error::Error.none { return len_node; }
+   let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,"@storage.Index"),0,0,start);
+   return add(p,source,tokens,a_type_apply,head,len_node,0,start);
+  }
+  return add(p,source,tokens,a_type_int_range,lo,0,2,start);
  }
  return lo;
 }
@@ -748,7 +816,7 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  if !enter(p,source,tokens) { return 0; }  let start=current(p,source,tokens).start;
  if type_literal_atom_at(p,source,tokens,0) {
   let first=parse_type_literal_item(p,source,tokens);
-  if p.failure==squid_error::Error.none&&at(p,source,tokens,t_pipe)&&type_literal_atom_at(p,source,tokens,1) {
+  if p.failure==squid_error::Error.none&&p.tree.node(first).tag!=a_type_apply&&at(p,source,tokens,t_pipe)&&type_literal_atom_at(p,source,tokens,1) {
    var items=ScratchIdBuffer {};
    items.push(first);
    while p.failure==squid_error::Error.none&&at(p,source,tokens,t_pipe)&&type_literal_atom_at(p,source,tokens,1) {
@@ -781,6 +849,7 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   }
   var len_node: Id=0;
   var length_polymorphic=false;
+  var is_min_length=false;
   if has_semi {
    if at(p,source,tokens,t_symbol) && text(p,source,current(p,source,tokens))=="?" {
     advance(p,source,tokens); length_polymorphic=true;
@@ -794,6 +863,12 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
     } else {
      let __cleanup_result_len_0: Id = fail(p,source,tokens,c_expected_type); { p.depth--; } return __cleanup_result_len_0;
     }
+   } else if at(p,source,tokens,t_integer) && peek(p,tokens,1)==t_dot_dot && peek(p,tokens,2)==t_semicolon {
+    let lt=current(p,source,tokens);
+    advance(p,source,tokens); advance(p,source,tokens);
+    is_min_length=true;
+    let len_name=str("@storage.Len.",text(p,source,lt));
+    len_node=add(p,source,tokens,a_type_name,intern(p,source,tokens,len_name),0,0,lt.start);
    } else {
     len_node=parse_type_length_expr(p,source,tokens);
     if p.failure!=squid_error::Error.none { { p.depth--; } return len_node; }
@@ -803,7 +878,7 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   let elem=type_expression(p,source,tokens);
   expect(p,source,tokens,t_r_bracket);
   if has_semi {
-   let name=if length_polymorphic {"@storage.ShapedArray"} else {"@storage.SizedArray"};
+   let name=if length_polymorphic {"@storage.ShapedArray"} else if is_min_length {"@storage.MinArray"} else {"@storage.SizedArray"};
    let head=add(p,source,tokens,a_type_name,intern(p,source,tokens,name),0,0,start);
    let partial=add(p,source,tokens,a_type_apply,head,len_node,0,start);
    let __cleanup_result_sized_0: Id = add(p,source,tokens,a_type_apply,partial,elem,0,start); { p.depth--; } return __cleanup_result_sized_0;
@@ -860,6 +935,7 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   fields.deinit(); }
  let array=eat(p,source,tokens,t_l_bracket); if !array&&!eat(p,source,tokens,t_l_paren) { let __cleanup_result_15_0: Id = fail(p,source,tokens,c_expected_type); { p.depth--; } return __cleanup_result_15_0; }
  if !array&&at(p,source,tokens,t_identifier)&&peek(p,tokens,1)==t_colon { let name=lower_identifier(p,source,tokens); expect(p,source,tokens,t_colon); let annotation=type_expression(p,source,tokens); expect(p,source,tokens,t_r_paren); let __cleanup_result_16_0: Id = add(p,source,tokens,a_type_binder,name,annotation,0,start); { p.depth--; } return __cleanup_result_16_0; }
+ if !array&&parenthesized_length_expr_ahead(p,source,tokens) { let lres=parse_type_length_expr(p,source,tokens); expect(p,source,tokens,t_r_paren); { p.depth--; } return lres; }
  var end=t_r_paren; if array { end=t_r_bracket; } var values=ScratchIdBuffer {};  var tuple=false;
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,end) { values.push(type_expression(p,source,tokens)); if !eat(p,source,tokens,t_comma) { break; } tuple=true; }
  expect(p,source,tokens,end); if p.failure!=squid_error::Error.none { let __cleanup_result_17_0: Id = 0; { p.depth--; } let __cleanup_result_32_0: Id = __cleanup_result_17_0; values.deinit(); return __cleanup_result_32_0; }

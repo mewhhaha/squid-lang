@@ -3149,6 +3149,7 @@ recursive fn coreTypeHoldsOwnedUnshared(g: Generator&, m: const Module&, tid: TI
             let skind = squid_check_storage_types::identity(n.a, n.b);
             if skind.present {
                 return skind.value == squid_check_storage_types::sized_array ||
+                    skind.value == squid_check_storage_types::min_length_array ||
                     skind.value == squid_check_storage_types::packed ||
                     skind.value == squid_check_storage_types::seq;
             }

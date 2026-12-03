@@ -6,7 +6,7 @@ import support.structural_adapters;
 
 import support.structural;
 import std;
-enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value }
+enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value, push_sized, pop_sized }
 fn lookup(name: const u8[:]) -> squid_support::Option<Op> {
     if !starts_with(name, "@storage.") { return squid_support::Option<Op> { false, Op.ref , ..}; }
     let tail = name[9..];
@@ -22,7 +22,9 @@ fn lookup(name: const u8[:]) -> squid_support::Option<Op> {
     if tail == "length" { return squid_support::Option<Op> { true, Op.length , ..}; }
     if tail == "read" { return squid_support::Option<Op> { true, Op.read , ..}; }
     if tail == "push" { return squid_support::Option<Op> { true, Op.push , ..}; }
+    if tail == "push_sized" { return squid_support::Option<Op> { true, Op.push_sized , ..}; }
     if tail == "pop" { return squid_support::Option<Op> { true, Op.pop , ..}; }
+    if tail == "pop_sized" { return squid_support::Option<Op> { true, Op.pop_sized , ..}; }
     if tail == "truncate" { return squid_support::Option<Op> { true, Op.truncate , ..}; }
     if tail == "copy" { return squid_support::Option<Op> { true, Op.copy , ..}; }
     if tail == "share" { return squid_support::Option<Op> { true, Op.share , ..}; }
@@ -44,13 +46,13 @@ fn lookup(name: const u8[:]) -> squid_support::Option<Op> {
 }
 fn arity(op: Op) -> u32 {
     match op {
-        ref, load, length, pop, copy, share, with_capacity, pop_front, reverse, from_frozen, indices, index_value => { return 1; },
-        at, link, read, push, truncate, reserve, extend, push_front, remove, split, concat, repeat, index, with_indices => { return 2; },
+        ref, load, length, pop, pop_sized, copy, share, with_capacity, pop_front, reverse, from_frozen, indices, index_value => { return 1; },
+        at, link, read, push, push_sized, truncate, reserve, extend, push_front, remove, split, concat, repeat, index, with_indices => { return 2; },
         view, insert, slice, ramp => { return 3; },
     }
 }
 fn writes(op: Op) -> bool {
-    match op { push, pop, truncate, share, reserve, extend, push_front, pop_front, insert, remove => { return true; }, _ => { return false; }, }
+    match op { push, push_sized, pop, pop_sized, truncate, share, reserve, extend, push_front, pop_front, insert, remove => { return true; }, _ => { return false; }, }
 }
 
 fn opCode(value: Op) -> u32 {
@@ -85,6 +87,8 @@ fn opCode(value: Op) -> u32 {
         indices => { return 27; },
         with_indices => { return 28; },
         index_value => { return 29; },
+        push_sized => { return 30; },
+        pop_sized => { return 31; },
     }
 }
 fn opFromCode(code: u32) -> Op, squid_error::Error {
@@ -119,6 +123,8 @@ fn opFromCode(code: u32) -> Op, squid_error::Error {
         27 => { return Op.indices, squid_error::Error.none; },
         28 => { return Op.with_indices, squid_error::Error.none; },
         29 => { return Op.index_value, squid_error::Error.none; },
+        30 => { return Op.push_sized, squid_error::Error.none; },
+        31 => { return Op.pop_sized, squid_error::Error.none; },
         _ => { return Op.ref, squid_error::Error.invalid_artifact; },
     }
 }

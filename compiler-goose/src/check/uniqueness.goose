@@ -1417,6 +1417,7 @@ recursive fn holdsInNode(self_: Analyzer&, m: const Module&, ty: u32, variables:
     }
     if n.tag != squid_check_types::Tag.nominal { return true; }
     if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+       squid_check_storage_types::isLenOp(n.a, n.b) ||
        squid_check_storage_types::isDomainWord(n.a, n.b) ||
        (n.a == 0xffffffff && (n.b == squid_check_storage_types::int_domain || n.b == squid_check_storage_types::str_domain || n.b == squid_check_storage_types::domain_seg)) { return false; }
     let storage_kind = squid_check_storage_types::identity(n.a, n.b);
@@ -1549,6 +1550,7 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
     // A GrowArray and a ResizeArray own their storage as an array does. A
     // view, a reference and a link borrow.
     if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+       squid_check_storage_types::isLenOp(n.a, n.b) ||
        squid_check_storage_types::isDomainWord(n.a, n.b) ||
        (n.a == 0xffffffff && (n.b == squid_check_storage_types::int_domain || n.b == squid_check_storage_types::str_domain || n.b == squid_check_storage_types::domain_seg)) { return false; }
     if squid_check_storage_types::identity(n.a, n.b).present {
@@ -1556,7 +1558,7 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
         if kind == squid_check_storage_types::shared || kind == squid_check_storage_types::bounded_index {
             return false;
         }
-        if squid_check_storage_types::isFixedOrShaped(kind) || kind == squid_check_storage_types::packed || kind == squid_check_storage_types::seq {
+        if squid_check_storage_types::isFixedOrShaped(kind) || kind == squid_check_storage_types::min_length_array || kind == squid_check_storage_types::packed || kind == squid_check_storage_types::seq {
             if want == 0 { return true; }
             for argument in m.types.nominalArguments(n) { if partsInMemo(self_, m, argument, want, variables, arguments, depth + 1, memo) { return true; } }
             return false;
@@ -1655,12 +1657,13 @@ recursive fn copyHasUncopiedInner(self_: Analyzer&, m: const Module&, ty: u32, v
         },
         nominal => {
             if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
+       squid_check_storage_types::isLenOp(n.a, n.b) ||
        squid_check_storage_types::isDomainWord(n.a, n.b) ||
        (n.a == 0xffffffff && (n.b == squid_check_storage_types::int_domain || n.b == squid_check_storage_types::str_domain || n.b == squid_check_storage_types::domain_seg)) { return false; }
             let sk = squid_check_storage_types::identity(n.a, n.b);
             if sk.present {
                 if sk.value == squid_check_storage_types::shared { return false; }
-                if squid_check_storage_types::isFixedOrShaped(sk.value) || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
+                if squid_check_storage_types::isFixedOrShaped(sk.value) || sk.value == squid_check_storage_types::min_length_array || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
                     let inner = element(self_, m, ty);
                     if !inner.present { return true; }
                     var elem = inner.value;
@@ -1720,10 +1723,10 @@ recursive fn copyResultFact(self_: Analyzer&, m: const Module&, ty: u32, depth: 
             return result;
         },
         nominal => {
-            if squid_check_storage_types::isLengthLiteral(n.a, n.b) { return deep; }
+            if squid_check_storage_types::isLengthLiteral(n.a, n.b) || squid_check_storage_types::isLenOp(n.a, n.b) { return deep; }
             let sk = squid_check_storage_types::identity(n.a, n.b);
             if sk.present {
-                if squid_check_storage_types::isFixedOrShaped(sk.value) || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
+                if squid_check_storage_types::isFixedOrShaped(sk.value) || sk.value == squid_check_storage_types::min_length_array || sk.value == squid_check_storage_types::packed || sk.value == squid_check_storage_types::seq {
                     return freshContainer(self_, m, ty, false);
                 }
                 return none;
@@ -3144,7 +3147,13 @@ recursive fn occursNode(m: const Module&, variable: u32, ty: u32, data: bool, de
         return false;
     }
     if n.tag == squid_check_types::Tag.nominal {
-        for argument in m.types.nominalArguments(n) { if occursMemo(m, variable, argument, data, depth + 1, memo) { return true; } }
+        if squid_check_storage_types::isLenOp(n.a, n.b) || squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
+        let storage = squid_check_storage_types::identity(n.a, n.b);
+        let skip_len = storage.present && (squid_check_storage_types::isFixedOrShaped(storage.value) || storage.value == squid_check_storage_types::bounded_index || squid_check_storage_types::isMinArray(storage.value));
+        for argument, at in m.types.nominalArguments(n) {
+            if skip_len && at == 0 { continue; }
+            if occursMemo(m, variable, argument, data, depth + 1, memo) { return true; }
+        }
         return false;
     }
     return true;
@@ -3186,7 +3195,13 @@ recursive fn openTypeNode(m: const Module&, ty: u32, depth: i64, memo: WalkMemo&
         return false;
     }
     if n.tag == squid_check_types::Tag.nominal {
-        for argument in m.types.nominalArguments(n) { if openTypeMemo(m, argument, depth + 1, memo) { return true; } }
+        if squid_check_storage_types::isLenOp(n.a, n.b) || squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
+        let storage = squid_check_storage_types::identity(n.a, n.b);
+        let skip_len = storage.present && (squid_check_storage_types::isFixedOrShaped(storage.value) || storage.value == squid_check_storage_types::bounded_index || squid_check_storage_types::isMinArray(storage.value));
+        for argument, at in m.types.nominalArguments(n) {
+            if skip_len && at == 0 { continue; }
+            if openTypeMemo(m, argument, depth + 1, memo) { return true; }
+        }
         return false;
     }
     return false;
@@ -3224,9 +3239,14 @@ recursive fn occursInSinkNode(m: const Module&, variable: u32, ty: u32, inside: 
         return false;
     }
     if n.tag == squid_check_types::Tag.nominal {
+        if squid_check_storage_types::isLenOp(n.a, n.b) || squid_check_storage_types::isLengthLiteral(n.a, n.b) { return false; }
         let storage = squid_check_storage_types::identity(n.a, n.b);
+        let skip_len = storage.present && (squid_check_storage_types::isFixedOrShaped(storage.value) || storage.value == squid_check_storage_types::bounded_index || squid_check_storage_types::isMinArray(storage.value));
         let sink = inside || (storage.present && storage.value != squid_check_storage_types::view);
-        for argument in m.types.nominalArguments(n) { if occursInSinkMemo(m, variable, argument, sink, depth + 1, memo) { return true; } }
+        for argument, at in m.types.nominalArguments(n) {
+            if skip_len && at == 0 { continue; }
+            if occursInSinkMemo(m, variable, argument, sink, depth + 1, memo) { return true; }
+        }
         return false;
     }
     return false;
@@ -3367,10 +3387,16 @@ recursive fn instanceOwnsNode(self_: Analyzer&, m: const Module&, pattern: u32, 
         return false;
     }
     if p.tag == squid_check_types::Tag.nominal {
+        if squid_check_storage_types::isLenOp(p.a, p.b) || squid_check_storage_types::isLengthLiteral(p.a, p.b) { return false; }
         let left = m.types.nominalArguments(p);
         let right = m.types.nominalArguments(a);
         if p.a != a.a || p.b != a.b || left.len != right.len { return true; }
-        for item, at in left { if instanceOwnsMemo(self_, m, item, right[at], variable, depth + 1, memo, occurrences) { return true; } }
+        let storage = squid_check_storage_types::identity(p.a, p.b);
+        let skip_len = storage.present && (squid_check_storage_types::isFixedOrShaped(storage.value) || storage.value == squid_check_storage_types::bounded_index || squid_check_storage_types::isMinArray(storage.value));
+        for item, at in left {
+            if skip_len && at == 0 { continue; }
+            if instanceOwnsMemo(self_, m, item, right[at], variable, depth + 1, memo, occurrences) { return true; }
+        }
         return false;
     }
     return true;
@@ -4361,6 +4387,72 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             for child in children[1..] { let value = visitEscaping(self_, m, child); exits = value.exits || exits; }
             return Value { origin: container.origin, exits: exits, .. };
         }
+        if operation == squid_check_storage_ops::Op.push_sized {
+            // Consumes unique ownership of the sized array and returns a new length type.
+            let container = visit(self_, m, children[0]);
+            let fresh = container.origin == 0 && unique(container.fact);
+            let place_base = self_.argument_places.len;
+            if local(self_, container.origin) {
+                var locked = Place { binding: container.origin, .. };
+                let src, found = source(self_, m, children[0]);
+                if found && src.binding == container.origin { locked = src; }
+                self_.argument_places.push(locked);
+            }
+            let value = visit(self_, m, children[1]);
+            let pushed = taken(self_, m, children[1], value);
+            self_.argument_places.resize(place_base);
+            let exits = container.exits || value.exits;
+            let pushed_shared = elementHolds(self_, m, m.typeOf(children[0])) && pushed != deep && !ownedAs(self_, m, pushed, m.typeOf(children[1]), 0);
+            if fresh {
+                var fact = container.fact;
+                if pushed_shared && fact == deep { fact = shell; }
+                return Value { fact: fact, exits: exits, .. };
+            }
+            let base, ok = ownedInPlacePath(self_, m, children[0], container.origin);
+            if !ok || container.origin == 0 || !moves(self_, m, children[0], container.origin) {
+                rejectSubject(self_, m, id, squid_check_core::Code.aliased_update, container.origin);
+                escape(self_, container);
+                return Value { exits: exits, .. };
+            }
+            if self_.in_fork != 0 && local(self_, base.binding) {
+                let vt = nodeTaint(self_, m, children[1], 0);
+                if vt != 0 { setForkTaint(self_, base.binding, maxU32(getForkTaint(self_, base.binding), vt)); }
+            }
+            var fact = self_.facts[container.origin];
+            if pushed_shared && fact == deep { fact = shell; }
+            kill(self_, container.origin);
+            return Value { fact: fact, exits: exits, .. };
+        }
+        if operation == squid_check_storage_ops::Op.pop_sized {
+            // Consumes unique ownership of the sized array and returns `(#[n; a], a)`.
+            let container = visit(self_, m, children[0]);
+            let fresh = container.origin == 0 && unique(container.fact);
+            if fresh {
+                let arr_fact = container.fact;
+                let elem_fact = if arr_fact == deep { deep } else { none };
+                let mark = self_.scratch.len;
+                if arr_fact != deep { self_.scratch.push(Entry { field: 0, fact: arr_fact }); }
+                if elem_fact != deep { self_.scratch.push(Entry { field: 1, fact: elem_fact }); }
+                let fact = makeRecord(self_, deep, mark);
+                self_.scratch.resize(mark);
+                return Value { fact: fact, exits: container.exits, .. };
+            }
+            let _, ok = ownedInPlacePath(self_, m, children[0], container.origin);
+            if !ok || container.origin == 0 || !moves(self_, m, children[0], container.origin) {
+                rejectSubject(self_, m, id, squid_check_core::Code.aliased_update, container.origin);
+                escape(self_, container);
+                return Value { exits: container.exits, .. };
+            }
+            let arr_fact = self_.facts[container.origin];
+            kill(self_, container.origin);
+            let elem_fact = if arr_fact == deep { deep } else { none };
+            let mark = self_.scratch.len;
+            if arr_fact != deep { self_.scratch.push(Entry { field: 0, fact: arr_fact }); }
+            if elem_fact != deep { self_.scratch.push(Entry { field: 1, fact: elem_fact }); }
+            let fact = makeRecord(self_, deep, mark);
+            self_.scratch.resize(mark);
+            return Value { fact: fact, exits: container.exits, .. };
+        }
         if operation == squid_check_storage_ops::Op.push || operation == squid_check_storage_ops::Op.push_front || operation == squid_check_storage_ops::Op.insert {
             // Mutates in place and returns the same storage; requires unique
             // ownership of the target container.
@@ -5308,7 +5400,7 @@ recursive fn nodeTaint(self_: Analyzer&, m: const Module&, id: u32, depth: i64) 
         if unknown == squid_error::Error.none && op == squid_check_storage_ops::Op.copy {
             if (!squid_check_storage_types::arrayElement(m.types, n.ty).present && !squid_check_storage_types::packedElement(m.types, n.ty).present && !squid_check_storage_types::seqElement(m.types, n.ty).present) || !elementHolds(self_, m, n.ty) { return 0; }
         }
-        if unknown == squid_error::Error.none && (op == squid_check_storage_ops::Op.push || op == squid_check_storage_ops::Op.push_front || (op == squid_check_storage_ops::Op.extend && elementHolds(self_, m, n.ty))) && children.len >= 2 {
+        if unknown == squid_error::Error.none && (op == squid_check_storage_ops::Op.push || op == squid_check_storage_ops::Op.push_sized || op == squid_check_storage_ops::Op.push_front || (op == squid_check_storage_ops::Op.extend && elementHolds(self_, m, n.ty))) && children.len >= 2 {
             return maxU32(nodeTaint(self_, m, children[0], depth + 1), nodeTaint(self_, m, children[1], depth + 1));
         }
         if unknown == squid_error::Error.none && op == squid_check_storage_ops::Op.insert && children.len >= 3 {

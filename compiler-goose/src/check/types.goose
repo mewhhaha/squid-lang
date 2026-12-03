@@ -465,12 +465,159 @@ let sized_array_decl: u32 = 26;
 let shaped_array_decl: u32 = 31;
 let dynamic_length_decl: u32 = 32;
 let exact_length_decl: u32 = 33;
+let len_add_decl: u32 = 35;
+let len_sub_decl: u32 = 36;
+let len_mul_decl: u32 = 37;
+let len_div_decl: u32 = 38;
+let min_array_decl: u32 = 39;
+let len_lit_base: u32 = 0x10000000;
+let len_lit_limit: u32 = 0x80000000;
+let dom_seg_decl: u32 = 34;
+let dom_word_base: u32 = 0x80000000;
 
 fn isShapedArray(value: Node) -> bool {
     return value.tag == Tag.nominal && value.a == 0xffffffff && value.b == shaped_array_decl;
 }
 
+fn lengthConstOf(self_: const Store&, id: Id) -> u32, bool {
+    if id == 0 { return 0, false; }
+    let n = node(self_, id);
+    if n.tag != Tag.nominal || n.a != 0xffffffff { return 0, false; }
+    if n.b >= len_lit_base && n.b < len_lit_limit { return n.b - len_lit_base, true; }
+    if n.b == dynamic_length_decl { // 32 == int_domain when args.len == 2
+        let args = nominalArguments(self_, n);
+        if args.len != 2 { return 0, false; }
+        let carrier = args[0];
+        let seg_n = node(self_, args[1]);
+        if seg_n.tag != Tag.nominal || seg_n.a != 0xffffffff || seg_n.b != dom_seg_decl { return 0, false; }
+        let sargs = nominalArguments(self_, seg_n);
+        var lo: u64 = 0;
+        var hi: u64 = 0;
+        if sargs.len == 2 {
+            let a0 = node(self_, sargs[0]); let a1 = node(self_, sargs[1]);
+            if a0.b < dom_word_base || a1.b < dom_word_base { return 0, false; }
+            lo = (a0.b & 0x7fffffff) as u64;
+            hi = (a1.b & 0x7fffffff) as u64;
+        } else if sargs.len == 6 {
+            let w0 = node(self_, sargs[0]); let w1 = node(self_, sargs[1]); let w2 = node(self_, sargs[2]);
+            let w3 = node(self_, sargs[3]); let w4 = node(self_, sargs[4]); let w5 = node(self_, sargs[5]);
+            lo = ((w0.b & 0x7fffffff) as u64) | (((w1.b & 0x7fffffff) as u64) << 30) | (((w2.b & 0x7fffffff) as u64) << 60);
+            hi = ((w3.b & 0x7fffffff) as u64) | (((w4.b & 0x7fffffff) as u64) << 30) | (((w5.b & 0x7fffffff) as u64) << 60);
+        } else {
+            return 0, false;
+        }
+        if lo != hi { return 0, false; }
+        if (carrier == i8_type || carrier == i16_type || carrier == i32_type || carrier == i64_type) && (lo as! i64) < 0 { return 0, false; }
+        if lo < ((len_lit_limit - len_lit_base) as u64) { return lo as u32, true; }
+    }
+    return 0, false;
+}
+
+fn makeLenLit(self_: Store&, val: u32) -> Id, Error {
+    return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_lit_base + val, ..}, []);
+}
+
+recursive fn simplifyLengthOp(self_: Store&, decl: u32, a: Id, b: Id) -> Id, Error {
+    let ca, oka = lengthConstOf(self_, a);
+    let cb, okb = lengthConstOf(self_, b);
+    let max_l: u64 = (len_lit_limit - len_lit_base) as u64;
+    if decl == len_add_decl {
+        if oka && okb {
+            let sum = (ca as u64) + (cb as u64);
+            if sum < max_l { return makeLenLit(self_, sum as u32); }
+        }
+        if okb && cb == 0 { return a, squid_error::Error.none; }
+        if oka && ca == 0 { return b, squid_error::Error.none; }
+        // Canonicalize `const + x` -> `x + const`
+        if oka && !okb { return simplifyLengthOp(self_, len_add_decl, b, a); }
+        // Normalize `(x + k1) + k2` -> `x + (k1 + k2)` and `(x - k1) + k2`
+        if okb {
+            let an = node(self_, a);
+            if an.tag == Tag.nominal && an.a == 0xffffffff && (an.b == len_add_decl || an.b == len_sub_decl) {
+                let aargs = nominalArguments(self_, an);
+                if aargs.len == 2 {
+                    let ak, okak = lengthConstOf(self_, aargs[1]);
+                    if okak {
+                        if an.b == len_add_decl {
+                            let sum = (ak as u64) + (cb as u64);
+                            if sum < max_l {
+                                let klit, kerr = makeLenLit(self_, sum as u32);
+                                if kerr != squid_error::Error.none { return 0, kerr; }
+                                return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_add_decl, ..}, [aargs[0], klit]);
+                            }
+                        } else {
+                            if cb == ak { return aargs[0], squid_error::Error.none; }
+                            if cb > ak {
+                                let klit, kerr = makeLenLit(self_, cb - ak);
+                                if kerr != squid_error::Error.none { return 0, kerr; }
+                                return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_add_decl, ..}, [aargs[0], klit]);
+                            }
+                            let klit, kerr = makeLenLit(self_, ak - cb);
+                            if kerr != squid_error::Error.none { return 0, kerr; }
+                            return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_sub_decl, ..}, [aargs[0], klit]);
+                        }
+                    }
+                }
+            }
+            let b_lit, berr = makeLenLit(self_, cb);
+            if berr != squid_error::Error.none { return 0, berr; }
+            return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_add_decl, ..}, [a, b_lit]);
+        }
+    } else if decl == len_sub_decl {
+        if oka && okb && ca >= cb { return makeLenLit(self_, ca - cb); }
+        if okb && cb == 0 { return a, squid_error::Error.none; }
+        if okb {
+            let an = node(self_, a);
+            if an.tag == Tag.nominal && an.a == 0xffffffff && (an.b == len_add_decl || an.b == len_sub_decl) {
+                let aargs = nominalArguments(self_, an);
+                if aargs.len == 2 {
+                    let ak, okak = lengthConstOf(self_, aargs[1]);
+                    if okak {
+                        if an.b == len_add_decl {
+                            if cb == ak { return aargs[0], squid_error::Error.none; }
+                            if ak > cb {
+                                let klit, kerr = makeLenLit(self_, ak - cb);
+                                if kerr != squid_error::Error.none { return 0, kerr; }
+                                return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_add_decl, ..}, [aargs[0], klit]);
+                            }
+                            let klit, kerr = makeLenLit(self_, cb - ak);
+                            if kerr != squid_error::Error.none { return 0, kerr; }
+                            return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_sub_decl, ..}, [aargs[0], klit]);
+                        } else {
+                            let sum = (ak as u64) + (cb as u64);
+                            if sum < max_l {
+                                let klit, kerr = makeLenLit(self_, sum as u32);
+                                if kerr != squid_error::Error.none { return 0, kerr; }
+                                return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_sub_decl, ..}, [aargs[0], klit]);
+                            }
+                        }
+                    }
+                }
+            }
+            let b_lit, berr = makeLenLit(self_, cb);
+            if berr != squid_error::Error.none { return 0, berr; }
+            return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, len_sub_decl, ..}, [a, b_lit]);
+        }
+    } else if decl == len_mul_decl {
+        if oka && okb {
+            let prod = (ca as u64) * (cb as u64);
+            if prod < max_l { return makeLenLit(self_, prod as u32); }
+        }
+        if (oka && ca == 0) || (okb && cb == 0) { return makeLenLit(self_, 0); }
+        if okb && cb == 1 { return a, squid_error::Error.none; }
+        if oka && ca == 1 { return b, squid_error::Error.none; }
+        if oka && !okb { return simplifyLengthOp(self_, len_mul_decl, b, a); }
+    } else if decl == len_div_decl {
+        if oka && okb && cb != 0 { return makeLenLit(self_, ca / cb); }
+        if okb && cb == 1 { return a, squid_error::Error.none; }
+    }
+    return nominalLike(self_, Tag.nominal, NominalIdentity{0xffffffff, decl, ..}, [a, b]);
+}
+
 fn nominal(self_: Store&, identity: NominalIdentity, arguments: const Id[:]) -> Id, Error {
+    if identity.unit == 0xffffffff && identity.decl >= len_add_decl && identity.decl <= len_div_decl && arguments.len == 2 {
+        return simplifyLengthOp(self_, identity.decl, arguments[0], arguments[1]);
+    }
     if identity.unit == 0xffffffff && identity.decl == shaped_array_decl && arguments.len == 2 {
         let shape = node(self_, arguments[0]);
         if shape.tag == Tag.nominal && shape.a == 0xffffffff {
@@ -1744,14 +1891,94 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
         if an.tag == Tag.variable {
             if bn.tag == Tag.forall { return mismatch(self_, reporter, a, b); }
             if !self_.variables.items[an.a].region { let free, error = freeBound(self_, b); if error != squid_error::Error.none { return error; } if free { return mismatch(self_, reporter, a, b); } }
-            let infinite, error = occursUnify(self_, an.a, b); if error != squid_error::Error.none { return error; } if infinite { return squid_error::Error.infinite_type; }
+            let infinite, error = occursUnify(self_, an.a, b); if error != squid_error::Error.none { return error; }
+            if infinite {
+                if bn.tag == Tag.nominal && bn.a == 0xffffffff && bn.b >= len_add_decl && bn.b <= len_div_decl { return mismatch(self_, reporter, a, b); }
+                return squid_error::Error.infinite_type;
+            }
             let error = appendVersion(self_, a, b); if error != squid_error::Error.none { return error; } continue;
         }
         if bn.tag == Tag.variable {
             if an.tag == Tag.forall { return mismatch(self_, reporter, a, b); }
             if !self_.variables.items[bn.a].region { let free, error = freeBound(self_, a); if error != squid_error::Error.none { return error; } if free { return mismatch(self_, reporter, a, b); } }
-            let infinite, error = occursUnify(self_, bn.a, a); if error != squid_error::Error.none { return error; } if infinite { return squid_error::Error.infinite_type; }
+            let infinite, error = occursUnify(self_, bn.a, a); if error != squid_error::Error.none { return error; }
+            if infinite {
+                if an.tag == Tag.nominal && an.a == 0xffffffff && an.b >= len_add_decl && an.b <= len_div_decl { return mismatch(self_, reporter, a, b); }
+                return squid_error::Error.infinite_type;
+            }
             let error = appendVersion(self_, b, a); if error != squid_error::Error.none { return error; } continue;
+        }
+        if an.tag == Tag.nominal && bn.tag == Tag.nominal && (an.a == 0xffffffff || bn.a == 0xffffffff) {
+            let ca, oka = lengthConstOf(self_, a);
+            let cb, okb = lengthConstOf(self_, b);
+            if oka && okb {
+                if ca == cb { continue; }
+                return mismatch(self_, reporter, a, b);
+            }
+            // Solve `x + k == m` / `x - k == m` / `x * k == m` against a constant length `m`.
+            if oka != okb {
+                let expr_n = if oka { bn } else { an };
+                let target_k = if oka { ca } else { cb };
+                if expr_n.a == 0xffffffff && (expr_n.b == len_add_decl || expr_n.b == len_sub_decl || expr_n.b == len_mul_decl) {
+                    let eargs = nominalArguments(self_, expr_n);
+                    if eargs.len == 2 {
+                        let ck, okck = lengthConstOf(self_, eargs[1]);
+                        if okck {
+                            if expr_n.b == len_add_decl {
+                                if target_k < ck { return mismatch(self_, reporter, a, b); }
+                                let rem_lit, lerr = makeLenLit(self_, target_k - ck);
+                                if lerr != squid_error::Error.none { return lerr; }
+                                let pe = pushUnification(pending, Pair { eargs[0], rem_lit, .. });
+                                if pe != squid_error::Error.none { return pe; }
+                                continue;
+                            } else if expr_n.b == len_sub_decl {
+                                let sum = (target_k as u64) + (ck as u64);
+                                if sum >= ((len_lit_limit - len_lit_base) as u64) { return mismatch(self_, reporter, a, b); }
+                                let sum_lit, lerr = makeLenLit(self_, sum as u32);
+                                if lerr != squid_error::Error.none { return lerr; }
+                                let pe = pushUnification(pending, Pair { eargs[0], sum_lit, .. });
+                                if pe != squid_error::Error.none { return pe; }
+                                continue;
+                            } else if expr_n.b == len_mul_decl {
+                                if ck == 0 || (target_k % ck) != 0 { return mismatch(self_, reporter, a, b); }
+                                let q_lit, lerr = makeLenLit(self_, target_k / ck);
+                                if lerr != squid_error::Error.none { return lerr; }
+                                let pe = pushUnification(pending, Pair { eargs[0], q_lit, .. });
+                                if pe != squid_error::Error.none { return pe; }
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            // Solve `x + k1 == y + k2` (e.g. `n + 1 == m + 2` -> `n == m + 1`).
+            if an.a == 0xffffffff && bn.a == 0xffffffff && an.b == len_add_decl && bn.b == len_add_decl {
+                let aargs = nominalArguments(self_, an);
+                let bargs = nominalArguments(self_, bn);
+                if aargs.len == 2 && bargs.len == 2 {
+                    let ka, oka2 = lengthConstOf(self_, aargs[1]);
+                    let kb, okb2 = lengthConstOf(self_, bargs[1]);
+                    if oka2 && okb2 && ka != kb {
+                        if ka > kb {
+                            let dlit, lerr = makeLenLit(self_, ka - kb);
+                            if lerr != squid_error::Error.none { return lerr; }
+                            let shifted, serr = simplifyLengthOp(self_, len_add_decl, aargs[0], dlit);
+                            if serr != squid_error::Error.none { return serr; }
+                            let pe = pushUnification(pending, Pair { shifted, bargs[0], .. });
+                            if pe != squid_error::Error.none { return pe; }
+                            continue;
+                        } else {
+                            let dlit, lerr = makeLenLit(self_, kb - ka);
+                            if lerr != squid_error::Error.none { return lerr; }
+                            let shifted, serr = simplifyLengthOp(self_, len_add_decl, bargs[0], dlit);
+                            if serr != squid_error::Error.none { return serr; }
+                            let pe = pushUnification(pending, Pair { aargs[0], shifted, .. });
+                            if pe != squid_error::Error.none { return pe; }
+                            continue;
+                        }
+                    }
+                }
+            }
         }
         if isShapedArray(an) != isShapedArray(bn) {
             var shaped = an; var other = bn;

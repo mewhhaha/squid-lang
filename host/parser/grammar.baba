@@ -3,7 +3,7 @@ grammar Squid
 // Precedence and name resolution belong to the semantic checker, not the parser.
 token IDENT = /[a-z_][a-z0-9_]*/ ;
 token TYPE_IDENT = /[A-Z][A-Za-z0-9_]*/ ;
-token INTEGER = /(0[xX][0-9A-Fa-f](_?[0-9A-Fa-f])*|[0-9](_?[0-9])*)(_?(u8|u32|i32|u64|i64))?/ ;
+token INTEGER = /(0[xX][0-9A-Fa-f](_?[0-9A-Fa-f])*|[0-9](_?[0-9])*)(_?(u8|i8|u16|i16|u32|i32|u64|i64))?/ ;
 token FLOAT = /[0-9](_?[0-9])*((\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[eE][+-]?[0-9](_?[0-9])*)(_?(f32|f64))?|_?(f32|f64))/ ;
 token CHAR = /'([^'\\\r\n]|\\(['"\\nrt0]|x[0-9A-Fa-f]{2}))'/ ;
 token BYTE_STRING = /b"([^"\\\r\n]|\\(["\\nrt0]|x[0-9A-Fa-f]{2}))*"/ ;
@@ -88,7 +88,7 @@ constraint_predicate = (kind:qualified_name arguments:type_atom* effects:effect_
 type_application = (head:type_atom arguments:type_atom*) ;
 type_atom = (storage_type | type_symbol_array | type_literal | code_type | descriptor_type | quantified_type | usage_type | qualified_name | type_binder | type_group | type_array | type_record | proof_type) ;
 type_literal = (first:type_literal_item ("|" rest:type_literal_item)*) ;
-type_literal_item = (STRING | lo:type_int_literal (range:("..=" | "..") hi:type_int_literal)?) ;
+type_literal_item = (STRING | lo:type_int_literal (range:("..=" | "..<" | "..") hi:(type_int_literal | source_identifier | type_group)?)?) ;
 type_int_literal = (neg:"-"? value:INTEGER | CHAR) ;
 storage_type = (operator:("&" | "^" | "*") value:type_atom) ;
 code_type = ("code" "[" result:type_expression "," "row" effects:code_row "]") ;
@@ -100,7 +100,7 @@ proof_length = (name:PROOF_LENGTH value:proof_operand) ;
 proof_group = ("(" value:proof_operand ")") ;
 usage_type = (kind:("own" | "unique" | "shared" | "once" | "many" | "cleanup" | "concurrent") value:type_atom | kind:("borrow" | "borrow_mut") region:source_identifier value:type_atom) ;
 type_binder = ("(" name:source_identifier ":" annotation:type_expression ")") ;
-type_group = ("(" (value:type_expression ("," value:type_expression)* ","?)? ")") ;
+type_group = ("(" (value:type_expression (length_tail:(("+" | "-" | "*" | SYMBOL) type_atom)+ | ("," value:type_expression)* ","?))? ")") ;
 
 expression = (value:(package_pack | package_unpack | lambda | do_block | region_block | case_expression | if_expression | fork_statement | comptime_for | comptime_if | receive | infix_expression)) ;
 lambda = ("func" parameter:parameter ("->" parameter:parameter)* result:(":" type_expression)? "=>" ("return" body:expression | body:suite | body:rebinding | body:effect_step | body:expression)) ;

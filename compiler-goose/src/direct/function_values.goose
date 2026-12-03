@@ -499,7 +499,7 @@ fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
         if reciprocal.divisor != divisor { continue; }
         // Without an unconditional, trap-free prefix, defer a zero
         // divisor trap to the operation that actually executes.
-        if reciprocal.check_at_use {
+        if reciprocal.check_at_use && !g.types.domainNonZero(right.ty) {
             lget(g, divisor);
             op(g, OP_i32_eqz);
             trap(g, f);
@@ -764,7 +764,7 @@ fn emitU64StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
             let matched = (!rec.from_u32 && rec.divisor == d_loc) ||
                 (rec.from_u32 && has_ext && rec.divisor == ext_u32);
             if !matched { continue; }
-            if rec.check_at_use {
+            if rec.check_at_use && !g.types.domainNonZero(right.ty) {
                 lget(g, d_loc);
                 op(g, OP_i64_eqz);
                 trap(g, f);

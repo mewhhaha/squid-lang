@@ -6170,15 +6170,34 @@ fn collectionProofLength(m: const Module&, ty: TId) -> TId {
     return if length.present {length.value} else {0};
 }
 
-fn sameSizedLength(m: const Module&, a: TId, b: TId) -> bool {
-    if a == 0 || b == 0 { return false; }
+recursive fn sameSizedLength(m: const Module&, a: TId, b: TId, depth: i64 = 0) -> bool {
+    if a == 0 || b == 0 || depth >= 16 { return false; }
     if a == b { return true; }
     let na = m.types.node(a);
     let nb = m.types.node(b);
-    if na.tag == squid_check_types::Tag.nominal && nb.tag == squid_check_types::Tag.nominal &&
-        squid_check_storage_types::isLengthLiteral(na.a, na.b) &&
-        squid_check_storage_types::isLengthLiteral(nb.a, nb.b) {
-        return na.b == nb.b;
+    if na.tag == squid_check_types::Tag.variable && nb.tag == squid_check_types::Tag.variable {
+        return na.a == nb.a && na.b == nb.b;
+    }
+    if na.tag == squid_check_types::Tag.nominal && nb.tag == squid_check_types::Tag.nominal {
+        let ca = squid_check_storage_types::intDomainSingleton(m.types, a);
+        let cb = squid_check_storage_types::intDomainSingleton(m.types, b);
+        let a_is_lit = squid_check_storage_types::isLengthLiteral(na.a, na.b);
+        let b_is_lit = squid_check_storage_types::isLengthLiteral(nb.a, nb.b);
+        if (a_is_lit || ca.present) && (b_is_lit || cb.present) {
+            let va: u64 = if a_is_lit { squid_check_storage_types::lengthLiteralValue(na.b) as u64 } else { ca.value };
+            let vb: u64 = if b_is_lit { squid_check_storage_types::lengthLiteralValue(nb.b) as u64 } else { cb.value };
+            return va == vb;
+        }
+        if squid_check_storage_types::isScopedLength(na.a, na.b) && squid_check_storage_types::isScopedLength(nb.a, nb.b) {
+            return na.a == nb.a && na.b == nb.b;
+        }
+        if squid_check_storage_types::isLenOp(na.a, na.b) && na.a == nb.a && na.b == nb.b {
+            let aa = m.types.nominalArguments(na);
+            let ba = m.types.nominalArguments(nb);
+            return aa.len == 2 && ba.len == 2 &&
+                sameSizedLength(m, aa[0], ba[0], depth + 1) &&
+                sameSizedLength(m, aa[1], ba[1], depth + 1);
+        }
     }
     return false;
 }
@@ -6890,7 +6909,7 @@ fn isCheckMutableContainer(m: const Module&, tid: TId) -> bool {
         if n.tag != squid_check_types::Tag.nominal { return false; }
         let kind = squid_check_storage_types::identity(n.a, n.b);
         if !kind.present { return false; }
-        if kind.value == squid_check_storage_types::packed || kind.value == squid_check_storage_types::seq || squid_check_storage_types::isSized(kind.value) {
+        if kind.value == squid_check_storage_types::packed || kind.value == squid_check_storage_types::seq || squid_check_storage_types::isSized(kind.value) || squid_check_storage_types::isMinArray(kind.value) {
             return true;
         }
         if kind.value == squid_check_storage_types::shared {
@@ -6909,7 +6928,7 @@ fn isCheckReadContainer(m: const Module&, tid: TId) -> bool {
         if n.tag != squid_check_types::Tag.nominal { return false; }
         let kind = squid_check_storage_types::identity(n.a, n.b);
         if !kind.present { return false; }
-        if kind.value == squid_check_storage_types::seq || squid_check_storage_types::isSized(kind.value) {
+        if kind.value == squid_check_storage_types::seq || squid_check_storage_types::isSized(kind.value) || squid_check_storage_types::isMinArray(kind.value) {
             return true;
         }
         if kind.value == squid_check_storage_types::shared {
@@ -16237,7 +16256,7 @@ recursive fn bodyUsesIndexRem(g: const Generator&, f: const Fn&, m: const Module
     }
 }
 
-fn emitLoopReciprocalU64(g: Generator&, f: Fn&, divisor: u32, from_u32: bool) {
+fn emitLoopReciprocalU64(g: Generator&, f: Fn&, divisor: u32, from_u32: bool, proven_nonzero: bool = false) {
     for at in 0..f.loop_reciprocals_u64_len {
         let e = f.loop_reciprocals_u64[at];
         if e.divisor == divisor && e.from_u32 == from_u32 { return; }
@@ -16358,7 +16377,7 @@ fn emitLoopReciprocalU64(g: Generator&, f: Fn&, divisor: u32, from_u32: bool) {
     i64Const(g, 32);
     op(g, OP_i64_shr_u);
     lset(g, m_hi);
-    f.loop_reciprocals_u64[f.loop_reciprocals_u64_len] = LoopReciprocalU64 { divisor, from_u32, m_lo, m_hi, sh1, sh2, true };
+    f.loop_reciprocals_u64[f.loop_reciprocals_u64_len] = LoopReciprocalU64 { divisor, from_u32, m_lo, m_hi, sh1, sh2, !proven_nonzero };
     f.loop_reciprocals_u64_len += 1;
 }
 
@@ -16368,7 +16387,7 @@ fn invariantU64DivisorExpr(g: const Generator&, f: const Fn&, m: const Module&, 
     if b != 0 {
         let value, found = bindGet(g, f, b);
         let _, is_cell = withCellType(g, f, b);
-        if found && !is_cell && value.ty == squid_direct_types::u64_ {
+        if found && !is_cell && g.types.carrier(value.ty) == squid_direct_types::u64_ {
             let loc = w(g, value, 0);
             if loc < input_locals && !isAnyConstU64(f, loc) { return loc, false; }
         }
@@ -16393,7 +16412,7 @@ fn invariantU64DivisorExpr(g: const Generator&, f: const Fn&, m: const Module&, 
         if sb != 0 {
             let value, found = bindGet(g, f, sb);
             let _, is_cell = withCellType(g, f, sb);
-            if found && !is_cell && value.ty == squid_direct_types::u32_ {
+            if found && !is_cell && g.types.carrier(value.ty) == squid_direct_types::u32_ {
                 let loc = w(g, value, 0);
                 if loc < input_locals && !isAnyConstU32(f, loc) { return loc, true; }
             }
@@ -16449,9 +16468,9 @@ recursive fn collectLoopReciprocals(g: Generator&, f: Fn&, id: u32, input_locals
             if divisor != 0xffffffff { emitLoopReciprocal(g, f, divisor, divisor == mandatory, index, end, invariantDivisorNonZero(g, f, m, id)); }
             if (n.tag == squid_check_core::Tag.scalar || (n.tag == squid_check_core::Tag.associated && n.op != squid_check_core::Op.none)) &&
                 (n.op == squid_check_core::Op.div || n.op == squid_check_core::Op.rem) &&
-                n.b != 0 && m.types.node(m.typeOf(n.b)).tag == squid_check_types::Tag.unsigned64 {
+                n.b != 0 && squid_check_storage_types::unwrapDomainCarrier(m.types, m.typeOf(n.b)) == squid_check_types::u64_type {
                 let u64_div, from_u32 = invariantU64DivisorExpr(g, f, m, n.b, input_locals);
-                if u64_div != 0xffffffff { emitLoopReciprocalU64(g, f, u64_div, from_u32); }
+                if u64_div != 0xffffffff { emitLoopReciprocalU64(g, f, u64_div, from_u32, invariantDivisorNonZero(g, f, m, id)); }
             }
             collectLoopReciprocals(g, f, n.a, input_locals, mandatory, index, end, budget);
             collectLoopReciprocals(g, f, n.b, input_locals, mandatory, index, end, budget);

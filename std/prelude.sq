@@ -374,6 +374,30 @@ func Array.pop (values: own #[a]): (#[a], a) =>
 func Array.copy (values: #[a]): #[a] => @storage.copy values
 func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
+func Array.non_empty (values: #[a]): Maybe #[1..; a] =>
+  if values.length > 0:
+    let ne: #[1..; a] = values
+    return $Some (@storage.copy ne)
+  return $Nothing
+func Array.non_empty_own (values: own #[a]): Maybe #[1..; a] =>
+  if values.length > 0:
+    return $Some values
+  return $Nothing
+
+// Sized arrays (`#[n; a]`) and non-empty arrays (`#[1..; a]`): total access and length-tracking updates.
+func SizedArray.append (values: own #[n; a]) -> (value: a): #[n + 1; a] =>
+  return @storage.push_sized values value
+func SizedArray.pop_last (values: own #[n + 1; a]): (#[n; a], a) =>
+  return @storage.pop_sized values
+func SizedArray.concat (left: #[m; a]) -> (right: #[n; a]): #[m + n; a] =>
+  return @storage.concat left right
+func SizedArray.first (values: #[n + 1; a]): a => values[0]
+func SizedArray.last (values: #[n + 1; a]): a => values[values.length - 1]
+func MinArray.first (values: #[1..; a]): a => values[0]
+func MinArray.last (values: #[1..; a]): a => values[values.length - 1]
+func MinArray.copy (values: #[1..; a]): #[1..; a] => @storage.copy values
+func MinArray.push (values: own #[1..; a]) -> (value: a): #[1..; a] =>
+  return @storage.push values value
 
 // Packed sequential arrays (`%[T]`): dense, non-indexable iteration storage.
 func Packed.length (values: %[a]): U32 => @storage.length values

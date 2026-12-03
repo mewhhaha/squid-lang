@@ -35,7 +35,12 @@ fn owner(self_: Bounds, unit: u32) -> squid_support::Option<OwnerBounds> {
 fn identity(self_: Bounds, value: squid_check_types::NominalIdentity, optional: bool) -> Error {
     if value.unit == 0 && value.decl == 0 { return require(optional); } { let propagated_error = require(value.decl != 0); if propagated_error != squid_error::Error.none { return propagated_error; } }
     if value.unit == 0xffffffff { return require((value.decl >= 1 && value.decl <= 6) || squid_check_storage_types::identity(value.unit,value.decl).present ||
-        squid_check_storage_types::isLengthLiteral(value.unit,value.decl)); }
+        squid_check_storage_types::isLengthLiteral(value.unit,value.decl) ||
+        squid_check_storage_types::isLenOp(value.unit,value.decl) ||
+        squid_check_storage_types::isDomainWord(value.unit,value.decl) ||
+        value.decl == squid_check_storage_types::int_domain ||
+        value.decl == squid_check_storage_types::str_domain ||
+        value.decl == squid_check_storage_types::domain_seg); }
     { let propagated_error = require(self_.owner(value.unit).present); if propagated_error != squid_error::Error.none { return propagated_error; } }
     if value.unit != 0 && value.decl & squid_check_types::opaque_name_bit != 0 { { let propagated_error = self_.symbol(value.decl & ~squid_check_types::opaque_name_bit,false); if propagated_error != squid_error::Error.none { return propagated_error; } } } return squid_error::Error.none;
 }

@@ -127,6 +127,18 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
             if squid_check_storage_types::isLengthLiteral(node.a, node.b) {
                 return number(context, bytes, squid_check_storage_types::lengthLiteralValue(node.b));
             }
+            if squid_check_storage_types::isLenOp(node.a, node.b) && node.tag == squid_check_types::Tag.nominal {
+                let args = context.types.nominalArguments(node);
+                if args.len == 2 {
+                    let sym = if node.b == squid_check_storage_types::len_add { " + " }
+                        else if node.b == squid_check_storage_types::len_sub { " - " }
+                        else if node.b == squid_check_storage_types::len_mul { " * " }
+                        else { " / " };
+                    { let propagated_error = render(context, bytes, args[0], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = text(context, bytes, sym); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    return render(context, bytes, args[1], depth + 1, budget, stable);
+                }
+            }
             if node.a == 0xffffffff && node.b == squid_check_storage_types::int_domain && node.tag == squid_check_types::Tag.nominal {
                 var segs: squid_check_storage_types::IntSeg[16] = [squid_check_storage_types::IntSeg { 0, 0 }; 16];
                 let ok, _, count, signed = squid_check_storage_types::readIntDomain(context.types, root, segs[..]);
@@ -197,6 +209,13 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
                 if storage.value == squid_check_storage_types::seq && args.len == 1 {
                     { let propagated_error = text(context, bytes, "~["); if propagated_error != squid_error::Error.none { return propagated_error; } }
                     { let propagated_error = render(context, bytes, args[0], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    return text(context, bytes, "]");
+                }
+                if squid_check_storage_types::isMinArray(storage.value) && args.len == 2 {
+                    { let propagated_error = text(context, bytes, "#["); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = render(context, bytes, args[0], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = text(context, bytes, "..; "); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = render(context, bytes, args[1], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
                     return text(context, bytes, "]");
                 }
                 if squid_check_storage_types::isFixedOrShaped(storage.value) && args.len == 2 {

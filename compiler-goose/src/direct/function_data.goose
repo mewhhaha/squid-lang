@@ -2043,14 +2043,13 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     }
     if nominal_field { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected field missing"); }
     if tagOf(g, value.ty) == squid_direct_types::Tag.record { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected field missing"); }
-    let identity, has_identity = g.receiverIdentity(value.ty);
+    var target, has_target, has_identity = g.dispatchTargetForReceiver(m, m.typeOf(n.a), value.ty, projection.field, squid_check_types::Operator.none);
     if !has_identity {
         g.failOpen(m, id);
         g.put("member of a ");
         g.put(squid_direct_types::tagName(g.types.node(value.ty).tag));
         return neverVal(), BindingRef { 0, 0 }, false, g.failClose();
     }
-    var target, has_target = g.dispatchTarget(m, identity, projection.field, squid_check_types::Operator.none);
     if !has_target {
         let spelling = m.fieldSpelling(name_symbol);
         if !spelling.present { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected field without a spelling"); }

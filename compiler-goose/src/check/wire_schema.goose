@@ -644,6 +644,10 @@ recursive fn encodeTypeId(
                     pushUleb(cache.out_buf, k as u64);
                     return encodeTypeId(units, cache, unit, elem, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
                 }
+                if squid_check_storage_types::isMinArray(kind) {
+                    cache.out_buf.push(0x11);
+                    return encodeTypeId(units, cache, unit, elem, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
+                }
                 if kind == squid_check_storage_types::view { cache.out_buf.push(0x23); }
                 else if kind == squid_check_storage_types::shared { cache.out_buf.push(0x24); }
                 else if kind == squid_check_storage_types::ref { cache.out_buf.push(0x2a); }
@@ -1075,6 +1079,7 @@ recursive fn checkPersistentSafe(
                 let kind = sinfo.value.kind;
                 if kind == squid_check_storage_types::shared ||
                    kind == squid_check_storage_types::sized_array ||
+                   kind == squid_check_storage_types::min_length_array ||
                    kind == squid_check_storage_types::packed ||
                    kind == squid_check_storage_types::seq {
                     if squid_check_storage_types::isSized(kind) {

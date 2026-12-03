@@ -92,6 +92,7 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
     let iter_element = squid_check_storage_types::iterableElement(m.types, input);
     let is_owned_packed = squid_check_storage_types::isOwnedPacked(m.types, input);
     let is_owned_seq = squid_check_storage_types::isOwnedSeq(m.types, input);
+    let is_min_arr = kind.present && squid_check_storage_types::isMinArray(kind.value.kind);
     let seq_elem = squid_check_storage_types::seqElement(m.types, input);
     let is_growable = m.types.node(input).tag == squid_check_types::Tag.array || is_owned_packed || is_owned_seq;
     var result = Contract {..};
@@ -182,12 +183,27 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
             }
         },
         push => {
-            if !is_growable || !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+            if (!is_growable && !is_min_arr) || !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, iter_element.value, m.typeOf(args[1]));
             same(result, input, n.ty); },
+        push_sized => {
+            if !kind.present || !squid_check_storage_types::isSized(kind.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let out_info = squid_check_storage_types::info(m.types, n.ty);
+            if !out_info.present || !squid_check_storage_types::isSized(out_info.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
+            same(result, kind.value.element, m.typeOf(args[1]));
+            same(result, kind.value.element, out_info.value.element); },
         pop => {
             if !is_growable || !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, iter_element.value, n.ty); },
+        pop_sized => {
+            if !kind.present || !squid_check_storage_types::isSized(kind.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let out_node = m.types.node(n.ty);
+            if out_node.tag != squid_check_types::Tag.product || out_node.b != 2 { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let out_items = m.types.list(squid_check_types::List { out_node.a, out_node.b, .. });
+            let out_info = squid_check_storage_types::info(m.types, out_items[0]);
+            if !out_info.present || !squid_check_storage_types::isSized(out_info.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
+            same(result, kind.value.element, out_info.value.element);
+            same(result, kind.value.element, out_items[1]); },
         truncate => {
             if m.types.node(input).tag != squid_check_types::Tag.array { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, squid_check_types::u32_type, m.typeOf(args[1])); same(result, input, n.ty); },
@@ -210,12 +226,12 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
             same(result, squid_check_types::u32_type, input);
         },
         reserve => {
-            if !is_growable { return Contract {..}, squid_error::Error.invalid_artifact; }
+            if !is_growable && !is_min_arr { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, squid_check_types::u32_type, m.typeOf(args[1]));
             same(result, input, n.ty);
         },
         extend => {
-            if !is_growable || !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+            if (!is_growable && !is_min_arr) || !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; }
             let src_elem = squid_check_storage_types::iterableElement(m.types, m.typeOf(args[1]));
             if !src_elem.present { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, iter_element.value, src_elem.value);
@@ -256,11 +272,24 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
             same(result, out_seq, out_items[1]);
         },
         concat => {
-            if !seq_elem.present { return Contract {..}, squid_error::Error.invalid_artifact; }
-            let rhs_elem = squid_check_storage_types::seqElement(m.types, m.typeOf(args[1]));
-            if !rhs_elem.present { return Contract {..}, squid_error::Error.invalid_artifact; }
-            same(result, seq_elem.value, rhs_elem.value);
-            same(result, squid_check_storage_types::unwrapShared(m.types, input), n.ty);
+            let lhs_u = squid_check_storage_types::unwrapShared(m.types, input);
+            let lhs_i = squid_check_storage_types::info(m.types, lhs_u);
+            if lhs_i.present && squid_check_storage_types::isSized(lhs_i.value.kind) {
+                let rhs_u = squid_check_storage_types::unwrapShared(m.types, m.typeOf(args[1]));
+                let rhs_i = squid_check_storage_types::info(m.types, rhs_u);
+                let out_i = squid_check_storage_types::info(m.types, n.ty);
+                if !rhs_i.present || !squid_check_storage_types::isSized(rhs_i.value.kind) || !out_i.present || !squid_check_storage_types::isSized(out_i.value.kind) {
+                    return Contract {..}, squid_error::Error.invalid_artifact;
+                }
+                same(result, lhs_i.value.element, rhs_i.value.element);
+                same(result, lhs_i.value.element, out_i.value.element);
+            } else {
+                if !seq_elem.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+                let rhs_elem = squid_check_storage_types::seqElement(m.types, m.typeOf(args[1]));
+                if !rhs_elem.present { return Contract {..}, squid_error::Error.invalid_artifact; }
+                same(result, seq_elem.value, rhs_elem.value);
+                same(result, squid_check_storage_types::unwrapShared(m.types, input), n.ty);
+            }
         },
         slice => {
             if !seq_elem.present { return Contract {..}, squid_error::Error.invalid_artifact; }

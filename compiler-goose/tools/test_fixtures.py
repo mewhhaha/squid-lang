@@ -443,6 +443,19 @@ niches). Re-recorded `expected.json`: 0 exit-code diffs, 0 diagnostic diffs,
 0 Wasm byte/SHA diffs across all 113 fixtures; only JSON prelude work counters
 updated for the added `I8`/`U16`/`I16` declarations in `std/prelude.sq`.
 
+Type System Checkpoint 2 (3 December 2026: symbolic length arithmetic, `0..<n`
+/ `Index n` bounded indices, non-empty arrays `#[1..; T]` / `#[k..; T]`, and
+open-ended non-zero domains `1..`, `1u8..`, `1u16..`, `1i32..`, `1u64..`) added
+symbolic `#[n; T]` length arithmetic (`n + 1`, `m + n`, `Robots (n + 1)`) with
+lockstep `SizedArray.{append,pop_last,concat,first,last}` (`@storage.push_sized`
+/ `pop_sized`), `0..<n` desugaring to `Index n` with zero-trap cross-function
+and field indexing, `#[k..; T]` (`@storage.MinArray`) with total `.first`/`.last`,
+irrefutable `[h, ...rest]` destructuring, flow narrowing on `xs.length > 0` /
+`not xs.is_empty`, and open-ended non-zero domains with automatic `Maybe` niches
+and zero-trap division. Re-recorded `expected.json`: 0 exit-code diffs, 0
+diagnostic diffs, 0 Wasm byte/SHA diffs across all 113 fixtures; only JSON
+prelude work counters updated (+11 prelude bodies in `std/prelude.sq`).
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

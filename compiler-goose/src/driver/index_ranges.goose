@@ -342,6 +342,16 @@ fn numberRange(units: const Module[:], m: const Module&, definitions: const u32[
 }
 
 recursive fn lengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, facts: const Fact[:], budget: i64&) -> Interval {
+    var result = lengthRangeInner(units, m, definitions, owner, facts, budget);
+    if owner != 0 {
+        let min_opt = squid_check_storage_types::minLengthOf(m.types, m.typeOf(owner));
+        if min_opt.present && (min_opt.value as u64) > result.lo && (min_opt.value as u64) <= result.hi {
+            result.lo = min_opt.value as u64;
+        }
+    }
+    return result;
+}
+recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, facts: const Fact[:], budget: i64&) -> Interval {
     let unknown = Interval {0, 0xffffffff};
     if owner == 0 || budget <= 0 { return unknown; }
     budget--;
@@ -448,6 +458,7 @@ recursive fn lengthRange(units: const Module[:], m: const Module&, definitions: 
             return arithmetic(squid_check_core::Op.add, left, right, 0xffffffff);
         }
         if (n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.push) ||
+            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.push_sized) ||
             n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.push_front)) && args.len != 0 {
             var cut: i64 = facts.len;
             var fi: i64 = 0;
