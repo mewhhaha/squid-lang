@@ -1,0 +1,69 @@
+type Change is data = $Plus U32 | $Set U32 | $Scale U32 | $Skip
+io const branch = func (early: Bool) => return do:
+  let anchor: Array U32 = #[]
+  let rows = if early then (do:
+    return 7
+  ) else #[40, 2]
+  return rows.at 0 + rows.at 1
+io const traverse = func (count: U32) => return do:
+  let anchor: Array U32 = #[]
+  let state = (1, 2)
+  for index in 0..count:
+    let (left, right) = state
+    state := (right, left)
+    if index == 1:
+      continue
+  let (left, right) = state
+  let total = 0
+  let rows = #[{amount: left}, {amount: right}]
+  for row in rows:
+    total := self + row.amount
+  return left * 10 + total
+io const sort_three = func () => return do:
+  let anchor: Array U32 = #[]
+  let rows: Array U32 = #[3, 1, 2]
+  for i in 1..3:
+    let j = i
+    for 0..3:
+      if j == 0 or j >= rows.length:
+        break
+      let prev = j - 1
+      if prev >= rows.length or rows[prev] <= rows[j]:
+        break
+      let saved = rows[j]
+      rows[j] := rows[prev]
+      rows[prev] := saved
+      j := self - 1
+  return rows[0] * 100 + rows[1] * 10 + rows[2]
+io const match_rebind = func () => return do:
+  let anchor: Array U32 = #[]
+  let rows: Array U32 = #[0]
+  let total = 0
+  for change in #[$Plus 3, $Skip, $Set 7, $Scale 2]:
+    case change of
+      $Plus value => do:
+        total := self + value
+        rows[0] := total
+      $Set value => do:
+        total := value
+        rows[0] := total
+      $Scale value => do:
+        total := self * value
+        rows[0] := total
+      $Skip => ()
+  return total * 100 + rows[0]
+
+test "normal branch joins array results while exits and aggregate carries retain meaning":
+  if (branch true) != 7:
+    return false
+  if (branch false) != 42:
+    return false
+  if (traverse 2) != 13:
+    return false
+  if (traverse 3) != 23:
+    return false
+  if (sort_three ()) != 123:
+    return false
+  if (match_rebind ()) != 1414:
+    return false
+  return true

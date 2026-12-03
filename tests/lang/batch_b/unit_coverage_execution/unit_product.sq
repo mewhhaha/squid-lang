@@ -1,0 +1,6 @@
+// prelude: none
+
+io const answer = case ((), 42) of
+  ((), value) => value
+
+test "Unit match coverage: unit product" => @u32.eq answer 42

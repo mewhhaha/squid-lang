@@ -1,0 +1,118 @@
+import * as test from "std/test"
+
+io u8_affine_and_sum (args: #[U32]): U64 =>
+  if args.length < 2:
+    return 0u64
+  let start = args[0]
+  let n = args[1]
+  let buf = spark #[((i * 73 + 19) & 255).to_u8 | i <- start .. (start + n)]
+  let cbuf = spark #[42u8 | _ <- 0 .. n]
+  let s64: U64 = 0u64
+  for i in 0 .. buf.length:
+    s64 := self + buf[i].to_u64
+  let s32: U32 = 0
+  for i in 0 .. cbuf.length:
+    s32 := self + cbuf[i].to_u32
+  return s64 ^ (s32.to_u64 << 32u64)
+
+io scan_literal_mem0 (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
+  let len = args[0]
+  let match_pos = args[1]
+  let end_arg = args[2]
+  let hay = spark #[
+    if match_pos + 5 < len and i == match_pos then 69u8
+    else if match_pos + 5 < len and i == match_pos + 1 then 82u8
+    else if match_pos + 5 < len and i == match_pos + 2 then 82u8
+    else if match_pos + 5 < len and i == match_pos + 3 then 79u8
+    else if match_pos + 5 < len and i == match_pos + 4 then 82u8
+    else if match_pos + 5 < len and i == match_pos + 5 then 58u8
+    else if len >= 7 and i == 1 then 69u8
+    else if len >= 7 and i == 2 then 82u8
+    else if len >= 7 and i == 3 then 82u8
+    else if len >= 7 and i == 4 then 79u8
+    else if len >= 7 and i == 5 then 82u8
+    else if len >= 7 and i == 6 then 33u8
+    else 65u8
+  | i <- 0 .. len]
+  let limit = if end_arg < hay.length then end_arg else hay.length
+  if limit > hay.length or limit < 6:
+    return 0
+  let scan_end = limit - 5
+  let i = 0
+  let hits = 0
+  for ever:
+    if i >= scan_end:
+      break
+    if hay[i] == 69u8:
+      if hay[i + 1] == 82u8 and hay[i + 2] == 82u8 and hay[i + 3] == 79u8 and hay[i + 4] == 82u8 and hay[i + 5] == 58u8:
+        hits := self + 1
+    i := self + 1
+  return hits
+
+// Expected values come from the independent scalar references in the original guest test.
+@[test.suite]
+test "U8 affine generation and widening sums cover SIMD boundaries":
+  let cases: #[(U32, U32, U64)] = #[
+    (0, 0, 0u64),
+    (0, 1, 180388626451u64),
+    (0, 15, 2705829398286u64),
+    (0, 16, 2886218024808u64),
+    (0, 17, 3066606651403u64),
+    (0, 63, 11364483473046u64),
+    (0, 64, 11544872099488u64),
+    (0, 65, 11725260726003u64),
+    (0, 127, 22909355571958u64),
+    (0, 128, 23089744198464u64),
+    (0, 129, 23270132825043u64),
+    (0, 257, 46359877025683u64),
+    (0, 1000, 180388626559428u64),
+    (7, 0, 0u64),
+    (7, 1, 180388626450u64),
+    (7, 15, 2705829398271u64),
+    (7, 16, 2886218024792u64),
+    (7, 17, 3066606651386u64),
+    (7, 63, 11364483472983u64),
+    (7, 64, 11544872099424u64),
+    (7, 65, 11725260725938u64),
+    (7, 127, 22909355571831u64),
+    (7, 128, 23089744198336u64),
+    (7, 129, 23270132824914u64),
+    (7, 257, 46359877025682u64),
+    (7, 1000, 180388626559452u64),
+    (251, 0, 0u64),
+    (251, 1, 180388626598u64),
+    (251, 15, 2705829398443u64),
+    (251, 16, 2886218025112u64),
+    (251, 17, 3066606651598u64),
+    (251, 63, 11364483473091u64),
+    (251, 64, 11544872099680u64),
+    (251, 65, 11725260726342u64),
+    (251, 127, 22909355572195u64),
+    (251, 128, 23089744198848u64),
+    (251, 129, 23270132825318u64),
+    (251, 257, 46359877025830u64),
+    (251, 1000, 180388626559484u64),
+  ]
+  for (start, count, expected) in cases:
+    use test.eq "u8_affine_and_sum" expected (u8_affine_and_sum #[start, count])
+
+@[test.suite]
+test "byte scan respects bounded and misaligned matches":
+  let cases: #[(U32, U32, U32, U32)] = #[
+    (0, 0, 0, 0),
+    (5, 0, 5, 0),
+    (6, 0, 6, 1),
+    (32, 0, 32, 1),
+    (32, 26, 32, 1),
+    (33, 27, 33, 1),
+    (64, 31, 64, 1),
+    (64, 32, 64, 1),
+    (65, 59, 65, 1),
+    (120, 77, 120, 1),
+    (120, 77, 80, 0),
+    (120, 999, 120, 0),
+  ]
+  for (length, position, end, expected) in cases:
+    use test.eq "scan_literal_mem0" expected (scan_literal_mem0 #[length, position, end])

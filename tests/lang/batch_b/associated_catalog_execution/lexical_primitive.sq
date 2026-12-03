@@ -1,0 +1,14 @@
+// prelude: none
+
+const U32.add=func left=> return func right=> return @u32.add left right
+io const answer=func()=> return U32.add 21 21
+io const folded=answer ()
+
+
+test "primitive names have lexical meaning without the prelude":
+  if @u32.ne folded 42:
+    return false
+  for _ in 0..100:
+    if @u32.ne (answer ()) 42:
+      return false
+  return true

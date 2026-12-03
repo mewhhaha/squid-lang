@@ -1,0 +1,4 @@
+// prelude: none
+// rejects: missing_associated
+
+io const folded: U32=@type.call "add" 21 21

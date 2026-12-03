@@ -1,0 +1,5 @@
+// rejects: entry_type
+
+io const update = func value => return do:
+  value.lower := 42
+  break value

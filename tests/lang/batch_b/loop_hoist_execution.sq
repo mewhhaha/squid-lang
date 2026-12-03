@@ -1,0 +1,81 @@
+type Cell is data = $Cell { x: F32, y: F32 }
+
+// 1. Nested loop + if-let in-place updates (hoisted array checks + CheckedElem read-then-write)
+io nested_match_update (n: U32): U32 =>
+  let xs: #[Maybe Cell] = @array.fill n ($Some ($Cell { x: 1.0, y: 2.0 }))
+  let ys: #[Maybe Cell] = @array.fill n ($Some ($Cell { x: 0.5, y: 0.25 }))
+  for _ in 0 .. 4:
+    if xs.length < n or ys.length < n:
+      break
+    for i in 0 .. n:
+      if let $Some ($Cell { x, y }) = xs[i]:
+        if let $Some ($Cell { x: dx, y: dy }) = ys[i]:
+          xs[i] := $Some ($Cell { x: x + dx, y: y + dy })
+  let sum = 0.0
+  for i in 0 .. xs.length:
+    if let $Some ($Cell { x, y }) = xs[i]:
+      sum := self + x + y
+  return F32.to_u32 (sum * 10.0)
+
+// 2. Non-in-place array carry swapping between two arrays in a noStorageResize loop
+//    (must NOT hoist the carried handle across the swap!)
+io swap_array_carry (steps: U32): U32 =>
+  let a = #[10, 20, 30]
+  let b = #[100, 200, 300]
+  let cur = a
+  let other = b
+  let sum: U32 = 0
+  for i in 0 .. steps:
+    if cur.length < 3:
+      break
+    sum := self + cur[i % 3]
+    let next_cur = other
+    let next_other = cur
+    cur := next_cur
+    other := next_other
+  return sum
+
+// 3. Resizing loop inside a nested match/loop (must invalidate cached base/len on push!)
+io nested_resize_growth (n: U32): U32 =>
+  let out: #[U32] = #[1]
+  for outer in 0 .. 2:
+    for i in 0 .. n:
+      if let $Some v = $Some (outer * 100 + i):
+        out := @storage.push self v
+  let last = out.length - 1
+  if last < out.length:
+    return out.length * 1000 + out[last]
+  return 0
+
+// 4. Zero-alloc inner `for ever:` with `break` nested inside an allocating outer loop
+//    (outer loop must still reclaim its per-iteration scratch allocations safely)
+io zero_alloc_inner_forever (rounds: U32): U32 =>
+  let total: U32 = 0
+  for r in 0 .. rounds:
+    let scratch = @array.fill 2048 r
+    let idx: U32 = 0
+    for ever:
+      if idx >= 8:
+        break
+      let pos = idx * 255
+      if pos < scratch.length:
+        total := self + scratch[pos]
+      idx := self + 1
+  return total
+
+// 5. Same-index read-then-write and array spread in one function
+io spread_and_reuse (seed: U32): U32 =>
+  let base = #[seed, seed + 1, seed + 2]
+  let expanded = #[99, ...base, 77]
+  let dst = expanded.copy
+  if dst.length < 5 or expanded.length < dst.length:
+    return 0
+  for i in 0 .. dst.length:
+    dst[i] := dst[i] + expanded[i]
+  return dst[0] + dst[1] + dst[2] + dst[3] + dst[4]
+
+test "nested match updates hoist loop checks" => nested_match_update 16 == 960
+test "swapping carried arrays refreshes the handle" => swap_array_carry 6 == 660
+test "resizing an array invalidates the cached extent" => nested_resize_growth 64 == 129163
+test "zero-allocation inner loops still release outer scratch" => zero_alloc_inner_forever 200 == 159200
+test "same-index read and write works with a spread array" => spread_and_reuse 5 == 388

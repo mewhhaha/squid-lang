@@ -1,0 +1,41 @@
+import * as test from "std/test"
+
+const staged = #[x + 1 | x <- #[40, 41]]
+const large = @array.generate 513 (func i => return i)
+type Item is data = $Item { value: U32 }
+const stored = @array.generate 8193 (func i => return $Item { value: i })
+io const frozen_item = func (index: U32) => return (stored.at index).value
+io const frozen_edit = func (value: U32) => return do:
+  let xs = @storage.copy stored
+  if 8192 < xs.length:
+    xs[8192].value := value
+  break #[(stored.at 8192).value, (xs.at 8192).value]
+io const answer = staged.at 1
+io const frozen_chunks = func (index: U32) => return large.at index
+io const floats = func (count: U32) => return
+  #[x | x <- @array.generate count (func i => return @f32.add (@u32.to_f32 i) 0.5)]
+io const float_update = func (x: F32) => return do:
+  let xs = #[x, 2.5]
+  let before = xs.copy
+  xs[0] := 4.5
+  break #[before[0], xs[0], (#[3.5, ...xs, 5.5]).at 3]
+@[func value => return value + 1]
+io const tagged = 41
+
+@[test.suite]
+test "array construction works during staging and preserves F32 values":
+  use test.eq "staged comprehension" 42 (answer)
+  use test.eq "attribute transform" 42 (tagged)
+  use test.eq "float update" #[1.5, 4.5, 5.5] (float_update 1.5)
+  for index in #[0, 255, 256, 511, 512]:
+    use test.eq "frozen array chunk" index (frozen_chunks index)
+  for index in #[0, 255, 256, 8191, 8192]:
+    use test.eq "frozen aggregate item" index (frozen_item index)
+  for value in #[42, 99, 123]:
+    use test.eq "frozen edit keeps the original value" #[8192, value] (frozen_edit value)
+  let values = floats 513
+  use test.eq "float count" 513 values.length
+  let expected = 0.5
+  for value in values:
+    use test.eq "float value" expected value
+    expected := self + 1.0

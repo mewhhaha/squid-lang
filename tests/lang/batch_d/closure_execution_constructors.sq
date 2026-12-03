@@ -1,0 +1,15 @@
+import * as test from "std/test"
+
+type Box value is data = $Box value
+io const boxed = func (input: U32) : U32 => return do:
+  let wrap = $Box
+  let choose = func box : U32 => return case box of
+    $Box value => value + input
+  break choose (wrap 21)
+io const direct = func (value: U32) : U32 => return (func (argument: U32) => return argument + 1) value
+
+@[test.suite]
+test "first-class constructors and local closure patterns retain typed payloads":
+  use test.eq "boxed" 42 (boxed 21)
+  use test.eq "boxed" 21 (boxed 0)
+  use test.eq "direct" 42 (direct 41)

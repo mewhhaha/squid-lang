@@ -1,0 +1,6 @@
+// prelude: none
+
+io let answer: Unit -> U32 = func () => return case () of
+  () => 42
+
+test "Unit match coverage: unit runtime function" => @u32.eq (answer ()) 42

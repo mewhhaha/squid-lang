@@ -1,0 +1,9 @@
+type Box is data = $Box { value: U32 }
+const Box.value = func self => return 99
+io const answer = func () : U32 => return do:
+  let box = $Box { value: 1 }
+  box.value := 42
+  break case box of
+    $Box { value } => value
+
+test "writable fields remain distinct from receiver methods" => answer () == 42

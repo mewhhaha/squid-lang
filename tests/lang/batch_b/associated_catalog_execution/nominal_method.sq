@@ -1,0 +1,19 @@
+// prelude: none
+
+type Box is data= $Box U32
+const Box.add=func left=> return func right=> return do:
+  let $Box a=left
+  let $Box b=right
+  break $Box (@u32.add a b)
+io const answer=func()=> return case @type.call "add" ($Box 21) ($Box 21) of
+  $Box value=>value
+io const folded=answer ()
+
+
+test "a nominal associated method enters the type catalog":
+  if @u32.ne folded 42:
+    return false
+  for _ in 0..100:
+    if @u32.ne (answer ()) 42:
+      return false
+  return true

@@ -1,0 +1,5 @@
+// rejects: effect_mismatch
+
+type Count is data = $Count U32
+const invalid: Unit -> Count = func () => return @state.get $Count
+io const run = func () => return 42

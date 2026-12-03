@@ -1,0 +1,74 @@
+import * as kernel from "std/kernel"
+
+func prep (ctx: #[F32]) => if ctx.length > 0 then #[ctx[0]] else #[0.0]
+func run_a (ctx: #[F32]) -> (x: U32): U32 => if ctx.length > 0 then x + F32.to_u32 ctx[0] else x
+func run_b (ctx: #[F32]) -> (x: U32): U32 => if ctx.length > 0 then x * 2 + F32.to_u32 ctx[0] else x * 2
+
+#kernel const ka: Kernel [#[F32], U32, U32] = { prepare: prep, run: run_a }
+#kernel const kb: Kernel [#[F32], U32, U32] = { prepare: prep, run: run_b }
+
+io check_handles (flag: U32): #[U32] =>
+  let selected = if flag == 0 then ka else kb
+  let kid = kernel.id selected
+  let bh = kernel.binding_hash selected
+  let ch = kernel.ctx_hash selected
+  let ih = kernel.io_hash selected
+  return #[kid, bh.lo, bh.hi, ch.lo, ch.hi, ih.lo, ih.hi]
+
+io check_pack_u32 (v: U32): U32 =>
+  let (lo, hi) = kernel.pack_u32 v
+  return case kernel.unpack_u32 lo hi of
+    $Some out => out
+    $Nothing => 0
+
+io check_pack_hash (pair: #[U32]): #[U32] =>
+  if pair.length < 2:
+    return #[0, 0]
+  let h = $kernel.Hash64 { lo: pair[0], hi: pair[1] }
+  let (w0, w1, w2, w3) = kernel.pack_hash h
+  return case kernel.unpack_hash w0 w1 w2 w3 of
+    $Some out => #[out.lo, out.hi]
+    $Nothing => #[0, 0]
+
+io check_fnv_f32 (xs: #[F32]): #[U32] =>
+  let h = kernel.fnv1a64_f32s (&xs[0..xs.length])
+  return #[h.lo, h.hi]
+
+test "Kernel handles distinguish bindings and share context and I/O hashes":
+  let a = check_handles 0
+  let b = check_handles 1
+  if (a.at 0) != 0:
+    return false
+  if (b.at 0) != 1:
+    return false
+  if not ((a.at 1) != (b.at 1) or (a.at 2) != (b.at 2)):
+    return false
+  if (a.at 3) != (b.at 3):
+    return false
+  if (a.at 4) != (b.at 4):
+    return false
+  if (a.at 5) != (b.at 5):
+    return false
+  if (a.at 6) != (b.at 6):
+    return false
+  return true
+
+test "kernel lane packing round-trips U32 and Hash64":
+  for value in #[0, 1, 65535, 65536, 16_777_215, 16_777_216, 0xdeadbeef, 0xffffffff]:
+    if (check_pack_u32 value) != value:
+      return false
+  let unpacked = check_pack_hash #[0x84222325, 0xcbf29ce4]
+  if (unpacked.at 0) != 0x84222325:
+    return false
+  if (unpacked.at 1) != 0xcbf29ce4:
+    return false
+  return true
+
+test "FNV-1a hashes the exact little-endian F32 bits":
+  let hash = check_fnv_f32 #[0.0, -0.0, 1.0, 2.0, -42.5, 16_777_216.0]
+  // Reference FNV-1a over the six IEEE-754 words, including negative zero.
+  if (hash.at 0) != 0x2ad824ad:
+    return false
+  if (hash.at 1) != 0x8ae1f4cc:
+    return false
+  return true

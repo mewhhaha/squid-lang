@@ -1,0 +1,15 @@
+import * as test from "std/test"
+
+type State a is effect = { get: Unit -> a, set: a -> Unit }
+const run = func initial => return func action => return @effect.run State.get State.set initial action
+io const answer = func () => return do:
+  let (next,previous) = run 41 (func () => return do:
+    use previous <- State.get ()
+    use State.set (@u32.add previous 1)
+    break previous)
+  break @u32.add next previous
+
+@[test.suite]
+test "effect runner: generic run":
+  for _ in 0..100:
+    use test.eq "answer" 83 (answer ())

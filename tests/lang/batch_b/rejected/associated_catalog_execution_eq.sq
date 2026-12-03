@@ -1,0 +1,4 @@
+// prelude: none
+// rejects: missing_associated
+
+io const answer=func(): Bool => return @type.call "eq" true true

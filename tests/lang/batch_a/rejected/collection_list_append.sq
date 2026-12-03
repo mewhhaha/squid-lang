@@ -1,0 +1,2 @@
+// rejects: unknown_intrinsic
+io const run = @list.append #[1] 2

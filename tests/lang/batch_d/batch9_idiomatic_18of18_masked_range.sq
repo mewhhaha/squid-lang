@@ -1,0 +1,72 @@
+import * as test from "std/test"
+
+func transform value => if value % 5 == 0 then $Nothing else $Some (value * 3 + 1)
+func transform_pos value => if value % 7 == 0 then $Some (value * 5 + 2) else $Nothing
+
+io opt_callee (args: #[U32]): U32 =>
+  let seed = args.at 0
+  let n = args.at 1
+  let total = 0
+  for i in 0 .. n:
+    let v = transform (seed + i)
+    if let $Some x = v:
+      total := self + x
+  return total
+
+io opt_pos_xor (args: #[U32]): U32 =>
+  let seed = args.at 0
+  let n = args.at 1
+  let total = 0
+  for i in 0 .. n:
+    let v = transform_pos (seed + i)
+    if let $Some x = v:
+      total := self ^ (x * 3 + i)
+  return total
+
+io opt_inline (args: #[U32]): U32 =>
+  let start = args.at 0
+  let end_ = args.at 1
+  let seed = args.at 2
+  let total = 0
+  for i in start .. end_:
+    if let $Some x = (if (seed + i) % 3 == 0 then $Nothing else $Some ((seed + i) * 7 + 1)):
+      total := self + x
+  return total
+
+io direct_masked (args: #[U32]): U32 =>
+  let start = args.at 0
+  let end_ = args.at 1
+  let seed = args.at 2
+  let total = 0
+  for i in start .. end_:
+    if (seed + i) % 11 != 0:
+      total := self + (i * 2 + 1)
+  return total
+
+@[test.suite]
+test "polymorphic dispatch and masked range reductions agree with scalar references":
+  for seed in #[0, 1, 4, 5, 42, 0xffff_fff0, 0xffff_ffff]:
+    for n in #[0, 1, 4, 5, 15, 16, 17, 31, 32, 33, 100]:
+      let expected_callee = 0
+      let expected_xor = 0
+      for i in 0..n:
+        let v = seed + i
+        if v % 5 != 0:
+          expected_callee := self + v * 3 + 1
+        if v % 7 == 0:
+          let x = v * 5 + 2
+          expected_xor := self ^ (x * 3 + i)
+      use test.eq "callee mask" expected_callee (opt_callee #[seed, n])
+      use test.eq "positive XOR mask" expected_xor (opt_pos_xor #[seed, n])
+
+  for (start, end_, seed) in #[(0, 0, 5), (10, 5, 5), (3, 4, 9), (3, 25, 17), (5, 45, 0xffff_fff8)]:
+    let expected_inline = 0
+    let expected_direct = 0
+    for i in start..end_:
+      let v = seed + i
+      if v % 3 != 0:
+        expected_inline := self + v * 7 + 1
+      if v % 11 != 0:
+        expected_direct := self + i * 2 + 1
+    use test.eq "inline option mask" expected_inline (opt_inline #[start, end_, seed])
+    use test.eq "direct mask" expected_direct (direct_masked #[start, end_, seed])

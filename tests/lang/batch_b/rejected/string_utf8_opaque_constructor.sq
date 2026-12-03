@@ -1,0 +1,5 @@
+// rejects: unknown_value
+
+io bad (_: Unit): U32 =>
+  let s = $String #[0xffu8]
+  return s.length

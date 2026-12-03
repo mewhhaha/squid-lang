@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io main (): U32 =>
+  let xs: #[4; U32] = #[1, 2, 3, 4]
+  xs := @storage.push self 5
+  return xs[0]

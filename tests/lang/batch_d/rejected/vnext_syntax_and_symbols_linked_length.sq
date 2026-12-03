@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+func dot (a: #[n; U32]) -> (b: #[n; U32]): U32 => a[0] + b[0]
+io bad (): U32 =>
+  let a: #[2; U32] = #[1, 2]
+  let b: #[3; U32] = #[1, 2, 3]
+  return dot a b

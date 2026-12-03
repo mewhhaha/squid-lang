@@ -1,0 +1,306 @@
+const part_0 = func (value: U32): U32 => return value + 0
+const part_1 = func (value: U32): U32 => return value + 1
+const part_2 = func (value: U32): U32 => return value + 2
+const part_3 = func (value: U32): U32 => return value + 3
+const part_4 = func (value: U32): U32 => return value + 4
+const part_5 = func (value: U32): U32 => return value + 5
+const part_6 = func (value: U32): U32 => return value + 6
+const part_7 = func (value: U32): U32 => return value + 7
+const part_8 = func (value: U32): U32 => return value + 8
+const part_9 = func (value: U32): U32 => return value + 9
+const part_10 = func (value: U32): U32 => return value + 10
+const part_11 = func (value: U32): U32 => return value + 11
+const part_12 = func (value: U32): U32 => return value + 12
+const part_13 = func (value: U32): U32 => return value + 13
+const part_14 = func (value: U32): U32 => return value + 14
+const part_15 = func (value: U32): U32 => return value + 15
+const part_16 = func (value: U32): U32 => return value + 16
+const part_17 = func (value: U32): U32 => return value + 17
+const part_18 = func (value: U32): U32 => return value + 18
+const part_19 = func (value: U32): U32 => return value + 19
+const part_20 = func (value: U32): U32 => return value + 20
+const part_21 = func (value: U32): U32 => return value + 21
+const part_22 = func (value: U32): U32 => return value + 22
+const part_23 = func (value: U32): U32 => return value + 23
+const part_24 = func (value: U32): U32 => return value + 24
+const part_25 = func (value: U32): U32 => return value + 25
+const part_26 = func (value: U32): U32 => return value + 26
+const part_27 = func (value: U32): U32 => return value + 27
+const part_28 = func (value: U32): U32 => return value + 28
+const part_29 = func (value: U32): U32 => return value + 29
+const part_30 = func (value: U32): U32 => return value + 30
+const part_31 = func (value: U32): U32 => return value + 31
+const part_32 = func (value: U32): U32 => return value + 32
+const part_33 = func (value: U32): U32 => return value + 33
+const part_34 = func (value: U32): U32 => return value + 34
+const part_35 = func (value: U32): U32 => return value + 35
+const part_36 = func (value: U32): U32 => return value + 36
+const part_37 = func (value: U32): U32 => return value + 37
+const part_38 = func (value: U32): U32 => return value + 38
+const part_39 = func (value: U32): U32 => return value + 39
+const part_40 = func (value: U32): U32 => return value + 40
+const part_41 = func (value: U32): U32 => return value + 41
+const part_42 = func (value: U32): U32 => return value + 42
+const part_43 = func (value: U32): U32 => return value + 43
+const part_44 = func (value: U32): U32 => return value + 44
+const part_45 = func (value: U32): U32 => return value + 45
+const part_46 = func (value: U32): U32 => return value + 46
+const part_47 = func (value: U32): U32 => return value + 47
+const part_48 = func (value: U32): U32 => return value + 48
+const part_49 = func (value: U32): U32 => return value + 49
+const part_50 = func (value: U32): U32 => return value + 50
+const part_51 = func (value: U32): U32 => return value + 51
+const part_52 = func (value: U32): U32 => return value + 52
+const part_53 = func (value: U32): U32 => return value + 53
+const part_54 = func (value: U32): U32 => return value + 54
+const part_55 = func (value: U32): U32 => return value + 55
+const part_56 = func (value: U32): U32 => return value + 56
+const part_57 = func (value: U32): U32 => return value + 57
+const part_58 = func (value: U32): U32 => return value + 58
+const part_59 = func (value: U32): U32 => return value + 59
+const part_60 = func (value: U32): U32 => return value + 60
+const part_61 = func (value: U32): U32 => return value + 61
+const part_62 = func (value: U32): U32 => return value + 62
+const part_63 = func (value: U32): U32 => return value + 63
+const part_64 = func (value: U32): U32 => return value + 64
+const part_65 = func (value: U32): U32 => return value + 65
+const part_66 = func (value: U32): U32 => return value + 66
+const part_67 = func (value: U32): U32 => return value + 67
+const part_68 = func (value: U32): U32 => return value + 68
+const part_69 = func (value: U32): U32 => return value + 69
+const part_70 = func (value: U32): U32 => return value + 70
+const part_71 = func (value: U32): U32 => return value + 71
+const part_72 = func (value: U32): U32 => return value + 72
+const part_73 = func (value: U32): U32 => return value + 73
+const part_74 = func (value: U32): U32 => return value + 74
+const part_75 = func (value: U32): U32 => return value + 75
+const part_76 = func (value: U32): U32 => return value + 76
+const part_77 = func (value: U32): U32 => return value + 77
+const part_78 = func (value: U32): U32 => return value + 78
+const part_79 = func (value: U32): U32 => return value + 79
+const part_80 = func (value: U32): U32 => return value + 80
+const part_81 = func (value: U32): U32 => return value + 81
+const part_82 = func (value: U32): U32 => return value + 82
+const part_83 = func (value: U32): U32 => return value + 83
+const part_84 = func (value: U32): U32 => return value + 84
+const part_85 = func (value: U32): U32 => return value + 85
+const part_86 = func (value: U32): U32 => return value + 86
+const part_87 = func (value: U32): U32 => return value + 87
+const part_88 = func (value: U32): U32 => return value + 88
+const part_89 = func (value: U32): U32 => return value + 89
+const part_90 = func (value: U32): U32 => return value + 90
+const part_91 = func (value: U32): U32 => return value + 91
+const part_92 = func (value: U32): U32 => return value + 92
+const part_93 = func (value: U32): U32 => return value + 93
+const part_94 = func (value: U32): U32 => return value + 94
+const part_95 = func (value: U32): U32 => return value + 95
+const part_96 = func (value: U32): U32 => return value + 96
+const part_97 = func (value: U32): U32 => return value + 97
+const part_98 = func (value: U32): U32 => return value + 98
+const part_99 = func (value: U32): U32 => return value + 99
+const part_100 = func (value: U32): U32 => return value + 100
+const part_101 = func (value: U32): U32 => return value + 101
+const part_102 = func (value: U32): U32 => return value + 102
+const part_103 = func (value: U32): U32 => return value + 103
+const part_104 = func (value: U32): U32 => return value + 104
+const part_105 = func (value: U32): U32 => return value + 105
+const part_106 = func (value: U32): U32 => return value + 106
+const part_107 = func (value: U32): U32 => return value + 107
+const part_108 = func (value: U32): U32 => return value + 108
+const part_109 = func (value: U32): U32 => return value + 109
+const part_110 = func (value: U32): U32 => return value + 110
+const part_111 = func (value: U32): U32 => return value + 111
+const part_112 = func (value: U32): U32 => return value + 112
+const part_113 = func (value: U32): U32 => return value + 113
+const part_114 = func (value: U32): U32 => return value + 114
+const part_115 = func (value: U32): U32 => return value + 115
+const part_116 = func (value: U32): U32 => return value + 116
+const part_117 = func (value: U32): U32 => return value + 117
+const part_118 = func (value: U32): U32 => return value + 118
+const part_119 = func (value: U32): U32 => return value + 119
+const part_120 = func (value: U32): U32 => return value + 120
+const part_121 = func (value: U32): U32 => return value + 121
+const part_122 = func (value: U32): U32 => return value + 122
+const part_123 = func (value: U32): U32 => return value + 123
+const part_124 = func (value: U32): U32 => return value + 124
+const part_125 = func (value: U32): U32 => return value + 125
+const part_126 = func (value: U32): U32 => return value + 126
+const part_127 = func (value: U32): U32 => return value + 127
+const part_128 = func (value: U32): U32 => return value + 128
+const part_129 = func (value: U32): U32 => return value + 129
+const part_130 = func (value: U32): U32 => return value + 130
+const part_131 = func (value: U32): U32 => return value + 131
+const part_132 = func (value: U32): U32 => return value + 132
+const part_133 = func (value: U32): U32 => return value + 133
+const part_134 = func (value: U32): U32 => return value + 134
+const part_135 = func (value: U32): U32 => return value + 135
+const part_136 = func (value: U32): U32 => return value + 136
+const part_137 = func (value: U32): U32 => return value + 137
+const part_138 = func (value: U32): U32 => return value + 138
+const part_139 = func (value: U32): U32 => return value + 139
+const part_140 = func (value: U32): U32 => return value + 140
+const part_141 = func (value: U32): U32 => return value + 141
+const part_142 = func (value: U32): U32 => return value + 142
+const part_143 = func (value: U32): U32 => return value + 143
+const part_144 = func (value: U32): U32 => return value + 144
+const part_145 = func (value: U32): U32 => return value + 145
+const part_146 = func (value: U32): U32 => return value + 146
+const part_147 = func (value: U32): U32 => return value + 147
+const part_148 = func (value: U32): U32 => return value + 148
+const part_149 = func (value: U32): U32 => return value + 149
+io const sum = func () => return do:
+  let anchor: Array U32 = #[]
+  let total = 0
+  total := self + part_0 1
+  total := self + part_1 1
+  total := self + part_2 1
+  total := self + part_3 1
+  total := self + part_4 1
+  total := self + part_5 1
+  total := self + part_6 1
+  total := self + part_7 1
+  total := self + part_8 1
+  total := self + part_9 1
+  total := self + part_10 1
+  total := self + part_11 1
+  total := self + part_12 1
+  total := self + part_13 1
+  total := self + part_14 1
+  total := self + part_15 1
+  total := self + part_16 1
+  total := self + part_17 1
+  total := self + part_18 1
+  total := self + part_19 1
+  total := self + part_20 1
+  total := self + part_21 1
+  total := self + part_22 1
+  total := self + part_23 1
+  total := self + part_24 1
+  total := self + part_25 1
+  total := self + part_26 1
+  total := self + part_27 1
+  total := self + part_28 1
+  total := self + part_29 1
+  total := self + part_30 1
+  total := self + part_31 1
+  total := self + part_32 1
+  total := self + part_33 1
+  total := self + part_34 1
+  total := self + part_35 1
+  total := self + part_36 1
+  total := self + part_37 1
+  total := self + part_38 1
+  total := self + part_39 1
+  total := self + part_40 1
+  total := self + part_41 1
+  total := self + part_42 1
+  total := self + part_43 1
+  total := self + part_44 1
+  total := self + part_45 1
+  total := self + part_46 1
+  total := self + part_47 1
+  total := self + part_48 1
+  total := self + part_49 1
+  total := self + part_50 1
+  total := self + part_51 1
+  total := self + part_52 1
+  total := self + part_53 1
+  total := self + part_54 1
+  total := self + part_55 1
+  total := self + part_56 1
+  total := self + part_57 1
+  total := self + part_58 1
+  total := self + part_59 1
+  total := self + part_60 1
+  total := self + part_61 1
+  total := self + part_62 1
+  total := self + part_63 1
+  total := self + part_64 1
+  total := self + part_65 1
+  total := self + part_66 1
+  total := self + part_67 1
+  total := self + part_68 1
+  total := self + part_69 1
+  total := self + part_70 1
+  total := self + part_71 1
+  total := self + part_72 1
+  total := self + part_73 1
+  total := self + part_74 1
+  total := self + part_75 1
+  total := self + part_76 1
+  total := self + part_77 1
+  total := self + part_78 1
+  total := self + part_79 1
+  total := self + part_80 1
+  total := self + part_81 1
+  total := self + part_82 1
+  total := self + part_83 1
+  total := self + part_84 1
+  total := self + part_85 1
+  total := self + part_86 1
+  total := self + part_87 1
+  total := self + part_88 1
+  total := self + part_89 1
+  total := self + part_90 1
+  total := self + part_91 1
+  total := self + part_92 1
+  total := self + part_93 1
+  total := self + part_94 1
+  total := self + part_95 1
+  total := self + part_96 1
+  total := self + part_97 1
+  total := self + part_98 1
+  total := self + part_99 1
+  total := self + part_100 1
+  total := self + part_101 1
+  total := self + part_102 1
+  total := self + part_103 1
+  total := self + part_104 1
+  total := self + part_105 1
+  total := self + part_106 1
+  total := self + part_107 1
+  total := self + part_108 1
+  total := self + part_109 1
+  total := self + part_110 1
+  total := self + part_111 1
+  total := self + part_112 1
+  total := self + part_113 1
+  total := self + part_114 1
+  total := self + part_115 1
+  total := self + part_116 1
+  total := self + part_117 1
+  total := self + part_118 1
+  total := self + part_119 1
+  total := self + part_120 1
+  total := self + part_121 1
+  total := self + part_122 1
+  total := self + part_123 1
+  total := self + part_124 1
+  total := self + part_125 1
+  total := self + part_126 1
+  total := self + part_127 1
+  total := self + part_128 1
+  total := self + part_129 1
+  total := self + part_130 1
+  total := self + part_131 1
+  total := self + part_132 1
+  total := self + part_133 1
+  total := self + part_134 1
+  total := self + part_135 1
+  total := self + part_136 1
+  total := self + part_137 1
+  total := self + part_138 1
+  total := self + part_139 1
+  total := self + part_140 1
+  total := self + part_141 1
+  total := self + part_142 1
+  total := self + part_143 1
+  total := self + part_144 1
+  total := self + part_145 1
+  total := self + part_146 1
+  total := self + part_147 1
+  total := self + part_148 1
+  total := self + part_149 1
+  return total
+
+test "source storage admission covers a reached library beyond 128 declarations" => sum () == 11325

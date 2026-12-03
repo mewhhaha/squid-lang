@@ -1,0 +1,266 @@
+import * as test from "std/test"
+
+import * as array from "std/array"
+import * as iter from "std/iter"
+
+io stream_map_sum (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
+  let seed = args[0]
+  let n = args[1]
+  let xs = spark #[(seed + i * 7919) & 0xffff | i <- 0 .. n]
+  let a = iter.from_array xs |> iter.sum
+  let b = iter.from_array xs |> iter.map (func v => return v * v + 3) |> iter.sum
+  let c = iter.from_array xs
+    |> iter.map (func v => return v + 5)
+    |> iter.map (func v => return v * 7)
+    |> iter.sum
+  return a ^ b ^ c
+
+io matmul_check (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
+  let size = args[0]
+  let seed = args[1]
+  if size > 64:
+    return 0
+  let total_cells = size * size
+  let left = spark #[(seed + i * 17) & 255 | i <- 0 .. total_cells]
+  let right = spark #[(seed + i * 31) & 255 | i <- 0 .. total_cells]
+  let output = array.fill total_cells 0
+  if left.length < total_cells or right.length < total_cells or output.length < total_cells:
+    return panic "size"
+  for row in 0 .. size:
+    for col in 0 .. size:
+      let total = 0
+      for k in 0 .. size:
+        let li = row * size + k
+        let ri = k * size + col
+        if li < left.length and ri < right.length:
+          total := self + left[li] * right[ri]
+      let oi = row * size + col
+      if oi < output.length:
+        output[oi] := total
+  return iter.from_array output |> iter.sum
+
+io matmul_self_alias (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
+  let size = args[0]
+  let seed = args[1]
+  if size > 64:
+    return 0
+  let total_cells = size * size
+  let a = spark #[(seed + i * 13) & 63 | i <- 0 .. total_cells]
+  let out = array.fill total_cells 0
+  if a.length < total_cells or out.length < total_cells:
+    return panic "size"
+  for row in 0 .. size:
+    for col in 0 .. size:
+      let total = 0
+      for k in 0 .. size:
+        let li = row * size + k
+        let ri = k * size + col
+        if li < a.length and ri < a.length:
+          total := self + a[li] * a[ri]
+      let oi = row * size + col
+      if oi < out.length:
+        out[oi] := total
+  return iter.from_array out |> iter.sum
+
+const MAT12: U32 = 12
+
+io matmul_tiled12 (seed: U32): U32 =>
+  let left = spark #[(seed + i * 17) & 255 | i <- 0 .. (MAT12 * MAT12)]
+  let right = spark #[(seed + i * 31) & 255 | i <- 0 .. (MAT12 * MAT12)]
+  let output = array.fill (MAT12 * MAT12) 0
+  if left.length < MAT12 * MAT12 or right.length < MAT12 * MAT12 or output.length < MAT12 * MAT12:
+    return panic "size"
+  for row in 0 .. MAT12:
+    for col in 0 .. MAT12:
+      let total = 0
+      for k in 0 .. MAT12:
+        total := self + left[row * MAT12 + k] * right[k * MAT12 + col]
+      output[row * MAT12 + col] := total
+  return iter.from_array output |> iter.sum
+
+io bsearch_const_unroll (needle: U32): U32 =>
+  let values = spark #[i * 3 | i <- 0 .. 16]
+  return case array.binary_search_u32 needle values of
+    $Some idx => idx + 1
+    $Nothing => 0
+
+io bsearch_dynamic (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
+  let n = args[0]
+  let needle = args[1]
+  let values = spark #[i * 3 | i <- 0 .. n]
+  return case array.binary_search_u32 needle values of
+    $Some idx => idx + 1
+    $Nothing => 0
+
+io fib_pair_unroll (n: U32): U32 =>
+  let a = 0
+  let b = 1
+  for _ in 0 .. n:
+    let next = a + b
+    a := b
+    b := next
+  return a
+
+// Expected values come from the independent scalar references in the original guest test.
+@[test.suite]
+test "iter stream map and sum cover SIMD boundaries":
+  let cases: #[(U32, U32, U32)] = #[
+    (13, 0, 0),
+    (13, 1, 223),
+    (13, 3, 314247578),
+    (13, 4, 878896322),
+    (13, 15, 635966968),
+    (13, 16, 3471063976),
+    (13, 17, 2915166087),
+    (13, 31, 4280481376),
+    (13, 32, 2376843856),
+    (13, 33, 1313987951),
+    (13, 100, 2612537714),
+  ]
+  for (seed, count, expected) in cases:
+    use test.eq "stream_map_sum" expected (stream_map_sum #[seed, count])
+
+@[test.suite]
+test "tiled matrix multiplication preserves its checksum":
+  let cases: #[(U32, U32, U32)] = #[
+    (1, 7, 49),
+    (2, 7, 16018),
+    (3, 7, 293733),
+    (4, 7, 962032),
+    (7, 7, 5157411),
+    (8, 7, 7736704),
+    (9, 7, 11062957),
+    (12, 7, 26774736),
+    (16, 7, 66585600),
+    (24, 7, 222989440),
+  ]
+  for (size, seed, expected) in cases:
+    use test.eq "matmul_check" expected (matmul_check #[size, seed])
+
+@[test.suite]
+test "tiled matrix multiplication accepts input aliasing":
+  let cases: #[(U32, U32, U32)] = #[
+    (1, 5, 25),
+    (2, 5, 5478),
+    (3, 5, 22993),
+    (4, 5, 58576),
+    (7, 5, 355699),
+    (8, 5, 506240),
+    (9, 5, 704573),
+    (12, 5, 1697136),
+    (16, 5, 4066304),
+    (24, 5, 13728384),
+  ]
+  for (size, seed, expected) in cases:
+    use test.eq "matmul_self_alias" expected (matmul_self_alias #[size, seed])
+
+test "12-wide tiled matrix multiplication preserves its checksum" => matmul_tiled12 11 == 26344144
+
+@[test.suite]
+test "unrolled constant-size binary search handles hits and misses":
+  let cases: #[(U32, U32)] = #[
+    (0, 1),
+    (1, 0),
+    (3, 2),
+    (21, 8),
+    (22, 0),
+    (45, 16),
+    (46, 0),
+    (100, 0),
+  ]
+  for (input, expected) in cases:
+    use test.eq "bsearch_const_unroll" expected (bsearch_const_unroll input)
+
+@[test.suite]
+test "dynamic binary search handles hits, misses and empty arrays":
+  let cases: #[(U32, U32, U32)] = #[
+    (0, 0, 0),
+    (0, 1, 0),
+    (0, 3, 0),
+    (0, 0, 0),
+    (0, 0, 0),
+    (1, 0, 1),
+    (1, 1, 0),
+    (1, 3, 0),
+    (1, 0, 1),
+    (1, 3, 0),
+    (2, 0, 1),
+    (2, 1, 0),
+    (2, 3, 2),
+    (2, 3, 2),
+    (2, 6, 0),
+    (3, 0, 1),
+    (3, 1, 0),
+    (3, 3, 2),
+    (3, 6, 3),
+    (3, 9, 0),
+    (4, 0, 1),
+    (4, 1, 0),
+    (4, 3, 2),
+    (4, 9, 4),
+    (4, 12, 0),
+    (5, 0, 1),
+    (5, 1, 0),
+    (5, 3, 2),
+    (5, 12, 5),
+    (5, 15, 0),
+    (7, 0, 1),
+    (7, 1, 0),
+    (7, 3, 2),
+    (7, 18, 7),
+    (7, 21, 0),
+    (8, 0, 1),
+    (8, 1, 0),
+    (8, 3, 2),
+    (8, 21, 8),
+    (8, 24, 0),
+    (15, 0, 1),
+    (15, 1, 0),
+    (15, 3, 2),
+    (15, 42, 15),
+    (15, 45, 0),
+    (16, 0, 1),
+    (16, 1, 0),
+    (16, 3, 2),
+    (16, 45, 16),
+    (16, 48, 0),
+    (17, 0, 1),
+    (17, 1, 0),
+    (17, 3, 2),
+    (17, 48, 17),
+    (17, 51, 0),
+    (65, 0, 1),
+    (65, 1, 0),
+    (65, 3, 2),
+    (65, 192, 65),
+    (65, 195, 0),
+  ]
+  for (count, needle, expected) in cases:
+    use test.eq "bsearch_dynamic" expected (bsearch_dynamic #[count, needle])
+
+@[test.suite]
+test "two-carry Fibonacci unrolling preserves wraparound":
+  let cases: #[(U32, U32)] = #[
+    (0, 0),
+    (1, 1),
+    (2, 1),
+    (3, 2),
+    (7, 13),
+    (8, 21),
+    (9, 34),
+    (15, 610),
+    (16, 987),
+    (17, 1597),
+    (45, 1134903170),
+    (64, 1640636603),
+  ]
+  for (input, expected) in cases:
+    use test.eq "fib_pair_unroll" expected (fib_pair_unroll input)

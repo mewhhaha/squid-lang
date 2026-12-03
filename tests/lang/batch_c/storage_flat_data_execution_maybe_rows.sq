@@ -1,0 +1,51 @@
+type Span is data = $Span {start: U32, count: U32}
+const read_optional = func rows -> (id: U32) => return if id < rows.length then rows.at id else $Nothing
+const bump = func (own access) => return do:
+  access.rows := do:
+    let rows = self
+    if 0 < @array.length rows:
+      rows[0] := rows[0] + 1
+    break rows
+  return access
+const run_known = func (callback: own {rows: Array U32} -> {rows: Array U32}) -> (access: own {rows: Array U32}) => return callback access
+io const inspect = func (present: Bool) => return do:
+  let calls: Array U32 = #[0]
+  let rows: Array {label: U32, item: Maybe (U32, F32)} = #[
+    {label: 7, item: if present then $Some (40, 2.0) else $Nothing}
+  ]
+  let amount = case rows[0].item of
+    $Some (value, scale) if (do:
+      calls[0] := self + 1
+      break value > 0) => value + @f32.to_u32 scale
+    $Some _ => @panic "unchosen payload"
+    $Nothing => 9
+  return amount + calls[0]
+io const generic_update = func (chosen: Bool) => return do:
+  let rows: Array U32 = #[0]
+  let access = run_known bump {rows}
+  let selected = false
+  case chosen of
+    true =>
+      if access.rows.at 0 == 1:
+        access.rows := self.replace 0 41
+      selected := true
+    false => ()
+  return access.rows.at 0 + (if selected then 1 else 0)
+io const inferred_field = func () => return do:
+  let rows: Array (Maybe Span) = #[$Some ($Span {start: 7, count: 11})]
+  let $Some found = read_optional rows 0 else:
+    return 0
+  return found.start + found.count
+
+test "owned flat Maybe rows preserve nested records guards and F32 payloads":
+  if (inspect true) != 43:
+    return false
+  if (inspect false) != 9:
+    return false
+  if (inferred_field ()) != 18:
+    return false
+  if (generic_update true) != 42:
+    return false
+  if (generic_update false) != 1:
+    return false
+  return true

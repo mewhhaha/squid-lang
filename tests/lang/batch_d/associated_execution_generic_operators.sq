@@ -1,0 +1,16 @@
+import * as test from "std/test"
+
+type Point is data = $Point { x: U32 }
+const Point.add = func (left: Point) => return func (right: U32) => return @u32.add left.x right
+const Point.eq = func (left: Point) => return func (right: Point) => return @u32.eq left.x right.x
+const combine = func left => return func right => return left + right
+const same = func left => return func right => return left == right
+io const add = func (value: U32) : U32 => return combine ($Point { x: value }) 22
+io const equal = func (value: U32) : Bool => return same ($Point { x: value }) ($Point { x: 42 })
+
+@[test.suite]
+test "generic associated operators preserve independent operand and result types":
+  use test.eq "add" 42 (add 20)
+  use test.eq "add" 21 (add 0xffffffff)
+  use test.eq "equal" true (equal 42)
+  use test.eq "equal" false (equal 43)

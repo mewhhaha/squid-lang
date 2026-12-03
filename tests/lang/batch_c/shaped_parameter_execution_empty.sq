@@ -1,0 +1,13 @@
+// prelude: none
+
+type Inspect a is effect = Array a -> a
+io const answer = func () => return do (@effect.provider (Inspect U32) (func values => return @array.length values)):
+  use first <- Inspect #[]
+  use second <- Inspect #[1,2,3]
+  break @u32.add first second
+
+test "empty runtime arrays remain operands of implicitly instantiated effects":
+  for _ in 0..100:
+    if @u32.ne (answer ()) 3:
+      return false
+  return true

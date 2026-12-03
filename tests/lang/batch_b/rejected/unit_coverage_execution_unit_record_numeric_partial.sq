@@ -1,0 +1,6 @@
+// prelude: none
+// rejects: non_exhaustive_match
+
+type Pair is data = $Pair {token: Unit, value: U32}
+io const answer = case $Pair {token: (), value: 42} of
+  $Pair {token: (), value: 42} => 42

@@ -1,0 +1,6 @@
+// prelude: none
+// rejects: type_argument
+
+type Box [a,b] is data = $Box
+const value: Box (U32,F32) = $Box
+io const answer = 42

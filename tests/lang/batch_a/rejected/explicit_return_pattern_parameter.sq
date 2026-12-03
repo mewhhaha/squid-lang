@@ -1,0 +1,4 @@
+// rejects: function_return_required
+type Box is data = $Box U32
+io const invalid = func ($Box value) => do:
+  break value

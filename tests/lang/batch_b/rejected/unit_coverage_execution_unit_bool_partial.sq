@@ -1,0 +1,5 @@
+// prelude: none
+// rejects: non_exhaustive_match
+
+io const answer = case ((), true) of
+  ((), true) => 42

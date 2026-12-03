@@ -1,0 +1,6 @@
+// rejects: aliased_update
+func run (f: Unit -> #[U32]) => f ()
+io main (): U32 =>
+  let xs: #[U32] = #[1, 2]
+  let _ = run (func () => @storage.push xs 3)
+  return xs.length

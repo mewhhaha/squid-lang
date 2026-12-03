@@ -1,0 +1,5 @@
+// rejects: missing_member
+io main (): U32 =>
+  let xs: #[4; U32] = #[1, 2, 3, 4]
+  let _ = xs.push 5
+  return 0

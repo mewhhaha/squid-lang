@@ -1,0 +1,5 @@
+// rejects: own_function_value
+io main (): U32 =>
+  let xs: #[U32] = #[1, 2]
+  let f = xs.push
+  return (f 3).length

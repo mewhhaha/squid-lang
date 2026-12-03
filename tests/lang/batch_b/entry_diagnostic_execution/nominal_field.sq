@@ -1,0 +1,4 @@
+type Box is data = $Box { lower: U32 }
+io const x = ($Box { lower: 42 }).lower
+
+test "nominal records expose their declared field" => x == 42

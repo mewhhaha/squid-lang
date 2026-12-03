@@ -1,0 +1,15 @@
+import * as test from "std/test"
+
+const combine = func left => return func right => return left + right
+const apply = func callable => return func value => return callable value
+io const integer = func (value: U32) : U32 => return apply (combine value) 22
+io const floating = func (value: F32) : F32 => return apply (combine value) 1.5
+
+@[test.suite]
+test "partial named and higher-order calls share generic U32 and F32 bodies":
+  use test.eq "integer" 42 (integer 20)
+  use test.eq "integer" 21 (integer 0xffff_ffff)
+  use test.eq "floating" 1.5 (floating 0.0)
+  use test.eq "floating with negative zero" 1.5 (floating (F32.from_bits 0x8000_0000))
+  use test.eq "floating" 2.734567880630493 (floating 1.23456789)
+  use test.eq "floating" (-6.0) (floating (-7.5))

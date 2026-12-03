@@ -1,0 +1,37 @@
+import * as test from "std/test"
+
+const add = func x -> y => return x + y
+const fn = 40
+const add_typed = func (x: U32) -> (y: U32): U32 => return x + y
+type Box is data = $Box U32
+const unbox = func ($Box value) => do:
+  return value
+const choose = func flag => do:
+  if flag:
+    return 42
+  return 7
+const nested = func () => do:
+  let value = do:
+    break 40
+  return value + 2
+io const direct = func (x: U32) => return x
+io const partial = func () => return (add 40) 2
+io const old_identifier = func () => return add fn 2
+io const annotated = func () => return add_typed 40 2
+io const matched = func () => return unbox ($Box 42)
+io const selected = func (flag: Bool) => return choose flag
+io const block = func () => return nested ()
+io const returned_block = func () => return do:
+  break 42
+
+@[test.suite]
+test "explicit function returns and arrow separated currying execute in Wasm":
+  use test.eq "direct return" 42 (direct 42)
+  use test.eq "partial application" 42 (partial ())
+  use test.eq "fn as an identifier" 42 (old_identifier ())
+  use test.eq "typed currying" 42 (annotated ())
+  use test.eq "parameter pattern" 42 (matched ())
+  use test.eq "early return" 42 (selected true)
+  use test.eq "return after branch" 7 (selected false)
+  use test.eq "block binding" 42 (block ())
+  use test.eq "returned do block" 42 (returned_block ())

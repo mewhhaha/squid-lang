@@ -1,0 +1,13 @@
+import * as test from "std/test"
+
+type Item is data = $Item { value: U32 }
+io const array_spread = func (x: U32) => return #[x, ...#[2, 3], 4]
+io const aggregate = func (x: U32) => return do:
+  let xs = #[$Item { value: x }, $Item { value: 2 }]
+  xs[0].value := 42
+  break xs[0].value
+
+@[test.suite]
+test "array spreads and aggregate element updates":
+  use test.eq "spread order" #[1, 2, 3, 4] (array_spread 1)
+  use test.eq "aggregate field update" 42 (aggregate 1)

@@ -1,0 +1,25 @@
+import * as array from "std/array"
+const bonus: U32 = 7
+const sum_pool = func values => return do:
+  let total = 0
+  for value in values:
+    total := self + value
+  return total
+io const lengths = func () => return do:
+  let growing: Array U32 = #[10, 20]
+  let changing: Array U32 = #[30]
+  let pushed = @storage.push growing 40
+  let borrowed = &growing[0..2]
+  let total = 0
+  for value in borrowed:
+    total := self + value
+  for value in changing:
+    total := self + value
+  let copied: Array U32 = array.map (func (value: U32): U32 => return value + 1) borrowed
+  let found = array.any (func (value: U32): Bool => return value == 40) growing
+  return growing.length * 100 + changing.length * 10 + borrowed.length + total + bonus + copied.at 0 + (if found then 1 else 0) + sum_pool borrowed + sum_pool changing + sum_pool growing
+
+test "capability length accessors preserve captured view length through growth":
+  if (lengths ()) != 521:
+    return false
+  return true

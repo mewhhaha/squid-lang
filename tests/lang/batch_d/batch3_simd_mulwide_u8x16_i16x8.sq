@@ -1,0 +1,30 @@
+import {Eq} from "std/equality"
+import * as simd from "std/simd"
+
+io test_u8_i16 (n: U32): Array U32 =>
+  let z8: U8 = 0
+  let src: #[U8] = @array.fill 16 z8
+  let dst: #[U8] = @array.fill 16 z8
+  for i in 0..16:
+    src[i] := U32.to_u8 (i * 10)
+  let v = simd.load_u8x16 0 src
+  // Check eq + bitmask on byte value 30 (lane 3)
+  let mask = simd.u8_bitmask (simd.u8_eq v (simd.u8_splat 30))
+  // Widen to I16x8, multiply by 2, add 10, shift right by 1 => (x * 2 + 10) >> 1 = x + 5
+  let lo16 = simd.i16_extend_low_u v
+  let hi16 = simd.i16_extend_high_u v
+  let two = simd.i16_splat 2
+  let ten = simd.i16_splat 10
+  let lo_res = simd.i16_shr_u 1 (simd.i16_add (simd.i16_mul lo16 two) ten)
+  let hi_res = simd.i16_shr_u 1 (simd.i16_add (simd.i16_mul hi16 two) ten)
+  let packed = simd.u8_narrow lo_res hi_res
+  dst := simd.store_u8x16 0 packed self
+  // Also test u8_avgr: avgr(10, 21) = (10 + 21 + 1) >> 1 = 16
+  let av = simd.u8_avgr (simd.u8_splat 10) (simd.u8_splat 21)
+  let av_buf: #[U8] = @array.fill 16 z8
+  av_buf := simd.store_u8x16 0 av self
+  if dst.length < 16 or av_buf.length < 1:
+    return #[]
+  return #[mask, U8.to_u32 dst[0], U8.to_u32 dst[7], U8.to_u32 dst[15], U8.to_u32 av_buf[0]]
+
+test "U8x16 and I16x8 load/store, widen/mul/shift/narrow, eq/bitmask" => Eq.eq (test_u8_i16 0) #[8, 5, 75, 155, 16]

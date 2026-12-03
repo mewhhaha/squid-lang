@@ -1,0 +1,65 @@
+import * as test from "std/test"
+
+type Pair is data = $Pair { src: #[U32], dst: #[U32] }
+
+func early_return_from_scalar_loop (xs: own #[U32]) -> (target: U32): (Bool, #[U32]) =>
+  for x in xs:
+    if x == target:
+      return (true, xs)
+  xs := self.push target
+  return (false, xs)
+
+io early_return_scalar_loop_test (): U32 =>
+  let (found1, xs1) = early_return_from_scalar_loop #[10, 20] 20
+  let (found2, xs2) = early_return_from_scalar_loop xs1 30
+  return (if found1 then 100 else 0) + (if found2 then 10 else 0) + xs2.length
+
+io sibling_field_loop (): U32 =>
+  let p = $Pair { src: #[10, 20, 30], dst: #[] }
+  for x in p.src:
+    p.dst := self.push (x + 1)
+  return p.dst.at 0 + p.dst.at 1 + p.dst.at 2
+
+io loop_backedge_reloads_base_and_len (): U32 =>
+  let xs: #[U32] = #[1, 2, 3]
+  let before = xs[0]
+  let sum = before
+  for i in 0..4:
+    xs := self.push (i + 10)
+    let last = xs.length - 1
+    if last < xs.length:
+      sum := self + xs[last]
+  return sum + xs.length
+
+io range_truncate_must_trap (): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let acc = 0
+  for i in 0..xs.length:
+    xs := self.truncate 0
+    acc := self + xs.at i
+  return acc
+
+io indexed_update_rhs_promotes_to_heap (): U32 =>
+  let xs: #[U32] = #[10]
+  xs[0] := do:
+    for i in 0..64:
+      xs := @storage.push self i
+    break self + 32
+  return xs.at 0 + xs.length + xs.at 64
+
+io indexed_update_rhs_pop_must_trap (): U32 =>
+  let xs: #[U32] = #[10]
+  xs[0] := do:
+    let _ = @storage.pop xs
+    break 42
+  return xs.at 0
+
+@[test.suite]
+test "loop borrows, backedge reloads and indexed update promotion":
+  use test.eq "early_return_scalar_loop_test" 103 (early_return_scalar_loop_test ())
+  use test.eq "sibling_field_loop" (11 + 21 + 31) (sibling_field_loop ())
+  use test.eq "loop_backedge_reloads_base_and_len" 54 (loop_backedge_reloads_base_and_len ())
+  use test.eq "indexed_update_rhs_promotes_to_heap" 170 (indexed_update_rhs_promotes_to_heap ())
+
+test expect_trap "range traversal traps after the array is truncated" => range_truncate_must_trap ()
+test expect_trap "indexed update traps after its RHS pops the target" => indexed_update_rhs_pop_must_trap ()

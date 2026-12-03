@@ -1,0 +1,14 @@
+type State a is effect = { get: Unit -> a }
+const invoke: (Unit -> a ! {| e}) -> a ! {| e} = func callback => return callback ()
+const read = func (callback: Unit -> U32 ! {State.get U32 | e}) => return callback ()
+const provider = @effect.provider (State.get U32) (func () => return 42)
+io const pure = func () => return invoke (func () => return 37)
+io const answer = func () => return do provider:
+  break invoke (func () => return read (func () => return State.get U32 ()))
+
+test "written generic rows instantiate for pure and concrete effect callbacks":
+  if (pure ()) != 37:
+    return false
+  if (answer ()) != 42:
+    return false
+  return true

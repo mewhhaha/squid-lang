@@ -1,0 +1,8 @@
+// prelude: none
+// rejects: missing_associated
+type Left is data = $Left U32
+type Right is data = $Right U32
+func Left.add (a: Left) -> (b: Left): U32 => return 1
+func Right.add (a: Left) -> (b: Right): U32 => return 42
+func combine a -> b => return @type.call "add" a b
+io answer (n: U32): U32 => return combine ($Left n) ($Right n)

@@ -1,0 +1,8 @@
+// rejects: aliased_update
+io main (): U32 =>
+  let xs: #[U32] = #[1, 2, 3]
+  let total = 0
+  for x in xs:
+    xs := @storage.push self x
+    total := self + x
+  return total

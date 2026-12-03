@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  let a: #[3; U32] = #[1, 2]
+  return a[0]

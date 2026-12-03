@@ -1,0 +1,4 @@
+// prelude: none
+// rejects: missing_associated
+
+io const answer=func(): U32 => return @type.call "add" 21 21

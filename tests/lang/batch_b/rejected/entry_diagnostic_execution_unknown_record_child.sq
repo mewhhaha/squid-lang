@@ -1,0 +1,3 @@
+// rejects: unknown_value
+
+io const x = ({ lower: missing }).lower

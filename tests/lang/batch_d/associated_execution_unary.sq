@@ -1,0 +1,21 @@
+import * as test from "std/test"
+
+type Box value is data = $Box { value: value }
+const Box.get = func (self: Box value) => return self.value
+const Box.add = func (self: Box U32) => return func (extra: U32) => return @u32.add self.value extra
+const access = func self => return self.add
+const read = func self => return self.get
+const constant = ($Box { value: 40 }).add 2
+io const staged: U32 = constant
+io const unary = func (input: U32) : U32 => return read ($Box { value: input })
+io const floating = func (input: F32) : F32 => return read ($Box { value: input })
+io const curried = func (input: U32) : U32 => return access ($Box { value: input }) 2
+io const nested = func (input: U32) : U32 => return ($Box { value: $Box { value: input } }).get.get
+
+@[test.suite]
+test "unary associated members preserve curried results":
+  use test.eq "staged" 42 staged
+  use test.eq "unary" 40 (unary 40)
+  use test.eq "floating" 2.5 (floating 2.5)
+  use test.eq "curried" 42 (curried 40)
+  use test.eq "nested" 42 (nested 42)

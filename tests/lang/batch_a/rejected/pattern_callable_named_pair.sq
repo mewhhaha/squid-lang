@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+io const answer = func () => return do:
+  let pair = (0, func value => return value)
+  let (x, identity) = pair
+  let first = identity 41
+  break @f32.add (@u32.to_f32 first) (identity 1.5)

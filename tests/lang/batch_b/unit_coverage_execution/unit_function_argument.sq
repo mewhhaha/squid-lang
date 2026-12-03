@@ -1,0 +1,6 @@
+// prelude: none
+
+io const answer = func (value: Unit) => return case value of
+  () => 42
+
+test "Unit match coverage: unit function argument" => @u32.eq (answer ()) 42

@@ -1,0 +1,4 @@
+// rejects: function_return_required
+io const invalid = func () => do:
+  let inner = func () => return 42
+  break inner ()

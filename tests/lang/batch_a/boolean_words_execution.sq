@@ -1,0 +1,25 @@
+// prelude: none
+io const precedence = func () => return true or false and false
+io const conjunction = func (value: Bool) => return value and (@panic "evaluated right")
+io const disjunction = func (value: Bool) => return value or (@panic "evaluated right")
+io const classify = func (value: Bool) => return case value of
+  true => 42
+  false => 7
+io const scoped = func (value: Bool) => return do:
+  let calls: Array U32 = #[0]
+  let result = value and (do:
+    calls[0] := @u32.add calls[0] 1
+    break true
+  ) or (do:
+    calls[0] := @u32.add calls[0] 10
+    break false
+  )
+  return if result then calls[0] else @u32.add calls[0] 100
+
+test "and binds more tightly than or" => precedence ()
+test "false and skips its right operand" => if conjunction false then false else true
+test "true or skips its right operand" => disjunction true
+test "true pattern" => @u32.eq (classify true) 42
+test "false pattern" => @u32.eq (classify false) 7
+test "true branch runs only the conjunction body" => @u32.eq (scoped true) 1
+test "false branch runs only the disjunction body" => @u32.eq (scoped false) 110

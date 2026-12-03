@@ -1,0 +1,15 @@
+// prelude: none
+
+type L is data = $L U32
+type R is data = $R U32
+io const prime: F32 = @type.call "merge" ($R 1) ($R 2)
+io const answer: U32 = @type.call "merge" ($L 1) ($R 2)
+const L.merge: L -> R -> U32 = func left => return func right => return 1
+const R.merge: a -> R -> F32 = func left => return func right => return 1.0
+
+test "queued associated methods select each left operand independently":
+  if @f32.ne prime 1.0:
+    return false
+  if @u32.ne answer 1:
+    return false
+  return true

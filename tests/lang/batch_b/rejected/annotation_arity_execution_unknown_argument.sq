@@ -1,0 +1,4 @@
+// prelude: none
+// rejects: unsupported_type
+
+const values: Array U32 Missing = #[]

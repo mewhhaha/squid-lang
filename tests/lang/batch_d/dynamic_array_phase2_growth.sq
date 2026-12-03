@@ -1,0 +1,40 @@
+import * as test from "std/test"
+
+type Frame is data = $Frame { draws: #[U32], count: U32 }
+
+func push_draw (frame: own Frame) -> (v: U32): Frame =>
+  frame.draws := self.push v
+  frame.count := self + 1
+  return frame
+
+io grow_truncate_pop (n: U32): #[U32] =>
+  let xs: #[U32] = #[]
+  for i in 0..n:
+    xs := self.push (i * 3)
+  xs := self.truncate 2
+  xs := self.push 77
+  xs := self.push 88
+  let (xs2, popped) = xs.pop
+  return xs2.push popped
+
+io stack_to_heap_and_cache (): U32 =>
+  let xs: #[U32] = #[10, 20]
+  let first = xs[0]
+  xs := self.push 30
+  xs := self.push 40
+  return first + xs[2] + xs[3]
+
+io record_field_push (n: U32): U32 =>
+  let frame = $Frame { draws: #[], count: 0 }
+  for i in 0..n:
+    frame := push_draw self (i + 1)
+  let total = 0
+  for d in frame.draws:
+    total := self + d
+  return total + frame.count
+
+@[test.suite]
+test "growth, truncation, stack-to-heap promotion and record updates":
+  use test.eq "grow_truncate_pop" #[0, 3, 77, 88] (grow_truncate_pop 5)
+  use test.eq "stack_to_heap_and_cache" 80 (stack_to_heap_and_cache ())
+  use test.eq "record_field_push" (55 + 10) (record_field_push 10)

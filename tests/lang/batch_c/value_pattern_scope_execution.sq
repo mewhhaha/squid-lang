@@ -1,0 +1,40 @@
+type Pair is data = $Pair (U32,U32)
+type Fields is data = $Fields { first: U32, second: U32 }
+const first = func actual => return do:
+  let expected = 7
+  break case actual of
+    $Pair (expected,^expected) => expected
+    _ => 0
+const second = func actual => return do:
+  let expected = 7
+  break case actual of
+    $Pair (^expected,expected) => expected
+    _ => 0
+const fields = func actual => return do:
+  let expected = 7
+  break case actual of
+    $Fields { first: expected, second: ^expected } => expected
+    _ => 0
+io const first_value = func value => return first ($Pair (value,7))
+io const second_value = func value => return second ($Pair (7,value))
+io const fields_value = func value => return fields ($Fields { first: value, second: 7 })
+io const miss = func value => return first ($Pair (42,value))
+io const folded = first ($Pair (42,7))
+io const folded_miss = first ($Pair (7,42))
+
+test "value patterns keep enclosing tuple and record bindings":
+  if folded != 42:
+    return false
+  if folded_miss != 0:
+    return false
+  for _ in 0..100:
+    for value in #[0, 7, 42, 0x80000000, 0xffffffff]:
+      if (first_value value) != value:
+        return false
+      if (second_value value) != value:
+        return false
+      if (fields_value value) != value:
+        return false
+      if (miss value) != (if value == 7 then 42 else 0):
+        return false
+  return true

@@ -1,0 +1,6 @@
+// prelude: none
+// rejects: type_arity
+// rejects-message: Array requires one element type
+
+type Maybe a is data = $Some a | $Nothing
+const value: Maybe Array Bool = $Nothing

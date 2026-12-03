@@ -1,0 +1,71 @@
+import * as test from "std/test"
+
+io fib_prefix_rem (seed: U32): U32 =>
+  let a = 0
+  let b = 1
+  for _ in 0 .. (24 + seed % 16):
+    let next = a + b
+    a := b
+    b := next
+  return a
+
+io fib_prefix_mask (seed: U32): U32 =>
+  let a = 2
+  let b = 1
+  for _ in 0 .. (19 + (seed & 31)):
+    let next = a + b
+    a := b
+    b := next
+  return a ^ b
+
+io xor_prefix_rem (seed: U32): U32 =>
+  let a = 0x1234_5678
+  let b = 0x9abc_def1
+  for _ in 0 .. (7 + seed % 9):
+    let next = a ^ b
+    a := b
+    b := next
+  return a
+
+io fib_dynamic (args: #[U32]): U32 =>
+  let start = args.at 0
+  let end_ = args.at 1
+  let a = args.at 2
+  let b = args.at 3
+  for _ in start .. end_:
+    let next = a + b
+    a := b
+    b := next
+  return a
+
+private func reference_recurrence (a0: U32) -> (b0: U32) -> (steps: U32) -> (xor: Bool): (U32, U32) =>
+  let a = a0
+  let b = b0
+  for i in 0..steps:
+    let next = if xor then a ^ b else a + b
+    a := b
+    b := next
+  return (a, b)
+
+@[test.suite]
+test "prefix recurrences preserve both carries across remainder and mask tails":
+  for seed in #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 31, 32, 0xffff_ffff]:
+    let (a, _) = reference_recurrence 0 1 (24 + seed % 16) false
+    let (l, r) = reference_recurrence 2 1 (19 + (seed & 31)) false
+    let (x, _) = reference_recurrence 0x1234_5678 0x9abc_def1 (7 + seed % 9) true
+    use test.eq "Fibonacci remainder tail" a (fib_prefix_rem seed)
+    use test.eq "Fibonacci masked tail" (l ^ r) (fib_prefix_mask seed)
+    use test.eq "XOR remainder tail" x (xor_prefix_rem seed)
+
+@[test.suite]
+test "dynamic recurrences handle empty, reversed and wrapping ranges":
+  for (start, end_, a0, b0) in #[
+    (0, 0, 0, 1), (5, 2, 7, 11),
+    (0, 1, 0, 1), (0, 2, 0, 1), (0, 3, 0, 1), (0, 4, 0, 1),
+    (0, 5, 0, 1), (0, 6, 0, 1), (0, 7, 0, 1), (0, 8, 0, 1),
+    (0, 9, 0, 1), (0, 15, 0, 1), (0, 16, 0, 1), (0, 17, 0, 1),
+    (3, 43, 0xffff_fffe, 0xffff_ffff)
+  ]:
+    let steps = if end_ > start then end_ - start else 0
+    let (expected, _) = reference_recurrence a0 b0 steps false
+    use test.eq "dynamic Fibonacci" expected (fib_dynamic #[start, end_, a0, b0])

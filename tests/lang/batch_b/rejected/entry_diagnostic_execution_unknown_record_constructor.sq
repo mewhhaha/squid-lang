@@ -1,0 +1,3 @@
+// rejects: unknown_constructor
+
+io const x = $Missing { lower: 0 }

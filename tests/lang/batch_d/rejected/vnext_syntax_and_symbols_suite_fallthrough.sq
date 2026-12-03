@@ -1,0 +1,4 @@
+// rejects: function_return_required
+io bad (x: U32): U32 =>
+  let y = x + 1
+  let _ = y

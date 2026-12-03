@@ -1,0 +1,37 @@
+// prelude: none
+
+const ring_0: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_1 (@u32.sub value 1)
+const ring_1: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_2 (@u32.sub value 1)
+const ring_2: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_3 (@u32.sub value 1)
+const ring_3: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_4 (@u32.sub value 1)
+const ring_4: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_5 (@u32.sub value 1)
+const ring_5: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_6 (@u32.sub value 1)
+const ring_6: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_7 (@u32.sub value 1)
+const ring_7: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_0 (@u32.sub value 1)
+const call = func next => return func value => return next value
+const left: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else call right (@u32.sub value 1)
+const right: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else call left (@u32.sub value 1)
+const diamond: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else if @u32.eq (@u32.rem value 2) 0 then arm_left (@u32.sub value 1) else arm_right (@u32.sub value 1)
+const arm_left: U32 -> U32 = func value => return diamond value
+const arm_right: U32 -> U32 = func value => return diamond value
+const repeat = func value => return func (depth: U32) => return if @u32.eq depth 0 then value else repeat value (@u32.sub depth 1)
+io const ring: U32 -> U32 = func value => return ring_0 value
+io const callback: U32 -> U32 = func value => return left value
+io const branching: U32 -> U32 = func value => return diamond value
+io const integer: U32 -> U32 = func depth => return repeat 42 depth
+io const floating: U32 -> F32 = func depth => return repeat 1.5 depth
+
+test "recursive ring of 8 preserves polymorphic uses, callbacks and diamonds":
+  let depths: #[U32] = #[0, 1, 7, 17]
+  for depth in depths:
+    if @u32.ne (ring depth) 42:
+      return false
+    if @u32.ne (callback depth) 42:
+      return false
+    if @u32.ne (branching depth) 42:
+      return false
+    if @u32.ne (integer depth) 42:
+      return false
+    if @f32.ne (floating depth) 1.5:
+      return false
+  return true

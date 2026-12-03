@@ -1,0 +1,5 @@
+// rejects: spent_value
+io main (): U32 =>
+  let xs: #[U32] = #[1, 2]
+  let (xs2, _) = xs.pop
+  return xs[0] + xs2.length

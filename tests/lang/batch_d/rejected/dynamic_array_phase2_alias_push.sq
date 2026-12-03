@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io main (): U32 =>
+  let xs: #[U32] = #[1, 2]
+  let ys = xs
+  xs := @storage.push self 3
+  return ys[0]

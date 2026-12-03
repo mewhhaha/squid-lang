@@ -1,0 +1,6 @@
+// rejects: own_argument
+io main (): U32 =>
+  let xs: #[U32] = #[1, 2, 3]
+  for x in xs:
+    xs := self.push x
+  return xs.length

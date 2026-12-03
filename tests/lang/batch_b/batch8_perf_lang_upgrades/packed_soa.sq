@@ -1,0 +1,115 @@
+import * as test from "std/test"
+
+type Body is data = $Body { x: F32, y: F32, z: F32, mass: F32 }
+
+func make_body (i: U32): Body =>
+  let f = (i % 1024).to_f32 * 0.01
+  return $Body {
+    x: f,
+    y: f * 0.5 - 2.0,
+    z: f * 0.25,
+    mass: 1.0 + (i % 16).to_f32 * 0.25
+  }
+
+func step_body (b: Body) -> (dt: F32): Body =>
+  let inv_m = 1.0 / b.mass
+  let nx = b.x + (b.z * inv_m - 0.02 * b.x) * dt
+  let ny = b.y + (-9.81 * b.mass * inv_m) * dt
+  let nz = b.z - 0.01 * b.x * dt
+  return $Body { x: nx, y: ny, z: nz, mass: b.mass }
+
+func step_body_alt (b: Body): Body =>
+  return $Body { x: b.x + 1.0, y: b.y - 1.0, z: b.z * 2.0, mass: b.mass + 0.5 }
+
+io soa_pipeline (n: U32): U64 =>
+  let init = spark %[make_body i | i <- 0 .. n]
+  let cur: *%[Body] = freeze init
+  let dt: F32 = 0.016
+  for _ in 0 .. 4:
+    let next = par_spark %[step_body b dt | b <- cur]
+    cur := freeze next
+  return par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
+
+io soa_alias_safety (n: U32): U64 =>
+  let init = spark %[make_body i | i <- 0 .. n]
+  let cur: *%[Body] = freeze init
+  let a: *%[Body] = freeze (par_spark %[step_body b 0.016 | b <- cur])
+  let b2: *%[Body] = freeze (par_spark %[step_body_alt b | b <- cur])
+  let ha = par_reduce 0u64 (func x -> y => x + y) #[(p.x.to_bits.to_u64 ^ (p.mass.to_bits.to_u64 << 32u64)) | p <- a]
+  let hb = par_reduce 0u64 (func x -> y => x + y) #[(p.x.to_bits.to_u64 ^ (p.mass.to_bits.to_u64 << 32u64)) | p <- b2]
+  return ha ^ hb
+
+type PairF is data = $PairF { a: F32, b: F32 }
+
+io soa_nan_canonical (n: U32): U32 =>
+  let ps = spark %[$PairF {
+    a: if i % 3 == 0 then (0.0 / 0.0) else (i.to_f32 - 3.5),
+    b: if i % 4 == 1 then (0.0 / 0.0) else (-0.0)
+  } | i <- 0 .. n]
+  let fp: *%[PairF] = freeze ps
+  let out = par_spark %[$PairF { a: (p.a + 1.0) * 0.5, b: -p.b } | p <- fp]
+  let fo: *%[PairF] = freeze out
+  let bad = 0
+  let i = 0
+  for p in fo:
+    let ref_a = (if i % 3 == 0 then (0.0 / 0.0) else (i.to_f32 - 3.5))
+    let ref_b = (if i % 4 == 1 then (0.0 / 0.0) else (-0.0))
+    let exp_a = ((ref_a + 1.0) * 0.5).to_bits
+    let exp_b = (-ref_b).to_bits
+    let ab = p.a.to_bits
+    let bb = p.b.to_bits
+    if ab != exp_a or bb != exp_b:
+      bad := self + 1
+    if (ab & 0x7f800000) == 0x7f800000 and ab != 0x7fc00000:
+      bad := self + 1
+    i := self + 1
+  return bad
+
+// Expected values come from the independent scalar references in the original guest test.
+@[test.suite]
+test "packed SoA updates preserve aliased inputs":
+  let cases: #[(U32, U64)] = #[
+    (0, 0u64),
+    (1, 18014399574835200u64),
+    (3, 90071995874238023u64),
+    (4, 103582792699963804u64),
+    (5, 76561201440369093u64),
+    (7, 9128796448190427164u64),
+    (16, 461618963466246448u64),
+    (17, 479633394148779639u64),
+    (65, 1828461584882012516u64),
+  ]
+  for (input, expected) in cases:
+    use test.eq "soa_alias_safety" expected (soa_alias_safety input)
+
+@[test.suite]
+test "packed SoA spark, par_spark and par_reduce match rounded F32 references":
+  let cases: #[(U32, U64)] = #[
+    (0, 0u64),
+    (1, 13846368216001019904u64),
+    (3, 4645346284743104922u64),
+    (4, 44700214484978191u64),
+    (5, 13890708143885236863u64),
+    (7, 4688965637407292582u64),
+    (16, 170153949589874088u64),
+    (17, 14015081016127218984u64),
+    (65, 14382868848634358194u64),
+  ]
+  for (input, expected) in cases:
+    use test.eq "soa_pipeline" expected (soa_pipeline input)
+
+@[test.suite]
+test "packed SoA produces canonical NaN bits":
+  let cases: #[(U32, U32)] = #[
+    (0, 0),
+    (1, 0),
+    (3, 0),
+    (4, 0),
+    (5, 0),
+    (7, 0),
+    (16, 0),
+    (17, 0),
+    (65, 0),
+  ]
+  for (input, expected) in cases:
+    use test.eq "soa_nan_canonical" expected (soa_nan_canonical input)

@@ -1,0 +1,6 @@
+// prelude: none
+
+io const answer = case () of
+  _ => 42
+
+test "Unit match coverage: unit wildcard" => @u32.eq answer 42

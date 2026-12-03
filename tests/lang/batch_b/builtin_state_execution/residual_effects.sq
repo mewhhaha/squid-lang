@@ -1,0 +1,33 @@
+import * as test from "std/test"
+
+type Count is data = $Count U32
+effect Notice: U32 -> Unit
+const read = func witness => return @state.get witness
+const write = func value => return @state.set value
+const reader = func witness => return func implementation => return func action => return @state.reader witness implementation action
+const writer = func witness => return func implementation => return func action => return @state.writer witness implementation action
+io const run = func () => return do (@effect.provider Notice (func value => return ())):
+  break reader $Count (func () => return $Count 7) (func () => return do:
+    use cell_before <- read $Count
+    let $Count before = cell_before
+    use outcome <- @state.run ($Count 41) (func () => return do:
+      use cell_value <- read $Count
+      let $Count value = cell_value
+      use write ($Count (@u32.add value 1))
+      use Notice value
+      break value)
+    let (_, nested) = outcome
+    use cell_after <- read $Count
+    let $Count after = cell_after
+    break @u32.add before (@u32.add nested after))
+io const written = func () => return do:
+  let (final, _) = @state.run ($Count 0) (func () => return writer $Count (func value => return @state.set value) (func () => return
+    @state.set ($Count 42)))
+  let $Count result = final
+  break result
+
+@[test.suite]
+test "builtin State readers and writers retain residual effects and shadow exact instances":
+  for _ in 0..50:
+    use test.eq "nested reader" 55 (run ())
+    use test.eq "nested writer" 42 (written ())

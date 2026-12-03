@@ -1,0 +1,9 @@
+const selected: U32 -> U32 where {type_rep U32} = func value => return value
+io const answer = func () => return do:
+  let identity = func value => return value
+  let (field, extracted) = (0.5, func value => return value)
+  let (_, qualified) = ((), selected)
+  let integer = identity (qualified (extracted 41))
+  break @f32.add (@u32.to_f32 integer) (@f32.add field (identity 1.0))
+
+test "plain name templates and one-use destructured functions execute independently" => answer () == 42.5

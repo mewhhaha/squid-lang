@@ -1,0 +1,5 @@
+// prelude: none
+// rejects: missing_associated
+
+const U32.add=func left=> return func right=> return 99
+io const answer=func(): U32 => return @type.call "add" 21 21

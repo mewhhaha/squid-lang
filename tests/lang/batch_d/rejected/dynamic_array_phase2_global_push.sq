@@ -1,0 +1,5 @@
+// rejects: aliased_update
+const GLOBAL: #[U32] = #[1, 2]
+io main (): U32 =>
+  let updated = @storage.push GLOBAL 3
+  return updated.length

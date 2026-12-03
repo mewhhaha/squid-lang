@@ -1,0 +1,168 @@
+import * as test from "std/test"
+
+import * as array from "std/array"
+import * as text from "std/text"
+import * as bytes from "std/bytes"
+
+io check_u8_spark (n: U32): U32 =>
+  let buf = spark #[((i * 73 + 19) & 255).to_u8 | i <- 0 .. n]
+  let shifted = spark #[(b + 7u8) ^ 0x5au8 | b <- buf]
+  let acc = 0
+  for i in 0 .. shifted.length:
+    acc := self * 31 + shifted[i].to_u32
+  return acc
+
+io check_two_arm_select (seed: U32): U32 =>
+  let values = spark #[i * 3 | i <- 0 .. 17]
+  let sum = 0
+  for q in 0 .. 55:
+    let needle = (seed + q) % 55
+    let low = 0
+    let high = values.length
+    for ever:
+      if not (low < high):
+        break
+      let mid = low + (high - low) / 2
+      if values[mid] < needle:
+        low := mid + 1
+      else:
+        high := mid
+    if low < values.length and values[low] == needle:
+      sum := self + low + 1
+  return sum
+
+io check_lcg_pow2 (n: U32): U32 =>
+  let state = 12345
+  let total = 0
+  for _ in 0 .. n:
+    state := self * 1664525 + 1013904223
+    total := self + state / 65536
+  return total ^ state
+
+io check_fib_unroll (n: U32): U32 =>
+  let a = 0
+  let b = 1
+  for _ in 0 .. n:
+    let next = a + b
+    a := b
+    b := next
+  return a
+
+io check_strided_dot (size: U32): U32 =>
+  let left = spark #[(i * 17 + 3) & 255 | i <- 0 .. (size * size)]
+  let right = spark #[(i * 31 + 5) & 255 | i <- 0 .. (size * size)]
+  let sum = 0
+  for r in 0 .. size:
+    for c in 0 .. size:
+      let total = 0
+      for k in 0 .. size:
+        total := self + (left.at (r * size + k)) * (right.at (k * size + c))
+      sum := self + total
+  return sum
+
+io check_histogram_unroll (n: U32): U32 =>
+  let bins = array.fill 256 0
+  if bins.length < 256:
+    return panic "bins"
+  let state = 77
+  for _ in 0 .. n:
+    state := self * 1664525 + 1013904223
+    let bin = state / 65536 % 256
+    bins[bin] := bins[bin] + 1
+  let total = 0
+  for i in 0 .. 256:
+    total := self + bins[i] * (i + 1)
+  return total ^ state
+
+io check_text_and_bytes (seed: U32): U32 =>
+  let b = text.builder ()
+  b := text.append_u32 0 self
+  b := text.push 44 self
+  b := text.append_u32 seed self
+  b := text.push 44 self
+  b := text.append_u32 4294967295 self
+  let t = text.finish b
+  let h = 0
+  for ch in t:
+    h := self * 31 + ch
+  let raw = spark #[((i * 13 + 7) & 255).to_u8 | i <- 0 .. 40]
+  let found = case bytes.index_of_byte_view (raw.at 29) 5 35 (&raw[0 .. 40]) of
+    $Some idx => idx
+    $Nothing => 999
+  return h ^ found
+
+// Expected values come from the independent scalar references in the original guest test.
+@[test.suite]
+test "U8 spark SIMD handles empty, tail and unaligned lengths":
+  let cases: #[(U32, U32)] = #[
+    (0, 0),
+    (3, 63517),
+    (19, 645314245),
+    (67, 2056909757),
+  ]
+  for (input, expected) in cases:
+    use test.eq "check_u8_spark" expected (check_u8_spark input)
+
+@[test.suite]
+test "two-arm select preserves binary-search results":
+  let cases: #[(U32, U32)] = #[
+    (0, 153),
+    (7, 153),
+    (100, 153),
+  ]
+  for (input, expected) in cases:
+    use test.eq "check_two_arm_select" expected (check_two_arm_select input)
+
+@[test.suite]
+test "power-of-two LCG division handles SIMD boundaries":
+  let cases: #[(U32, U32)] = #[
+    (0, 12345),
+    (3, 2332874391),
+    (15, 3005112196),
+    (16, 1976726050),
+    (17, 1702362110),
+    (100, 1616838778),
+  ]
+  for (input, expected) in cases:
+    use test.eq "check_lcg_pow2" expected (check_lcg_pow2 input)
+
+@[test.suite]
+test "four-way Fibonacci unrolling preserves loop carries":
+  let cases: #[(U32, U32)] = #[
+    (0, 0),
+    (1, 1),
+    (2, 1),
+    (3, 2),
+    (4, 3),
+    (5, 5),
+    (39, 63245986),
+  ]
+  for (input, expected) in cases:
+    use test.eq "check_fib_unroll" expected (check_fib_unroll input)
+
+@[test.suite]
+test "strided dot-product unrolling preserves checksums":
+  let cases: #[(U32, U32)] = #[
+    (1, 15),
+    (3, 275751),
+    (4, 914736),
+    (7, 4902373),
+    (12, 27043984),
+  ]
+  for (input, expected) in cases:
+    use test.eq "check_strided_dot" expected (check_strided_dot input)
+
+@[test.suite]
+test "affine histogram unrolling preserves bin updates":
+  let cases: #[(U32, U32)] = #[
+    (0, 77),
+    (3, 2328175780),
+    (7, 2291696814),
+    (8, 789473978),
+    (9, 2915610120),
+    (131, 343699390),
+  ]
+  for (input, expected) in cases:
+    use test.eq "check_histogram_unroll" expected (check_histogram_unroll input)
+
+test "decimal append and bounded byte search preserve their checksum" => check_text_and_bytes 987654 == 4206350461

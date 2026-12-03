@@ -1,0 +1,12 @@
+import * as test from "std/test"
+
+const make = func offset => return func (value: U32) => return @u32.add offset value
+io const selected = make 21
+io const folded = selected 21
+
+@[test.suite]
+test "entry inference retains a concretely specialized closure":
+  use test.eq "folded closure" 42 folded
+  use test.eq "zero" 21 (selected 0)
+  use test.eq "twenty-one" 42 (selected 21)
+  use test.eq "wraparound" 20 (selected 0xffff_ffff)

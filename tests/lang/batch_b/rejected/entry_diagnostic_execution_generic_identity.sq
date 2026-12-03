@@ -1,0 +1,3 @@
+// rejects: entry_type
+
+io const identity = func value => return value

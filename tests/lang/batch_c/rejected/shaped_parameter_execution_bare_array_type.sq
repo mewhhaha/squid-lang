@@ -1,0 +1,5 @@
+// prelude: none
+// rejects: type_argument
+
+type Read is effect = Unit -> [U32,F32]
+io const answer = 42

@@ -1,0 +1,2 @@
+// rejects: typed_hole
+io bad (x: U32): U32 => _

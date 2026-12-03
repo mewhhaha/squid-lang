@@ -1,0 +1,5 @@
+// rejects: aliased_update
+io main (): U32 =>
+  let xs: #[U32] = #[1, 2, 3, 4]
+  let _ = @simd.store xs 0 (always (10, 20, 30, 40) (@storage.push xs 99))
+  return xs[0]

@@ -1,0 +1,2 @@
+// rejects: unsupported_expression
+io const run = [1, 2]

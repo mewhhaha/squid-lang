@@ -1,0 +1,4 @@
+// rejects: entry_type
+
+const identity = func value => return value
+io const alias = identity

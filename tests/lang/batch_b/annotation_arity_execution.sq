@@ -1,0 +1,25 @@
+// prelude: none
+
+type Curried a => type b is data = $Curried (a,b)
+type Shaped [a,b] is data = $Shaped (a,b)
+const curried: Curried U32 F32 = $Curried (20,1.5)
+const shaped: Shaped [U32,F32] = $Shaped (22,2.5)
+io const answer = func () => return do:
+  let $Curried (left,_) = curried
+  let $Shaped (right,_) = shaped
+  break @u32.add left right
+io const folded = answer ()
+io const scalar = func (values: Array U32) => return if @u32.lt 0 (@array.length values) then @array.get values 0 else 0
+io const floating = func (values: Array F32) => return if @u32.lt 0 (@array.length values) then @array.get values 0 else 0.0
+
+test "curried and shaped type constructors saturate independently":
+  if @u32.ne folded 42:
+    return @panic "folded"
+  for index in 0..100:
+    if @u32.ne (answer ()) 42:
+      return @panic "answer"
+    if @u32.ne (scalar #[index]) index:
+      return @panic "Array U32"
+    let value = @f32.add (@u32.to_f32 index) 0.5
+    if @f32.ne (floating #[value]) value:
+      return @panic "Array F32"

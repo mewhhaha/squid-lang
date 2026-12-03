@@ -1,0 +1,7 @@
+// prelude: none
+
+io const run=func()=> return do:
+  use value<-42
+  break value
+
+test "use retains the bare binding" => @u32.eq (run ()) 42

@@ -1,0 +1,14 @@
+import * as test from "std/test"
+
+type State a is effect = { get: Unit -> a, set: a -> Unit }
+io const answer = func () => return do:
+  let (next,result) = @effect.run State.get State.set 0 (func () => return
+    @effect.writer State.set (func () : U32 => return @panic "witness called") (func value => return State.set value) (func () => return do:
+      use State.set 42
+      break 42))
+  break @u32.add next result
+
+@[test.suite]
+test "effect runner: writer forwarding":
+  for _ in 0..100:
+    use test.eq "answer" 84 (answer ())

@@ -1,0 +1,8 @@
+// rejects: result_not_owned
+func bad (rows: own #[#[U32]]): (#[U32], #[#[U32]]) =>
+  for row in rows:
+    return (row, rows)
+  return (#[], rows)
+io main (): U32 =>
+  let (a, _) = bad #[#[1]]
+  return a.length

@@ -1,0 +1,37 @@
+import * as test from "std/test"
+import * as text from "std/text"
+
+io format_one (n: U32): #[U32] =>
+  return text.from_u32 n
+
+io format_many (count: U32): U32 =>
+  let out = text.builder ()
+  for i in 0 .. count:
+    out := text.append_u32 (i * 7919 + 13) self
+    out := text.push 44 self
+  let res = text.finish out
+  let total = 0
+  for scalar in res:
+    total := self * 31 + scalar
+  return total
+
+@[test.suite]
+test "base-100 decimal formatting preserves every digit":
+  for (value, expected) in #[
+    (0, "0"), (1, "1"), (2, "2"), (9, "9"), (10, "10"), (11, "11"),
+    (19, "19"), (20, "20"), (42, "42"), (99, "99"), (100, "100"),
+    (101, "101"), (109, "109"), (110, "110"), (199, "199"), (999, "999"),
+    (1000, "1000"), (1001, "1001"), (9999, "9999"), (10000, "10000"),
+    (65535, "65535"), (99999999, "99999999"), (100000000, "100000000"),
+    (1000000000, "1000000000"), (2147483647, "2147483647"),
+    (4294967294, "4294967294"), (4294967295, "4294967295")
+  ]:
+    use test.eq_text "from_u32" expected (format_one value)
+
+@[test.suite]
+test "appending decimals preserves builder growth and ordering":
+  // Hashes of the comma-delimited decimal sequences from the scalar oracle.
+  for (count, expected) in #[
+    (0, 0), (1, 48714), (8, 2895597932), (64, 1385830482), (512, 3651371916), (1024, 4115775024)
+  ]:
+    use test.eq "append_u32 sequence hash" expected (format_many count)

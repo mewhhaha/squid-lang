@@ -1,0 +1,8 @@
+// rejects: aliased_update
+func bad (xs: #[U32]) =>
+  xs := @storage.push self 1
+  return ()
+io main (): U32 =>
+  let a = #[1]
+  let _ = bad a
+  return a[0]

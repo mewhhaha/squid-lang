@@ -1,0 +1,5 @@
+// rejects: ambiguous_member
+type Box is data = $Box { value: U32 }
+const Box.value = func self => return 99
+const read = func self => return self.value
+io const result: U32 = ($Box { value: 1 }).value

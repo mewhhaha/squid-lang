@@ -1,0 +1,48 @@
+// prelude: none
+
+const make: U32 -> (U32 -> U32 ! {}) = func seed => return do:
+  let c0 = @u32.add seed 0
+  let c1 = @u32.add seed 1
+  let c2 = @u32.add seed 2
+  let c3 = @u32.add seed 3
+  let c4 = @u32.add seed 4
+  let c5 = @u32.add seed 5
+  let c6 = @u32.add seed 6
+  let c7 = @u32.add seed 7
+  let c8 = @u32.add seed 8
+  let c9 = @u32.add seed 9
+  let c10 = @u32.add seed 10
+  let c11 = @u32.add seed 11
+  let c12 = @u32.add seed 12
+  let c13 = @u32.add seed 13
+  let c14 = @u32.add seed 14
+  let c15 = @u32.add seed 15
+  let c16 = @u32.add seed 16
+  let c17 = @u32.add seed 17
+  let c18 = @u32.add seed 18
+  let c19 = @u32.add seed 19
+  let c20 = @u32.add seed 20
+  let c21 = @u32.add seed 21
+  let c22 = @u32.add seed 22
+  let c23 = @u32.add seed 23
+  let c24 = @u32.add seed 24
+  let c25 = @u32.add seed 25
+  let c26 = @u32.add seed 26
+  let c27 = @u32.add seed 27
+  let c28 = @u32.add seed 28
+  let c29 = @u32.add seed 29
+  let c30 = @u32.add seed 30
+  let c31 = @u32.add seed 31
+  break func value => return @u32.add value (@u32.add c0 (@u32.add c1 (@u32.add c2 (@u32.add c3 (@u32.add c4 (@u32.add c5 (@u32.add c6 (@u32.add c7 (@u32.add c8 (@u32.add c9 (@u32.add c10 (@u32.add c11 (@u32.add c12 (@u32.add c13 (@u32.add c14 (@u32.add c15 (@u32.add c16 (@u32.add c17 (@u32.add c18 (@u32.add c19 (@u32.add c20 (@u32.add c21 (@u32.add c22 (@u32.add c23 (@u32.add c24 (@u32.add c25 (@u32.add c26 (@u32.add c27 (@u32.add c28 (@u32.add c29 (@u32.add c30 c31)))))))))))))))))))))))))))))))
+
+const first = make 1
+const second = make 2
+io const one: U32 -> U32 = func value => return first value
+io const two: U32 -> U32 = func value => return second value
+
+test "frozen closures retain all 32 scalar captures and distinct factories":
+  for value in #[0, 42, 0xffff_ffff]:
+    if @u32.ne (one value) (@u32.add value 528):
+      return @panic "first factory"
+    if @u32.ne (two value) (@u32.add value 560):
+      return @panic "second factory"

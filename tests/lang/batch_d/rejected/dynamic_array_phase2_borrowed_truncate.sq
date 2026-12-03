@@ -1,0 +1,8 @@
+// rejects: aliased_update
+func bad (xs: #[U32]) =>
+  xs := @storage.truncate self 0
+  return ()
+io main (): U32 =>
+  let a = #[1]
+  let _ = bad a
+  return a.length

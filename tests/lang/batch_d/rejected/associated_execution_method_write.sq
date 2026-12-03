@@ -1,0 +1,7 @@
+// rejects: missing_field
+type Box is data = $Box U32
+const Box.method = func self => return 99
+io const answer = func () : U32 => return do:
+  let box = $Box 1
+  box.method := 42
+  break 42

@@ -1,0 +1,61 @@
+// prelude: none
+
+const ring_0: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_1 (@u32.sub value 1)
+const ring_1: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_2 (@u32.sub value 1)
+const ring_2: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_3 (@u32.sub value 1)
+const ring_3: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_4 (@u32.sub value 1)
+const ring_4: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_5 (@u32.sub value 1)
+const ring_5: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_6 (@u32.sub value 1)
+const ring_6: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_7 (@u32.sub value 1)
+const ring_7: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_8 (@u32.sub value 1)
+const ring_8: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_9 (@u32.sub value 1)
+const ring_9: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_10 (@u32.sub value 1)
+const ring_10: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_11 (@u32.sub value 1)
+const ring_11: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_12 (@u32.sub value 1)
+const ring_12: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_13 (@u32.sub value 1)
+const ring_13: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_14 (@u32.sub value 1)
+const ring_14: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_15 (@u32.sub value 1)
+const ring_15: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_16 (@u32.sub value 1)
+const ring_16: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_17 (@u32.sub value 1)
+const ring_17: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_18 (@u32.sub value 1)
+const ring_18: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_19 (@u32.sub value 1)
+const ring_19: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_20 (@u32.sub value 1)
+const ring_20: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_21 (@u32.sub value 1)
+const ring_21: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_22 (@u32.sub value 1)
+const ring_22: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_23 (@u32.sub value 1)
+const ring_23: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_24 (@u32.sub value 1)
+const ring_24: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_25 (@u32.sub value 1)
+const ring_25: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_26 (@u32.sub value 1)
+const ring_26: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_27 (@u32.sub value 1)
+const ring_27: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_28 (@u32.sub value 1)
+const ring_28: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_29 (@u32.sub value 1)
+const ring_29: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_30 (@u32.sub value 1)
+const ring_30: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_31 (@u32.sub value 1)
+const ring_31: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_0 (@u32.sub value 1)
+const call = func next => return func value => return next value
+const left: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else call right (@u32.sub value 1)
+const right: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else call left (@u32.sub value 1)
+const diamond: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else if @u32.eq (@u32.rem value 2) 0 then arm_left (@u32.sub value 1) else arm_right (@u32.sub value 1)
+const arm_left: U32 -> U32 = func value => return diamond value
+const arm_right: U32 -> U32 = func value => return diamond value
+const repeat = func value => return func (depth: U32) => return if @u32.eq depth 0 then value else repeat value (@u32.sub depth 1)
+io const ring: U32 -> U32 = func value => return ring_0 value
+io const callback: U32 -> U32 = func value => return left value
+io const branching: U32 -> U32 = func value => return diamond value
+io const integer: U32 -> U32 = func depth => return repeat 42 depth
+io const floating: U32 -> F32 = func depth => return repeat 1.5 depth
+
+test "recursive ring of 32 preserves polymorphic uses, callbacks and diamonds":
+  let depths: #[U32] = #[0, 1, 7, 17]
+  for depth in depths:
+    if @u32.ne (ring depth) 42:
+      return false
+    if @u32.ne (callback depth) 42:
+      return false
+    if @u32.ne (branching depth) 42:
+      return false
+    if @u32.ne (integer depth) 42:
+      return false
+    if @f32.ne (floating depth) 1.5:
+      return false
+  return true

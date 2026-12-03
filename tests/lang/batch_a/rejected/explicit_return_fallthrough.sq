@@ -1,0 +1,4 @@
+// rejects: function_return_required
+io const invalid = func (flag: Bool) => do:
+  if flag:
+    return ()

@@ -1,0 +1,5 @@
+// prelude: none
+// rejects: type_arity
+// rejects-message: type does not accept another argument; currying must be explicit in its declaration
+
+const values: Array U32 Bool = #[]

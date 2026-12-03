@@ -1,0 +1,3 @@
+io const folded: U32=@type.call "add" 21 21
+
+test "prelude catalog selects staged primitive addition" => folded == 42

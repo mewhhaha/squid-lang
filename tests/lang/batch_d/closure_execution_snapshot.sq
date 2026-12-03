@@ -1,0 +1,17 @@
+import * as test from "std/test"
+
+const add = func (left: U32) => return func (right: U32) => return left + right
+io const snapshot = func (input: U32) : U32 => return do:
+  let saved = input
+  let nested = func (first: U32) => return func (second: U32) => return saved + first + second
+  saved := 0
+  let partial = add input
+  let inner = nested 1
+  break inner (partial 1)
+
+@[test.suite]
+test "nested closures capture immutable lexical versions transitively":
+  for input in #[0, 1, 20, 2000, 0x7fff_ffff]:
+    use test.eq "snapshot" (input * 2 + 2) (snapshot input)
+  for input in 0..2000:
+    use test.eq "snapshot" (input * 2 + 2) (snapshot input)

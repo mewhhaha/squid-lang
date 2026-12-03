@@ -1,0 +1,8 @@
+const U32.add=func left=> return func right=> return 99
+io const answer=func(): U32 => return @type.call "add" 21 21
+
+test "a local primitive name cannot change the prelude catalog":
+  for _ in 0..100:
+    if @u32.ne (answer ()) 42:
+      return false
+  return true

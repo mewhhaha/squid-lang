@@ -1,0 +1,112 @@
+import * as text from "std/text"
+import * as test from "std/test"
+
+io parse (source: Text): Array U32 => return case text.parse_u32 source of
+  $Some value => #[value]
+  $Nothing => #[]
+
+io whitespace (value: U32): Bool => return text.is_whitespace value
+
+func encode_tokens tokens: Array U32 => do:
+  let result: Array U32 = #[]
+  for token in tokens:
+    result := @storage.push self token.length
+    for ch in token:
+      result := @storage.push self ch
+  return result
+
+io words (source: Text): Array U32 => return
+  encode_tokens (text.split_whitespace source)
+
+io lines (source: Text): Array U32 => return
+  encode_tokens (text.lines source)
+
+io numbers (source: Text): Array U32 => do:
+  let result: Array U32 = #[]
+  for token in text.split_whitespace source:
+    let $Some value = text.parse_u32 token else:
+      return #[]
+    result := @storage.push self value
+  return result
+
+io independent (source: Text): Array U32 => do:
+  let cursor = text.split_whitespace source
+  let $Some (first, rest) = cursor.next else:
+    return #[]
+  let $Some (second, _) = rest.next else:
+    return #[]
+  let $Some (again, _) = cursor.next else:
+    return #[]
+  return #[first.at 0, second.at 0, again.at 0]
+
+@[test.suite]
+test "unsigned decimal parsing accepts leading zeros and rejects invalid input":
+  let empty: #[U32] = #[]
+  use test.eq "zero" #[0] (parse "0")
+  use test.eq "leading zeros" #[42] (parse "00042")
+  use test.eq "U32 maximum" #[4294967295] (parse "4294967295")
+  let long_decimal = text.concat (@array.fill 128 48) "4294967295"
+  use test.eq "128 leading zeros before U32 maximum" #[4294967295] (parse long_decimal)
+  use test.eq "empty input" empty (parse "")
+  use test.eq "U32 overflow" empty (parse "4294967296")
+  use test.eq "long overflow" empty (parse "99999999999999999999")
+  use test.eq "minus sign" empty (parse "-1")
+  use test.eq "plus sign" empty (parse "+1")
+  use test.eq "leading space" empty (parse " 1")
+  use test.eq "trailing tab" empty (parse "1\t")
+  use test.eq "embedded letter" empty (parse "1a2")
+  use test.eq "decimal point" empty (parse "1.0")
+  use test.eq "Arabic-Indic digits" empty (parse "١٢٣")
+  use test.eq "fullwidth digits" empty (parse "４２")
+
+const spaces: Text = #[
+  9, 10, 11, 12, 13, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001,
+  0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+  0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000
+]
+
+@[test.suite]
+test "whitespace classification matches the Unicode White_Space set":
+  for cp in spaces:
+    use test.eq "whitespace" true (whitespace cp)
+  let other: #[U32] = #[
+    0, 8, 14, 0x1F, 0x21, 0x84, 0x86, 0x9F, 0xA1, 0x180E,
+    0x1FFF, 0x200B, 0x2027, 0x202A, 0x2060, 0xFEFF, 0x10FFFF
+  ]
+  for cp in other:
+    use test.eq "other code point" false (whitespace cp)
+
+@[test.suite]
+test "borrowed word iteration skips whitespace and keeps cursors independent":
+  let empty: #[U32] = #[]
+  use test.eq "empty input" empty (words "")
+  use test.eq "whitespace only" empty (words spaces)
+  use test.eq "Unicode words" #[2, 104, 105, 3, 19990, 30028, 128578] (words "  hi\t世界🙂  ")
+  let every_space = text.concat "x" (text.concat spaces "y")
+  use test.eq "all Unicode separators between words" #[1, 120, 1, 121] (words every_space)
+  use test.eq "zero-width space is part of the word" #[3, 97, 0x200b, 98] (words #[97, 0x200b, 98])
+  let long_space = text.concat "a" (text.concat (@array.fill 1024 32) "b")
+  use test.eq "1024 spaces between words" #[1, 97, 1, 98] (words long_space)
+  use test.eq "independently advanced cursors" #[120, 121, 120] (independent "x y")
+
+@[test.suite]
+test "borrowed word parsing rejects the entire input after an invalid number":
+  let empty: #[U32] = #[]
+  use test.eq "valid numbers" #[1, 0, 4294967295] (numbers " 1\t0\r\n4294967295 ")
+  use test.eq "invalid number between valid numbers" empty (numbers "1 invalid 2")
+  use test.eq "overflow after a valid number" empty (numbers "1 4294967296")
+
+@[test.suite]
+test "borrowed line iteration handles LF, CRLF and empty lines":
+  let empty: #[U32] = #[]
+  use test.eq "empty input" empty (lines "")
+  use test.eq "LF" #[0] (lines "\n")
+  use test.eq "CRLF" #[0] (lines "\r\n")
+  use test.eq "two empty lines" #[0, 0] (lines "\n\n")
+  use test.eq "no terminator" #[1, 120] (lines "x")
+  use test.eq "LF terminator" #[1, 120] (lines "x\n")
+  use test.eq "CRLF terminator" #[1, 120] (lines "x\r\n")
+  use test.eq "empty final line" #[1, 120, 0] (lines "x\n\n")
+  use test.eq "mixed Unicode lines" #[1, 120, 1, 121, 0, 3, 19990, 30028, 128578] (lines "x\r\ny\n\n世界🙂")
+  use test.eq "bare CR is preserved" #[2, 120, 13] (lines "x\r")
+  use test.eq "U+2028 is preserved" #[3, 120, 8232, 121] (lines #[120, 0x2028, 121])

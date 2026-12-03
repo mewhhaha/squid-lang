@@ -1,0 +1,53 @@
+import * as test from "std/test"
+
+io gcd_not_ne (args: #[U32]): U32 =>
+  let left = args.at 0
+  let right = args.at 1
+  for ever:
+    if Bool.not (right != 0):
+      break
+    let remainder = left % right
+    left := right
+    right := remainder
+  return left + right
+
+io gcd_eq_zero (args: #[U32]): U32 =>
+  let a = args.at 0
+  let b = args.at 1
+  for ever:
+    if b == 0:
+      break
+    let r = a % b
+    a := b
+    b := r
+  return a ^ (b << 1)
+
+io gcd_not_kw (args: #[U32]): U32 =>
+  let a = args.at 0
+  let b = args.at 1
+  for ever:
+    if not (0 != b):
+      break
+    let r = a % b
+    a := b
+    b := r
+  return a
+
+// Recursive Euclid gives the reference without the two-carry loop shape.
+private func reference_gcd (a: U32) -> (b: U32): U32 =>
+  if b == 0:
+    return a
+  return reference_gcd b (a % b)
+
+@[test.suite]
+test "GCD strength reduction agrees with Euclid for every pair of edge values":
+  let edges: #[U32] = #[
+    0, 1, 2, 3, 4, 7, 8, 12, 15, 16, 42, 100, 7919, 104729,
+    0x7fff_ffff, 0x8000_0000, 0x8000_0001, 0xffff_fffe, 0xffff_ffff
+  ]
+  for a in edges:
+    for b in edges:
+      let expected = reference_gcd a b
+      use test.eq "negated inequality via Bool.not" expected (gcd_not_ne #[a, b])
+      use test.eq "equality against zero" expected (gcd_eq_zero #[a, b])
+      use test.eq "negated inequality via not" expected (gcd_not_kw #[a, b])

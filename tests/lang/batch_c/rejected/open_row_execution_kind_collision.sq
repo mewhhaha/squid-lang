@@ -1,0 +1,4 @@
+// rejects: annotation_kind_mismatch
+
+const bad: e -> U32 ! {| e} = func value => return 1
+io const answer = 42

@@ -1,0 +1,11 @@
+import * as test from "std/test"
+
+io const compact = func (count: U32) => return
+  #[i + 1 | i <- @array.generate count (func i => return i), i % 2 == 0]
+
+@[test.suite]
+test "owned comprehensions keep the selected elements in order":
+  let values = compact 4097
+  use test.eq "number of selected elements" 2049 values.length
+  for i in 0..values.length:
+    use test.eq "selected element" (i * 2 + 1) (values.at i)

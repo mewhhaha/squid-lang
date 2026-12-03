@@ -1,0 +1,4 @@
+// rejects: entry_type
+
+type Cell value is data = $Cell value
+io const run = func () => return @state.run ($Cell 42) (func () => return @state.get (func () => return $Cell 0.0))

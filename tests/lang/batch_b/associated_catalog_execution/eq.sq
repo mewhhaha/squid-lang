@@ -1,0 +1,3 @@
+io const answer=func(): Bool => return @type.call "eq" true true
+
+test "prelude catalog selects primitive equality" => answer ()

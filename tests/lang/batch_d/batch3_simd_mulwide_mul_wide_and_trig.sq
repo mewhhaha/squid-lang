@@ -1,0 +1,28 @@
+import {Eq} from "std/equality"
+
+const staged_hi: U32 = #do:
+  let a: U64 = 0xffff_ffff_ffff_ffff
+  let pair = U64.mul_wide a a
+  let lo = @product.get pair 0
+  let hi = @product.get pair 1
+  // (2^64 - 1)^2 = 2^128 - 2^65 + 1 => hi = 2^64 - 2, lo = 1
+  break U64.to_u32 (lo + (hi & 0xff))
+
+io test_mul_wide_and_trig (n: U32): Array U32 =>
+  let a: U64 = 0x1234_5678_9abc_def0
+  let b: U64 = 0xfedc_ba98_7654_3210
+  let (lo, hi) = U64.mul_wide a b
+  // Exact 128-bit product:
+  // 0x123456789abcdef0 * 0xfedcba9876543210 = 0x121fa00ad77d7422_236d88fe5618cf00
+  let lo_ok: U32 = if lo == 0x236d88fe5618cf00 then 1 else 0
+  let hi_ok: U32 = if hi == 0x121fa00ad77d7422 then 1 else 0
+  let s = F64.sin 1.0
+  let c = F64.cos 1.0
+  // sin^2(1) + cos^2(1) == 1.0 within 1e-14
+  let pyth = F64.abs (s * s + c * c - 1.0)
+  let s_err = F64.abs (s - 0.8414709848078965)
+  let c_err = F64.abs (c - 0.5403023058681398)
+  let trig_ok: U32 = if pyth < 1e-14 and s_err < 1e-14 and c_err < 1e-14 then 1 else 0
+  return #[staged_hi, lo_ok, hi_ok, trig_ok]
+
+test "U64.mul_wide runtime and staging, plus F64 trig" => Eq.eq (test_mul_wide_and_trig 0) #[255, 1, 1, 1]

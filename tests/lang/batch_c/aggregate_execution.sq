@@ -1,0 +1,41 @@
+type Point is data = $Point { x: U32, y: U32 }
+type Holder is data = $Holder { point: Point, flag: Bool }
+const origin = $Point { y: 3, x: 1 }
+io const run = func (amount: U32) : U32 => return do:
+  let holder = $Holder { flag: true, point: origin }
+  let before = holder
+  holder.point.x := @u32.add self amount
+  let $Holder { point: $Point { y } } = holder
+  break @u32.add (@u32.mul before.point.x 10) (@u32.add holder.point.x y)
+
+type Choice a is data = $Present a | $Absent
+const get = func fallback => return func candidate => return case candidate of
+  $Present value => value
+  $Absent => fallback
+io const floating = func (value: F32) : F32 => return get 0.0 ($Present value)
+io const integer = func (value: U32) : U32 => return get 0 ($Present value)
+io const fallback = func () : U32 => return get 7 $Absent
+type Pick is data = $First U32 | $Second U32 | $Empty
+const choose = func candidate => return case candidate of
+  $First value | $Second value if @u32.lt 39 value => value
+  $First value | $Second value => @u32.add value 2
+  $Empty => 0
+io const guarded = func (value: U32) : U32 => return choose ($Second value)
+
+test "nested record updates keep the original alias immutable":
+  for i in 0..2000:
+    if (run i) != (i + 14):
+      return false
+  return true
+
+test "generic variants preserve F32 payloads and ordered guards":
+  if (floating 1.23456789) != 1.2345678806304932:
+    return false
+  if (integer 0xffffffff) != 0xffffffff:
+    return false
+  if (fallback ()) != 7:
+    return false
+  for value in #[0, 38, 39, 40, 42, 0xffffffff]:
+    if (guarded value) != (if value > 39 then value else value + 2):
+      return false
+  return true

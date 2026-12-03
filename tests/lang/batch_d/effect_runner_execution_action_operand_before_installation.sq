@@ -1,0 +1,14 @@
+import * as test from "std/test"
+
+type State a is effect = { get: Unit -> a, set: a -> Unit }
+io const answer = func () => return do:
+  let (next,result) = @effect.run State.get State.set 41 (func () => return
+    @effect.reader State.get 0 (func () => return 99) (do:
+      use before <- State.get ()
+      break (func () : U32 => return before)))
+  break @u32.add next result
+
+@[test.suite]
+test "effect runner: action operand before installation":
+  for _ in 0..100:
+    use test.eq "answer" 82 (answer ())

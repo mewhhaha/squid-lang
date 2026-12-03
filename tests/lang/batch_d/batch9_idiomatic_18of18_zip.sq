@@ -1,0 +1,75 @@
+import * as test from "std/test"
+import * as iter from "std/iter"
+
+io dot_lengths (args: #[U32]): U32 =>
+  let n_left = args.at 0
+  let n_right = args.at 1
+  let seed = args.at 2
+  let left = spark #[(seed + i * 17) & 0x3ff | i <- 0 .. n_left]
+  let right = spark #[(seed + i * 31) & 0x3ff | i <- 0 .. n_right]
+  return iter.zip_arrays left right
+    |> iter.map (func pair =>
+      let (a, b) = pair
+      return a * b)
+    |> iter.sum
+
+io dot_chained_xor (args: #[U32]): U32 =>
+  let n_left = args.at 0
+  let n_right = args.at 1
+  let seed = args.at 2
+  let left = spark #[(seed + i * 13 + 3) | i <- 0 .. n_left]
+  let right = spark #[(seed + i * 29 + 7) | i <- 0 .. n_right]
+  return iter.zip_arrays left right
+    |> iter.map (func pair =>
+      let (a, b) = pair
+      return (a * b) ^ (a + b))
+    |> iter.map (func x => x + 5)
+    |> iter.fold (func acc -> x => acc ^ x) 0
+
+io dot_views (args: #[U32]): U32 =>
+  let n_left = args.at 0
+  let n_right = args.at 1
+  let off_l = args.at 2
+  let off_r = args.at 3
+  let left = spark #[i * 3 + 1 | i <- 0 .. n_left]
+  let right = spark #[i * 5 + 2 | i <- 0 .. n_right]
+  let lv = left.view off_l n_left
+  let rv = right.view off_r n_right
+  return iter.zip_views lv rv
+    |> iter.map (func pair =>
+      let (a, b) = pair
+      return a * b)
+    |> iter.sum
+
+@[test.suite]
+test "zipped arrays handle uneven lengths, SIMD tails and wrapping":
+  for (nl, nr, seed) in #[
+    (0, 0, 7), (0, 17, 7), (17, 0, 7), (1, 1, 11),
+    (15, 15, 19), (16, 16, 23), (17, 17, 29), (32, 32, 31),
+    (33, 33, 37), (16, 17, 41), (17, 16, 43), (19, 37, 47),
+    (37, 19, 53), (100, 100, 0xffff_fff0)
+  ]:
+    let expected_dot = 0
+    let expected_xor = 0
+    let n = if nl < nr then nl else nr
+    for i in 0..n:
+      let al = (seed + i * 17) & 0x3ff
+      let ar = (seed + i * 31) & 0x3ff
+      expected_dot := self + al * ar
+      let bl = seed + i * 13 + 3
+      let br = seed + i * 29 + 7
+      let term = ((bl * br) ^ (bl + br)) + 5
+      expected_xor := self ^ term
+    use test.eq "zipped dot product" expected_dot (dot_lengths #[nl, nr, seed])
+    use test.eq "zipped XOR reduction" expected_xor (dot_chained_xor #[nl, nr, seed])
+
+@[test.suite]
+test "zipped views respect offsets and the shorter extent":
+  for (nl, nr, ol, or_) in #[(20, 20, 0, 0), (25, 30, 3, 5), (40, 22, 7, 2), (18, 18, 18, 0)]:
+    let n = if nl - ol < nr - or_ then nl - ol else nr - or_
+    let expected = 0
+    for i in 0..n:
+      let a = (ol + i) * 3 + 1
+      let b = (or_ + i) * 5 + 2
+      expected := self + a * b
+    use test.eq "zipped view dot product" expected (dot_views #[nl, nr, ol, or_])

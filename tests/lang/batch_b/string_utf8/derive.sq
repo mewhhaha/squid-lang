@@ -1,0 +1,46 @@
+import * as test from "std/test"
+
+import { Eq } from "std/equality"
+import { Hash } from "std/hash"
+import { Ord } from "std/ord"
+import { Codec } from "std/codec"
+
+@[derive(Eq, Hash, Ord, Codec)]
+type Entry is data = $Entry { key: String, tag: U32 }
+
+@[derive(Eq, Hash, Ord, Codec)]
+type Msg is data = $Ping | $Say String
+
+io run (_: Unit): #[U32] =>
+  let a = $Entry { key: "alpha", tag: 1 }
+  let b = $Entry { key: "beta", tag: 1 }
+  let a2 = $Entry { key: "alpha", tag: 1 }
+
+  let eq_ok = Eq.eq a a2 and not (Eq.eq a b)
+  let hash_ok = Hash.hash a == Hash.hash a2
+  let ord_ok = (Ord.cmp a b).is_less and (Ord.cmp b a).is_greater
+
+  let enc = Codec.encode a
+  let dec: Maybe Entry = Codec.decode enc
+  let codec_ok = case dec of
+    $Some v => Eq.eq v a
+    $Nothing => false
+
+  let m1 = $Say "héllo🚀"
+  let menc = Codec.encode m1
+  let mdec: Maybe Msg = Codec.decode menc
+  let sum_ok = case mdec of
+    $Some v => Eq.eq v m1
+    $Nothing => false
+
+  return #[
+    if eq_ok then 1 else 0,
+    if hash_ok then 1 else 0,
+    if ord_ok then 1 else 0,
+    if codec_ok then 1 else 0,
+    if sum_ok then 1 else 0,
+  ]
+
+@[test.suite]
+test "derived Eq, Hash, Ord, and Codec support String fields in records and sums":
+  use test.eq "equality, hashing, order and both codec round trips" #[1, 1, 1, 1, 1] (run ())

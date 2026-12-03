@@ -1,0 +1,15 @@
+const create = func (n: U32) => return do:
+  let scratch = #[n, n]
+  return #[scratch[0]]
+io const repeat = func () => return do:
+  let anchor: Array U32 = #[]
+  let total = 0
+  for index in 0..5000:
+    let rows = create index
+    total := self + rows.at 0
+  return total
+
+test "scope and loop frames recover scratch allocated before a transferred result":
+  if (repeat ()) != 12497500:
+    return false
+  return true

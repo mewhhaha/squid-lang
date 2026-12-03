@@ -1,0 +1,81 @@
+import * as test from "std/test"
+
+type World is data = $World {
+  tick: U32,
+  scores: #[U32]
+}
+
+type Pair n is data = $Pair {
+  xs: #[n; U32],
+  ys: #[n; U32]
+}
+
+func sum_borrowed (xs: #[U32]): U32 =>
+  let acc = 0
+  for x in xs:
+    acc := self + x
+  return acc
+
+func dot_linked (a: #[n; U32]) -> (b: #[n; U32]): U32 =>
+  let acc = 0
+  for i in 0..a.length:
+    let p = @storage.index a i
+    acc := self + a[p] * b[p]
+  return acc
+
+func sum_pair (p: Pair n): U32 => dot_linked p.xs p.ys
+
+func read_world_score (w: World): U32 => w.tick + sum_borrowed w.scores
+
+func build_and_read (): U32 =>
+  let buf: #[U32] = #[]
+  buf := @storage.push self 10
+  buf := @storage.push self 20
+  let s1 = sum_borrowed buf
+  let fixed: #[U32] = buf
+  let s2 = sum_borrowed fixed
+  return s1 + s2
+
+func build_resize_and_freeze (): U32 =>
+  let buf: #[U32] = #[5, 10, 15]
+  let popped = @storage.pop buf
+  let shared: *#[U32] = freeze buf
+  // shared is freely aliasable!
+  let a = shared
+  let b = shared
+  let s = sum_borrowed a + b.at 0 + b.at 1
+  // copy unfreezes into a fresh linear array we can mutate in place!
+  let fresh: #[U32] = copy shared
+  if fresh.length > 0:
+    fresh[0] := 100
+  return popped + s + fresh.at 0 + shared.at 0
+
+func freeze_and_copy_world (): U32 =>
+  let w = $World { tick: 3, scores: #[1, 2, 3] }
+  let sw: *World = freeze w
+  // Auto-lifting field reads through *World, and passing *World to borrowed World
+  let a = read_world_score sw
+  let b = sw.tick + sw.scores.at 2
+  // Deep copy *World -> fresh linear World that can be mutated without touching *World!
+  let w2: World = copy sw
+  w2.scores := self.replace 0 50
+  w2.tick := 9
+  return a + b + w2.scores.at 0 + sw.scores.at 0 + w2.tick
+
+func linked_lengths (): U32 =>
+  let a: #[3; U32] = #[1, 2, 3]
+  let b: #[3; U32] = #[4, 5, 6]
+  let p = $Pair { xs: a, ys: b }
+  return sum_pair p
+
+io test_seal (): U32 => build_and_read ()
+io test_freeze_copy (): U32 => build_resize_and_freeze ()
+io test_world (): U32 => freeze_and_copy_world ()
+io test_linked (): U32 => linked_lengths ()
+
+@[test.suite]
+test "dynamic and sized arrays, freeze, copy and borrowed coercion":
+  use test.eq "test_seal" 60 (test_seal ())
+  use test.eq "test_freeze_copy" 150 (test_freeze_copy ())
+  use test.eq "test_world" 75 (test_world ())
+  use test.eq "test_linked" 32 (test_linked ())

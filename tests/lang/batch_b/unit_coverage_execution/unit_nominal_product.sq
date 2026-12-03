@@ -1,0 +1,7 @@
+// prelude: none
+
+type Token is data = $Token (Unit, U32)
+io const answer = case $Token ((), 42) of
+  $Token ((), value) => value
+
+test "Unit match coverage: unit nominal product" => @u32.eq answer 42

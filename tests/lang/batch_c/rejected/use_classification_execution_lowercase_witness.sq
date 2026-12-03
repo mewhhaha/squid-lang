@@ -1,0 +1,6 @@
+// prelude: none
+// rejects: unknown_value
+
+const bad=func()=> return do:
+  use value:U32
+  break 42

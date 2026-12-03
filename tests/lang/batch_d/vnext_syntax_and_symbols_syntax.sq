@@ -1,0 +1,103 @@
+import * as test from "std/test"
+
+type Acc is data = $Acc {
+  value: U32
+}
+
+func Acc.add (self: Acc) -> (n: U32): Acc => $Acc { value: self.value + n }
+func Acc.mul (self: Acc) -> (n: U32): Acc => $Acc { value: self.value * n }
+func Acc.get (self: Acc): U32 => self.value
+
+func add (x: U32) -> (y: U32): U32 => x + y
+
+func logic (a: Bool) -> (b: Bool) -> (x: U32) -> (y: U32): Bool =>
+  not a and not x == y or not b
+
+func sum_suite (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := self + x
+  return total
+
+func choose_suite (n: U32): U32 =>
+  case n of
+    0 =>
+      let base = 10
+      return base + 5
+    1 =>
+      return 20
+    _ =>
+      return n * 2
+
+func value_case_indented (n: U32): U32 =>
+  let out = case n of
+    0 =>
+      100
+    _ =>
+      n + 1
+  return out
+
+func chain_ops (start: U32): U32 =>
+  let result = ($Acc { value: start })
+    .add 3
+    .mul 4
+    .add 2
+    .get
+  return result
+
+func guard_nonzero (x: U32): U32 =>
+  if x == 0:
+    panic "must be nonzero"
+  return x + 1
+
+type Counter is effect = {
+  next: U32 -> U32
+}
+
+func use_counter (x: U32): U32 ! {Counter.next} =>
+  return use Counter.next x
+
+func run_counter (x: U32): U32 =>
+  let p = @effect.provider Counter.next (func n => n + 10)
+  return do p:
+    return use use_counter x
+
+func count_to (limit: U32): U32 =>
+  let i = 0
+  for ever:
+    if i >= limit:
+      return i
+    i := i + 1
+
+io test_add (x: U32): U32 => add x 7
+io test_logic (which: U32): Bool =>
+  case which of
+    0 => logic false true 1 2
+    1 => logic true true 1 2
+    2 => logic false true 2 2
+    _ => logic true false 2 2
+io test_sum (): U32 => sum_suite #[1, 2, 3, 4]
+io test_choose (n: U32): U32 => choose_suite n
+io test_value_case (n: U32): U32 => value_case_indented n
+io test_chain (start: U32): U32 => chain_ops start
+io test_guard (x: U32): U32 => guard_nonzero x
+io test_return_use (x: U32): U32 => run_counter x
+io test_for_ever_return (n: U32): U32 => count_to n
+
+@[test.suite]
+test "not, arrow bodies, return use, leading-dot chaining and panic guards":
+  use test.eq "test_add" 42 (test_add 35)
+  use test.eq "test_logic" true (test_logic 0)
+  use test.eq "test_logic" false (test_logic 1)
+  use test.eq "test_logic" false (test_logic 2)
+  use test.eq "test_logic" true (test_logic 3)
+  use test.eq "test_sum" 10 (test_sum ())
+  use test.eq "test_choose" 15 (test_choose 0)
+  use test.eq "test_choose" 20 (test_choose 1)
+  use test.eq "test_choose" 14 (test_choose 7)
+  use test.eq "test_value_case" 100 (test_value_case 0)
+  use test.eq "test_value_case" 6 (test_value_case 5)
+  use test.eq "test_chain" 34 (test_chain 5)
+  use test.eq "test_guard" 42 (test_guard 41)
+  use test.eq "test_return_use" 15 (test_return_use 5)
+  use test.eq "test_for_ever_return" 7 (test_for_ever_return 7)

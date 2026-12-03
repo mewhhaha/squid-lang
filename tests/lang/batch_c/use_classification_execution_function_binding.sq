@@ -1,0 +1,7 @@
+// prelude: none
+
+io const run=func()=> return do:
+  use next:(U32->U32)<-func value=> return @u32.add value 1
+  break next 41
+
+test "use retains the function binding" => @u32.eq (run ()) 42

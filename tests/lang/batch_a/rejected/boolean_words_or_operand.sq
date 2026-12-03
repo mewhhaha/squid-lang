@@ -1,0 +1,3 @@
+// prelude: none
+// rejects: type_mismatch
+io const value = true or 42

@@ -1,0 +1,26 @@
+import * as test from "std/test"
+
+type Box value is data = $Box { value: value }
+const Box.get = func (self: Box value) => return self.value
+const get = .get
+const read = .value
+const nested = .get.value
+io const integer = func (input: U32) : U32 => return get ($Box { value: input })
+io const floating = func (input: F32) : F32 => return read ($Box { value: input })
+io const path = func (input: U32) : U32 => return nested ($Box { value: $Box { value: input } })
+io const local = func (input: U32) : U32 => return do:
+  let accessor = .value
+  break accessor ($Box { value: input })
+io const mixed = func () : U32 => return do:
+  let accessor = func box => return box.value
+  let integer = accessor ($Box { value: 40 })
+  let floating = accessor ($Box { value: 2.5 })
+  break @u32.add integer (@f32.to_u32 floating)
+
+@[test.suite]
+test "accessor functions preserve generic fields, members and nested paths":
+  use test.eq "integer" 42 (integer 42)
+  use test.eq "floating" 1.5 (floating 1.5)
+  use test.eq "path" 42 (path 42)
+  use test.eq "local" 42 (local 42)
+  use test.eq "mixed" 42 (mixed ())

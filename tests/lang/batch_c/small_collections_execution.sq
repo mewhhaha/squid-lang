@@ -1,0 +1,31 @@
+type Trace is data = $Trace U32
+const mark = func number => return do:
+  use previous <- @state.get $Trace
+  let $Trace before = previous
+  use @state.set ($Trace (before * 10 + number))
+  break number
+const first = func (values: Array U32) => return do:
+  for value in values:
+    break value
+  break 0
+io const ordered = func () => return do:
+  let ($Trace trace, answer) = @state.run ($Trace 0) (func () => return first #[mark 1, mark 2, mark 3])
+  break trace * 10 + answer
+io const trapped = func denominator => return first #[7, @u32.div 1 denominator]
+io const empty = func (seed: U32) => return do:
+  let result = seed
+  let values: Array U32 = #[]
+  for value in values:
+    result := self + value
+  break result
+
+test "small collection elimination preserves eager order and early exits":
+  if (ordered ()) != 1231:
+    return false
+  if (trapped 1) != 7:
+    return false
+  if (empty 42) != 42:
+    return false
+  return true
+
+test expect_trap "unused collection elements still trap" => trapped 0

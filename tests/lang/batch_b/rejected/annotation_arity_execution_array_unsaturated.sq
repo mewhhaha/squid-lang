@@ -1,0 +1,5 @@
+// prelude: none
+// rejects: type_arity
+// rejects-message: Array requires one element type
+
+const values: Array = #[]

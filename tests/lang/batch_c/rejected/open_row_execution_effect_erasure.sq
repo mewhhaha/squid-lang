@@ -1,0 +1,5 @@
+// rejects: effect_mismatch
+
+const pure = func (callback: Unit -> U32) => return callback ()
+const bad = func (callback: Unit -> U32 ! {Foreign | e}) => return pure callback
+io const answer = 42
