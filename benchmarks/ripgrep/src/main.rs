@@ -1,6 +1,10 @@
 //! Linux host for the literal-search case study. The engines share traversal,
 //! input window rules, and output.
 
+#[cfg(target_os = "linux")]
+mod directory;
+
+#[cfg(not(target_os = "linux"))]
 use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
 use libloading::Library;
 use memchr::{memchr, memmem::Finder};
@@ -9,11 +13,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
-#[cfg(target_os = "linux")]
-use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
-#[cfg(target_os = "linux")]
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -535,97 +535,31 @@ enum Mode {
     SquidBorrowed,
 }
 
-#[derive(Default)]
-struct FileOpener {
-    #[cfg(target_os = "linux")]
-    directory: Option<(PathBuf, File)>,
-    #[cfg(target_os = "linux")]
-    basename: Vec<u8>,
-}
-
-impl FileOpener {
-    #[cfg(target_os = "linux")]
-    fn open(&mut self, path: &Path) -> io::Result<File> {
-        let (Some(parent), Some(basename)) = (path.parent(), path.file_name()) else {
-            return File::open(path);
-        };
-        if parent.as_os_str().is_empty() {
-            return File::open(path);
-        }
-        // The benchmark walks an immutable tree. Keep the parent descriptor
-        // while this worker visits adjacent entries in that directory.
-        if !self
-            .directory
-            .as_ref()
-            .is_some_and(|(key, _)| key == parent)
-        {
-            self.directory = File::options()
-                .read(true)
-                .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
-                .open(parent)
-                .ok()
-                .map(|dir| (parent.to_owned(), dir));
-        }
-        let Some((_, directory)) = &self.directory else {
-            return File::open(path);
-        };
-        self.basename.clear();
-        self.basename.extend_from_slice(basename.as_bytes());
-        self.basename.push(0);
-        loop {
-            // Directory entry names contain no NUL bytes. The buffer remains
-            // live and terminated for the duration of this call.
-            let fd = unsafe {
-                libc::openat(
-                    directory.as_raw_fd(),
-                    self.basename.as_ptr().cast(),
-                    libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE,
-                )
-            };
-            if fd >= 0 {
-                // This successful open transfers ownership of a new descriptor.
-                return Ok(unsafe { File::from_raw_fd(fd) });
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn open(&mut self, path: &Path) -> io::Result<File> {
-        File::open(path)
-    }
-}
-
 struct Search<'a> {
     mode: Mode,
     finder: Finder<'a>,
     needle: &'a [u8],
     first_only: bool,
     buffer: Vec<u8>,
-    files: FileOpener,
 }
 
 impl Search<'_> {
-    fn file(&mut self, path: &Path) -> io::Result<u64> {
-        let file = self.files.open(path)?;
+    fn scan_file(&mut self, file: &File) -> io::Result<u64> {
         if self.first_only {
             match self.mode {
                 Mode::SquidDirect => {
-                    return with_guest(|guest| guest.scan_first_window(&file, self.needle));
+                    return with_guest(|guest| guest.scan_first_window(file, self.needle));
                 }
-                Mode::RustDirect | Mode::RustWindow => return self.rust_first_window(&file),
-                Mode::SquidBorrowed => return self.borrowed_read(&file),
+                Mode::RustDirect | Mode::RustWindow => return self.rust_first_window(file),
+                Mode::SquidBorrowed => return self.borrowed_read(file),
                 _ => {}
             }
         }
         if matches!(self.mode, Mode::RustDirect) {
-            return self.rust_direct(&file);
+            return self.rust_direct(file);
         }
         if matches!(self.mode, Mode::SquidDirect) {
-            let mut windows = CountWindows::new(&file);
+            let mut windows = CountWindows::new(file);
             return with_guest(|guest| {
                 guest.scan_windows(self.needle, false, |out| windows.read(out))
             });
@@ -636,36 +570,25 @@ impl Search<'_> {
         }
         if matches!(self.mode, Mode::SquidBorrowed) {
             if length < MAPPED_BLOCK {
-                return self.borrowed_read(&file);
+                return self.borrowed_read(file);
             }
             return with_guest(|guest| {
-                count_mapped(
-                    &file,
-                    length,
-                    self.needle.len(),
-                    |bytes, starts, pending| {
-                        let result =
-                            guest.scan_borrowed(self.needle, bytes, starts, pending, false)?;
-                        Ok((result >> 1, result & 1 != 0))
-                    },
-                )
+                count_mapped(file, length, self.needle.len(), |bytes, starts, pending| {
+                    let result = guest.scan_borrowed(self.needle, bytes, starts, pending, false)?;
+                    Ok((result >> 1, result & 1 != 0))
+                })
             });
         }
         if matches!(self.mode, Mode::RustWindow) {
             if length < MAPPED_BLOCK {
-                return self.rust_direct(&file);
+                return self.rust_direct(file);
             }
-            return count_mapped(
-                &file,
-                length,
-                self.needle.len(),
-                |bytes, starts, pending| {
-                    Ok(count_rust_window(bytes, starts, &self.finder, pending))
-                },
-            );
+            return count_mapped(file, length, self.needle.len(), |bytes, starts, pending| {
+                Ok(count_rust_window(bytes, starts, &self.finder, pending))
+            });
         }
         // The benchmark inputs are immutable for the duration of a search.
-        let bytes = unsafe { MmapOptions::new().len(length).map(&file)? };
+        let bytes = unsafe { MmapOptions::new().len(length).map(file)? };
         if matches!(self.mode, Mode::SquidCopy) {
             let mut windows = blocks(bytes.len(), self.needle.len());
             return with_guest(|guest| {
@@ -746,6 +669,7 @@ impl Search<'_> {
         Ok(count + u64::from(matched))
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn visit(
         &mut self,
         entry: Result<DirEntry, ignore::Error>,
@@ -756,7 +680,7 @@ impl Search<'_> {
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             return Ok(());
         }
-        let count = self.file(entry.path())?;
+        let count = self.scan_file(&File::open(entry.path())?)?;
         if count != 0 {
             let mut out = output
                 .lock()
@@ -773,19 +697,18 @@ impl Search<'_> {
 }
 
 struct FirstJob {
-    entry: DirEntry,
+    path: PathBuf,
     file: File,
 }
 
-struct BatchVisitor<'a> {
+struct SearchBatch<'a> {
     search: Search<'a>,
     jobs: Vec<FirstJob>,
     found: &'a AtomicBool,
-    failed: &'a AtomicBool,
     output: &'a Mutex<io::BufWriter<io::Stdout>>,
 }
 
-impl BatchVisitor<'_> {
+impl SearchBatch<'_> {
     fn flush(&mut self) -> io::Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
@@ -809,7 +732,7 @@ impl BatchVisitor<'_> {
                 .map_err(|_| io::Error::other("output lock poisoned"))?;
             for (slot, job) in self.jobs.iter().enumerate() {
                 if matches & (1 << slot) != 0 {
-                    out.write_all(job.entry.path().as_os_str().as_bytes())?;
+                    out.write_all(job.path.as_os_str().as_bytes())?;
                     out.write_all(b"\0")?;
                 }
             }
@@ -819,19 +742,69 @@ impl BatchVisitor<'_> {
         Ok(())
     }
 
-    fn add(&mut self, entry: Result<DirEntry, ignore::Error>) -> io::Result<()> {
-        let entry = entry.map_err(io::Error::other)?;
-        if entry.file_type().is_some_and(|kind| kind.is_file()) {
-            let file = self.search.files.open(entry.path())?;
-            self.jobs.push(FirstJob { entry, file });
-            if self.jobs.len() == FIRST_BATCH {
-                self.flush()?;
-            }
+    fn add_file(&mut self, path: PathBuf, file: File) -> io::Result<()> {
+        self.jobs.push(FirstJob { path, file });
+        if self.jobs.len() == FIRST_BATCH {
+            self.flush()?;
         }
         Ok(())
     }
 }
 
+#[cfg(target_os = "linux")]
+struct DirectoryVisitor<'a> {
+    batch: SearchBatch<'a>,
+    use_batch: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl directory::Visitor for DirectoryVisitor<'_> {
+    fn file(&mut self, name: directory::Name<'_>, file: File) -> io::Result<()> {
+        if self.use_batch {
+            return self.batch.add_file(name.to_path(), file);
+        }
+        let count = self.batch.search.scan_file(&file)?;
+        if count == 0 {
+            return Ok(());
+        }
+        let mut output = self
+            .batch
+            .output
+            .lock()
+            .map_err(|_| io::Error::other("output lock poisoned"))?;
+        name.write_to(&mut *output)?;
+        output.write_all(b"\0")?;
+        if !self.batch.search.first_only {
+            writeln!(output, "{count}")?;
+        }
+        self.batch.found.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        self.batch.flush()
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+struct BatchVisitor<'a> {
+    batch: SearchBatch<'a>,
+    failed: &'a AtomicBool,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl BatchVisitor<'_> {
+    fn add(&mut self, entry: Result<DirEntry, ignore::Error>) -> io::Result<()> {
+        let entry = entry.map_err(io::Error::other)?;
+        if entry.file_type().is_some_and(|kind| kind.is_file()) {
+            let file = File::open(entry.path())?;
+            self.batch.add_file(entry.into_path(), file)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 impl ParallelVisitor for BatchVisitor<'_> {
     fn visit(&mut self, entry: Result<DirEntry, ignore::Error>) -> WalkState {
         if let Err(error) = self.add(entry) {
@@ -843,10 +816,11 @@ impl ParallelVisitor for BatchVisitor<'_> {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Drop for BatchVisitor<'_> {
     fn drop(&mut self) {
         if !self.failed.load(Ordering::Relaxed)
-            && let Err(error) = self.flush()
+            && let Err(error) = self.batch.flush()
         {
             eprintln!("{error}");
             self.failed.store(true, Ordering::Relaxed);
@@ -854,6 +828,7 @@ impl Drop for BatchVisitor<'_> {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 struct BatchBuilder<'a, F> {
     create: F,
     found: &'a AtomicBool,
@@ -861,14 +836,17 @@ struct BatchBuilder<'a, F> {
     output: &'a Mutex<io::BufWriter<io::Stdout>>,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl<'a, F: Fn() -> Search<'a>> ParallelVisitorBuilder<'a> for BatchBuilder<'a, F> {
     fn build(&mut self) -> Box<dyn ParallelVisitor + 'a> {
         Box::new(BatchVisitor {
-            search: (self.create)(),
-            jobs: Vec::with_capacity(FIRST_BATCH),
-            found: self.found,
+            batch: SearchBatch {
+                search: (self.create)(),
+                jobs: Vec::with_capacity(FIRST_BATCH),
+                found: self.found,
+                output: self.output,
+            },
             failed: self.failed,
-            output: self.output,
         })
     }
 }
@@ -912,12 +890,6 @@ fn run() -> io::Result<bool> {
     unsafe {
         libc::prctl(libc::PR_SET_THP_DISABLE, 1usize, 0usize, 0usize, 0usize);
     }
-    let root = PathBuf::from(root);
-    let mut walk = WalkBuilder::new(root);
-    for path in additional {
-        walk.add(path);
-    }
-    walk.standard_filters(false).threads(threads);
     if matches!(
         mode,
         Mode::SquidCopy | Mode::SquidDirect | Mode::SquidBorrowed
@@ -935,45 +907,75 @@ fn run() -> io::Result<bool> {
         needle,
         first_only,
         buffer: Vec::new(),
-        files: FileOpener::default(),
     };
     let found = AtomicBool::new(false);
     let output = Mutex::new(io::BufWriter::new(io::stdout()));
-    if threads == 1 {
-        let mut search = create();
-        for entry in walk.build() {
-            search.visit(entry, &found, &output)?;
-        }
-    } else {
-        let failed = AtomicBool::new(false);
-        let batched = first_only
+    #[cfg(target_os = "linux")]
+    {
+        let roots = std::iter::once(root)
+            .chain(additional)
+            .map(PathBuf::from)
+            .collect();
+        let use_batch = first_only
+            && threads != 1
             && matches!(
                 mode,
                 Mode::SquidDirect | Mode::RustDirect | Mode::RustWindow
             );
-        if batched {
-            walk.build_parallel().visit(&mut BatchBuilder {
-                create,
+        directory::walk(roots, threads, || DirectoryVisitor {
+            batch: SearchBatch {
+                search: create(),
+                jobs: Vec::with_capacity(if use_batch { FIRST_BATCH } else { 0 }),
                 found: &found,
-                failed: &failed,
                 output: &output,
-            });
-        } else {
-            walk.build_parallel().run(|| {
-                let mut search = create();
-                let (found, failed, output) = (&found, &failed, &output);
-                Box::new(move |entry| {
-                    if let Err(error) = search.visit(entry, found, output) {
-                        eprintln!("{error}");
-                        failed.store(true, Ordering::Relaxed);
-                        return WalkState::Quit;
-                    }
-                    WalkState::Continue
-                })
-            });
+            },
+            use_batch,
+        })?;
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut walk = WalkBuilder::new(PathBuf::from(root));
+        for path in additional {
+            walk.add(path);
         }
-        if failed.load(Ordering::Relaxed) {
-            return Err(io::Error::other("a search worker failed"));
+        walk.standard_filters(false).threads(threads);
+        if threads == 1 {
+            let mut search = create();
+            for entry in walk.build() {
+                search.visit(entry, &found, &output)?;
+            }
+        } else {
+            let failed = AtomicBool::new(false);
+            let batched = first_only
+                && matches!(
+                    mode,
+                    Mode::SquidDirect | Mode::RustDirect | Mode::RustWindow
+                );
+            if batched {
+                walk.build_parallel().visit(&mut BatchBuilder {
+                    create,
+                    found: &found,
+                    failed: &failed,
+                    output: &output,
+                });
+            } else {
+                walk.build_parallel().run(|| {
+                    let mut search = create();
+                    let (found, failed, output) = (&found, &failed, &output);
+                    Box::new(move |entry| {
+                        if let Err(error) = search.visit(entry, found, output) {
+                            eprintln!("{error}");
+                            failed.store(true, Ordering::Relaxed);
+                            return WalkState::Quit;
+                        }
+                        WalkState::Continue
+                    })
+                });
+            }
+            if failed.load(Ordering::Relaxed) {
+                return Err(io::Error::other("a search worker failed"));
+            }
         }
     }
     output

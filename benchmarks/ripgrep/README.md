@@ -4,6 +4,12 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+Sharing the enumeration descriptor with file visits cut Squid's
+source-search CPU by **3.7–7.2%** and peak RSS by **17–26%** on Linux.
+Squid led both stock ripgrep modes on all three metrics. The strongest
+matched Rust host with the same walker still had lower CPU on the
+dense source and filename plans. [Directory walker comparison](#sharing-the-enumeration-descriptor-with-file-visits)
+
 The updated borrowed scanner uses **19.0–19.3% less CPU** than matched
 windowed Rust on dense logs and **0.7–1.5% more** on sparse logs in the
 latest paired runs. Direct-read Rust uses less peak memory on both logs.
@@ -1927,6 +1933,67 @@ need to retain the measured RSS benefit while continuing to cover
 unread lookahead.
 [Retirement counts and resource samples](callback-window-results.json)
 
+### Sharing the enumeration descriptor with file visits
+
+The Linux walker now opens each directory for enumeration and
+opens its files relative to that same descriptor. Unmatched count
+searches need no assembled filename. The single-worker syscall
+probe still saw **595** directory enumerations and **9,758** file
+opens. It saved **689** separate parent opens on the recorded tree.
+The host executable went from **1.49 MiB to 0.39 MiB**. Squid and
+matched Rust both use the walker. [Directory walker](src/directory.rs)
+
+The directory-only prototype left other workers idle on the flat
+log corpus. Its borrowed log wall times grew substantially. The
+final version lends file batches to idle workers when a directory
+has enough entries. A duplicate descriptor can outlive enumeration
+and closes with the last queued batch. On a two-shard holdout the
+final runner used **36.8% less wall time** than the previous runner
+and **13.3% less** than the directory-only prototype.
+
+The table gives median paired changes against the previous host
+using identical guest modules. Each placement ran 19 scored rounds.
+Log counts use the borrowed scanner. Source searches use the
+copied scanner.
+
+| Workload | CPU change | Wall change | Peak RSS change |
+| --- | ---: | ---: | ---: |
+| Sparse source, one worker | −5.6% to −4.3% | −5.7% to −4.3% | about −17% |
+| Sparse source, four workers | −6.5% to −5.9% | −9.8% to −9.5% | −24.8% to −23.4% |
+| Dense source | −5.4% to −3.7% | −1.8% to −0.2% | about −24% |
+| Source filenames | −7.2% to −4.4% | −14.3% to −13.2% | −26.3% to −25.8% |
+| Sparse logs | −3.9% to +1.8% | −10.1% to −3.2% | −10.3% to −9.7% |
+| Dense logs | 0.0% to +0.4% | −10.0% to −2.5% | −11.4% to −8.4% |
+
+With the same walker, Squid used **1.6–3.5% more dense-source CPU**
+than direct-read Rust. Its borrowed sparse-log CPU was **1.9–2.4%**
+higher than windowed Rust, with lower peak RSS, and **1.8–5.8%**
+higher than whole-file mapped Rust. On the scored filename plan,
+Rust's twofold-growth reader with the same walker had the lowest
+CPU. Squid's maintained reader used **5.6–7.4% more CPU**.
+
+Preparing the short-literal anchors once per worker saved **1.2%**
+filename CPU against the same C module without preparation. Its
+CPU was within **0.4%** on the count plans. The maintained scanner
+had lower CPU on all six plans in that placement. Squid's 32 KiB
+twofold-growth reader saved **3.9–4.3%** on the scored filename
+workload, with **4.0% more CPU** on the sparse filename holdout.
+The maintained reader keeps the original window policy.
+
+The traversal change removes work common to both engines. Reducing
+the matched gaps now depends more on scanning and binding overhead
+per byte. A multi-file count entry could amortize those boundaries
+across short files. It would need to retain each file's line and
+lookahead state through partial reads. The prepared-anchor result
+measures one part of that overhead.
+
+The final walker reproduced the original search outputs and passed
+156 additional path and error checks. An interposer forced
+unknown directory-entry types and interrupted directory reads
+during eight more checks. The timed reports include both filename
+holdouts and the two-shard check, with **5,873** verified outputs
+across the original plans and all holdouts. [Paired samples, profiles, and witnesses](directory-handle-results.json)
+
 ## The scanner
 
 `io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
@@ -1944,7 +2011,8 @@ The preflight compares every enabled variant for counts and filenames on inputs
 with CRLF, invalid UTF-8 bytes, NULs, Unicode needles, empty files, missing
 literals, unterminated lines, and literals or their following newlines
 crossing a block boundary. It also checks a SIMD mask containing early
-false positives followed by a real match. The longest tested needle is
+false positives followed by a real match, and a directory with symbolic
+links and a non-UTF-8 filename. The longest tested needle is
 255 bytes. Each timed trial compares the exit status and a hash of the
 sorted complete path and count output against published ripgrep. Sorting
 and hashing happen outside the timed process.

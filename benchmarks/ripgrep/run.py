@@ -103,6 +103,18 @@ def edges(out):
     prefix = b"x" * (MAPPED_BLOCK - 3) + b"marker\nmarker"
     (mapped / "split.log").write_bytes(prefix.ljust(2 * MAPPED_BLOCK + 5, b"x") + b"marker\nmarker")
     cases.append(Case("mapped-tail-count", mapped.name, "marker", 2))
+    directory = out / "directory-edges"
+    nested = directory / "nested"
+    nested.mkdir(parents=True, exist_ok=True)
+    target = nested / os.fsdecode(b"file-\xff")
+    target.write_bytes(b"marker\nmarker")
+    for link, destination in ((directory / "file-link", target.relative_to(directory)),
+                              (directory / "dir-link", nested.name),
+                              (nested / "parent-link", "..")):
+        if not link.is_symlink():
+            link.symlink_to(destination)
+    cases.extend(Case(f"directory-{mode}", directory.name, "marker", 2, mode)
+                 for mode in ("count", "files"))
     return cases
 
 
