@@ -679,3 +679,17 @@ from `std/iter`). `collect` uses the ordinary `iter` and `next` protocol,
 preserving the cursor's order. Arrays, packed arrays, sequences, and `std/map`'s
 `Map` (from `(key, value)` pairs) have `FromIterator` instances. A custom
 instance receives the cursor and a function that advances it.
+
+### Early stopping in push streams
+
+The push functions in `std/iter` pass an owned accumulator and an item to a
+step. Return `iter.continue_with state` to request another item or
+`iter.stop_with state` to finish immediately. A custom producer checks the
+returned `Step` before advancing. `fold_until` exposes the stop decision to a
+consumer, while `fold` and `fold_own` accept callbacks that return the next
+accumulator directly.
+
+`find`, `any`, `all`, and `take` stop upstream production when their result is
+decided. `take 0` never starts its source. When `take` is used in an inner
+stream, reaching its limit completes that stream and lets `flat_map` advance
+to the next one.

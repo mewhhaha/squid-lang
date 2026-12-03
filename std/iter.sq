@@ -1,10 +1,9 @@
 //! Zero-allocation push-based `Stream` combinators.
 //!
-//! A stream is a push-driven fold `(step -> init -> result)` annotated with
-//! `@[inline]` using an owned accumulator `own acc`. Chained pipelines
-//! (`from_array |> map |> filter |> sum` or `|> collect_array`) specialize and
-//! inline into a single flat loop with zero intermediate collections and zero
-//! indirect calls, while remaining effect-polymorphic (`! {| e}`).
+//! Producers pass items to a step that returns `Step acc`. A step can
+//! continue with its new accumulator or finish the traversal immediately.
+//! Inline pipelines specialize into a single loop without intermediate
+//! collections, and can carry effects in the step's effect row.
 
 import { Zero, One } from "./ops"
 import { Ord } from "./ord"
@@ -13,112 +12,179 @@ import * as order from "./ord"
 // Re-export the prelude cursor collector alongside the push-stream helpers.
 export { FromIterator, collect } from "./prelude"
 
+/// The accumulator after a step. When `more` is false, the producer returns
+/// this step without producing another item.
+pub type Step acc is data = $Step { more: Bool, value: acc }
+
+@[inline]
+pub func continue_with (value: own acc): Step acc =>
+  return $Step { more: true, value }
+
+@[inline]
+pub func stop_with (value: own acc): Step acc =>
+  return $Step { more: false, value }
+
+@[inline]
+func keep_state (extra: own s) -> (outcome: own (Step acc)): Step (s, acc) =>
+  return $Step { more: outcome.more, value: (extra, outcome.value) }
+
+@[inline]
+func drop_state (outcome: own (Step (s, acc))): Step acc =>
+  let $Step { more, value: (_, result) } = outcome
+  return $Step { more, value: result }
+
 // ---------------------------------------------------------------------------
 // Sources
 // ---------------------------------------------------------------------------
 
 /// Push every `U32` in `[start, end)`.
 @[inline]
-pub func range (start: U32) -> (end: U32) -> (step: own acc -> (U32 -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  for i in start .. end:
-    use next <- step state i
-    state := next
-  return state
+pub func range (start: U32)
+  -> (end: U32)
+  -> (step: own acc -> (U32 -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    for i in start..end:
+      use next <- step state.value i
+      state := next
+      if not state.more:
+        break
+    return state
 
-/// Push `start, start + stride, ...` while `< end`. Returns `init` if `stride == 0`.
+/// Push `start, start + stride, ...` while `< end`. A zero stride produces no items.
 @[inline]
-pub func range_step (start: U32) -> (end: U32) -> (stride: U32) -> (step: own acc -> (U32 -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  if stride == 0:
-    return init
-  let state = init
-  let i = start
-  for ever:
-    if i >= end:
-      break
-    use next <- step state i
-    state := next
-    if end - i <= stride:
-      break
-    i := self + stride
-  return state
+pub func range_step (start: U32)
+  -> (end: U32)
+  -> (stride: U32)
+  -> (step: own acc -> (U32 -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if stride == 0:
+      return continue_with init
+    let state = continue_with init
+    let i = start
+    for ever:
+      if i >= end:
+        break
+      use next <- step state.value i
+      state := next
+      if not state.more:
+        break
+      if end - i <= stride:
+        break
+      i := self + stride
+    return state
 
 /// Push `value` `count` times.
 @[inline]
-pub func repeat (count: U32) -> (value: a) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  for _ in 0 .. count:
-    use next <- step state value
-    state := next
-  return state
+pub func repeat (count: U32)
+  -> (value: a)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    for _ in 0..count:
+      use next <- step state.value value
+      state := next
+      if not state.more:
+        break
+    return state
 
 /// Push every element of an owned array `#[a]` in order (bounds-check-free).
 @[inline]
-pub func from_array (values: #[a]) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  for value in values:
-    use next <- step state value
-    state := next
-  return state
+pub func from_array (values: #[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    for value in values:
+      use next <- step state.value value
+      state := next
+      if not state.more:
+        break
+    return state
 
 /// Push every element of a borrowed view `&[a]` in order (bounds-check-free).
 @[inline]
-pub func from_view (values: &[a]) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  for value in values:
-    use next <- step state value
-    state := next
-  return state
+pub func from_view (values: &[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    for value in values:
+      use next <- step state.value value
+      state := next
+      if not state.more:
+        break
+    return state
 
 /// Push every element of a packed collection `%[a]` in order.
 @[inline]
-pub func from_packed (values: %[a]) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  for value in values:
-    use next <- step state value
-    state := next
-  return state
+pub func from_packed (values: %[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    for value in values:
+      use next <- step state.value value
+      state := next
+      if not state.more:
+        break
+    return state
 
 /// Push every element of a sequence `~[a]` in order.
 @[inline]
-pub func from_seq (values: ~[a]) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  for value in values:
-    use next <- step state value
-    state := next
-  return state
+pub func from_seq (values: ~[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    for value in values:
+      use next <- step state.value value
+      state := next
+      if not state.more:
+        break
+    return state
 
 /// Push paired elements `(left[i], right[i])` up to `min left.length right.length`.
 @[inline]
-pub func zip_arrays (left: #[a]) -> (right: #[b]) -> (step: own acc -> ((a, b) -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  if left.length <= right.length:
-    for i in 0 .. left.length:
-      if i < right.length:
-        use next <- step state (left[i], right[i])
-        state := next
-  else:
-    for i in 0 .. right.length:
-      if i < left.length:
-        use next <- step state (left[i], right[i])
-        state := next
-  return state
+pub func zip_arrays (left: #[a])
+  -> (right: #[b])
+  -> (step: own acc -> ((a, b) -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    if left.length <= right.length:
+      for i in 0..left.length:
+        if i < right.length:
+          use next <- step state.value (left[i], right[i])
+          state := next
+          if not state.more:
+            break
+    else:
+      for i in 0..right.length:
+        if i < left.length:
+          use next <- step state.value (left[i], right[i])
+          state := next
+          if not state.more:
+            break
+    return state
 
 /// Push paired elements `(left[i], right[i])` across two views up to `min left.length right.length`.
 @[inline]
-pub func zip_views (left: &[a]) -> (right: &[b]) -> (step: own acc -> ((a, b) -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  let state = init
-  if left.length <= right.length:
-    for i in 0 .. left.length:
-      if i < right.length:
-        use next <- step state (left[i], right[i])
-        state := next
-  else:
-    for i in 0 .. right.length:
-      if i < left.length:
-        use next <- step state (left[i], right[i])
-        state := next
-  return state
+pub func zip_views (left: &[a])
+  -> (right: &[b])
+  -> (step: own acc -> ((a, b) -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    if left.length <= right.length:
+      for i in 0..left.length:
+        if i < right.length:
+          use next <- step state.value (left[i], right[i])
+          state := next
+          if not state.more:
+            break
+    else:
+      for i in 0..right.length:
+        if i < left.length:
+          use next <- step state.value (left[i], right[i])
+          state := next
+          if not state.more:
+            break
+    return state
 
 // ---------------------------------------------------------------------------
 // Transformers
@@ -126,119 +192,161 @@ pub func zip_views (left: &[a]) -> (right: &[b]) -> (step: own acc -> ((a, b) ->
 
 /// Transform each element with `f`.
 @[inline]
-pub func map (f: a -> b ! {| e}) -> (source: (own acc -> (a -> acc ! {| e})) -> (own acc -> acc ! {| e})) -> (step: own acc -> (b -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use out <- source (func (acc: own acc) -> x =>
-    use y <- f x
-    use next <- step acc y
-    return next) init
-  return out
+pub func map (f: a -> b ! { | e })
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (b -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> x =>
+      use y <- f x
+      use next <- step acc y
+      return next) init
+    return out
 
 /// Keep only elements satisfying `pred`.
 @[inline]
-pub func filter (pred: a -> Bool ! {| e}) -> (source: (own acc -> (a -> acc ! {| e})) -> (own acc -> acc ! {| e})) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use out <- source (func (acc: own acc) -> x =>
-    use keep <- pred x
-    if keep:
-      use next <- step acc x
-      return next
-    return acc) init
-  return out
+pub func filter (pred: a -> Bool ! { | e })
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> x =>
+      use keep <- pred x
+      if keep:
+        use next <- step acc x
+        return next
+      return continue_with acc) init
+    return out
 
 /// Transform and keep elements where `f` returns `$Some value`.
 @[inline]
-pub func filter_map (f: a -> Maybe b ! {| e}) -> (source: (own acc -> (a -> acc ! {| e})) -> (own acc -> acc ! {| e})) -> (step: own acc -> (b -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use out <- source (func (acc: own acc) -> x =>
-    use res <- f x
-    return case res of
-      $Some y => do:
-        use next <- step acc y
-        return next
-      $Nothing => acc) init
-  return out
+pub func filter_map (f: a -> Maybe b ! { | e })
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (b -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> x =>
+      use res <- f x
+      return case res of
+        $Some y => do:
+          use next <- step acc y
+          return next
+        $Nothing => continue_with acc) init
+    return out
 
 /// Expand each element into an inner stream and push all produced elements downstream.
 @[inline]
-pub func flat_map (f: a -> ((own acc -> (b -> acc ! {| e})) -> (own acc -> acc ! {| e})) ! {| e}) -> (source: (own acc -> (a -> acc ! {| e})) -> (own acc -> acc ! {| e})) -> (step: own acc -> (b -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use out <- source (func (acc: own acc) -> x =>
-    use inner <- f x
-    use next <- inner step acc
-    return next) init
-  return out
+pub func flat_map (f: a -> ((own acc -> (b -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })) ! { | e })
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (b -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> x =>
+      use inner <- f x
+      use next <- inner step acc
+      return next) init
+    return out
 
 /// Pair each element with its zero-based position `(index: U32, value)`.
 @[inline]
-pub func enumerate (source: (own (U32, acc) -> (a -> (U32, acc) ! {| e})) -> (own (U32, acc) -> (U32, acc) ! {| e})) -> (step: own acc -> ((U32, a) -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use pair <- source (func (state: own (U32, acc)) -> x =>
-    let (idx, acc) = state
-    use next <- step acc (idx, x)
-    return (idx + 1, next)) (0, init)
-  let (_, result) = pair
-  return result
+pub func enumerate (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
+  -> (step: own acc -> ((U32, a) -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use pair <- source (func (state: own (U32, acc)) -> x =>
+      let (idx, acc) = state
+      use next <- step acc (idx, x)
+      return keep_state (idx + 1) next) (0, init)
+    return drop_state pair
 
-/// Keep at most the first `limit` elements.
+/// Keep the first `limit` elements and stop the input at that point.
 @[inline]
-pub func take (limit: U32) -> (source: (own (U32, acc) -> (a -> (U32, acc) ! {| e})) -> (own (U32, acc) -> (U32, acc) ! {| e})) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use pair <- source (func (state: own (U32, acc)) -> x =>
-    let (rem, acc) = state
-    if rem == 0:
-      return (0, acc)
-    use next <- step acc x
-    return (rem - 1, next)) (limit, init)
-  let (_, result) = pair
-  return result
+pub func take (limit: U32)
+  -> (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if limit == 0:
+      return continue_with init
+    use outcome <- source (func (state: own (U32, acc)) -> x =>
+      let (remaining, acc) = state
+      use next <- step acc x
+      if next.more:
+        let left = remaining - 1
+        return $Step { more: left != 0, value: (left, next.value) }
+      return stop_with (remaining, next.value)) (limit, init)
+    // Stop the input at the limit and forward a downstream stop to our caller.
+    let $Step { more, value: (remaining, result) } = outcome
+    return $Step { more: more or remaining == 0, value: result }
 
 /// Skip the first `offset` elements.
 @[inline]
-pub func skip (offset: U32) -> (source: (own (U32, acc) -> (a -> (U32, acc) ! {| e})) -> (own (U32, acc) -> (U32, acc) ! {| e})) -> (step: own acc -> (a -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use pair <- source (func (state: own (U32, acc)) -> x =>
-    let (rem, acc) = state
-    if rem > 0:
-      return (rem - 1, acc)
-    use next <- step acc x
-    return (0, next)) (offset, init)
-  let (_, result) = pair
-  return result
+pub func skip (offset: U32)
+  -> (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use pair <- source (func (state: own (U32, acc)) -> x =>
+      let (rem, acc) = state
+      if rem > 0:
+        return continue_with (rem - 1, acc)
+      use next <- step acc x
+      return keep_state 0u32 next) (offset, init)
+    return drop_state pair
 
 /// Transform each element while threading running state `s`, emitting each `b`.
 @[inline]
-pub func scan (initial: s) -> (f: s -> (a -> (s, b) ! {| e})) -> (source: (own (s, acc) -> (a -> (s, acc) ! {| e})) -> (own (s, acc) -> (s, acc) ! {| e})) -> (step: own acc -> (b -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use pair <- source (func (pair: own (s, acc)) -> x =>
-    let (st, acc) = pair
-    use next_pair <- f st x
-    let (st2, y) = next_pair
-    use acc2 <- step acc y
-    return (st2, acc2)) (initial, init)
-  let (_, result) = pair
-  return result
+pub func scan (initial: s)
+  -> (f: s -> (a -> (s, b) ! { | e }))
+  -> (source: (own (s, acc) -> (a -> Step (s, acc) ! { | e })) -> (own (s, acc) -> Step (s, acc) ! { | e }))
+  -> (step: own acc -> (b -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use pair <- source (func (pair: own (s, acc)) -> x =>
+      let (st, acc) = pair
+      use next_pair <- f st x
+      let (st2, y) = next_pair
+      use acc2 <- step acc y
+      return keep_state st2 acc2) (initial, init)
+    return drop_state pair
 
 /// Running prefix scan: thread scalar state `s` via `f st x -> next_st` and emit each `next_st`.
 @[inline]
-pub func scan_state (initial: s) -> (f: s -> (a -> s ! {| e})) -> (source: (own (s, acc) -> (a -> (s, acc) ! {| e})) -> (own (s, acc) -> (s, acc) ! {| e})) -> (step: own acc -> (s -> acc ! {| e})) -> (init: own acc): acc ! {| e} =>
-  use pair <- source (func (pair: own (s, acc)) -> x =>
-    let (st, acc) = pair
-    use st2 <- f st x
-    use acc2 <- step acc st2
-    return (st2, acc2)) (initial, init)
-  let (_, result) = pair
-  return result
+pub func scan_state (initial: s)
+  -> (f: s -> (a -> s ! { | e }))
+  -> (source: (own (s, acc) -> (a -> Step (s, acc) ! { | e })) -> (own (s, acc) -> Step (s, acc) ! { | e }))
+  -> (step: own acc -> (s -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use pair <- source (func (pair: own (s, acc)) -> x =>
+      let (st, acc) = pair
+      use st2 <- f st x
+      use acc2 <- step acc st2
+      return keep_state st2 acc2) (initial, init)
+    return drop_state pair
 
 // ---------------------------------------------------------------------------
 // Consumers
 // ---------------------------------------------------------------------------
 
+/// Fold until the source ends or the step returns `stop_with`.
+@[inline]
+pub func fold_until (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc)
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })): acc ! { | e } =>
+    use out <- source step init
+    return out.value
+
 /// Fold all elements of `source` left-to-right starting from `init`.
 @[inline]
-pub func fold (step: acc -> (a -> acc ! {| e})) -> (init: own acc) -> (source: (own acc -> (a -> acc ! {| e})) -> (own acc -> acc ! {| e})): acc ! {| e} =>
-  use out <- source (func (acc: own acc) -> x =>
-    use next <- step acc x
-    return next) init
-  return out
+pub func fold (step: acc -> (a -> acc ! { | e }))
+  -> (init: own acc)
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })): acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> x =>
+      use next <- step acc x
+      return continue_with next) init
+    return out.value
 
 /// Fold all elements into an owned accumulator `own acc` without copying.
 @[inline]
-pub func fold_own (step: own acc -> (a -> acc ! {| e})) -> (init: own acc) -> (source: (own acc -> (a -> acc ! {| e})) -> (own acc -> acc ! {| e})): acc ! {| e} =>
-  use out <- source step init
-  return out
+pub func fold_own (step: own acc -> (a -> acc ! { | e }))
+  -> (init: own acc)
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })): acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> x =>
+      use next <- step acc x
+      return continue_with next) init
+    return out.value
 
 /// Fold over the pairs of positions `i < j` in an array, ordered by `i` and
 /// then `j`. Repeated values are visited at each distinct pair of positions.
@@ -278,116 +386,123 @@ pub func fold_adjacent_pairs (step: (acc, (a, a)) -> acc ! { | e })
 pub func fold_adjacent_pairs_from (first: a)
   -> (step: (acc, (a, a)) -> acc ! { | e })
   -> (initial: acc)
-  -> (source: (own (a, acc) -> (a -> (a, acc) ! { | e })) -> (own (a, acc) -> (a, acc) ! { | e })): acc ! { | e } =>
+  -> (source: (own (a, acc) -> (a -> Step (a, acc) ! { | e })) -> (own (a, acc) -> Step (a, acc) ! { | e })): acc ! { | e } =>
     use pair <- source (func (state: own (a, acc)) -> current =>
       let (previous, acc) = state
       use next <- step (acc, (previous, current))
-      return (current, next)) (first, initial)
-    let (_, result) = pair
-    return result
+      return continue_with (current, next)) (first, initial)
+    return (drop_state pair).value
 
 // Keep trait lookup outside the loop helper so the backend can inline the stream callback.
 @[inline]
-func sum_from (initial: own a) -> (source: (own a -> (a -> a ! {| e})) -> (own a -> a ! {| e})): a ! {| e} where { associated "add" a a a } =>
-  use out <- source (func (acc: own a) -> (x: a) => return acc + x) initial
-  return out
+func sum_from (initial: own a)
+  -> (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
+  where { associated "add" a a a } =>
+    use out <- source (func (acc: own a) -> (x: a) => return continue_with (acc + x)) initial
+    return out.value
 
 /// Add elements left to right using the element type's `add` member and `Zero`.
 /// Fixed-width integer addition wraps.
 @[inline]
-pub func sum (source: (own a -> (a -> a ! {| e})) -> (own a -> a ! {| e})): a ! {| e} where { Zero a, associated "add" a a a } =>
-  return sum_from (Zero.zero ()) source
+pub func sum (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
+  where { Zero a, associated "add" a a a } =>
+    return sum_from (Zero.zero ()) source
 
 @[inline]
-func product_from (initial: own a) -> (source: (own a -> (a -> a ! {| e})) -> (own a -> a ! {| e})): a ! {| e} where { associated "mul" a a a } =>
-  use out <- source (func (acc: own a) -> (x: a) => return acc * x) initial
-  return out
+func product_from (initial: own a)
+  -> (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
+  where { associated "mul" a a a } =>
+    use out <- source (func (acc: own a) -> (x: a) => return continue_with (acc * x)) initial
+    return out.value
 
 /// Multiply elements left to right using the element type's `mul` member and `One`.
 /// Fixed-width integer multiplication wraps.
 @[inline]
-pub func product (source: (own a -> (a -> a ! {| e})) -> (own a -> a ! {| e})): a ! {| e} where { One a, associated "mul" a a a } =>
-  return product_from (One.one ()) source
+pub func product (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
+  where { One a, associated "mul" a a a } =>
+    return product_from (One.one ()) source
 
 /// Count the elements produced by `source`.
 @[inline]
-pub func count (source: (own U32 -> (a -> U32 ! {| e})) -> (own U32 -> U32 ! {| e})): U32 ! {| e} =>
-  use out <- source (func (acc: own U32) -> _ => return acc + 1) 0
-  return out
+pub func count (source: (own U32 -> (a -> Step U32 ! { | e })) -> (own U32 -> Step U32 ! { | e })): U32 ! { | e } =>
+  use out <- source (func (acc: own U32) -> _ => return continue_with (acc + 1)) 0
+  return out.value
 
 /// Return the least element according to `Ord`, or `$Nothing` if empty.
 @[inline]
-pub func min (source: (own (Maybe a) -> (a -> Maybe a ! {| e})) -> (own (Maybe a) -> Maybe a ! {| e})): Maybe a ! {| e} where { Ord a } =>
-  return fold (func acc -> value => case acc of
-    $Nothing => $Some value
-    $Some best => $Some (order.min best value)) $Nothing source
+pub func min (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e }
+  where { Ord a } =>
+    return fold (func acc -> value => case acc of
+      $Nothing => $Some value
+      $Some best => $Some (order.min best value)) $Nothing source
 
 /// Return the greatest element according to `Ord`, or `$Nothing` if empty.
 @[inline]
-pub func max (source: (own (Maybe a) -> (a -> Maybe a ! {| e})) -> (own (Maybe a) -> Maybe a ! {| e})): Maybe a ! {| e} where { Ord a } =>
-  return fold (func acc -> value => case acc of
-    $Nothing => $Some value
-    $Some best => $Some (order.max best value)) $Nothing source
+pub func max (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e }
+  where { Ord a } =>
+    return fold (func acc -> value => case acc of
+      $Nothing => $Some value
+      $Some best => $Some (order.max best value)) $Nothing source
 
-/// Return `true` if any element satisfies `pred`.
+/// Stop on the first element satisfying `pred`.
 @[inline]
-pub func any (pred: a -> Bool ! {| e}) -> (source: (own Bool -> (a -> Bool ! {| e})) -> (own Bool -> Bool ! {| e})): Bool ! {| e} =>
-  use out <- source (func (acc: own Bool) -> x =>
-    if acc:
-      return true
-    use hit <- pred x
-    return hit) false
-  return out
+pub func any (pred: a -> Bool ! { | e })
+  -> (source: (own Bool -> (a -> Step Bool ! { | e })) -> (own Bool -> Step Bool ! { | e })): Bool ! { | e } =>
+    use out <- source (func (_: own Bool) -> x =>
+      use hit <- pred x
+      return $Step { more: not hit, value: hit }) false
+    return out.value
 
-/// Return `true` if every element satisfies `pred`.
+/// Stop on the first element that fails `pred`.
 @[inline]
-pub func all (pred: a -> Bool ! {| e}) -> (source: (own Bool -> (a -> Bool ! {| e})) -> (own Bool -> Bool ! {| e})): Bool ! {| e} =>
-  use out <- source (func (acc: own Bool) -> x =>
-    if not acc:
-      return false
-    use ok <- pred x
-    return ok) true
-  return out
+pub func all (pred: a -> Bool ! { | e })
+  -> (source: (own Bool -> (a -> Step Bool ! { | e })) -> (own Bool -> Step Bool ! { | e })): Bool ! { | e } =>
+    use out <- source (func (_: own Bool) -> x =>
+      use ok <- pred x
+      return $Step { more: ok, value: ok }) true
+    return out.value
 
-/// Return the first element satisfying `pred`, or `$Nothing`.
+/// Return the first element satisfying `pred`, or `$Nothing` if there is none.
 @[inline]
-pub func find (pred: a -> Bool ! {| e}) -> (source: (own (Maybe a) -> (a -> Maybe a ! {| e})) -> (own (Maybe a) -> Maybe a ! {| e})): Maybe a ! {| e} =>
-  use out <- source (func (acc: own (Maybe a)) -> x =>
-    return case acc of
-      $Some _ => acc
-      $Nothing => do:
-        use found <- pred x
-        return if found then $Some x else $Nothing) $Nothing
-  return out
+pub func find (pred: a -> Bool ! { | e })
+  -> (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+    use out <- source (func (_: own (Maybe a)) -> x =>
+      use found <- pred x
+      if found:
+        return stop_with ($Some x)
+      return continue_with $Nothing) $Nothing
+    return out.value
 
 /// Materialize all elements of `source` into one owned `#[a]` array.
 @[inline]
-pub func collect_array (source: (own #[a] -> (a -> #[a] ! {| e})) -> (own #[a] -> #[a] ! {| e})): #[a] ! {| e} =>
-  use out <- source (func (acc: own #[a]) -> x => return @storage.push acc x) #[]
-  return out
+pub func collect_array (source: (own #[a] -> (a -> Step #[a] ! { | e })) -> (own #[a] -> Step #[a] ! { | e })): #[a] ! { | e } =>
+  use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) #[]
+  return out.value
 
 /// Materialize all elements of `source` into a pre-sized owned `#[a]` array.
 @[inline]
-pub func collect_array_with_capacity (capacity: U32) -> (source: (own #[a] -> (a -> #[a] ! {| e})) -> (own #[a] -> #[a] ! {| e})): #[a] ! {| e} =>
-  use out <- source (func (acc: own #[a]) -> x => return @storage.push acc x) (Array.with_capacity capacity)
-  return out
+pub func collect_array_with_capacity (capacity: U32)
+  -> (source: (own #[a] -> (a -> Step #[a] ! { | e })) -> (own #[a] -> Step #[a] ! { | e })): #[a] ! { | e } =>
+    use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) (Array.with_capacity capacity)
+    return out.value
 
 /// Materialize all elements of `source` into one owned packed `%[a]` collection.
 @[inline]
-pub func collect_packed (source: (own %[a] -> (a -> %[a] ! {| e})) -> (own %[a] -> %[a] ! {| e})): %[a] ! {| e} =>
-  use out <- source (func (acc: own %[a]) -> x => return @storage.push acc x) %[]
-  return out
+pub func collect_packed (source: (own %[a] -> (a -> Step %[a] ! { | e })) -> (own %[a] -> Step %[a] ! { | e })): %[a] ! { | e } =>
+  use out <- source (func (acc: own %[a]) -> x => return continue_with (@storage.push acc x)) %[]
+  return out.value
 
 /// Materialize all elements of `source` into one owned `~[a]` sequence.
 @[inline]
-pub func collect_seq (source: (own ~[a] -> (a -> ~[a] ! {| e})) -> (own ~[a] -> ~[a] ! {| e})): ~[a] ! {| e} =>
-  use out <- source (func (acc: own ~[a]) -> x => return @storage.push acc x) ~[]
-  return out
+pub func collect_seq (source: (own ~[a] -> (a -> Step ~[a] ! { | e })) -> (own ~[a] -> Step ~[a] ! { | e })): ~[a] ! { | e } =>
+  use out <- source (func (acc: own ~[a]) -> x => return continue_with (@storage.push acc x)) ~[]
+  return out.value
 
 /// Run `action` on each element of `source` for its effects.
 @[inline]
-pub func for_each (action: a -> Unit ! {| e}) -> (source: (own Unit -> (a -> Unit ! {| e})) -> (own Unit -> Unit ! {| e})): Unit ! {| e} =>
-  use _ <- source (func (_: own Unit) -> x =>
-    use _ <- action x
-    return ()) ()
-  return ()
+pub func for_each (action: a -> Unit ! { | e })
+  -> (source: (own Unit -> (a -> Step Unit ! { | e })) -> (own Unit -> Step Unit ! { | e })): Unit ! { | e } =>
+    use _ <- source (func (_: own Unit) -> x =>
+      use _ <- action x
+      return continue_with ()) ()
+    return ()

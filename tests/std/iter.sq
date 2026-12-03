@@ -1,0 +1,89 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+@[test.suite]
+test "short-circuiting consumers stop upstream effects":
+  let guarded = func value =>
+    use test.holds "the source stops after the deciding item" (value <= 2u32)
+    return value
+
+  use found <- iter.range 0 8
+    |> iter.map guarded
+    |> iter.find (func value => return value == 2u32)
+  let $Some match_value = found else:
+    use test.holds "find returned a match" false
+    return ()
+  use test.eq "find result" 2u32 match_value
+
+  use any <- iter.range 0 8
+    |> iter.map guarded
+    |> iter.any (func value => return value == 2u32)
+  use test.eq "any result" true any
+  use all <- iter.range 0 8
+    |> iter.map guarded
+    |> iter.all (func value => return value < 2u32)
+  use test.eq "all result" false all
+
+@[test.suite]
+test "take stops at its limit and does not start the source for zero":
+  use prefix <- iter.range 0 8
+    |> iter.map (func value =>
+      use test.holds "no production beyond the limit" (value < 2u32)
+      return value)
+    |> iter.take 2
+    |> iter.collect_array
+  use test.eq "prefix" #[0u32, 1u32] prefix
+
+  use length <- iter.range 0 8
+    |> iter.map (func value =>
+      use test.holds "a zero limit never pulls an item" false
+      return value)
+    |> iter.take 0
+    |> iter.count
+  use test.eq "empty prefix" 0u32 length
+
+@[test.suite]
+test "flat_map distinguishes an inner take limit from a downstream stop":
+  let firsts = iter.range 1 4
+    |> iter.flat_map (func from => return iter.range from 10 |> iter.take 1)
+    |> iter.collect_array
+  use test.eq "outer stream continues after each inner limit" #[1u32, 2u32, 3u32] firsts
+
+  use found <- iter.range 1 4
+    |> iter.flat_map (func from =>
+      use test.eq "downstream stop prevents another inner stream" 1u32 from
+      return iter.range from 10 |> iter.take 1)
+    |> iter.find (func _ => return true)
+  let $Some value = found else:
+    use test.holds "nested find returned a match" false
+    return ()
+  use test.eq "take forwards the stop even on its last item" 1u32 value
+
+@[test.suite]
+test "a stop propagates through stateful adapters":
+  use value <- iter.range 1 10
+    |> iter.map (func x =>
+      use test.holds "upstream of enumerate and scan stops early" (x <= 2u32)
+      return x)
+    |> iter.enumerate
+    |> iter.skip 1
+    |> iter.scan 0u32 (func sum -> pair =>
+      let (index, item) = pair
+      return (sum + item, index + sum + item))
+    |> iter.find (func _ => return true)
+  let $Some emitted = value else:
+    use test.holds "scan emitted an item" false
+    return ()
+  use test.eq "first scan output" 3u32 emitted
+
+@[test.suite]
+test "fold_until returns the owned accumulator at the stopping point":
+  let collected = iter.range 1 8
+    |> iter.fold_until (func (items: own #[U32]) -> item =>
+      let next = @storage.push items item
+      if item == 3u32:
+        return iter.stop_with next
+      return iter.continue_with next) #[]
+  use test.eq "owned prefix" #[1u32, 2u32, 3u32] collected
+  use test.is_nothing "empty find" (iter.range 0 0 |> iter.find (func _ => return true))
+  use test.is_nothing "no match" (iter.range 0 3 |> iter.find (func _ => return false))
