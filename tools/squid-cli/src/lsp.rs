@@ -4,7 +4,7 @@ use crate::diag::{JsonValue, RawDiagnostic, json_escape, parse_compiler_diagnost
 use crate::doc::{DocModule, extract_module_doc, query_doc_modules};
 use crate::fmt::format_source;
 use crate::lint::{
-    self, ImportKind, LintSeverity, LintTag, ParsedDecl, ParsedImport, TokKind,
+    self, ImportKind, LintDiagnostic, LintSeverity, LintTag, ParsedDecl, ParsedImport, TokKind,
     import_insert_offset, lex_source, lint_source_with_path, parse_declarations, parse_imports,
 };
 use crate::spec_docs::{INTRINSIC_DOCS, format_spec_hover, lookup_intrinsic_doc, lookup_spec_doc};
@@ -2555,6 +2555,23 @@ fn effective_diag_span(source: &str, diag: &RawDiagnostic) -> (usize, usize) {
     (start, end.max(start))
 }
 
+fn format_lint_diagnostic(source: &str, ld: &LintDiagnostic) -> String {
+    let range = format_utf16_range(source, ld.start, ld.end);
+    let severity = match ld.severity {
+        LintSeverity::Warning => 2,
+        LintSeverity::Hint => 4,
+    };
+    let tags = match ld.tag {
+        Some(LintTag::Unnecessary) => ",\"tags\":[1]",
+        None => "",
+    };
+    format!(
+        "{{\"range\":{range},\"severity\":{severity}{tags},\"code\":{},\"source\":\"squid-lint\",\"message\":{}}}",
+        json_escape(ld.code),
+        json_escape(&ld.message)
+    )
+}
+
 fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec<String> {
     let compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
     doc.last_compiler_diags = compiler_diags.clone();
@@ -2571,22 +2588,11 @@ fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec
         ));
     }
 
-    for ld in lint_source_with_path(&doc.text, Some(&doc.path)) {
-        let range = format_utf16_range(&doc.text, ld.start, ld.end);
-        let severity = match ld.severity {
-            LintSeverity::Warning => 2,
-            LintSeverity::Hint => 4,
-        };
-        let tags_part = match ld.tag {
-            Some(LintTag::Unnecessary) => ",\"tags\":[1]",
-            None => "",
-        };
-        out.push(format!(
-            "{{\"range\":{range},\"severity\":{severity}{tags_part},\"code\":{},\"source\":\"squid-lint\",\"message\":{}}}",
-            json_escape(ld.code),
-            json_escape(&ld.message)
-        ));
-    }
+    out.extend(
+        lint_source_with_path(&doc.text, Some(&doc.path))
+            .iter()
+            .map(|ld| format_lint_diagnostic(&doc.text, ld)),
+    );
 
     out
 }
@@ -4442,13 +4448,27 @@ fn format_code_action(
     uri: &str,
     edits_json: &[String],
 ) -> String {
+    format_code_action_with_diagnostic(title, kind, is_preferred, uri, edits_json, None)
+}
+
+fn format_code_action_with_diagnostic(
+    title: &str,
+    kind: &str,
+    is_preferred: bool,
+    uri: &str,
+    edits_json: &[String],
+    diagnostic_json: Option<&str>,
+) -> String {
     let pref = if is_preferred {
         ",\"isPreferred\":true"
     } else {
         ""
     };
+    let diagnostic = diagnostic_json
+        .map(|json| format!(",\"diagnostics\":[{json}]"))
+        .unwrap_or_default();
     format!(
-        "{{\"title\":{},\"kind\":{}{pref},\"edit\":{{\"changes\":{{{}:[{}]}}}}}}",
+        "{{\"title\":{},\"kind\":{}{pref}{diagnostic},\"edit\":{{\"changes\":{{{}:[{}]}}}}}}",
         json_escape(title),
         json_escape(kind),
         json_escape(uri),
@@ -5891,33 +5911,35 @@ fn build_code_actions_json(
     let (req_line_start, req_line_end) = line_bounds_at(&doc.text, req_start);
     let all_lints = lint_source_with_path(&doc.text, Some(&doc.path));
 
-    // 1. Lint quick-fixes overlapping requested range (or same line for UNUSED_IMPORT / DUPLICATE_IMPORT)
+    // 1. Lint quick-fixes. At a cursor, include hints on the current line.
     for ld in &all_lints {
+        let Some(fix) = &ld.fix else {
+            continue;
+        };
         let matches_range = ranges_overlap(ld.start, ld.end, req_start, req_end)
-            || (matches!(ld.code, "UNUSED_IMPORT" | "DUPLICATE_IMPORT")
+            || ((matches!(ld.code, "UNUSED_IMPORT" | "DUPLICATE_IMPORT")
+                || (ld.severity == LintSeverity::Hint && req_start == req_end))
                 && ranges_overlap(ld.start, ld.end, req_line_start, req_line_end));
         if !matches_range {
             continue;
         }
-        if let Some(fix) = &ld.fix
-            && seen_titles.insert(fix.title.clone())
-        {
-            let edits_json: Vec<String> = fix
-                .edits
-                .iter()
-                .map(|e| {
-                    let r = format_utf16_range(&doc.text, e.start, e.end);
-                    format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&e.new_text))
-                })
-                .collect();
-            actions.push(format_code_action(
-                &fix.title,
-                "quickfix",
-                true,
-                &doc.uri,
-                &edits_json,
-            ));
-        }
+        seen_titles.insert(fix.title.clone());
+        let edits_json: Vec<String> = fix
+            .edits
+            .iter()
+            .map(|e| {
+                let r = format_utf16_range(&doc.text, e.start, e.end);
+                format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&e.new_text))
+            })
+            .collect();
+        actions.push(format_code_action_with_diagnostic(
+            &fix.title,
+            "quickfix",
+            true,
+            &doc.uri,
+            &edits_json,
+            Some(&format_lint_diagnostic(&doc.text, ld)),
+        ));
     }
 
     // 1b. Bulk `Remove all unused imports` quick fix whenever the file has any unused imports
@@ -8342,7 +8364,23 @@ func demo (s: Text): U32 =>
         let tc = test_toolchain();
         let tmp_path = std::env::temp_dir().join("squid_lsp_lint_action_test.sq");
         let uri = path_to_uri(&tmp_path);
-        let src = "import * as bytes from \"std/bytes\"\n\nfunc f (unused_p: U32): Bool =>\n  let flag = true\n  return flag == true\n";
+        let src = "\
+import * as bytes from \"std/bytes\"
+
+func f (unused_p: U32): Bool =>
+  let flag = true
+  return flag == true
+
+func collect (xs: #[U32]): #[U32] =>
+  if xs.length == 0:
+    return #[]
+  let out = #[]
+  for i in 0..xs.length:
+    out := self.push xs[i]
+  if xs.length == 0:
+    return #[]
+  return out
+";
 
         let mut input = Vec::new();
         let req_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":null}}"#;
@@ -8352,7 +8390,12 @@ func demo (s: Text): U32 =>
             json_escape(src)
         );
         let req_action = format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/codeAction\",\"params\":{{\"textDocument\":{{\"uri\":{}}},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":4,\"character\":20}}}},\"context\":{{\"diagnostics\":[]}}}}}}",
+            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/codeAction\",\"params\":{{\"textDocument\":{{\"uri\":{}}},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":{},\"character\":0}}}},\"context\":{{\"diagnostics\":[]}}}}}}",
+            json_escape(&uri),
+            src.lines().count()
+        );
+        let req_cursor_action = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"textDocument/codeAction\",\"params\":{{\"textDocument\":{{\"uri\":{}}},\"range\":{{\"start\":{{\"line\":7,\"character\":2}},\"end\":{{\"line\":7,\"character\":2}}}},\"context\":{{\"diagnostics\":[]}}}}}}",
             json_escape(&uri)
         );
         let req_syms = format!(
@@ -8366,6 +8409,7 @@ func demo (s: Text): U32 =>
             req_init.to_string(),
             req_open,
             req_action,
+            req_cursor_action,
             req_syms,
             req_shut.to_string(),
             req_exit.to_string(),
@@ -8390,6 +8434,14 @@ func demo (s: Text): U32 =>
         assert!(actions_resp.contains("Remove unused import `bytes`"));
         assert!(actions_resp.contains("Prefix `unused_p` with `_`"));
         assert!(actions_resp.contains("Simplify to `flag`"));
+        assert_eq!(actions_resp.matches("Replace with `xs.is_empty`").count(), 2);
+        assert!(actions_resp.contains("\"newText\":\"Array.with_capacity xs.length\""));
+        assert!(actions_resp.contains("\"code\":\"LOOP_PUSH_WITHOUT_CAPACITY\""));
+
+        let cursor_actions = read_lsp_message(&mut out_reader).unwrap().unwrap();
+        assert!(cursor_actions.contains("\"newText\":\"xs.is_empty\""));
+        assert!(cursor_actions.contains("\"code\":\"INEFFICIENT_LENGTH_CHECK\""));
+        assert!(!cursor_actions.contains("LOOP_PUSH_WITHOUT_CAPACITY"));
 
         let syms_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
         assert!(syms_resp.contains("\"name\":\"f\""));

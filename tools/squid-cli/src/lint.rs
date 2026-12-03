@@ -2441,6 +2441,85 @@ fn is_value_returning_collection_method(m: &str) -> bool {
     )
 }
 
+struct EmptyArray {
+    line: usize,
+    literal_start: usize,
+    reserved: bool,
+}
+
+fn loop_capacity_fix(
+    source: &str,
+    lines: &[&[Tok]],
+    array: &EmptyArray,
+    range_loops: &[usize],
+    push_line: usize,
+    name: &str,
+) -> Option<LintFix> {
+    let declaration = lines[array.line];
+    let indent = declaration[0].indent;
+    let loop_index = range_loops
+        .iter()
+        .copied()
+        .find(|&index| index > array.line && lines[index][0].indent == indent)?;
+    // Reserve once before the outer loop, where the accumulator is in scope.
+    // Other references may shadow, rebind, or already reserve the accumulator.
+    if lines[array.line + 1..push_line].iter().any(|line| {
+        line[0].indent < indent || line.iter().any(|t| t.kind == TokKind::Ident && t.text == name)
+    }) {
+        return None;
+    }
+
+    let header = lines[loop_index];
+    let [_, index, in_kw, zero, range, bound @ .., colon] = header else {
+        return None;
+    };
+    if index.kind != TokKind::Ident
+        || in_kw.text != "in"
+        || !matches!(zero.text.as_str(), "0" | "0u32")
+        || range.text != ".."
+        || colon.text != ":"
+    {
+        return None;
+    }
+    // Read a simple bound again without duplicating a call or moving work out
+    // of an inner loop. In a nested loop this is a capacity estimate.
+    let is_simple_name = |t: &Tok| t.kind == TokKind::Ident && !is_keyword_or_builtin_ident(&t.text);
+    match bound {
+        [t] if is_simple_name(t) || t.kind == TokKind::Number => {}
+        [receiver, dot, member]
+            if is_simple_name(receiver) && dot.text == "." && member.text == "length" => {}
+        _ => return None,
+    }
+    let capacity = &source[bound[0].start..bound.last()?.end];
+    if loop_index == array.line + 1 {
+        return Some(LintFix {
+            title: format!("Initialize `{name}` with `Array.with_capacity {capacity}`"),
+            edits: vec![LintEdit {
+                start: array.literal_start,
+                end: declaration.last()?.end,
+                new_text: format!("Array.with_capacity {capacity}"),
+            }],
+        });
+    }
+
+    let header_start = header[0].start;
+    let line_start = source[..header_start].rfind('\n').map_or(0, |p| p + 1);
+    let indent_text = &source[line_start..header_start];
+    let newline = if source[..line_start].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    Some(LintFix {
+        title: format!("Reserve `{capacity}` elements for `{name}` before the loop"),
+        edits: vec![LintEdit {
+            start: header_start,
+            end: header_start,
+            new_text: format!("{name} := self.reserve {capacity}{newline}{indent_text}"),
+        }],
+    })
+}
+
 fn lint_statements_and_idioms(
     source: &str,
     tokens: &[Tok],
@@ -2466,7 +2545,7 @@ fn lint_statements_and_idioms(
         // Track explicitly scalar-typed bindings in this function for `UNNECESSARY_COPY`
         let mut scalar_vars: BTreeSet<String> = BTreeSet::new();
         // Track `let arr = #[]` declarations for `LOOP_PUSH_WITHOUT_CAPACITY`
-        let mut empty_arrays: BTreeMap<String, (usize, usize, bool)> = BTreeMap::new(); // name -> (start, end, has_reserve)
+        let mut empty_arrays: BTreeMap<&str, EmptyArray> = BTreeMap::new();
 
         // Scan header for explicitly scalar-typed params `(x: U32)`
         let hdr = decl_lines[0];
@@ -2546,7 +2625,7 @@ fn lint_statements_and_idioms(
         }
 
         let mut delim_depth: i32 = 0;
-        let mut in_range_for_indent: Option<usize> = None;
+        let mut range_loops: Vec<usize> = Vec::new();
 
         for li in 1..decl_lines.len() {
             let line = decl_lines[li];
@@ -2561,10 +2640,11 @@ fn lint_statements_and_idioms(
             }
             delim_depth = (delim_depth + delta).max(0);
 
-            if let Some(fi) = in_range_for_indent
-                && indent <= fi
+            while range_loops
+                .last()
+                .is_some_and(|&index| indent <= decl_lines[index][0].indent)
             {
-                in_range_for_indent = None;
+                range_loops.pop();
             }
 
             // Track `let x: Scalar = ...` and `let arr[: #[T]] = #[]`
@@ -2581,15 +2661,6 @@ fn lint_statements_and_idioms(
                 if let Some(eq_idx) = line
                     .iter()
                     .position(|t| t.kind == TokKind::Symbol && t.text == "=")
-                    && eq_idx + 2 == line.len()
-                    && line[eq_idx + 1].kind == TokKind::Symbol
-                    && line[eq_idx + 1].text == "#["
-                {
-                    // `#[` followed by `]`? Check next token count
-                }
-                if let Some(eq_idx) = line
-                    .iter()
-                    .position(|t| t.kind == TokKind::Symbol && t.text == "=")
                     && line[1].kind == TokKind::Ident
                     && eq_idx + 2 < line.len()
                     && line[eq_idx + 1].kind == TokKind::Symbol
@@ -2599,8 +2670,12 @@ fn lint_statements_and_idioms(
                     && eq_idx + 3 == line.len()
                 {
                     empty_arrays.insert(
-                        line[1].text.clone(),
-                        (line[0].start, line.last().unwrap().end, false),
+                        line[1].text.as_str(),
+                        EmptyArray {
+                            line: li,
+                            literal_start: line[eq_idx + 1].start,
+                            reserved: false,
+                        },
                     );
                 }
             }
@@ -2608,12 +2683,12 @@ fn lint_statements_and_idioms(
             // Track `.reserve` on empty arrays
             for k in 0..line.len() {
                 if line[k].kind == TokKind::Ident
-                    && let Some(entry) = empty_arrays.get_mut(&line[k].text)
+                    && let Some(entry) = empty_arrays.get_mut(line[k].text.as_str())
                     && line
                         .iter()
                         .any(|t| t.kind == TokKind::Ident && t.text == "reserve")
                 {
-                    entry.2 = true;
+                    entry.reserved = true;
                 }
             }
 
@@ -2625,11 +2700,11 @@ fn lint_statements_and_idioms(
                     .last()
                     .is_some_and(|t| t.kind == TokKind::Symbol && t.text == ":")
             {
-                in_range_for_indent = Some(indent);
+                range_loops.push(li);
             }
 
             // `LOOP_PUSH_WITHOUT_CAPACITY`: pushing to an empty `#[]` inside a counted range loop
-            if in_range_for_indent.is_some() {
+            if !range_loops.is_empty() {
                 let pushed_var = if line.len() >= 5
                     && line[0].kind == TokKind::Ident
                     && line[1].kind == TokKind::Symbol
@@ -2641,7 +2716,7 @@ fn lint_statements_and_idioms(
                     && line[4].kind == TokKind::Ident
                     && line[4].text == "push"
                 {
-                    Some(line[0].text.clone())
+                    Some(line[0].text.as_str())
                 } else if line.len() >= 5
                     && line[0].kind == TokKind::Symbol
                     && line[0].text == "@"
@@ -2651,25 +2726,28 @@ fn lint_statements_and_idioms(
                     && line[3].text == "push"
                     && line[4].kind == TokKind::Ident
                 {
-                    Some(line[4].text.clone())
+                    Some(line[4].text.as_str())
                 } else {
                     None
                 };
                 if let Some(arr_name) = pushed_var
-                    && let Some((s, e, reserved)) = empty_arrays.get_mut(&arr_name)
-                    && !*reserved
+                    && let Some(array) = empty_arrays.get_mut(arr_name)
+                    && !array.reserved
                 {
-                    *reserved = true; // emit once per array
+                    array.reserved = true; // emit once per array
+                    let declaration = decl_lines[array.line];
                     out.push(LintDiagnostic {
                         code: "LOOP_PUSH_WITHOUT_CAPACITY",
                         severity: LintSeverity::Hint,
                         tag: None,
-                        start: *s,
-                        end: *e,
+                        start: declaration[0].start,
+                        end: declaration.last().unwrap().end,
                         message: format!(
                             "`{arr_name}` is initialized as `#[]` and pushed inside a range loop — consider `Array.with_capacity` or `.reserve`"
                         ),
-                        fix: None,
+                        fix: loop_capacity_fix(
+                            source, &decl_lines, array, &range_loops, li, arr_name,
+                        ),
                     });
                 }
             }
@@ -3497,26 +3575,44 @@ fn lint_optimizations(
                         }),
                     });
                 } else if unwrapped.len() >= 4
-                    && ((unwrapped[0].kind == TokKind::Ident
-                        && unwrapped[1].kind == TokKind::Symbol
-                        && unwrapped[1].text == "."
-                        && unwrapped[2].kind == TokKind::Ident
-                        && unwrapped[2].text == "slice")
-                        || (unwrapped[0].kind == TokKind::Ident
-                            && unwrapped[0].text == "Array"
-                            && unwrapped[1].kind == TokKind::Symbol
-                            && unwrapped[1].text == "."
-                            && unwrapped[2].kind == TokKind::Ident
-                            && unwrapped[2].text == "slice"))
+                    && unwrapped[0].kind == TokKind::Ident
+                    && unwrapped[1].text == "."
+                    && unwrapped[2].text == "slice"
                 {
+                    // A whole-array slice has no bounds calculation to preserve. Keep
+                    // the copy if the loop could use or modify the original array.
+                    let fix = match unwrapped {
+                        [namespace, _, _, array, zero, receiver, dot, member]
+                            if namespace.text == "Array"
+                                && array.kind == TokKind::Ident
+                                && matches!(zero.text.as_str(), "0" | "0u32")
+                                && receiver.text == array.text
+                                && dot.text == "."
+                                && member.text == "length"
+                                && decl_lines[li + 1..]
+                                    .iter()
+                                    .take_while(|line| line[0].indent > indent)
+                                    .all(|line| !line.iter().any(|t| t.text == array.text)) =>
+                        {
+                            Some(LintFix {
+                                title: format!("Iterate over `{}` without slicing", array.text),
+                                edits: vec![LintEdit {
+                                    start: full_start,
+                                    end: full_end,
+                                    new_text: array.text.clone(),
+                                }],
+                            })
+                        }
+                        _ => None,
+                    };
                     out.push(LintDiagnostic {
                         code: "NEEDLESS_COLLECT_OR_COPY_IN_LOOP",
                         severity: LintSeverity::Hint,
                         tag: None,
                         start: full_start,
                         end: full_end,
-                        message: "`.slice` allocates a copied array just to iterate; use a zero-copy view `&xs[start..end]` or an index loop `for i in start..end:`".to_string(),
-                        fix: None,
+                        message: "Iterating over a copied slice allocates; consider a zero-copy view or an index loop".to_string(),
+                        fix,
                     });
                 }
             }
@@ -5632,6 +5728,69 @@ func dup_case (m: Maybe U32): U32 =>
 
         let disc = diags.iter().find(|d| d.code == "DISCARDED_RESULT").unwrap();
         assert_eq!(disc.fix.as_ref().unwrap().edits[0].new_text, "xs := self.push 1");
+    }
+
+    #[test]
+    fn capacity_fix_stays_at_the_outer_loop_and_requires_a_simple_bound() {
+        let src = "\
+func collect (grid: #[#[U32]]): #[U32] =>
+  let out = #[] // accumulator
+  for y in 0..grid.length:
+    let row = grid[y]
+    for x in 0..row.length:
+      out := self.push row[x]
+  return out
+";
+        let capacity_hint = |source: &str| {
+            lint_source(source)
+                .into_iter()
+                .find(|d| d.code == "LOOP_PUSH_WITHOUT_CAPACITY")
+                .unwrap()
+                .fix
+        };
+        let fix = capacity_hint(src).unwrap();
+        let edit = &fix.edits[0];
+        assert_eq!(&src[edit.start..edit.end], "#[]");
+        assert_eq!(edit.new_text, "Array.with_capacity grid.length");
+
+        let delayed = src.replace("  for y in 0..grid.length:", "  let count = grid.length\n  for y in 0..count:");
+        let fix = capacity_hint(&delayed).unwrap();
+        let edit = &fix.edits[0];
+        assert_eq!(edit.start, delayed.find("for y").unwrap());
+        assert_eq!(edit.start, edit.end);
+        assert_eq!(edit.new_text, "out := self.reserve count\n  ");
+
+        let computed = src.replace("0..grid.length", "0..(grid.length + 1)");
+        assert!(capacity_hint(&computed).is_none());
+        let shadowed = src.replace("for x in 0..row.length:", "for x in 0..row.length:\n      let out: #[U32] = #[1]");
+        assert!(capacity_hint(&shadowed).is_none());
+    }
+
+    #[test]
+    fn whole_array_slice_fix_preserves_snapshot_loops() {
+        let src = "\
+func sum (xs: own #[U32]): U32 =>
+  let total = 0
+  for x in (Array.slice xs 0 xs.length):
+    total := self + x
+  return total
+";
+        let slice_hint = |source: &str| {
+            lint_source(source)
+                .into_iter()
+                .find(|d| d.code == "NEEDLESS_COLLECT_OR_COPY_IN_LOOP")
+                .unwrap()
+                .fix
+        };
+        let fix = slice_hint(src).unwrap();
+        let edit = &fix.edits[0];
+        assert_eq!(&src[edit.start..edit.end], "(Array.slice xs 0 xs.length)");
+        assert_eq!(edit.new_text, "xs");
+
+        let mutating = src.replace("    total :=", "    xs := self.push x\n    total :=");
+        assert!(slice_hint(&mutating).is_none());
+        let partial = src.replace("0 xs.length", "0 1");
+        assert!(slice_hint(&partial).is_none());
     }
 
     #[test]
