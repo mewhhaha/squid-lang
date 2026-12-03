@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. Pairing Git object hashes cut Squid's pack CPU by **5.3–13.4%**. The forward scan leads Git and Gitoxide on both packs and uses **1.9–3.1% more CPU** than the fastest matched Rust build in the latest paired rerun. [Toolchain recheck](#rechecking-the-recorded-inputs) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack recheck](#pack-offset-lookups-and-read-windows)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads stock Git and Gitoxide on both packs. Pairing SHA-1 jobs by size cut another **0.6–2.1% CPU** in the focused recheck. Matched Rust using the same batching still leads on CPU. [Toolchain recheck](#rechecking-the-recorded-inputs) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack recheck](#pairing-sha-1-jobs-by-object-size)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -2591,6 +2591,52 @@ views, writes through a read-only view, and a packed nominal host
 result. Supporting an exclusive destination requires compiler and
 runtime changes for bounds, lifetime, and trap cleanup.
 [ABI reproducers and earlier direct-destination measurements](pack-index-phases-results.json)
+
+### Pairing SHA-1 jobs by object size
+
+The forward scanner holds up to 32 pending hashes and pairs objects
+of similar sizes. If the next reservation would retire a waiting
+object's bytes, the scanner hashes the pending batch before writing.
+The scanner uses its 1 MiB ring and emits Git v2 indexes. In the model,
+the number of blocks hashed in pairs rises from **197,204 to 232,654**
+on the recorded pack and from **736,144 to 787,061** on the larger
+pack. Increasing the batch to 64 adds fewer than 2,500 paired blocks
+on either pack.
+
+| Pack | CPU vs adjacent pairing | Wall time vs adjacent pairing | Peak RSS vs adjacent pairing |
+| --- | ---: | ---: | ---: |
+| Recorded, 2,547 objects | −0.9% to −0.6% | −1.1% to −0.05% | −0.7% to −0.3% |
+| Larger, 6,413 objects | −2.1% to −1.2% | −4.2% to −2.3% | −1.2% to −0.2% |
+
+These are paired medians from the focused 27-round repeat on each of
+two physical cores. The 23-round comparison with all references
+saved **0.9–1.9% CPU**, with mixed wall time. One 19-round repeat
+used **1.9% more CPU** on the larger pack on CPU 5. The gains were
+more consistent on the recorded pack and on CPU 7.
+
+In the full comparison, Squid used **0.8–2.5% more CPU** than Rust
+using the same batched runner. It used **40.5–42.4% less CPU**
+than Gitoxide and led both stock tools on all three scored metrics.
+The private direct-write build with the same batching cut **1.0–2.0%**
+CPU relative to its adjacent-pair predecessor. It still used
+**0.2–2.2% more CPU** than the maintained Rust build. That route uses
+the experimental exclusive destination capability.
+
+All **1,968** timed indexes matched Git. The maintained build
+reproduced the six suite outputs and 20 boundary witnesses.
+The pack checks also covered both original inputs through pipes,
+and the native tests checked cache wrap, the association between
+hashes and object IDs, and recovery after a failed destination loan.
+
+A separate native probe expanded Git's optional copy operands with
+BMI2 bit deposit. The lookup-table version spent **0.04–0.12 ms**
+decoding the operands on the original packs, compared with
+**0.12–0.37 ms** for the scalar rules and **0.05–0.12 ms** for a SIMD
+shuffle. The BMI2 comparison with the shuffle varied when the probe
+also copied bytes into the destination. The replay verified all
+**5,628** deltas against their Git-verified reconstructions, plus
+**147,456** checks of optional fields, truncation, and zero lengths.
+[Paired runs, models, and artifact identities](pack-hash-batches-results.json)
 
 ## Reproduce
 

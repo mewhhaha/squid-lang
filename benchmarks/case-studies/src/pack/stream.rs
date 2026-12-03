@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::os::unix::fs::FileExt;
 
 const CACHE_BYTES: usize = 1024 * 1024;
+const HASH_BATCH_SIZE: usize = 32;
 
 pub(super) enum Scan {
     Complete(Vec<IndexRow>, Oid, Stats),
@@ -39,7 +40,7 @@ struct Object {
 }
 
 // Offset deltas can use the bytes of a cached object before computing its ID.
-// Keep the waiting range live until it pairs with a later object or is reused.
+// Finish waiting hashes before a reservation retires any of those bytes.
 struct DeferredHash {
     index: usize,
     kind: u8,
@@ -51,26 +52,42 @@ struct Cache {
     arena: Vec<u8>,
     cursor: u64,
     pair_hashing: bool,
-    waiting_hash: Option<DeferredHash>,
-    completed_hash: Option<(usize, Oid)>,
+    waiting_hashes: Vec<DeferredHash>,
+    completed_hashes: Vec<(usize, Oid)>,
 }
 
 impl Cache {
     fn new() -> Self {
+        let pair_hashing = supports_pair_hashing();
+        let capacity = if pair_hashing { HASH_BATCH_SIZE } else { 0 };
         Self {
             arena: vec![0; CACHE_BYTES],
             cursor: 0,
-            pair_hashing: supports_pair_hashing(),
-            waiting_hash: None,
-            completed_hash: None,
+            pair_hashing,
+            waiting_hashes: Vec::with_capacity(capacity),
+            completed_hashes: Vec::with_capacity(capacity),
         }
     }
 
-    fn flush_hash(&mut self) {
-        if let Some(previous) = self.waiting_hash.take() {
-            debug_assert!(self.completed_hash.is_none());
-            let hash = object_hash(previous.kind, &self.arena[previous.bytes]);
-            self.completed_hash = Some((previous.index, hash));
+    fn flush_hashes(&mut self) {
+        // Pair nearby lengths to keep both SHA lanes busy. Popping from the
+        // longest end leaves the smallest object on its own in an odd batch.
+        self.waiting_hashes
+            .sort_unstable_by_key(|object| object.bytes.len());
+        while let Some(first) = self.waiting_hashes.pop() {
+            if let Some(second) = self.waiting_hashes.pop() {
+                let (first_hash, second_hash) = object_hash_pair(
+                    first.kind,
+                    &self.arena[first.bytes],
+                    second.kind,
+                    &self.arena[second.bytes],
+                );
+                self.completed_hashes.push((first.index, first_hash));
+                self.completed_hashes.push((second.index, second_hash));
+            } else {
+                let hash = object_hash(first.kind, &self.arena[first.bytes]);
+                self.completed_hashes.push((first.index, hash));
+            }
         }
     }
 
@@ -78,10 +95,10 @@ impl Cache {
         // A wrap can retire an object even when the new range would leave
         // its physical bytes untouched.
         let next = cursor + length.max(1) as u64;
-        if let Some(previous) = &self.waiting_hash
-            && next - previous.cursor > CACHE_BYTES as u64
+        if let Some(oldest) = self.waiting_hashes.first()
+            && next - oldest.cursor > CACHE_BYTES as u64
         {
-            self.flush_hash();
+            self.flush_hashes();
         }
     }
 
@@ -95,25 +112,18 @@ impl Cache {
         if !self.pair_hashing || bytes.len() < 64 {
             return Some(object_hash(kind, &self.arena[bytes]));
         }
-        if let Some(previous) = self.waiting_hash.take() {
-            let (first, second) = object_hash_pair(
-                previous.kind,
-                &self.arena[previous.bytes],
-                kind,
-                &self.arena[bytes],
-            );
-            debug_assert!(self.completed_hash.is_none());
-            self.completed_hash = Some((previous.index, first));
-            Some(second)
-        } else {
-            self.waiting_hash = Some(DeferredHash {
-                index,
-                kind,
-                cursor,
-                bytes,
-            });
-            None
+        if self.waiting_hashes.len() == HASH_BATCH_SIZE {
+            // These objects already have index entries. The caller publishes
+            // the new entry after collecting their completed hashes.
+            self.flush_hashes();
         }
+        self.waiting_hashes.push(DeferredHash {
+            index,
+            kind,
+            cursor,
+            bytes,
+        });
+        None
     }
 
     fn range(&self, object: &Object) -> Option<Range<usize>> {
@@ -372,7 +382,7 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     fn collect_hash(&mut self) {
-        if let Some((index, hash)) = self.cache.completed_hash.take() {
+        for (index, hash) in self.cache.completed_hashes.drain(..) {
             self.index[index].hash = Some(hash);
         }
     }
@@ -532,7 +542,7 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
         offsets.insert(start, object_id);
     }
     let digest = reader.checksum()?;
-    resolver.cache.flush_hash();
+    resolver.cache.flush_hashes();
     resolver.collect_hash();
     let rows = resolver
         .index
@@ -568,8 +578,8 @@ fn pending_hash_is_finalized_before_cache_wrap_overwrites_its_bytes() {
     let reused = start..start + size;
     cache.protect_hash(cursor, size);
     cache.arena[reused].fill(113);
-    assert_eq!(cache.completed_hash.take(), Some((0, expected)));
-    assert!(cache.waiting_hash.is_none());
+    assert_eq!(cache.completed_hashes.as_slice(), &[(0, expected)]);
+    assert!(cache.waiting_hashes.is_empty());
 }
 
 #[cfg(test)]
@@ -588,9 +598,37 @@ fn pending_hash_is_finalized_when_a_wrap_gap_retires_its_range() {
     cache.publish(cursor, 64);
 
     cache.insert(&vec![7; CACHE_BYTES - 256]);
-    assert!(cache.waiting_hash.is_some());
+    assert_eq!(cache.waiting_hashes.len(), 1);
     cache.insert(&[13; 512]);
     assert_eq!(cache.arena[old_range], [29; 64]);
-    assert_eq!(cache.completed_hash.take(), Some((0, expected)));
-    assert!(cache.waiting_hash.is_none());
+    assert_eq!(cache.completed_hashes.as_slice(), &[(0, expected)]);
+    assert!(cache.waiting_hashes.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn batched_hashes_stay_with_their_objects_when_lengths_are_reordered() {
+    let mut cache = Cache::new();
+    if !cache.pair_hashing {
+        return;
+    }
+
+    let mut expected = Vec::new();
+    for index in 0..=HASH_BATCH_SIZE {
+        let length = 64 + (index * 97) % 529;
+        let (cursor, start) = cache.place(length).unwrap();
+        let bytes = start..start + length;
+        cache.arena[bytes.clone()].fill(index as u8);
+        expected.push((index, object_hash(3, &cache.arena[bytes.clone()])));
+        assert!(cache.hash_placed(index, 3, cursor, bytes).is_none());
+        cache.publish(cursor, length);
+    }
+
+    assert_eq!(cache.completed_hashes.len(), HASH_BATCH_SIZE);
+    assert_eq!(cache.waiting_hashes.len(), 1);
+    cache.flush_hashes();
+    cache
+        .completed_hashes
+        .sort_unstable_by_key(|(index, _)| *index);
+    assert_eq!(cache.completed_hashes, expected);
 }
