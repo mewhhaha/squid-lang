@@ -2007,6 +2007,44 @@ the result only on success. The maintained benchmark keeps its copy
 plans while those pieces are absent.
 [Owned-result read reproducer](pack-compiled-destination-results.json)
 
+### Proving the returned owner is append-only
+
+The next compiler prototype preserves the ABI 8 packet entry and emits a
+separate native entry when it can prove that the result owner only flows
+through appends and returns. The decoder uses ordinary `Array.extend_view`.
+The checker follows rebindings, loop carries and branch merges. Reading or
+borrowing the result, passing it to an opaque call, or returning a different
+owner leaves the entry on the packet path. The earlier read reproducer now
+returns the correct bytes through that path.
+
+The table gives paired medians from 19 rounds on each of two physical
+cores. All arms use the original packs, index witnesses and process metrics.
+
+| Pack | CPU vs copying the result | Peak RSS vs copying the result | Wall vs matched Rust | CPU vs matched Rust | Peak RSS vs matched Rust |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Recorded, 2,547 objects | −1.56% to −0.65% | −8.96% to −8.72% | +1.08% to +1.68% | +0.88% to +1.63% | +2.99% to +3.02% |
+| Larger, 6,413 objects | −3.10% to −2.37% | −20.27% to −20.17% | +0.33% to +0.91% | +0.33% to +0.89% | +0.36% to +0.74% |
+
+All 1,368 timed indexes across the ownership and cleanup comparisons
+matched Git byte for byte. The final copied and direct paths passed 20
+suite boundary witnesses, two recorded pack indexes and 18 delta packs.
+C and x64 AOT both checked native bounds, empty results, guest-backed and
+host-backed views, ordinary return values and recovery after a short
+destination trapped. The five linked native loan tests also passed when
+the companion performed its successful cleanup inside the guest.
+
+Deferring the successful packet reset until the next write saved
+**0.03–0.37% CPU** in the cleanup rerun. Moving invocation cleanup into the
+companion changed CPU by **−0.13% to +0.07%** against host cleanup in the
+same binary. The smaller host change has the more consistent benefit and
+keeps explicit trap cleanup. The larger change is a versioned native
+capability declaring a checked result span and a count, with both leases
+closed before the caller can publish the result. It needs coordinated
+compiler, manifest, and host changes. The compiler probe uses a private
+export name and memory, which the current manifest validator rejects. The
+maintained indexer continues to use checked copy plans.
+[Paired samples, compiler and host patches, and witnesses](pack-checked-destination-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
