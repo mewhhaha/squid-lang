@@ -95,7 +95,10 @@ the archived Squid build still used less CPU there. Adding alignment and
 sinking the candidate-only subtraction increased copied dense-log CPU
 by **2.2–3.2%** in the full repeat. Dense-source guest cycle samples for
 the layout changed by **−2.9% to +1.9%** across the two core placements.
-The patches remain experiments.
+Reassociating the second load's address moved one wrapping addition
+outside the vector loop. That probe changed dense-source CPU by **−0.7% to
++0.02%** and increased copied dense-log CPU by **0.8–1.5%**. The patches
+remain experiments.
 
 The archived Squid configurations led both stock ripgrep modes across
 all six workloads on CPU, wall time, and peak RSS in these runs. Against
@@ -116,7 +119,7 @@ iteration. This requires allocator and spill support for wider native
 values across blocks, with register pressure as the main tradeoff. The
 workload speedup remains unmeasured.
 
-All **3,876** timed outputs and **384** candidate edge comparisons
+All **4,446** timed outputs and **448** candidate edge comparisons
 matched their witnesses. The cycle profiles used separate runs.
 [Paired samples, source patches, profiles, and artifact digests](late-loop-layout-results.json)
 
