@@ -18,12 +18,13 @@ copied scanner across two 15-round warm-tmpfs placements (**−0.9% to
 while leading both stock ripgrep modes by **37–58% CPU** and **85–86%
 peak RSS**. Batching the initial read windows cut Squid filename-search
 CPU by **5.3–5.4%**. A later matched Rust control with twofold window
-growth had the lowest filename CPU in the follow-up. The borrowed
-32 KiB filename prototype used **7.3–8.4% more CPU** and **1.3–1.4%
-less peak RSS** than that control.
+growth had the lowest filename CPU in the follow-up. Batching borrowed
+continuation windows in 32 KiB brought Squid within **1.4–2.1%** of that
+control on CPU. The sparse filename holdout favored the current copied
+runner over the new Squid prototypes.
 [Log measurements](#keeping-successful-offset-predictions-in-one-loop) ·
 [Source measurements](#ranked-byte-pairs-and-lf-reuse-on-the-source-tree) ·
-[Filename measurements](#borrowing-a-filename-batch)
+[Filename measurements](#batching-continuation-windows)
 
 The runner now includes a read-only borrowed-input arm. On the original
 log workloads it used **23–27% less sparse CPU** and **21–22% less dense
@@ -1741,6 +1742,41 @@ opportunity is for the native backend to reuse a validated host span
 across vector reads, while checking the bound on entry and preserving
 recovery from a short or missing loan. The borrowed filename arm remains
 experimental. [Cycle samples and loan recovery cases](borrowed-filename-batch-results.json)
+
+### Batching continuation windows
+
+After the first read, the host packs windows from the remaining files into
+one borrowed span and calls the scanner once per packed batch. Each file
+carries only the bytes needed for a split literal. With a 32 KiB buffer and
+twofold growth, replaying the scored files in lexical order estimated
+**3,276 guest calls**, down from **4,682** with individual continuations.
+Actual parallel traversal can group files differently.
+
+On the original filename search, the 32 KiB C prototype used **6.4–7.5%
+less CPU**, **6.6–8.0% less wall time**, and **3.6–4.0% less peak RSS**
+than copied Squid in the 29-round staging comparison. It still used
+**1.4–2.1% more CPU** than the twofold-growth Rust control and
+**1.3–2.5% more peak RSS** than the lowest-memory Rust control. On the
+sparse filename holdout, fixed twofold growth used **4.5–6.0% more CPU**
+than copied Squid.
+
+An adaptive prototype used twofold growth when at least a quarter of the
+full first windows in a batch matched, with at least two full windows to
+sample. Otherwise it grew the window eightfold and scanned each remaining
+file individually. This brought the sparse holdout penalty down to
+**1.4–1.8% CPU** at 32 KiB. It used **5.4–5.7% less CPU** on the scored
+filename search and **3.2–3.7% less** on the `spin_lock` holdout against
+copied Squid. The original runner stays in the case study. The small
+host policy change captures most of the measured dense benefit. Closing
+the remaining gap on sparse files calls for less guest work per scanned
+byte, including a fast path for loops over a checked borrowed span.
+
+All **4,524** timed outputs matched, including both holdouts against
+stock ripgrep. Each of the three guest prototypes passed **4,842** batch
+checks, **1,728** continuation checks, and ten trap-recovery checks.
+The host passed 63 filesystem checks, including short reads, interrupted
+reads, split literals, and output errors.
+[Read model, paired measurements, and reproducers](filename-continuation-results.json)
 
 ### Keeping the SIMD mask together through inlining
 
