@@ -4,6 +4,51 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### One checked span for the sparse byte scan
+
+The borrowed scanner's scalar byte loop already lowered to a 32-byte
+AVX2 comparison. Cycle samples put most of the guest's sparse-log
+work in that loop, where the generated C checked two loads against
+the bound host memory on each iteration. A wider portable library
+scan still emitted separate checks for its 16-byte loads and used
+**2.5–7.5% more sparse-log CPU** than the same compiler's original
+scanner.
+
+Wtime can now prove the read span for a loop that exits at a
+precomputed exclusive cursor limit. The successful-match arm can
+update the cursor and leave the loop. The fallback keeps the original
+order of loads and traps. On identical Wasm, the verified C backend
+used **2.0–3.1% less sparse-log CPU** in the full suite and **3.6–3.7%**
+less in a separate log repeat. Dense-log CPU changed by **−0.6% to
+0.0%** in the full suite. The Wtime checkpoint also includes the
+existing fix that preserves global writes when a native memory
+check traps. [Verified Wtime revision](https://github.com/mewhhaha/wtime/commit/283f6d2f6f52ee0d72f91c8f6929304d095bb1ee)
+
+In the full 19-round comparison, Squid used **1.6–1.7% less sparse-log
+CPU**, **12.7–19.0% less wall time**, and **80.8–81.4% less peak RSS**
+than mapped Rust. Against windowed Rust, it used **2.4–3.3% less CPU**
+and **3.3–4.6% more peak RSS**. The wall-time comparison ranged from
+**0.4% lower to 13.9% higher**. Buffered direct Rust still held the
+peak-RSS lead on both log plans.
+
+An instrumented sparse run spent about **2 ms CPU** releasing consumed
+pages. Unmapping the same 512 KiB prefixes used **3.9–4.4% more CPU**
+on the full sparse workload. Batching two windows per discard saved
+**5.1–5.5% CPU** and raised peak RSS **36–37%**. Reducing scan windows
+to 256 KiB with the verified backend saved **17% peak RSS** and
+increased sparse CPU by **7.6–12.4%**. The 512 KiB reader remains
+the comparison point. Changing the native loop guard is a local
+optimization. Bringing peak memory down to the buffered reader's
+level at similar CPU would require a cheaper way to retire resident
+pages or a lower-cost buffered input path.
+
+All **5,274** timed outputs and **912** driver edge comparisons
+matched the recorded witnesses. Another **47,520** bounded-view
+checks agreed across C, hardened C, and native x64. These included
+unbound and short views, state writes before a trap, unsigned limits,
+and reuse after a trap. The Wtime branch passed **233** native AOT
+tests, with two ignored. [Paired timings, native profiles, and reproducers](sparse-log-cutoff-results.json)
+
 ### Bounding filename refill memory
 
 Filename searches now cap continuation reads at 32 KiB under both
