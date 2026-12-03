@@ -2508,6 +2508,48 @@ and both original packs through pipes. Ten native tests passed,
 including overlapping loans, canaries, and reuse after a trap.
 [Boundary witnesses and build identities](pack-index-phases-results.json)
 
+### Batching checked delta plans
+
+The recorded packs contain 1,380 and 4,248 offset deltas. Groups of at
+most 16 consecutive deltas reduced the modeled plan calls to 387 and
+969. The guest validates each plan in the batch, and the host resolves
+parents in pack order. This lets a delta use an earlier result in the
+same batch. The prototype uses the existing ABI 8 array interface.
+
+Copying each complete batch reply into the host raised peak RSS by
+**7.1–8.4%** against the same one-delta runner, with mixed CPU results.
+Applying plans directly from the reply removed most of that copy. If a
+base needs rereading, the host copies the unprocessed suffix before
+calling the same guest again. At the end of the scan, resident guest
+memory was **60–64 KiB** for one delta at a time, **284–292 KiB** for
+copied batches, and **152–168 KiB** for the scoped-reply batches. The
+scoped version also inflates commands straight into the batch buffer.
+
+Reusing a fixed header reservation saves two transport calls when the
+reply occupies the same slot. It made **1,166** and **2,164** such reuses
+on the original packs with single-delta plans, but its CPU effect was
+under **0.3%** in the paired trials. A wider initial plan reserve also
+left the larger pack's memory cost above the maintained runner.
+
+Rebuilding with Squid `7af465b0` reduced the maintained pack module from
+**22,125 to 20,527 Wasm bytes**. In the linked rerun, batching saved
+**0.7–1.3% CPU** and added **0.3–3.3% peak RSS** against the one-delta
+path compiled with the same toolchain. The batched build still used
+**0.5–1.5% more CPU** and **1.9–3.2% more peak RSS** than matched Rust.
+Recent Wtime C and x64 shared builds also trailed matched Rust on CPU.
+All **4,452** timed indexes matched Git. The prototype passed **207**
+additional native checks, including parents within a batch, an evicted
+base, fragmented and oversized plans, and the original packs through pipes.
+
+The maintained runner keeps the one-delta path. The current compiler
+build leads Git and Gitoxide on CPU, wall time, and peak RSS. An exclusive
+destination lease would let one guest invocation decode directly into
+the object cache and remove the plan response and range walk. ABI 8
+exposes a read-only host view
+for one invocation. The private destination experiments measured the
+possible gain on these packs and left the public ABI intact.
+[Batch measurements, residency snapshots, and exact artifacts](pack-batched-plans-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
