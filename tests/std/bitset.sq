@@ -21,3 +21,16 @@ io trap_zero_stride (): Unit =>
   if bitset.count bits == 0:
     return ()
   return ()
+
+func shifted_intersections (): Unit ! { test.Test } =>
+  let shorter = bitset.from_predicate 129 (func i => i == 0 or i == 63 or i == 64 or i >= 127)
+  let longer = bitset.from_predicate 195 (func i => i != 0)
+  let common = shorter & longer
+  use test.eq "one-bit shift" 2u32 (bitset.intersection_count common (common >> 1))
+  use test.eq "whole-word shift" 2u32 (bitset.intersection_count common (common >> 64))
+  use test.eq "both sides shifted" 2u32 (bitset.intersection_count (common >> 1) ((common >> 1) >> 64))
+  use test.eq "past end" 0u32 (bitset.intersection_count common (common >> 0xffff_ffff))
+  use test.eq "different view lengths" 2u32 (bitset.intersection_count common (longer >> 130))
+  return ()
+
+io test_shifted_intersections (): test.Report => test.run shifted_intersections

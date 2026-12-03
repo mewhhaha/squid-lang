@@ -1,14 +1,31 @@
-//! Fixed-length sets of nonnegative integer indices, packed 32 bits per word.
-pub type BitSet is opaque = { size: U32, words: #[U32] }
+//! Fixed-length sets of nonnegative integer indices, packed 64 bits per word.
+pub type BitSet is opaque = { size: U32, words: #[U64] }
+
+// The two views describe an intersection. A plain view uses its source twice.
+pub type BitView is opaque = { left: &[U64], right: &[U64], offset: U32, size: U32 }
+
+func word_count (size: U32): U32 =>
+  (size >> 6) + (if (size & 63) == 0 then 0 else 1)
 
 pub func empty (size: U32): BitSet =>
-  let n = (size >> 5) + (if (size & 31) == 0 then 0 else 1)
-  return $BitSet { size, words: @array.fill n 0 }
+  return $BitSet { size, words: @array.fill (word_count size) 0u64 }
+
+/// Pack the indices below `size` that satisfy the predicate.
+@[inline]
+pub func from_predicate (size: U32) -> (keep: U32 -> Bool): BitSet =>
+  let words = @array.generate (word_count size) (func word =>
+    let start = word << 6
+    let bits = 0u64
+    for bit in 0..min 64 (size - start):
+      if keep (start + bit):
+        bits := self | (1u64 << bit.to_u64)
+    return bits)
+  return $BitSet { size, words }
 
 pub func contains (set: BitSet) -> (index: U32): Bool =>
   if index >= set.size:
     return false
-  return (set.words[index >> 5] & (1 << (index & 31))) != 0
+  return (set.words[index >> 6] & (1u64 << (index & 63).to_u64)) != 0
 
 // Insert first, first + step, ... up to the exclusive size of the set.
 pub func insert_stride (set: own BitSet) -> (first: U32) -> (step: U32): BitSet =>
@@ -19,18 +36,81 @@ pub func insert_stride (set: own BitSet) -> (first: U32) -> (step: U32): BitSet 
     let last = size - 1
     let index = first
     for ever:
-      let slot = index >> 5
-      words[slot] := words[slot] | (1 << (index & 31))
+      let slot = index >> 6
+      words[slot] := words[slot] | (1u64 << (index & 63).to_u64)
       if last - index < step:
         break
       index := self + step
   return $BitSet { size, words }
 
+@[inline]
+func popcount (word: U64): U32 =>
+  let pairs = word - ((word >> 1) & 0x5555_5555_5555_5555)
+  let nibbles = (pairs & 0x3333_3333_3333_3333) + ((pairs >> 2) & 0x3333_3333_3333_3333)
+  let bytes = (nibbles + (nibbles >> 4)) & 0x0f0f_0f0f_0f0f_0f0f
+  return ((bytes * 0x0101_0101_0101_0101) >> 56).to_u32
+
 pub func count (set: BitSet): U32 =>
-  let total: U32 = 0
+  let total = 0u32
   for word in set.words:
-    let pairs = word - ((word >> 1) & 0x5555_5555)
-    let nibbles = (pairs & 0x3333_3333) + ((pairs >> 2) & 0x3333_3333)
-    let bytes = (nibbles + (nibbles >> 4)) & 0x0f0f_0f0f
-    total := self + ((bytes * 0x0101_0101) >> 24)
+    total := self + popcount word
+  return total
+
+/// Borrow a bitset as an offsettable, read-only view.
+@[inline]
+pub func view (set: BitSet): BitView =>
+  let words = &set.words[0..set.words.length]
+  return $BitView { left: words, right: words, offset: 0, size: set.size }
+
+/// Borrow the intersection. Its logical length is the shorter input length.
+@[inline]
+pub func BitSet.bit_and (left: BitSet) -> (right: BitSet): BitView =>
+  return $BitView {
+    left: &left.words[0..left.words.length],
+    right: &right.words[0..right.words.length],
+    offset: 0,
+    size: min left.size right.size,
+  }
+
+/// Move each surviving index down by `amount`, discarding the lower bits.
+@[inline]
+pub func BitView.shr (bits: BitView) -> (amount: U32): BitView =>
+  let shift = min amount bits.size
+  return $BitView {
+    left: bits.left, right: bits.right,
+    offset: bits.offset + shift, size: bits.size - shift,
+  }
+
+@[inline]
+pub func BitSet.shr (bits: BitSet) -> (amount: U32): BitView =>
+  return view bits >> amount
+
+@[inline]
+func source_word (bits: BitView) -> (index: U32): U64 =>
+  return bits.left.at index & bits.right.at index
+
+@[inline]
+func shifted_word (bits: BitView) -> (index: U32) -> (shift: U64) -> (limit: U32): U64 =>
+  let low = source_word bits index >> shift
+  if shift == 0 or index + 1 >= limit:
+    return low
+  return low | (source_word bits (index + 1) << (64 - shift))
+
+/// Count common indices directly through the views.
+@[inline]
+pub func intersection_count (left: BitView) -> (right: BitView): U32 =>
+  let size = word_count (min left.size right.size)
+  let left_start = left.offset >> 6
+  let right_start = right.offset >> 6
+  let left_shift = (left.offset & 63).to_u64
+  let right_shift = (right.offset & 63).to_u64
+  let left_limit = word_count (left.size + left.offset)
+  let right_limit = word_count (right.size + right.offset)
+  let total = 0u32
+  for i in 0..size:
+    let a = shifted_word left (left_start + i) left_shift left_limit
+    if a != 0:
+      let word = a & shifted_word right (right_start + i) right_shift right_limit
+      if word != 0:
+        total := self + popcount word
   return total

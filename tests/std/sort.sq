@@ -121,3 +121,16 @@ func sort_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_sort (): test.Report => test.run sort_checks
+
+func top_k_checks (): Unit ! { test.Test } =>
+  let items = #[(2u32, 0u32), (1, 3), (2, 1), (1, 2), (1, 4)]
+  let first = func (key, _) => key
+  let second = func (_, id) => id
+  let selected = sort.top_k_on 2 first items
+  use test.eq "stable cutoff" #[3u32, 2] #[second item | item <- selected]
+  use test.eq "empty result" 0u32 (sort.top_k_on 0 first items).length
+  let ranked = sort.top_k_on 8 identity items
+  use test.eq "tuple keys compare lexicographically" #[2u32, 3, 4, 0, 1] #[second item | item <- ranked]
+  return ()
+
+io test_top_k (): test.Report => test.run top_k_checks

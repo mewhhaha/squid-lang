@@ -256,6 +256,36 @@ pub func fold_pairs (step: (acc, (a, a)) -> acc ! { | e })
         state := next
     return state
 
+/// Fold over consecutive positions `(0, 1), (1, 2), …` in an array.
+/// Empty arrays and singletons return the initial accumulator.
+@[inline]
+pub func fold_adjacent_pairs (step: (acc, (a, a)) -> acc ! { | e })
+  -> (initial: acc)
+  -> (values: #[a]): acc ! { | e } =>
+    if values.length < 2:
+      return initial
+    let previous = values[0]
+    let state = initial
+    for j in 1..values.length:
+      let current = values[j]
+      use next <- step (state, (previous, current))
+      state := next
+      previous := current
+    return state
+
+/// Fold adjacent pairs in a stream, pairing its first item with `first`.
+@[inline]
+pub func fold_adjacent_pairs_from (first: a)
+  -> (step: (acc, (a, a)) -> acc ! { | e })
+  -> (initial: acc)
+  -> (source: (own (a, acc) -> (a -> (a, acc) ! { | e })) -> (own (a, acc) -> (a, acc) ! { | e })): acc ! { | e } =>
+    use pair <- source (func (state: own (a, acc)) -> current =>
+      let (previous, acc) = state
+      use next <- step (acc, (previous, current))
+      return (current, next)) (first, initial)
+    let (_, result) = pair
+    return result
+
 // Keep trait lookup outside the loop helper so the backend can inline the stream callback.
 @[inline]
 func sum_from (initial: own a) -> (source: (own a -> (a -> a ! {| e})) -> (own a -> a ! {| e})): a ! {| e} where { associated "add" a a a } =>

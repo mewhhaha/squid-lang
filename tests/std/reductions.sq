@@ -69,3 +69,13 @@ test "pair folds propagate callback effects":
     use test.holds "earlier position first" (a < b)
     return state + 1u32) 0u32 #[1u32, 2, 3]
   use test.eq "pair count" 3u32 total
+
+@[test.suite]
+test "adjacent pair folds keep only neighbors in order":
+  let digits = func (state, (a, b)) => state * 100 + a * 10 + b
+  let pairs = iter.fold_adjacent_pairs digits 0u32
+  use test.eq "empty" 0u32 (pairs #[])
+  use test.eq "singleton" 0u32 (pairs #[3])
+  use test.eq "order and repeated values" 3113u32 (pairs #[3, 1, 3])
+  let seeded = iter.from_array #[3u32, 1, 3] |> iter.fold_adjacent_pairs_from 2u32 digits 0u32
+  use test.eq "stream with a seed" 233113u32 seeded

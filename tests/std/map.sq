@@ -93,3 +93,31 @@ func trait_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_traits (): test.Report => test.run trait_checks
+
+func upsert_checks (): Unit ! { test.Test } =>
+  let table: map.Map [Text, U32] = map.empty ()
+  let increment = func n => n + 1u32
+  table := map.upsert "key" 7 increment self
+  table := map.upsert "key" 99 increment self
+  let pairs = map.entries table
+  let (key, value) = pairs.at 0
+  use test.eq "one generic entry" 1u32 pairs.length
+  use test.eq "generic entry key" "key" key
+  use test.eq "generic entry value" 8u32 value
+
+  let flat = map.u32_with_capacity 4
+  flat := map.u32_upsert 0 7 increment self
+  for i in 1..32:
+    flat := map.u32_upsert i 7 increment self
+  flat := map.u32_upsert 0 99 increment self
+  flat := map.u32_upsert 31 99 increment self
+  flat := map.u32_remove 1 self
+  let entries = map.u32_entries flat
+  use test.eq "occupied entries" 31u32 entries.length
+  let entry_key = func (id, _) => id
+  let was_updated = func (_, value) => value == 8u32
+  let updated = #[entry_key entry | entry <- entries, was_updated entry]
+  use test.eq "entries updated after growth" #[0u32, 31] (sort.sort updated)
+  return ()
+
+io test_upsert (): test.Report => test.run upsert_checks

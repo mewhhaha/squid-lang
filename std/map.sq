@@ -222,18 +222,19 @@ func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #[Bucket 
         ()
   return dst
 
-pub func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
+/// Insert the initial value on a miss or update the old value on a hit.
+pub func upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask } = map
   let h = hash_fn key
   let idx = h & mask
   for ever:
     case buckets[idx] of
-      $Occupied { key: ek, hash: eh } =>
+      $Occupied { key: ek, value: old, hash: eh } =>
         if eh == h and eq_fn ek key:
-          buckets[idx] := $Occupied { key, value, hash: h }
+          buckets[idx] := $Occupied { key, value: update old, hash: h }
           return $Map { buckets, count, mask }
       $Empty =>
-        buckets[idx] := $Occupied { key, value, hash: h }
+        buckets[idx] := $Occupied { key, value: initial, hash: h }
         count := self + 1
         if count > max_entries (mask + 1):
           let cap = (mask + 1) * 2
@@ -241,6 +242,9 @@ pub func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) ->
           mask := cap - 1
         return $Map { buckets, count, mask }
     idx := (self + 1) & mask
+
+pub func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
+  return upsert_by hash_fn eq_fn key value (always value) map
 
 // Mask before returning the home, so even hash 0xffffffff is distinct from empty.
 func home_slot (entry: Bucket [k, v]) -> (mask: U32): U32 =>
@@ -289,6 +293,17 @@ pub func contains (key: k) -> (map: Map [k, v]): Bool where { Hash k, Eq k } =>
 
 pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   return insert_by hash eq key value map
+
+pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  return upsert_by hash eq key initial update map
+
+/// Return occupied entries in unspecified order.
+pub func entries (map: Map [k, v]): #[(k, v)] =>
+  let out = Array.with_capacity map.count
+  for bucket in map.buckets:
+    if let $Occupied { key, value } = bucket:
+      out := self.push (key, value)
+  return out
 
 pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   return remove_by hash eq key map
@@ -351,13 +366,17 @@ pub func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
     if @u32.eq found 0:
       return $Nothing
 
-pub func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
+/// The flat U32 equivalent of `upsert`, including the zero key.
+@[inline]
+pub func u32_upsert (key: U32) -> (initial: U32) -> (update: U32 -> U32) -> (map: own U32Map): U32Map =>
   let $U32Map { keys, values, zero, has_zero, count, mask } = map
   if @u32.eq key 0:
     let total = if has_zero then count else count + 1
+    let value = if has_zero then update zero else initial
     return $U32Map { keys, values, zero: value, has_zero: true, count: total, mask }
   let idx = u32_slot keys mask key
-  if keys[idx] == 0:
+  let present = keys[idx] != 0
+  if not present:
     if count >= max_entries (mask + 1):
       let cap = (mask + 1) * 2
       let z: U32 = 0
@@ -375,8 +394,22 @@ pub func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
       idx := u32_slot keys mask key
     keys[idx] := key
     count := self + 1
-  values[idx] := value
+  values[idx] := if present then update values[idx] else initial
   return $U32Map { keys, values, zero, has_zero, count, mask }
+
+pub func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
+  return u32_upsert key value (always value) map
+
+/// Return occupied entries in unspecified order, including the zero key.
+pub func u32_entries (map: U32Map): #[(U32, U32)] =>
+  let out = Array.with_capacity map.count
+  if map.has_zero:
+    out := self.push (0u32, map.zero)
+  for i in 0..map.keys.length:
+    let key = map.keys[i]
+    if key != 0:
+      out := self.push (key, map.values.at i)
+  return out
 
 pub func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
   let $U32Map { keys, values, zero, has_zero, count, mask } = map

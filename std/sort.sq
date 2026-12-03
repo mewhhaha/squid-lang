@@ -35,6 +35,10 @@ pub const U64.Ord: Ord U64 = { less: U64.lt }
 pub const I64.Ord: Ord I64 = { less: I64.lt }
 pub const F32.Ord: Ord F32 = { less: float_less }
 pub const F64.Ord: Ord F64 = { less: float_less }
+pub const Tuple.Ord: Ord (a, b) where { Ord a, Ord b } = {
+  less: func (a1, b1) -> (a2, b2) =>
+    Ord.less a1 a2 or (not (Ord.less a2 a1) and Ord.less b1 b2)
+}
 
 // Return a negative number, zero, or a positive number according to Ord.
 pub func compare (left: a) -> (right: a): -1 | 0 | 1 where { Ord a } =>
@@ -503,6 +507,38 @@ func heap_sort_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[?
     xs := sift_by cmp lo end 0 self
     end := self - 1
   return xs
+
+/// Return up to `k` items with the smallest keys, ordered by key.
+/// Equal keys retain input order. Keys are computed once per item.
+pub func top_k_on (k: U32) -> (key: a -> b) -> (xs: #[a]): #[a] where { Ord b } =>
+  let n = min k xs.length
+  if n == 0:
+    return #[]
+  let ranked = func (i: U32) =>
+    let value = xs.at i
+    return (key value, i, value)
+  let cmp = func ((left, i, _): (b, U32, a)) -> ((right, j, _): (b, U32, a)): I32 =>
+    let order = compare left right
+    return (if order == 0 then compare i j else order).to_i32
+
+  // Keep the worst of the retained items at the root of a bounded max heap.
+  let heap = @array.generate n ranked
+  let i = n >> 1
+  for ever:
+    if i == 0:
+      break
+    i := self - 1
+    heap := sift_by cmp 0 n i self
+  for j in n..xs.length:
+    let candidate = ranked j
+    if cmp candidate heap[0] < 0:
+      heap[0] := candidate
+      heap := sift_by cmp 0 n 0 self
+  let sorted = heap_sort_by cmp 0 n heap
+  let items = @array.generate n (func i =>
+    let (_, _, value) = sorted.at i
+    return value)
+  return items
 
 pub func sort_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
   let n = xs.length
