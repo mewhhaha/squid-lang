@@ -1,0 +1,57 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+import { Zero, One } from "std/ops"
+import { Ord, Ordering } from "std/ord"
+
+type Score is data = $Score U32
+
+const Score.Zero: Zero Score = { zero: func () => $Score 0 }
+const Score.One: One Score = { one: func () => $Score 1 }
+
+func Score.add ($Score left) -> ($Score right): Score => $Score (left + right)
+func Score.mul ($Score left) -> ($Score right): Score => $Score (left * right)
+
+private func compare_score ($Score left) -> ($Score right): Ordering =>
+  return Ord.cmp right left
+
+const Score.Ord: Ord Score = { cmp: compare_score }
+
+@[test.suite]
+test "arithmetic reductions preserve wrapping, float order and empty identities":
+  let empty: #[F64] = #[]
+  use test.eq "wrapping U64 sum" 1u64 (iter.from_array #[0xffff_ffff_ffff_ffffu64, 2u64] |> iter.sum)
+  use test.eq "wrapping I32 product" (-2i32) (iter.from_array #[2147483647i32, 2i32] |> iter.product)
+  use test.eq "F32 left fold" 1.0f32 (iter.from_array #[1e20f32, -1e20f32, 1.0f32] |> iter.sum)
+  use test.eq "empty F64 sum" 0.0f64 (iter.from_array empty |> iter.sum)
+  use test.eq "empty F64 product" 1.0f64 (iter.from_array empty |> iter.product)
+
+@[test.suite]
+test "custom numeric types supply sum and product":
+  let values = #[$Score 5, $Score 3, $Score 2]
+  let $Score sum = iter.from_array values |> iter.sum
+  let $Score product = iter.from_array values |> iter.product
+  use test.eq "custom sum" 10u32 sum
+  use test.eq "custom product" 30u32 product
+
+@[test.suite]
+test "extrema respect custom ordering and return Nothing for an empty stream":
+  let values = #[$Score 4, $Score 2, $Score 9]
+  let minimum = iter.from_array values |> iter.min
+  let maximum = iter.from_array values |> iter.max
+  use test.holds "reversed minimum" (case minimum of
+    $Some ($Score 9) => true
+    _ => false)
+  use test.holds "reversed maximum" (case maximum of
+    $Some ($Score 2) => true
+    _ => false)
+  use test.is_nothing "empty minimum" (iter.range 0 0 |> iter.min)
+  use test.is_nothing "empty maximum" (iter.range 0 0 |> iter.max)
+
+@[test.suite]
+test "generic reducers accept effectful streams":
+  use total <- iter.from_array #[1u64, 2u64, 3u64]
+    |> iter.map (func x =>
+      use test.holds "positive input" (x > 0u64)
+      return x + 1u64)
+    |> iter.sum
+  use test.eq "mapped total" 9u64 total
