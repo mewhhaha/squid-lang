@@ -2103,6 +2103,56 @@ be removed. The current CLI still needs a contract for the private
 native entries.
 [Paired samples, cycle profile, source patches, and witnesses](pack-native-call-results.json)
 
+### Reusing checked command slices
+
+Each literal insert constructs a checked view of the command packet.
+The native destination copy used to look up that view's owner again.
+Checking the whole packet at entry left the lookup in place because the
+slice copied the handle into new locals. Reusing the address the slice
+already validated removes a lookup from each of the **25,617** and
+**45,083** literal inserts on the two recorded packs. The native copy
+still checks both actual memory spans.
+
+A source variant borrows the whole command packet as `&[U8]` and passes
+the view through the parser. Its nested slices initially reloaded their
+backing. The revised compiler carries the read-only backing information
+through a slice while checking each new extent. In the emitted decoder,
+the explicit-view version went from five owner checks to one. The ordinary
+array-based source also emits one check when the destination copy reuses a
+checked address.
+
+| Isolated delta replay | Paired CPU change vs local-count control |
+| --- | ---: |
+| Reuse the checked view with the original source | −10.03% to −3.43% |
+| Carry the checked backing through explicit nested views | −9.35% to −5.31% |
+
+The replay covers all 5,628 deltas from the two packs. An independent
+decoder reconstructs the inputs and verifies every object ID against
+Git's index. Each native replay then checks every reconstructed object
+byte for byte. The measured interval starts after the host binds both
+spans and excludes inflation, hashing, and index writing. The nested-view
+change saves about **0.07–0.15 ms** against the local-count control in
+this isolated phase. That puts its expected impact on full-pack CPU at
+about one tenth of a percent.
+
+In the 23-round follow-up on each of two physical cores, reusing the
+checked address cut whole-pack CPU by **0.10–0.40%**. The explicit
+nested-view version cut it by **0.04–0.19%**. The first 19-round series
+had mixed whole-pack results. In the follow-up, the faster checked-address
+arm still used **0.58–0.91% more CPU** and **0.58–3.06% more peak RSS**
+than matched Rust. Every one of the **916** timed indexes matched Git.
+
+The C and x64 witnesses cover nested view extents, a distinct modified
+copy, host and guest inputs, and recovery after a destination trap. The
+three linked candidates each passed 20 suite boundary witnesses, both
+recorded Git indexes, 18 delta packs, and five native loan tests. The
+short-term change reuses the already checked address in the prototype.
+A broader implementation would track borrowed backing across call
+boundaries so the compiler and native backend can reuse a validated span
+without losing ownership or bounds information. That needs validation for
+opaque calls and the versioned result-span contract.
+[Paired samples, replay recipe, source patches, and witnesses](pack-checked-view-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
