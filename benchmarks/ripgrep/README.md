@@ -147,10 +147,14 @@ RSS were **1.9–2.4%** and **6.6–8.4%** higher than tuned Rust. The strongest
 borrowed-log scorer continued to use its C backend.
 
 Restricting the layout change to loops that reuse both operands produced
-the same native search binary as the combined probe. The corresponding
-CSV, replay, thumbnail, Git pack, and HTTP native modules were byte-identical
-with the optimization disabled. All **5,880** timed search outputs and
-**512** edge comparisons matched their witnesses.
+the same native search binary as the combined probe. Wtime `5f8f011`
+emits that exact binary. The corresponding CSV, replay, thumbnail,
+Git pack, and HTTP native modules were byte-identical with the
+optimization disabled. All **5,880** timed search outputs and **512** edge
+comparisons matched their witnesses. The native AOT suite passed, and
+**72** additional search checks covered repeated matches, candidate
+retries, alignment boundaries, and absent literals across AVX2, portable
+x64, and Spectre mitigation mode.
 
 The local change uses the usual allocation of the 128-bit operands and
 only extends them through short cycles. A more general backend could

@@ -14491,5 +14491,184 @@
       },
       "paired_percent": -4.417348028610202
     }
+  },
+  "retained_implementation": {
+    "wtime_revision": "5f8f011ee978c77d08037df6622be86bc92bf6d1",
+    "aot_sha256": "5d4fd17093d17349eba0146a6c25455fbae3f184e36791f58ca2fb759eac0163",
+    "search_module_sha256": "c49e4120362a671263515118d513322b034cbd52b99dc32929295d388b67a488",
+    "verify_binary_identity": {
+      "reference": "cached-layout.so",
+      "byte_identical": true
+    },
+    "other_macro_native_artifacts": {
+      "csv311": "238278096905423dbb7477a7b8142e53128f8aaa990595e8ed8c3cc27b4d7373",
+      "replay": "bc2d829556d4b2516d325100cf59908963d2ecb4c268125a11afc5cd26be7b1e",
+      "thumbnail": "a9cffbde07710129626d80a8b8c78caf3431522287cdff7404d2a77b819aa78e",
+      "pack": "098837e253b6b18e19191efa31ebe783b1900165f41d5c5398aa9fa5f411374b",
+      "http": "3c9b72d447a43c3cb61d771c1e039b8d10c795350e8f61f8f9d748ca80f28d45"
+    },
+    "checks": {
+      "native_aot": {
+        "passed": 233,
+        "ignored": 2,
+        "failed": 0,
+        "require_native_tests": true
+      },
+      "format": "passed for the workspace and standalone AOT compiler",
+      "clippy": "passed with warnings denied for the workspace, AOT compiler, AOT runtime, and Goose tool",
+      "opcode_coverage": "passed with no pending coverage owners",
+      "portable_release_evidence": "passed",
+      "local_release_machine_binary_fingerprints": "six local binary fingerprints were stale, independent of the exact newly built AOT binary and workload checks"
+    },
+    "candidate_reentry_checks": {
+      "fixtures": {
+        "case-00": "f5ed8e308e8f3657bf9d2f601a801bf222baf80311b0e6eba0cbe3766f0c6fe4",
+        "case-01": "299274b76a7c2fdfef3a29b298f689fa00d30502fddca3c52fc73ed619058ffc",
+        "case-02": "916d5beb8cd047022a4fcc684de541ea5d403d8e30de2df281981d8b373bbc44",
+        "case-03": "d329d05d7c52017f1dabcfff34b830d111a70840050887d4d111dc7ff27ec25e",
+        "case-04": "fb1f4767fdade9e5eaa4632924f42d58b8fec3d25a9adac9ce8767738ae25884",
+        "case-05": "99a7932f1136fe3762a3f8d18de06a8d8a9cba083c658e21603dec3b5d6c9428",
+        "case-06": "e2a8c34a0070c7d5fbbdd9425a09927446e1c62b13bc165cff259a253d63c1b2",
+        "case-07": "292f17275b5d774c11fed2b3cb4ec3fad418d238a93fe746062a43d6c81204aa",
+        "case-08": "39f6eaf163a986159abcb28c70c467f126ca91e9d056c8b47a5da34a3a079d5c",
+        "case-09": "885a7b1f5335a9e3f5554225bf5fdcbaf90d3bdabdc3a71ac6097d1fe3162d8f",
+        "case-10": "45356574634b2b4c4f10c8405a9324b7de1810bd64293fbf0ca032c4c243a0e5",
+        "case-11": "d955b653c360ec9d330c4053bc3f558e0f25c035e7de4471547c9217caef41bc",
+        "case-12": "5f8abc722354bb936181d453c62cca6d17a685cf0ac83377ec7e8bad8c17ccd6",
+        "case-13": "2b2a3947a5d9e8a4671b3962ab4152ee798664cecba534ae5e1a565900cb78d7",
+        "case-14": "8608ecea9c394face677a7c936f1199223ab163c74dacf113d5601cfbd730ebd",
+        "case-15": "86e6c0aa24400a1ce5daa431f5cc59693c4f2d9f6a2ba8bbaec951b771d724c2",
+        "case-16": "d08d556e47e64afcea837a37e219775b55fce9f3e7bf8c4b202565a83f168d8a"
+      },
+      "native_modules": {
+        "production-search.so": "c49e4120362a671263515118d513322b034cbd52b99dc32929295d388b67a488",
+        "production-v2.so": "50a2d6fcefca988caec7ce65db649b033265802bd7f0e5b24755d10650745e7f",
+        "production-spectre.so": "76fd7d7534b03f5dcf2eff52fc2e67131eb662303882b3e27c83bca1f23af5a5"
+      },
+      "witnesses": {
+        "0-count-1": {
+          "files": 16,
+          "matches": 11013,
+          "output_sha256": "0d11afeb91179286b21be7a12cef8e1f1a3639e173f74c69bd005e2f21e6cfd6"
+        },
+        "0-count-4": {
+          "files": 16,
+          "matches": 11013,
+          "output_sha256": "0d11afeb91179286b21be7a12cef8e1f1a3639e173f74c69bd005e2f21e6cfd6"
+        },
+        "0-files-1": {
+          "files": 16,
+          "matches": 16,
+          "output_sha256": "409888827368c8bc62761382d31e813dc985b4fc21541dfa29ec591f3770aa68"
+        },
+        "0-files-4": {
+          "files": 16,
+          "matches": 16,
+          "output_sha256": "409888827368c8bc62761382d31e813dc985b4fc21541dfa29ec591f3770aa68"
+        },
+        "1-count-1": {
+          "files": 15,
+          "matches": 1282,
+          "output_sha256": "9ba337ac668b1eb06777d8dc8a5c68792343f8317d834eaa911b957e865f4cf2"
+        },
+        "1-count-4": {
+          "files": 15,
+          "matches": 1282,
+          "output_sha256": "9ba337ac668b1eb06777d8dc8a5c68792343f8317d834eaa911b957e865f4cf2"
+        },
+        "1-files-1": {
+          "files": 15,
+          "matches": 15,
+          "output_sha256": "15ce76f11dcb7b4233288e130745e56a5e7029a3b963d2681b62d5028d3d2e95"
+        },
+        "1-files-4": {
+          "files": 15,
+          "matches": 15,
+          "output_sha256": "15ce76f11dcb7b4233288e130745e56a5e7029a3b963d2681b62d5028d3d2e95"
+        },
+        "2-count-1": {
+          "files": 14,
+          "matches": 1245,
+          "output_sha256": "14b605971382ce6c21ab645ced5c36fe7911da5bea2cd991bfdf2cc24b0a9faa"
+        },
+        "2-count-4": {
+          "files": 14,
+          "matches": 1245,
+          "output_sha256": "14b605971382ce6c21ab645ced5c36fe7911da5bea2cd991bfdf2cc24b0a9faa"
+        },
+        "2-files-1": {
+          "files": 14,
+          "matches": 14,
+          "output_sha256": "cec767374ffdaf9f7f67c93d2d74a2cfbf9ee6d0f8bb65c0959dc236b9d38ceb"
+        },
+        "2-files-4": {
+          "files": 14,
+          "matches": 14,
+          "output_sha256": "cec767374ffdaf9f7f67c93d2d74a2cfbf9ee6d0f8bb65c0959dc236b9d38ceb"
+        },
+        "3-count-1": {
+          "files": 15,
+          "matches": 1188,
+          "output_sha256": "9be8c0580e3d3980b12e38f8744a0f2b41f0de890bdb6bb0de778202f06078bd"
+        },
+        "3-count-4": {
+          "files": 15,
+          "matches": 1188,
+          "output_sha256": "9be8c0580e3d3980b12e38f8744a0f2b41f0de890bdb6bb0de778202f06078bd"
+        },
+        "3-files-1": {
+          "files": 15,
+          "matches": 15,
+          "output_sha256": "27ad57af25b6ab872e2359e5d9372eb7fc69f01aa26e27db10deab1bb273684d"
+        },
+        "3-files-4": {
+          "files": 15,
+          "matches": 15,
+          "output_sha256": "27ad57af25b6ab872e2359e5d9372eb7fc69f01aa26e27db10deab1bb273684d"
+        },
+        "4-count-1": {
+          "files": 13,
+          "matches": 1189,
+          "output_sha256": "74df5ed1ab53a3a903df6b5e877a65d1eef997e042e333fcc516414861f68568"
+        },
+        "4-count-4": {
+          "files": 13,
+          "matches": 1189,
+          "output_sha256": "74df5ed1ab53a3a903df6b5e877a65d1eef997e042e333fcc516414861f68568"
+        },
+        "4-files-1": {
+          "files": 13,
+          "matches": 13,
+          "output_sha256": "d4f9231af17f7dc1a7815a9ea5892b57d1896fac4b3b5601ace42911bd23637d"
+        },
+        "4-files-4": {
+          "files": 13,
+          "matches": 13,
+          "output_sha256": "d4f9231af17f7dc1a7815a9ea5892b57d1896fac4b3b5601ace42911bd23637d"
+        },
+        "5-count-1": {
+          "files": 0,
+          "matches": 0,
+          "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "5-count-4": {
+          "files": 0,
+          "matches": 0,
+          "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "5-files-1": {
+          "files": 0,
+          "matches": 0,
+          "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "5-files-4": {
+          "files": 0,
+          "matches": 0,
+          "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "checks": 72
+    },
+    "candidate_reentry_driver": "import json\nfrom pathlib import Path\nimport random\nimport sys\n\nrepo, work = map(Path, sys.argv[1:])\nsys.path.insert(0, str(repo / 'benchmarks/ripgrep'))\nimport run\n\nout = work / 'input'\nfixtures = out / 'register-reentry-check'\nfixtures.mkdir(exist_ok=True)\nrng = random.Random(78734)\nneedles = ('mZ', 'mabcZ', 'm0abc0defZ', 'm123456789ABCDEZ', 'm123456789ABCDEFZ', 'miss-this-needle')\nlengths = (31, 32, 33, 79, 181, 236, 1003, 4095, 4096, 4097, 65535, 65536, 65537, 262143, 262144, 262145, 786443)\nfor i, size in enumerate(lengths):\n    contents = bytearray(rng.choice(b'mZZxxxx----    \\n\\n\\0') for _ in range(size))\n    points = [0, 7, 15, 16, 23, 30, 31, 32, 33, 48, 63, 64, 127, 128, 4090, 65520, 262136]\n    points += [rng.randrange(size) for _ in range(min(850, size // 4))]\n    for ordinal, point in enumerate(points):\n        needle = needles[(ordinal + i) % (len(needles) - 1)].encode()\n        if point + len(needle) < size:\n            contents[point:point + len(needle)] = needle\n            if ordinal % 2 == 0:\n                contents[point + len(needle)] = 10\n    (fixtures / f'case-{i:02}').write_bytes(contents)\n\noriginal = run.command\n\ndef command(case, arm, where):\n    if arm == 'rg-mmap':\n        return original(case, arm, where)\n    return [work / 'compat-runner', 'squid-direct', str(case.threads), case.mode, work / arm, case.needle, case.root]\n\nrun.command = command\narms = ('production-search.so', 'production-v2.so', 'production-spectre.so')\nreport = {'fixtures': {p.name: run.digest(p) for p in sorted(fixtures.iterdir())}, 'native_modules': {a: run.digest(work / a) for a in arms}, 'witnesses': {}}\nfor index, needle in enumerate(needles):\n    for mode in ('count', 'files'):\n        for threads in (1, 4):\n            name = f'{index}-{mode}-{threads}'\n            case = run.Case(name, fixtures.name, needle, threads, mode)\n            expected = run.run_trial(case, 'rg-mmap', out, (10, 11, 12, 14))\n            for arm in arms:\n                run.parity(expected, run.run_trial(case, arm, out, (10, 11, 12, 14)), f'{name}/{arm}')\n            report['witnesses'][name] = {key: expected[key] for key in ('files', 'matches', 'output_sha256')}\nreport['checks'] = len(report['witnesses']) * len(arms)\n(work / 'register-reentry-check.json').write_text(json.dumps(report, indent=2) + '\\n')\nprint(report['checks'], 'verified executions')\n"
   }
 }
