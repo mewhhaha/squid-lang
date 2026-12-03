@@ -38,7 +38,7 @@ def main(argv=None):
             ("edit", change("false"), True),
             ("reject", change("unresolved_probe"), False),
             ("syntax", change(")"), False),
-            ("lex", original + '\nprivate const bad_probe = "\\q"\n', False),
+            ("lex", original + '\nconst bad_probe = "\\q"\n', False),
             ("recover", original, True),
         ])
     projects = {

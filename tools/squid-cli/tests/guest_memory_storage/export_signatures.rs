@@ -7,18 +7,18 @@ use std::process::Command;
 fn export_signatures_are_available_before_body_checking() {
     let project = TempProject::new().unwrap();
     let source = r#"type Box is data = $Box { value: U32 }
-private func read box => return box.value
-func get (box: Box): U32 => return missing_implementation box
-func id (x: a): a => return x
-const callback: U32 -> U32 = unknown_callback
+func read box => return box.value
+pub func get (box: Box): U32 => return missing_implementation box
+pub func id (x: a): a => return x
+pub const callback: U32 -> U32 = unknown_callback
 "#;
     let check =
-        |body: &str, include_private, exit, checked, missing, diagnostics: &[(&str, &str)]| {
+        |body: &str, all, exit, checked, missing, diagnostics: &[(&str, &str)]| {
             let path = project.write("module.sq", body).unwrap();
             let mut command = Command::new(squidc_bin());
             command.arg("check-exports");
-            if include_private {
-                command.arg("--include-private");
+            if all {
+                command.arg("--all");
             }
             let output = command.arg(path).output().unwrap();
             assert_eq!(output.status.code(), Some(exit), "{output:?}");
@@ -47,7 +47,7 @@ const callback: U32 -> U32 = unknown_callback
     check(source, true, 1, 4, 1, &[("missing_signature", "box")]);
     let extra = [
         source,
-        "func curried (x: U32) -> y: U32 => return x\nconst amount = 3\n",
+        "pub func curried (x: U32) -> y: U32 => return x\npub const amount = 3\n",
     ]
     .concat();
     check(

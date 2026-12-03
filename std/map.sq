@@ -2,17 +2,17 @@
 import { Eq, eq } from "./equality"
 import * as simd from "./simd"
 
-func hash_u64 (value: U64): U32 =>
+pub func hash_u64 (value: U64): U32 =>
   let x = (value ^ (value >> 30)) * 0xca8c8a24b1650dc9
   x := (self ^ (self >> 28)) * 0x379f2b0d12c81aeb
   return U64.to_u32 (x ^ (x >> 32))
 
-func hash_u32 (value: U32): U32 => hash_u64 (U32.to_u64 value)
+pub func hash_u32 (value: U32): U32 => hash_u64 (U32.to_u64 value)
 
-private func read_word (buf: #[U8]) -> (i: U32): U32 =>
+func read_word (buf: #[U8]) -> (i: U32): U32 =>
   return U8.to_u32 buf[i] | (U8.to_u32 buf[i + 1] << 8) | (U8.to_u32 buf[i + 2] << 16) | (U8.to_u32 buf[i + 3] << 24)
 
-func hash_bytes_range (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
+pub func hash_bytes_range (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
   if start >= end:
     return hash_u32 0
   if end > buf.length:
@@ -56,7 +56,7 @@ func hash_bytes_range (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
     b := (self << 21) | (self >> 43)
   return hash_u64 (frame ^ (a + b))
 
-func hash_bytes (buf: #[U8]): U32 =>
+pub func hash_bytes (buf: #[U8]): U32 =>
   let n = buf.length
   if @u32.eq n 8:
     let lo = U32.to_u64 (read_word buf 0)
@@ -68,7 +68,7 @@ func hash_bytes (buf: #[U8]): U32 =>
     return hash_u64 (16u64 * 0x13855b42d9ab645d + lo + hi * 0x379f2b0d12c81aeb)
   return hash_bytes_range buf 0 n
 
-private func long_text (value: Text): U32 =>
+func long_text (value: Text): U32 =>
   let n = value.length
   let h = n
   let lanes = (0xb1650dc9u32, 0x37bd9141u32, 0x12c81aebu32, 0x405962b3u32)
@@ -83,7 +83,7 @@ private func long_text (value: Text): U32 =>
     h := self * 0xb1650dc9 + value[i]
   return hash_u32 h
 
-func hash_text (value: Text): U32 =>
+pub func hash_text (value: Text): U32 =>
   let n = value.length
   if n >= 48:
     return long_text value
@@ -105,57 +105,57 @@ func hash_text (value: Text): U32 =>
   return hash_u64 h
 
 // Keys that compare equal must have equal hashes.
-type Hash a is trait = { hash: a -> U32 }
-func hash (value: a): U32 where { Hash a } => Hash.hash value
+pub type Hash a is trait = { hash: a -> U32 }
+pub func hash (value: a): U32 where { Hash a } => Hash.hash value
 
-private func hash_f32 (value: F32): U32 =>
+func hash_f32 (value: F32): U32 =>
   if value == 0.0f32:
     return hash_u32 0
   if value != value:
     return hash_u32 0x7fc00000
   return hash_u32 value.to_bits
 
-private func hash_f64 (value: F64): U32 =>
+func hash_f64 (value: F64): U32 =>
   if value == 0.0f64:
     return hash_u64 0
   if value != value:
     return hash_u64 0x7ff8000000000000
   return hash_u64 value.to_bits
 
-private func hash_array (values: #[a]): U32 where { Hash a } =>
+func hash_array (values: #[a]): U32 where { Hash a } =>
   let n = values.length
   let acc = n
   for i in 0..values.length:
     acc := self * 0xb1650dc9 + hash values[i]
   return hash_u32 acc
 
-private func hash_maybe (value: Maybe a): U32 where { Hash a } =>
+func hash_maybe (value: Maybe a): U32 where { Hash a } =>
   case value of
     $Nothing => 0
     $Some item => hash_u32 ((hash item) ^ 1)
 
-private func hash_result (value: Result [a, e]): U32 where { Hash a, Hash e } =>
+func hash_result (value: Result [a, e]): U32 where { Hash a, Hash e } =>
   case value of
     $Ok item => hash_u32 ((hash item) ^ 1)
     $Err err => hash_u32 ((hash err) ^ 2)
 
-const Unit.Hash: Hash Unit = { hash: func () => 0 }
-const Bool.Hash: Hash Bool = { hash: func value => if value then 1 else 0 }
-const U8.Hash: Hash U8 = { hash: func value => hash_u32 value.to_u32 }
-const U32.Hash: Hash U32 = { hash: hash_u32 }
-const I32.Hash: Hash I32 = { hash: func value => hash_u32 value.to_u32 }
-const U64.Hash: Hash U64 = { hash: hash_u64 }
-const I64.Hash: Hash I64 = { hash: func value => hash_u64 value.to_u64 }
-const F32.Hash: Hash F32 = { hash: hash_f32 }
-const F64.Hash: Hash F64 = { hash: hash_f64 }
-const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
-const Maybe.Hash: Hash (Maybe a) where { Hash a } = { hash: hash_maybe }
-const Result.Hash: Hash (Result [a, e]) where { Hash a, Hash e } = { hash: hash_result }
+pub const Unit.Hash: Hash Unit = { hash: func () => 0 }
+pub const Bool.Hash: Hash Bool = { hash: func value => if value then 1 else 0 }
+pub const U8.Hash: Hash U8 = { hash: func value => hash_u32 value.to_u32 }
+pub const U32.Hash: Hash U32 = { hash: hash_u32 }
+pub const I32.Hash: Hash I32 = { hash: func value => hash_u32 value.to_u32 }
+pub const U64.Hash: Hash U64 = { hash: hash_u64 }
+pub const I64.Hash: Hash I64 = { hash: func value => hash_u64 value.to_u64 }
+pub const F32.Hash: Hash F32 = { hash: hash_f32 }
+pub const F64.Hash: Hash F64 = { hash: hash_f64 }
+pub const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
+pub const Maybe.Hash: Hash (Maybe a) where { Hash a } = { hash: hash_maybe }
+pub const Result.Hash: Hash (Result [a, e]) where { Hash a, Hash e } = { hash: hash_result }
 
-private func max_entries (cap: U32): U32 =>
+func max_entries (cap: U32): U32 =>
   return cap - (cap >> 2)
 
-private func capacity_for (entries: U32): U32 =>
+func capacity_for (entries: U32): U32 =>
   let cap: U32 = 8
   for ever:
     if entries <= max_entries cap or cap >= 0x40000000:
@@ -163,30 +163,30 @@ private func capacity_for (entries: U32): U32 =>
     cap := self * 2
 
 // The circular probe path from home to scan crosses hole.
-private func crosses (home: U32) -> (hole: U32) -> (scan: U32) -> (mask: U32): Bool =>
+func crosses (home: U32) -> (hole: U32) -> (scan: U32) -> (mask: U32): Bool =>
   return ((hole - home) & mask) < ((scan - home) & mask)
 
-type Bucket [k, v] is data =
+pub type Bucket [k, v] is data =
   | $Empty
   | $Occupied { key: k, value: v, hash: U32 }
 
-type Map [k, v] is data = $Map {
+pub type Map [k, v] is data = $Map {
   buckets: #[Bucket [k, v]],
   count: U32,
   mask: U32,
 }
 
-func with_capacity (min_entries: U32): Map [k, v] =>
+pub func with_capacity (min_entries: U32): Map [k, v] =>
   let cap = capacity_for min_entries
   return $Map { buckets: @array.fill cap $Empty, count: 0, mask: cap - 1 }
 
-func empty (): Map [k, v] => with_capacity 0
+pub func empty (): Map [k, v] => with_capacity 0
 
-func length (map: Map [k, v]): U32 =>
+pub func length (map: Map [k, v]): U32 =>
   let $Map { count } = map
   return count
 
-func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
+pub func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
   let $Map { buckets, mask } = map
   let h = hash_fn key
   let idx = h & mask
@@ -199,12 +199,12 @@ func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: 
       $Empty =>
         return $Nothing
 
-func contains_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Bool =>
+pub func contains_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Bool =>
   case get_by hash_fn eq_fn key map of
     $Some _ => true
     $Nothing => false
 
-private func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #[Bucket [k, v]] =>
+func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #[Bucket [k, v]] =>
   let new_mask = new_cap - 1
   let dst: #[Bucket [k, v]] = @array.fill new_cap $Empty
   for i in 0..old_buckets.length:
@@ -222,7 +222,7 @@ private func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #
         ()
   return dst
 
-func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
+pub func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask } = map
   let h = hash_fn key
   let idx = h & mask
@@ -243,12 +243,12 @@ func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (va
     idx := (self + 1) & mask
 
 // Mask before returning the home, so even hash 0xffffffff is distinct from empty.
-private func home_slot (entry: Bucket [k, v]) -> (mask: U32): U32 =>
+func home_slot (entry: Bucket [k, v]) -> (mask: U32): U32 =>
   case entry of
     $Occupied { hash: h } => h & mask
     $Empty => 0xffffffff
 
-private func close_gap (idx: U32) -> (mask: U32) -> (buckets: own #[?n; Bucket [k, v]]): #[?n; Bucket [k, v]] =>
+func close_gap (idx: U32) -> (mask: U32) -> (buckets: own #[?n; Bucket [k, v]]): #[?n; Bucket [k, v]] =>
   let hole = idx
   let scan = (idx + 1) & mask
   for ever:
@@ -262,7 +262,7 @@ private func close_gap (idx: U32) -> (mask: U32) -> (buckets: own #[?n; Bucket [
   buckets[hole] := $Empty
   return buckets
 
-func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
+pub func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask } = map
   let h = hash_fn key
   let idx = h & mask
@@ -279,21 +279,21 @@ func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (ma
 
 // The _by operations accept a custom policy. Use the same policy for
 // every operation on a map since occupied slots cache the hash.
-func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
+pub func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
   return get_by hash eq key map
 
-func contains (key: k) -> (map: Map [k, v]): Bool where { Hash k, Eq k } =>
+pub func contains (key: k) -> (map: Map [k, v]): Bool where { Hash k, Eq k } =>
   case get key map of
     $Some _ => true
     $Nothing => false
 
-func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   return insert_by hash eq key value map
 
-func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   return remove_by hash eq key map
 
-private func collect_map (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): Map [k, v] where { Hash k, Eq k } =>
+func collect_map (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): Map [k, v] where { Hash k, Eq k } =>
   let out: Map [k, v] = empty ()
   let current = source
   for ever:
@@ -303,16 +303,16 @@ private func collect_map (source: cursor) -> (next: cursor -> Maybe ((k, v), cur
     current := rest
   return out
 
-const Map.FromIterator: FromIterator [Map [k, v], cursor, (k, v)] where { Hash k, Eq k } = {
+pub const Map.FromIterator: FromIterator [Map [k, v], cursor, (k, v)] where { Hash k, Eq k } = {
   collect: collect_map,
 }
 
 // Zero is the empty key marker. Its own binding lives in the map header.
-type U32Map is data = $U32Map {
+pub type U32Map is data = $U32Map {
   keys: #[U32], values: #[U32], zero: U32, has_zero: Bool, count: U32, mask: U32,
 }
 
-func u32_with_capacity (min_entries: U32): U32Map =>
+pub func u32_with_capacity (min_entries: U32): U32Map =>
   let cap = capacity_for min_entries
   let z: U32 = 0
   return $U32Map {
@@ -320,9 +320,9 @@ func u32_with_capacity (min_entries: U32): U32Map =>
     zero: z, has_zero: false, count: 0, mask: cap - 1,
   }
 
-func u32_length (map: U32Map): U32 => map.count
+pub func u32_length (map: U32Map): U32 => map.count
 
-private func u32_slot (keys: #[U32]) -> (mask: U32) -> (key: U32): U32 =>
+func u32_slot (keys: #[U32]) -> (mask: U32) -> (key: U32): U32 =>
   let idx = hash_u32 key & mask
   let first = keys[idx]
   if @u32.eq first key or @u32.eq first 0:
@@ -333,7 +333,7 @@ private func u32_slot (keys: #[U32]) -> (mask: U32) -> (key: U32): U32 =>
     if @u32.eq found 0 or @u32.eq found key:
       return idx
 
-func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
+pub func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
   if @u32.eq key 0:
     return if map.has_zero then $Some map.zero else $Nothing
   let $U32Map { keys, values, mask } = map
@@ -351,7 +351,7 @@ func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
     if @u32.eq found 0:
       return $Nothing
 
-func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
+pub func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
   let $U32Map { keys, values, zero, has_zero, count, mask } = map
   if @u32.eq key 0:
     let total = if has_zero then count else count + 1
@@ -378,7 +378,7 @@ func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
   values[idx] := value
   return $U32Map { keys, values, zero, has_zero, count, mask }
 
-func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
+pub func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
   let $U32Map { keys, values, zero, has_zero, count, mask } = map
   if @u32.eq key 0:
     let total = if has_zero then count - 1 else count
@@ -401,11 +401,11 @@ func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
   return $U32Map { keys, values, zero, has_zero, count, mask }
 
 // Zero is the empty key marker. Its own binding lives in the map header.
-type U64Map is data = $U64Map {
+pub type U64Map is data = $U64Map {
   keys: #[U64], values: #[U64], zero: U64, has_zero: Bool, count: U32, mask: U32,
 }
 
-func u64_with_capacity (min_entries: U32): U64Map =>
+pub func u64_with_capacity (min_entries: U32): U64Map =>
   let cap = capacity_for min_entries
   let z: U64 = 0
   return $U64Map {
@@ -413,11 +413,11 @@ func u64_with_capacity (min_entries: U32): U64Map =>
     zero: z, has_zero: false, count: 0, mask: cap - 1,
   }
 
-func u64_length (map: U64Map): U32 => map.count
+pub func u64_length (map: U64Map): U32 => map.count
 
 // Homes within a linear run are ordered in circular bucket order. When
 // the resident has travelled less far, the search key belongs before it.
-private func u64_slot (keys: #[U64]) -> (mask: U32) -> (key: U64): U32 =>
+func u64_slot (keys: #[U64]) -> (mask: U32) -> (key: U64): U32 =>
   let home = hash_u64 key & mask
   let idx = home
   for ever:
@@ -431,7 +431,7 @@ private func u64_slot (keys: #[U64]) -> (mask: U32) -> (key: U64): U32 =>
     idx := (self + 1) & mask
 
 // Move the occupied suffix forward one position and fill its old head.
-private func u64_place (idx: U32) -> (mask: U32) -> (key: U64) -> (value: U64) -> (keys: own #[U64]) -> (values: own #[U64]): (#[U64], #[U64]) =>
+func u64_place (idx: U32) -> (mask: U32) -> (key: U64) -> (value: U64) -> (keys: own #[U64]) -> (values: own #[U64]): (#[U64], #[U64]) =>
   let carried_key = key
   let carried_value = value
   let pos = idx
@@ -447,14 +447,14 @@ private func u64_place (idx: U32) -> (mask: U32) -> (key: U64) -> (value: U64) -
     carried_key := old
     pos := (self + 1) & mask
 
-func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
+pub func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
   if @u64.eq key 0:
     return if map.has_zero then $Some map.zero else $Nothing
   let $U64Map { keys, values, mask } = map
   let idx = u64_slot keys mask key
   return if @u64.eq keys[idx] key then $Some values[idx] else $Nothing
 
-func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
+pub func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map
   if @u64.eq key 0:
     let total = if has_zero then count else count + 1
@@ -485,7 +485,7 @@ func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
     values[idx] := value
   return $U64Map { keys, values, zero, has_zero, count, mask }
 
-func u64_remove (key: U64) -> (map: own U64Map): U64Map =>
+pub func u64_remove (key: U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map
   if @u64.eq key 0:
     let total = if has_zero then count - 1 else count

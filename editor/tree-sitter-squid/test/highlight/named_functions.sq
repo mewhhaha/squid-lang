@@ -5,12 +5,12 @@ io add (left: U32) -> (right: U32): U32 => return left
 //                 ^^ operator
 //                     ^^^^^ variable.parameter
 
-private func Vec2.add (left: Vec2) -> (right: Vec2): Vec2 => return left
+pub func Vec2.add (left: Vec2) -> (right: Vec2): Vec2 => return left
 // <- keyword.storage.modifier
-//      ^^^^ keyword.function
-//           ^^^^ type
-//                ^^^ function
-//                    ^^^^ variable.parameter
+//  ^^^^ keyword.function
+//       ^^^^ type
+//            ^^^ function
+//                ^^^^ variable.parameter
 
 func identity (value: a): a where { type_rep a } => return value
 // <- keyword.function
@@ -31,7 +31,7 @@ func following value => return value
 // <- keyword.function
 //   ^^^^^^^^^ function
 
-private
+pub
 // <- variable
 // <- !keyword.storage.modifier
 func separate value => return value

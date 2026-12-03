@@ -13,7 +13,6 @@ pub struct DocItem {
     pub name: String,
     pub signature: String,
     pub doc: String,
-    pub is_private: bool,
     pub start: usize,
 }
 
@@ -200,13 +199,11 @@ pub fn parse_doc_modules(stdout: &str, root: &Path) -> Vec<DocModule> {
             for ty in types {
                 let name = ty.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let start = ty.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                let is_private = matches!(ty.get("private"), Some(JsonValue::Bool(true)));
                 items.push(DocItem {
                     kind: "type".to_string(),
                     name,
                     signature: format_type_decl(ty),
                     doc: extract_item_doc(&source, start),
-                    is_private,
                     start,
                 });
             }
@@ -215,13 +212,11 @@ pub fn parse_doc_modules(stdout: &str, root: &Path) -> Vec<DocModule> {
             for eff in effects {
                 let name = eff.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let start = eff.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                let is_private = matches!(eff.get("private"), Some(JsonValue::Bool(true)));
                 items.push(DocItem {
                     kind: "effect".to_string(),
                     name,
                     signature: format_effect_decl(eff),
                     doc: extract_item_doc(&source, start),
-                    is_private,
                     start,
                 });
             }
@@ -230,13 +225,11 @@ pub fn parse_doc_modules(stdout: &str, root: &Path) -> Vec<DocModule> {
             for tr in traits {
                 let name = tr.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let start = tr.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                let is_private = matches!(tr.get("private"), Some(JsonValue::Bool(true)));
                 items.push(DocItem {
                     kind: "contract".to_string(),
                     name,
                     signature: format_trait_decl(tr),
                     doc: extract_item_doc(&source, start),
-                    is_private,
                     start,
                 });
             }
@@ -246,13 +239,11 @@ pub fn parse_doc_modules(stdout: &str, root: &Path) -> Vec<DocModule> {
                 let name = val.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let kind = val.get("kind").and_then(|v| v.as_str()).unwrap_or("func").to_string();
                 let start = val.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                let is_private = matches!(val.get("private"), Some(JsonValue::Bool(true)));
                 items.push(DocItem {
                     kind,
                     name,
                     signature: format_value_decl(val),
                     doc: extract_item_doc(&source, start),
-                    is_private,
                     start,
                 });
             }
@@ -274,7 +265,6 @@ pub fn parse_doc_modules(stdout: &str, root: &Path) -> Vec<DocModule> {
 pub fn query_doc_modules(
     tc: &Toolchain,
     entry: &Path,
-    include_private: bool,
     extra_opts: &[String],
 ) -> Result<(Vec<DocModule>, String), String> {
     let mut opts = extra_opts.to_vec();
@@ -283,9 +273,6 @@ pub fn query_doc_modules(
         "doc-project".to_string(),
         entry.to_string_lossy().into_owned(),
     ];
-    if include_private {
-        args.push("--include-private".to_string());
-    }
     args.extend(opts);
     let res = run_squidc(tc, &args)?;
     let modules = parse_doc_modules(&res.stdout, &tc.root);
@@ -368,7 +355,6 @@ pub fn cmd_doc(tc: &Toolchain, args: &[String]) -> i32 {
     let mut target: Option<String> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut html = false;
-    let mut include_private = false;
     let mut json = false;
     let mut search: Option<String> = None;
     let mut extra_opts: Vec<String> = Vec::new();
@@ -378,16 +364,12 @@ pub fn cmd_doc(tc: &Toolchain, args: &[String]) -> i32 {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "Usage: squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--include-private] [--json]"
+                    "Usage: squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--json]"
                 );
                 return 0;
             }
             "--html" => {
                 html = true;
-                i += 1;
-            }
-            "--include-private" => {
-                include_private = true;
                 i += 1;
             }
             "--json" => {
@@ -478,7 +460,7 @@ pub fn cmd_doc(tc: &Toolchain, args: &[String]) -> i32 {
         return 1;
     };
 
-    let res = query_doc_modules(tc, &entry_path, include_private, &extra_opts);
+    let res = query_doc_modules(tc, &entry_path, &extra_opts);
     if let Some(u) = &temp_umbrella {
         let _ = fs::remove_file(u);
     }
@@ -580,12 +562,7 @@ pub fn cmd_doc(tc: &Toolchain, args: &[String]) -> i32 {
             println!("{}\n", m.module_doc);
         }
         for item in &m.items {
-            let sig = if item.is_private {
-                format!("private {}", item.signature)
-            } else {
-                item.signature.clone()
-            };
-            println!("  {sig}");
+            println!("  {}", item.signature);
             if !item.doc.is_empty() {
                 for line in item.doc.lines().take(2) {
                     println!("    // {line}");

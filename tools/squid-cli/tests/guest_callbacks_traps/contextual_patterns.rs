@@ -59,7 +59,7 @@ fn record_and_guarded_pattern_errors_preserve_context() {
             Some("named fields require a declared record constructor"),
         ),
         (
-            "pub const answer=missing\n",
+            "private const answer=42\n",
             "unknown_modifier",
             Some(
                 "only `io` may declare an entry point (`io name (...) => ...`, `io const`, or `io let`)",

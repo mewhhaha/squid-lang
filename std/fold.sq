@@ -3,7 +3,7 @@ import { Ord } from "./ord"
 import * as order from "./ord"
 
 /// Describe a left-to-right reduction for use with `folds`.
-func reducer (initial: state)
+pub func reducer (initial: state)
   -> (step: state -> item -> state)
   -> (finish: state -> result): (state, (state, item) -> state, state -> result) =>
     let advance = func (pair: (state, item)) =>
@@ -12,21 +12,21 @@ func reducer (initial: state)
     return (initial, advance, finish)
 
 /// Add the elements using their zero and addition operation.
-func sum (): (a, (a, a) -> a, a -> a) where { Zero a, associated "add" a a a } =>
+pub func sum (): (a, (a, a) -> a, a -> a) where { Zero a, associated "add" a a a } =>
   return reducer (Zero.zero ()) (func (state: a) -> (item: a) => state + item) identity
 
 /// Count the inputs with a U32 accumulator.
-func count (): (U32, (U32, a) -> U32, U32 -> U32) =>
+pub func count (): (U32, (U32, a) -> U32, U32 -> U32) =>
   return reducer 0u32 (func state -> _ => state + 1) identity
 
 /// Find the smallest element, returning $Nothing for empty input.
-func min (): (Maybe a, (Maybe a, a) -> Maybe a, Maybe a -> Maybe a) where { Ord a } =>
+pub func min (): (Maybe a, (Maybe a, a) -> Maybe a, Maybe a -> Maybe a) where { Ord a } =>
   return reducer $Nothing (func state -> item => case state of
     $Some current => $Some (order.min current item)
     $Nothing => $Some item) identity
 
 /// Find the largest element, returning $Nothing for empty input.
-func max (): (Maybe a, (Maybe a, a) -> Maybe a, Maybe a -> Maybe a) where { Ord a } =>
+pub func max (): (Maybe a, (Maybe a, a) -> Maybe a, Maybe a -> Maybe a) where { Ord a } =>
   return reducer $Nothing (func state -> item => case state of
     $Some current => $Some (order.max current item)
     $Nothing => $Some item) identity

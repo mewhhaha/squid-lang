@@ -1,13 +1,13 @@
 ==================
-Privacy opacity forwarding and constructor parameters
+API markers opacity forwarding and constructor parameters
 ==================
 
-private type Token is opaque = U32
+pub type Token is opaque = U32
 type Box a is opaque = { value: a }
-private type Alias = U32
-private type Protocol a is contract = { type_rep a }
-private effect Hidden: Unit -> U32
-private io const run = func (value: U32) => return $Token value
+pub type Alias = U32
+pub type Protocol a is contract = { type_rep a }
+pub effect Hidden: Unit -> U32
+pub io const run = func (value: U32) => return $Token value
 const read = func ($Token value) => return value
 export { Token as Ticket, read } from "./tokens"
 
@@ -15,7 +15,7 @@ export { Token as Ticket, read } from "./tokens"
 
 (source_file
   (type_header
-    (private_modifier)
+    (pub_modifier)
     (type_identifier))
   (opaque_header)
   (type_identifier)
@@ -28,28 +28,28 @@ export { Token as Ticket, read } from "./tokens"
       (identifier))
     (identifier))
   (type_header
-    (private_modifier)
+    (pub_modifier)
     (type_identifier))
   (operator)
   (type_identifier)
   (type_header
-    (private_modifier)
+    (pub_modifier)
     (type_identifier)
     (type_parameter))
   (contract_header)
   (braced
     (identifier)
     (identifier))
-  (private_effect_header
-    (private_modifier))
+  (pub_effect_header
+    (pub_modifier))
   (type_identifier)
   (separator)
   (type_identifier)
   (operator)
   (type_identifier)
   (function_binding
-    (private_binding
-      (private_modifier)
+    (pub_binding
+      (pub_modifier)
       (entry_binding
         (io_modifier)
         (binding_keyword)))
@@ -93,8 +93,8 @@ export { Token as Ticket, read } from "./tokens"
 Declaration words remain ordinary binding and parameter names
 ==================
 
-const private = func opaque => return opaque
-const export = func private => return private
+const pub = func opaque => return opaque
+const export = func pub => return pub
 const opaque = func export => return export
 
 ---
@@ -118,8 +118,8 @@ const opaque = func export => return export
   (operator)
   (keyword)
   (function_binding
-    (private_binding
-      (private_modifier)
+    (pub_binding
+      (pub_modifier)
       (binding_keyword))
     (identifier)
     (operator)

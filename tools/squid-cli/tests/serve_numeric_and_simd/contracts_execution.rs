@@ -1,14 +1,14 @@
 use super::helpers::*;
 
 #[test]
-fn trait_methods_select_caller_evidence_and_private_defining_implementation() {
+fn trait_methods_select_caller_evidence_and_defining_implementation() {
     let (_project, mut client) = open_project(
         [
             (
                 "convert.sq",
                 r#"
 type Read a is trait = { read: a -> U32 }
-private const U32.Read: Read U32 = {
+const U32.Read: Read U32 = {
   read: func (value: U32) => return value + 1,
 }
 func generic (value: a): U32 where { Read a } => return Read.read value

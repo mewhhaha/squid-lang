@@ -34,7 +34,7 @@ io gcd_not_kw (args: #[U32]): U32 =>
   return a
 
 // Recursive Euclid gives the reference without the two-carry loop shape.
-private func reference_gcd (a: U32) -> (b: U32): U32 =>
+func reference_gcd (a: U32) -> (b: U32): U32 =>
   if b == 0:
     return a
   return reference_gcd b (a % b)

@@ -2,137 +2,137 @@
 // Standard operators are ordinary functions built on @type.call and @pipe.
 // Boolean and/or and $ application remain language syntax.
 
-func (+) left -> right => @type.call "add" left right
-func (-) left -> right => @type.call "sub" left right
-func (*) left -> right => @type.call "mul" left right
-func (/) left -> right => @type.call "div" left right
-func (%) left -> right => @type.call "rem" left right
-func (&) left -> right => @type.call "bit_and" left right
-func (|) left -> right => @type.call "bit_or" left right
-func (^) left -> right => @type.call "bit_xor" left right
-func (<<) value -> count => @type.call "shl" value count
-func (>>) value -> count => @type.call "shr" value count
-func (==) left -> right => @type.call "eq" left right
-func (!=) left -> right => @type.call "ne" left right
-func (<) left -> right => @type.call "lt" left right
-func (<=) left -> right => @type.call "le" left right
-func (>) left -> right => @type.call "gt" left right
-func (>=) left -> right => @type.call "ge" left right
-func (|>) value -> function => @pipe value function
-func (<|) function -> value => @pipe value function
+pub func (+) left -> right => @type.call "add" left right
+pub func (-) left -> right => @type.call "sub" left right
+pub func (*) left -> right => @type.call "mul" left right
+pub func (/) left -> right => @type.call "div" left right
+pub func (%) left -> right => @type.call "rem" left right
+pub func (&) left -> right => @type.call "bit_and" left right
+pub func (|) left -> right => @type.call "bit_or" left right
+pub func (^) left -> right => @type.call "bit_xor" left right
+pub func (<<) value -> count => @type.call "shl" value count
+pub func (>>) value -> count => @type.call "shr" value count
+pub func (==) left -> right => @type.call "eq" left right
+pub func (!=) left -> right => @type.call "ne" left right
+pub func (<) left -> right => @type.call "lt" left right
+pub func (<=) left -> right => @type.call "le" left right
+pub func (>) left -> right => @type.call "gt" left right
+pub func (>=) left -> right => @type.call "ge" left right
+pub func (|>) value -> function => @pipe value function
+pub func (<|) function -> value => @pipe value function
 
-func add left -> right => @type.call "add" left right
-func sub left -> right => @type.call "sub" left right
-func mul left -> right => @type.call "mul" left right
-func div left -> right => @type.call "div" left right
-func rem left -> right => @type.call "rem" left right
-func bit_and left -> right => @type.call "bit_and" left right
-func bit_or left -> right => @type.call "bit_or" left right
-func bit_xor left -> right => @type.call "bit_xor" left right
-func shl value -> count => @type.call "shl" value count
-func shr value -> count => @type.call "shr" value count
-func bit_not value => value.bit_not
-func eq left -> right => @type.call "eq" left right
-func ne left -> right => @type.call "ne" left right
-func lt left -> right => @type.call "lt" left right
-func le left -> right => @type.call "le" left right
-func gt left -> right => @type.call "gt" left right
-func ge left -> right => @type.call "ge" left right
+pub func add left -> right => @type.call "add" left right
+pub func sub left -> right => @type.call "sub" left right
+pub func mul left -> right => @type.call "mul" left right
+pub func div left -> right => @type.call "div" left right
+pub func rem left -> right => @type.call "rem" left right
+pub func bit_and left -> right => @type.call "bit_and" left right
+pub func bit_or left -> right => @type.call "bit_or" left right
+pub func bit_xor left -> right => @type.call "bit_xor" left right
+pub func shl value -> count => @type.call "shl" value count
+pub func shr value -> count => @type.call "shr" value count
+pub func bit_not value => value.bit_not
+pub func eq left -> right => @type.call "eq" left right
+pub func ne left -> right => @type.call "ne" left right
+pub func lt left -> right => @type.call "lt" left right
+pub func le left -> right => @type.call "le" left right
+pub func gt left -> right => @type.call "gt" left right
+pub func ge left -> right => @type.call "ge" left right
 
-type Maybe a is data = $Some a | $Nothing
-type Result [value, error] is data = $Ok value | $Err error
-type Iteration [state, result] is data = $Continue state | $Done result
-type Type witness is data = $Type witness
+pub type Maybe a is data = $Some a | $Nothing
+pub type Result [value, error] is data = $Ok value | $Err error
+pub type Iteration [state, result] is data = $Continue state | $Done result
+pub type Type witness is data = $Type witness
 // Composable effect handler layers and handled computations.
-type Layer [inner, outer] is data = $Layer { inner: inner, outer: outer }
-type Handled [body, handler] is data = $Handled { body: body, handler: handler }
+pub type Layer [inner, outer] is data = $Layer { inner: inner, outer: outer }
+pub type Handled [body, handler] is data = $Handled { body: body, handler: handler }
 // Represented opaque handles for compiler-verified multi-core batch kernels and isolated processes.
-type Kernel [ctx, item, out] is opaque = (U32, (U32, U32), (U32, U32), (U32, U32))
-type Process [cfg, cmd, reply] is opaque = (U32, (U32, U32))
+pub type Kernel [ctx, item, out] is opaque = (U32, (U32, U32), (U32, U32), (U32, U32))
+pub type Process [cfg, cmd, reply] is opaque = (U32, (U32, U32))
 // Text stores Unicode scalar values; std/text validates external scalar arrays.
-type Text = #[U32]
+pub type Text = #[U32]
 // String stores validated UTF-8 bytes as a zero-overhead opaque wrapper over #[U8].
-type String is opaque = #[U8]
+pub type String is opaque = #[U8]
 
 // The expected result selects its type's ordinary `from` member.
-func from value => @type.result "from" value
+pub func from value => @type.result "from" value
 
-func F32.from value => value.to_f32
-func U32.from value => value.to_u32
-func F32.to_f32 (value: F32) => value
-func U32.to_u32 (value: U32) => value
+pub func F32.from value => value.to_f32
+pub func U32.from value => value.to_u32
+pub func F32.to_f32 (value: F32) => value
+pub func U32.to_u32 (value: U32) => value
 
-func identity value => value
-func apply function -> value => function value
-func pipe value -> function => function value
-func always value -> ignored => value
-func compose outer -> inner -> value => outer (inner value)
-func flip combine -> right -> left => combine left right
-func on combine -> project -> left -> right => combine (project left) (project right)
+pub func identity value => value
+pub func apply function -> value => function value
+pub func pipe value -> function => function value
+pub func always value -> ignored => value
+pub func compose outer -> inner -> value => outer (inner value)
+pub func flip combine -> right -> left => combine left right
+pub func on combine -> project -> left -> right => combine (project left) (project right)
 
-func layer inner -> outer => $Layer { inner, outer }
-func Layer.layer (self: Layer [a, b]) -> outer => $Layer { inner: self, outer }
-func Function.handle f -> h => $Handled { body: f, handler: h }
-func Function.run f -> arg => f arg
-func Handled.handle (self: Handled [b, h]) -> next => $Handled { body: self, handler: next }
+pub func layer inner -> outer => $Layer { inner, outer }
+pub func Layer.layer (self: Layer [a, b]) -> outer => $Layer { inner: self, outer }
+pub func Function.handle f -> h => $Handled { body: f, handler: h }
+pub func Function.run f -> arg => f arg
+pub func Handled.handle (self: Handled [b, h]) -> next => $Handled { body: self, handler: next }
 
-func Bool.not value => if value then false else true
-func Bool.eq left -> right => if left then right else Bool.not right
-func Bool.ne left -> right => Bool.not (Bool.eq left right)
+pub func Bool.not value => if value then false else true
+pub func Bool.eq left -> right => if left then right else Bool.not right
+pub func Bool.ne left -> right => Bool.not (Bool.eq left right)
 
-func Type.eq left -> right => case left, right of
+pub func Type.eq left -> right => case left, right of
   $Type a, $Type b => @type.same a b
-func Type.ne left -> right => Bool.not (Type.eq left right)
+pub func Type.ne left -> right => Bool.not (Type.eq left right)
 
-const U32.add = @u32.add
-const U32.sub = @u32.sub
-const U32.mul = @u32.mul
+pub const U32.add = @u32.add
+pub const U32.sub = @u32.sub
+pub const U32.mul = @u32.mul
 // Division/remainder require a nonzero divisor. Shifts use the low five bits.
-const U32.div = @u32.div
-const U32.rem = @u32.rem
-const U32.bit_and = @u32.bit_and
-const U32.bit_or = @u32.bit_or
-const U32.bit_xor = @u32.bit_xor
-func U32.bit_not value => @u32.bit_xor value 0xFFFFFFFF
-const U32.shl = @u32.shl
-const U32.shr = @u32.shr
-func U32.abs value => value
-const U32.eq = @u32.eq
-const U32.ne = @u32.ne
-const U32.lt = @u32.lt
-const U32.le = @u32.le
-const U32.gt = @u32.gt
-const U32.ge = @u32.ge
-const U32.to_f32 = @u32.to_f32
+pub const U32.div = @u32.div
+pub const U32.rem = @u32.rem
+pub const U32.bit_and = @u32.bit_and
+pub const U32.bit_or = @u32.bit_or
+pub const U32.bit_xor = @u32.bit_xor
+pub func U32.bit_not value => @u32.bit_xor value 0xFFFFFFFF
+pub const U32.shl = @u32.shl
+pub const U32.shr = @u32.shr
+pub func U32.abs value => value
+pub const U32.eq = @u32.eq
+pub const U32.ne = @u32.ne
+pub const U32.lt = @u32.lt
+pub const U32.le = @u32.le
+pub const U32.gt = @u32.gt
+pub const U32.ge = @u32.ge
+pub const U32.to_f32 = @u32.to_f32
 
-const F32.add = @f32.add
-const F32.sub = @f32.sub
-const F32.mul = @f32.mul
-const F32.div = @f32.div
-const F32.eq = @f32.eq
-const F32.ne = @f32.ne
-const F32.lt = @f32.lt
-const F32.le = @f32.le
-const F32.gt = @f32.gt
-const F32.ge = @f32.ge
-const F32.neg = @f32.neg
-const F32.abs = @f32.abs
-const F32.sqrt = @f32.sqrt
-const F32.floor = @f32.floor
-const F32.ceil = @f32.ceil
-const F32.trunc = @f32.trunc
+pub const F32.add = @f32.add
+pub const F32.sub = @f32.sub
+pub const F32.mul = @f32.mul
+pub const F32.div = @f32.div
+pub const F32.eq = @f32.eq
+pub const F32.ne = @f32.ne
+pub const F32.lt = @f32.lt
+pub const F32.le = @f32.le
+pub const F32.gt = @f32.gt
+pub const F32.ge = @f32.ge
+pub const F32.neg = @f32.neg
+pub const F32.abs = @f32.abs
+pub const F32.sqrt = @f32.sqrt
+pub const F32.floor = @f32.floor
+pub const F32.ceil = @f32.ceil
+pub const F32.trunc = @f32.trunc
 // Truncates toward zero and saturates; NaN/negative values become zero.
-const F32.to_u32 = @f32.to_u32
-func F32.min left -> right => if F32.lt left right then left else right
-func F32.max left -> right => if F32.gt left right then left else right
-func F32.clamp low -> high -> value => F32.min high (F32.max low value)
-func F32.lerp left -> right -> weight => F32.add left (F32.mul (F32.sub right left) weight)
-func F32.square value => F32.mul value value
-func F32.length3 x -> y -> z => F32.sqrt (F32.add (F32.add (F32.square x) (F32.square y)) (F32.square z))
-func F32.is_finite value => F32.le (F32.abs value) 3.402823466e38
+pub const F32.to_u32 = @f32.to_u32
+pub func F32.min left -> right => if F32.lt left right then left else right
+pub func F32.max left -> right => if F32.gt left right then left else right
+pub func F32.clamp low -> high -> value => F32.min high (F32.max low value)
+pub func F32.lerp left -> right -> weight => F32.add left (F32.mul (F32.sub right left) weight)
+pub func F32.square value => F32.mul value value
+pub func F32.length3 x -> y -> z => F32.sqrt (F32.add (F32.add (F32.square x) (F32.square y)) (F32.square z))
+pub func F32.is_finite value => F32.le (F32.abs value) 3.402823466e38
 
 // A positive finite period wraps finite values into [0, period).
-func F32.wrap period -> value =>
+pub func F32.wrap period -> value =>
   let wrapped = F32.sub value (F32.mul period (F32.floor (F32.div value period)))
   if F32.ge wrapped period:
     return 0.0
@@ -140,20 +140,20 @@ func F32.wrap period -> value =>
     return F32.add wrapped period
   return wrapped
 
-func F32.lerp_angle left -> right -> weight =>
+pub func F32.lerp_angle left -> right -> weight =>
   let difference = F32.sub (F32.wrap 6.283185307 (F32.add (F32.sub right left) 3.141592654)) 3.141592654
   return F32.add left (F32.mul difference weight)
 
 // Split 2*pi keeps range reduction accurate for |radians| <= 8192.
 // Outside that explicit range, trig returns NaN instead of inaccurate geometry.
-func f32_reduced_radians value =>
+pub func f32_reduced_radians value =>
   if F32.gt (F32.abs value) 8192.0:
     return F32.div 0.0 0.0
   let turns = F32.floor (F32.add (F32.mul value 0.15915494309189535) 0.5)
   return F32.sub (F32.sub value (F32.mul turns 6.28125)) (F32.mul turns 0.001935307179586477)
 
 // Fold to [-pi/2, pi/2], then evaluate the degree-11 Taylor polynomial.
-func f32_sin_reduced angle =>
+pub func f32_sin_reduced angle =>
   let x = if F32.gt angle 1.570796327 then F32.sub 3.141592654 angle
     else if F32.lt angle (-1.570796327) then F32.sub (-3.141592654) angle
     else angle
@@ -164,7 +164,7 @@ func f32_sin_reduced angle =>
   let term_3 = F32.add (-1.666666666666667e-1) (F32.mul square term_5)
   return F32.mul x (F32.add 1.0 (F32.mul square term_3))
 
-func f32_cos_reduced value =>
+pub func f32_cos_reduced value =>
   let angle = F32.abs value
   let outside = F32.gt angle 1.570796327
   let x = if outside then F32.sub 3.141592654 angle else angle
@@ -177,50 +177,50 @@ func f32_cos_reduced value =>
   let result = F32.add 1.0 (F32.mul square term_2)
   return if outside then F32.neg result else result
 
-func F32.sin value => f32_sin_reduced (f32_reduced_radians value)
-func F32.cos value => f32_cos_reduced (f32_reduced_radians value)
-func F32.sin_cos value =>
+pub func F32.sin value => f32_sin_reduced (f32_reduced_radians value)
+pub func F32.cos value => f32_cos_reduced (f32_reduced_radians value)
+pub func F32.sin_cos value =>
   let angle = f32_reduced_radians value
   return (f32_sin_reduced angle, f32_cos_reduced angle)
 
 // Like division, tan is unbounded near odd multiples of pi/2.
-func F32.tan value =>
+pub func F32.tan value =>
   let angle = f32_reduced_radians value
   return F32.div (f32_sin_reduced angle) (f32_cos_reduced angle)
 
-const pi = 3.141592653589793
-const tau = 6.283185307179586
-func abs value => value.abs
-func min left -> right => if left < right then left else right
-func max left -> right => if left > right then left else right
-func clamp low -> high -> value => min high (max low value)
-func lerp left -> right => @type.call "lerp" left right
-func square value => value * value
-const sqrt = F32.sqrt
-const floor = F32.floor
-const ceil = F32.ceil
-const trunc = F32.trunc
-const sin = F32.sin
-const cos = F32.cos
-const tan = F32.tan
-const sin_cos = F32.sin_cos
-const wrap = F32.wrap
-const lerp_angle = F32.lerp_angle
-const is_finite = F32.is_finite
-const saturate = clamp 0.0 1.0
-func smoothstep low -> high -> value =>
+pub const pi = 3.141592653589793
+pub const tau = 6.283185307179586
+pub func abs value => value.abs
+pub func min left -> right => if left < right then left else right
+pub func max left -> right => if left > right then left else right
+pub func clamp low -> high -> value => min high (max low value)
+pub func lerp left -> right => @type.call "lerp" left right
+pub func square value => value * value
+pub const sqrt = F32.sqrt
+pub const floor = F32.floor
+pub const ceil = F32.ceil
+pub const trunc = F32.trunc
+pub const sin = F32.sin
+pub const cos = F32.cos
+pub const tan = F32.tan
+pub const sin_cos = F32.sin_cos
+pub const wrap = F32.wrap
+pub const lerp_angle = F32.lerp_angle
+pub const is_finite = F32.is_finite
+pub const saturate = clamp 0.0 1.0
+pub func smoothstep low -> high -> value =>
   let t = saturate ((value - low) / (high - low))
   return t * t * (3.0 - 2.0 * t)
 
-func Maybe.pure value => $Some value
-func Maybe.map transform -> candidate => case candidate of
+pub func Maybe.pure value => $Some value
+pub func Maybe.map transform -> candidate => case candidate of
   $Some value => $Some (transform value)
   $Nothing => $Nothing
-func Maybe.bind candidate -> next => case candidate of
+pub func Maybe.bind candidate -> next => case candidate of
   $Some value => next value
   $Nothing => $Nothing
 // Finish each callback before advancing, so iteration uses constant stack.
-func Maybe.iterate initial -> step =>
+pub func Maybe.iterate initial -> step =>
   let state = initial
   for ever:
     use candidate <- step state
@@ -229,39 +229,39 @@ func Maybe.iterate initial -> step =>
     let $Some ($Continue next) = candidate else:
       return $Nothing
     state := next
-func Maybe.unwrap_or fallback -> candidate => case candidate of
+pub func Maybe.unwrap_or fallback -> candidate => case candidate of
   $Some value => value
   $Nothing => fallback
-func Maybe.is_some candidate => case candidate of
+pub func Maybe.is_some candidate => case candidate of
   $Some _ => true
   $Nothing => false
-func Maybe.is_none candidate => case candidate of
+pub func Maybe.is_none candidate => case candidate of
   $Some _ => false
   $Nothing => true
-func Maybe.filter predicate -> candidate => case candidate of
+pub func Maybe.filter predicate -> candidate => case candidate of
   $Some value => if predicate value then candidate else $Nothing
   $Nothing => $Nothing
-func Maybe.flatten candidate => case candidate of
+pub func Maybe.flatten candidate => case candidate of
   $Some inner => inner
   $Nothing => $Nothing
-func Maybe.unwrap_or_else fallback -> candidate => case candidate of
+pub func Maybe.unwrap_or_else fallback -> candidate => case candidate of
   $Some value => value
   $Nothing => fallback ()
-func Maybe.to_result error -> candidate => case candidate of
+pub func Maybe.to_result error -> candidate => case candidate of
   $Some value => $Ok value
   $Nothing => $Err error
 
-func Result.pure value => $Ok value
-func Result.map transform -> candidate => case candidate of
+pub func Result.pure value => $Ok value
+pub func Result.map transform -> candidate => case candidate of
   $Ok value => $Ok (transform value)
   $Err error => $Err error
-func Result.map_error transform -> candidate => case candidate of
+pub func Result.map_error transform -> candidate => case candidate of
   $Ok value => $Ok value
   $Err error => $Err (transform error)
-func Result.bind candidate -> next => case candidate of
+pub func Result.bind candidate -> next => case candidate of
   $Ok value => next value
   $Err error => $Err error
-func Result.iterate initial -> step =>
+pub func Result.iterate initial -> step =>
   let state = initial
   for ever:
     use candidate <- step state
@@ -272,77 +272,77 @@ func Result.iterate initial -> step =>
         return $Ok result
       if let $Err error = candidate:
         return $Err error
-func Result.unwrap_or fallback -> candidate => case candidate of
+pub func Result.unwrap_or fallback -> candidate => case candidate of
   $Ok value => value
   $Err _ => fallback
-func Result.unwrap_or_else fallback -> candidate => case candidate of
+pub func Result.unwrap_or_else fallback -> candidate => case candidate of
   $Ok value => value
   $Err _ => fallback ()
-func Result.to_maybe candidate => case candidate of
+pub func Result.to_maybe candidate => case candidate of
   $Ok value => $Some value
   $Err _ => $Nothing
-func Result.is_ok candidate => case candidate of
+pub func Result.is_ok candidate => case candidate of
   $Ok _ => true
   $Err _ => false
-func Result.is_err candidate => case candidate of
+pub func Result.is_err candidate => case candidate of
   $Ok _ => false
   $Err _ => true
 
-func Array.length (values: #[a]): U32 => @array.length values
-func View.length (values: &[a]): U32 => @storage.length values
-func Array.at (values: #[a]) -> (index: U32) => @array.get values index
-func View.at (values: &[a]) -> (index: U32) => @storage.read values index
-func Array.replace (values: own #[a]) -> (index: U32) -> (value: a): #[a] =>
+pub func Array.length (values: #[a]): U32 => @array.length values
+pub func View.length (values: &[a]): U32 => @storage.length values
+pub func Array.at (values: #[a]) -> (index: U32) => @array.get values index
+pub func View.at (values: &[a]) -> (index: U32) => @storage.read values index
+pub func Array.replace (values: own #[a]) -> (index: U32) -> (value: a): #[a] =>
   values[index] := value
   return values
-func Array.is_empty (values: #[a]): Bool => Array.length values == 0
-func Array.get (values: #[a]) -> (index: U32): Maybe a =>
+pub func Array.is_empty (values: #[a]): Bool => Array.length values == 0
+pub func Array.get (values: #[a]) -> (index: U32): Maybe a =>
   if index < Array.length values:
     return $Some (@array.get values index)
   return $Nothing
-func View.get (values: &[a]) -> (index: U32): Maybe a =>
+pub func View.get (values: &[a]) -> (index: U32): Maybe a =>
   if index < View.length values:
     return $Some (@storage.read values index)
   return $Nothing
-func Array.set (values: #[a]) -> (index: U32) -> (value: a): Maybe #[a] =>
+pub func Array.set (values: #[a]) -> (index: U32) -> (value: a): Maybe #[a] =>
   if index < Array.length values:
     return $Some (@array.set values index value)
   return $Nothing
 
 // Pool iteration borrows a captured range.
-type PoolCursor a is data = $PoolCursor { values: &[a], index: U32 }
-func Array.iter (values: #[a]) => $PoolCursor {values: &values[0..values.length], index: 0}
-func View.iter (values: &[a]) => $PoolCursor {values, index: 0}
-func PoolCursor.iter (cursor: PoolCursor a) => cursor
-func PoolCursor.next (cursor: PoolCursor a) => if cursor.index < cursor.values.length then $Some (cursor.values[cursor.index], $PoolCursor {values: cursor.values, index: cursor.index + 1}) else $Nothing
+pub type PoolCursor a is data = $PoolCursor { values: &[a], index: U32 }
+pub func Array.iter (values: #[a]) => $PoolCursor {values: &values[0..values.length], index: 0}
+pub func View.iter (values: &[a]) => $PoolCursor {values, index: 0}
+pub func PoolCursor.iter (cursor: PoolCursor a) => cursor
+pub func PoolCursor.next (cursor: PoolCursor a) => if cursor.index < cursor.values.length then $Some (cursor.values[cursor.index], $PoolCursor {values: cursor.values, index: cursor.index + 1}) else $Nothing
 
-type ZipCursor [sources, items] is data = $ZipCursor { values: Zipped sources items, index: U32, length: U32 }
-func Zipped.iter (values: Zipped sources items): ZipCursor [sources, items] =>
+pub type ZipCursor [sources, items] is data = $ZipCursor { values: Zipped sources items, index: U32, length: U32 }
+pub func Zipped.iter (values: Zipped sources items): ZipCursor [sources, items] =>
   return $ZipCursor { values, index: 0, length: @storage.zip_length values }
-func ZipCursor.iter (cursor: ZipCursor [sources, items]) => cursor
-func ZipCursor.next (cursor: ZipCursor [sources, items]): Maybe (items, ZipCursor [sources, items]) =>
+pub func ZipCursor.iter (cursor: ZipCursor [sources, items]) => cursor
+pub func ZipCursor.next (cursor: ZipCursor [sources, items]): Maybe (items, ZipCursor [sources, items]) =>
   if cursor.index >= cursor.length:
     return $Nothing
   let value = @storage.zip_at cursor.values cursor.index
   return $Some (value, $ZipCursor { values: cursor.values, index: cursor.index + 1, length: cursor.length })
 
-type SeqCursor a is data = $SeqCursor { values: ~[a], index: U32 }
-func Seq.iter (values: ~[a]): SeqCursor a => $SeqCursor { values: Seq.copy values, index: 0 }
-func SeqCursor.iter (cursor: SeqCursor a): SeqCursor a => $SeqCursor { values: Seq.copy cursor.values, index: cursor.index }
-func SeqCursor.next (cursor: SeqCursor a): Maybe (a, SeqCursor a) =>
+pub type SeqCursor a is data = $SeqCursor { values: ~[a], index: U32 }
+pub func Seq.iter (values: ~[a]): SeqCursor a => $SeqCursor { values: Seq.copy values, index: 0 }
+pub func SeqCursor.iter (cursor: SeqCursor a): SeqCursor a => $SeqCursor { values: Seq.copy cursor.values, index: cursor.index }
+pub func SeqCursor.next (cursor: SeqCursor a): Maybe (a, SeqCursor a) =>
   if cursor.index < Seq.length cursor.values:
     return $Some (@storage.read cursor.values cursor.index, $SeqCursor { values: Seq.copy cursor.values, index: cursor.index + 1 })
   return $Nothing
 
 // Build a collection from any iterable cursor using the expected result type.
-type FromIterator [collection, cursor, item] is trait = {
+pub type FromIterator [collection, cursor, item] is trait = {
   collect: cursor -> (cursor -> Maybe (item, cursor)) -> collection,
 }
 
-func collect source =>
+pub func collect source =>
   return FromIterator.collect source.iter (func cursor => cursor.next)
 
-private func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor)): #[a] =>
+func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor)): #[a] =>
   let out: #[a] = #[]
   let current = source
   for ever:
@@ -352,7 +352,7 @@ private func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor
     current := rest
   return out
 
-private func collect_packed (source: cursor) -> (next: cursor -> Maybe (a, cursor)): %[a] =>
+func collect_packed (source: cursor) -> (next: cursor -> Maybe (a, cursor)): %[a] =>
   let out: %[a] = %[]
   let current = source
   for ever:
@@ -362,7 +362,7 @@ private func collect_packed (source: cursor) -> (next: cursor -> Maybe (a, curso
     current := rest
   return out
 
-private func collect_seq (source: cursor) -> (next: cursor -> Maybe (a, cursor)): ~[a] =>
+func collect_seq (source: cursor) -> (next: cursor -> Maybe (a, cursor)): ~[a] =>
   let out: ~[a] = ~[]
   let current = source
   for ever:
@@ -372,432 +372,432 @@ private func collect_seq (source: cursor) -> (next: cursor -> Maybe (a, cursor))
     current := rest
   return out
 
-const Array.FromIterator: FromIterator [#[a], cursor, a] = { collect: collect_array }
-const Packed.FromIterator: FromIterator [%[a], cursor, a] = { collect: collect_packed }
-const Seq.FromIterator: FromIterator [~[a], cursor, a] = { collect: collect_seq }
+pub const Array.FromIterator: FromIterator [#[a], cursor, a] = { collect: collect_array }
+pub const Packed.FromIterator: FromIterator [%[a], cursor, a] = { collect: collect_packed }
+pub const Seq.FromIterator: FromIterator [~[a], cursor, a] = { collect: collect_seq }
 
 // In-place update dispatch keeps the `own` parameter mode explicit in each signature.
-func Array.with_capacity (capacity: U32): #[a] => @storage.with_capacity capacity
-func Array.reserve (values: own #[a]) -> (additional: U32): #[a] =>
+pub func Array.with_capacity (capacity: U32): #[a] => @storage.with_capacity capacity
+pub func Array.reserve (values: own #[a]) -> (additional: U32): #[a] =>
   return @storage.reserve values additional
-func Array.extend (values: own #[a]) -> (more: #[a]): #[a] =>
+pub func Array.extend (values: own #[a]) -> (more: #[a]): #[a] =>
   return @storage.extend values more
-func Array.extend_view (values: own #[a]) -> (more: &[a]): #[a] =>
+pub func Array.extend_view (values: own #[a]) -> (more: &[a]): #[a] =>
   return @storage.extend values more
-func Array.push (values: own #[a]) -> (value: a): #[a] =>
+pub func Array.push (values: own #[a]) -> (value: a): #[a] =>
   return @storage.push values value
-func Array.truncate (values: own #[a]) -> (count: U32): #[a] =>
+pub func Array.truncate (values: own #[a]) -> (count: U32): #[a] =>
   return @storage.truncate values count
-func Array.pop (values: own #[a]): (#[a], a) =>
+pub func Array.pop (values: own #[a]): (#[a], a) =>
   let value = @storage.pop values
   return (values, value)
 // `values.copy` is independent storage with the same elements.
-func Array.copy (values: #[a]): #[a] => @storage.copy values
-func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
-func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
-func Array.non_empty (values: #[a]): Maybe #[1..; a] =>
+pub func Array.copy (values: #[a]): #[a] => @storage.copy values
+pub func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
+pub func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
+pub func Array.non_empty (values: #[a]): Maybe #[1..; a] =>
   if values.length > 0:
     let ne: #[1..; a] = values
     return $Some (@storage.copy ne)
   return $Nothing
-func Array.non_empty_own (values: own #[a]): Maybe #[1..; a] =>
+pub func Array.non_empty_own (values: own #[a]): Maybe #[1..; a] =>
   if values.length > 0:
     return $Some values
   return $Nothing
 
 // Sized arrays (`#[n; a]`) and non-empty arrays (`#[1..; a]`): total access and length-tracking updates.
-func SizedArray.append (values: own #[n; a]) -> (value: a): #[n + 1; a] =>
+pub func SizedArray.append (values: own #[n; a]) -> (value: a): #[n + 1; a] =>
   return @storage.push_sized values value
-func SizedArray.pop_last (values: own #[n + 1; a]): (#[n; a], a) =>
+pub func SizedArray.pop_last (values: own #[n + 1; a]): (#[n; a], a) =>
   return @storage.pop_sized values
-func SizedArray.concat (left: #[m; a]) -> (right: #[n; a]): #[m + n; a] =>
+pub func SizedArray.concat (left: #[m; a]) -> (right: #[n; a]): #[m + n; a] =>
   return @storage.concat left right
-func SizedArray.first (values: #[n + 1; a]): a => values[0]
-func SizedArray.last (values: #[n + 1; a]): a => values[values.length - 1]
-func MinArray.first (values: #[1..; a]): a => values[0]
-func MinArray.last (values: #[1..; a]): a => values[values.length - 1]
-func MinArray.copy (values: #[1..; a]): #[1..; a] => @storage.copy values
-func MinArray.push (values: own #[1..; a]) -> (value: a): #[1..; a] =>
+pub func SizedArray.first (values: #[n + 1; a]): a => values[0]
+pub func SizedArray.last (values: #[n + 1; a]): a => values[values.length - 1]
+pub func MinArray.first (values: #[1..; a]): a => values[0]
+pub func MinArray.last (values: #[1..; a]): a => values[values.length - 1]
+pub func MinArray.copy (values: #[1..; a]): #[1..; a] => @storage.copy values
+pub func MinArray.push (values: own #[1..; a]) -> (value: a): #[1..; a] =>
   return @storage.push values value
 
 // Packed sequential arrays (`%[T]`): dense, non-indexable iteration storage.
-func Packed.length (values: %[a]): U32 => @storage.length values
-func Packed.is_empty (values: %[a]): Bool => Packed.length values == 0
-func Packed.with_capacity (capacity: U32): %[a] => @storage.with_capacity capacity
-func Packed.reserve (values: own %[a]) -> (additional: U32): %[a] =>
+pub func Packed.length (values: %[a]): U32 => @storage.length values
+pub func Packed.is_empty (values: %[a]): Bool => Packed.length values == 0
+pub func Packed.with_capacity (capacity: U32): %[a] => @storage.with_capacity capacity
+pub func Packed.reserve (values: own %[a]) -> (additional: U32): %[a] =>
   return @storage.reserve values additional
-func Packed.push (values: own %[a]) -> (value: a): %[a] =>
+pub func Packed.push (values: own %[a]) -> (value: a): %[a] =>
   return @storage.push values value
-func Packed.pop (values: own %[a]): (%[a], a) =>
+pub func Packed.pop (values: own %[a]): (%[a], a) =>
   let value = @storage.pop values
   return (values, value)
-func Packed.extend (values: own %[a]) -> (more: %[a]): %[a] =>
+pub func Packed.extend (values: own %[a]) -> (more: %[a]): %[a] =>
   return @storage.extend values more
-func Packed.extend_array (values: own %[a]) -> (more: #[a]): %[a] =>
+pub func Packed.extend_array (values: own %[a]) -> (more: #[a]): %[a] =>
   return @storage.extend values more
-func Packed.extend_view (values: own %[a]) -> (more: &[a]): %[a] =>
+pub func Packed.extend_view (values: own %[a]) -> (more: &[a]): %[a] =>
   return @storage.extend values more
-func Packed.copy (values: %[a]): %[a] => @storage.copy values
-func Packed.concat (left: %[a]) -> (right: %[a]): %[a] =>
+pub func Packed.copy (values: %[a]): %[a] => @storage.copy values
+pub func Packed.concat (left: %[a]) -> (right: %[a]): %[a] =>
   let out: %[a] = @storage.with_capacity (U32.add (Packed.length left) (Packed.length right))
   out := @storage.extend out left
   return @storage.extend out right
-func Packed.to_array (values: %[a]): #[a] =>
+pub func Packed.to_array (values: %[a]): #[a] =>
   let out: #[a] = @storage.with_capacity (Packed.length values)
   return @storage.extend out values
-func Packed.from_array (values: #[a]): %[a] =>
+pub func Packed.from_array (values: #[a]): %[a] =>
   let out: %[a] = @storage.with_capacity (Array.length values)
   return @storage.extend out values
-func Array.to_packed (values: #[a]): %[a] => Packed.from_array values
-func Array.from_packed (values: %[a]): #[a] => Packed.to_array values
-func Array.extend_packed (values: own #[a]) -> (more: %[a]): #[a] =>
+pub func Array.to_packed (values: #[a]): %[a] => Packed.from_array values
+pub func Array.from_packed (values: %[a]): #[a] => Packed.to_array values
+pub func Array.extend_packed (values: own #[a]) -> (more: %[a]): #[a] =>
   return @storage.extend values more
 
 // Reversible generative sequences (`~[T]` / `Seq T`): 16-way SIMD-RRB tree
 // with readable inline focus gap, packed leaves (split-stream sums, SoA records),
 // zero-copy frozen spans, O(1) generative repeat/ramp, O(1) reverse/copy/freeze,
 // and O(log_16 m) split/concat/slice.
-func Seq.length (values: ~[a]): U32 => @storage.length values
-func Seq.is_empty (values: ~[a]): Bool => Seq.length values == 0
-func Seq.get (values: ~[a]) -> (index: U32): Maybe a =>
+pub func Seq.length (values: ~[a]): U32 => @storage.length values
+pub func Seq.is_empty (values: ~[a]): Bool => Seq.length values == 0
+pub func Seq.get (values: ~[a]) -> (index: U32): Maybe a =>
   if index < Seq.length values:
     return $Some (@storage.read values index)
   return $Nothing
-func Seq.with_capacity (capacity: U32): ~[a] => @storage.with_capacity capacity
-func Seq.reserve (values: own ~[a]) -> (additional: U32): ~[a] =>
+pub func Seq.with_capacity (capacity: U32): ~[a] => @storage.with_capacity capacity
+pub func Seq.reserve (values: own ~[a]) -> (additional: U32): ~[a] =>
   return @storage.reserve values additional
-func Seq.push (values: own ~[a]) -> (value: a): ~[a] =>
+pub func Seq.push (values: own ~[a]) -> (value: a): ~[a] =>
   return @storage.push values value
-func Seq.pop (values: own ~[a]): (~[a], a) =>
+pub func Seq.pop (values: own ~[a]): (~[a], a) =>
   let value = @storage.pop values
   return (values, value)
-func Seq.push_front (values: own ~[a]) -> (value: a): ~[a] =>
+pub func Seq.push_front (values: own ~[a]) -> (value: a): ~[a] =>
   return @storage.push_front values value
-func Seq.pop_front (values: own ~[a]): (~[a], a) =>
+pub func Seq.pop_front (values: own ~[a]): (~[a], a) =>
   let value = @storage.pop_front values
   return (values, value)
-func Seq.insert (values: own ~[a]) -> (index: U32) -> (value: a): ~[a] =>
+pub func Seq.insert (values: own ~[a]) -> (index: U32) -> (value: a): ~[a] =>
   return @storage.insert values index value
-func Seq.remove (values: own ~[a]) -> (index: U32): (~[a], a) =>
+pub func Seq.remove (values: own ~[a]) -> (index: U32): (~[a], a) =>
   let value = @storage.remove values index
   return (values, value)
-func Seq.reverse (values: ~[a]): ~[a] => @storage.reverse values
-func Seq.split (values: ~[a]) -> (index: U32): (~[a], ~[a]) =>
+pub func Seq.reverse (values: ~[a]): ~[a] => @storage.reverse values
+pub func Seq.split (values: ~[a]) -> (index: U32): (~[a], ~[a]) =>
   return @storage.split values index
-func Seq.concat (left: ~[a]) -> (right: ~[a]): ~[a] =>
+pub func Seq.concat (left: ~[a]) -> (right: ~[a]): ~[a] =>
   return @storage.concat left right
-func Seq.slice (values: ~[a]) -> (start: U32) -> (end: U32): ~[a] =>
+pub func Seq.slice (values: ~[a]) -> (start: U32) -> (end: U32): ~[a] =>
   return @storage.slice values start end
-func Seq.reverse_range (values: ~[a]) -> (start: U32) -> (end: U32): ~[a] =>
+pub func Seq.reverse_range (values: ~[a]) -> (start: U32) -> (end: U32): ~[a] =>
   let (left, rest) = @storage.split values start
   let (mid, right) = @storage.split rest (U32.sub end start)
   return @storage.concat (@storage.concat left (@storage.reverse mid)) right
-func Seq.repeat (count: U32) -> (value: a): ~[a] =>
+pub func Seq.repeat (count: U32) -> (value: a): ~[a] =>
   return @storage.repeat count value
-func Seq.ramp (start: U32) -> (step: U32) -> (count: U32): ~[U32] =>
+pub func Seq.ramp (start: U32) -> (step: U32) -> (count: U32): ~[U32] =>
   return @storage.ramp start step count
-func Seq.from_frozen_array (values: *#[a]): ~[a] =>
+pub func Seq.from_frozen_array (values: *#[a]): ~[a] =>
   return @storage.from_frozen values
-func Seq.copy (values: ~[a]): ~[a] => @storage.copy values
-func Seq.extend (values: own ~[a]) -> (more: ~[a]): ~[a] =>
+pub func Seq.copy (values: ~[a]): ~[a] => @storage.copy values
+pub func Seq.extend (values: own ~[a]) -> (more: ~[a]): ~[a] =>
   return @storage.extend values more
-func Seq.extend_array (values: own ~[a]) -> (more: #[a]): ~[a] =>
+pub func Seq.extend_array (values: own ~[a]) -> (more: #[a]): ~[a] =>
   return @storage.extend values more
-func Seq.extend_packed (values: own ~[a]) -> (more: %[a]): ~[a] =>
+pub func Seq.extend_packed (values: own ~[a]) -> (more: %[a]): ~[a] =>
   return @storage.extend values more
-func Seq.extend_view (values: own ~[a]) -> (more: &[a]): ~[a] =>
+pub func Seq.extend_view (values: own ~[a]) -> (more: &[a]): ~[a] =>
   return @storage.extend values more
-func Seq.to_array (values: ~[a]): #[a] =>
+pub func Seq.to_array (values: ~[a]): #[a] =>
   let out: #[a] = @storage.with_capacity (Seq.length values)
   return @storage.extend out values
-func Seq.from_array (values: #[a]): ~[a] =>
+pub func Seq.from_array (values: #[a]): ~[a] =>
   let out: ~[a] = @storage.with_capacity (Array.length values)
   return @storage.extend out values
-func Seq.to_packed (values: ~[a]): %[a] =>
+pub func Seq.to_packed (values: ~[a]): %[a] =>
   let out: %[a] = @storage.with_capacity (Seq.length values)
   return @storage.extend out values
-func Seq.from_packed (values: %[a]): ~[a] =>
+pub func Seq.from_packed (values: %[a]): ~[a] =>
   let out: ~[a] = @storage.with_capacity (Packed.length values)
   return @storage.extend out values
-func Array.to_seq (values: #[a]): ~[a] => Seq.from_array values
-func Array.from_seq (values: ~[a]): #[a] => Seq.to_array values
-func Array.extend_seq (values: own #[a]) -> (more: ~[a]): #[a] =>
+pub func Array.to_seq (values: #[a]): ~[a] => Seq.from_array values
+pub func Array.from_seq (values: ~[a]): #[a] => Seq.to_array values
+pub func Array.extend_seq (values: own #[a]) -> (more: ~[a]): #[a] =>
   return @storage.extend values more
-func Packed.to_seq (values: %[a]): ~[a] => Seq.from_packed values
-func Packed.from_seq (values: ~[a]): %[a] => Seq.to_packed values
-func Packed.extend_seq (values: own %[a]) -> (more: ~[a]): %[a] =>
+pub func Packed.to_seq (values: %[a]): ~[a] => Seq.from_packed values
+pub func Packed.from_seq (values: ~[a]): %[a] => Seq.to_packed values
+pub func Packed.extend_seq (values: own %[a]) -> (more: ~[a]): %[a] =>
   return @storage.extend values more
 
-func U8.from value : U8 => value.to_u8
-const U8.add = @u8.add
-const U8.sub = @u8.sub
-const U8.mul = @u8.mul
-const U8.div = @u8.div
-const U8.rem = @u8.rem
-const U8.eq = @u8.eq
-const U8.ne = @u8.ne
-const U8.lt = @u8.lt
-const U8.le = @u8.le
-const U8.gt = @u8.gt
-const U8.ge = @u8.ge
-const U8.bit_and = @u8.bit_and
-const U8.bit_or = @u8.bit_or
-const U8.bit_xor = @u8.bit_xor
-const U8.bit_not = @u8.bit_not
-const U8.shl = @u8.shl
-const U8.shr = @u8.shr
-const U8.abs = @u8.abs
-const U8.to_u8 = @u8.to_u8
-const U8.to_i8 = @u8.to_i8
-const U8.to_u16 = @u8.to_u16
-const U8.to_i16 = @u8.to_i16
-const U8.to_u32 = @u8.to_u32
-const U8.to_i32 = @u8.to_i32
-const U8.to_u64 = @u8.to_u64
-const U8.to_i64 = @u8.to_i64
-const U8.to_f32 = @u8.to_f32
-const U8.to_f64 = @u8.to_f64
+pub func U8.from value : U8 => value.to_u8
+pub const U8.add = @u8.add
+pub const U8.sub = @u8.sub
+pub const U8.mul = @u8.mul
+pub const U8.div = @u8.div
+pub const U8.rem = @u8.rem
+pub const U8.eq = @u8.eq
+pub const U8.ne = @u8.ne
+pub const U8.lt = @u8.lt
+pub const U8.le = @u8.le
+pub const U8.gt = @u8.gt
+pub const U8.ge = @u8.ge
+pub const U8.bit_and = @u8.bit_and
+pub const U8.bit_or = @u8.bit_or
+pub const U8.bit_xor = @u8.bit_xor
+pub const U8.bit_not = @u8.bit_not
+pub const U8.shl = @u8.shl
+pub const U8.shr = @u8.shr
+pub const U8.abs = @u8.abs
+pub const U8.to_u8 = @u8.to_u8
+pub const U8.to_i8 = @u8.to_i8
+pub const U8.to_u16 = @u8.to_u16
+pub const U8.to_i16 = @u8.to_i16
+pub const U8.to_u32 = @u8.to_u32
+pub const U8.to_i32 = @u8.to_i32
+pub const U8.to_u64 = @u8.to_u64
+pub const U8.to_i64 = @u8.to_i64
+pub const U8.to_f32 = @u8.to_f32
+pub const U8.to_f64 = @u8.to_f64
 
-func I8.from value : I8 => value.to_i8
-const I8.add = @i8.add
-const I8.sub = @i8.sub
-const I8.mul = @i8.mul
-const I8.div = @i8.div
-const I8.rem = @i8.rem
-const I8.eq = @i8.eq
-const I8.ne = @i8.ne
-const I8.lt = @i8.lt
-const I8.le = @i8.le
-const I8.gt = @i8.gt
-const I8.ge = @i8.ge
-const I8.bit_and = @i8.bit_and
-const I8.bit_or = @i8.bit_or
-const I8.bit_xor = @i8.bit_xor
-const I8.bit_not = @i8.bit_not
-const I8.shl = @i8.shl
-const I8.shr = @i8.shr
-const I8.neg = @i8.neg
-const I8.abs = @i8.abs
-const I8.to_u8 = @i8.to_u8
-const I8.to_i8 = @i8.to_i8
-const I8.to_u16 = @i8.to_u16
-const I8.to_i16 = @i8.to_i16
-const I8.to_u32 = @i8.to_u32
-const I8.to_i32 = @i8.to_i32
-const I8.to_u64 = @i8.to_u64
-const I8.to_i64 = @i8.to_i64
-const I8.to_f32 = @i8.to_f32
-const I8.to_f64 = @i8.to_f64
+pub func I8.from value : I8 => value.to_i8
+pub const I8.add = @i8.add
+pub const I8.sub = @i8.sub
+pub const I8.mul = @i8.mul
+pub const I8.div = @i8.div
+pub const I8.rem = @i8.rem
+pub const I8.eq = @i8.eq
+pub const I8.ne = @i8.ne
+pub const I8.lt = @i8.lt
+pub const I8.le = @i8.le
+pub const I8.gt = @i8.gt
+pub const I8.ge = @i8.ge
+pub const I8.bit_and = @i8.bit_and
+pub const I8.bit_or = @i8.bit_or
+pub const I8.bit_xor = @i8.bit_xor
+pub const I8.bit_not = @i8.bit_not
+pub const I8.shl = @i8.shl
+pub const I8.shr = @i8.shr
+pub const I8.neg = @i8.neg
+pub const I8.abs = @i8.abs
+pub const I8.to_u8 = @i8.to_u8
+pub const I8.to_i8 = @i8.to_i8
+pub const I8.to_u16 = @i8.to_u16
+pub const I8.to_i16 = @i8.to_i16
+pub const I8.to_u32 = @i8.to_u32
+pub const I8.to_i32 = @i8.to_i32
+pub const I8.to_u64 = @i8.to_u64
+pub const I8.to_i64 = @i8.to_i64
+pub const I8.to_f32 = @i8.to_f32
+pub const I8.to_f64 = @i8.to_f64
 
-func U16.from value : U16 => value.to_u16
-const U16.add = @u16.add
-const U16.sub = @u16.sub
-const U16.mul = @u16.mul
-const U16.div = @u16.div
-const U16.rem = @u16.rem
-const U16.eq = @u16.eq
-const U16.ne = @u16.ne
-const U16.lt = @u16.lt
-const U16.le = @u16.le
-const U16.gt = @u16.gt
-const U16.ge = @u16.ge
-const U16.bit_and = @u16.bit_and
-const U16.bit_or = @u16.bit_or
-const U16.bit_xor = @u16.bit_xor
-const U16.bit_not = @u16.bit_not
-const U16.shl = @u16.shl
-const U16.shr = @u16.shr
-const U16.abs = @u16.abs
-const U16.to_u8 = @u16.to_u8
-const U16.to_i8 = @u16.to_i8
-const U16.to_u16 = @u16.to_u16
-const U16.to_i16 = @u16.to_i16
-const U16.to_u32 = @u16.to_u32
-const U16.to_i32 = @u16.to_i32
-const U16.to_u64 = @u16.to_u64
-const U16.to_i64 = @u16.to_i64
-const U16.to_f32 = @u16.to_f32
-const U16.to_f64 = @u16.to_f64
+pub func U16.from value : U16 => value.to_u16
+pub const U16.add = @u16.add
+pub const U16.sub = @u16.sub
+pub const U16.mul = @u16.mul
+pub const U16.div = @u16.div
+pub const U16.rem = @u16.rem
+pub const U16.eq = @u16.eq
+pub const U16.ne = @u16.ne
+pub const U16.lt = @u16.lt
+pub const U16.le = @u16.le
+pub const U16.gt = @u16.gt
+pub const U16.ge = @u16.ge
+pub const U16.bit_and = @u16.bit_and
+pub const U16.bit_or = @u16.bit_or
+pub const U16.bit_xor = @u16.bit_xor
+pub const U16.bit_not = @u16.bit_not
+pub const U16.shl = @u16.shl
+pub const U16.shr = @u16.shr
+pub const U16.abs = @u16.abs
+pub const U16.to_u8 = @u16.to_u8
+pub const U16.to_i8 = @u16.to_i8
+pub const U16.to_u16 = @u16.to_u16
+pub const U16.to_i16 = @u16.to_i16
+pub const U16.to_u32 = @u16.to_u32
+pub const U16.to_i32 = @u16.to_i32
+pub const U16.to_u64 = @u16.to_u64
+pub const U16.to_i64 = @u16.to_i64
+pub const U16.to_f32 = @u16.to_f32
+pub const U16.to_f64 = @u16.to_f64
 
-func I16.from value : I16 => value.to_i16
-const I16.add = @i16.add
-const I16.sub = @i16.sub
-const I16.mul = @i16.mul
-const I16.div = @i16.div
-const I16.rem = @i16.rem
-const I16.eq = @i16.eq
-const I16.ne = @i16.ne
-const I16.lt = @i16.lt
-const I16.le = @i16.le
-const I16.gt = @i16.gt
-const I16.ge = @i16.ge
-const I16.bit_and = @i16.bit_and
-const I16.bit_or = @i16.bit_or
-const I16.bit_xor = @i16.bit_xor
-const I16.bit_not = @i16.bit_not
-const I16.shl = @i16.shl
-const I16.shr = @i16.shr
-const I16.neg = @i16.neg
-const I16.abs = @i16.abs
-const I16.to_u8 = @i16.to_u8
-const I16.to_i8 = @i16.to_i8
-const I16.to_u16 = @i16.to_u16
-const I16.to_i16 = @i16.to_i16
-const I16.to_u32 = @i16.to_u32
-const I16.to_i32 = @i16.to_i32
-const I16.to_u64 = @i16.to_u64
-const I16.to_i64 = @i16.to_i64
-const I16.to_f32 = @i16.to_f32
-const I16.to_f64 = @i16.to_f64
+pub func I16.from value : I16 => value.to_i16
+pub const I16.add = @i16.add
+pub const I16.sub = @i16.sub
+pub const I16.mul = @i16.mul
+pub const I16.div = @i16.div
+pub const I16.rem = @i16.rem
+pub const I16.eq = @i16.eq
+pub const I16.ne = @i16.ne
+pub const I16.lt = @i16.lt
+pub const I16.le = @i16.le
+pub const I16.gt = @i16.gt
+pub const I16.ge = @i16.ge
+pub const I16.bit_and = @i16.bit_and
+pub const I16.bit_or = @i16.bit_or
+pub const I16.bit_xor = @i16.bit_xor
+pub const I16.bit_not = @i16.bit_not
+pub const I16.shl = @i16.shl
+pub const I16.shr = @i16.shr
+pub const I16.neg = @i16.neg
+pub const I16.abs = @i16.abs
+pub const I16.to_u8 = @i16.to_u8
+pub const I16.to_i8 = @i16.to_i8
+pub const I16.to_u16 = @i16.to_u16
+pub const I16.to_i16 = @i16.to_i16
+pub const I16.to_u32 = @i16.to_u32
+pub const I16.to_i32 = @i16.to_i32
+pub const I16.to_u64 = @i16.to_u64
+pub const I16.to_i64 = @i16.to_i64
+pub const I16.to_f32 = @i16.to_f32
+pub const I16.to_f64 = @i16.to_f64
 
-const U32.to_u8 = @u32.to_u8
-const U32.to_i8 = @u32.to_i8
-const U32.to_u16 = @u32.to_u16
-const U32.to_i16 = @u32.to_i16
-const U32.to_i32 = @u32.to_i32
-const U32.to_u64 = @u32.to_u64
-const U32.to_i64 = @u32.to_i64
-const U32.to_f64 = @u32.to_f64
+pub const U32.to_u8 = @u32.to_u8
+pub const U32.to_i8 = @u32.to_i8
+pub const U32.to_u16 = @u32.to_u16
+pub const U32.to_i16 = @u32.to_i16
+pub const U32.to_i32 = @u32.to_i32
+pub const U32.to_u64 = @u32.to_u64
+pub const U32.to_i64 = @u32.to_i64
+pub const U32.to_f64 = @u32.to_f64
 
-func I32.from value : I32 => value.to_i32
-const I32.add = @i32.add
-const I32.sub = @i32.sub
-const I32.mul = @i32.mul
-const I32.div = @i32.div
-const I32.rem = @i32.rem
-const I32.eq = @i32.eq
-const I32.ne = @i32.ne
-const I32.lt = @i32.lt
-const I32.le = @i32.le
-const I32.gt = @i32.gt
-const I32.ge = @i32.ge
-const I32.bit_and = @i32.bit_and
-const I32.bit_or = @i32.bit_or
-const I32.bit_xor = @i32.bit_xor
-const I32.bit_not = @i32.bit_not
-const I32.shl = @i32.shl
-const I32.shr = @i32.shr
-const I32.neg = @i32.neg
-const I32.abs = @i32.abs
-const I32.to_u8 = @i32.to_u8
-const I32.to_i8 = @i32.to_i8
-const I32.to_u16 = @i32.to_u16
-const I32.to_i16 = @i32.to_i16
-const I32.to_u32 = @i32.to_u32
-const I32.to_i32 = @i32.to_i32
-const I32.to_u64 = @i32.to_u64
-const I32.to_i64 = @i32.to_i64
-const I32.to_f32 = @i32.to_f32
-const I32.to_f64 = @i32.to_f64
+pub func I32.from value : I32 => value.to_i32
+pub const I32.add = @i32.add
+pub const I32.sub = @i32.sub
+pub const I32.mul = @i32.mul
+pub const I32.div = @i32.div
+pub const I32.rem = @i32.rem
+pub const I32.eq = @i32.eq
+pub const I32.ne = @i32.ne
+pub const I32.lt = @i32.lt
+pub const I32.le = @i32.le
+pub const I32.gt = @i32.gt
+pub const I32.ge = @i32.ge
+pub const I32.bit_and = @i32.bit_and
+pub const I32.bit_or = @i32.bit_or
+pub const I32.bit_xor = @i32.bit_xor
+pub const I32.bit_not = @i32.bit_not
+pub const I32.shl = @i32.shl
+pub const I32.shr = @i32.shr
+pub const I32.neg = @i32.neg
+pub const I32.abs = @i32.abs
+pub const I32.to_u8 = @i32.to_u8
+pub const I32.to_i8 = @i32.to_i8
+pub const I32.to_u16 = @i32.to_u16
+pub const I32.to_i16 = @i32.to_i16
+pub const I32.to_u32 = @i32.to_u32
+pub const I32.to_i32 = @i32.to_i32
+pub const I32.to_u64 = @i32.to_u64
+pub const I32.to_i64 = @i32.to_i64
+pub const I32.to_f32 = @i32.to_f32
+pub const I32.to_f64 = @i32.to_f64
 
-func U64.from value : U64 => value.to_u64
-const U64.add = @u64.add
-const U64.sub = @u64.sub
-const U64.mul = @u64.mul
-const U64.mul_wide = @u64.mul_wide
-const U64.div = @u64.div
-const U64.rem = @u64.rem
-const U64.eq = @u64.eq
-const U64.ne = @u64.ne
-const U64.lt = @u64.lt
-const U64.le = @u64.le
-const U64.gt = @u64.gt
-const U64.ge = @u64.ge
-const U64.bit_and = @u64.bit_and
-const U64.bit_or = @u64.bit_or
-const U64.bit_xor = @u64.bit_xor
-const U64.bit_not = @u64.bit_not
-const U64.shl = @u64.shl
-const U64.shr = @u64.shr
-const U64.abs = @u64.abs
-const U64.to_u8 = @u64.to_u8
-const U64.to_i8 = @u64.to_i8
-const U64.to_u16 = @u64.to_u16
-const U64.to_i16 = @u64.to_i16
-const U64.to_u32 = @u64.to_u32
-const U64.to_i32 = @u64.to_i32
-const U64.to_u64 = @u64.to_u64
-const U64.to_i64 = @u64.to_i64
-const U64.to_f32 = @u64.to_f32
-const U64.to_f64 = @u64.to_f64
+pub func U64.from value : U64 => value.to_u64
+pub const U64.add = @u64.add
+pub const U64.sub = @u64.sub
+pub const U64.mul = @u64.mul
+pub const U64.mul_wide = @u64.mul_wide
+pub const U64.div = @u64.div
+pub const U64.rem = @u64.rem
+pub const U64.eq = @u64.eq
+pub const U64.ne = @u64.ne
+pub const U64.lt = @u64.lt
+pub const U64.le = @u64.le
+pub const U64.gt = @u64.gt
+pub const U64.ge = @u64.ge
+pub const U64.bit_and = @u64.bit_and
+pub const U64.bit_or = @u64.bit_or
+pub const U64.bit_xor = @u64.bit_xor
+pub const U64.bit_not = @u64.bit_not
+pub const U64.shl = @u64.shl
+pub const U64.shr = @u64.shr
+pub const U64.abs = @u64.abs
+pub const U64.to_u8 = @u64.to_u8
+pub const U64.to_i8 = @u64.to_i8
+pub const U64.to_u16 = @u64.to_u16
+pub const U64.to_i16 = @u64.to_i16
+pub const U64.to_u32 = @u64.to_u32
+pub const U64.to_i32 = @u64.to_i32
+pub const U64.to_u64 = @u64.to_u64
+pub const U64.to_i64 = @u64.to_i64
+pub const U64.to_f32 = @u64.to_f32
+pub const U64.to_f64 = @u64.to_f64
 
-func I64.from value : I64 => value.to_i64
-const I64.add = @i64.add
-const I64.sub = @i64.sub
-const I64.mul = @i64.mul
-const I64.div = @i64.div
-const I64.rem = @i64.rem
-const I64.eq = @i64.eq
-const I64.ne = @i64.ne
-const I64.lt = @i64.lt
-const I64.le = @i64.le
-const I64.gt = @i64.gt
-const I64.ge = @i64.ge
-const I64.bit_and = @i64.bit_and
-const I64.bit_or = @i64.bit_or
-const I64.bit_xor = @i64.bit_xor
-const I64.bit_not = @i64.bit_not
-const I64.shl = @i64.shl
-const I64.shr = @i64.shr
-const I64.neg = @i64.neg
-const I64.abs = @i64.abs
-const I64.to_u8 = @i64.to_u8
-const I64.to_i8 = @i64.to_i8
-const I64.to_u16 = @i64.to_u16
-const I64.to_i16 = @i64.to_i16
-const I64.to_u32 = @i64.to_u32
-const I64.to_i32 = @i64.to_i32
-const I64.to_u64 = @i64.to_u64
-const I64.to_i64 = @i64.to_i64
-const I64.to_f32 = @i64.to_f32
-const I64.to_f64 = @i64.to_f64
+pub func I64.from value : I64 => value.to_i64
+pub const I64.add = @i64.add
+pub const I64.sub = @i64.sub
+pub const I64.mul = @i64.mul
+pub const I64.div = @i64.div
+pub const I64.rem = @i64.rem
+pub const I64.eq = @i64.eq
+pub const I64.ne = @i64.ne
+pub const I64.lt = @i64.lt
+pub const I64.le = @i64.le
+pub const I64.gt = @i64.gt
+pub const I64.ge = @i64.ge
+pub const I64.bit_and = @i64.bit_and
+pub const I64.bit_or = @i64.bit_or
+pub const I64.bit_xor = @i64.bit_xor
+pub const I64.bit_not = @i64.bit_not
+pub const I64.shl = @i64.shl
+pub const I64.shr = @i64.shr
+pub const I64.neg = @i64.neg
+pub const I64.abs = @i64.abs
+pub const I64.to_u8 = @i64.to_u8
+pub const I64.to_i8 = @i64.to_i8
+pub const I64.to_u16 = @i64.to_u16
+pub const I64.to_i16 = @i64.to_i16
+pub const I64.to_u32 = @i64.to_u32
+pub const I64.to_i32 = @i64.to_i32
+pub const I64.to_u64 = @i64.to_u64
+pub const I64.to_i64 = @i64.to_i64
+pub const I64.to_f32 = @i64.to_f32
+pub const I64.to_f64 = @i64.to_f64
 
-const F32.to_bits = @f32.to_bits
-const F32.from_bits = @f32.from_bits
-const F32.to_u8 = @f32.to_u8
-const F32.to_i8 = @f32.to_i8
-const F32.to_u16 = @f32.to_u16
-const F32.to_i16 = @f32.to_i16
-const F32.to_i32 = @f32.to_i32
-const F32.to_u64 = @f32.to_u64
-const F32.to_i64 = @f32.to_i64
-const F32.to_f64 = @f32.to_f64
+pub const F32.to_bits = @f32.to_bits
+pub const F32.from_bits = @f32.from_bits
+pub const F32.to_u8 = @f32.to_u8
+pub const F32.to_i8 = @f32.to_i8
+pub const F32.to_u16 = @f32.to_u16
+pub const F32.to_i16 = @f32.to_i16
+pub const F32.to_i32 = @f32.to_i32
+pub const F32.to_u64 = @f32.to_u64
+pub const F32.to_i64 = @f32.to_i64
+pub const F32.to_f64 = @f32.to_f64
 
-func F64.from value : F64 => value.to_f64
-const F64.to_bits = @f64.to_bits
-const F64.from_bits = @f64.from_bits
-const F64.add = @f64.add
-const F64.sub = @f64.sub
-const F64.mul = @f64.mul
-const F64.div = @f64.div
-const F64.eq = @f64.eq
-const F64.ne = @f64.ne
-const F64.lt = @f64.lt
-const F64.le = @f64.le
-const F64.gt = @f64.gt
-const F64.ge = @f64.ge
-const F64.neg = @f64.neg
-const F64.abs = @f64.abs
-const F64.sqrt = @f64.sqrt
-const F64.floor = @f64.floor
-const F64.ceil = @f64.ceil
-const F64.trunc = @f64.trunc
-const F64.min = @f64.min
-const F64.max = @f64.max
-func F64.clamp (low: F64) -> (high: F64) -> (value: F64): F64 => F64.min high (F64.max low value)
-func F64.lerp (left: F64) -> (right: F64) -> (weight: F64): F64 => F64.add left (F64.mul (F64.sub right left) weight)
-func F64.square (value: F64): F64 => F64.mul value value
-func F64.is_finite (value: F64): Bool => F64.le (F64.abs value) 1.7976931348623157e308
+pub func F64.from value : F64 => value.to_f64
+pub const F64.to_bits = @f64.to_bits
+pub const F64.from_bits = @f64.from_bits
+pub const F64.add = @f64.add
+pub const F64.sub = @f64.sub
+pub const F64.mul = @f64.mul
+pub const F64.div = @f64.div
+pub const F64.eq = @f64.eq
+pub const F64.ne = @f64.ne
+pub const F64.lt = @f64.lt
+pub const F64.le = @f64.le
+pub const F64.gt = @f64.gt
+pub const F64.ge = @f64.ge
+pub const F64.neg = @f64.neg
+pub const F64.abs = @f64.abs
+pub const F64.sqrt = @f64.sqrt
+pub const F64.floor = @f64.floor
+pub const F64.ceil = @f64.ceil
+pub const F64.trunc = @f64.trunc
+pub const F64.min = @f64.min
+pub const F64.max = @f64.max
+pub func F64.clamp (low: F64) -> (high: F64) -> (value: F64): F64 => F64.min high (F64.max low value)
+pub func F64.lerp (left: F64) -> (right: F64) -> (weight: F64): F64 => F64.add left (F64.mul (F64.sub right left) weight)
+pub func F64.square (value: F64): F64 => F64.mul value value
+pub func F64.is_finite (value: F64): Bool => F64.le (F64.abs value) 1.7976931348623157e308
 
 // Split 2*pi range reduction keeps F64 trig accurate for |radians| <= 1e6.
-private func f64_reduced_radians (value: F64): F64 =>
+func f64_reduced_radians (value: F64): F64 =>
   if F64.gt (F64.abs value) 1000000.0:
     return F64.div 0.0 0.0
   let turns = F64.floor (F64.add (F64.mul value 0.15915494309189533576888376337251) 0.5)
   let r1 = F64.sub value (F64.mul turns 6.28318530717958623199592693708837)
   return F64.sub r1 (F64.mul turns 2.4492935982947063544521318645828e-16)
 
-private func f64_sin_reduced (angle: F64): F64 =>
+func f64_sin_reduced (angle: F64): F64 =>
   let half_pi: F64 = 1.57079632679489661923132169163975
   let pi_hi: F64 = 3.14159265358979311599796346854419
   let pi_lo: F64 = 1.224646799147353177226065932275e-16
@@ -814,7 +814,7 @@ private func f64_sin_reduced (angle: F64): F64 =>
   let p = F64.add 1.6666666666666666e-1 (F64.mul s p)
   return F64.sub x (F64.mul x (F64.mul s p))
 
-private func f64_cos_reduced (value: F64): F64 =>
+func f64_cos_reduced (value: F64): F64 =>
   let half_pi: F64 = 1.57079632679489661923132169163975
   let pi_hi: F64 = 3.14159265358979311599796346854419
   let pi_lo: F64 = 1.224646799147353177226065932275e-16
@@ -833,41 +833,41 @@ private func f64_cos_reduced (value: F64): F64 =>
   let res = F64.add 1.0 (F64.mul s p)
   return if outside then F64.neg res else res
 
-func F64.sin (value: F64): F64 => f64_sin_reduced (f64_reduced_radians value)
-func F64.cos (value: F64): F64 => f64_cos_reduced (f64_reduced_radians value)
-func F64.sin_cos (value: F64): (F64, F64) =>
+pub func F64.sin (value: F64): F64 => f64_sin_reduced (f64_reduced_radians value)
+pub func F64.cos (value: F64): F64 => f64_cos_reduced (f64_reduced_radians value)
+pub func F64.sin_cos (value: F64): (F64, F64) =>
   let angle = f64_reduced_radians value
   return (f64_sin_reduced angle, f64_cos_reduced angle)
-func F64.tan (value: F64): F64 =>
+pub func F64.tan (value: F64): F64 =>
   let angle = f64_reduced_radians value
   return F64.div (f64_sin_reduced angle) (f64_cos_reduced angle)
-const F64.to_u8 = @f64.to_u8
-const F64.to_i8 = @f64.to_i8
-const F64.to_u16 = @f64.to_u16
-const F64.to_i16 = @f64.to_i16
-const F64.to_u32 = @f64.to_u32
-const F64.to_i32 = @f64.to_i32
-const F64.to_u64 = @f64.to_u64
-const F64.to_i64 = @f64.to_i64
-const F64.to_f32 = @f64.to_f32
-const F64.to_f64 = @f64.to_f64
+pub const F64.to_u8 = @f64.to_u8
+pub const F64.to_i8 = @f64.to_i8
+pub const F64.to_u16 = @f64.to_u16
+pub const F64.to_i16 = @f64.to_i16
+pub const F64.to_u32 = @f64.to_u32
+pub const F64.to_i32 = @f64.to_i32
+pub const F64.to_u64 = @f64.to_u64
+pub const F64.to_i64 = @f64.to_i64
+pub const F64.to_f32 = @f64.to_f32
+pub const F64.to_f64 = @f64.to_f64
 
 // Dense arrays use the element's storage layout.
-func Array.create (count: U32) -> value => @array.fill count value
-func Array.clone (values: #[a]): #[a] => @storage.copy values
-func Array.slice (values: #[a]) -> (start: U32) -> (count: U32): #[a] =>
+pub func Array.create (count: U32) -> value => @array.fill count value
+pub func Array.clone (values: #[a]): #[a] => @storage.copy values
+pub func Array.slice (values: #[a]) -> (start: U32) -> (count: U32): #[a] =>
   @array.slice values start count
-func Array.concat (left: #[a]) -> (right: #[a]): #[a] =>
+pub func Array.concat (left: #[a]) -> (right: #[a]): #[a] =>
   @array.concat left right
 
 /// Add two 64-bit words and one carry bit. The second result is the carry into the next word.
-func U64.add_with_carry (left: U64) -> (right: U64) -> (carry_in: Bool): (U64, Bool) =>
+pub func U64.add_with_carry (left: U64) -> (right: U64) -> (carry_in: Bool): (U64, Bool) =>
   let partial = left + right
   let sum = partial + (if carry_in then 1u64 else 0u64)
   return (sum, partial < left or sum < partial)
 
 // RFC 3629 strict UTF-8 validation over byte slices and owned byte arrays.
-private func utf8_view_valid (raw: &[U8]): Bool =>
+func utf8_view_valid (raw: &[U8]): Bool =>
   let n = raw.length
   let i: U32 = 0
   for ever:
@@ -907,42 +907,42 @@ private func utf8_view_valid (raw: &[U8]): Bool =>
           else:
             return false
 
-func String.length (value: String): U32 =>
+pub func String.length (value: String): U32 =>
   let $String bytes = value
   return bytes.length
 
-func String.is_empty (value: String): Bool =>
+pub func String.is_empty (value: String): Bool =>
   let $String bytes = value
   return bytes.length == 0
 
-func String.copy (value: String): String =>
+pub func String.copy (value: String): String =>
   let $String bytes = value
   return $String (@storage.copy bytes)
 
-func String.as_bytes (value: String): &[U8] =>
+pub func String.as_bytes (value: String): &[U8] =>
   let $String bytes = value
   return &bytes[0..bytes.length]
 
-func String.to_bytes (value: String): #[U8] =>
+pub func String.to_bytes (value: String): #[U8] =>
   let $String bytes = value
   return @storage.copy bytes
 
-func String.from_bytes_view (raw: &[U8]): Maybe String =>
+pub func String.from_bytes_view (raw: &[U8]): Maybe String =>
   if not (utf8_view_valid raw):
     return $Nothing
   return $Some ($String (Array.extend_view (Array.with_capacity raw.length) raw))
 
-func String.from_bytes (raw: #[U8]): Maybe String =>
+pub func String.from_bytes (raw: #[U8]): Maybe String =>
   if not (utf8_view_valid (&raw[0..raw.length])):
     return $Nothing
   return $Some ($String (@storage.copy raw))
 
-func String.from_bytes_own (raw: own #[U8]): Maybe String =>
+pub func String.from_bytes_own (raw: own #[U8]): Maybe String =>
   if not (utf8_view_valid (&raw[0..raw.length])):
     return $Nothing
   return $Some ($String raw)
 
-func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
+pub func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
   let $String bytes = value
   if start > end or end > bytes.length:
     return $Nothing
@@ -952,12 +952,12 @@ func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe Str
     return $Nothing
   return $Some ($String (@array.slice bytes start (end - start)))
 
-func String.concat (left: String) -> (right: String): String =>
+pub func String.concat (left: String) -> (right: String): String =>
   let $String a = left
   let $String b = right
   return $String (@array.concat a b)
 
-func String.eq (left: String) -> (right: String): Bool =>
+pub func String.eq (left: String) -> (right: String): Bool =>
   let $String a = left
   let $String b = right
   if a.length != b.length:
@@ -967,10 +967,10 @@ func String.eq (left: String) -> (right: String): Bool =>
       return false
   return true
 
-func String.ne (left: String) -> (right: String): Bool =>
+pub func String.ne (left: String) -> (right: String): Bool =>
   return Bool.not (String.eq left right)
 
-func String.lt (left: String) -> (right: String): Bool =>
+pub func String.lt (left: String) -> (right: String): Bool =>
   let $String a = left
   let $String b = right
   let limit = if a.length < b.length then a.length else b.length
@@ -979,11 +979,11 @@ func String.lt (left: String) -> (right: String): Bool =>
       return a[i] < b[i]
   return a.length < b.length
 
-func String.le (left: String) -> (right: String): Bool =>
+pub func String.le (left: String) -> (right: String): Bool =>
   return Bool.not (String.lt right left)
 
-func String.gt (left: String) -> (right: String): Bool =>
+pub func String.gt (left: String) -> (right: String): Bool =>
   return String.lt right left
 
-func String.ge (left: String) -> (right: String): Bool =>
+pub func String.ge (left: String) -> (right: String): Bool =>
   return Bool.not (String.lt left right)

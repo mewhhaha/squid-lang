@@ -4,25 +4,25 @@
 import * as word from "./word"
 import * as simd from "./simd"
 
-type Bytes = #[U8]
-type Builder = #[U8]
+pub type Bytes = #[U8]
+pub type Builder = #[U8]
 
-func builder (): Builder => Array.with_capacity 64
-func with_capacity (capacity: U32): Builder => Array.with_capacity capacity
-func push (byte: U8) -> (out: own Builder): Builder => Array.push out byte
-func reserve (additional: U32) -> (out: own Builder): Builder => Array.reserve out additional
-func extend (more: Bytes) -> (out: own Builder): Builder => Array.extend out more
-func extend_view (more: &[U8]) -> (out: own Builder): Builder => Array.extend_view out more
-func finish (out: own Builder): Bytes => out
+pub func builder (): Builder => Array.with_capacity 64
+pub func with_capacity (capacity: U32): Builder => Array.with_capacity capacity
+pub func push (byte: U8) -> (out: own Builder): Builder => Array.push out byte
+pub func reserve (additional: U32) -> (out: own Builder): Builder => Array.reserve out additional
+pub func extend (more: Bytes) -> (out: own Builder): Builder => Array.extend out more
+pub func extend_view (more: &[U8]) -> (out: own Builder): Builder => Array.extend_view out more
+pub func finish (out: own Builder): Bytes => out
 
 // Write into an already sized byte buffer and return the next position.
-func write_byte_at (out: own Bytes) -> (pos: U32) -> (byte: U8): (Bytes, U32) =>
+pub func write_byte_at (out: own Bytes) -> (pos: U32) -> (byte: U8): (Bytes, U32) =>
   if pos >= out.length:
     @panic "write_byte_at out of bounds"
   out[pos] := byte
   return (out, pos + 1)
 
-func equal (left: Bytes) -> (right: Bytes): Bool =>
+pub func equal (left: Bytes) -> (right: Bytes): Bool =>
   if left.length != right.length:
     return false
   for i in 0..left.length:
@@ -30,7 +30,7 @@ func equal (left: Bytes) -> (right: Bytes): Bool =>
       return false
   return true
 
-func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes): Bool =>
+pub func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes): Bool =>
   if start > buf.length or end < start:
     return false
   let n = end - start
@@ -43,7 +43,7 @@ func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes): B
 
 // Compare equal-length intervals in two byte arrays without copying either.
 // An interval outside its array does not match.
-func equal_spans (left: Bytes) -> (left_start: U32) -> (right: Bytes) -> (right_start: U32) -> (length: U32): Bool =>
+pub func equal_spans (left: Bytes) -> (left_start: U32) -> (right: Bytes) -> (right_start: U32) -> (length: U32): Bool =>
   if left_start > left.length or length > left.length - left_start or right_start > right.length or length > right.length - right_start:
     return false
   let offset = 0
@@ -59,14 +59,14 @@ func equal_spans (left: Bytes) -> (left_start: U32) -> (right: Bytes) -> (right_
   return true
 
 // Each set bit identifies one matching byte. The first byte is bit zero.
-func match_mask16 (needle: U8) -> (start: U32) -> (buf: Bytes): U32 =>
+pub func match_mask16 (needle: U8) -> (start: U32) -> (buf: Bytes): U32 =>
   return simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 start buf) (simd.u8_splat needle))
 
 // Return 32 for an empty mask.
-func first_mask_bit (mask: U32): 0..=32 => @u32.trailing_zeros mask
+pub func first_mask_bit (mask: U32): 0..=32 => @u32.trailing_zeros mask
 
 // Search [start, end) with indices relative to the view. Invalid ranges miss.
-func index_of_byte_view (needle: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8]): Maybe U32 =>
+pub func index_of_byte_view (needle: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8]): Maybe U32 =>
   if start >= end or end > buf.length:
     return $Nothing
   let i = start
@@ -85,11 +85,11 @@ func index_of_byte_view (needle: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8
   return $Nothing
 
 // SIMD 16-byte scan for `needle` starting at `start`.
-func index_of_byte (needle: U8) -> (start: U32) -> (buf: Bytes): Maybe U32 =>
+pub func index_of_byte (needle: U8) -> (start: U32) -> (buf: Bytes): Maybe U32 =>
   return index_of_byte_view needle start buf.length (&buf[0..buf.length])
 
 // Return the first matching position, or the buffer length if none matches.
-func next_delimiter (a: U8) -> (b: U8) -> (c: U8) -> (start: U32) -> (buf: Bytes): U32 =>
+pub func next_delimiter (a: U8) -> (b: U8) -> (c: U8) -> (start: U32) -> (buf: Bytes): U32 =>
   let n = buf.length
   let i = start
   if i >= n:
@@ -117,11 +117,11 @@ func next_delimiter (a: U8) -> (b: U8) -> (c: U8) -> (start: U32) -> (buf: Bytes
   return n
 
 // Truncation is intentional for append_ascii_text, including non-ASCII input.
-private func pack_octets (lanes: simd.U32x4): U64 =>
+func pack_octets (lanes: simd.U32x4): U64 =>
   let (a, b, c, d) = lanes
   return ((a & 255) | ((b & 255) << 8) | ((c & 255) << 16) | (d << 24)).to_u64
 
-private func narrow_bytes (value: Text): Bytes =>
+func narrow_bytes (value: Text): Bytes =>
   let n = value.length
   let out = @array.fill n 0u8
   let i = 0
@@ -136,7 +136,7 @@ private func narrow_bytes (value: Text): Bytes =>
     out[k] := value[k].to_u8
   return out
 
-func append_ascii_text (value: Text) -> (out: own Builder): Builder =>
+pub func append_ascii_text (value: Text) -> (out: own Builder): Builder =>
   if out.length == 0 and value.length >= 16:
     return narrow_bytes value
   out := Array.reserve self value.length
@@ -146,7 +146,7 @@ func append_ascii_text (value: Text) -> (out: own Builder): Builder =>
 
 // A mixed input needs at least one additional byte. Count before writing so
 // the scalar encoder has one allocation and no capacity check per byte.
-private func encode_mixed (value: Text): Bytes =>
+func encode_mixed (value: Text): Bytes =>
   let length = value.length.to_u64
   for cp in value:
     if cp >= 128:
@@ -156,7 +156,7 @@ private func encode_mixed (value: Text): Bytes =>
   return encode_scalars value length.to_u32
 
 // A short input fits in 60 bytes even when every scalar needs four bytes.
-private func encode_scalars (value: Text) -> (capacity: U32): Bytes =>
+func encode_scalars (value: Text) -> (capacity: U32): Bytes =>
   let out = @array.fill capacity 0u8
   let k = 0
   for i in 0..value.length:
@@ -184,7 +184,7 @@ private func encode_scalars (value: Text) -> (capacity: U32): Bytes =>
     out := Array.truncate self k
   return out
 
-func from_text (value: Text): Bytes =>
+pub func from_text (value: Text): Bytes =>
   let n = value.length
   if n < 16:
     return encode_scalars value (n << 2)
@@ -199,10 +199,10 @@ func from_text (value: Text): Bytes =>
       return encode_mixed value
   return narrow_bytes value
 
-private func widen_four (word: U32): simd.U32x4 =>
+func widen_four (word: U32): simd.U32x4 =>
   return (word & 255, (word >> 8) & 255, (word >> 16) & 255, word >> 24)
 
-func to_text (buf: Bytes): Maybe Text =>
+pub func to_text (buf: Bytes): Maybe Text =>
   let n = buf.length
   let i: U32 = 0
   let wide = n >= 16 and simd.u8_bitmask (simd.load_u8x16 0 buf) == 0
@@ -272,7 +272,7 @@ func to_text (buf: Bytes): Maybe Text =>
             return $Nothing
     count := self + 1
 
-private const BCD_PAIR: #[U8] = #[
+const BCD_PAIR: #[U8] = #[
   0x00u8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8, 0x09u8,
   0x10u8, 0x11u8, 0x12u8, 0x13u8, 0x14u8, 0x15u8, 0x16u8, 0x17u8, 0x18u8, 0x19u8,
   0x20u8, 0x21u8, 0x22u8, 0x23u8, 0x24u8, 0x25u8, 0x26u8, 0x27u8, 0x28u8, 0x29u8,
@@ -286,26 +286,26 @@ private const BCD_PAIR: #[U8] = #[
 ]
 
 // Pack four decimal digits into four nibbles, most significant first.
-private func pack_four (x: U32): U32 =>
+func pack_four (x: U32): U32 =>
   let a = x / 100
   return (BCD_PAIR[a].to_u32 << 8) | BCD_PAIR[x - a * 100].to_u32
 
-private func pack_eight (x: U32): U32 =>
+func pack_eight (x: U32): U32 =>
   let hi = x / 10000
   return (pack_four hi << 16) | pack_four (x - hi * 10000)
 
 // Caller reserves capacity for the entire field. One counted digit loop.
-private func push_digits (packed: U64) -> (count: U32) -> (out: own Builder): Builder =>
+func push_digits (packed: U64) -> (count: U32) -> (out: own Builder): Builder =>
   let shift = (count * 4).to_u64
   for _ in 0..count:
     shift := self - 4u64
     out := self.push (48u64 + ((packed >> shift) & 15u64)).to_u8
   return out
 
-private func append_eight (v: U32) -> (out: own Builder): Builder =>
+func append_eight (v: U32) -> (out: own Builder): Builder =>
   return push_digits (pack_eight v).to_u64 8 out
 
-private func leading_digits (v: U32) -> (out: own Builder): Builder =>
+func leading_digits (v: U32) -> (out: own Builder): Builder =>
   if v < 10:
     return out.push (48 + v).to_u8
   let x = v
@@ -322,7 +322,7 @@ private func leading_digits (v: U32) -> (out: own Builder): Builder =>
   return push_digits digits count out
 
 @[inline]
-func append_u32 (value: U32) -> (out: own Builder): Builder =>
+pub func append_u32 (value: U32) -> (out: own Builder): Builder =>
   if value < 100:
     if value < 10:
       return out.push (48 + value).to_u8
@@ -332,14 +332,14 @@ func append_u32 (value: U32) -> (out: own Builder): Builder =>
   out := Array.reserve self 10
   return leading_digits value out
 
-func append_i32 (value: I32) -> (out: own Builder): Builder =>
+pub func append_i32 (value: I32) -> (out: own Builder): Builder =>
   out := Array.reserve self 11
   if value < 0i32:
     out := self.push '-'
     return leading_digits (0 - value.to_u32) out
   return leading_digits value.to_u32 out
 
-private func unsigned_digits (value: U64) -> (out: own Builder): Builder =>
+func unsigned_digits (value: U64) -> (out: own Builder): Builder =>
   if value <= 0xffffffffu64:
     return leading_digits value.to_u32 out
   let upper = value / 100000000u64
@@ -356,7 +356,7 @@ private func unsigned_digits (value: U64) -> (out: own Builder): Builder =>
     out := @storage.push self (48u64 + digit).to_u8
   return out
 
-func append_u64 (value: U64) -> (out: own Builder): Builder =>
+pub func append_u64 (value: U64) -> (out: own Builder): Builder =>
   if value < 100:
     if value >= 10:
       out := self.push (48 + value.to_u32 / 10).to_u8
@@ -364,17 +364,17 @@ func append_u64 (value: U64) -> (out: own Builder): Builder =>
   out := Array.reserve self 20
   return unsigned_digits value out
 
-func append_i64 (value: I64) -> (out: own Builder): Builder =>
+pub func append_i64 (value: I64) -> (out: own Builder): Builder =>
   out := Array.reserve self 20
   if value < 0i64:
     out := self.push '-'
     return unsigned_digits (0u64 - value.to_u64) out
   return unsigned_digits value.to_u64 out
 
-private const FIVE: #[U64] = #[1u64,5u64,25u64,125u64,625u64,3125u64,15625u64,78125u64,390625u64,1953125u64,9765625u64,48828125u64,244140625u64]
+const FIVE: #[U64] = #[1u64,5u64,25u64,125u64,625u64,3125u64,15625u64,78125u64,390625u64,1953125u64,9765625u64,48828125u64,244140625u64]
 
 // round((hi*2^64+lo)/2^shift), half upward. The result is <= 10^12.
-private func round_fraction (lo: U64) -> (hi: U64) -> (shift: I32): U64 =>
+func round_fraction (lo: U64) -> (hi: U64) -> (shift: I32): U64 =>
   if shift <= 0i32:
     return lo << (0i32 - shift).to_u64
   if shift < 64i32:
@@ -390,7 +390,7 @@ private func round_fraction (lo: U64) -> (hi: U64) -> (shift: I32): U64 =>
   return (hi >> s) + ((hi >> (s - 1u64)) & 1u64)
 
 // Formats the exact binary value with ties away from zero.
-func append_f64_fixed (places: 0..=12) -> (value: F64) -> (out: own Builder): Builder =>
+pub func append_f64_fixed (places: 0..=12) -> (value: F64) -> (out: own Builder): Builder =>
   if value != value:
     return Array.extend out b"NaN"
   let bits = F64.to_bits value
@@ -431,16 +431,16 @@ func append_f64_fixed (places: 0..=12) -> (value: F64) -> (out: own Builder): Bu
     out := push_digits packed places self
   return out
 
-func is_whitespace (byte: U8): Bool => return
+pub func is_whitespace (byte: U8): Bool => return
   byte == 32 or (byte >= 9 and byte <= 13)
 
 // Split a borrowed byte view on LF, removing a CR immediately before it.
 // Interior empty lines remain, but an empty input or a final LF does not add a line.
-type Lines is data = $Lines { source: &[U8], index: U32 }
-func lines (source: &[U8]): Lines =>
+pub type Lines is data = $Lines { source: &[U8], index: U32 }
+pub func lines (source: &[U8]): Lines =>
   $Lines { source, index: 0 }
-func Lines.iter (cursor: Lines): Lines => cursor
-func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
+pub func Lines.iter (cursor: Lines): Lines => cursor
+pub func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
   let source = cursor.source
   let start = cursor.index
   if start >= source.length:
@@ -457,7 +457,7 @@ func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
   let next = if index < source.length then index + 1 else source.length
   return $Some (&source[start..end], $Lines { source, index: next })
 
-func parse_u32_view (buf: &[U8]): Maybe U32 =>
+pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
   if buf.length == 0:
     return $Nothing
   let acc: U64 = 0
@@ -470,7 +470,7 @@ func parse_u32_view (buf: &[U8]): Maybe U32 =>
       return $Nothing
   return $Some (U64.to_u32 acc)
 
-func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
+pub func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
   if start >= end or end > buf.length:
     return $Nothing
   let acc: U64 = 0
@@ -483,7 +483,7 @@ func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
       return $Nothing
   return $Some (U64.to_u32 acc)
 
-func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
+pub func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
   if start >= end or end > buf.length:
     return $Nothing
   let negative = buf[start] == 45
@@ -505,7 +505,7 @@ func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
     return $Some (U32.to_i32 (0 - acc))
   return $Some (U32.to_i32 acc)
 
-func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
+pub func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
   if start >= end or end > buf.length:
     return $Nothing
   let acc: U64 = 0
@@ -520,7 +520,7 @@ func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
     acc := self * 10 + d
   return $Some acc
 
-func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
+pub func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
   if start >= end or end > buf.length:
     return $Nothing
   let negative = buf[start] == 45
@@ -543,10 +543,10 @@ func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
     return $Some (U64.to_i64 (zero - acc))
   return $Some (U64.to_i64 acc)
 
-private const SMALL_TEN: #[F64] = #[1e0f64, 1e1f64, 1e2f64, 1e3f64, 1e4f64, 1e5f64, 1e6f64, 1e7f64, 1e8f64, 1e9f64, 1e10f64, 1e11f64, 1e12f64, 1e13f64, 1e14f64, 1e15f64, 1e16f64, 1e17f64, 1e18f64, 1e19f64, 1e20f64, 1e21f64, 1e22f64]
+const SMALL_TEN: #[F64] = #[1e0f64, 1e1f64, 1e2f64, 1e3f64, 1e4f64, 1e5f64, 1e6f64, 1e7f64, 1e8f64, 1e9f64, 1e10f64, 1e11f64, 1e12f64, 1e13f64, 1e14f64, 1e15f64, 1e16f64, 1e17f64, 1e18f64, 1e19f64, 1e20f64, 1e21f64, 1e22f64]
 
 // floor(10^q * 2^(127-floor(log2(10^q)))), low limb first.
-private const DECIMAL_POWERS: #[U64] = #[
+const DECIMAL_POWERS: #[U64] = #[
   0x1732c869cd60e453u64, 0xfa8fd5a0081c0288u64,
   0x0e7fbd42205c8eb4u64, 0x9c99e58405118195u64,
   0x521fac92a873b261u64, 0xc3c05ee50655e1fau64,
@@ -1247,7 +1247,7 @@ private const DECIMAL_POWERS: #[U64] = #[
 
 // The product is (head + a fraction in [0,1)) * 2^scale. Normalizing
 // both factors leaves at least ten rounding bits in head.
-private func pack_binary (head: U64) -> (tail: Bool) -> (scale: I32): U64 =>
+func pack_binary (head: U64) -> (tail: Bool) -> (scale: I32): U64 =>
   let leading = if head >= 0x8000000000000000u64 then 63i32 else 62i32
   let exponent = if scale + leading > -1022i32 then scale + leading else -1022i32
   if exponent > 1023i32:
@@ -1264,7 +1264,7 @@ private func pack_binary (head: U64) -> (tail: Bool) -> (scale: I32): U64 =>
     kept := self + 1u64
   return ((exponent + 1022i32).to_u64 << 52u64) + kept
 
-private func endpoint (w: U64) -> (q: I32): (U64, U64) =>
+func endpoint (w: U64) -> (q: I32): (U64, U64) =>
   let shift = word.leading_zeros w
   let a = w << shift.to_u64
   let idx = (q + 348i32).to_u32 * 2
@@ -1281,7 +1281,7 @@ private func endpoint (w: U64) -> (q: I32): (U64, U64) =>
 
 // Little-endian base 10^9. The factors below are at most 2^29, so
 // the product with carry fits U64 and the carry stays below the radix.
-private func decimal_mul (digits: own #[U32]) -> (factor: U32): #[U32] =>
+func decimal_mul (digits: own #[U32]) -> (factor: U32): #[U32] =>
   let carry = 0u64
   for i in 0..digits.length:
     let prod = digits[i].to_u64 * factor.to_u64 + carry
@@ -1293,7 +1293,7 @@ private func decimal_mul (digits: own #[U32]) -> (factor: U32): #[U32] =>
 
 // Exact coefficient of m*2^p. For p<0 the decimal exponent is p,
 // since m*2^p = (m*5^(-p))*10^p.
-private func dyadic_digits (m: U64) -> (p: I32): Builder =>
+func dyadic_digits (m: U64) -> (p: I32): Builder =>
   let d: #[U32] = Array.with_capacity 90
   let v = m
   for ever:
@@ -1331,7 +1331,7 @@ private func dyadic_digits (m: U64) -> (p: I32): Builder =>
     result := self.push (48 + d[i] / 100000000).to_u8
     result := append_eight (d[i] % 100000000) self
 
-private func resolve_midpoint (buf: Bytes) -> (first: U32) -> (end: U32) -> (magnitude: I32) -> (low: U64): U64 =>
+func resolve_midpoint (buf: Bytes) -> (first: U32) -> (end: U32) -> (magnitude: I32) -> (low: U64): U64 =>
   let field = (low >> 52u64).to_i32
   let fraction = low & 0x000fffffffffffffu64
   let mantissa = if field == 0i32 then fraction else fraction | 0x0010000000000000u64
@@ -1353,7 +1353,7 @@ private func resolve_midpoint (buf: Bytes) -> (first: U32) -> (end: U32) -> (mag
       return low
   return low + (low & 1u64)
 
-func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
+pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
   if start >= end or end > buf.length:
     return $Nothing
   if end - start <= 2:
@@ -1462,6 +1462,6 @@ func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
     return $Nothing
   return $Some (F64.from_bits (sign | bits))
 
-func from_string (value: String): Bytes => value.to_bytes
-func to_string (buf: Bytes): Maybe String => String.from_bytes buf
-func to_string_own (buf: own Bytes): Maybe String => String.from_bytes_own buf
+pub func from_string (value: String): Bytes => value.to_bytes
+pub func to_string (buf: Bytes): Maybe String => String.from_bytes buf
+pub func to_string_own (buf: own Bytes): Maybe String => String.from_bytes_own buf

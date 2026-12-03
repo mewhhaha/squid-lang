@@ -48,7 +48,7 @@ io main (): U32 =>
 #[test]
 fn comptime_reflection_and_builders_respect_opaque_types() {
     let sec = r####"
-private func secret_seed (): U32 => return 777
+func secret_seed (): U32 => return 777
 type Secret is opaque = { key: U32 = secret_seed () }
 func make (): Secret => $Secret { key: 123 }
 "####;

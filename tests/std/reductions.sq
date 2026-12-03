@@ -11,7 +11,7 @@ const Score.One: One Score = { one: func () => $Score 1 }
 func Score.add ($Score left) -> ($Score right): Score => $Score (left + right)
 func Score.mul ($Score left) -> ($Score right): Score => $Score (left * right)
 
-private func compare_score ($Score left) -> ($Score right): Ordering =>
+func compare_score ($Score left) -> ($Score right): Ordering =>
   return Ord.cmp right left
 
 const Score.Ord: Ord Score = { cmp: compare_score }

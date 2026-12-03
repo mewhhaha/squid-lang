@@ -246,40 +246,29 @@ fn byte_string_symbol(p: Parser&,source: const u8[:],tokens: const Token[:]) -> 
  }
  let res: Symbol = intern(p,source,tokens,bytes.items); bytes.deinit(); return res;
 }
-recursive fn declaration(p: Parser&,source: const u8[:],tokens: const Token[:],declarations_seen: bool,body_declarations_seen: bool) -> Id {
- var private=false; var is_opaque=false;
- if at(p,source,tokens,t_hash)&&text(p,source,current(p,source,tokens))=="#"&&peek(p,tokens,1)==t_identifier&&peek(p,tokens,2)==t_identifier&&text(p,source,tokens[p.index+2])=="private" {
-  let directive=text(p,source,tokens[p.index+1]);
-  if directive=="kernel"||directive=="process" {
-   advance(p,source,tokens); advance(p,source,tokens);
-   let t=current(p,source,tokens); p.declaration_origin=Span {t.start,t.end};
-   return fail(p,source,tokens,c_unexpected_token);
-  }
- }
- if word(p,source,tokens,"io")&&peek(p,tokens,1)==t_identifier&&text(p,source,tokens[p.index+1])=="private"&&(peek(p,tokens,2)==t_kw_const||peek(p,tokens,2)==t_kw_let||peek(p,tokens,2)==t_kw_func||peek(p,tokens,2)==t_identifier) {
-  advance(p,source,tokens);
-  let t=current(p,source,tokens); p.declaration_origin=Span {t.start,t.end};
-  return fail(p,source,tokens,c_unexpected_token);
- }
- if word(p,source,tokens,"private") { private=true; advance(p,source,tokens); if word(p,source,tokens,"private") { let t=current(p,source,tokens); p.declaration_origin=Span {t.start,t.end}; return fail(p,source,tokens,c_unexpected_token); } }
- if word(p,source,tokens,"export")&&peek(p,tokens,1)==t_l_brace { if private { return fail(p,source,tokens,c_unexpected_token); } return import_decl(p,source,tokens,true); }
- let id=declaration_body(p,source,tokens,declarations_seen,body_declarations_seen,is_opaque,private); if p.failure!=squid_error::Error.none { return 0; }
- if private||is_opaque { let tag=p.tree.node(id).tag; if tag==a_import_decl||(private&&(tag==a_entry_kernel_decl||tag==a_entry_process_decl)) { return fail(p,source,tokens,c_unexpected_token); } p.tree.declaration_traits.push(squid_parse_ast::DeclarationTraits {id,private,is_opaque}); }
+recursive fn declaration(p: Parser&,source: const u8[:],tokens: const Token[:],declarations_seen: bool,body_declarations_seen: bool,top_level: bool=true) -> Id {
+ var published=false; var is_opaque=false;
+ if word(p,source,tokens,"pub") { published=true; advance(p,source,tokens); }
+ if !published&&word(p,source,tokens,"export")&&peek(p,tokens,1)==t_l_brace {return import_decl(p,source,tokens,true);}
+ let id=declaration_body(p,source,tokens,declarations_seen,body_declarations_seen,is_opaque,published);
+ if p.failure!=squid_error::Error.none {return 0;}
+ if published&&(!top_level||p.tree.node(id).tag==a_import_decl||p.tree.testMeta(id).present) {return fail(p,source,tokens,c_unexpected_token);}
+ if published||is_opaque {p.tree.declaration_traits.push(squid_parse_ast::DeclarationTraits{declaration:id,is_opaque:is_opaque,published:published,..});}
  return id;
 }
-recursive fn declaration_body(p: Parser&,source: const u8[:],tokens: const Token[:],declarations_seen: bool,body_declarations_seen: bool,is_opaque: bool&,private: bool) -> Id {
+recursive fn declaration_body(p: Parser&,source: const u8[:],tokens: const Token[:],declarations_seen: bool,body_declarations_seen: bool,is_opaque: bool&,published: bool&) -> Id {
  let first=current(p,source,tokens); p.declaration_origin=Span {first.start,first.end}; if p.depth==0 {p.collection_names=0;} let start=first.start;
- if at(p,source,tokens,t_kw_import) { if declarations_seen { return fail(p,source,tokens,c_unexpected_token); } return import_decl(p,source,tokens,false); }
+ if at(p,source,tokens,t_kw_import) { if declarations_seen||published { return fail(p,source,tokens,c_unexpected_token); } return import_decl(p,source,tokens,false); }
  var attributes=ScratchIdBuffer {};
  while p.failure==squid_error::Error.none&&at(p,source,tokens,t_at) { let point=current(p,source,tokens).start; eat(p,source,tokens,t_at); expect(p,source,tokens,t_l_bracket); let body=expression(p,source,tokens); expect(p,source,tokens,t_r_bracket); attributes.push(add(p,source,tokens,a_attribute,body,0,0,point)); newlines(p,source,tokens); }
- let attrs=list(p,source,tokens,attributes.items); if p.failure!=squid_error::Error.none { let __cleanup_result_4_0: Id = 0; attributes.deinit(); return __cleanup_result_4_0; }
+ let attrs=list(p,source,tokens,attributes.items); if p.failure!=squid_error::Error.none { attributes.deinit(); return 0; }
+ if word(p,source,tokens,"pub") {
+  if published {attributes.deinit();return fail(p,source,tokens,c_unexpected_token);}
+  published=true;advance(p,source,tokens);
+ }
  if test_ahead(p,source,tokens) {
   attributes.deinit();
-  let token=current(p,source,tokens);
-  if private {
-   p.declaration_origin=Span{token.start,token.end};
-   return fail(p,source,tokens,c_unexpected_token);
-  }
+  if published {return fail(p,source,tokens,c_unexpected_token);}
   return test_declaration(p,source,tokens,attrs);
  }
  if at(p,source,tokens,t_kw_type)||at(p,source,tokens,t_kw_data) { let __cleanup_result_8_0: Id = type_declaration(p,source,tokens,attrs,start,is_opaque); attributes.deinit(); return __cleanup_result_8_0; }
@@ -1042,7 +1031,7 @@ recursive fn test_declaration(p: Parser&,source: const u8[:],tokens: const Token
   extra(p,source,tokens,[0 as u32,0,0,0,0,attributes.start,attributes.len,0,0]),start);
  if p.failure!=squid_error::Error.none { return 0; }
  p.tree.constant_names.push(squid_parse_ast::RuntimeName{declaration_id,start});
- p.tree.declaration_traits.push(squid_parse_ast::DeclarationTraits{declaration_id,true,false});
+ p.tree.declaration_traits.push(squid_parse_ast::DeclarationTraits{declaration:declaration_id,private:true,..});
  p.tree.test_meta.push(squid_parse_ast::TestMeta{declaration_id,display_name,p.test_line,is_trap});
  return declaration_id;
 }
@@ -1848,7 +1837,7 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  return expression(p,source,tokens);
 }
 recursive fn local_function_declaration(p:Parser&,source:const u8[:],tokens:const Token[:])->Id {
- let declaration_id=declaration(p,source,tokens,false,false);if p.failure!=squid_error::Error.none {return 0;}
+ let declaration_id=declaration(p,source,tokens,false,false,false);if p.failure!=squid_error::Error.none {return 0;}
  if p.tree.node(declaration_id).tag!=a_value_decl||!p.tree.value_decl(declaration_id).function_declaration {return fail(p,source,tokens,c_expected_token);}return declaration_id;
 }
 fn named_function_ahead(p:Parser&,source:const u8[:],tokens:const Token[:])->bool {
@@ -2371,8 +2360,8 @@ fn split_trait_spelling(full: const u8[:]) -> const u8[:], const u8[:] {
  if dot < 0 { return "", full; }
  return full[..dot + 1], full[dot + 1..];
 }
-fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool) {
- buf.append("private func __derive_eq_");
+fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:]) {
+ buf.append("func __derive_eq_");
  append_u32_decimal(buf, root);
  buf.append(" (__l: ");
  append_derive_type_sig(buf, tree, pool, type_name, params, false);
@@ -2430,7 +2419,6 @@ fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_pa
   }
   buf.append("    _, _ => false\n");
  }
- if is_private { buf.append("private "); }
  buf.append("const ");
  buf.append(type_name);
  buf.append(".Eq: ");
@@ -2442,8 +2430,8 @@ fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_pa
  append_u32_decimal(buf, root);
  buf.append(" }\n");
 }
-fn emit_derive_hash(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool, is_opaque: bool) {
- buf.append("private func __derive_hash_");
+fn emit_derive_hash(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_opaque: bool) {
+ buf.append("func __derive_hash_");
  append_u32_decimal(buf, root);
  buf.append(" (__v: ");
  append_derive_type_sig(buf, tree, pool, type_name, params, false);
@@ -2492,7 +2480,6 @@ fn emit_derive_hash(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_
    buf.append("      break __h\n");
   }
  }
- if is_private { buf.append("private "); }
  buf.append("const ");
  buf.append(type_name);
  buf.append(".Hash: ");
@@ -2504,8 +2491,8 @@ fn emit_derive_hash(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_
  append_u32_decimal(buf, root);
  buf.append(" }\n");
 }
-fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool) {
- buf.append("private func __derive_cmp_");
+fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:]) {
+ buf.append("func __derive_cmp_");
  append_u32_decimal(buf, root);
  buf.append(" (__l: ");
  append_derive_type_sig(buf, tree, pool, type_name, params, false);
@@ -2609,7 +2596,6 @@ fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_p
   }
   buf.append("    _, _ => __tc\n");
  }
- if is_private { buf.append("private "); }
  buf.append("const ");
  buf.append(type_name);
  buf.append(".Ord: ");
@@ -2621,8 +2607,8 @@ fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_p
  append_u32_decimal(buf, root);
  buf.append(" }\n");
 }
-fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool, is_opaque: bool) {
- buf.append("private func __derive_encode_");
+fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_opaque: bool) {
+ buf.append("func __derive_encode_");
  append_u32_decimal(buf, root);
  buf.append(" (__v: ");
  append_derive_type_sig(buf, tree, pool, type_name, params, false);
@@ -2637,7 +2623,7 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
    buf.append(" = __v\n  return ");
    buf.append(prefix);
    buf.append("Codec.encode __f0\n");
-   buf.append("private func __derive_decode_");
+   buf.append("func __derive_decode_");
    append_u32_decimal(buf, root);
    buf.append(" (__w: #[U32]): Maybe ");
    append_derive_type_sig(buf, tree, pool, type_name, params, true);
@@ -2647,8 +2633,7 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
    buf.append("Codec.decode __w of\n    $Some __f0 => $Some (");
    append_derive_ctor_construct(buf, tree, pool, ctors[0], "__f");
    buf.append(")\n    $Nothing => $Nothing\n");
-   if is_private { buf.append("private "); }
-   buf.append("const ");
+     buf.append("const ");
    buf.append(type_name);
    buf.append(".Codec: ");
    buf.append(prefix);
@@ -2686,7 +2671,7 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
   }
   buf.append("      break __out\n");
  }
- buf.append("private func __derive_decode_");
+ buf.append("func __derive_decode_");
  append_u32_decimal(buf, root);
  buf.append(" (__w: #[U32]): Maybe ");
  append_derive_type_sig(buf, tree, pool, type_name, params, true);
@@ -2724,7 +2709,6 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
   }
  }
  buf.append("  return $Nothing\n");
- if is_private { buf.append("private "); }
  buf.append("const ");
  buf.append(type_name);
  buf.append(".Codec: ");
@@ -2770,11 +2754,10 @@ fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tre
   }
  }
  if !found_derive || trait_syms.len == 0 { trait_syms.deinit(); return squid_error::Error.none; }
- var is_private = false;
  var is_opaque = false;
  if tree.declaration_traits.len > 0 {
   let tr = tree.declaration_traits.items[tree.declaration_traits.len - 1];
-  if tr.declaration == root { is_private = tr.private; is_opaque = tr.is_opaque; }
+  if tr.declaration == root { is_opaque = tr.is_opaque; }
  }
  let params = List { tree.extra.items[dn.c], tree.extra.items[dn.c + 1] };
  let ctors = tree.children(dn.b);
@@ -2784,10 +2767,10 @@ fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tre
  var buf = Scratchu8Buffer {};
  for tsym in trait_syms.items {
   let prefix, base = split_trait_spelling(pool.get(tsym));
-  if base == "Eq" { emit_derive_eq(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private); }
-  else if base == "Hash" { emit_derive_hash(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private, is_opaque); }
-  else if base == "Ord" { emit_derive_ord(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private); }
-  else if base == "Codec" { emit_derive_codec(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private, is_opaque); }
+  if base == "Eq" { emit_derive_eq(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix); }
+  else if base == "Hash" { emit_derive_hash(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_opaque); }
+  else if base == "Ord" { emit_derive_ord(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix); }
+  else if base == "Codec" { emit_derive_codec(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_opaque); }
  }
  data_params.deinit();
  trait_syms.deinit();
@@ -2807,6 +2790,12 @@ fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tre
   let first_node = tree.nodes.len as Id;
   let decl_id = declaration(sub_p, buf.items, sub_tokens, true, true);
   if sub_p.failure != squid_error::Error.none { buf.deinit(); return sub_p.failure; }
+  let generated_name=pool.get(tree.node(decl_id).a);
+  let internal=generated_name.len>=9&&generated_name[..9]=="__derive_";
+  let published=squid_parse_ast::declaration_traits(tree,root).published&&!internal;
+  if internal||published {
+   tree.declaration_traits.push(squid_parse_ast::DeclarationTraits{declaration:decl_id,private:internal,published:published,..});
+  }
   tree.roots.push(decl_id);
   tree.declaration_nodes.push(squid_parse_ast::DeclarationNodes { decl_id, first_node, tree.nodes.len as Id });
   newlines(sub_p, buf.items, sub_tokens);

@@ -26,7 +26,7 @@ io scan_xor_xor_own (vals: #[U32]): U32 =>
     |> iter.scan_state 0x1357_9bdf (func st -> value => return st ^ value)
     |> iter.fold_own (func (acc: own U32) -> x => return x ^ acc) 0x2468_ace0
 
-private func reference_scan (values: #[U32]) -> (initial_state: U32) -> (scan_xor: Bool) -> (initial_acc: U32) -> (reduce_xor: Bool): U32 =>
+func reference_scan (values: #[U32]) -> (initial_state: U32) -> (scan_xor: Bool) -> (initial_acc: U32) -> (reduce_xor: Bool): U32 =>
   let state = initial_state
   let acc = initial_acc
   for value in values:

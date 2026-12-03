@@ -72,7 +72,7 @@ fn opaque_callback_captures_preserve_effects_and_scalar_wrapping_adds_no_memory(
 type Token is opaque = U32
 const make: U32 -> Token = func value => return $Token value
 const read: Token -> U32 = func ($Token value) => return value
-private io const run = func (value: U32) => return read (make value)
+io const run = func (value: U32) => return read (make value)
 "#,
         &no_prelude(),
     );

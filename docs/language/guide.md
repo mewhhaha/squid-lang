@@ -151,7 +151,7 @@ const plus_two = add 2
 io answer (): U32 => return plus_two 40
 ```
 
-`private func` hides a module declaration from imports. Tags may decorate the
+`pub func` marks a function as supported API. Tags may decorate the
 whole function, including `io` entry functions. Named module functions support forward
 references and recursion. Function tags preserve every parameter type and any
 written result type; wrappers may change inferred effects.
@@ -1819,8 +1819,7 @@ argument shapes and normalizes by type and effect-row substitution. A namespace
 import uses `lib.Identity.Item U32`. Forwarding retains the original producer
 and member identity. Generic aliases retain the projection recipe and propagate
 its requirements at each use. Data and opaque payloads must discharge those
-requirements when declared. Public annotations cannot expose a private contract,
-even if its defined equation reduces to a public type.
+requirements when declared.
 
 `type_eq T U` gives logical semantic equality within a qualified body and must
 be discharged at a concrete use. Equality includes nominal identity and exact
@@ -1848,8 +1847,8 @@ io first () => return read #[42]
 
 Heads must be disjoint across the acquired public module graph, irrespective of
 prerequisites. The original contract producer or the producer of the head's
-anchor nominal owns each implementation. A module's `private impl` stays
-lexical. Generic public callers supply their own evidence context. Known inputs
+anchor nominal owns each implementation. Generic callers supply their own
+evidence context. Known inputs
 select a unique head and then discharge its complete prerequisites; an
 incompatible head has no fallback. Selection never executes a method or forces
 its captures. Member functions use ordinary callbacks, currying, effects and
@@ -1891,7 +1890,7 @@ its public values. Named functions may annotate their parameters and result;
 `const` and `let` may annotate the whole declaration. A unit parameter spells
 its own type. Local functions keep ordinary inference. The command parses the
 file and reports missing signatures even when an implementation contains an
-unresolved name. `--include-private` also checks private module-level values.
+unresolved name. `--all` also checks unmarked module-level values.
 An ordinary build still checks bodies and infers omitted signatures.
 
 `#run expression` evaluates a pure expression during compilation. Parentheses
@@ -2032,13 +2031,20 @@ operations, lifetime checks, and current frontier.
 Imports precede declarations: `import * as math from "./math"` or
 `import { Point as Position, distance } from "./geometry"`. Relative paths may
 omit `.sq`; the CLI maps `std/` to the source library. Cycles are errors.
-Top-level declarations are public by default. `private` before a value, alias,
-data, opaque, contract, effect or named function declaration keeps its name inside its defining module;
-constructors and operations inherit that visibility. `private io` keeps
-the host export while hiding the Squid import. Importing a type does not import
-differently named constructors. Imported operator functions need local fixity
-declarations. `export { answer as forwarded, Token } from "./producer"` forwards
-selected public names while retaining their original producer and kind.
+Use `pub` before a top-level declaration to include it in generated API docs,
+workspace symbol search, and completion suggestions from another module.
+Unmarked declarations can be imported and may change with the implementation.
+Place attributes on their own lines above `pub` or the declaration. For example:
+
+```squid
+@[inline]
+pub func increment (value: U32): U32 => value + 1
+```
+
+Importing a type does not import differently named constructors. Imported
+operator functions need local fixity declarations. `export { answer as
+forwarded, Token } from "./producer"` forwards names while retaining their
+original producer and kind.
 
 `type Token is opaque = U32` declares a nominal type with one private
 constructor, `$Token`. `opaque` takes the kind position used by `data`,
@@ -2046,8 +2052,7 @@ constructor, `$Token`. `opaque` takes the kind position used by `data`,
 `func ($Token value) => return value`, and inspect record representation fields.
 Callers use public factories, observers and associated declarations; aliases and
 type witnesses preserve opacity. Token remains distinct from U32 inside its
-producer. Public signatures cannot expose private nominal/effect identities or
-predicate implementations. Scalar and reference representations erase the opaque wrapper without adding a
+producer. Scalar and reference representations erase the opaque wrapper without adding a
 runtime allocation or tag. See [spec.md](spec.md) for module import and
 visibility rules.
 

@@ -738,7 +738,7 @@ io main (): Bool =>
 #[test]
 fn comptime_defaults_follow_defining_module_retained_edits() {
     let definition = r#"
-private func answer (): U32 => 37
+func answer (): U32 => 37
 type Item is data = $Item { ready: Bool = true, amount: U32 = answer () }
 func amount (item: Item): U32 => if item.ready then item.amount else 0
 "#;
@@ -897,7 +897,7 @@ fn tuple_builder_types_survive_dependency_bundles() {
             (
                 "rows.sq",
                 r#"
-private func read (view: &[a]) -> (index: U32): a =>
+func read (view: &[a]) -> (index: U32): a =>
   if @u32.lt index (@storage.length view):
     return @storage.read view index
   return @panic "index out of range"

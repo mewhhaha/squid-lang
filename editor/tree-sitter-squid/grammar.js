@@ -14,10 +14,11 @@ export default grammar({
     [$.import_declaration, $.keyword],
     [$.export_declaration, $.identifier],
     [$.entry_binding, $.identifier],
+    [$.entry_process_binding, $.identifier],
     [$.io_function_header, $.identifier],
-    [$.io_function_header, $.private_binding, $.identifier],
-    [$.private_binding, $.identifier],
-    [$.private_effect_header, $.identifier],
+    [$.io_function_header, $.pub_binding, $.identifier],
+    [$.pub_binding, $.identifier],
+    [$.pub_effect_header, $.identifier],
     [$.request_complete_header, $.identifier],
     [$.handler_header, $.identifier],
   ],
@@ -65,8 +66,8 @@ export default grammar({
         $.boolean,
         $.self,
         $.entry_binding,
-        $.private_binding,
-        $.private_effect_header,
+        $.pub_binding,
+        $.pub_effect_header,
         $.ever_loop,
         $.request_effect_header,
         $.request_complete_header,
@@ -98,7 +99,7 @@ export default grammar({
       prec.dynamic(
         2,
         prec.right(seq(
-          choice($.binding_keyword, $.entry_binding, $.private_binding),
+          choice($.binding_keyword, $.entry_binding, $.pub_binding),
           field(
             "name",
             choice($.identifier, $.qualified_function_name, $.operator_name),
@@ -146,6 +147,7 @@ export default grammar({
         prec.right(
           3,
           seq(
+            optional(alias("pub", $.pub_modifier)),
             $.kernel_modifier,
             "func",
             field("name", choice($.identifier, $.qualified_function_name)),
@@ -159,6 +161,7 @@ export default grammar({
       prec.dynamic(
         2,
         seq(
+          optional(alias("pub", $.pub_modifier)),
           $.kernel_modifier,
           "const",
           field("name", $.identifier),
@@ -170,6 +173,7 @@ export default grammar({
       prec.dynamic(
         2,
         seq(
+          optional(alias("pub", $.pub_modifier)),
           $.process_modifier,
           "const",
           field("name", $.identifier),
@@ -182,7 +186,7 @@ export default grammar({
         prec.dynamic(
           2,
           seq(
-            alias("private", $.private_modifier),
+            alias("pub", $.pub_modifier),
             alias("io", $.io_modifier),
             field("name", choice($.identifier, $.qualified_function_name)),
             field("parameter", $._parameter),
@@ -212,7 +216,7 @@ export default grammar({
         prec.right(
           3,
           seq(
-            optional(alias("private", $.private_modifier)),
+            optional(alias("pub", $.pub_modifier)),
             "func",
             field(
               "name",
@@ -250,17 +254,17 @@ export default grammar({
     entry_binding: ($) =>
       prec.dynamic(1, seq(alias("io", $.io_modifier), $.binding_keyword)),
 
-    private_binding: ($) =>
+    pub_binding: ($) =>
       prec.dynamic(
         1,
         seq(
-          alias("private", $.private_modifier),
+          alias("pub", $.pub_modifier),
           choice($.entry_binding, $.binding_keyword),
         ),
       ),
 
-    private_effect_header: ($) =>
-      seq(alias("private", $.private_modifier), "effect"),
+    pub_effect_header: ($) =>
+      seq(alias("pub", $.pub_modifier), "effect"),
 
     ever_loop: ($) => seq("for", "ever", alias(":", $.separator)),
 
@@ -356,7 +360,7 @@ export default grammar({
       prec(
         4,
         seq(
-          optional(alias("private", $.private_modifier)),
+          optional(alias("pub", $.pub_modifier)),
           "impl",
           field("name", $.type_identifier),
           optional($._type_parameter),
@@ -369,7 +373,7 @@ export default grammar({
       prec.right(
         2,
         seq(
-          optional(alias("private", $.private_modifier)),
+          optional(alias("pub", $.pub_modifier)),
           choice("type", "data"),
           field("name", $.type_identifier),
           optional(field("parameter", $._type_parameter)),
@@ -530,7 +534,7 @@ export default grammar({
         $._identifier,
         "io",
         "complete",
-        "private",
+        "pub",
         "opaque",
         "export",
         "impl",

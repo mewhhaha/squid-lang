@@ -2,9 +2,9 @@ import * as text from "std/text"
 import * as test from "std/test"
 import * as simd from "std/simd"
 
-private type Item is data = $Item { z: U32, value: F32, active: Bool }
+type Item is data = $Item { z: U32, value: F32, active: Bool }
 
-private func number_checks (): Unit ! { test.Test } =>
+func number_checks (): Unit ! { test.Test } =>
   use test.eq_text "decimal zero" "0" (text.from_u32 0)
   use test.eq_text "decimal one" "1" (text.from_u32 1)
   use test.eq_text "last single digit" "9" (text.from_u32 9)
@@ -50,7 +50,7 @@ private func number_checks (): Unit ! { test.Test } =>
 
 io test_numbers (): test.Report => test.run number_checks
 
-private func format_checks (): Unit ! { test.Test } =>
+func format_checks (): Unit ! { test.Test } =>
   use test.eq_text "Unit" "()" (text.format ())
   use test.eq_text "maximum U8" "255" (text.format 255u8)
   use test.eq_text "minimum I32" "-2147483648" (text.format (U32.to_i32 0x8000_0000))
@@ -85,14 +85,14 @@ private func format_checks (): Unit ! { test.Test } =>
 
 io test_formats (): test.Report => test.run format_checks
 
-private func copy_tokens tokens: #[Text] =>
+func copy_tokens tokens: #[Text] =>
   let result: #[Text] = #[]
   for token in tokens:
     let owned = @array.generate (View.length token) (View.at token)
     result := @storage.push self owned
   return result
 
-private func collection_checks (): Unit ! { test.Test } =>
+func collection_checks (): Unit ! { test.Test } =>
   let words: Text = "  hi　世界🙂\tthere "
   use test.eq "Unicode whitespace splits words" #["hi", "世界🙂", "there"]
     (copy_tokens (text.split_whitespace words))

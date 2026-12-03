@@ -1,7 +1,7 @@
 // Entry point declarations with `io`.
 //
 // `io` marks host Wasm exports at top level (`io name (...) => ...`, `io const`,
-// `io let`, and `private io`) while remaining an ordinary identifier everywhere
+// and `io let`) while remaining an ordinary identifier everywhere
 // else — parameters, local bindings, and helper names.
 
 func clamp_u32 (value: U32) -> (lo: U32) -> (hi: U32): U32 =>
@@ -26,7 +26,7 @@ io const version: U32 = 1
 io let boot_bias: U32 = clamp_u32 7 0 10
 
 // Exported to Wasm while hidden from Squid importers of this module:
-private io internal_probe (x: U32): U32 =>
+io internal_probe (x: U32): U32 =>
   return x + boot_bias
 
 test "io entry functions and contextual io identifiers":

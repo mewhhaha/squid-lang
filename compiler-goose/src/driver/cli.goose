@@ -32,7 +32,7 @@ type Policy=squid_execution_policy::Policy;
 type Options=squid_reuse_project::Options;
 var require_index_proofs = true;
 enum Command {lex,parse,check_exports,check,build,dependencies,parse_project,check_project,build_project,doc_project}
-let usage:const u8[:]="Usage: squidc lex|parse|check SOURCE [SOURCE...]\n       squidc check-exports [--include-private] SOURCE [SOURCE...]\n       squidc build ENTRY OUTPUT.wasm [--dependencies FILE] [--profile] [project options]\n       squidc dependencies ENTRY OUTPUT.sqdep [project options]\n       squidc parse-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc check-project ENTRY [--check-only] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc doc-project ENTRY [--include-private] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc build-project ENTRY OUTPUT.wasm [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none] [--profile]\n       squidc serve-project (owned project-build byte protocol)\n       --runtime-index-checks lets serve-project check unproven indices at runtime.\n       squidc check|build also accepts explicit --prelude PATH|none (default: none).\n       Project options accept --input-mode project|source (default: project).\n       --check-only (check, check-project) stops after semantic checking and skips ownership/uniqueness lowering.\n       --include-private (check-exports, doc-project) includes private declarations in the output.\n       --profile (build, build-project) adds phase clocks to the stats record.\n       --test (build, build-project, serve-project) exports test declarations and their metadata.\n       --relaxed-simd (build, build-project, serve-project) enables Wasm 3.0 relaxed SIMD (FMA, min/max, trunc).\n       --tail-calls (build, build-project, serve-project) enables Wasm 3.0 return_call for non-self tail calls.\n       --wasm3 (build, build-project, serve-project) enables both --relaxed-simd and --tail-calls.\n       --stack-mb 1..1024 (build, build-project, serve-project) sets stack memory budget in MiB (default: 128).\n       --heap-mb 1..1024 (build, build-project, serve-project) sets heap memory budget in MiB (default: 128).\n       --transport-mb 1..1024 (build, build-project, serve-project) sets host transport budget in MiB (default: 2).\n       --inference-budget STEPS sets a process-local inference limit (default: 1000000).\n       --frontend-workers 1..16 (build, build-project, serve-project) opts into independent module checks.\n       --semantic-workers 1..16 (build, build-project, serve-project) lowers modules on workers.\n\nSquid compiler written in Goose. JSON-lines diagnostics and stage metrics\nare written to stdout. Parse coverage and executable coverage are distinct.\n\n";
+let usage:const u8[:]="Usage: squidc lex|parse|check SOURCE [SOURCE...]\n       squidc check-exports [--all] SOURCE [SOURCE...]\n       squidc build ENTRY OUTPUT.wasm [--dependencies FILE] [--profile] [project options]\n       squidc dependencies ENTRY OUTPUT.sqdep [project options]\n       squidc parse-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc check-project ENTRY [--check-only] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc doc-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc build-project ENTRY OUTPUT.wasm [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none] [--profile]\n       squidc serve-project (owned project-build byte protocol)\n       --runtime-index-checks lets serve-project check unproven indices at runtime.\n       squidc check|build also accepts explicit --prelude PATH|none (default: none).\n       Project options accept --input-mode project|source (default: project).\n       --check-only (check, check-project) stops after semantic checking and skips ownership/uniqueness lowering.\n       --all (check-exports) checks signatures on all module declarations.\n       --profile (build, build-project) adds phase clocks to the stats record.\n       --test (build, build-project, serve-project) exports test declarations and their metadata.\n       --relaxed-simd (build, build-project, serve-project) enables Wasm 3.0 relaxed SIMD (FMA, min/max, trunc).\n       --tail-calls (build, build-project, serve-project) enables Wasm 3.0 return_call for non-self tail calls.\n       --wasm3 (build, build-project, serve-project) enables both --relaxed-simd and --tail-calls.\n       --stack-mb 1..1024 (build, build-project, serve-project) sets stack memory budget in MiB (default: 128).\n       --heap-mb 1..1024 (build, build-project, serve-project) sets heap memory budget in MiB (default: 128).\n       --transport-mb 1..1024 (build, build-project, serve-project) sets host transport budget in MiB (default: 2).\n       --inference-budget STEPS sets a process-local inference limit (default: 1000000).\n       --frontend-workers 1..16 (build, build-project, serve-project) opts into independent module checks.\n       --semantic-workers 1..16 (build, build-project, serve-project) lowers modules on workers.\n\nSquid compiler written in Goose. JSON-lines diagnostics and stage metrics\nare written to stdout. Parse coverage and executable coverage are distinct.\n\n";
 type Argument=const u8[:];
 struct Arguments {items:Argument[:]=default<Argument[:]>(),bytes:u8[:]=default<u8[:]>()}
 reusable[] var argument_bytes:u8[>..]=[];
@@ -79,12 +79,12 @@ struct Stats {
 }
 // Compare public-only and whole-module signature policies without executing
 // initializers, resolving imports or inferring types from function bodies.
-fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const squid_parse_ast::Tree&,names:const squid_parse_symbols::Pool&,include_private:bool)->bool,Error {
+fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const squid_parse_ast::Tree&,names:const squid_parse_symbols::Pool&,all:bool)->bool,Error {
  var checked:u32=0;
  var missing:u32=0;
  for id in tree.roots.items {
   if tree.node(id).tag!=squid_parse_ast::tag_value_decl {continue;}
-  if !include_private && squid_parse_ast::declaration_traits(tree,id).private {continue;}
+  if tree.testMeta(id).present || (!all && !squid_parse_ast::declaration_traits(tree,id).published) {continue;}
   checked++;
   let declaration=tree.value_decl(id);
   if declaration.annotation!=0 {continue;}
@@ -127,7 +127,7 @@ fn formatIoError(out:u8[>..]&,action:const u8[:],path:const u8[:],error:Error) {
  out.append(squid_error::error_name(error));
 }
 fn process(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,error_detail:u8[>..]&,check_only:bool=false)->bool,Error {let meter=squid_runtime_memory::start();var stats=Stats{..};let started=now();let accepted,error=processSingle(writer,command,filename,output,stats,error_detail,false,check_only);if error!=squid_error::Error.none {return false,error;}let written=emit(writer,SimpleRecord{filename:filename,stage:commandName(command),success:accepted,total_us:elapsed(started),stats:stats,memory:meter.counts(),..});return accepted,written;}
-fn processSingle(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,stats:Stats&,error_detail:u8[>..]&,include_private:bool=false,check_only:bool=false)->bool,Error {
+fn processSingle(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,stats:Stats&,error_detail:u8[>..]&,all:bool=false,check_only:bool=false)->bool,Error {
  var input=squid_reuse_project::FileInputs{..};var source:u8[>..<]=[];let read=input.read(filename,33554432,source);if read!=squid_error::Error.none {formatIoError(error_detail,"read",filename,read);return false,read;}stats.source_bytes=source.len;
  var names,error=squid_parse_symbols::initPooled();if error!=squid_error::Error.none {return false,error;}
  var tokens:squid_parse_token::Token[>..<]=[];var comments:squid_parse_token::Token[>..<]=[];var diagnostics:squid_parse_lexer::Diagnostic[>..<]=[];var lexed=squid_parse_lexer::init(tokens,comments,diagnostics);let lex_start=now();let error=squid_parse_lexer::lex(source[..],lexed);if error!=squid_error::Error.none {names.deinit();return false,error;}stats.lex_us=elapsed(lex_start);stats.tokens=tokens.len;
@@ -139,7 +139,7 @@ fn processSingle(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
  stats.parse_us=elapsed(parse_start);stats.syntax_nodes=tree.nodes.len-1;stats.syntax_extra_words=tree.extra.len;stats.symbols=names.entries.len;stats.symbol_bytes=names.bytes.len;
  if tree.diagnostics.len!=0 {tree.deinit();names.deinit();return false,squid_error::Error.none;}
  if command==Command.check_exports {
-  let accepted,error=checkExportSignatures(writer,filename,tree,names,include_private);
+  let accepted,error=checkExportSignatures(writer,filename,tree,names,all);
   tree.deinit();names.deinit();return accepted,error;
  }
  if command==Command.parse {tree.deinit();names.deinit();return true,squid_error::Error.none;}
@@ -165,7 +165,7 @@ fn processSingle(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
  stats.wasm_bytes=wasm.len;let written=squid_io::write_file(output.value,wasm[..]);lowered.deinit();if written!=squid_error::Error.none {formatIoError(error_detail,"write",output.value,written);return false,written;}return true,squid_error::Error.none;
 }
 fn stageName(command:Command)->const u8[:] {if command==Command.parse_project {return "parse-project";}if command==Command.check_project {return "check-project";}if command==Command.doc_project {return "doc-project";}return "build-project";}
-fn checkExportFile(writer:squid_io::Writer,filename:const u8[:],error_detail:u8[>..]&,include_private:bool)->bool,Error {
+fn checkExportFile(writer:squid_io::Writer,filename:const u8[:],error_detail:u8[>..]&,all:bool)->bool,Error {
  var input=squid_reuse_project::FileInputs{..};var source:u8[>..<]=[];let read=input.read(filename,33554432,source);if read!=squid_error::Error.none {formatIoError(error_detail,"read",filename,read);return false,read;}
  var names,error=squid_parse_symbols::initPooled();if error!=squid_error::Error.none {return false,error;}
  var tokens:squid_parse_token::Token[>..<]=[];var comments:squid_parse_token::Token[>..<]=[];var diagnostics:squid_parse_lexer::Diagnostic[>..<]=[];var lexed=squid_parse_lexer::init(tokens,comments,diagnostics);let error=squid_parse_lexer::lex(source[..],lexed);if error!=squid_error::Error.none {names.deinit();return false,error;}
@@ -173,21 +173,21 @@ fn checkExportFile(writer:squid_io::Writer,filename:const u8[:],error_detail:u8[
  var tree,error=squid_parse_ast::initPooled();if error!=squid_error::Error.none {names.deinit();return false,error;}
  let error=squid_parse_parser::parse(source[..],tokens[..],names,tree);if error!=squid_error::Error.none {tree.deinit();names.deinit();return false,error;}
  if tree.diagnostics.len!=0 {let publication,error=squid_parse_syntax_diagnostics::parse(tokens[..],tree.diagnostics.items[0]);if error!=squid_error::Error.none {tree.deinit();names.deinit();return false,error;}let error=frontendDiagnostic(writer,filename,"parse",source[..],publication,tree.diagnostics.items);tree.deinit();names.deinit();return false,error;}
- let accepted,error=checkExportSignatures(writer,filename,tree,names,include_private);
+ let accepted,error=checkExportSignatures(writer,filename,tree,names,all);
  tree.deinit();names.deinit();return accepted,error;
 }
 fn run(args:const Argument[:])->bool,Error {
  let stdout=squid_io::Writer{1};let stderr=squid_io::Writer{2};if args.len<=1||args[1]=="--help" {return true,squid_io::write_all(stdout,usage);}
  if args[1]=="check-exports" {
   var start:i64=2;
-  let include_private=args.len>2 && args[2]=="--include-private";
-  if include_private {start++;}
+  let all=args.len>2 && args[2]=="--all";
+  if all {start++;}
   if args.len<=start {return false,squid_io::write_all(stderr,usage);}
   var accepted=true;
   for filename in args[start..] {
    if starts(filename,"--") {return false,squid_io::write_all(stderr,usage);}
    var error_detail:u8[>..]=[];
-   let ok,error=checkExportFile(stdout,filename,error_detail,include_private);
+   let ok,error=checkExportFile(stdout,filename,error_detail,all);
    if error!=squid_error::Error.none {var written=squid_error::Error.none;if error_detail.len!=0 {written=diagnostic(stdout,filename,"check-exports",squid_error::error_name(error),0,0,error_detail[..]);}else {written=diagnostic(stdout,filename,"check-exports",squid_error::error_name(error),0,0,"Compiler operation failed");}return false,written;}
    if !ok {accepted=false;}
   }
@@ -229,13 +229,12 @@ fn run(args:const Argument[:])->bool,Error {
  if !project_command&&command!=Command.build {first_option=args.len;for arg,index in args[3..] {if starts(arg,"--") {first_option=index+3;break;}}}
  if project_command||first_option<args.len {
   if command==Command.lex {return false,squid_error::Error.none;}
-  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var test_mode=false;var check_only=false;var include_private=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
+  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var test_mode=false;var check_only=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
   while at<args.len {
    let arg=args[at];
    // Boolean flags taking no value.
    if arg=="--require-index-proofs" {if !isBuild(command)&&command!=Command.check&&command!=Command.check_project {return false,squid_error::Error.none;}require_index_proofs=true;at+=1;continue;}
    if arg=="--check-only" {if command!=Command.check&&command!=Command.check_project {return false,squid_error::Error.none;}check_only=true;at+=1;continue;}
-   if arg=="--include-private" {if command!=Command.doc_project {return false,squid_error::Error.none;}include_private=true;at+=1;continue;}
    if arg=="--profile" {if !isBuild(command) {return false,squid_error::Error.none;}profile=true;at+=1;continue;}
    if arg=="--test" {if !isBuild(command) {return false,squid_error::Error.none;}test_mode=true;at+=1;continue;}
    if arg=="--single-shot" {if !isBuild(command) {return false,squid_error::Error.none;}single_shot=true;at+=1;continue;}
@@ -269,7 +268,7 @@ fn run(args:const Argument[:])->bool,Error {
   var end=first_option;if selected==Command.build_project||project_command {end=3;}var success=true;
   for filename in args[2..end] {var output=squid_support::none<const u8[:]>();if selected==Command.build_project {output=squid_support::some<const u8[:]>(args[3]);}
    var error_detail:u8[>..]=[];
-   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only,include_private);
+   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only);
    if error!=squid_error::Error.none {var written=squid_error::Error.none;if error_detail.len!=0 {written=diagnostic(stdout,filename,stageName(selected),squid_error::error_name(error),0,0,error_detail[..]);}else {written=diagnostic(stdout,filename,stageName(selected),squid_error::error_name(error),0,0,"Compiler operation failed");}return false,written;}
    success=success&&accepted;}
   return success,squid_error::Error.none;

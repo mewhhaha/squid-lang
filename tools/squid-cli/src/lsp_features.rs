@@ -62,11 +62,11 @@ fn extract_curried_param_labels(sig: &str) -> Vec<String> {
         return out;
     }
 
-    // Check if `s` starts with a declaration keyword (`func`, `private func`, `io`, `io func`).
+    // Check if `s` starts with a declaration keyword (`func`, `pub func`, `io`, `io func`).
     let is_decl_sig = s.starts_with("func ")
-        || s.starts_with("private func ")
+        || s.starts_with("pub func ")
         || s.starts_with("io ")
-        || s.starts_with("private io ");
+        || s.starts_with("pub io ");
     if is_decl_sig {
         let mut rest = s;
         for kw in ["private ", "public ", "pub ", "io ", "func "] {
@@ -563,7 +563,7 @@ pub(super) fn build_workspace_symbols_json(
 
     let mut push_decls = |source: &str, uri: &str, container: &str, decls: &[ParsedDecl]| {
         for d in decls {
-            if d.name.is_empty() {
+            if !d.is_pub || d.name.is_empty() {
                 continue;
             }
             if let Some(score) = symbol_query_score(&d.name, &query_lower) {

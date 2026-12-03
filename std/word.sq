@@ -1,7 +1,7 @@
 //! Repeated two-word unsigned division using a normalized one-word divisor.
-type Divisor is opaque = { normalized: U64, inverse: U64, shift: U64 }
+pub type Divisor is opaque = { normalized: U64, inverse: U64, shift: U64 }
 
-func leading_zeros (x: U64): U32 =>
+pub func leading_zeros (x: U64): U32 =>
   if x == 0u64:
     return 64
   let n: U32 = 0
@@ -25,7 +25,7 @@ func leading_zeros (x: U64): U32 =>
     n := self + 1
   return n
 
-private func reciprocal (dn: U64): U64 =>
+func reciprocal (dn: U64): U64 =>
   let un1 = ~dn
   let un0 = 0xffff_ffff_ffff_ffffu64
   let vn1 = dn >> 32u64
@@ -57,7 +57,7 @@ private func reciprocal (dn: U64): U64 =>
   return (q1 << 32u64) + q0
 
 // Precompute floor((2^128 - 1) / normalized) - 2^64 once per divisor.
-func divisor (d: U64): Divisor =>
+pub func divisor (d: U64): Divisor =>
   if d == 0u64:
     panic "zero word divisor"
   let shift = (leading_zeros d).to_u64
@@ -65,7 +65,7 @@ func divisor (d: U64): Divisor =>
   return $Divisor { normalized, inverse: reciprocal normalized, shift }
 
 // The high word must be smaller than the divisor so the quotient fits U64.
-func div_rem (by: Divisor) -> (hi: U64) -> (lo: U64): (U64, U64) =>
+pub func div_rem (by: Divisor) -> (hi: U64) -> (lo: U64): (U64, U64) =>
   let $Divisor { normalized, inverse, shift } = by
   if hi >= (normalized >> shift):
     panic "word quotient overflow"

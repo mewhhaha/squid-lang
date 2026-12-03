@@ -1,9 +1,9 @@
 import * as test from "std/test"
 import { Ordering, Ord, cmp, min, max, cmp_struct } from "std/ord"
 
-private type Pair is data = $Pair { a: U32, b: I16 }
+type Pair is data = $Pair { a: U32, b: I16 }
 
-private func ord_checks (): Unit ! { test.Test } =>
+func ord_checks (): Unit ! { test.Test } =>
   use test.holds "U8 less" (cmp 1u8 2u8).is_less
   use test.holds "I8 signed less" (cmp (-5i8) 3i8).is_less
   use test.holds "U16 greater" (cmp 500u16 100u16).is_greater

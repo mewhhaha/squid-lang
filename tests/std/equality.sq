@@ -1,9 +1,9 @@
 import * as equality from "std/equality"
 import * as test from "std/test"
 
-private type Point is data = $Point { x: U32, y: F32 }
+type Point is data = $Point { x: U32, y: F32 }
 
-private func equality_checks (): Unit ! { test.Test } =>
+func equality_checks (): Unit ! { test.Test } =>
   use test.holds "Bool Eq" (equality.eq true true)
   use test.holds_not "Bool mismatch" (equality.eq true false)
   use test.holds "U32 Eq" (equality.eq 42 42)

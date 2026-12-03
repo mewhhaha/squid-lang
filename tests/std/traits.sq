@@ -4,16 +4,16 @@ import { collect, FromIterator } from "std/iter"
 import { eq } from "std/equality"
 import * as map from "std/map"
 
-private type Count is data = $Count U32
-private const Count.Default: Default Count = { default: func () => $Count 9 }
+type Count is data = $Count U32
+const Count.Default: Default Count = { default: func () => $Count 9 }
 
-private func parse_count (value: Text): Maybe Count =>
+func parse_count (value: Text): Maybe Count =>
   let $Some number: Maybe U32 = from_str value else:
     return $Nothing
   return $Some ($Count number)
 
-private const Count.FromStr: FromStr Count = { from_str: parse_count }
-private const Count.TryFromU32: TryFrom [Count, U32] = { try_from: func value => $Some ($Count value) }
+const Count.FromStr: FromStr Count = { from_str: parse_count }
+const Count.TryFromU32: TryFrom [Count, U32] = { try_from: func value => $Some ($Count value) }
 
 type Counter is data = $Counter U32
 func Counter.iter (source: Counter): Counter => source
@@ -21,7 +21,7 @@ func Counter.next (source: Counter): Maybe (U32, Counter) =>
   let $Counter value = source
   return if value == 0 then $Nothing else $Some (value, $Counter (value - 1))
 
-private func collect_count (source: cursor) -> (next: cursor -> Maybe (U32, cursor)): Count =>
+func collect_count (source: cursor) -> (next: cursor -> Maybe (U32, cursor)): Count =>
   let current = source
   let count: U32 = 0
   for ever:
@@ -31,7 +31,7 @@ private func collect_count (source: cursor) -> (next: cursor -> Maybe (U32, curs
     count := self + 1
   return $Count count
 
-private const Count.FromIterator: FromIterator [Count, cursor, U32] = { collect: collect_count }
+const Count.FromIterator: FromIterator [Count, cursor, U32] = { collect: collect_count }
 
 test "default selects the expected type":
   let empty: #[U32] = default ()

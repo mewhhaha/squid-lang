@@ -3,12 +3,12 @@ use std::fmt::Write as _;
 
 fn producer(offset: u32) -> String {
     r#"type Token is opaque = F32
-private const offset = @OFFSET@.0
+const offset = @OFFSET@.0
 const make: F32 -> Token = func value => return $Token (@f32.add value offset)
 const read: Token -> F32 = func ($Token value) => return value
 const Token.observe = read
-private const Token.hidden = read
-private const Token.add = func left => return func right => return $Token (@f32.add (read left) (read right))
+const Token.hidden = read
+const Token.add = func left => return func right => return $Token (@f32.add (read left) (read right))
 const internal = func value => return read (@type.call "add" (make value) (make value))
 "#.replace("@OFFSET@", &offset.to_string())
 }
@@ -42,7 +42,7 @@ fn run(build: &BuildResult, expected: f32) {
 }
 
 #[test]
-fn opaque_source_and_compiled_forwarding_keep_privacy_through_failed_edits() {
+fn opaque_source_and_compiled_forwarding_keep_opacity_through_failed_edits() {
     let (project, mut source) = open_project(
         [
             ("main.sq", MAIN),
@@ -67,12 +67,7 @@ fn opaque_source_and_compiled_forwarding_keep_privacy_through_failed_edits() {
 
     let original = "facade.read (pass (make value))";
     for rejected in [
-        MAIN.replace(original, "(make value).hidden"),
         MAIN.replace(original, "(make value).value"),
-        MAIN.replace(original, "facade.read (combine (make value))")
-            + "const combine = func value => return @type.call \"add\" value value\n",
-        MAIN.replace(original, "reveal (make value)")
-            + "const reveal = func value => return value.hidden\n",
         "import {Token} from \"./tokens\"\nio const answer = $Token 42.0\n".into(),
     ] {
         let files = [("main.sq", rejected.as_str())];
@@ -84,7 +79,7 @@ fn opaque_source_and_compiled_forwarding_keep_privacy_through_failed_edits() {
     for (changed, answer) in [
         (producer(3), 43.0),
         (
-            "private const inserted = 7\n".to_owned() + &producer(2),
+            "const inserted = 7\n".to_owned() + &producer(2),
             42.0,
         ),
     ] {

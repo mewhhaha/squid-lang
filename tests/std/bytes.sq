@@ -2,7 +2,7 @@ import * as bytes from "std/bytes"
 import * as test from "std/test"
 import * as text from "std/text"
 
-private func bytes_checks (): Unit ! { test.Test } =>
+func bytes_checks (): Unit ! { test.Test } =>
   // UTF-8 round-trip including ASCII, 2-byte, 3-byte, and 4-byte scalars
   let sample: Text = "hi é € 🚀"
   let utf8 = bytes.from_text sample
@@ -91,7 +91,7 @@ private func bytes_checks (): Unit ! { test.Test } =>
 
 io test_bytes (): test.Report => test.run bytes_checks
 
-private func byte_view_checks (): Unit ! { test.Test } =>
+func byte_view_checks (): Unit ! { test.Test } =>
   let buf = b"!A123456789abcdeBC123456789abcdeD!?"
   let short = &buf[1..4]
   use test.eq "short subview starts at zero" ($Some 0) (bytes.index_of_byte_view 'A' 0 3 short)

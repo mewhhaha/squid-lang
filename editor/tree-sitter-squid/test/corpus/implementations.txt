@@ -3,7 +3,7 @@ Implementation headers explicit product and curried binders remain contextual
 ==================
 
 impl ArraySource a : Source (Array a) where { Source a } = { type Item = a, const first = func values => return @array.get values 0 }
-private impl Pair (a,b) => type c : Map a b c = { type Item = c }
+pub impl Pair (a,b) => type c : Map a b c = { type Item = c }
 const impl = func impl => return impl
 
 ---
@@ -40,7 +40,7 @@ const impl = func impl => return impl
     (identifier)
     (integer))
   (implementation_header
-    (private_modifier)
+    (pub_modifier)
     (type_identifier)
     (type_parameter_tuple
       (type_parameter)

@@ -436,8 +436,6 @@ fn is_keyword_ident(text: &str) -> bool {
             | "handler"
             | "import"
             | "export"
-            | "private"
-            | "public"
             | "pub"
             | "own"
             | "comptime"
@@ -617,7 +615,7 @@ fn find_expr_start(tokens: &[Token]) -> Option<usize> {
     while head < tokens.len()
         && matches!(
             tokens[head].text.as_str(),
-            "private" | "public" | "pub" | "comptime"
+            "pub" | "comptime"
         )
     {
         head += 1;
@@ -1700,7 +1698,7 @@ fn is_func_header_tokens(code: &[&Token]) -> bool {
     while i < code.len()
         && matches!(
             code[i].text.as_str(),
-            "private" | "public" | "pub" | "comptime"
+            "pub" | "comptime"
         )
     {
         i += 1;
@@ -1710,7 +1708,7 @@ fn is_func_header_tokens(code: &[&Token]) -> bool {
 
 fn is_data_type_header(code: &[&Token]) -> bool {
     let mut i = 0usize;
-    while i < code.len() && matches!(code[i].text.as_str(), "private" | "public" | "pub") {
+    while i < code.len() && matches!(code[i].text.as_str(), "pub") {
         i += 1;
     }
     if code.get(i).map(|t| t.text.as_str()) != Some("type") {
@@ -2275,7 +2273,7 @@ fn classify_top_line(line: &str) -> TopKind {
     while head < toks.len()
         && matches!(
             toks[head].text.as_str(),
-            "private" | "public" | "pub" | "comptime"
+            "pub" | "comptime"
         )
     {
         head += 1;
@@ -2304,8 +2302,15 @@ fn line_starts_closing_or_else(line: &str) -> bool {
 }
 
 fn is_attribute_line(line: &str) -> bool {
-    let trimmed = line.trim();
-    trimmed.starts_with("@[") && trimmed.ends_with(']')
+    let line = line.trim();
+    if !line.starts_with("@[") {
+        return false;
+    }
+    lex_line(line)
+        .iter()
+        .rev()
+        .find(|token| token.kind != TokKind::Comment)
+        .is_some_and(|token| token.text == "]")
 }
 
 /// Apply opinionated blank-line rhythm:
@@ -2491,13 +2496,96 @@ fn normalize_blank_lines(lines: Vec<String>) -> Vec<String> {
     result
 }
 
+/// Put declaration attributes on their own lines before the declaration.
+fn split_declaration_attributes(source: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut depth = 0usize;
+    let mut declaration_indent = 0;
+    let mut leading_pub = false;
+    for line in source.split('\n') {
+        let tokens = lex_line(line);
+        let mut next = 0;
+        if depth == 0 && !leading_pub {
+            declaration_indent = count_leading_spaces(line);
+            if tokens.first().is_some_and(|t| t.text == "pub")
+                && tokens.get(1).is_some_and(|t| t.text == "@")
+                && tokens.get(2).is_some_and(|t| t.text == "[")
+            {
+                leading_pub = true;
+                next = 1;
+            }
+        }
+        let mut remainder = line;
+        loop {
+            let at_attribute = tokens.get(next).is_some_and(|t| t.text == "@")
+                && tokens.get(next + 1).is_some_and(|t| t.text == "[");
+            if depth == 0 && !at_attribute {
+                if leading_pub && tokens.get(next).is_some_and(|t| t.kind != TokKind::Comment) {
+                    lines.push(format!(
+                        "{}pub {}",
+                        " ".repeat(declaration_indent),
+                        remainder.trim_start(),
+                    ));
+                    leading_pub = false;
+                } else {
+                    lines.push(remainder.to_string());
+                }
+                break;
+            }
+            let start = if depth == 0 {
+                let start = tokens[next].start;
+                next += 2;
+                depth = 1;
+                start
+            } else {
+                0
+            };
+            while next < tokens.len() && depth != 0 {
+                match tokens[next].text.as_str() {
+                    "[" => depth += 1,
+                    "]" => depth -= 1,
+                    _ => {}
+                }
+                next += 1;
+            }
+            let end = if depth == 0
+                && tokens.get(next).is_some_and(|t| t.kind != TokKind::Comment)
+            {
+                tokens[next - 1].end
+            } else {
+                line.len()
+            };
+            if start == 0 {
+                lines.push(line[..end].to_string());
+            } else {
+                lines.push(format!(
+                    "{}{}",
+                    " ".repeat(declaration_indent),
+                    &line[start..end],
+                ));
+            }
+            if end == line.len() {
+                break;
+            }
+            remainder = &line[tokens[next].start..];
+            if !(tokens[next].text == "@" && tokens.get(next + 1).is_some_and(|t| t.text == "[")) {
+                let prefix = if leading_pub { "pub " } else { "" };
+                lines.push(format!("{}{prefix}{remainder}", " ".repeat(declaration_indent)));
+                leading_pub = false;
+                break;
+            }
+        }
+    }
+    lines
+}
+
 /// Format a Squid source file with deterministic spacing, strict 2-space
 /// indentation, vertical stacking, opinionated blank-line rhythm, LF endings,
 /// normalized parentheses, and trailing newline, preserving comments and AST
 /// structure.
 pub fn format_source(source: &str) -> String {
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-    let raw_lines: Vec<&str> = normalized.split('\n').collect();
+    let raw_lines = split_declaration_attributes(&normalized);
     let mut pass1_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
     let mut non_expr_block_indent: Option<usize> = None;
     let mut in_func_header = false;
@@ -2531,7 +2619,7 @@ pub fn format_source(source: &str) -> String {
         while head < code_tokens.len()
             && matches!(
                 code_tokens[head].text.as_str(),
-                "private" | "public" | "pub" | "comptime"
+                "pub" | "comptime"
             )
         {
             head += 1;
@@ -2562,7 +2650,7 @@ pub fn format_source(source: &str) -> String {
             let next_non_blank = raw_lines[line_idx + 1..]
                 .iter()
                 .find(|l| !l.trim().is_empty())
-                .copied();
+                .map(String::as_str);
             let next_line_continues =
                 next_non_blank.is_some_and(line_starts_with_continuation);
             tokens = normalize_line_parens(tokens, next_line_continues);
@@ -2755,6 +2843,20 @@ pub fn cmd_fmt(tc: &Toolchain, args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::format_source;
+
+    #[test]
+    fn places_attributes_above_declarations() {
+        let source = "pub @[inline] @[other] func answer () => 42\n@[tag] let value = 7\n";
+        let expected = "@[inline]\n@[other]\npub func answer () => 42\n\n@[tag]\nlet value = 7\n";
+        assert_eq!(format_source(source), expected);
+        assert_eq!(format_source(expected), expected);
+        let commented = "@[inline] // preserve this\npub func answer () => 42\n";
+        assert_eq!(
+            format_source(commented),
+            "@[inline]  // preserve this\npub func answer () => 42\n",
+        );
+    }
+
 
     #[test]
     fn preserves_storage_and_constructors_and_backticks() {

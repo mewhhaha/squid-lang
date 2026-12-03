@@ -8,7 +8,7 @@ import { Hash } from "std/hash"
 import { Ord } from "std/ord"
 import { Codec } from "std/codec"
 
-private func core_checks (): Unit ! { test.Test } =>
+func core_checks (): Unit ! { test.Test } =>
   // Unconstrained string literals default to UTF-8 String.
   let ascii = "hello"
   let accented = "café"
@@ -68,7 +68,7 @@ private func core_checks (): Unit ! { test.Test } =>
   use test.is_nothing "slice inverted" (string.slice_bytes emoji 6 1)
   return ()
 
-private func ops_checks (): Unit ! { test.Test } =>
+func ops_checks (): Unit ! { test.Test } =>
   use test.holds "starts_with" (string.starts_with "caf" "café")
   use test.holds_not "starts_with miss" (string.starts_with "tea" "café")
   use test.holds "ends_with" (string.ends_with "fé" "café")
@@ -100,7 +100,7 @@ private func ops_checks (): Unit ! { test.Test } =>
   use test.is_nothing "parse_u32 invalid" (string.parse_u32 "abc")
   return ()
 
-private func trait_and_json_checks (): Unit ! { test.Test } =>
+func trait_and_json_checks (): Unit ! { test.Test } =>
   // Eq, Hash, Ord, Codec on String
   use test.holds "Eq.eq" (Eq.eq "hello" "hello")
   use test.holds "Hash consistent" (Hash.hash "hello" == Hash.hash (string.concat "he" "llo"))

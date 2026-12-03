@@ -2,9 +2,9 @@ import * as text from "std/text"
 import * as test from "std/test"
 import * as simd from "std/simd"
 
-private type Point is data = $Point { x: U32, y: F32 }
+type Point is data = $Point { x: U32, y: F32 }
 
-private func passing (): Unit ! { test.Test } =>
+func passing (): Unit ! { test.Test } =>
   use test.holds "truth" true
   use test.holds_not "falsehood" false
   use test.eq "equal arrays" #[1, 2] #[1, 2]
@@ -32,7 +32,7 @@ private func passing (): Unit ! { test.Test } =>
 
 io test_assertions (): test.Report => test.run passing
 
-private func failure_cases (): Unit ! { test.Test } =>
+func failure_cases (): Unit ! { test.Test } =>
   use test.fail "explicit" "雪🙂"
   use test.group "outer" (func () =>
     use test.holds "truth" false
@@ -63,7 +63,7 @@ private func failure_cases (): Unit ! { test.Test } =>
   use test.holds "still running" true
   return ()
 
-private func wire_record (group: Text) -> (label: Text) -> (message: Text) -> (expected: Text) -> (actual: Text): #[U32] =>
+func wire_record (group: Text) -> (label: Text) -> (message: Text) -> (expected: Text) -> (actual: Text): #[U32] =>
   let words: #[U32] = #[]
   for field in #[group, label, message, expected, actual]:
     words := @storage.push self field.length
@@ -71,9 +71,9 @@ private func wire_record (group: Text) -> (label: Text) -> (message: Text) -> (e
       words := @storage.push self scalar
   return words
 
-private func empty_suite (): Unit ! { test.Test } => ()
+func empty_suite (): Unit ! { test.Test } => ()
 
-private func wire_checks (): Unit ! { test.Test } =>
+func wire_checks (): Unit ! { test.Test } =>
   use test.eq "report magic" 0x4254_5354 test.report_magic
   use test.eq "report version" 1 test.report_version
   use test.eq "empty report" #[0x4254_5354, 1, 0, 0] (test.run empty_suite)
@@ -103,7 +103,7 @@ private func wire_checks (): Unit ! { test.Test } =>
 
 io test_wire (): test.Report => test.run wire_checks
 
-private func fork_checks (): Unit ! { test.Test } =>
+func fork_checks (): Unit ! { test.Test } =>
   let values = #[1, 2]
   use preview <- fork values:
     values[0] := 99
@@ -114,7 +114,7 @@ private func fork_checks (): Unit ! { test.Test } =>
   use test.eq "original values restored" #[1, 2] values
   return ()
 
-private func fork_report_checks (): Unit ! { test.Test } =>
+func fork_report_checks (): Unit ! { test.Test } =>
   use test.eq "fork rolls back report writes and counters" #[0x4254_5354, 1, 2, 0] (test.run fork_checks)
   return ()
 

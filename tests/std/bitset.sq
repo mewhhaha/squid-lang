@@ -1,7 +1,7 @@
 import * as bitset from "std/bitset"
 import * as test from "std/test"
 
-private func strides (): Unit ! { test.Test } =>
+func strides (): Unit ! { test.Test } =>
   let bits = bitset.empty 65
   bits := bitset.insert_stride self 0 32
   bits := bitset.insert_stride self 31 1

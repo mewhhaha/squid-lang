@@ -41,7 +41,7 @@ No special syntax is required — existing `//` comments work immediately:
 
 - **Module header comments:** use leading `//!` lines at the top of a file, or a leading `//` comment block separated by a blank line (or preceding `import`).
 - **Declaration, constructor, and field comments:** place contiguous `//` or `///` lines directly above the declaration (attributes like `@[inline]` may sit between the comment and declaration).
-- **Visibility:** `private` declarations and the internal representation of `is opaque` types are omitted unless `--include-private` is passed.
+- **Visibility:** Only `pub` declarations appear in generated API documentation. The representation of an `is opaque` type stays hidden.
 - **Exact compiler types:** inferred return types, `own` parameter modes, effect rows (`! { ... }`), `where { ... }` constraints, and trait implementations are filled in directly from the type checker.
 
 ## Markdown & intra-doc symbol links

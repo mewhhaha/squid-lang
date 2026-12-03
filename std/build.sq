@@ -1,2 +1,2 @@
 // file is a declared build input. #run records the files it actually reads.
-func include (file: U32): #[U32] => @build.read file
+pub func include (file: U32): #[U32] => @build.read file

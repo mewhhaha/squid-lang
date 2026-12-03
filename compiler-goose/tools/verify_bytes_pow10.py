@@ -9,7 +9,7 @@ def main() -> None:
     repo = Path(__file__).resolve().parents[2]
     source = (repo / "std/bytes.sq").read_text()
     table = re.search(
-        r"private const DECIMAL_POWERS: #\[U64\] = #\[(.*?)\n\]",
+        r"const DECIMAL_POWERS: #\[U64\] = #\[(.*?)\n\]",
         source,
         re.S,
     )

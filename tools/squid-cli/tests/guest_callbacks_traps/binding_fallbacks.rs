@@ -76,12 +76,12 @@ fn diverging_pattern_fallbacks() {
 #[test]
 fn nested_maybe_returns_preserve_fused_slot() {
     let mut guest = run(r#"
-private func inner (x: F32): Maybe F32 =>
+func inner (x: F32): Maybe F32 =>
   if x == 0.0:
     return $Nothing
   return $Some (x * 2.0 + 1.0)
 
-private func outer (flag: U32) -> (x: F32): Maybe F32 =>
+func outer (flag: U32) -> (x: F32): Maybe F32 =>
   if flag == 1:
     return inner (x + 10.0)
   return inner x

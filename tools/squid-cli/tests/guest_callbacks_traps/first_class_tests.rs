@@ -11,10 +11,10 @@ use squid_cli::wasm_abi::{
 use super::helpers::{call, format_source, instantiate};
 
 const PROD: &str =
-    "private func helper (x: U32): U32 => x * 2\nio prod (x: U32): U32 => helper x + 1\n";
+    "func helper (x: U32): U32 => x * 2\nio prod (x: U32): U32 => helper x + 1\n";
 const WITH_TESTS: &str = r#"import * as test from "std/test"
 
-private func helper (x: U32): U32 => x * 2
+func helper (x: U32): U32 => x * 2
 io prod (x: U32): U32 => helper x + 1
 
 @[test.suite]

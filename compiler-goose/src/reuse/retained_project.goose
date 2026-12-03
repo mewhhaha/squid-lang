@@ -746,7 +746,7 @@ fn selectiveRoots(old:const Unit&,next:const Unit&,skip_root:bool[>..]&)->bool {
   let bv=b.value_decl(br);
   let at=squid_parse_ast::declaration_traits(a,ar);
   let bt=squid_parse_ast::declaration_traits(b,br);
-  if av.name!=bv.name || at.private!=bt.private || at.is_opaque!=bt.is_opaque ||
+  if av.name!=bv.name || at.private!=bt.private || at.published!=bt.published || at.is_opaque!=bt.is_opaque ||
      av.runtime!=bv.runtime || av.exported!=bv.exported || av.modifier!=bv.modifier ||
      av.function_declaration!=bv.function_declaration || av.where.len!=bv.where.len ||
      !sameAstSubtree(old,av.annotation,next,bv.annotation) ||

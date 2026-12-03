@@ -1,94 +1,94 @@
 // Total ordering trait consistent with std/equality and std/sort.
-type Ordering is data = $Less | $Equal | $Greater
+pub type Ordering is data = $Less | $Equal | $Greater
 
-func Ordering.is_less (value: Ordering): Bool => case value of
+pub func Ordering.is_less (value: Ordering): Bool => case value of
   $Less => true
   _ => false
-func Ordering.is_equal (value: Ordering): Bool => case value of
+pub func Ordering.is_equal (value: Ordering): Bool => case value of
   $Equal => true
   _ => false
-func Ordering.is_greater (value: Ordering): Bool => case value of
+pub func Ordering.is_greater (value: Ordering): Bool => case value of
   $Greater => true
   _ => false
-func Ordering.then_cmp (first: Ordering) -> (second: Ordering): Ordering => case first of
+pub func Ordering.then_cmp (first: Ordering) -> (second: Ordering): Ordering => case first of
   $Equal => second
   other => other
 
-type Ord a is trait = { cmp: a -> a -> Ordering }
-func cmp (left: a) -> (right: a): Ordering where { Ord a } => Ord.cmp left right
+pub type Ord a is trait = { cmp: a -> a -> Ordering }
+pub func cmp (left: a) -> (right: a): Ordering where { Ord a } => Ord.cmp left right
 
-func min (left: a) -> (right: a): a where { Ord a } => case Ord.cmp left right of
+pub func min (left: a) -> (right: a): a where { Ord a } => case Ord.cmp left right of
   $Greater => right
   _ => left
 
-func max (left: a) -> (right: a): a where { Ord a } => case Ord.cmp left right of
+pub func max (left: a) -> (right: a): a where { Ord a } => case Ord.cmp left right of
   $Less => right
   _ => left
 
-private func cmp_bool (left: Bool) -> (right: Bool): Ordering =>
+func cmp_bool (left: Bool) -> (right: Bool): Ordering =>
   if left == right:
     return $Equal
   if right:
     return $Less
   return $Greater
 
-private func cmp_u8 (left: U8) -> (right: U8): Ordering =>
+func cmp_u8 (left: U8) -> (right: U8): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_i8 (left: I8) -> (right: I8): Ordering =>
+func cmp_i8 (left: I8) -> (right: I8): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_u16 (left: U16) -> (right: U16): Ordering =>
+func cmp_u16 (left: U16) -> (right: U16): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_i16 (left: I16) -> (right: I16): Ordering =>
+func cmp_i16 (left: I16) -> (right: I16): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_u32 (left: U32) -> (right: U32): Ordering =>
+func cmp_u32 (left: U32) -> (right: U32): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_i32 (left: I32) -> (right: I32): Ordering =>
+func cmp_i32 (left: I32) -> (right: I32): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_u64 (left: U64) -> (right: U64): Ordering =>
+func cmp_u64 (left: U64) -> (right: U64): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_i64 (left: I64) -> (right: I64): Ordering =>
+func cmp_i64 (left: I64) -> (right: I64): Ordering =>
   if left < right:
     return $Less
   if left > right:
     return $Greater
   return $Equal
 
-private func cmp_f32 (left: F32) -> (right: F32): Ordering =>
+func cmp_f32 (left: F32) -> (right: F32): Ordering =>
   let lnan = @f32.ne left left
   let rnan = @f32.ne right right
   if lnan and rnan:
@@ -103,7 +103,7 @@ private func cmp_f32 (left: F32) -> (right: F32): Ordering =>
     return $Greater
   return $Equal
 
-private func cmp_f64 (left: F64) -> (right: F64): Ordering =>
+func cmp_f64 (left: F64) -> (right: F64): Ordering =>
   let lnan = @f64.ne left left
   let rnan = @f64.ne right right
   if lnan and rnan:
@@ -118,29 +118,29 @@ private func cmp_f64 (left: F64) -> (right: F64): Ordering =>
     return $Greater
   return $Equal
 
-const Unit.Ord: Ord Unit = { cmp: func _ -> _ => $Equal }
-const Bool.Ord: Ord Bool = { cmp: cmp_bool }
-const U8.Ord: Ord U8 = { cmp: cmp_u8 }
-const I8.Ord: Ord I8 = { cmp: cmp_i8 }
-const U16.Ord: Ord U16 = { cmp: cmp_u16 }
-const I16.Ord: Ord I16 = { cmp: cmp_i16 }
-const U32.Ord: Ord U32 = { cmp: cmp_u32 }
-const I32.Ord: Ord I32 = { cmp: cmp_i32 }
-const U64.Ord: Ord U64 = { cmp: cmp_u64 }
-const I64.Ord: Ord I64 = { cmp: cmp_i64 }
-const F32.Ord: Ord F32 = { cmp: cmp_f32 }
-const F64.Ord: Ord F64 = { cmp: cmp_f64 }
+pub const Unit.Ord: Ord Unit = { cmp: func _ -> _ => $Equal }
+pub const Bool.Ord: Ord Bool = { cmp: cmp_bool }
+pub const U8.Ord: Ord U8 = { cmp: cmp_u8 }
+pub const I8.Ord: Ord I8 = { cmp: cmp_i8 }
+pub const U16.Ord: Ord U16 = { cmp: cmp_u16 }
+pub const I16.Ord: Ord I16 = { cmp: cmp_i16 }
+pub const U32.Ord: Ord U32 = { cmp: cmp_u32 }
+pub const I32.Ord: Ord I32 = { cmp: cmp_i32 }
+pub const U64.Ord: Ord U64 = { cmp: cmp_u64 }
+pub const I64.Ord: Ord I64 = { cmp: cmp_i64 }
+pub const F32.Ord: Ord F32 = { cmp: cmp_f32 }
+pub const F64.Ord: Ord F64 = { cmp: cmp_f64 }
 
-private func cmp_string (left: String) -> (right: String): Ordering =>
+func cmp_string (left: String) -> (right: String): Ordering =>
   if String.lt left right:
     return $Less
   if String.gt left right:
     return $Greater
   return $Equal
 
-const String.Ord: Ord String = { cmp: cmp_string }
+pub const String.Ord: Ord String = { cmp: cmp_string }
 
-private func cmp_array (left: #[a]) -> (right: #[a]): Ordering where { Ord a } =>
+func cmp_array (left: #[a]) -> (right: #[a]): Ordering where { Ord a } =>
   let limit = if left.length < right.length then left.length else right.length
   for i in 0..limit:
     let ord = Ord.cmp left[i] right[i]
@@ -148,27 +148,27 @@ private func cmp_array (left: #[a]) -> (right: #[a]): Ordering where { Ord a } =
       return ord
   return cmp_u32 left.length right.length
 
-const Array.Ord: Ord #[a] where { Ord a } = { cmp: cmp_array }
+pub const Array.Ord: Ord #[a] where { Ord a } = { cmp: cmp_array }
 
-private func cmp_maybe (left: Maybe a) -> (right: Maybe a): Ordering where { Ord a } =>
+func cmp_maybe (left: Maybe a) -> (right: Maybe a): Ordering where { Ord a } =>
   case left, right of
     $Nothing, $Nothing => $Equal
     $Nothing, $Some _ => $Less
     $Some _, $Nothing => $Greater
     $Some a, $Some b => Ord.cmp a b
 
-const Maybe.Ord: Ord (Maybe a) where { Ord a } = { cmp: cmp_maybe }
+pub const Maybe.Ord: Ord (Maybe a) where { Ord a } = { cmp: cmp_maybe }
 
-private func cmp_result (left: Result [a, e]) -> (right: Result [a, e]): Ordering where { Ord a, Ord e } =>
+func cmp_result (left: Result [a, e]) -> (right: Result [a, e]): Ordering where { Ord a, Ord e } =>
   case left, right of
     $Ok a, $Ok b => Ord.cmp a b
     $Ok _, $Err _ => $Less
     $Err _, $Ok _ => $Greater
     $Err a, $Err b => Ord.cmp a b
 
-const Result.Ord: Ord (Result [a, e]) where { Ord a, Ord e } = { cmp: cmp_result }
+pub const Result.Ord: Ord (Result [a, e]) where { Ord a, Ord e } = { cmp: cmp_result }
 
-func cmp_struct (left: t) -> (right: t): Ordering =>
+pub func cmp_struct (left: t) -> (right: t): Ordering =>
   let result = $Equal
   #for field in #fields t:
     if result.is_equal:

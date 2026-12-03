@@ -1,78 +1,78 @@
 // A numeric-lane codec trait. Applications choose their own stable schema
 // numbers and can replace these implementations with validated field codecs.
-type Codec a is trait = {
+pub type Codec a is trait = {
   encode: a -> #[U32],
   decode: #[U32] -> Maybe a,
 }
-func encode (value: a): #[U32] where { Codec a } => Codec.encode value
-func decode (words: #[U32]): Maybe a where { Codec a } => Codec.decode words
+pub func encode (value: a): #[U32] where { Codec a } => Codec.encode value
+pub func decode (words: #[U32]): Maybe a where { Codec a } => Codec.decode words
 
-const Unit.Codec: Codec Unit = {
+pub const Unit.Codec: Codec Unit = {
   encode: func _ => #[],
   decode: func values => if values.length == 0 then $Some () else $Nothing,
 }
-const U8.Codec: Codec U8 = {
+pub const U8.Codec: Codec U8 = {
   encode: func value => #[value.to_u32],
   decode: func values => if values.length == 1 and values[0] <= 255 then $Some values[0].to_u8 else $Nothing,
 }
-const I8.Codec: Codec I8 = {
+pub const I8.Codec: Codec I8 = {
   encode: func value => #[value.to_u8.to_u32],
   decode: func values => if values.length == 1 and values[0] <= 255 then $Some values[0].to_u8.to_i8 else $Nothing,
 }
-const U16.Codec: Codec U16 = {
+pub const U16.Codec: Codec U16 = {
   encode: func value => #[value.to_u32],
   decode: func values => if values.length == 1 and values[0] <= 65535 then $Some values[0].to_u16 else $Nothing,
 }
-const I16.Codec: Codec I16 = {
+pub const I16.Codec: Codec I16 = {
   encode: func value => #[value.to_u16.to_u32],
   decode: func values => if values.length == 1 and values[0] <= 65535 then $Some values[0].to_u16.to_i16 else $Nothing,
 }
-const U32.Codec: Codec U32 = {
+pub const U32.Codec: Codec U32 = {
   encode: func value => #[value],
   decode: func values => if values.length == 1 then $Some values[0] else $Nothing,
 }
-const I32.Codec: Codec I32 = {
+pub const I32.Codec: Codec I32 = {
   encode: func value => #[value.to_u32],
   decode: func values => if values.length == 1 then $Some values[0].to_i32 else $Nothing,
 }
-private func decode_u64 (values: #[U32]): Maybe U64 =>
+func decode_u64 (values: #[U32]): Maybe U64 =>
   if values.length != 2:
     return $Nothing
   return $Some (values[0].to_u64 | (values[1].to_u64 << 32u64))
 
-const U64.Codec: Codec U64 = {
+pub const U64.Codec: Codec U64 = {
   encode: func value => #[value.to_u32, (value >> 32u64).to_u32],
   decode: decode_u64,
 }
-private func encode_i64 (value: I64): #[U32] =>
+func encode_i64 (value: I64): #[U32] =>
   let bits = value.to_u64
   return #[bits.to_u32, (bits >> 32u64).to_u32]
-private func decode_i64 (values: #[U32]): Maybe I64 =>
+func decode_i64 (values: #[U32]): Maybe I64 =>
   if values.length != 2:
     return $Nothing
   return $Some ((values[0].to_u64 | (values[1].to_u64 << 32u64)).to_i64)
 
-const I64.Codec: Codec I64 = {
+pub const I64.Codec: Codec I64 = {
   encode: encode_i64,
   decode: decode_i64,
 }
-const F32.Codec: Codec F32 = {
+pub const F32.Codec: Codec F32 = {
   encode: func value => #[@f32.to_bits value],
   decode: func values => if values.length == 1 then $Some (@f32.from_bits values[0]) else $Nothing,
 }
-private func encode_f64 (value: F64): #[U32] =>
+func encode_f64 (value: F64): #[U32] =>
   let bits = @f64.to_bits value
   return #[bits.to_u32, (bits >> 32u64).to_u32]
-private func decode_f64 (values: #[U32]): Maybe F64 =>
+func decode_f64 (values: #[U32]): Maybe F64 =>
   if values.length != 2:
     return $Nothing
   return $Some (@f64.from_bits (values[0].to_u64 | (values[1].to_u64 << 32u64)))
 
-const F64.Codec: Codec F64 = {
+pub const F64.Codec: Codec F64 = {
   encode: encode_f64,
   decode: decode_f64,
 }
-const Bool.Codec: Codec Bool = {
+pub const Bool.Codec: Codec Bool = {
   encode: func value => #[if value then 1 else 0],
   decode: func values =>
     if values.length != 1:
@@ -84,7 +84,7 @@ const Bool.Codec: Codec Bool = {
     return $Nothing
 }
 
-private func encode_string (value: String): #[U32] =>
+func encode_string (value: String): #[U32] =>
   let raw = value.as_bytes
   let n = raw.length
   let word_count = (n + 3) >> 2
@@ -103,7 +103,7 @@ private func encode_string (value: String): #[U32] =>
     i := self + 4
     w := self + 1
 
-private func decode_string (words: #[U32]): Maybe String =>
+func decode_string (words: #[U32]): Maybe String =>
   if words.length == 0:
     return $Nothing
   let n = words[0]
@@ -116,13 +116,13 @@ private func decode_string (words: #[U32]): Maybe String =>
     raw[i] := ((word >> ((i & 3) << 3)) & 255).to_u8
   return String.from_bytes_own raw
 
-const String.Codec: Codec String = {
+pub const String.Codec: Codec String = {
   encode: encode_string,
   decode: decode_string,
 }
 
 // Each array element is length-framed so a nested codec can have any width.
-func sequence_encode (values: #[a]): #[U32] where { Codec a } =>
+pub func sequence_encode (values: #[a]): #[U32] where { Codec a } =>
   let out: #[U32] = #[values.length]
   for value in values:
     let payload = encode value
@@ -130,7 +130,7 @@ func sequence_encode (values: #[a]): #[U32] where { Codec a } =>
     for word in payload:
       out := @storage.push self word
   return out
-func sequence_decode (words: #[U32]): Maybe #[a] where { Codec a } =>
+pub func sequence_decode (words: #[U32]): Maybe #[a] where { Codec a } =>
   if words.length == 0:
     return $Nothing
   let count = words[0]
@@ -152,17 +152,17 @@ func sequence_decode (words: #[U32]): Maybe #[a] where { Codec a } =>
   if cursor != words.length:
     return $Nothing
   return $Some output
-const Array.Codec: Codec #[a] where { Codec a } = {
+pub const Array.Codec: Codec #[a] where { Codec a } = {
   encode: func values => sequence_encode values,
   decode: func words => sequence_decode words,
 }
 
-private func maybe_encode (value: Maybe a): #[U32] where { Codec a } =>
+func maybe_encode (value: Maybe a): #[U32] where { Codec a } =>
   case value of
     $Nothing => #[0]
     $Some inner => @array.concat #[1] (Codec.encode inner)
 
-private func maybe_decode (words: #[U32]): Maybe (Maybe a) where { Codec a } =>
+func maybe_decode (words: #[U32]): Maybe (Maybe a) where { Codec a } =>
   if words.length == 0:
     return $Nothing
   if words[0] == 0:
@@ -176,17 +176,17 @@ private func maybe_decode (words: #[U32]): Maybe (Maybe a) where { Codec a } =>
     return $Some ($Some inner)
   return $Nothing
 
-const Maybe.Codec: Codec (Maybe a) where { Codec a } = {
+pub const Maybe.Codec: Codec (Maybe a) where { Codec a } = {
   encode: maybe_encode,
   decode: maybe_decode,
 }
 
-private func result_encode (value: Result [a, e]): #[U32] where { Codec a, Codec e } =>
+func result_encode (value: Result [a, e]): #[U32] where { Codec a, Codec e } =>
   case value of
     $Ok ok => @array.concat #[0] (Codec.encode ok)
     $Err err => @array.concat #[1] (Codec.encode err)
 
-private func result_decode (words: #[U32]): Maybe (Result [a, e]) where { Codec a, Codec e } =>
+func result_decode (words: #[U32]): Maybe (Result [a, e]) where { Codec a, Codec e } =>
   if words.length == 0:
     return $Nothing
   let payload = @array.slice words 1 (words.length - 1)
@@ -200,15 +200,15 @@ private func result_decode (words: #[U32]): Maybe (Result [a, e]) where { Codec 
     return $Some ($Err err)
   return $Nothing
 
-const Result.Codec: Codec (Result [a, e]) where { Codec a, Codec e } = {
+pub const Result.Codec: Codec (Result [a, e]) where { Codec a, Codec e } = {
   encode: result_encode,
   decode: result_decode,
 }
 
 // Field framing is deliberately separate from a source declaration's order.
-func frame (field_id: U32) -> (payload: #[U32]) : #[U32] =>
+pub func frame (field_id: U32) -> (payload: #[U32]) : #[U32] =>
   @array.concat #[field_id, payload.length] payload
-func take_field (field_id: U32) -> (words: #[U32]) : Maybe (#[U32], #[U32]) =>
+pub func take_field (field_id: U32) -> (words: #[U32]) : Maybe (#[U32], #[U32]) =>
   if words.length < 2 or words[0] != field_id:
     return $Nothing
   let width = words[1]

@@ -7,7 +7,7 @@ const BENCH_N: U32 = 1000000 // BENCH_N
 const DEG: U32 = 8
 const SOURCES: U32 = 4
 
-private func build_csr (vertex_capacity: U32): (#[U32], #[U32]) =>
+func build_csr (vertex_capacity: U32): (#[U32], #[U32]) =>
   if vertex_capacity < BENCH_N or vertex_capacity == 0xffffffff:
     @panic "invalid vertex capacity"
   let ne = BENCH_N * DEG

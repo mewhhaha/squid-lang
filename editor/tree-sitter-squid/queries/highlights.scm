@@ -2,33 +2,36 @@
 (export_declaration "export" @keyword.control.import)
 ["data" "type" "is" "effect" "const" "let" "use"] @keyword.storage.type
 [(kernel_modifier) (process_modifier)] @keyword.storage.modifier
-(private_modifier) @variable
+(entry_kernel_function_header (pub_modifier) @keyword.storage.modifier)
+(entry_kernel_binding (pub_modifier) @keyword.storage.modifier)
+(entry_process_binding (pub_modifier) @keyword.storage.modifier)
+(pub_modifier) @variable
 (io_modifier) @variable
 ((io_function_header
     (io_modifier) @keyword.storage.modifier) @_io_function
-  (#match? @_io_function "^(private[ \t]+)?io[ \t]+"))
+  (#match? @_io_function "^(pub[ \t]+)?io[ \t]+"))
 ((io_function_header
-    (private_modifier) @keyword.storage.modifier) @_io_private_function
-  (#match? @_io_private_function "^private[ \t]+io[ \t]+"))
+    (pub_modifier) @keyword.storage.modifier) @_io_pub_function
+  (#match? @_io_pub_function "^pub[ \t]+io[ \t]+"))
 ((entry_binding
     (io_modifier) @keyword.storage.modifier) @_io_binding
   (#match? @_io_binding "^io[ \t]+(const|let)"))
 (entry_binding (binding_keyword) @keyword.storage.type)
 ((named_function_header
-    (private_modifier) @keyword.storage.modifier) @_named_function
-  (#match? @_named_function "^(private[ \t]+)?func"))
+    (pub_modifier) @keyword.storage.modifier) @_named_function
+  (#match? @_named_function "^(pub[ \t]+)?func"))
 "func" @keyword.function
-((private_binding (private_modifier) @keyword.storage.modifier) @_private
-  (#match? @_private "^private[ \t]+(io[ \t]+)?(const|let)"))
-((private_effect_header (private_modifier) @keyword.storage.modifier) @_private_effect
-  (#match? @_private_effect "^private[ \t]+effect"))
-((type_header . (private_modifier) @keyword.storage.modifier) @_private_type
-  (#match? @_private_type "^private[ \t]+(type|data)"))
+((pub_binding (pub_modifier) @keyword.storage.modifier) @_pub
+  (#match? @_pub "^pub[ \t]+(io[ \t]+)?(const|let)"))
+((pub_effect_header (pub_modifier) @keyword.storage.modifier) @_pub_effect
+  (#match? @_pub_effect "^pub[ \t]+effect"))
+((type_header . (pub_modifier) @keyword.storage.modifier) @_pub_type
+  (#match? @_pub_type "^pub[ \t]+(type|data)"))
 (where_clause "where" @keyword.control)
 (contract_header ["contract" "trait"] @keyword.storage.type)
 (opaque_header "opaque" @keyword.storage.type)
 (implementation_header "impl" @keyword.storage.type)
-(implementation_header (private_modifier) @keyword.storage.modifier)
+(implementation_header (pub_modifier) @keyword.storage.modifier)
 ["rec" "own"] @keyword.storage.modifier
 ["if" "then" "else" "case" "of"] @keyword.control.conditional
 ["for" "in" "continue"] @keyword.control.repeat

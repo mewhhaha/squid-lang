@@ -1,10 +1,10 @@
 import * as test from "std/test"
 
-private func double (value: U32): U32 => value * 2
-private func scale_pair (a: U32) -> (b: U32): { x: U32, y: U32 } => { x: double a, y: double b }
+func double (value: U32): U32 => value * 2
+func scale_pair (a: U32) -> (b: U32): { x: U32, y: U32 } => { x: double a, y: double b }
 
 @[test.suite]
-test "private helpers work inside first-class test blocks":
+test "unmarked helpers work inside first-class test blocks":
   use test.eq "doubled" 10 (double 5)
   use test.eq_struct "scaled record" { x: 6, y: 14 } (scale_pair 3 7)
   use test.group "nested" (func () =>

@@ -1,13 +1,13 @@
 import * as simd from "std/simd"
 import * as test from "std/test"
 
-private func sum_iv_rem (start: U32) -> (end: U32) -> (d: U32): U32 =>
+func sum_iv_rem (start: U32) -> (end: U32) -> (d: U32): U32 =>
   let acc: U32 = 0
   for j in start .. end:
     acc := self + (j % d)
   return acc
 
-private func sum_iv_rem_guarded (start: U32) -> (end: U32) -> (d: U32) -> (take: Bool): U32 =>
+func sum_iv_rem_guarded (start: U32) -> (end: U32) -> (d: U32) -> (take: Bool): U32 =>
   let acc: U32 = 0
   for j in start .. end:
     if take:
@@ -16,7 +16,7 @@ private func sum_iv_rem_guarded (start: U32) -> (end: U32) -> (d: U32) -> (take:
       acc := self + j
   return acc
 
-private func simd_checks (): Unit ! { test.Test } =>
+func simd_checks (): Unit ! { test.Test } =>
   // U8x16 swizzle: reverse first 5 lanes, keep middle, and test OOB index >= 16 -> 0
   let src = #[
     10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,

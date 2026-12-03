@@ -91,9 +91,9 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Binds a local alias for an imported module namespace or renamed symbol.",
             "Squid Spec §4 — Modules",
         )),
-        "private" => Some((
-            "private func | const | type ...",
-            "Restricts a top-level declaration to its defining module. Public signatures cannot expose private types or effects.",
+        "pub" => Some((
+            "pub func | const | type ...",
+            "Marks a declaration as part of the supported API for documentation and editor discovery. Unmarked declarations can still be imported explicitly.",
             "Squid Spec §4 — Visibility",
         )),
         "own" => Some((

@@ -67,53 +67,27 @@ fn named_function_tags_reject_type_changes() {
 }
 
 #[test]
-fn private_functions_stay_private_through_failed_edits() {
-    let accepted = r####"import { increment as renamed } from "./library"
+fn published_and_unmarked_functions_remain_importable() {
+    let source = r####"import { helper } from "./library"
 import * as library from "./library"
-io answer (value: U32) : U32 => return @u32.add (renamed value) (library.increment value)
+import * as facade from "./facade"
+pub io answer (value: U32): U32 =>
+  return @u32.add (helper value) (facade.helper (library.increment value))
 "####;
     let (_temp, mut compiler) = project(
         without_prelude(),
         &[
-            ("main.sq", accepted),
-            (
-                "library.sq",
-                r####"private func hidden (value: U32) : U32 => return @u32.add value 2
-func increment (value: U32) : U32 => return hidden value
-"####,
-            ),
+            ("main.sq", source),
+            ("library.sq", r####"func helper (value: U32): U32 => return @u32.add value 2
+@[inline]
+pub func increment (value: U32): U32 => return @u32.add value 1
+"####),
+            ("facade.sq", r####"export { helper } from "./library"
+"####),
         ],
     );
     let mut guest = instantiate(&compiler.build().unwrap());
-    for value in [0u32, 1, 40] {
-        check(&mut guest, "answer", value, (value + 2) * 2);
-    }
-    for (source, code) in [
-        (
-            "import { hidden } from \"./library\"\nio answer () : U32 => return hidden 40\n",
-            "unknown_export",
-        ),
-        (
-            "import * as library from \"./library\"\nio answer () : U32 => return library.hidden 40\n",
-            "unknown_value",
-        ),
-        (
-            "export { hidden } from \"./library\"\nio answer () : U32 => return 42\n",
-            "unknown_export",
-        ),
-    ] {
-        compiler.update("main.sq", source);
-        let rejected = compiler.build().unwrap();
-        rejected.assert_fails_with_code(code);
-        assert!(rejected.wasm.is_none());
-    }
-    compiler.revert("main.sq");
-    check(
-        &mut instantiate(&compiler.build().unwrap()),
-        "answer",
-        40u32,
-        84u32,
-    );
+    check(&mut guest, "answer", 40u32, 85u32);
     compiler.close().unwrap();
 }
 

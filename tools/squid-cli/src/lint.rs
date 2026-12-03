@@ -103,7 +103,7 @@ pub struct ConstructorDecl {
 pub struct ParsedDecl {
     pub kind: String, // "func", "const", "let", "type", "effect", "contract", "test"
     pub name: String,
-    pub is_private: bool,
+    pub is_pub: bool,
     pub is_implement: bool,
     pub name_start: usize,
     pub name_end: usize,
@@ -579,24 +579,36 @@ pub fn parse_declarations(source: &str, tokens: &[Tok]) -> Vec<ParsedDecl> {
         }
 
         let decl_start = tokens[i].start;
-        // Skip attributes `@[...]` at column 0
-        if tokens[i].kind == TokKind::Symbol && tokens[i].text == "@[" {
-            let mut depth = 1usize;
-            i += 1;
-            while i < n && depth > 0 {
-                if tokens[i].kind == TokKind::Symbol {
-                    if tokens[i].text.ends_with('[') {
-                        depth += 1;
-                    } else if tokens[i].text == "]" {
-                        depth -= 1;
-                    }
-                }
+        let mut is_pub = false;
+        while i < n {
+            if tokens[i].kind == TokKind::Ident && tokens[i].text == "pub" {
+                is_pub = true;
                 i += 1;
+            } else if tokens[i].kind == TokKind::Symbol && tokens[i].text == "@[" {
+                let mut depth = 1;
+                i += 1;
+                while i < n && depth > 0 {
+                    if tokens[i].kind == TokKind::Symbol {
+                        if tokens[i].text.ends_with('[') {
+                            depth += 1;
+                        } else if tokens[i].text == "]" {
+                            depth -= 1;
+                        }
+                    }
+                    i += 1;
+                }
+                while i < n && tokens[i].kind == TokKind::Newline {
+                    i += 1;
+                }
+            } else {
+                break;
             }
-            continue;
+        }
+        if i == n {
+            break;
         }
 
-        // Skip imports
+        // Skip imports.
         if tokens[i].kind == TokKind::Ident && tokens[i].text == "import" {
             while i < n && tokens[i].kind != TokKind::Newline {
                 i += 1;
@@ -604,13 +616,7 @@ pub fn parse_declarations(source: &str, tokens: &[Tok]) -> Vec<ParsedDecl> {
             continue;
         }
 
-        let mut is_private = false;
         let mut is_implement = false;
-
-        if tokens[i].kind == TokKind::Ident && tokens[i].text == "private" {
-            is_private = true;
-            i += 1;
-        }
         if i < n && tokens[i].kind == TokKind::Ident && tokens[i].text == "opaque" {
             i += 1;
         }
@@ -764,7 +770,7 @@ pub fn parse_declarations(source: &str, tokens: &[Tok]) -> Vec<ParsedDecl> {
         decls.push(ParsedDecl {
             kind,
             name,
-            is_private,
+            is_pub,
             is_implement,
             name_start,
             name_end,
@@ -1068,66 +1074,6 @@ fn lint_imports(
     }
 }
 
-fn lint_unused_private_decls(
-    tokens: &[Tok],
-    decls: &[ParsedDecl],
-    out: &mut Vec<LintDiagnostic>,
-) {
-    for decl in decls {
-        if !decl.is_private || decl.name.starts_with('_') {
-            continue;
-        }
-        if decl.kind == "implement" || decl.kind == "test" {
-            continue;
-        }
-        let mut referenced = false;
-        // For associated method `Type.method`, match `.method` anywhere outside decl
-        let method_tail = decl.name.split_once('.').map(|(_, m)| m);
-        for (idx, tok) in tokens.iter().enumerate() {
-            if tok.start >= decl.decl_start && tok.end <= decl.decl_end {
-                continue;
-            }
-            if tok.kind == TokKind::Ident {
-                if let Some(m) = method_tail {
-                    if tok.text == m
-                        && idx > 0
-                        && tokens[idx - 1].kind == TokKind::Symbol
-                        && tokens[idx - 1].text == "."
-                    {
-                        referenced = true;
-                        break;
-                    }
-                } else if tok.text == decl.name {
-                    referenced = true;
-                    break;
-                }
-                if decl.constructors.iter().any(|c| c.name == tok.text) {
-                    referenced = true;
-                    break;
-                }
-            } else if decl.name.starts_with('(')
-                && decl.name.ends_with(')')
-                && tok.kind == TokKind::Symbol
-                && tok.text == &decl.name[1..decl.name.len() - 1]
-            {
-                referenced = true;
-                break;
-            }
-        }
-        if !referenced {
-            out.push(LintDiagnostic {
-                code: "UNUSED_PRIVATE",
-                severity: LintSeverity::Warning,
-                tag: Some(LintTag::Unnecessary),
-                start: decl.name_start,
-                end: decl.name_end,
-                message: format!("Private {} `{}` is never used", decl.kind, decl.name),
-                fix: None,
-            });
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 struct LocalBinding {
     name: String,
@@ -1154,7 +1100,7 @@ fn is_keyword_or_builtin_ident(s: &str) -> bool {
             | "import"
             | "from"
             | "as"
-            | "private"
+            | "pub"
             | "own"
             | "return"
             | "if"
@@ -5399,7 +5345,6 @@ pub fn lint_source_with_path(source: &str, path: Option<&Path>) -> Vec<LintDiagn
     let mut out = Vec::new();
 
     lint_imports(source, &tokens, &imports, &mut out);
-    lint_unused_private_decls(&tokens, &decls, &mut out);
     lint_function_bodies(&tokens, &decls, &mut out);
     lint_reachability(&tokens, &decls, &mut out);
     lint_expressions(source, &tokens, &mut out);
@@ -5556,10 +5501,9 @@ func main (s: Text): U32 =>
     }
 
     #[test]
-    fn detects_unused_locals_params_and_private_decls() {
+    fn detects_unused_locals_and_params() {
         let src = "\
-private func dead_helper (x: U32): U32 => x + 1
-private func live_helper (x: U32): U32 => x + 1
+func live_helper (x: U32): U32 => x + 1
 
 func demo (used: U32) -> (unused_param: U32) -> (_ignored: U32): U32 =>
   let unused_local = 42
@@ -5569,8 +5513,6 @@ func demo (used: U32) -> (unused_param: U32) -> (_ignored: U32): U32 =>
   return a
 ";
         let diags = lint_source(src);
-        assert!(diags.iter().any(|d| d.code == "UNUSED_PRIVATE" && d.message.contains("dead_helper")));
-        assert!(!diags.iter().any(|d| d.code == "UNUSED_PRIVATE" && d.message.contains("live_helper")));
         assert!(diags.iter().any(|d| d.code == "UNUSED_PARAMETER" && d.message.contains("unused_param")));
         assert!(!diags.iter().any(|d| d.code == "UNUSED_PARAMETER" && d.message.contains("_ignored")));
         assert!(diags.iter().any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("unused_local")));

@@ -5,50 +5,50 @@
 //! associated operator matches, `+`, `-`, `*`, `/`, and `%` dispatch
 //! automatically to a unique matching implementation in scope.
 
-type Add [lhs, rhs] { output } is trait = {
+pub type Add [lhs, rhs] { output } is trait = {
   add: lhs -> rhs -> output,
 }
 
-type Sub [lhs, rhs] { output } is trait = {
+pub type Sub [lhs, rhs] { output } is trait = {
   sub: lhs -> rhs -> output,
 }
 
-type Mul [lhs, rhs] { output } is trait = {
+pub type Mul [lhs, rhs] { output } is trait = {
   mul: lhs -> rhs -> output,
 }
 
-type Div [lhs, rhs] { output } is trait = {
+pub type Div [lhs, rhs] { output } is trait = {
   div: lhs -> rhs -> output,
 }
 
-type Rem [lhs, rhs] { output } is trait = {
+pub type Rem [lhs, rhs] { output } is trait = {
   rem: lhs -> rhs -> output,
 }
 
 /// Identity for addition.
-type Zero a is trait = { zero: Unit -> a }
+pub type Zero a is trait = { zero: Unit -> a }
 
-const U8.Zero: Zero U8 = { zero: func () => 0u8 }
-const I8.Zero: Zero I8 = { zero: func () => 0i8 }
-const U16.Zero: Zero U16 = { zero: func () => 0u16 }
-const I16.Zero: Zero I16 = { zero: func () => 0i16 }
-const U32.Zero: Zero U32 = { zero: func () => 0u32 }
-const I32.Zero: Zero I32 = { zero: func () => 0i32 }
-const U64.Zero: Zero U64 = { zero: func () => 0u64 }
-const I64.Zero: Zero I64 = { zero: func () => 0i64 }
-const F32.Zero: Zero F32 = { zero: func () => 0.0f32 }
-const F64.Zero: Zero F64 = { zero: func () => 0.0f64 }
+pub const U8.Zero: Zero U8 = { zero: func () => 0u8 }
+pub const I8.Zero: Zero I8 = { zero: func () => 0i8 }
+pub const U16.Zero: Zero U16 = { zero: func () => 0u16 }
+pub const I16.Zero: Zero I16 = { zero: func () => 0i16 }
+pub const U32.Zero: Zero U32 = { zero: func () => 0u32 }
+pub const I32.Zero: Zero I32 = { zero: func () => 0i32 }
+pub const U64.Zero: Zero U64 = { zero: func () => 0u64 }
+pub const I64.Zero: Zero I64 = { zero: func () => 0i64 }
+pub const F32.Zero: Zero F32 = { zero: func () => 0.0f32 }
+pub const F64.Zero: Zero F64 = { zero: func () => 0.0f64 }
 
 /// Identity for multiplication.
-type One a is trait = { one: Unit -> a }
+pub type One a is trait = { one: Unit -> a }
 
-const U8.One: One U8 = { one: func () => 1u8 }
-const I8.One: One I8 = { one: func () => 1i8 }
-const U16.One: One U16 = { one: func () => 1u16 }
-const I16.One: One I16 = { one: func () => 1i16 }
-const U32.One: One U32 = { one: func () => 1u32 }
-const I32.One: One I32 = { one: func () => 1i32 }
-const U64.One: One U64 = { one: func () => 1u64 }
-const I64.One: One I64 = { one: func () => 1i64 }
-const F32.One: One F32 = { one: func () => 1.0f32 }
-const F64.One: One F64 = { one: func () => 1.0f64 }
+pub const U8.One: One U8 = { one: func () => 1u8 }
+pub const I8.One: One I8 = { one: func () => 1i8 }
+pub const U16.One: One U16 = { one: func () => 1u16 }
+pub const I16.One: One I16 = { one: func () => 1i16 }
+pub const U32.One: One U32 = { one: func () => 1u32 }
+pub const I32.One: One I32 = { one: func () => 1i32 }
+pub const U64.One: One U64 = { one: func () => 1u64 }
+pub const I64.One: One I64 = { one: func () => 1i64 }
+pub const F32.One: One F32 = { one: func () => 1.0f32 }
+pub const F64.One: One F64 = { one: func () => 1.0f64 }

@@ -69,7 +69,7 @@ func is_reserved_keyword (name: Text): Bool =>
     "and", "as", "break", "case", "const", "continue", "copy", "data", "do",
     "effect", "else", "ever", "export", "false", "for", "fork", "freeze",
     "froM", "func", "if", "impl", "import", "in", "infix", "infixl", "infixr",
-    "is", "let", "not", "of", "opaque", "or", "own", "private", "return",
+    "is", "let", "not", "of", "opaque", "or", "own", "return",
     "seal", "self", "spark", "test", "then", "true", "type", "use", "where",
     "wherE", "yield",
   ]
@@ -113,7 +113,7 @@ func read_struct (tokens: #[Text]) -> (start: U32): Result [(Text, U32), Text] =
   if not (identifier name true) or not (is_token tokens (start + 2) "{"):
     return $Err "Expected WGSL struct Name { ... } with an uppercase name"
   let out = text.builder ()
-  out := text.append "type " self
+  out := text.append "pub type " self
   out := text.append name self
   out := text.append " is data = $" self
   out := text.append name self
@@ -209,7 +209,7 @@ func read_const (tokens: #[Text]) -> (start: U32): Result [(Text, U32), Text] =>
     return $Err (text.join "" #["WGSL constant '", name, "' collides with a reserved Squid keyword"])
   let $Some (ty, literal) = constant (token tokens (start + 3)) else:
     return $Err (text.concat "Unsupported WGSL constant value for " name)
-  return $Ok (text.join "" #["const ", name, ": ", ty, " = ", literal, "\n"], start + 5)
+  return $Ok (text.join "" #["pub const ", name, ": ", ty, " = ", literal, "\n"], start + 5)
 
 func generate_declarations (tokens: #[Text]): Result [Text, Text] =>
   let out = text.builder ()

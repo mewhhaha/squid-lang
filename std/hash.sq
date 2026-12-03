@@ -1,75 +1,75 @@
 // Structural 64-bit hashing consistent with std/equality's Eq equivalence.
-type Hash a is trait = { hash: a -> U64 }
-func hash (value: a): U64 where { Hash a } => Hash.hash value
+pub type Hash a is trait = { hash: a -> U64 }
+pub func hash (value: a): U64 where { Hash a } => Hash.hash value
 
-func combine (seed: U64) -> (value: U64): U64 =>
+pub func combine (seed: U64) -> (value: U64): U64 =>
   return (seed * 0x517cc1b727220a95u64) ^ (value + 0x9e3779b97f4a7c15u64 + (seed << 6u64) + (seed >> 2u64))
 
-private func mix64 (x: U64): U64 =>
+func mix64 (x: U64): U64 =>
   let z = (x ^ (x >> 30u64)) * 0xbf58476d1ce4e5b9u64
   let z = (z ^ (z >> 27u64)) * 0x94d049bb133111ebu64
   return z ^ (z >> 31u64)
 
-const Unit.Hash: Hash Unit = { hash: func _ => 0x9e3779b97f4a7c15u64 }
-const Bool.Hash: Hash Bool = { hash: func b => if b then 0x517cc1b727220a95u64 else 0x9e3779b97f4a7c15u64 }
-const U8.Hash: Hash U8 = { hash: func v => mix64 v.to_u64 }
-const I8.Hash: Hash I8 = { hash: func v => mix64 v.to_u64 }
-const U16.Hash: Hash U16 = { hash: func v => mix64 v.to_u64 }
-const I16.Hash: Hash I16 = { hash: func v => mix64 v.to_u64 }
-const U32.Hash: Hash U32 = { hash: func v => mix64 v.to_u64 }
-const I32.Hash: Hash I32 = { hash: func v => mix64 v.to_u64 }
-const U64.Hash: Hash U64 = { hash: mix64 }
-const I64.Hash: Hash I64 = { hash: func v => mix64 v.to_u64 }
+pub const Unit.Hash: Hash Unit = { hash: func _ => 0x9e3779b97f4a7c15u64 }
+pub const Bool.Hash: Hash Bool = { hash: func b => if b then 0x517cc1b727220a95u64 else 0x9e3779b97f4a7c15u64 }
+pub const U8.Hash: Hash U8 = { hash: func v => mix64 v.to_u64 }
+pub const I8.Hash: Hash I8 = { hash: func v => mix64 v.to_u64 }
+pub const U16.Hash: Hash U16 = { hash: func v => mix64 v.to_u64 }
+pub const I16.Hash: Hash I16 = { hash: func v => mix64 v.to_u64 }
+pub const U32.Hash: Hash U32 = { hash: func v => mix64 v.to_u64 }
+pub const I32.Hash: Hash I32 = { hash: func v => mix64 v.to_u64 }
+pub const U64.Hash: Hash U64 = { hash: mix64 }
+pub const I64.Hash: Hash I64 = { hash: func v => mix64 v.to_u64 }
 
-private func hash_f32 (value: F32): U64 =>
+func hash_f32 (value: F32): U64 =>
   if @f32.ne value value:
     return mix64 0x7fc00000u64
   if @f32.eq value 0.0:
     return mix64 0u64
   return mix64 (@f32.to_bits value).to_u64
 
-private func hash_f64 (value: F64): U64 =>
+func hash_f64 (value: F64): U64 =>
   if @f64.ne value value:
     return mix64 0x7ff8000000000000u64
   if @f64.eq value 0.0f64:
     return mix64 0u64
   return mix64 (@f64.to_bits value)
 
-const F32.Hash: Hash F32 = { hash: hash_f32 }
-const F64.Hash: Hash F64 = { hash: hash_f64 }
+pub const F32.Hash: Hash F32 = { hash: hash_f32 }
+pub const F64.Hash: Hash F64 = { hash: hash_f64 }
 
-private func hash_string (value: String): U64 =>
+func hash_string (value: String): U64 =>
   let raw = value.as_bytes
   let acc = mix64 raw.length.to_u64
   for b in raw:
     acc := combine self (mix64 b.to_u64)
   return acc
 
-const String.Hash: Hash String = { hash: hash_string }
+pub const String.Hash: Hash String = { hash: hash_string }
 
-private func hash_array (values: #[a]): U64 where { Hash a } =>
+func hash_array (values: #[a]): U64 where { Hash a } =>
   let acc = mix64 values.length.to_u64
   for value in values:
     acc := combine self (Hash.hash value)
   return acc
 
-const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
+pub const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
 
-private func hash_maybe (value: Maybe a): U64 where { Hash a } =>
+func hash_maybe (value: Maybe a): U64 where { Hash a } =>
   case value of
     $Nothing => mix64 0u64
     $Some inner => combine 1u64 (Hash.hash inner)
 
-const Maybe.Hash: Hash (Maybe a) where { Hash a } = { hash: hash_maybe }
+pub const Maybe.Hash: Hash (Maybe a) where { Hash a } = { hash: hash_maybe }
 
-private func hash_result (value: Result [a, e]): U64 where { Hash a, Hash e } =>
+func hash_result (value: Result [a, e]): U64 where { Hash a, Hash e } =>
   case value of
     $Ok ok => combine 1u64 (Hash.hash ok)
     $Err err => combine 2u64 (Hash.hash err)
 
-const Result.Hash: Hash (Result [a, e]) where { Hash a, Hash e } = { hash: hash_result }
+pub const Result.Hash: Hash (Result [a, e]) where { Hash a, Hash e } = { hash: hash_result }
 
-func hash_struct (value: t): U64 =>
+pub func hash_struct (value: t): U64 =>
   let acc = 0x9e3779b97f4a7c15u64
   #for field in #fields t:
     acc := combine self (Hash.hash value.(field))

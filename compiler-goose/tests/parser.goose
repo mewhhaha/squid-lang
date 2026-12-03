@@ -81,10 +81,10 @@ fn depth_limit() {
 fn named_functions() {
  var names,error=squid_parse_symbols::initPooled();assert(error==squid_error::Error.none);
  var tree,error=squid_parse_ast::initPooled();assert(error==squid_error::Error.none);
- parse_source("private func helper (first: U32) -> (second: U32) : U32 => return @u32.add first second\n@[decorate]\nio main () => do:\n  func local a -> b -> c -> d -> e -> f -> g -> h -> i => return i\n  return local 1 2 3 4 5 6 7 8 9\nconst function_value = func value => return value\n",names,tree);
+ parse_source("pub func helper (first: U32) -> (second: U32) : U32 => return @u32.add first second\n@[decorate]\nio main () => do:\n  func local a -> b -> c -> d -> e -> f -> g -> h -> i => return i\n  return local 1 2 3 4 5 6 7 8 9\nconst function_value = func value => return value\n",names,tree);
  assert(tree.diagnostics.len==0&&tree.roots.len==3);
  let helper_id=tree.roots.items[0];let helper=tree.value_decl(helper_id);
- assert(helper.function_declaration&&!helper.runtime&&!helper.exported&&squid_parse_ast::declaration_traits(tree,helper_id).private);
+ assert(helper.function_declaration&&!helper.runtime&&!helper.exported&&squid_parse_ast::declaration_traits(tree,helper_id).published);
  assert(names.get(helper.name)=="helper"&&helper.annotation==0);
  let first=tree.node(helper.body);let second=tree.node(first.b);
  assert(first.tag==squid_parse_ast::tag_lambda&&second.tag==squid_parse_ast::tag_lambda&&first.c==0&&second.c!=0);
@@ -121,10 +121,10 @@ fn named_recovery() {
 fn qualified_named_headers() {
  var names,error=squid_parse_symbols::initPooled();assert(error==squid_error::Error.none);
  var tree,error=squid_parse_ast::initPooled();assert(error==squid_error::Error.none);
- parse_source("private func Vec3.add (left: a) -> (right: a): a ! {| e} where { Add a } => return left\nconst Vec3.zero = 0\nfunc namespace.member value => return value\nconst callback = func value => return value\n",names,tree);
+ parse_source("pub func Vec3.add (left: a) -> (right: a): a ! {| e} where { Add a } => return left\nconst Vec3.zero = 0\nfunc namespace.member value => return value\nconst callback = func value => return value\n",names,tree);
  assert(tree.diagnostics.len==0&&tree.roots.len==4);
  let id=tree.roots.items[0];let declaration=tree.value_decl(id);
- assert(declaration.function_declaration&&squid_parse_ast::declaration_traits(tree,id).private&&names.get(declaration.name)=="Vec3.add"&&declaration.annotation==0);
+ assert(declaration.function_declaration&&squid_parse_ast::declaration_traits(tree,id).published&&names.get(declaration.name)=="Vec3.add"&&declaration.annotation==0);
  assert(declaration.where_node!=0&&declaration.where.len==1);
  let clause=tree.node(declaration.where_node);assert(declaration.where.start==clause.a&&declaration.where.len==clause.b);
  let outer=tree.node(declaration.body);let inner=tree.node(outer.b);
@@ -136,12 +136,12 @@ fn qualified_named_headers() {
 fn opaque_declarations() {
  var names,error=squid_parse_symbols::initPooled();assert(error==squid_error::Error.none);
  var tree,error=squid_parse_ast::initPooled();assert(error==squid_error::Error.none);
- parse_source("type Token is opaque = U32\nprivate type Box a is opaque = { value: a }\ntype Plain = U32\n",names,tree);
+ parse_source("type Token is opaque = U32\npub type Box a is opaque = { value: a }\ntype Plain = U32\n",names,tree);
  assert(tree.diagnostics.len==0 && tree.roots.len==3);
  let token=tree.roots.items[0];let boxed=tree.roots.items[1];let plain=tree.roots.items[2];
  assert(tree.node(token).tag==squid_parse_ast::tag_data_decl && names.get(tree.node(token).a)=="Token");
- let token_traits=squid_parse_ast::declaration_traits(tree,token);assert(token_traits.is_opaque && !token_traits.private);
- let box_traits=squid_parse_ast::declaration_traits(tree,boxed);assert(tree.node(boxed).tag==squid_parse_ast::tag_data_decl && box_traits.is_opaque && box_traits.private);
+ let token_traits=squid_parse_ast::declaration_traits(tree,token);assert(token_traits.is_opaque && !token_traits.published);
+ let box_traits=squid_parse_ast::declaration_traits(tree,boxed);assert(tree.node(boxed).tag==squid_parse_ast::tag_data_decl && box_traits.is_opaque && box_traits.published);
  assert(tree.node(plain).tag!=squid_parse_ast::tag_data_decl && !squid_parse_ast::declaration_traits(tree,plain).is_opaque);
  tree.deinit();
  var retired,error=squid_parse_ast::initPooled();assert(error==squid_error::Error.none);

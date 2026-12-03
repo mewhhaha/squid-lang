@@ -1,7 +1,7 @@
 import * as ring from "std/ring"
 import * as test from "std/test"
 
-private func pow2_proofs (): Unit ! { test.Test } =>
+func pow2_proofs (): Unit ! { test.Test } =>
   use test.eq "pow2(0)" 1 (ring.cap (ring.pow2 0))
   use test.eq "pow2(1)" 1 (ring.cap (ring.pow2 1))
   use test.eq "pow2(5)" 8 (ring.cap (ring.pow2 5))
@@ -22,7 +22,7 @@ private func pow2_proofs (): Unit ! { test.Test } =>
   use test.holds "pow2_exact 18 none" exact_no
   return ()
 
-private func ring_queue_and_window (): Unit ! { test.Test } =>
+func ring_queue_and_window (): Unit ! { test.Test } =>
   // Growable queue preserving FIFO order across wrap-around and resize.
   let q: ring.Ring U32 = ring.new 4 0
   use test.eq "initial cap" 4 (ring.capacity q)

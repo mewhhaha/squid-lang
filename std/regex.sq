@@ -14,41 +14,41 @@ import * as bytes from "./bytes"
 import * as simd from "./simd"
 
 // AST node tags
-const AST_EMPTY: 0 = 0
-const AST_BYTE: 1 = 1
-const AST_CLASS: 2 = 2
-const AST_ANY: 3 = 3
-const AST_ANCHOR_START: 4 = 4
-const AST_ANCHOR_END: 5 = 5
-const AST_CAT: 6 = 6
-const AST_ALT: 7 = 7
-const AST_STAR: 8 = 8
-const AST_PLUS: 9 = 9
-const AST_OPT: 10 = 10
-const AST_STAR_LAZY: 11 = 11
-const AST_PLUS_LAZY: 12 = 12
-const AST_OPT_LAZY: 13 = 13
+pub const AST_EMPTY: 0 = 0
+pub const AST_BYTE: 1 = 1
+pub const AST_CLASS: 2 = 2
+pub const AST_ANY: 3 = 3
+pub const AST_ANCHOR_START: 4 = 4
+pub const AST_ANCHOR_END: 5 = 5
+pub const AST_CAT: 6 = 6
+pub const AST_ALT: 7 = 7
+pub const AST_STAR: 8 = 8
+pub const AST_PLUS: 9 = 9
+pub const AST_OPT: 10 = 10
+pub const AST_STAR_LAZY: 11 = 11
+pub const AST_PLUS_LAZY: 12 = 12
+pub const AST_OPT_LAZY: 13 = 13
 
 // NFA state tags
-const NFA_SPLIT: 0 = 0
-const NFA_BYTE: 1 = 1
-const NFA_CLASS: 2 = 2
-const NFA_ANY: 3 = 3
-const NFA_MATCH: 4 = 4
-const NFA_ANCHOR_START: 5 = 5
-const NFA_ANCHOR_END: 6 = 6
-const NFA_EPS: 7 = 7
+pub const NFA_SPLIT: 0 = 0
+pub const NFA_BYTE: 1 = 1
+pub const NFA_CLASS: 2 = 2
+pub const NFA_ANY: 3 = 3
+pub const NFA_MATCH: 4 = 4
+pub const NFA_ANCHOR_START: 5 = 5
+pub const NFA_ANCHOR_END: 6 = 6
+pub const NFA_EPS: 7 = 7
 
 // Automatic SIMD prefilter modes (all aligned to candidate match start `i`)
-const PF_NONE: 0 = 0
-const PF_BYTE_OFF: 1 = 1       // 1..=4 required (byte, offset) pairs across branches
-const PF_TWO_QUADS: 2 = 2      // 2-branch alternation, each with a 2..=4 byte literal at fixed offset
+pub const PF_NONE: 0 = 0
+pub const PF_BYTE_OFF: 1 = 1       // 1..=4 required (byte, offset) pairs across branches
+pub const PF_TWO_QUADS: 2 = 2      // 2-branch alternation, each with a 2..=4 byte literal at fixed offset
 
-const NO_STATE: U32 = 0xffff_ffff
-const MAX_DFA_NFA_STATES: U32 = 64
-const MAX_DFA_STATES: U32 = 256
+pub const NO_STATE: U32 = 0xffff_ffff
+pub const MAX_DFA_NFA_STATES: U32 = 64
+pub const MAX_DFA_STATES: U32 = 256
 
-type Regex is data = $Regex {
+pub type Regex is data = $Regex {
   // Thompson NFA (always present for exact fallback / anchors / lazy quantifiers)
   nfa_tag: #[U8],
   nfa_a: #[U32],
@@ -73,16 +73,16 @@ type Regex is data = $Regex {
 
 // --- 256-bit byte-class helpers (4 U64 words per class) ---
 
-private func cset_set (csets: own #[U64]) -> (cid: U32) -> (b: U32): #[U64] =>
+func cset_set (csets: own #[U64]) -> (cid: U32) -> (b: U32): #[U64] =>
   let idx = (cid << 2) + (b >> 6)
   csets[idx] := csets[idx] | (1u64 << (b & 63).to_u64)
   return csets
 
-private func cset_has (csets: #[U64]) -> (cid: U32) -> (b: U32): Bool =>
+func cset_has (csets: #[U64]) -> (cid: U32) -> (b: U32): Bool =>
   let idx = (cid << 2) + (b >> 6)
   return ((csets[idx] >> (b & 63).to_u64) & 1u64) != 0u64
 
-private func cset_add_range (csets: own #[U64]) -> (cid: U32) -> (lo: U32) -> (hi: U32): #[U64] =>
+func cset_add_range (csets: own #[U64]) -> (cid: U32) -> (lo: U32) -> (hi: U32): #[U64] =>
   let b = lo
   for ever:
     if b > hi:
@@ -93,7 +93,7 @@ private func cset_add_range (csets: own #[U64]) -> (cid: U32) -> (lo: U32) -> (h
     b := self + 1
   return csets
 
-private func cset_add_shorthand (csets: own #[U64]) -> (cid: U32) -> (ch: U8): #[U64] =>
+func cset_add_shorthand (csets: own #[U64]) -> (cid: U32) -> (ch: U8): #[U64] =>
   if ch == 'd':
     return cset_add_range csets cid 48 57
   if ch == 'D':
@@ -125,7 +125,7 @@ private func cset_add_shorthand (csets: own #[U64]) -> (cid: U32) -> (ch: U8): #
     return csets
   return csets
 
-private func decode_escape_byte (ch: U8): U8 =>
+func decode_escape_byte (ch: U8): U8 =>
   if ch == 'n':
     return 10u8
   if ch == 'r':
@@ -134,12 +134,12 @@ private func decode_escape_byte (ch: U8): U8 =>
     return 9u8
   return ch
 
-private func is_shorthand (ch: U8): Bool =>
+func is_shorthand (ch: U8): Bool =>
   ch == 'd' or ch == 'D' or ch == 'w' or ch == 'W' or ch == 's' or ch == 'S'
 
 // --- Iterative regex parser -> flat AST ---
 
-type ParseOut is data = $ParseOut {
+pub type ParseOut is data = $ParseOut {
   ast_tag: #[U8],
   ast_a: #[U32],
   ast_b: #[U32],
@@ -148,7 +148,7 @@ type ParseOut is data = $ParseOut {
   err: Text,
 }
 
-private func parse_regex (pat: #[U8]): ParseOut =>
+func parse_regex (pat: #[U8]): ParseOut =>
   let n = pat.length
   let ast_tag: #[U8] = Array.with_capacity (n + 8)
   let ast_a: #[U32] = Array.with_capacity (n + 8)
@@ -431,7 +431,7 @@ private func parse_regex (pat: #[U8]): ParseOut =>
 
 // --- Thompson NFA construction (bottom-up over flat AST; children < parent) ---
 
-type NfaOut is data = $NfaOut {
+pub type NfaOut is data = $NfaOut {
   nfa_tag: #[U8],
   nfa_a: #[U32],
   nfa_b: #[U32],
@@ -443,7 +443,7 @@ type NfaOut is data = $NfaOut {
 
 // Each AST node compiles to an NFA fragment `(frag_start, frag_end)` where
 // `frag_end` is an NFA_EPS state patched later by its parent.
-private func build_nfa (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (root: U32): NfaOut =>
+func build_nfa (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (root: U32): NfaOut =>
   let n = ast_tag.length
   let nfa_tag: #[U8] = Array.with_capacity (n * 2 + 4)
   let nfa_a: #[U32] = Array.with_capacity (n * 2 + 4)
@@ -596,7 +596,7 @@ private func build_nfa (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) ->
 
 // --- NFA epsilon closure & DFA precompilation (for nfa_states <= 64) ---
 
-private func eps_closure_u64 (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (seed: U64): U64 =>
+func eps_closure_u64 (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (seed: U64): U64 =>
   let visited = seed
   let st = @array.fill 64 0
   let sp: U32 = 0
@@ -660,7 +660,7 @@ private func eps_closure_u64 (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U3
             st[sp] := d2
             sp := self + 1
 
-private func build_dfa (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets: #[U64]) -> (nfa_start: U32) -> (nfa_match: U32): (Bool, #[U32], #[U8]) =>
+func build_dfa (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets: #[U64]) -> (nfa_start: U32) -> (nfa_match: U32): (Bool, #[U32], #[U8]) =>
   let ns = nfa_tag.length
   if ns > MAX_DFA_NFA_STATES:
     return (false, #[], #[])
@@ -733,7 +733,7 @@ private func build_dfa (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) ->
 
 // Score byte rarity for prefilter selection: non-lowercase ASCII (e.g. '<', '|',
 // '\n', uppercase letters) are vastly rarer in DNA/prose than lowercase letters.
-private func byte_rarity_score (b: U8): U32 =>
+func byte_rarity_score (b: U8): U32 =>
   if b >= 'a' and b <= 'z':
     return 1
   if b == ' ':
@@ -745,7 +745,7 @@ private func byte_rarity_score (b: U8): U32 =>
 // Walk a concatenation chain `node` from left to right collecting fixed-offset
 // literal bytes `(byte, offset)` before the first variable-length construct.
 // Returns (bytes_arr, offs_arr, best_run_off, best_run_len, best_run_bytes[4]).
-private func extract_branch_literals (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (node: U32): (#[U8], #[U32], U32, U32, #[U8]) =>
+func extract_branch_literals (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (node: U32): (#[U8], #[U32], U32, U32, #[U8]) =>
   // Flatten left-nested AST_CAT into sequence of items
   let items: #[U32] = #[]
   let stack: #[U32] = #[node]
@@ -802,7 +802,7 @@ private func extract_branch_literals (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast
   return (lit_b, lit_off, best_off, best_len, best_bytes)
 
 // Collect top-level alternation branches (splitting AST_ALT recursively).
-private func collect_alt_branches (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (root: U32): #[U32] =>
+func collect_alt_branches (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (root: U32): #[U32] =>
   let branches: #[U32] = #[]
   let stack: #[U32] = #[root]
   for ever:
@@ -817,7 +817,7 @@ private func collect_alt_branches (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b:
     else:
       branches := self.push id
 
-private func extract_prefilter (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets: #[U64]) -> (nfa_start: U32) -> (root: U32) -> (has_anchors: Bool): (U8, U32, #[U8], #[U32], U32) =>
+func extract_prefilter (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets: #[U64]) -> (nfa_start: U32) -> (root: U32) -> (has_anchors: Bool): (U8, U32, #[U8], #[U32], U32) =>
   if has_anchors:
     return (PF_NONE, 0, #[], #[], 0)
   let branches = collect_alt_branches ast_tag ast_a ast_b root
@@ -901,7 +901,7 @@ private func extract_prefilter (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[
 
 // --- Public compilation API ---
 
-func compile_bytes (pattern: #[U8]): Result [Regex, Text] =>
+pub func compile_bytes (pattern: #[U8]): Result [Regex, Text] =>
   let $ParseOut { ast_tag, ast_a, ast_b, csets, root, err } = parse_regex pattern
   if err.length > 0:
     return $Err err
@@ -937,12 +937,12 @@ func compile_bytes (pattern: #[U8]): Result [Regex, Text] =>
     pf_max_end,
   })
 
-func compile (pattern: Text): Result [Regex, Text] => compile_bytes (bytes.from_text pattern)
+pub func compile (pattern: Text): Result [Regex, Text] => compile_bytes (bytes.from_text pattern)
 
 // --- Anchored matching at exact start offset `pos` ---
 
 // Returns end offset (or NO_STATE if no match starting at `start`).
-private func match_at_dfa (dfa_trans: #[U32]) -> (dfa_accept: #[U8]) -> (hay: #[U8]) -> (start: U32): U32 =>
+func match_at_dfa (dfa_trans: #[U32]) -> (dfa_accept: #[U8]) -> (hay: #[U8]) -> (start: U32): U32 =>
   let n = hay.length
   let st: U32 = 1
   let best = if dfa_accept[1] != 0u8 then start else NO_STATE
@@ -958,7 +958,7 @@ private func match_at_dfa (dfa_trans: #[U32]) -> (dfa_accept: #[U8]) -> (hay: #[
       best := i
 
 // General Thompson NFA simulation (supports anchors ^/$, >64 states, lazy quantifiers).
-private func add_nfa_state (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (hay_len: U32) -> (pos: U32) -> (gen: U32) -> (seen: own #[U32]) -> (list: own #[U32]) -> (s0: U32): (#[U32], #[U32]) =>
+func add_nfa_state (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (hay_len: U32) -> (pos: U32) -> (gen: U32) -> (seen: own #[U32]) -> (list: own #[U32]) -> (s0: U32): (#[U32], #[U32]) =>
   let st = #[s0]
   for ever:
     if st.length == 0:
@@ -993,7 +993,7 @@ private func add_nfa_state (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]
               list := self.push s
   return (seen, list)
 
-private func match_at_nfa (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
+func match_at_nfa (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
   let $Regex { nfa_tag, nfa_a, nfa_b, nfa_start, nfa_match, csets, has_lazy } = re
   let ns = nfa_tag.length
   let n = hay.length
@@ -1039,7 +1039,7 @@ private func match_at_nfa (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
     nxt := tmp
     i := self + 1
 
-private func match_at (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
+func match_at (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
   let $Regex { has_dfa, dfa_trans, dfa_accept } = re
   if has_dfa:
     return match_at_dfa dfa_trans dfa_accept hay start
@@ -1047,7 +1047,7 @@ private func match_at (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
 
 // --- SIMD-accelerated unanchored search starting at `from` ---
 
-private func ctz16 (mask: U32): U32 =>
+func ctz16 (mask: U32): U32 =>
   let n: U32 = 0
   let m = mask
   if (m & 0xff) == 0:
@@ -1063,7 +1063,7 @@ private func ctz16 (mask: U32): U32 =>
     n := self + 1
   return n
 
-private func find_two_quads (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
+func find_two_quads (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
   let $Regex { has_dfa, dfa_trans, dfa_accept, pf_bytes, pf_offs, pf_max_end } = re
   let n = hay.length
   let oa = pf_offs[0]
@@ -1116,7 +1116,7 @@ private func find_two_quads (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U
       return $Some (i, end)
     i := self + 1
 
-private func find_byte_off (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
+func find_byte_off (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
   let $Regex { has_dfa, dfa_trans, dfa_accept, pf_count, pf_bytes, pf_offs, pf_max_end } = re
   let n = hay.length
   let v0 = simd.u8_splat pf_bytes[0]
@@ -1164,7 +1164,7 @@ private func find_byte_off (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U3
 
 // --- Public matching, counting, and replacement API ---
 
-func find (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
+pub func find (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
   let n = hay.length
   if from > n:
     return $Nothing
@@ -1182,14 +1182,14 @@ func find (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
       return $Some (i, end)
     i := self + 1
 
-func is_match (re: Regex) -> (hay: #[U8]): Bool =>
+pub func is_match (re: Regex) -> (hay: #[U8]): Bool =>
   case find re hay 0 of
     $Some _ => true
     $Nothing => false
 
-func is_match_text (re: Regex) -> (hay: Text): Bool => is_match re (bytes.from_text hay)
+pub func is_match_text (re: Regex) -> (hay: Text): Bool => is_match re (bytes.from_text hay)
 
-func find_all (re: Regex) -> (hay: #[U8]): #[(U32, U32)] =>
+pub func find_all (re: Regex) -> (hay: #[U8]): #[(U32, U32)] =>
   let out: #[(U32, U32)] = #[]
   let n = hay.length
   let pos: U32 = 0
@@ -1203,7 +1203,7 @@ func find_all (re: Regex) -> (hay: #[U8]): #[(U32, U32)] =>
         out := self.push (s, e)
         pos := if e > s then e else s + 1
 
-func count (re: Regex) -> (hay: #[U8]): U32 =>
+pub func count (re: Regex) -> (hay: #[U8]): U32 =>
   let n = hay.length
   let total: U32 = 0
   let pos: U32 = 0
@@ -1217,9 +1217,9 @@ func count (re: Regex) -> (hay: #[U8]): U32 =>
         total := self + 1
         pos := if e > s then e else s + 1
 
-func count_text (re: Regex) -> (hay: Text): U32 => count re (bytes.from_text hay)
+pub func count_text (re: Regex) -> (hay: Text): U32 => count re (bytes.from_text hay)
 
-func replace_all_into (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]) -> (dst: own #[U8]): #[U8] =>
+pub func replace_all_into (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]) -> (dst: own #[U8]): #[U8] =>
   let n = hay.length
   dst := Array.truncate self 0
   let pos: U32 = 0
@@ -1255,10 +1255,10 @@ func replace_all_into (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]) -> (ds
     dst := Array.extend_view self (Array.view hay last_copy n)
   return dst
 
-func replace_all (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]): #[U8] =>
+pub func replace_all (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]): #[U8] =>
   replace_all_into re replacement hay (Array.with_capacity hay.length)
 
-func replace_all_text (re: Regex) -> (replacement: Text) -> (hay: Text): Text =>
+pub func replace_all_text (re: Regex) -> (replacement: Text) -> (hay: Text): Text =>
   let res = replace_all re (bytes.from_text replacement) (bytes.from_text hay)
   return case bytes.to_text res of
     $Some t => t.copy

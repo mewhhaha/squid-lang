@@ -65,10 +65,10 @@ struct ProjectStats {
  memory:squid_runtime_memory::Counts=squid_runtime_memory::Counts{..},
  memory_scope:const u8[:]="Requested bytes of the compiler's pooled owners; excludes arrays owned by a scope, pool capacity and process RSS. All owners released before this record.",
 }
-fn processProject(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,profile_requested:bool,output:Text,policy:Policy,error_detail:u8[>..]&,check_only:bool=false,include_private:bool=false)->bool,Error {
+fn processProject(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,profile_requested:bool,output:Text,policy:Policy,error_detail:u8[>..]&,check_only:bool=false)->bool,Error {
  // --profile clocks every phase of this compilation until its record.
  var profile=squid_support::none<squid_phase_profile::Profile>();var installation=squid_support::none<squid_phase_profile::Installation>();if profile_requested {profile=squid_support::some(squid_phase_profile::initProfile());installation=squid_support::some(squid_phase_profile::install(profile.value));}
- let meter=squid_runtime_memory::start();let started=now();var stats=ProjectStats{filename:filename,stage:stageName(command),..};let accepted,error=projectLoad(writer,command,filename,options,output,policy,started,stats,error_detail,check_only,include_private);
+ let meter=squid_runtime_memory::start();let started=now();var stats=ProjectStats{filename:filename,stage:stageName(command),..};let accepted,error=projectLoad(writer,command,filename,options,output,policy,started,stats,error_detail,check_only);
  var written=error;if error==squid_error::Error.none {stats.success=accepted;stats.total_us=elapsed(started);if profile.present {stats.phase_profile=profile.value.record();}stats.memory=meter.counts();written=emit(writer,stats);}
  if installation.present {installation.value.restore();}if profile.present {profile.value.deinit();}return accepted&&written==squid_error::Error.none,written;
 }
@@ -82,11 +82,11 @@ fn effectiveWorkers(policy:Policy,units:i64,source_bytes:i64)->u8 {
  }
  return 1;
 }
-fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool,include_private:bool)->bool,Error {
+fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool)->bool,Error {
  var loaded,error=squid_reuse_project::loadParallel(filename,options,policy.frontend_workers);if error!=squid_error::Error.none {formatIoError(error_detail,"load",filename,error);return false,error;}
  loaded.checking=squid_reuse_project::Lowering{io:true,workers:effectiveWorkers(policy,loaded.units.len,loaded.source_bytes)};
  squid_direct_writer::setEmitWorkers(loaded.checking.workers);
- let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only,include_private);
+ let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only);
  squid_direct_writer::setEmitWorkers(1);
  let release_start=now();loaded.deinit();stats.teardown_us+=elapsed(release_start);return accepted,error;
 }
@@ -174,7 +174,7 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
   },
  }
 }
-fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,started:u64,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,check_only:bool,include_private:bool)->bool,Error {
+fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,started:u64,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,check_only:bool)->bool,Error {
  stats.source_bytes=loaded.source_bytes;stats.files=loaded.units.len;stats.symbol_bytes=loaded.symbols.bytes.len;for unit in loaded.units.items {if unit.tree.nodes.len!=0 {stats.syntax_nodes+=unit.tree.nodes.len-1;}}
  for item in loaded.diagnostics.items {let path=if item.unit!=0 {loaded.filename(item.unit)}else {filename};var error=squid_error::Error.none;if item.publication.present {let unit .= loaded.unit(item.unit);if item.parse_code.present {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,unit.tree.diagnostics.items);}else {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,item.lexical_details);}}else {error=diagnostic(writer,path,"parse-project",item.codeName(),item.span.start,item.span.end,item.message());}if error!=squid_error::Error.none {return false,error;}}
  stats.load_us=elapsed(started);if loaded.diagnostics.len!=0 {return false,squid_error::Error.none;}if command==Command.parse_project {return true,squid_error::Error.none;}
@@ -183,7 +183,7 @@ fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
   if handled {return accepted,perr;}
  }
  let check_start=now();var executor=squid_reuse_project_check::Workers{..};var checked,error=squid_reuse_project_check::checkProject(executor,loaded);if error!=squid_error::Error.none {return false,error;}var checked_live=true;
- let accepted,error=projectChecked(writer,command,filename,output,policy,check_start,stats,loaded,checked,checked_live,error_detail,check_only,include_private);if checked_live {let release_start=now();checked.deinit();stats.teardown_us+=elapsed(release_start);}return accepted,error;
+ let accepted,error=projectChecked(writer,command,filename,output,policy,check_start,stats,loaded,checked,checked_live,error_detail,check_only);if checked_live {let release_start=now();checked.deinit();stats.teardown_us+=elapsed(release_start);}return accepted,error;
 }
 struct DocDisplay {
  pool:squid_parse_symbols::Pool&,
@@ -264,7 +264,7 @@ fn docWriteObligations(jw:squid_json::Writer&,adapter:DocDisplay&,checked:const 
  }
  return jw.endArray();
 }
-fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_check_check::Checked&,unit_id:u32,include_private:bool)->Error {
+fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_check_check::Checked&,unit_id:u32)->Error {
  let unit .= loaded.unit(unit_id);
  let tree .= unit.tree;
  var adapter=DocDisplay{loaded.symbols,checked.types,checked.nominals,checked.contracts,checked.effect_templates};
@@ -281,8 +281,8 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
  jw.beginArray();
  for nominal in checked.nominals {
   if nominal.identity.unit!=unit_id {continue;}
-  if !include_private&&nominal.private {continue;}
-  let hide_rep=nominal.is_opaque&&!include_private;
+  if !squid_parse_ast::declaration_traits(tree,nominal.declaration).published {continue;}
+  let hide_rep=nominal.is_opaque;
   squid_json::separator(jw,squid_json::FrameKind.array);
   jw.beginObject();
   jw.field("name",loaded.symbols.get(nominal.name));
@@ -290,7 +290,6 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
   if nominal.is_opaque {tkind="opaque";}
   else if nominal.alias!=0 {tkind="alias";}
   jw.field("kind",tkind);
-  jw.field("private",nominal.private);
   jw.field("opaque",nominal.is_opaque);
   jw.key("params");
   jw.beginArray();
@@ -307,7 +306,7 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
    let has_decl=nominal.declaration!=0&&(nominal.declaration as i64)<tree.nodes.len&&tree.node(nominal.declaration).tag==squid_parse_ast::tag_data_decl;
    for cidx in checked.types.list(nominal.constructors) {
     let ctor=checked.constructors[cidx];
-    if !include_private&&ctor.private {continue;}
+    if ctor.private {continue;}
     var cspan=squid_parse_ast::Span{..};
     var ctor_ast:u32=0;
     if has_decl {
@@ -395,11 +394,10 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
  jw.beginArray();
  for contract in checked.contracts {
   if contract.identity.unit!=unit_id {continue;}
-  if !include_private&&contract.private {continue;}
+  if !squid_parse_ast::declaration_traits(tree,contract.declaration).published {continue;}
   squid_json::separator(jw,squid_json::FrameKind.array);
   jw.beginObject();
   jw.field("name",loaded.symbols.get(contract.name));
-  jw.field("private",contract.private);
   jw.key("params");
   jw.beginArray();
   for psym in checked.types.list(contract.parameter_names) {jw.element(loaded.symbols.get(psym));}
@@ -437,11 +435,15 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
  jw.beginArray();
  for family in checked.effect_families {
   if family.identity.unit!=unit_id {continue;}
-  if !include_private&&family.private {continue;}
+  var declaration:u32=0;
+  for rid in tree.roots.items {
+   let root=tree.node(rid);
+   if (root.tag==squid_parse_ast::tag_effect_decl||root.tag==squid_parse_ast::tag_effect_type_decl)&&root.a==family.name {declaration=rid;break;}
+  }
+  if !squid_parse_ast::declaration_traits(tree,declaration).published {continue;}
   squid_json::separator(jw,squid_json::FrameKind.array);
   jw.beginObject();
   jw.field("name",loaded.symbols.get(family.name));
-  jw.field("private",family.private);
   jw.field("callable",family.callable);
   jw.key("params");
   jw.beginArray();
@@ -461,11 +463,7 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
    jw.endObject();
   }
   jw.endArray();
-  var espan=squid_parse_ast::Span{..};
-  for rid in tree.roots.items {
-   let rn=tree.node(rid);
-   if (rn.tag==squid_parse_ast::tag_effect_decl||rn.tag==squid_parse_ast::tag_effect_type_decl)&&rn.a==family.name {espan=tree.span(rid);break;}
-  }
+  let espan=tree.span(declaration);
   jw.field("start",espan.start);
   jw.field("end",espan.end);
   jw.endObject();
@@ -478,14 +476,13 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
   if binding.kind!=squid_reuse_principal_interface::Kind.global {continue;}
   if binding.external.present||binding.declaration==0 {continue;}
   if (binding.declaration as i64)>=tree.nodes.len {continue;}
-  if !include_private&&binding.private {continue;}
+  if binding.private||!squid_parse_ast::declaration_traits(tree,binding.declaration).published {continue;}
   if tree.testMeta(binding.declaration).present {continue;}
   let dtag=tree.node(binding.declaration).tag;
   if dtag!=squid_parse_ast::tag_value_decl&&dtag!=squid_parse_ast::tag_entry_kernel_decl&&dtag!=squid_parse_ast::tag_entry_process_decl {continue;}
   squid_json::separator(jw,squid_json::FrameKind.array);
   jw.beginObject();
   jw.field("name",loaded.symbols.get(binding.name));
-  jw.field("private",binding.private);
   var vkind:const u8[:]="const";
   if dtag==squid_parse_ast::tag_entry_kernel_decl {vkind="kernel";}
   else if dtag==squid_parse_ast::tag_entry_process_decl {vkind="process";}
@@ -532,11 +529,10 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
  jw.beginArray();
  for impl_ in checked.implementations {
   if impl_.identity.unit!=unit_id {continue;}
-  if !include_private&&impl_.private {continue;}
+  if !squid_parse_ast::declaration_traits(tree,impl_.declaration).published {continue;}
   squid_json::separator(jw,squid_json::FrameKind.array);
   jw.beginObject();
   jw.field("name",if impl_.name!=0 {loaded.symbols.get(impl_.name)}else {""});
-  jw.field("private",impl_.private);
   var cname_sym:u32=0;
   for c in checked.contracts {if c.identity==impl_.contract {cname_sym=c.name;break;}}
   if cname_sym!=0 {jw.field("contract",loaded.symbols.get(cname_sym));}else {jw.field("contract","");}
@@ -563,20 +559,20 @@ fn emitDocModule(stream:squid_io::Writer,loaded:Project&,checked:const squid_che
  bytes.push('\n');
  return squid_io::write_all(stream,bytes[..]);
 }
-fn emitDocProject(writer:squid_io::Writer,loaded:Project&,checked:const CheckedProject&,include_private:bool)->Error {
+fn emitDocProject(writer:squid_io::Writer,loaded:Project&,checked:const CheckedProject&)->Error {
  for item,index in checked.modules {
   if !item.present||!item.value.valid {continue;}
   let unit_id=(index+1) as u32;
-  let error=emitDocModule(writer,loaded,item.value.checked,unit_id,include_private);
+  let error=emitDocModule(writer,loaded,item.value.checked,unit_id);
   if error!=squid_error::Error.none {return error;}
  }
  return squid_error::Error.none;
 }
-fn projectChecked(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,check_start:u64,stats:ProjectStats&,loaded:Project&,checked:CheckedProject&,checked_live:bool&,error_detail:u8[>..]&,check_only:bool,include_private:bool)->bool,Error {
+fn projectChecked(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,check_start:u64,stats:ProjectStats&,loaded:Project&,checked:CheckedProject&,checked_live:bool&,error_detail:u8[>..]&,check_only:bool)->bool,Error {
  stats.body_elaborations=checked.body_elaborations;stats.imported_schemes=checked.imported_schemes;for item in checked.modules {if !item.present {continue;}let types=item.value.checked.types;stats.type_nodes+=types.nodes.len;stats.type_versions+=types.versions.len;stats.check_occurs_steps+=types.occurs_steps;stats.row_versions+=types.effects.versions.len;stats.effect_rows+=types.effects.rows.len;stats.checker.add(item.value.checked.counters);}
  let error=projectDiagnostics(writer,filename,loaded,checked);if error!=squid_error::Error.none {return false,error;}stats.check_us=elapsed(check_start);
  if command==Command.doc_project {
-  let doc_err=emitDocProject(writer,loaded,checked,include_private);
+  let doc_err=emitDocProject(writer,loaded,checked);
   if doc_err!=squid_error::Error.none {return false,doc_err;}
   return checked.diagnostics.len==0,squid_error::Error.none;
  }

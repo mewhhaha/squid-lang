@@ -1,7 +1,7 @@
 import * as word from "std/word"
 import * as test from "std/test"
 
-private func check_divisor (d: U64): Bool =>
+func check_divisor (d: U64): Bool =>
   let by = word.divisor d
   let max = 0xffff_ffff_ffff_ffffu64
   let (qmax, rmax) = word.div_rem by (d - 1u64) max
@@ -20,7 +20,7 @@ private func check_divisor (d: U64): Bool =>
       return false
   return true
 
-private func divisions (): Unit ! { test.Test } =>
+func divisions (): Unit ! { test.Test } =>
   use test.holds "unit divisor" (check_divisor 1u64)
   use test.holds "half-word normalization" (check_divisor 4294967291u64)
   use test.holds "near half-word boundary" (check_divisor 4294967297u64)
@@ -39,7 +39,7 @@ io trap_overflowing_quotient (): U64 =>
   let (q, _) = word.div_rem (word.divisor 5u64) 5u64 0u64
   return q
 
-private func carries (): Unit ! { test.Test } =>
+func carries (): Unit ! { test.Test } =>
   let max = 0xffff_ffff_ffff_ffffu64
   let (low, c1) = U64.add_with_carry max 1u64 false
   let (middle, c2) = U64.add_with_carry 0u64 max c1

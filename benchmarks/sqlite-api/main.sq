@@ -1,7 +1,7 @@
 import { Catalog, Page, Reply, Rows, Unavailable, list_items } from "./catalog"
 import * as bytes from "std/bytes"
 
-private func packed_word (n: U32): #[U8] =>
+func packed_word (n: U32): #[U8] =>
   return #[n.to_u8, (n >> 8).to_u8, (n >> 16).to_u8, (n >> 24).to_u8]
 
 // The only host callback supplies the request for an empty command and

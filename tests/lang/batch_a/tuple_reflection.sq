@@ -1,16 +1,16 @@
 import * as test from "std/test"
 
-private func shortest (sources: inputs): U32 =>
+func shortest (sources: inputs): U32 =>
   let length = 4294967295u32
   #for field in #fields inputs:
     length := min self (sources.(field)).length
   return length
 
-private func field_indices (): (U32, U32, U32) =>
+func field_indices (): (U32, U32, U32) =>
   return #for field in #fields (U32, U32, U32):
     break field.index
 
-private func positional_metadata (values: t): U32 =>
+func positional_metadata (values: t): U32 =>
   let positions = 0u32
   #for field in #fields t:
     #if field.index == 10u32 and not field.has_default:
@@ -44,20 +44,20 @@ test "reflected tuple updates target the original position":
   let (c, d) = rows[0]
   use test.eq "tuple in an array" #[5u32, 21u32] #[c, d]
 
-private func read_view (view: &[a]) -> (index: U32): a =>
+func read_view (view: &[a]) -> (index: U32): a =>
   if @u32.lt index (@storage.length view):
     return @storage.read view index
   return panic "index out of range"
 
-private func read_row (views: inputs) -> (index: U32) =>
+func read_row (views: inputs) -> (index: U32) =>
   return #for field in #fields inputs into tuple:
     break read_view views.(field) index
 
-private func labelled (values: shape) -> label =>
+func labelled (values: shape) -> label =>
   return #for field in #fields shape into tuple:
     break (values.(field), label)
 
-private func labelled_row views =>
+func labelled_row views =>
   return labelled (read_row views 1) 23u32
 
 @[test.suite]

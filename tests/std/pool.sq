@@ -3,7 +3,7 @@ import * as test from "std/test"
 
 type Body = { x: U32, y: U32, vx: U32, vy: U32 }
 
-private func generational_pool (): Unit ! { test.Test } =>
+func generational_pool (): Unit ! { test.Test } =>
   let p: pool.Pool Body = pool.with_capacity 8
   use test.holds "initially empty" (pool.is_empty p)
 

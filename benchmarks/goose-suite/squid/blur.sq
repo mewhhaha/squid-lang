@@ -137,7 +137,7 @@ func sum_bytes (pixels: #[U8]): I64 =>
     total := self + pixels[i].to_i64
   return total
 
-private func blur_image (a: own #[U8]) -> (width: U32): #[U8] =>
+func blur_image (a: own #[U8]) -> (width: U32): #[U8] =>
   if a.length <= TILE_PIXELS:
     let b = @array.fill a.length 0u8
     for _ in 0 .. (PASSES / 2):

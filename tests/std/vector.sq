@@ -2,7 +2,7 @@ import * as test from "std/test"
 import * as simd from "std/simd"
 import { Vec2, Vec3 } from "std/vector"
 
-private func vector_checks (): Unit ! { test.Test } =>
+func vector_checks (): Unit ! { test.Test } =>
   let big2 = ($Vec2 { x: 1e30, y: 0.0 }).normalized
   use test.eq "Vec2 huge x" 1.0 big2.x
   use test.eq "Vec2 huge y" 0.0 big2.y

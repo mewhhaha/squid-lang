@@ -10,13 +10,13 @@ import * as simd from "./simd"
 
 // Text is a #[U32] of Unicode scalar values. Equality compares scalar
 // sequences exactly; it does not normalize Unicode.
-const empty: Text = ""
-func length (value: Text) => value.length
-func is_empty (value: Text) => value.length == 0
-func at index -> (value: Text) => value.at index
-func concat (left: Text) -> (right: Text) : Text => @array.concat left right
+pub const empty: Text = ""
+pub func length (value: Text) => value.length
+pub func is_empty (value: Text) => value.length == 0
+pub func at index -> (value: Text) => value.at index
+pub func concat (left: Text) -> (right: Text) : Text => @array.concat left right
 
-func equal (left: Text) -> (right: Text) : Bool =>
+pub func equal (left: Text) -> (right: Text) : Bool =>
   if left.length != right.length:
     return false
   let n = left.length
@@ -35,10 +35,10 @@ func equal (left: Text) -> (right: Text) : Bool =>
       return false
   return true
 
-func valid_scalar value =>
+pub func valid_scalar value =>
   value <= 0x10FFFF and (value < 0xD800 or value > 0xDFFF)
 // Both take the array over: a Text is its scalars, so nothing is copied.
-func from_scalars (values: own #[U32]) : Maybe Text =>
+pub func from_scalars (values: own #[U32]) : Maybe Text =>
   let n = values.length
   let start = 0
   if n >= 8:
@@ -67,8 +67,8 @@ func from_scalars (values: own #[U32]) : Maybe Text =>
     if not (valid_scalar values[index]):
       return $Nothing
   return $Some values
-func scalars (value: own Text) => value
-func to_string (value: Text): String =>
+pub func scalars (value: own Text) => value
+pub func to_string (value: Text): String =>
   let out: #[U8] = Array.with_capacity value.length
   for cp in value:
     let s = if cp > 0x10ffff or (cp >= 0xd800 and cp <= 0xdfff) then 0xfffdu32 else cp
@@ -92,7 +92,7 @@ func to_string (value: Text): String =>
     $Some str => str.copy
     $Nothing => ""
 
-func from_string (value: String): Text =>
+pub func from_string (value: String): Text =>
   let raw = value.as_bytes
   let out: Text = Array.with_capacity raw.length
   let i: U32 = 0
@@ -133,7 +133,7 @@ func from_string (value: String): Text =>
   return out
 
 // Unicode White_Space, excluding the zero-width space and BOM.
-func is_whitespace (value: U32): Bool =>
+pub func is_whitespace (value: U32): Bool =>
   // One unsigned range test rejects U+0021 through U+0084.
   if value - 33 < 100:
     return false
@@ -147,11 +147,11 @@ func is_whitespace (value: U32): Bool =>
 
 // Borrowed, nonempty words separated by Unicode whitespace. The input owns
 // the scalars; taking a word or copying the cursor does not copy the text.
-type Words is data = $Words { source: &[U32], index: U32 }
-func split_whitespace (source: Text): Words =>
+pub type Words is data = $Words { source: &[U32], index: U32 }
+pub func split_whitespace (source: Text): Words =>
   $Words { source: &source[0..source.length], index: 0 }
-func Words.iter (cursor: Words): Words => cursor
-func Words.next (cursor: Words): Maybe (&[U32], Words) =>
+pub func Words.iter (cursor: Words): Words => cursor
+pub func Words.next (cursor: Words): Maybe (&[U32], Words) =>
   let source = cursor.source
   let start = cursor.index
   for index in start..source.length:
@@ -169,11 +169,11 @@ func Words.next (cursor: Words): Maybe (&[U32], Words) =>
 
 // Split on LF, removing a CR immediately before it. Interior empty lines
 // remain, but an empty input or a final LF does not add a line.
-type Lines is data = $Lines { source: &[U32], index: U32 }
-func lines (source: Text): Lines =>
+pub type Lines is data = $Lines { source: &[U32], index: U32 }
+pub func lines (source: Text): Lines =>
   $Lines { source: &source[0..source.length], index: 0 }
-func Lines.iter (cursor: Lines): Lines => cursor
-func Lines.next (cursor: Lines): Maybe (&[U32], Lines) =>
+pub func Lines.iter (cursor: Lines): Lines => cursor
+pub func Lines.next (cursor: Lines): Maybe (&[U32], Lines) =>
   let source = cursor.source
   let start = cursor.index
   if start >= source.length:
@@ -205,7 +205,7 @@ func Lines.next (cursor: Lines): Maybe (&[U32], Lines) =>
 
 // Accept a nonempty sequence of ASCII decimal digits, including a borrowed
 // text slice. Reject signs, whitespace, other characters and U32 overflow.
-func parse_u32 value: Maybe U32 =>
+pub func parse_u32 value: Maybe U32 =>
   if value.length == 0:
     return $Nothing
   let result = 0
@@ -219,15 +219,15 @@ func parse_u32 value: Maybe U32 =>
   return $Some result
 
 // Append into an owned #[U32] builder; finishing returns the final Text with zero copy.
-type Builder = #[U32]
-func builder () : Builder => Array.with_capacity 64
-func push scalar -> (out: own Builder) : Builder =>
+pub type Builder = #[U32]
+pub func builder () : Builder => Array.with_capacity 64
+pub func push scalar -> (out: own Builder) : Builder =>
   out := @storage.push self scalar
   return out
-func append (value: Text) -> (out: own Builder) : Builder =>
+pub func append (value: Text) -> (out: own Builder) : Builder =>
   return Array.extend out value
-func finish (out: own Builder) : Text => out
-func join (separator: Text) -> (pieces: #[Text]) : Text =>
+pub func finish (out: own Builder) : Text => out
+pub func join (separator: Text) -> (pieces: #[Text]) : Text =>
   if pieces.length == 0:
     return ""
   if pieces.length == 1:
@@ -243,7 +243,7 @@ func join (separator: Text) -> (pieces: #[Text]) : Text =>
   return finish out
 
 @[inline]
-func append_u32 (value: U32) -> (out: own Builder) : Builder =>
+pub func append_u32 (value: U32) -> (out: own Builder) : Builder =>
   if value < 10:
     return push (value + 48) out
   // Extract two decimal digits per division (0..99) into 4-bit nibbles.
@@ -275,11 +275,11 @@ func append_u32 (value: U32) -> (out: own Builder) : Builder =>
     digits := self >> 4
   return out
 
-func from_u32 (value: U32) : Text =>
+pub func from_u32 (value: U32) : Text =>
   return finish (append_u32 value (Array.with_capacity 10))
 
 // Emit exactly width (1..9) low decimal digits, including leading zeroes.
-private func append_padded (value: U32) -> (width: U32) -> (out: own Builder): Builder =>
+func append_padded (value: U32) -> (width: U32) -> (out: own Builder): Builder =>
   let packed: U64 = 0
   let current = value
   for _ in 0..(width >> 1):
@@ -295,7 +295,7 @@ private func append_padded (value: U32) -> (width: U32) -> (out: own Builder): B
     packed := self >> 4
   return out
 
-private func append_u64 (value: U64) -> (out: own Builder): Builder =>
+func append_u64 (value: U64) -> (out: own Builder): Builder =>
   if value <= 0xffff_ffff:
     return append_u32 (U64.to_u32 value) out
   let high = value / 1000000000
@@ -308,19 +308,19 @@ private func append_u64 (value: U64) -> (out: own Builder): Builder =>
     out := append_padded (U64.to_u32 (high - head * 1000000000)) 9 self
   return append_padded low 9 out
 
-private func append_i32 (value: I32) -> (out: own Builder): Builder =>
+func append_i32 (value: I32) -> (out: own Builder): Builder =>
   if value < 0:
     return append_u32 (0u32 - I32.to_u32 value) (push 45 out)
   return append_u32 (I32.to_u32 value) out
 
-private func append_i64 (value: I64) -> (out: own Builder): Builder =>
+func append_i64 (value: I64) -> (out: own Builder): Builder =>
   if value < 0:
     return append_u64 (0u64 - I64.to_u64 value) (push 45 out)
   return append_u64 (I64.to_u64 value) out
 
 // Fixed decimal places (0..6), rounded half away from zero. Return Nothing
 // for NaN, infinities, excessive precision, or a scaled value outside U32.
-func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
+pub func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
   if places > 6 or not (F32.is_finite value):
     return $Nothing
   let factor: U32 = case places of
@@ -350,30 +350,30 @@ func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
   return $Some (finish out)
 
 // Libraries and applications can provide their own Format implementations.
-type Format a is trait = { format: a -> Text }
-const Unit.Format: Format Unit = { format: func _ => "()" }
-const U8.Format: Format U8 = { format: func value => from_u32 (U8.to_u32 value) }
-const I8.Format: Format I8 = { format: func value => finish (append_i32 (I8.to_i32 value) (Array.with_capacity 4)) }
-const U16.Format: Format U16 = { format: func value => from_u32 (U16.to_u32 value) }
-const I16.Format: Format I16 = { format: func value => finish (append_i32 (I16.to_i32 value) (Array.with_capacity 6)) }
-const U32.Format: Format U32 = { format: func value => from_u32 value }
-const I32.Format: Format I32 = {
+pub type Format a is trait = { format: a -> Text }
+pub const Unit.Format: Format Unit = { format: func _ => "()" }
+pub const U8.Format: Format U8 = { format: func value => from_u32 (U8.to_u32 value) }
+pub const I8.Format: Format I8 = { format: func value => finish (append_i32 (I8.to_i32 value) (Array.with_capacity 4)) }
+pub const U16.Format: Format U16 = { format: func value => from_u32 (U16.to_u32 value) }
+pub const I16.Format: Format I16 = { format: func value => finish (append_i32 (I16.to_i32 value) (Array.with_capacity 6)) }
+pub const U32.Format: Format U32 = { format: func value => from_u32 value }
+pub const I32.Format: Format I32 = {
   format: func value => finish (append_i32 value (Array.with_capacity 11)),
 }
-const U64.Format: Format U64 = {
+pub const U64.Format: Format U64 = {
   format: func value => finish (append_u64 value (Array.with_capacity 20)),
 }
-const I64.Format: Format I64 = {
+pub const I64.Format: Format I64 = {
   format: func value => finish (append_i64 value (Array.with_capacity 20)),
 }
-const Bool.Format: Format Bool = {
+pub const Bool.Format: Format Bool = {
   format: func value => if value then "true" else "false",
 }
-const String.Format: Format String = {
+pub const String.Format: Format String = {
   format: func value => quote (from_string value),
 }
-func format (value: a): Text where { Format a } => Format.format value
-func format_sequence (values: #[a]): Text where { Format a } =>
+pub func format (value: a): Text where { Format a } => Format.format value
+pub func format_sequence (values: #[a]): Text where { Format a } =>
   let out = push 91 (builder ())
   let first = true
   for value in values:
@@ -383,11 +383,11 @@ func format_sequence (values: #[a]): Text where { Format a } =>
     out := append (format value) self
     first := false
   return finish (push 93 out)
-const Array.Format: Format #[a] where { Format a } = {
+pub const Array.Format: Format #[a] where { Format a } = {
   format: func values => format_sequence values,
 }
 
-private func quote_escape (scalar: U32): U32 =>
+func quote_escape (scalar: U32): U32 =>
   case scalar of
     92 => 92
     34 => 34
@@ -396,7 +396,7 @@ private func quote_escape (scalar: U32): U32 =>
     9 => 116
     _ => 0
 
-func quote (value: Text): Text =>
+pub func quote (value: Text): Text =>
   if value.length <= 8:
     let out = push 34 (Array.with_capacity (2 * value.length + 2))
     for scalar in value:
@@ -432,16 +432,16 @@ func quote (value: Text): Text =>
       break
   return finish (push 34 out)
 
-private func hex_digit (nibble: U32): U32 =>
+func hex_digit (nibble: U32): U32 =>
   if nibble < 10 then 48 + nibble else 87 + nibble
 
-private func hex_bits (bits: U32): Text =>
+func hex_bits (bits: U32): Text =>
   let out = append "0x" (Array.with_capacity 10)
   for index in 0..8:
     out := @storage.push self (hex_digit ((bits >> (28 - index * 4)) & 15))
   return finish out
 
-private func decimal_f32 (negative: Bool) -> (whole: U32) -> (digits: U32) -> (places: U32): Text =>
+func decimal_f32 (negative: Bool) -> (whole: U32) -> (digits: U32) -> (places: U32): Text =>
   let out: Builder = Array.with_capacity 21
   if negative:
     out := push 45 self
@@ -449,7 +449,7 @@ private func decimal_f32 (negative: Bool) -> (whole: U32) -> (digits: U32) -> (p
   out := push 46 self
   return finish (append_padded digits places out)
 
-func from_f32 (value: F32): Text =>
+pub func from_f32 (value: F32): Text =>
   if not (F32.eq value value):
     return "NaN"
   let bits = F32.to_bits value
@@ -496,10 +496,10 @@ func from_f32 (value: F32): Text =>
       return decimal_f32 negative whole digits (places + 1)
   return hex_bits bits
 
-const F32.Format: Format F32 = { format: func value => from_f32 value }
+pub const F32.Format: Format F32 = { format: func value => from_f32 value }
 
 // Hexadecimal significands preserve all 52 fraction bits without decimal rounding.
-private func from_f64 (value: F64): Text =>
+func from_f64 (value: F64): Text =>
   if not (F64.eq value value):
     return "NaN"
   let bits = F64.to_bits value
@@ -526,23 +526,23 @@ private func from_f64 (value: F64): Text =>
   out := push (if biased >= 1023 then 43 else 45) self
   return finish (append_u32 magnitude out)
 
-const F64.Format: Format F64 = { format: func value => from_f64 value }
+pub const F64.Format: Format F64 = { format: func value => from_f64 value }
 
-private func format_maybe (candidate: Maybe a): Text where { Format a } =>
+func format_maybe (candidate: Maybe a): Text where { Format a } =>
   case candidate of
     $Nothing => "$Nothing"
     $Some value => concat "$Some " (Format.format value)
 
-const Maybe.Format: Format (Maybe a) where { Format a } = { format: format_maybe }
+pub const Maybe.Format: Format (Maybe a) where { Format a } = { format: format_maybe }
 
-private func format_result (candidate: Result [a, e]): Text where { Format a, Format e } =>
+func format_result (candidate: Result [a, e]): Text where { Format a, Format e } =>
   case candidate of
     $Ok value => concat "$Ok " (Format.format value)
     $Err error => concat "$Err " (Format.format error)
 
-const Result.Format: Format (Result [a, e]) where { Format a, Format e } = { format: format_result }
+pub const Result.Format: Format (Result [a, e]) where { Format a, Format e } = { format: format_result }
 
-func format_struct (value: t): Text =>
+pub func format_struct (value: t): Text =>
   let out = append "{" (builder ())
   let first = true
   #for field in #fields t:

@@ -1,27 +1,27 @@
-private type Token is opaque = U32
+pub type Token is opaque = U32
 // <- keyword.storage.modifier
-//      ^ keyword.storage.type
-//           ^ type
-//                 ^ keyword.storage.type
-//                    ^ keyword.storage.type
+//  ^ keyword.storage.type
+//       ^ type
+//             ^ keyword.storage.type
+//                ^ keyword.storage.type
 
-private const hidden = 42
+pub const hidden = 42
 // <- keyword.storage.modifier
-//      ^ keyword.storage.type
+//  ^ keyword.storage.type
 
-private io const run = func value => return value
+pub io const run = func value => return value
 // <- keyword.storage.modifier
-//      ^ keyword.storage.modifier
+//  ^ keyword.storage.modifier
 
-private effect Hidden: Unit -> U32
+pub effect Hidden: Unit -> U32
 // <- keyword.storage.modifier
-//      ^ keyword.storage.type
+//  ^ keyword.storage.type
 
 export { Token as Ticket } from "./tokens"
 // <- keyword.control.import
 //                         ^ keyword.control.import
 
-const private = func opaque => return opaque
+const pub = func opaque => return opaque
 //    ^ function
 //    ^ !keyword.storage.modifier
 //                   ^ variable.parameter

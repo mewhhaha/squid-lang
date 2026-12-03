@@ -4,7 +4,7 @@ import * as map from "std/map"
 import * as sort from "std/sort"
 import * as test from "std/test"
 
-private func map_checks (): Unit ! { test.Test } =>
+func map_checks (): Unit ! { test.Test } =>
   // Generic Map Text -> U32 with growth, overwrite, and tombstones
   let m: map.Map [Text, U32] = map.empty ()
   m := map.insert "alpha" 10 self
@@ -48,17 +48,17 @@ private func map_checks (): Unit ! { test.Test } =>
 
 io test_map (): test.Report => test.run map_checks
 
-private type Key is data = $Key { group: U32, label: U32 }
+type Key is data = $Key { group: U32, label: U32 }
 
-private func same_group (left: Key) -> (right: Key): Bool =>
+func same_group (left: Key) -> (right: Key): Bool =>
   return left.group == right.group
 
-private func hash_group (key: Key): U32 => map.hash_u32 key.group
+func hash_group (key: Key): U32 => map.hash_u32 key.group
 
-private const Key.Eq: Eq Key = { eq: same_group }
-private const Key.Hash: Hash Key = { hash: hash_group }
+const Key.Eq: Eq Key = { eq: same_group }
+const Key.Hash: Hash Key = { hash: hash_group }
 
-private func trait_checks (): Unit ! { test.Test } =>
+func trait_checks (): Unit ! { test.Test } =>
   let table: map.Map [Key, U32] = map.empty ()
   for group in 0..32:
     table := map.insert ($Key { group, label: 0 }) group self

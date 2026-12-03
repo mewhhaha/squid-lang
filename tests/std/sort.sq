@@ -2,14 +2,14 @@ import { Ord } from "std/sort"
 import * as sort from "std/sort"
 import * as test from "std/test"
 
-private type Record is data = $Record { priority: U32, id: U32 }
+type Record is data = $Record { priority: U32, id: U32 }
 
-private func priority_less (left: Record) -> (right: Record): Bool =>
+func priority_less (left: Record) -> (right: Record): Bool =>
   return left.priority > right.priority
 
-private const Record.Ord: Ord Record = { less: priority_less }
+const Record.Ord: Ord Record = { less: priority_less }
 
-private func sort_checks (): Unit ! { test.Test } =>
+func sort_checks (): Unit ! { test.Test } =>
   // Empty and singleton arrays
   let e0: #[U32] = sort.sort #[]
   use test.eq "empty length" 0 e0.length

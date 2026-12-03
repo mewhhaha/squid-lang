@@ -53,7 +53,7 @@ io test_scratch_spark (n: U32): Array U32 => return spark #[scratch_iter x | x <
 
 #[test]
 fn kernel_and_process_handles_visibility_wire_types_and_opacity() {
-    // Positive: private io preserved, dynamic Kernel handle selection, stateless & prepared kernel, process
+    // Positive: io preserved, dynamic Kernel handle selection, stateless & prepared kernel, process
     {
         let mut guest = run(r#"type Query is data = $Query { x: U32, y: F32 }
 type Ctx is data = $Ctx { scale: U32, weights: #[U32] }
@@ -72,7 +72,7 @@ func proc_step (st: own PState) -> (cmd: U32): (PState, U32) =>
   let next = @u32.add total cmd
   return ($PState { total: next, log: log }, next)
 
-private io keep_private (x: U32): U32 => return @u32.add x 1
+pub io api_entry (x: U32): U32 => return @u32.add x 1
 #kernel func double_u32 (x: U32): U32 => return @u32.mul x 2
 #kernel const plan_a: Kernel [#[U32], Query, U32] = { prepare: prep_ctx, run: run_item }
 #kernel const plan_b: Kernel [#[U32], Query, U32] = { prepare: prep_ctx, run: run_item_alt }
@@ -86,7 +86,7 @@ io ok (x: U32): U32 =>
   return x
 "#);
         assert_eq!(guest.call("ok", U32(7)).unwrap(), U32(7));
-        assert_eq!(guest.call("keep_private", U32(7)).unwrap(), U32(8));
+        assert_eq!(guest.call("api_entry", U32(7)).unwrap(), U32(8));
     }
 
     // Reject $Kernel / $Process forging outside std/prelude

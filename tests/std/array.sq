@@ -1,7 +1,7 @@
 import * as array from "std/array"
 import * as test from "std/test"
 
-private func array_checks (): Unit ! { test.Test } =>
+func array_checks (): Unit ! { test.Test } =>
   let values = #[2, 3, 4, 5]
   use test.eq "map" #[4, 6, 8, 10] (array.map (func value => value * 2) values)
   use test.eq "filter preserves order" #[2, 4] (array.filter (func value => value % 2 == 0) values)
@@ -26,7 +26,7 @@ private func array_checks (): Unit ! { test.Test } =>
 
 io test_array (): test.Report => test.run array_checks
 
-private func binary_search_checks (): Unit ! { test.Test } =>
+func binary_search_checks (): Unit ! { test.Test } =>
   let empty: #[U32] = #[]
   use test.is_nothing "empty search" (array.binary_search_u32 0 empty)
   use test.eq "singleton hit" ($Some 0) (array.binary_search_u32 7 #[7])

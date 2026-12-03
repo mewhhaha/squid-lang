@@ -6,19 +6,19 @@ import * as flat from "./flat"
 import * as runtime from "./runtime"
 
 // Read the compile-time 0-based process index from a `Process` handle.
-func id p => return flat.process_id p
+pub func id p => return flat.process_id p
 
 // Read the compile-time 64-bit `(lo, hi)` schema binding hash of a `Process` handle.
-func binding_hash p => return flat.process_binding_hash p
+pub func binding_hash p => return flat.process_binding_hash p
 
 // Opaque handle identifying a live isolated process instance.
-type Pid [cmd, reply] is opaque = { endpoint: U32, epoch: U32 }
+pub type Pid [cmd, reply] is opaque = { endpoint: U32, epoch: U32 }
 
 // Opaque ticket identifying a pending command sent to a [`Pid`].
-type Ticket reply is opaque = { endpoint: U32, epoch: U32, ticket_id: U32 }
+pub type Ticket reply is opaque = { endpoint: U32, epoch: U32, ticket_id: U32 }
 
 // Typed failure modes returned by host process orchestration.
-type ProcessErr is data =
+pub type ProcessErr is data =
   | $Failed
   | $Cancelled
   | $Overrun
@@ -26,7 +26,7 @@ type ProcessErr is data =
   | $DecodeError
   | $HostError Text
 
-private func decode_process_err (code: U32) -> (msg: own Text): ProcessErr =>
+func decode_process_err (code: U32) -> (msg: own Text): ProcessErr =>
   if code == runtime.err_proc_failed:
     return $Failed
   if code == runtime.err_proc_cancelled:
@@ -38,7 +38,7 @@ private func decode_process_err (code: U32) -> (msg: own Text): ProcessErr =>
   return $HostError msg
 
 // Spawn a new isolated instance of `#process` `p` with initial `config`.
-func spawn (p: Process [cfg, cmd, reply]) -> (config: cfg): Result [Pid [cmd, reply], ProcessErr] ! { runtime.Runtime } =>
+pub func spawn (p: Process [cfg, cmd, reply]) -> (config: cfg): Result [Pid [cmd, reply], ProcessErr] ! { runtime.Runtime } =>
   let pid = flat.process_id p
   let (hlo, hhi) = flat.process_binding_hash p
   let payload = flat.encode_wire config
@@ -54,7 +54,7 @@ func spawn (p: Process [cfg, cmd, reply]) -> (config: cfg): Result [Pid [cmd, re
   return $Ok ($Pid { endpoint: resp[2], epoch: resp[3] })
 
 // Send a command to `pid` and wait for its reply (suspending call).
-func call (pid: Pid [cmd, reply]) -> (command: cmd): Result [reply, ProcessErr] ! { runtime.Runtime } =>
+pub func call (pid: Pid [cmd, reply]) -> (command: cmd): Result [reply, ProcessErr] ! { runtime.Runtime } =>
   let $Pid { endpoint, epoch } = pid
   let payload = flat.encode_wire command
   let req = runtime.pack_request runtime.op_proc_call #[endpoint, epoch] payload
@@ -70,7 +70,7 @@ func call (pid: Pid [cmd, reply]) -> (command: cmd): Result [reply, ProcessErr] 
   return $Ok decoded
 
 // Enqueue a command on `pid` without waiting; drive with [`advance`] and read with [`poll`].
-func send (pid: Pid [cmd, reply]) -> (command: cmd): Result [Ticket reply, ProcessErr] ! { runtime.Runtime } =>
+pub func send (pid: Pid [cmd, reply]) -> (command: cmd): Result [Ticket reply, ProcessErr] ! { runtime.Runtime } =>
   let $Pid { endpoint, epoch } = pid
   let payload = flat.encode_wire command
   let req = runtime.pack_request runtime.op_proc_send #[endpoint, epoch] payload
@@ -85,7 +85,7 @@ func send (pid: Pid [cmd, reply]) -> (command: cmd): Result [Ticket reply, Proce
   return $Ok ($Ticket { endpoint, epoch, ticket_id: resp[2] })
 
 // Non-blocking poll for a previously sent [`Ticket`].
-func poll (ticket: Ticket reply): Maybe (Result [reply, ProcessErr]) ! { runtime.Runtime } =>
+pub func poll (ticket: Ticket reply): Maybe (Result [reply, ProcessErr]) ! { runtime.Runtime } =>
   let $Ticket { endpoint, epoch, ticket_id } = ticket
   let req = runtime.pack_request runtime.op_proc_poll #[endpoint, epoch, ticket_id] #[]
   use resp <- runtime.Runtime.call req
@@ -106,7 +106,7 @@ func poll (ticket: Ticket reply): Maybe (Result [reply, ProcessErr]) ! { runtime
   return $Some ($Err (decode_process_err resp[3] (runtime.tail_words resp 4)))
 
 // Advance pending process mailboxes deterministically up to `budget` turns.
-func advance (budget: U32): U32 ! { runtime.Runtime } =>
+pub func advance (budget: U32): U32 ! { runtime.Runtime } =>
   let req = runtime.pack_request runtime.op_proc_advance #[budget] #[]
   use resp <- runtime.Runtime.call req
   if not (runtime.valid_response resp 3) or resp[1] != runtime.status_ok:
@@ -114,7 +114,7 @@ func advance (budget: U32): U32 ! { runtime.Runtime } =>
   return resp[2]
 
 // Close an isolated process instance (consumes the handle).
-func close (pid: own Pid [cmd, reply]): Unit ! { runtime.Runtime } =>
+pub func close (pid: own Pid [cmd, reply]): Unit ! { runtime.Runtime } =>
   let $Pid { endpoint, epoch } = pid
   let req = runtime.pack_request runtime.op_proc_close #[endpoint, epoch] #[]
   use _ <- runtime.Runtime.call req

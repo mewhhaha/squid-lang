@@ -38,7 +38,7 @@ io fib_dynamic (args: #[U32]): U32 =>
     b := next
   return a
 
-private func reference_recurrence (a0: U32) -> (b0: U32) -> (steps: U32) -> (xor: Bool): (U32, U32) =>
+func reference_recurrence (a0: U32) -> (b0: U32) -> (steps: U32) -> (xor: Bool): (U32, U32) =>
   let a = a0
   let b = b0
   for i in 0..steps:

@@ -108,7 +108,7 @@ type  use
 ```
 
 Contextual keywords (ordinary names elsewhere): `opaque`, `trait` (after `is`);
-`private`, `export` (start of module item); `from` (imports); `where` (after
+`pub`, `export` (start of module item); `from` (imports); `where` (after
 signature); `self` (RHS of `:=`); `own` (before parameter type); `handler`
 (before `<name>: <Effect> =>` at statement start). Bare `entry`, `kernel`,
 `process`, and `with` are ordinary names.
@@ -180,8 +180,7 @@ Import      = "import" "*" "as" LowerName "from" String
 ImportName  = Name ("as" Name)?
 Name        = LowerName | UpperName
 Item        = Reexport
-            | "private"? Tag* Declaration
-            | Tag* (EntryKernelDecl | EntryProcessDecl)
+            | Tag* "pub"? (Declaration | EntryKernelDecl | EntryProcessDecl)
 Reexport    = "export" "{" ImportName,+ "}" "from" String
 Declaration = IoFuncDecl | "io"? (ConstDecl | LetDecl) | FuncDecl | TypeDecl
 IoFuncDecl  = "io" ValuePath Param ("->" Param)* (":" Type ("!" EffectSet)?)?
@@ -193,12 +192,15 @@ EntryProcessDecl = "#process" "const" LowerName ":" Type "=" "{" "init" ":" Call
 ```
 
 - Imports precede all declarations. Import cycles are errors.
-- Declarations are public by default; `private` restricts to the defining module.
-- A public signature cannot expose a private type or effect.
+- Top-level names can be imported whether or not they are marked `pub`.
+- `pub` marks the supported API. Documentation and editor discovery across
+  modules list declarations marked `pub`. Imports of unmarked names are legal,
+  and their signatures may change. Constructors and effect operations take
+  their API status from the declaring type or effect.
+- Write attributes above the declaration, including above `pub`.
 - `io` marks host Wasm exports on the entry module only (`io name (...) => ...`,
   `io const`, `io let`; at least one entry required). Only the entry module may
-  declare entries. `private io` is allowed; `private #kernel` and `private #process`
-  are errors.
+  declare entries. `pub` does not change host exports.
 - `#kernel` declares a pure, compiler-verified multi-core batch kernel
   (stateless or prepared-context) and binds its entry-module `Kernel [ctx, item, out]`
   handle. `#process` declares an isolated stateful actor (`init` + `step`

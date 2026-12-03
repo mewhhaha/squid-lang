@@ -21,7 +21,7 @@ mod lsp_features;
 
 const KEYWORDS: &[&str] = &[
     "func", "const", "let", "io", "type", "is", "data", "effect", "contract", "opaque", "import",
-    "from", "as", "private", "own", "return", "if", "then", "else", "case", "of", "for", "in",
+    "from", "as", "pub", "own", "return", "if", "then", "else", "case", "of", "for", "in",
     "ever", "break", "continue", "use", "handler", "true", "false", "and", "or", "not", "self",
     "where", "implement", "do", "fork", "region", "freeze", "layer", "spark", "par_spark", "par_reduce", "test",
 ];
@@ -1907,7 +1907,7 @@ fn split_case_arm_line(trimmed: &str) -> Option<(&str, &str)> {
     if trimmed.is_empty()
         || trimmed.starts_with("//")
         || trimmed.starts_with("func ")
-        || trimmed.starts_with("private ")
+        || trimmed.starts_with("pub ")
         || trimmed.starts_with("io ")
         || trimmed.starts_with("type ")
         || trimmed.starts_with("data ")
@@ -2603,7 +2603,7 @@ fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec
 
 fn doc_modules_for(tc: &Toolchain, doc: &OpenDoc, extra_opts: &[String]) -> Vec<DocModule> {
     with_temp_overlay(doc, |target| {
-        query_doc_modules(tc, target, true, extra_opts)
+        query_doc_modules(tc, target, extra_opts)
             .map(|(m, _)| m)
             .unwrap_or_default()
     })
@@ -2658,9 +2658,7 @@ fn find_symbol_origin_module(
                     .decls
                     .iter()
                     .find(|d| {
-                        !d.is_private
-                            && (d.name == base_sym
-                                || d.constructors.iter().any(|c| c.name == base_sym))
+                        d.name == base_sym || d.constructors.iter().any(|c| c.name == base_sym)
                     })
                     .cloned();
                 return Some((imp.path.clone(), decl));
@@ -2678,7 +2676,7 @@ fn find_symbol_origin_module(
                 .and_then(|m| {
                     m.decls
                         .iter()
-                        .find(|d| !d.is_private && d.name == b.original_name)
+                        .find(|d| d.name == b.original_name)
                         .cloned()
                 });
             return Some((imp.path.clone(), decl));
@@ -2689,7 +2687,7 @@ fn find_symbol_origin_module(
     for imp in imports {
         if let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts) {
             if let Some(d) = m.decls.iter().find(|d| {
-                !d.is_private
+                d.is_pub
                     && (d.name == base_sym
                         || d.constructors.iter().any(|c| c.name == base_sym)
                         || qualifier.is_some_and(|q| d.name == format!("{q}.{base_sym}"))
@@ -2708,7 +2706,7 @@ fn find_symbol_origin_module(
     if let Some(prelude_path) = resolved.prelude
         && let Some(m) = index.load_module(Path::new(&prelude_path), "std/prelude")
         && let Some(d) = m.decls.iter().find(|d| {
-            !d.is_private
+            d.is_pub
                 && (d.name == base_sym
                     || d.constructors.iter().any(|c| c.name == base_sym)
                     || qualifier.is_some_and(|q| d.name == format!("{q}.{base_sym}"))
@@ -2735,7 +2733,7 @@ fn format_module_hover(m: &IndexedModule) -> String {
     let exports: Vec<&str> = m
         .decls
         .iter()
-        .filter(|d| !d.is_private && d.kind != "implement" && d.kind != "test")
+        .filter(|d| d.is_pub && d.kind != "implement" && d.kind != "test")
         .map(|d| d.name.as_str())
         .collect();
     let mut md = format!("```squid\nmodule \"{}\"\n```", m.import_path);
@@ -2751,7 +2749,7 @@ fn format_module_hover(m: &IndexedModule) -> String {
             String::new()
         };
         md.push_str(&format!(
-            "\n\n**Exports ({}):** `{}`{more}",
+            "\n\n**Public API ({}):** `{}`{more}",
             exports.len(),
             preview.join("`, `")
         ));
@@ -2853,7 +2851,7 @@ fn is_spec_keyword_at_position(tokens: &[crate::lint::Tok], word_start: usize, w
     let after_visibility = idx == line_start + 1
         && matches!(
             line_first.text.as_str(),
-            "private" | "public" | "pub" | "comptime"
+            "pub" | "comptime"
         );
     let prev = if idx > line_start {
         Some(&tokens[idx - 1])
@@ -2902,7 +2900,7 @@ fn is_spec_keyword_at_position(tokens: &[crate::lint::Tok], word_start: usize, w
         }
         "export" => at_line_start && next.is_some_and(|n| matches!(n.text.as_str(), "{" | "*")),
         "io" => (at_line_start || after_visibility) && next.is_some_and(|n| n.kind == TokKind::Ident),
-        "private" => {
+        "pub" => {
             at_line_start
                 && next.is_some_and(|n| {
                     matches!(
@@ -3106,8 +3104,7 @@ fn build_hover_json(
                 && alias == q
                 && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
                 && let Some(d) = m.decls.iter().find(|d| {
-                    !d.is_private
-                        && (d.name == word || d.constructors.iter().any(|c| c.name == word))
+                    d.name == word || d.constructors.iter().any(|c| c.name == word)
                 })
             {
                 let note = format!("via `{alias}`");
@@ -3245,7 +3242,7 @@ fn build_hover_json(
                     && let Some(d) = m
                         .decls
                         .iter()
-                        .find(|d| !d.is_private && d.name == b.original_name)
+                        .find(|d| d.name == b.original_name)
                 {
                     return hover_markdown_response(&format_decl_hover_markdown(
                         d,
@@ -3724,7 +3721,9 @@ fn is_type_position(source: &str, prefix_start: usize) -> bool {
         }
         return true;
     }
-    if before.starts_with("type ") && before.ends_with('=') {
+    if before.strip_prefix("pub ").unwrap_or(before).starts_with("type ")
+        && before.ends_with('=')
+    {
         return true;
     }
     false
@@ -3844,7 +3843,7 @@ fn build_completion_json(
                 {
                     let mut seen = BTreeSet::new();
                     for (i, d) in m.decls.iter().enumerate() {
-                        if d.is_private
+                        if !d.is_pub
                             || d.kind == "implement"
                             || d.kind == "test"
                             || d.name.contains('.')
@@ -3882,7 +3881,7 @@ fn build_completion_json(
                         if count >= 60 {
                             break;
                         }
-                        if d.is_private
+                        if !d.is_pub
                             || d.kind == "implement"
                             || d.kind == "test"
                             || d.name.contains('.')
@@ -4120,7 +4119,7 @@ fn build_completion_json(
                     && let Some(m) = index.resolve_import_path(tc, &doc.path, &imp.path, extra_opts)
                 {
                     for d in &m.decls {
-                        if d.is_private || d.kind == "implement" || d.kind == "test" {
+                        if !d.is_pub || d.kind == "implement" || d.kind == "test" {
                             continue;
                         }
                         if (prefix.is_empty() || d.name.starts_with(prefix.as_str()))
@@ -4172,7 +4171,7 @@ fn build_completion_json(
                     continue;
                 }
                 for (i, d) in m.decls.iter().enumerate() {
-                    if d.is_private
+                    if !d.is_pub
                         || d.kind == "implement"
                         || d.kind == "test"
                         || d.name.contains('.')
@@ -4206,7 +4205,7 @@ fn build_completion_json(
         let mut auto_count = 0usize;
         for m in &importable {
             for d in &m.decls {
-                if auto_count >= 25 || d.is_private || d.kind != "type" {
+                if auto_count >= 25 || !d.is_pub || d.kind != "type" {
                     continue;
                 }
                 for c in &d.constructors {
@@ -4252,7 +4251,7 @@ fn build_completion_json(
         let mut auto_count = 0usize;
         for m in &importable {
             for d in &m.decls {
-                if auto_count >= 30 || d.is_private || !matches!(d.kind.as_str(), "type" | "effect" | "contract") {
+                if auto_count >= 30 || !d.is_pub || !matches!(d.kind.as_str(), "type" | "effect" | "contract") {
                     continue;
                 }
                 if !pref_lower.is_empty() && !d.name.to_ascii_lowercase().starts_with(&pref_lower) {
@@ -4309,7 +4308,7 @@ fn build_completion_json(
                 if auto_count >= 40 {
                     break;
                 }
-                if d.is_private
+                if !d.is_pub
                     || d.kind == "implement"
                     || d.kind == "test"
                     || d.name.contains('.')
@@ -5562,7 +5561,7 @@ fn build_add_func_return_type_action(
     .map(|(_, t)| t)
     .or_else(|| {
         // Probe with a tiny synthetic top-level reference so uncalled functions still resolve their inferred type!
-        let probe_suffix = format!("\nprivate func __squid_ret_probe () => {}\n", decl.name);
+        let probe_suffix = format!("\nfunc __squid_ret_probe () => {}\n", decl.name);
         let mut synthetic = String::with_capacity(doc.text.len() + probe_suffix.len());
         synthetic.push_str(&doc.text);
         synthetic.push_str(&probe_suffix);
@@ -5702,7 +5701,7 @@ fn build_extract_let_action(
     ))
 }
 
-/// Action 9: Extract selected expression into a `private func extracted` helper.
+/// Action 9: Extract selected expression into a `func extracted` helper.
 fn build_extract_func_action(
     doc: &OpenDoc,
     local_decls: &[ParsedDecl],
@@ -5763,7 +5762,7 @@ fn build_extract_func_action(
         (p.join(" -> "), format!("extracted {}", args.join(" ")))
     };
 
-    let helper = format!("private func extracted {params_str} => {selected}\n\n");
+    let helper = format!("func extracted {params_str} => {selected}\n\n");
     let insert_edit = format!(
         "{{\"range\":{},\"newText\":{}}}",
         format_utf16_range(&doc.text, enclosing.decl_start, enclosing.decl_start),
@@ -5775,7 +5774,7 @@ fn build_extract_func_action(
         json_escape(&call_str)
     );
     Some(format_code_action(
-        "Extract selection to `private func extracted`",
+        "Extract selection to `func extracted`",
         "refactor.extract",
         false,
         &doc.uri,
@@ -6151,7 +6150,7 @@ fn build_code_actions_json(
                     {
                         let mut scored: Vec<(u32, String)> = Vec::new();
                         for d in &m.decls {
-                            if d.is_private
+                            if !d.is_pub
                                 || d.kind == "implement"
                                 || d.kind == "test"
                                 || d.name.contains('.')
@@ -6240,7 +6239,7 @@ fn build_code_actions_json(
                     }
                     // If `alias.member` and `member` is exported, also offer named `import { member }` + unqualify
                     if qual_opt.is_some()
-                        && m.decls.iter().any(|d| !d.is_private && d.name == target_sym)
+                        && m.decls.iter().any(|d| d.is_pub && d.name == target_sym)
                     {
                         let imp_edit = build_named_auto_import_edit(
                             &doc.text,
@@ -6287,7 +6286,7 @@ fn build_code_actions_json(
                         }
                     });
                     for d in &m.decls {
-                        if d.is_private
+                        if !d.is_pub
                             || d.kind == "implement"
                             || d.kind == "test"
                             || d.name.contains('.')
@@ -6383,7 +6382,7 @@ fn build_code_actions_json(
                     let mut fuzzy: Vec<(u32, String, String)> = Vec::new();
                     for m in &importable {
                         for d in &m.decls {
-                            if d.is_private
+                            if !d.is_pub
                                 || d.kind == "implement"
                                 || d.kind == "test"
                                 || d.name.contains('.')
@@ -7159,7 +7158,7 @@ fn collect_symbol_references(
         collect_ident_occurrences_in_range(&doc.uri, &tokens, &word, 0, doc.text.len(), None)
     };
 
-    // If this is a non-private top-level declaration in `doc`, also scan sibling workspace `.sq` files
+    // If this is a top-level declaration in `doc`, also scan sibling workspace `.sq` files
     let top_decl = if qual.is_none() {
         local_decls.iter().find(|d| d.name == word)
     } else {
@@ -7170,7 +7169,7 @@ fn collect_symbol_references(
         if !include_declaration {
             all_refs.retain(|r| r.start != td.name_start);
         }
-        if !td.is_private {
+        {
             let doc_canon = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
             let mut candidate_paths: BTreeSet<PathBuf> = BTreeSet::new();
             for od in open_docs.values() {
@@ -8158,12 +8157,52 @@ io main (input: Text): U32 =>
         assert!(h_text_ty.contains("type Text = #[U32]"), "expected spec hover for `Text`: {h_text_ty}");
 
         let h_mod = build_hover_json(&tc, &doc, &open, 3, 12, &[], &mut serve, &mut index);
-        assert!(h_mod.contains("std/text") && h_mod.contains("Exports"), "expected module hover for `text`: {h_mod}");
+        assert!(h_mod.contains("std/text") && h_mod.contains("Public API"), "expected module hover for `text`: {h_mod}");
 
         if let Some(s) = serve.take() {
             s.close();
         }
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn pub_controls_docs_and_cross_module_completion() {
+        let project = squid_cli::test_harness::TempProject::new().unwrap();
+        let library = project
+            .write(
+                "library.sq",
+                "func candidate_internal (): U32 => 1\n/// Stable function.\n@[inline]\npub func candidate_supported (): U32 => 2\n",
+            )
+            .unwrap();
+        let tc = test_toolchain();
+        let (doc_modules, _) = query_doc_modules(&tc, &library, &[]).unwrap();
+        let api = doc_modules.iter().find(|module| module.filename.ends_with("library.sq")).unwrap();
+        assert_eq!(api.items.len(), 1);
+        assert_eq!(api.items[0].name, "candidate_supported");
+        assert_eq!(api.items[0].doc, "Stable function.");
+
+        let line = "io run (): U32 => library.candidate";
+        let text = format!("import * as library from \"./library\"\n{line}\n");
+        let path = project.write("main.sq", &text).unwrap();
+        let doc = OpenDoc {
+            uri: path_to_uri(&path),
+            path,
+            text,
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let open = BTreeMap::new();
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+        let cursor = doc.text.find(line).unwrap() + line.len();
+        let native = query_native_completion(&tc, &doc, &open, cursor, None, &[], &mut serve).unwrap();
+        assert!(native.items.iter().any(|item| item.label == "candidate_supported"));
+        assert!(!native.items.iter().any(|item| item.label == "candidate_internal"));
+        let response = build_completion_json(&tc, &doc, &open, 1, line.len(), &[], &mut serve, &mut index);
+        assert!(response.contains("candidate_supported") && !response.contains("candidate_internal"));
+        if let Some(session) = serve {
+            session.close();
+        }
     }
 
     #[test]
@@ -8909,12 +8948,12 @@ func block_fn (xs: #[U32]) -> (opt: Maybe U32): U32 =>
             "expected inline->multi-line if action, got: {a_if_in}"
         );
 
-        // 8. Extract selection `x + t` on line 10 (cols 12..17) to `let` and `private func`
+        // 8. Extract selection `x + t` on line 10 (cols 12..17) to `let` and `func`
         let a_ext =
             build_code_actions_json(&tc, &doc, &open, 10, 12, 10, 17, &[], &mut serve, &mut index);
         assert!(
             a_ext.contains("Extract selection to `let extracted`")
-                && a_ext.contains("Extract selection to `private func extracted`"),
+                && a_ext.contains("Extract selection to `func extracted`"),
             "expected extract let/func actions, got: {a_ext}"
         );
 
@@ -9329,11 +9368,12 @@ func demo (x: U32): U32 =>
     #[test]
     fn lsp_workspace_symbols_search() {
         let src = "\
-type Color = data
+pub type Color = data
   $Crimson
   $Cobalt
 
-func blend_colors (a: Color) -> (b: Color): Color => a
+pub func blend_colors (a: Color) -> (b: Color): Color => a
+func blend_internal (a: Color): Color => a
 ";
         let path = PathBuf::from("/tmp/squid_lsp_ws_sym_test.sq");
         let uri = path_to_uri(&path);
@@ -9353,7 +9393,7 @@ func blend_colors (a: Color) -> (b: Color): Color => a
 
         let res_fn = lsp_features::build_workspace_symbols_json(&tc, &docs, "blend", &[], &mut index);
         assert!(
-            res_fn.contains("\"name\":\"blend_colors\""),
+            res_fn.contains("\"name\":\"blend_colors\"") && !res_fn.contains("blend_internal"),
             "expected blend_colors in workspace symbols: {res_fn}"
         );
 

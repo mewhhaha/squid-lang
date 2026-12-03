@@ -1,31 +1,31 @@
 // Structural equality is opt-in for application data. This trait lives in
 // an explicit module so unrelated projects keep the small bootstrap prelude.
-type Eq a is trait = { eq: a -> a -> Bool }
-func eq (left: a) -> (right: a): Bool where { Eq a } => Eq.eq left right
+pub type Eq a is trait = { eq: a -> a -> Bool }
+pub func eq (left: a) -> (right: a): Bool where { Eq a } => Eq.eq left right
 
-const Unit.Eq: Eq Unit = { eq: func _ -> _ => true }
-const Bool.Eq: Eq Bool = { eq: Bool.eq }
-const U8.Eq: Eq U8 = { eq: U8.eq }
-const I8.Eq: Eq I8 = { eq: I8.eq }
-const U16.Eq: Eq U16 = { eq: U16.eq }
-const I16.Eq: Eq I16 = { eq: I16.eq }
-const U32.Eq: Eq U32 = { eq: U32.eq }
-const I32.Eq: Eq I32 = { eq: I32.eq }
-const U64.Eq: Eq U64 = { eq: U64.eq }
-const I64.Eq: Eq I64 = { eq: I64.eq }
+pub const Unit.Eq: Eq Unit = { eq: func _ -> _ => true }
+pub const Bool.Eq: Eq Bool = { eq: Bool.eq }
+pub const U8.Eq: Eq U8 = { eq: U8.eq }
+pub const I8.Eq: Eq I8 = { eq: I8.eq }
+pub const U16.Eq: Eq U16 = { eq: U16.eq }
+pub const I16.Eq: Eq I16 = { eq: I16.eq }
+pub const U32.Eq: Eq U32 = { eq: U32.eq }
+pub const I32.Eq: Eq I32 = { eq: I32.eq }
+pub const U64.Eq: Eq U64 = { eq: U64.eq }
+pub const I64.Eq: Eq I64 = { eq: I64.eq }
 
 // Eq is an equivalence relation, matching the float order in std/sort.
-private func equal_f32 (left: F32) -> (right: F32): Bool =>
+func equal_f32 (left: F32) -> (right: F32): Bool =>
   return @f32.eq left right or (@f32.ne left left and @f32.ne right right)
 
-private func equal_f64 (left: F64) -> (right: F64): Bool =>
+func equal_f64 (left: F64) -> (right: F64): Bool =>
   return @f64.eq left right or (@f64.ne left left and @f64.ne right right)
 
-const F32.Eq: Eq F32 = { eq: equal_f32 }
-const F64.Eq: Eq F64 = { eq: equal_f64 }
-const String.Eq: Eq String = { eq: String.eq }
+pub const F32.Eq: Eq F32 = { eq: equal_f32 }
+pub const F64.Eq: Eq F64 = { eq: equal_f64 }
+pub const String.Eq: Eq String = { eq: String.eq }
 
-func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
+pub func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
   if left.length != right.length:
     return false
   let same = true
@@ -33,27 +33,27 @@ func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
     if not (Eq.eq left[index] right[index]):
       same := false
   return same
-const Array.Eq: Eq #[a] where { Eq a } = {
+pub const Array.Eq: Eq #[a] where { Eq a } = {
   eq: func left -> right => equal_array left right,
 }
 
-private func equal_maybe (left: Maybe a) -> (right: Maybe a): Bool where { Eq a } =>
+func equal_maybe (left: Maybe a) -> (right: Maybe a): Bool where { Eq a } =>
   case left, right of
     $Nothing, $Nothing => true
     $Some a, $Some b => Eq.eq a b
     _, _ => false
 
-const Maybe.Eq: Eq (Maybe a) where { Eq a } = { eq: equal_maybe }
+pub const Maybe.Eq: Eq (Maybe a) where { Eq a } = { eq: equal_maybe }
 
-private func equal_result (left: Result [a, e]) -> (right: Result [a, e]): Bool where { Eq a, Eq e } =>
+func equal_result (left: Result [a, e]) -> (right: Result [a, e]): Bool where { Eq a, Eq e } =>
   case left, right of
     $Ok a, $Ok b => Eq.eq a b
     $Err a, $Err b => Eq.eq a b
     _, _ => false
 
-const Result.Eq: Eq (Result [a, e]) where { Eq a, Eq e } = { eq: equal_result }
+pub const Result.Eq: Eq (Result [a, e]) where { Eq a, Eq e } = { eq: equal_result }
 
-func eq_struct (left: t) -> (right: t): Bool =>
+pub func eq_struct (left: t) -> (right: t): Bool =>
   let same = true
   #for field in #fields t:
     if not (Eq.eq left.(field) right.(field)):

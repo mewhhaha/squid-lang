@@ -3,7 +3,7 @@ import * as regex from "std/regex"
 import * as test from "std/test"
 import * as text from "std/text"
 
-private func regex_checks (): Unit ! { test.Test } =>
+func regex_checks (): Unit ! { test.Test } =>
   // Literal, alternation, character class, quantifiers
   case regex.compile "agggtaaa|tttaccct" of
     $Err msg =>

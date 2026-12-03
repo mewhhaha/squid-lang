@@ -5,10 +5,10 @@
 // hole-free dense slice with zero dead-slot branches, while `alloc`, `get`,
 // `set`, `update`, and `remove` run in O(1) with generation-checked handles.
 
-type Handle a is data = $Handle { slot: U32, gen: U32 }
+pub type Handle a is data = $Handle { slot: U32, gen: U32 }
 
 // `sparse_dense[slot]` stores `dense_idx + 1` when live, or `0` when free.
-type Pool a is data = $Pool {
+pub type Pool a is data = $Pool {
   values: #[a],
   dense_slot: #[U32],
   sparse_dense: #[U32],
@@ -16,7 +16,7 @@ type Pool a is data = $Pool {
   free: #[U32],
 }
 
-func new (): Pool a =>
+pub func new (): Pool a =>
   return $Pool {
     values: #[],
     dense_slot: #[],
@@ -25,7 +25,7 @@ func new (): Pool a =>
     free: #[],
   }
 
-func with_capacity (cap: U32): Pool a =>
+pub func with_capacity (cap: U32): Pool a =>
   return $Pool {
     values: Array.with_capacity cap,
     dense_slot: Array.with_capacity cap,
@@ -35,31 +35,31 @@ func with_capacity (cap: U32): Pool a =>
   }
 
 @[inline]
-func slot_of (h: Handle a): U32 =>
+pub func slot_of (h: Handle a): U32 =>
   let $Handle { slot, gen: _ } = h
   return slot
 
 @[inline]
-func gen_of (h: Handle a): U32 =>
+pub func gen_of (h: Handle a): U32 =>
   let $Handle { slot: _, gen } = h
   return gen
 
 @[inline]
-func length (p: Pool a): U32 =>
+pub func length (p: Pool a): U32 =>
   let $Pool { values, dense_slot: _, sparse_dense: _, gens: _, free: _ } = p
   return values.length
 
 @[inline]
-func slot_count (p: Pool a): U32 =>
+pub func slot_count (p: Pool a): U32 =>
   let $Pool { values: _, dense_slot: _, sparse_dense, gens: _, free: _ } = p
   return sparse_dense.length
 
 @[inline]
-func is_empty (p: Pool a): Bool =>
+pub func is_empty (p: Pool a): Bool =>
   return length p == 0
 
 @[inline]
-func is_alive (p: Pool a) -> (h: Handle a): Bool =>
+pub func is_alive (p: Pool a) -> (h: Handle a): Bool =>
   let $Pool { values: _, dense_slot: _, sparse_dense, gens, free: _ } = p
   let $Handle { slot, gen } = h
   if slot >= sparse_dense.length or slot >= gens.length:
@@ -68,7 +68,7 @@ func is_alive (p: Pool a) -> (h: Handle a): Bool =>
 
 // Allocates a slot (reusing a freed slot in O(1) if available) and appends
 // `value` to the dense storage array.
-func alloc (p: own Pool a) -> (value: a): (Handle a, Pool a) =>
+pub func alloc (p: own Pool a) -> (value: a): (Handle a, Pool a) =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   let dense_idx = values.length
   if free.length > 0:
@@ -88,7 +88,7 @@ func alloc (p: own Pool a) -> (value: a): (Handle a, Pool a) =>
   return ($Handle { slot, gen: 1 }, $Pool { values, dense_slot, sparse_dense, gens, free })
 
 @[inline]
-func get (p: Pool a) -> (h: Handle a): Maybe a =>
+pub func get (p: Pool a) -> (h: Handle a): Maybe a =>
   let $Pool { values, dense_slot: _, sparse_dense, gens, free: _ } = p
   let $Handle { slot, gen } = h
   if slot >= sparse_dense.length or slot >= gens.length:
@@ -101,7 +101,7 @@ func get (p: Pool a) -> (h: Handle a): Maybe a =>
     return $Nothing
   return $Some values[dense_idx]
 
-func set (p: own Pool a) -> (h: Handle a) -> (value: a): Pool a =>
+pub func set (p: own Pool a) -> (h: Handle a) -> (value: a): Pool a =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   let $Handle { slot, gen } = h
   if slot < sparse_dense.length and slot < gens.length:
@@ -113,7 +113,7 @@ func set (p: own Pool a) -> (h: Handle a) -> (value: a): Pool a =>
   return $Pool { values, dense_slot, sparse_dense, gens, free }
 
 @[inline]
-func update (p: own Pool a) -> (h: Handle a) -> (f: a -> a): Pool a =>
+pub func update (p: own Pool a) -> (h: Handle a) -> (f: a -> a): Pool a =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   let $Handle { slot, gen } = h
   if slot < sparse_dense.length and slot < gens.length:
@@ -127,7 +127,7 @@ func update (p: own Pool a) -> (h: Handle a) -> (f: a -> a): Pool a =>
 // O(1) swap-remove: moves the last dense element into the vacated dense slot,
 // bumps the removed handle's generation (wrapping past 0), and pushes its
 // sparse slot onto the free list.
-func remove (p: own Pool a) -> (h: Handle a): (Bool, Pool a) =>
+pub func remove (p: own Pool a) -> (h: Handle a): (Bool, Pool a) =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   let $Handle { slot, gen } = h
   if slot >= sparse_dense.length or slot >= gens.length:
@@ -156,7 +156,7 @@ func remove (p: own Pool a) -> (h: Handle a): (Bool, Pool a) =>
 
 // Tight hole-free dense update over all live elements in place.
 @[inline]
-func map_in_place (p: own Pool a) -> (f: a -> a): Pool a =>
+pub func map_in_place (p: own Pool a) -> (f: a -> a): Pool a =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   for i in 0..values.length:
     values[i] := f self
@@ -164,7 +164,7 @@ func map_in_place (p: own Pool a) -> (f: a -> a): Pool a =>
 
 // Zero-allocation push-based fold over every live `(Handle a, a)` occupant.
 @[inline]
-func fold_live (p: Pool a) -> (init: b) -> (step: b -> Handle a -> a -> b): b =>
+pub func fold_live (p: Pool a) -> (init: b) -> (step: b -> Handle a -> a -> b): b =>
   let $Pool { values, dense_slot, sparse_dense: _, gens, free: _ } = p
   let n = if values.length < dense_slot.length then values.length else dense_slot.length
   let acc = init
@@ -177,16 +177,16 @@ func fold_live (p: Pool a) -> (init: b) -> (step: b -> Handle a -> a -> b): b =>
 
 // Contiguous read-only view of all live values in dense storage order.
 @[inline]
-func values_view (p: Pool a): &[a] =>
+pub func values_view (p: Pool a): &[a] =>
   let $Pool { values, dense_slot: _, sparse_dense: _, gens: _, free: _ } = p
   return Array.view values 0 values.length
 
 // Exports all live elements into a Struct-of-Arrays packed `%[a]` snapshot.
-func to_packed (p: Pool a): %[a] =>
+pub func to_packed (p: Pool a): %[a] =>
   let $Pool { values, dense_slot: _, sparse_dense: _, gens: _, free: _ } = p
   return Packed.extend_array (Packed.with_capacity values.length) values
 
-func live_handles (p: Pool a): #[Handle a] =>
+pub func live_handles (p: Pool a): #[Handle a] =>
   let $Pool { values: _, dense_slot, sparse_dense: _, gens, free: _ } = p
   let out: #[Handle a] = Array.with_capacity dense_slot.length
   for i in 0..dense_slot.length:

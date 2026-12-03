@@ -113,7 +113,7 @@ Two of them read a model that is edited by hand:
 ## Checking published types
 
 `build/squidc-goose check-exports FILE...` checks public value signatures from
-source declarations. Add `--include-private` before the file paths to check
+source declarations. Add `--all` before the file paths to check
 every module-level value. Each file produces a JSON summary with the number of
 checked declarations and missing signatures. A missing signature exits with
 status 1. Run the normal project build to check bodies and imported types.

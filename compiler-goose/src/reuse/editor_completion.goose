@@ -69,13 +69,13 @@ fn detailText(loaded:Project&,checked:Checked&,name:Name,truncated:bool&)->Text,
  if name.scheme.obligations.len!=0 {text.append(" where {");let requirements=checked.obligations[name.scheme.obligations.start..name.scheme.obligations.start+name.scheme.obligations.len];for requirement,index in requirements[..min(32,requirements.len)] {if index!=0 {text.append(", ");}if requirement.name!=0 {let error=squid_reuse_type_display::text(adapter,text,loaded.symbols.get(requirement.name));if error!=squid_error::Error.none {return squid_support::none<const u8[:]>(),error;}}text.push(' ');let error=squid_reuse_type_display::appendBounded(adapter,text,requirement.ty,visits);if error==squid_error::Error.out_of_memory {return squid_support::none<const u8[:]>(),error;}if error!=squid_error::Error.none {truncated=true;}}if requirements.len>32 {truncated=true;}text.push('}');}
  if visits==0 {truncated=true;}let slice=bounded(text[..],1024);if slice.len!=text.len {truncated=true;}return squid_support::some<const u8[:]>(own(slice)),squid_error::Error.none;
 }
-fn makeItem(loaded:Project&,project_checked:CheckedProject&,checked:Checked&,captured:squid_check_check::EditorCapture,name:Name,prefix_kind:ProbeKind,budget:Budget&,truncated:bool&)->squid_support::Option<Item>,Error {
+fn makeItem(loaded:Project&,project_checked:CheckedProject&,checked:Checked&,unit:u32,captured:squid_check_check::EditorCapture,name:Name,prefix_kind:ProbeKind,budget:Budget&,truncated:bool&)->squid_support::Option<Item>,Error {
  let text=loaded.symbols.get(name.name);if text.len>256 {truncated=true;return squid_support::none<Item>(),squid_error::Error.none;}
  let kind_code=squid_check_check::editorName_kindCode(name.kind);var kind=ItemKind.value;match kind_code {0=>{kind=ItemKind.value;},1=>{kind=ItemKind.function;},2=>{kind=ItemKind.type_;},3=>{kind=ItemKind.constructor;},4=>{kind=ItemKind.field;},5=>{kind=ItemKind.member;},6=>{kind=ItemKind.module;},_=>{abort("invalid completion item kind");}}
  var item=Item{label:own(text),kind:kind,distance:name.distance};var published=false;
  if name.kind==squid_check_check::EditorName_kind.constructor && prefix_kind!=squid_reuse_completion_probe::Kind.constructor {if text.len==256 {truncated=true;let __cleanup_result_1_0: squid_support::Option<Item> = squid_support::none<Item>(); let __cleanup_result_1_1: Error = squid_error::Error.none; {if !published {item.deinit();}} return __cleanup_result_1_0, __cleanup_result_1_1;}var insertion:u8[>..<]=[];insertion.push('$');insertion.append(text);item.insertText=own(insertion[..]);}else {item.insertText=own(text);}
  if name.identity.unit!=0 && name.identity.unit<=loaded.units.len {
-  item.filename=own(loaded.filename(name.identity.unit));var declaration=name.identity.decl;
+  item.filename=own(loaded.filename(name.identity.unit));var declaration=name.identity.decl;var constructor_owner:u32=0;
   if name.kind==squid_check_check::EditorName_kind.type_ || name.kind==squid_check_check::EditorName_kind.field || name.kind==squid_check_check::EditorName_kind.constructor {
    declaration=0;
    if name.identity.unit<=project_checked.modules.len {
@@ -86,6 +86,7 @@ fn makeItem(loaded:Project&,project_checked:CheckedProject&,checked:Checked&,cap
        if ctor.identity==name.identity {
         let nom=module.value.checked.nominals[ctor.nominal];
         if nom.declaration!=0 {
+         constructor_owner=nom.declaration;
          let children=loaded.unit(name.identity.unit).tree.children(loaded.unit(name.identity.unit).tree.node(nom.declaration).b);
          if (ctor.tag as i64)<children.len {declaration=children[ctor.tag];}
         }
@@ -109,7 +110,12 @@ fn makeItem(loaded:Project&,project_checked:CheckedProject&,checked:Checked&,cap
    }
   }
   if name.external.present {let external=name.external.value;if external.unit!=0 && external.unit<=project_checked.modules.len {let module=project_checked.modules[external.unit-1];if module.present {declaration=module.value.checked.bindings[external.binding].declaration;}}}
-  if declaration!=0 {item.start=loaded.unit(name.identity.unit).tree.span(declaration).start;}
+  let tree .= loaded.unit(name.identity.unit).tree;
+  let api_declaration=if constructor_owner!=0 {constructor_owner}else {declaration};
+  if name.identity.unit!=unit && !squid_parse_ast::declaration_traits(tree,api_declaration).published {
+   item.deinit();return squid_support::none<Item>(),squid_error::Error.none;
+  }
+  if declaration!=0 {item.start=tree.span(declaration).start;}
  }else {item.filename=own("");}
  let detail,error=detailText(loaded,checked,name,truncated);if error!=squid_error::Error.none {let __cleanup_result_2_0: squid_support::Option<Item> = squid_support::none<Item>(); let __cleanup_result_2_1: Error = error; {if !published {item.deinit();}} return __cleanup_result_2_0, __cleanup_result_2_1;}item.detail=detail;
  var expected=checked.expr_types[captured.node];if name.receiver && captured.kind!=squid_reuse_completion_probe::Kind.selector {let result,error=checked.types.function(captured.receiver,expected);if error!=squid_error::Error.none {let __cleanup_result_3_0: squid_support::Option<Item> = squid_support::none<Item>(); let __cleanup_result_3_1: Error = error; {if !published {item.deinit();}} return __cleanup_result_3_0, __cleanup_result_3_1;}expected=result;}
@@ -223,7 +229,7 @@ fn query<E>(executor:E&,entry:const u8[:],snapshot:squid_reuse_revision_inputs::
   if module.checked.editor.present {
    let captured=module.checked.editor.value;if captured.context.present {let context,error=captured.context.value.clone();if error!=squid_error::Error.none {let __cleanup_result_32_0: Result = Result{}; let __cleanup_result_32_1: Error = error; {checked.deinit();} {budgets[budget_index]=Budget{};budgets.free(budget_index);} {for &issue in diagnostics.items {issue.deinit();}diagnostics.deinit(diagnostic_pool);} {if !published {result.deinit();}} {loaded.deinit();} {if probe.present {probe.value.deinit();}} return __cleanup_result_32_0, __cleanup_result_32_1;}result.context=squid_support::some(context);result.truncated=result.truncated || captured.context.value.truncated;}result.truncated=result.truncated || captured.truncated;
    var items=squid_support_pooled_buffer::Buffer<Item>{};
-   for name in captured.names {let offered,error=makeItem(loaded,checked,module.checked,captured,name,value.kind,budget,result.truncated);if error!=squid_error::Error.none {let __cleanup_result_33_0: Result = Result{}; let __cleanup_result_33_1: Error = error; {for &item in items.items {item.deinit();}items.deinit(item_pool);} {checked.deinit();} {budgets[budget_index]=Budget{};budgets.free(budget_index);} {for &issue in diagnostics.items {issue.deinit();}diagnostics.deinit(diagnostic_pool);} {if !published {result.deinit();}} {loaded.deinit();} {if probe.present {probe.value.deinit();}} return __cleanup_result_33_0, __cleanup_result_33_1;}if offered.present {let error=items.push(offered.value,item_pool);if error!=squid_error::Error.none {var dropped=offered.value;dropped.deinit();let __cleanup_result_34_0: Result = Result{}; let __cleanup_result_34_1: Error = error; {for &item in items.items {item.deinit();}items.deinit(item_pool);} {checked.deinit();} {budgets[budget_index]=Budget{};budgets.free(budget_index);} {for &issue in diagnostics.items {issue.deinit();}diagnostics.deinit(diagnostic_pool);} {if !published {result.deinit();}} {loaded.deinit();} {if probe.present {probe.value.deinit();}} return __cleanup_result_34_0, __cleanup_result_34_1;}}}
+   for name in captured.names {let offered,error=makeItem(loaded,checked,module.checked,unit,captured,name,value.kind,budget,result.truncated);if error!=squid_error::Error.none {let __cleanup_result_33_0: Result = Result{}; let __cleanup_result_33_1: Error = error; {for &item in items.items {item.deinit();}items.deinit(item_pool);} {checked.deinit();} {budgets[budget_index]=Budget{};budgets.free(budget_index);} {for &issue in diagnostics.items {issue.deinit();}diagnostics.deinit(diagnostic_pool);} {if !published {result.deinit();}} {loaded.deinit();} {if probe.present {probe.value.deinit();}} return __cleanup_result_33_0, __cleanup_result_33_1;}if offered.present {let error=items.push(offered.value,item_pool);if error!=squid_error::Error.none {var dropped=offered.value;dropped.deinit();let __cleanup_result_34_0: Result = Result{}; let __cleanup_result_34_1: Error = error; {for &item in items.items {item.deinit();}items.deinit(item_pool);} {checked.deinit();} {budgets[budget_index]=Budget{};budgets.free(budget_index);} {for &issue in diagnostics.items {issue.deinit();}diagnostics.deinit(diagnostic_pool);} {if !published {result.deinit();}} {loaded.deinit();} {if probe.present {probe.value.deinit();}} return __cleanup_result_34_0, __cleanup_result_34_1;}}}
    publishItems(result,items);
    {for &item in items.items {item.deinit();}items.deinit(item_pool);} }
  }

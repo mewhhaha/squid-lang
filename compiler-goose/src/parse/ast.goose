@@ -181,7 +181,7 @@ struct Parameter { name: squid_parse_symbols::Symbol, annotation: Id, is_unit: b
 struct Binding { pattern: Id, value: Id, annotation: Id, where: List, where_node: Id, fallback: Id }
 struct ImportDecl { path: squid_parse_symbols::Symbol, namespace_: squid_parse_symbols::Symbol, bindings: List, path_span: Span, namespace_span: Span }
 struct ImportBinding { name: squid_parse_symbols::Symbol, alias: squid_parse_symbols::Symbol }
-struct DeclarationTraits { declaration: Id, private: bool = false, is_opaque: bool = false }
+struct DeclarationTraits { declaration: Id, private: bool = false, is_opaque: bool = false, published: bool = false }
 struct TestMeta { declaration: Id, display_name: squid_parse_symbols::Symbol, line: u32, is_trap: bool = false }
 struct RuntimeName { declaration: Id, point: u32 }
 struct DeclarationNodes { root: Id, first: Id, end: Id }

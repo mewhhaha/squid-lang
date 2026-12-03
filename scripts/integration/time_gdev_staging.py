@@ -28,7 +28,7 @@ def main(argv=None):
     project = gdev_project(root, "std", "src/main.sq", args.compiler)
     leaf, source = lighting_source(root)
     if args.mode == "unused":
-        source += "\nprivate const throughput_probe: Bool = (#run true)\n"
+        source += "\nconst throughput_probe: Bool = (#run true)\n"
     elif args.mode == "reachable":
         source = source.replace(LIGHTING_PRESET, "const proposed = $Look { sun: (#run true),")
     started = time.perf_counter()

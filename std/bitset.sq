@@ -1,17 +1,17 @@
 //! Fixed-length sets of nonnegative integer indices, packed 32 bits per word.
-type BitSet is opaque = { size: U32, words: #[U32] }
+pub type BitSet is opaque = { size: U32, words: #[U32] }
 
-func empty (size: U32): BitSet =>
+pub func empty (size: U32): BitSet =>
   let n = (size >> 5) + (if (size & 31) == 0 then 0 else 1)
   return $BitSet { size, words: @array.fill n 0 }
 
-func contains (set: BitSet) -> (index: U32): Bool =>
+pub func contains (set: BitSet) -> (index: U32): Bool =>
   if index >= set.size:
     return false
   return (set.words[index >> 5] & (1 << (index & 31))) != 0
 
 // Insert first, first + step, ... up to the exclusive size of the set.
-func insert_stride (set: own BitSet) -> (first: U32) -> (step: U32): BitSet =>
+pub func insert_stride (set: own BitSet) -> (first: U32) -> (step: U32): BitSet =>
   if step == 0:
     panic "bitset stride must be positive"
   let $BitSet { size, words } = set
@@ -26,7 +26,7 @@ func insert_stride (set: own BitSet) -> (first: U32) -> (step: U32): BitSet =>
       index := self + step
   return $BitSet { size, words }
 
-func count (set: BitSet): U32 =>
+pub func count (set: BitSet): U32 =>
   let total: U32 = 0
   for word in set.words:
     let pairs = word - ((word >> 1) & 0x5555_5555)

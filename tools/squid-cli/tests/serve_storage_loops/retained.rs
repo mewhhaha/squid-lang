@@ -814,7 +814,7 @@ io answer (n: U32): U32 => return @u32.add (w.checked n) (w.bonus n)
 io run_k (x: U32): U32 => return k.scale x
 "#;
 
-const KERNEL_WORKER: &str = r#"private func check_inner (n: U32): U32 => return do:
+const KERNEL_WORKER: &str = r#"func check_inner (n: U32): U32 => return do:
   if n == 0:
     return @panic "zero input"
   let acc: U32 = 0
@@ -822,7 +822,7 @@ const KERNEL_WORKER: &str = r#"private func check_inner (n: U32): U32 => return 
     acc := @u32.add acc i
   return acc
 func checked (n: U32): U32 => return check_inner n
-private func step_bonus (n: U32): U32 => return do:
+func step_bonus (n: U32): U32 => return do:
   let total: U32 = 0
   for i in 0..n:
     total := @u32.add total (@u32.add i 1)

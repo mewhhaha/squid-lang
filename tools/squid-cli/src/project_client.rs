@@ -81,7 +81,6 @@ pub struct BuildOptions {
     pub transport_mb: Option<u32>,
     pub profile_backend: bool,
     pub profile_trace: bool,
-    pub include_private: bool,
     pub input_mode: Option<String>,
     pub storage: Option<JsonValue>,
     pub native_assets: Option<JsonValue>,
@@ -119,7 +118,6 @@ impl Default for BuildOptions {
             transport_mb: None,
             profile_backend: false,
             profile_trace: false,
-            include_private: false,
             input_mode: None,
             storage: None,
             native_assets: None,
@@ -190,9 +188,6 @@ impl BuildOptions {
         let mut args = self.flags(build, command.ends_with("-project"));
         if self.check_only && command.starts_with("check") {
             args.push("--check-only".into());
-        }
-        if self.include_private && command == "doc-project" {
-            args.push("--include-private".into());
         }
         if self.profile_backend && build {
             args.push("--profile".into());

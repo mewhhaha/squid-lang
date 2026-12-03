@@ -1,21 +1,21 @@
 // Fixed-length index proofs are portable between collections of the same length.
-func checked (values: #[n; a]) -> (position: U32): Maybe (Index n) =>
+pub func checked (values: #[n; a]) -> (position: U32): Maybe (Index n) =>
   if position < values.length:
     return $Some (@storage.index values position)
   return $Nothing
 
 // Materialize a reusable batch. To visit each index once, use a counted loop.
-func all (values: #[n; a]): #[Index n] =>
+pub func all (values: #[n; a]): #[Index n] =>
   return @storage.indices values
 
 // Scoped windows have the same proofs and use their own zero-based extent.
-func checked_view (values: SizedView n a) -> (position: U32): Maybe (Index n) =>
+pub func checked_view (values: SizedView n a) -> (position: U32): Maybe (Index n) =>
   if position < @storage.length values:
     return $Some (@storage.index values position)
   return $Nothing
 
-func all_view (values: SizedView n a): #[Index n] =>
+pub func all_view (values: SizedView n a): #[Index n] =>
   return @storage.indices values
 
-func to_u32 (position: Index n): U32 =>
+pub func to_u32 (position: Index n): U32 =>
   return @storage.index_value position

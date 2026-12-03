@@ -153,9 +153,9 @@ Completion follows current name resolution, not a separate export index:
   after it, only the new binding is offered. Earlier closures retain their own
   lexical version. Do not offer shadowed duplicates.
 - Namespace imports offer the namespace itself, not all its names unqualified.
-  `namespace.` offers only declarations that ordinary qualified lookup permits.
-  All top-level declarations are importable today; do not invent private/export
-  syntax. A named type import does not import differently named constructors.
+  `namespace.` offers eligible `pub` declarations. Other top-level declarations
+  remain importable by name. A named type import does not import differently
+  named constructors.
 - A lexical receiver takes precedence over a same-named namespace. Receiver
   members come from its actual type's defining module, never an argument type.
   Fields must be available on every nominal variant. A field/member collision

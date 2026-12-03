@@ -8,17 +8,17 @@
 import * as simd from "./simd"
 import * as bytes from "./bytes"
 
-const TAG_NULL: 0 = 0
-const TAG_FALSE: 1 = 1
-const TAG_TRUE: 2 = 2
-const TAG_NUMBER: 3 = 3
-const TAG_STRING: 4 = 4
-const TAG_ARRAY: 5 = 5
-const TAG_OBJECT: 6 = 6
+pub const TAG_NULL: 0 = 0
+pub const TAG_FALSE: 1 = 1
+pub const TAG_TRUE: 2 = 2
+pub const TAG_NUMBER: 3 = 3
+pub const TAG_STRING: 4 = 4
+pub const TAG_ARRAY: 5 = 5
+pub const TAG_OBJECT: 6 = 6
 
-const MAX_DEPTH: U32 = 512
+pub const MAX_DEPTH: U32 = 512
 
-type JsonKind is data =
+pub type JsonKind is data =
   | $Null
   | $Bool
   | $Number
@@ -26,7 +26,7 @@ type JsonKind is data =
   | $Array
   | $Object
 
-type JsonDoc is data = $JsonDoc {
+pub type JsonDoc is data = $JsonDoc {
   tags: #[U8],
   data_a: #[U32],
   data_b: #[U32],
@@ -36,10 +36,10 @@ type JsonDoc is data = $JsonDoc {
   root: U32,
 }
 
-private func whitespace (ch: U8): Bool =>
+func whitespace (ch: U8): Bool =>
   return ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r'
 
-private func skip_ws (src: #[U8]) -> (pos: U32): U32 =>
+func skip_ws (src: #[U8]) -> (pos: U32): U32 =>
   let n = src.length
   if pos >= n or not (whitespace src[pos]):
     return pos
@@ -64,7 +64,7 @@ private func skip_ws (src: #[U8]) -> (pos: U32): U32 =>
   return n
 
 // Find the first byte requiring an escape in a serialized string.
-private func clean_end (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
+func clean_end (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
   let i = start
   for ever:
     if end - i < 16:
@@ -85,7 +85,7 @@ private func clean_end (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
   return end
 
 // Width of a validated non-ASCII scalar, or zero at its invalid lead.
-private func utf8_width (src: #[U8]) -> (i: U32): U32 =>
+func utf8_width (src: #[U8]) -> (i: U32): U32 =>
   let c = src[i]
   let left = src.length - i
   if c < 0xc2 or c > 0xf4 or left < 2:
@@ -103,7 +103,7 @@ private func utf8_width (src: #[U8]) -> (i: U32): U32 =>
     return 0
   return 4
 
-private const HEX_VALUE: #[U8] = #[
+const HEX_VALUE: #[U8] = #[
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
@@ -122,7 +122,7 @@ private const HEX_VALUE: #[U8] = #[
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
 ]
 
-private const SIMPLE_ESCAPE: #[U8] = #[
+const SIMPLE_ESCAPE: #[U8] = #[
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 47,
@@ -141,7 +141,7 @@ private const SIMPLE_ESCAPE: #[U8] = #[
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]
 
-private func parse_hex4 (src: #[U8]) -> (pos: U32): I32 =>
+func parse_hex4 (src: #[U8]) -> (pos: U32): I32 =>
   if pos > src.length or src.length - pos < 4:
     return -1i32
   let a = HEX_VALUE[src[pos].to_u32]
@@ -152,7 +152,7 @@ private func parse_hex4 (src: #[U8]) -> (pos: U32): I32 =>
     return -1i32
   return (a.to_i32 << 12i32) | (b.to_i32 << 8i32) | (c.to_i32 << 4i32) | d.to_i32
 
-private const STRING_STOP: #[U8] = #[
+const STRING_STOP: #[U8] = #[
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
   0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -173,7 +173,7 @@ private const STRING_STOP: #[U8] = #[
 
 // The source and destination advances are equal throughout an ASCII span.
 // Return the number of bytes copied, stopping before any byte needing action.
-private func copy_literal (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (w: U32): (#[U8], U32) =>
+func copy_literal (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (w: U32): (#[U8], U32) =>
   let left = src.length - start
   let room = out.length - w
   let limit = if room < left then room else left
@@ -205,7 +205,7 @@ private func copy_literal (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (w
 
 // Consume a run starting at a backslash. Error 11 leaves the cursor on the
 // unconsumed escape so the caller can grow the destination and resume.
-private func write_escapes (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
+func write_escapes (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
   let n = src.length
   let i = start
   let w = used
@@ -269,7 +269,7 @@ private func write_escapes (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (
     w := self + width
     i := next
 
-private func parse_json_string (src: #[U8]) -> (pos: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
+func parse_json_string (src: #[U8]) -> (pos: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
   let n = src.length
   let i = pos + 1
   let w = used
@@ -314,7 +314,7 @@ private func parse_json_string (src: #[U8]) -> (pos: U32) -> (out: own #[U8]) ->
       let add = if needed < step then needed else step
       out := Array.extend self (@array.fill add 0u8)
 
-private func str_error_text (code: U32): Text =>
+func str_error_text (code: U32): Text =>
   if code == 1:
     return "expected '\"'"
   if code == 2:
@@ -335,11 +335,11 @@ private func str_error_text (code: U32): Text =>
     return "invalid UTF-8 in string"
   return "invalid escape character"
 
-private func digit (c: U8): Bool => c.to_u32 - 48 <= 9
+func digit (c: U8): Bool => c.to_u32 - 48 <= 9
 
 // Accumulate up to nine integer digits while checking RFC syntax. The
 // sentinel asks bytes.parse_f64 to round fractions, exponents or longer integers.
-private func scan_number (src: #[U8]) -> (pos: U32): (U32, U32) =>
+func scan_number (src: #[U8]) -> (pos: U32): (U32, U32) =>
   let n = src.length
   let i = if src[pos] == '-' then pos + 1 else pos
   if i == n or not (digit src[i]):
@@ -380,7 +380,7 @@ private func scan_number (src: #[U8]) -> (pos: U32): (U32, U32) =>
   return (i, whole)
 
 // Iterative RFC 8259 parser into flat JsonDoc arena.
-func parse (src: #[U8]): Result [JsonDoc, Text] =>
+pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
   let n = src.length
   let nodes = 4 + (if n < 4096 then n >> 2 else 1024)
   let strings = if n < 4096 then n else 4096
@@ -519,16 +519,16 @@ func parse (src: #[U8]): Result [JsonDoc, Text] =>
   return $Ok ($JsonDoc { tags, data_a, data_b, nums, str_bytes, children, root: last_val })
 
 
-func parse_text (src: Text): Result [JsonDoc, Text] => parse (bytes.from_text src)
-func parse_string (src: String): Result [JsonDoc, Text] => parse src.to_bytes
+pub func parse_text (src: Text): Result [JsonDoc, Text] => parse (bytes.from_text src)
+pub func parse_string (src: String): Result [JsonDoc, Text] => parse src.to_bytes
 
 // --- Document inspection ---
 
-func root (doc: JsonDoc): U32 =>
+pub func root (doc: JsonDoc): U32 =>
   let $JsonDoc { root: r } = doc
   return r
 
-func kind (doc: JsonDoc) -> (node: U32): JsonKind =>
+pub func kind (doc: JsonDoc) -> (node: U32): JsonKind =>
   let $JsonDoc { tags } = doc
   let t = tags[node]
   if t == TAG_NULL:
@@ -543,11 +543,11 @@ func kind (doc: JsonDoc) -> (node: U32): JsonKind =>
     return $Array
   return $Object
 
-func is_null (doc: JsonDoc) -> (node: U32): Bool =>
+pub func is_null (doc: JsonDoc) -> (node: U32): Bool =>
   let $JsonDoc { tags } = doc
   return tags[node] == TAG_NULL
 
-func as_bool (doc: JsonDoc) -> (node: U32): Maybe Bool =>
+pub func as_bool (doc: JsonDoc) -> (node: U32): Maybe Bool =>
   let $JsonDoc { tags } = doc
   let t = tags[node]
   if t == TAG_TRUE:
@@ -556,18 +556,18 @@ func as_bool (doc: JsonDoc) -> (node: U32): Maybe Bool =>
     return $Some false
   return $Nothing
 
-func as_f64 (doc: JsonDoc) -> (node: U32): Maybe F64 =>
+pub func as_f64 (doc: JsonDoc) -> (node: U32): Maybe F64 =>
   let $JsonDoc { tags, data_a, nums } = doc
   if tags[node] != TAG_NUMBER:
     return $Nothing
   return $Some nums[data_a[node]]
 
-func as_i64 (doc: JsonDoc) -> (node: U32): Maybe I64 =>
+pub func as_i64 (doc: JsonDoc) -> (node: U32): Maybe I64 =>
   case as_f64 doc node of
     $Some v => $Some (F64.to_i64 v)
     $Nothing => $Nothing
 
-func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
+pub func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
   let $JsonDoc { tags, data_a, data_b, str_bytes } = doc
   if tags[node] != TAG_STRING:
     return $Nothing
@@ -576,42 +576,42 @@ func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
   let out: #[U8] = Array.with_capacity (e - s)
   return $Some (Array.extend_view out (&str_bytes[s..e]))
 
-func as_text (doc: JsonDoc) -> (node: U32): Maybe Text =>
+pub func as_text (doc: JsonDoc) -> (node: U32): Maybe Text =>
   case as_bytes doc node of
     $Some b => bytes.to_text b
     $Nothing => $Nothing
 
-func as_string (doc: JsonDoc) -> (node: U32): Maybe String =>
+pub func as_string (doc: JsonDoc) -> (node: U32): Maybe String =>
   case as_bytes doc node of
     $Some b => String.from_bytes b
     $Nothing => $Nothing
 
-func array_len (doc: JsonDoc) -> (node: U32): U32 =>
+pub func array_len (doc: JsonDoc) -> (node: U32): U32 =>
   let $JsonDoc { tags, data_b } = doc
   if tags[node] != TAG_ARRAY:
     return 0
   return data_b[node]
 
-func array_get (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe U32 =>
+pub func array_get (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe U32 =>
   let $JsonDoc { tags, data_a, data_b, children } = doc
   if tags[node] != TAG_ARRAY or index >= data_b[node]:
     return $Nothing
   return $Some children[data_a[node] + index]
 
-func object_len (doc: JsonDoc) -> (node: U32): U32 =>
+pub func object_len (doc: JsonDoc) -> (node: U32): U32 =>
   let $JsonDoc { tags, data_b } = doc
   if tags[node] != TAG_OBJECT:
     return 0
   return data_b[node]
 
-func object_entry (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe (U32, U32) =>
+pub func object_entry (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe (U32, U32) =>
   let $JsonDoc { tags, data_a, data_b, children } = doc
   if tags[node] != TAG_OBJECT or index >= data_b[node]:
     return $Nothing
   let off = data_a[node] + (index << 1)
   return $Some (children[off], children[off + 1])
 
-func object_get_bytes (doc: JsonDoc) -> (node: U32) -> (key: #[U8]): Maybe U32 =>
+pub func object_get_bytes (doc: JsonDoc) -> (node: U32) -> (key: #[U8]): Maybe U32 =>
   let $JsonDoc { tags, data_a, data_b, str_bytes, children } = doc
   if tags[node] != TAG_OBJECT:
     return $Nothing
@@ -625,18 +625,18 @@ func object_get_bytes (doc: JsonDoc) -> (node: U32) -> (key: #[U8]): Maybe U32 =
       return $Some children[start + (i << 1) + 1]
   return $Nothing
 
-func object_get (doc: JsonDoc) -> (node: U32) -> (key: Text): Maybe U32 =>
+pub func object_get (doc: JsonDoc) -> (node: U32) -> (key: Text): Maybe U32 =>
   object_get_bytes doc node (bytes.from_text key)
 
-func object_get_string (doc: JsonDoc) -> (node: U32) -> (key: String): Maybe U32 =>
+pub func object_get_string (doc: JsonDoc) -> (node: U32) -> (key: String): Maybe U32 =>
   object_get_bytes doc node key.to_bytes
 
 // --- Serialization ---
 
-const HEX_LOWER: #[U8] = b"0123456789abcdef"
+pub const HEX_LOWER: #[U8] = b"0123456789abcdef"
 
 // Append one quoted JSON string from a valid UTF-8 byte range [s, e).
-func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U32): #[U8] =>
+pub func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U32): #[U8] =>
   out := self.push '"'
   let i = s
   for ever:
@@ -668,7 +668,7 @@ func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U3
       out := self.push HEX_LOWER[(ch & 15u8).to_u32]
     i := stop + 1
 
-private func append_json_number (out: own #[U8]) -> (v: F64): #[U8] =>
+func append_json_number (out: own #[U8]) -> (v: F64): #[U8] =>
   // Emit NaN/Inf as null per RFC 8259
   if v != v or v > 1.7976931348623157e308f64 or v < -1.7976931348623157e308f64:
     return bytes.extend b"null" out
@@ -691,7 +691,7 @@ private func append_json_number (out: own #[U8]) -> (v: F64): #[U8] =>
   return Array.truncate out end
 
 // Iterative serializer for any node in `doc`.
-func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
+pub func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
   let $JsonDoc { tags, data_a, data_b, nums, str_bytes, children } = doc
   let out: #[U8] = Array.with_capacity 128
   // Explicit stack of (node_id, next_child_index).
@@ -761,15 +761,15 @@ func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
           st_id := self.push vid
           st_idx := self.push 0xffff_ffff
 
-func stringify_bytes (doc: JsonDoc): #[U8] => stringify_node_bytes doc (root doc)
+pub func stringify_bytes (doc: JsonDoc): #[U8] => stringify_node_bytes doc (root doc)
 
-func stringify (doc: JsonDoc): Text =>
+pub func stringify (doc: JsonDoc): Text =>
   let raw = stringify_bytes doc
   return case bytes.to_text raw of
     $Some t => t.copy
     $Nothing => ""
 
-func stringify_string (doc: JsonDoc): String =>
+pub func stringify_string (doc: JsonDoc): String =>
   return case String.from_bytes_own (stringify_bytes doc) of
     $Some s => s.copy
     $Nothing => ""

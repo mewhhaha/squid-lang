@@ -1,9 +1,9 @@
 import * as test from "std/test"
 import { Hash, hash, combine, hash_struct } from "std/hash"
 
-private type Vec2 is data = $Vec2 { x: F32, y: F32 }
+type Vec2 is data = $Vec2 { x: F32, y: F32 }
 
-private func hash_checks (): Unit ! { test.Test } =>
+func hash_checks (): Unit ! { test.Test } =>
   use test.holds "U32 hash stable" (hash 42u32 == hash 42u32)
   use test.holds "U32 hash distinguishes" (hash 42u32 != hash 43u32)
   use test.holds "I8 hash stable" (hash (-7i8) == hash (-7i8))

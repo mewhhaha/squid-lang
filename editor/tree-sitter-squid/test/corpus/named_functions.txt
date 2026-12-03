@@ -3,7 +3,7 @@ Named function headers preserve modifiers parameters and expression lambdas
 ==================
 
 func add left -> right => return left + right
-private io answer () => do:
+pub io answer () => do:
   func local (value: U32) -> extra => return add value extra
   let anonymous = func value => return value
 
@@ -20,7 +20,7 @@ private io answer () => do:
   (operator)
   (identifier)
   (io_function_header
-    (private_modifier)
+    (pub_modifier)
     (io_modifier)
     (identifier)
     (parenthesized)

@@ -1,21 +1,21 @@
-func generate count -> generator => @array.generate count generator
-func fill count -> value => @array.fill count value
-func length values => values.length
-func is_empty values => values.length == 0
+pub func generate count -> generator => @array.generate count generator
+pub func fill count -> value => @array.fill count value
+pub func length values => values.length
+pub func is_empty values => values.length == 0
 
 // at and replace trap on an invalid index; get and set return Nothing instead.
-func at index -> values => values.at index
-func replace index -> value -> values =>
+pub func at index -> values => values.at index
+pub func replace index -> value -> values =>
   if index >= values.length:
     panic "array index out of bounds"
   return @array.set values index value
 
-func get index -> values => return
+pub func get index -> values => return
   if index < values.length then $Some (values.at index) else $Nothing
-func set index -> value -> values => Array.set values index value
+pub func set index -> value -> values => Array.set values index value
 
 // Find the last occurrence in a nondecreasing array, or Nothing if absent.
-func binary_search_u32 (needle: U32) -> (values: #[U32]): Maybe U32 =>
+pub func binary_search_u32 (needle: U32) -> (values: #[U32]): Maybe U32 =>
   let size = values.length
   if size == 0:
     return $Nothing
@@ -32,17 +32,17 @@ func binary_search_u32 (needle: U32) -> (values: #[U32]): Maybe U32 =>
     return $Some base
   return $Nothing
 
-func map transform -> values => return
+pub func map transform -> values => return
   generate values.length (func index => transform (values.at index))
 
 // start/count, followed by the collection, like at/get/replace/set above.
-func slice start -> count -> values =>
+pub func slice start -> count -> values =>
   if start > values.length or count > values.length - start:
     panic "array slice out of bounds"
   return generate count (func index => values.at (start + index))
 
 // Inclusive U32 scan into one independent destination.
-func prefix_sums (values: #[U32]) : #[U32] =>
+pub func prefix_sums (values: #[U32]) : #[U32] =>
   let result: #[U32] = @array.fill values.length 0
   if result.length != values.length:
     return result
@@ -53,14 +53,14 @@ func prefix_sums (values: #[U32]) : #[U32] =>
   return result
 
 // One traversal; append into an owner.
-func indices (keep: #[Bool]) =>
+pub func indices (keep: #[Bool]) =>
   let selected: #[U32] = #[]
   for index in 0..keep.length:
     if keep[index]:
       selected := @storage.push self index
   return selected
 
-func filter (predicate: a -> Bool) -> values =>
+pub func filter (predicate: a -> Bool) -> values =>
   let selected: #[a] = #[]
   for index in 0..values.length:
     let value = values.at index
@@ -68,7 +68,7 @@ func filter (predicate: a -> Bool) -> values =>
       selected := @storage.push self value
   return selected
 
-func filter_map (transform: a -> Maybe b) -> values =>
+pub func filter_map (transform: a -> Maybe b) -> values =>
   let selected: #[b] = #[]
   for index in 0..values.length:
     let value = values.at index
@@ -78,7 +78,7 @@ func filter_map (transform: a -> Maybe b) -> values =>
   return selected
 
 // Append readable elements in source order into the caller's owned array.
-func extend (destination: own #[a]) -> source : #[a] =>
+pub func extend (destination: own #[a]) -> source : #[a] =>
   let count: U32 = source.length
   let at: U32 -> a = source.at
   for index in 0 .. count:
@@ -88,7 +88,7 @@ func extend (destination: own #[a]) -> source : #[a] =>
 // Ranges name one separately owned readable payload. Validate every range and
 // the combined length before constructing an independent flat result.
 // Reader form binds the result element type without exposing private evidence.
-func flatten_read (read: U32 -> a) -> (length: U32) -> ranges =>
+pub func flatten_read (read: U32 -> a) -> (length: U32) -> ranges =>
   let total = 0
   for index in 0 .. ranges.length:
     let range = ranges.at index
@@ -104,10 +104,10 @@ func flatten_read (read: U32 -> a) -> (length: U32) -> ranges =>
     for offset in 0 .. range.count:
       result := @storage.push self (read (range.start + offset))
   return result
-func flatten ranges -> payload => return
+pub func flatten ranges -> payload => return
   flatten_read (func (index: U32) => payload.at index) payload.length ranges
 
-func concat left -> right : #[a] =>
+pub func concat left -> right : #[a] =>
   let left_count: U32 = left.length
   let right_count: U32 = right.length
   let count: U32 = left_count + right_count
@@ -119,7 +119,7 @@ func concat left -> right : #[a] =>
     if index < left_count then read_left index else read_right (index - left_count))
 
 // Explicitly copy any readable collection, including a borrowed view.
-func push (value: a) -> values : #[a] =>
+pub func push (value: a) -> values : #[a] =>
   let count: U32 = values.length
   if count == 0xFFFFFFFF:
     panic "array append length overflow"
@@ -127,10 +127,10 @@ func push (value: a) -> values : #[a] =>
   return generate (count + 1) (func (index: U32) : a => if index == count then value else read index)
 
 // zip stops at the end of the shorter input.
-func zip left -> right => return
+pub func zip left -> right => return
   generate (min left.length right.length) (func index => (left.at index, right.at index))
 
-func fold_left reduce -> initial -> values =>
+pub func fold_left reduce -> initial -> values =>
   let state = initial
   for index in 0..values.length:
     let value = values.at index
@@ -138,7 +138,7 @@ func fold_left reduce -> initial -> values =>
     state := next
   return state
 
-func any predicate -> values =>
+pub func any predicate -> values =>
   for index in 0..values.length:
     let value = values.at index
     use found <- predicate value
@@ -146,7 +146,7 @@ func any predicate -> values =>
       return true
   return false
 
-func all predicate -> values =>
+pub func all predicate -> values =>
   for index in 0..values.length:
     let value = values.at index
     use accepted <- predicate value
