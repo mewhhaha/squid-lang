@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. Pairing Git object hashes cut Squid's pack CPU by **5.3–13.4%**. The forward scan leads Git and Gitoxide on both packs. Rust uses the same optimization and leads Squid on CPU. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#pairing-git-object-hashes-in-the-forward-scan)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. Pairing Git object hashes cut Squid's pack CPU by **5.3–13.4%**. The forward scan leads Git and Gitoxide on both packs. Rust uses the same optimization and leads Squid on CPU. [Toolchain recheck](#rechecking-the-recorded-inputs) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#pairing-git-object-hashes-in-the-forward-scan)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -14,6 +14,31 @@ The table records the initial implementations. See the [CSV](#owning-the-csv-gro
 | Game-state replay, 3,776 live entities | 14.54 ms | Bevy ECS 4.17 ms | Same 2,265,840 checkpoint bytes |
 | Three photos, three sizes each | 359.85 ms | Rust SIMD 271.04 ms | Nine identical PNGs |
 | Pen pack, 2,547 objects | 96.76 ms | Matched Rust 88.98 ms · Gitoxide 87.83 ms · Git 146.79 ms | Same 72,388-byte index |
+
+## Rechecking the recorded inputs
+
+Two 13-round repeats with the available release compiler rebuilt each
+guest and reproduced all six original inputs and outputs. The suite also
+passed 20 boundary witnesses, including all 19 from the previous toolchain
+record. Rebuilding with the committed standard library reproduced the same
+Wasm bytes. The table shows median paired reductions against the strongest
+matched reference for each metric across the two cores.
+
+| Workload | CPU reduction | Wall time reduction | Peak RSS reduction |
+| --- | ---: | ---: | ---: |
+| CSV, 20,000 rows | 29.7–33.9% | 29.8–32.9% | 25.5% |
+| CSV, 200,000 rows | 47.1–48.5% | 48.2–49.4% | 25.5% |
+| ECS replay, 118 live entities | 15.4–16.8% | 10.0–14.2% | 28.5–29.1% |
+| ECS replay, 3,776 live entities | 62.1–63.2% | 60.9–62.7% | 32.7% |
+| Thumbnails, nine outputs | 5.1–6.6% | 6.6–8.4% | 12.6% |
+
+Both pack builds used the same Wasm. Over 19 paired rounds for each pack
+and core, the Squid 0.8.2 bundled AOT build used **3.2–4.6% more CPU**
+than the strongest matched Rust control. The maintained linked build
+used **1.5–4.3% more CPU** than Rust and **37.1–40.2% less CPU** than
+stock Gitoxide. All **532** timed indexes matched Git byte for byte.
+The paired comparisons favor keeping the maintained pack build.
+[Samples, input digests, and exact artifact identities](toolchain-recheck-results.json)
 
 ## CSV analytics
 
