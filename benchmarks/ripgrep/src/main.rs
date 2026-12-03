@@ -647,6 +647,7 @@ struct Search<'a> {
     needle: &'a [u8],
     first_only: bool,
     mapped_block: usize,
+    prefer_mapping: bool,
     buffer: Vec<u8>,
 }
 
@@ -658,7 +659,7 @@ impl Search<'_> {
                     return with_guest(|guest| guest.scan_first_window(file, self.needle));
                 }
                 Mode::RustDirect | Mode::RustWindow => return self.rust_first_window(file),
-                Mode::SquidBorrowed => return self.borrowed_read(file),
+                Mode::SquidBorrowed => return self.borrowed_first_window(file),
                 _ => {}
             }
         }
@@ -671,27 +672,12 @@ impl Search<'_> {
                 guest.scan_windows(self.needle, false, |out| windows.read(out))
             });
         }
+        if matches!(self.mode, Mode::SquidBorrowed) {
+            return self.borrowed_count(file);
+        }
         let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
         if length == 0 {
             return Ok(0);
-        }
-        if matches!(self.mode, Mode::SquidBorrowed) {
-            if length < MAPPED_BLOCK {
-                return self.borrowed_read(file);
-            }
-            return with_guest(|guest| {
-                count_mapped(
-                    file,
-                    length,
-                    self.needle.len(),
-                    self.mapped_block,
-                    |bytes, starts, pending| {
-                        let result =
-                            guest.scan_borrowed(self.needle, bytes, starts, pending, false)?;
-                        Ok((result >> 1, result & 1 != 0))
-                    },
-                )
-            });
         }
         if matches!(self.mode, Mode::RustWindow) {
             if length < MAPPED_BLOCK {
@@ -743,32 +729,75 @@ impl Search<'_> {
         }
     }
 
-    fn borrowed_read(&mut self, file: &File) -> io::Result<u64> {
+    fn borrowed_first_window(&mut self, file: &File) -> io::Result<u64> {
         with_guest(|guest| {
             let needle = self.needle;
-            if self.first_only {
-                let mut windows = FirstWindows::new();
-                loop {
-                    self.buffer.resize(windows.capacity, 0);
-                    let Some(length) = windows.read(file, needle.len() - 1, &mut self.buffer)?
-                    else {
-                        return Ok(0);
-                    };
-                    let bytes = &self.buffer[..length];
-                    if guest.scan_borrowed(needle, bytes, length, false, true)? != 0 {
-                        return Ok(1);
-                    }
+            let mut windows = FirstWindows::new();
+            loop {
+                self.buffer.resize(windows.capacity, 0);
+                let Some(length) = windows.read(file, needle.len() - 1, &mut self.buffer)? else {
+                    return Ok(0);
+                };
+                let bytes = &self.buffer[..length];
+                if guest.scan_borrowed(needle, bytes, length, false, true)? != 0 {
+                    return Ok(1);
                 }
             }
-            self.buffer.resize(BLOCK + needle.len() - 1, 0);
-            let mut windows = CountWindows::new(file);
+        })
+    }
+
+    fn mapped_borrowed(&mut self, file: &File, length: usize) -> io::Result<u64> {
+        with_guest(|guest| {
+            count_mapped(
+                file,
+                length,
+                self.needle.len(),
+                self.mapped_block,
+                |bytes, starts, pending| {
+                    let result = guest.scan_borrowed(self.needle, bytes, starts, pending, false)?;
+                    Ok((result >> 1, result & 1 != 0))
+                },
+            )
+        })
+    }
+
+    fn borrowed_count(&mut self, file: &File) -> io::Result<u64> {
+        let had_size = self.prefer_mapping;
+        if had_size {
+            let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
+            if length >= MAPPED_BLOCK {
+                return self.mapped_borrowed(file, length);
+            }
+            self.prefer_mapping = false;
+        }
+
+        let needle = self.needle;
+        self.buffer.resize(BLOCK + needle.len() - 1, 0);
+        let mut windows = CountWindows::new(file);
+        let Some(first) = windows.read(&mut self.buffer)? else {
+            return Ok(0);
+        };
+        // Most small regular files end in the first read. Ask for the file
+        // size only when we have a reason to consider mapping the input.
+        if !had_size && !windows.eof {
+            let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
+            if length >= MAPPED_BLOCK {
+                self.prefer_mapping = true;
+                self.buffer = Vec::new();
+                return self.mapped_borrowed(file, length);
+            }
+        }
+
+        with_guest(|guest| {
+            let mut next = Some(first);
             let mut count = 0;
             let mut line_hit = false;
-            while let Some((starts, overlap)) = windows.read(&mut self.buffer)? {
+            while let Some((starts, overlap)) = next {
                 let bytes = &self.buffer[..starts + overlap];
                 let result = guest.scan_borrowed(needle, bytes, starts, line_hit, false)?;
                 count += result >> 1;
                 line_hit = result & 1 != 0;
+                next = windows.read(&mut self.buffer)?;
             }
             Ok(count + u64::from(line_hit))
         })
@@ -1064,6 +1093,7 @@ fn run() -> io::Result<bool> {
         needle,
         first_only,
         mapped_block,
+        prefer_mapping: true,
         buffer: Vec::new(),
     };
     let found = AtomicBool::new(false);

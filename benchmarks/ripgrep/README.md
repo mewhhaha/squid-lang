@@ -4,6 +4,48 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Filtering clustered false starts and avoiding metadata calls
+
+The borrowed scanner now switches from its single-byte filter to the
+two-byte filter after eight false candidates within 1 KiB. It resumes
+at the next unchecked start. The runner checks the size of its first
+file and after a mapped file. After a buffered file, it checks the next
+size only if the first read fills the buffer. Of the 9,758 files in the
+recorded source tree, 9,710 are smaller than the 256 KiB read buffer.
+
+Together these changes cut paired count CPU in the linked borrowed
+runner by **15.8–18.4%** and wall time by **13.4–18.5%** over the three
+source count plans. The false-candidate filter alone saved **7.3–9.8%**
+CPU in the preceding comparison. Against statically linked direct Rust,
+borrowed Squid still used **2.5–5.9% more CPU** on sparse source counts
+and **10.0–11.1% more** on dense source counts. The copied x64 scanner
+also still leads the borrowed scanner on those source counts.
+
+On the original logs at 192 KiB, paired CPU changed by **2.0% lower to
+1.9% higher**. The build used **1.1–6.6% less peak RSS** than static
+buffered Rust and led it on CPU and wall time on both logs. Prefaulted
+Rust still used less CPU. The scored copied filename arm uses the
+existing scanner and reader.
+
+The page-retirement trace measured **528** discards at 192 KiB and
+**192** at 512 KiB, with **1,623** minor faults at each width. The
+smaller window used about **0.8 ms** more sparse-log CPU in page
+retirement. Prefaulting each window and replacing mappings both added
+CPU. Linux can retire disjoint ranges through one batched
+`process_madvise` call. Batching helped compared with issuing the same
+queued ranges separately, while the queue added memory or wall time
+against the current runner. [Linux vector retirement implementation](https://github.com/torvalds/linux/blob/v7.3/mm/madvise.c)
+
+An AOT native-byte-search probe cut sparse-log CPU at 192 KiB, but
+source counts regressed. The helper ran **465** times on sparse logs
+and over **one million** times on each source count. A cold helper with
+a longer span requirement still gave mixed results across placements.
+The maintained build uses the earlier Wtime range proof. The remaining
+small-window log cost is in keeping mappings resident only while the
+workers need them. A shared input scheduler would need to lower that
+retirement cost while bounding both pending pages and wait time.
+[Timings, phase traces, and native reproducers](reader-and-filter-results.json)
+
 ### Linking the borrowed scanner into a static host
 
 The Linux runner can link the C AOT scanner and GNU C runtime into one

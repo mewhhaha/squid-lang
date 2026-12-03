@@ -105,6 +105,13 @@ def edges(out):
     prefix = b"x" * (MAPPED_BLOCK - 3) + b"marker\nmarker"
     (mapped / "split.log").write_bytes(prefix.ljust(2 * MAPPED_BLOCK + 5, b"x") + b"marker\nmarker")
     cases.append(Case("mapped-tail-count", mapped.name, "marker", 2))
+    switch = out / "rare-filter-edges"
+    switch.mkdir(exist_ok=True)
+    # The false starts trigger the filter switch before a split literal.
+    prefix = b"x" * 4096 + b"m-----" * 20
+    split = prefix.ljust(MAPPED_BLOCK - 3, b"x") + b"marker"
+    (switch / "switch.log").write_bytes(split.ljust(2 * MAPPED_BLOCK + 3, b"x") + b"marker\nmarker")
+    cases.append(Case("rare-filter-switch-count", switch.name, "marker", 1))
     directory = out / "directory-edges"
     nested = directory / "nested"
     nested.mkdir(parents=True, exist_ok=True)

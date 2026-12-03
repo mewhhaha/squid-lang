@@ -180,9 +180,13 @@ func confirm_rare_candidate input -> needle -> length -> expected -> valid -> at
     return (simd.u8_bitmask (simd.u8_eq expected actual) & valid) == valid
   return literal_at input needle length at
 
-func next_rare_literal (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (vector_end: U32) -> (anchor: U32) -> (target_byte: U8) -> expected -> (valid: U32) -> (from: U32): U32 =>
+type RareSearch = { position: U32, resume: Bool }
+
+func next_rare_literal (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (vector_end: U32) -> (anchor: U32) -> (target_byte: U8) -> expected -> (valid: U32) -> (from: U32): RareSearch =>
   let at = from + anchor
   let end = vector_end + anchor
+  let rejected: U32 = 0
+  let sample_start = at
   for ever:
     // The compiler vectorizes this bounded byte search.
     for ever:
@@ -195,9 +199,16 @@ func next_rare_literal (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (ve
       break
     let pos = at - anchor
     if confirm_rare_candidate input needle length expected valid pos:
-      return pos
+      return { position: pos, resume: false }
+    rejected := self + 1
+    if rejected >= 8:
+      if at - sample_start < 1024:
+        // Continue with the two-byte filter at the next unchecked start.
+        return { position: pos + 1, resume: true }
+      rejected := 0
+      sample_start := at
     at := self + 1
-  return 4294967295
+  return { position: 4294967295, resume: false }
 
 func scan_sparse_region (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (limit: U32) -> (open_line_matched: Bool) -> (from: U32): ScanResult =>
   let offset = length - 1
@@ -225,11 +236,14 @@ func scan_sparse_region (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (l
       count := self + 1
       cursor := end + 1
       matched := false
-    let hit = next_rare_literal input needle length vector_end anchor target expected valid cursor
-    if hit == 4294967295:
+    let found = next_rare_literal input needle length vector_end anchor target expected valid cursor
+    if found.resume:
+      let rest = scan_block input needle length limit false false found.position
+      return { matched_lines: count + rest.matched_lines, open_line_matched: rest.open_line_matched }
+    if found.position == 4294967295:
       break
     // The CLI rejects needles containing a newline.
-    cursor := hit + length
+    cursor := found.position + length
     matched := true
   return { matched_lines: count, open_line_matched: matched }
 
