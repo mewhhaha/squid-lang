@@ -4,6 +4,53 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Bounding filename refill memory
+
+Filename searches now cap continuation reads at 32 KiB under both
+growth policies. The guest still reserves enough space for eight
+complete 4 KiB first windows and their headers. Both builds use the
+archived Wasm and the same split-literal rules. A snapshot of
+all four workers showed **36 KiB** of resident input per Squid worker,
+down from **68 KiB** and equal to the tuned Rust runner's input buffer.
+The cap saved **128 KiB** of resident input across four workers.
+
+On the original four-worker filename search, the retained build saved
+**2.5–2.7% CPU**, **3.0–3.3% wall time**, and **5.3–7.4% peak RSS**
+against the prior 64 KiB cap in the final 15-round comparison.
+
+| Reference | Paired CPU change | Paired wall-time change | Paired peak RSS change |
+| --- | ---: | ---: | ---: |
+| Tuned matched Rust | +0.8% to +4.1% | +3.0% to +4.7% | 0.0% to +1.5% |
+| Stock ripgrep, buffered | −77.2% to −77.1% | −77.6% to −77.3% | −91.0% |
+| Stock ripgrep, mapped | −83.6% to −83.1% | −85.3% to −84.0% | −91.5% |
+
+The `NETDEV_TX_BUSY` filename holdout changed CPU by **−1.3% to +1.1%**
+against the prior build, and the `spin_lock` holdout saved **0.9–1.3%**.
+The 24 KiB and 16 KiB experiments used smaller first windows and spent
+**2.6–2.9%** and **5.1%** more CPU, respectively, in the scored
+filename screen. Reusing the last refill's suffix saved another
+**0.4–0.8% CPU** in the final filename comparison, with mixed peak
+RSS. The retained build keeps the simpler refill.
+
+All **4,714** timed outputs, **240** driver edge comparisons, and
+**120** additional filename checks matched. The independent checks
+include split literals, invalid UTF-8 filenames, and forced short or
+interrupted reads. The cap only changes filename reads. In the same
+confirmation, dense source count used **0.9–1.9% more CPU** than
+direct-read Rust. The borrowed C scorer used **0.4–1.1% more CPU** than
+mapped Rust on sparse logs, and direct-read Rust retained its peak RSS
+lead on both log plans.
+[Paired timings, memory maps, artifact identities, and reproductions](filename-worker-memory-results.json)
+
+A backend change could share read-only scanner data between worker
+instances and reduce the native entry's stack footprint. The stopped
+processes still differed by roughly 90 KiB peak RSS after both readers
+reached the same input residency. That bounds the likely memory gain
+from this part of the filename gap. Shared data would require the
+compiler and AOT backend to enforce immutability and retain normal
+trap isolation. Log search has a larger memory cost from resident
+input pages.
+
 ### Rechecking the compiler and CPU targets
 
 Rebuilding the two scanners with the available release compiler produced
@@ -2159,9 +2206,10 @@ across the original plans and all holdouts. [Paired samples, profiles, and witne
 
 ## Choosing filename refills from the first batch
 
-Each worker searches up to eight 4 KiB first reads. When at least four
-reads fill their slots and at least a quarter of those find the literal,
-the remaining files use twofold growth with a 32 KiB cap. Other batches
+Each worker searches up to eight 4 KiB first reads. In this experiment,
+when at least four reads fill their slots and at least a quarter of
+those find the literal, the remaining files use twofold growth with a
+32 KiB cap. Other batches
 use eightfold growth with a 64 KiB cap. Each worker also reuses one byte
 buffer for its queued paths. The queue holds byte ranges and preserves
 the original path bytes through output. Both engines use that buffer.

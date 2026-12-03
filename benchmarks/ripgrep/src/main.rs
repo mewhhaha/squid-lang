@@ -25,8 +25,7 @@ const MAPPED_BLOCK: usize = 512 * 1024;
 const FIRST_BLOCK: usize = 4 * 1024;
 const FIRST_SLOT: usize = FIRST_BLOCK + 4;
 const FIRST_BATCH: usize = 8;
-const FIRST_READ_LIMIT: usize = 64 * 1024;
-const MATCH_RICH_LIMIT: usize = 32 * 1024;
+const FIRST_READ_LIMIT: usize = 32 * 1024;
 type Handle = *mut c_void;
 
 fn count_mapped(
@@ -73,10 +72,11 @@ enum FirstGrowth {
 
 impl FirstGrowth {
     fn next(self, capacity: usize) -> usize {
-        match self {
-            Self::Eightfold => (capacity * 8).min(FIRST_READ_LIMIT),
-            Self::Twofold => (capacity * 2).min(MATCH_RICH_LIMIT),
-        }
+        let growth = match self {
+            Self::Eightfold => 8,
+            Self::Twofold => 2,
+        };
+        (capacity * growth).min(FIRST_READ_LIMIT)
     }
 
     fn from_heads(lengths: &[usize; FIRST_BATCH], hits: u64) -> Self {
@@ -440,7 +440,8 @@ impl<'a> Guest<'a> {
     fn scan_first_batch(&mut self, jobs: &[FirstJob], needle: &[u8]) -> io::Result<u64> {
         let header = 8 + needle.len();
         let capacity = header + jobs.len() * FIRST_SLOT;
-        let pointer = self.reserve_packet(header + FIRST_READ_LIMIT)?;
+        // A whole batch includes slot headers, in addition to the refill capacity.
+        let pointer = self.reserve_packet(capacity.max(header + FIRST_READ_LIMIT))?;
         let packet = self.packet(pointer as usize, capacity)?;
         packet[..4].copy_from_slice(&((capacity - 4) as u32).to_le_bytes());
         packet[4..8].copy_from_slice(&[needle.len() as u8, jobs.len() as u8, 0, 0]);
