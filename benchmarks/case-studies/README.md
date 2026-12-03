@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Squid uses **1.4–1.8% more pack CPU** than the strongest matched Rust control. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#reserving-the-delta-plan-before-appending)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. Pairing Git object hashes cut Squid's pack CPU by **5.3–13.4%**. The forward scan leads Git and Gitoxide on both packs. Rust uses the same optimization and leads Squid on CPU. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#pairing-git-object-hashes-in-the-forward-scan)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -2387,6 +2387,56 @@ proof for that lease into native code could also remove checks from
 the copy loop. The measured replay and whole-pack results put the
 benefit of shortening those checks alone below one percentage
 point. [CLI reproducer and process samples](pack-copy-spans-results.json)
+
+### Pairing Git object hashes in the forward scan
+
+The forward scanner can defer one cached object's SHA-1 until a
+second object is ready. Both objects use bytes already in the cache
+ring. On supported x86-64 hosts the hash routine interleaves two
+independent SHA instruction streams. The cache finalizes a waiting
+hash before its byte range is retired, including a wrap that skips
+over the range. Offset deltas can use the bytes of a pending object.
+The scanner finishes the last hash before writing the index. Small
+objects, streamed large objects and the full-catalog resolver still
+use the existing single-stream hash.
+[Forward reader](src/pack/stream.rs) · [Paired compressor](src/pack/sha_pair.rs)
+
+The isolated experiment recovered all **8,960** objects through Git,
+hashed each original object header and body, and reproduced every
+object ID. Adjacent pairs reduced padded-message hashing CPU by
+**32–35%**. Sorting by length within blocks of eight objects raised
+the savings to **36–38%**, with sorting outside the timer. The
+indexer keeps pack order and holds at most one waiting hash.
+
+The table gives paired changes in fresh single-core processes, with
+19 measured rounds per pack on each of two physical cores. The
+compiler reproduced the previous portable pack Wasm byte for byte.
+Both matched Rust and Squid use the paired hash implementation in
+the final runner.
+
+| Pack | Squid CPU vs previous Squid | Squid wall vs previous Squid | Squid peak RSS vs previous Squid | Squid CPU vs Rust in final runner |
+| --- | ---: | ---: | ---: | ---: |
+| 2,547 objects | −7.2% to −5.3% | −7.5% to −5.8% | −0.3% to +0.3% | +1.9% to +2.0% |
+| 6,413 objects | −13.4% to −13.1% | −13.2% to −12.8% | −0.2% to +0.1% | +2.2% to +2.4% |
+
+Squid used **5.3–11.4% less CPU** than the previous matched Rust
+build and **36.5–37.8% less** than Gitoxide. A separate C implementation
+of paired hashing remained the fastest measured matched Rust control.
+Squid used **2.4–3.0% more CPU** than that build. The
+record includes **1,748** checked timed indexes across the prototypes
+and final runner. Both engines in the final runner passed **20** suite
+boundaries, **18** delta fixture packs, and two compiler-history packs.
+[Paired samples, reproductions, and witnesses](pack-paired-hash-results.json)
+
+An independent decoder experiment passed the already-validated
+command offset and decoded size to the native Squid entry. Skipping
+the second size decode saved **1.4–3.4%** in the isolated replay,
+about **10–55 µs** per pack. The full indexer saved less than one
+percentage point. It still requires a private host-backed destination
+export. A portable result lease could remove the separate copy-plan
+walk, with the compiler and runtime enforcing bounds and lifetime
+through traps. The implemented hash change works with the ordinary
+Squid entry and its current ABI.
 
 ## Reproduce
 

@@ -1,5 +1,8 @@
 use super::reader::{Decoder, Header, PackReader};
-use super::{Base, IndexRow, Oid, delta_header, object_hash, replay_delta, rust_delta};
+use super::{
+    Base, IndexRow, Oid, delta_header, object_hash, object_hash_pair, replay_delta, rust_delta,
+    supports_pair_hashing,
+};
 use crate::aot::Guest;
 use anyhow::{Context, Result, ensure};
 use std::collections::HashMap;
@@ -32,12 +35,24 @@ struct Object {
     payload_size: u32,
     decoded_size: u32,
     cached_at: Option<NonZeroU64>,
-    hash: Oid,
+    hash: Option<Oid>,
+}
+
+// Offset deltas can use the bytes of a cached object before computing its ID.
+// Keep the waiting range live until it pairs with a later object or is reused.
+struct DeferredHash {
+    index: usize,
+    kind: u8,
+    cursor: u64,
+    bytes: Range<usize>,
 }
 
 struct Cache {
     arena: Vec<u8>,
     cursor: u64,
+    pair_hashing: bool,
+    waiting_hash: Option<DeferredHash>,
+    completed_hash: Option<(usize, Oid)>,
 }
 
 impl Cache {
@@ -45,6 +60,59 @@ impl Cache {
         Self {
             arena: vec![0; CACHE_BYTES],
             cursor: 0,
+            pair_hashing: supports_pair_hashing(),
+            waiting_hash: None,
+            completed_hash: None,
+        }
+    }
+
+    fn flush_hash(&mut self) {
+        if let Some(previous) = self.waiting_hash.take() {
+            debug_assert!(self.completed_hash.is_none());
+            let hash = object_hash(previous.kind, &self.arena[previous.bytes]);
+            self.completed_hash = Some((previous.index, hash));
+        }
+    }
+
+    fn protect_hash(&mut self, cursor: u64, length: usize) {
+        // A wrap can retire an object even when the new range would leave
+        // its physical bytes untouched.
+        let next = cursor + length.max(1) as u64;
+        if let Some(previous) = &self.waiting_hash
+            && next - previous.cursor > CACHE_BYTES as u64
+        {
+            self.flush_hash();
+        }
+    }
+
+    fn hash_placed(
+        &mut self,
+        index: usize,
+        kind: u8,
+        cursor: u64,
+        bytes: Range<usize>,
+    ) -> Option<Oid> {
+        if !self.pair_hashing || bytes.len() < 64 {
+            return Some(object_hash(kind, &self.arena[bytes]));
+        }
+        if let Some(previous) = self.waiting_hash.take() {
+            let (first, second) = object_hash_pair(
+                previous.kind,
+                &self.arena[previous.bytes],
+                kind,
+                &self.arena[bytes],
+            );
+            debug_assert!(self.completed_hash.is_none());
+            self.completed_hash = Some((previous.index, first));
+            Some(second)
+        } else {
+            self.waiting_hash = Some(DeferredHash {
+                index,
+                kind,
+                cursor,
+                bytes,
+            });
+            None
         }
     }
 
@@ -83,18 +151,21 @@ impl Cache {
 
     fn insert(&mut self, object: &[u8]) -> Option<NonZeroU64> {
         let (cursor, offset) = self.place(object.len())?;
-        self.arena[offset..offset + object.len()].copy_from_slice(object);
+        let target = offset..offset + object.len();
+        self.protect_hash(cursor, object.len());
+        self.arena[target].copy_from_slice(object);
         self.publish(cursor, object.len())
     }
 
     fn compose(
         &mut self,
+        index: usize,
         parent: &Object,
         restored: Option<&[u8]>,
         kind: u8,
         length: usize,
         write: impl FnOnce(&[u8], &mut [u8]) -> Result<()>,
-    ) -> Result<(Oid, Option<NonZeroU64>)> {
+    ) -> Result<(Option<Oid>, Option<NonZeroU64>)> {
         let placement = self.place(length);
         let base_range = if restored.is_none() {
             Some(self.range(parent).context("missing delta base")?)
@@ -105,6 +176,7 @@ impl Cache {
         // overlap the source. Otherwise compose before overwriting the base.
         if let Some((cursor, start)) = placement {
             let end = start + length;
+            self.protect_hash(cursor, length);
             let target = match (restored, base_range) {
                 (Some(base), _) => Some((base, &mut self.arena[start..end])),
                 (_, Some(base)) if base.end <= start => {
@@ -119,7 +191,7 @@ impl Cache {
             };
             if let Some((base, output)) = target {
                 write(base, output)?;
-                let hash = object_hash(kind, output);
+                let hash = self.hash_placed(index, kind, cursor, start..end);
                 return Ok((hash, self.publish(cursor, length)));
             }
         }
@@ -131,7 +203,7 @@ impl Cache {
         let mut output = vec![0; length];
         write(base, &mut output)?;
         let hash = object_hash(kind, &output);
-        Ok((hash, self.insert(&output)))
+        Ok((Some(hash), self.insert(&output)))
     }
 }
 
@@ -231,17 +303,18 @@ fn decode_delta(guest: Option<&mut Guest>, base: &[u8], delta: &[u8]) -> Result<
 
 fn remember_delta(
     cache: &mut Cache,
+    index: usize,
     parent: &Object,
     uncached: Option<&[u8]>,
     guest: Option<&mut Guest>,
     delta: &[u8],
-) -> Result<(Oid, usize, Option<NonZeroU64>)> {
+) -> Result<(Option<Oid>, usize, Option<NonZeroU64>)> {
     let kind = parent.kind;
     let base_len = parent.decoded_size as usize;
     let (at, expected) = delta_header(delta, base_len)?;
     let (hash, cached_at) = if let Some(guest) = guest {
         let composed = with_copy_plan(guest, base_len, expected, delta, cache, |cache, spans| {
-            cache.compose(parent, uncached, kind, expected, |base, output| {
+            cache.compose(index, parent, uncached, kind, expected, |base, output| {
                 gather(spans, base, delta, output)
             })
         })?;
@@ -270,11 +343,11 @@ fn remember_delta(
             |cache, decoded| {
                 ensure!(decoded.len() == expected, "invalid delta output length");
                 let hash = object_hash(kind, decoded);
-                Ok((hash, cache.insert(decoded)))
+                Ok((Some(hash), cache.insert(decoded)))
             },
         )?
     } else {
-        cache.compose(parent, uncached, kind, expected, |base, output| {
+        cache.compose(index, parent, uncached, kind, expected, |base, output| {
             let mut written = 0;
             replay_delta(base, delta, at, expected, |bytes| {
                 let end = written + bytes.len();
@@ -298,6 +371,12 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
+    fn collect_hash(&mut self) {
+        if let Some((index, hash)) = self.cache.completed_hash.take() {
+            self.index[index].hash = Some(hash);
+        }
+    }
+
     fn base(&mut self, index: usize, mut guest: Option<&mut Guest>) -> Result<BaseBytes> {
         if self.cache.range(&self.index[index]).is_some() {
             self.stats.hits += 1;
@@ -348,10 +427,11 @@ impl Resolver<'_> {
                 None => payload,
             };
             ensure!(
-                object_hash(object.kind, &decoded) == object.hash,
+                Some(object_hash(object.kind, &decoded)) == object.hash,
                 "object changed during indexing"
             );
             self.index[node].cached_at = self.cache.insert(&decoded);
+            self.collect_hash();
             self.stats.reread += 1;
             bytes = Some(decoded);
         }
@@ -407,6 +487,7 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
             let base = &resolver.index[parent_index];
             let (hash, decoded_size, cached_at) = remember_delta(
                 &mut resolver.cache,
+                index,
                 base,
                 rebuilt.as_deref(),
                 guest.as_deref_mut(),
@@ -414,11 +495,13 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
             )?;
             (base.kind, Some(parent), hash, decoded_size, cached_at)
         } else if let Some((cursor, start)) = resolver.cache.place(size) {
-            let target = &mut resolver.cache.arena[start..start + size];
+            let bytes = start..start + size;
+            resolver.cache.protect_hash(cursor, size);
+            let target = &mut resolver.cache.arena[bytes.clone()];
             resolver
                 .decoder
                 .object_into(&mut reader, target, &mut crc)?;
-            let hash = object_hash(kind, target);
+            let hash = resolver.cache.hash_placed(index, kind, cursor, bytes);
             (kind, None, hash, size, resolver.cache.publish(cursor, size))
         } else {
             let hash = resolver.decoder.hash_large_object(
@@ -428,8 +511,9 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
                 size,
                 &mut crc,
             )?;
-            (kind, None, hash, size, None)
+            (kind, None, Some(hash), size, None)
         };
+        resolver.collect_hash();
         resolver.index.push(Object {
             start,
             crc: crc.finalize(),
@@ -448,10 +532,65 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
         offsets.insert(start, object_id);
     }
     let digest = reader.checksum()?;
+    resolver.cache.flush_hash();
+    resolver.collect_hash();
     let rows = resolver
         .index
         .into_iter()
-        .map(|object| IndexRow(object.hash, object.crc, object.start))
+        .map(|object| {
+            IndexRow(
+                object.hash.expect("scan finalized object hash"),
+                object.crc,
+                object.start,
+            )
+        })
         .collect();
     Ok(Scan::Complete(rows, digest, resolver.stats))
+}
+
+#[cfg(test)]
+#[test]
+fn pending_hash_is_finalized_before_cache_wrap_overwrites_its_bytes() {
+    let mut cache = Cache::new();
+    if !cache.pair_hashing {
+        return;
+    }
+    let size = CACHE_BYTES * 3 / 4;
+    let (cursor, start) = cache.place(size).unwrap();
+    let old_range = start..start + size;
+    cache.arena[old_range.clone()].fill(42);
+    let expected = object_hash(3, &cache.arena[old_range.clone()]);
+    assert!(cache.hash_placed(0, 3, cursor, old_range).is_none());
+    cache.publish(cursor, size);
+
+    let (cursor, start) = cache.place(size).unwrap();
+    assert_eq!((cursor, start), (CACHE_BYTES as u64, 0));
+    let reused = start..start + size;
+    cache.protect_hash(cursor, size);
+    cache.arena[reused].fill(113);
+    assert_eq!(cache.completed_hash.take(), Some((0, expected)));
+    assert!(cache.waiting_hash.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn pending_hash_is_finalized_when_a_wrap_gap_retires_its_range() {
+    let mut cache = Cache::new();
+    if !cache.pair_hashing {
+        return;
+    }
+    cache.cursor = (CACHE_BYTES - 128) as u64;
+    let (cursor, start) = cache.place(64).unwrap();
+    let old_range = start..start + 64;
+    cache.arena[old_range.clone()].fill(29);
+    let expected = object_hash(3, &cache.arena[old_range.clone()]);
+    assert!(cache.hash_placed(0, 3, cursor, old_range.clone()).is_none());
+    cache.publish(cursor, 64);
+
+    cache.insert(&vec![7; CACHE_BYTES - 256]);
+    assert!(cache.waiting_hash.is_some());
+    cache.insert(&[13; 512]);
+    assert_eq!(cache.arena[old_range], [29; 64]);
+    assert_eq!(cache.completed_hash.take(), Some((0, expected)));
+    assert!(cache.waiting_hash.is_none());
 }

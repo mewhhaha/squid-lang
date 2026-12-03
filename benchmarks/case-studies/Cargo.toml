@@ -23,7 +23,7 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 libdeflate-sys = "=1.26.1"
 libloading = "=0.8.9"
 png = "=0.18.1"
-sha1 = "=0.10.7"
+sha1 = { version = "=0.10.7", features = ["compress"] }
 tempfile = "=3.27.0"
 zlib-rs = "=0.6.9"
 

@@ -1,4 +1,6 @@
 mod reader;
+#[cfg(target_arch = "x86_64")]
+mod sha_pair;
 mod stream;
 
 use crate::aot::Guest;
@@ -51,7 +53,7 @@ struct Object {
     hash: Oid,
 }
 
-fn object_hasher(kind: u8, size: usize) -> Sha1 {
+fn object_header(kind: u8, size: usize) -> ([u8; 32], usize) {
     let name = match kind {
         1 => "commit",
         2 => "tree",
@@ -59,13 +61,39 @@ fn object_hasher(kind: u8, size: usize) -> Sha1 {
         4 => "tag",
         _ => unreachable!(),
     };
-    let mut hash = Sha1::new();
     let mut buffer = [0; 32];
     let mut into = buffer.as_mut_slice();
     write!(into, "{name} {size}\0").expect("object header fits");
     let remaining = into.len();
-    hash.update(&buffer[..buffer.len() - remaining]);
+    (buffer, buffer.len() - remaining)
+}
+
+fn object_hasher(kind: u8, size: usize) -> Sha1 {
+    let (header, length) = object_header(kind, size);
+    let mut hash = Sha1::new();
+    hash.update(&header[..length]);
     hash
+}
+
+fn supports_pair_hashing() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return sha_pair::available();
+    #[cfg(not(target_arch = "x86_64"))]
+    return false;
+}
+
+fn object_hash_pair(a_kind: u8, a: &[u8], b_kind: u8, b: &[u8]) -> (Oid, Oid) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let (a_header, a_len) = object_header(a_kind, a.len());
+        let (b_header, b_len) = object_header(b_kind, b.len());
+        // The cache checks CPU support once and queues only bodies of 64 bytes or more.
+        unsafe { sha_pair::digest_pair((&a_header[..a_len], a), (&b_header[..b_len], b)) }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        (object_hash(a_kind, a), object_hash(b_kind, b))
+    }
 }
 
 fn object_hash(kind: u8, bytes: &[u8]) -> Oid {
@@ -760,4 +788,26 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
         resolve.as_secs_f64() * 1000.0
     );
     Ok(())
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[test]
+fn paired_object_hash_matches_independent_sha1() {
+    if !supports_pair_hashing() {
+        return;
+    }
+    for a_len in 64..=190 {
+        let a = (0..a_len)
+            .map(|i| (i * 13 + a_len) as u8)
+            .collect::<Vec<_>>();
+        for b_len in [64, 65, 110, 111, 112, 113, 127, 128, 4097] {
+            let b = (0..b_len)
+                .map(|i| (i * 17 + b_len) as u8)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                object_hash_pair(1, &a, 3, &b),
+                (object_hash(1, &a), object_hash(3, &b))
+            );
+        }
+    }
 }
