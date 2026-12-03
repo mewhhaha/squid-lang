@@ -17,11 +17,13 @@ copied scanner across two 15-round warm-tmpfs placements (**−0.9% to
 +3.1% CPU** and **−1.8% to +0.3% wall** versus matched direct-read Rust),
 while leading both stock ripgrep modes by **37–58% CPU** and **85–86%
 peak RSS**. Batching the initial read windows cut Squid filename-search
-CPU by **5.3–5.4%**. The Rust control also publishes results in batches
-and still leads by **1.7–2.2% CPU** and **1.3–2.9% peak RSS**.
+CPU by **5.3–5.4%**. A later matched Rust control with twofold window
+growth had the lowest filename CPU in the follow-up. The borrowed
+32 KiB filename prototype used **7.3–8.4% more CPU** and **1.3–1.4%
+less peak RSS** than that control.
 [Log measurements](#keeping-successful-offset-predictions-in-one-loop) ·
 [Source measurements](#ranked-byte-pairs-and-lf-reuse-on-the-source-tree) ·
-[Filename measurements](#batching-the-first-window-of-each-file)
+[Filename measurements](#borrowing-a-filename-batch)
 
 The runner now includes a read-only borrowed-input arm. On the original
 log workloads it used **23–27% less sparse CPU** and **21–22% less dense
@@ -1708,6 +1710,37 @@ accessed byte. These probes establish the available instruction savings
 in the current loop. The macro benefit of carrying wide values remains
 unmeasured.
 [Paired samples, lowered instructions, source patches, and oracles](wide-literal-mask-results.json)
+
+### Borrowing a filename batch
+
+The host reads up to eight initial file windows into one buffer and lends it
+to the guest for a single call. A small packet supplies the needle and each
+window's actual length. The guest checks each window independently and
+returns a bitmap of matching filenames. The same host buffer serves the
+continuation reads. The ABI 8 entry uses an invocation-local `&[U8]` loan.
+[Prototype sources and packet witnesses](borrowed-filename-batch-results.json)
+
+With the C backend and the original 64 KiB continuation cap, the first
+comparison used **2.9–3.3% less CPU** on the scored filename search than
+the copied runner. The x64 backend gave mixed results. A filename-only
+module with a 32 KiB cap and a guarded single-byte filter on continuations
+used **1.8–3.0% less CPU** and **3.1–4.7% less peak RSS** than the copied
+runner in the 29-round recheck. Against matched Rust with twofold window
+growth, it used **7.3–8.4% more CPU** and **1.3–1.4% less peak RSS**.
+The 32 KiB Rust control used still less memory. On the sparse filename
+holdout, the borrowed prototype's CPU rose **0.5–2.5%** against copied
+Squid. All **3,672** timed outputs and **9,774** input hashes matched.
+[Paired samples, profile, and artifact identities](borrowed-filename-batch-results.json)
+
+The sparse holdout uses the same files and the original sparse needle.
+In it, the 32 KiB continuation-filter prototype had about **25% more guest
+cycle samples** than the copied scanner on both placements. It had
+**3–20% fewer** on the scored filename search. The smaller buffer and
+single-byte filter are local improvements to the prototype. The larger
+opportunity is for the native backend to reuse a validated host span
+across vector reads, while checking the bound on entry and preserving
+recovery from a short or missing loan. The borrowed filename arm remains
+experimental. [Cycle samples and loan recovery cases](borrowed-filename-batch-results.json)
 
 ## The scanner
 
