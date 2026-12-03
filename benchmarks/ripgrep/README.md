@@ -1785,6 +1785,42 @@ passed 63 filesystem checks, including short reads, interrupted reads,
 split literals, and output errors.
 [Read model, paired measurements, and reproducers](filename-continuation-results.json)
 
+### Checking borrowed ranges before the SIMD loop
+
+Disabling only the C backend's existing loop range check isolated its
+contribution on unchanged filename Wasm. Checking the span once saved
+**2.6–3.5% CPU** on the scored filename plan, **2.2–2.8%** on the sparse
+holdout, and **4.8–6.5%** on the `spin_lock` holdout across both window
+policies and CPU placements.
+
+An x64 prototype reuses the C backend's proof to emit a checked fallback and
+a loop that can load directly from the validated span. Its first guard adds
+offsets from separate reads. A tighter guard checks each incomparable
+address expression against the binding and retains the original loop when
+the check fails. For the sparse filename holdout, **90–93%** of sampled
+cycles around the adaptive prototype's AVX2 mask instructions landed in the
+fallback with the first guard. All samples in those instruction regions
+landed in the fast loop with the tighter guard. Adaptive x64 used
+**3.2–3.4% less CPU** on this holdout in paired runs. The same lowering
+increased dense-log count CPU by **3.4–4.3%** against ordinary x64. The x64
+change remains experimental.
+
+In the C backend the tighter guard cut paired CPU by **5.4%** on the
+fixed-window sparse filename holdout. The scored filename CPU result came
+within **0.4–0.6%** of matched Rust with twofold window growth and used
+**0.6–1.2% less peak RSS** than that build. The dense-log C arm used
+**0.6–1.8% more CPU**. The smaller follow-up is to keep the existing guard
+when a single expression already covers all reads. A larger backend change
+could carry an exact host extent across later loops and confirmation loads
+to reduce repeated checks and code duplication. The Squid examples already
+express these reads through the existing slice interface.
+
+All **9,768** timed outputs matched. The native oracles exercised short and
+missing bindings, wrapping indices, early exits, and state updates before a
+trap. They also checked instance reuse after each trap. The synthetic
+fixtures ran on x64-v2, x64-v3, and x64-v3 with speculation mitigations.
+[Samples, native instructions, and backend prototypes](host-span-x64-results.json)
+
 ### Keeping the SIMD mask together through inlining
 
 Removing the offset predictor made copied source counts use **40–56% more
