@@ -743,8 +743,17 @@ fn scalarNicheInfo(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
     }
     return false, 0, 0, false;
 }
-fn sameImplType(self_: const Types&, a: Ty, b: Ty) -> bool {
-    return a == b || carrier(self_, a) == carrier(self_, b);
+recursive fn sameImplType(self_: const Types&, a: Ty, b: Ty) -> bool {
+    if a == b || carrier(self_, a) == carrier(self_, b) { return true; }
+    let sa = self_.nodes[a];
+    let sb = self_.nodes[b];
+    if sa.tag == Tag.tuple && sb.tag == Tag.tuple && sa.b == sb.b {
+        for i in 0..sa.b {
+            if !sameImplType(self_, self_.words[sa.a + i], self_.words[sb.a + i]) { return false; }
+        }
+        return true;
+    }
+    return false;
 }
 fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> Ty, Error {
     if carrier_ty != u8_ && carrier_ty != i8_ && carrier_ty != u16_ && carrier_ty != i16_ && carrier_ty != u32_ && carrier_ty != i32_ && carrier_ty != u64_ && carrier_ty != i64_ {

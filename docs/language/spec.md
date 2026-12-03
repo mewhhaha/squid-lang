@@ -1,6 +1,6 @@
 # Squid Language Specification (vNext)
 
-Revision 4 — 21 November 2026.
+Revision 5 — 3 December 2026.
 
 This document specifies the Squid vNext language: its lexical and syntactic
 grammar, static rules, ownership and sharing model, effects, traits, compile-time
@@ -123,10 +123,10 @@ String   = '"' (Character | Escape)* '"'
 Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 ```
 
-- Integer literals adopt the expected integer type, defaulting to `U32`.
-- Float literals adopt the expected float type, defaulting to `F32`.
+- Integer literals accept optional width suffixes (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`), adopt the expected integer or integer-domain type, and default to `U32`.
+- Float literals accept optional width suffixes (`f32`, `f64`), adopt the expected float type, and default to `F32`.
 - Out-of-range literals are errors. Integers never coerce to floats.
-- String literals are single-line UTF-8 `Text` (`#[U8]`).
+- String literals (`"..."`) unify contextually with opaque UTF-8 `String` (`#[U8]`), `Text` (`#[U32]`), or literal string domains (`"red" | "green"`), defaulting to `String` when unconstrained. Byte-string literals (`b"..."`) have type `#[U8]`. Character literals (`'a'`, `'é'`) type-check to `U8` (default when `<= 255`) or `U32`.
 - `true` / `false` have type `Bool`; `()` has type `Unit`.
 
 ### 3.5 Punctuation Table
@@ -265,6 +265,8 @@ DataField   = Tag* LowerName ":" Type ("=" Expression)?
 - **Opaque** (`is opaque`): nominal wrapper with one private constructor `$Name`,
   erased at runtime with zero allocation overhead.
 - **Type members**: `type Pool.Id = U32` lives in `Pool`'s namespace.
+- **Packed bitfields (`@[packed]`):** A single-constructor `is data` record annotated with `@[packed]` or `@[packed(U8|U16|U32|U64)]` packs `Bool`, integer, flat enum, and range-typed (`0..=15`) fields bit-tightly into a single machine word with static width verification and zero runtime overhead.
+- **Structural derives (`@[derive(...)]`):** `@[derive(Eq, Hash, Ord, Codec)]` synthesizes standard trait implementations (`std/equality`, `std/hash`, `std/ord`, `std/codec`) for `is data` records and sums.
 - **Length variables in data**: A data record may share a length variable across
   fields (Section 6.2), proving equal length across parallel arrays:
   ```squid
@@ -298,7 +300,10 @@ func square (x: a): a where { Mul a { right: a, out: a } } => x * x
 - A trait is a compile-time nominal record type. Braced names are output types
   determined by the dispatch type.
 - There is **no `impl` keyword**. Implementing trait `T` for type `X` is
-  declaring `const X.T: T X ...` in either `X`'s module or `T`'s module.
+  declaring `const X.T: T X ...` in `T`'s module or a module owning a concrete
+  nominal dispatch argument (for multi-parameter traits such as
+  `const F32.MulMat2: Mul [F32, Mat2] { output: Mat2 }`, any concrete local
+  nominal argument preceding any uncovered type variable establishes ownership).
   Uniqueness is guaranteed by the namespace.
 - Trait implementations are keyed by the resolved trait identity (not spelling),
   so two same-named traits from different modules never collide.
@@ -307,10 +312,13 @@ func square (x: a): a where { Mul a { right: a, out: a } } => x * x
   normal record parameter.
 - On a type variable `c` with `where { Collection c }`, `c.item` names the
   output type (qualify as `Collection.item c` if ambiguous).
-- **Read-only lift to `*T`**: Any trait whose operations only borrow `a`
-  (no `own a` parameter) automatically applies to `*a` as well.
-- **Array traits**: Implementing a read-only trait for `#[a]` automatically
-  covers `#[n; a]` and `*#[a]` (Section 6.2).
+- **Sound read-only trait lifting:** Any trait parameter whose operations only
+  borrow it (no `own` and never appearing in positive/output value position, e.g.
+  `Eq`, `Hash`, `Ord`, `Format`, and the operand parameters of `std/ops` traits)
+  automatically lifts across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`,
+  and integer domains (`1..`). Producer or owning traits whose parameter appears
+  in output position (`Default`, `Codec`, `FromStr`, `TryFrom`'s target) refuse
+  unsafe lifting onto refined or non-empty types.
 
 ### 5.5 Effects
 
@@ -371,17 +379,28 @@ EffectSet   = "{" EffectLabel,* "}"
 EffectLabel = TypePath TypeArg?
 ```
 
-### 6.1 Scalars & Text
+### 6.1 Scalars, `String`, & `Text`
 
 - `Unit`, `Bool`
 - Signed integers: `I8`, `I16`, `I32`, `I64` (wrapping arithmetic)
 - Unsigned integers: `U8`, `U16`, `U32`, `U64` (wrapping arithmetic)
 - Floats: `F32`, `F64` (IEEE 754)
-- `Text`: alias for `#[U8]` holding UTF-8 bytes (length counts bytes).
+- Integer domains & bounded indices: closed/half-open/open-ended integer domain
+  types (`0..=255`, `0..<10`, `1..`, `0..`, `-10..`, union domains `0 | 1 | 2`)
+  and symbolic bounded index types (`0..<n` / `Index n`) eliminate division-by-zero
+  and array bounds checks statically while erasing to their scalar carrier at
+  runtime.
+- `String`: prelude opaque type (`type String is opaque = #[U8]`) holding
+  validated UTF-8 bytes (see `std/string`). Default type of `"..."` literals;
+  supported across `Eq`, `Hash`, `Ord`, `Codec`, `Format`, `bytes`, `json`, and
+  ABI-8 `io` exports.
+- `Text`: prelude alias for `#[U32]` Unicode scalar values (see `std/text`).
+  `"..."` literals unify contextually with `Text` or string-literal domains
+  (`"red" | "green"`) wherever expected.
 - No implicit numeric conversions; conversions are explicit member calls
   (`count.to_f32`).
 
-### 6.2 Intrinsic Collection Symbols (`#[T]`, `#[n; T]`, `%[T]`, `~[T]`)
+### 6.2 Intrinsic Collection Symbols (`#[T]`, `#[n; T]`, `#[k..; T]`, `%[T]`, `~[T]`)
 
 Squid uses four intrinsic collection type symbols, with length changes gated by
 unique ownership (`own`) rather than separate grow/resize types:
@@ -389,7 +408,8 @@ unique ownership (`own`) rather than separate grow/resize types:
 | Symbol | Mode | Length / Bounds & Layout Guarantee |
 | --- | --- | --- |
 | `#[T]` | Dynamic (`Array T`) | Contiguous indexable array; supports in-place element writes and `push` / `pop` / `truncate` / `reserve` / `extend` whenever uniquely owned (`own`), and read-only indexing/iteration when borrowed or frozen (`*#[T]`) |
-| `#[n; T]` | Fixed / length-linked | Statically fixed length (symbolic variable `n` or literal integer); shares length across fields or parameters, proves equal length at zero runtime cost, forbids length changes, and eliminates redundant bounds checks |
+| `#[n; T]` | Fixed / length-linked | Statically fixed length with literal or symbolic linear length arithmetic (`n`, `n + 1`, `a + b`, `n - 1`); shares length across fields or parameters, proves equal length at zero runtime cost, accepts `0..<n` indices without bounds checks, and forbids length changes |
+| `#[k..; T]` | Minimum-length / non-empty | Contiguous array statically guaranteed to hold at least `k` elements (e.g. `#[1..; T]` non-empty array created via `Array.non_empty` or literals, permitting total `head` / `last` / `reduce` without `Maybe`) |
 | `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `copy` / `freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
 | `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`freeze` (`*~[T]`)/`copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
 
@@ -508,9 +528,24 @@ Expressions are pure. Calls with effects appear only in `use` statements (or
 | 12 | application (`f a b`) | left |
 | 13 | `.name`, `.(field)`, `[index]` | postfix |
 
-Custom fixity declarations and user-defined operators do not exist. Arithmetic
-and comparison operators dispatch statically through standard traits on the left
-operand's type.
+Custom fixity declarations do not exist; custom operators are ordinary
+parenthesized functions (`func (++) a -> b => ...`) with lexical precedence,
+and any 2-argument function can be used infix in backticks. Standard binary
+operators (`+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`) dispatch
+statically in order:
+1. Left-operand associated member (`Vec2.mul`),
+2. Right-operand explicit reverse-operator member (`radd`/`rsub`/`rmul`/`rdiv`/`rrem`, e.g. `Vec2.rmul` for `2.0 * v`),
+3. Unique matching trait in scope (`std/ops` `Add`/`Sub`/`Mul`/`Div`/`Rem` with
+   `{ output }`, or `Eq` for `==`), including lifted read-only operands
+   (`(*Mat2) * (*Vec2)`).
+
+### 8.1.1 Flow Narrowing & Type Guards
+
+Inside `if` / `else`, `and` / `or` / `not`, and `let ... else:` branches, the
+checker narrows integer domains, string domains, and sum-type constructors along
+local bindings and record field paths (`p.x`, `state.mode`). Boolean functions
+whose bodies establish a refinement or variant fact act as cross-function and
+composed type guards in caller branches.
 
 ### 8.2 Application & Primary Expressions
 

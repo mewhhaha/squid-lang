@@ -1,0 +1,26 @@
+//! Multi-operand arithmetic operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`).
+//!
+//! Implement these traits for asymmetric or mixed-operand operators such as
+//! `Mat4 * Vec4`, `F32 * Vec3`, or `Point - Point -> Vec3`. When no direct
+//! associated operator matches, `+`, `-`, `*`, `/`, and `%` dispatch
+//! automatically to a unique matching implementation in scope.
+
+type Add [lhs, rhs] { output } is trait = {
+  add: lhs -> rhs -> output,
+}
+
+type Sub [lhs, rhs] { output } is trait = {
+  sub: lhs -> rhs -> output,
+}
+
+type Mul [lhs, rhs] { output } is trait = {
+  mul: lhs -> rhs -> output,
+}
+
+type Div [lhs, rhs] { output } is trait = {
+  div: lhs -> rhs -> output,
+}
+
+type Rem [lhs, rhs] { output } is trait = {
+  rem: lhs -> rhs -> output,
+}

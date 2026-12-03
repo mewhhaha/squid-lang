@@ -19,16 +19,20 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 
 ## 2. Scalars & Built-in Types
 
-- `Unit` (`()`), `Bool` (`true`, `false`), `U8`, `U32`, `I32`, `U64`, `I64`, `F32`, `F64`.
-- Integer/float suffixes (optional `_`): `42u8`, `0xff_u8`, `100u32`, `-42i32`, `100u64`, `-9223372036854775808i64`, `1f32`, `1.5f64`. Unsuffixed integer defaults to `U32`, unsuffixed float defaults to `F32`.
+- `Unit` (`()`), `Bool` (`true`, `false`), `U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `U64`, `I64`, `F32`, `F64`.
+- Integer/float suffixes (optional `_`): `42u8`, `-12i8`, `1000u16`, `-500i16`, `100u32`, `-42i32`, `100u64`, `-9223372036854775808i64`, `1f32`, `1.5f64`. Unsuffixed integer defaults to `U32`, unsuffixed float defaults to `F32`.
+- Bitfields: `@[packed]` (or `@[packed(U8|U16|U32|U64)]`) packs single-constructor records with `Bool`, integer, enum, and range-typed (`0..=15`) fields into a single machine word with zero runtime overhead.
+- Refined integer & length types: integer ranges & open-ended domains (`0..=255`, `1..`, `0..`), bounded indices (`0..<n` / `Index n`), symbolic array length arithmetic (`#[n + 1; T]`, `#[a + b; T]`), and non-empty / min-length arrays (`#[1..; T]`, `#[k..; T]`).
 - Char literals (`'a'`, `'\n'`, `'\x1b'`, `'é'`) type-check to `U8` (default if `<= 255`) or `U32` (any Unicode scalar), and work in `case` patterns.
 - Byte-string literals (`b"hello\r\n\x00"`) have type `#[U8]` (see `std/bytes`).
 - Negative arguments need parens: `F32.abs (-2.0)`.
-- Arrays: `#[T]` (equivalent to `Array T`), fixed-length `#[N; T]`, borrowed read-only view `&[T]`, frozen shared handle `*T` (via `freeze x`). Pre-size with `Array.with_capacity`, `Array.reserve`, bulk append with `Array.extend` / `Array.extend_view`.
+- Arrays: `#[T]` (equivalent to `Array T`), fixed-length `#[n; T]`, non-empty `#[1..; T]`, borrowed read-only view `&[T]` / `&[n; T]`, frozen shared handle `*T` (via `freeze x`). Pre-size with `Array.with_capacity`, `Array.reserve`, bulk append with `Array.extend` / `Array.extend_view`.
 - Packed sequential arrays: `%[T]` (`Packed T`, constructed with `%[1, 2]`, `%[x * 2 | x <- xs]`, `%[a, ...xs]`) — non-indexable dense sequential storage (split-stream sums with fused `for`+`case`, SoA record/tuple columns, flat scalar cursors). Supports `.length`, `.is_empty`, `.push`, `.pop`, `.reserve`, `.extend`, `.copy`, `freeze` (`*%[T]`), `.to_array`, and `Array.to_packed`.
 - Sequences: `~[T]` (`Seq T`, constructed with `~[1, 2]`, `~[x * 2 | x <- xs]`, `~[a, ...xs]`, `Seq.repeat`, `Seq.ramp`, `Seq.from_frozen_array`) — reversible generative 16-way SIMD-RRB sequence with focus gap and packed leaves. Supports `s[i]`, `s[i] := v`, `.push`, `.pop`, `.push_front`, `.pop_front`, `.insert`, `.remove`, `O(1)` `.reverse`/`.copy`/`freeze` (`*~[T]`), `O(log_16 m)` `.split`/`.concat`/`.slice`/`.reverse_range`, `.to_array`, and `.to_packed`.
-- Text: `Text` is a prelude alias for `#[U32]` Unicode scalar values; string literals (`"hi"`, `"é🙂"`) have type `Text` (see `std/text`).
-- Standard modules: `std/prelude`, `std/text`, `std/bytes`, `std/map` (open-addressed hash map `Map K V`), `std/iter` (zero-alloc push `Stream`), `std/ring` (`Pow2`, `Ring a`), `std/pool` (generational dense-sparse `Pool a`/`Handle a`), `std/simd` (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`).
+- Strings & Text: `String` (`type String is opaque = #[U8]`, UTF-8 bytes; see `std/string`) is the default type of `"..."` string literals. `Text` (`#[U32]` Unicode scalar values; see `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains (`"red" | "green"`).
+- Traits, derives & operators: `@[derive(Eq, Hash, Ord, Codec)]` generates structural implementations for `std/equality`, `std/hash`, `std/ord`, and `std/codec`. Read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains (while producer/owning traits like `Default` and `Codec` refuse unsafe lifting). Mixed-operand operators support right-operand fallback (`2.0 * v` via `Vec2.rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
+- Flow narrowing & type guards: `if` / `and` / `or` / `not` narrow local bindings, record paths (`p.x`), sum variants (`$Some`, `$Ok`), and cross-function predicate helpers.
+- Standard modules: `std/prelude`, `std/string`, `std/text`, `std/bytes`, `std/ops`, `std/equality`, `std/hash`, `std/ord`, `std/codec`, `std/map` (open-addressed hash map `Map K V`), `std/iter` (zero-alloc push `Stream`), `std/ring` (`Pow2`, `Ring a`), `std/pool` (generational dense-sparse `Pool a`/`Handle a`), `std/simd` (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`).
 - Compiler attributes: `@[inline]` (prioritize inlining on small helpers) and `@[cold]` (de-prioritize cold/error paths via `squid:cold`).
 - Wide 64×64->128 multiply: `U64.mul_wide a b` returns `(lo, hi)` as `(U64, U64)`.
 

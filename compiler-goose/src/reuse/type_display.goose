@@ -69,8 +69,13 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
         signed16 => { let err = text(context, bytes, "I16"); if err != squid_error::Error.none { return err; } },
         never => { { let propagated_error = text(context, bytes, "Never"); if propagated_error != squid_error::Error.none { return propagated_error; } } },
         variable => { { let propagated_error = text(context, bytes, "?t"); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = number(context, bytes, node.a); if propagated_error != squid_error::Error.none { return propagated_error; } } },
-        array, list, cursor => {
-            var keyword: const u8[:] = "Array "; if node.tag == squid_check_types::Tag.list { keyword = "List "; } else if node.tag == squid_check_types::Tag.cursor { keyword = "Cursor "; }
+        array => {
+            { let propagated_error = text(context, bytes, "#["); if propagated_error != squid_error::Error.none { return propagated_error; } }
+            { let propagated_error = render(context, bytes, node.a, depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
+            return text(context, bytes, "]");
+        },
+        list, cursor => {
+            var keyword: const u8[:] = "List "; if node.tag == squid_check_types::Tag.cursor { keyword = "Cursor "; }
             { let propagated_error = text(context, bytes, keyword); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = render(context, bytes, node.a, depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
         },
         function => {
@@ -79,7 +84,7 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
             var row_id = node.c;
             if !stable { let resolved, error = context.types.resolveEffects(node.c, 0); if error != squid_error::Error.none { return error; } row_id = resolved; }
             let row = context.types.effects.node(row_id);
-            if row.labels.len != 0 || row.tail != squid_check_effects::Tail.closed {
+            if row.labels.len != 0 {
                 { let propagated_error = text(context, bytes, " ! {"); if propagated_error != squid_error::Error.none { return propagated_error; } }
                 for index in 0..row.labels.len {
                     if budget == 0 { { let propagated_error = text(context, bytes, "..."); if propagated_error != squid_error::Error.none { return propagated_error; } } break; } budget--;
@@ -199,6 +204,22 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
                 let args = context.types.nominalArguments(node);
                 if storage.value == squid_check_storage_types::shared && args.len == 1 {
                     { let propagated_error = text(context, bytes, "*"); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    return render(context, bytes, args[0], depth + 1, budget, stable);
+                }
+                if storage.value == squid_check_storage_types::view && args.len == 1 {
+                    { let propagated_error = text(context, bytes, "&["); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = render(context, bytes, args[0], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    return text(context, bytes, "]");
+                }
+                if storage.value == squid_check_storage_types::sized_view && args.len == 2 {
+                    { let propagated_error = text(context, bytes, "&["); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = render(context, bytes, args[0], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = text(context, bytes, "; "); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    { let propagated_error = render(context, bytes, args[1], depth + 1, budget, stable); if propagated_error != squid_error::Error.none { return propagated_error; } }
+                    return text(context, bytes, "]");
+                }
+                if storage.value == squid_check_storage_types::bounded_index && args.len == 1 {
+                    { let propagated_error = text(context, bytes, "0..<"); if propagated_error != squid_error::Error.none { return propagated_error; } }
                     return render(context, bytes, args[0], depth + 1, budget, stable);
                 }
                 if storage.value == squid_check_storage_types::packed && args.len == 1 {

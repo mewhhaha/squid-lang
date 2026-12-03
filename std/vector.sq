@@ -22,6 +22,8 @@ func Vec2.sub (a: Vec2) -> (b: Vec2): Vec2 => return
   $Vec2 { x: a.x - b.x, y: a.y - b.y }
 func Vec2.mul (value: Vec2) -> (scale: F32): Vec2 => return
   $Vec2 { x: value.x * scale, y: value.y * scale }
+func Vec2.rmul (scale: F32) -> (value: Vec2): Vec2 => return
+  $Vec2 { x: scale * value.x, y: scale * value.y }
 func Vec2.div (value: Vec2) -> (scale: F32): Vec2 => return
   $Vec2 { x: value.x / scale, y: value.y / scale }
 func Vec2.lerp (a: Vec2) -> (b: Vec2) -> (weight: F32): Vec2 => return
@@ -55,6 +57,8 @@ func Vec3.sub (a: Vec3) -> (b: Vec3): Vec3 => return
   $Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
 func Vec3.mul (value: Vec3) -> (scale: F32): Vec3 => return
   $Vec3 { x: value.x * scale, y: value.y * scale, z: value.z * scale }
+func Vec3.rmul (scale: F32) -> (value: Vec3): Vec3 => return
+  $Vec3 { x: scale * value.x, y: scale * value.y, z: scale * value.z }
 func Vec3.div (value: Vec3) -> (scale: F32): Vec3 => return
   $Vec3 { x: value.x / scale, y: value.y / scale, z: value.z / scale }
 func Vec3.lerp (a: Vec3) -> (b: Vec3) -> (weight: F32): Vec3 => return

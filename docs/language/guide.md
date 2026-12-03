@@ -19,13 +19,16 @@ qualification.
   during migration.
 - **Array & ownership type symbols:**
   - `#[T]` (unified owned dynamic array, equivalent to `Array T`),
-  - `#[n; T]` (equal-length-checked fixed array family),
-  - `&[T]` (read-only borrowed view, equivalent to `View T`),
+  - `#[n; T]` (length-indexed array with symbolic arithmetic `#[n + 1; T]`, `#[a + b; T]`) and `#[k..; T]` (non-empty / minimum-length array such as `#[1..; T]`),
+  - `0..<n` / `Index n` (bounded indices) and integer domains (`0..=255`, `1..`, `0..`),
+  - `&[T]` / `&[n; T]` (read-only borrowed views),
   - `%[T]` (packed non-indexable sequential storage: SoA record/tuple columns and split-stream sums, equivalent to `Packed T`),
   - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse/copy and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
   - `*T` (shared immutable handle via `freeze`),
   - `*(A -> B)` (frozen closure value).
   - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, and `for`.
+- **UTF-8 `String` & `Text`:** `String` (`type String is opaque = #[U8]`, `std/string`) is the default type of `"..."` string literals; `Text` (`#[U32]` Unicode scalar values, `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains.
+- **Bitfields, derives, narrowing & mixed-operand operators:** `@[packed]` packs range/integer/bool/enum records into a single machine word; `@[derive(Eq, Hash, Ord, Codec)]` generates structural trait impls; `if`/`and`/`or`/`not` narrow paths, sum variants, and cross-function type guards; read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains; and binary operators support right-operand fallback (`2.0 * v` via `rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
 - **Operators & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`); custom operators use parenthesized names (`func (++) a -> b => ...`), and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Composable effect handlers:** `handler name: Effect => ...` declares a local
   handler (which may capture or linearly shadow outer locals) and installs it
@@ -86,11 +89,14 @@ only via pure shadowing (`:=`) with no aliased mutation. `F32.sqrt` names a
 function, not a method on an implicit receiver.
 
 Scalars: `Unit` (`()`), `Bool` (`true`, `false`), `U8` (`42u8`, `0xff_u8`),
+`I8` (`-12i8`), `U16` (`1000u16`), `I16` (`-500i16`),
 `U32` (`42`, `0xFF`, `4_096`, `100u32`), `I32` (`-42i32`), `U64` (`100u64`),
 `I64` (`-9223372036854775808i64`), `F32` (`1.0`, `1e-5`, `1f32`), and `F64`
 (`1.5f64`). Character literals (`'a'`, `'\n'`, `'\x1b'`, `'é'`) type-check to
-`U8` (default when `<= 255`) or `U32` (any Unicode scalar), and byte-string
-literals (`b"hi\n"`) produce `#[U8]`. No implicit numeric conversion. Unsigned
+`U8` (default when `<= 255`) or `U32` (any Unicode scalar), byte-string
+literals (`b"hi\n"`) produce `#[U8]`, and string literals (`"hi"`) default to
+opaque UTF-8 `String` (`#[U8]`) while unifying contextually with `Text` (`#[U32]`)
+or literal string domains. No implicit numeric conversion. Unsigned
 and signed integer arithmetic wraps at its bit width; `F32` rounds to binary32
 (canonical quiet NaN `0x7fc00000`) and `F64` rounds to binary64 (canonical
 quiet NaN `0x7ff8000000000000`) on arithmetic and rounding producers (`+`, `-`,
