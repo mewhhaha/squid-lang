@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. Pairing Git object hashes cut Squid's pack CPU by **5.3–13.4%**. The forward scan leads Git and Gitoxide on both packs. Rust uses the same optimization and leads Squid on CPU. [Toolchain recheck](#rechecking-the-recorded-inputs) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#pairing-git-object-hashes-in-the-forward-scan)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. Pairing Git object hashes cut Squid's pack CPU by **5.3–13.4%**. The forward scan leads Git and Gitoxide on both packs and uses **1.9–3.1% more CPU** than the fastest matched Rust build in the latest paired rerun. [Toolchain recheck](#rechecking-the-recorded-inputs) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack recheck](#pack-offset-lookups-and-read-windows)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -2549,6 +2549,48 @@ exposes a read-only host view
 for one invocation. The private destination experiments measured the
 possible gain on these packs and left the public ABI intact.
 [Batch measurements, residency snapshots, and exact artifacts](pack-batched-plans-results.json)
+
+### Pack offset lookups and read windows
+
+The original packs contain 1,380 and 4,248 offset references. About a
+fifth of those references repeat the preceding base offset. A
+single-entry cache changed Squid CPU by less than one percentage point.
+An ordered offset index with 4 KiB buckets saved **0.1–1.8% CPU** in
+the dynamic runner, with mixed peak RSS. Its CPU results varied in the
+static runner. Static linking cut the hash-table runner's peak RSS by
+**31–35%** for both engines. In the static runner Squid still used
+**0.2–2.4% more CPU** than matched Rust.
+
+A trace of the compressed entry boundaries put **64** and **120**
+objects across the 64 KiB read window, excluding large objects sent
+directly to the streaming decoder. Refilling when fewer than 16 KiB
+remained lowered those modeled counts to **21** and **41**. The clean
+build's paired Squid CPU results ranged from **0.8% lower to 0.2%
+higher**. A 512 KiB window with size-based read-ahead saved
+**2.8–4.5% CPU** on the larger pack, added about **0.9% CPU** on the
+recorded pack, and increased peak RSS by **6.4–7.4%** on both. The
+maintained indexer keeps its hash table and 64 KiB read window.
+
+In the 23-round rerun on each of two cores, the maintained Squid build
+used **1.9–3.1% more CPU**, **2.0–3.2% more wall time**, and **0.3–0.9%
+more peak RSS** than the fastest matched Rust build in that rerun.
+It used **36.2–38.3% less CPU** and **82.3–84.4% less peak RSS**
+than stock Gitoxide and led stock Git on all three metrics. All
+**1,728** timed indexes matched Git. The read-ahead prototype and
+baseline also reproduced the original indexes through pipes. The
+prototype passed all six suite workloads, 20 suite boundary witnesses,
+and four native tests. [Paired runs, models, and artifacts](pack-offset-window-results.json)
+
+The cheapest remaining pack experiments share most of their savings
+with Rust. The larger opportunity is to let an ordinary owned array
+return write into a checked destination supplied by the host. The
+earlier phase probe estimated **1.1–1.4 ms** of extra CPU in plan
+generation and application on the larger pack. The current compiler
+again accepted a scalar paired with a read-only view and rejected two
+views, writes through a read-only view, and a packed nominal host
+result. Supporting an exclusive destination requires compiler and
+runtime changes for bounds, lifetime, and trap cleanup.
+[ABI reproducers and earlier direct-destination measurements](pack-index-phases-results.json)
 
 ## Reproduce
 
