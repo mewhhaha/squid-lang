@@ -4,6 +4,43 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Rechecking the compiler and CPU targets
+
+Rebuilding the two scanners with the available release compiler produced
+byte-identical Wasm from the worktree and the checked-in standard library.
+The original six workloads and 16 edge cases matched their recorded outputs.
+On the quieter 19-round source repeats, Squid led both stock ripgrep modes
+on CPU, wall time, and peak RSS. The fastest matched Rust arms still used
+less CPU on dense source counts and matching filenames. Squid used
+**5.3–5.5%** and **2.1–2.9%** more CPU, respectively.
+
+The borrowed scanner's Wasm and generated C also reproduced the archived
+build byte for byte. The first difference was in Clang's native output.
+Clang targeting **x86-64-v3** used byte masks in general-purpose registers.
+On the Ryzen 7 7800X3D, native targeting instead emitted transfers and tests
+with AVX-512 mask registers. These are median paired CPU changes against
+the native-target C build on the original logs, with 17 rounds per core
+placement.
+
+| Target | Sparse logs | Dense logs |
+| --- | ---: | ---: |
+| x86-64-v3 | −3.5% to −3.2% | −3.2% to −2.6% |
+| Native with AVX-512F disabled | −4.3% to −4.1% | −5.2% to −2.0% |
+
+The rebuilt x86-64-v3 executable code and read-only data exactly matched
+the archived build. That target used **3.5–5.4% more sparse-log CPU** and
+**11.9–13.4% less dense-log CPU** than the fastest measured matched Rust
+arm. Direct-read Rust still used less peak RSS on both logs. The
+x86-64-v3 target remains the documented comparison. Its copied x64
+scanner also remained behind the tuned Rust reader on filenames.
+
+Changing the C target is a build flag and requires no search source change.
+A broader backend improvement would compare mask lowering strategies on
+each CPU family. It would need to retain ordered candidate selection and
+validate gains on both sparse and dense inputs. All **2,534** timed search
+outputs in the recheck matched the original witnesses.
+[Paired runs, build flags, and artifact digests](native-target-recheck-results.json)
+
 Sharing the enumeration descriptor with file visits cut Squid's
 source-search CPU by **3.7–7.2%** and peak RSS by **17–26%** on Linux.
 Choosing refill sizes from the first batch of reads and reusing filename
