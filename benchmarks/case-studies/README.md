@@ -1962,6 +1962,51 @@ read-only command loan has a smaller measured benefit. The maintained
 indexer continues to use checked copy plans.
 [Paired samples, sources, and witnesses](pack-direct-command-results.json) · [ABI reproducers](pack-command-view-results.json)
 
+### Compiling an owned delta result into the host buffer
+
+A compiler prototype lowers the single-pass Squid decoder's owned
+`#[U8]` result into a checked destination supplied by the host. The
+decoder appends views and returns the owner. The generated WebAssembly
+copies from the read-only base or the command packet directly to
+`squid:host_rw`. The prototype entry returns the byte count and keeps
+ordinary owner metadata in guest memory. Both variants use the same
+input, base loan, parser, and checked host cache.
+
+| Pack | Paired CPU change vs copying the guest result | Paired peak RSS change vs copying the guest result |
+| --- | ---: | ---: |
+| Recorded, 2,547 objects | −2.72% to −1.31% | −9.03% to −8.82% |
+| Larger, 6,413 objects | −3.57% to −3.14% | −20.49% to −20.11% |
+
+These are paired medians from 19 rounds per pack on each of two physical
+cores, using direct command inflation in both arms. With cached owner
+metadata and scalar headers, the generated decoder used **0.35–1.14%
+more CPU** than matched Rust over two 19-round comparisons. It used
+**1.91–2.79% more peak RSS** on the recorded pack and **0.22–1.03% more**
+on the larger pack. The alternate C builds increased Squid peak RSS by
+**2.72–4.15%** against the default. Separate process snapshots still
+showed about **100 KiB** extra resident across the combined guest,
+cache, and other private mappings after the scan.
+
+All **1,824** timed indexes matched Git byte for byte. Seven build and
+transport modes passed the 20 suite boundary witnesses and 18 delta
+packs. The generated decoder also passed native canary, alias rejection,
+short destination, and trap recovery checks. C and x64 AOT both
+reproduced the 10 standalone delta witnesses and recovered after a
+destination bounds trap. [Samples, source changes, and witnesses](pack-compiled-destination-results.json)
+
+The prototype has an append-only lowering selected explicitly in the
+scratch compiler. A reproducer appends bytes and then reads the owned
+result. The ordinary compiler returns the correct array. The prototype
+writes the correct bytes to the host but traps at the read, because that
+operation still addresses guest memory. A first supported lowering
+could require proof that the owner only flows through appends and its
+final return, and keep the ordinary copied entry for other callers. A
+broader implementation would need memory-space tracking through reads,
+views, and ownership transfers, plus an ABI and host API for publishing
+the result only on success. The maintained benchmark keeps its copy
+plans while those pieces are absent.
+[Owned-result read reproducer](pack-compiled-destination-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
