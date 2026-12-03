@@ -77,6 +77,49 @@ All **5,460** timed results matched the original output witnesses.
 Each scored variant also passed the 16 edge plans.
 [Paired samples, source patches, and cycle profiles](dense-loop-recheck-results.json)
 
+### Native loop layout with the 32-byte mask intact
+
+Late Wtime rotation preserved the AVX2 mask, but its direct-jump latch
+requirement left the hottest dense-source guard top-tested. Moving that
+guard after its conditional latch in machine-code layout removed the
+unconditional backedge from the no-candidate path. The current scanner
+Wasm, range checks, and 32-start mask were identical across the probes.
+
+The layout used **0.4–0.8% less dense-source CPU** in the focused runs
+and **1.5–3.1% less** on the full six-workload repeat, against the same
+Wtime build without the layout change. Against direct-read Rust in the
+full repeat, it used **2.4% less to 2.6% more dense-source CPU**. It used
+**4.3–4.7% more CPU** than tuned Rust on matching filenames. The layout
+saved **2.3–2.6% CPU** on filenames against the same Wtime build, while
+the archived Squid build still used less CPU there. Adding alignment and
+sinking the candidate-only subtraction increased copied dense-log CPU
+by **2.2–3.2%** in the full repeat. Dense-source guest cycle samples for
+the layout changed by **−2.9% to +1.9%** across the two core placements.
+The patches remain experiments.
+
+The archived Squid configurations led both stock ripgrep modes across
+all six workloads on CPU, wall time, and peak RSS in these runs. Against
+matched Rust they used **1.4–2.2% more CPU** on one-worker sparse source,
+**up to 2.7% more** on dense source, and **1.1–1.9% more** on filenames.
+Borrowed Squid used **2.5–4.6% more CPU** than the fastest Rust runner
+on sparse logs and **11.9–14.2% less** on dense logs. Its peak RSS was
+**25–31% higher** than direct-read Rust's on those plans.
+
+Placing short guards below their latches is a local backend change with
+a measured CPU benefit on some inputs and mixed wall-time results. The
+larger option is to keep loop-invariant 256-bit masks in registers in
+the native backend. The scanner uses Squid's portable `U8x16` operations.
+Wtime combines them after bounds optimization, then emits two
+`vinserti128` instructions for every 32 starts in the dense loop. Keeping
+the expanded operands live could remove both instructions on each
+iteration. This requires allocator and spill support for wider native
+values across blocks, with register pressure as the main tradeoff. The
+workload speedup remains unmeasured.
+
+All **3,876** timed outputs and **384** candidate edge comparisons
+matched their witnesses. The cycle profiles used separate runs.
+[Paired samples, source patches, profiles, and artifact digests](late-loop-layout-results.json)
+
 Sharing the enumeration descriptor with file visits cut Squid's
 source-search CPU by **3.7–7.2%** and peak RSS by **17–26%** on Linux.
 Choosing refill sizes from the first batch of reads and reusing filename
