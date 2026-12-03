@@ -2043,6 +2043,14 @@ closed before the caller can publish the result. It needs coordinated
 compiler, manifest, and host changes. The compiler probe uses a private
 export name and memory, which the current manifest validator rejects. The
 maintained indexer continues to use checked copy plans.
+
+Two further paired series timed deferred reset against stock Git and
+Gitoxide 0.62.0 on both packs. It used **28–35% less CPU** and **80–83%
+less peak RSS** than Gitoxide, with **28–36% less wall time**. Against
+matched Rust, it used **0.6–3.5% more wall time**, **0.7–4.3% more CPU**,
+and **0.2–3.0% more peak RSS**. All 760 additional timed indexes matched
+Git byte for byte. The native CLI accepted the same source compiled for
+the portable ABI and rejected the prototype module at `squid:host_rw`.
 [Paired samples, compiler and host patches, and witnesses](pack-checked-destination-results.json)
 
 ## Reproduce
