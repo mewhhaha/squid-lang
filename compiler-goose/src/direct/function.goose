@@ -246,9 +246,12 @@ struct WorkerM {
     generation: u32 = 0,
     entry: u32 = 0,
 }
+let known_closure_host_view: u8 = 4;
+
 // Statically known closure value within the current Wasm function (surviving
 // inlineSmall boundaries via word-level propagation).
 // kind: 1 = partial of named function, 2 = closure literal, 3 = partial of primitive.
+// known_closure_host_view records that the callback returns a host-backed view.
 struct KnownClosure {
     fn_local: u32 = 0,
     env_local: u32 = 0,

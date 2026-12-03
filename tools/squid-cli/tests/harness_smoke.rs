@@ -179,7 +179,10 @@ io pass_view (cb: &[U8] -> U32 ! {Foreign}): U32 ! {Foreign} =>
 
 io pull_view (cb: U32 -> &[U8] ! {Foreign}): U32 ! {Foreign} =>
   use v <- cb 4
-  return v.length
+  let total: U32 = 0
+  for i in 0 .. v.length:
+    total := self + v[i].to_u32
+  return total
 "#;
 
 #[test]
@@ -317,12 +320,14 @@ fn abi_values_host_views_traps_and_imports() {
             .unwrap(),
         AbiValue::U32(90)
     );
-    assert_eq!(
-        guest
-            .call_with_callback("pull_view", |_| Ok(AbiValue::Bytes(vec![7; 160_000])))
-            .unwrap(),
-        AbiValue::U32(160_000)
-    );
+    for len in [160_000, 0, 4] {
+        assert_eq!(
+            guest
+                .call_with_callback("pull_view", move |_| Ok(AbiValue::Bytes(vec![7; len])))
+                .unwrap(),
+            AbiValue::U32(7 * len as u32)
+        );
+    }
 
     let mut imports = HostImports::default();
     imports.define("squid:host/1", "call_u32_u32", |_, args| {

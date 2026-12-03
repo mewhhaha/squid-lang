@@ -196,7 +196,14 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
             invalidateCheckedContainers(f);
         }
     }
-    return received(g, f, arrow.b, id);
+    let value, receive_error = received(g, f, arrow.b, id);
+    if receive_error == squid_direct_types::Error.none && tagOf(g, value.ty) == squid_direct_types::Tag.view {
+        let known = findKnownClosure(f, w(g, callee, 0), w(g, callee, 1));
+        if known >= 0 && f.known_closures[known].kind == known_closure_host_view {
+            recordViewMem(f, w(g, value, 0), 1);
+        }
+    }
+    return value, receive_error;
 }
 recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let is_tail = f.tail_call_node == id;

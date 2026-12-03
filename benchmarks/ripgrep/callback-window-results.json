@@ -125,6 +125,50 @@
       "sha256": "8f703918134f92440c00cb8344f07bea57517a05544dbbf16320c293801579fa"
     }
   },
+  "compiler_gate": {
+    "cli": {
+      "adjacent_checkout_retry": "Link the existing Ink checkout into the isolated build layout and rerun the two missing-path tests.",
+      "compatibility_retry": "Use the recorded Wtime f1dafd8 binary for memory64 AOT guard pages.",
+      "completed_remaining_targets": 7,
+      "doc_tests": "passed",
+      "ignored": 70,
+      "passed": 1172
+    },
+    "cli_release_binary": {
+      "bytes": 4825176,
+      "sha256": "6f44f4f025faad793bd2d2ae54de306ed36cc4acebec06659b38a711e74c0100"
+    },
+    "cli_release_build": 0,
+    "compiler_release_build": 0,
+    "mode": "full verification with targeted retries",
+    "native_aot": {
+      "bytes": 8230296,
+      "sha256": "362e5377ae2d128a6eadb9225874aeca7bd9579b768b9aae11c3a3967894d167"
+    },
+    "native_guests": {
+      "lang": {
+        "assertionsPassed": 7773,
+        "modulesPassed": 174,
+        "testsPassed": 219
+      },
+      "std": {
+        "assertionsPassed": 618,
+        "modulesPassed": 25,
+        "testsPassed": 61
+      }
+    },
+    "reference_phases": {
+      "harness": 0,
+      "reference-direct": 0,
+      "reference-fixtures": 0,
+      "reference-uniqueness": 0,
+      "verify-bytes_pow10": 0,
+      "verify-goosehash_constants": 0,
+      "verify-lexer_pow10": 0
+    },
+    "success": true,
+    "tested_cli_revision": "e046c211fcee211724d5767ba2b56c36437726f8"
+  },
   "corpora": {
     "events": {
       "bytes": 105096204,

@@ -4533,6 +4533,15 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
     if !via_closure && (is_host_pair || is_single_host_view) {
         ensureHostRoExport(g);
         entry_spec_id = g.internCallSpec(squid_direct_emit::CallSpec { host_ro_mask: 1 });
+    } else if !via_closure {
+        let _, callback_result, has_callback = callbackAbi(g, probe_param);
+        if has_callback && isView(callback_result) {
+            var spec = squid_direct_emit::CallSpec { len: 1 };
+            spec.slots[0] = squid_direct_emit::ClosureSpecSlot {
+                kind: known_closure_host_view, full_ty: probe_param,
+            };
+            entry_spec_id = g.internCallSpec(spec);
+        }
     }
     let instance_id, error = g.namedWithSpec(BindingRef { unit: m.unit, binding: body.binding }, ty, entry_spec_id, false, m, body.root, 0);
     if error != squid_direct_types::Error.none { return error; }
