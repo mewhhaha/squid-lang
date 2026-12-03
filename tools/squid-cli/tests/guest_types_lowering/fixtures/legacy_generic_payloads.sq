@@ -1,0 +1,153 @@
+
+import * as _derive_eq from "std/equality"
+import * as _derive_text from "std/text"
+import * as _derive_codec from "std/codec"
+
+type Token is data = $Token U32
+type Pair [a, b] is data = $Pair (a, b) | $Missing
+
+func Token.eq left -> right => case left, right of
+  $Token l0, $Token r0 =>
+    if not (_derive_eq.Eq.eq l0 r0):
+      return false
+    return true
+  _, _ => false
+const Token.Eq: _derive_eq.Eq Token = { eq: func left -> right => Token.eq left right }
+const Token.Format: _derive_text.Format Token = {
+  format: func value => case value of
+    $Token v0 => _derive_text.join "" #["Token", "(0=", _derive_text.format v0, ")"]
+}
+func _derive_token_encode value => case value of
+  $Token v0 =>
+    let payload0 = _derive_codec.encode v0
+    let out = @array.fill (5 + payload0.length) 0
+    out[0] := 1
+    out[1] := 1
+    out[2] := 1
+    let cursor = 3
+    out[cursor] := 6
+    out[cursor + 1] := payload0.length
+    for index in 0 .. payload0.length:
+      out[cursor + 2 + index] := payload0[index]
+    return out
+const Token.Codec: _derive_codec.Codec Token = {
+  encode: func value => _derive_token_encode value,
+  decode: func words =>
+    if words.length < 3 or words[0] != 1:
+      return $Nothing
+    let tag = words[1]
+    let count = words[2]
+    if tag == 1:
+      if count != 1:
+        return $Nothing
+      let cursor = 3
+      if words.length - cursor < 2:
+        return $Nothing
+      if words[cursor] != 6:
+        return $Nothing
+      let width0 = words[cursor + 1]
+      cursor := self + 2
+      if width0 > words.length - cursor:
+        return $Nothing
+      let payload0 = @array.slice words cursor width0
+      cursor := self + width0
+      let decoded0: Maybe U32 = _derive_codec.Codec.decode payload0
+      let $Some value0 = decoded0 else:
+        return $Nothing
+      if cursor != words.length:
+        return $Nothing
+      return $Some ($Token value0)
+    return $Nothing
+}
+func Pair.eq left -> right => case left, right of
+  $Pair (l0, l1), $Pair (r0, r1) =>
+    if not (_derive_eq.Eq.eq l0 r0):
+      return false
+    if not (_derive_eq.Eq.eq l1 r1):
+      return false
+    return true
+  $Missing, $Missing => true
+  _, _ => false
+const Pair.Eq: _derive_eq.Eq (Pair [a, b]) where { _derive_eq.Eq a, _derive_eq.Eq b } = { eq: func left -> right => Pair.eq left right }
+const Pair.Format: _derive_text.Format (Pair [a, b]) where { _derive_text.Format a, _derive_text.Format b } = {
+  format: func value => case value of
+    $Pair (v0, v1) => _derive_text.join "" #["Pair", "(0=", _derive_text.format v0, ", 1=", _derive_text.format v1, ")"]
+    $Missing => _derive_text.join "" #["Missing"]
+}
+func _derive_pair_encode (value: (Pair [a, b])): #[U32] where { _derive_codec.Codec a, _derive_codec.Codec b } => case value of
+  $Pair (v0, v1) =>
+    let payload0 = _derive_codec.encode v0
+    let payload1 = _derive_codec.encode v1
+    let out = @array.fill (7 + payload0.length + payload1.length) 0
+    out[0] := 2
+    out[1] := 4
+    out[2] := 2
+    let cursor = 3
+    out[cursor] := 10
+    out[cursor + 1] := payload0.length
+    for index in 0 .. payload0.length:
+      out[cursor + 2 + index] := payload0[index]
+    cursor := self + 2 + payload0.length
+    out[cursor] := 20
+    out[cursor + 1] := payload1.length
+    for index in 0 .. payload1.length:
+      out[cursor + 2 + index] := payload1[index]
+    return out
+  $Missing =>
+    return #[2, 5, 0]
+const Pair.Codec: _derive_codec.Codec (Pair [a, b]) where { _derive_codec.Codec a, _derive_codec.Codec b } = {
+  encode: func value => _derive_pair_encode value,
+  decode: func words =>
+    if words.length < 3 or words[0] != 2:
+      return $Nothing
+    let tag = words[1]
+    let count = words[2]
+    if tag == 4:
+      if count != 2:
+        return $Nothing
+      let cursor = 3
+      if words.length - cursor < 2:
+        return $Nothing
+      if words[cursor] != 10:
+        return $Nothing
+      let width0 = words[cursor + 1]
+      cursor := self + 2
+      if width0 > words.length - cursor:
+        return $Nothing
+      let payload0 = @array.slice words cursor width0
+      cursor := self + width0
+      let decoded0: Maybe a = _derive_codec.Codec.decode payload0
+      let $Some value0 = decoded0 else:
+        return $Nothing
+      if words.length - cursor < 2:
+        return $Nothing
+      if words[cursor] != 20:
+        return $Nothing
+      let width1 = words[cursor + 1]
+      cursor := self + 2
+      if width1 > words.length - cursor:
+        return $Nothing
+      let payload1 = @array.slice words cursor width1
+      cursor := self + width1
+      let decoded1: Maybe b = _derive_codec.Codec.decode payload1
+      let $Some value1 = decoded1 else:
+        return $Nothing
+      if cursor != words.length:
+        return $Nothing
+      return $Some ($Pair (value0, value1))
+    if tag == 5:
+      if count != 0:
+        return $Nothing
+      if words.length != 3:
+        return $Nothing
+      return $Some ($Missing)
+    return $Nothing
+}
+
+io const run = func () => return do:
+  let original = $Pair ($Token 42, true)
+  let words = _derive_codec.encode original
+  let decoded: Maybe (Pair [Token, Bool]) = _derive_codec.Codec.decode words
+  break case decoded of
+    $Some value => if value == original then 1 else 0
+    $Nothing => 0

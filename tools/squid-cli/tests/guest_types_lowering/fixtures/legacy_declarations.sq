@@ -1,0 +1,1 @@
+type Ticket is data = $Ticket { number: U32 } | $Empty

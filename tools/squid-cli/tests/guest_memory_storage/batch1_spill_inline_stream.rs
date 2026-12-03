@@ -1,0 +1,234 @@
+use super::helpers::{build, reject, run, words};
+use squid_cli::test_harness::{AbiValue::U32, BuildOptions, GuestInstance};
+
+#[test]
+fn stack_spill_releases_multi_array_allocations() {
+    let result = build(
+        r#"
+io spill_fill (count: U32): U32 =>
+  // Under --stack-mb 4 --heap-mb 8, each 3 MiB fill (786432 U32s) fits individually in 4 MiB,
+  // so the first lives on stack and the second automatically spills to heap without trapping.
+  if count == 0:
+    return 0
+  let a = @array.fill count 11
+  let b = @array.fill count 22
+  let last = count - 1
+  if 0 < a.length and last < a.length and 0 < b.length and last < b.length:
+    return a[0] + a[last] + b[0] + b[last]
+  return 0
+
+io spill_with_cap (count: U32): U32 =>
+  if count == 0:
+    return 0
+  let a: #[U32] = Array.with_capacity count
+  let b: #[U32] = Array.with_capacity count
+  for i in 0 .. count:
+    a := self.push i
+    b := self.push (i + 1)
+  let last = count - 1
+  if last < a.length and last < b.length:
+    return a[last] + b[last]
+  return 0
+"#,
+        &BuildOptions {
+            stack_mb: Some(4),
+            heap_mb: Some(8),
+            ..BuildOptions::default()
+        },
+    );
+    let mut guest = GuestInstance::new(result.wasm()).unwrap();
+    // Two 3 MiB arrays exceed the 4 MiB stack. Six invocations exceed the combined budget.
+    let count = 786_432;
+    for _ in 0..6 {
+        assert_eq!(guest.call("spill_fill", U32(count)).unwrap(), U32(66));
+        assert_eq!(
+            guest.call("spill_with_cap", U32(count)).unwrap(),
+            U32(count - 1 + count)
+        );
+    }
+}
+
+#[test]
+fn single_array_exceeds_old_capacity_limits() {
+    let result = build(
+        r#"
+io big_array (count: U32): U32 =>
+  if count == 0:
+    return 0
+  let xs: #[U32] = Array.with_capacity count
+  for i in 0 .. count:
+    xs := self.push (i & 255)
+  let last = count - 1
+  if 0 < xs.length and last < xs.length:
+    return xs.length + xs[0] + xs[last]
+  return 0
+"#,
+        &BuildOptions {
+            stack_mb: Some(320),
+            heap_mb: Some(16),
+            ..BuildOptions::default()
+        },
+    );
+    let mut guest = GuestInstance::new(result.wasm()).unwrap();
+    let count = 70_000_000;
+    assert_eq!(
+        guest.call("big_array", U32(count)).unwrap(),
+        U32(count + ((count - 1) & 255))
+    );
+}
+
+#[test]
+fn inline_and_cold_override_inlining_and_emit_cold_section() {
+    let mut guest = run(r#"
+@[inline]
+func big_loop_sum (n: U32): U32 =>
+  let acc: U32 = 0
+  for i in 0 .. n:
+    acc := self + (i * 3 + 1)
+  return acc
+
+@[cold]
+func cold_tiny (x: U32): U32 => return x + 7
+
+@[cold]
+func cold_rec (n: U32): U32 =>
+  if n == 0:
+    return 0
+  return n + cold_rec (n - 1)
+
+io run_inline (n: U32): U32 => return big_loop_sum n
+io run_cold (x: U32): U32 => return cold_tiny x + cold_rec 4
+"#);
+    assert_eq!(guest.call("run_inline", U32(10)).unwrap(), U32(145));
+    assert_eq!(guest.call("run_cold", U32(35)).unwrap(), U32(52));
+    let sections = guest.custom_sections("squid:cold").unwrap();
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0][0], 1);
+    assert!(sections[0][1] >= 1);
+    for section in guest.custom_sections("name").unwrap() {
+        let names = String::from_utf8_lossy(section);
+        assert!(names.contains("cold_tiny"));
+        assert!(!names.contains("named.big_loop_sum"));
+    }
+}
+
+#[test]
+fn inline_and_cold_attribute_diagnostics() {
+    for source in [
+        r#"
+@[inline]
+func fact (n: U32): U32 =>
+  if n == 0:
+    return 1
+  return n * fact (n - 1)
+
+io main (n: U32): U32 => return fact n
+"#,
+        r#"
+@[inline]
+func even (n: U32): Bool => if n == 0 then true else odd (n - 1)
+
+func odd (n: U32): Bool => if n == 0 then false else even (n - 1)
+
+io main (n: U32): Bool => return even n
+"#,
+        r#"
+@[inline]
+@[cold]
+func both (x: U32): U32 => return x
+
+io main (x: U32): U32 => return both x
+"#,
+        r#"
+@[inline]
+const not_a_func: U32 = 42
+
+io main (_: Unit): U32 => return not_a_func
+"#,
+    ] {
+        reject(source, "unsupported_attribute");
+    }
+}
+
+#[test]
+fn stream_sources_transformers_consumers_and_effects() {
+    let mut guest = run(r#"
+import * as iter from "std/iter"
+
+io test_pipelines (n: U32): #[U32] =>
+  let r_sum = iter.range 0 n
+    |> iter.map (func x => return x * x + 1)
+    |> iter.filter (func x => return x % 2 == 0)
+    |> iter.sum
+
+  let arr: #[U32] = iter.range 0 n
+    |> iter.filter_map (func x => return if x % 3 == 0 then $Some (x * 2) else $Nothing)
+    |> iter.collect_array
+
+  let arr_sum = iter.from_array arr |> iter.sum
+  let view_sum = iter.from_view (&arr[0 .. arr.length]) |> iter.sum
+
+  let packed: %[U32] = iter.range 1 6 |> iter.collect_packed
+  let packed_prod = iter.from_packed packed |> iter.product
+
+  let seq: ~[U32] = iter.range 1 5 |> iter.collect_seq
+  let seq_sum = iter.from_seq seq |> iter.sum
+
+  let zip_sum = iter.zip_arrays arr arr
+    |> iter.map (func pair =>
+      let (a, b) = pair
+      return a + b)
+    |> iter.sum
+
+  let enum_sum = iter.range 10 15
+    |> iter.enumerate
+    |> iter.map (func pair =>
+      let (idx, v) = pair
+      return idx * v)
+    |> iter.sum
+
+  let take_skip = iter.range 0 20
+    |> iter.skip 5
+    |> iter.take 4
+    |> iter.sum
+
+  let step_sum = iter.range_step 1 10 3 |> iter.sum
+  let rep_sum = iter.repeat 5 7 |> iter.sum
+  let flat_sum = iter.range 1 4
+    |> iter.flat_map (func k => return iter.range 0 k)
+    |> iter.sum
+
+  let found = case (iter.range 0 10 |> iter.find (func x => return x * x > 20)) of
+    $Some v => v
+    $Nothing => 0
+
+  let has_big = if (iter.range 0 10 |> iter.any (func x => return x > 8)) then 1 else 0
+  let all_pos = if (iter.range 1 10 |> iter.all (func x => return x > 0)) then 1 else 0
+  let cnt = iter.range 0 10 |> iter.filter (func x => return x % 2 == 0) |> iter.count
+
+  let scan_sum = iter.range 1 6
+    |> iter.scan_state 0 (func acc -> x => return acc + x)
+    |> iter.sum
+
+  let scan_weighted = iter.range 1 5
+    |> iter.scan 0 (func acc -> x =>
+      let next = acc + x
+      return (next, next * 2))
+    |> iter.sum
+
+  let (logged, _) = @state.run 0 (func () =>
+    use _ <- iter.range 1 5 |> iter.for_each (func x =>
+      use cur <- @state.get (func () => return 0)
+      use _ <- @state.set (cur + x)
+      return ())
+    return ())
+
+  return #[r_sum, arr.length, arr_sum, view_sum, packed_prod, seq_sum, zip_sum, enum_sum, take_skip, step_sum, rep_sum, flat_sum, found, has_big, all_pos, cnt, logged, scan_sum, scan_weighted]
+"#);
+    assert_eq!(
+        guest.call("test_pipelines", U32(10)).unwrap(),
+        words([
+            170, 4, 36, 36, 120, 10, 72, 130, 26, 12, 35, 4, 5, 1, 1, 5, 10, 35, 40,
+        ])
+    );
+}

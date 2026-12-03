@@ -1,0 +1,107 @@
+
+import * as _derive_eq from "std/equality"
+import * as _derive_text from "std/text"
+import * as _derive_codec from "std/codec"
+type Ticket is data = $Ticket { active: Bool, number: U32 } | $Empty
+
+func Ticket.eq left -> right => case left, right of
+  $Ticket { active: l0, number: l1 }, $Ticket { active: r0, number: r1 } =>
+    if not (_derive_eq.Eq.eq l0 r0):
+      return false
+    if not (_derive_eq.Eq.eq l1 r1):
+      return false
+    return true
+  $Empty, $Empty => true
+  _, _ => false
+const Ticket.Eq: _derive_eq.Eq Ticket = { eq: func left -> right => Ticket.eq left right }
+const Ticket.Format: _derive_text.Format Ticket = {
+  format: func value => case value of
+    $Ticket { active: v0, number: v1 } => _derive_text.join "" #["Ticket", "(active=", _derive_text.format v0, ", number=", _derive_text.format v1, ")"]
+    $Empty => _derive_text.join "" #["Empty"]
+}
+
+func _derive_ticket_encode value => case value of
+  $Ticket { active: v0, number: v1 } =>
+    let payload0 = _derive_codec.encode v0
+    let payload1 = _derive_codec.encode v1
+    let out = @array.fill (7 + payload0.length + payload1.length) 0
+    out[0] := 2
+    out[1] := 8
+    out[2] := 2
+    let cursor = 3
+    out[cursor] := 10
+    out[cursor + 1] := payload0.length
+    for index in 0 .. payload0.length:
+      out[cursor + 2 + index] := payload0[index]
+    cursor := self + 2 + payload0.length
+    out[cursor] := 20
+    out[cursor + 1] := payload1.length
+    for index in 0 .. payload1.length:
+      out[cursor + 2 + index] := payload1[index]
+    return out
+  $Empty =>
+    return #[2, 4, 0]
+const Ticket.Codec: _derive_codec.Codec Ticket = {
+  encode: func value => _derive_ticket_encode value,
+  decode: func words =>
+    if words.length < 3 or words[0] != 2:
+      return $Nothing
+    let tag = words[1]
+    let count = words[2]
+    if tag == 8:
+      if count != 2:
+        return $Nothing
+      let cursor = 3
+      if words.length - cursor < 2:
+        return $Nothing
+      if words[cursor] != 10:
+        return $Nothing
+      let width0 = words[cursor + 1]
+      cursor := self + 2
+      if width0 > words.length - cursor:
+        return $Nothing
+      let payload0 = @array.slice words cursor width0
+      cursor := self + width0
+      let decoded0: Maybe Bool = _derive_codec.Codec.decode payload0
+      let $Some value0 = decoded0 else:
+        return $Nothing
+      if words.length - cursor < 2:
+        return $Nothing
+      if words[cursor] != 20:
+        return $Nothing
+      let width1 = words[cursor + 1]
+      cursor := self + 2
+      if width1 > words.length - cursor:
+        return $Nothing
+      let payload1 = @array.slice words cursor width1
+      cursor := self + width1
+      let decoded1: Maybe U32 = _derive_codec.Codec.decode payload1
+      let $Some value1 = decoded1 else:
+        return $Nothing
+      if cursor != words.length:
+        return $Nothing
+      return $Some ($Ticket { active: value0, number: value1 })
+    if tag == 4:
+      if count != 0:
+        return $Nothing
+      if words.length != 3:
+        return $Nothing
+      return $Some ($Empty)
+    return $Nothing
+}
+
+io const encode_v2 = func () => return _derive_codec.encode ($Ticket { active: true, number: 42 })
+io const decode_v2 = func (words: Array U32) : U32 => return do:
+  let decoded: Maybe Ticket = _derive_codec.Codec.decode words
+  break case decoded of
+    $Some ($Ticket { active: true, number: number }) => number
+    _ => 0
+// The application owns migration from its published version 1 layout.
+io const migrate_v1 = func (words: Array U32) : Array U32 => return do:
+  if words.length != 9 or words[0] != 1 or words[1] != 8 or words[2] != 2:
+    return #[]
+  if words[3] != 10 or words[4] != 1 or words[5] > 1:
+    return #[]
+  if words[6] != 20 or words[7] != 1:
+    return #[]
+  break _derive_codec.encode ($Ticket { active: words[5] == 1, number: words[8] })

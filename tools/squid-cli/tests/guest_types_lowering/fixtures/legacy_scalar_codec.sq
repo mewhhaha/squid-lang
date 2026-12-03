@@ -1,0 +1,41 @@
+
+import * as _derive_codec from "std/codec"
+type Fixed is data = $Fixed { number: U32, enabled: Bool }
+
+const unsigned_word = func (value: U32) => return value
+const unsigned_value = func (word: U32) => return $Some word
+const boolean_word = func value => return if value then 1 else 0
+const boolean_value = func (word: U32) => return if word <= 1 then $Some (word == 1) else $Nothing
+func _derive_fixed_encode value => case value of
+  $Fixed { number: v0, enabled: v1 } =>
+    return #[2, 9, 2, 10, 1, boolean_word v1, 20, 1, unsigned_word v0]
+const Fixed.Codec: _derive_codec.Codec Fixed = {
+  encode: func value => _derive_fixed_encode value,
+  decode: func words =>
+    if words.length < 3 or words[0] != 2:
+      return $Nothing
+    let tag = words[1]
+    let count = words[2]
+    if tag == 9:
+      if count != 2:
+        return $Nothing
+      if words.length != 9:
+        return $Nothing
+      if words[3] != 10 or words[4] != 1:
+        return $Nothing
+      let $Some value1 = boolean_value words[5] else:
+        return $Nothing
+      if words[6] != 20 or words[7] != 1:
+        return $Nothing
+      let $Some value0 = unsigned_value words[8] else:
+        return $Nothing
+      return $Some ($Fixed { number: value0, enabled: value1 })
+    return $Nothing
+}
+
+io const encode = func () => return _derive_codec.encode ($Fixed { number: 4294967295, enabled: true })
+io const decode = func (words: Array U32) => return do:
+  let value: Maybe Fixed = _derive_codec.Codec.decode words
+  return case value of
+    $Some ($Fixed { number, enabled }) => if enabled then number else 0
+    $Nothing => 0
