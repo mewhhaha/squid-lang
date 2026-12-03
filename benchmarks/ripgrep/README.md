@@ -7,7 +7,8 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 The updated borrowed scanner uses **19.0–19.3% less CPU** than matched
 windowed Rust on dense logs and **0.7–1.5% more** on sparse logs in the
 latest paired runs. Direct-read Rust uses less peak memory on both logs.
-[Current log and source results](#reusing-predicted-matches-and-vectorizing-the-byte-loop)
+[Current log and source results](#reusing-predicted-matches-and-vectorizing-the-byte-loop) ·
+[Borrowed scanner dispatch experiment](#sampling-before-borrowed-count-dispatch)
 
 On the source tree, frequency-ranked anchor pairs, top-level short-needle
 dispatch, miss-gated offset prediction, and confirmation-vector newline
@@ -1644,6 +1645,44 @@ Wasm views. The vector-test experiment removed nine mask operations and
 nine scalar flag materializations from the x64 module, with mixed
 source-count gains and higher dense-log CPU.
 [Paired samples, source patches, and witnesses](confirm-and-sparse-byte-results.json)
+
+### Sampling before borrowed count dispatch
+
+The borrowed scanner counts matches in the first 1 KiB of a large window
+before choosing a scanner for the rest. An experimental selector skipped
+that pass. It sampled two 128-byte spans and chose single-byte search if
+a needle byte was absent from both. A holdout with dense input behind
+short headers made simpler two-sample selectors use **10.6–13.7% more
+CPU** than the maintained scanner. The guarded variant switched to the
+regular scanner once counted matches reached about one per 256 bytes. It
+passed the last confirmed hit as pending so the regular scanner consumed
+that line's newline exactly once.
+
+The guarded selector cut borrowed dense-source CPU by **8.0–10.9%** and
+wall time by **7.4–7.5%** in two 19-round placements. It used
+**3.6–4.7% more CPU** on sparse logs. On the extended holdout with both
+short and 64 KiB headers, its paired CPU change ranged from **−2.7% to
++6.6%**. Background CPU contention was high. The maintained scanner
+keeps the original dispatch. All **1,596** scored outputs and
+**9,774** input hashes matched. The borrowed variants also passed the
+streaming, lookahead and trap-recovery checks.
+
+A replay of copied dense-source search estimated that carrying unused
+candidate bits across matches would save **0.79%** of SIMD groups.
+The prototype used **10–11% more CPU**. Simply expanding to 64 starts
+raised CPU by **7–8%**. An x64 prototype combined two AVX-512 byte
+predicates and kept both memory loads unmasked so a second load could
+still report an out-of-bounds trap. It saved **0.35–1.56%** dense-source
+CPU in the focused comparison and gave mixed results elsewhere.
+
+The two-sample selector was a local source change with a measurable
+benefit on dense input and a repeatable cost on sparse logs. A broader
+AOT approach could keep a checked 32-byte value and its mask live across
+control flow, avoiding repeated vector assembly. It would require
+liveness, spill and call handling for widened values, with bounds checked
+for every accessed byte. The measured widening probes leave the size of
+that potential gain open.
+[Paired samples, holdouts, safety reproducers, and patches](borrowed-dispatch-results.json)
 
 ## The scanner
 
