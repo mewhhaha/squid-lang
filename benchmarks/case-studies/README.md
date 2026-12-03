@@ -1819,6 +1819,53 @@ into `compiler-goose/` and `host/guest.ts` (preserving Squid's pure
 shadowing / value-semantic model without mutable views).
 [Two-pack gate samples, phase profile, and witnesses](pack-host-rw-results.json)
 
+### Scalar headers and transport cleanup
+
+All **8,960** entry headers in the two scored packs fit in eight bytes.
+On the larger pack, the earlier single-pass profile measured **1.03 ms**
+of CPU in Squid header handling and **0.14 ms** in Rust. A prototype
+passed the first eight bytes as a `U64` and returned the kind, size,
+width, and backward distance in one word. Headers that needed more bytes
+or hit a format limit took the existing checked array path.
+
+| Prototype | Comparison control | Paired CPU change | Paired peak RSS change |
+| --- | --- | ---: | ---: |
+| Scalar header in the same runner | Array header in the same runner | −0.81% to −0.49% | −0.31% to +0.31% |
+| Standalone scalar header build | Maintained Squid | −0.86% to +0.16% | −0.14% to +1.41% |
+| Defer the successful delta call's packet reset | Linked C single-pass prototype | −0.49% to −0.20% | −0.21% to +0.70% |
+| x64 single-pass shared object | C single-pass shared object | −1.90% to +1.25% | −0.15% to +0.46% |
+
+These are paired medians from 19 rounds per pack on each of two physical
+cores, with 29 fresh rounds for the standalone comparison. In those 29
+rounds, the standalone prototype used **1.3–1.8% more CPU**, **0.8–1.9% more
+wall time**, and **2.7–3.6% more peak RSS** than matched Rust. Guard pages
+changed x64 CPU by as much as the backend choice across the two packs.
+Both x64 shared objects used about **5% more peak RSS** than matched Rust.
+The maintained Squid build keeps the checked array header and linked C
+backend. [Paired samples, source patches, and artifact identities](pack-header-transport-results.json)
+
+Every timed index matched Git. The scalar and deferred-reset builds passed
+20 suite boundary witnesses and 18 delta packs. The scalar check compared
+**16,820** header encodings against the legacy decoder and exercised
+**1,820** truncated inputs. Four native tests checked the deferred reset
+with repeated use, overlapping loans, traps, and recovery. Each shared
+object also passed the 18 delta packs.
+[Input distributions, output hashes, and verification](pack-header-transport-results.json)
+
+Deferring reset until the next packet write is a small host change for a
+future single-pass implementation. It saves one call per successful delta
+and leaves invocation cleanup in place. The scalar path still duplicates
+wire encoding across Rust and Squid. An `@[packed(U64)]` record can describe
+the result within Squid, but returning it from an `io` function currently
+produces `entry_type` because ABI 8 rejects the nominal result. A typed
+packed return would simplify the source. It would still leave one guest
+call per header. The larger change is destination-passing for an owned
+guest result backed by exclusive host storage. That requires compiler
+and host support for checking the output extent and releasing the binding
+on traps. The single-pass gate measures its CPU benefit. The layout and
+backing changes still need to close the RSS gap.
+[Packed record reproducer](pack-header-transport-results.json) · [Single-pass gate](pack-host-rw-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
