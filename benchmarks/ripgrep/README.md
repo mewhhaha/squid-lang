@@ -4,6 +4,38 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Linking the native x64 scanner into the runner
+
+An experimental fully static runner used **38.6–42.1% less peak RSS**
+than the shared-library build of the same copied scanner across the six
+original plans. Embedding the scanner while keeping dynamic libc left
+peak RSS close to the shared-library build. The footprint gain came
+with the fully static process. The three builds used the same Wasm,
+31,577 bytes of x64 code, and input windows. The experiment preserved
+all 23 ABI symbol offsets and kept code, constants, and guard state in
+separate segments.
+
+On the three source count plans, the static Squid arm used **0.5–2.0% less
+CPU** than direct Rust in the same executable. Its dense-source wall
+time was **1.5–9.7% higher**, and peak RSS was equal or up to **2.0% higher**
+across the source count plans. In a separate 21-round filename repeat,
+Squid took **5.7–7.8% less wall time** than the tuned Rust runner with
+both linked fully statically. CPU ranged from **0.4% lower to 1.2% higher**,
+and both used **1,716 KiB** peak RSS. Sparse logs were the only plan where
+the copied arm could still lose a scored metric to stock ripgrep. Its CPU versus stock
+`--mmap` ranged from **1.7% lower to 4.4% higher**. Against prefaulted
+Rust, the copied arm used **36–48% more CPU** on the two log plans. The
+192 KiB borrowed runner remained the faster Squid arm for logs.
+
+All **2,002** timed outputs and **289** edge checks matched their witnesses.
+The reproducer is pinned to one scanner binary and uses a fixed linker
+layout. A reusable Wtime object target would emit relocations for
+cross-section references and give each module its own exported symbols.
+That would let hosts link newly compiled scanners and let the linker
+place each section. The remaining log CPU gap calls for cheaper input
+handling as well.
+[Paired timings, artifact hashes, and reproducer](x64-linked-results.json)
+
 ### Filtering clustered false starts and avoiding metadata calls
 
 The borrowed scanner now switches from its single-byte filter to the
