@@ -239,6 +239,7 @@ export default grammar({
         $.parenthesized,
         $.bracketed,
         $.braced,
+        alias($.completion_constructor_pattern, $.constructor_parameter),
       ),
 
     binding_keyword: (_) => choice("const", "let"),
@@ -313,16 +314,18 @@ export default grammar({
       ),
 
     completion_constructor_pattern: ($) =>
-      seq(
-        $.constructor_reference,
-        optional(choice(
-          $.identifier,
-          $.integer,
-          $.parenthesized,
-          $.bracketed,
-          $.braced,
-          $.completion_constructor_pattern,
-        )),
+      prec.right(
+        seq(
+          $.constructor_reference,
+          optional(choice(
+            $.identifier,
+            $.integer,
+            $.parenthesized,
+            $.bracketed,
+            $.braced,
+            $.completion_constructor_pattern,
+          )),
+        ),
       ),
 
     binding_annotation: ($) =>

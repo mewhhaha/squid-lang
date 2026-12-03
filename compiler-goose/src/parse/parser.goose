@@ -1067,19 +1067,28 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
   let point=current(p,source,tokens).start; var unit=false; var own=false; var name: Symbol=0; var annotation: Id=0; var constraints=Where {}; var pattern_parameter: Id=0;
   if eat(p,source,tokens,t_l_paren) {
    if eat(p,source,tokens,t_r_paren) { unit=true; }
-   else if at(p,source,tokens,t_hash) { pattern_parameter=pattern(p,source,tokens); expect(p,source,tokens,t_r_paren); name=collection_name(p,source,tokens,point); }
-   else if at(p,source,tokens,t_identifier)&&text(p,source,current(p,source,tokens))=="own"&&peek(p,tokens,1)==t_identifier&&peek(p,tokens,2)==t_r_paren {
-    // `(own name)`: a parameter taken over whose type is left to be found.
-    advance(p,source,tokens); own=true; name=lower_identifier(p,source,tokens); expect(p,source,tokens,t_r_paren);
-   }
    else {
-    name=lower_identifier(p,source,tokens); expect(p,source,tokens,t_colon);
-    // `own` before the whole type marks a parameter the function takes
-    // over; before a function type's first part it belongs to that type.
-    annotation=type_expression(p,source,tokens);
-    if p.failure==squid_error::Error.none&&p.tree.node(annotation).tag==a_type_usage&&p.tree.node(annotation).a==(squid_parse_ast::usagekind_own as u32) { own=true; annotation=p.tree.node(annotation).b; } constraints=where_clause(p,source,tokens); expect(p,source,tokens,t_r_paren);
+    if word(p,source,tokens,"own")&&pattern_tag(peek(p,tokens,1)) { advance(p,source,tokens); own=true; }
+    let tag=currentTag(p,tokens);
+    let named=tag==t_identifier||tag==t_type_identifier||tag==t_kw_true||tag==t_kw_false;
+    if named&&(peek(p,tokens,1)==t_colon||peek(p,tokens,1)==t_r_paren) {
+     name=lower_identifier(p,source,tokens);
+    } else {
+     let first=pattern(p,source,tokens);
+     pattern_parameter=lambda_pattern_tail(p,source,tokens,first,point);
+    }
+    if eat(p,source,tokens,t_colon) {
+     // `own` on the whole type takes ownership of this parameter.
+     annotation=type_expression(p,source,tokens);
+     if p.failure==squid_error::Error.none&&p.tree.node(annotation).tag==a_type_usage&&p.tree.node(annotation).a==(squid_parse_ast::usagekind_own as u32) { own=true; annotation=p.tree.node(annotation).b; }
+     constraints=where_clause(p,source,tokens);
+    }
+    expect(p,source,tokens,t_r_paren);
    }
+  } else if at(p,source,tokens,t_hash)||at(p,source,tokens,t_l_bracket)||at(p,source,tokens,t_l_brace) {
+   pattern_parameter=pattern(p,source,tokens);
   } else { name=lower_identifier(p,source,tokens); }
+  if pattern_parameter!=0 { name=collection_name(p,source,tokens,point); }
   var flags: u32=0; if unit { flags=1; } if own { flags|=8; }
   let parameter=add(p,source,tokens,a_parameter,name,annotation,extra(p,source,tokens,[flags,constraints.predicates.start,constraints.predicates.len,constraints.node]),point);
   if p.failure!=squid_error::Error.none { let __cleanup_result_38_0: Id = 0; parameters.deinit(); return __cleanup_result_38_0; } if pattern_parameter!=0 { p.tree.extra.items[p.tree.node(parameter).c]|=4; }
@@ -1093,7 +1102,12 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
  var index=parameters.len;
  while index!=0 {
   index--; let parameter=parameters.items[index];
-  if parameter.pattern!=0 { let argument=add(p,source,tokens,a_name,parameter.name,0,0,parameter.start); let binding=add(p,source,tokens,a_let_stmt,parameter.pattern,argument,extra(p,source,tokens,[0 as u32,0,0,0,0]),parameter.start); let result_statement=add(p,source,tokens,a_return_stmt,body,0,0,parameter.start); body=list_node(p,source,tokens,a_block,[binding,result_statement],parameter.start); }
+  if parameter.pattern!=0 {
+   let argument=add(p,source,tokens,a_name,parameter.name,0,0,parameter.start);
+   let binding=add(p,source,tokens,a_let_stmt,parameter.pattern,argument,extra(p,source,tokens,[0 as u32,0,0,0,0]),parameter.start);
+   let result=add(p,source,tokens,a_return_stmt,body,0,0,parameter.start);
+   body=list_node(p,source,tokens,a_block,[binding,result],parameter.start);
+  }
   var annotation: Id=0; if index==parameters.len-1 { annotation=result; } var point=parameter.start; if index==0 { point=start; } body=add(p,source,tokens,a_lambda,parameter.node,body,annotation,point);
  }
  let __cleanup_result_42_0: Id = body; parameters.deinit(); return __cleanup_result_42_0;
@@ -2020,6 +2034,18 @@ fn pattern_int_endpoint(p: Parser&,source: const u8[:],tokens: const Token[:]) -
  if eat(p,source,tokens,t_integer) { return integer_literal(p,source,tokens,t,a_pattern_integer); }
  if eat(p,source,tokens,t_char_literal) { return char_literal_node(p,source,tokens,t,a_pattern_integer); }
  return fail(p,source,tokens,c_expected_pattern);
+}
+recursive fn lambda_pattern_tail(p: Parser&,source: const u8[:],tokens: const Token[:],first: Id,start: u32) -> Id {
+ if first==0||!eat(p,source,tokens,t_comma) { return first; }
+ var values=ScratchIdBuffer {};
+ values.push(first);
+ while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_paren) {
+  values.push(pattern(p,source,tokens));
+  if !eat(p,source,tokens,t_comma) { break; }
+ }
+ let result=list_node(p,source,tokens,a_pattern_product,values.items,start);
+ values.deinit();
+ return result;
 }
 recursive fn pattern(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if !enter(p,source,tokens) { return 0; }  let t=current(p,source,tokens); let start=t.start;

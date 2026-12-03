@@ -216,7 +216,7 @@ EntryProcessDecl = "#process" "const" LowerName ":" Type "=" "{" "init" ":" Call
 FuncDecl  = "func" ValuePath Param ("->" Param)* ":" Type ("!" EffectSet)?
             Where? "=>" Body
 ValuePath = (UpperName ".")* LowerName
-Param     = "(" ")" | "(" "own"? Pattern ":" Type ")"
+Param     = LambdaParam
 Body      = Expression | Suite
 ```
 
@@ -612,8 +612,17 @@ Range       = Expression ".." Expression
 ```
 Lambda      = "func" LambdaParam ("->" LambdaParam)*
               (":" Type ("!" EffectSet)?)? "=>" Body
-LambdaParam = LowerName | "_" | "(" ")" | "(" "own"? Pattern (":" Type)? ")"
+LambdaParam = LowerName | "_" | "(" ")" | "(" Pattern "," Pattern,+ ")"
+            | "$" CtorPath PatternAtom? | "[" ArrayPatElem,* "]"
+            | "{" FieldPattern,* "}" | "(" "own"? Pattern (":" Type)? ")"
 ```
+
+Each parameter binds one argument. Tuple parameters such as `func (x, y) => x + y`
+and constructor parameters such as `func $Id value => value` destructure that
+argument before evaluating the body. Use an outer pair of parentheses for an
+annotation, as in `func ((x, y): (U32, U32)) => x + y`.
+Parameter patterns must match every value of the parameter type, just like
+patterns in a `let` binding without `else`.
 
 Lambdas follow the 2A/2B rules (Section 6.4).
 

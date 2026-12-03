@@ -1,0 +1,4 @@
+// rejects: non_exhaustive_match
+func unwrap $Some value => value
+
+io main (): U32 => unwrap ($Some 42)

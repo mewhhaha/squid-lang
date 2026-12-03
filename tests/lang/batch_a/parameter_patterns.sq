@@ -1,0 +1,30 @@
+import * as array from "std/array"
+
+type Id is data = $Id U32
+
+func add_pair (x, y): U32 => x + y
+
+func read_id $Id value -> (offset: U32): U32 => value + offset
+
+test "a tuple parameter accepts one value":
+  let pair = (2u32, 3u32)
+  let add = func ((x, y): (U32, U32)) => x + y
+  return add_pair pair == 5 and add pair == 5
+
+test "a predicate can destructure its parameter":
+  let pairs = #[(1u32, 2u32), (3u32, 3u32)]
+  let matches = array.filter (func (x, y) => x == y) pairs
+  if matches.length != 1:
+    return false
+  let (x, y) = matches.at 0
+  return x == 3 and y == 3
+
+test "a constructor parameter works in a block body and a curried function":
+  let get = func $Id value =>
+    let doubled = value * 2
+    return doubled
+  return get ($Id 5) == 10 and read_id ($Id 5) 1 == 6
+
+test "a record parameter binds its fields":
+  let add = func ({ left, right }: { left: U32, right: U32 }) => left + right
+  return add { left: 2u32, right: 3u32 } == 5

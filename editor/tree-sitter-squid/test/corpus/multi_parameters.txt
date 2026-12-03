@@ -25,3 +25,39 @@ const add = func (left: U32) -> (right: U32) => return left + right
   (identifier)
   (operator)
   (identifier))
+
+==================
+Tuple and constructor patterns each bind one parameter
+==================
+
+const add = func (x, y) => x + y
+const unwrap = func $Id value => value
+
+---
+
+(source_file
+  (function_binding
+    (binding_keyword)
+    (identifier)
+    (operator)
+    (lambda_header
+      (parenthesized
+        (identifier)
+        (separator)
+        (identifier))))
+  (operator)
+  (identifier)
+  (operator)
+  (identifier)
+  (function_binding
+    (binding_keyword)
+    (identifier)
+    (operator)
+    (lambda_header
+      (constructor_parameter
+        (constructor_reference
+          (constructor_marker)
+          (type_identifier))
+        (identifier))))
+  (operator)
+  (identifier))
