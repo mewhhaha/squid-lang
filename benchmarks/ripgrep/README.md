@@ -1742,6 +1742,35 @@ across vector reads, while checking the bound on entry and preserving
 recovery from a short or missing loan. The borrowed filename arm remains
 experimental. [Cycle samples and loan recovery cases](borrowed-filename-batch-results.json)
 
+### Keeping the SIMD mask together through inlining
+
+Removing the offset predictor made copied source counts use **40–56% more
+CPU** in the same-host comparison. The compiler inlined the shorter count
+body into its caller. At the added depth, the two byte-mask helpers became
+separate Wasm calls inside the hot loop, preventing AVX2 mask fusion. Cycle samples
+on both source needles moved from the fused AVX2 loop to the helper's 128-bit
+masks and the vector-to-integer moves around the calls.
+
+Applying `@[inline]` to the mask helper restored the hot AVX2 loop. The
+maintained scanner already emitted byte-identical Wasm with that hint.
+With fusion restored, removing the predictor still used **16.6–16.7% more
+CPU** on dense logs, where the offset is often correct. A scalar tail that
+checks one anchor before comparing the literal saved **0.8–1.5%** dense-source
+CPU in the same-host predictor recheck. The improvement was smaller in the
+record-return comparison. Returning the hit position and newline result as
+a named record reduced Wasm size by 138 bytes and gave mixed macro results.
+The case study keeps its current scanner.
+
+All **8,418** timed outputs matched, including the sparse filename holdout.
+Seven builds each passed **4,416** streaming, **2,496** filename, **2,496**
+initial-batch, and seven malformed-packet recovery checks. A low-effort
+option for this pattern is the existing inline hint. A compiler change could
+consider the cost of splitting vector arguments at a call boundary when
+inlining small helpers at deeper call sites. It would also need to bound code
+growth in loops. The restored loop measures the cost of losing fusion in the
+probe, and the maintained scanner already captures that gain.
+[Paired timings, hot instructions, and source patches](count-predictor-results.json)
+
 ## The scanner
 
 `io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
