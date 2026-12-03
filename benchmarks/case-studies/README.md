@@ -678,7 +678,7 @@ unfiltered rows when compression expands the data. The prototype
 detects that case and uses the existing encoder on a second pass.
 [Codec patches, input recipe, and paired samples](thumbnail-png-encode-results.json)
 
-The scoped guest and whole-image encoder are the current build. Keeping
+The whole-image encoder served as the control for this prototype. Keeping
 the file bytes with a streaming encoder requires support for both
 complete filtered-row writes and the stored-block fallback. The
 prototype passed all nine scored PNGs, three incompressible PNGs, 729
@@ -693,6 +693,54 @@ That is an upper bound on the payload it could remove from memory.
 This would need a codec API for seekable output and staged publication
 so decompression or write errors can discard the partial files.
 [Recorded payload sizes](thumbnail-png-encode-results.json)
+
+### Writing compressed thumbnail rows to a seekable file
+
+Each resized band now feeds a shared RGB row encoder. It keeps only the
+last row of the previous band and the filter scratch for each scale. The
+encoder sends each complete filtered row to fdeflate, streams compressed
+data to a temporary file, and fills in the single IDAT chunk's length and
+CRC. It publishes the outputs after the source PNG passes trailer
+validation. Squid and both row-batched Rust controls use the same encoder.
+
+| Implementation on CPU 7 | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Previous Squid | 249.54 ms | 237.10 ms | 22.75 MiB |
+| Squid with seekable PNG output | **239.59 ms** | **228.28 ms** | **5.05 MiB** |
+| Native SIMD Rust, full frame | 263.13 ms | 251.55 ms | 90.92 MiB |
+| Native SIMD Rust, 256-row stream | 255.87 ms | 243.65 ms | 11.19 MiB |
+| Native SIMD Rust, 32-row stream | 282.81 ms | 270.31 ms | 5.43 MiB |
+
+In 19 paired rounds on each of two physical cores, Squid used **3.7–3.8%
+less CPU**, **3.9–4.3% less wall time**, and **77.8–78.1% less peak RSS**
+than the previous build. It used **6.2–6.3% less CPU** and **6.5% less
+wall time** than the fastest native SIMD control. It used **7.2–7.7%
+less peak RSS** than the 32-row Rust control, which used the least memory
+among the Rust builds. A separate 13-round repeat with Wtime `e3b0697`
+confirmed the lead on all three metrics and used the same Wasm.
+[Paired samples, profiles, and artifact identities](thumbnail-seekable-encode-results.json)
+
+The public codec APIs let the encoder write compressed bytes directly.
+The filter still has to match the pinned codec's adaptive scoring and tie
+order. AVX2 scores the four candidate filters in byte lanes. The scalar
+path uses the same scoring rules. When compressed output would exceed the
+pinned stored-block threshold, the encoder decodes the staged thumbnail
+and writes the stored-block form. That adds work for the affected scale,
+with no second decode or resize of the original photo.
+
+All nine scored PNGs and 741 image output witnesses per engine matched
+byte for byte. The verifier also covered the 20 suite boundary witnesses,
+the six original case-study outputs, incomplete PNGs, a failing staged
+write, and `/dev/full`. The Paeth test compared every byte combination
+against the specification for both scalar and AVX2 predictors.
+
+On the larger photos, the seekable writer removes the compressed output
+buffers as well as the full resized images. It requires a filesystem that
+can stage a file beside its destination. On CPU 7, input decode still
+took about **188 ms** of **240 ms** end to end. A faster input decoder
+could yield a larger CPU gain than another encoder change. It would need
+separate checks for row parity, trailer validation, and resident memory on
+the original images. [Phase timings and failure witnesses](thumbnail-seekable-encode-results.json)
 
 ## Git pack indexing
 

@@ -1,3 +1,5 @@
+mod png_rows;
+
 use crate::aot::Guest;
 use anyhow::{Context, Result, ensure};
 use fast_image_resize::{
@@ -117,13 +119,14 @@ fn visit_batch(
     Ok(())
 }
 
-fn resize_rows(guest: &mut Guest, mut rows: PngRows<'_>) -> Result<([Vec<u8>; 3], Duration)> {
+fn resize_rows(
+    guest: &mut Guest,
+    mut rows: PngRows<'_>,
+    mut emit: impl FnMut(usize, &[u8]) -> Result<()>,
+) -> Result<Duration> {
     let (width, height) = rows.dimensions();
     ensure!(width <= 16384 && height <= 16384, "invalid RGB8 payload");
     let stride = width as usize * 3;
-    let mut images = FACTORS.map(|factor| {
-        Vec::with_capacity((width / factor) as usize * (height / factor) as usize * 3)
-    });
     let mut y = 0;
     let mut decode = Duration::ZERO;
     while y < height {
@@ -149,8 +152,7 @@ fn resize_rows(guest: &mut Guest, mut rows: PngRows<'_>) -> Result<([Vec<u8>; 3]
             },
             |batch| {
                 visit_batch(batch, width, count, |index, _, _, _, image| {
-                    images[index].extend_from_slice(image);
-                    Ok(())
+                    emit(index, image)
                 })
             },
         )?;
@@ -158,19 +160,21 @@ fn resize_rows(guest: &mut Guest, mut rows: PngRows<'_>) -> Result<([Vec<u8>; 3]
     }
     let start = Instant::now();
     rows.finish()?;
-    Ok((images, decode + start.elapsed()))
+    Ok(decode + start.elapsed())
 }
 
 fn resize_native_rows(
     resizer: &mut Resizer,
     mut rows: PngRows<'_>,
     batch_rows: u32,
-) -> Result<([Vec<u8>; 3], Duration)> {
+    mut emit: impl FnMut(usize, &[u8]) -> Result<()>,
+) -> Result<Duration> {
     let (width, height) = rows.dimensions();
     let stride = width as usize * 3;
+    let max_rows = (batch_rows + FACTORS[2] - 1).min(height);
+    let mut scratch = vec![0; max_rows as usize * stride];
     let mut images =
-        FACTORS.map(|factor| vec![0; (width / factor) as usize * (height / factor) as usize * 3]);
-    let mut scratch = vec![0; (batch_rows + FACTORS[2] - 1).min(height) as usize * stride];
+        FACTORS.map(|factor| vec![0; (width / factor) as usize * (max_rows / factor) as usize * 3]);
     let mut y = 0;
     let mut decode = Duration::ZERO;
     while y < height {
@@ -185,12 +189,10 @@ fn resize_native_rows(
         rows.read_rgb(band)?;
         decode += start.elapsed();
         let source = fast_image_resize::images::ImageRef::new(width, count, band, PixelType::U8x3)?;
-        for (factor, image) in FACTORS.into_iter().zip(&mut images) {
+        for (slot, (factor, image)) in FACTORS.into_iter().zip(&mut images).enumerate() {
             let (w, h) = (width / factor, count / factor);
-            let start = (y / factor) as usize * w as usize * 3;
             let length = w as usize * h as usize * 3;
-            let mut target =
-                Image::from_slice_u8(w, h, &mut image[start..start + length], PixelType::U8x3)?;
+            let mut target = Image::from_slice_u8(w, h, &mut image[..length], PixelType::U8x3)?;
             let options = ResizeOptions::new()
                 .resize_alg(ResizeAlg::Convolution(FilterType::Box))
                 .crop(0.0, 0.0, f64::from(w * factor), f64::from(h * factor));
@@ -203,12 +205,54 @@ fn resize_native_rows(
                     .context("expected RGB8 target")?,
                 &options,
             )?;
+            emit(slot, target.buffer())?;
         }
         y += count;
     }
     let start = Instant::now();
     rows.finish()?;
-    Ok((images, decode + start.elapsed()))
+    Ok(decode + start.elapsed())
+}
+
+fn encode_bands(
+    engine: &Engine<'_>,
+    resizer: &mut Resizer,
+    rows: PngRows<'_>,
+    output: &Path,
+    index: usize,
+) -> Result<(Duration, Duration, Duration)> {
+    let (width, height) = rows.dimensions();
+    let start = Instant::now();
+    let encoders =
+        FACTORS.map(|factor| png_rows::Encoder::new(output, width / factor, height / factor));
+    let [a, b, c] = encoders;
+    let mut encoders = [a?, b?, c?];
+    let setup = start.elapsed();
+    let mut encoding = Duration::ZERO;
+    let start = Instant::now();
+    let mut emit = |slot: usize, pixels: &[u8]| {
+        let start = Instant::now();
+        encoders[slot].push(pixels)?;
+        encoding += start.elapsed();
+        Ok(())
+    };
+    let read = match *engine {
+        Engine::Squid(module) => resize_rows(&mut Guest::load(module)?, rows, &mut emit)?,
+        Engine::RustRows(batch_rows) => {
+            let read = resize_native_rows(resizer, rows, batch_rows, &mut emit)?;
+            resizer.reset_internal_buffers();
+            read
+        }
+        Engine::RustFull => unreachable!("whole-image resize does not encode bands"),
+    };
+    let scale = start.elapsed().saturating_sub(read + encoding);
+    let start = Instant::now();
+    let [a, b, c] = encoders;
+    let encoded = [a.finish()?, b.finish()?, c.finish()?];
+    for (factor, image) in FACTORS.into_iter().zip(encoded).rev() {
+        image.write(&output.join(format!("{index}-{factor}.png")))?;
+    }
+    Ok((read, scale, setup + encoding + start.elapsed()))
 }
 
 pub fn run(engine: Engine<'_>, output: &Path, inputs: &[&Path]) -> Result<()> {
@@ -231,52 +275,13 @@ pub fn run(engine: Engine<'_>, output: &Path, inputs: &[&Path]) -> Result<()> {
                     "input is smaller than the thumbnail factor"
                 );
                 match engine {
-                    Engine::Squid(module) => {
+                    Engine::Squid(_) | Engine::RustRows(_) => {
                         decode += start.elapsed();
-                        let start = Instant::now();
-                        // Scope the stateless guest to resizing so its linear memory and
-                        // stack are released before PNG compression allocates output buffers.
-                        let mut guest = Guest::load(module)?;
-                        let (images, decode_rows) = resize_rows(&mut guest, rows)?;
-                        drop(guest);
-                        resize += start.elapsed() - decode_rows;
-                        decode += decode_rows;
-                        let start = Instant::now();
-                        // Encode smallest scales first and drop each image immediately so the
-                        // smaller output buffers are released before the largest 2× encode.
-                        for (factor, buffer) in FACTORS.into_iter().zip(images).rev() {
-                            encode(
-                                output,
-                                index,
-                                factor,
-                                width / factor,
-                                height / factor,
-                                &buffer,
-                            )?;
-                        }
-                        encoding += start.elapsed();
-                        continue;
-                    }
-                    Engine::RustRows(batch_rows) => {
-                        decode += start.elapsed();
-                        let start = Instant::now();
-                        let (images, decode_rows) =
-                            resize_native_rows(&mut resizer, rows, batch_rows)?;
-                        resizer.reset_internal_buffers();
-                        resize += start.elapsed() - decode_rows;
-                        decode += decode_rows;
-                        let start = Instant::now();
-                        for (factor, buffer) in FACTORS.into_iter().zip(images).rev() {
-                            encode(
-                                output,
-                                index,
-                                factor,
-                                width / factor,
-                                height / factor,
-                                &buffer,
-                            )?;
-                        }
-                        encoding += start.elapsed();
+                        let (read, scale, write) =
+                            encode_bands(&engine, &mut resizer, rows, output, index)?;
+                        decode += read;
+                        resize += scale;
+                        encoding += write;
                         continue;
                     }
                     Engine::RustFull => {

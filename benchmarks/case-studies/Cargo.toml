@@ -18,11 +18,13 @@ bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
 crc32fast = "=1.5.0"
 csv = "=1.4.0"
 fast_image_resize = "=6.1.0"
+fdeflate = "=0.3.7"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 libdeflate-sys = "=1.26.1"
 libloading = "=0.8.9"
 png = "=0.18.1"
 sha1 = "=0.10.7"
+tempfile = "=3.27.0"
 zlib-rs = "=0.6.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
