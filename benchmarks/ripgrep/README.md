@@ -123,6 +123,43 @@ All **4,446** timed outputs and **448** candidate edge comparisons
 matched their witnesses. The cycle profiles used separate runs.
 [Paired samples, source patches, profiles, and artifact digests](late-loop-layout-results.json)
 
+### Reusing expanded AVX2 operands
+
+Wtime can duplicate the upper halves of two loop-invariant operands when
+entering the vector loop. The two comparisons then read those same
+registers on each iteration. A path that handles a candidate repeats the
+expansion when it returns to the loop. The Squid scanner and its Wasm
+are identical to the archived build.
+
+A native replay of the original source files isolated the two repeated
+vector expansions. Keeping the operands live saved **4.4–5.5% CPU** in
+the sparse scan and **0.4–1.1%** in the dense scan. Both versions reported
+the same matching-line and candidate totals. Search timings below also
+include directory traversal, reads, invocation, and output.
+
+Reusing the operands and moving the guard after its latch cut paired CPU
+against the same unmodified Wtime build by **1.7–3.9%** on four-worker
+sparse source, **0.7–3.2%** on dense source, and **1.7–3.3%** on matching
+filenames. Across four full repeats, four-worker sparse CPU was **0.16–2.45%**
+lower than matched Rust. Wall time ranged from **0.4% lower to 4.6% higher**.
+Dense CPU ranged from a tie to **1.9% higher**, and filename CPU and peak
+RSS were **1.9–2.4%** and **6.6–8.4%** higher than tuned Rust. The strongest
+borrowed-log scorer continued to use its C backend.
+
+Restricting the layout change to loops that reuse both operands produced
+the same native search binary as the combined probe. The corresponding
+CSV, replay, thumbnail, Git pack, and HTTP native modules were byte-identical
+with the optimization disabled. All **5,880** timed search outputs and
+**512** edge comparisons matched their witnesses.
+
+The local change uses the usual allocation of the 128-bit operands and
+only extends them through short cycles. A more general backend could
+retain the upper halves across larger regions and spill them under
+register pressure. The replay estimates the cost of the repeated
+expansion on these inputs. The gain from extending the optimization to
+more regions remains unmeasured.
+[Paired timings, native replay, cycle profiles, and exact artifacts](wide-register-reuse-results.json)
+
 Sharing the enumeration descriptor with file visits cut Squid's
 source-search CPU by **3.7–7.2%** and peak RSS by **17–26%** on Linux.
 Choosing refill sizes from the first batch of reads and reusing filename
