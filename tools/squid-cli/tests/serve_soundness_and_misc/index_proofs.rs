@@ -3,6 +3,31 @@ use squid_cli::test_harness::{BuildOptions, TempProject};
 use squid_cli::wasm_abi::extract_custom_sections;
 
 #[test]
+fn strict_indexing_proves_matching_borrowed_slice_lengths() {
+    let source = r####"io read (offset: U32): U32 =>
+  let values = #[1u32, 2u32, 3u32, 4u32, 5u32]
+  let end = values.length
+  if offset >= end:
+    return 0
+  let columns = end - offset
+  let left = &values[0..columns]
+  let right = &values[offset..end]
+  let total = 0u32
+  for i in 0..columns:
+    total := self + left[i] + right[i]
+  return total
+"####;
+    let mut guest = guest(&strict_compile(source, false));
+    assert_eq!(word(&mut guest, "read", 0), 30);
+    assert_eq!(word(&mut guest, "read", 2), 18);
+    assert_eq!(word(&mut guest, "read", 4), 6);
+    assert_eq!(word(&mut guest, "read", 5), 0);
+
+    let shorter = source.replace("offset..end]", "offset..(end - 1)]");
+    reject_index_proof(&shorter, "index_proof_required");
+}
+
+#[test]
 fn strict_indexing_rejects_missing_empty_and_stale_proofs() {
     reject_index_proof(
         r####"io read (i: U32): U32 =>

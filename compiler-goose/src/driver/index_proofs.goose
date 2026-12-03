@@ -2024,6 +2024,52 @@ fn sameLengthRoot(units: const Module[:], m: const Module&, definitions: const u
     return cur;
 }
 
+// A successfully constructed view has exactly end - start elements.
+fn viewEndpoints(m: const Module&, definitions: const u32[:], owner: u32) -> u32, u32 {
+    let source = origin(m, definitions, owner);
+    let node = m.node(source);
+    if node.tag != squid_check_core::Tag.storage || node.c != squid_check_storage_ops::opCode(squid_check_storage_ops::Op.view) {
+        return 0, 0;
+    }
+    let args = m.children(source);
+    return args[1], args[2];
+}
+
+fn viewLengthMatches(units: const Module[:], m: const Module&, definitions: const u32[:], start: u32, end: u32, bound: u32) -> bool {
+    let source = origin(m, definitions, bound);
+    let owner = lengthTargetNode(units, m, source);
+    if owner != 0 {
+        let other_start, other_end = viewEndpoints(m, definitions, owner);
+        if other_start != 0 && sameTerm(units, m, definitions, start, other_start) &&
+            sameTerm(units, m, definitions, end, other_end) { return true; }
+    }
+    let c, constant = sameConstU32(m, definitions, start);
+    if constant && c == 0 && sameTerm(units, m, definitions, end, bound) { return true; }
+    let node = m.node(source);
+    return node.ty == squid_check_types::u32_type &&
+        (node.tag == squid_check_core::Tag.scalar || node.tag == squid_check_core::Tag.associated) &&
+        scalarOperator(units, m, node) == squid_check_core::Op.sub &&
+        sameTerm(units, m, definitions, end, node.a) &&
+        sameTerm(units, m, definitions, start, node.b);
+}
+
+fn provenViewSpan(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, facts: const Fact[:]) -> bool {
+    let start, end = viewEndpoints(m, definitions, owner);
+    if start == 0 { return false; }
+    for fact in facts {
+        var bound: u32 = 0;
+        if fact.loop_end != 0 && fact.index != 0 && !fact.upper_only && local(m, index) == fact.index {
+            bound = fact.loop_end;
+        } else if fact.comparison == squid_check_core::Op.less && sameTerm(units, m, definitions, index, fact.left) {
+            bound = fact.right;
+        } else if fact.comparison == squid_check_core::Op.greater && sameTerm(units, m, definitions, index, fact.right) {
+            bound = fact.left;
+        }
+        if bound != 0 && viewLengthMatches(units, m, definitions, start, end, bound) { return true; }
+    }
+    return false;
+}
+
 fn access(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, index: u32, facts: const Fact[:]) -> Failure {
     if owner != 0 {
         let owner_binding = local(m, owner);
@@ -2039,6 +2085,7 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
             provenSpan(units, m, definitions, owner, index, facts[start_fi..]) ||
             (inv_pos < 0 && provenProduct(units, m, definitions, owner, owner_binding, index, facts[start_fi..])) { return Failure {..}; }
         if inv_pos < 0 {
+            if provenViewSpan(units, m, definitions, owner, index, facts[start_fi..]) { return Failure {..}; }
             let exact_len = ownerExactLengthNode(units, m, definitions, owner);
             if exact_len != 0 && isStrictlyLessThanNode(units, m, definitions, index, exact_len, facts[start_fi..]) {
                 return Failure {..};
