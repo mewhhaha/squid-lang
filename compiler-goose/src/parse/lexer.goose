@@ -117,9 +117,20 @@ fn digits(source: const u8[:],start: i64,hexadecimal: bool) -> i64 {
  return at;
 }
 fn suffix_kind(text:const u8[:])->u32 {
- if text.len==2 && text[0]=='u' && text[1]=='8' {return 1;}
+ if text.len==2 {
+  if text[1]=='8' {
+   if text[0]=='u' {return 1;}
+   if text[0]=='i' {return 8;}
+  }
+  return 0;
+ }
  if text.len!=3 {return 0;}
  let c=text[0]; var kind:u32=0;
+ if text[1]=='1' && text[2]=='6' {
+  if c=='u' {return 9;}
+  if c=='i' {return 10;}
+  return 0;
+ }
  if text[1]=='3' && text[2]=='2' {kind=2;}
  else if text[1]=='6' && text[2]=='4' {kind=4;}
  else {return 0;}
@@ -133,12 +144,12 @@ fn number_suffix(text:const u8[:])->const u8[:],u32 {
  if n<3 {return text,0;}
  let last=text[n-1];
  var body=n-3; var kind:u32=0;
- if last=='8' && text[n-2]=='u' {body=n-2;kind=1;}
- else if last=='2' || last=='4' {kind=suffix_kind(text[body..]);}
+ if last=='8' && (text[n-2]=='u' || text[n-2]=='i') {body=n-2;kind=if text[n-2]=='u' {1} else {8};}
+ else if last=='2' || last=='4' || last=='6' {kind=suffix_kind(text[body..]);}
  if kind==0 {return text,0;}
  if body>0 && text[body-1]=='_' {body--;}
  if body==0 {return text,0;}
- if text[0]=='0' && (text[1]=='x'||text[1]=='X') && (kind>=6 || body<=2) {return text,0;}
+ if text[0]=='0' && (text[1]=='x'||text[1]=='X') && (kind==6 || kind==7 || body<=2) {return text,0;}
  return text[..body],kind;
 }
 fn scan_number_suffix(source: const u8[:], at: i64, is_hex: bool, tag: Tag) -> Number {
@@ -150,7 +161,7 @@ fn scan_number_suffix(source: const u8[:], at: i64, is_hex: bool, tag: Tag) -> N
  if end==s { return Number {at, tag}; }
  let k=suffix_kind(source[s..end]);
  if k==0 { return Number {at, tag}; }
- if k>=6 {
+ if k==6 || k==7 {
   if is_hex { return Number {at, tag}; }
   return Number {end, squid_parse_token::float};
  }
@@ -172,7 +183,7 @@ fn scan_number(source: const u8[:],start: i64) -> Number {
 }
 fn integer_value(raw_text: const u8[:]) -> u64,Error {
  let text,suf=number_suffix(raw_text);
- if suf>=6 { return 0,squid_error::Error.invalid_integer; }
+ if suf==6 || suf==7 { return 0,squid_error::Error.invalid_integer; }
  let hexadecimal=text.len>=2 && text[0]=='0' && (text[1]=='x'||text[1]=='X');
  let radix:u64=if hexadecimal {16} else {10};
  let cutoff:u64=if hexadecimal {0x0fffffffffffffff} else {1844674407370955161};

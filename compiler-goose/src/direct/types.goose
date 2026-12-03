@@ -21,7 +21,10 @@ let i32_: Ty = 5;
 let u64_: Ty = 6;
 let i64_: Ty = 7;
 let f64_: Ty = 8;
-let never: Ty = 9;
+let i8_: Ty = 9;
+let u16_: Ty = 10;
+let i16_: Ty = 11;
+let never: Ty = 12;
 // The concrete IDs follow the checked primitive IDs without the absent slot.
 fn lowerBuiltin(ty: u32) -> Ty { return ty - squid_check_types::unit; }
 type Module = squid_check_core::Module;
@@ -35,7 +38,7 @@ type U64Map = squid_direct_map::U64Map;
 // failure is not an error value here.
 enum Error { none, unsupported, diverged }
 
-enum Tag { unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, tuple, record, nominal, function, array, packed, seq, ref, view, link, provider, state_provider, cell, domain }
+enum Tag { unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never, tuple, record, nominal, function, array, packed, seq, ref, view, link, provider, state_provider, cell, domain }
 fn tagCode(tag: Tag) -> u32 {
     match tag {
         unit => { return 0; }, boolean => { return 1; }, u32_ => { return 2; }, f32_ => { return 3; }, never => { return 4; },
@@ -44,6 +47,9 @@ fn tagCode(tag: Tag) -> u32 {
         u64_ => { return 20; },
         i64_ => { return 21; },
         f64_ => { return 22; },
+        i8_ => { return 26; },
+        u16_ => { return 27; },
+        i16_ => { return 28; },
         tuple => { return 5; }, record => { return 6; }, nominal => { return 7; }, function => { return 8; }, array => { return 9; },
         packed => { return 23; },
         seq => { return 24; },
@@ -61,6 +67,9 @@ fn tagName(tag: Tag) -> Text {
         u64_ => { return "u64"; },
         i64_ => { return "i64"; },
         f64_ => { return "f64"; },
+        i8_ => { return "i8"; },
+        u16_ => { return "u16"; },
+        i16_ => { return "i16"; },
         tuple => { return "tuple"; }, record => { return "record"; }, nominal => { return "nominal"; }, function => { return "function"; }, array => { return "array"; },
         packed => { return "packed"; },
         seq => { return "seq"; },
@@ -89,6 +98,9 @@ fn coreTypeTagName(tag: TTag) -> Text {
         unsigned64 => { return "u64"; },
         signed64 => { return "i64"; },
         floating64 => { return "f64"; },
+        signed8 => { return "i8"; },
+        unsigned16 => { return "u16"; },
+        signed16 => { return "i16"; },
         never => { return "never"; }, variable => { return "variable"; }, function => { return "function"; }, product => { return "product"; }, record => { return "record"; },
         nominal => { return "nominal"; }, array => { return "array"; }, type_constructor => { return "type_constructor"; },
         provider => { return "provider"; }, state_provider => { return "state_provider"; }, projection => { return "projection"; },
@@ -119,6 +131,20 @@ struct Variants { tags: u32 = 0, payloads: u32 = 0, len: u32 = 0 }
 struct Span { start: u32 = 0, len: u32 = 0 }
 struct Slot { present: bool = false, start: u32 = 0, len: u32 = 0 }
 struct VariantSlot { present: bool = false, value: Variants = Variants {} }
+// One field inside a `@[packed]` / `@[packed(U8|U16|U32|U64)]` bitfield nominal.
+let bf_signed_ext: u8 = 1;
+let bf_is_f32: u8     = 2;
+let bf_is_f64: u8     = 4;
+let bf_has_bias: u8   = 8;
+let bf_is_const: u8   = 16;
+let bf_wide_field: u8 = 32;
+struct BitField {
+    offset: u8 = 0,
+    width: u8 = 0,
+    flags: u8 = 0,
+    bias_lo: u32 = 0,
+    bias_hi: u32 = 0,
+}
 
 root struct Types {
     units: const Module[:],
@@ -176,6 +202,13 @@ root struct Types {
     field_byte_offs: u32[>..] = [],
     field_word_offs_slot: Slot[>..] = [],
     field_word_offs: u32[>..] = [],
+    // Cached `@[packed]` bitfield metadata per type.
+    packed_bit_slot: Slot[>..] = [],
+    packed_bit_fields: BitField[>..] = [],
+    packed_carrier_bytes: u8[>..] = [],
+    packed_total_bits: u8[>..] = [],
+    // 0 = unknown, 1 = not packed, 2 = packed bitfield.
+    packed_checked: u8[>..] = [],
     // Direct `(record_ty, field_name) -> position` index for records with >= 12 fields.
     record_field_index: U64Map = U64Map {},
     variant_tags: u32[>..] = [],
@@ -322,7 +355,7 @@ fn init(self_: Types&) {
     // Environment node 0 ends every list.
     self_.env_nodes.push(EnvNode { 0, 0, 0, 0 });
     initUnitTables(self_);
-    for tag in [Tag.unit, Tag.boolean, Tag.u32_, Tag.f32_, Tag.u8_, Tag.i32_, Tag.u64_, Tag.i64_, Tag.f64_, Tag.never] {
+    for tag in [Tag.unit, Tag.boolean, Tag.u32_, Tag.f32_, Tag.u8_, Tag.i32_, Tag.u64_, Tag.i64_, Tag.f64_, Tag.i8_, Tag.u16_, Tag.i16_, Tag.never] {
         let id, error = intern(self_, tag, []);
         assert(error == Error.none);
     }
@@ -441,7 +474,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     if arity >= 0 { first = payload[0]; }
     var value = Node { tag: tag };
     match tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never => {},
         tuple, state_provider, domain => { value = Node { tag, start, payload.len as u32 }; },
         record => { value = Node { tag, start, (payload.len / 2) as u32 }; },
         nominal => { value = Node { tag, start, (payload.len - 2) as u32 }; },
@@ -451,7 +484,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     var cdepth: u8 = 0;
     match tag {
         never => { cdepth = 255; },
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, domain => { cdepth = 0; },
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, domain => { cdepth = 0; },
         function => {
             var md = self_.concrete_depth[payload[0]];
             let d1 = self_.concrete_depth[payload[1]];
@@ -503,7 +536,8 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     var init_hmem: u8 = 0;
     match tag {
         unit, never => { init_flat = Slot { true, 0, 0 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 0; init_falign = 1; init_plain = 2; init_bbytes = 0; init_hmem = 1; },
-        boolean, u8_ => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 1; init_falign = 1; init_plain = 1; init_bbytes = 1; init_hmem = 1; },
+        boolean, u8_, i8_ => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 1; init_falign = 1; init_plain = 1; init_bbytes = 1; init_hmem = 1; },
+        u16_, i16_ => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 2; init_falign = 2; init_plain = 1; init_bbytes = 2; init_hmem = 1; },
         u32_, i32_ => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 4; init_falign = 4; init_plain = 2; init_bbytes = 4; init_hmem = 1; },
         cell => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 4; init_falign = 4; init_plain = 2; init_bbytes = 4; init_hmem = 2; },
         u64_, i64_ => { init_flat = Slot { true, 6, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 8; init_falign = 4; init_plain = 2; init_bbytes = 8; init_hmem = 1; },
@@ -517,14 +551,14 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
             let flags = payload[1];
             let mbytes = flags & 15;
             let wide = carrier == u64_ || carrier == i64_;
-            let cbytes: u32 = if wide { 8 } else if carrier == u8_ { 1 } else { 4 };
+            let cbytes: u32 = if wide { 8 } else if carrier == u8_ || carrier == i8_ { 1 } else if carrier == u16_ || carrier == i16_ { 2 } else { 4 };
             init_flat = if wide { Slot { true, 6, 1 } } else { Slot { true, 0, 1 } };
             init_reg = init_flat;
             init_boxed = 1;
             init_fbytes = mbytes;
             init_bbytes = mbytes;
             init_falign = if mbytes == 0 { 1 } else if mbytes >= 4 { 4 } else { mbytes as u8 };
-            init_plain = if mbytes == cbytes && carrier != u8_ { 2 } else { 1 };
+            init_plain = if mbytes == cbytes && cbytes >= 4 { 2 } else { 1 };
             init_hmem = 1;
         },
         _ => {},
@@ -553,6 +587,10 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     self_.niche_word_idx.push(0);
     self_.field_byte_offs_slot.push(Slot {});
     self_.field_word_offs_slot.push(Slot {});
+    self_.packed_bit_slot.push(Slot {});
+    self_.packed_carrier_bytes.push(0);
+    self_.packed_total_bits.push(0);
+    self_.packed_checked.push(0);
     self_.variant_cache.push(VariantSlot {});
     self_.in_layout.push(false);
     self_.recursive_.push(Slot {});
@@ -610,7 +648,7 @@ fn domainBounds32(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
     let flags = self_.words[n.a + 1];
     if (flags & dom_flag_has_bounds32) == 0 { return false, 0, 0, false; }
     let car = self_.words[n.a];
-    let is_signed = car == i32_ && (flags & dom_flag_nonneg) == 0;
+    let is_signed = (car == i32_ || car == i16_ || car == i8_) && (flags & dom_flag_nonneg) == 0;
     return true, self_.words[n.a + 5], self_.words[n.a + 6], is_signed;
 }
 fn scalarNicheInfo(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
@@ -623,6 +661,14 @@ fn scalarNicheInfo(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
         let nbytes: u32 = if nenc == 1 { 1 } else if nenc == 2 { 2 } else { 4 };
         let nsigned = (flags & dom_flag_niche_signed) != 0;
         return true, self_.words[n.a + 2], nbytes, nsigned;
+    }
+    if n.tag == Tag.nominal && self_.packed_checked[ty] == 2 {
+        let cb = self_.packed_carrier_bytes[ty] as u32;
+        let tb = self_.packed_total_bits[ty] as u32;
+        if cb > 0 && cb <= 4 && tb < cb * 8 {
+            let sent: u32 = if cb == 1 { 0xff } else if cb == 2 { 0xffff } else { 0xffffffff };
+            return true, sent, cb, false;
+        }
     }
     if n.tag == Tag.nominal && self_.outlined_computed[ty] == 3 {
         // Nested scalar niche: collect used sentinels along the chain down to the leaf domain/bool.
@@ -701,7 +747,7 @@ fn sameImplType(self_: const Types&, a: Ty, b: Ty) -> bool {
     return a == b || carrier(self_, a) == carrier(self_, b);
 }
 fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> Ty, Error {
-    if carrier_ty != u8_ && carrier_ty != u32_ && carrier_ty != i32_ && carrier_ty != u64_ && carrier_ty != i64_ {
+    if carrier_ty != u8_ && carrier_ty != i8_ && carrier_ty != u16_ && carrier_ty != i16_ && carrier_ty != u32_ && carrier_ty != i32_ && carrier_ty != u64_ && carrier_ty != i64_ {
         return carrier_ty, Error.none;
     }
     var segs: squid_check_storage_types::IntSeg[16] = [squid_check_storage_types::IntSeg { 0, 0 }; 16];
@@ -714,8 +760,8 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     let hi_s = hi as! i64;
     let nonneg = signed && lo_s >= 0;
     let nonzero = !squid_check_storage_types::intDomainContains(m.types, ty, 0, false);
-    let no_min = signed && ((carrier_ty == i32_ && lo_s > -2147483648) || (carrier_ty == i64_ && lo != 0x8000000000000000));
-    var mem_bytes: u32 = if carrier_ty == u64_ || carrier_ty == i64_ { 8 } else if carrier_ty == u8_ { 1 } else { 4 };
+    let no_min = signed && ((carrier_ty == i8_ && lo_s > -128) || (carrier_ty == i16_ && lo_s > -32768) || (carrier_ty == i32_ && lo_s > -2147483648) || (carrier_ty == i64_ && lo != 0x8000000000000000));
+    var mem_bytes: u32 = if carrier_ty == u64_ || carrier_ty == i64_ { 8 } else if carrier_ty == u8_ || carrier_ty == i8_ { 1 } else if carrier_ty == u16_ || carrier_ty == i16_ { 2 } else { 4 };
     var mem_signed = false;
     if is_const {
         mem_bytes = 0;
@@ -737,7 +783,7 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     var sentinel: u32 = 0;
     var nenc: u32 = 0;
     var nsigned = false;
-    if carrier_ty == u8_ || carrier_ty == u32_ || carrier_ty == i32_ {
+    if carrier_ty == u8_ || carrier_ty == i8_ || carrier_ty == u16_ || carrier_ty == i16_ || carrier_ty == u32_ || carrier_ty == i32_ {
         if !signed || nonneg {
             if hi <= 255 {
                 if !squid_check_storage_types::intDomainContains(m.types, ty, 255, false) {
@@ -762,7 +808,7 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
                     has_niche = true; sentinel = 0; nenc = 2; nsigned = false;
                 }
             }
-            if !has_niche && carrier_ty != u8_ {
+            if !has_niche && carrier_ty != u8_ && carrier_ty != i8_ {
                 if hi < 0xffffffff {
                     has_niche = true; sentinel = 0xffffffff; nenc = 3; nsigned = false;
                 } else if lo > 0 {
@@ -801,7 +847,7 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     if nonzero { flags |= dom_flag_nonzero; }
     if nonneg { flags |= dom_flag_nonneg; }
     if no_min { flags |= dom_flag_no_min; }
-    let has_b32 = carrier_ty == u8_ || carrier_ty == u32_ || carrier_ty == i32_;
+    let has_b32 = carrier_ty == u8_ || carrier_ty == i8_ || carrier_ty == u16_ || carrier_ty == i16_ || carrier_ty == u32_ || carrier_ty == i32_;
     if has_b32 { flags |= dom_flag_has_bounds32; }
     let clo: u32 = if is_const { lo as! u32 } else { 0 };
     let chi: u32 = if is_const { (lo >> 32) as! u32 } else { 0 };
@@ -1366,6 +1412,234 @@ fn variants(self_: Types&, ty: Ty) -> Variants, Error {
     self_.variant_cache[ty] = VariantSlot { true, value };
     return value, Error.none;
 }
+fn bitsNeededU64(span: u64) -> u32 {
+    if span == 0 { return 0; }
+    var b: u32 = 0;
+    var v = span;
+    while v != 0 { b += 1; v >>= 1; }
+    return b;
+}
+recursive fn bitFieldSpec(self_: Types&, fty: Ty, depth: i64) -> BitField, bool, Error {
+    if depth > 16 { return BitField {}, false, Error.none; }
+    let n = self_.node(fty);
+    match n.tag {
+        unit => { return BitField { offset: 0, width: 0, flags: bf_is_const }, true, Error.none; },
+        boolean => { return BitField { offset: 0, width: 1, flags: 0 }, true, Error.none; },
+        u8_ => { return BitField { offset: 0, width: 8, flags: 0 }, true, Error.none; },
+        i8_ => { return BitField { offset: 0, width: 8, flags: bf_signed_ext }, true, Error.none; },
+        u16_ => { return BitField { offset: 0, width: 16, flags: 0 }, true, Error.none; },
+        i16_ => { return BitField { offset: 0, width: 16, flags: bf_signed_ext }, true, Error.none; },
+        u32_, i32_ => { return BitField { offset: 0, width: 32, flags: 0 }, true, Error.none; },
+        f32_ => { return BitField { offset: 0, width: 32, flags: bf_is_f32 }, true, Error.none; },
+        u64_, i64_ => { return BitField { offset: 0, width: 64, flags: bf_wide_field }, true, Error.none; },
+        f64_ => { return BitField { offset: 0, width: 64, flags: bf_is_f64 | bf_wide_field }, true, Error.none; },
+        domain => {
+            let is_c, clo, chi = domainIsConst(self_, fty);
+            let car = carrier(self_, fty);
+            let wide = car == u64_ || car == i64_;
+            if is_c {
+                let fl: u8 = bf_is_const | (if wide { bf_wide_field } else { 0 });
+                return BitField { offset: 0, width: 0, flags: fl, bias_lo: clo, bias_hi: chi }, true, Error.none;
+            }
+            if !wide {
+                let ok, lo32, hi32, is_s = domainBounds32(self_, fty);
+                if ok {
+                    let lo: u64 = if is_s { ((lo32 as! i32) as i64) as! u64 } else { lo32 as u64 };
+                    let hi: u64 = if is_s { ((hi32 as! i32) as i64) as! u64 } else { hi32 as u64 };
+                    let span = hi - lo;
+                    if span == 0 {
+                        return BitField { offset: 0, width: 0, flags: bf_is_const, bias_lo: lo32, bias_hi: 0 }, true, Error.none;
+                    }
+                    let w = bitsNeededU64(span) as u8;
+                    if w == 32 && (lo32 == 0 || (is_s && lo32 == 0x80000000)) {
+                        return BitField { offset: 0, width: 32, flags: 0 }, true, Error.none;
+                    }
+                    if lo32 == 0 {
+                        return BitField { offset: 0, width: w, flags: 0 }, true, Error.none;
+                    }
+                    return BitField { offset: 0, width: w, flags: bf_has_bias, bias_lo: lo32, bias_hi: 0 }, true, Error.none;
+                }
+            }
+            let w: u8 = if wide { 64 } else { 32 };
+            return BitField { offset: 0, width: w, flags: if wide { bf_wide_field } else { 0 } }, true, Error.none;
+        },
+        nominal => {
+            let is_pk, perr = computePackedBitfieldDepth(self_, fty, depth + 1);
+            if perr != Error.none { return BitField {}, false, perr; }
+            if is_pk {
+                let ident = nominalIdentity(self_, fty);
+                let owner .= module(self_, ident.unit);
+                if !owner { return BitField {}, false, Error.unsupported; }
+                let ord, oerr = nominalOrdinal(self_, owner, ident);
+                if oerr != Error.none { return BitField {}, false, oerr; }
+                let pw = owner.nominals[ord].packed_width;
+                let w: u8 = if pw >= 8 { pw } else { self_.packed_total_bits[fty] };
+                let fl: u8 = if self_.packed_carrier_bytes[fty] == 8 { bf_wide_field } else { 0 };
+                return BitField { offset: 0, width: w, flags: fl }, true, Error.none;
+            }
+            let cases, cerr = variants(self_, fty);
+            if cerr != Error.none { return BitField {}, false, cerr; }
+            if cases.len >= 1 {
+                var all_nullary = true;
+                var max_tag: u32 = 0;
+                for ci in 0..(cases.len as i64) {
+                    let pty = self_.variant_payloads[cases.payloads + ci];
+                    if pty != unit { all_nullary = false; break; }
+                    let ctag = self_.variant_tags[cases.tags + ci];
+                    if ctag > max_tag { max_tag = ctag; }
+                }
+                if all_nullary {
+                    if cases.len == 1 {
+                        return BitField { offset: 0, width: 0, flags: bf_is_const, bias_lo: max_tag }, true, Error.none;
+                    }
+                    let w = bitsNeededU64(max_tag as u64) as u8;
+                    return BitField { offset: 0, width: w, flags: 0 }, true, Error.none;
+                }
+            }
+            return BitField {}, false, Error.none;
+        },
+        _ => { return BitField {}, false, Error.none; },
+    }
+}
+recursive fn computePackedBitfieldDepth(self_: Types&, ty: Ty, depth: i64) -> bool, Error {
+    let cached = self_.packed_checked[ty];
+    if cached != 0 { return cached == 2, Error.none; }
+    if self_.node(ty).tag != Tag.nominal {
+        self_.packed_checked[ty] = 1;
+        return false, Error.none;
+    }
+    let ident = nominalIdentity(self_, ty);
+    let owner .= module(self_, ident.unit);
+    if !owner { self_.packed_checked[ty] = 1; return false, Error.none; }
+    let ord, oerr = nominalOrdinal(self_, owner, ident);
+    if oerr != Error.none { return false, oerr; }
+    let pw = owner.nominals[ord].packed_width;
+    if pw == 0 {
+        self_.packed_checked[ty] = 1;
+        return false, Error.none;
+    }
+    if depth > 16 {
+        self_.failure_reason = "recursive @[packed] type";
+        return false, Error.unsupported;
+    }
+    let cases, cerr = variants(self_, ty);
+    if cerr != Error.none { return false, cerr; }
+    if cases.len != 1 {
+        self_.failure_reason = "@[packed] requires a single-constructor data type";
+        return false, Error.unsupported;
+    }
+    let pty = self_.variant_payloads[cases.payloads];
+    let pn = self_.node(pty);
+    var count: i64 = 1;
+    if pn.tag == Tag.record || pn.tag == Tag.tuple { count = pn.b as i64; }
+    let start = self_.packed_bit_fields.len as u32;
+    for _ in 0..count { self_.packed_bit_fields.push(BitField {}); }
+    var cursor: u32 = 0;
+    if pn.tag == Tag.record {
+        // Pack in source declaration order when available, indexed by lowered canonical record position.
+        let ctors = owner.nominalConstructors(ord);
+        let core_p = owner.constructor(ctors[0]).payload;
+        let core_pn = owner.types.node(core_p);
+        var used_decl_order = false;
+        if core_p != 0 && core_pn.tag == squid_check_types::Tag.record && (core_pn.b as i64) == count {
+            used_decl_order = true;
+            for di in 0..count {
+                let sym = owner.types.recordField(core_pn, di as u32).name;
+                let fname, has_fn = fieldNameOf(self_, owner, sym, true);
+                let pos = if has_fn { findField(self_, pty, fname) } else { -1 };
+                if pos < 0 { used_decl_order = false; break; }
+            }
+            if used_decl_order {
+                for di in 0..count {
+                    let sym = owner.types.recordField(core_pn, di as u32).name;
+                    let fname, _ = fieldNameOf(self_, owner, sym, true);
+                    let pos = findField(self_, pty, fname);
+                    let fty = recordField(self_, pty, pos).ty;
+                    var bf, ok, berr = bitFieldSpec(self_, fty, depth + 1);
+                    if berr != Error.none { return false, berr; }
+                    if !ok {
+                        self_.failure_reason = "@[packed] field type cannot be bit-packed";
+                        return false, Error.unsupported;
+                    }
+                    bf.offset = cursor as u8;
+                    cursor += bf.width as u32;
+                    self_.packed_bit_fields[(start as i64) + pos] = bf;
+                }
+            }
+        }
+        if !used_decl_order {
+            for pos in 0..count {
+                let fty = recordField(self_, pty, pos).ty;
+                var bf, ok, berr = bitFieldSpec(self_, fty, depth + 1);
+                if berr != Error.none { return false, berr; }
+                if !ok {
+                    self_.failure_reason = "@[packed] field type cannot be bit-packed";
+                    return false, Error.unsupported;
+                }
+                bf.offset = cursor as u8;
+                cursor += bf.width as u32;
+                self_.packed_bit_fields[(start as i64) + pos] = bf;
+            }
+        }
+    } else if pn.tag == Tag.tuple {
+        for pos in 0..count {
+            let fty = self_.words[(pn.a as i64) + pos];
+            var bf, ok, berr = bitFieldSpec(self_, fty, depth + 1);
+            if berr != Error.none { return false, berr; }
+            if !ok {
+                self_.failure_reason = "@[packed] field type cannot be bit-packed";
+                return false, Error.unsupported;
+            }
+            bf.offset = cursor as u8;
+            cursor += bf.width as u32;
+            self_.packed_bit_fields[(start as i64) + pos] = bf;
+        }
+    } else {
+        var bf, ok, berr = bitFieldSpec(self_, pty, depth + 1);
+        if berr != Error.none { return false, berr; }
+        if !ok {
+            self_.failure_reason = "@[packed] field type cannot be bit-packed";
+            return false, Error.unsupported;
+        }
+        bf.offset = 0;
+        cursor = bf.width as u32;
+        self_.packed_bit_fields[start as i64] = bf;
+    }
+    var carrier_bits: u32 = 0;
+    if pw == 1 {
+        if cursor <= 8 { carrier_bits = 8; }
+        else if cursor <= 16 { carrier_bits = 16; }
+        else if cursor <= 32 { carrier_bits = 32; }
+        else if cursor <= 64 { carrier_bits = 64; }
+        else {
+            self_.failure_reason = "@[packed] fields exceed 64 bits";
+            return false, Error.unsupported;
+        }
+    } else {
+        if cursor > (pw as u32) {
+            self_.failure_reason = "@[packed] fields exceed carrier bit width";
+            return false, Error.unsupported;
+        }
+        carrier_bits = pw as u32;
+    }
+    self_.packed_bit_slot[ty] = Slot { true, start, count as u32 };
+    self_.packed_carrier_bytes[ty] = (carrier_bits / 8) as u8;
+    self_.packed_total_bits[ty] = cursor as u8;
+    self_.packed_checked[ty] = 2;
+    return true, Error.none;
+}
+fn computePackedBitfield(self_: Types&, ty: Ty) -> bool, Error {
+    return computePackedBitfieldDepth(self_, ty, 0);
+}
+fn isPackedBitfield(self_: Types&, ty: Ty) -> bool, Error {
+    if self_.node(ty).tag != Tag.nominal { return false, Error.none; }
+    return computePackedBitfield(self_, ty);
+}
+fn packedBitfieldCarrier(self_: Types&, ty: Ty) -> bool, u32, Error {
+    let ok, err = isPackedBitfield(self_, ty);
+    if err != Error.none || !ok { return false, 0, err; }
+    return true, self_.packed_carrier_bytes[ty] as u32, Error.none;
+}
 fn nominalOrdinal(self_: Types&, owner: const Module&, identity: squid_check_types::NominalIdentity) -> u32, Error {
     let key = key64(identity.unit, identity.decl);
     let hit, cached = self_.nominal_positions.get(key);
@@ -1445,7 +1719,7 @@ recursive fn tyHoldsMemory(self_: Types&, ty: Ty) -> bool, Error {
     let n = self_.node(ty);
     var res = false;
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, domain => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never, domain => {},
         function, provider, array, packed, seq, ref, view, link, cell => { res = true; },
         state_provider => {
             let h, err = tyHoldsMemory(self_, self_.words[n.a + 2]);
@@ -1467,6 +1741,12 @@ recursive fn tyHoldsMemory(self_: Types&, ty: Ty) -> bool, Error {
             }
         },
         nominal => {
+            let is_pk, pkerr = computePackedBitfield(self_, ty);
+            if pkerr != Error.none { return false, pkerr; }
+            if is_pk {
+                self_.holds_mem_vals[ty] = 1;
+                return false, Error.none;
+            }
             self_.in_holds_mem[ty] = true;
             let cases, cerr = variants(self_, ty);
             if cerr != Error.none { self_.in_holds_mem[ty] = false; return false, cerr; }
@@ -1562,6 +1842,10 @@ fn tryFindFieldNiche(self_: Types&, p_some: Ty) -> bool, u32, u32, Error {
                 var fsigned = false;
                 if fty == boolean { fbytes = 1; fsigned = false; }
                 else if self_.node(fty).tag == Tag.domain { fbytes = domainMemBytes(self_, fty); fsigned = domainMemSigned(self_, fty); }
+                else if self_.node(fty).tag == Tag.nominal && self_.packed_checked[fty] == 2 {
+                    fbytes = self_.packed_carrier_bytes[fty] as u32;
+                    fsigned = false;
+                }
                 else if self_.node(fty).tag == Tag.nominal && self_.outlined_computed[fty] == 3 {
                     let fm = self_.niche_mem[fty];
                     fbytes = (fm & 7) as u32;
@@ -1809,6 +2093,16 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
             return Error.none;
         },
         nominal => {
+            let is_pk, pkerr = computePackedBitfield(self_, ty);
+            if pkerr != Error.none { return pkerr; }
+            if is_pk {
+                let cbytes = self_.packed_carrier_bytes[ty] as u32;
+                self_.block_bytes_vals[ty] = cbytes;
+                self_.flat_bytes_vals[ty] = cbytes;
+                self_.flat_align_vals[ty] = if cbytes >= 4 { 4 } else { cbytes as u8 };
+                self_.plain_mem_vals[ty] = if cbytes >= 4 { 2 } else { 1 };
+                return Error.none;
+            }
             let cases, cerr = variants(self_, ty);
             if cerr != Error.none { return cerr; }
             if cases.len == 0 {
@@ -2069,7 +2363,7 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
     let n = self_.node(ty);
     match n.tag {
         unit, never => {},
-        boolean, u32_, u8_, i32_ => { self_.pushScratchLayout(i32w); },
+        boolean, u32_, u8_, i32_, i8_, u16_, i16_ => { self_.pushScratchLayout(i32w); },
         u64_, i64_ => { self_.pushScratchLayout(squid_direct_writer::VT_i64); },
         f64_ => { self_.pushScratchLayout(squid_direct_writer::VT_f64); },
         f32_ => { self_.pushScratchLayout(squid_direct_writer::VT_f32); },
@@ -2101,6 +2395,13 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
             pushSlot(self_, item);
         },
         nominal => {
+            let is_pk, pkerr = computePackedBitfield(self_, ty);
+            if pkerr != Error.none { return pkerr; }
+            if is_pk {
+                if self_.packed_carrier_bytes[ty] == 8 { self_.pushScratchLayout(squid_direct_writer::VT_i64); }
+                else { self_.pushScratchLayout(i32w); }
+                return Error.none;
+            }
             let cases, error = variants(self_, ty);
             if error != Error.none { return error; }
             if cases.len == 1 {

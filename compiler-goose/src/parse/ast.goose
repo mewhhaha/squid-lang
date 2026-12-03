@@ -611,3 +611,52 @@ fn declarationInlineHint(tree: const Tree&, pool: const squid_parse_symbols::Poo
  }
  return hint, conflict;
 }
+
+let packed_width_none: u8 = 0;
+let packed_width_auto: u8 = 1;
+let packed_width_u8: u8 = 8;
+let packed_width_u16: u8 = 16;
+let packed_width_u32: u8 = 32;
+let packed_width_u64: u8 = 64;
+
+fn isPackedAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> bool {
+ if attr_id == 0 || node(tree, attr_id).tag != tag_attribute { return false; }
+ let payload = node(tree, attr_id).a;
+ if payload == 0 { return false; }
+ let pn = node(tree, payload);
+ if pn.tag == tag_name { return pool.get(pn.a) == "packed"; }
+ if pn.tag == tag_apply && pn.a != 0 {
+  let head = node(tree, pn.a);
+  if head.tag == tag_name { return pool.get(head.a) == "packed"; }
+ }
+ return false;
+}
+
+fn packedAttrWidth(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> u8, bool {
+ if !isPackedAttr(tree, pool, attr_id) { return packed_width_none, false; }
+ let payload = node(tree, attr_id).a;
+ let pn = node(tree, payload);
+ if pn.tag == tag_name { return packed_width_auto, false; }
+ var arg = pn.b;
+ while arg != 0 && node(tree, arg).tag == tag_group { arg = node(tree, arg).a; }
+ if arg == 0 || node(tree, arg).tag != tag_name { return packed_width_none, true; }
+ let carrier = pool.get(node(tree, arg).a);
+ if carrier == "U8" { return packed_width_u8, false; }
+ if carrier == "U16" { return packed_width_u16, false; }
+ if carrier == "U32" { return packed_width_u32, false; }
+ if carrier == "U64" { return packed_width_u64, false; }
+ return packed_width_none, true;
+}
+
+fn declarationPackedWidth(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attrs: List) -> u8, bool {
+ var width: u8 = packed_width_none;
+ var invalid = false;
+ for attr in list(tree, attrs) {
+  if !isPackedAttr(tree, pool, attr) { continue; }
+  let w, bad = packedAttrWidth(tree, pool, attr);
+  if bad { invalid = true; continue; }
+  if width != packed_width_none && width != w { invalid = true; }
+  width = w;
+ }
+ return width, invalid;
+}

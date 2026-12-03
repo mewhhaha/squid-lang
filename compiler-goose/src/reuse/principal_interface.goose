@@ -19,6 +19,7 @@ struct Nominal {
     declaration: u32 = 0, identity: Identity, name: u32, parameters: List,
     variables: List, patterns: List = List {..}, parameter_names: List = List {..},
     constructors: List = List {..}, alias: Id = 0, alias_rows: List = List {..},
+    packed_width: u8 = 0,
 }
 // Only private worker packets use this reserved type ID for an origin reference.
 let forwarded_constructor:u32=0xffffffff;

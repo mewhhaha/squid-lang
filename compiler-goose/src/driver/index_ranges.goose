@@ -28,6 +28,7 @@ struct ArgumentRanges {
 fn unsignedLimit(ty: u32) -> u64 {
     match ty {
         squid_check_types::u8_type => { return 255; },
+        squid_check_types::u16_type => { return 65535; },
         squid_check_types::u32_type => { return 0xffffffff; },
         squid_check_types::u64_type => { return 0xffffffffffffffff; },
         _ => { return 0; },

@@ -350,7 +350,7 @@ fn isDomain(store, id: squid_check_types::Id) -> bool {
     return isIntDomain(store, id) || isStrDomain(store, id);
 }
 fn isSignedScalar(ty: squid_check_types::Id) -> bool {
-    return ty == squid_check_types::i32_type || ty == squid_check_types::i64_type;
+    return ty == squid_check_types::i8_type || ty == squid_check_types::i16_type || ty == squid_check_types::i32_type || ty == squid_check_types::i64_type;
 }
 fn intDomainCarrier(store, id: squid_check_types::Id) -> squid_check_types::Id {
     if !isIntDomain(store, id) { return 0; }
@@ -540,6 +540,9 @@ fn intDomainContains(store, id: squid_check_types::Id, magnitude: u64, negative:
 fn scalarRange(ty: squid_check_types::Id) -> bool, u64, u64, bool {
     match ty {
         squid_check_types::u8_type => { return true, 0, 255, false; },
+        squid_check_types::i8_type => { return true, ((-128 as i64) as! u64), 127, true; },
+        squid_check_types::u16_type => { return true, 0, 65535, false; },
+        squid_check_types::i16_type => { return true, ((-32768 as i64) as! u64), 32767, true; },
         squid_check_types::u32_type => { return true, 0, 0xffffffff, false; },
         squid_check_types::i32_type => { return true, ((-2147483648 as i64) as! u64), 0x7fffffff, true; },
         squid_check_types::u64_type => { return true, 0, 0xffffffffffffffff, false; },
@@ -595,6 +598,7 @@ fn unionIntDomains(store: squid_check_types::Store&, a_id: squid_check_types::Id
         } else {
             if ca == squid_check_types::u64_type || cb == squid_check_types::u64_type { carrier = squid_check_types::u64_type; }
             else if ca == squid_check_types::u32_type || cb == squid_check_types::u32_type { carrier = squid_check_types::u32_type; }
+            else if ca == squid_check_types::u16_type || cb == squid_check_types::u16_type { carrier = squid_check_types::u16_type; }
             else { carrier = squid_check_types::u8_type; }
         }
     }

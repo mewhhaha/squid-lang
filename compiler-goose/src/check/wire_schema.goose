@@ -550,6 +550,9 @@ recursive fn encodeTypeId(
         unsigned64 => { cache.out_buf.push(0x09); return true; },
         signed64 => { cache.out_buf.push(0x0a); return true; },
         floating64 => { cache.out_buf.push(0x0b); return true; },
+        signed8 => { cache.out_buf.push(0x0c); return true; },
+        unsigned16 => { cache.out_buf.push(0x0d); return true; },
+        signed16 => { cache.out_buf.push(0x0e); return true; },
         variable => {
             let mapped, ok = lookupSubstRange(cache.subst_pool[..], subst_start, subst_len, unit, tid);
             if ok {
@@ -1043,7 +1046,7 @@ recursive fn checkPersistentSafe(
     if (tid as i64) >= m.types.nodes.len { return false; }
     let node = m.types.node(tid);
     match node.tag {
-        unit, boolean, unsigned32, floating32, never, unsigned8, signed32, unsigned64, signed64, floating64 => { return true; },
+        unit, boolean, unsigned32, floating32, never, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16 => { return true; },
         variable => {
             let mapped, ok = lookupSubstRange(cache.subst_pool[..], subst_start, subst_len, unit, tid);
             if !ok { return false; }

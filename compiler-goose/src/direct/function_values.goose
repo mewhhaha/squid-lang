@@ -9,7 +9,7 @@ fn opName(value: Op) -> Chars {
 }
 fn isScalarTag(tag: squid_direct_types::Tag) -> bool {
     match tag {
-        u8_, i32_, u32_, i64_, u64_, f32_, f64_, boolean => { return true; },
+        u8_, i8_, u16_, i16_, i32_, u32_, i64_, u64_, f32_, f64_, boolean => { return true; },
         _ => { return false; },
     }
 }
@@ -142,6 +142,25 @@ fn maskU8(g: Generator&) {
     i32Const(g, 255);
     op(g, OP_i32_and);
 }
+fn maskU16(g: Generator&) {
+    i32Const(g, 65535);
+    op(g, OP_i32_and);
+}
+fn extendI8(g: Generator&) {
+    op(g, OP_i32_extend8_s);
+}
+fn extendI16(g: Generator&) {
+    op(g, OP_i32_extend16_s);
+}
+fn normalizeNarrow(g: Generator&, tag: squid_direct_types::Tag) {
+    match tag {
+        u8_ => { maskU8(g); },
+        i8_ => { extendI8(g); },
+        u16_ => { maskU16(g); },
+        i16_ => { extendI16(g); },
+        _ => {},
+    }
+}
 fn signedAbs(g: Generator&, f: const Fn&, wide: bool) {
     let value = local(g, f, if wide { VT_i64 } else { VT_i32 });
     lset(g, value);
@@ -255,8 +274,8 @@ fn convertScalar(g: Generator&, f: const Fn&, input: Ty, output: Ty, id: u32) ->
     let dst_float = dst == squid_direct_types::Tag.f32_ || dst == squid_direct_types::Tag.f64_;
     let src_wide = src == squid_direct_types::Tag.i64_ || src == squid_direct_types::Tag.u64_;
     let dst_wide = dst == squid_direct_types::Tag.i64_ || dst == squid_direct_types::Tag.u64_;
-    let src_signed = src == squid_direct_types::Tag.i32_ || src == squid_direct_types::Tag.i64_;
-    let dst_signed = dst == squid_direct_types::Tag.i32_ || dst == squid_direct_types::Tag.i64_;
+    let src_signed = src == squid_direct_types::Tag.i8_ || src == squid_direct_types::Tag.i16_ || src == squid_direct_types::Tag.i32_ || src == squid_direct_types::Tag.i64_;
+    let dst_signed = dst == squid_direct_types::Tag.i8_ || dst == squid_direct_types::Tag.i16_ || dst == squid_direct_types::Tag.i32_ || dst == squid_direct_types::Tag.i64_;
     if src_float && dst_float {
         if dst == squid_direct_types::Tag.f64_ {
             op(g, OP_f64_promote_f32);
@@ -273,13 +292,30 @@ fn convertScalar(g: Generator&, f: const Fn&, input: Ty, output: Ty, id: u32) ->
         if !dst_signed { subop += 1; }
         op(g, OP_prefix_fc);
         uleb(g, subop);
-        if dst == squid_direct_types::Tag.u8_ {
+        if dst == squid_direct_types::Tag.u8_ || dst == squid_direct_types::Tag.u16_ {
+            let max_u: u32 = if dst == squid_direct_types::Tag.u8_ { 255 } else { 65535 };
             let value = local32(g, f);
             ltee(g, value);
-            i32Const(g, 255);
+            i32Const(g, max_u);
             lget(g, value);
-            i32Const(g, 255);
+            i32Const(g, max_u);
             op(g, OP_i32_le_u);
+            op(g, OP_select);
+        } else if dst == squid_direct_types::Tag.i8_ || dst == squid_direct_types::Tag.i16_ {
+            let min_s: u32 = if dst == squid_direct_types::Tag.i8_ { 0xffffff80 } else { 0xffff8000 };
+            let max_s: u32 = if dst == squid_direct_types::Tag.i8_ { 127 } else { 32767 };
+            let value = local32(g, f);
+            ltee(g, value);
+            i32Const(g, min_s);
+            lget(g, value);
+            i32Const(g, min_s);
+            op(g, OP_i32_ge_s);
+            op(g, OP_select);
+            ltee(g, value);
+            i32Const(g, max_s);
+            lget(g, value);
+            i32Const(g, max_s);
+            op(g, OP_i32_le_s);
             op(g, OP_select);
         }
     } else if dst_float {
@@ -290,7 +326,7 @@ fn convertScalar(g: Generator&, f: const Fn&, input: Ty, output: Ty, id: u32) ->
     } else {
         if src_wide && !dst_wide { op(g, OP_i32_wrap_i64); }
         if !src_wide && dst_wide { op(g, if src_signed { OP_i64_extend_i32_s } else { OP_i64_extend_i32_u }); }
-        if dst == squid_direct_types::Tag.u8_ { maskU8(g); }
+        normalizeNarrow(g, dst);
     }
     return squid_direct_types::Error.none;
 }
@@ -348,7 +384,7 @@ fn u32OperandConstant(g: const Generator&, f: const Fn&, id: u32, value: Val, al
     let is_c, clo, _ = g.types.domainIsConst(value.ty);
     if is_c {
         let cty = g.types.carrier(value.ty);
-        if cty == squid_direct_types::u32_ || cty == squid_direct_types::i32_ || cty == squid_direct_types::u8_ {
+        if cty == squid_direct_types::u32_ || cty == squid_direct_types::i32_ || cty == squid_direct_types::u8_ || cty == squid_direct_types::i8_ || cty == squid_direct_types::u16_ || cty == squid_direct_types::i16_ {
             return ConstU32 { value: clo, unit: 0, node: 0 }, true;
         }
     }
@@ -1678,9 +1714,15 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         return scalarI64(g, f, op_, tag == squid_direct_types::Tag.i64_, id);
     }
     let byte_ = tag == squid_direct_types::Tag.u8_;
-    let signed = tag == squid_direct_types::Tag.i32_;
-    if byte_ && (op_ == squid_check_core::Op.shift_left || op_ == squid_check_core::Op.shift_right) {
+    let sbyte_ = tag == squid_direct_types::Tag.i8_;
+    let u16_t = tag == squid_direct_types::Tag.u16_;
+    let i16_t = tag == squid_direct_types::Tag.i16_;
+    let signed = tag == squid_direct_types::Tag.i32_ || sbyte_ || i16_t;
+    if (byte_ || sbyte_) && (op_ == squid_check_core::Op.shift_left || op_ == squid_check_core::Op.shift_right) {
         i32Const(g, 7);
+        op(g, OP_i32_and);
+    } else if (u16_t || i16_t) && (op_ == squid_check_core::Op.shift_left || op_ == squid_check_core::Op.shift_right) {
+        i32Const(g, 15);
         op(g, OP_i32_and);
     }
     var code: u8 = 0;
@@ -1711,13 +1753,14 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
                 i32Const(g, 0);
                 lget(g, value);
                 op(g, OP_i32_sub);
+                normalizeNarrow(g, tag);
                 return squid_direct_types::Error.none;
             }
         },
         abs => {
             if float { code = OP_f32_abs; }
             else {
-                if signed { signedAbs(g, f, false); }
+                if signed { signedAbs(g, f, false); normalizeNarrow(g, tag); }
                 return squid_direct_types::Error.none;
             }
         },
@@ -1741,13 +1784,13 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         convert_i32_f32 => { code = OP_f32_convert_i32_s; },
         bit_andnot => {
             // left & ~right, both already on the stack.
-            i32Const(g, if byte_ { 0xff } else { 0xffffffff });
+            i32Const(g, if byte_ { 0xff } else if u16_t { 0xffff } else { 0xffffffff });
             op(g, OP_i32_xor);
             op(g, OP_i32_and);
             return squid_direct_types::Error.none;
         },
         bit_not => {
-            i32Const(g, if byte_ { 0xff } else { 0xffffffff });
+            i32Const(g, if byte_ { 0xff } else if u16_t { 0xffff } else { 0xffffffff });
             op(g, OP_i32_xor);
             return squid_direct_types::Error.none;
         },
@@ -1765,7 +1808,18 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         },
     }
     op(g, code);
-    if byte_ && (op_ == squid_check_core::Op.add || op_ == squid_check_core::Op.sub || op_ == squid_check_core::Op.mul || op_ == squid_check_core::Op.shift_left) { maskU8(g); }
+    if op_ == squid_check_core::Op.div && (sbyte_ || i16_t) && !g.types.domainNoMin(operand) {
+        let q = local32(g, f);
+        ltee(g, q);
+        i32Const(g, if sbyte_ { 128 } else { 32768 });
+        op(g, OP_i32_eq);
+        op(g, OP_if_);
+        g.s.code.push(0x40);
+        op(g, OP_unreachable_);
+        op(g, OP_end);
+        lget(g, q);
+    }
+    if (byte_ || sbyte_ || u16_t || i16_t) && (op_ == squid_check_core::Op.add || op_ == squid_check_core::Op.sub || op_ == squid_check_core::Op.mul || op_ == squid_check_core::Op.shift_left) { normalizeNarrow(g, tag); }
     if float && canonicalize && isCanonicalF32Op(op_) { canonicalizeF32Stack(g, f); }
     return squid_direct_types::Error.none;
 }
@@ -1806,12 +1860,12 @@ fn matchUnsignedConstCmp(
     let xv, xok = bindGet(g, f, var_b);
     if !xok || xv.len != 1 { return 0, 0, 0, 0, 0, false; }
     let xtag = tagOf(g, xv.ty);
-    if xtag != squid_direct_types::Tag.u8_ && xtag != squid_direct_types::Tag.u32_ {
+    if xtag != squid_direct_types::Tag.u8_ && xtag != squid_direct_types::Tag.u16_ && xtag != squid_direct_types::Tag.u32_ {
         return 0, 0, 0, 0, 0, false;
     }
     let cn = m.node(const_node);
-    let max_v: u32 = if xtag == squid_direct_types::Tag.u8_ { 255 } else { 0xffffffff };
-    let kval: u32 = if xtag == squid_direct_types::Tag.u8_ { cn.a & 255 } else { cn.a };
+    let max_v: u32 = if xtag == squid_direct_types::Tag.u8_ { 255 } else if xtag == squid_direct_types::Tag.u16_ { 65535 } else { 0xffffffff };
+    let kval: u32 = if xtag == squid_direct_types::Tag.u8_ { cn.a & 255 } else if xtag == squid_direct_types::Tag.u16_ { cn.a & 65535 } else { cn.a };
     if flipped {
         match op_ {
             less => { op_ = squid_check_core::Op.greater; },

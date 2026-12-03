@@ -503,8 +503,10 @@ fn isPureIntLogicalOp(op_: Op) -> bool {
 }
 fn isPureIntLogicalTag(t: squid_check_types::Tag) -> bool {
     return t == squid_check_types::Tag.boolean || t == squid_check_types::Tag.unsigned8 ||
-        t == squid_check_types::Tag.unsigned32 || t == squid_check_types::Tag.signed32 ||
-        t == squid_check_types::Tag.unsigned64 || t == squid_check_types::Tag.signed64;
+        t == squid_check_types::Tag.signed8 || t == squid_check_types::Tag.unsigned16 ||
+        t == squid_check_types::Tag.signed16 || t == squid_check_types::Tag.unsigned32 ||
+        t == squid_check_types::Tag.signed32 || t == squid_check_types::Tag.unsigned64 ||
+        t == squid_check_types::Tag.signed64;
 }
 fn isPureLogicalLeaf(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
     if id == 0 { return true; }
@@ -5072,7 +5074,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if !has_flat_input && inputs.len == 1 && merges.len == 0 && arms.len >= 3 && arms.len <= 64 && fbip_block == 0 {
         let in_val = g.s.vals[values.start];
         let in_tag = tagOf(g, in_val.ty);
-        let is_int_switch = in_tag == squid_direct_types::Tag.u32_ || in_tag == squid_direct_types::Tag.u8_ || in_tag == squid_direct_types::Tag.i32_;
+        let is_int_switch = in_tag == squid_direct_types::Tag.u32_ || in_tag == squid_direct_types::Tag.u8_ || in_tag == squid_direct_types::Tag.i32_ || in_tag == squid_direct_types::Tag.i8_ || in_tag == squid_direct_types::Tag.u16_ || in_tag == squid_direct_types::Tag.i16_;
         var is_nom_switch = false;
         var nom_boxed = false;
         if in_tag == squid_direct_types::Tag.nominal {
@@ -5084,7 +5086,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
         if is_int_switch || is_nom_switch {
-            let sw_signed = is_int_switch && in_tag == squid_direct_types::Tag.i32_;
+            let sw_signed = is_int_switch && (in_tag == squid_direct_types::Tag.i32_ || in_tag == squid_direct_types::Tag.i8_ || in_tag == squid_direct_types::Tag.i16_);
             var sw_ok = true;
             var sw_min: i64 = 0x7fffffffffffffff;
             var sw_max: i64 = (-0x7fffffffffffffff) - 1;
@@ -5164,7 +5166,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         let rcar = g.types.carrier(res_ty);
                         let rwords, rwerr = g.types.layout(res_ty);
                         if rwerr == squid_direct_types::Error.none && rwords.len == 1 &&
-                            (rcar == squid_direct_types::u32_ || rcar == squid_direct_types::i32_ || rcar == squid_direct_types::u8_ || rcar == squid_direct_types::boolean) {
+                            (rcar == squid_direct_types::u32_ || rcar == squid_direct_types::i32_ || rcar == squid_direct_types::u8_ || rcar == squid_direct_types::i8_ || rcar == squid_direct_types::u16_ || rcar == squid_direct_types::i16_ || rcar == squid_direct_types::boolean) {
                             var arm_const: u32[64] = [0; 64];
                             var all_const = true;
                             for arm, ai in arms {
@@ -5641,12 +5643,13 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
                     op(g, if tag == squid_direct_types::Tag.i64_ { OP_i64_gt_s } else { OP_i64_gt_u });
                     op(g, OP_i32_or);
                 } else {
+                    let is_s32 = tag == squid_direct_types::Tag.i32_ || tag == squid_direct_types::Tag.i8_ || tag == squid_direct_types::Tag.i16_;
                     push(g, value);
                     pushConstant(g, value.ty, pattern.a, 0);
-                    op(g, if tag == squid_direct_types::Tag.i32_ { OP_i32_lt_s } else { OP_i32_lt_u });
+                    op(g, if is_s32 { OP_i32_lt_s } else { OP_i32_lt_u });
                     push(g, value);
                     pushConstant(g, value.ty, pattern.b, 0);
-                    op(g, if tag == squid_direct_types::Tag.i32_ { OP_i32_gt_s } else { OP_i32_gt_u });
+                    op(g, if is_s32 { OP_i32_gt_s } else { OP_i32_gt_u });
                     op(g, OP_i32_or);
                 }
                 failIf(g, f, has_fail, fail);
@@ -5744,8 +5747,13 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
                 }
             }
             if pattern.b != 0 {
+                let is_pk, _, _ = g.types.packedBitfieldCarrier(value.ty);
                 let payload, error = unwrapVariant(g, f, value, constructor.tag, id);
                 if error != squid_direct_types::Error.none { return error; }
+                if is_pk {
+                    let pb, pberr = isBoxed(g, f, payload.ty, id);
+                    if pberr == squid_direct_types::Error.none && pb { noteAllocation(f); }
+                }
                 return test_(g, f, pattern.b, payload, has_fail, fail, id);
             }
         },
@@ -11242,7 +11250,7 @@ recursive fn tyHasU32(g: const Generator&, m: const Module&, tid: TId, depth: i6
     let tn = m.types.node(tid);
     match tn.tag {
         unsigned32 => { return true; },
-        floating32, floating64, unsigned8, signed32, unsigned64, signed64, boolean, unit, never => { return false; },
+        floating32, floating64, unsigned8, signed8, unsigned16, signed16, signed32, unsigned64, signed64, boolean, unit, never => { return false; },
         variable, rigid, bound => { return var_is_u32; },
         usage, forall => { return tyHasU32(g, m, tn.a, depth + 1, var_is_u32); },
         array => { return tyHasU32(g, m, tn.a, depth + 1, var_is_u32); },
@@ -12765,19 +12773,19 @@ fn tryEmitCopyTailLoop(
 
     let bytes = local32(g, f);
     let elem_kind = localKindForScalar(g, g.types.node(sv.ty).a);
-    let shift = if squid_direct_writer::wordBytes(elem_kind) == 8 { 3 as u32 } else { 2 as u32 };
+    let shift: u32 = if byteElement(elem_tag) { 0 } else if elem_tag == squid_direct_types::Tag.u16_ || elem_tag == squid_direct_types::Tag.i16_ { 1 } else if squid_direct_writer::wordBytes(elem_kind) == 8 { 3 } else { 2 };
     lget(g, count);
-    if !byteElement(elem_tag) { i32Const(g, shift); op(g, OP_i32_shl); }
+    if shift != 0 { i32Const(g, shift); op(g, OP_i32_shl); }
     lset(g, bytes);
 
     let src_ptr = local32(g, f);
     lget(g, src_base); lget(g, i_loc);
-    if !byteElement(elem_tag) { i32Const(g, shift); op(g, OP_i32_shl); }
+    if shift != 0 { i32Const(g, shift); op(g, OP_i32_shl); }
     op(g, OP_i32_add); lset(g, src_ptr);
 
     let dst_ptr = local32(g, f);
     lget(g, dst_base); lget(g, k_loc);
-    if !byteElement(elem_tag) { i32Const(g, shift); op(g, OP_i32_shl); }
+    if shift != 0 { i32Const(g, shift); op(g, OP_i32_shl); }
     op(g, OP_i32_add); lset(g, dst_ptr);
 
     let src_end = local32(g, f);
@@ -18913,7 +18921,7 @@ recursive fn coreTypeMayContainView(g: const Generator&, m: const Module&, tid: 
     if tid == 0 || depth > 8 { return true; }
     let n = m.types.node(tid);
     match n.tag {
-        unit, boolean, unsigned8, unsigned32, signed32, unsigned64, signed64, floating32, floating64, never, array, list, cursor => {
+        unit, boolean, unsigned8, signed8, unsigned16, signed16, unsigned32, signed32, unsigned64, signed64, floating32, floating64, never, array, list, cursor => {
             return false;
         },
         variable, bound, rigid => { return !allow_var; },

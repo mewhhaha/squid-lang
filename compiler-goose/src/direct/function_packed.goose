@@ -364,6 +364,8 @@ fn computePackedPlan(g: Generator&, f: const Fn&, elem_ty: Ty, id: u32) -> Packe
             return flat_plan, squid_direct_types::Error.none;
         }
         if cases.len == 1 {
+            let is_pk, _, pk_err = g.types.packedBitfieldCarrier(elem_ty);
+            if pk_err == squid_direct_types::Error.none && is_pk { return flat_plan, squid_direct_types::Error.none; }
             let pty = g.types.variant_payloads[cases.payloads];
             let prec, prerr = g.types.isRecursive(pty);
             if prerr != squid_direct_types::Error.none { return flat_plan, g.typeFailure(g.units[f.unit - 1], id); }

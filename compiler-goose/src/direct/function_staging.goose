@@ -436,16 +436,34 @@ fn stageFloat(value: StageValue) -> f64 {
     return squid_native::f32_from_bits(value.bits) as f64;
 }
 fn stageSigned(value: StageValue) -> i64 {
+    if value.ty == squid_check_types::i8_type { return (value.bits as! i8) as i64; }
+    if value.ty == squid_check_types::i16_type { return (value.bits as! i16) as i64; }
     if value.ty == squid_check_types::i32_type { return (value.bits as! i32) as i64; }
     return stageBits(value) as! i64;
 }
 fn stageIntegerMask(ty: u32) -> u64 {
-    if ty == squid_check_types::u8_type { return 255; }
+    if ty == squid_check_types::u8_type || ty == squid_check_types::i8_type { return 255; }
+    if ty == squid_check_types::u16_type || ty == squid_check_types::i16_type { return 65535; }
     if ty == squid_check_types::u64_type || ty == squid_check_types::i64_type { return 0xffffffffffffffff; }
     return 0xffffffff;
 }
+fn stageNormalize(bits: u64, ty: u32) -> u64 {
+    if ty == squid_check_types::i8_type { return (((bits as! i8) as i32) as! u32) as u64; }
+    if ty == squid_check_types::i16_type { return (((bits as! i16) as i32) as! u32) as u64; }
+    return bits & stageIntegerMask(ty);
+}
 fn stageSaturate(value: f64, ty: u32) -> u64 {
     if value != value { return 0; }
+    if ty == squid_check_types::i8_type {
+        if value >= 127.0 { return 127; }
+        if value <= -128.0 { return 0xffffff80; }
+        return (((value as! i32) as! i8) as i32) as! u32;
+    }
+    if ty == squid_check_types::i16_type {
+        if value >= 32767.0 { return 32767; }
+        if value <= -32768.0 { return 0xffff8000; }
+        return (((value as! i32) as! i16) as i32) as! u32;
+    }
     if ty == squid_check_types::i32_type {
         if value >= 2147483648.0 { return 0x7fffffff; }
         if value <= -2147483648.0 { return 0x80000000; }
@@ -458,6 +476,7 @@ fn stageSaturate(value: f64, ty: u32) -> u64 {
     }
     if value <= 0.0 { return 0; }
     if ty == squid_check_types::u8_type && value >= 255.0 { return 255; }
+    if ty == squid_check_types::u16_type && value >= 65535.0 { return 65535; }
     if ty == squid_check_types::u32_type && value >= 4294967296.0 { return 0xffffffff; }
     if ty == squid_check_types::u64_type && value >= 18446744073709551616.0 { return 0xffffffffffffffff; }
     return value as! u64;
@@ -466,7 +485,7 @@ fn stageConvert(s: Stage&, value: StageValue, ty: u32) -> StageValue {
     if value.ty == ty { return value; }
     if !squid_check_types::isNumericId(ty) { return stopStage(s, "#run conversion needs a concrete numeric result"); }
     let src_float = value.ty == squid_check_types::f32_type || value.ty == squid_check_types::f64_type;
-    let src_signed = value.ty == squid_check_types::i32_type || value.ty == squid_check_types::i64_type;
+    let src_signed = value.ty == squid_check_types::i8_type || value.ty == squid_check_types::i16_type || value.ty == squid_check_types::i32_type || value.ty == squid_check_types::i64_type;
     if ty == squid_check_types::f64_type {
         if src_float { return stageF64(stageFloat(value)); }
         if src_signed { return stageF64(stageSigned(value) as! f64); }
@@ -482,7 +501,7 @@ fn stageConvert(s: Stage&, value: StageValue, ty: u32) -> StageValue {
     if src_float { return stageWide(stageSaturate(stageFloat(value), ty), ty); }
     var bits = stageBits(value);
     if src_signed { bits = stageSigned(value) as! u64; }
-    return stageWide(bits & stageIntegerMask(ty), ty);
+    return stageWide(stageNormalize(bits, ty), ty);
 }
 fn stageFloating64(s: Stage&, op: squid_check_core::Op, a: StageValue, b: StageValue) -> StageValue {
     let raw = stageBits(a);
@@ -513,11 +532,12 @@ fn stageFloating64(s: Stage&, op: squid_check_core::Op, a: StageValue, b: StageV
 }
 fn stageInteger(s: Stage&, op: squid_check_core::Op, left: StageValue, right: StageValue) -> StageValue {
     let ty = left.ty;
-    let a = stageBits(left);
-    let b = stageBits(right);
+    let mask = stageIntegerMask(ty);
+    let a = stageBits(left) & mask;
+    let b = stageBits(right) & mask;
     let x = stageSigned(left);
     let y = stageSigned(right);
-    let signed = ty == squid_check_types::i32_type || ty == squid_check_types::i64_type;
+    let signed = ty == squid_check_types::i8_type || ty == squid_check_types::i16_type || ty == squid_check_types::i32_type || ty == squid_check_types::i64_type;
     if signed {
         let cmp, compared = compareStage(op, x, y);
         if compared { return cmp; }
@@ -525,9 +545,9 @@ fn stageInteger(s: Stage&, op: squid_check_core::Op, left: StageValue, right: St
         let cmp, compared = compareStage(op, a, b);
         if compared { return cmp; }
     }
-    let mask = stageIntegerMask(ty);
     var shift_mask: u64 = 31;
-    if ty == squid_check_types::u8_type { shift_mask = 7; }
+    if ty == squid_check_types::u8_type || ty == squid_check_types::i8_type { shift_mask = 7; }
+    if ty == squid_check_types::u16_type || ty == squid_check_types::i16_type { shift_mask = 15; }
     if ty == squid_check_types::u64_type || ty == squid_check_types::i64_type { shift_mask = 63; }
     let shift = b & shift_mask;
     var bits: u64 = 0;
@@ -572,7 +592,7 @@ fn stageInteger(s: Stage&, op: squid_check_core::Op, left: StageValue, right: St
         },
         _ => { return stopStage(s, "#run does not support this integer operation"); },
     }
-    return stageWide(bits & mask, ty);
+    return stageWide(stageNormalize(bits, ty), ty);
 }
 fn stagePrimitiveResult(m: const Module&, alias: u32, arity: i64) -> u32 {
     var ty = m.typeOf(alias);
@@ -600,7 +620,7 @@ fn stageScalar(s: Stage&, op: squid_check_core::Op, left: StageValue, right: Sta
         return stopStage(s, "trailing_zeros requires U32 or U64");
     }
     if left.ty == squid_check_types::f64_type { return stageFloating64(s, op, left, right); }
-    if left.ty >= squid_check_types::u8_type && left.ty <= squid_check_types::i64_type {
+    if left.ty >= squid_check_types::u8_type && left.ty < squid_check_types::never && left.ty != squid_check_types::f64_type {
         return stageInteger(s, op, left, right);
     }
     let a = left.bits;
@@ -879,7 +899,11 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             g.recordStagedDepUnit(m.unit);
             let ty = m.types.node(n.ty).tag;
             if ty == squid_check_types::Tag.unit { return StageValue {}; }
-            if squid_check_types::isNumeric(ty) || ty == squid_check_types::Tag.boolean { return StageValue {n.a, n.ty, 0, n.b}; }
+            if squid_check_types::isNumeric(ty) || ty == squid_check_types::Tag.boolean {
+                if n.ty == squid_check_types::i8_type { return StageValue {(((n.a as! i8) as i32) as! u32), n.ty, 0, 0}; }
+                if n.ty == squid_check_types::i16_type { return StageValue {(((n.a as! i16) as i32) as! u32), n.ty, 0, 0}; }
+                return StageValue {n.a, n.ty, 0, n.b};
+            }
             return stopStage(s, "#run requires a scalar constant");
         },
         reference => {
@@ -968,7 +992,17 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
         project => {
             let value = evaluateStage(g, f, s, m, n.a, frame, depth + 1);
             if s.failure.len != 0 || value.returning_to != 0 { return value; }
-            if value.ty != stage_aggregate { return stopStage(s, "#run requires an aggregate for projection"); }
+            if value.ty != stage_aggregate {
+                let spelling = m.fieldSpelling(m.projection(n.b).field);
+                let ident, has_id = stageReceiverIdentity(s, value);
+                if has_id && spelling.present {
+                    let target, has_t = g.dispatchTarget(m, ident, m.projection(n.b).field, squid_check_types::Operator.none);
+                    if has_t {
+                        return callStageTarget(g, f, s, m, target, value, false, StageValue {}, depth + 1);
+                    }
+                }
+                return stopStage(s, "#run requires an aggregate for projection");
+            }
             var a = s.aggregates.items[value.bits];
             let spelling = m.fieldSpelling(m.projection(n.b).field);
             if a.kind == squid_check_core::Tag.array && spelling.present && spelling.value == "length" {

@@ -155,6 +155,9 @@ fn sourceName(name: const u8[:]) -> const u8[:] {
             'o' => {
                 if name == "opaque_" { return "opaque"; }
             },
+            's' => {
+                if name == "signed8" { return "i8"; }
+            },
             'v' => {
                 if name == "varint_" { return "varint"; }
             },
@@ -162,6 +165,7 @@ fn sourceName(name: const u8[:]) -> const u8[:] {
         } },
         8 => { match name[0] {
             's' => {
+                if name == "signed16" { return "i16"; }
                 if name == "signed32" { return "i32"; }
                 if name == "signed64" { return "i64"; }
             },
@@ -188,6 +192,7 @@ fn sourceName(name: const u8[:]) -> const u8[:] {
                 if name == "recursive_" { return "recursive"; }
             },
             'u' => {
+                if name == "unsigned16" { return "u16"; }
                 if name == "unsigned32" { return "u32"; }
                 if name == "unsigned64" { return "u64"; }
             },

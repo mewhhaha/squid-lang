@@ -9440,6 +9440,9 @@ fn tryEmitForInArrayReduction(
 ) -> Error {
     let elem_ty, eerr = elementOf(g, f, source.ty, loop_id);
     if eerr != squid_direct_types::Error.none { g.dropFailure(); return squid_direct_types::Error.none; }
+    let is_pk, _, pk_err = g.types.packedBitfieldCarrier(elem_ty);
+    if pk_err != squid_direct_types::Error.none { g.dropFailure(); return squid_direct_types::Error.none; }
+    if is_pk { return squid_direct_types::Error.none; }
     let plan = analyzeForInRedPlan(g, f, loop_id, info, iteration, slots, elem_ty);
     if !plan.matched { return squid_direct_types::Error.none; }
     let ada = findDirectArrayBySlot(f, w(g, source, 0));

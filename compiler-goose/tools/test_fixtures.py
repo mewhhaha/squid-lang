@@ -431,6 +431,18 @@ variants, single-shot static `.bss` zero-fill elision, and constant-base
 diffs; 97 of 113 fixtures remain bit-for-bit identical while 16 shrink in
 `wasm_bytes` and `wasm_sha256` (net -444 B).
 
+On 3 December 2026 (Language Checkpoint 1: `I8`/`I16`/`U16` & `@[packed]`
+bitfields), added built-in `I8`, `U16`, and `I16` scalar types (`i8`/`u16`/`i16`
+literal suffixes, canonical sign/zero-extended Wasm lowering, `MIN / -1` traps,
+saturating float-to-narrow conversions, 1B/2B arrays, `#run` staging, ABI 8 tags
+`32..40`, and `std/prelude.sq` operators/conversions) and typed bitfields
+(`@[packed]` / `@[packed(U8|U16|U32|U64)]` single-constructor records packed
+LSB-first into one `i32`/`i64` register with biased integer domains, nullary
+enums, nested `@[packed]`, 1/2/4/8B memory layout, and automatic `Maybe`
+niches). Re-recorded `expected.json`: 0 exit-code diffs, 0 diagnostic diffs,
+0 Wasm byte/SHA diffs across all 113 fixtures; only JSON prelude work counters
+updated for the added `I8`/`U16`/`I16` declarations in `std/prelude.sq`.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

@@ -746,6 +746,9 @@ fn receiverIdentity(g: const Generator&, ty: Ty) -> NominalIdentity, bool {
         u64_ => { return NominalIdentity { 0, squid_check_types::u64_type }, true; },
         i64_ => { return NominalIdentity { 0, squid_check_types::i64_type }, true; },
         f64_ => { return NominalIdentity { 0, squid_check_types::f64_type }, true; },
+        i8_ => { return NominalIdentity { 0, squid_check_types::i8_type }, true; },
+        u16_ => { return NominalIdentity { 0, squid_check_types::u16_type }, true; },
+        i16_ => { return NominalIdentity { 0, squid_check_types::i16_type }, true; },
         boolean => { return NominalIdentity { 0, squid_check_types::boolean }, true; },
         unit => { return NominalIdentity { 0, squid_check_types::unit }, true; },
         array => { return NominalIdentity { 0, 0xffffffff }, true; },
@@ -915,7 +918,7 @@ recursive fn contentsHoldMemory(g: Generator&, ty: Ty) -> bool, Error {
     let n = g.types.node(ty);
     var result = false;
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, domain => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never, domain => {},
         function, provider, array, packed, seq, ref, view, link, cell => { result = true; },
         state_provider => {
             let held, error = contentsHoldMemory(g, g.types.words[n.a + 2]);
@@ -967,7 +970,7 @@ recursive fn holdsMemory(g: Generator&, ty: Ty) -> bool, Error {
     let n = g.types.node(ty);
     var result = false;
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never, domain => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never, domain => {},
         function, provider, array, packed, seq, ref, view, link, cell => { result = true; },
         state_provider => {
             let held, error = holdsMemory(g, g.types.words[n.a + 2]);
@@ -1852,7 +1855,7 @@ recursive fn packTyGrow(types: const squid_direct_types::Types&, ty: Ty, out: u8
     let n = types.node(ty);
     out.push((squid_direct_types::tagCode(n.tag) + 1) as! u8);
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never => {},
         domain => {
             packU32Grow(out, types.words[n.a]);
             packU32Grow(out, types.words[n.a + 1]);
@@ -1912,7 +1915,7 @@ recursive fn packTy(types: const squid_direct_types::Types&, ty: Ty, out: u8[>..
     let n = types.node(ty);
     out.push((squid_direct_types::tagCode(n.tag) + 1) as! u8);
     match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, never => {},
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never => {},
         domain => {
             packU32(out, types.words[n.a]);
             packU32(out, types.words[n.a + 1]);
@@ -1992,6 +1995,9 @@ recursive fn unpackTy(
         return id;
     }
     let code = (tag_b - 1) as u32;
+    if code == 26 { return squid_direct_types::i8_; }
+    if code == 27 { return squid_direct_types::u16_; }
+    if code == 28 { return squid_direct_types::i16_; }
     if code == 25 {
         if pos + 28 > pkt.len { ok = false; return 0; }
         let w0 = binary::u32le(pkt, pos);

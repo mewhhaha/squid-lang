@@ -55,7 +55,7 @@ recursive fn hasContractArgumentIdentity(g: const Generator&, ty: Ty, depth: i64
     if depth >= 256 { return false; }
     let shape = g.types.node(ty);
     match shape.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, domain => { return true; },
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, domain => { return true; },
         function, provider, state_provider, cell, never => { return false; },
         array, packed, seq, ref, view, link => { return hasContractArgumentIdentity(g, shape.a, depth + 1); },
         tuple => {

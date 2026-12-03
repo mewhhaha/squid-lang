@@ -228,6 +228,8 @@ let OP_f64_convert_i64_u: Op = 0xba;
 let OP_f64_promote_f32: Op = 0xbb;
 let OP_i64_reinterpret_f64: Op = 0xbd;
 let OP_f64_reinterpret_i64: Op = 0xbf;
+let OP_i32_extend8_s: Op = 0xc0;
+let OP_i32_extend16_s: Op = 0xc1;
 
 fn wordBytes(kind: ValType) -> u32 {
     if kind == VT_v128 { return 16; }

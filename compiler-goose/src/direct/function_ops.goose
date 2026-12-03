@@ -167,3 +167,5 @@ let OP_f64_convert_i64_u: u8 = squid_direct_writer::OP_f64_convert_i64_u;
 let OP_f64_promote_f32: u8 = squid_direct_writer::OP_f64_promote_f32;
 let OP_i64_reinterpret_f64: u8 = squid_direct_writer::OP_i64_reinterpret_f64;
 let OP_f64_reinterpret_i64: u8 = squid_direct_writer::OP_f64_reinterpret_i64;
+let OP_i32_extend8_s: u8 = squid_direct_writer::OP_i32_extend8_s;
+let OP_i32_extend16_s: u8 = squid_direct_writer::OP_i32_extend16_s;

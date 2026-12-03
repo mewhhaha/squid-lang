@@ -181,6 +181,9 @@ const scalarTypes = [
   "Bool",
   "F32",
   "U8",
+  "I8",
+  "U16",
+  "I16",
   "I32",
   "U64",
   "I64",
@@ -197,6 +200,9 @@ export type ArrayType =
   | "Array U32"
   | "Array F32"
   | "Array U8"
+  | "Array I8"
+  | "Array U16"
+  | "Array I16"
   | "Array I32"
   | "Array U64"
   | "Array I64"
@@ -205,6 +211,9 @@ export type ViewType =
   | "View U32"
   | "View F32"
   | "View U8"
+  | "View I8"
+  | "View U16"
+  | "View I16"
   | "View I32"
   | "View U64"
   | "View I64"
@@ -214,6 +223,9 @@ export type ValueOf<T extends ValueType> = T extends "Array U32" | "View U32"
   ? Uint32Array
   : T extends "Array F32" | "View F32" ? Float32Array
   : T extends "Array U8" | "View U8" ? Uint8Array
+  : T extends "Array I8" | "View I8" ? Int8Array
+  : T extends "Array U16" | "View U16" ? Uint16Array
+  : T extends "Array I16" | "View I16" ? Int16Array
   : T extends "Array I32" | "View I32" ? Int32Array
   : T extends "Array U64" | "View U64" ? BigUint64Array
   : T extends "Array I64" | "View I64" ? BigInt64Array
@@ -238,6 +250,12 @@ function viewAsArrayType(type: ViewType): ArrayType {
   switch (type) {
     case "View U8":
       return "Array U8";
+    case "View I8":
+      return "Array I8";
+    case "View U16":
+      return "Array U16";
+    case "View I16":
+      return "Array I16";
     case "View U32":
       return "Array U32";
     case "View I32":
@@ -278,6 +296,12 @@ function scalarTypeFromTag(tag: number): ScalarType | undefined {
       return "I64";
     case 18:
       return "F64";
+    case 32:
+      return "I8";
+    case 33:
+      return "U16";
+    case 34:
+      return "I16";
     default:
       return undefined;
   }
@@ -299,6 +323,12 @@ function arrayTypeFromTag(tag: number): ArrayType | undefined {
       return "Array I64";
     case 23:
       return "Array F64";
+    case 35:
+      return "Array I8";
+    case 36:
+      return "Array U16";
+    case 37:
+      return "Array I16";
     default:
       return undefined;
   }
@@ -320,15 +350,25 @@ function viewTypeFromTag(tag: number): ViewType | undefined {
       return "View I64";
     case 30:
       return "View F64";
+    case 38:
+      return "View I8";
+    case 39:
+      return "View U16";
+    case 40:
+      return "View I16";
     default:
       return undefined;
   }
 }
 
-function arrayElementBytes(type: ArrayType): 1 | 4 | 8 {
+function arrayElementBytes(type: ArrayType): 1 | 2 | 4 | 8 {
   switch (type) {
     case "Array U8":
+    case "Array I8":
       return 1;
+    case "Array U16":
+    case "Array I16":
+      return 2;
     case "Array U32":
     case "Array I32":
     case "Array F32":
@@ -1884,6 +1924,24 @@ function scalarToWasm(
         value <= 0xFF
       ) return value;
       break;
+    case "I8":
+      if (
+        typeof value === "number" && Number.isInteger(value) && value >= -128 &&
+        value <= 127
+      ) return value;
+      break;
+    case "U16":
+      if (
+        typeof value === "number" && Number.isInteger(value) && value >= 0 &&
+        value <= 0xFFFF
+      ) return value;
+      break;
+    case "I16":
+      if (
+        typeof value === "number" && Number.isInteger(value) &&
+        value >= -32768 && value <= 32767
+      ) return value;
+      break;
     case "U32":
       if (
         typeof value === "number" && Number.isInteger(value) && value >= 0 &&
@@ -1940,6 +1998,21 @@ function scalarFromWasm(type: ScalarType, value: unknown): ScalarValue {
     case "U8":
       if (Number.isInteger(value) && value >= 0 && value <= 0xFF) return value;
       break;
+    case "I8":
+      if (Number.isInteger(value) && value >= -128 && value <= 127) {
+        return value | 0;
+      }
+      break;
+    case "U16":
+      if (Number.isInteger(value) && value >= 0 && value <= 0xFFFF) {
+        return value;
+      }
+      break;
+    case "I16":
+      if (Number.isInteger(value) && value >= -32768 && value <= 32767) {
+        return value | 0;
+      }
+      break;
     case "U32":
       if (
         Number.isInteger(value) && value >= -0x80000000 && value <= 0x7FFFFFFF
@@ -1972,7 +2045,7 @@ function arrayRange(
   arena: GuestArena,
   pointer: unknown,
   length: number,
-  elemBytes: 1 | 4 | 8 = 4,
+  elemBytes: 1 | 2 | 4 | 8 = 4,
 ): number {
   if (
     typeof pointer !== "number" || !Number.isInteger(pointer) ||
@@ -1995,6 +2068,9 @@ function arrayRange(
 
 type GuestTypedArray =
   | Uint8Array
+  | Int8Array
+  | Uint16Array
+  | Int16Array
   | Uint32Array
   | Int32Array
   | Float32Array
@@ -2006,6 +2082,12 @@ function arrayClassName(type: ArrayType): string {
   switch (type) {
     case "Array U8":
       return "Uint8Array";
+    case "Array I8":
+      return "Int8Array";
+    case "Array U16":
+      return "Uint16Array";
+    case "Array I16":
+      return "Int16Array";
     case "Array U32":
       return "Uint32Array";
     case "Array I32":
@@ -2028,6 +2110,12 @@ function isMatchingTypedArray(
   switch (type) {
     case "Array U8":
       return value instanceof Uint8Array;
+    case "Array I8":
+      return value instanceof Int8Array;
+    case "Array U16":
+      return value instanceof Uint16Array;
+    case "Array I16":
+      return value instanceof Int16Array;
     case "Array U32":
       return value instanceof Uint32Array;
     case "Array I32":
@@ -2083,12 +2171,29 @@ function arrayToWasm(
   if (prefixLength && prefix) copyArrayWords(view, pointer + 4, prefix);
   const dataStart = pointer + 4 + prefixLength * 4;
   if (elemBytes === 1) {
-    const bytes = values as Uint8Array;
+    const bytes = values instanceof Uint8Array
+      ? values
+      : new Uint8Array(values.buffer, values.byteOffset, values.length);
     if (bytes.buffer instanceof ArrayBuffer) {
       new Uint8Array(view.buffer, dataStart, bytes.length).set(bytes);
     } else {
       for (let index = 0; index < bytes.length; index++) {
         view.setUint8(dataStart + index, bytes[index]);
+      }
+    }
+  } else if (elemBytes === 2) {
+    const words = values instanceof Uint16Array
+      ? values
+      : new Uint16Array(values.buffer, values.byteOffset, values.length);
+    if (
+      littleEndian && words.length > 32 && words.buffer instanceof ArrayBuffer
+    ) {
+      new Uint8Array(view.buffer, dataStart, words.byteLength).set(
+        new Uint8Array(words.buffer, words.byteOffset, words.byteLength),
+      );
+    } else {
+      for (let index = 0; index < words.length; index++) {
+        view.setUint16(dataStart + index * 2, words[index], true);
       }
     }
   } else if (elemBytes === 4) {
@@ -2147,6 +2252,12 @@ function allocateTypedArray(type: ArrayType, length: number): GuestTypedArray {
   switch (type) {
     case "Array U8":
       return new Uint8Array(length);
+    case "Array I8":
+      return new Int8Array(length);
+    case "Array U16":
+      return new Uint16Array(length);
+    case "Array I16":
+      return new Int16Array(length);
     case "Array U32":
       return new Uint32Array(length);
     case "Array I32":
@@ -2187,7 +2298,7 @@ function arrayFromWasm(
   const values = allocateTypedArray(type, length);
   batch?.observeCopy?.("guestOutput", payloadBytes);
   if (elemBytes === 1) {
-    (values as Uint8Array).set(
+    new Uint8Array(values.buffer).set(
       new Uint8Array(arena.memory.buffer, pointer + 4, length),
     );
   } else if (littleEndian && length > (elemBytes === 8 ? 16 : 32)) {
@@ -2196,6 +2307,13 @@ function arrayFromWasm(
     new Uint8Array(values.buffer).set(
       new Uint8Array(arena.memory.buffer, pointer + 4, values.byteLength),
     );
+  } else if (elemBytes === 2) {
+    const output = values instanceof Uint16Array
+      ? values
+      : new Uint16Array(values.buffer);
+    for (let index = 0; index < length; index++) {
+      output[index] = view.getUint16(pointer + 4 + index * 2, true);
+    }
   } else if (elemBytes === 4) {
     const output = values instanceof Uint32Array
       ? values
@@ -2536,12 +2654,30 @@ export async function instantiateGuest(
     if (byteLen > 0) {
       const view = new DataView(hostRoMemory.buffer);
       if (elemBytes === 1) {
-        const bytes = values as Uint8Array;
+        const bytes = values instanceof Uint8Array
+          ? values
+          : new Uint8Array(values.buffer, values.byteOffset, values.length);
         if (bytes.buffer instanceof ArrayBuffer) {
           new Uint8Array(view.buffer, 0, bytes.length).set(bytes);
         } else {
           for (let index = 0; index < bytes.length; index++) {
             view.setUint8(index, bytes[index]);
+          }
+        }
+      } else if (elemBytes === 2) {
+        const words = values instanceof Uint16Array
+          ? values
+          : new Uint16Array(values.buffer, values.byteOffset, values.length);
+        if (
+          littleEndian && words.length > 32 &&
+          words.buffer instanceof ArrayBuffer
+        ) {
+          new Uint8Array(view.buffer, 0, words.byteLength).set(
+            new Uint8Array(words.buffer, words.byteOffset, words.byteLength),
+          );
+        } else {
+          for (let index = 0; index < words.length; index++) {
+            view.setUint16(index * 2, words[index], true);
           }
         }
       } else if (elemBytes === 4) {
@@ -2590,13 +2726,20 @@ export async function instantiateGuest(
     if (length === 0) return values;
     const view = new DataView(arena.memory.buffer);
     if (elemBytes === 1) {
-      (values as Uint8Array).set(
+      new Uint8Array(values.buffer).set(
         new Uint8Array(arena.memory.buffer, ptr, length),
       );
     } else if (littleEndian && length > (elemBytes === 8 ? 16 : 32)) {
       new Uint8Array(values.buffer).set(
         new Uint8Array(arena.memory.buffer, ptr, byteLen),
       );
+    } else if (elemBytes === 2) {
+      const output = values instanceof Uint16Array
+        ? values
+        : new Uint16Array(values.buffer);
+      for (let index = 0; index < length; index++) {
+        output[index] = view.getUint16(ptr + index * 2, true);
+      }
     } else if (elemBytes === 4) {
       const output = values instanceof Uint32Array
         ? values
@@ -3267,6 +3410,9 @@ export async function instantiateGuest(
     "Array U32",
     "Array F32",
     "Array U8",
+    "Array I8",
+    "Array U16",
+    "Array I16",
     "Array I32",
     "Array U64",
     "Array I64",
@@ -3274,6 +3420,9 @@ export async function instantiateGuest(
     "View U32",
     "View F32",
     "View U8",
+    "View I8",
+    "View U16",
+    "View I16",
     "View I32",
     "View U64",
     "View I64",

@@ -253,7 +253,7 @@ fn tupleItem(g: Generator&, f: const Fn&, tuple: Val, index: i64, id: u32) -> Va
     return Val { item_ty, tuple.start + start, width }, squid_direct_types::Error.none;
 }
 fn byteElement(tag: squid_direct_types::Tag) -> bool {
-    return tag == squid_direct_types::Tag.boolean || tag == squid_direct_types::Tag.u8_;
+    return tag == squid_direct_types::Tag.boolean || tag == squid_direct_types::Tag.u8_ || tag == squid_direct_types::Tag.i8_;
 }
 // Bytes per element of a container holding `element`.
 fn stride(g: Generator&, f: const Fn&, element: Ty, id: u32) -> u32, Error {
@@ -297,10 +297,15 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
     }
     let n = g.types.node(value.ty);
     match n.tag {
-        boolean, u8_ => {
+        boolean, u8_, i8_ => {
             lget(g, address);
             lget(g, w(g, value, 0));
             op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset);
+        },
+        u16_, i16_ => {
+            lget(g, address);
+            lget(g, w(g, value, 0));
+            op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset);
         },
         domain => {
             let mbytes = g.types.domainMemBytes(value.ty);
@@ -345,6 +350,16 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
             }
         },
         nominal => {
+            let is_pk, pk_bytes, pk_err = g.types.packedBitfieldCarrier(value.ty);
+            if pk_err == squid_direct_types::Error.none && is_pk {
+                lget(g, address);
+                lget(g, w(g, value, 0));
+                if pk_bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
+                else if pk_bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
+                else if pk_bytes == 4 { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
+                else { op(g, OP_i64_store); uleb(g, 2); uleb(g, offset); }
+                return;
+            }
             let cases, cerr = g.types.variants(value.ty);
             if cerr != squid_direct_types::Error.none || cases.len == 0 { return; }
             if cases.len == 1 {
@@ -571,6 +586,33 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
             lset(g, w(g, value, 0));
             return value, squid_direct_types::Error.none;
         },
+        i8_ => {
+            let value, error = fresh(g, f, ty, id);
+            if error != squid_direct_types::Error.none { return value, error; }
+            lget(g, address);
+            op(g, OP_i32_load8_s);
+            emitMemArg(g, 0, offset, mem_idx);
+            lset(g, w(g, value, 0));
+            return value, squid_direct_types::Error.none;
+        },
+        u16_ => {
+            let value, error = fresh(g, f, ty, id);
+            if error != squid_direct_types::Error.none { return value, error; }
+            lget(g, address);
+            op(g, OP_i32_load16_u);
+            emitMemArg(g, 1, offset, mem_idx);
+            lset(g, w(g, value, 0));
+            return value, squid_direct_types::Error.none;
+        },
+        i16_ => {
+            let value, error = fresh(g, f, ty, id);
+            if error != squid_direct_types::Error.none { return value, error; }
+            lget(g, address);
+            op(g, OP_i32_load16_s);
+            emitMemArg(g, 1, offset, mem_idx);
+            lset(g, w(g, value, 0));
+            return value, squid_direct_types::Error.none;
+        },
         domain => {
             let value, error = fresh(g, f, ty, id);
             if error != squid_direct_types::Error.none { return value, error; }
@@ -640,6 +682,18 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
             return Val { ty, start, count }, squid_direct_types::Error.none;
         },
         nominal => {
+            let is_pk, pk_bytes, pk_err = g.types.packedBitfieldCarrier(ty);
+            if pk_err == squid_direct_types::Error.none && is_pk {
+                let value, error = fresh(g, f, ty, id);
+                if error != squid_direct_types::Error.none { return value, error; }
+                lget(g, address);
+                if pk_bytes == 1 { op(g, OP_i32_load8_u); emitMemArg(g, 0, offset, mem_idx); }
+                else if pk_bytes == 2 { op(g, OP_i32_load16_u); emitMemArg(g, 1, offset, mem_idx); }
+                else if pk_bytes == 4 { op(g, OP_i32_load); emitMemArg(g, 2, offset, mem_idx); }
+                else { op(g, OP_i64_load); emitMemArg(g, 2, offset, mem_idx); }
+                lset(g, w(g, value, 0));
+                return value, squid_direct_types::Error.none;
+            }
             let cases, cerr = g.types.variants(ty);
             if cerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
             if cases.len == 0 { return fresh(g, f, ty, id); }
@@ -1888,6 +1942,12 @@ fn extractConstScalar(tm: const Module&, id: u32, elem_tag: squid_direct_types::
                 if n.a > 255 { return 0, 0, false; }
                 return n.a, 0, true;
             },
+            i8_ => { return n.a & 0xff, 0, true; },
+            u16_ => {
+                if n.a > 65535 { return 0, 0, false; }
+                return n.a, 0, true;
+            },
+            i16_ => { return n.a & 0xffff, 0, true; },
             u32_, i32_, f32_ => { return n.a, 0, true; },
             u64_, i64_, f64_ => { return n.a, n.b, true; },
             _ => { return 0, 0, false; },
@@ -1897,6 +1957,8 @@ fn extractConstScalar(tm: const Module&, id: u32, elem_tag: squid_direct_types::
         let cn = tm.node(n.a);
         if cn.tag != squid_check_core::Tag.constant { return 0, 0, false; }
         match elem_tag {
+            i8_ => { return ((0 as u32) - cn.a) & 0xff, 0, true; },
+            i16_ => { return ((0 as u32) - cn.a) & 0xffff, 0, true; },
             i32_ => { return (0 as u32) - cn.a, 0, true; },
             i64_ => {
                 let v: u64 = (0 as u64) - ((cn.a as u64) | ((cn.b as u64) << 32));
@@ -1957,7 +2019,8 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
     let elem_tag = tagOf(g, elem_ty);
     var step: u32 = 0;
     match elem_tag {
-        boolean, u8_ => { step = 1; },
+        boolean, u8_, i8_ => { step = 1; },
+        u16_, i16_ => { step = 2; },
         u32_, i32_, f32_ => { step = 4; },
         u64_, i64_, f64_ => { step = 8; },
         _ => { return squid_direct_emit::RodataEntry {}, false; },
@@ -1988,6 +2051,9 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         let low, high, _ = extractConstScalar(tm, child, elem_tag);
         if step == 1 {
             g.module.data.push((low & 0xff) as! u8);
+        } else if step == 2 {
+            g.module.data.push((low & 0xff) as! u8);
+            g.module.data.push(((low >> 8) & 0xff) as! u8);
         } else if step == 4 {
             g.module.data.push((low & 0xff) as! u8);
             g.module.data.push(((low >> 8) & 0xff) as! u8);
@@ -4663,6 +4729,8 @@ recursive fn ensureDeepCopyNomHelper(g: Generator&, unit: u32, ty: Ty) -> u32, E
 }
 
 recursive fn deepCopyNominalInline(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, depth: i64) -> Val, Error {
+    let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
+    if pk_err == squid_direct_types::Error.none && is_pk { return value, squid_direct_types::Error.none; }
     let cases, error = g.types.variants(ty);
     if error != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
     if cases.len == 1 {

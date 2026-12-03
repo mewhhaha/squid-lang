@@ -64,6 +64,9 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
         unsigned64 => { let err = text(context, bytes, "U64"); if err != squid_error::Error.none { return err; } },
         signed64 => { let err = text(context, bytes, "I64"); if err != squid_error::Error.none { return err; } },
         floating64 => { let err = text(context, bytes, "F64"); if err != squid_error::Error.none { return err; } },
+        signed8 => { let err = text(context, bytes, "I8"); if err != squid_error::Error.none { return err; } },
+        unsigned16 => { let err = text(context, bytes, "U16"); if err != squid_error::Error.none { return err; } },
+        signed16 => { let err = text(context, bytes, "I16"); if err != squid_error::Error.none { return err; } },
         never => { { let propagated_error = text(context, bytes, "Never"); if propagated_error != squid_error::Error.none { return propagated_error; } } },
         variable => { { let propagated_error = text(context, bytes, "?t"); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = number(context, bytes, node.a); if propagated_error != squid_error::Error.none { return propagated_error; } } },
         array, list, cursor => {

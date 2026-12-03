@@ -807,6 +807,21 @@
           "f64",
           32,
           "floating64"
+        ],
+        [
+          "i8",
+          33,
+          "signed8"
+        ],
+        [
+          "u16",
+          34,
+          "unsigned16"
+        ],
+        [
+          "i16",
+          35,
+          "signed16"
         ]
       ]
     },
@@ -2762,6 +2777,11 @@
           "constructors",
           "check.core.List",
           "constructors"
+        ],
+        [
+          "packed_width",
+          "u8",
+          "packed_width"
         ]
       ],
       "unwired": []
@@ -4553,6 +4573,11 @@
           "alias_rows",
           "check.types.List",
           "alias_rows"
+        ],
+        [
+          "packed_width",
+          "u8",
+          "packed_width"
         ]
       ],
       "unwired": []

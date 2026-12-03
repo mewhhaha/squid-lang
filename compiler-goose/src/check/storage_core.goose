@@ -18,7 +18,7 @@ recursive fn equalStorageType(types: const squid_check_core::Types&, left: squid
     let b = types.node(right);
     if a.tag != b.tag { return false, squid_error::Error.none; }
     match a.tag {
-        unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, never => { return true, squid_error::Error.none; },
+        unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => { return true, squid_error::Error.none; },
         variable => { return a.a == b.a, squid_error::Error.none; },
         array => { return equalStorageType(types, a.a, b.a, remaining, depth + 1); },
         usage => {

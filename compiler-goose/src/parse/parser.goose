@@ -83,7 +83,7 @@ fn integer_literal(p: Parser&,source: const u8[:],tokens: const Token[:],t: Toke
  let value,err=squid_parse_lexer::integer_value(raw);
  if err==squid_error::Error.integer_range { return numeric_failure(p,source,tokens,t,squid_parse_ast::numericcode_integer_range); }
  if err!=squid_error::Error.none { return fail(p,source,tokens,c_invalid_literal); } let high=(value>>32) as u32;
- var flags:u32=0; if high!=0 {flags=1;} if negative {flags|=2;} if suffix!=0 && suffix<=5 {flags|=(suffix<<4);}
+ var flags:u32=0; if high!=0 {flags=1;} if negative {flags|=2;} if suffix!=0 && suffix!=6 && suffix!=7 {flags|=(suffix<<4);}
  var start=t.start; if negative {start=tokens[p.index-2].start;}
  return add(p,source,tokens,tag,value as! u32,high,flags,start);
 }

@@ -1634,7 +1634,7 @@ recursive fn copyHasUncopiedInner(self_: Analyzer&, m: const Module&, ty: u32, v
     }
     let n = m.types.node(ty);
     match n.tag {
-        unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, never => { return false; },
+        unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => { return false; },
         usage => { return copyHasUncopiedInner(self_, m, n.a, variables, arguments, depth + 1); },
         array => {
             var elem = n.a;
@@ -1705,7 +1705,7 @@ recursive fn copyResultFact(self_: Analyzer&, m: const Module&, ty: u32, depth: 
     if depth > 16 || ty == 0 || ty >= m.types.nodes.len { return none; }
     let n = m.types.node(ty);
     match n.tag {
-        unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, never => { return deep; },
+        unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => { return deep; },
         usage => { return copyResultFact(self_, m, n.a, depth + 1); },
         array => { return freshContainer(self_, m, ty, false); },
         record => {

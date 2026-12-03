@@ -13,7 +13,8 @@ fn newFn(g: Generator&, unit: u32, instance_id: u32) -> Fn {
 
 fn packetElemStep(tag: squid_direct_types::Tag) -> u32 {
     match tag {
-        u8_ => { return 1; },
+        u8_, i8_ => { return 1; },
+        u16_, i16_ => { return 2; },
         u64_, i64_, f64_ => { return 8; },
         _ => { return 4; },
     }
@@ -65,6 +66,9 @@ fn emitPacketLength(g: Generator&, f: Fn&, packet: u32, elem_step: u32) -> u32 {
     op(g, OP_i32_sub);
     if elem_step == 8 {
         i32Const(g, 3);
+        op(g, OP_i32_shr_u);
+    } else if elem_step == 2 {
+        i32Const(g, 1);
         op(g, OP_i32_shr_u);
     }
     op(g, OP_i32_gt_u);
@@ -493,6 +497,7 @@ fn hostBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals, argument: V
         op(g, OP_drop);
         return unitVal(), squid_direct_types::Error.none;
     }
+    normalizeNarrow(g, tagOf(g, arrow.b));
     return pop(g, f, arrow.b, 0);
 }
 
@@ -777,7 +782,7 @@ recursive fn loweredTypeMentionsFloat(g: Generator&, ty: Ty, depth: i64) -> bool
     let n = g.types.node(ty);
     match n.tag {
         f32_, f64_ => { return true; },
-        unit, boolean, u8_, u32_, i32_, u64_, i64_, never => { return false; },
+        unit, boolean, u8_, i8_, u16_, i16_, u32_, i32_, u64_, i64_, never => { return false; },
         array, view, ref, link => { return loweredTypeMentionsFloat(g, n.a, depth + 1); },
         tuple => {
             for ci in 0..(n.b as i64) {
@@ -964,7 +969,9 @@ recursive fn scanBodyObservesFloatBits(
             let rtag = m.types.node(rty_id).tag;
             if rtag == squid_check_types::Tag.record || rtag == squid_check_types::Tag.product { return false; }
             if rtag == squid_check_types::Tag.unsigned32 || rtag == squid_check_types::Tag.signed32 ||
-                rtag == squid_check_types::Tag.unsigned8 || rtag == squid_check_types::Tag.unsigned64 ||
+                rtag == squid_check_types::Tag.unsigned8 || rtag == squid_check_types::Tag.signed8 ||
+                rtag == squid_check_types::Tag.unsigned16 || rtag == squid_check_types::Tag.signed16 ||
+                rtag == squid_check_types::Tag.unsigned64 ||
                 rtag == squid_check_types::Tag.signed64 || rtag == squid_check_types::Tag.floating32 ||
                 rtag == squid_check_types::Tag.floating64 || rtag == squid_check_types::Tag.boolean ||
                 rtag == squid_check_types::Tag.array {
@@ -1474,7 +1481,7 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
             let info = m.call(id);
             for arg in info.arguments {
                 match m.types.node(m.typeOf(arg)).tag {
-                    unit, boolean, unsigned8, unsigned32, signed32, unsigned64, signed64, floating32, floating64 => {},
+                    unit, boolean, unsigned8, signed8, unsigned16, signed16, unsigned32, signed32, unsigned64, signed64, floating32, floating64 => {},
                     _ => { return false; },
                 }
                 if !bodyOnlyUsesWorkerMOps(m, arg, budget) { return false; }
@@ -1511,7 +1518,7 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
                 fill => {
                     if ch.len != 2 { return false; }
                     match m.types.node(m.typeOf(ch[1])).tag {
-                        unit, boolean, unsigned8, unsigned32, signed32, unsigned64, signed64, floating32, floating64 => {},
+                        unit, boolean, unsigned8, signed8, unsigned16, signed16, unsigned32, signed32, unsigned64, signed64, floating32, floating64 => {},
                         _ => { return false; },
                     }
                 },
@@ -3380,7 +3387,9 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             if pmode == 1 { continue; }
             if pty != squid_direct_types::u32_ && pty != squid_direct_types::i32_ &&
                 pty != squid_direct_types::u64_ && pty != squid_direct_types::i64_ &&
-                pty != squid_direct_types::u8_ && pty != squid_direct_types::boolean {
+                pty != squid_direct_types::u8_ && pty != squid_direct_types::i8_ &&
+                pty != squid_direct_types::u16_ && pty != squid_direct_types::i16_ &&
+                pty != squid_direct_types::boolean {
                 tco_params_ok = false;
             }
         }
@@ -4083,8 +4092,8 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
 
 // ----- ABI ---------------------------------------------------------------
 
-// ABI 8 value kinds (runtime_ir.Scalar + extended tags 14..31), and callback import names.
-enum Abi { unit, u32_, bool_, f32_, array_u32, array_f32, u8_, i32_, u64_, i64_, f64_, array_u8, array_i32, array_u64, array_i64, array_f64, view_u32, view_f32, view_u8, view_i32, view_u64, view_i64, view_f64 }
+// ABI 8 value kinds (runtime_ir.Scalar + extended tags 14..40), and callback import names.
+enum Abi { unit, u32_, bool_, f32_, array_u32, array_f32, u8_, i32_, u64_, i64_, f64_, array_u8, array_i32, array_u64, array_i64, array_f64, view_u32, view_f32, view_u8, view_i32, view_u64, view_i64, view_f64, i8_, u16_, i16_, array_i8, array_u16, array_i16, view_i8, view_u16, view_i16 }
 fn abiCode(kind: Abi) -> u8 {
     match kind {
         unit => { return 0; },
@@ -4110,6 +4119,15 @@ fn abiCode(kind: Abi) -> u8 {
         view_u64 => { return 28; },
         view_i64 => { return 29; },
         view_f64 => { return 30; },
+        i8_ => { return 32; },
+        u16_ => { return 33; },
+        i16_ => { return 34; },
+        array_i8 => { return 35; },
+        array_u16 => { return 36; },
+        array_i16 => { return 37; },
+        view_i8 => { return 38; },
+        view_u16 => { return 39; },
+        view_i16 => { return 40; },
     }
 }
 fn abiName(kind: Abi) -> Chars {
@@ -4137,6 +4155,15 @@ fn abiName(kind: Abi) -> Chars {
         view_u64 => { return "view_u64"; },
         view_i64 => { return "view_i64"; },
         view_f64 => { return "view_f64"; },
+        i8_ => { return "i8"; },
+        u16_ => { return "u16"; },
+        i16_ => { return "i16"; },
+        array_i8 => { return "array_i8"; },
+        array_u16 => { return "array_u16"; },
+        array_i16 => { return "array_i16"; },
+        view_i8 => { return "view_i8"; },
+        view_u16 => { return "view_u16"; },
+        view_i16 => { return "view_i16"; },
     }
 }
 fn abiKind(g: const Generator&, ty: Ty) -> Abi, bool {
@@ -4147,6 +4174,9 @@ fn abiKind(g: const Generator&, ty: Ty) -> Abi, bool {
         boolean => { return Abi.bool_, true; },
         f32_ => { return Abi.f32_, true; },
         u8_ => { return Abi.u8_, true; },
+        i8_ => { return Abi.i8_, true; },
+        u16_ => { return Abi.u16_, true; },
+        i16_ => { return Abi.i16_, true; },
         i32_ => { return Abi.i32_, true; },
         u64_ => { return Abi.u64_, true; },
         i64_ => { return Abi.i64_, true; },
@@ -4157,6 +4187,9 @@ fn abiKind(g: const Generator&, ty: Ty) -> Abi, bool {
                 u32_ => { return Abi.array_u32, true; },
                 f32_ => { return Abi.array_f32, true; },
                 u8_ => { return Abi.array_u8, true; },
+                i8_ => { return Abi.array_i8, true; },
+                u16_ => { return Abi.array_u16, true; },
+                i16_ => { return Abi.array_i16, true; },
                 i32_ => { return Abi.array_i32, true; },
                 u64_ => { return Abi.array_u64, true; },
                 i64_ => { return Abi.array_i64, true; },
@@ -4170,6 +4203,9 @@ fn abiKind(g: const Generator&, ty: Ty) -> Abi, bool {
                 u32_ => { return Abi.view_u32, true; },
                 f32_ => { return Abi.view_f32, true; },
                 u8_ => { return Abi.view_u8, true; },
+                i8_ => { return Abi.view_i8, true; },
+                u16_ => { return Abi.view_u16, true; },
+                i16_ => { return Abi.view_i16, true; },
                 i32_ => { return Abi.view_i32, true; },
                 u64_ => { return Abi.view_u64, true; },
                 i64_ => { return Abi.view_i64, true; },
@@ -4194,13 +4230,13 @@ fn abiCallbackParamMachine(kind: Abi) -> ValType {
 }
 fn isArray(kind: Abi) -> bool {
     match kind {
-        array_u32, array_f32, array_u8, array_i32, array_u64, array_i64, array_f64 => { return true; },
+        array_u32, array_f32, array_u8, array_i8, array_u16, array_i16, array_i32, array_u64, array_i64, array_f64 => { return true; },
         _ => { return false; },
     }
 }
 fn isView(kind: Abi) -> bool {
     match kind {
-        view_u32, view_f32, view_u8, view_i32, view_u64, view_i64, view_f64 => { return true; },
+        view_u32, view_f32, view_u8, view_i8, view_u16, view_i16, view_i32, view_u64, view_i64, view_f64 => { return true; },
         _ => { return false; },
     }
 }
@@ -4309,7 +4345,7 @@ fn responseAllocationSite(m: const Module&, body: const squid_check_core::Body&)
     if signature.tag != squid_check_types::Tag.function { return 0; }
     let result = m.types.node(signature.b);
     if result.tag != squid_check_types::Tag.array || result.a < squid_check_types::u32_type ||
-        result.a > squid_check_types::f64_type { return 0; }
+        result.a >= squid_check_types::never { return 0; }
     let scope = scratchBody(m, body.root);
     if scope == 0 { return 0; }
     for statement in m.children(scope) {
@@ -4583,10 +4619,9 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
             lset(g, fv);
             meta_val = valOf1(g, items[0], fv);
         } else if pair_meta != Abi.unit {
-            if pair_meta == Abi.u8_ {
+            if pair_meta == Abi.u8_ || pair_meta == Abi.i8_ || pair_meta == Abi.u16_ || pair_meta == Abi.i16_ {
                 lget(g, low);
-                i32Const(g, 255);
-                op(g, OP_i32_and);
+                normalizeNarrow(g, tagOf(g, items[0]));
                 lset(g, low);
             }
             meta_val = valOf1(g, items[0], low);
@@ -4615,10 +4650,10 @@ fn emitExport(g: Generator&, m: const Module&, body: const squid_check_core::Bod
         if error != squid_direct_types::Error.none { return error; }
         argument = made;
     } else if parameter != squid_direct_types::unit {
-        if parameter == squid_direct_types::u8_ {
+        let pcar = g.types.carrier(parameter);
+        if pcar == squid_direct_types::u8_ || pcar == squid_direct_types::i8_ || pcar == squid_direct_types::u16_ || pcar == squid_direct_types::i16_ {
             lget(g, 0);
-            i32Const(g, 255);
-            op(g, OP_i32_and);
+            normalizeNarrow(g, tagOf(g, pcar));
             lset(g, 0);
         }
         argument = valOf1(g, parameter, 0);

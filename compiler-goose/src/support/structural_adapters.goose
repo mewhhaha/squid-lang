@@ -1156,6 +1156,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_runtime::Layout)
 fn squid_direct_runtime::squidStructuralHash<StructuralSink>(value:squid_direct_runtime::Layout,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_runtime::Runtime)->bool {return equalFields(left,right);}
 fn squid_direct_runtime::squidStructuralHash<StructuralSink>(value:squid_direct_runtime::Runtime,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_types::BitField)->bool {return equalFields(left,right);}
+fn squid_direct_types::squidStructuralHash<StructuralSink>(value:squid_direct_types::BitField,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_types::Env)->bool {return equalFields(left,right);}
 fn squid_direct_types::squidStructuralHash<StructuralSink>(value:squid_direct_types::Env,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_types::EnvNode)->bool {return equalFields(left,right);}

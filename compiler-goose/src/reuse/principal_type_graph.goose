@@ -127,7 +127,7 @@ fn matches(source: const Store&, principal: Id, caller: const Store&, actual: Id
                 }
             },
             instance_version => { if from.a != to.a || from.b != to.b || from.c != to.c { return false, squid_error::Error.none; } },
-            unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, never => {},
+            unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => {},
             _ => { return false, squid_error::Error.none; },
         }
     }
@@ -250,7 +250,7 @@ recursive fn ty(self_: Copier&, original: Id, depth: i64) -> Id, Error {
         type_constructor => { let value, error = self_.destination.typeConstructor(squid_check_types::NominalIdentity { node.a, node.b , ..}); result = value; failure = error; },
         record=>{let value,error=self_.copyRecord(node,depth);result=value;failure=error;},
         product,nominal,projection,instance_selection=>{let value,error=self_.copyChildren(node,depth);result=value;failure=error;},
-        absent, unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, never => { assert(false); },
+        absent, unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => { assert(false); },
     }
     if failure != squid_error::Error.none { return 0, failure; } self_.types.insert(original, result); return result, squid_error::Error.none;
 }

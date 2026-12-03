@@ -65,6 +65,9 @@ struct NumericIntrinsic {
 }
 fn numericSuffix(name: const u8[:]) -> u32 {
     if name == "u8" { return squid_check_types::u8_type; }
+    if name == "i8" { return squid_check_types::i8_type; }
+    if name == "u16" { return squid_check_types::u16_type; }
+    if name == "i16" { return squid_check_types::i16_type; }
     if name == "u32" { return squid_check_types::u32_type; }
     if name == "i32" { return squid_check_types::i32_type; }
     if name == "u64" { return squid_check_types::u64_type; }
@@ -99,7 +102,7 @@ fn numericIntrinsic(name: const u8[:]) -> NumericIntrinsic {
     }
     // Existing U32/F32 intrinsics are recognized before this lookup.
     if input == squid_check_types::u32_type || input == squid_check_types::f32_type { return NumericIntrinsic {..}; }
-    let signed = input == squid_check_types::i32_type || input == squid_check_types::i64_type;
+    let signed = input == squid_check_types::i8_type || input == squid_check_types::i16_type || input == squid_check_types::i32_type || input == squid_check_types::i64_type;
     if member == "add" { return NumericIntrinsic { input, input, Op.add, 2 }; }
     if member == "sub" { return NumericIntrinsic { input, input, Op.sub, 2 }; }
     if member == "mul" { return NumericIntrinsic { input, input, Op.mul, 2 }; }
@@ -242,7 +245,8 @@ struct Nominal {
     identity: squid_check_types::NominalIdentity,
     parameters: squid_check_types::List,
     variables: squid_check_types::List,
-    constructors: List
+    constructors: List,
+    packed_width: u8 = 0
 }
 struct OperationName {
     identity: squid_check_types::NominalIdentity,

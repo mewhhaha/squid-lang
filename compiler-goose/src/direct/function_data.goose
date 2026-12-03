@@ -424,6 +424,17 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         if !has_name { return neverVal(), g.fail(m, id, "updated field without a spelling"); }
         var record = ty;
         if tagOf(g, ty) == squid_direct_types::Tag.nominal {
+            let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
+            if pk_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+            if is_pk {
+                let old_pk, lerr = loadAt(g, f, address, offset, ty, id);
+                if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+                let new_pk, uerr = updateAt(g, f, id, old_pk, position_);
+                if uerr != squid_direct_types::Error.none { return new_pk, uerr; }
+                if new_pk.ty == squid_direct_types::never { return new_pk, squid_direct_types::Error.none; }
+                storeAt(g, f, address, offset, new_pk);
+                return container, squid_direct_types::Error.none;
+            }
             let cases, error = g.types.variants(ty);
             if error != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
             if cases.len != 1 { return neverVal(), g.fail(m, id, "update of a multi-constructor element"); }
@@ -780,6 +791,26 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
     var record = value;
     var wrapped = false;
     if g.types.node(value.ty).tag == squid_direct_types::Tag.nominal {
+        let is_pk, pk_bytes, pk_err = g.types.packedBitfieldCarrier(value.ty);
+        if pk_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+        if is_pk {
+            let cases, cerr = g.types.variants(value.ty);
+            if cerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+            let payload_ty = g.types.variant_payloads[cases.payloads];
+            let pos = g.types.findField(payload_ty, name);
+            if pos < 0 { return neverVal(), g.fail(m, id, "updated field missing"); }
+            let fty = g.types.recordField(payload_ty, pos).ty;
+            let bslot = g.types.packed_bit_slot[value.ty];
+            let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+            let cwide = pk_bytes == 8;
+            let old_val, eerr = emitExtractBitField(g, f, w(g, value, 0), cwide, bf, fty, id);
+            if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+            let repl, rerr = updateAt(g, f, id, old_val, at + 1);
+            if rerr != squid_direct_types::Error.none { return repl, rerr; }
+            if repl.ty == squid_direct_types::never { return repl, squid_direct_types::Error.none; }
+            let out_loc = emitUpdateBitFieldWord(g, f, w(g, value, 0), cwide, bf, repl);
+            return valOf1(g, value.ty, out_loc), squid_direct_types::Error.none;
+        }
         let cases, error = g.types.variants(value.ty);
         if error != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
         if cases.len != 1 { return sharedFieldUpdate(g, f, id, value, cases, name, at); }
@@ -1010,6 +1041,48 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     let constructor = m.constructor(n.a);
+    // Direct zero-alloc construction for `@[packed]` record constructors (even with > 16 fields).
+    if n.b != 0 && m.node(n.b).tag == squid_check_core::Tag.record {
+        let direct_ty, direct_err = g.types.lower(m, m.typeOf(id), f.env);
+        if direct_err == squid_direct_types::Error.none {
+            let is_pk, pk_bytes, pk_err = g.types.packedBitfieldCarrier(direct_ty);
+            if pk_err == squid_direct_types::Error.none && is_pk {
+                let cases, cerr = g.types.variants(direct_ty);
+                if cerr == squid_direct_types::Error.none && cases.len == 1 {
+                    let payload_ty = g.types.variant_payloads[cases.payloads];
+                    if g.types.node(payload_ty).tag == squid_direct_types::Tag.record {
+                        let cwide = pk_bytes == 8;
+                        let bslot = g.types.packed_bit_slot[direct_ty];
+                        let source = m.types.node(m.typeOf(n.b));
+                        let children = m.children(n.b);
+                        let destinations = m.recordDestinations(n.b);
+                        let carrier_loc = local(g, f, if cwide { VT_i64 } else { VT_i32 });
+                        if cwide { i64Const(g, 0); } else { i32Const(g, 0); }
+                        lset(g, carrier_loc);
+                        var all_ok = true;
+                        for child, at in children {
+                            let val, verr = fieldValue(g, f, child);
+                            if verr != squid_direct_types::Error.none { return val, verr; }
+                            if val.ty == squid_direct_types::never { return neverVal(), squid_direct_types::Error.none; }
+                            let fname, has_fn = g.types.fieldNameOf(m, m.types.recordField(source, destinations[at]).name, true);
+                            if !has_fn { all_ok = false; break; }
+                            let pos = g.types.findField(payload_ty, fname);
+                            if pos < 0 { all_ok = false; break; }
+                            let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+                            if bf.width == 0 { continue; }
+                            lget(g, carrier_loc);
+                            emitInsertBitField(g, cwide, bf, val);
+                            op(g, if cwide { OP_i64_or } else { OP_i32_or });
+                            lset(g, carrier_loc);
+                        }
+                        if all_ok { return valOf1(g, direct_ty, carrier_loc), squid_direct_types::Error.none; }
+                    }
+                }
+            }
+        } else {
+            g.dropFailure();
+        }
+    }
     // Positional arguments of a record-bodied constructor follow its declared
     // field order; the record itself is in canonical order.
     var declared: TId = 0;
@@ -1169,11 +1242,318 @@ fn variantPosition(g: Generator&, f: const Fn&, cases: squid_direct_types::Varia
     for position in 0..(cases.len as i64) { if g.types.variant_tags[cases.tags + position] == tag { return position, squid_direct_types::Error.none; } }
     return 0, g.fail(g.units[f.unit - 1], id, "constructor tag missing from its type");
 }
+fn emitExtractBitField(
+    g: Generator&,
+    f: const Fn&,
+    carrier_loc: u32,
+    cwide: bool,
+    bf: squid_direct_types::BitField,
+    field_ty: Ty,
+    id: u32,
+) -> Val, Error {
+    let fwords, ferr = g.types.layout(field_ty);
+    if ferr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
+    if fwords.len == 0 { return Val { field_ty, 0, 0 }, squid_direct_types::Error.none; }
+    if bf.width == 0 {
+        pushConstant(g, field_ty, bf.bias_lo, bf.bias_hi);
+        return pop(g, f, field_ty, id);
+    }
+    let fwide = (bf.flags & squid_direct_types::bf_wide_field) != 0;
+    lget(g, carrier_loc);
+    if bf.offset != 0 {
+        if cwide { i64Const(g, bf.offset as i64); op(g, OP_i64_shr_u); }
+        else { i32Const(g, bf.offset as u32); op(g, OP_i32_shr_u); }
+    }
+    if cwide && fwide {
+        if bf.width < 64 {
+            if (bf.flags & squid_direct_types::bf_signed_ext) != 0 {
+                let sh = (64 - (bf.width as i64));
+                i64Const(g, sh); op(g, OP_i64_shl);
+                i64Const(g, sh); op(g, OP_i64_shr_s);
+            } else {
+                let mask: u64 = ((1 as u64) << (bf.width as u64)) - 1;
+                i64Const(g, mask as! i64); op(g, OP_i64_and);
+            }
+        }
+        if (bf.flags & squid_direct_types::bf_has_bias) != 0 {
+            let b64: u64 = (bf.bias_lo as u64) | ((bf.bias_hi as u64) << 32);
+            i64Const(g, b64 as! i64); op(g, OP_i64_add);
+        }
+        if (bf.flags & squid_direct_types::bf_is_f64) != 0 { op(g, OP_f64_reinterpret_i64); }
+        return pop(g, f, field_ty, id);
+    }
+    if cwide { op(g, OP_i32_wrap_i64); }
+    if bf.width < 32 {
+        if (bf.flags & squid_direct_types::bf_signed_ext) != 0 {
+            if bf.width == 8 { op(g, OP_i32_extend8_s); }
+            else if bf.width == 16 { op(g, OP_i32_extend16_s); }
+            else {
+                let sh = 32 - (bf.width as u32);
+                i32Const(g, sh); op(g, OP_i32_shl);
+                i32Const(g, sh); op(g, OP_i32_shr_s);
+            }
+        } else {
+            let mask: u32 = ((1 as u32) << (bf.width as u32)) - 1;
+            i32Const(g, mask); op(g, OP_i32_and);
+        }
+    }
+    if (bf.flags & squid_direct_types::bf_has_bias) != 0 {
+        i32Const(g, bf.bias_lo); op(g, OP_i32_add);
+    }
+    if (bf.flags & squid_direct_types::bf_is_f32) != 0 { op(g, OP_f32_reinterpret_i32); }
+    return pop(g, f, field_ty, id);
+}
+fn emitInsertBitField(
+    g: Generator&,
+    cwide: bool,
+    bf: squid_direct_types::BitField,
+    field_val: Val,
+) {
+    if bf.width == 0 || field_val.len == 0 {
+        if cwide { i64Const(g, 0); } else { i32Const(g, 0); }
+        return;
+    }
+    let fwide = (bf.flags & squid_direct_types::bf_wide_field) != 0;
+    lget(g, w(g, field_val, 0));
+    if (bf.flags & squid_direct_types::bf_is_f32) != 0 { op(g, OP_i32_reinterpret_f32); }
+    if (bf.flags & squid_direct_types::bf_is_f64) != 0 { op(g, OP_i64_reinterpret_f64); }
+    if (bf.flags & squid_direct_types::bf_has_bias) != 0 {
+        if fwide {
+            let b64: u64 = (bf.bias_lo as u64) | ((bf.bias_hi as u64) << 32);
+            i64Const(g, b64 as! i64); op(g, OP_i64_sub);
+        } else {
+            i32Const(g, bf.bias_lo); op(g, OP_i32_sub);
+        }
+    }
+    if cwide {
+        if !fwide { op(g, OP_i64_extend_i32_u); }
+        if bf.width < 64 {
+            let mask: u64 = ((1 as u64) << (bf.width as u64)) - 1;
+            i64Const(g, mask as! i64); op(g, OP_i64_and);
+        }
+        if bf.offset != 0 { i64Const(g, bf.offset as i64); op(g, OP_i64_shl); }
+    } else {
+        if bf.width < 32 {
+            let mask: u32 = ((1 as u32) << (bf.width as u32)) - 1;
+            i32Const(g, mask); op(g, OP_i32_and);
+        }
+        if bf.offset != 0 { i32Const(g, bf.offset as u32); op(g, OP_i32_shl); }
+    }
+}
+fn emitUpdateBitFieldWord(
+    g: Generator&,
+    f: const Fn&,
+    carrier_loc: u32,
+    cwide: bool,
+    bf: squid_direct_types::BitField,
+    repl: Val,
+) -> u32 {
+    if bf.width == 0 { return carrier_loc; }
+    let out_loc = local(g, f, if cwide { VT_i64 } else { VT_i32 });
+    if cwide {
+        let mask: u64 = if bf.width >= 64 { 0xffffffffffffffff } else { (((1 as u64) << (bf.width as u64)) - 1) << (bf.offset as u64) };
+        let keep = ~mask;
+        if keep != 0 {
+            lget(g, carrier_loc);
+            i64Const(g, keep as! i64);
+            op(g, OP_i64_and);
+            emitInsertBitField(g, true, bf, repl);
+            op(g, OP_i64_or);
+        } else {
+            emitInsertBitField(g, true, bf, repl);
+        }
+    } else {
+        let mask: u32 = if bf.width >= 32 { 0xffffffff } else { (((1 as u32) << (bf.width as u32)) - 1) << (bf.offset as u32) };
+        let keep = ~mask;
+        if keep != 0 {
+            lget(g, carrier_loc);
+            i32Const(g, keep);
+            op(g, OP_i32_and);
+            emitInsertBitField(g, false, bf, repl);
+            op(g, OP_i32_or);
+        } else {
+            emitInsertBitField(g, false, bf, repl);
+        }
+    }
+    lset(g, out_loc);
+    return out_loc;
+}
+fn emitPackBitfieldPayload(g: Generator&, f: Fn&, ty: Ty, payload_ty: Ty, payload: Val, id: u32) -> Val, Error {
+    let cwide = g.types.packed_carrier_bytes[ty] == 8;
+    let bslot = g.types.packed_bit_slot[ty];
+    let pn = g.types.node(payload_ty);
+    let pboxed, berr = isBoxed(g, f, payload_ty, id);
+    if berr != squid_direct_types::Error.none { return neverVal(), berr; }
+    let carrier_loc = local(g, f, if cwide { VT_i64 } else { VT_i32 });
+    if cwide { i64Const(g, 0); } else { i32Const(g, 0); }
+    lset(g, carrier_loc);
+    if pn.tag == squid_direct_types::Tag.record {
+        for pos in 0..(pn.b as i64) {
+            let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+            if bf.width == 0 { continue; }
+            let fty = g.types.recordField(payload_ty, pos).ty;
+            var fval = neverVal();
+            if pboxed {
+                let foff, foerr = fieldOffset(g, f, payload_ty, pos, id);
+                if foerr != squid_direct_types::Error.none { return neverVal(), foerr; }
+                let loaded, lerr = readFlat(g, f, w(g, payload, 0), foff, fty, id);
+                if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+                fval = loaded;
+            } else {
+                let ws, wl, werr = fieldSlice(g, f, payload_ty, pos, id);
+                if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+                fval = Val { fty, payload.start + ws, wl };
+            }
+            lget(g, carrier_loc);
+            emitInsertBitField(g, cwide, bf, fval);
+            op(g, if cwide { OP_i64_or } else { OP_i32_or });
+            lset(g, carrier_loc);
+        }
+    } else if pn.tag == squid_direct_types::Tag.tuple {
+        var ws: u32 = 0;
+        for pos in 0..(pn.b as i64) {
+            let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+            let fty = g.types.words[(pn.a as i64) + pos];
+            let wl, werr = layoutLen(g, f, fty, id);
+            if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+            if bf.width != 0 {
+                var fval = neverVal();
+                if pboxed {
+                    let ioff, ioerr = itemOffset(g, f, payload_ty, pos, id);
+                    if ioerr != squid_direct_types::Error.none { return neverVal(), ioerr; }
+                    let loaded, lerr = readFlat(g, f, w(g, payload, 0), ioff, fty, id);
+                    if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+                    fval = loaded;
+                } else {
+                    fval = Val { fty, payload.start + ws, wl };
+                }
+                lget(g, carrier_loc);
+                emitInsertBitField(g, cwide, bf, fval);
+                op(g, if cwide { OP_i64_or } else { OP_i32_or });
+                lset(g, carrier_loc);
+            }
+            ws += wl;
+        }
+    } else {
+        let bf = g.types.packed_bit_fields[bslot.start as i64];
+        if bf.width != 0 {
+            emitInsertBitField(g, cwide, bf, payload);
+            lset(g, carrier_loc);
+        }
+    }
+    return valOf1(g, ty, carrier_loc), squid_direct_types::Error.none;
+}
+fn emitStoreBitFieldScalar(g: Generator&, f: const Fn&, blk: u32, offset: u32, fval: Val, id: u32) -> Error {
+    if fval.len == 0 { return squid_direct_types::Error.none; }
+    let bytes, berr = flatBytes(g, f, fval.ty, id);
+    if berr != squid_direct_types::Error.none || bytes == 0 { return berr; }
+    let kind = localType(g, f, w(g, fval, 0));
+    lget(g, blk);
+    lget(g, w(g, fval, 0));
+    if kind == VT_f32 { op(g, OP_f32_store); uleb(g, 2); uleb(g, offset); }
+    else if kind == VT_f64 { op(g, OP_f64_store); uleb(g, 2); uleb(g, offset); }
+    else if kind == VT_i64 {
+        if bytes == 1 { op(g, OP_i64_store8); uleb(g, 0); uleb(g, offset); }
+        else if bytes == 2 { op(g, OP_i64_store16); uleb(g, 1); uleb(g, offset); }
+        else if bytes == 4 { op(g, OP_i64_store32); uleb(g, 2); uleb(g, offset); }
+        else { op(g, OP_i64_store); uleb(g, 2); uleb(g, offset); }
+    } else {
+        if bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
+        else if bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
+        else { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
+    }
+    return squid_direct_types::Error.none;
+}
+fn emitUnpackBitfieldPayload(g: Generator&, f: const Fn&, value: Val, payload_ty: Ty, id: u32) -> Val, Error {
+    let cwide = g.types.packed_carrier_bytes[value.ty] == 8;
+    let bslot = g.types.packed_bit_slot[value.ty];
+    let pn = g.types.node(payload_ty);
+    let pboxed, berr = isBoxed(g, f, payload_ty, id);
+    if berr != squid_direct_types::Error.none { return neverVal(), berr; }
+    if pn.tag == squid_direct_types::Tag.record {
+        if pboxed {
+            let pbytes, pberr = blockBytes(g, f, payload_ty, id);
+            if pberr != squid_direct_types::Error.none { return neverVal(), pberr; }
+            let blk = local32(g, f);
+            i32Const(g, pbytes);
+            opIndex(g, OP_call, g.runtime_().stack);
+            lset(g, blk);
+            for pos in 0..(pn.b as i64) {
+                let fty = g.types.recordField(payload_ty, pos).ty;
+                let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+                let fval, eerr = emitExtractBitField(g, f, w(g, value, 0), cwide, bf, fty, id);
+                if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+                let foff, foerr = fieldOffset(g, f, payload_ty, pos, id);
+                if foerr != squid_direct_types::Error.none { return neverVal(), foerr; }
+                let werr = emitStoreBitFieldScalar(g, f, blk, foff, fval, id);
+                if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+            }
+            return valOf1(g, payload_ty, blk), squid_direct_types::Error.none;
+        }
+        let s .= g.s;
+        let mark = s.scratch.len;
+        for pos in 0..(pn.b as i64) {
+            let fty = g.types.recordField(payload_ty, pos).ty;
+            let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+            let fval, eerr = emitExtractBitField(g, f, w(g, value, 0), cwide, bf, fty, id);
+            if eerr != squid_direct_types::Error.none { s.scratch.resize(mark); return neverVal(), eerr; }
+            for wi in 0..(fval.len as i64) { s.scratch.push(g.s.words[fval.start + wi]); }
+        }
+        let start = g.s.words.len as u32;
+        let count = (s.scratch.len - mark) as u32;
+        for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+        s.scratch.resize(mark);
+        return Val { payload_ty, start, count }, squid_direct_types::Error.none;
+    }
+    if pn.tag == squid_direct_types::Tag.tuple {
+        if pboxed {
+            let pbytes, pberr = blockBytes(g, f, payload_ty, id);
+            if pberr != squid_direct_types::Error.none { return neverVal(), pberr; }
+            let blk = local32(g, f);
+            i32Const(g, pbytes);
+            opIndex(g, OP_call, g.runtime_().stack);
+            lset(g, blk);
+            for pos in 0..(pn.b as i64) {
+                let fty = g.types.words[(pn.a as i64) + pos];
+                let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+                let fval, eerr = emitExtractBitField(g, f, w(g, value, 0), cwide, bf, fty, id);
+                if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+                let ioff, ioerr = itemOffset(g, f, payload_ty, pos, id);
+                if ioerr != squid_direct_types::Error.none { return neverVal(), ioerr; }
+                let werr = emitStoreBitFieldScalar(g, f, blk, ioff, fval, id);
+                if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+            }
+            return valOf1(g, payload_ty, blk), squid_direct_types::Error.none;
+        }
+        let s .= g.s;
+        let mark = s.scratch.len;
+        for pos in 0..(pn.b as i64) {
+            let fty = g.types.words[(pn.a as i64) + pos];
+            let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+            let fval, eerr = emitExtractBitField(g, f, w(g, value, 0), cwide, bf, fty, id);
+            if eerr != squid_direct_types::Error.none { s.scratch.resize(mark); return neverVal(), eerr; }
+            for wi in 0..(fval.len as i64) { s.scratch.push(g.s.words[fval.start + wi]); }
+        }
+        let start = g.s.words.len as u32;
+        let count = (s.scratch.len - mark) as u32;
+        for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+        s.scratch.resize(mark);
+        return Val { payload_ty, start, count }, squid_direct_types::Error.none;
+    }
+    let bf = g.types.packed_bit_fields[bslot.start as i64];
+    return emitExtractBitField(g, f, w(g, value, 0), cwide, bf, payload_ty, id);
+}
 fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let cases, error = g.types.variants(ty);
     if error != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if payload.ty == squid_direct_types::never { return neverVal(), squid_direct_types::Error.none; }
+    let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
+    if pk_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_pk {
+        let declared = g.types.variant_payloads[cases.payloads];
+        return emitPackBitfieldPayload(g, f, ty, declared, payload, id);
+    }
     let is_sn, sn_null_tag, _, _, sn_sent, _, _, sn_err = g.types.scalarNiche(ty);
     if sn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if is_sn {
@@ -1415,6 +1795,11 @@ fn unwrapVariant(g: Generator&, f: const Fn&, value: Val, tag: u32, id: u32) -> 
     let position, error = variantPosition(g, f, cases, tag, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     let payload_ty = g.types.variant_payloads[cases.payloads + position];
+    let is_pk, _, pk_err = g.types.packedBitfieldCarrier(value.ty);
+    if pk_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    if is_pk {
+        return emitUnpackBitfieldPayload(g, f, value, payload_ty, id);
+    }
     let is_sn, sn_null_tag, _, _, _, _, _, sn_err = g.types.scalarNiche(value.ty);
     if sn_err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
     if is_sn {
@@ -1586,6 +1971,21 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     }
     var record = value;
     if g.types.node(value.ty).tag == squid_direct_types::Tag.nominal {
+        let is_pk, pk_bytes, pk_err = g.types.packedBitfieldCarrier(value.ty);
+        if pk_err != squid_direct_types::Error.none { return neverVal(), BindingRef { 0, 0 }, false, g.typeFailure(m, id); }
+        if is_pk {
+            let cases, cerr = g.types.variants(value.ty);
+            if cerr != squid_direct_types::Error.none { return neverVal(), BindingRef { 0, 0 }, false, g.typeFailure(m, id); }
+            let payload_ty = g.types.variant_payloads[cases.payloads];
+            let pos = g.types.findField(payload_ty, name);
+            if pos >= 0 {
+                let fty = g.types.recordField(payload_ty, pos).ty;
+                let bslot = g.types.packed_bit_slot[value.ty];
+                let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
+                let fval, eerr = emitExtractBitField(g, f, w(g, value, 0), pk_bytes == 8, bf, fty, id);
+                return fval, BindingRef { 0, 0 }, false, eerr;
+            }
+        }
         let cases, error = g.types.variants(value.ty);
         if error != squid_direct_types::Error.none { return neverVal(), BindingRef { 0, 0 }, false, g.typeFailure(m, id); }
         if cases.len == 1 {
@@ -1760,6 +2160,8 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
         if variants.len == 1 && projection.nominal.decl == 0 { return neverVal(), false, squid_direct_types::Error.none; }
         var record_ty = cur_ty;
         if tagOf(g, cur_ty) == squid_direct_types::Tag.nominal {
+            let is_pk, _, pk_err = g.types.packedBitfieldCarrier(cur_ty);
+            if pk_err != squid_direct_types::Error.none || is_pk { return neverVal(), false, squid_direct_types::Error.none; }
             let cases, cerr = g.types.variants(cur_ty);
             if cerr != squid_direct_types::Error.none || cases.len != 1 { return neverVal(), false, squid_direct_types::Error.none; }
             record_ty = g.types.variant_payloads[cases.payloads];

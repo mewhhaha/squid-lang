@@ -876,6 +876,8 @@ fn pushConstant(g: Generator&, ty: Ty, low: u32, high: u32 = 0) {
         f32_ => { f32Const(g, low); },
         f64_ => { f64Const(g, low, high); },
         i64_, u64_ => { i64Const(g, ((low as u64) | ((high as u64) << 32)) as! i64); },
+        i8_ => { i32Const(g, ((low as! i8) as i32) as! u32); },
+        i16_ => { i32Const(g, ((low as! i16) as i32) as! u32); },
         _ => { i32Const(g, low); },
     }
 }

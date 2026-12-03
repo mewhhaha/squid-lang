@@ -15,6 +15,9 @@ pub const TRAP_SITE_OFFSET: u64 = 772;
 pub enum ScalarType {
     Unit,
     U8,
+    I8,
+    U16,
+    I16,
     U32,
     I32,
     U64,
@@ -27,6 +30,9 @@ pub enum ScalarType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArrayType {
     U8,
+    I8,
+    U16,
+    I16,
     U32,
     I32,
     U64,
@@ -61,6 +67,9 @@ impl fmt::Display for ScalarType {
         f.write_str(match self {
             ScalarType::Unit => "Unit",
             ScalarType::U8 => "U8",
+            ScalarType::I8 => "I8",
+            ScalarType::U16 => "U16",
+            ScalarType::I16 => "I16",
             ScalarType::U32 => "U32",
             ScalarType::I32 => "I32",
             ScalarType::U64 => "U64",
@@ -76,6 +85,9 @@ impl fmt::Display for ArrayType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             ArrayType::U8 => "#[U8]",
+            ArrayType::I8 => "#[I8]",
+            ArrayType::U16 => "#[U16]",
+            ArrayType::I16 => "#[I16]",
             ArrayType::U32 => "#[U32]",
             ArrayType::I32 => "#[I32]",
             ArrayType::U64 => "#[U64]",
@@ -93,6 +105,9 @@ impl fmt::Display for ValueType {
             ValueType::Array(a) => write!(f, "{a}"),
             ValueType::View(a) => match a {
                 ArrayType::U8 => f.write_str("&[U8]"),
+                ArrayType::I8 => f.write_str("&[I8]"),
+                ArrayType::U16 => f.write_str("&[U16]"),
+                ArrayType::I16 => f.write_str("&[I16]"),
                 ArrayType::U32 => f.write_str("&[U32]"),
                 ArrayType::I32 => f.write_str("&[I32]"),
                 ArrayType::U64 => f.write_str("&[U64]"),
@@ -228,6 +243,9 @@ pub enum GuestValue {
     Unit,
     Bool(bool),
     U8(u8),
+    I8(i8),
+    U16(u16),
+    I16(i16),
     U32(u32),
     I32(i32),
     U64(u64),
@@ -235,6 +253,9 @@ pub enum GuestValue {
     F32(f32),
     F64(f64),
     ArrayU8(Vec<u8>),
+    ArrayI8(Vec<i8>),
+    ArrayU16(Vec<u16>),
+    ArrayI16(Vec<i16>),
     ArrayU32(Vec<u32>),
     ArrayI32(Vec<i32>),
     ArrayU64(Vec<u64>),
@@ -249,6 +270,9 @@ impl fmt::Display for GuestValue {
             GuestValue::Unit => f.write_str("()"),
             GuestValue::Bool(v) => write!(f, "{v}"),
             GuestValue::U8(v) => write!(f, "{v}"),
+            GuestValue::I8(v) => write!(f, "{v}"),
+            GuestValue::U16(v) => write!(f, "{v}"),
+            GuestValue::I16(v) => write!(f, "{v}"),
             GuestValue::U32(v) => write!(f, "{v}"),
             GuestValue::I32(v) => write!(f, "{v}"),
             GuestValue::U64(v) => write!(f, "{v}"),
@@ -256,6 +280,9 @@ impl fmt::Display for GuestValue {
             GuestValue::F32(v) => write!(f, "{v}"),
             GuestValue::F64(v) => write!(f, "{v}"),
             GuestValue::ArrayU8(xs) => format_slice(f, xs),
+            GuestValue::ArrayI8(xs) => format_slice(f, xs),
+            GuestValue::ArrayU16(xs) => format_slice(f, xs),
+            GuestValue::ArrayI16(xs) => format_slice(f, xs),
             GuestValue::ArrayU32(xs) => format_slice(f, xs),
             GuestValue::ArrayI32(xs) => format_slice(f, xs),
             GuestValue::ArrayU64(xs) => format_slice(f, xs),
@@ -393,6 +420,9 @@ fn scalar_from_tag(tag: u8) -> Option<ScalarType> {
         16 => Some(ScalarType::U64),
         17 => Some(ScalarType::I64),
         18 => Some(ScalarType::F64),
+        32 => Some(ScalarType::I8),
+        33 => Some(ScalarType::U16),
+        34 => Some(ScalarType::I16),
         _ => None,
     }
 }
@@ -406,6 +436,9 @@ fn array_from_tag(tag: u8) -> Option<ArrayType> {
         21 => Some(ArrayType::U64),
         22 => Some(ArrayType::I64),
         23 => Some(ArrayType::F64),
+        35 => Some(ArrayType::I8),
+        36 => Some(ArrayType::U16),
+        37 => Some(ArrayType::I16),
         _ => None,
     }
 }
@@ -419,6 +452,9 @@ fn view_from_tag(tag: u8) -> Option<ArrayType> {
         28 => Some(ArrayType::U64),
         29 => Some(ArrayType::I64),
         30 => Some(ArrayType::F64),
+        38 => Some(ArrayType::I8),
+        39 => Some(ArrayType::U16),
+        40 => Some(ArrayType::I16),
         _ => None,
     }
 }
@@ -703,6 +739,18 @@ pub fn parse_cli_value(ty: ValueType, raw: Option<&str>) -> Result<GuestValue, S
                     .parse::<u8>()
                     .map(GuestValue::U8)
                     .map_err(|_| format!("invalid U8 argument `{s}`")),
+                ScalarType::I8 => clean
+                    .parse::<i8>()
+                    .map(GuestValue::I8)
+                    .map_err(|_| format!("invalid I8 argument `{s}`")),
+                ScalarType::U16 => clean
+                    .parse::<u16>()
+                    .map(GuestValue::U16)
+                    .map_err(|_| format!("invalid U16 argument `{s}`")),
+                ScalarType::I16 => clean
+                    .parse::<i16>()
+                    .map(GuestValue::I16)
+                    .map_err(|_| format!("invalid I16 argument `{s}`")),
                 ScalarType::U32 => parse_u32(&clean)
                     .map(GuestValue::U32)
                     .map_err(|_| format!("invalid U32 argument `{s}`")),
@@ -755,6 +803,21 @@ pub fn parse_cli_value(ty: ValueType, raw: Option<&str>) -> Result<GuestValue, S
                     .map(|x| x.replace('_', "").parse::<u8>().map_err(|_| format!("invalid U8 element `{x}`")))
                     .collect::<Result<Vec<_>, _>>()
                     .map(GuestValue::ArrayU8),
+                ArrayType::I8 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<i8>().map_err(|_| format!("invalid I8 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayI8),
+                ArrayType::U16 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<u16>().map_err(|_| format!("invalid U16 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayU16),
+                ArrayType::I16 => items
+                    .into_iter()
+                    .map(|x| x.replace('_', "").parse::<i16>().map_err(|_| format!("invalid I16 element `{x}`")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(GuestValue::ArrayI16),
                 ArrayType::U32 => items
                     .into_iter()
                     .map(|x| parse_u32(&x.replace('_', "")).map_err(|_| format!("invalid U32 element `{x}`")))
@@ -1014,6 +1077,21 @@ fn enrich_trap(
 fn encode_guest_array_bytes(arg: &GuestValue) -> Result<(usize, Vec<u8>), GuestError> {
     match arg {
         GuestValue::ArrayU8(xs) => Ok((xs.len(), xs.clone())),
+        GuestValue::ArrayI8(xs) => Ok((xs.len(), xs.iter().map(|&x| x as u8).collect())),
+        GuestValue::ArrayU16(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 2);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
+        GuestValue::ArrayI16(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 2);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            Ok((xs.len(), buf))
+        }
         GuestValue::ArrayU32(xs) => {
             let mut buf = Vec::with_capacity(xs.len() * 4);
             for &x in xs {
@@ -1116,6 +1194,9 @@ fn marshal_arg(
         GuestValue::Unit => Ok(Value::I32(0)),
         GuestValue::Bool(b) => Ok(Value::I32(if *b { 1 } else { 0 })),
         GuestValue::U8(v) => Ok(Value::I32(i32::from(*v))),
+        GuestValue::I8(v) => Ok(Value::I32(i32::from(*v))),
+        GuestValue::U16(v) => Ok(Value::I32(i32::from(*v))),
+        GuestValue::I16(v) => Ok(Value::I32(i32::from(*v))),
         GuestValue::U32(v) => Ok(Value::I32(*v as i32)),
         GuestValue::I32(v) => Ok(Value::I32(*v)),
         GuestValue::U64(v) => Ok(Value::I64(*v as i64)),
@@ -1123,6 +1204,24 @@ fn marshal_arg(
         GuestValue::F32(v) => Ok(Value::F32(v.to_bits())),
         GuestValue::F64(v) => Ok(Value::F64(v.to_bits())),
         GuestValue::ArrayU8(xs) => write_packet(store, memory, allocate, xs.len(), xs),
+        GuestValue::ArrayI8(xs) => {
+            let bytes: Vec<u8> = xs.iter().map(|&x| x as u8).collect();
+            write_packet(store, memory, allocate, xs.len(), &bytes)
+        }
+        GuestValue::ArrayU16(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 2);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
+        GuestValue::ArrayI16(xs) => {
+            let mut buf = Vec::with_capacity(xs.len() * 2);
+            for &x in xs {
+                buf.extend_from_slice(&x.to_le_bytes());
+            }
+            write_packet(store, memory, allocate, xs.len(), &buf)
+        }
         GuestValue::ArrayU32(xs) => {
             let mut buf = Vec::with_capacity(xs.len() * 4);
             for &x in xs {
@@ -1209,6 +1308,9 @@ fn unmarshal_scalar(ty: ScalarType, raw: Value) -> Result<GuestValue, GuestError
         (ScalarType::Unit, Value::I32(_)) => Ok(GuestValue::Unit),
         (ScalarType::Bool, Value::I32(v)) => Ok(GuestValue::Bool(v != 0)),
         (ScalarType::U8, Value::I32(v)) => Ok(GuestValue::U8((v as u32 & 0xff) as u8)),
+        (ScalarType::I8, Value::I32(v)) => Ok(GuestValue::I8((v as u32 & 0xff) as i8)),
+        (ScalarType::U16, Value::I32(v)) => Ok(GuestValue::U16((v as u32 & 0xffff) as u16)),
+        (ScalarType::I16, Value::I32(v)) => Ok(GuestValue::I16((v as u32 & 0xffff) as i16)),
         (ScalarType::U32, Value::I32(v)) => Ok(GuestValue::U32(v as u32)),
         (ScalarType::I32, Value::I32(v)) => Ok(GuestValue::I32(v)),
         (ScalarType::U64, Value::I64(v)) => Ok(GuestValue::U64(v as u64)),
@@ -1243,7 +1345,8 @@ fn unmarshal_result(
                 .map_err(|e| GuestError::Runtime(format!("failed to read array header: {e}")))?;
             let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
             let elem_size = match arr {
-                ArrayType::U8 => 1,
+                ArrayType::U8 | ArrayType::I8 => 1,
+                ArrayType::U16 | ArrayType::I16 => 2,
                 ArrayType::U32 | ArrayType::I32 | ArrayType::F32 => 4,
                 ArrayType::U64 | ArrayType::I64 | ArrayType::F64 => 8,
             };
@@ -1255,6 +1358,19 @@ fn unmarshal_result(
                 .map_err(|e| GuestError::Runtime(format!("failed to read array payload: {e}")))?;
             Ok(match arr {
                 ArrayType::U8 => GuestValue::ArrayU8(payload),
+                ArrayType::I8 => GuestValue::ArrayI8(payload.into_iter().map(|b| b as i8).collect()),
+                ArrayType::U16 => GuestValue::ArrayU16(
+                    payload
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect(),
+                ),
+                ArrayType::I16 => GuestValue::ArrayI16(
+                    payload
+                        .chunks_exact(2)
+                        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                        .collect(),
+                ),
                 ArrayType::U32 => GuestValue::ArrayU32(
                     payload
                         .chunks_exact(4)

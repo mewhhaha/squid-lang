@@ -1593,7 +1593,7 @@ fn copyNominalBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&
     if src_params.len<=16 {let p,e=self_.types.saveList(params_buf[..params_len]);parameter_list=p;p_err=e;} else {let p,e=self_.types.saveList(params_heap);parameter_list=p;p_err=e;}
     if p_err!=squid_error::Error.none {return 0,p_err;}
     var alias:u32=0;if source.alias!=0 {let value,err=copier.copy(source.alias,0);if err!=squid_error::Error.none {return 0,err;}alias=value;}
-    self_.nominals.push(Nominal{ affine:source.affine, has_usage:source.has_usage, closed_storage:source.closed_storage, private:source.private, is_opaque:source.is_opaque, storage:source.storage, identity:source.identity, name:source.name, parameters:parameter_list, variables:quantified, patterns:patterns, parameter_names:names, alias:alias, alias_rows:alias_rows, .. });self_.catalogs.nominal_identities.insert(source.identity,index);
+    self_.nominals.push(Nominal{ affine:source.affine, has_usage:source.has_usage, closed_storage:source.closed_storage, private:source.private, is_opaque:source.is_opaque, storage:source.storage, identity:source.identity, name:source.name, parameters:parameter_list, variables:quantified, patterns:patterns, parameter_names:names, alias:alias, alias_rows:alias_rows, packed_width:source.packed_width, .. });self_.catalogs.nominal_identities.insert(source.identity,index);
     var ctors_buf:u32[16]=[0;16];var ctors_len:i64=0;var ctors_heap:u32[>..<]=[];
     let src_ctors=producer.types.list(source.constructors);
     for old in src_ctors {
@@ -2115,7 +2115,7 @@ fn constructorRoot(self_:Engine&,metadata:Constructor,storage:bool)->u32,squid_e
 }
 fn constructorUse(self_:Engine&,index:u32,storage:bool)->u32,squid_error::Error {let metadata=self_.constructors[index];let principal=metadata.scheme;let root,err=self_.constructorRoot(metadata,storage);if err!=squid_error::Error.none {return 0,err;}let old=equation_type_ids.alloc_slice(principal.variables.len);let type_span_39=checkedTypeList(self_.types,principal.variables);for index in 0..(type_span_39.len as i64) {let value=self_.types.list(type_span_39)[index];old[index]=value;}let fresh=equation_type_ids.alloc_slice(old.len);let result,err=constructorUseVariables(self_,root,old,fresh);equation_type_ids.free_slice(fresh);equation_type_ids.free_slice(old);return result,err;}
 fn constructorUseVariables(self_:Engine&,root:u32,old:const u32[:],fresh:u32[:])->u32,squid_error::Error {for &id in fresh {let value,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}id=value;}return self_.types.substitute(root,old,fresh);}
-fn dataHeaders(self_:Engine&)->squid_error::Error {let ast_walk_20_count=self_.tree.roots.items.len;for ast_walk_20_index in 0..ast_walk_20_count {let id=self_.tree.roots.items[ast_walk_20_index];let node=self_.tree.node(id);if node.tag!=squid_parse_ast::tag_data_decl && node.tag!=squid_parse_ast::tag_type_alias_decl {continue;}let key=Qualified{namespace_:0,member:node.a, ..};if self_.catalogs.nominal_names.contains(key) {let err=self_.diagnostic(Code.duplicate_name,id);if err!=squid_error::Error.none {return err;}continue;}let index=self_.nominals.len as u32;let traits=squid_parse_ast::declaration_traits(self_.tree,id);var identity=Identity{unit:self_.unit,decl:index, ..};if traits.is_opaque {identity.decl=node.a|squid_check_types::opaque_name_bit;}self_.nominals.push(Nominal{private:traits.private,is_opaque:traits.is_opaque,declaration:id,identity:identity,name:node.a,parameters:squid_check_types::List{..},variables:squid_check_types::List{..}, ..});self_.catalogs.nominal_identities.insert(identity,index);self_.catalogs.nominal_names.insert(key,index);}for ordinal in 1..self_.nominals.len {let nominal=self_.nominals[ordinal];if nominal.identity.unit!=self_.unit {continue;}let node=self_.tree.node(nominal.declaration);let meta=checkedAstRange(self_.tree,node.c,node.c+4);if node.tag!=squid_parse_ast::tag_data_decl && self_.tree.list(meta)[3]!=0 {let err=self_.diagnostic(Code.unsupported_attribute,nominal.declaration);if err!=squid_error::Error.none {return err;}}self_.type_env.clear();self_.row_env.clear();let parameters=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);let patterns=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);let err=dataHeaderParameters(self_,ordinal as u32,meta,parameters,patterns);equation_type_ids.free_slice(patterns);equation_type_ids.free_slice(parameters);if err!=squid_error::Error.none {return err;}}self_.type_env.clear();self_.row_env.clear();return squid_error::Error.none;}
+fn dataHeaders(self_:Engine&)->squid_error::Error {let ast_walk_20_count=self_.tree.roots.items.len;for ast_walk_20_index in 0..ast_walk_20_count {let id=self_.tree.roots.items[ast_walk_20_index];let node=self_.tree.node(id);if node.tag!=squid_parse_ast::tag_data_decl && node.tag!=squid_parse_ast::tag_type_alias_decl {continue;}let key=Qualified{namespace_:0,member:node.a, ..};if self_.catalogs.nominal_names.contains(key) {let err=self_.diagnostic(Code.duplicate_name,id);if err!=squid_error::Error.none {return err;}continue;}let index=self_.nominals.len as u32;let traits=squid_parse_ast::declaration_traits(self_.tree,id);var identity=Identity{unit:self_.unit,decl:index, ..};if traits.is_opaque {identity.decl=node.a|squid_check_types::opaque_name_bit;}var pw:u8=0;if node.tag==squid_parse_ast::tag_data_decl {let pmeta=checkedAstRange(self_.tree,node.c,node.c+4);let pattrs=squid_parse_ast::List{self_.tree.list(pmeta)[2],self_.tree.list(pmeta)[3], ..};let w,bad=squid_parse_ast::declarationPackedWidth(self_.tree,self_.pool,pattrs);if bad {let err=self_.diagnostic(Code.unsupported_attribute,id);if err!=squid_error::Error.none {return err;}self_.diagnostics[self_.diagnostics.len-1].detail=squid_support::some<const u8[:]>(ownDiagnosticText("@[packed] carrier must be U8, U16, U32, or U64"));} else {pw=w;}}self_.nominals.push(Nominal{private:traits.private,is_opaque:traits.is_opaque,declaration:id,identity:identity,name:node.a,parameters:squid_check_types::List{..},variables:squid_check_types::List{..},packed_width:pw, ..});self_.catalogs.nominal_identities.insert(identity,index);self_.catalogs.nominal_names.insert(key,index);}for ordinal in 1..self_.nominals.len {let nominal=self_.nominals[ordinal];if nominal.identity.unit!=self_.unit {continue;}let node=self_.tree.node(nominal.declaration);let meta=checkedAstRange(self_.tree,node.c,node.c+4);if node.tag!=squid_parse_ast::tag_data_decl && self_.tree.list(meta)[3]!=0 {let err=self_.diagnostic(Code.unsupported_attribute,nominal.declaration);if err!=squid_error::Error.none {return err;}}self_.type_env.clear();self_.row_env.clear();let parameters=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);let patterns=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);let err=dataHeaderParameters(self_,ordinal as u32,meta,parameters,patterns);equation_type_ids.free_slice(patterns);equation_type_ids.free_slice(parameters);if err!=squid_error::Error.none {return err;}}self_.type_env.clear();self_.row_env.clear();return squid_error::Error.none;}
 fn dataHeaderParameters(self_:Engine&,index:u32,meta:squid_parse_ast::List,parameters:u32[:],patterns:u32[:])->squid_error::Error {let syntax_source_17=squid_parse_ast::List{self_.tree.list(meta)[0],self_.tree.list(meta)[1], ..};let syntax_count_17=self_.tree.list(syntax_source_17).len;for ordinal in 0..syntax_count_17 {let parameter=self_.tree.list(syntax_source_17)[ordinal];let parsed,err=self_.parameterAnnotation(parameter,0);if err!=squid_error::Error.none {return err;}parameters[ordinal]=parsed.ty;patterns[ordinal]=parsed.pattern;}let names=equation_type_ids.alloc_slice(self_.type_env.items.len);let variables=equation_type_ids.alloc_slice(names.len);for entry,ordinal in self_.type_env.items {names[ordinal]=entry.name;variables[ordinal]=entry.ty;}let err=dataHeaderLists(self_,index,parameters,patterns,names,variables);equation_type_ids.free_slice(variables);equation_type_ids.free_slice(names);return err;}
 fn dataHeaderLists(self_:Engine&,index:u32,parameters:const u32[:],patterns:const u32[:],names:const u32[:],variables:const u32[:])->squid_error::Error {let list,err=self_.types.saveList(parameters);if err!=squid_error::Error.none {return err;}self_.nominals[index].parameters=list;let list,err=self_.parameter_patterns.saveList(patterns);if err!=squid_error::Error.none {return err;}self_.nominals[index].patterns=list;let list,err=self_.types.saveList(variables);if err!=squid_error::Error.none {return err;}self_.nominals[index].variables=list;let list,err=self_.types.saveList(names);if err!=squid_error::Error.none {return err;}self_.nominals[index].parameter_names=list;return squid_error::Error.none;}
 recursive fn resolveAlias(self_:Engine&,index:u32)->u32,squid_error::Error {let nominal=self_.nominals[index];if nominal.alias!=0 {return nominal.alias,squid_error::Error.none;}if nominal.identity.unit!=self_.unit || self_.tree.node(nominal.declaration).tag!=squid_parse_ast::tag_type_alias_decl {return 0,squid_error::Error.none;}if self_.active_aliases.contains(index) {let err=self_.diagnostic(Code.recursive_type_alias,nominal.declaration);if err!=squid_error::Error.none {return 0,err;}return self_.types.fresh();}if self_.active_aliases.count>=256 {return 0,squid_error::Error.type_limit;}self_.active_aliases.insert(index,true);let saved_defer=self_.defer_associated;let saved_types=self_.type_env;let saved_rows=self_.row_env;let saved_closed=self_.closed_type_variables;let saved_alias=self_.implicit_row_parameters;self_.defer_associated=true;self_.type_env=TypeEnvironment{..};self_.row_env=RowEnvironment{..};self_.closed_type_variables=true;self_.implicit_row_parameters=true;let target,err=resolveAliasBody(self_,index,nominal);self_.type_env.deinit();self_.row_env.deinit();self_.type_env=canonicalTypeEnvironment(saved_types);self_.row_env=canonicalRowEnvironment(saved_rows);self_.closed_type_variables=saved_closed;self_.implicit_row_parameters=saved_alias;self_.defer_associated=saved_defer;self_.active_aliases.remove(index);return target,err;}
@@ -2562,6 +2562,111 @@ fn constructorFieldDefault(self_:const Engine&,constructor:u32,field_name:u32)->
  }
  return 0;
 }
+fn bitsNeededU64(span:u64)->u32 {
+ if span==0 {return 0;}
+ var b:u32=0; var v=span;
+ while v!=0 {b+=1; v>>=1;}
+ return b;
+}
+recursive fn packedPayloadBits(self_:Engine&,payload:u32,depth:i64)->u32,bool {
+ if depth>16 {return 0,false;}
+ if payload==0 {return 0,true;}
+ let t=self_.types.head(payload,0);
+ let n=self_.types.node(t);
+ if n.tag==squid_check_types::Tag.record {
+  var total:u32=0;
+  for fi in 0..n.b {
+   let fb,ok=packedFieldBits(self_,self_.types.recordField(n,fi).ty,depth+1);
+   if !ok {return 0,false;}
+   total+=fb;
+   if total>64 {return total,true;}
+  }
+  return total,true;
+ }
+ if n.tag==squid_check_types::Tag.product {
+  var total:u32=0;
+  let items=self_.types.list(squid_check_types::List{n.a,n.b});
+  for item in items {
+   let fb,ok=packedFieldBits(self_,item,depth+1);
+   if !ok {return 0,false;}
+   total+=fb;
+   if total>64 {return total,true;}
+  }
+  return total,true;
+ }
+ return packedFieldBits(self_,t,depth+1);
+}
+recursive fn packedFieldBits(self_:Engine&,ty:u32,depth:i64)->u32,bool {
+ if depth>16 {return 0,false;}
+ let t=self_.types.head(ty,0);
+ if t==squid_check_types::unit {return 0,true;}
+ if t==squid_check_types::boolean {return 1,true;}
+ if t==squid_check_types::u8_type || t==squid_check_types::i8_type {return 8,true;}
+ if t==squid_check_types::u16_type || t==squid_check_types::i16_type {return 16,true;}
+ if t==squid_check_types::u32_type || t==squid_check_types::i32_type || t==squid_check_types::f32_type {return 32,true;}
+ if t==squid_check_types::u64_type || t==squid_check_types::i64_type || t==squid_check_types::f64_type {return 64,true;}
+ let n=self_.types.node(t);
+ if n.tag==squid_check_types::Tag.usage {return packedFieldBits(self_,n.a,depth+1);}
+ if squid_check_storage_types::isIntDomain(self_.types,t) {
+  var segs:squid_check_storage_types::IntSeg[16]=[squid_check_storage_types::IntSeg{0,0};16];
+  let ok,_,seg_n,_=squid_check_storage_types::readIntDomain(self_.types,t,segs[..]);
+  if !ok || seg_n==0 {return 0,false;}
+  let lo=segs[0].lo; let hi=segs[seg_n-1].hi;
+  if lo==hi {return 0,true;}
+  return bitsNeededU64(hi-lo),true;
+ }
+ let sr=squid_check_storage_types::strDomainRecord(self_.types,t);
+ if sr!=0 {
+  let count=self_.types.node(sr).b as u64;
+  return if count<=1 {0} else {bitsNeededU64(count-1)},true;
+ }
+ if n.tag==squid_check_types::Tag.nominal {
+  let found .= self_.catalogs.nominal_identities.get(Identity{n.a,n.b});
+  if !found {return 0,false;}
+  let nom=self_.nominals[found];
+  if nom.packed_width!=0 {
+   if nom.packed_width>=8 {return nom.packed_width as u32,true;}
+   if nom.constructors.len!=1 || nom.variables.len!=0 {return 0,false;}
+   let cid=self_.types.list(nom.constructors)[0];
+   return packedPayloadBits(self_,self_.constructors[cid].payload,depth+1);
+  }
+  if nom.constructors.len>=1 {
+   var all_nullary=true;
+   for cid in self_.types.list(nom.constructors) {
+    if self_.constructors[cid].payload!=0 {all_nullary=false; break;}
+   }
+   if all_nullary {
+    let count=nom.constructors.len as u64;
+    return if count<=1 {0} else {bitsNeededU64(count-1)},true;
+   }
+  }
+ }
+ return 0,false;
+}
+fn validatePackedNominal(self_:Engine&,nominal:Nominal)->squid_error::Error {
+ if nominal.packed_width==0 {return squid_error::Error.none;}
+ if nominal.constructors.len!=1 {
+  let err=self_.diagnostic(Code.unsupported_attribute,nominal.declaration);if err!=squid_error::Error.none {return err;}
+  self_.diagnostics[self_.diagnostics.len-1].detail=squid_support::some<const u8[:]>(ownDiagnosticText("@[packed] requires a single-constructor data type"));
+  return squid_error::Error.none;
+ }
+ if nominal.variables.len!=0 {return squid_error::Error.none;}
+ let cid=self_.types.list(nominal.constructors)[0];
+ let payload=self_.constructors[cid].payload;
+ let total_bits,ok=packedPayloadBits(self_,payload,0);
+ if !ok {
+  let err=self_.diagnostic(Code.unsupported_attribute,nominal.declaration);if err!=squid_error::Error.none {return err;}
+  self_.diagnostics[self_.diagnostics.len-1].detail=squid_support::some<const u8[:]>(ownDiagnosticText("@[packed] fields must be Bool, fixed-width scalars, bounded domains, nullary enums, or @[packed] types"));
+  return squid_error::Error.none;
+ }
+ let limit:u32=if nominal.packed_width==squid_parse_ast::packed_width_auto {64} else {nominal.packed_width as u32};
+ if total_bits>limit {
+  let err=self_.diagnostic(Code.unsupported_attribute,nominal.declaration);if err!=squid_error::Error.none {return err;}
+  self_.diagnostics[self_.diagnostics.len-1].detail=squid_support::some<const u8[:]>(ownDiagnosticText("@[packed] fields exceed carrier bit width"));
+  return squid_error::Error.none;
+ }
+ return squid_error::Error.none;
+}
 fn checkDataTagsAndDefaults(self_:Engine&)->squid_error::Error {
  if self_.source_validation { return squid_error::Error.none; }
  let saved_ambient=self_.ambient;
@@ -2578,11 +2683,14 @@ fn checkDataTagsAndDefaults(self_:Engine&)->squid_error::Error {
   if nominal.identity.unit!=self_.unit { continue; }
   let dnode=self_.tree.node(nominal.declaration);
   if dnode.tag!=squid_parse_ast::tag_data_decl { continue; }
+  let verr=validatePackedNominal(self_,nominal);
+  if verr!=squid_error::Error.none { err=verr; break; }
   let meta=checkedAstRange(self_.tree,dnode.c,dnode.c+4);
   let attr_list=squid_parse_ast::List{self_.tree.list(meta)[2],self_.tree.list(meta)[3], ..};
   let attr_count=self_.tree.list(attr_list).len;
   for ai in 0..attr_count {
    let attr_id=self_.tree.list(attr_list)[ai];
+   if squid_parse_ast::isPackedAttr(self_.tree,self_.pool,attr_id) { continue; }
    let _,aerr=self_.pureExpression(self_.tree.node(attr_id).a,0);
    if aerr!=squid_error::Error.none { err=aerr; break; }
   }
@@ -4843,7 +4951,7 @@ fn intEndpointInfo(self_:Engine&,nid:u32)->bool,u64,bool,u32,bool,squid_error::E
  let mag=squid_parse_ast::integerMagnitude(n);
  let neg=(n.c&2)!=0;
  let is_char=(n.c&8)!=0;
- let suf=(n.c>>4)&7;
+ let suf=(n.c>>4)&15;
  return true,mag,neg,suf,is_char,squid_error::Error.none;
 }
 fn suffixToScalar(suf:u32)->u32 {
@@ -4852,6 +4960,9 @@ fn suffixToScalar(suf:u32)->u32 {
  if suf==3 {return squid_check_types::i32_type;}
  if suf==4 {return squid_check_types::u64_type;}
  if suf==5 {return squid_check_types::i64_type;}
+ if suf==8 {return squid_check_types::i8_type;}
+ if suf==9 {return squid_check_types::u16_type;}
+ if suf==10 {return squid_check_types::i16_type;}
  return 0;
 }
 fn endpointToBits(mag:u64,neg:bool,carrier:u32)->bool,u64 {
@@ -5458,7 +5569,7 @@ fn refineFunctionReturn(self_:Engine&,binding:u32)->squid_error::Error {
  let last_lam=lam_ids[n_lams-1];
  if self_.tree.node(last_lam).c!=0 {return squid_error::Error.none;}
  let ret_ty=cur_ty;
- let is_int=ret_ty==squid_check_types::u8_type || ret_ty==squid_check_types::u32_type || ret_ty==squid_check_types::i32_type || ret_ty==squid_check_types::u64_type || ret_ty==squid_check_types::i64_type;
+ let is_int=ret_ty==squid_check_types::u8_type || ret_ty==squid_check_types::i8_type || ret_ty==squid_check_types::u16_type || ret_ty==squid_check_types::i16_type || ret_ty==squid_check_types::u32_type || ret_ty==squid_check_types::i32_type || ret_ty==squid_check_types::u64_type || ret_ty==squid_check_types::i64_type;
  let is_str=squid_check_storage_types::isTextType(self_.types,ret_ty);
  if !is_int && !is_str {return squid_error::Error.none;}
  var segs:squid_check_storage_types::IntSeg[>..<]=[];
@@ -6594,7 +6705,7 @@ recursive fn ordinaryApplication(self_:Engine&,id:u32,leaf:u32,call_result:u32,t
         let exp_h=self_.types.head(expected,0);
         if squid_check_storage_types::isIntDomain(self_.types,exp_h) {
             let res_h=self_.types.head(result,0);
-            if res_h==squid_check_types::u8_type || res_h==squid_check_types::u32_type || res_h==squid_check_types::u64_type {
+            if res_h==squid_check_types::u8_type || res_h==squid_check_types::u16_type || res_h==squid_check_types::u32_type || res_h==squid_check_types::u64_type {
                 let ok_iv,ilo,ihi=evalExprInterval(self_,id,res_h);
                 if ok_iv {
                     let dom,derr=squid_check_storage_types::makeIntDomain(self_.types,res_h,[squid_check_storage_types::IntSeg{lo:ilo,hi:ihi}]);
@@ -6916,13 +7027,13 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
             return true, 0, hi;
         } else if op_text == ">>" {
             if rlo == rhi {
-                let wmask: u64 = if carrier == squid_check_types::u64_type { 63 } else if carrier == squid_check_types::u8_type { 7 } else { 31 };
+                let wmask: u64 = if carrier == squid_check_types::u64_type { 63 } else if carrier == squid_check_types::u8_type { 7 } else if carrier == squid_check_types::u16_type { 15 } else { 31 };
                 let sh = (rlo & wmask) as u32;
                 return true, llo >> sh, lhi >> sh;
             }
         } else if op_text == "<<" {
             if rlo == rhi {
-                let wmask: u64 = if carrier == squid_check_types::u64_type { 63 } else if carrier == squid_check_types::u8_type { 7 } else { 31 };
+                let wmask: u64 = if carrier == squid_check_types::u64_type { 63 } else if carrier == squid_check_types::u8_type { 7 } else if carrier == squid_check_types::u16_type { 15 } else { 31 };
                 let sh = (rlo & wmask) as u32;
                 if lhi <= (t_hi >> sh) { return true, llo << sh, lhi << sh; }
             }
@@ -7182,12 +7293,15 @@ recursive fn unaryExpression(self_:Engine&,id:u32)->u32,squid_error::Error {
   while self_.tree.node(literal).tag==squid_parse_ast::tag_group {literal=self_.tree.node(literal).a;}
   let lit_node=self_.tree.node(literal);
   if lit_node.tag==squid_parse_ast::tag_integer {
-   let suf=(lit_node.c>>4)&7;
+   let suf=(lit_node.c>>4)&15;
    var neg_target=expected;
    if suf==3 {neg_target=squid_check_types::i32_type;}
    else if suf==5 {neg_target=squid_check_types::i64_type;}
+   else if suf==8 {neg_target=squid_check_types::i8_type;}
+   else if suf==10 {neg_target=squid_check_types::i16_type;}
    let exp_head=if neg_target!=0 {self_.types.head(neg_target,0)} else {0};
-   if neg_target==squid_check_types::i32_type || neg_target==squid_check_types::i64_type ||
+   if neg_target==squid_check_types::i8_type || neg_target==squid_check_types::i16_type ||
+      neg_target==squid_check_types::i32_type || neg_target==squid_check_types::i64_type ||
       squid_check_storage_types::isIntDomain(self_.types,exp_head) ||
       (suf==0 && (exp_head==0 || self_.types.node(exp_head).tag==squid_check_types::Tag.variable)) {
     let ty,err=self_.integerLiteral(literal,lit_node,neg_target,true);
@@ -7205,7 +7319,7 @@ recursive fn unaryExpression(self_:Engine&,id:u32)->u32,squid_error::Error {
  if err!=squid_error::Error.none {return 0,err;}
  if spelling=="-" {
   let root=self_.types.head(operand,0);
-  if root==squid_check_types::i32_type || root==squid_check_types::i64_type || root==squid_check_types::f64_type || root==squid_check_types::f32_type {
+  if root==squid_check_types::i8_type || root==squid_check_types::i16_type || root==squid_check_types::i32_type || root==squid_check_types::i64_type || root==squid_check_types::f64_type || root==squid_check_types::f32_type {
    return root,squid_error::Error.none;
   }
   if squid_check_storage_types::isIntDomain(self_.types,root) {
@@ -7639,13 +7753,16 @@ fn validatePendingLiteral(self_:Engine&,lit:const PendingLiteral&,target:u32)->s
  if !squid_check_types::isInteger(tag) {
   return self_.diagnostic(Code.type_mismatch,lit.ast_id);
  }
- let invalid_sign=lit.negative && target!=squid_check_types::i32_type && target!=squid_check_types::i64_type;
+ let invalid_sign=lit.negative && !squid_check_storage_types::isSignedScalar(target);
  if invalid_sign {return self_.diagnostic(Code.invalid_operator,lit.ast_id);}
  if lit.lit_node==0 {return squid_error::Error.none;}
  let node=self_.tree.node(lit.lit_node);
  var limit:u64=0xffffffff;
  match target {
   squid_check_types::u8_type => {limit=255;},
+  squid_check_types::i8_type => {limit=127; if lit.negative {limit+=1;}},
+  squid_check_types::u16_type => {limit=65535;},
+  squid_check_types::i16_type => {limit=32767; if lit.negative {limit+=1;}},
   squid_check_types::u32_type => {limit=0xffffffff;},
   squid_check_types::i32_type => {limit=0x7fffffff; if lit.negative {limit+=1;}},
   squid_check_types::u64_type => {limit=0xffffffffffffffff;},
@@ -7715,7 +7832,7 @@ fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool
  return changed,squid_error::Error.none;
 }
 fn integerLiteral(self_:Engine&,id:u32,node:squid_parse_ast::Node,expected:u32,negative:bool=false)->u32,squid_error::Error {
- let suffix=(node.c>>4)&7;
+ let suffix=(node.c>>4)&15;
  var exp_dom:u32=0;
  if expected!=0 {
   let eh=self_.types.head(expected,0);
@@ -7740,11 +7857,8 @@ fn integerLiteral(self_:Engine&,id:u32,node:squid_parse_ast::Node,expected:u32,n
   }
  }
  var target=expected;
- if suffix==1 {target=squid_check_types::u8_type;}
- else if suffix==2 {target=squid_check_types::u32_type;}
- else if suffix==3 {target=squid_check_types::i32_type;}
- else if suffix==4 {target=squid_check_types::u64_type;}
- else if suffix==5 {target=squid_check_types::i64_type;}
+ let suf_target=suffixToScalar(suffix);
+ if suf_target!=0 {target=suf_target;}
  if suffix==0 {
   var exp_head:u32=0;
   if target!=0 {exp_head=self_.types.head(target,0);}
@@ -7760,6 +7874,9 @@ fn integerLiteral(self_:Engine&,id:u32,node:squid_parse_ast::Node,expected:u32,n
  var limit:u64=0xffffffff;
  match target {
   squid_check_types::u8_type => {limit=255;},
+  squid_check_types::i8_type => {limit=127; if negative {limit+=1;}},
+  squid_check_types::u16_type => {limit=65535;},
+  squid_check_types::i16_type => {limit=32767; if negative {limit+=1;}},
   squid_check_types::u32_type => {limit=0xffffffff;},
   squid_check_types::i32_type => {limit=0x7fffffff; if negative {limit+=1;}},
   squid_check_types::u64_type => {limit=0xffffffffffffffff;},
@@ -7773,7 +7890,7 @@ fn integerLiteral(self_:Engine&,id:u32,node:squid_parse_ast::Node,expected:u32,n
    }
   },
  }
- let invalid_sign=negative && ty!=squid_check_types::i32_type && ty!=squid_check_types::i64_type;
+ let invalid_sign=negative && !squid_check_storage_types::isSignedScalar(ty);
  if invalid_sign {return ty,self_.diagnostic(Code.invalid_operator,id);}
  if squid_parse_ast::integerMagnitude(node)>limit {
   let err=self_.diagnostic(Code.integer_range,id);

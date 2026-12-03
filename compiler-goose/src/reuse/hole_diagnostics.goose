@@ -12,7 +12,7 @@ import support.json;
 type Error=squid_error::Error;
 type Text=squid_support::Option<const u8[:]>;
 type IdOption=squid_support::Option<u32>;
-enum Kind {truncated,absent,unit,boolean,unsigned32,floating32,never,variable,function,product,record,nominal,projection,array,list,cursor,type_constructor,resolver,provider,state_provider,effects,operation,row_variable,row_parameter,unsigned8,signed32,unsigned64,signed64,floating64}
+enum Kind {truncated,absent,unit,boolean,unsigned32,floating32,never,variable,function,product,record,nominal,projection,array,list,cursor,type_constructor,resolver,provider,state_provider,effects,operation,row_variable,row_parameter,unsigned8,signed32,unsigned64,signed64,floating64,signed8,unsigned16,signed16}
 struct Span {start:u32=0,len:u32=0}
 struct Node {kind:Kind=Kind.truncated,name:Text=squid_support::none<const u8[:]>(),identity:squid_support::Option<squid_check_types::NominalIdentity> =squid_support::none<squid_check_types::NominalIdentity>(),variable:IdOption=squid_support::none<u32>(),children:Span=Span{},effects:IdOption=squid_support::none<u32>()}
 struct Edge {name:Text=squid_support::none<const u8[:]>(),ty:u32=0}
@@ -72,6 +72,9 @@ fn nodeKind(tag:squid_check_types::Tag)->Kind {match tag {
  unsigned64=>{return Kind.unsigned64;},
  signed64=>{return Kind.signed64;},
  floating64=>{return Kind.floating64;},
+ signed8=>{return Kind.signed8;},
+ unsigned16=>{return Kind.unsigned16;},
+ signed16=>{return Kind.signed16;},
  never=>{return Kind.never;},
  variable=>{return Kind.variable;},
  function=>{return Kind.function;},
