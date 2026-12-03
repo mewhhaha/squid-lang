@@ -1662,27 +1662,52 @@ The guarded selector cut borrowed dense-source CPU by **8.0–10.9%** and
 wall time by **7.4–7.5%** in two 19-round placements. It used
 **3.6–4.7% more CPU** on sparse logs. On the extended holdout with both
 short and 64 KiB headers, its paired CPU change ranged from **−2.7% to
-+6.6%**. Background CPU contention was high. The maintained scanner
-keeps the original dispatch. All **1,596** scored outputs and
-**9,774** input hashes matched. The borrowed variants also passed the
-streaming, lookahead and trap-recovery checks.
++6.6%**. A 29-round recheck at lower CPU contention confirmed
+**8.5–8.8% less** dense-source CPU and **2.6–2.8% more** sparse-log
+CPU. The maintained scanner keeps the original dispatch. All **2,814**
+timed outputs and **9,774** input hashes matched. The borrowed variants
+also passed the streaming, lookahead and trap-recovery checks.
 
 A replay of copied dense-source search estimated that carrying unused
 candidate bits across matches would save **0.79%** of SIMD groups.
 The prototype used **10–11% more CPU**. Simply expanding to 64 starts
-raised CPU by **7–8%**. An x64 prototype combined two AVX-512 byte
-predicates and kept both memory loads unmasked so a second load could
-still report an out-of-bounds trap. It saved **0.35–1.56%** dense-source
-CPU in the focused comparison and gave mixed results elsewhere.
-
-The two-sample selector was a local source change with a measurable
-benefit on dense input and a repeatable cost on sparse logs. A broader
-AOT approach could keep a checked 32-byte value and its mask live across
-control flow, avoiding repeated vector assembly. It would require
-liveness, spill and call handling for widened values, with bounds checked
-for every accessed byte. The measured widening probes leave the size of
-that potential gain open.
+raised CPU by **7–8%** in the first source prototype. Using AVX-512
+predicates for the existing 32-start loop saved **0.35–1.56%**
+dense-source CPU in the focused comparison and gave mixed results
+elsewhere. Both memory loads remained unmasked so an empty first mask
+could not suppress an out-of-bounds access in the second stream.
 [Paired samples, holdouts, safety reproducers, and patches](borrowed-dispatch-results.json)
+
+### Combining adjacent masks in the x64 backend
+
+A Wtime prototype recognized adjacent 32-byte comparisons with the same
+vectors and combined them into one 64-bit mask. It limited the
+transformation to contiguous accesses in primary memory32 and kept the
+full bounds of both streams. The Squid loop using the direct U64
+trailing-zero intrinsic still emitted per-load bounds checks. Expressing
+the first-bit search with the existing U32 byte-mask helper let the
+compiler hoist the checks and expose the two adjacent comparisons to
+Wtime. The archived source variants reproduce that difference.
+
+Removing address calculations made redundant by fusion took seven
+instructions, including two stack stores, out of the empty-mask loop.
+That saved **2.2–2.4%** dense-source CPU against the same fused prototype
+without cleanup. Against the maintained scanner at the same x86-64-v4
+target, it saved **0.4–0.8%** dense-source CPU and used **0.6–1.2% more**
+CPU on dense logs. The focused rounds had substantial background
+contention. Both prototypes matched all **1,064** timed results, passed
+the scanner oracle, and returned the same trap status as the AVX2
+control for each synthetic out-of-bounds access. The case study keeps
+the 32-start scanner.
+
+The local cleanup removed dead address work after fusion. A larger
+backend change could retain checked wide vectors and masks across
+control flow so the loop can reuse them. That needs liveness, spill
+and call handling for wide values, including bounds checks for every
+accessed byte. These probes establish the available instruction savings
+in the current loop. The macro benefit of carrying wide values remains
+unmeasured.
+[Paired samples, lowered instructions, source patches, and oracles](wide-literal-mask-results.json)
 
 ## The scanner
 
