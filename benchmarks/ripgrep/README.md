@@ -2044,6 +2044,34 @@ filename runs across 1-, 6-, 16-, and 255-byte literals, one to eight
 workers, seam matches, non-UTF-8 paths, and forced short or interrupted
 reads. [Paired samples, profiles, and witnesses](adaptive-filename-results.json)
 
+### Reusing refill suffixes and batching reads
+
+Keeping the suffix in the last guest packet saved **0.3–0.8%** filename
+CPU and raised peak RSS by **0.5–1.4%**. Storing all pending suffixes in
+the guest arena raised peak RSS by about **5–7%**. Packing up to eight
+continuations into one call used **1.1–1.3% more CPU** than the same
+module with separate calls. Groups of two or three changed CPU by less
+than **1%** on the scored plan and gave mixed results on the holdouts.
+The named invocation-finish call reclaimed zero owners on all 3,710
+replayed packets. It cost about **90–93 TSC ticks** per call after timer
+calibration, leaving little of the macro gap in that one ABI operation.
+
+A single-threaded `io_uring` probe submitted eight initial reads at a
+time and cut thread CPU from **10.1–10.2 ms** to **4.8–5.0 ms**. In the
+four-worker Squid runner, it saved **3.4–4.2 ms** in the application
+workers and increased whole-process CPU by **12–15%**. Median voluntary
+context switches increased from **23–32** to **2,171–2,204**. Explicit
+file offsets produced a similar CPU regression. With `RWF_NOWAIT`, the
+warm tmpfs input fell back to synchronous reads on at least 9,757 of
+9,758 files per median run. That version still used about **5.1% more
+whole-process CPU** than the maintained runner.
+
+The synchronous reader remains in use. A deeper asynchronous pipeline
+would need to overlap reads with scans and measure the kernel workers
+in the same CPU budget. The focused read timer explains the cost seen
+by the issuing thread, and the original process timer captures the
+extra scheduling. All **2,492** scored outputs matched. [Paired trials and CPU breakdown](filename-refill-probes.json)
+
 ## The scanner
 
 `io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
