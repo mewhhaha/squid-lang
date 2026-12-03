@@ -18,6 +18,56 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### A bounded route cache and a fixed request rate
+
+A per-worker map reused file IDs for paths resolved by the immutable
+catalog. Full path bytes determined equality. On the mixed request
+plan, the map cut Squid lookup from **62.9–63.3 ns** to **19.8 ns** and
+Rust lookup from **31.1–31.3 ns** to **18.1–18.6 ns**. The saved Squid
+lookup time accounts for less than **1%** of measured server CPU per
+request. On a rotating set of 521 distinct aliases, the 512-entry map
+filled and cleared repeatedly. Squid lookup went from **164 ns to
+255 ns** and Rust lookup from **70 ns to 128 ns**.
+[Lookup samples and cache source](route-cache-pacing-results.json)
+
+With the original Go driver, the positive cache saved **0.8–1.5%**
+mixed Squid CPU across two nine-round placements. Mixed throughput fell
+**2.2–8.1%** and p99 rose **10.3–21.2%**. Background builds overlapped
+the server runs. Caching catalog misses as well added **1.7%** mixed
+Squid CPU in the placement that tested it. The maintained benchmark
+uses the original lookup path. The cache prototypes passed all **283**
+response checks, **54** conditional checks, and **521** distinct aliases.
+With filesystem miss caching disabled, a file added after a prior
+catalog miss was served correctly.
+[Paired runs and response witnesses](route-cache-pacing-results.json)
+
+A separate diagnostic kept the original Go HTTP transport and assigned
+each worker absolute deadlines at an aggregate **45,000 requests/s**.
+Every worker kept one request in flight and completed its original
+request sequence. All six servers delivered median rates between
+**44,960 and 44,999 requests/s** across two seven-round placements.
+Request p99 starts when the worker dispatches the request. Scheduled
+p99 starts at its assigned deadline and includes client delay before
+dispatch. The table shows paired changes for Squid with the original
+lookup path.
+
+| Reference | Request p99 | Scheduled p99 | Server CPU per request |
+| --- | ---: | ---: | ---: |
+| Matched Rust trie | −7.6% to +11.4% | −6.2% to +7.7% | −2.3% to +2.2% |
+| Uncached SWS | −28.2% to −15.8% | −51.8% to −39.9% | −57.4% to −57.3% |
+| Cached SWS | +0.1% to +11.0% | −4.1% to −1.1% | −20.8% to −16.2% |
+| Uncached Ferron | −18.7% to −3.9% | −73.3% to −51.7% | −65.5% to −64.2% |
+| Cached Ferron | −12.3% to −8.9% | −20.3% to +9.6% | −56.3% to −55.7% |
+
+Both timings include reading the full body. At the same rate, Squid
+led uncached SWS and Ferron on both p99 measures and exchanged places
+with matched Rust. Caching route results is a small host change with
+measurable lookup savings and a cost on diverse paths. A larger latency
+study would move the paced driver to a separate client machine and
+correlate dispatch, socket arrival, and completion timings to locate the
+remaining mixed tail. The original scoreboard uses the closed-loop
+client. [Paired runs, CPU pressure, and reproducer](route-cache-pacing-results.json)
+
 ### The same HTTP plans with two client stacks
 
 The original Go `net/http` driver put Squid's mixed p99 at
