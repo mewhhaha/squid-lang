@@ -1023,6 +1023,29 @@ fn lowerFilled(self_: Types&, m: const Module&, ty: TId, env: Env, fill: Ty) -> 
     self_.hole_fill = never;
     return result, error;
 }
+recursive fn lowerTupleFields(self_: Types&, m: const Module&, ty: TId, n: squid_check_types::Node, env: Env, open: bool&, depth: i64) -> Ty, Error {
+    let arguments = m.types.nominalArguments(n);
+    if arguments.len != 3 { return 0, fail(self_, m, ty, "tuple fields projection arity"); }
+    let source, error = lowerInner(self_, m, arguments[0], env, open, depth);
+    if error != Error.none || source == unit { return source, error; }
+    if self_.node(source).tag != Tag.tuple { return 0, fail(self_, m, ty, "tuple fields projection expects a tuple"); }
+    let mapper = m.types.node(arguments[1]);
+    if mapper.tag != squid_check_types::Tag.function { return 0, fail(self_, m, ty, "tuple fields projection mapper"); }
+    let mark = self_.scratch_len;
+    for field in self_.tupleItems(source) {
+        var field_env = env;
+        match_(self_, m, mapper.a, field, field_env);
+        let actual, error = lowerInner(self_, m, mapper.a, field_env, open, depth);
+        if error != Error.none { self_.scratch_len = mark; return 0, error; }
+        if actual != field { self_.scratch_len = mark; return 0, fail(self_, m, ty, "tuple fields projection input type"); }
+        let output, error = lowerInner(self_, m, mapper.b, field_env, open, depth);
+        if error != Error.none { self_.scratch_len = mark; return 0, error; }
+        self_.pushScratch(output);
+    }
+    let result, error = tuple(self_, self_.scratch[mark..self_.scratch_len]);
+    self_.scratch_len = mark;
+    return result, error;
+}
 recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open: bool&, depth: i64) -> Ty, Error {
     if ty >= squid_check_types::unit && ty <= squid_check_types::never { return lowerBuiltin(ty), Error.none; }
     if depth > 256 { return 0, fail(self_, m, ty, "type nesting exceeds 256"); }
@@ -1190,6 +1213,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
             result = made;
         },
         projection => {
+            if squid_check_types::isTupleFields(n.a, n.b) {
+                let value, error = lowerTupleFields(self_, m, ty, n, env, child_open, depth + 1);
+                if error != Error.none { return 0, error; }
+                open = open || child_open;
+                return value, Error.none;
+            }
             let contract_id = squid_check_types::NominalIdentity { n.a, n.b };
             let proj_member = m.types.projectionMember(n);
             let raw_args = m.types.nominalArguments(n);

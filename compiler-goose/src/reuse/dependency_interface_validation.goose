@@ -73,6 +73,12 @@ fn validate(owner:const Interface&,symbol_count:i64,unit_count:i64)->Error {
     let count=owner.graph.extra[node.c];let start=node.c+1;{ let propagated_error = typeList(owner,List {start,count, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
     if node.tag==squid_check_types::Tag.projection {
      { let propagated_error = require(count<=0xffffffff-start); if propagated_error != squid_error::Error.none { return propagated_error; } }let slot=start+count;{ let propagated_error = require(slot<owner.graph.extra.len); if propagated_error != squid_error::Error.none { return propagated_error; } }let member_name=owner.graph.extra[slot];{ let propagated_error = require(member_name!=0&&member_name<symbol_count); if propagated_error != squid_error::Error.none { return propagated_error; } }
+     if squid_check_types::isTupleFields(node.a,node.b) {
+      if !squid_check_types::validTupleFieldsArguments(owner.graph.nodes,owner.graph.extra[start..start+count]) {
+       return squid_error::Error.invalid_artifact;
+      }
+      continue;
+     }
      var declared=false;for member in owner.contract_members {if member.contract.unit==node.a&&member.contract.decl==node.b&&member.name==member_name&&member.kind!=squid_reuse_principal_interface::ContractMemberKind.value {declared=true;}}{ let propagated_error = require(declared); if propagated_error != squid_error::Error.none { return propagated_error; } }
      var selected=false;for candidate in owner.contracts {if candidate.identity.unit==node.a&&candidate.identity.decl==node.b {{ let propagated_error = require(count==candidate.parameters.len); if propagated_error != squid_error::Error.none { return propagated_error; } }selected=true;break;}}{ let propagated_error = require(selected); if propagated_error != squid_error::Error.none { return propagated_error; } }
     }

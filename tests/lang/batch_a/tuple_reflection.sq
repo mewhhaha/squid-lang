@@ -43,3 +43,37 @@ test "reflected tuple updates target the original position":
     rows[0].(field) := self + field.index
   let (c, d) = rows[0]
   use test.eq "tuple in an array" #[5u32, 21u32] #[c, d]
+
+private func read_view (view: &[a]) -> (index: U32): a =>
+  if @u32.lt index (@storage.length view):
+    return @storage.read view index
+  return panic "index out of range"
+
+private func read_row (views: inputs) -> (index: U32) =>
+  return #for field in #fields inputs into tuple:
+    break read_view views.(field) index
+
+private func labelled (values: shape) -> label =>
+  return #for field in #fields shape into tuple:
+    break (values.(field), label)
+
+private func labelled_row views =>
+  return labelled (read_row views 1) 23u32
+
+@[test.suite]
+test "tuple builders infer separate result field types":
+  let scores = #[12u32, 42u32]
+  let flags = #[false, true]
+  let offsets = #[20i32, 5i32]
+  let (score, flag, offset) = read_row (&scores[0..2], &flags[0..2], &offsets[0..2]) 1
+  let (only,) = read_row (&flags[0..2],) 1
+  use test.eq "first element type" 42u32 score
+  use test.eq "second element type" true flag
+  use test.eq "third element type" 5i32 offset
+  use test.eq "singleton" true only
+  use test.eq "empty tuple" () (read_row () 0)
+  let ((labelled_score, first_label), (labelled_flag, second_label)) = labelled_row (&scores[0..2], &flags[0..2])
+  use test.eq "composed first value" 42u32 labelled_score
+  use test.eq "composed second value" true labelled_flag
+  use test.eq "composed first label" 23u32 first_label
+  use test.eq "composed second label" 23u32 second_label

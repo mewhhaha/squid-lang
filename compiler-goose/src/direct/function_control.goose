@@ -2618,84 +2618,84 @@ fn recordProjVar(vars: u32[64]&, count: i64&, ty: TId) {
     count += 1;
 }
 
-recursive fn collectComptimeProjectVars(m: const Module&, id: u32, binder: u32, vars: u32[64]&, count: i64&, depth: i64) {
+recursive fn collectComptimeProjectVars(m: const Module&, id: u32, binder: u32, vars: u32[64]&, count: i64&, depth: i64, include_compound: bool) {
     if id == 0 || depth >= 128 { return; }
     let n = m.node(id);
     match n.tag {
         comptime_meta => {
             if n.c == 0 {
-                if n.b == binder && m.types.node(n.ty).tag == squid_check_types::Tag.variable {
+                if n.b == binder && (include_compound || m.types.node(n.ty).tag == squid_check_types::Tag.variable) {
                     recordProjVar(vars, count, n.ty);
                 }
-                collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1);
+                collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1, include_compound);
             } else if n.c == 10 && n.a == binder && m.types.node(n.ty).tag == squid_check_types::Tag.variable {
                 recordProjVar(vars, count, n.ty);
             } else if n.c == 8 || n.c == 9 {
-                collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1);
+                collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1, include_compound);
             }
         },
         comptime_for => {
-            if n.a != binder { collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1); }
+            if n.a != binder { collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1, include_compound); }
         },
         comptime_if, if_value, if_stmt, state_provider => {
-            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, n.c, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, n.c, binder, vars, count, depth + 1, include_compound);
         },
         suite, block_, product, record, array, array_op, storage => {
-            for child in m.children(id) { collectComptimeProjectVars(m, child, binder, vars, count, depth + 1); }
+            for child in m.children(id) { collectComptimeProjectVars(m, child, binder, vars, count, depth + 1, include_compound); }
         },
         call, contract_method, break_ => {
-            for child in m.extra[n.b..n.b + n.c] { collectComptimeProjectVars(m, child, binder, vars, count, depth + 1); }
+            for child in m.extra[n.b..n.b + n.c] { collectComptimeProjectVars(m, child, binder, vars, count, depth + 1, include_compound); }
         },
         with_handle => {
-            for child in m.extra[n.b..n.b + n.c] { collectComptimeProjectVars(m, child, binder, vars, count, depth + 1); }
-            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1);
+            for child in m.extra[n.b..n.b + n.c] { collectComptimeProjectVars(m, child, binder, vars, count, depth + 1, include_compound); }
+            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1, include_compound);
         },
-        bind, construct => { collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1); },
+        bind, construct => { collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1, include_compound); },
         return_, project, result_associated, fork_ => {
-            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1, include_compound);
         },
         scalar, logical, apply, associated, type_same, effect_provider, handle, staging => {
-            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1, include_compound);
         },
         pattern_bind => {
-            collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, n.c, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, n.b, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, n.c, binder, vars, count, depth + 1, include_compound);
         },
         update => {
             let u = m.updateInfo(id);
-            collectComptimeProjectVars(m, u.root, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, u.root, binder, vars, count, depth + 1, include_compound);
             for step in m.updateSelectors(id) {
                 if step.kind == squid_check_core::UpdateKind.comptime_field && step.projection == binder &&
                     m.types.node(step.result_type).tag == squid_check_types::Tag.variable {
                     recordProjVar(vars, count, step.result_type);
                 } else if step.kind == squid_check_core::UpdateKind.index {
-                    collectComptimeProjectVars(m, step.index, binder, vars, count, depth + 1);
+                    collectComptimeProjectVars(m, step.index, binder, vars, count, depth + 1, include_compound);
                 }
             }
-            collectComptimeProjectVars(m, u.value, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, u.value, binder, vars, count, depth + 1, include_compound);
         },
         loop_ => {
             let info = m.loopInfo(id);
-            collectComptimeProjectVars(m, info.first, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, info.end, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, info.body, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, info.first, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, info.end, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, info.body, binder, vars, count, depth + 1, include_compound);
         },
         match_ => {
-            for inp in m.matchInputs(id) { collectComptimeProjectVars(m, inp, binder, vars, count, depth + 1); }
+            for inp in m.matchInputs(id) { collectComptimeProjectVars(m, inp, binder, vars, count, depth + 1, include_compound); }
             for arm in m.matchArms(id) {
-                collectComptimeProjectVars(m, arm.guard_, binder, vars, count, depth + 1);
-                collectComptimeProjectVars(m, arm.body, binder, vars, count, depth + 1);
+                collectComptimeProjectVars(m, arm.guard_, binder, vars, count, depth + 1, include_compound);
+                collectComptimeProjectVars(m, arm.body, binder, vars, count, depth + 1, include_compound);
             }
         },
-        closure => { collectComptimeProjectVars(m, m.closure(id).body, binder, vars, count, depth + 1); },
+        closure => { collectComptimeProjectVars(m, m.closure(id).body, binder, vars, count, depth + 1, include_compound); },
         spark => {
             let sinfo = m.sparkInfo(id);
-            collectComptimeProjectVars(m, sinfo.source, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, sinfo.end, binder, vars, count, depth + 1);
-            collectComptimeProjectVars(m, sinfo.body, binder, vars, count, depth + 1);
+            collectComptimeProjectVars(m, sinfo.source, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, sinfo.end, binder, vars, count, depth + 1, include_compound);
+            collectComptimeProjectVars(m, sinfo.body, binder, vars, count, depth + 1, include_compound);
         },
         _ => {},
     }
@@ -2756,12 +2756,13 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     var proj_vars: u32[64] = [0; 64];
     var proj_var_len: i64 = 0;
-    let builder = mode == 2;
+    let builder = mode >= 2;
+    let tuple_builder = mode == 3;
     if mode != 1 {
-        if builder && m.types.node(m.typeOf(n.b)).tag == squid_check_types::Tag.variable {
+        if builder && !tuple_builder && m.types.node(m.typeOf(n.b)).tag == squid_check_types::Tag.variable {
             recordProjVar(proj_vars, proj_var_len, m.typeOf(n.b));
         }
-        collectComptimeProjectVars(m, n.b, n.a, proj_vars, proj_var_len, 0);
+        collectComptimeProjectVars(m, n.b, n.a, proj_vars, proj_var_len, 0, tuple_builder);
     }
     let saved_env = f.env;
     if mode != 1 {
@@ -2771,6 +2772,9 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         var ctor_tag: u32 = 0;
         let target_tag = tagOf(g, target_ty);
         let positional = target_tag == squid_direct_types::Tag.tuple;
+        if tuple_builder && !positional && target_ty != squid_direct_types::unit {
+            return neverVal(), g.fail(m, id, "#fields into tuple requires a tuple");
+        }
         if target_tag == squid_direct_types::Tag.record || positional {
             fields_ty = target_ty;
         } else if target_tag == squid_direct_types::Tag.nominal {
@@ -2794,6 +2798,15 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         var field_count: i64 = 0;
         if fields_ty != 0 { field_count = g.types.node(fields_ty).b as i64; }
+        var payload_ty = fields_ty;
+        if tuple_builder && positional {
+            let result, error = lower(g, f, n.ty, id);
+            if error != squid_direct_types::Error.none { return neverVal(), error; }
+            if tagOf(g, result) != squid_direct_types::Tag.tuple || g.types.tupleItems(result).len != field_count {
+                return neverVal(), g.fail(m, id, "#fields into tuple has the wrong result shape");
+            }
+            payload_ty = result;
+        }
         var field_vals = Vals {};
         if builder { field_vals = g.reserveVals(field_count); }
         f.loop_depth += 1;
@@ -2805,7 +2818,10 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 g.types.recordField(fields_ty, pos)
             };
             f.env = saved_env;
-            for pi in 0..proj_var_len { g.types.envPut(f.env, f.unit, proj_vars[pi], fld.ty); }
+            for pi in 0..proj_var_len {
+                if tuple_builder { g.types.match_(m, proj_vars[pi], fld.ty, f.env); }
+                else { g.types.envPut(f.env, f.unit, proj_vars[pi], fld.ty); }
+            }
             for carry, at in carries { bindPut(g, f, carry.iteration, g.s.vals[current.start + at]); }
             if f.comptime_len >= 16 { f.loop_depth -= 1; f.env = saved_env; return neverVal(), g.fail(m, id, "#for nesting limit exceeded"); }
             var carry_slots = Vals {};
@@ -2831,6 +2847,11 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if ierr != squid_direct_types::Error.none { f.loop_depth -= 1; f.env = saved_env; return iter_val, ierr; }
             if iter_val.ty == squid_direct_types::never { f.loop_depth -= 1; f.env = saved_env; return neverVal(), squid_direct_types::Error.none; }
             if builder {
+                if tuple_builder && iter_val.ty != g.types.tupleItems(payload_ty)[pos] {
+                    f.loop_depth -= 1;
+                    f.env = saved_env;
+                    return neverVal(), g.fail(m, id, "#fields into tuple produced the wrong field type");
+                }
                 g.s.vals[field_vals.start + pos] = iter_val;
                 for at in 0..carries.len { g.s.vals[current.start + at] = g.s.vals[carry_slots.start + at]; }
                 continue;
@@ -2847,7 +2868,7 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for carry, at in carries { bindPut(g, f, carry.outgoing, g.s.vals[current.start + at]); }
             var payload = unitVal();
             if fields_ty != 0 {
-                let value, error = packProduct(g, f, id, fields_ty, field_vals);
+                let value, error = packProduct(g, f, id, payload_ty, field_vals);
                 if error != squid_direct_types::Error.none { return value, error; }
                 payload = value;
             }
@@ -3447,7 +3468,8 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let builder = findComptimeBlock(f, n.b);
     if builder >= 0 {
         let frame = f.comptime_frames[builder];
-        if value.ty != frame.field_ty { return neverVal(), g.fail(m, id, "#fields builder value has the wrong field type"); }
+        let owner = m.node(frame.loop_node);
+        if m.extra[owner.c + 2] == 2 && value.ty != frame.field_ty { return neverVal(), g.fail(m, id, "#fields builder value has the wrong field type"); }
         for merge, at in m.branchMerges(id) {
             let error = deliverComptimeCarry(g, f, merge.then_binding, frame.carry_slots.start + at, id);
             if error != squid_direct_types::Error.none { return neverVal(), error; }

@@ -4953,7 +4953,7 @@ recursive fn comptimeForPass(self_: Analyzer&, m: const Module&, id: u32, carrie
     let count = carries.len;
     let start = self_.carried.len;
     for at in 0..count * 2 { self_.carried.push(top); }
-    let builder = m.extra[n.c + 2] == 2;
+    let builder = m.extra[n.c + 2] >= 2;
     var block_: u32 = 0;
     if builder { block_ = n.b; }
     let frame = LoopFrame { id: id, start: start, len: count, trail_mark: self_.trail.len, outer_start: self_.loop_outer.len, comptime_block: block_ };

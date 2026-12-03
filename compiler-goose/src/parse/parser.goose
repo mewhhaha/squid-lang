@@ -1989,6 +1989,11 @@ recursive fn comptime_for(p: Parser&,source: const u8[:],tokens: const Token[:],
  else if !builder && word(p,source,tokens,"variants") { advance(p,source,tokens); mode=1; }
  else { return fail(p,source,tokens,c_expected_token); }
  let target_type=type_atom(p,source,tokens);
+ if mode==2 && word(p,source,tokens,"into") {
+  advance(p,source,tokens);
+  if !word(p,source,tokens,"tuple") { return fail(p,source,tokens,c_expected_token); }
+  advance(p,source,tokens);mode=3;
+ }
  expect(p,source,tokens,t_colon);
  let body=suite(p,source,tokens);
  return add(p,source,tokens,a_comptime_for,name,target_type,extra(p,source,tokens,[body,mode]),start);

@@ -616,6 +616,7 @@ fn restoreStore(snapshot: Snapshot&, store: squid_check_types::Store&) -> Error 
     store.use_closed_graphs = snapshot.state.store_use_closed_graphs;
     store.has_proof_kinds = snapshot.state.store_has_proof_kinds;
     store.has_projections = snapshot.state.store_has_projections;
+    store.restoreTupleFieldsFlag();
     store.projection_limit = snapshot.state.store_projection_limit;
     store.projection_steps = snapshot.state.store_projection_steps;
     store.resolution_depth_limit = snapshot.state.store_resolution_depth_limit;

@@ -842,6 +842,7 @@ read module-level `let` bindings. Traps during `#run` are compile errors.
 ```
 ComptimeFor = "#for" LowerName "in" ("#fields" | "#variants") TypeAtom ":" Suite
 ComptimeIf  = "#if" Expression ":" Suite ("#else" ":" Suite)?
+ComptimeTupleBuilder = "#for" LowerName "in" "#fields" TypeAtom "into" "tuple" ":" Suite
 ```
 
 ```squid
@@ -860,6 +861,13 @@ func derive_encode (own out: #[U8]) -> (val: t): #[U8] =>
   Tuples are enumerated in positional order starting at zero. Tuple field
   names are their decimal indices, and tuple fields have no tags or defaults.
   `Unit` has no fields.
+- A `#for field in #fields T into tuple:` expression takes a tuple type `T`.
+  Each `break value` supplies the output at the corresponding position. The
+  checker infers the relationship between input field and output types and
+  specializes it independently at each position. The builder body needs a
+  result type the checker can infer with an abstract input field. An
+  overloaded operation can need an explicit type. The plain `#fields` builder
+  keeps the original type.
 - `val.(field)` projects the compile-time field from `val`; `field.name`,
   `field.has_tag`, `field.tag`, and `field.has_default` inspect field metadata
   and `@[...]` tags at compile time.

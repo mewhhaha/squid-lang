@@ -1595,7 +1595,7 @@ recursive fn comptimeFor(self_:Builder&,source:u32,syntax:squid_parse_ast::Node,
  let body_src=self_.source.tree.extra.items[syntax.c];
  let mode=self_.source.tree.extra.items[syntax.c+1];
  var body_node:u32=0;
- if mode==2 {
+ if mode>=2 {
   let field_type,error=self_.typeOf(body_src);
   if error!=squid_error::Error.none {return 0,error;}
   let block_id,error=self_.reserve(body_src);

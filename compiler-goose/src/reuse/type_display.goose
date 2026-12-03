@@ -265,6 +265,19 @@ recursive fn render<C>(context: C&, bytes: u8[>..<]&, ty: u32, depth: i64, budge
             }
         },
         projection => {
+            if squid_check_types::isTupleFields(node.a, node.b) {
+                let arguments = context.types.nominalArguments(node);
+                if arguments.len != 3 { return squid_error::Error.invalid_artifact; }
+                let err = text(context, bytes, "TupleFields ");
+                if err != squid_error::Error.none { return err; }
+                let err = render(context, bytes, arguments[0], depth + 1, budget, stable);
+                if err != squid_error::Error.none { return err; }
+                let err = text(context, bytes, " (");
+                if err != squid_error::Error.none { return err; }
+                let err = render(context, bytes, arguments[1], depth + 1, budget, stable);
+                if err != squid_error::Error.none { return err; }
+                return text(context, bytes, ")");
+            }
             var name: u32 = 0;
             for contract in context.contracts { if contract.identity.unit == node.a && contract.identity.decl == node.b { name = contract.name; break; } }
             { let propagated_error = text(context, bytes, context.pool.get(name)); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = text(context, bytes, "."); if propagated_error != squid_error::Error.none { return propagated_error; } }

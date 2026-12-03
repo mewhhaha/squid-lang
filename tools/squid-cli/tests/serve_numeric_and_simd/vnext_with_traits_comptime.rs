@@ -889,3 +889,50 @@ io main (): U32 =>
         "storage_unsupported",
     );
 }
+
+#[test]
+fn tuple_builder_types_survive_dependency_bundles() {
+    let (project, client) = open_project(
+        [
+            (
+                "rows.sq",
+                r#"
+private func read (view: &[a]) -> (index: U32): a =>
+  if @u32.lt index (@storage.length view):
+    return @storage.read view index
+  return @panic "index out of range"
+
+func read_row (views: inputs) -> (index: U32) =>
+  return #for field in #fields inputs into tuple:
+    break read views.(field) index
+"#,
+            ),
+            (
+                "main.sq",
+                r#"
+import { read_row } from "./rows"
+
+io main (): Bool =>
+  let scores = #[12u32, 42u32]
+  let flags = #[false, true]
+  let (score, flag) = read_row (&scores[0..2], &flags[0..2]) 1
+  return @u32.eq score 42u32 and flag
+"#,
+            ),
+        ],
+        no_prelude(),
+    );
+    let bundle = project.path().join("rows.sqdep");
+    dependency_bundle(client.entry(), &bundle, &["--prelude", "none"]);
+    let mut bundled = project
+        .open(
+            "main.sq",
+            BuildOptions {
+                dependencies: Some(bundle),
+                ..no_prelude()
+            },
+        )
+        .unwrap();
+    let mut guest = guest(&bundled.build().unwrap());
+    assert_eq!(call(&mut guest, "main", Unit), Bool(true));
+}
