@@ -857,6 +857,9 @@ func derive_encode (own out: #[U8]) -> (val: t): #[U8] =>
 - During monomorphization for a concrete type `T`, `#for field in #fields T`
   unrolls its suite once per field of `T` (and `#variants T` once per data
   constructor), type-checking each unrolled iteration with ordinary Squid rules.
+  Tuples are enumerated in positional order starting at zero. Tuple field
+  names are their decimal indices, and tuple fields have no tags or defaults.
+  `Unit` has no fields.
 - `val.(field)` projects the compile-time field from `val`; `field.name`,
   `field.has_tag`, `field.tag`, and `field.has_default` inspect field metadata
   and `@[...]` tags at compile time.

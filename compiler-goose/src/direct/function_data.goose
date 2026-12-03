@@ -420,6 +420,19 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
             if error != squid_direct_types::Error.none { return ignored, error; }
             return container, squid_direct_types::Error.none;
         }
+        if step.kind == squid_check_core::UpdateKind.comptime_field && tagOf(g, ty) == squid_direct_types::Tag.tuple {
+            let frame_at = findComptimeFrame(f, step.projection);
+            if frame_at < 0 { return neverVal(), g.fail(m, id, "comptime tuple update outside #for"); }
+            let frame = f.comptime_frames[frame_at];
+            if frame.target_ty != ty || !matchesComptimeFieldType(g, f, m, step.result_type, frame.field_ty) {
+                return neverVal(), g.fail(m, id, "comptime update has the wrong tuple field type");
+            }
+            let item_offset, error = itemOffset(g, f, ty, frame.index as i64, id);
+            if error != squid_direct_types::Error.none { return neverVal(), error; }
+            offset += item_offset;
+            ty = frame.field_ty;
+            continue;
+        }
         let name, has_name = updateFieldName(g, f, m, step);
         if !has_name { return neverVal(), g.fail(m, id, "updated field without a spelling"); }
         var record = ty;
@@ -782,6 +795,29 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
         let frame = f.comptime_frames[findComptimeFrame(f, step.projection)];
         if !matchesComptimeFieldType(g, f, m, step.result_type, frame.field_ty) {
             return neverVal(), g.fail(m, id, "comptime update has the wrong field type");
+        }
+        if tagOf(g, value.ty) == squid_direct_types::Tag.tuple {
+            if frame.target_ty != value.ty {
+                return neverVal(), g.fail(m, id, "comptime update has the wrong tuple type");
+            }
+            let position = frame.index as i64;
+            let old, error = tupleItem(g, f, value, position, id);
+            if error != squid_direct_types::Error.none { return old, error; }
+            let replacement, error = updateAt(g, f, id, old, at + 1);
+            if error != squid_direct_types::Error.none || replacement.ty == squid_direct_types::never {
+                return replacement, error;
+            }
+            let values = g.reserveVals(g.types.tupleItems(value.ty).len);
+            for item in 0..values.len {
+                if item == position {
+                    g.s.vals[values.start + item] = replacement;
+                } else {
+                    let retained, error = tupleItem(g, f, value, item, id);
+                    if error != squid_direct_types::Error.none { return retained, error; }
+                    g.s.vals[values.start + item] = retained;
+                }
+            }
+            return packProduct(g, f, id, value.ty, values);
         }
     }
     if !has_name { return neverVal(), g.fail(m, id, "updated field without a spelling"); }

@@ -1,0 +1,45 @@
+import * as test from "std/test"
+
+private func shortest (sources: inputs): U32 =>
+  let length = 4294967295u32
+  #for field in #fields inputs:
+    length := min self (sources.(field)).length
+  return length
+
+private func field_indices (): (U32, U32, U32) =>
+  return #for field in #fields (U32, U32, U32):
+    break field.index
+
+private func positional_metadata (values: t): U32 =>
+  let positions = 0u32
+  #for field in #fields t:
+    #if field.index == 10u32 and not field.has_default:
+      positions := self + field.name.length
+  return positions
+
+@[test.suite]
+test "tuple reflection keeps field order and type":
+  let scores = #[2u32, 3u32]
+  let flags = #[true]
+  let names = #[b"A", b"BC", b"DEF"]
+  use test.eq "shortest of three" 1u32 (shortest (&scores[0..2], &flags[0..1], &names[0..3]))
+  use test.eq "singleton" 2u32 (shortest (&scores[0..2],))
+  let (first, second, third) = field_indices ()
+  use test.eq "builder in positional order" #[0u32, 1u32, 2u32] #[first, second, third]
+  let empty: Unit = #for field in #fields Unit:
+    break field.index
+  use test.eq "empty tuple" () empty
+  use test.eq "decimal field name" 2u32 (positional_metadata (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+
+@[test.suite]
+test "reflected tuple updates target the original position":
+  let pair = (1u32, 10u32)
+  #for field in #fields (U32, U32):
+    pair.(field) := self + field.index
+  let (a, b) = pair
+  use test.eq "local tuple" #[1u32, 11u32] #[a, b]
+  let rows: #[1; (U32, U32)] = #[(5u32, 20u32)]
+  #for field in #fields (U32, U32):
+    rows[0].(field) := self + field.index
+  let (c, d) = rows[0]
+  use test.eq "tuple in an array" #[5u32, 21u32] #[c, d]

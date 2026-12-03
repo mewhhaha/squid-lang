@@ -2725,6 +2725,19 @@ fn comptimeFieldPos(g: Generator&, record_ty: Ty, nom_unit: u32, nom_decl: u32, 
     }
     return fi;
 }
+fn positionalFieldName(g: Generator&, position: i64) -> u32 {
+    var digits: u8[20] = [0; 20];
+    var remaining = position;
+    var start = digits.len;
+    loop {
+        start -= 1;
+        digits[start] = ('0' as u8) + (remaining % 10) as u8;
+        remaining /= 10;
+        if remaining == 0 { break; }
+    }
+    return g.types.fieldName(digits[start..]);
+}
+
 recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -2752,13 +2765,15 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let saved_env = f.env;
     if mode != 1 {
-        var record_ty: Ty = 0;
+        var fields_ty: Ty = 0;
         var nom_unit: u32 = 0;
         var nom_decl: u32 = 0;
         var ctor_tag: u32 = 0;
-        if tagOf(g, target_ty) == squid_direct_types::Tag.record {
-            record_ty = target_ty;
-        } else if tagOf(g, target_ty) == squid_direct_types::Tag.nominal {
+        let target_tag = tagOf(g, target_ty);
+        let positional = target_tag == squid_direct_types::Tag.tuple;
+        if target_tag == squid_direct_types::Tag.record || positional {
+            fields_ty = target_ty;
+        } else if target_tag == squid_direct_types::Tag.nominal {
             if isOpaqueOutsideUnit(g, m, target_ty) {
                 return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.type_mismatch, "opaque type representation cannot be reflected outside its defining module");
             }
@@ -2772,19 +2787,23 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let payload = g.types.variant_payloads[cases.payloads];
             if payload != squid_direct_types::unit {
                 if tagOf(g, payload) != squid_direct_types::Tag.record { return neverVal(), g.fail(m, id, "#fields requires a record payload"); }
-                record_ty = payload;
+                fields_ty = payload;
             }
-        } else {
-            return neverVal(), g.fail(m, id, "#fields requires a record or single-constructor data type");
+        } else if target_ty != squid_direct_types::unit {
+            return neverVal(), g.fail(m, id, "#fields requires a tuple, record, or single-constructor data type");
         }
         var field_count: i64 = 0;
-        if record_ty != 0 { field_count = g.types.node(record_ty).b as i64; }
+        if fields_ty != 0 { field_count = g.types.node(fields_ty).b as i64; }
         var field_vals = Vals {};
         if builder { field_vals = g.reserveVals(field_count); }
         f.loop_depth += 1;
         for fi in 0..field_count {
-            let pos = comptimeFieldPos(g, record_ty, nom_unit, nom_decl, fi, field_count);
-            let fld = g.types.recordField(record_ty, pos);
+            let pos = if positional { fi } else { comptimeFieldPos(g, fields_ty, nom_unit, nom_decl, fi, field_count) };
+            let fld = if positional {
+                squid_direct_types::Field { positionalFieldName(g, pos), g.types.tupleItems(fields_ty)[pos] }
+            } else {
+                g.types.recordField(fields_ty, pos)
+            };
             f.env = saved_env;
             for pi in 0..proj_var_len { g.types.envPut(f.env, f.unit, proj_vars[pi], fld.ty); }
             for carry, at in carries { bindPut(g, f, carry.iteration, g.s.vals[current.start + at]); }
@@ -2827,8 +2846,8 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if builder {
             for carry, at in carries { bindPut(g, f, carry.outgoing, g.s.vals[current.start + at]); }
             var payload = unitVal();
-            if record_ty != 0 {
-                let value, error = packProduct(g, f, id, record_ty, field_vals);
+            if fields_ty != 0 {
+                let value, error = packProduct(g, f, id, fields_ty, field_vals);
                 if error != squid_direct_types::Error.none { return value, error; }
                 payload = value;
             }
@@ -2913,6 +2932,12 @@ recursive fn comptimeMetaNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let cf = f.comptime_frames[fidx];
         let val, err = expr(g, f, n.a);
         if err != squid_direct_types::Error.none { return val, err; }
+        if tagOf(g, cf.target_ty) == squid_direct_types::Tag.tuple {
+            if val.ty != cf.target_ty || !matchesComptimeFieldType(g, f, m, n.ty, cf.field_ty) {
+                return neverVal(), g.fail(m, id, "comptime projection has the wrong tuple field type");
+            }
+            return tupleItem(g, f, val, cf.index as i64, id);
+        }
         var rec = val;
         if tagOf(g, val.ty) == squid_direct_types::Tag.nominal {
             if isOpaqueOutsideUnit(g, m, val.ty) {
