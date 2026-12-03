@@ -1,0 +1,892 @@
+use super::helpers::*;
+use squid_cli::test_harness::{BuildOptions, TempProject};
+use squid_cli::wasm_abi::extract_custom_sections;
+
+#[test]
+fn strict_indexing_rejects_missing_empty_and_stale_proofs() {
+    reject_index_proof(
+        r####"io read (i: U32): U32 =>
+  let xs: #[U32] = #[]
+  return xs[i]
+"####,
+        "array_bounds",
+    );
+    reject_index_proof(
+        r####"io read (i: U32): U32 =>
+  let xs = #[3, 4]
+  xs[i] := 2
+  return 42
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io read (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := self + xs[400]
+  return total
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io read (i: U32): U32 =>
+  let xs = #[3, 4]
+  let ys = #[5]
+  if i < xs.length:
+    return ys[i]
+  return 0
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io read (i: U32): U32 =>
+  let xs = #[3, 4]
+  if i < xs.length:
+    xs := self.truncate 1
+    return xs[i]
+  return 0
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io read (xs: #[U32]): U32 =>
+  let ys = xs.copy
+  for i in 0..ys.length:
+    if i == 0:
+      ys := #[9]
+      continue
+    ys[i] := 2
+  return ys.length
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn retained_builds_can_opt_into_runtime_checks() {
+    let project = TempProject::new().unwrap();
+    let entry = project
+        .write(
+            "dynamic.sq",
+            r####"io read (i: U32): U32 =>
+  let xs = #[7, 9]
+  return xs[i]
+"####,
+        )
+        .unwrap();
+    let mut strict = session(
+        &entry,
+        BuildOptions {
+            prelude: None,
+            ..Default::default()
+        },
+        30,
+    );
+    let result = strict.build().unwrap();
+    assert!(!result.ok);
+    assert_eq!(result.diagnostics[0].code, "index_proof_required");
+    let mut runtime = session(
+        &entry,
+        BuildOptions {
+            runtime_index_checks: true,
+            prelude: None,
+            ..Default::default()
+        },
+        30,
+    );
+    assert_ne!(runtime.compiler_identity(), strict.compiler_identity());
+    let mut guest = guest(&runtime.build().unwrap());
+    assert_eq!(word(&mut guest, "read", 1), 9);
+    guest.call_expect_trap("read", U32(2));
+}
+
+#[test]
+fn whole_arrays_and_guarded_batches() {
+    let source = r####"io sum_all (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := self + xs[i]
+  return total
+
+io sum_first (end: U32): U32 =>
+  let xs = #[2, 4, 6, 8]
+  let total = 0
+  if end <= xs.length:
+    for i in 0..end:
+      total := self + xs[i]
+  return total
+
+io increment_all (xs: #[U32]): U32 =>
+  let ys = xs.copy
+  let sum = 0
+  for i in 0..ys.length:
+    ys[i] := ys[i] + 1
+    sum := self + ys[i]
+  return sum
+
+io increment (index: U32): U32 =>
+  let xs = #[2, 4, 6, 8]
+  if index < xs.length:
+    xs[index] := xs[index] + 1
+    return xs[index]
+  return 0
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| source_span(source, trap).contains('['));
+    let mut guest = guest(&result);
+
+    assert_eq!(call(&mut guest, "sum_all", array([2, 4, 6, 8])), U32(20));
+    assert_eq!(call(&mut guest, "sum_all", array([])), U32(0));
+    assert_eq!(word(&mut guest, "sum_first", 0), 0);
+    assert_eq!(word(&mut guest, "sum_first", 4), 20);
+    assert_eq!(word(&mut guest, "sum_first", 5), 0);
+    assert_eq!(
+        call(&mut guest, "increment_all", array([2, 4, 6, 8])),
+        U32(24)
+    );
+    assert_eq!(word(&mut guest, "increment", 2), 7);
+    assert_eq!(word(&mut guest, "increment", 4), 0);
+}
+
+#[test]
+fn unsigned_arithmetic_against_allocations() {
+    let source = r####"const width: U32 = 8
+
+func mod_index (value: U64) -> (limit: U32): U32 =>
+  (value % limit.to_u64).to_u32
+
+io count_edges (capacity: U32): U32 =>
+  if capacity < width:
+    return 0
+  if capacity == 0xffffffff:
+    return 0
+  let table = @array.fill (capacity + 1) 0
+  for i in 0..width:
+    let vertex = mod_index i.to_u64 width
+    table[vertex + 1] := self + 1
+  let total = 0
+  for i in 0..width:
+    total := self + table[i + 1]
+  return total
+
+io read_mask (value: U32): U32 =>
+  let table = @array.fill width 42
+  return table[value & (width - 1)]
+
+func masked (values: #[U32]) -> (i: U32) -> (limit: U32): U32 =>
+  if limit == 0:
+    return 0
+  if values.length < limit:
+    return 0
+  return values[i & (limit - 1)]
+
+func adjacent (row: &[U32]): U32 =>
+  let total = 0
+  for i in 1..row.length:
+    total := self + row[i - 1] + row[i]
+  return total
+
+io read_masked (values: #[U32]): U32 =>
+  return masked values 7 values.length
+
+io sum_row (values: #[U32]): U32 =>
+  return adjacent (&values[0..values.length])
+"####;
+    let result = strict_compile(source, false);
+    let mut guest = guest(&result);
+
+    assert_eq!(word(&mut guest, "count_edges", 8), 8);
+    assert_eq!(word(&mut guest, "count_edges", 9), 8);
+    assert_eq!(word(&mut guest, "count_edges", 7), 0);
+    assert_eq!(word(&mut guest, "count_edges", u32::MAX), 0);
+    assert_eq!(word(&mut guest, "read_mask", u32::MAX), 42);
+    assert_eq!(call(&mut guest, "read_masked", array([1, 2, 3, 4])), U32(4));
+    assert_eq!(call(&mut guest, "read_masked", array([])), U32(0));
+    assert_eq!(call(&mut guest, "sum_row", array([2, 4, 6, 8])), U32(30));
+    assert_eq!(call(&mut guest, "sum_row", array([])), U32(0));
+    reject_index_proof(
+        r####"io lookup (i: U32): U32 =>
+  let xs = @array.fill 8 7
+  return xs[(i % 8) - 1]
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn fixed_length_queues_and_batch_generation() {
+    let source = r####"import * as index from "std/index"
+
+func take_first (queue: #[Index n]): Maybe (Index n) => queue.get 0
+
+io queued (i: U32): U32 =>
+  let values: #[3; U32] = #[15, 23, 42]
+  let $Some proof = index.checked values i else:
+    return 0
+  let queue = #[proof]
+  let $Some front = take_first queue else:
+    return 0
+  values[front] := values[front] + 1
+  return values[front]
+
+io batch (): U32 =>
+  let values: #[3; U32] = #[15, 23, 42]
+  let total = 0
+  for proof in index.all values:
+    total := self + values[proof]
+  return total
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| {
+        ["values[front]", "values[proof]"]
+            .iter()
+            .any(|needle| source_span(source, trap).contains(needle))
+    });
+    let mut guest = guest(&result);
+
+    assert_eq!(word(&mut guest, "queued", 2), 43);
+    assert_eq!(word(&mut guest, "queued", 3), 0);
+    assert_eq!(call(&mut guest, "batch", Unit), U32(80));
+    reject_index_proof(
+        r####"io read (i: U32): U32 =>
+  let a = #[15, 23, 42]
+  return @storage.read a i
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io read (i: U32): U32 =>
+  let a: #[3; U32] = #[15, 23, 42]
+  let b: #[1; U32] = #[7]
+  let proof = @storage.index a i
+  return b[proof]
+"####,
+        "type_mismatch",
+    );
+    reject_index_proof("io read (_proof: Index n): U32 => 0\n", "entry_type");
+}
+
+#[test]
+fn runtime_domains_support_queues_windows_and_owned_updates() {
+    let source = r####"import * as index from "std/index"
+
+func take_first (queue: #[Index n]): Maybe (Index n) => queue.get 0
+
+io queued_dynamic (values: #[U32]): U32 =>
+  return @storage.with_indices values (func domain => return do:
+    let $Some raw = domain.get 0 else:
+      break 0
+    let $Some proof = index.checked domain raw else:
+      break 0
+    let $Some queued = take_first #[proof] else:
+      break 0
+    break domain[queued]
+  )
+
+io window_total (values: #[U32]): U32 =>
+  if values.length == 0:
+    return 0
+  let window = &values[1..values.length]
+  return @storage.with_indices window (func domain => return do:
+    let total = 0
+    for i in index.all_view domain:
+      total := self + domain[i]
+    break total
+  )
+
+io increment_dynamic (values: own #[U32]): #[U32] =>
+  return @storage.with_indices values (func (own domain) => return do:
+    for i in index.all domain:
+      domain[i] := domain[i] + 1
+    break domain
+  )
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| {
+        ["domain[queued]", "domain[i]"]
+            .iter()
+            .any(|prefix| source_span(source, trap).starts_with(prefix))
+    });
+    let mut guest = guest(&result);
+
+    assert_eq!(
+        call(&mut guest, "queued_dynamic", array([2, 10, 42])),
+        U32(42)
+    );
+    assert_eq!(call(&mut guest, "queued_dynamic", array([2, 10])), U32(0));
+    assert_eq!(call(&mut guest, "queued_dynamic", array([0])), U32(0));
+    assert_eq!(
+        call(&mut guest, "window_total", array([99, 10, 42])),
+        U32(52)
+    );
+    assert_eq!(call(&mut guest, "window_total", array([99])), U32(0));
+    assert_eq!(call(&mut guest, "window_total", array([])), U32(0));
+    assert_eq!(
+        call(&mut guest, "increment_dynamic", array([2, 10, 42])),
+        array([3, 11, 43])
+    );
+    assert_eq!(call(&mut guest, "increment_dynamic", array([])), array([]));
+}
+
+#[test]
+fn runtime_domains_reject_wrong_owners_and_escaping_proofs() {
+    for source in [
+        r####"io read (values: #[U32]): U32 =>
+  let other = freeze #[7]
+  return @storage.with_indices values (func left => return do:
+    let proof = @storage.index left 0
+    break @storage.with_indices other (func right => right[proof])
+  )
+"####,
+        r####"func leaked (values: #[U32]) =>
+  @storage.with_indices values (func domain => @storage.indices domain)
+io read (): U32 => 0
+"####,
+        r####"func choose (domain: #[n; U32]) -> (proof: Index n): U32 =>
+  let one: #[n; U32] = #[0]
+  return one[proof]
+io read (values: #[U32]): U32 =>
+  @storage.with_indices values (func domain => choose domain (@storage.index domain 0))
+"####,
+        r####"func bad (values: #[U32]) -> (prior: Index n): U32 =>
+  @storage.with_indices values (func domain => domain[prior])
+io read (): U32 => 0
+"####,
+        r####"io resize (values: own #[U32]): #[U32] =>
+  @storage.with_indices values (func (own domain) => @storage.truncate domain 0)
+"####,
+    ] {
+        strict_compile(source, true).assert_fails_with_code("type_mismatch");
+    }
+    strict_compile(
+        r####"io read (values: own #[U32]): U32 =>
+  @storage.with_indices values (func domain => return do:
+    use @storage.truncate values 0
+    break @storage.length domain
+  )
+"####,
+        true,
+    )
+    .assert_fails_with_code("kept_value");
+}
+
+#[test]
+fn span_proofs_validate_offsets_and_multi_view_loops() {
+    let source = r####"func copy_span (a: own #[U8]) -> (scratch: #[U8]) -> (to: U32) -> (from: U32) -> (full: U32) -> (count: U32): #[U8] =>
+  if full < count:
+    if to > a.length or count > a.length - to:
+      return a
+    if from > scratch.length or count > scratch.length - from:
+      return a
+    for tail in full..count:
+      a[to + tail] := scratch[from + tail]
+  return a
+
+io run_copy (a: own #[U8]): #[U8] =>
+  let scratch = @array.fill 5 42u8
+  return copy_span a scratch 1 2 1 3
+
+io run_copy_wrap (a: own #[U8]): #[U8] =>
+  let scratch = @array.fill 5 42u8
+  return copy_span a scratch 0xfffffff0 0 0 20
+
+io run_empty (a: own #[U8]): #[U8] =>
+  let scratch = @array.fill 3 9u8
+  return copy_span a scratch 0 0 3 2
+
+func blur_views (above: &[U8]) -> (middle: &[U8]) -> (below: &[U8]) -> (dst: own #[U8]) -> (row_start: U32): #[U8] =>
+  let w = above.length
+  if w < 3 or middle.length < w or below.length < w:
+    return dst
+  let wm1 = w - 1
+  if row_start > dst.length or wm1 > dst.length - row_start:
+    return dst
+  for col in 1..wm1:
+    let top = above[col - 1].to_u32 + (above[col].to_u32 << 1) + above[col + 1].to_u32
+    let mid = middle[col - 1].to_u32 + (middle[col].to_u32 << 1) + middle[col + 1].to_u32
+    let bot = below[col - 1].to_u32 + (below[col].to_u32 << 1) + below[col + 1].to_u32
+    dst[row_start + col] := ((top + (mid << 1) + bot) >> 4).to_u8
+  return dst
+
+io blur_row_views (w: U32): #[U8] =>
+  let src = @array.fill (w * 3) 16u8
+  let dst = @array.fill w 0u8
+  if w < 3 or w > src.length / 3 or w > dst.length:
+    return dst
+  let above = &src[0..w]
+  let middle = &src[w..w + w]
+  let below = &src[w + w..w + w + w]
+  return blur_views above middle below dst 0
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| {
+        [
+            "a[to + tail]",
+            "scratch[from + tail]",
+            "above[col",
+            "middle[col",
+            "below[col",
+            "dst[row_start + col]",
+        ]
+        .iter()
+        .any(|prefix| source_span(source, trap).starts_with(prefix))
+    });
+    let mut guest = guest(&result);
+
+    assert_eq!(
+        call(&mut guest, "run_copy", AbiValue::Bytes(vec![1, 2, 3, 4, 5])),
+        byte_array([1, 2, 42, 42, 5])
+    );
+    assert_eq!(
+        call(
+            &mut guest,
+            "run_copy_wrap",
+            AbiValue::Bytes(vec![1, 2, 3, 4, 5])
+        ),
+        byte_array([1, 2, 3, 4, 5])
+    );
+    assert_eq!(
+        call(&mut guest, "run_empty", AbiValue::Bytes(vec![1, 2, 3])),
+        byte_array([1, 2, 3])
+    );
+    assert_eq!(
+        call(&mut guest, "blur_row_views", U32(4)),
+        byte_array([0, 16, 16, 0])
+    );
+}
+
+#[test]
+fn spans_reject_wraparound_missing_guards_resized_owners_and_aliases() {
+    reject_index_proof(
+        r####"io bad_sub_wrap (a: own #[U8]) -> (to: U32) -> (count: U32): #[U8] =>
+  if count <= a.length - to:
+    for tail in 0..count:
+      a[to + tail] := 1u8
+  return a
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io bad_add_wrap (a: own #[U8]) -> (to: U32) -> (count: U32): #[U8] =>
+  if to + count <= a.length:
+    for tail in 0..count:
+      a[to + tail] := 1u8
+  return a
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io bad_truncate (a: own #[U8]) -> (to: U32) -> (count: U32): #[U8] =>
+  if to <= a.length and count <= a.length - to:
+    a := self.truncate 0
+    for tail in 0..count:
+      a[to + tail] := 1u8
+  return a
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io bad_replace (a: own #[U8]) -> (to: U32) -> (count: U32): #[U8] =>
+  if to <= a.length and count <= a.length - to:
+    for tail in 0..count:
+      if tail == 0:
+        a := #[1u8]
+      a[to + tail] := 2u8
+  return a
+"####,
+        "index_proof_required",
+    );
+    let aliased = strict_compile(
+        r####"func blur_views (above: &[U8]) -> (middle: &[U8]) -> (dst: own #[U8]): #[U8] =>
+  if above.length < 3 or middle.length < above.length or dst.length < above.length:
+    return dst
+  for col in 1..above.length - 1:
+    dst[col] := above[col] + middle[col]
+  return dst
+
+io aliased_blur (buf: own #[U8]): #[U8] =>
+  let above = &buf[0..buf.length]
+  let middle = &buf[0..buf.length]
+  return blur_views above middle buf
+"####,
+        true,
+    );
+    assert!(
+        !aliased.ok
+            && aliased
+                .diagnostics
+                .iter()
+                .any(|diag| diag.code != "index_proof_required"),
+        "{:?}",
+        aliased.diagnostics
+    );
+}
+
+#[test]
+fn inductive_carries_prove_binary_search_and_reverse() {
+    let source = r####"func bsearch (needle: U32) -> (values: #[U32]): U32 =>
+  let low: U32 = 0
+  let high = values.length
+  for ever:
+    if Bool.not (low < high):
+      break
+    let mid = low + (high - low) / 2
+    if values[mid] < needle:
+      low := mid + 1
+    else:
+      high := mid
+  if low < values.length and values[low] == needle:
+    return low + 1
+  return 0
+
+io find (needle: U32): U32 => bsearch needle #[2, 4, 6, 8, 10]
+io find_empty (needle: U32): U32 => bsearch needle #[]
+
+io reverse_copy (xs: own #[U32]): #[U32] =>
+  let n = xs.length
+  if n > 1:
+    let lo: U32 = 0
+    let hi = n - 1
+    for ever:
+      if lo >= hi:
+        break
+      let tmp = xs[lo]
+      xs[lo] := xs[hi]
+      xs[hi] := tmp
+      lo := self + 1
+      hi := self - 1
+  return xs
+"####;
+    let result = strict_compile(source, false);
+    let mut guest = guest(&result);
+
+    assert_eq!(word(&mut guest, "find", 6), 3);
+    assert_eq!(word(&mut guest, "find", 5), 0);
+    assert_eq!(word(&mut guest, "find_empty", 5), 0);
+    assert_eq!(
+        call(&mut guest, "reverse_copy", array([1, 2, 3, 4])),
+        array([4, 3, 2, 1])
+    );
+    assert_eq!(call(&mut guest, "reverse_copy", array([])), array([]));
+    reject_index_proof(
+        r####"io bad_dec (xs: #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  let hi = xs.length - 1
+  let total: U32 = 0
+  for ever:
+    total := self + xs[hi]
+    hi := self - 1
+    if total > 100:
+      break
+  return total
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io bad_grow (values: #[U32]): U32 =>
+  let low: U32 = 0
+  let high = values.length
+  for ever:
+    if Bool.not (low < high):
+      break
+    let mid = low + (high - low) / 2
+    if values[mid] == 0:
+      high := mid + 2
+    else:
+      break
+  return high
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn explicit_trapping_and_fallible_accesses() {
+    let source = r####"io read_at (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  return xs.at i
+
+io read_view_at (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let v = &xs[0..xs.length]
+  return v.at i
+
+io read_view_get (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let v = &xs[0..xs.length]
+  return Maybe.unwrap_or 999 (v.get i)
+
+io write_replace (i: U32): #[U32] =>
+  let xs: #[U32] = #[10, 20, 30]
+  return xs.replace i 77
+"####;
+    let result = strict_compile(source, false);
+    let mut guest = guest(&result);
+
+    assert_eq!(word(&mut guest, "read_at", 1), 20);
+    assert_eq!(word(&mut guest, "read_view_at", 2), 30);
+    assert_eq!(word(&mut guest, "read_view_get", 2), 30);
+    assert_eq!(word(&mut guest, "read_view_get", 5), 999);
+    assert_eq!(
+        call(&mut guest, "write_replace", U32(1)),
+        array([10, 77, 30])
+    );
+}
+
+#[test]
+fn storage_mutation_and_handler_rebinding_invalidate_length_proofs() {
+    reject_index_proof(
+        r####"io trunc_literal (): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let _ = @storage.truncate xs 0
+  return xs[0]
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io trunc_branch (cond: Bool) -> (xs: own #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  if cond:
+    let _ = @storage.truncate xs 0
+  return xs[0]
+"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"type Clear is effect = { clear: Unit -> Unit }
+io handler_clear (): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  handler h: Clear =>
+    clear () => xs := #[]
+  (func () => use Clear.clear ()).handle h
+    .run ()
+  return xs[0]
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn owner_paths_and_equal_length_loops_prove_accesses() {
+    let source = r####"type World = { rows: #[U32], count: U32 }
+
+func bump_one (state: own World) -> (i: U32): World =>
+  if i < state.rows.length:
+    state.rows[i] := self + 10
+  return state
+
+func bump_all (state: own World): World =>
+  for i in 0 .. state.rows.length:
+    state.rows[i] := self + 1
+  return state
+
+func bump_grid (grid: own #[#[U32]]): #[#[U32]] =>
+  for r in 0 .. grid.length:
+    for c in 0 .. grid[r].length:
+      grid[r][c] := self + r * 10 + c
+  return grid
+
+func dot_sized (a: #[n; U32]) -> (b: #[n; U32]): U32 =>
+  let acc: U32 = 0
+  for i in 0 .. a.length:
+    acc := self + a[i] * b[i]
+  return acc
+
+io run_paths (): U32 =>
+  let w: World = { rows: #[1, 2, 3], count: 0 }
+  w := bump_one self 1
+  w := bump_all self
+  let g: #[#[U32]] = #[#[1, 2], #[3, 4, 5]]
+  g := bump_grid self
+  let a: #[3; U32] = #[2, 3, 4]
+  let b: #[3; U32] = #[5, 6, 7]
+  let d = dot_sized a b
+  let sum_w = if 2 < w.rows.length then w.rows[0] + w.rows[1] + w.rows[2] else 0
+  let sum_g = if 1 < g.length and 2 < g[1].length then g[1][2] else 0
+  return sum_w + sum_g + d
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+
+    assert_eq!(call(&mut guest, "run_paths", Unit), U32(19 + 17 + 56));
+    reject_index_proof(
+        r####"type World = { rows: #[U32] }
+io stale_field (state: own World): U32 =>
+  if 0 < state.rows.length:
+    state.rows := #[]
+    return state.rows[0]
+  return 0
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn two_dimensional_product_bounds_require_no_overflow() {
+    let source = r####"func mat_sum_bounded (a: #[U32]) -> (rows: U32) -> (cols: U32): U32 =>
+  if rows > 4096 or cols > 4096:
+    return 0
+  if a.length < rows * cols:
+    return 0
+  let out: #[U32] = @array.fill (rows * cols) 0
+  let total: U32 = 0
+  for r in 0 .. rows:
+    for c in 0 .. cols:
+      let v = a[r * cols + c]
+      out[r * cols + c] := v + 1
+      total := self + out[r * cols + c]
+  return total
+
+func mat_sum_div_guard (a: #[U32]) -> (rows: U32) -> (cols: U32): U32 =>
+  if cols == 0 or rows > a.length / cols:
+    return 0
+  let total: U32 = 0
+  for r in 0 .. rows:
+    for c in 0 .. cols:
+      total := self + a[r * cols + c]
+  return total
+
+io run_2d (): U32 =>
+  let a: #[U32] = #[1, 2, 3, 4, 5, 6]
+  return mat_sum_bounded a 2 3 + mat_sum_div_guard a 2 3
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+
+    assert_eq!(call(&mut guest, "run_2d", Unit), U32(48));
+    reject_index_proof(
+        r####"io bad_mul (a: #[U32]) -> (rows: U32) -> (cols: U32): U32 =>
+  if a.length < rows * cols:
+    return 0
+  let total: U32 = 0
+  for r in 0 .. rows:
+    for c in 0 .. cols:
+      total := self + a[r * cols + c]
+  return total
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn return_length_summaries_distinguish_preserving_and_shrinking_helpers() {
+    let source = r####"import * as array from "std/array"
+
+func scale_and_append (xs: own #[U32]) -> (extra: U32): #[U32] =>
+  for i in 0 .. xs.length:
+    xs[i] := self * 2
+  xs := self.push extra
+  return xs
+
+func mirror_middle (n: U32): U32 =>
+  if n < 3:
+    return 0
+  let seq = Seq.ramp 0 1 n
+  let reversed = seq.reverse_range 1 (n - 1)
+  return reversed[1] + reversed[n - 2]
+
+io run_summaries (): U32 =>
+  let base: #[U32] = #[10, 20, 30]
+  let mapped = array.map (func x => x + 1) base
+  let sums = array.prefix_sums base
+  let grown = scale_and_append base.copy 99
+  let acc: U32 = 0
+  for i in 0 .. base.length:
+    acc := self + mapped[i] + sums[i]
+  return acc + grown[0] + grown[3] + mirror_middle 8
+"####;
+    let result = strict_compile(source, false);
+    let mut guest = guest(&result);
+
+    assert_eq!(
+        call(&mut guest, "run_summaries", Unit),
+        U32(63 + 100 + 119 + 7)
+    );
+    reject_index_proof(
+        r####"func maybe_empty (xs: #[U32]) -> (flag: Bool): #[U32] =>
+  if flag:
+    return #[]
+  return xs.copy
+
+io run_bad (flag: Bool): U32 =>
+  let xs: #[U32] = #[1, 2, 3]
+  let ys = maybe_empty xs flag
+  return ys[0]
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn backend_erases_proven_bounds_but_keeps_at_traps() {
+    let source = r####"func span_and_search (xs: #[U32]) -> (off: U32) -> (cnt: U32): U32 =>
+  let acc: U32 = 0
+  if off <= xs.length and cnt <= xs.length - off:
+    for i in 0 .. cnt:
+      acc := self + xs[off + i]
+  let lo: U32 = 0
+  let hi = xs.length
+  for ever:
+    if Bool.not (lo < hi):
+      break
+    let mid = lo + (hi - lo) / 2
+    acc := self + xs[mid]
+    hi := mid
+  return acc
+
+io run_proven (xs: #[U32]): U32 =>
+  return span_and_search xs 1 2
+
+io trapping_at (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20]
+  return xs.at i
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| {
+        (trap.start as usize) < source.find("io trapping_at").unwrap()
+    });
+    let mut guest = guest(&result);
+
+    assert_eq!(word(&mut guest, "trapping_at", 1), 20);
+    guest.call_expect_trap("trapping_at", U32(5));
+}
+
+#[test]
+fn forwarded_constant_table_reads_use_static_data() {
+    let source = r####"const BYTES: #[U8] = #[6u8, 255u8]
+const WORDS: #[U64] = #[0x1234567887654321u64, 99u64]
+
+io read_byte (i: U32): U32 =>
+  return (BYTES.at i).to_u32
+
+io read_word (i: U32): U64 =>
+  return Array.at WORDS i
+
+io read_argument (xs: #[U8]): U32 =>
+  return (Array.at xs 1).to_u32
+"####;
+    let result = strict_compile(source, false);
+    let sections = extract_custom_sections(result.wasm(), "name").unwrap();
+    let names = String::from_utf8_lossy(sections[0]);
+    assert!(
+        !names.contains("pool.BYTES") && !names.contains("pool.WORDS"),
+        "{names}"
+    );
+    let mut guest = guest(&result);
+
+    assert_eq!(call(&mut guest, "read_byte", U32(1)), U32(255));
+    assert_eq!(
+        call(&mut guest, "read_word", U32(0)),
+        AbiValue::U64(0x1234_5678_8765_4321)
+    );
+    assert_eq!(
+        call(&mut guest, "read_argument", AbiValue::Bytes(vec![33, 44])),
+        U32(44)
+    );
+    guest.call_expect_trap("read_byte", U32(2));
+    guest.call_expect_trap("read_word", U32(u32::MAX));
+}

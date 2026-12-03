@@ -1,0 +1,323 @@
+use super::helpers::*;
+use std::fmt::Write as _;
+
+const MODULES: u32 = 18;
+const FUNCTIONS: u32 = 32;
+const GROUPS: u32 = 4;
+
+fn module_source(module: u32, bump: u32) -> String {
+    let mut source = String::new();
+    for f in 0..FUNCTIONS {
+        writeln!(source, "const f{module}_{f} = func (value: U32) => return if @u32.lt value {f} then @u32.add value {} else @u32.mul (@u32.add value {f}) {}", module * 1000 + f + bump, f % 5 + 1).unwrap();
+    }
+    let size = FUNCTIONS / GROUPS;
+    for g in 0..GROUPS {
+        let start = g * size;
+        let mut sum = format!("(f{module}_{start} value)");
+        for f in start + 1..start + size {
+            sum = format!("@u32.add ({sum}) (f{module}_{f} value)");
+        }
+        writeln!(
+            source,
+            "const g{module}_{g} = func (value: U32) => return {sum}"
+        )
+        .unwrap();
+    }
+    source
+}
+
+fn project() -> (TempProject, SourceFiles) {
+    let project = TempProject::new().unwrap();
+    let mut main = String::new();
+    let mut sum = "0".to_owned();
+    let mut files = SourceFiles::new();
+    for m in 0..MODULES {
+        let names: Vec<_> = (0..GROUPS).map(|g| format!("g{m}_{g}")).collect();
+        writeln!(main, "import {{{}}} from \"./m{m}\"", names.join(", ")).unwrap();
+        for name in names {
+            sum = format!("@u32.add ({sum}) ({name} value)");
+        }
+        files.insert(format!("m{m}.sq").into(), Some(module_source(m, 0)));
+    }
+    writeln!(
+        main,
+        "io const run: U32 -> U32 = func value => return {sum}"
+    )
+    .unwrap();
+    files.insert("main.sq".into(), Some(main));
+    for (path, text) in &files {
+        project.write(path, text.as_ref().unwrap()).unwrap();
+    }
+    (project, files)
+}
+
+#[test]
+fn frontend_and_lowering_worker_counts_emit_identical_wasm_and_diagnostics() {
+    let (project, original) = project();
+    let mut edited = original.clone();
+    edited.insert("m1.sq".into(), Some(module_source(1, 7)));
+    edited.insert("m4.sq".into(), Some(module_source(4, 9)));
+    let mut broken = original.clone();
+    for (path, name) in [("m2.sq", "wrong"), ("m5.sq", "other")] {
+        writeln!(
+            broken
+                .get_mut(std::path::Path::new(path))
+                .unwrap()
+                .as_mut()
+                .unwrap(),
+            "const {name}: U32 = func value => return value"
+        )
+        .unwrap();
+    }
+    let mut lanes = Vec::new();
+    for (semantic_workers, frontend_workers) in [(1, 1), (2, 1), (4, 1), (1, 4), (4, 4)] {
+        let mut client = project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    semantic_workers: Some(semantic_workers),
+                    frontend_workers: Some(frontend_workers),
+                    profile_backend: true,
+                    ..no_prelude()
+                },
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        for files in [&original, &edited, &original] {
+            client.set_files(files.clone());
+            let result = client.build().unwrap();
+            result.assert_ok();
+            if cfg!(target_os = "linux") && frontend_workers > 1 {
+                if bytes.is_empty() {
+                    assert_eq!(checking_stat(&result, "parallel_batches"), 1);
+                    assert_eq!(checking_stat(&result, "parallel_retries"), 0);
+                    assert!(checking_stat(&result, "parallel_jobs") >= u64::from(MODULES));
+                    let processes = checking_stat(&result, "parallel_worker_processes");
+                    assert!(
+                        processes > 0 && processes < checking_stat(&result, "parallel_worker_jobs")
+                    );
+                    assert!(checking_stat(&result, "parallel_worker_reply_bytes") > 0);
+                } else {
+                    assert_eq!(stat(&result, "freshModules"), 2);
+                    assert_eq!(stat(&result, "cachedModules"), u64::from(MODULES - 1));
+                }
+            }
+            bytes.push(result.wasm.unwrap());
+        }
+        client.set_files(broken.clone());
+        let rejected = client.build().unwrap();
+        assert!(!rejected.ok);
+        client.set_files(original.clone());
+        let recovered = client.build().unwrap();
+        assert_eq!(recovered.wasm(), bytes[0]);
+        if cfg!(target_os = "linux") && frontend_workers > 1 {
+            assert_eq!(stat(&recovered, "freshModules"), 0);
+        }
+        lanes.push((bytes, diagnostic_records(&rejected)));
+    }
+    for lane in &lanes[1..] {
+        assert_eq!(lane, &lanes[0]);
+    }
+    let bytes = &lanes[0].0;
+    assert_eq!(bytes[2], bytes[0]);
+    assert_ne!(bytes[1], bytes[0]);
+    let mut guest = GuestInstance::new(&bytes[0]).unwrap();
+    assert!(matches!(call(&mut guest, "run", U32(3)), U32(_)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_import_discovery_skips_pipes_and_preserves_syntax_diagnostic() {
+    let (project, mut files) = project();
+    let main = files.get_mut(std::path::Path::new("main.sq")).unwrap();
+    *main = Some(
+        "import * as ignored from \"./pipe\"\nimport * as hidden from \"./absent\"\n".to_owned()
+            + main.as_ref().unwrap()
+            + "func invalid => )\n",
+    );
+    files.insert("absent.sq".into(), None);
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(project.path().join("pipe.sq"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut outcomes = Vec::new();
+    for frontend_workers in [1, 8] {
+        let mut client = ProjectClient::open_with_timeout(
+            squidc_bin(),
+            project.path().join("main.sq"),
+            BuildOptions {
+                frontend_workers: Some(frontend_workers),
+                files: files.clone(),
+                ..no_prelude()
+            },
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        let result = client.build().unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.diagnostics[0].stage, "parse-project");
+        outcomes.push(result);
+    }
+    assert_same_build(&outcomes[0], &outcomes[1]);
+}
+
+#[test]
+fn project_workers_preserve_exact_associated_type_budget() {
+    let project = TempProject::new().unwrap();
+    project
+        .write(
+            "shared.sq",
+            r#"type Identity a { item } is trait = { id: a -> item }
+const U32.Identity: Identity U32 { item: U32 } = { id: func value => return value }
+type Read a is trait = { read: a -> U32 }
+const U32.Read: Read U32 = { read: func value => return @u32.add value 1 }
+func generic (value: a): U32 where { Read a } => return Read.read value
+func unwrap value => return value.number
+"#,
+        )
+        .unwrap();
+    let mut main = String::new();
+    let mut sum = "value".to_owned();
+    for index in 0..18 {
+        let mut body =
+            "import * as shared from \"./shared\"\ntype Marker = shared.Identity.item U32\n"
+                .to_owned();
+        for f in 0..4 {
+            writeln!(body, "func read{f} (value: U32): U32 => return shared.unwrap {{number: shared.generic value}}").unwrap();
+        }
+        project.write(format!("m{index}.sq"), body).unwrap();
+        writeln!(
+            main,
+            "import {{ read0 as value{index} }} from \"./m{index}\""
+        )
+        .unwrap();
+        sum = format!("@u32.add ({sum}) (value{index} value)");
+    }
+    writeln!(main, "io run (value: U32): U32 => return {sum}").unwrap();
+    project.write("main.sq", main).unwrap();
+    for inference_budget in [18_136, 18_135] {
+        let mut outcomes = Vec::new();
+        for frontend_workers in [1, 4] {
+            let mut client = project
+                .open(
+                    "main.sq",
+                    BuildOptions {
+                        inference_budget: Some(inference_budget),
+                        frontend_workers: Some(frontend_workers),
+                        profile_backend: true,
+                        ..no_prelude()
+                    },
+                )
+                .unwrap();
+            let result = client.build().unwrap();
+            assert_eq!(
+                result.ok,
+                inference_budget == 18_136,
+                "{:?}",
+                result.diagnostics
+            );
+            if result.ok {
+                if cfg!(target_os = "linux") && frontend_workers == 4 {
+                    assert_eq!(checking_stat(&result, "parallel_batches"), 1);
+                    assert_eq!(checking_stat(&result, "imported_summary_reuses"), 18);
+                }
+            } else {
+                assert_eq!(result.diagnostics[0].code, "associated_limit");
+            }
+            outcomes.push(result);
+        }
+        assert_same_build(&outcomes[0], &outcomes[1]);
+    }
+}
+
+#[test]
+fn staged_imports_use_parallel_workers_and_current_core_after_edits() {
+    let project = TempProject::new().unwrap();
+    let mut imports = "import { plus, base, spin } from \"./math\"\n".to_owned();
+    for index in 0..15 {
+        writeln!(imports, "import * as side{index} from \"./side{index}\"").unwrap();
+        project
+            .write(format!("side{index}.sq"), format!("const v = {index}\n"))
+            .unwrap();
+    }
+    let main = |expr: &str| format!("{imports}\nio answer (arg: U32): U32 => return {expr}\n");
+    let source = |base| {
+        format!(
+            "const base: Bool = {}\nfunc plus (a: U32) -> (b: U32): U32 => return @u32.add a b\nfunc spin (n: U32): U32 => return spin n\n",
+            base == 40
+        )
+    };
+    let staged = main("(#run (plus (if base then 40 else 41) 2))");
+    project.write("main.sq", &staged).unwrap();
+    project.write("math.sq", source(40)).unwrap();
+    let mut lanes = Vec::new();
+    for frontend_workers in [1, 4] {
+        let mut client = project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    frontend_workers: Some(frontend_workers),
+                    profile_backend: true,
+                    ..no_prelude()
+                },
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut diagnostics = Vec::new();
+        for base in [40, 41] {
+            let result = overlay(
+                &mut client,
+                &[("main.sq", &staged), ("math.sq", &source(base))],
+            );
+            result.assert_ok();
+            if cfg!(target_os = "linux") && frontend_workers > 1 {
+                if base == 40 {
+                    assert_eq!(checking_stat(&result, "parallel_worker_jobs"), 17);
+                    assert_eq!(checking_stat(&result, "parallel_retries"), 0);
+                } else {
+                    assert_eq!(stat(&result, "freshModules"), 1);
+                }
+            }
+            assert_eq!(call(&mut guest(&result), "answer", U32(0)), U32(base + 2));
+            bytes.push(result.wasm.unwrap());
+        }
+        let literal = overlay(
+            &mut client,
+            &[("main.sq", &main("43")), ("math.sq", &source(41))],
+        );
+        assert_eq!(literal.wasm(), bytes[1]);
+        for (operand, cause) in [
+            ("plus arg 2", "runtime binding"),
+            ("@u32.div 1 0", "division by zero"),
+            ("spin 0", "evaluation budget"),
+        ] {
+            let rejected = overlay(
+                &mut client,
+                &[
+                    ("main.sq", &main(&format!("(#run ({operand}))"))),
+                    ("math.sq", &source(41)),
+                ],
+            );
+            assert!(
+                !rejected.ok
+                    && rejected
+                        .diagnostics
+                        .iter()
+                        .any(|d| d.message.contains(cause)),
+                "{:?}",
+                rejected.diagnostics
+            );
+            diagnostics.push(diagnostic_records(&rejected));
+        }
+        let recovered = overlay(
+            &mut client,
+            &[("main.sq", &staged), ("math.sq", &source(40))],
+        );
+        assert_eq!(recovered.wasm(), bytes[0]);
+        lanes.push((bytes, diagnostics));
+    }
+    assert_eq!(lanes[0], lanes[1]);
+}
