@@ -1805,24 +1805,27 @@ fn prepareZipLoop(g: Generator&, f: Fn&, zipped: Val, id: u32, body_no_resize: b
     return views, starts, shortest, squid_direct_types::Error.none;
 }
 
-fn readZippedItem(g: Generator&, f: Fn&, views: Vals, starts: Words, index: u32, id: u32) -> Val, Error {
+fn readZippedField(g: Generator&, f: Fn&, views: Vals, starts: Words, at: i64, index: u32, id: u32) -> Val, Error {
+    let view = g.s.vals[views.start + at];
+    let base = g.s.words[starts.start + at];
+    if base != 0xffffffff { return readZippedElement(g, f, view, base, index, id); }
+    return readElement(g, f, view, index, id, 0, false);
+}
+
+fn readZippedFields(g: Generator&, f: Fn&, views: Vals, starts: Words, index: u32, id: u32) -> Vals, Error {
     let values = g.reserveVals(views.len as i64);
-    var types: Ty[>..<] = [];
     for at in 0..(views.len as i64) {
-        let view = g.s.vals[views.start + at];
-        let base = g.s.words[starts.start + at];
-        let item, err = if base == 0xffffffff {
-            readElement(g, f, view, index, id, 0, false)
-        } else {
-            readZippedElement(g, f, view, base, index, id)
-        };
-        if err != squid_direct_types::Error.none { return neverVal(), err; }
+        let item, error = readZippedField(g, f, views, starts, at, index, id);
+        if error != squid_direct_types::Error.none { return Vals {}, error; }
         g.s.vals[values.start + at] = item;
-        types.push(item.ty);
     }
-    let ty, err = g.types.tuple(types);
-    if err != squid_direct_types::Error.none { return neverVal(), err; }
-    return packProduct(g, f, id, ty, values);
+    return values, squid_direct_types::Error.none;
+}
+
+fn readZippedItem(g: Generator&, f: Fn&, views: Vals, starts: Words, index: u32, id: u32, item_ty: Ty) -> Val, Error {
+    let values, error = readZippedFields(g, f, views, starts, index, id);
+    if error != squid_direct_types::Error.none { return neverVal(), error; }
+    return packProduct(g, f, id, item_ty, values);
 }
 
 fn readZippedElement(g: Generator&, f: Fn&, view: Val, base: u32, index: u32, id: u32) -> Val, Error {
@@ -4162,7 +4165,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             lget(g, length);
             op(g, OP_i32_ge_u);
             trapBounds(g, f, id);
-            return readZippedItem(g, f, views, starts, index, id);
+            return readZippedItem(g, f, views, starts, index, id, ty);
         },
         length => {
             let da_idx = findDirectArray(f, localRef(m, children[0]));

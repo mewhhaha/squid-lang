@@ -2093,7 +2093,7 @@ recursive fn expr(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 // A value that may diverge (statements, branches, bodies). An unsupported
 // form is recorded and compiled as a trap, so one build reports every missing
 // form; the compilation still fails.
-recursive fn stmt(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     // Only the field's own reference node may see the field flag.
     let field_value = f.field_value;
@@ -2101,7 +2101,7 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let depth = f.depth;
     let s .= g.s;
     let labels = s.labels.len;
-    let value, error = exprInner(g, f, id);
+    let value, error = exprInner(g, f, id, first_statement_done);
     if error != squid_direct_types::Error.none {
         if error == squid_direct_types::Error.unsupported { g.recordFailure(m, id); }
         // The rest is unreachable; close what the operand left open.
@@ -2124,7 +2124,7 @@ fn refine(g: Generator&, f: Fn&, ty: TId, actual: Ty) {
     if g.types.isNoVars(f.unit, ty) { return; }
     g.types.match_(g.units[f.unit - 1], ty, actual, f.env);
 }
-recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = false) -> Val, Error {
     // Node zero is an absent value, such as a bare `return ()`.
     let elide_f32_nan = id != 0 && f.elide_f32_nan_node == id;
     f.elide_f32_nan_node = 0;
@@ -2167,7 +2167,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let saved_skip = f.skip_fill_len;
             scanDeadFills(g, f, m, children);
             var last = unitVal();
-            var at: i64 = 0;
+            var at: i64 = if first_statement_done { 1 } else { 0 };
             while at < children.len {
                 let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
                 if berr != squid_direct_types::Error.none { f.skip_fill_len = saved_skip; return bval, berr; }

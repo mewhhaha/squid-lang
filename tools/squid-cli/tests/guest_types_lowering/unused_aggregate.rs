@@ -192,3 +192,34 @@ fn unused_aggregate_retains_explicit_qualifier() {
         "missing_associated",
     );
 }
+
+#[test]
+fn immediate_tuple_patterns_preserve_eager_operands() {
+    run(
+        r##"
+func last (mode: U32): U32 =>
+  if mode == 2u32:
+    return @panic "late tuple field"
+  return 42u32
+
+io destructure (mode: U32): U32 =>
+  let (1, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, value) = (mode, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, last mode) else:
+    return 17u32
+  return value
+
+io choose (mode: U32): U32 =>
+  return case ((mode, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, last mode)) of
+    (1, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, value) => value
+    _ => 17u32
+"##,
+        |guest| {
+            for name in ["destructure", "choose"] {
+                assert_call(guest, name, U32(0), U32(17));
+                assert_call(guest, name, U32(1), U32(42));
+                let trap = guest.call_expect_trap(name, U32(2));
+                assert!(trap.message.contains("late tuple field"), "{trap:?}");
+                assert_call(guest, name, U32(0), U32(17));
+            }
+        },
+    );
+}

@@ -4576,6 +4576,18 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
     return neverVal(), true, squid_direct_types::Error.none;
 }
 
+fn matchConsumesTupleFields(m: const Module&, id: u32) -> bool {
+    for arm in m.matchArms(id) {
+        for row in m.armRows(arm) {
+            let pats = m.rowPatterns(row);
+            if pats.len != 1 { return false; }
+            let tag = m.pattern(pats[0]).tag;
+            if tag != squid_check_core::PatternTag.product && tag != squid_check_core::PatternTag.wildcard { return false; }
+        }
+    }
+    return true;
+}
+
 recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let split_val, did_split, split_err = tryEmitSplitSumMatch(g, f, id);
     if split_err != squid_direct_types::Error.none { return split_val, split_err; }
@@ -4946,6 +4958,12 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let info = m.matchInfo(id);
     let inputs = m.matchInputs(id);
     let values = g.reserveVals(inputs.len);
+    var split_input = Vals {};
+    if inputs.len == 1 && matchConsumesTupleFields(m, id) && boxedTupleLiteral(g, f, inputs[0]) {
+        let fields, error = emitProductFields(g, f, inputs[0]);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        split_input = fields;
+    }
     var has_flat_input = false;
     var flat_input = FlatSumDest {};
     if inputs.len == 1 {
@@ -4996,7 +5014,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
     }
-    if !has_flat_input && (inputs.len != 1 || g.s.vals[values.start].ty == 0) {
+    if split_input.len == 0 && !has_flat_input && (inputs.len != 1 || g.s.vals[values.start].ty == 0) {
         for input, at in inputs {
             let value, error = expr(g, f, input);
             if error != squid_direct_types::Error.none { return value, error; }
@@ -5004,7 +5022,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
     }
     let merges = m.branchMerges(id);
-    if !has_flat_input && inputs.len == 1 && merges.len == 0 {
+    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && merges.len == 0 {
         let input_val = g.s.vals[values.start];
         if input_val.len == 1 && tagOf(g, input_val.ty) == squid_direct_types::Tag.nominal {
             let known_tag, has_known = findConstTag(f, w(g, input_val, 0));
@@ -5062,7 +5080,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var fbip_block: u32 = 0;
     var fbip_ty: Ty = 0;
     var fbip_preexisting: bool = false;
-    if !has_flat_input && inputs.len == 1 && !g.runtime_().has_fork {
+    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && !g.runtime_().has_fork {
         let matched_binding = localRef(m, inputs[0]);
         if matched_binding != 0 && isUniqueBoxed(g, f, matched_binding) && uses(g, f, matched_binding) == 1 && !bindingCaptured(g, f, matched_binding) {
             let input_val = g.s.vals[values.start];
@@ -5076,7 +5094,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     // Dense jump table (`br_table`) for general single-input matches over
     // dense integer literals (U32/U8/I32) or dense constructor tags (>= 3 arms, span <= 64).
-    if !has_flat_input && inputs.len == 1 && merges.len == 0 && arms.len >= 3 && arms.len <= 64 && fbip_block == 0 {
+    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && merges.len == 0 && arms.len >= 3 && arms.len <= 64 && fbip_block == 0 {
         let in_val = g.s.vals[values.start];
         let in_tag = tagOf(g, in_val.ty);
         let is_int_switch = in_tag == squid_direct_types::Tag.u32_ || in_tag == squid_direct_types::Tag.u8_ || in_tag == squid_direct_types::Tag.i32_ || in_tag == squid_direct_types::Tag.i8_ || in_tag == squid_direct_types::Tag.u16_ || in_tag == squid_direct_types::Tag.i16_;
@@ -5394,6 +5412,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for pattern, at in patterns {
                 let tested = if has_flat_input && at == 0 {
                     emitTestFlatSumPattern(g, f, pattern, flat_input, true, next, id)
+                } else if split_input.len != 0 {
+                    testTupleFields(g, f, pattern, split_input, true, next, id)
                 } else {
                     test_(g, f, pattern, g.s.vals[values.start + at], true, next, id)
                 };
@@ -5410,6 +5430,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 for pattern, at in patterns {
                     let tested = if has_flat_input && at == 0 {
                         emitTestFlatSumPattern(g, f, pattern, flat_input, true, row_fail, id)
+                    } else if split_input.len != 0 {
+                        testTupleFields(g, f, pattern, split_input, true, row_fail, id)
                     } else {
                         test_(g, f, pattern, g.s.vals[values.start + at], true, row_fail, id)
                     };
@@ -5613,6 +5635,19 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 
 // Tests `pattern` against `value`, branching to `fail` (a Wasm depth) on
 // mismatch, and binds its names. Without `has_fail` a mismatch traps.
+recursive fn testTupleFields(g: Generator&, f: Fn&, pattern_id: u32, fields: Vals, has_fail: bool, fail: u32, id: u32) -> Error {
+    let m .= g.units[f.unit - 1];
+    if m.pattern(pattern_id).tag == squid_check_core::PatternTag.wildcard { return squid_direct_types::Error.none; }
+    let children = m.patternChildren(pattern_id);
+    if children.len != fields.len { return g.fail(m, id, "tuple pattern arity"); }
+    for child, index in children {
+        let item = g.s.vals[fields.start + index];
+        let error = test_(g, f, child, item, has_fail, fail, id);
+        if error != squid_direct_types::Error.none { return error; }
+    }
+    return squid_direct_types::Error.none;
+}
+
 recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail: bool, fail: u32, id: u32) -> Error {
     let m .= g.units[f.unit - 1];
     let pattern = m.pattern(pattern_id);
@@ -16891,6 +16926,42 @@ recursive fn bodyHasContinueForLoop(m: const Module&, id: u32, loop_id: u32, bud
     }
 }
 
+// A refutable collection header is lowered to a binding followed by a
+// pattern guard whose failure immediately continues with the incoming carries.
+fn zipScalarGuard(g: Generator&, f: const Fn&, m: const Module&, id: u32, info: squid_check_core::LoopInfo, views: Vals, starts: Words) -> u32 {
+    if views.len == 0 || info.pattern == 0 || m.node(info.body).tag != squid_check_core::Tag.suite { return 0; }
+    let item = m.pattern(info.pattern);
+    if item.tag != squid_check_core::PatternTag.bind || uses(g, f, item.a) != 1 || bindingCaptured(g, f, item.a) { return 0; }
+    let body = m.children(info.body);
+    if body.len == 0 { return 0; }
+    let pattern_bind = m.node(body[0]);
+    if pattern_bind.tag != squid_check_core::Tag.pattern_bind || pattern_bind.c == 0 || localRef(m, pattern_bind.b) != item.a ||
+        m.pattern(pattern_bind.a).tag != squid_check_core::PatternTag.product { return 0; }
+    let otherwise = m.children(pattern_bind.c);
+    if otherwise.len != 1 { return 0; }
+    let skip = m.node(otherwise[0]);
+    if skip.tag != squid_check_core::Tag.break_ || skip.op != squid_check_core::Op.continue_ || skip.a != id { return 0; }
+    let versions = m.breakValues(otherwise[0]);
+    let carries = m.loopCarries(id);
+    if versions.len != carries.len { return 0; }
+    for version, at in versions {
+        if localRef(m, version) != carries[at].iteration { return 0; }
+    }
+    let fields = m.patternChildren(pattern_bind.a);
+    if fields.len != views.len { return 0; }
+    // A prepared base proves the entire view is valid for this loop. With
+    // scalar items and simple patterns, skipped loads cannot trap or run code.
+    for field, at in fields {
+        if g.s.words[starts.start + at] == 0xffffffff { return 0; }
+        let view = g.s.vals[views.start + at];
+        if !isScalarTag(tagOf(g, g.types.node(view.ty).a)) { return 0; }
+        let tag = m.pattern(field).tag;
+        if tag != squid_check_core::PatternTag.constant && tag != squid_check_core::PatternTag.bind &&
+            tag != squid_check_core::PatternTag.wildcard { return 0; }
+    }
+    return pattern_bind.a;
+}
+
 recursive fn emitLoopCore(
     g: Generator&,
     f: Fn&,
@@ -17008,6 +17079,7 @@ recursive fn emitLoopCore(
     let bottom_inc = has_index && !unroll2 && !lit_skip.active && !has_iv_rem &&
         !bodyHasContinueForLoop(m, info.body, id, cont_bud);
     let inc_step: u32 = if ptr_view_step != 0 { ptr_view_step } else { 1 };
+    let scalar_guard = if has_source && !bottom_inc { zipScalarGuard(g, f, m, id, info, zipped_views, zipped_starts) } else { 0 };
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -17051,63 +17123,81 @@ recursive fn emitLoopCore(
                 lset(g, carry_loc);
             }
         }
-        var item = neverVal();
-        if has_source {
-            if ptr_view_step != 0 {
-                let element, elem_err = elementOf(g, f, source.ty, id);
-                if elem_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
-                let loaded, lerr = loadElement(g, f, current, 0, element, id, 1);
-                if lerr != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
-                item = loaded;
-            } else if source_view_base != 0xffffffff {
-                let element, elem_err = elementOf(g, f, source.ty, id);
-                if elem_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
-                let step, step_err = stride(g, f, element, id);
-                if step_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return step_err; }
-                let addr = local32(g, f);
-                lget(g, source_view_base);
-                let fast = open(g, f, OP_if_);
-                let fast_addr = emitOffsetAddress(g, f, source_view_base, current, step);
-                lget(g, fast_addr);
-                lset(g, addr);
-                popCheckedArraysAt(f, fast);
-                op(g, OP_else_);
-                let slow_addr, slow_err = elementAddress(g, f, source, current, id);
-                if slow_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return slow_err; }
-                lget(g, slow_addr);
-                lset(g, addr);
-                close(g, f);
-                let loaded, lerr = loadElement(g, f, addr, 0, element, id);
-                if lerr != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
-                item = loaded;
-            } else {
-                let previous_range = f.checked_range;
-                f.checked_range = range;
-                let element, error = if g.types.isZipped(source.ty) {
-                    readZippedItem(g, f, zipped_views, zipped_starts, current, id)
-                } else {
-                    readElement(g, f, source, current, id)
-                };
-                f.checked_range = previous_range;
+        if scalar_guard != 0 {
+            for field, at in m.patternChildren(scalar_guard) {
+                if m.pattern(field).tag == squid_check_core::PatternTag.wildcard { continue; }
+                let item, error = readZippedField(g, f, zipped_views, zipped_starts, at, current, id);
                 if error != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
-                item = element;
+                let error = test_(g, f, field, item, true, top, id);
+                if error != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
             }
+        } else if zipped_views.len != 0 && info.pattern != 0 && m.pattern(info.pattern).tag == squid_check_core::PatternTag.product {
+            let previous_range = f.checked_range;
+            f.checked_range = range;
+            let fields, error = readZippedFields(g, f, zipped_views, zipped_starts, current, id);
+            f.checked_range = previous_range;
+            if error != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
+            let error = testTupleFields(g, f, info.pattern, fields, false, 0, id);
+            if error != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
         } else {
-            var item_ty = squid_direct_types::u32_;
-            if info.pattern != 0 {
-                let pty_core = m.pattern(info.pattern).ty;
-                if pty_core != 0 {
-                    let pt, perr = lower(g, f, pty_core, id);
-                    if perr == squid_direct_types::Error.none && g.types.node(pt).tag == squid_direct_types::Tag.domain {
-                        item_ty = pt;
+            var item = neverVal();
+            if has_source {
+                if ptr_view_step != 0 {
+                    let element, elem_err = elementOf(g, f, source.ty, id);
+                    if elem_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
+                    let loaded, lerr = loadElement(g, f, current, 0, element, id, 1);
+                    if lerr != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
+                    item = loaded;
+                } else if source_view_base != 0xffffffff {
+                    let element, elem_err = elementOf(g, f, source.ty, id);
+                    if elem_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
+                    let step, step_err = stride(g, f, element, id);
+                    if step_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return step_err; }
+                    let addr = local32(g, f);
+                    lget(g, source_view_base);
+                    let fast = open(g, f, OP_if_);
+                    let fast_addr = emitOffsetAddress(g, f, source_view_base, current, step);
+                    lget(g, fast_addr);
+                    lset(g, addr);
+                    popCheckedArraysAt(f, fast);
+                    op(g, OP_else_);
+                    let slow_addr, slow_err = elementAddress(g, f, source, current, id);
+                    if slow_err != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return slow_err; }
+                    lget(g, slow_addr);
+                    lset(g, addr);
+                    close(g, f);
+                    let loaded, lerr = loadElement(g, f, addr, 0, element, id);
+                    if lerr != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
+                    item = loaded;
+                } else {
+                    let previous_range = f.checked_range;
+                    f.checked_range = range;
+                    let element, error = if g.types.isZipped(source.ty) {
+                        readZippedItem(g, f, zipped_views, zipped_starts, current, id, g.types.nominalArguments(source.ty)[1])
+                    } else {
+                        readElement(g, f, source, current, id)
+                    };
+                    f.checked_range = previous_range;
+                    if error != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
+                    item = element;
+                }
+            } else {
+                var item_ty = squid_direct_types::u32_;
+                if info.pattern != 0 {
+                    let pty_core = m.pattern(info.pattern).ty;
+                    if pty_core != 0 {
+                        let pt, perr = lower(g, f, pty_core, id);
+                        if perr == squid_direct_types::Error.none && g.types.node(pt).tag == squid_direct_types::Tag.domain {
+                            item_ty = pt;
+                        }
                     }
                 }
+                item = valOf1(g, item_ty, current);
             }
-            item = valOf1(g, item_ty, current);
-        }
-        if info.pattern != 0 {
-            let tested = test_(g, f, info.pattern, item, false, 0, id);
-            if tested != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return tested; }
+            if info.pattern != 0 {
+                let tested = test_(g, f, info.pattern, item, false, 0, id);
+                if tested != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return tested; }
+            }
         }
     }
     var release = !squid_direct_writer::singleShotEnabled();
@@ -17293,7 +17383,7 @@ recursive fn emitLoopCore(
             }
         }
     }
-    let body, error = stmt(g, f, info.body);
+    let body, error = stmt(g, f, info.body, scalar_guard != 0);
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;
     f.iter_carry_pat_bind = saved_iter_pat;
@@ -19505,11 +19595,25 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
     }
-    let value, error = expr(g, f, n.b);
-    f.elide_f32_nan_node = 0;
-    if error != squid_direct_types::Error.none { return value, error; }
+    var tuple_fields = Vals {};
+    var value = neverVal();
+    let m .= g.units[f.unit - 1];
+    if m.pattern(n.a).tag == squid_check_core::PatternTag.product && boxedTupleLiteral(g, f, n.b) {
+        let fields, error = emitProductFields(g, f, n.b);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        tuple_fields = fields;
+    } else {
+        let emitted, error = expr(g, f, n.b);
+        f.elide_f32_nan_node = 0;
+        if error != squid_direct_types::Error.none { return emitted, error; }
+        value = emitted;
+    }
     if n.c == 0 {
-        let tested = test_(g, f, n.a, value, false, 0, id);
+        let tested = if tuple_fields.len != 0 {
+            testTupleFields(g, f, n.a, tuple_fields, false, 0, id)
+        } else {
+            test_(g, f, n.a, value, false, 0, id)
+        };
         if tested != squid_direct_types::Error.none { return neverVal(), tested; }
         let pm .= g.units[f.unit - 1];
         let src_b = localRef(pm, n.b);
@@ -19526,7 +19630,11 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let ok = open(g, f, OP_block);
     let failed = open(g, f, OP_block);
-    let tested = test_(g, f, n.a, value, true, failed, id);
+    let tested = if tuple_fields.len != 0 {
+            testTupleFields(g, f, n.a, tuple_fields, true, failed, id)
+        } else {
+            test_(g, f, n.a, value, true, failed, id)
+        };
     if tested != squid_direct_types::Error.none { return neverVal(), tested; }
     br(g, f, OP_br, ok);
     close(g, f);

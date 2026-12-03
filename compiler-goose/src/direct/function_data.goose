@@ -909,16 +909,41 @@ fn fieldSlice(g: Generator&, f: const Fn&, ty: Ty, index: i64, id: u32) -> u32, 
 // A slot of `ordered` in product() that no field has filled.
 let absent_ty: Ty = 0xffffffff;
 
-recursive fn product(g: Generator&, f: Fn&, id: u32) -> Val, Error {
-    let m .= g.units[f.unit - 1];
-    let n = m.node(id);
-    let children = m.children(id);
+// Keep each field available separately for immediate tuple consumers.
+recursive fn emitProductFields(g: Generator&, f: Fn&, id: u32) -> Vals, Error {
+    let children = g.units[f.unit - 1].children(id);
     let values = g.reserveVals(children.len);
     for child, at in children {
         let value, error = fieldValue(g, f, child);
-        if error != squid_direct_types::Error.none { return value, error; }
+        if error != squid_direct_types::Error.none { return Vals {}, error; }
         g.s.vals[values.start + at] = value;
     }
+    return values, squid_direct_types::Error.none;
+}
+
+fn boxedTupleLiteral(g: Generator&, f: const Fn&, id: u32) -> bool {
+    let m .= g.units[f.unit - 1];
+    if m.node(id).tag != squid_check_core::Tag.product || m.types.node(m.typeOf(id)).tag != squid_check_types::Tag.product { return false; }
+    let ty, known = lowerInEnv(g, m, m.typeOf(id), f.env);
+    if !known { return false; }
+    let boxed, error = g.types.boxed(ty);
+    if error != squid_direct_types::Error.none || !boxed { return false; }
+    // Packing normally copies the bytes of boxed fields. Keep that snapshot
+    // when the fields themselves have storage rather than register words.
+    let count = g.types.tupleItems(ty).len;
+    for at in 0..count {
+        let field = g.types.tupleItems(ty)[at];
+        let field_boxed, error = g.types.boxed(field);
+        if error != squid_direct_types::Error.none || field_boxed { return false; }
+    }
+    return true;
+}
+
+recursive fn product(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let n = m.node(id);
+    let values, emit_error = emitProductFields(g, f, id);
+    if emit_error != squid_direct_types::Error.none { return neverVal(), emit_error; }
     // The literal's type, or the one its fields' values give it.
     var ty, error = g.types.lower(m, m.typeOf(id), f.env);
     if error != squid_direct_types::Error.none {

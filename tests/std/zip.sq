@@ -69,3 +69,16 @@ test "zip is a cursor source":
     panic "expected a zipped item"
   use test.eq "first item" 7u32 first
   use test.eq "first flag" true flag
+
+@[test.suite]
+test "a refutable zip pattern carries the accumulator across skipped rows":
+  let scores = #[1u32, 2u32, 3u32, 4u32, 5u32]
+  let enabled = #[false, true, false, true, true]
+  let labels = #[true, false, true, false]
+  let total = 0u32
+  for (true, score, _) in zip (&enabled[0..5], &scores[0..5], &labels[0..4]):
+    if score == 2:
+      total := self + 10
+      continue
+    total := self + score
+  use test.eq "only matching rows before the shortest view ends" 14u32 total
