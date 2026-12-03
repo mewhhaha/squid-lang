@@ -5923,6 +5923,19 @@ fn build_code_actions_json(
         if !matches_range {
             continue;
         }
+        // The text lint also matches receivers such as borrowed views, whose
+        // `length` member has no corresponding `is_empty` method.
+        if ld.code == "INEFFICIENT_LENGTH_CHECK"
+            && let Some(dot) = doc.text[ld.start..ld.end].find('.')
+            && let Some(members) = query_native_completion(
+                tc, doc, open_docs, ld.start + dot + 1, None, extra_opts, serve,
+            )
+            && !members.truncated
+            && members.items.iter().any(|item| item.label == "length")
+            && !members.items.iter().any(|item| item.label == "is_empty")
+        {
+            continue;
+        }
         seen_titles.insert(fix.title.clone());
         let edits_json: Vec<String> = fix
             .edits
@@ -8380,7 +8393,10 @@ func collect (xs: #[U32]): #[U32] =>
   if xs.length == 0:
     return #[]
   return out
+
+func view_empty (view: &[U32]): Bool => view.length == 0
 ";
+        fs::write(&tmp_path, src).unwrap();
 
         let mut input = Vec::new();
         let req_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":null}}"#;
@@ -8437,6 +8453,9 @@ func collect (xs: #[U32]): #[U32] =>
         assert_eq!(actions_resp.matches("Replace with `xs.is_empty`").count(), 2);
         assert!(actions_resp.contains("\"newText\":\"Array.with_capacity xs.length\""));
         assert!(actions_resp.contains("\"code\":\"LOOP_PUSH_WITHOUT_CAPACITY\""));
+        if tc.squidc.is_some() {
+            assert!(!actions_resp.contains("Replace with `view.is_empty`"));
+        }
 
         let cursor_actions = read_lsp_message(&mut out_reader).unwrap().unwrap();
         assert!(cursor_actions.contains("\"newText\":\"xs.is_empty\""));
@@ -8445,6 +8464,7 @@ func collect (xs: #[U32]): #[U32] =>
 
         let syms_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
         assert!(syms_resp.contains("\"name\":\"f\""));
+        let _ = fs::remove_file(&tmp_path);
     }
 
     #[test]
