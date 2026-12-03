@@ -347,7 +347,7 @@ const defaultStdRoot = new URL("../std/", import.meta.url);
 const maxDeadline = 2_147_483_647 / 1000;
 const defaultJobs = () =>
   Math.min(
-    4,
+    8,
     Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)),
   );
 
@@ -451,6 +451,7 @@ class TestWorkerProcess {
   readonly #reader = this.#child.stdout.getReader({ mode: "byob" });
   readonly #writer = this.#child.stdin.getWriter();
   readonly #transport = testTransport(this.#reader, this.#writer);
+  readonly #cachedModuleIds = new Set<number>();
 
   async ready() {
     if ((await this.#transport.read<"ready">())?.data !== "ready") {
@@ -459,18 +460,35 @@ class TestWorkerProcess {
   }
 
   async run(request: TestWorkerRequest): Promise<TestWorkerResponse> {
-    await this.#transport.write(request.test, request.bytes);
+    const id = request.moduleId;
+    let payload: Uint8Array<ArrayBuffer> = request.bytes;
+    if (id !== undefined && this.#cachedModuleIds.has(id)) {
+      this.#cachedModuleIds.delete(id);
+      this.#cachedModuleIds.add(id);
+      payload = new Uint8Array(0);
+    }
+    await this.#transport.write(
+      { test: request.test, moduleId: id },
+      payload,
+    );
     const response = await this.#transport.read<
       Omit<TestWorkerResponse, "packet"> & { hasPacket: boolean }
     >();
     if (!response) {
       throw new Error("Test worker exited before returning a result");
     }
-    const { data, payload } = response;
-    const { hasPacket, ...outcome } = data;
+    const { data, payload: responsePayload } = response;
+    const { hasPacket, cached, ...outcome } = data;
+    if (id !== undefined && payload.byteLength > 0 && cached) {
+      this.#cachedModuleIds.add(id);
+      if (this.#cachedModuleIds.size > 8) {
+        const oldest = this.#cachedModuleIds.values().next().value;
+        if (oldest !== undefined) this.#cachedModuleIds.delete(oldest);
+      }
+    }
     return {
       ...outcome,
-      ...(hasPacket && { packet: new Uint32Array(payload.buffer) }),
+      ...(hasPacket && { packet: new Uint32Array(responsePayload.buffer) }),
     };
   }
 
@@ -843,6 +861,7 @@ export async function runSquidTests(
       : undefined;
 
     let next = 0;
+    let nextModuleId = 1;
     let stopped = false;
     const stopOnFailure = () => {
       if (options.bail) stopped = true;
@@ -974,10 +993,11 @@ export async function runSquidTests(
           test.exportName.includes(options.filter) ||
           test.displayName?.includes(options.filter)
         );
+        const moduleId = nextModuleId++;
         const results = await Promise.all(
           tests.map((test) =>
             workers.run(
-              { bytes: compiled.bytes, test },
+              { bytes: compiled.bytes, moduleId, test },
               deadline * 1000,
               () => stopped,
               stopOnFailure,

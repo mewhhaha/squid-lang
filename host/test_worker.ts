@@ -3,6 +3,7 @@ import type { TestCaseResult, TestMetadata } from "./test_runner.ts";
 
 export interface TestWorkerRequest {
   bytes: Uint8Array<ArrayBuffer>;
+  moduleId?: number;
   test:
     & Pick<TestMetadata, "kind" | "exportName">
     & Partial<Omit<TestMetadata, "kind" | "exportName">>;
@@ -15,45 +16,87 @@ export interface TestWorkerResponse extends
   > {
   packet?: Uint32Array;
   trap?: GuestTrapInfo;
+  cached?: boolean;
 }
 
 function failed(message: string, assertionsFailed = 0): TestWorkerResponse {
   return { status: "failed", assertionsPassed: 0, assertionsFailed, message };
 }
 
+const maxCachedModules = 8;
+const compiledModules = new Map<number, WebAssembly.Module>();
+
+async function resolveModule(
+  bytes: Uint8Array<ArrayBuffer>,
+  moduleId?: number,
+): Promise<WebAssembly.Module> {
+  if (moduleId !== undefined) {
+    const cached = compiledModules.get(moduleId);
+    if (cached) {
+      compiledModules.delete(moduleId);
+      compiledModules.set(moduleId, cached);
+      return cached;
+    }
+  }
+  if (bytes.byteLength === 0) {
+    throw new Error("Missing Wasm bytes for uncached test module");
+  }
+  const module = await WebAssembly.compile(bytes);
+  if (moduleId !== undefined) {
+    compiledModules.set(moduleId, module);
+    if (compiledModules.size > maxCachedModules) {
+      const oldest = compiledModules.keys().next().value;
+      if (oldest !== undefined) compiledModules.delete(oldest);
+    }
+  }
+  return module;
+}
+
 async function execute(
-  { bytes, test }: TestWorkerRequest,
+  { bytes, moduleId, test }: TestWorkerRequest,
 ): Promise<TestWorkerResponse> {
-  const guest = await instantiateGuest(bytes);
+  const module = await resolveModule(bytes, moduleId);
+  const cached = moduleId !== undefined;
+  const guest = await instantiateGuest(module);
   const passed: TestWorkerResponse = {
     status: "passed",
     assertionsPassed: 1,
     assertionsFailed: 0,
+    ...(cached && { cached: true }),
   };
   try {
     const fn = guest.abi.functions.find((entry) =>
       entry.name === test.exportName
     );
     if (!fn) {
-      return failed(`Expected a function export named "${test.exportName}"`);
+      return {
+        ...failed(`Expected a function export named "${test.exportName}"`),
+        ...(cached && { cached: true }),
+      };
     }
     if (fn.parameter !== "Unit") {
-      return failed(
-        `Test parameter must be Unit, got ${
-          typeof fn.parameter === "string" ? fn.parameter : fn.parameter.kind
-        }`,
-      );
+      return {
+        ...failed(
+          `Test parameter must be Unit, got ${
+            typeof fn.parameter === "string" ? fn.parameter : fn.parameter.kind
+          }`,
+        ),
+        ...(cached && { cached: true }),
+      };
     }
     const returns = fn.result;
     if (
       test.kind === "check" && returns !== "Array U32" && returns !== "Bool" &&
       returns !== "Unit"
     ) {
-      return failed(
-        `Unsupported test return type ${
-          typeof returns === "string" ? returns : returns.kind
-        }`,
-      );
+      return {
+        ...failed(
+          `Unsupported test return type ${
+            typeof returns === "string" ? returns : returns.kind
+          }`,
+        ),
+        ...(cached && { cached: true }),
+      };
     }
     let value;
     try {
@@ -73,17 +116,27 @@ async function execute(
           ? error.message
           : String(error),
         ...(trap && { trap }),
+        ...(cached && { cached: true }),
       };
     }
     if (test.kind === "trap") {
-      return failed("Expected test to trap, but it returned normally", 1);
+      return {
+        ...failed("Expected test to trap, but it returned normally", 1),
+        ...(cached && { cached: true }),
+      };
     }
     if (returns === "Bool" && value !== true) {
-      return failed("Expected test to return true", 1);
+      return {
+        ...failed("Expected test to return true", 1),
+        ...(cached && { cached: true }),
+      };
     }
     if (returns === "Array U32") {
       if (!(value instanceof Uint32Array)) {
-        return failed("Expected an Array U32 test report");
+        return {
+          ...failed("Expected an Array U32 test report"),
+          ...(cached && { cached: true }),
+        };
       }
       return { ...passed, packet: value };
     }
@@ -167,10 +220,13 @@ export async function serveTestWorker(): Promise<void> {
     await receive<"ready">();
     await transport.write("ready");
     while (true) {
-      const frame = await transport.read<TestWorkerRequest["test"]>();
+      const frame = await transport.read<
+        { test: TestWorkerRequest["test"]; moduleId?: number }
+      >();
       if (!frame) break;
       const { packet, ...response } = await receive<TestWorkerResponse>({
-        test: frame.data,
+        test: frame.data.test,
+        moduleId: frame.data.moduleId,
         bytes: frame.payload,
       });
       await transport.write(

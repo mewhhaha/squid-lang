@@ -18,7 +18,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 use wasm_abi::{
     ArrayType, GuestError, GuestValue, ParamType, ResultType, ScalarType, TestKind, ValueType,
@@ -36,7 +37,7 @@ Usage:
   squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot [--opt=fast|peak]] [options]
   squid build <ENTRY.sq> [OUTPUT.wasm] [--wasi [--export NAME]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
-  squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]
+  squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>
   squid lint [--json] [--deny-warnings] <FILE.sq|DIR...>
   squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--json]
@@ -1306,6 +1307,395 @@ fn discover_tests(
     Ok(modules)
 }
 
+#[derive(Default)]
+struct CaseOutcome {
+    passed: u64,
+    failed: u64,
+    assertions_passed: u64,
+    assertions_failed: u64,
+    ok_line: Option<String>,
+    failed_line: Option<String>,
+}
+
+#[derive(Default)]
+struct ModuleOutcome {
+    tests_passed: u64,
+    tests_failed: u64,
+    assertions_passed: u64,
+    assertions_failed: u64,
+    ok_lines: Vec<String>,
+    failed_lines: Vec<String>,
+}
+
+impl ModuleOutcome {
+    fn push_case(&mut self, case: CaseOutcome) {
+        self.tests_passed += case.passed;
+        self.tests_failed += case.failed;
+        self.assertions_passed += case.assertions_passed;
+        self.assertions_failed += case.assertions_failed;
+        if let Some(line) = case.ok_line {
+            self.ok_lines.push(line);
+        }
+        if let Some(line) = case.failed_line {
+            self.failed_lines.push(line);
+        }
+    }
+}
+
+fn default_test_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 16)
+}
+
+fn run_single_test_case(
+    guest: &WtimeGuest,
+    abi: &wasm_abi::AbiManifest,
+    display_path: &str,
+    case: &wasm_abi::TestMetadata,
+) -> CaseOutcome {
+    let mut out = CaseOutcome::default();
+    let Some(fn_abi) = abi.functions.iter().find(|f| f.name == case.export_name) else {
+        out.failed = 1;
+        out.failed_line = Some(format!(
+            "FAIL {display_path} :: {}: export `{}` missing",
+            case.display_name, case.export_name
+        ));
+        return out;
+    };
+    if fn_abi.parameter != ParamType::Value(ValueType::Scalar(ScalarType::Unit)) {
+        out.failed = 1;
+        out.failed_line = Some(format!(
+            "FAIL {display_path} :: {}: test parameter must be Unit, got {}",
+            case.display_name, fn_abi.parameter
+        ));
+        return out;
+    }
+
+    let label = if case.line > 0 {
+        format!("{display_path}:{} :: {}", case.line, case.display_name)
+    } else {
+        format!("{display_path} :: {}", case.display_name)
+    };
+
+    match guest.invoke_abi(&case.export_name, &GuestValue::Unit) {
+        Err(GuestError::Trap { message, .. }) => {
+            if case.kind == TestKind::Trap {
+                out.passed = 1;
+                out.assertions_passed = 1;
+                out.ok_line = Some(format!("ok   {label} (trapped as expected)"));
+            } else {
+                out.failed = 1;
+                out.assertions_failed = 1;
+                out.failed_line = Some(format!("FAIL {label}: unexpected trap: {message}"));
+            }
+        }
+        Err(GuestError::Runtime(msg)) => {
+            out.failed = 1;
+            out.assertions_failed = 1;
+            out.failed_line = Some(format!("FAIL {label}: {msg}"));
+        }
+        Ok(val) => {
+            if case.kind == TestKind::Trap {
+                out.failed = 1;
+                out.assertions_failed = 1;
+                out.failed_line = Some(format!(
+                    "FAIL {label}: expected trap, but returned {val}"
+                ));
+                return out;
+            }
+            match (&fn_abi.result, val) {
+                (
+                    ResultType::Value(ValueType::Array(ArrayType::U32)),
+                    GuestValue::ArrayU32(words),
+                ) => match decode_test_report(&words) {
+                    Ok(report) => {
+                        out.assertions_passed = u64::from(report.passed);
+                        out.assertions_failed = u64::from(report.failed);
+                        if report.failed == 0 {
+                            out.passed = 1;
+                            let noun = if report.passed == 1 {
+                                "assertion"
+                            } else {
+                                "assertions"
+                            };
+                            out.ok_line = Some(format!("ok   {label} ({} {noun})", report.passed));
+                        } else {
+                            out.failed = 1;
+                            let mut detail = format!(
+                                "FAIL {label} ({} passed, {} failed):",
+                                report.passed, report.failed
+                            );
+                            for fail in &report.failures {
+                                let prefix = if fail.group.is_empty() {
+                                    fail.label.clone()
+                                } else {
+                                    format!("{} / {}", fail.group, fail.label)
+                                };
+                                detail.push_str(&format!("\n  - {prefix}: {}", fail.message));
+                                if !fail.expected.is_empty() || !fail.actual.is_empty() {
+                                    detail.push_str(&format!(
+                                        "\n      expected: {}\n      actual:   {}",
+                                        fail.expected, fail.actual
+                                    ));
+                                }
+                            }
+                            out.failed_line = Some(detail);
+                        }
+                    }
+                    Err(e) => {
+                        out.failed = 1;
+                        out.assertions_failed = 1;
+                        out.failed_line = Some(format!("FAIL {label}: invalid BTST report: {e}"));
+                    }
+                },
+                (ResultType::Value(ValueType::Scalar(ScalarType::Bool)), GuestValue::Bool(ok)) => {
+                    if ok {
+                        out.passed = 1;
+                        out.assertions_passed = 1;
+                        out.ok_line = Some(format!("ok   {label}"));
+                    } else {
+                        out.failed = 1;
+                        out.assertions_failed = 1;
+                        out.failed_line = Some(format!("FAIL {label}: returned false"));
+                    }
+                }
+                (ResultType::Value(ValueType::Scalar(ScalarType::Unit)), GuestValue::Unit) => {
+                    out.passed = 1;
+                    out.assertions_passed = 1;
+                    out.ok_line = Some(format!("ok   {label}"));
+                }
+                _ => {
+                    out.failed = 1;
+                    out.assertions_failed = 1;
+                    out.failed_line = Some(format!(
+                        "FAIL {label}: unsupported test return type {}",
+                        fn_abi.result
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_test_module(
+    tc: &Toolchain,
+    module: &DiscoveredModule,
+    cwd: &Path,
+    compiler_opts: &[String],
+    filter: Option<&str>,
+    cfg: &Config,
+    bail: bool,
+    stopped: &AtomicBool,
+    case_workers: usize,
+) -> ModuleOutcome {
+    let mut out = ModuleOutcome::default();
+    if bail && stopped.load(Ordering::Acquire) {
+        return out;
+    }
+
+    let display_path = module
+        .path
+        .strip_prefix(cwd)
+        .unwrap_or(&module.path)
+        .to_string_lossy()
+        .into_owned();
+    let mut opts = compiler_opts.to_vec();
+    fill_project_defaults(tc, &module.path, &mut opts);
+
+    let tmp_wasm = make_temp_wasm("test");
+    let mut build_args = vec![
+        "build-project".to_string(),
+        module.path.to_string_lossy().into_owned(),
+        tmp_wasm.to_string_lossy().into_owned(),
+        "--test".to_string(),
+    ];
+    build_args.extend(opts);
+
+    let compile = match run_squidc(tc, &build_args) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_wasm);
+            out.tests_failed = 1;
+            out.failed_lines.push(format!("FAIL {display_path}: {e}"));
+            return out;
+        }
+    };
+
+    if module.kind == TestModuleKind::Rejected {
+        let _ = fs::remove_file(&tmp_wasm);
+        let diags = parse_compiler_diagnostics(&compile.stdout);
+        if compile.success {
+            out.tests_failed = 1;
+            out.assertions_failed = 1;
+            out.failed_lines.push(format!(
+                "FAIL {display_path} (expected compilation rejection, but it compiled)"
+            ));
+        } else if let Some(expected) = &module.expected_rejection
+            && !expected.is_empty()
+            && !diags
+                .iter()
+                .any(|d| d.code.contains(expected) || d.message.contains(expected))
+        {
+            out.tests_failed = 1;
+            out.assertions_failed = 1;
+            let got: Vec<&str> = diags.iter().map(|d| d.code.as_str()).collect();
+            out.failed_lines.push(format!(
+                "FAIL {display_path}: expected rejection `{expected}`, got {:?}",
+                got
+            ));
+        } else {
+            out.tests_passed = 1;
+            out.assertions_passed = 1;
+            out.ok_lines
+                .push(format!("ok   {display_path} (rejected as expected)"));
+        }
+        return out;
+    }
+
+    if !compile.success {
+        let _ = fs::remove_file(&tmp_wasm);
+        let diags = parse_compiler_diagnostics(&compile.stdout);
+        out.tests_failed = 1;
+        out.assertions_failed = 1;
+        let detail = if !diags.is_empty() {
+            format_diagnostics(&diags)
+        } else {
+            compile.stderr.trim().to_string()
+        };
+        out.failed_lines
+            .push(format!("FAIL {display_path} (compile error):\n{detail}"));
+        return out;
+    }
+
+    let wasm = match fs::read(&tmp_wasm) {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_wasm);
+            out.tests_failed = 1;
+            out.failed_lines
+                .push(format!("FAIL {display_path}: failed to read wasm: {e}"));
+            return out;
+        }
+    };
+    let _ = fs::remove_file(&tmp_wasm);
+
+    let guest = match WtimeGuest::compile(&wasm, cfg.clone()) {
+        Ok(g) => g,
+        Err(e) => {
+            out.tests_failed = 1;
+            out.failed_lines.push(format!("FAIL {display_path}: {e}"));
+            return out;
+        }
+    };
+
+    let mut test_cases = match parse_test_metadata(&wasm) {
+        Ok(Some(list)) => list,
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            out.tests_failed = 1;
+            out.failed_lines
+                .push(format!("FAIL {display_path}: malformed squid:tests: {e}"));
+            return out;
+        }
+    };
+
+    // Fallback to test_* / trap_* exports in squid:abi if squid:tests was absent.
+    if test_cases.is_empty()
+        && let Some(abi) = &guest.abi
+    {
+        for f in &abi.functions {
+            let kind = if f.name.starts_with("trap_") || module.kind == TestModuleKind::Traps {
+                Some(TestKind::Trap)
+            } else if f.name.starts_with("test_") {
+                Some(TestKind::Check)
+            } else {
+                None
+            };
+            if let Some(k) = kind {
+                test_cases.push(wasm_abi::TestMetadata {
+                    kind: k,
+                    export_name: f.name.clone(),
+                    display_name: f.name.clone(),
+                    filename: display_path.clone(),
+                    line: 0,
+                });
+            }
+        }
+    }
+
+    let Some(abi) = &guest.abi else {
+        out.tests_failed = 1;
+        out.failed_lines
+            .push(format!("FAIL {display_path}: missing squid:abi section"));
+        return out;
+    };
+
+    let selected: Vec<&wasm_abi::TestMetadata> = test_cases
+        .iter()
+        .filter(|case| {
+            filter.is_none_or(|f| {
+                display_path.contains(f)
+                    || case.display_name.contains(f)
+                    || case.export_name.contains(f)
+            })
+        })
+        .collect();
+
+    let case_threads = case_workers.min(selected.len()).max(1);
+    if case_threads == 1 {
+        for case in selected {
+            if bail && stopped.load(Ordering::Acquire) {
+                break;
+            }
+            let res = run_single_test_case(&guest, abi, &display_path, case);
+            let had_failure = res.failed > 0;
+            out.push_case(res);
+            if bail && had_failure {
+                stopped.store(true, Ordering::Release);
+                break;
+            }
+        }
+    } else {
+        let slots: Vec<Mutex<Option<CaseOutcome>>> =
+            (0..selected.len()).map(|_| Mutex::new(None)).collect();
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..case_threads {
+                scope.spawn(|| {
+                    loop {
+                        if bail && stopped.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let idx = next.fetch_add(1, Ordering::Relaxed);
+                        if idx >= selected.len() {
+                            break;
+                        }
+                        let res = run_single_test_case(&guest, abi, &display_path, selected[idx]);
+                        if bail && res.failed > 0 {
+                            stopped.store(true, Ordering::Release);
+                        }
+                        if let Ok(mut slot) = slots[idx].lock() {
+                            *slot = Some(res);
+                        }
+                    }
+                });
+            }
+        });
+        for slot in slots {
+            if let Ok(mut guard) = slot.lock()
+                && let Some(res) = guard.take()
+            {
+                out.push_case(res);
+            }
+        }
+    }
+    out
+}
+
 fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     let mut paths: Vec<String> = Vec::new();
     let mut compiler_opts: Vec<String> = Vec::new();
@@ -1314,6 +1704,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     let mut json = false;
     let mut profile: Option<String> = None;
     let mut fuel: Option<u64> = None;
+    let mut jobs: Option<usize> = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -1325,7 +1716,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
         match arg {
             "-h" | "--help" => {
                 println!(
-                    "Usage: squid test [PATHS...] [--filter TEXT] [--bail] [--json] [project options]"
+                    "Usage: squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]"
                 );
                 return 0;
             }
@@ -1371,11 +1762,31 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
                 }
                 i += 2;
             }
-            "--jobs" | "--deadline" => {
-                // Accepted for CLI compatibility with legacy runner.
-                if args.get(i + 1).is_none() {
+            "--jobs" | "-j" => {
+                let Some(val) = args.get(i + 1) else {
                     eprintln!("Missing value for {arg}");
                     return 2;
+                };
+                match val.parse::<usize>() {
+                    Ok(n) if n >= 1 => jobs = Some(n),
+                    _ => {
+                        eprintln!("Invalid {arg} value (must be a positive integer): {val}");
+                        return 2;
+                    }
+                }
+                i += 2;
+            }
+            "--deadline" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for {arg}");
+                    return 2;
+                };
+                match val.parse::<f64>() {
+                    Ok(secs) if secs.is_finite() && secs > 0.0 => {}
+                    _ => {
+                        eprintln!("Invalid --deadline value (must be positive seconds): {val}");
+                        return 2;
+                    }
                 }
                 i += 2;
             }
@@ -1427,340 +1838,95 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
         }
     };
 
+    let jobs = jobs.unwrap_or_else(default_test_jobs);
+    let module_workers = jobs.min(modules.len()).max(1);
+    let case_workers = (jobs / module_workers).max(1);
+
     let started = Instant::now();
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let stopped = AtomicBool::new(false);
+
+    let outcomes: Vec<ModuleOutcome> = if module_workers == 1 {
+        let mut results = Vec::with_capacity(modules.len());
+        for module in &modules {
+            if bail && stopped.load(Ordering::Acquire) {
+                break;
+            }
+            let outcome = run_test_module(
+                tc,
+                module,
+                &cwd,
+                &compiler_opts,
+                filter.as_deref(),
+                &cfg,
+                bail,
+                &stopped,
+                case_workers,
+            );
+            if bail && outcome.tests_failed > 0 {
+                stopped.store(true, Ordering::Release);
+            }
+            results.push(outcome);
+        }
+        results
+    } else {
+        let slots: Vec<Mutex<Option<ModuleOutcome>>> =
+            (0..modules.len()).map(|_| Mutex::new(None)).collect();
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..module_workers {
+                scope.spawn(|| {
+                    loop {
+                        if bail && stopped.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let idx = next.fetch_add(1, Ordering::Relaxed);
+                        if idx >= modules.len() {
+                            break;
+                        }
+                        let outcome = run_test_module(
+                            tc,
+                            &modules[idx],
+                            &cwd,
+                            &compiler_opts,
+                            filter.as_deref(),
+                            &cfg,
+                            bail,
+                            &stopped,
+                            case_workers,
+                        );
+                        if bail && outcome.tests_failed > 0 {
+                            stopped.store(true, Ordering::Release);
+                        }
+                        if let Ok(mut slot) = slots[idx].lock() {
+                            *slot = Some(outcome);
+                        }
+                    }
+                });
+            }
+        });
+        slots
+            .into_iter()
+            .filter_map(|slot| slot.into_inner().ok().flatten())
+            .collect()
+    };
+
     let mut tests_passed = 0u64;
     let mut tests_failed = 0u64;
     let mut assertions_passed = 0u64;
     let mut assertions_failed = 0u64;
     let mut failed_lines: Vec<String> = Vec::new();
-
-    'outer: for module in &modules {
-        let display_path = module
-            .path
-            .strip_prefix(&cwd)
-            .unwrap_or(&module.path)
-            .to_string_lossy()
-            .into_owned();
-        let mut opts = compiler_opts.clone();
-        fill_project_defaults(tc, &module.path, &mut opts);
-
-        let tmp_wasm = make_temp_wasm("test");
-        let mut build_args = vec![
-            "build-project".to_string(),
-            module.path.to_string_lossy().into_owned(),
-            tmp_wasm.to_string_lossy().into_owned(),
-            "--test".to_string(),
-        ];
-        build_args.extend(opts);
-
-        let compile = match run_squidc(tc, &build_args) {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_wasm);
-                tests_failed += 1;
-                failed_lines.push(format!("FAIL {display_path}: {e}"));
-                if bail {
-                    break;
-                }
-                continue;
-            }
-        };
-
-        if module.kind == TestModuleKind::Rejected {
-            let _ = fs::remove_file(&tmp_wasm);
-            let diags = parse_compiler_diagnostics(&compile.stdout);
-            if compile.success {
-                tests_failed += 1;
-                assertions_failed += 1;
-                failed_lines.push(format!(
-                    "FAIL {display_path} (expected compilation rejection, but it compiled)"
-                ));
-                if bail {
-                    break;
-                }
-            } else if let Some(expected) = &module.expected_rejection
-                && !expected.is_empty()
-                && !diags
-                    .iter()
-                    .any(|d| d.code.contains(expected) || d.message.contains(expected))
-            {
-                tests_failed += 1;
-                assertions_failed += 1;
-                let got: Vec<&str> = diags.iter().map(|d| d.code.as_str()).collect();
-                failed_lines.push(format!(
-                    "FAIL {display_path}: expected rejection `{expected}`, got {:?}",
-                    got
-                ));
-                if bail {
-                    break;
-                }
-            } else {
-                tests_passed += 1;
-                assertions_passed += 1;
-                if !json {
-                    println!("ok   {display_path} (rejected as expected)");
-                }
-            }
-            continue;
-        }
-
-        if !compile.success {
-            let _ = fs::remove_file(&tmp_wasm);
-            let diags = parse_compiler_diagnostics(&compile.stdout);
-            tests_failed += 1;
-            assertions_failed += 1;
-            let detail = if !diags.is_empty() {
-                format_diagnostics(&diags)
-            } else {
-                compile.stderr.trim().to_string()
-            };
-            failed_lines.push(format!("FAIL {display_path} (compile error):\n{detail}"));
-            if bail {
-                break;
-            }
-            continue;
-        }
-
-        let wasm = match fs::read(&tmp_wasm) {
-            Ok(b) => b,
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_wasm);
-                tests_failed += 1;
-                failed_lines.push(format!("FAIL {display_path}: failed to read wasm: {e}"));
-                if bail {
-                    break;
-                }
-                continue;
-            }
-        };
-        let _ = fs::remove_file(&tmp_wasm);
-
-        let guest = match WtimeGuest::compile(&wasm, cfg.clone()) {
-            Ok(g) => g,
-            Err(e) => {
-                tests_failed += 1;
-                failed_lines.push(format!("FAIL {display_path}: {e}"));
-                if bail {
-                    break;
-                }
-                continue;
-            }
-        };
-
-        let mut test_cases = match parse_test_metadata(&wasm) {
-            Ok(Some(list)) => list,
-            Ok(None) => Vec::new(),
-            Err(e) => {
-                tests_failed += 1;
-                failed_lines.push(format!("FAIL {display_path}: malformed squid:tests: {e}"));
-                if bail {
-                    break;
-                }
-                continue;
-            }
-        };
-
-        // Fallback to test_* / trap_* exports in squid:abi if squid:tests was absent.
-        if test_cases.is_empty()
-            && let Some(abi) = &guest.abi
-        {
-            for f in &abi.functions {
-                let kind = if f.name.starts_with("trap_") || module.kind == TestModuleKind::Traps {
-                    Some(TestKind::Trap)
-                } else if f.name.starts_with("test_") {
-                    Some(TestKind::Check)
-                } else {
-                    None
-                };
-                if let Some(k) = kind {
-                    test_cases.push(wasm_abi::TestMetadata {
-                        kind: k,
-                        export_name: f.name.clone(),
-                        display_name: f.name.clone(),
-                        filename: display_path.clone(),
-                        line: 0,
-                    });
-                }
+    for outcome in outcomes {
+        tests_passed += outcome.tests_passed;
+        tests_failed += outcome.tests_failed;
+        assertions_passed += outcome.assertions_passed;
+        assertions_failed += outcome.assertions_failed;
+        if !json {
+            for line in outcome.ok_lines {
+                println!("{line}");
             }
         }
-
-        let Some(abi) = &guest.abi else {
-            tests_failed += 1;
-            failed_lines.push(format!("FAIL {display_path}: missing squid:abi section"));
-            if bail {
-                break;
-            }
-            continue;
-        };
-
-        for case in &test_cases {
-            if let Some(f) = filter.as_deref()
-                && !display_path.contains(f)
-                && !case.display_name.contains(f)
-                && !case.export_name.contains(f)
-            {
-                continue;
-            }
-            let Some(fn_abi) = abi.functions.iter().find(|f| f.name == case.export_name) else {
-                tests_failed += 1;
-                failed_lines.push(format!(
-                    "FAIL {display_path} :: {}: export `{}` missing",
-                    case.display_name, case.export_name
-                ));
-                if bail {
-                    break 'outer;
-                }
-                continue;
-            };
-            if fn_abi.parameter != ParamType::Value(ValueType::Scalar(ScalarType::Unit)) {
-                tests_failed += 1;
-                failed_lines.push(format!(
-                    "FAIL {display_path} :: {}: test parameter must be Unit, got {}",
-                    case.display_name, fn_abi.parameter
-                ));
-                if bail {
-                    break 'outer;
-                }
-                continue;
-            }
-
-            let label = if case.line > 0 {
-                format!("{display_path}:{} :: {}", case.line, case.display_name)
-            } else {
-                format!("{display_path} :: {}", case.display_name)
-            };
-
-            match guest.invoke_abi(&case.export_name, &GuestValue::Unit) {
-                Err(GuestError::Trap { message, .. }) => {
-                    if case.kind == TestKind::Trap {
-                        tests_passed += 1;
-                        assertions_passed += 1;
-                        if !json {
-                            println!("ok   {label} (trapped as expected)");
-                        }
-                    } else {
-                        tests_failed += 1;
-                        assertions_failed += 1;
-                        failed_lines.push(format!("FAIL {label}: unexpected trap: {message}"));
-                        if bail {
-                            break 'outer;
-                        }
-                    }
-                }
-                Err(GuestError::Runtime(msg)) => {
-                    tests_failed += 1;
-                    assertions_failed += 1;
-                    failed_lines.push(format!("FAIL {label}: {msg}"));
-                    if bail {
-                        break 'outer;
-                    }
-                }
-                Ok(val) => {
-                    if case.kind == TestKind::Trap {
-                        tests_failed += 1;
-                        assertions_failed += 1;
-                        failed_lines.push(format!(
-                            "FAIL {label}: expected trap, but returned {val}"
-                        ));
-                        if bail {
-                            break 'outer;
-                        }
-                        continue;
-                    }
-                    match (&fn_abi.result, val) {
-                        (
-                            ResultType::Value(ValueType::Array(ArrayType::U32)),
-                            GuestValue::ArrayU32(words),
-                        ) => match decode_test_report(&words) {
-                            Ok(report) => {
-                                assertions_passed += u64::from(report.passed);
-                                assertions_failed += u64::from(report.failed);
-                                if report.failed == 0 {
-                                    tests_passed += 1;
-                                    if !json {
-                                        let noun = if report.passed == 1 {
-                                            "assertion"
-                                        } else {
-                                            "assertions"
-                                        };
-                                        println!("ok   {label} ({} {noun})", report.passed);
-                                    }
-                                } else {
-                                    tests_failed += 1;
-                                    let mut detail = format!(
-                                        "FAIL {label} ({} passed, {} failed):",
-                                        report.passed, report.failed
-                                    );
-                                    for fail in &report.failures {
-                                        let prefix = if fail.group.is_empty() {
-                                            fail.label.clone()
-                                        } else {
-                                            format!("{} / {}", fail.group, fail.label)
-                                        };
-                                        detail.push_str(&format!("\n  - {prefix}: {}", fail.message));
-                                        if !fail.expected.is_empty() || !fail.actual.is_empty() {
-                                            detail.push_str(&format!(
-                                                "\n      expected: {}\n      actual:   {}",
-                                                fail.expected, fail.actual
-                                            ));
-                                        }
-                                    }
-                                    failed_lines.push(detail);
-                                    if bail {
-                                        break 'outer;
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                tests_failed += 1;
-                                assertions_failed += 1;
-                                failed_lines.push(format!(
-                                    "FAIL {label}: invalid BTST report: {e}"
-                                ));
-                                if bail {
-                                    break 'outer;
-                                }
-                            }
-                        },
-                        (ResultType::Value(ValueType::Scalar(ScalarType::Bool)), GuestValue::Bool(ok)) => {
-                            if ok {
-                                tests_passed += 1;
-                                assertions_passed += 1;
-                                if !json {
-                                    println!("ok   {label}");
-                                }
-                            } else {
-                                tests_failed += 1;
-                                assertions_failed += 1;
-                                failed_lines.push(format!("FAIL {label}: returned false"));
-                                if bail {
-                                    break 'outer;
-                                }
-                            }
-                        }
-                        (ResultType::Value(ValueType::Scalar(ScalarType::Unit)), GuestValue::Unit) => {
-                            tests_passed += 1;
-                            assertions_passed += 1;
-                            if !json {
-                                println!("ok   {label}");
-                            }
-                        }
-                        _ => {
-                            tests_failed += 1;
-                            assertions_failed += 1;
-                            failed_lines.push(format!(
-                                "FAIL {label}: unsupported test return type {}",
-                                fn_abi.result
-                            ));
-                            if bail {
-                                break 'outer;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        failed_lines.extend(outcome.failed_lines);
     }
 
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -1768,7 +1934,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     if json {
         let failures_json: Vec<String> = failed_lines.iter().map(|s| json_escape(s)).collect();
         println!(
-            "{{\"success\":{success},\"testsPassed\":{tests_passed},\"testsFailed\":{tests_failed},\"assertionsPassed\":{assertions_passed},\"assertionsFailed\":{assertions_failed},\"elapsedMs\":{elapsed_ms:.1},\"failures\":[{}]}}",
+            "{{\"success\":{success},\"testsPassed\":{tests_passed},\"testsFailed\":{tests_failed},\"assertionsPassed\":{assertions_passed},\"assertionsFailed\":{assertions_failed},\"jobs\":{jobs},\"elapsedMs\":{elapsed_ms:.1},\"failures\":[{}]}}",
             failures_json.join(",")
         );
     } else {
@@ -1779,7 +1945,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
             }
         }
         println!(
-            "\n{} | {} tests passed, {} failed | {} assertions passed, {} failed | {:.1} ms (wtime {WTIME_VERSION})",
+            "\n{} | {} tests passed, {} failed | {} assertions passed, {} failed | {:.1} ms ({jobs} jobs, wtime {WTIME_VERSION})",
             if success { "PASS" } else { "FAIL" },
             tests_passed,
             tests_failed,

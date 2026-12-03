@@ -461,27 +461,38 @@ Deno.test("formatter keeps public examples and std modules compiling to identica
   );
   const prelude = `${repo}std/prelude.sq`;
   const stdRoot = `${repo}std`;
-  for (const entry of examples.sort()) {
-    const options = {
-      executable,
-      entry,
-      prelude,
-      stdRoot,
-    };
-    const original = await createProjectCompiler(options);
-    const rewritten = await createProjectCompiler(options);
-    try {
-      const expected = await original.build();
-      const actual = await rewritten.build({ sources: formatted });
-      equal(actual.success, expected.success, entry);
-      if (actual.success && expected.success) {
-        equal(actual.bytes, expected.bytes, entry);
+  const sortedExamples = examples.sort();
+  let nextExample = 0;
+  const concurrency = Math.min(4, sortedExamples.length);
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (nextExample < sortedExamples.length) {
+        const entry = sortedExamples[nextExample++];
+        const options = {
+          executable,
+          entry,
+          prelude,
+          stdRoot,
+        };
+        const [original, rewritten] = await Promise.all([
+          createProjectCompiler(options),
+          createProjectCompiler(options),
+        ]);
+        try {
+          const [expected, actual] = await Promise.all([
+            original.build(),
+            rewritten.build({ sources: formatted }),
+          ]);
+          equal(actual.success, expected.success, entry);
+          if (actual.success && expected.success) {
+            equal(actual.bytes, expected.bytes, entry);
+          }
+        } finally {
+          await Promise.all([original.dispose(), rewritten.dispose()]);
+        }
       }
-    } finally {
-      await original.dispose();
-      await rewritten.dispose();
-    }
-  }
+    }),
+  );
 });
 
 Deno.test("formatter preserves associated equations abstract signatures and projection rows", async () => {

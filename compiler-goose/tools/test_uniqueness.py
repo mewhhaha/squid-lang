@@ -46,6 +46,7 @@ Usage: python3 compiler-goose/tools/test_uniqueness.py [--compiler EXE] [NAME ..
        --record EXE writes expected.json from that compiler instead.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -82,20 +83,38 @@ def diagnostics(compiler, source, output, rules=False):
     return frontend, lowering
 
 
+def default_jobs(count: int) -> int:
+    return max(1, min(count, os.cpu_count() or 4, 16))
+
+
+def run_batch(compiler, names, scratch, rules, jobs):
+    def one(name):
+        return name, diagnostics(compiler, LAWS / f"{name}.sq", Path(scratch) / f"{name}.wasm", rules)
+
+    workers = min(jobs, max(1, len(names)))
+    if workers == 1:
+        return [one(name) for name in names]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, names))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*")
     parser.add_argument("--compiler", type=Path, default=ROOT / "build/squidc-goose")
     parser.add_argument("--record", type=Path, help="write expected.json from this compiler")
+    parser.add_argument("--jobs", type=int, default=None, help="parallel worker count")
     args = parser.parse_args()
     every = sorted(path.stem for path in LAWS.glob("*.sq"))
+    jobs = default_jobs(len(args.names or every)) if args.jobs is None else args.jobs
+    if jobs < 1:
+        raise SystemExit("--jobs must be positive")
     failed = False
     with tempfile.TemporaryDirectory(prefix="squid-uniqueness-") as scratch:
         for label, rules, path in MODES:
             if args.record:
                 record = {}
-                for name in every:
-                    frontend, lowering = diagnostics(args.record, LAWS / f"{name}.sq", Path(scratch) / f"{name}.wasm", rules)
+                for name, (frontend, lowering) in run_batch(args.record, every, scratch, rules, jobs):
                     if frontend:
                         raise SystemExit(f"{name}{label}: frontend diagnostics {[item[0] for item in frontend]}")
                     record[name] = lowering
@@ -105,8 +124,7 @@ def main():
             expected = json.loads(path.read_text())
             names = args.names or every
             wrong = rejected = accepted = 0
-            for name in names:
-                frontend, lowering = diagnostics(args.compiler, LAWS / f"{name}.sq", Path(scratch) / f"{name}.wasm", rules)
+            for name, (frontend, lowering) in run_batch(args.compiler, names, scratch, rules, jobs):
                 problems = []
                 if name not in expected:
                     problems.append("no record")

@@ -431,11 +431,12 @@ function materialize(
   return { root, nodeCount: BigInt(count + 1) };
 }
 
-export async function createFrontend(
-  makeParser: (cpu: CpuFrontend) => SyntaxParser = (cpu) =>
-    new NumericParser(cpu),
-): Promise<SyntaxFrontend> {
-  const [bytes, plan] = await Promise.all([
+let cachedParserAssets:
+  | Promise<[Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>]>
+  | undefined;
+
+function loadParserAssets() {
+  return cachedParserAssets ??= Promise.all([
     Deno.readFile(
       new URL("../generated/parser/wasm/parser.wasm", import.meta.url),
     ),
@@ -443,6 +444,13 @@ export async function createFrontend(
       new URL("../generated/parser/wasm/parser.plan", import.meta.url),
     ),
   ]);
+}
+
+export async function createFrontend(
+  makeParser: (cpu: CpuFrontend) => SyntaxParser = (cpu) =>
+    new NumericParser(cpu),
+): Promise<SyntaxFrontend> {
+  const [bytes, plan] = await loadParserAssets();
   const lexer = createParser({ bytes, plan });
   const parser = makeParser(CpuFrontend.create(plan));
   const materializeProgram = (

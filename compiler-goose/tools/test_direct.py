@@ -27,6 +27,7 @@ The output must equal the record, and Goose must not warn.
 Usage: python3 compiler-goose/tools/test_direct.py [--goose EXE] [--stdlib DIR] [NAME ...]
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -87,48 +88,67 @@ def run(command, cwd):
     return result.stdout.strip(), result.stderr
 
 
+def check_law(name: str, goose_bin: Path, stdlib: Path):
+    expected = (LAWS / f"{name}.expected").read_text().strip()
+    with tempfile.TemporaryDirectory(prefix=f"squid-direct-{name}-") as scratch:
+        # The law as main.goose beside the compiler's sources.
+        work = Path(scratch)
+        for part in ("direct", "support"):
+            src = ROOT / "src" / part
+            dst = work / part
+            try:
+                dst.symlink_to(src, target_is_directory=True)
+            except OSError:
+                shutil.copytree(src, dst)
+        shutil.copy(LAWS / f"{name}.goose", work / "main.goose")
+        if is_goosew(goose_bin):
+            cmd = [
+                str(goose_bin), "main.goose", "--stdlib", str(stdlib),
+                "--target", "native", "-O2", "-o", str(work / "out.c"), "--run",
+            ]
+        else:
+            cmd = [str(goose_bin), "main.goose", "--stdlib", str(stdlib)]
+        actual, warnings = run(cmd, work)
+    problems = []
+    if actual != expected:
+        problems.append("bytes differ")
+    filtered_warnings = "\n".join(
+        line for line in warnings.splitlines()
+        if "[-Wunused-command-line-argument]" not in line
+    )
+    if "warning" in filtered_warnings:
+        problems.append("Goose warnings")
+    return name, problems, filtered_warnings, len(expected) // 2
+
+
+def default_jobs(count: int) -> int:
+    return max(1, min(count, os.cpu_count() or 4, 16))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*")
     parser.add_argument("--goose", type=Path, default=None)
     parser.add_argument("--stdlib", type=Path, default=None)
+    parser.add_argument("--jobs", type=int, default=None, help="parallel worker count")
     args = parser.parse_args()
     goose_bin = args.goose or default_goose()
     stdlib = args.stdlib or default_stdlib(goose_bin)
     names = args.names or sorted(path.stem for path in LAWS.glob("*.goose"))
+    jobs = default_jobs(len(names)) if args.jobs is None else args.jobs
+    if jobs < 1:
+        raise SystemExit("--jobs must be positive")
+    workers = min(jobs, max(1, len(names)))
+    if workers == 1:
+        results = [check_law(name, goose_bin, stdlib) for name in names]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda n: check_law(n, goose_bin, stdlib), names))
     failed = False
-    for name in names:
-        expected = (LAWS / f"{name}.expected").read_text().strip()
-        with tempfile.TemporaryDirectory(prefix="squid-direct-") as scratch:
-            # The law as main.goose beside the compiler's sources.
-            work = Path(scratch)
-            for part in ("direct", "support"):
-                src = ROOT / "src" / part
-                dst = work / part
-                try:
-                    dst.symlink_to(src, target_is_directory=True)
-                except OSError:
-                    shutil.copytree(src, dst)
-            shutil.copy(LAWS / f"{name}.goose", work / "main.goose")
-            if is_goosew(goose_bin):
-                cmd = [
-                    str(goose_bin), "main.goose", "--stdlib", str(stdlib),
-                    "--target", "native", "-O2", "-o", str(work / "out.c"), "--run",
-                ]
-            else:
-                cmd = [str(goose_bin), "main.goose", "--stdlib", str(stdlib)]
-            actual, warnings = run(cmd, work)
-        problems = []
-        if actual != expected:
-            problems.append("bytes differ")
-        filtered_warnings = "\n".join(
-            line for line in warnings.splitlines()
-            if "[-Wunused-command-line-argument]" not in line
-        )
-        if "warning" in filtered_warnings:
-            problems.append("Goose warnings")
+    for name, problems, filtered_warnings, nbytes in results:
+        if "Goose warnings" in problems:
             print(filtered_warnings, file=sys.stderr)
-        print(f"{name}: {', '.join(problems) or 'ok'} ({len(expected) // 2} bytes)")
+        print(f"{name}: {', '.join(problems) or 'ok'} ({nbytes} bytes)")
         failed = failed or bool(problems)
     if failed:
         raise SystemExit(1)

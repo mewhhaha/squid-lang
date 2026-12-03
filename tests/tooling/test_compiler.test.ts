@@ -4,7 +4,9 @@ import {
   releaseCompiler,
 } from "../../scripts/build_compiler.ts";
 import {
+  groupSteps,
   harnessFiles,
+  maxJobs,
   plan,
   referenceChecks,
   type Selection,
@@ -43,7 +45,18 @@ Deno.test("the full gate tests its tooling, builds, checks the references, packs
   ]);
   const harness = steps[0].command;
   for (const file of harnessFiles) assert(harness.includes(file), file);
+  assert(harness.includes("--parallel"));
   assert.deepEqual(steps[1].command.slice(-1), ["--release"]);
+  const batches = groupSteps(steps);
+  assert.deepEqual(
+    batches.map((batch) => batch.map((step) => step.name)),
+    [
+      ["harness"],
+      ["release-build"],
+      [...referenceChecks.map(([name]) => name), "pack"],
+      ["guests"],
+    ],
+  );
   const guests = steps[steps.length - 1];
   assert.deepEqual(guests.guests, ["tests/guest", "tests/host"]);
   assert.deepEqual(guests.command.slice(-2), ["--", releaseCompiler]);
@@ -132,5 +145,8 @@ Deno.test("the full gate cannot be filtered, and modes do not combine", async ()
   );
   assert.match(await rejected("--dev", "--guest"), /Choose --dev or --guest/);
   assert.match(await rejected("--guest", "notes.md"), /Expected a test file/);
-  assert.match(await rejected("--jobs", "9"), /--jobs must be 1 through 4/);
+  assert.match(
+    await rejected("--jobs", String(maxJobs + 1)),
+    new RegExp(`--jobs must be 1 through ${maxJobs}`),
+  );
 });

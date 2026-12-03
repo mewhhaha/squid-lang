@@ -9,7 +9,7 @@
 import { fileURLToPath } from "node:url";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type Phase, runPhase } from "./compiler_phase.ts";
+import { type Phase, runPhase, together } from "./compiler_phase.ts";
 import { failedGuestFiles, recentFailures } from "./compiler_gate_state.ts";
 import { compilerLease } from "./compiler_lease.ts";
 import {
@@ -62,7 +62,21 @@ export function testCommand(
   return args;
 }
 
-export type Step = { name: string; command: string[]; guests?: string[] };
+export const maxJobs = 16;
+
+export function defaultJobs(): number {
+  return Math.min(
+    maxJobs,
+    Math.max(4, Math.floor((navigator.hardwareConcurrency || 8) * 0.75)),
+  );
+}
+
+export type Step = {
+  name: string;
+  command: string[];
+  guests?: string[];
+  parallelGroup?: string;
+};
 export type Selection = {
   mode: "full" | "guest" | "development";
   files: string[];
@@ -70,6 +84,23 @@ export type Selection = {
   jobs: number;
   preflight: string[];
 };
+
+/** Group consecutive steps that share a parallelGroup into execution batches. */
+export function groupSteps(steps: readonly Step[]): Step[][] {
+  const batches: Step[][] = [];
+  for (const step of steps) {
+    const previous = batches.at(-1);
+    if (
+      step.parallelGroup !== undefined &&
+      previous?.[0]?.parallelGroup === step.parallelGroup
+    ) {
+      previous.push(step);
+    } else {
+      batches.push([step]);
+    }
+  }
+  return batches;
+}
 
 /** The phases of one run, in order. `junit` names a guest phase's report. */
 export function plan(
@@ -99,21 +130,27 @@ export function plan(
   if (selection.mode === "guest") {
     return [guests("guests", files, releaseCompiler, selection.filter)];
   }
+  const harnessCommand = [
+    Deno.execPath(),
+    "test",
+    "--allow-read",
+    "--allow-write",
+    "--allow-run",
+    "--allow-env",
+    "--fail-fast",
+  ];
+  if (selection.jobs > 1) harnessCommand.push("--parallel");
+  harnessCommand.push(...harnessFiles);
   const steps: Step[] = [{
     name: "harness",
-    command: [
-      Deno.execPath(),
-      "test",
-      "--allow-read",
-      "--allow-write",
-      "--allow-run",
-      "--allow-env",
-      "--fail-fast",
-      ...harnessFiles,
-    ],
+    command: harnessCommand,
   }, { name: "release-build", command: buildCommand(false) }];
   for (const [name, script] of referenceChecks) {
-    steps.push({ name, command: ["python3", script] });
+    steps.push({
+      name,
+      command: ["python3", script],
+      parallelGroup: "post-build",
+    });
   }
   steps.push({
     name: "pack",
@@ -124,6 +161,7 @@ export function plan(
       "--allow-write=generated/compiler",
       "scripts/pack_native.ts",
     ],
+    parallelGroup: "post-build",
   });
   // Files that failed last time run first, so a repeat failure is quick.
   if (selection.preflight.length) {
@@ -141,7 +179,7 @@ async function main() {
     options: {
       dev: { type: "boolean", default: false },
       guest: { type: "boolean", default: false },
-      jobs: { type: "string", default: "4" },
+      jobs: { type: "string" },
       filter: { type: "string" },
       preflight: { type: "string", multiple: true },
       "phase-seconds": { type: "string" },
@@ -154,9 +192,9 @@ async function main() {
   });
   if (values.help) {
     console.log(
-      "test:compiler [--jobs 1..4] [--preflight FILE]\n" +
+      `test:compiler [--jobs 1..${maxJobs}] [--preflight FILE]\n` +
         "test:compiler:dev [--filter NAME] [FILES...]\n" +
-        "test:guest [--jobs 1..4] [--filter NAME] [FILES...]\n" +
+        `test:guest [--jobs 1..${maxJobs}] [--filter NAME] [FILES...]\n` +
         "All modes: [--budget-seconds N] [--phase-seconds N] [--heartbeat-seconds N] [--timings-dir PATH]\n" +
         "Development defaults to 600s in all; the full gate to 3600s in all and 1800s per phase.",
     );
@@ -173,9 +211,9 @@ async function main() {
     }
     return number;
   };
-  const jobs = positive(values.jobs, 4, "--jobs");
-  if (!Number.isInteger(jobs) || jobs > 4) {
-    throw new Error("--jobs must be 1 through 4");
+  const jobs = positive(values.jobs, defaultJobs(), "--jobs");
+  if (!Number.isInteger(jobs) || jobs > maxJobs) {
+    throw new Error(`--jobs must be 1 through ${maxJobs}`);
   }
   // The optimized build alone takes seven minutes on a fast machine.
   let defaultBudget = 3600;
@@ -251,13 +289,18 @@ async function main() {
   Deno.addSignalListener("SIGINT", abort);
   if (Deno.build.os !== "windows") Deno.addSignalListener("SIGTERM", abort);
   const deadline = setTimeout(() => controller.abort("budget"), budget * 1000);
-  const flush = async () => {
+  let flushChain = Promise.resolve();
+  const writeTimings = async () => {
     report.wall_seconds = (performance.now() - started) / 1000;
     const temporary = resolve(directory, `timings.${Deno.pid}.tmp`);
     const contents = JSON.stringify(report, null, 2) + "\n";
     await Deno.writeTextFile(resolve(runDirectory, "timings.json"), contents);
     await Deno.writeTextFile(temporary, contents);
     await Deno.rename(temporary, resolve(directory, "timings.json"));
+  };
+  const flush = () => {
+    flushChain = flushChain.then(writeTimings, writeTimings);
+    return flushChain;
   };
   const junit = (name: string) => resolve(runDirectory, `${name}.junit.xml`);
   const steps = plan({
@@ -267,57 +310,82 @@ async function main() {
     jobs,
     preflight: [...preflight],
   }, junit);
+  const runStep = async (step: Step, signal: AbortSignal) => {
+    if (signal.aborted) {
+      throw new Error("Compiler gate cancelled before " + step.name);
+    }
+    report.active.push(step.name);
+    await flush();
+    let result: Phase;
+    try {
+      result = await runPhase(
+        step.name,
+        step.command,
+        runDirectory,
+        root,
+        { DENO_JOBS: String(jobs) },
+        { seconds: phaseBudget, heartbeat, signal },
+      );
+      report.phases.push(result);
+    } finally {
+      report.active = report.active.filter((name) => name !== step.name);
+      await flush();
+    }
+    if (step.guests) {
+      let failed: string[] = [];
+      try {
+        failed = failedGuestFiles(
+          await Deno.readTextFile(junit(step.name)),
+          root,
+        );
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+      if (failed.length || result.code === 0) {
+        await Deno.writeTextFile(
+          failurePath,
+          JSON.stringify(failed, null, 2) + "\n",
+        );
+      }
+    }
+    if (result.code !== 0) {
+      // The logs are files; show their ends where the run is read (CI).
+      for (const log of [result.stdout, result.stderr]) {
+        const lines = (await Deno.readTextFile(log)).trimEnd().split("\n");
+        if (lines.length === 1 && !lines[0]) continue;
+        console.error(`--- last lines of ${log}`);
+        console.error(lines.slice(-60).join("\n"));
+      }
+      throw new Error(`${step.name} failed; logs: ${runDirectory}`);
+    }
+  };
   // One build or gate at a time: they share the compiler's build directory.
   let lease: Awaited<ReturnType<typeof compilerLease>> | undefined;
   try {
     if (mode !== "guest") lease = await compilerLease(root);
-    for (const step of steps) {
-      if (controller.signal.aborted) {
-        throw new Error("Compiler gate cancelled before " + step.name);
-      }
-      report.active.push(step.name);
-      await flush();
-      let result: Phase;
-      try {
-        result = await runPhase(
-          step.name,
-          step.command,
-          runDirectory,
-          root,
-          { DENO_JOBS: String(jobs) },
-          { seconds: phaseBudget, heartbeat, signal: controller.signal },
-        );
-        report.phases.push(result);
-      } finally {
-        report.active = report.active.filter((name) => name !== step.name);
-        await flush();
-      }
-      if (step.guests) {
-        let failed: string[] = [];
+    for (const batch of groupSteps(steps)) {
+      if (batch.length === 1 || jobs === 1) {
+        for (const step of batch) {
+          await runStep(step, controller.signal);
+        }
+      } else {
+        const batchController = new AbortController();
+        const forwardAbort = () =>
+          batchController.abort(controller.signal.reason);
+        if (controller.signal.aborted) forwardAbort();
+        else {
+          controller.signal.addEventListener("abort", forwardAbort, {
+            once: true,
+          });
+        }
         try {
-          failed = failedGuestFiles(
-            await Deno.readTextFile(junit(step.name)),
-            root,
+          await together(
+            batch.map((step) => () => runStep(step, batchController.signal)),
+            batchController,
           );
-        } catch (error) {
-          if (!(error instanceof Deno.errors.NotFound)) throw error;
+        } finally {
+          controller.signal.removeEventListener("abort", forwardAbort);
         }
-        if (failed.length || result.code === 0) {
-          await Deno.writeTextFile(
-            failurePath,
-            JSON.stringify(failed, null, 2) + "\n",
-          );
-        }
-      }
-      if (result.code !== 0) {
-        // The logs are files; show their ends where the run is read (CI).
-        for (const log of [result.stdout, result.stderr]) {
-          const lines = (await Deno.readTextFile(log)).trimEnd().split("\n");
-          if (lines.length === 1 && !lines[0]) continue;
-          console.error(`--- last lines of ${log}`);
-          console.error(lines.slice(-60).join("\n"));
-        }
-        throw new Error(`${step.name} failed; logs: ${runDirectory}`);
       }
     }
     report.success = true;
