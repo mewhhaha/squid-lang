@@ -2940,6 +2940,10 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             return handle, squid_direct_types::Error.none;
         },
         simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2 => {
+            if rodataSimdLaneCount(operation) != 0 {
+                let rd, found = tryResolveRodata(g, f, children[0]);
+                if found { return emitRodataSimdRead(g, f, rd, operation, children[1], id); }
+            }
             let container, error = expr(g, f, children[0]);
             if error != squid_direct_types::Error.none { return container, error; }
             let position, error = expr(g, f, children[1]);
@@ -3192,6 +3196,38 @@ fn emitSimdLoadOp(
     }
     return simdLoadWideAt(g, f, address, operation == squid_backend_collection_ops::Op.simd_load_f64x2, id, 0);
 }
+fn rodataSimdLaneCount(operation: squid_backend_collection_ops::Op) -> u32 {
+    match operation {
+        simd_load => { return 4; },
+        simd_load_u8x16 => { return 16; },
+        simd_load_f64x2 => { return 2; },
+        _ => { return 0; },
+    }
+}
+
+fn emitRodataSimdRead(g: Generator&, f: Fn&, rd: squid_direct_emit::RodataEntry,
+    operation: squid_backend_collection_ops::Op, idx_node: u32, id: u32) -> Val, Error {
+    let position, perr = expr(g, f, idx_node);
+    if perr != squid_direct_types::Error.none { return neverVal(), perr; }
+    let index, ierr = scalarLocal(g, f, position, id);
+    if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+    let lanes = rodataSimdLaneCount(operation);
+    if rd.count < lanes {
+        i32Const(g, 1);
+    } else {
+        lget(g, index);
+        i32Const(g, rd.count - lanes);
+        op(g, OP_i32_gt_u);
+    }
+    trapBounds(g, f, id);
+    let base = constLocal(g, f, rd.addr);
+    let address = emitOffsetAddress(g, f, base, index, rd.step);
+    if operation == squid_backend_collection_ops::Op.simd_load {
+        return simdLoadAt(g, f, address, rd.elem_ty, rd.step, id);
+    }
+    return simdLoadWideAt(g, f, address, operation == squid_backend_collection_ops::Op.simd_load_f64x2, id);
+}
+
 fn simdLoadWideAt(g: Generator&, f: Fn&, address: u32, is_float: bool, id: u32, mem_idx: u32 = 0) -> Val, Error {
     let elem = if is_float { squid_direct_types::f64_ } else { squid_direct_types::u64_ };
     let lane_ty, error = g.types.tuple([elem, elem]);

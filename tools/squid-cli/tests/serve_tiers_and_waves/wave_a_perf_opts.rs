@@ -78,6 +78,75 @@ io read_escaped_const (i: U32): U32 =>
 }
 
 #[test]
+fn static_simd_reads_check_the_full_literal_span() {
+    use super::helpers::{disassemble, guest, session};
+    use squid_cli::project_client::BuildOptions;
+
+    let bytes = (0..1024)
+        .map(|i| (i % 256).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!(
+        r#"
+import * as simd from "std/simd"
+const byte_table: #[U8] = #[{bytes}]
+const short: #[U8] = #[1, 2, 3]
+const words: #[U32] = #[11, 22, 33, 44, 55]
+const reals: #[F64] = #[1.5, 2.25, 4.0]
+
+func lanes_of (table: #[U8]) -> (index: U32): simd.U8x16 => @simd.load_u8x16 table index
+
+io bytes (index: U32): #[U32] =>
+  let (a, b) = simd.load_u8x16 index byte_table
+  return #[a.to_u32, (a >> 32).to_u32, b.to_u32, (b >> 32).to_u32]
+
+io custom (index: U32): U32 =>
+  let (a, _) = lanes_of byte_table index
+  return a.to_u32
+
+io undersized (index: U32): U32 =>
+  let (a, _) = @simd.load_u8x16 short index
+  return a.to_u32
+
+io integers (index: U32): #[U32] =>
+  let (a, b, c, d) = @simd.load words index
+  return #[a, b, c, d]
+
+io floats (index: U32): F64 =>
+  let (a, b) = simd.load_f64x2 index reals
+  return a + b
+"#
+    );
+    let result = session(&source, &BuildOptions::default());
+    assert!(
+        result.wasm().len() < 12_000,
+        "expanded a literal used only by SIMD loads"
+    );
+    let wat = disassemble(result.wasm());
+    assert!(wat.contains("(data ") && wat.contains("v128.load"));
+    let mut guest = guest(&result);
+    let at_end = [0xf3f2f1f0, 0xf7f6f5f4, 0xfbfaf9f8, 0xfffefdfc];
+    assert_eq!(lanes(&mut guest, "bytes", 1008), at_end);
+    assert_eq!(scalar(&mut guest, "custom", 1008), at_end[0]);
+    assert_eq!(lanes(&mut guest, "integers", 1), [22, 33, 44, 55]);
+    assert_eq!(
+        guest.call("floats", AbiValue::U32(1)).unwrap(),
+        AbiValue::F64(6.25)
+    );
+    for (name, first_bad_index) in [
+        ("bytes", 1009),
+        ("custom", 1009),
+        ("integers", 2),
+        ("floats", 2),
+        ("undersized", 0),
+    ] {
+        unreachable(&mut guest, name, first_bad_index);
+        unreachable(&mut guest, name, u32::MAX);
+    }
+    assert_eq!(lanes(&mut guest, "bytes", 1008), at_end);
+}
+
+#[test]
 fn recursive_workers_associative_tails_and_mutual_recursion() {
     let mut guest = run(r###"
 const NONE: U32 = 0xFFFFFFFF

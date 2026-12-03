@@ -1562,9 +1562,10 @@ recursive fn poolBody(g: Generator&, f: Fn&, instance_id: u32) -> Val, Error {
 
 // A forwarding check can read an immutable literal without constructing
 // an array handle. Match the body so user-defined wrappers qualify too.
-fn tryRodataReadForwarder(g: Generator&, f: Fn&, target: BindingRef, receiver: u32, index: u32, id: u32) -> Val, bool, Error {
+fn tryRodataReadForwarder(g: Generator&, f: Fn&, target: BindingRef, first: u32, second: u32, id: u32) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
-    if m.node(receiver).tag != squid_check_core::Tag.reference || !g.hasUnit(target.unit) {
+    if (m.node(first).tag != squid_check_core::Tag.reference && m.node(second).tag != squid_check_core::Tag.reference) ||
+        !g.hasUnit(target.unit) {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     let resolved = followAliasTarget(g, target);
@@ -1577,13 +1578,36 @@ fn tryRodataReadForwarder(g: Generator&, f: Fn&, target: BindingRef, receiver: u
     let inner = scratchReturned(tm, unwrapSingleBody(tm, body.root));
     if inner == 0 { return neverVal(), false, squid_direct_types::Error.none; }
     let reads, array_node, index_node = matchArrayGet(tm, inner);
-    if !reads || localRef(tm, array_node) != params[0].binding || localRef(tm, index_node) != params[1].binding {
+    if reads {
+        if localRef(tm, array_node) != params[0].binding || localRef(tm, index_node) != params[1].binding {
+            return neverVal(), false, squid_direct_types::Error.none;
+        }
+        let rd, found = tryResolveRodata(g, f, first);
+        if !found { return neverVal(), false, squid_direct_types::Error.none; }
+        g.recordInlined(resolved.unit, resolved.binding);
+        let value, error = emitRodataRead(g, f, rd, second, id);
+        return value, true, error;
+    }
+    if tm.node(inner).tag != squid_check_core::Tag.array_op { return neverVal(), false, squid_direct_types::Error.none; }
+    let operation = tm.arrayOperation(inner);
+    if rodataSimdLaneCount(operation) == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+    let children = tm.children(inner);
+    if children.len != 2 { return neverVal(), false, squid_direct_types::Error.none; }
+    let arr = localRef(tm, children[0]);
+    let pos = localRef(tm, children[1]);
+    var receiver: u32 = 0;
+    var index: u32 = 0;
+    if arr == params[0].binding && pos == params[1].binding {
+        receiver = first; index = second;
+    } else if arr == params[1].binding && pos == params[0].binding {
+        receiver = second; index = first;
+    } else {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     let rd, found = tryResolveRodata(g, f, receiver);
     if !found { return neverVal(), false, squid_direct_types::Error.none; }
     g.recordInlined(resolved.unit, resolved.binding);
-    let value, error = emitRodataRead(g, f, rd, index, id);
+    let value, error = emitRodataSimdRead(g, f, rd, operation, index, id);
     return value, true, error;
 }
 
