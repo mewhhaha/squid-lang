@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and full-frame plus 32- and 256-row streaming native SIMD Rust on CPU and wall time for the thumbnail batch (trailing 32-row Rust by 0.02–0.19% peak RSS while leading 256-row and full-frame Rust on RSS). The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#fused-simd-filters-and-matched-streaming-controls) · [Pack follow-up](#decoding-deltas-into-an-owned-guest-buffer)
+The current compiler builds all four studies. Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU and wall time. Thumbnail peak RSS leads the full-frame and 256-row Rust controls and stays within 0.21% of 32-row Rust in the current paired runs. The forward pack scan leads Git and Gitoxide on both packs, and matched Rust still leads Squid. [Current suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#encoding-resized-bands-as-they-arrive) · [Pack follow-up](#single-pass-delta-decoding-with-host-backed-destination-storage)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -642,6 +642,57 @@ The table shows medians from 15 rotating rounds plus one warmup on logical CPU 7
 With the scoped guest, the published `0.8.2` AOT and `a1c2b56` AOT stayed within **−0.15% to +0.12%** paired peak RSS, with published AOT using **0.30–0.61% more paired CPU**. On the previous thumbnail Wasm, a diagnostic build retaining loop-depth tiering and restoring linear live-range scoring for integer registers recovered about 2 ms of resize time; the fused kernel showed no consistent benefit from that change.
 
 A separate three-round full-suite check on CPU 7 verified all six case-study outputs and all 20 boundary witnesses, including `49×67` (`partial-batch`) and `61×295` (`fused-batch`) across all four thumbnail arms. All nine scored PNGs, all 33 historical edge/format inputs (99 PNGs), and a 210-image width×height grid (630 PNGs) matched byte for byte across both AOT builds and all three Rust arms. One-byte and four-byte trailer cuts and a 24-byte IDAT cut all exited 1 with zero output PNGs on every arm, and `/dev/full` failed with `ENOSPC`. [Paired samples, artifact digests, and verification](thumbnail-fused-simd-results.json)
+
+### Encoding resized bands as they arrive
+
+A rebuild with compiler checkpoint `70aaec98` left thumbnail CPU within
+**0.25%** of the previous Wasm in two same-host comparisons. Across two
+13-round runs per core, the maintained build used **5.2–5.7% less CPU**
+than 256-row Rust and **14.6–16.0% less** than 32-row Rust. Peak RSS
+against 32-row Rust ranged from **0.21% lower to 0.02% higher**.
+[Current compiler and paired samples](thumbnail-png-encode-results.json)
+
+The host still accumulates all three RGB outputs before encoding. A
+prototype feeds each resized band directly to the PNG writer for its
+scale. It buffers compressed data and keeps the original single IDAT
+chunk. On the recorded batch, this cut paired peak RSS by **42.3–42.7%**
+and added **0.75–1.01% CPU** versus maintained Squid. The table shows
+the medians on logical CPU 7. Both Rust streaming controls use the same
+prototype encoder.
+
+| Implementation | Wall | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Maintained Squid | **237.37 ms** | **236.33 ms** | 22.86 MiB |
+| Squid encoding bands as they arrive | 240.83 ms | 239.99 ms | **13.08 MiB** |
+| 256-row Rust encoding bands as they arrive | 255.19 ms | 254.18 ms | 18.46 MiB |
+| 32-row Rust encoding bands as they arrive | 283.87 ms | 282.81 ms | 13.65 MiB |
+
+Across both cores, Squid with the prototype used **5.4–6.4% less CPU**
+than 256-row Rust and **3.5–3.9% less peak RSS** than 32-row Rust with
+the same encoder. The public row writer in `png` 0.18.1 gives fdeflate
+the filter byte and pixels in separate writes. That preserved all nine
+filtered byte streams and changed all nine file hashes. Giving fdeflate
+each complete filtered row in one write restored the recorded PNGs.
+The whole-image encoder also retries with stored DEFLATE blocks and
+unfiltered rows when compression expands the data. The prototype
+detects that case and uses the existing encoder on a second pass.
+[Codec patches, input recipe, and paired samples](thumbnail-png-encode-results.json)
+
+The scoped guest and whole-image encoder are the current build. Keeping
+the file bytes with a streaming encoder requires support for both
+complete filtered-row writes and the stored-block fallback. The
+prototype passed all nine scored PNGs, three incompressible PNGs, 729
+edge and format PNGs, 20 suite boundary witnesses, four truncated
+inputs, and the `/dev/full` write failure. The fallback can require a
+second decode and resize on incompressible input. [Verification results](thumbnail-png-encode-results.json)
+
+A seekable PNG writer could also stream the compressed data into the
+output file and finalize the IDAT length and CRC after the last row.
+The three compressed payloads total up to **5.7 MiB** per scored photo.
+That is an upper bound on the payload it could remove from memory.
+This would need a codec API for seekable output and staged publication
+so decompression or write errors can discard the partial files.
+[Recorded payload sizes](thumbnail-png-encode-results.json)
 
 ## Git pack indexing
 
