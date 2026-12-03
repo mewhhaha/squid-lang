@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
@@ -25,6 +26,7 @@ const FIRST_BLOCK: usize = 4 * 1024;
 const FIRST_SLOT: usize = FIRST_BLOCK + 4;
 const FIRST_BATCH: usize = 8;
 const FIRST_READ_LIMIT: usize = 64 * 1024;
+const MATCH_RICH_LIMIT: usize = 32 * 1024;
 type Handle = *mut c_void;
 
 fn count_mapped(
@@ -63,20 +65,58 @@ fn blocks(length: usize, needle_len: usize) -> impl Iterator<Item = (usize, usiz
     })
 }
 
+#[derive(Clone, Copy)]
+enum FirstGrowth {
+    Eightfold,
+    Twofold,
+}
+
+impl FirstGrowth {
+    fn next(self, capacity: usize) -> usize {
+        match self {
+            Self::Eightfold => (capacity * 8).min(FIRST_READ_LIMIT),
+            Self::Twofold => (capacity * 2).min(MATCH_RICH_LIMIT),
+        }
+    }
+
+    fn from_heads(lengths: &[usize; FIRST_BATCH], hits: u64) -> Self {
+        // Sample full first reads so short files have no effect on the policy
+        // for longer files. A match-rich batch benefits from smaller refills.
+        let mut full = 0u64;
+        for (index, &length) in lengths.iter().enumerate() {
+            if length == FIRST_BLOCK {
+                full |= 1 << index;
+            }
+        }
+        let eligible = full.count_ones();
+        if eligible >= 4 && (hits & full).count_ones() * 4 >= eligible {
+            Self::Twofold
+        } else {
+            Self::Eightfold
+        }
+    }
+}
+
 // Bound the buffer for searches that can stop as soon as they find a match.
 // Carry just enough bytes to finish a split literal.
 struct FirstWindows {
     overlap: [u8; 254],
     length: usize,
     capacity: usize,
+    growth: FirstGrowth,
 }
 
 impl FirstWindows {
     fn new() -> Self {
+        Self::with_growth(FirstGrowth::Eightfold)
+    }
+
+    fn with_growth(growth: FirstGrowth) -> Self {
         Self {
             overlap: [0; 254],
             length: 0,
             capacity: FIRST_BLOCK,
+            growth,
         }
     }
 
@@ -100,7 +140,7 @@ impl FirstWindows {
         self.length = needle_tail.min(data.len());
         self.overlap[..self.length].copy_from_slice(&data[data.len() - self.length..]);
         if data.len() == self.capacity {
-            self.capacity = (self.capacity * 8).min(FIRST_READ_LIMIT);
+            self.capacity = self.growth.next(self.capacity);
         }
     }
 }
@@ -413,6 +453,7 @@ impl<'a> Guest<'a> {
         }
         let result = self.call(b"scan_first_batch", pointer);
         let mut hits = self.finish_scan(result)?;
+        let growth = FirstGrowth::from_heads(&lengths, hits);
         // Save suffixes only for files that need another read. Continuing
         // those searches reuses the same guest transport packet.
         let packet = self.packet(pointer as usize, capacity)?;
@@ -422,7 +463,7 @@ impl<'a> Guest<'a> {
             if length == 0 || hits & (1 << index) != 0 {
                 continue;
             }
-            let mut windows = FirstWindows::new();
+            let mut windows = FirstWindows::with_growth(growth);
             windows.remember(&slot[4..4 + length], needle.len() - 1);
             more[index] = Some(windows);
         }
@@ -697,13 +738,15 @@ impl Search<'_> {
 }
 
 struct FirstJob {
-    path: PathBuf,
+    path: Range<usize>,
     file: File,
 }
 
 struct SearchBatch<'a> {
     search: Search<'a>,
     jobs: Vec<FirstJob>,
+    // Retain every queued filename until the batch has emitted its matches.
+    paths: Vec<u8>,
     found: &'a AtomicBool,
     output: &'a Mutex<io::BufWriter<io::Stdout>>,
 }
@@ -732,18 +775,28 @@ impl SearchBatch<'_> {
                 .map_err(|_| io::Error::other("output lock poisoned"))?;
             for (slot, job) in self.jobs.iter().enumerate() {
                 if matches & (1 << slot) != 0 {
-                    out.write_all(job.path.as_os_str().as_bytes())?;
+                    out.write_all(&self.paths[job.path.clone()])?;
                     out.write_all(b"\0")?;
                 }
             }
             self.found.store(true, Ordering::Relaxed);
         }
         self.jobs.clear();
+        self.paths.clear();
         Ok(())
     }
 
-    fn add_file(&mut self, path: PathBuf, file: File) -> io::Result<()> {
-        self.jobs.push(FirstJob { path, file });
+    fn add_file(
+        &mut self,
+        file: File,
+        write_path: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let start = self.paths.len();
+        write_path(&mut self.paths)?;
+        self.jobs.push(FirstJob {
+            path: start..self.paths.len(),
+            file,
+        });
         if self.jobs.len() == FIRST_BATCH {
             self.flush()?;
         }
@@ -761,7 +814,7 @@ struct DirectoryVisitor<'a> {
 impl directory::Visitor for DirectoryVisitor<'_> {
     fn file(&mut self, name: directory::Name<'_>, file: File) -> io::Result<()> {
         if self.use_batch {
-            return self.batch.add_file(name.to_path(), file);
+            return self.batch.add_file(file, |paths| name.write_to(paths));
         }
         let count = self.batch.search.scan_file(&file)?;
         if count == 0 {
@@ -798,7 +851,9 @@ impl BatchVisitor<'_> {
         let entry = entry.map_err(io::Error::other)?;
         if entry.file_type().is_some_and(|kind| kind.is_file()) {
             let file = File::open(entry.path())?;
-            self.batch.add_file(entry.into_path(), file)?;
+            self.batch.add_file(file, |paths| {
+                paths.write_all(entry.path().as_os_str().as_bytes())
+            })?;
         }
         Ok(())
     }
@@ -843,6 +898,7 @@ impl<'a, F: Fn() -> Search<'a>> ParallelVisitorBuilder<'a> for BatchBuilder<'a, 
             batch: SearchBatch {
                 search: (self.create)(),
                 jobs: Vec::with_capacity(FIRST_BATCH),
+                paths: Vec::new(),
                 found: self.found,
                 output: self.output,
             },
@@ -926,6 +982,7 @@ fn run() -> io::Result<bool> {
             batch: SearchBatch {
                 search: create(),
                 jobs: Vec::with_capacity(if use_batch { FIRST_BATCH } else { 0 }),
+                paths: Vec::new(),
                 found: &found,
                 output: &output,
             },

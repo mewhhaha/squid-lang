@@ -6,14 +6,17 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 Sharing the enumeration descriptor with file visits cut Squid's
 source-search CPU by **3.7–7.2%** and peak RSS by **17–26%** on Linux.
-Squid led both stock ripgrep modes on all three metrics. The strongest
-matched Rust host with the same walker still had lower CPU on the
-dense source and filename plans. [Directory walker comparison](#sharing-the-enumeration-descriptor-with-file-visits)
+Choosing refill sizes from the first batch of reads and reusing filename
+storage cut filename-search CPU by a further **5.6–7.9%**. Squid led both
+stock ripgrep modes on all three metrics across the six original plans.
+The fastest matched Rust runner used less CPU on the dense source and
+filename plans. [Directory walker comparison](#sharing-the-enumeration-descriptor-with-file-visits) ·
+[Adaptive filename comparison](#choosing-filename-refills-from-the-first-batch)
 
-The updated borrowed scanner uses **19.0–19.3% less CPU** than matched
-windowed Rust on dense logs and **0.7–1.5% more** on sparse logs in the
-latest paired runs. Direct-read Rust uses less peak memory on both logs.
-[Current log and source results](#reusing-predicted-matches-and-vectorizing-the-byte-loop) ·
+In the full adaptive-refill rechecks, the borrowed scanner used
+**17.4–20.0% less CPU** than matched windowed Rust on dense logs and
+was within **1.8%** on sparse logs. Direct-read Rust has used less peak
+memory on both logs. [Borrowed scanner results](#reusing-predicted-matches-and-vectorizing-the-byte-loop) ·
 [Borrowed scanner dispatch experiment](#sampling-before-borrowed-count-dispatch)
 
 On the source tree, frequency-ranked anchor pairs, top-level short-needle
@@ -1970,7 +1973,7 @@ than direct-read Rust. Its borrowed sparse-log CPU was **1.9–2.4%**
 higher than windowed Rust, with lower peak RSS, and **1.8–5.8%**
 higher than whole-file mapped Rust. On the scored filename plan,
 Rust's twofold-growth reader with the same walker had the lowest
-CPU. Squid's maintained reader used **5.6–7.4% more CPU**.
+CPU. Squid's reader at this checkpoint used **5.6–7.4% more CPU**.
 
 Preparing the short-literal anchors once per worker saved **1.2%**
 filename CPU against the same C module without preparation. Its
@@ -1978,7 +1981,7 @@ CPU was within **0.4%** on the count plans. The maintained scanner
 had lower CPU on all six plans in that placement. Squid's 32 KiB
 twofold-growth reader saved **3.9–4.3%** on the scored filename
 workload, with **4.0% more CPU** on the sparse filename holdout.
-The maintained reader keeps the original window policy.
+This checkpoint kept the original window policy.
 
 The traversal change removes work common to both engines. Reducing
 the matched gaps now depends more on scanning and binding overhead
@@ -1993,6 +1996,53 @@ unknown directory-entry types and interrupted directory reads
 during eight more checks. The timed reports include both filename
 holdouts and the two-shard check, with **5,873** verified outputs
 across the original plans and all holdouts. [Paired samples, profiles, and witnesses](directory-handle-results.json)
+
+## Choosing filename refills from the first batch
+
+Each worker searches up to eight 4 KiB first reads. When at least four
+reads fill their slots and at least a quarter of those find the literal,
+the remaining files use twofold growth with a 32 KiB cap. Other batches
+use eightfold growth with a 64 KiB cap. Each worker also reuses one byte
+buffer for its queued paths. The queue holds byte ranges and preserves
+the original path bytes through output. Both engines use that buffer.
+[Host changes](src/main.rs)
+
+A single-worker profile measured **75.4 MB** read for `return`, down
+from **87.7 MB**, with **649** extra reads. The sparse needle read **217.7
+MB** under both policies with two extra calls. On the scored Linux tree,
+the combined change reduced filename CPU by **6.2–7.2%** in the full
+rechecks and **5.6–7.9%** in the focused comparison. The `NETDEV_TX_BUSY`
+and `spin_lock` holdouts used **2.1–3.2% less CPU**. The sparse holdout
+took **1.8–3.5% more wall time**. Count CPU changed by **−0.6% to +1.3%**
+against the same guest modules across the full reruns.
+
+The table gives median paired changes for the original filename plan.
+The matched Rust control uses the same walker and filename buffer with
+fixed twofold growth and a 32 KiB cap. Both full placements ran 23 scored
+rounds, and both focused placements ran 31.
+
+| Reference | CPU change | Wall change | Peak RSS change |
+| --- | ---: | ---: | ---: |
+| Prior Squid runner | −7.9% to −5.6% | −8.3% to −1.6% | −3.0% to −1.1% |
+| Fastest matched Rust | +2.9% to +4.2% | +0.9% to +4.5% | +4.6% to +8.6% |
+| Stock ripgrep buffered | −62.7% to −61.4% | −64.3% to −60.5% | −90.2% to −83.9% |
+| Stock ripgrep mmap | −76.7% to −75.2% | −77.5% to −76.8% | −90.8% to −90.6% |
+
+A 16-file initial batch increased filename wall time by about **15%**.
+The short-literal confirmation experiments changed the continuation
+cost by **−0.3% to +6.3%** in replay. A smaller host-side experiment is
+to reuse the last packet suffix across refills. Saving 50 ns per refill
+would recover about **0.3 ms** of filename CPU. A larger change is to
+batch independent continuation windows while keeping per-file overlap
+and early exit. Up to roughly **5,400** post-head reads share that path
+on `return`. A grouped runner could amortize call and packet work, with
+extra storage and up to one batch of read-ahead per wave.
+
+All six original plans reproduced their output witnesses against both
+stock modes. An independent byte-search oracle checked 96 additional
+filename runs across 1-, 6-, 16-, and 255-byte literals, one to eight
+workers, seam matches, non-UTF-8 paths, and forced short or interrupted
+reads. [Paired samples, profiles, and witnesses](adaptive-filename-results.json)
 
 ## The scanner
 

@@ -17,13 +17,6 @@ pub(crate) enum Name<'a> {
 }
 
 impl Name<'_> {
-    pub(crate) fn to_path(&self) -> PathBuf {
-        match self {
-            Self::Root(path) => path.to_path_buf(),
-            Self::Child(parent, name) => parent.join(name),
-        }
-    }
-
     pub(crate) fn write_to(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
             Self::Root(path) => out.write_all(path.as_os_str().as_bytes()),
