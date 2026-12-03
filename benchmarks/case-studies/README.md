@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Matched Rust still leads Squid on pack indexing. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#reusing-and-extending-the-transport-bank)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads Git and Gitoxide on both packs. Matched Rust still leads Squid on pack CPU time. [Recorded suite and paired samples](current-compiler-results.json) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack follow-up](#fixed-width-copies-when-the-slices-have-room)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -2249,6 +2249,43 @@ range needs an ABI lifetime, bounds checks, and trap cleanup before the
 host can publish it.
 [Paired samples, profiles, and reproducers](pack-pgo-transport-results.json) ·
 [Phase profile](pack-operand-packet-results.json)
+
+### Fixed-width copies when the slices have room
+
+When a range is at most 64 bytes and both enclosing slices have room,
+the host copies 64 bytes and advances the destination by the actual
+range length. The subsequent ranges overwrite the extra bytes before
+the cache publishes the complete object. Longer ranges and copies near
+the end of either slice use the exact length. About **65–68%** of the
+range operations in the two packs qualify. All **5,628** reconstructed
+deltas matched Git in the isolated replay. The full indexer uses the
+64-byte copy. [Host implementation](src/pack/stream.rs) ·
+[Range model and replay results](pack-gather-width-results.json)
+
+In the 29-round series with separately linked runners, the change cut
+paired CPU by **0.30–0.92%** across the two cores and packs. In the
+43-round confirmation, paired CPU changed by **0.62% lower to 0.02%
+higher** and wall time fell **0.19–0.57%**. The candidate used
+**27.9–32.3% less CPU** than stock Gitoxide. The strongest measured
+matched Rust build still used less CPU in all four comparisons, with
+Squid **1.9–2.3% higher**. The larger pack used **2.6–3.2% more peak RSS**
+than the matched Rust controls in the confirmation. The final formatted
+build had identical machine code and read-only data. In its 23-round
+check, paired CPU ranged from **0.55% lower to 0.17% higher** and paired
+peak RSS rose **0.46–0.77%** against the original runner. All six suite
+output witnesses matched. [Whole-pack samples and artifact identities](pack-gather-width-results.json)
+
+Filling a bounded plan array and writing its lanes by index saved
+**5.7–7.2%** in the isolated plan-building replay. The whole-pack CPU
+change ranged from **0.24% lower to 0.77% higher**. The maintained
+decoder continues appending to its owned array. The earlier phase
+profile puts **1.1–1.4 ms** of larger-pack CPU in the extra work of
+producing and applying a separate plan. A native entry that can write
+an ordinary owned array result directly into checked host storage
+could remove both steps. It needs a result-span lifetime and cleanup
+contract so the caller can publish the output only on success.
+[Plan prototype and bounds witnesses](pack-gather-width-results.json) ·
+[Calibrated phase profile](pack-operand-packet-results.json)
 
 ## Reproduce
 

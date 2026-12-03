@@ -147,13 +147,22 @@ fn gather(plan: &[u8], base: &[u8], commands: &[u8], mut target: &mut [u8]) -> R
         ensure!(length > 0, "empty delta copy range");
         let bytes = source
             .get(offset..)
-            .and_then(|tail| tail.get(..length))
             .context("delta plan reads outside input")?;
-        let (slot, tail) = target
-            .split_at_mut_checked(length)
-            .context("delta plan writes outside output")?;
-        slot.copy_from_slice(bytes);
-        target = tail;
+        // Later segments overwrite the extra bytes before the complete output
+        // is published. Both fixed-width accesses stay within their slices.
+        if length <= 64 && bytes.len().min(target.len()) >= 64 {
+            target[..64].copy_from_slice(&bytes[..64]);
+            target = &mut target[length..];
+        } else {
+            let bytes = bytes
+                .get(..length)
+                .context("delta plan reads outside input")?;
+            let (slot, tail) = target
+                .split_at_mut_checked(length)
+                .context("delta plan writes outside output")?;
+            slot.copy_from_slice(bytes);
+            target = tail;
+        }
     }
     ensure!(target.is_empty(), "delta plan output size differs");
     Ok(())
