@@ -1533,6 +1533,67 @@ generated loop and register pressure on both the filename and count paths.
 The measured source change puts the expected filename saving near one
 percent. [Packet replay and prototype changes](filename-cursor-results.json)
 
+### Reusing the filename window in place
+
+The host prototype retains the few bytes needed for a split literal in
+the current input window. After a miss it moves that suffix to the front
+and reads after it. The first batch still saves the suffix of each file
+that needs another read. Both Squid and the Rust control used this policy.
+The guest and all six scored workload definitions stayed the same.
+
+On the original filename workload, reducing the per-worker cap from
+64 KiB to 32 KiB lowered Squid's paired peak RSS by **3.47–3.64%** versus
+the same in-place runner at 64 KiB. CPU ranged from **1.45% lower to
+0.92% higher**. With the same 32 KiB cap and in-place reader, Squid
+used **1.0–1.6% more paired CPU** and **1.5–2.7% more peak RSS** than
+Rust across the two placements. A twofold growth
+variant made the Rust control **6.1–6.2% faster on CPU** than its original
+reader. The 32 KiB Squid variant used **6.8–7.4% more CPU** than that Rust
+control. These are medians from 19 paired rounds per placement.
+
+Replaying the original `return` search over actual file lengths and
+match positions predicts that twofold growth reads **16.2% fewer bytes**
+at a 64 KiB cap. It calls read **6.4% more often**. On the same tree with
+the sparse literal `NETDEV_TX_BUSY`, twofold growth predicts **28% more
+reads** with under **1%** fewer bytes. In 13 paired diagnostic rounds
+per placement, the 32 KiB cap added **1.4–3.6%** Squid CPU and twofold
+growth added **3.7–6.6%** versus the 64 KiB in-place reader. The scored
+runner keeps its existing windows. The four in-place variants passed
+288 checks across the standard inputs and extra file seams, including
+injected short reads and interruptions.
+[Paired samples, read model, and witnesses](filename-refill-results.json)
+
+### Linking the scanner and calling typed cleanup
+
+A second prototype linked the guest's C objects into the runner. Its
+dynamic control used the same objects as a shared library. Across both
+core placements, linking saved **0.68–1.77% peak RSS** on filenames and
+**0.76–1.67%** on dense source counts. Paired CPU ranged from **1.15%
+lower to 0.23% higher** on filenames and fell **0.88–1.59%** on dense
+counts. The linked arm still used **2.4–4.1% more CPU** for filenames
+and **3.5–4.1% more CPU** for dense counts than the original matched Rust
+runner.
+
+The pinned Wtime helper looked for `blot:finish_invocation`. The Squid
+module exports `squid:finish_invocation`, and the named host call
+resolves it correctly. A Wtime source probe taught C and x64 to resolve
+the Squid name for the typed helper too, using the exact same Wasm.
+The typed x64 call saved **0.20–1.52% CPU** on filenames and changed
+dense-source CPU by **−0.09% to +0.27%** versus the named call in the same
+module. Results from the typed C call varied by placement. Each timed
+run checked the full output hash. Six native variants passed the 14
+standard edge cases. A malformed-packet replay confirmed that the
+typed helper reclaimed the same live owner as the named call and that
+the same instance could scan again.
+
+A typed helper is a small runtime change. The measured savings cover
+only part of the gap. A larger option is an AOT entry that resolves the
+scalar export once and combines dispatch with invocation cleanup.
+It would need a scoped result contract and checked trap recovery. It can
+remove another trip through the host boundary, while the dense-source
+profile puts more of the remaining CPU cost in scanning the file bytes.
+[Linking, typed-call samples, and recovery witness](filename-refill-results.json) · [Dense-source profile](source-backend-recheck.json)
+
 ## The scanner
 
 `io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
