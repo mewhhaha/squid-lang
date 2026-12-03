@@ -45,8 +45,34 @@ header settings matched upstream on repeated requests and path aliases.
 
 Passing the cached block through the response extension map added two
 allocation calls per serial request in deferred mode, from **2.00 to
-4.00**. Carrying the reference in Hyper's existing full-body path is a
-way to test whether avoiding those allocations yields a larger benefit.
+4.00**. A second prototype carried the template with the body through
+Hyper's existing path for complete bodies. This brought allocations to
+**1.00** per small-file request and lowered the mixed-plan count from
+**3.37 to 2.58** against the same binary with templates disabled. Empty
+files still use the extension path. Eight additional responses checked
+empty files, epoch timestamps, ranges, and connection-close fallback.
+
+In three rounds per placement on all original plans, the second prototype
+used **6.0–6.1% less CPU** on small files at 32 clients against the same
+binary with templates disabled. Mixed-plan CPU ranged from **7.9% lower
+to 5.6% higher**. Against cached SWS and cached Ferron, mixed p99 changed
+sign between placements. A five-round mixed-only repeat at each placement
+gave the following median paired changes.
+
+| Reference | Server CPU per request | p99 | Requests per second |
+| --- | ---: | ---: | ---: |
+| Same build with templates disabled | −7.7% to −2.5% | −7.3% to −5.3% | +9.4% to +12.9% |
+| Matched native Rust trie with the same template path | +1.1% to +6.4% | +1.2% to +19.4% | −33.9% to −8.1% |
+
+The follow-up checked **6,552,000** timed responses using the original Go
+driver. Every Squid arm used the same compiled catalog. All tested modes
+preserved upstream response semantics. CPU pressure still varied by round,
+and the latency ranking was sensitive to placement. The case study keeps
+the prototype as an experiment. A protocol-level interface for complete
+immutable responses could carry the same optimization to the file-region
+writer. Qualifying that design would require the file-region parity tests
+and a client on a second machine to test whether the latency gain survives
+independent client and server schedulers.
 [Paired timings, allocation counts, and prototype patches](wire-template-results.json)
 
 ### Compiling path normalization into the catalog
