@@ -4326,8 +4326,14 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
     let children = m.children(id);
     let operation, unknown = squid_check_storage_ops::opFromCode(n.c);
     if unknown == squid_error::Error.none {
+        if operation == squid_check_storage_ops::Op.unzip {
+            let input = visit(self_, m, children[0]);
+            let has_aliases = elementHolds(self_, m, m.typeOf(children[0]));
+            if has_aliases { escape(self_, input); }
+            return Value { fact: if has_aliases { none } else { deep }, exits: input.exits, .. };
+        }
         if operation == squid_check_storage_ops::Op.zip { return visit(self_, m, children[0]); }
-        if operation == squid_check_storage_ops::Op.length || operation == squid_check_storage_ops::Op.index || operation == squid_check_storage_ops::Op.index_value {
+        if operation == squid_check_storage_ops::Op.length || operation == squid_check_storage_ops::Op.zip_length || operation == squid_check_storage_ops::Op.index || operation == squid_check_storage_ops::Op.index_value {
             let container = visit(self_, m, children[0]);
             var exits = container.exits;
             for child in children[1..] { let value = visitEscaping(self_, m, child); exits = value.exits || exits; }
@@ -4387,7 +4393,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             }
             return Value { exits: exits, .. };
         }
-        if operation == squid_check_storage_ops::Op.read {
+        if operation == squid_check_storage_ops::Op.read || operation == squid_check_storage_ops::Op.zip_at {
             let container = visit(self_, m, children[0]);
             let index = visitEscaping(self_, m, children[1]);
             let exits = container.exits || index.exits;

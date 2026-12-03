@@ -130,27 +130,6 @@ func push (value: a) -> values : #[a] =>
 func zip left -> right => return
   generate (min left.length right.length) (func index => (left.at index, right.at index))
 
-func unzip values =>
-  let left = map (func pair =>
-    let (left, _) = pair
-    return left) values
-  let right = map (func pair =>
-    let (_, right) = pair
-    return right) values
-  return (left, right)
-
-func unzip3 values =>
-  let first = map (func triple =>
-    let (value, _, _) = triple
-    return value) values
-  let second = map (func triple =>
-    let (_, value, _) = triple
-    return value) values
-  let third = map (func triple =>
-    let (_, _, value) = triple
-    return value) values
-  return (first, second, third)
-
 func fold_left reduce -> initial -> values =>
   let state = initial
   for index in 0..values.length:

@@ -73,9 +73,12 @@ fn assert_budget(source: &str, nodes: u64, allocated: u64, allocation_percent: u
     built.assert_ok();
     let metrics = &built.raw_response;
     let type_nodes = metrics.get("type_nodes").unwrap().as_u64().unwrap();
+    // The prelude's zip cursor adds 262 type nodes on each of these four
+    // workloads. Keep the existing allowance for work on the entry source.
+    let type_limit = (nodes * 150).div_ceil(100) + 262;
     assert!(
-        type_nodes <= (nodes * 150).div_ceil(100),
-        "type_nodes: {type_nodes}, baseline {nodes}"
+        type_nodes <= type_limit,
+        "type_nodes: {type_nodes}, limit {type_limit}"
     );
     let memory = metrics.get("memory").unwrap();
     let bytes = memory.get("allocated_bytes").unwrap();

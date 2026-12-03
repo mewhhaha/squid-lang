@@ -82,6 +82,97 @@ recursive fn equalStorageType(types: const squid_check_core::Types&, left: squid
 struct Pair { expected: squid_check_types::Id, actual: squid_check_types::Id }
 struct Contract { pairs: Pair[4] = [default<Pair>(); 4], len: i64 = 0 }
 fn same(self_: Contract&, expected: squid_check_types::Id, actual: squid_check_types::Id) { self_.pairs[self_.len] = Pair { expected, actual , ..}; self_.len += 1; }
+fn tupleTypeEqual(m: const squid_check_core::Module&, lhs: u32, rhs: u32) -> bool {
+    var budget: i64 = 512;
+    let equal, error = equalStorageType(m.types, lhs, rhs, budget, 0);
+    return error == squid_error::Error.none && equal;
+}
+
+fn sequenceTypeArguments(m: const squid_check_core::Module&, wrapper: squid_check_types::Node, is_result: bool) -> const u32[:] {
+    let arguments = m.types.nominalArguments(wrapper);
+    if arguments.len == 1 && is_result {
+        return m.types.list(squid_check_storage_types::productMembers(m.types, arguments[0]));
+    }
+    return arguments;
+}
+
+fn tupleOperationValid(m: const squid_check_core::Module&, op: squid_check_storage_ops::Op, args: const u32[:], result: u32) -> bool {
+    let source = m.typeOf(args[0]);
+    var input = source;
+    var output = result;
+    var collection_item: u32 = 0;
+    var sequence_result = false;
+    var second = squid_check_types::List {};
+    if op == squid_check_storage_ops::Op.unzip {
+        let item = squid_check_storage_types::readableElement(m.types, source);
+        if !item.present { return false; }
+        input = item.value;
+    } else if op == squid_check_storage_ops::Op.folds {
+        let item = squid_check_storage_types::readableElement(m.types, m.typeOf(args[1]));
+        if !item.present { return false; }
+        collection_item = item.value;
+    } else if op == squid_check_storage_ops::Op.map_tuple {
+        second = squid_check_storage_types::productMembers(m.types, m.typeOf(args[1]));
+    } else if op == squid_check_storage_ops::Op.sequence {
+        let wrapper = m.types.node(result);
+        if wrapper.tag != squid_check_types::Tag.nominal { return false; }
+        var known = false;
+        for nominal in m.nominals {
+            if nominal.identity.unit != wrapper.a || nominal.identity.decl != wrapper.b { continue; }
+            let name = m.name(nominal.diagnostic_name);
+            sequence_result = name == "Result";
+            known = sequence_result || name == "Maybe";
+            break;
+        }
+        if !known { return false; }
+        let parameters = sequenceTypeArguments(m, wrapper, sequence_result);
+        if parameters.len != (if sequence_result { 2 } else { 1 }) { return false; }
+        output = parameters[0];
+    }
+    let inputs = squid_check_storage_types::productMembers(m.types, input);
+    let outputs = squid_check_storage_types::productMembers(m.types, output);
+    if inputs.len == 0 || inputs.len != outputs.len { return false; }
+    if op == squid_check_storage_ops::Op.map_tuple && second.len != inputs.len { return false; }
+    let result_types = m.types.list(outputs);
+    for field, index in m.types.list(inputs) {
+        let target = result_types[index];
+        match op {
+            unzip => {
+                let column = m.types.node(target);
+                if column.tag != squid_check_types::Tag.array || !tupleTypeEqual(m, field, column.a) { return false; }
+            },
+            map_tuple => {
+                let callback = m.types.node(field);
+                if callback.tag != squid_check_types::Tag.function || callback.c != 0 ||
+                    !tupleTypeEqual(m, callback.a, m.types.list(second)[index]) || !tupleTypeEqual(m, callback.b, target) { return false; }
+            },
+            folds => {
+                let parts = m.types.list(squid_check_storage_types::productMembers(m.types, field));
+                if parts.len != 3 { return false; }
+                let step = m.types.node(parts[1]);
+                let finish = m.types.node(parts[2]);
+                if step.tag != squid_check_types::Tag.function || finish.tag != squid_check_types::Tag.function ||
+                    step.c != 0 || finish.c != 0 { return false; }
+                let pair = m.types.list(squid_check_storage_types::productMembers(m.types, step.a));
+                if pair.len != 2 || !tupleTypeEqual(m, pair[0], parts[0]) || !tupleTypeEqual(m, pair[1], collection_item) ||
+                    !tupleTypeEqual(m, step.b, parts[0]) || !tupleTypeEqual(m, finish.a, parts[0]) ||
+                    !tupleTypeEqual(m, finish.b, target) { return false; }
+            },
+            sequence => {
+                let wrapper = m.types.node(result);
+                let current = m.types.node(field);
+                if current.tag != squid_check_types::Tag.nominal || current.a != wrapper.a || current.b != wrapper.b { return false; }
+                let parameters = sequenceTypeArguments(m, wrapper, sequence_result);
+                let given = sequenceTypeArguments(m, current, sequence_result);
+                if given.len != parameters.len || !tupleTypeEqual(m, given[0], target) { return false; }
+                if given.len == 2 && !tupleTypeEqual(m, given[1], parameters[1]) { return false; }
+            },
+            _ => { return false; },
+        }
+    }
+    return true;
+}
+
 fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Contract, squid_error::Error {
     let n = m.node(id); let op, error = squid_check_storage_ops::opFromCode(n.c);
     if error != squid_error::Error.none { return Contract {..}, squid_error::Error.invalid_artifact; }
@@ -127,6 +218,18 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
                 let equal, error = equalStorageType(m.types, view.value.element, item_types[index], budget, 0);
                 if error != squid_error::Error.none { return Contract {..}, error; }
                 if !equal { return Contract {..}, squid_error::Error.invalid_artifact; }
+            }
+        },
+        unzip, map_tuple, folds, sequence => {
+            if !tupleOperationValid(m, op, args, n.ty) { return Contract {..}, squid_error::Error.invalid_artifact; }
+        },
+        zip_length, zip_at => {
+            if !kind.present || kind.value.kind != squid_check_storage_types::zipped { return Contract {..}, squid_error::Error.invalid_artifact; }
+            if op == squid_check_storage_ops::Op.zip_at {
+                same(result, squid_check_types::u32_type, m.typeOf(args[1]));
+                same(result, kind.value.element, n.ty);
+            } else {
+                same(result, squid_check_types::u32_type, n.ty);
             }
         },
         load => { if !kind.present || (kind.value.kind != squid_check_storage_types::ref && kind.value.kind != squid_check_storage_types::link) { return Contract {..}, squid_error::Error.invalid_artifact; }

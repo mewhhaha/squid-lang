@@ -17083,7 +17083,7 @@ recursive fn emitLoopCore(
             } else {
                 let previous_range = f.checked_range;
                 f.checked_range = range;
-                let element, error = if tagOf(g, source.ty) == squid_direct_types::Tag.tuple {
+                let element, error = if g.types.isZipped(source.ty) {
                     readZippedItem(g, f, zipped_views, zipped_starts, current, id)
                 } else {
                     readElement(g, f, source, current, id)
@@ -17957,7 +17957,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             if !used_ptr_view {
                 index = constLocal(g, f, 0);
-                if tagOf(g, source.ty) == squid_direct_types::Tag.tuple {
+                if g.types.isZipped(source.ty) {
                     let views, starts, length, error = prepareZipLoop(g, f, source, id, body_no_resize);
                     if error != squid_direct_types::Error.none { return neverVal(), error; }
                     zipped_views = views;

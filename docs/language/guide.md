@@ -395,7 +395,8 @@ Use `zip (first, second, ...)` to walk borrowed views in lockstep. Pass a
 nonempty tuple of views, either inline or as a variable. Each iteration yields
 a flat tuple in the same order, with the original element type at each position.
 The shortest view determines the number of iterations. The zipped value borrows
-its sources and produces one tuple at a time.
+its sources and produces one tuple at a time. Use `for` to consume it in place,
+`collect` to build a collection, or `.iter` and `.next` to walk it explicitly.
 
 ```squid
 func active_total (scores: &[U32]) -> (active: &[Bool]) -> (weights: &[U32]): U32 =>
@@ -406,6 +407,40 @@ func active_total (scores: &[U32]) -> (active: &[Bool]) -> (weights: &[U32]): U3
 ```
 
 ## Data, records, tuples, patterns
+
+Tuple operations derive their result types from the fields at each call site.
+Use `unzip rows` to split an array or view of tuples into a tuple of owned arrays
+in one traversal, preserving row order. This replaces the earlier
+`std/array.unzip` and `std/array.unzip3` helpers.
+
+```squid
+let (scores, flags, labels) = unzip #[(7u32, true, "oak"), (3u32, false, "ash")]
+```
+
+`map_tuple functions values` takes one pure unary function per field. Each
+function's result determines the corresponding output type, and the functions
+run in tuple order. Both tuples can be passed as variables.
+
+```squid
+let transforms = (func (n: U32) => n + 1, func flag => if flag then "yes" else "no")
+let (next, answer) = map_tuple transforms (6u32, true)
+```
+
+`sequence candidates` combines a tuple of `Maybe` values into a `Maybe` of
+the payload tuple. A tuple of `Result` values with a common error type works
+similarly. Arguments evaluate normally, then `sequence` returns the first
+failure from left to right, or all the payloads in order.
+
+Use `folds reducers source` to run a tuple of reducers over one array or view.
+Each reducer has its own initial state, pure step, and pure finalizer. Every
+step sees the inputs in order. Finalizers also run on empty inputs.
+
+```squid
+import * as fold from "std/fold"
+
+func stats (scores: &[U32]) =>
+  return folds (fold.sum (), fold.count (), fold.min (), fold.max ()) scores
+```
 
 Declare nominal algebraic types with `type ... is data`, including generic
 parameters: `type Tree a is data = $Leaf a | $Branch (Tree a, Tree a)`.
@@ -1316,7 +1351,7 @@ a demand parameter or unit thunk when delayed evaluation is part of the
 program's intended behavior.
 
 `std/array` also supplies `map`, `filter`, `filter_map`, `slice start count`,
-`concat`, `flatten`, `push`, `zip`, `unzip`, and `unzip3`. Collection arguments
+`concat`, `flatten`, `push`, and `zip`. Collection arguments
 come last for pipelines. Construction callbacks are pure; use `fold_left` or a
 loop to sequence effects. Import `Vec2` and `Vec3` from `std/vector` for vector
 operators and receiver members such as `dot`, `length`, and `normalized`.

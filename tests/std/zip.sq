@@ -53,3 +53,19 @@ test "a local zip shadows the built-in":
   for (a, b) in @storage.zip (view, view):
     result := self + a + b
   use test.eq "qualified zip" 2u32 result
+
+@[test.suite]
+test "zip is a cursor source":
+  let scores = #[7u32, 8u32, 9u32]
+  let flags = #[true, false]
+  let together = zip (&scores[0..3], &flags[0..2])
+  let pairs: #[(U32, Bool)] = collect together
+  let sum = 0u32
+  for (score, true) in pairs:
+    sum := self + score
+  use test.eq "length" 2u32 pairs.length
+  use test.eq "value" 7u32 sum
+  let $Some ((first, flag), _) = together.iter.next else:
+    panic "expected a zipped item"
+  use test.eq "first item" 7u32 first
+  use test.eq "first flag" true flag

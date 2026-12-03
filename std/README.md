@@ -578,7 +578,7 @@ Additional functions in `std/array`:
 | `concat left right`, `flatten ranges payload` | Concatenates arrays or payload ranges in order |
 | `push value values`                           | Appends one value                              |
 | `zip left right`                              | Pairs elements up to the shorter length        |
-| `unzip pairs`, `unzip3 triples`               | Separates tuple columns                        |
+| `unzip rows` (built-in)                       | Separates an array or view of tuples into typed columns in one pass |
 
 Filtering evaluates its predicate/transform once per element. These helpers
 handle empty arrays. An invalid slice traps or fails constant evaluation.

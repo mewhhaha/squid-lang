@@ -1163,6 +1163,9 @@ fn qualifiedImportBinding(self_:Engine&,key:Qualified)->squid_support::Option<u3
 fn source_duplicate_name(self_:const Engine&)->u32,bool {let value=self_.sourceDuplicateName();return value.value,value.present;}
 fn source_operator_target_exists(self_:Engine&,name:u32)->bool,squid_error::Error {return self_.sourceOperatorTargetExists(name);}
 fn source_value_exists(self_:Engine&,name:u32)->bool,squid_error::Error {return self_.sourceValueExists(name);}
+fn source_storage_fallback(self_: const Engine&, name: u32) -> bool {
+    return squid_check_storage_ops::lookupBare(self_.pool.get(name)).present;
+}
 fn source_record_target(self_:Engine&,name:u32)->u32,squid_error::Error {return self_.sourceRecordTarget(name);}
 fn source_argument_is_type(self_:Engine&,source:u32,argument:u32)->bool,squid_error::Error {return self_.sourceArgumentIsType(source,argument);}
 fn source_declaration_header(self_:Engine&,source:u32)->squid_error::Error {return self_.sourceDeclarationHeader(source);}
@@ -2329,29 +2332,155 @@ fn storageTypeDiagnostic(self_: Engine&, source: u32, text: const u8[:]) -> u32,
     return self_.types.fresh();
 }
 
+// Tuple operations share the arity check and construction of their output
+// product. Each operation supplies the transformation for one field.
+recursive fn tupleStorageOperation(self_: Engine&, op: squid_check_storage_ops::Op, first: u32, input: u32, second: u32) -> u32, squid_error::Error {
+    var product = input;
+    if op == squid_check_storage_ops::Op.unzip {
+        let item = squid_check_storage_types::readableElement(self_.types, input);
+        if !item.present { return storageTypeDiagnostic(self_, first, "unzip expects an array or view of tuples"); }
+        product = item.value;
+    }
+    let members = squid_check_storage_types::productMembers(self_.types, self_.types.head(product, 0));
+    if members.len == 0 { return storageTypeDiagnostic(self_, first, "expected a nonempty tuple"); }
+
+    var other: u32 = 0;
+    var other_members = squid_check_types::List {};
+    if second != 0 {
+        let second_ty, err = self_.expression(second);
+        if err != squid_error::Error.none { return 0, err; }
+        let root, err = self_.types.resolve(second_ty, 0);
+        if err != squid_error::Error.none { return 0, err; }
+        if op == squid_check_storage_ops::Op.folds {
+            let item = squid_check_storage_types::readableElement(self_.types, root);
+            if !item.present { return storageTypeDiagnostic(self_, second, "folds expects an array or view"); }
+            other = item.value;
+        } else {
+            other_members = squid_check_storage_types::productMembers(self_.types, root);
+            if other_members.len != members.len {
+                return storageTypeDiagnostic(self_, second, "map_tuple expects one function for each input field");
+            }
+        }
+    }
+
+    var wrapper = squid_check_types::NominalIdentity { 0, 0, .. };
+    var error_ty: u32 = 0;
+    var result_packed = false;
+    if op == squid_check_storage_ops::Op.sequence {
+        let first_member = self_.types.node(self_.types.head(self_.types.list(members)[0], 0));
+        if first_member.tag != squid_check_types::Tag.nominal {
+            return storageTypeDiagnostic(self_, first, "sequence expects a tuple of Maybe values or a tuple of Result values");
+        }
+        let maybe = self_.lookupBuiltinNominal("Maybe", 1);
+        let result = self_.lookupBuiltinNominal("Result", 2);
+        wrapper = squid_check_types::NominalIdentity { first_member.a, first_member.b, .. };
+        let prelude = if self_.builtin_catalog { self_.unit } else { self_.prelude_unit };
+        if wrapper.unit != prelude {
+            return storageTypeDiagnostic(self_, first, "sequence expects prelude Maybe or Result values");
+        }
+        if result.present && self_.nominals[result.value].identity == wrapper {
+            let found, _, failure, err = extractNominalPair(self_, first_member);
+            if err != squid_error::Error.none { return 0, err; }
+            if !found { return storageTypeDiagnostic(self_, first, "expected Result with a success and error type"); }
+            error_ty = failure;
+            result_packed = self_.types.nominalArguments(first_member).len == 1;
+        } else if !maybe.present || self_.nominals[maybe.value].identity != wrapper {
+            return storageTypeDiagnostic(self_, first, "sequence expects a tuple of Maybe values or a tuple of Result values");
+        }
+    }
+
+    var output: u32[>..<] = [];
+    for index in 0..members.len {
+        let field = self_.types.head(self_.types.list(members)[index], 0);
+        let argument = if other_members.len != 0 { self_.types.list(other_members)[index] } else { other };
+        let result, err = transformTupleStorageField(self_, op, field, argument, wrapper, error_ty, first);
+        if err != squid_error::Error.none { return 0, err; }
+        output.push(result);
+    }
+    let tuple, err = self_.types.product(output);
+    if err != squid_error::Error.none { return 0, err; }
+    match op {
+        zip => { return self_.types.nominal(squid_check_types::NominalIdentity { 0xffffffff, squid_check_storage_types::zipped, .. }, [input, tuple]); },
+        sequence => {
+            if error_ty == 0 { return self_.types.nominal(wrapper, [tuple]); }
+            if !result_packed { return self_.types.nominal(wrapper, [tuple, error_ty]); }
+            let pair, err = self_.types.product([tuple, error_ty]);
+            if err != squid_error::Error.none { return 0, err; }
+            return self_.types.nominal(wrapper, [pair]);
+        },
+        _ => { return tuple, squid_error::Error.none; },
+    }
+}
+
+fn tupleCallback(self_: Engine&, actual: u32, input: u32, output: u32, source: u32) -> squid_error::Error {
+    let arrow, err = self_.types.function(input, output);
+    if err != squid_error::Error.none { return err; }
+    return self_.constrain(actual, arrow, source);
+}
+
+fn transformTupleStorageField(self_: Engine&, op: squid_check_storage_ops::Op, field: u32, argument: u32, wrapper: squid_check_types::NominalIdentity, error_ty: u32, source: u32) -> u32, squid_error::Error {
+    match op {
+        zip => {
+            let view = squid_check_storage_types::info(self_.types, field);
+            if !view.present || !squid_check_storage_types::isView(view.value.kind) {
+                return storageTypeDiagnostic(self_, source, "zip expects each input to be a borrowed view");
+            }
+            return view.value.element, squid_error::Error.none;
+        },
+        unzip => { return self_.types.array(field); },
+        map_tuple => {
+            let result, err = self_.types.fresh();
+            if err != squid_error::Error.none { return 0, err; }
+            return result, tupleCallback(self_, field, argument, result, source);
+        },
+        folds => {
+            let description = squid_check_storage_types::productMembers(self_.types, field);
+            if description.len != 3 {
+                return storageTypeDiagnostic(self_, source, "each fold needs (initial, step, finish)");
+            }
+            let state = self_.types.list(description)[0];
+            let step = self_.types.list(description)[1];
+            let finish = self_.types.list(description)[2];
+            let result, err = self_.types.fresh();
+            if err != squid_error::Error.none { return 0, err; }
+            let input, err = self_.types.product([state, argument]);
+            if err != squid_error::Error.none { return 0, err; }
+            let err = tupleCallback(self_, step, input, state, source);
+            if err != squid_error::Error.none { return 0, err; }
+            return result, tupleCallback(self_, finish, state, result, source);
+        },
+        sequence => {
+            let node = self_.types.node(field);
+            if node.tag != squid_check_types::Tag.nominal || node.a != wrapper.unit || node.b != wrapper.decl {
+                return storageTypeDiagnostic(self_, source, "all sequence fields must use the same wrapper");
+            }
+            if error_ty != 0 {
+                let found, result, failure, err = extractNominalPair(self_, node);
+                if err != squid_error::Error.none { return 0, err; }
+                if !found { return storageTypeDiagnostic(self_, source, "expected Result with a success and error type"); }
+                return result, self_.constrain(failure, error_ty, source);
+            }
+            return self_.types.nominalArguments(node)[0], squid_error::Error.none;
+        },
+        _ => { return 0, squid_error::Error.invalid_artifact; },
+    }
+}
+
 recursive fn storageApplication(self_:Engine&,id:u32)->squid_support::Option<u32>,squid_error::Error {var head=id;var backwards:u32[3]=[0;3];var count:i64=0;while self_.tree.node(head).tag==squid_parse_ast::tag_apply {let application=self_.tree.node(head);if count<backwards.len {backwards[count]=application.b;}count+=1;head=application.a;}let syntax=self_.tree.node(head);var operation=squid_support::none<squid_check_storage_ops::Op>();var from_intrinsic=false;if syntax.tag==squid_parse_ast::tag_intrinsic {operation=squid_check_storage_ops::lookup(self_.pool.get(syntax.a));from_intrinsic=true;}else if syntax.tag==squid_parse_ast::tag_name {let builtin=squid_check_storage_ops::lookupBare(self_.pool.get(syntax.a));if builtin.present && !self_.lookup(syntax.a).present {let existing,err=self_.globalBinding(syntax.a);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}if !existing.present {operation=builtin;}}}if !operation.present {return squid_support::none<u32>(),squid_error::Error.none;}let op=operation.value;if count!=squid_check_storage_ops::arity(op) {let err=self_.diagnostic(Code.call_arity,id);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}let root,err=self_.types.fresh();return squid_support::some(root),err;}let first=backwards[count-1];let input,err=self_.expression(first);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}let resolved,err=self_.types.resolve(input,0);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}let kind=squid_check_storage_types::info(self_.types,resolved);let element=squid_check_storage_types::readableElement(self_.types,resolved);let result,err=storageOperation(self_,id,op,first,input,resolved,kind,element,from_intrinsic,backwards[..count]);return squid_support::some(result),err;}
 recursive fn storageOperation(self_:Engine&,id:u32,op:squid_check_storage_ops::Op,first:u32,input:u32,resolved:u32,kind:squid_support::Option<squid_check_storage_types::Info>,element:squid_support::Option<u32>,from_intrinsic:bool,backwards:const u32[:])->u32,squid_error::Error {var result=squid_check_types::unit;var valid=true;let index_element=squid_check_storage_types::indexReadableElement(self_.types,resolved);let iter_element=squid_check_storage_types::iterableElement(self_.types,resolved);let is_owned_packed=squid_check_storage_types::isOwnedPacked(self_.types,resolved);let is_owned_seq=squid_check_storage_types::isOwnedSeq(self_.types,resolved);let seq_elem=squid_check_storage_types::seqElement(self_.types,resolved);let is_growable=self_.types.node(resolved).tag==squid_check_types::Tag.array || is_owned_packed || is_owned_seq;match op {
  ref=>{var place=first;while self_.tree.node(place).tag==squid_parse_ast::tag_group {place=self_.tree.node(place).a;}valid=self_.tree.node(place).tag==squid_parse_ast::tag_name || self_.tree.node(place).tag==squid_parse_ast::tag_field_access;let root,err=squid_check_storage_types::make(self_.types,squid_check_storage_types::ref,input);if err!=squid_error::Error.none {return 0,err;}result=root;},
  at,link,view=>{valid=element.present && (op!=squid_check_storage_ops::Op.link || !kind.present || kind.value.kind==squid_check_storage_types::sized_array);let target,err=self_.knownOrFresh(element);if err!=squid_error::Error.none {return 0,err;}var target_kind=squid_check_storage_types::view;if op==squid_check_storage_ops::Op.at {target_kind=squid_check_storage_types::ref;}else if op==squid_check_storage_ops::Op.link {target_kind=squid_check_storage_types::link;}let root,err=squid_check_storage_types::make(self_.types,target_kind,target);if err!=squid_error::Error.none {return 0,err;}result=root;for argument in backwards[..backwards.len-1] {let value,err=self_.expression(argument);if err!=squid_error::Error.none {return 0,err;}let err=self_.constrain(value,squid_check_types::u32_type,argument);if err!=squid_error::Error.none {return 0,err;}}},
  load=>{valid=kind.present && (kind.value.kind==squid_check_storage_types::ref || kind.value.kind==squid_check_storage_types::link);if valid {result=kind.value.element;}else {let value,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}result=value;}},
- zip=>{
-    let shape=self_.types.node(resolved);
-    if shape.tag!=squid_check_types::Tag.product || shape.b==0 {
-        return storageTypeDiagnostic(self_,first,"zip expects a nonempty tuple of views");
+ zip,unzip,sequence=>{return tupleStorageOperation(self_,op,first,resolved,0);},
+ map_tuple,folds=>{return tupleStorageOperation(self_,op,first,resolved,backwards[0]);},
+ zip_length,zip_at=>{
+    if !kind.present || kind.value.kind!=squid_check_storage_types::zipped {
+        return storageTypeDiagnostic(self_,first,"expected a zipped view");
     }
-    var items:u32[>..<]=[];
-    for source_type in self_.types.list(squid_check_types::List{start:shape.a,len:shape.b}) {
-        let view=squid_check_storage_types::info(self_.types,self_.types.head(source_type,0));
-        if !view.present || !squid_check_storage_types::isView(view.value.kind) {
-            return storageTypeDiagnostic(self_,first,"zip expects each input to be a borrowed view");
-        }
-        items.push(view.value.element);
-    }
-    let item,err=self_.types.product(items);
-    if err!=squid_error::Error.none {return 0,err;}
-    let zipped,err=self_.types.nominal(squid_check_types::NominalIdentity{0xffffffff,squid_check_storage_types::zipped, ..},[resolved,item]);
-    if err!=squid_error::Error.none {return 0,err;}
-    result=zipped;
+    if op==squid_check_storage_ops::Op.zip_length {return squid_check_types::u32_type,squid_error::Error.none;}
+    let position,err=self_.expression(backwards[0]);if err!=squid_error::Error.none {return 0,err;}
+    let err=self_.constrain(position,squid_check_types::u32_type,backwards[0]);if err!=squid_error::Error.none {return 0,err;}
+    return kind.value.element,squid_error::Error.none;
  },
  with_indices=>{return checkIndexScope(self_,id,resolved,backwards[0]);},
  index,indices=>{

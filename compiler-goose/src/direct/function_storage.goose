@@ -1764,7 +1764,9 @@ fn readElement(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, conta
     }
     return loaded, squid_direct_types::Error.none;
 }
-fn prepareZipLoop(g: Generator&, f: Fn&, sources: Val, id: u32, body_no_resize: bool) -> Vals, Words, u32, Error {
+fn prepareZipLoop(g: Generator&, f: Fn&, zipped: Val, id: u32, body_no_resize: bool) -> Vals, Words, u32, Error {
+    // The single-constructor wrapper has the same layout as its view tuple.
+    let sources = Val { g.types.nominalArguments(zipped.ty)[0], zipped.start, zipped.len };
     let count = g.types.tupleItems(sources.ty).len;
     let views = g.reserveVals(count);
     let shortest = local32(g, f);
@@ -3942,6 +3944,169 @@ fn copyHandle(g: Generator&, f: const Fn&, container: Val, result: Val, id: u32)
     return copy(g, f, Val { u32_ty, container.start + 1, 1 }, Val { u32_ty, result.start + 1, 1 }, id);
 }
 
+fn emitTupleMap(g: Generator&, f: Fn&, functions: Val, inputs: Val, ty: Ty, id: u32) -> Val, Error {
+    let results = g.reserveVals(g.types.tupleItems(ty).len);
+    for index in 0..(results.len as i64) {
+        let mapper, error = tupleItem(g, f, functions, index, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let input, error = tupleItem(g, f, inputs, index, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let output, error = applyClosure(g, f, mapper, input, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        g.s.vals[results.start + index] = output;
+    }
+    return packProduct(g, f, id, ty, results);
+}
+
+fn emitUnzip(g: Generator&, f: Fn&, source: Val, ty: Ty, id: u32) -> Val, Error {
+    let length, error = lengthOf(g, f, source, id);
+    if error != squid_direct_types::Error.none { return neverVal(), error; }
+    let count = g.types.tupleItems(ty).len;
+    let columns = g.reserveVals(count);
+    var bases: u32[>..<] = [];
+    var steps: u32[>..<] = [];
+    for index in 0..count {
+        let column_ty = g.types.tupleItems(ty)[index];
+        let column, base, error = createUninit(g, f, column_ty, length, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let step, error = stride(g, f, g.types.node(column_ty).a, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        g.s.vals[columns.start + index] = column;
+        bases.push(base);
+        steps.push(step);
+    }
+
+    let index = constLocal(g, f, 0);
+    let done = open(g, f, OP_block);
+    let next = open(g, f, OP_loop);
+    lget(g, index);
+    lget(g, length);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, done);
+    let row, error = readElement(g, f, source, index, id, 0, false);
+    if error != squid_direct_types::Error.none { return row, error; }
+    for column in 0..count {
+        let cell, error = tupleItem(g, f, row, column, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let address = emitOffsetAddress(g, f, bases[column], index, steps[column]);
+        let error = writeElement(g, f, address, 0, cell, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+    }
+    lget(g, index);
+    i32Const(g, 1);
+    op(g, OP_i32_add);
+    lset(g, index);
+    br(g, f, OP_br, next);
+    close(g, f);
+    close(g, f);
+    return packProduct(g, f, id, ty, columns);
+}
+
+fn emitFolds(g: Generator&, f: Fn&, reducers: Val, source: Val, ty: Ty, id: u32) -> Val, Error {
+    let length, error = lengthOf(g, f, source, id);
+    if error != squid_direct_types::Error.none { return neverVal(), error; }
+    let count = g.types.tupleItems(ty).len;
+    let states = g.reserveVals(count);
+    let steps = g.reserveVals(count);
+    let finishes = g.reserveVals(count);
+    for index in 0..count {
+        let reducer, error = tupleItem(g, f, reducers, index, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let initial, error = tupleItem(g, f, reducer, 0, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let step, error = tupleItem(g, f, reducer, 1, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let finish, error = tupleItem(g, f, reducer, 2, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let state, error = fresh(g, f, initial.ty, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        let error = copy(g, f, initial, state, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        g.s.vals[states.start + index] = state;
+        g.s.vals[steps.start + index] = step;
+        g.s.vals[finishes.start + index] = finish;
+    }
+
+    let index = constLocal(g, f, 0);
+    let done = open(g, f, OP_block);
+    let next = open(g, f, OP_loop);
+    lget(g, index);
+    lget(g, length);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, done);
+    let item, error = readElement(g, f, source, index, id, 0, false);
+    if error != squid_direct_types::Error.none { return item, error; }
+    for at in 0..count {
+        let state = g.s.vals[states.start + at];
+        let step = g.s.vals[steps.start + at];
+        let inputs = g.saveVals([state, item]);
+        let argument, error = packProduct(g, f, id, g.types.node(step.ty).a, inputs);
+        if error != squid_direct_types::Error.none { return argument, error; }
+        let updated, error = applyClosure(g, f, step, argument, id);
+        if error != squid_direct_types::Error.none { return updated, error; }
+        let error = copy(g, f, updated, state, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+    }
+    lget(g, index);
+    i32Const(g, 1);
+    op(g, OP_i32_add);
+    lset(g, index);
+    br(g, f, OP_br, next);
+    close(g, f);
+    close(g, f);
+
+    let results = g.reserveVals(count);
+    for at in 0..count {
+        let result, error = applyClosure(g, f, g.s.vals[finishes.start + at], g.s.vals[states.start + at], id);
+        if error != squid_direct_types::Error.none { return result, error; }
+        g.s.vals[results.start + at] = result;
+    }
+    return packProduct(g, f, id, ty, results);
+}
+
+fn emitTupleSequence(g: Generator&, f: Fn&, source: Val, ty: Ty, id: u32) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let variants, error = g.types.variants(ty);
+    if error != squid_direct_types::Error.none || variants.len != 2 {
+        return neverVal(), g.fail(m, id, "sequence expects Maybe or Result");
+    }
+    let success = g.types.variant_tags[variants.tags];
+    let failure = g.types.variant_tags[variants.tags + 1];
+    let item_ty = g.types.variant_payloads[variants.payloads];
+    let values = g.reserveVals(g.types.tupleItems(item_ty).len);
+    let result, error = fresh(g, f, ty, id);
+    if error != squid_direct_types::Error.none { return result, error; }
+    let exit = open(g, f, OP_block);
+    for index in 0..(values.len as i64) {
+        let member, error = tupleItem(g, f, source, index, id);
+        if error != squid_direct_types::Error.none { return member, error; }
+        let error = emitValueTag(g, f, member, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        i32Const(g, success);
+        op(g, OP_i32_ne);
+        let invalid = open(g, f, OP_if_);
+        let reason, error = unwrapVariant(g, f, member, failure, id);
+        if error != squid_direct_types::Error.none { return reason, error; }
+        let failed, error = wrapVariant(g, f, ty, failure, reason, id);
+        if error != squid_direct_types::Error.none { return failed, error; }
+        let error = copy(g, f, failed, result, id);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        br(g, f, OP_br, exit);
+        close(g, f);
+        let item, error = unwrapVariant(g, f, member, success, id);
+        if error != squid_direct_types::Error.none { return item, error; }
+        g.s.vals[values.start + index] = item;
+    }
+    let tuple, error = packProduct(g, f, id, item_ty, values);
+    if error != squid_direct_types::Error.none { return tuple, error; }
+    let succeeded, error = wrapVariant(g, f, ty, success, tuple, id);
+    if error != squid_direct_types::Error.none { return succeeded, error; }
+    let error = copy(g, f, succeeded, result, id);
+    if error != squid_direct_types::Error.none { return neverVal(), error; }
+    close(g, f);
+    return result, squid_direct_types::Error.none;
+}
+
 recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -3966,7 +4131,39 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let address_function = g.runtime_().address;
     match operation {
-        zip => { return expr(g, f, children[0]); },
+        zip => {
+            let sources, error = expr(g, f, children[0]);
+            if error != squid_direct_types::Error.none { return sources, error; }
+            return Val { ty, sources.start, sources.len }, squid_direct_types::Error.none;
+        },
+        unzip, map_tuple, folds, sequence => {
+            let first, error = expr(g, f, children[0]);
+            if error != squid_direct_types::Error.none { return first, error; }
+            if operation == squid_check_storage_ops::Op.unzip { return emitUnzip(g, f, first, ty, id); }
+            if operation == squid_check_storage_ops::Op.sequence { return emitTupleSequence(g, f, first, ty, id); }
+            let second, error = expr(g, f, children[1]);
+            if error != squid_direct_types::Error.none { return second, error; }
+            if operation == squid_check_storage_ops::Op.map_tuple { return emitTupleMap(g, f, first, second, ty, id); }
+            return emitFolds(g, f, first, second, ty, id);
+        },
+        zip_length, zip_at => {
+            let source, error = expr(g, f, children[0]);
+            if error != squid_direct_types::Error.none { return source, error; }
+            let views, starts, length, error = prepareZipLoop(g, f, source, id, false);
+            if error != squid_direct_types::Error.none { return neverVal(), error; }
+            if operation == squid_check_storage_ops::Op.zip_length {
+                return valOf1(g, squid_direct_types::u32_, length), squid_direct_types::Error.none;
+            }
+            let position, error = expr(g, f, children[1]);
+            if error != squid_direct_types::Error.none { return position, error; }
+            let index, error = scalarLocal(g, f, position, id);
+            if error != squid_direct_types::Error.none { return neverVal(), error; }
+            lget(g, index);
+            lget(g, length);
+            op(g, OP_i32_ge_u);
+            trapBounds(g, f, id);
+            return readZippedItem(g, f, views, starts, index, id);
+        },
         length => {
             let da_idx = findDirectArray(f, localRef(m, children[0]));
             if da_idx >= 0 {

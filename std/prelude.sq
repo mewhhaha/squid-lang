@@ -316,6 +316,16 @@ func View.iter (values: &[a]) => $PoolCursor {values, index: 0}
 func PoolCursor.iter (cursor: PoolCursor a) => cursor
 func PoolCursor.next (cursor: PoolCursor a) => if cursor.index < cursor.values.length then $Some (cursor.values[cursor.index], $PoolCursor {values: cursor.values, index: cursor.index + 1}) else $Nothing
 
+type ZipCursor [sources, items] is data = $ZipCursor { values: Zipped sources items, index: U32, length: U32 }
+func Zipped.iter (values: Zipped sources items): ZipCursor [sources, items] =>
+  return $ZipCursor { values, index: 0, length: @storage.zip_length values }
+func ZipCursor.iter (cursor: ZipCursor [sources, items]) => cursor
+func ZipCursor.next (cursor: ZipCursor [sources, items]): Maybe (items, ZipCursor [sources, items]) =>
+  if cursor.index >= cursor.length:
+    return $Nothing
+  let value = @storage.zip_at cursor.values cursor.index
+  return $Some (value, $ZipCursor { values: cursor.values, index: cursor.index + 1, length: cursor.length })
+
 type SeqCursor a is data = $SeqCursor { values: ~[a], index: U32 }
 func Seq.iter (values: ~[a]): SeqCursor a => $SeqCursor { values: Seq.copy values, index: 0 }
 func SeqCursor.iter (cursor: SeqCursor a): SeqCursor a => $SeqCursor { values: Seq.copy cursor.values, index: cursor.index }

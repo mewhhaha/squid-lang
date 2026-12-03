@@ -1015,3 +1015,18 @@ fn zip_requires_a_nonempty_tuple_of_borrowed_views() {
         reject_cli(&source, "type_mismatch");
     }
 }
+
+#[test]
+fn tuple_operations_enforce_field_shapes() {
+    for expression in [
+        "unzip #[1u32, 2u32]",
+        "map_tuple (identity,) (1u32, true)",
+        "folds ((0u32, identity, identity),) #[true]",
+        "sequence ($Some 1u32, $Ok true)",
+    ] {
+        let source = format!(
+            "io main (): U32 =>\n  let _ = {expression}\n  return 0u32\n"
+        );
+        reject_cli(&source, "type_mismatch");
+    }
+}

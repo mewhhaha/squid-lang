@@ -164,6 +164,11 @@ fn identity(unit: u32, declaration: u32) -> squid_support::Option<Kind> {
     }
     return squid_support::Option<Kind> { false, 0 , ..};
 }
+fn productMembers(store, id: squid_check_types::Id) -> squid_check_types::List {
+    let node = store.node(id);
+    if node.tag != squid_check_types::Tag.product { return squid_check_types::List {}; }
+    return squid_check_types::List { start: node.a, len: node.b, .. };
+}
 fn make(store: squid_check_types::Store&, kind: Kind, element: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
     return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, kind , ..}, [element]);
 }

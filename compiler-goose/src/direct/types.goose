@@ -1112,7 +1112,11 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "zipped type arity"); }
                     let sources, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
-                    result = sources;
+                    let items, ierr = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
+                    if ierr != Error.none { return 0, ierr; }
+                    let made, err = intern(self_, Tag.nominal, [0xffffffff, squid_check_storage_types::zipped, sources, items]);
+                    if err != Error.none { return 0, err; }
+                    result = made;
                 } else if kind.value == squid_check_storage_types::bounded_index {
                     if arguments.len != 1 { return 0, fail(self_, m, ty, "index type arity"); }
                     result = u32_;
@@ -1336,7 +1340,7 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
         nominal => {
             let arguments = m.types.nominalArguments(n);
             let skind = squid_check_storage_types::identity(n.a, n.b);
-            if skind.present {
+            if skind.present && skind.value != squid_check_storage_types::zipped {
                 if skind.value == squid_check_storage_types::shared && arguments.len == 1 {
                     matchInner(self_, m, arguments[0], actual, env, sub_open, depth + 1);
                 } else if squid_check_storage_types::arity(skind.value) == 2 && arguments.len == 2 {
@@ -1378,6 +1382,11 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
 fn concrete(self_: const Types&, ty: Ty, depth: i64) -> bool {
     return (self_.concrete_depth[ty] as i64) <= 64 - depth;
 }
+fn isZipped(self_: const Types&, ty: Ty) -> bool {
+    if self_.node(ty).tag != Tag.nominal { return false; }
+    let identity = self_.nominalIdentity(ty);
+    return identity.unit == 0xffffffff && identity.decl == squid_check_storage_types::zipped;
+}
 fn variantTags(self_: const Types&, value: Variants) -> const u32[:] { return self_.variant_tags[value.tags..value.tags + value.len]; }
 fn variantPayloads(self_: const Types&, value: Variants) -> const Ty[:] { return self_.variant_payloads[value.payloads..value.payloads + value.len]; }
 // The constructors of a concrete nominal type and their payload types.
@@ -1388,6 +1397,15 @@ fn variants(self_: Types&, ty: Ty) -> Variants, Error {
         return Variants {}, Error.unsupported;
     }
     let identity = self_.nominalIdentity(ty);
+    if isZipped(self_, ty) {
+        let arguments = self_.nominalArguments(ty);
+        if arguments.len != 2 || self_.node(arguments[0]).tag != Tag.tuple { return Variants {}, Error.unsupported; }
+        let value = Variants { self_.variant_tags.len as u32, self_.variant_payloads.len as u32, 1 };
+        self_.variant_tags.push(0);
+        self_.variant_payloads.push(arguments[0]);
+        self_.variant_cache[ty] = VariantSlot { true, value };
+        return value, Error.none;
+    }
     let owner .= self_.module(identity.unit);
     if !owner { return Variants {}, Error.unsupported; }
     let ordinal, error = nominalOrdinal(self_, owner, identity);

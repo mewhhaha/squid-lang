@@ -15,7 +15,7 @@ io const answer = func () => return do:
   let payload = array.concat selected #[6]
   let flat = array.flatten #[{start: 0, count: 0}, {start: 0, count: selected.length},
     {start: selected.length, count: 0}, {start: selected.length, count: 1}] payload
-  let (left, right) = array.unzip (array.zip flat mapped)
+  let (left, right) = unzip (array.zip flat mapped)
   break left.at 0 + right.at 1
 const no_payload: Array U32 = #[]
 io const empties = array.length (array.flatten #[{start: 0, count: 0}, {start: 0, count: 0}] no_payload)

@@ -1,0 +1,66 @@
+import * as fold from "std/fold"
+import * as test from "std/test"
+
+@[test.suite]
+test "unzip projects typed columns in order":
+  let rows = #[(3u32, true, b"A", 7i32), (8u32, false, b"BC", 9i32)]
+  let view = &rows[0..2]
+  let (numbers, flags, strings, indexes) = unzip view
+  use test.eq "numbers" #[3u32, 8u32] numbers
+  use test.eq "flags" #[true, false] flags
+  use test.eq "strings" #[b"A", b"BC"] strings
+  use test.eq "indexes" #[7i32, 9i32] indexes
+  let (empty_numbers, empty_flags, _, _) = unzip (&rows[0..0])
+  use test.eq "empty numbers" 0u32 empty_numbers.length
+  use test.eq "empty flags" 0u32 empty_flags.length
+
+@[test.suite]
+test "tuple map transforms each field independently":
+  let mappers = (func (n: U32) => n + 4, func flag => if flag then b"yes" else b"no", func (text: String) => text.length)
+  let inputs = (6u32, true, "abc")
+  let (n, answer, length) = map_tuple mappers inputs
+  use test.eq "number" 10u32 n
+  use test.eq "flag" b"yes" answer
+  use test.eq "text" 3u32 length
+
+@[test.suite]
+test "folds share a traversal with independent state":
+  let values = #[7u32, 2u32, 4u32]
+  let (sum, count, minimum, maximum) = folds (fold.sum (), fold.count (), fold.min (), fold.max ()) values
+  use test.eq "sum" 13u32 sum
+  use test.eq "count" 3u32 count
+  use test.eq "minimum" ($Some 2u32) minimum
+  use test.eq "maximum" ($Some 7u32) maximum
+
+@[test.suite]
+test "folds preserve order and finish empty states":
+  let order = fold.reducer 0u32 (func state -> digit => state * 10 + digit) (func state => state == 139)
+  let values = #[1u32, 3u32, 9u32]
+  let (valid, sum) = folds (order, fold.sum ()) (&values[0..3])
+  use test.eq "left to right" true valid
+  use test.eq "total" 13u32 sum
+  let (valid, smallest) = folds (order, fold.min ()) (&values[0..0])
+  use test.eq "empty finish" false valid
+  use test.eq "empty minimum" true (Maybe.is_none smallest)
+
+@[test.suite]
+test "sequence preserves fields and the first failure":
+  let candidates = ($Some 7u32, $Some true, $Some b"cat")
+  let $Some (amount, ready, word) = sequence candidates else:
+    panic "expected a sequenced tuple"
+  use test.eq "amount" 7u32 amount
+  use test.eq "ready" true ready
+  use test.eq "word" b"cat" word
+  let missing: Maybe Bool = $Nothing
+  use test.eq "missing field" true (Maybe.is_none (sequence ($Some 4u32, missing)))
+  let first: Result [U32, U32] = $Err 17u32
+  let second: Result [Bool, U32] = $Err 29u32
+  let $Err error = sequence (first, second) else:
+    panic "expected a failure"
+  use test.eq "first error" 17u32 error
+  let number: Result [U32, U32] = $Ok 10u32
+  let flag: Result [Bool, U32] = $Ok true
+  let $Ok (n, valid) = sequence (number, flag) else:
+    panic "expected success"
+  use test.eq "result number" 10u32 n
+  use test.eq "result flag" true valid
