@@ -138,6 +138,33 @@ io guarded (input: U32): Bool =>
 }
 
 #[test]
+fn pair_fold_inlines_the_reducer_into_the_loop() {
+    use super::helpers::{disassemble, guest, session};
+    use squid_cli::project_client::BuildOptions;
+
+    let built = session(
+        r#"
+import * as iter from "std/iter"
+
+io score (values: #[U32]): U32 =>
+  return iter.fold_pairs (func (total, (a, b)) => total + 3 * a + b) 0u32 values
+"#,
+        &BuildOptions::default(),
+    );
+    let wat = disassemble(built.wasm());
+    let score = wat
+        .split_once("(func $named.score#")
+        .expect("disassembly should contain score")
+        .1
+        .split("\n  (func ")
+        .next()
+        .unwrap();
+    assert!(score.contains("loop"), "{score}");
+    assert!(!score.contains("call_indirect"), "{score}");
+    assert_eq!(scalar(&mut guest(&built), "score", [1, 2, 3]), 20);
+}
+
+#[test]
 fn static_simd_reads_check_the_full_literal_span() {
     use super::helpers::{disassemble, guest, session};
     use squid_cli::project_client::BuildOptions;

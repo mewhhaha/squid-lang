@@ -240,6 +240,22 @@ pub func fold_own (step: own acc -> (a -> acc ! {| e})) -> (init: own acc) -> (s
   use out <- source step init
   return out
 
+/// Fold over the pairs of positions `i < j` in an array, ordered by `i` and
+/// then `j`. Repeated values are visited at each distinct pair of positions.
+/// The step takes the accumulator and pair together so a literal callback can
+/// inline into the loops without materializing a stream of pairs.
+@[inline]
+pub func fold_pairs (step: (acc, (a, a)) -> acc ! { | e })
+  -> (initial: acc)
+  -> (values: #[a]): acc ! { | e } =>
+    let state = initial
+    for i in 0..values.length:
+      let first = values[i]
+      for j in (i + 1)..values.length:
+        use next <- step (state, (first, values[j]))
+        state := next
+    return state
+
 // Keep trait lookup outside the loop helper so the backend can inline the stream callback.
 @[inline]
 func sum_from (initial: own a) -> (source: (own a -> (a -> a ! {| e})) -> (own a -> a ! {| e})): a ! {| e} where { associated "add" a a a } =>
