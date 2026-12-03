@@ -46,6 +46,41 @@ workers need them. A shared input scheduler would need to lower that
 retirement cost while bounding both pending pages and wait time.
 [Timings, phase traces, and native reproducers](reader-and-filter-results.json)
 
+### Ranking byte pairs in the borrowed scanner
+
+The original Linux source tree contains 9,758 files and 221,437,920
+bytes. Counting candidate positions up to the first match on each
+line showed where the copied scanner's frequency-ranked bytes could
+help the borrowed scanner. For `return`, the ranked pair reduced
+candidate checks from **657,146 to 436,784**. For `NETDEV_TX_BUSY`,
+it reduced them from **4,151 to 2,393**. For the `spin_lock` holdout,
+it increased them from **86,599 to 209,202**.
+
+The borrowed prototype ranker ran inside the guest, using the same
+frequency table as the copied scanner. Computing the pair once per
+worker saved **3.5–6.6% CPU** on dense source counts over the dynamic
+borrowed baseline. That still used **2.2–3.9% more CPU** than the
+statically linked direct Rust control. The prepared pair also used
+**3.4–8.2% more CPU** on sparse source counts and **6.6–8.6% more**
+on the holdout.
+
+A version that chooses between the two pairs using 64 sampled starts
+reduced the holdout penalty, while dense CPU changed by **0.0–2.6%
+lower** and dense wall time increased **2.3–14.3%**. The first 16 bytes
+of a confirmed match contained the newline on **215,009** of the
+**310,128** matching dense-source lines. Reusing the confirmation
+vector to find that newline still added **1.5–1.6% CPU** in the
+endpoint build. The maintained borrowed scanner uses its existing
+filter. All **2,268** timed outputs and **221** edge comparisons
+matched the recorded results or stock ripgrep.
+
+The guest can already prepare a needle through an ordinary `io`
+entry. The measured savings depend on how often the chosen pair
+actually rejects a false start. An online selector could use counts
+from the scan itself, changing pairs at the next unchecked start.
+That would avoid rescanning sample bytes, with a cost for maintaining
+the selection state. [Candidate counts, paired timings, and prototype patches](borrowed-anchor-results.json)
+
 ### Linking the borrowed scanner into a static host
 
 The Linux runner can link the C AOT scanner and GNU C runtime into one
