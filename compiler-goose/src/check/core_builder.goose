@@ -846,6 +846,28 @@ recursive fn expressionSyntax(self_:Builder&,source:u32,syntax:squid_parse_ast::
   var proj:u32=0;if source<self_.source.checked.projections.len {proj=self_.source.checked.projections[source];}
   if proj==squid_check_check::pipe_binary_tag {return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.apply,ty:ty,a:right,b:left, ..});}
   if proj==squid_check_check::pipe_flipped_binary_tag {return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.apply,ty:ty,a:left,b:right, ..});}
+  if proj!=0xffffffff && (proj & squid_check_check::ctor_tag_cmp_mask)==squid_check_check::ctor_tag_cmp_base {
+   let is_ne=(proj & 0x08000000)!=0;
+   let swapped=(proj & 0x04000000)!=0;
+   let ctor_idx=proj & 0x03ffffff;
+   let val_node=if swapped {right} else {left};
+   let val_ty=self_.tables.nodes[val_node].ty;
+   let input_range,ierr=self_.save([val_node]);if ierr!=squid_error::Error.none {return 0,ierr;}
+   let ctor_pat,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constructor,ty:val_ty,a:ctor_idx,b:0, ..});if perr!=squid_error::Error.none {return 0,perr;}
+   let row0,r0err=self_.addPatternRow([ctor_pat]);if r0err!=squid_error::Error.none {return 0,r0err;}
+   let wild_pat,werr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.wildcard,ty:val_ty, ..});if werr!=squid_error::Error.none {return 0,werr;}
+   let row1,r1err=self_.addPatternRow([wild_pat]);if r1err!=squid_error::Error.none {return 0,r1err;}
+   let hit_val,herr=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:squid_check_types::boolean,a:if is_ne {0} else {1}, ..});if herr!=squid_error::Error.none {return 0,herr;}
+   let miss_val,merr=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:squid_check_types::boolean,a:if is_ne {1} else {0}, ..});if merr!=squid_error::Error.none {return 0,merr;}
+   let arm_start=self_.tables.match_arms.len as u32;
+   self_.tables.match_arms.append([
+    squid_check_core::MatchArm{rows:List{start:row0,len:1, ..},body:hit_val,span:self_.source.tree.span(source), ..},
+    squid_check_core::MatchArm{rows:List{start:row1,len:1, ..},body:miss_val,span:self_.source.tree.span(source), ..},
+   ]);
+   let mindex=self_.tables.matches.len as u32;
+   self_.tables.matches.push(squid_check_core::MatchInfo{inputs:input_range,arms:List{start:arm_start,len:2, ..},statement:false, ..});
+   return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.match_,ty:squid_check_types::boolean,a:mindex, ..});
+  }
   let binding=self_.source.checked.resolved[source];
   if proj!=0xffffffff && (proj & 0xc0000000)==squid_check_check::binary_dispatch_tag_base {
    let member_sym=proj & 0x3fffffff;
@@ -1956,7 +1978,7 @@ fn allTypeTags(self_:Builder&)->Error {
   let attr_count=self_.source.tree.list(attr_list).len;
   for ai in 0..attr_count {
    let attr_id=self_.source.tree.list(attr_list)[ai];
-   if squid_parse_ast::isPackedAttr(self_.source.tree,self_.source.names,attr_id) { continue; }
+   if squid_parse_ast::isPackedAttr(self_.source.tree,self_.source.names,attr_id) || squid_parse_ast::isDeriveAttr(self_.source.tree,self_.source.names,attr_id) { continue; }
    let expr_id=self_.source.tree.node(attr_id).a;
    if expr_id==0 || expr_id>=self_.source.checked.expr_types.len || self_.source.checked.expr_types[expr_id]==0 { continue; }
    let val_node,verr=self_.expression(expr_id,0);

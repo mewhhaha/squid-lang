@@ -456,6 +456,22 @@ and zero-trap division. Re-recorded `expected.json`: 0 exit-code diffs, 0
 diagnostic diffs, 0 Wasm byte/SHA diffs across all 113 fixtures; only JSON
 prelude work counters updated (+11 prelude bodies in `std/prelude.sq`).
 
+Type System Checkpoint 3 (3 December 2026: path flow-narrowing, sum-type
+narrowing with nullary-constructor equality, cross-function type guards, and
+`@[derive(Eq, Hash, Ord, Codec)]`) added 1/2-hop field-path flow narrowing
+(`req.method`, `req.cfg.count`, `req.items.first`/`.last`), direct nullary-
+constructor `==`/`!=` tag comparison lowering and sum-type exhaustiveness /
+irrefutable `let $Some v = opt` narrowing (`x != $Nothing`, `x.is_some`,
+`not x.is_none`, `res.is_ok`, `s != $Idle`), automatic cross-function & composed
+type guards (`is_positive`, `is_write_method`, `is_non_empty`, `is_present`,
+`or`-union narrowing), `Maybe.is_none` / `Result.{is_ok,is_err}` in
+`std/prelude.sq`, `std/hash.sq`, `std/ord.sq`, expanded `std/equality.sq` &
+`std/codec.sq`, and first-class `@[derive(Eq, Hash, Ord, Codec)]` AST synthesis
+for enums, records, sums, generics, packed bitfields, opaque newtypes, and
+qualified imports. Re-recorded `expected.json`: 0 exit-code diffs, 0 diagnostic
+diffs, 0 Wasm byte/SHA diffs across all 113 fixtures; only JSON prelude work
+counters updated (+3 prelude bodies in `std/prelude.sq`).
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

@@ -631,6 +631,17 @@ fn isPackedAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_
  }
  return false;
 }
+fn isDeriveAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> bool {
+ if attr_id == 0 || node(tree, attr_id).tag != tag_attribute { return false; }
+ let payload = node(tree, attr_id).a;
+ if payload == 0 { return false; }
+ let pn = node(tree, payload);
+ if pn.tag == tag_apply && pn.a != 0 {
+  let head = node(tree, pn.a);
+  if head.tag == tag_name { return pool.get(head.a) == "derive"; }
+ }
+ return false;
+}
 
 fn packedAttrWidth(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> u8, bool {
  if !isPackedAttr(tree, pool, attr_id) { return packed_width_none, false; }

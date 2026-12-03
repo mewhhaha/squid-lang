@@ -1,0 +1,27 @@
+import * as test from "std/test"
+import { Hash, hash, combine, hash_struct } from "std/hash"
+
+private type Vec2 is data = $Vec2 { x: F32, y: F32 }
+
+private func hash_checks (): Unit ! { test.Test } =>
+  use test.holds "U32 hash stable" (hash 42u32 == hash 42u32)
+  use test.holds "U32 hash distinguishes" (hash 42u32 != hash 43u32)
+  use test.holds "I8 hash stable" (hash (-7i8) == hash (-7i8))
+  use test.holds "U16 hash stable" (hash 1000u16 == hash 1000u16)
+  use test.holds "I16 hash stable" (hash (-2000i16) == hash (-2000i16))
+  use test.holds "F32 -0.0 == +0.0 hash" (hash 0.0 == hash (-0.0))
+  use test.holds "F64 -0.0 == +0.0 hash" (hash 0.0f64 == hash (-0.0f64))
+  let nan = F32.div 0.0 0.0
+  use test.holds "F32 NaN hash canonical" (hash nan == hash nan)
+  use test.holds "Array hash equal" (hash #[1, 2, 3] == hash #[1, 2, 3])
+  use test.holds "Array hash order-sensitive" (hash #[1, 2, 3] != hash #[1, 3, 2])
+  let opt_none: Maybe U32 = $Nothing
+  use test.holds "Maybe hash distinguishes Nothing/Some" (hash opt_none != hash ($Some 0u32))
+  let ok_val: Result [U32, U32] = $Ok 5
+  let err_val: Result [U32, U32] = $Err 5
+  use test.holds "Result hash distinguishes Ok/Err" (hash ok_val != hash err_val)
+  use test.holds "hash_struct respects float zero equivalence" (hash_struct ($Vec2 { x: 0.0, y: 1.0 }) == hash_struct ($Vec2 { x: -0.0, y: 1.0 }))
+  use test.holds "combine is non-commutative" (combine 1u64 2u64 != combine 2u64 1u64)
+  return ()
+
+io test_hash (): test.Report => test.run hash_checks

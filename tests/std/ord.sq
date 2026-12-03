@@ -1,0 +1,32 @@
+import * as test from "std/test"
+import { Ordering, Ord, cmp, min, max, cmp_struct } from "std/ord"
+
+private type Pair is data = $Pair { a: U32, b: I16 }
+
+private func ord_checks (): Unit ! { test.Test } =>
+  use test.holds "U8 less" (cmp 1u8 2u8).is_less
+  use test.holds "I8 signed less" (cmp (-5i8) 3i8).is_less
+  use test.holds "U16 greater" (cmp 500u16 100u16).is_greater
+  use test.holds "I16 equal" (cmp (-10i16) (-10i16)).is_equal
+  use test.holds "F32 -0.0 == +0.0" (cmp 0.0 (-0.0)).is_equal
+  let nan = F32.div 0.0 0.0
+  use test.holds "F32 finite < NaN" (cmp 100.0 nan).is_less
+  use test.holds "F32 NaN == NaN" (cmp nan nan).is_equal
+  use test.holds "min U32" (min 10u32 4u32 == 4u32)
+  use test.holds "max U32" (max 10u32 4u32 == 10u32)
+  use test.holds "Array prefix < longer" (cmp #[1, 2] #[1, 2, 0]).is_less
+  use test.holds "Array lexicographic" (cmp #[1, 3] #[1, 2, 9]).is_greater
+  use test.holds "Array equal" (cmp #[1, 2] #[1, 2]).is_equal
+  let none_u: Maybe U32 = $Nothing
+  use test.holds "Nothing < Some" (cmp none_u ($Some 0u32)).is_less
+  use test.holds "Some < Some" (cmp ($Some 2u32) ($Some 5u32)).is_less
+  let r1: Result [U32, U32] = $Ok 10
+  let r2: Result [U32, U32] = $Err 1
+  use test.holds "Ok < Err" (cmp r1 r2).is_less
+  use test.holds "cmp_struct second field" (cmp_struct ($Pair { a: 1, b: -2i16 }) ($Pair { a: 1, b: 2i16 })).is_less
+  use test.holds "cmp_struct first field" (cmp_struct ($Pair { a: 2, b: -2i16 }) ($Pair { a: 1, b: 9i16 })).is_greater
+  use test.holds "then_cmp Equal" ((cmp 0u32 0u32).then_cmp (cmp 0u32 1u32)).is_less
+  use test.holds "then_cmp Greater" ((cmp 1u32 0u32).then_cmp (cmp 0u32 1u32)).is_greater
+  return ()
+
+io test_ord (): test.Report => test.run ord_checks

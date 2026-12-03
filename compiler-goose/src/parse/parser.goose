@@ -2149,6 +2149,643 @@ fn pattern_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_integer||tag
 fn parser_context(pool: squid_parse_symbols::Pool&,tree: Tree&) -> Parser {
  return Parser {pool:pool,tree:tree};
 }
+fn append_u32_decimal(buf: Scratchu8Buffer&, value: u32) {
+ if value == 0 { buf.push('0'); return; }
+ var digits: u8[12] = [0; 12];
+ var n: i64 = 0;
+ var v = value;
+ while v > 0 { digits[n] = ('0' as u8) + ((v % 10) as u8); v /= 10; n += 1; }
+ while n > 0 { n -= 1; buf.push(digits[n]); }
+}
+recursive fn derive_param_is_data_in(tree: const Tree&, pool: const squid_parse_symbols::Pool&, ty_id: Id, name_sym: Symbol, depth: i64) -> bool {
+ if ty_id == 0 || depth > 32 { return false; }
+ let n = tree.node(ty_id);
+ if n.tag == a_type_name { return n.a == name_sym; }
+ if n.tag == a_group || n.tag == a_type_usage { return derive_param_is_data_in(tree, pool, n.a, name_sym, depth + 1); }
+ if n.tag == a_type_apply {
+  // Skip length arg of @storage.SizedArray / @storage.MinArray / @storage.Index
+  let h = tree.node(n.a);
+  if h.tag == a_type_name {
+   let hs = pool.get(h.a);
+   if hs == "@storage.SizedArray" || hs == "@storage.MinArray" || hs == "@storage.Index" {
+    return false;
+   }
+  }
+  return derive_param_is_data_in(tree, pool, n.a, name_sym, depth + 1) || derive_param_is_data_in(tree, pool, n.b, name_sym, depth + 1);
+ }
+ if n.tag == a_type_function {
+  return derive_param_is_data_in(tree, pool, n.a, name_sym, depth + 1) || derive_param_is_data_in(tree, pool, n.b, name_sym, depth + 1);
+ }
+ if n.tag == a_type_product || n.tag == a_type_array {
+  for ch in tree.children(ty_id) {
+   if derive_param_is_data_in(tree, pool, ch, name_sym, depth + 1) { return true; }
+  }
+  return false;
+ }
+ if n.tag == a_type_record {
+  for ch in tree.children(ty_id) {
+   if derive_param_is_data_in(tree, pool, tree.node(ch).b, name_sym, depth + 1) { return true; }
+  }
+  return false;
+ }
+ if n.tag == a_type_field { return derive_param_is_data_in(tree, pool, n.b, name_sym, depth + 1); }
+ return false;
+}
+fn append_derive_type_sig(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, type_name: const u8[:], params: List, paren_if_applied: bool) {
+ let pnodes = tree.list(params);
+ if pnodes.len == 0 { buf.append(type_name); return; }
+ if paren_if_applied { buf.push('('); }
+ buf.append(type_name);
+ for pid in pnodes {
+  buf.push(' ');
+  let pn = tree.node(pid);
+  if pn.tag == a_type_name { buf.append(pool.get(pn.a)); }
+  else if pn.tag == a_type_array {
+   buf.push('[');
+   for ch, ci in tree.children(pid) {
+    if ci > 0 { buf.append(", "); }
+    if tree.node(ch).tag == a_type_name { buf.append(pool.get(tree.node(ch).a)); }
+   }
+   buf.push(']');
+  }
+ }
+ if paren_if_applied { buf.push(')'); }
+}
+fn collect_derive_data_params(tree: const Tree&, pool: const squid_parse_symbols::Pool&, params: List, ctors: const Id[:], out: ScratchIdBuffer&) {
+ for pid in tree.list(params) {
+  let pn = tree.node(pid);
+  if pn.tag == a_type_name {
+   let sp = pool.get(pn.a);
+   if sp.len > 0 && sp[0] >= 'a' && sp[0] <= 'z' {
+    var used = false;
+    for cid in ctors {
+     if derive_param_is_data_in(tree, pool, tree.node(cid).b, pn.a, 0) { used = true; break; }
+    }
+    if used { out.push(pn.a); }
+   }
+  } else if pn.tag == a_type_array {
+   for ch in tree.children(pid) {
+    let cn = tree.node(ch);
+    if cn.tag == a_type_name {
+     let sp = pool.get(cn.a);
+     if sp.len > 0 && sp[0] >= 'a' && sp[0] <= 'z' {
+      var used = false;
+      for cid in ctors {
+       if derive_param_is_data_in(tree, pool, tree.node(cid).b, cn.a, 0) { used = true; break; }
+      }
+      if used { out.push(cn.a); }
+     }
+    }
+   }
+  }
+ }
+}
+fn append_derive_where(buf: Scratchu8Buffer&, pool: const squid_parse_symbols::Pool&, prefix: const u8[:], trait_name: const u8[:], data_params: const Id[:]) {
+ if data_params.len == 0 { return; }
+ buf.append(" where { ");
+ for sym, idx in data_params {
+  if idx > 0 { buf.append(", "); }
+  buf.append(prefix);
+  buf.append(trait_name);
+  buf.push(' ');
+  buf.append(pool.get(sym));
+ }
+ buf.append(" }");
+}
+fn derive_ctor_arity(tree: const Tree&, ctor_id: Id) -> i64, u8 {
+ // Returns (field_count, kind): 0=nullary, 1=record, 2=tuple, 3=single, 4=unit_tuple
+ let payload = tree.node(ctor_id).b;
+ if payload == 0 { return 0, 0; }
+ let pn = tree.node(payload);
+ if pn.tag == a_type_record { return tree.children(payload).len, 1; }
+ if pn.tag == a_type_product {
+  let k = tree.children(payload).len;
+  if k == 0 { return 0, 4; }
+  return k, 2;
+ }
+ return 1, 3;
+}
+fn append_derive_ctor_pattern(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, ctor_id: Id, var_prefix: const u8[:], wild: bool) {
+ let cn = tree.node(ctor_id);
+ let cname = pool.get(cn.a);
+ buf.push('$');
+ buf.append(cname);
+ let arity, kind = derive_ctor_arity(tree, ctor_id);
+ if kind == 0 { return; }
+ if kind == 4 { buf.append(" ()"); return; }
+ if wild { buf.append(" _"); return; }
+ if kind == 1 {
+  buf.append(" { ");
+  for fld, fi in tree.children(cn.b) {
+   if fi > 0 { buf.append(", "); }
+   buf.append(pool.get(tree.node(fld).a));
+   buf.append(": ");
+   buf.append(var_prefix);
+   append_u32_decimal(buf, fi as u32);
+  }
+  buf.append(" }");
+  return;
+ }
+ if kind == 2 {
+  buf.append(" (");
+  for fi in 0..arity {
+   if fi > 0 { buf.append(", "); }
+   buf.append(var_prefix);
+   append_u32_decimal(buf, fi as u32);
+  }
+  buf.push(')');
+  return;
+ }
+ buf.push(' ');
+ buf.append(var_prefix);
+ buf.push('0');
+}
+fn append_derive_ctor_construct(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, ctor_id: Id, var_prefix: const u8[:]) {
+ let cn = tree.node(ctor_id);
+ let cname = pool.get(cn.a);
+ buf.push('$');
+ buf.append(cname);
+ let arity, kind = derive_ctor_arity(tree, ctor_id);
+ if kind == 0 { return; }
+ if kind == 4 { buf.append(" ()"); return; }
+ if kind == 1 {
+  buf.append(" { ");
+  for fld, fi in tree.children(cn.b) {
+   if fi > 0 { buf.append(", "); }
+   buf.append(pool.get(tree.node(fld).a));
+   buf.append(": ");
+   buf.append(var_prefix);
+   append_u32_decimal(buf, fi as u32);
+  }
+  buf.append(" }");
+  return;
+ }
+ if kind == 2 {
+  buf.append(" (");
+  for fi in 0..arity {
+   if fi > 0 { buf.append(", "); }
+   buf.append(var_prefix);
+   append_u32_decimal(buf, fi as u32);
+  }
+  buf.push(')');
+  return;
+ }
+ buf.push(' ');
+ buf.append(var_prefix);
+ buf.push('0');
+}
+fn split_trait_spelling(full: const u8[:]) -> const u8[:], const u8[:] {
+ var dot: i64 = -1;
+ for i in 0..full.len { if full[i] == '.' { dot = i; } }
+ if dot < 0 { return "", full; }
+ return full[..dot + 1], full[dot + 1..];
+}
+fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool) {
+ buf.append("private func __derive_eq_");
+ append_u32_decimal(buf, root);
+ buf.append(" (__l: ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, false);
+ buf.append(") -> (__r: ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, false);
+ buf.append("): Bool");
+ append_derive_where(buf, pool, prefix, "Eq", data_params);
+ buf.append(" =>\n");
+ if ctors.len == 1 {
+  let arity, _ = derive_ctor_arity(tree, ctors[0]);
+  if arity == 0 {
+   buf.append("  return true\n");
+  } else {
+   buf.append("  let ");
+   append_derive_ctor_pattern(buf, tree, pool, ctors[0], "__l", false);
+   buf.append(" = __l\n  let ");
+   append_derive_ctor_pattern(buf, tree, pool, ctors[0], "__r", false);
+   buf.append(" = __r\n  return ");
+   for fi in 0..arity {
+    if fi > 0 { buf.append(" and "); }
+    buf.push('(');
+    buf.append(prefix);
+    buf.append("Eq.eq __l");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" __r");
+    append_u32_decimal(buf, fi as u32);
+    buf.push(')');
+   }
+   buf.push('\n');
+  }
+ } else {
+  buf.append("  return case __l, __r of\n");
+  for cid in ctors {
+   let arity, _ = derive_ctor_arity(tree, cid);
+   buf.append("    ");
+   append_derive_ctor_pattern(buf, tree, pool, cid, "__l", false);
+   buf.append(", ");
+   append_derive_ctor_pattern(buf, tree, pool, cid, "__r", false);
+   buf.append(" => ");
+   if arity == 0 {
+    buf.append("true\n");
+   } else {
+    for fi in 0..arity {
+     if fi > 0 { buf.append(" and "); }
+     buf.push('(');
+     buf.append(prefix);
+     buf.append("Eq.eq __l");
+     append_u32_decimal(buf, fi as u32);
+     buf.append(" __r");
+     append_u32_decimal(buf, fi as u32);
+     buf.push(')');
+    }
+    buf.push('\n');
+   }
+  }
+  buf.append("    _, _ => false\n");
+ }
+ if is_private { buf.append("private "); }
+ buf.append("const ");
+ buf.append(type_name);
+ buf.append(".Eq: ");
+ buf.append(prefix);
+ buf.append("Eq ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, true);
+ append_derive_where(buf, pool, prefix, "Eq", data_params);
+ buf.append(" = { eq: __derive_eq_");
+ append_u32_decimal(buf, root);
+ buf.append(" }\n");
+}
+fn emit_derive_hash(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool, is_opaque: bool) {
+ buf.append("private func __derive_hash_");
+ append_u32_decimal(buf, root);
+ buf.append(" (__v: ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, false);
+ buf.append("): U64");
+ append_derive_where(buf, pool, prefix, "Hash", data_params);
+ buf.append(" =>\n");
+ if ctors.len == 1 {
+  let arity, kind = derive_ctor_arity(tree, ctors[0]);
+  if is_opaque && kind == 3 {
+   buf.append("  let ");
+   append_derive_ctor_pattern(buf, tree, pool, ctors[0], "__f", false);
+   buf.append(" = __v\n  return ");
+   buf.append(prefix);
+   buf.append("Hash.hash __f0\n");
+  } else if arity == 0 {
+   buf.append("  return 0x9e3779b97f4a7c15u64\n");
+  } else {
+   buf.append("  let ");
+   append_derive_ctor_pattern(buf, tree, pool, ctors[0], "__f", false);
+   buf.append(" = __v\n  let __h: U64 = 0x9e3779b97f4a7c15u64\n");
+   for fi in 0..arity {
+    buf.append("  __h := (self * 0x517cc1b727220a95u64) ^ (");
+    buf.append(prefix);
+    buf.append("Hash.hash __f");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" + 0x9e3779b97f4a7c15u64 + (self << 6u64) + (self >> 2u64))\n");
+   }
+   buf.append("  return __h\n");
+  }
+ } else {
+  buf.append("  return case __v of\n");
+  for cid, ci in ctors {
+   let arity, _ = derive_ctor_arity(tree, cid);
+   buf.append("    ");
+   append_derive_ctor_pattern(buf, tree, pool, cid, "__f", false);
+   buf.append(" => do:\n      let __h: U64 = ");
+   append_u32_decimal(buf, (ci + 1) as u32);
+   buf.append("u64 * 0x9e3779b97f4a7c15u64\n");
+   for fi in 0..arity {
+    buf.append("      __h := (self * 0x517cc1b727220a95u64) ^ (");
+    buf.append(prefix);
+    buf.append("Hash.hash __f");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" + 0x9e3779b97f4a7c15u64 + (self << 6u64) + (self >> 2u64))\n");
+   }
+   buf.append("      break __h\n");
+  }
+ }
+ if is_private { buf.append("private "); }
+ buf.append("const ");
+ buf.append(type_name);
+ buf.append(".Hash: ");
+ buf.append(prefix);
+ buf.append("Hash ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, true);
+ append_derive_where(buf, pool, prefix, "Hash", data_params);
+ buf.append(" = { hash: __derive_hash_");
+ append_u32_decimal(buf, root);
+ buf.append(" }\n");
+}
+fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool) {
+ buf.append("private func __derive_cmp_");
+ append_u32_decimal(buf, root);
+ buf.append(" (__l: ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, false);
+ buf.append(") -> (__r: ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, false);
+ buf.append("): _");
+ append_derive_where(buf, pool, prefix, "Ord", data_params);
+ buf.append(" =>\n");
+ if ctors.len == 1 {
+  let arity, _ = derive_ctor_arity(tree, ctors[0]);
+  if arity == 0 {
+   buf.append("  return ");
+   buf.append(prefix);
+   buf.append("Ord.cmp 0u32 0u32\n");
+  } else {
+   buf.append("  let ");
+   append_derive_ctor_pattern(buf, tree, pool, ctors[0], "__l", false);
+   buf.append(" = __l\n  let ");
+   append_derive_ctor_pattern(buf, tree, pool, ctors[0], "__r", false);
+   buf.append(" = __r\n");
+   for fi in 0..(arity - 1) {
+    buf.append("  let __c");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" = ");
+    buf.append(prefix);
+    buf.append("Ord.cmp __l");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" __r");
+    append_u32_decimal(buf, fi as u32);
+    buf.append("\n  if not __c");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(".is_equal:\n    return __c");
+    append_u32_decimal(buf, fi as u32);
+    buf.push('\n');
+   }
+   buf.append("  return ");
+   buf.append(prefix);
+   buf.append("Ord.cmp __l");
+   append_u32_decimal(buf, (arity - 1) as u32);
+   buf.append(" __r");
+   append_u32_decimal(buf, (arity - 1) as u32);
+   buf.push('\n');
+  }
+ } else {
+  buf.append("  let __tl = case __l of\n");
+  for cid, ci in ctors {
+   buf.append("    ");
+   append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
+   buf.append(" => ");
+   append_u32_decimal(buf, ci as u32);
+   buf.append("u32\n");
+  }
+  buf.append("  let __tr = case __r of\n");
+  for cid, ci in ctors {
+   buf.append("    ");
+   append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
+   buf.append(" => ");
+   append_u32_decimal(buf, ci as u32);
+   buf.append("u32\n");
+  }
+  buf.append("  let __tc = ");
+  buf.append(prefix);
+  buf.append("Ord.cmp __tl __tr\n  if not __tc.is_equal:\n    return __tc\n  return case __l, __r of\n");
+  for cid in ctors {
+   let arity, _ = derive_ctor_arity(tree, cid);
+   buf.append("    ");
+   append_derive_ctor_pattern(buf, tree, pool, cid, "__l", false);
+   buf.append(", ");
+   append_derive_ctor_pattern(buf, tree, pool, cid, "__r", false);
+   buf.append(" => ");
+   if arity == 0 {
+    buf.append("__tc\n");
+   } else if arity == 1 {
+    buf.append(prefix);
+    buf.append("Ord.cmp __l0 __r0\n");
+   } else {
+    buf.append("do:\n");
+    for fi in 0..(arity - 1) {
+     buf.append("      let __c");
+     append_u32_decimal(buf, fi as u32);
+     buf.append(" = ");
+     buf.append(prefix);
+     buf.append("Ord.cmp __l");
+     append_u32_decimal(buf, fi as u32);
+     buf.append(" __r");
+     append_u32_decimal(buf, fi as u32);
+     buf.append("\n      if not __c");
+     append_u32_decimal(buf, fi as u32);
+     buf.append(".is_equal:\n        break __c");
+     append_u32_decimal(buf, fi as u32);
+     buf.push('\n');
+    }
+    buf.append("      break ");
+    buf.append(prefix);
+    buf.append("Ord.cmp __l");
+    append_u32_decimal(buf, (arity - 1) as u32);
+    buf.append(" __r");
+    append_u32_decimal(buf, (arity - 1) as u32);
+    buf.push('\n');
+   }
+  }
+  buf.append("    _, _ => __tc\n");
+ }
+ if is_private { buf.append("private "); }
+ buf.append("const ");
+ buf.append(type_name);
+ buf.append(".Ord: ");
+ buf.append(prefix);
+ buf.append("Ord ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, true);
+ append_derive_where(buf, pool, prefix, "Ord", data_params);
+ buf.append(" = { cmp: __derive_cmp_");
+ append_u32_decimal(buf, root);
+ buf.append(" }\n");
+}
+fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:], is_private: bool, is_opaque: bool) {
+ buf.append("private func __derive_encode_");
+ append_u32_decimal(buf, root);
+ buf.append(" (__v: ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, false);
+ buf.append("): #[U32]");
+ append_derive_where(buf, pool, prefix, "Codec", data_params);
+ buf.append(" =>\n");
+ if ctors.len == 1 && is_opaque {
+  let _, kind = derive_ctor_arity(tree, ctors[0]);
+  if kind == 3 {
+   buf.append("  let ");
+   append_derive_ctor_pattern(buf, tree, pool, ctors[0], "__f", false);
+   buf.append(" = __v\n  return ");
+   buf.append(prefix);
+   buf.append("Codec.encode __f0\n");
+   buf.append("private func __derive_decode_");
+   append_u32_decimal(buf, root);
+   buf.append(" (__w: #[U32]): Maybe ");
+   append_derive_type_sig(buf, tree, pool, type_name, params, true);
+   append_derive_where(buf, pool, prefix, "Codec", data_params);
+   buf.append(" =>\n  case ");
+   buf.append(prefix);
+   buf.append("Codec.decode __w of\n    $Some __f0 => $Some (");
+   append_derive_ctor_construct(buf, tree, pool, ctors[0], "__f");
+   buf.append(")\n    $Nothing => $Nothing\n");
+   if is_private { buf.append("private "); }
+   buf.append("const ");
+   buf.append(type_name);
+   buf.append(".Codec: ");
+   buf.append(prefix);
+   buf.append("Codec ");
+   append_derive_type_sig(buf, tree, pool, type_name, params, true);
+   append_derive_where(buf, pool, prefix, "Codec", data_params);
+   buf.append(" = { encode: __derive_encode_");
+   append_u32_decimal(buf, root);
+   buf.append(", decode: __derive_decode_");
+   append_u32_decimal(buf, root);
+   buf.append(" }\n");
+   return;
+  }
+ }
+ buf.append("  return case __v of\n");
+ for cid, ci in ctors {
+  let arity, _ = derive_ctor_arity(tree, cid);
+  buf.append("    ");
+  append_derive_ctor_pattern(buf, tree, pool, cid, "__f", false);
+  buf.append(" => do:\n      let __out: #[U32] = #[");
+  append_u32_decimal(buf, ci as u32);
+  buf.append("u32]\n");
+  for fi in 0..arity {
+   buf.append("      let __fw");
+   append_u32_decimal(buf, fi as u32);
+   buf.append(" = ");
+   buf.append(prefix);
+   buf.append("Codec.encode __f");
+   append_u32_decimal(buf, fi as u32);
+   buf.append("\n      __out := @storage.push self __fw");
+   append_u32_decimal(buf, fi as u32);
+   buf.append(".length\n      __out := @storage.extend self __fw");
+   append_u32_decimal(buf, fi as u32);
+   buf.push('\n');
+  }
+  buf.append("      break __out\n");
+ }
+ buf.append("private func __derive_decode_");
+ append_u32_decimal(buf, root);
+ buf.append(" (__w: #[U32]): Maybe ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, true);
+ append_derive_where(buf, pool, prefix, "Codec", data_params);
+ buf.append(" =>\n  let $Some __tag = __w.get 0 else:\n    return $Nothing\n");
+ for cid, ci in ctors {
+  let arity, _ = derive_ctor_arity(tree, cid);
+  buf.append("  if __tag == ");
+  append_u32_decimal(buf, ci as u32);
+  buf.append("u32:\n");
+  if arity == 0 {
+   buf.append("    if __w.length != 1:\n      return $Nothing\n    return $Some (");
+   append_derive_ctor_construct(buf, tree, pool, cid, "__f");
+   buf.append(")\n");
+  } else {
+   buf.append("    let __cur = 1\n");
+   for fi in 0..arity {
+    buf.append("    let $Some __len");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" = __w.get __cur else:\n      return $Nothing\n    __cur := self + 1\n    if __len");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" > __w.length - __cur:\n      return $Nothing\n    let $Some __f");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(" = ");
+    buf.append(prefix);
+    buf.append("Codec.decode (@array.slice __w __cur __len");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(") else:\n      return $Nothing\n    __cur := self + __len");
+    append_u32_decimal(buf, fi as u32);
+    buf.push('\n');
+   }
+   buf.append("    if __cur != __w.length:\n      return $Nothing\n    return $Some (");
+   append_derive_ctor_construct(buf, tree, pool, cid, "__f");
+   buf.append(")\n");
+  }
+ }
+ buf.append("  return $Nothing\n");
+ if is_private { buf.append("private "); }
+ buf.append("const ");
+ buf.append(type_name);
+ buf.append(".Codec: ");
+ buf.append(prefix);
+ buf.append("Codec ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, true);
+ append_derive_where(buf, pool, prefix, "Codec", data_params);
+ buf.append(" = { encode: __derive_encode_");
+ append_u32_decimal(buf, root);
+ buf.append(", decode: __derive_decode_");
+ append_u32_decimal(buf, root);
+ buf.append(" }\n");
+}
+fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tree: Tree&, root: Id) -> Error {
+ let dn = tree.node(root);
+ if dn.tag != a_data_decl { return squid_error::Error.none; }
+ let attrs = List { tree.extra.items[dn.c + 2], tree.extra.items[dn.c + 3] };
+ if attrs.len == 0 { return squid_error::Error.none; }
+ var trait_syms = ScratchIdBuffer {};
+ var attr_span = tree.span(root);
+ var found_derive = false;
+ for attr_id in tree.list(attrs) {
+  if tree.node(attr_id).tag != a_attribute { continue; }
+  let payload = tree.node(attr_id).a;
+  if payload == 0 { continue; }
+  let pn = tree.node(payload);
+  if pn.tag != a_apply || pn.a == 0 { continue; }
+  let head = tree.node(pn.a);
+  if head.tag != a_name || pool.get(head.a) != "derive" { continue; }
+  found_derive = true;
+  attr_span = tree.span(attr_id);
+  var arg = pn.b;
+  while arg != 0 && tree.node(arg).tag == a_group { arg = tree.node(arg).a; }
+  if arg == 0 { continue; }
+  if tree.node(arg).tag == a_product {
+   for ch in tree.children(arg) {
+    var item = ch;
+    while item != 0 && tree.node(item).tag == a_group { item = tree.node(item).a; }
+    if item != 0 && tree.node(item).tag == a_name { trait_syms.push(tree.node(item).a); }
+   }
+  } else if tree.node(arg).tag == a_name {
+   trait_syms.push(tree.node(arg).a);
+  }
+ }
+ if !found_derive || trait_syms.len == 0 { trait_syms.deinit(); return squid_error::Error.none; }
+ var is_private = false;
+ var is_opaque = false;
+ if tree.declaration_traits.len > 0 {
+  let tr = tree.declaration_traits.items[tree.declaration_traits.len - 1];
+  if tr.declaration == root { is_private = tr.private; is_opaque = tr.is_opaque; }
+ }
+ let params = List { tree.extra.items[dn.c], tree.extra.items[dn.c + 1] };
+ let ctors = tree.children(dn.b);
+ let type_name = pool.get(dn.a);
+ var data_params = ScratchIdBuffer {};
+ collect_derive_data_params(tree, pool, params, ctors, data_params);
+ var buf = Scratchu8Buffer {};
+ for tsym in trait_syms.items {
+  let prefix, base = split_trait_spelling(pool.get(tsym));
+  if base == "Eq" { emit_derive_eq(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private); }
+  else if base == "Hash" { emit_derive_hash(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private, is_opaque); }
+  else if base == "Ord" { emit_derive_ord(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private); }
+  else if base == "Codec" { emit_derive_codec(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_private, is_opaque); }
+ }
+ data_params.deinit();
+ trait_syms.deinit();
+ if buf.len == 0 { buf.deinit(); return squid_error::Error.none; }
+ var sub_tokens: Token[>..<] = [];
+ var sub_comments: Token[>..<] = [];
+ var sub_diags: squid_parse_lexer::Diagnostic[>..<] = [];
+ var lex_res = squid_parse_lexer::init(sub_tokens, sub_comments, sub_diags);
+ let lerr = squid_parse_lexer::lex(buf.items, lex_res);
+ if lerr != squid_error::Error.none || sub_diags.len != 0 { buf.deinit(); return lerr; }
+ var sub_p = parser_context(pool, tree);
+ sub_p.recorded .= p.recorded;
+ let synth_node_start = tree.nodes.len;
+ while !at(sub_p, buf.items, sub_tokens, t_eof) {
+  newlines(sub_p, buf.items, sub_tokens);
+  if at(sub_p, buf.items, sub_tokens, t_eof) { break; }
+  let first_node = tree.nodes.len as Id;
+  let decl_id = declaration(sub_p, buf.items, sub_tokens, true, true);
+  if sub_p.failure != squid_error::Error.none { buf.deinit(); return sub_p.failure; }
+  tree.roots.push(decl_id);
+  tree.declaration_nodes.push(squid_parse_ast::DeclarationNodes { decl_id, first_node, tree.nodes.len as Id });
+  newlines(sub_p, buf.items, sub_tokens);
+ }
+ for idx in synth_node_start..tree.spans.len {
+  tree.spans.items[idx] = attr_span;
+ }
+ buf.deinit();
+ return tree.failure();
+}
 fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbols::Pool&,tree: Tree&,recorded:ScratchIdBuffer?) -> Error {
  if tokens.len > 64 {
   let est = tokens.len / 2 + 16;
@@ -2164,6 +2801,8 @@ fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbo
   let root=declaration(p,source,tokens,declarations_seen,body_declarations_seen);
   if p.failure==squid_error::Error.syntax { recover(p,source,tokens,before); continue; } if p.failure!=squid_error::Error.none { return p.failure; }
   tree.roots.push(root); tree.declaration_nodes.push(squid_parse_ast::DeclarationNodes {root,first_node,tree.nodes.len as Id});
+  let derr=synthesize_derives_for_decl(p,pool,tree,root);
+  if derr!=squid_error::Error.none { return derr; }
   let tag=tree.node(root).tag; if tag!=a_import_decl&&tag!=a_export_decl { declarations_seen=true; body_declarations_seen=true; }
   if !at(p,source,tokens,t_newline)&&!at(p,source,tokens,t_eof) { report(p,source,tokens,c_unexpected_token); recover(p,source,tokens,before); } newlines(p,source,tokens);
  }
