@@ -1,0 +1,2682 @@
+{
+  "method": {
+    "base_squid_revision": "b03d1e14687ba994c41a3e81045d871596b039dc",
+    "wtime_revision": "e3b0697a7b423196b77000508867d8bb2d2cca83",
+    "platform": "Linux-7.3.5-2-cachyos-x86_64-with-glibc2.44",
+    "processor": "AMD Ryzen 7 7800X3D",
+    "warmup_round": 0,
+    "measured_rounds": 25,
+    "repetitions_per_round": 1024,
+    "description": "Pinned thread CPU for the joined borrowed lookup. Aggregate IDs checked on every round. The maintained module is the shipped guest from the previous host comparison. The rebuilt trie controls for the compiler revision.",
+    "inputs": "The original 128-path small and 152-path mixed request plans. The holdout has one escaped alias per asset. The manifest contains the 153 paths emitted by the original runner.",
+    "flags": {
+      "compiler": "build-project NAME.sq NAME.wasm --std-root STD --prelude STD/prelude.sq",
+      "wtime": "--backend c --blot-cdylib --target-cpu x86-64-v3",
+      "new_rows_clang": "-O3 -finline-functions -fPIC -shared -march=x86-64-v3 -flto=thin -fuse-ld=lld",
+      "rebuilt_trie_clang": "See path-automaton-results.json sources.reproductions.build.sh."
+    }
+  },
+  "table_bytes": {
+    "earlier_packed_automaton": 12268,
+    "earlier_dense_automaton": 89296
+  },
+  "layouts": {
+    "tagged16": {
+      "states": 1432,
+      "edges": 1922,
+      "slots": 22912,
+      "fold_shift": 0,
+      "next_bits": 11,
+      "bytes": 48944
+    },
+    "tagged32": {
+      "states": 1432,
+      "edges": 1922,
+      "slots": 22912,
+      "fold_shift": 0,
+      "next_bits": 15,
+      "bytes": 94768
+    },
+    "displaced": {
+      "states": 1432,
+      "edges": 1922,
+      "slots": 1956,
+      "fold_shift": 0,
+      "next_bits": 11,
+      "bytes": 11962
+    }
+  },
+  "artifacts": {
+    "compiler": {
+      "sha256": "8071b55395f5205b3f90b57019ecdb76adae86fc96128b2e86ba4b87c811191e",
+      "bytes": 11247328
+    },
+    "wtime": {
+      "sha256": "ed673fc07174bb52309c9ae42e76782dbafb92f3af4ff40bbbc71573ea881036",
+      "bytes": 8244032
+    },
+    "replay": {
+      "sha256": "e5f640f303f7362bfe00a8e0877034c17180fc989689b1ce38fe5dea9ddde552",
+      "bytes": 16824
+    },
+    "current.so": {
+      "sha256": "c8a909b9eb13272cc2805b3d7ee9dab5a64d6e0f7d690cde07ddf07c93fba132",
+      "bytes": 41576
+    },
+    "rebuilt-control.sq": {
+      "sha256": "01a45af03cc93a3d042f3c52d24087886b6fd595c6da6a082b835e910c4bf377",
+      "bytes": 14979
+    },
+    "rebuilt-control.wasm": {
+      "sha256": "9c432b72596d81e3fddc2277840155f0b5b95109ea6aa4b29707eed021de803a",
+      "bytes": 15371
+    },
+    "rebuilt-control.so": {
+      "sha256": "2a8b8ecf932a6482d5c8b1a5805538eded2ea9f3982f9348f6a62b5facbe513b",
+      "bytes": 30120
+    },
+    "rebuilt-hybrid.sq": {
+      "sha256": "c8e44e148ce45e50324cba8778a2b36d1b5923537f22dea2c16ea6e628cc6666",
+      "bytes": 55199
+    },
+    "rebuilt-hybrid.wasm": {
+      "sha256": "81f42b5f92a7e7c46eba3805435a364a0a8e3c68c8e88e8be8d5826f6a0559a1",
+      "bytes": 26177
+    },
+    "rebuilt-hybrid.so": {
+      "sha256": "3bac799814fa250e12abcf803b85d5689b034c7c91e9fe95a0bfb08f42f621f4",
+      "bytes": 41520
+    },
+    "tagged16.sq": {
+      "sha256": "4156e6c4abca301ae43ecb03c5bf78d59871559c1a1c7d5cfa6760bd8db88eef",
+      "bytes": 84641
+    },
+    "tagged16.wasm": {
+      "sha256": "8f25b1dfe87bc1e06c48c87f2e43a861c45c35cec0d324865e149c02195c8289",
+      "bytes": 55097
+    },
+    "tagged16.so": {
+      "sha256": "da7d82541063b40ced8ca97dc9f9c29be1040b1eb4c98af12e8c89535641b4f6",
+      "bytes": 83072
+    },
+    "tagged32.sq": {
+      "sha256": "5e7c7a485dd4ba701485ded37223ced6129f2e8193e44c9a0f481887f8ce0043",
+      "bytes": 86816
+    },
+    "tagged32.wasm": {
+      "sha256": "24f58f9fc3ba369aad4aef34ca5e33446ac4c87effca6f2c8b02a13f11ade086",
+      "bytes": 100974
+    },
+    "tagged32.so": {
+      "sha256": "4c1d7ab67dd7e67e09aef2e6bb3219dc5bdcc5d848ae1d9358e47d9b2e9c2065",
+      "bytes": 128912
+    },
+    "displaced.sq": {
+      "sha256": "3379877d09b3e56637f819041a6f0111eed7e4926df66e0bdd2313dc4ae4555f",
+      "bytes": 28085
+    },
+    "displaced.wasm": {
+      "sha256": "4c3d2866e807970decbc6a79f44331de2f194ce7b3badd0f7a70f4970f86b85b",
+      "bytes": 18117
+    },
+    "displaced.so": {
+      "sha256": "00f8e925627d358fa5df82c9ec1e616a49adff6ffdde211f5ee76ecafc29c7a0",
+      "bytes": 46112
+    },
+    "assets.txt": {
+      "sha256": "d624a4dd3a2716c9ccace148c14f77f42e7dd105701298e1dbdb63bd60138571",
+      "bytes": 2947
+    },
+    "aliases.txt": {
+      "sha256": "a5e8e5cb67fe70840fc12bed9397f9033f70ad27cbb72a9097e4b006d3c54236",
+      "bytes": 4928
+    },
+    "small.txt": {
+      "sha256": "99df8147265c4cf825dec6f625918c9022aaaca78cb2cfd137c471a6020732a7",
+      "bytes": 2916
+    },
+    "mixed.txt": {
+      "sha256": "470ecdd47c55494862d8fffa3aaf46a1aefc14900d9f185281b3a8eb40ed4584",
+      "bytes": 3361
+    }
+  },
+  "oracle": {
+    "tagged16": {
+      "artifact": "da7d82541063b40ced8ca97dc9f9c29be1040b1eb4c98af12e8c89535641b4f6",
+      "paths": 23580,
+      "bindings": [
+        [
+          null,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          0,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          1,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          18,
+          [
+            1,
+            2,
+            0
+          ]
+        ]
+      ],
+      "recovered": true,
+      "fingerprint": "cd0d787b77ca59d8015f4ade5d1b912b8478901aaf911d4f74c337513b97df3c"
+    },
+    "tagged32": {
+      "artifact": "4c1d7ab67dd7e67e09aef2e6bb3219dc5bdcc5d848ae1d9358e47d9b2e9c2065",
+      "paths": 23580,
+      "bindings": [
+        [
+          null,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          0,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          1,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          18,
+          [
+            1,
+            2,
+            0
+          ]
+        ]
+      ],
+      "recovered": true,
+      "fingerprint": "cd0d787b77ca59d8015f4ade5d1b912b8478901aaf911d4f74c337513b97df3c"
+    },
+    "displaced": {
+      "artifact": "00f8e925627d358fa5df82c9ec1e616a49adff6ffdde211f5ee76ecafc29c7a0",
+      "paths": 23580,
+      "bindings": [
+        [
+          null,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          0,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          1,
+          [
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          18,
+          [
+            1,
+            2,
+            0
+          ]
+        ]
+      ],
+      "recovered": true,
+      "fingerprint": "cd0d787b77ca59d8015f4ade5d1b912b8478901aaf911d4f74c337513b97df3c"
+    }
+  },
+  "replays": {
+    "cpu5-aliases": {
+      "cpu": 5,
+      "plan": "aliases",
+      "round_order": [
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ]
+      ],
+      "timed_output_sum": 12063744,
+      "thread_cpu_ns_per_call": {
+        "current": [
+          64.676981,
+          66.134676,
+          65.81414,
+          66.594427,
+          67.495232,
+          66.565519,
+          66.523961,
+          67.902133,
+          66.777612,
+          66.821653,
+          67.048758,
+          65.893791,
+          68.115573,
+          66.868062,
+          66.581157,
+          67.1761,
+          66.756491,
+          64.900193,
+          66.294373,
+          65.280535,
+          66.6857,
+          66.374349,
+          65.861181,
+          66.265019,
+          65.823325,
+          66.167675
+        ],
+        "rebuilt-control": [
+          66.898508,
+          67.388308,
+          67.595882,
+          68.72519,
+          68.566579,
+          67.7596,
+          68.01964,
+          68.775167,
+          69.136432,
+          69.15558,
+          69.105347,
+          67.279878,
+          68.769933,
+          66.512536,
+          68.545267,
+          69.016563,
+          70.377808,
+          66.533407,
+          68.650257,
+          68.249477,
+          67.100841,
+          67.954791,
+          68.185138,
+          67.033114,
+          68.804145,
+          68.999777
+        ],
+        "rebuilt-hybrid": [
+          66.142974,
+          66.754513,
+          65.552958,
+          66.38361,
+          66.70938,
+          66.476033,
+          66.427588,
+          67.531416,
+          66.724003,
+          68.095275,
+          67.675475,
+          66.531301,
+          66.598256,
+          66.885615,
+          66.566476,
+          68.497951,
+          66.68353,
+          66.413603,
+          66.484771,
+          66.467161,
+          66.428992,
+          66.9952,
+          66.913124,
+          66.373206,
+          66.376972,
+          67.415256
+        ],
+        "tagged16": [
+          69.922149,
+          69.840833,
+          69.429081,
+          70.042337,
+          69.471144,
+          69.727731,
+          69.873449,
+          81.744,
+          70.559404,
+          70.806673,
+          70.219203,
+          71.526074,
+          70.336014,
+          69.922979,
+          69.840897,
+          70.429892,
+          70.076868,
+          69.854365,
+          70.490222,
+          70.681124,
+          70.551043,
+          70.095569,
+          69.687455,
+          69.979913,
+          70.257244,
+          70.370921
+        ],
+        "tagged32": [
+          71.381568,
+          71.947272,
+          71.419737,
+          71.698159,
+          72.076593,
+          71.363696,
+          70.967518,
+          112.115388,
+          71.83385,
+          73.062149,
+          71.842467,
+          71.987228,
+          71.772767,
+          71.164745,
+          71.618496,
+          72.168186,
+          71.892259,
+          71.327257,
+          71.604135,
+          71.557541,
+          71.489883,
+          71.596667,
+          72.167867,
+          71.896082,
+          75.698172,
+          71.31691
+        ],
+        "displaced": [
+          78.659971,
+          75.617883,
+          76.940896,
+          76.165326,
+          75.763914,
+          75.733022,
+          76.083755,
+          98.733584,
+          76.200948,
+          76.702314,
+          76.520527,
+          76.613779,
+          76.382404,
+          76.261642,
+          76.025671,
+          76.40902,
+          76.184538,
+          76.007161,
+          76.449295,
+          76.172864,
+          76.50113,
+          76.363262,
+          76.315576,
+          75.892655,
+          75.530624,
+          76.572744
+        ]
+      },
+      "median_ns_excluding_warmup": {
+        "current": 66.565519,
+        "rebuilt-control": 68.545267,
+        "rebuilt-hybrid": 66.598256,
+        "tagged16": 70.095569,
+        "tagged32": 71.772767,
+        "displaced": 76.261642
+      },
+      "paired_percent_vs_rebuilt_trie": {
+        "current": -2.6358735876839456,
+        "rebuilt-control": 0.0,
+        "rebuilt-hybrid": -2.069119195653546,
+        "tagged16": 2.6802011826408956,
+        "tagged32": 5.318945212191339,
+        "displaced": 11.609447204994705
+      }
+    },
+    "cpu5-mixed": {
+      "cpu": 5,
+      "plan": "mixed",
+      "round_order": [
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ]
+      ],
+      "timed_output_sum": 11286528,
+      "thread_cpu_ns_per_call": {
+        "current": [
+          92.720221,
+          58.843037,
+          58.534456,
+          58.640593,
+          58.425364,
+          58.380455,
+          58.811877,
+          58.400879,
+          58.47175,
+          58.734202,
+          57.684268,
+          58.696038,
+          58.398701,
+          57.695833,
+          65.09073,
+          58.49957,
+          57.626638,
+          58.322375,
+          56.64243,
+          59.655897,
+          59.384194,
+          58.485114,
+          58.209556,
+          58.77018,
+          58.181409,
+          57.9081
+        ],
+        "rebuilt-control": [
+          85.372353,
+          61.13269,
+          60.48636,
+          61.389424,
+          61.163786,
+          61.148431,
+          61.012869,
+          60.880647,
+          60.684178,
+          63.598132,
+          61.740022,
+          60.915405,
+          60.313406,
+          61.464657,
+          60.33994,
+          61.29408,
+          59.464953,
+          60.158955,
+          61.726909,
+          61.307701,
+          60.73487,
+          59.725734,
+          60.102867,
+          59.151618,
+          60.364104,
+          59.584518
+        ],
+        "rebuilt-hybrid": [
+          51.681095,
+          48.876176,
+          49.119738,
+          49.040078,
+          48.990472,
+          48.600811,
+          48.618672,
+          48.736309,
+          48.84039,
+          48.758731,
+          51.286107,
+          48.619314,
+          47.696527,
+          48.939395,
+          48.983212,
+          48.235756,
+          47.83286,
+          47.387046,
+          47.727173,
+          48.555709,
+          49.178146,
+          49.992926,
+          48.159944,
+          48.438907,
+          48.560271,
+          47.94343
+        ],
+        "tagged16": [
+          61.638903,
+          62.157374,
+          61.871794,
+          62.506245,
+          61.702052,
+          61.618794,
+          61.642051,
+          61.724095,
+          61.582751,
+          60.030652,
+          61.687082,
+          61.584164,
+          59.754131,
+          61.82959,
+          60.787688,
+          61.309371,
+          61.338411,
+          60.844091,
+          61.622584,
+          62.121209,
+          62.125957,
+          61.941573,
+          61.423154,
+          61.492612,
+          61.415894,
+          61.160702
+        ],
+        "tagged32": [
+          64.088019,
+          64.479222,
+          64.522204,
+          64.810033,
+          64.427632,
+          63.699643,
+          63.725856,
+          64.845112,
+          64.330554,
+          65.676282,
+          66.093056,
+          63.76948,
+          64.056988,
+          63.647082,
+          63.323024,
+          63.609311,
+          63.642784,
+          63.435714,
+          63.725078,
+          64.206357,
+          63.900802,
+          64.285767,
+          63.916542,
+          63.609182,
+          64.103182,
+          64.817678
+        ],
+        "displaced": [
+          64.806557,
+          64.674471,
+          65.141293,
+          65.491763,
+          64.666311,
+          64.654233,
+          64.572831,
+          64.679096,
+          64.170192,
+          64.395893,
+          63.3989,
+          64.64633,
+          64.349828,
+          64.414204,
+          64.274208,
+          64.63785,
+          63.938836,
+          64.389147,
+          64.764552,
+          64.317383,
+          82.799496,
+          64.164859,
+          64.621402,
+          64.386899,
+          64.406552,
+          64.443629
+        ]
+      },
+      "median_ns_excluding_warmup": {
+        "current": 58.47175,
+        "rebuilt-control": 60.880647,
+        "rebuilt-hybrid": 48.619314,
+        "tagged16": 61.618794,
+        "tagged32": 64.056988,
+        "displaced": 64.443629
+      },
+      "paired_percent_vs_rebuilt_trie": {
+        "current": -3.6158823793690287,
+        "rebuilt-control": 0.0,
+        "rebuilt-hybrid": -19.94778077834818,
+        "tagged16": 1.3269262861447029,
+        "tagged32": 5.474210279312097,
+        "displaced": 6.239173180928903
+      }
+    },
+    "cpu5-small": {
+      "cpu": 5,
+      "plan": "small",
+      "round_order": [
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ]
+      ],
+      "timed_output_sum": 7127040,
+      "thread_cpu_ns_per_call": {
+        "current": [
+          59.111168,
+          60.359268,
+          72.187813,
+          71.354912,
+          64.760284,
+          59.634773,
+          62.616196,
+          59.515305,
+          58.032303,
+          58.034813,
+          59.345016,
+          58.486549,
+          59.745865,
+          58.775322,
+          59.465096,
+          60.63781,
+          58.245155,
+          58.033981,
+          59.327843,
+          60.14106,
+          58.295052,
+          59.332268,
+          58.693001,
+          61.473991,
+          60.224831,
+          62.416603
+        ],
+        "rebuilt-control": [
+          61.255341,
+          60.545883,
+          64.942253,
+          69.726112,
+          62.880707,
+          62.357407,
+          61.597061,
+          63.684082,
+          57.886803,
+          59.915161,
+          60.811073,
+          61.68602,
+          62.637177,
+          61.6082,
+          62.378616,
+          61.731186,
+          60.944817,
+          60.557014,
+          60.744934,
+          61.58622,
+          60.671677,
+          61.708221,
+          61.281204,
+          61.231995,
+          62.119446,
+          107.254082
+        ],
+        "rebuilt-hybrid": [
+          55.87355,
+          56.685402,
+          56.728203,
+          59.328148,
+          56.903221,
+          56.580498,
+          56.136925,
+          58.419792,
+          56.756966,
+          55.152954,
+          54.93705,
+          57.189629,
+          56.633522,
+          56.804192,
+          56.680359,
+          56.368706,
+          59.5327,
+          55.356133,
+          56.399757,
+          56.409142,
+          56.949455,
+          56.008217,
+          56.691803,
+          56.359016,
+          56.275398,
+          98.289986
+        ],
+        "tagged16": [
+          63.019333,
+          62.586281,
+          62.863457,
+          66.889107,
+          63.6026,
+          63.76297,
+          64.148178,
+          66.598206,
+          65.617752,
+          62.511894,
+          74.768616,
+          80.845428,
+          62.896797,
+          63.074417,
+          62.477646,
+          62.952499,
+          62.409508,
+          62.945328,
+          62.943115,
+          63.55629,
+          63.12851,
+          61.015694,
+          60.708694,
+          60.560829,
+          63.334732,
+          98.792236
+        ],
+        "tagged32": [
+          66.400146,
+          66.371696,
+          77.404655,
+          66.495369,
+          67.002342,
+          66.208961,
+          68.783951,
+          66.357658,
+          66.100548,
+          72.732712,
+          65.891045,
+          101.597183,
+          65.520103,
+          65.981216,
+          65.127106,
+          65.303421,
+          65.095139,
+          64.990768,
+          65.758591,
+          64.86763,
+          64.937363,
+          65.368958,
+          65.006256,
+          63.300552,
+          65.606224,
+          70.244835
+        ],
+        "displaced": [
+          66.003876,
+          65.676727,
+          71.966026,
+          71.114281,
+          67.872925,
+          67.620316,
+          68.110504,
+          67.657394,
+          67.996216,
+          67.334366,
+          67.794266,
+          66.997223,
+          67.421875,
+          67.132576,
+          68.163834,
+          67.787788,
+          67.328117,
+          67.490311,
+          67.980118,
+          66.975334,
+          67.104118,
+          67.471161,
+          67.072685,
+          67.418907,
+          67.910393,
+          67.003784
+        ]
+      },
+      "median_ns_excluding_warmup": {
+        "current": 59.515305,
+        "rebuilt-control": 61.6082,
+        "rebuilt-hybrid": 56.680359,
+        "tagged16": 63.074417,
+        "tagged32": 65.891045,
+        "displaced": 67.490311
+      },
+      "paired_percent_vs_rebuilt_trie": {
+        "current": -3.1383509092131057,
+        "rebuilt-control": 0.0,
+        "rebuilt-hybrid": -8.406227886692829,
+        "tagged16": 2.3799055969822236,
+        "tagged32": 6.554689342153863,
+        "displaced": 9.339014975006311
+      }
+    },
+    "cpu7-aliases": {
+      "cpu": 7,
+      "plan": "aliases",
+      "round_order": [
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ]
+      ],
+      "timed_output_sum": 12063744,
+      "thread_cpu_ns_per_call": {
+        "current": [
+          64.174403,
+          67.987528,
+          64.816445,
+          66.092422,
+          64.185828,
+          64.770176,
+          67.003306,
+          82.521797,
+          64.768382,
+          65.992979,
+          65.975624,
+          66.453246,
+          65.798752,
+          65.536612,
+          85.635442,
+          77.535258,
+          67.964997,
+          64.785999,
+          65.626353,
+          65.133093,
+          70.883272,
+          69.421869,
+          67.581399,
+          64.90325,
+          67.112132,
+          66.190277
+        ],
+        "rebuilt-control": [
+          65.530676,
+          67.376187,
+          68.609726,
+          68.277567,
+          68.73336,
+          69.024982,
+          68.208761,
+          68.116013,
+          68.753083,
+          68.180549,
+          68.011208,
+          67.845454,
+          68.119849,
+          65.578865,
+          95.037454,
+          80.011974,
+          76.405707,
+          70.635685,
+          69.959425,
+          68.469107,
+          69.284384,
+          69.821174,
+          72.325266,
+          68.828655,
+          68.21125,
+          69.318915
+        ],
+        "rebuilt-hybrid": [
+          65.06901,
+          66.305166,
+          66.479479,
+          66.60515,
+          66.478522,
+          66.400014,
+          66.475197,
+          66.277842,
+          66.493068,
+          66.531556,
+          67.031269,
+          66.502962,
+          66.20527,
+          65.592148,
+          66.855807,
+          75.34322,
+          98.333831,
+          66.01985,
+          66.626666,
+          67.139074,
+          70.728675,
+          70.657635,
+          68.305581,
+          72.380087,
+          66.1791,
+          66.312245
+        ],
+        "tagged16": [
+          69.957957,
+          70.014182,
+          70.370724,
+          70.289924,
+          70.285648,
+          70.253734,
+          70.340035,
+          69.839174,
+          70.322412,
+          70.150908,
+          70.029125,
+          70.250862,
+          70.200189,
+          70.364539,
+          70.46111,
+          73.995507,
+          71.45421,
+          75.220422,
+          70.435643,
+          70.123909,
+          73.500332,
+          75.232486,
+          76.3002,
+          76.305236,
+          71.390382,
+          70.682528
+        ],
+        "tagged32": [
+          70.638366,
+          71.795171,
+          71.064536,
+          71.030905,
+          70.897882,
+          71.043856,
+          71.016857,
+          70.926477,
+          71.465827,
+          71.304726,
+          71.383802,
+          71.006715,
+          71.787633,
+          72.846546,
+          72.557783,
+          74.502808,
+          71.31991,
+          75.785807,
+          71.736705,
+          71.256976,
+          77.360371,
+          73.515651,
+          76.455487,
+          75.968993,
+          71.181532,
+          70.536171
+        ],
+        "displaced": [
+          76.014119,
+          76.214161,
+          76.195523,
+          76.310789,
+          76.067734,
+          76.18773,
+          76.093329,
+          104.945102,
+          76.06901,
+          78.482205,
+          76.347873,
+          76.531761,
+          76.134057,
+          76.54893,
+          85.990394,
+          89.484956,
+          76.545937,
+          98.22992,
+          76.755547,
+          78.345614,
+          80.637159,
+          80.982658,
+          82.229339,
+          76.129462,
+          76.048522,
+          76.131498
+        ]
+      },
+      "median_ns_excluding_warmup": {
+        "current": 66.092422,
+        "rebuilt-control": 68.73336,
+        "rebuilt-hybrid": 66.502962,
+        "tagged16": 70.364539,
+        "tagged32": 71.383802,
+        "displaced": 76.531761
+      },
+      "paired_percent_vs_rebuilt_trie": {
+        "current": -3.4073724972584873,
+        "rebuilt-control": 0.0,
+        "rebuilt-hybrid": -2.698588656385381,
+        "tagged16": 2.947317967554408,
+        "tagged32": 4.125996041488822,
+        "displaced": 11.765536402314968
+      }
+    },
+    "cpu7-mixed": {
+      "cpu": 7,
+      "plan": "mixed",
+      "round_order": [
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ]
+      ],
+      "timed_output_sum": 11286528,
+      "thread_cpu_ns_per_call": {
+        "current": [
+          55.93705,
+          56.1519,
+          56.480006,
+          57.497822,
+          56.800351,
+          57.224507,
+          56.478271,
+          55.752024,
+          56.601248,
+          57.128457,
+          57.239412,
+          57.56419,
+          56.400789,
+          56.687532,
+          55.666504,
+          56.899292,
+          55.508905,
+          57.482724,
+          56.397834,
+          57.306872,
+          56.705001,
+          57.396825,
+          56.895437,
+          57.311761,
+          97.575157,
+          97.032394
+        ],
+        "rebuilt-control": [
+          57.013331,
+          100.622225,
+          60.215499,
+          62.548648,
+          59.343846,
+          59.438804,
+          59.450112,
+          60.013755,
+          59.882433,
+          59.472213,
+          59.655897,
+          58.90625,
+          59.789281,
+          60.058799,
+          59.422935,
+          59.675878,
+          59.66033,
+          59.593512,
+          59.968397,
+          58.840724,
+          59.495149,
+          59.110564,
+          59.743016,
+          61.665238,
+          103.032541,
+          60.072799
+        ],
+        "rebuilt-hybrid": [
+          46.299972,
+          47.70732,
+          80.376523,
+          47.572073,
+          48.10135,
+          47.675132,
+          47.768741,
+          47.739123,
+          48.056698,
+          48.153776,
+          47.89473,
+          47.988725,
+          47.866584,
+          47.590512,
+          48.02354,
+          48.293965,
+          47.954416,
+          47.514128,
+          48.94627,
+          47.940346,
+          47.132562,
+          47.094527,
+          47.814678,
+          47.832153,
+          80.233058,
+          79.234523
+        ],
+        "tagged16": [
+          60.184146,
+          60.309294,
+          80.763614,
+          60.343416,
+          60.280126,
+          60.233803,
+          60.286936,
+          59.800582,
+          60.456035,
+          60.781578,
+          60.337377,
+          60.695557,
+          60.559288,
+          60.063746,
+          61.360647,
+          60.545661,
+          60.467022,
+          59.961715,
+          61.017565,
+          60.186967,
+          60.557033,
+          60.048963,
+          60.27081,
+          60.254819,
+          94.740042,
+          96.013935
+        ],
+        "tagged32": [
+          63.609947,
+          64.282888,
+          63.428647,
+          63.50169,
+          63.291857,
+          63.535105,
+          63.143831,
+          63.121286,
+          63.582642,
+          63.467002,
+          63.113256,
+          63.36677,
+          63.279201,
+          63.664236,
+          63.791517,
+          63.801989,
+          63.56543,
+          63.718724,
+          65.616018,
+          63.590358,
+          63.757915,
+          63.452155,
+          63.472271,
+          63.401913,
+          98.079179,
+          99.236656
+        ],
+        "displaced": [
+          63.129767,
+          63.366127,
+          63.814774,
+          63.486084,
+          63.078369,
+          63.322446,
+          63.049458,
+          63.163105,
+          63.320454,
+          63.612202,
+          63.357525,
+          63.472078,
+          63.427747,
+          63.73273,
+          63.423892,
+          63.387972,
+          63.415861,
+          63.347117,
+          66.711381,
+          63.957789,
+          63.678377,
+          63.192023,
+          63.322767,
+          70.488879,
+          99.779875,
+          92.518927
+        ]
+      },
+      "median_ns_excluding_warmup": {
+        "current": 56.895437,
+        "rebuilt-control": 59.675878,
+        "rebuilt-hybrid": 47.89473,
+        "tagged16": 60.343416,
+        "tagged32": 63.535105,
+        "displaced": 63.423892
+      },
+      "paired_percent_vs_rebuilt_trie": {
+        "current": -4.998882087892442,
+        "rebuilt-control": 0.0,
+        "rebuilt-hybrid": -19.748254049731084,
+        "tagged16": 1.3521413642867852,
+        "tagged32": 6.54555548050102,
+        "displaced": 6.293024890904442
+      }
+    },
+    "cpu7-small": {
+      "cpu": 7,
+      "plan": "small",
+      "round_order": [
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control"
+        ],
+        [
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "displaced",
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16"
+        ],
+        [
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control",
+          "current",
+          "displaced"
+        ],
+        [
+          "current",
+          "rebuilt-control",
+          "rebuilt-hybrid",
+          "tagged16",
+          "tagged32",
+          "displaced"
+        ],
+        [
+          "current",
+          "displaced",
+          "tagged32",
+          "tagged16",
+          "rebuilt-hybrid",
+          "rebuilt-control"
+        ]
+      ],
+      "timed_output_sum": 7127040,
+      "thread_cpu_ns_per_call": {
+        "current": [
+          62.166367,
+          58.640663,
+          58.430931,
+          59.076454,
+          58.256447,
+          57.641289,
+          58.34655,
+          57.416756,
+          58.501587,
+          58.955063,
+          58.415825,
+          59.343559,
+          58.862144,
+          58.255074,
+          58.295052,
+          59.634773,
+          58.128502,
+          59.05616,
+          58.056938,
+          58.522865,
+          58.758377,
+          58.860779,
+          58.280785,
+          57.566826,
+          58.709328,
+          58.664772
+        ],
+        "rebuilt-control": [
+          59.123062,
+          61.222763,
+          61.507881,
+          60.719757,
+          61.291733,
+          59.822159,
+          61.702118,
+          60.816574,
+          62.884132,
+          61.017532,
+          61.462097,
+          61.586609,
+          61.224663,
+          60.977852,
+          61.023018,
+          61.717911,
+          60.92765,
+          61.256554,
+          60.909874,
+          61.046829,
+          60.966873,
+          61.386482,
+          60.910187,
+          61.365494,
+          60.334236,
+          60.996933
+        ],
+        "rebuilt-hybrid": [
+          56.022713,
+          56.061081,
+          57.143547,
+          55.572495,
+          55.914833,
+          56.613144,
+          56.133713,
+          56.026833,
+          55.647873,
+          56.632454,
+          56.24305,
+          55.993103,
+          56.969139,
+          56.565544,
+          56.27784,
+          56.354134,
+          56.748268,
+          55.906517,
+          55.322487,
+          55.966026,
+          56.046432,
+          55.62606,
+          56.449875,
+          55.970757,
+          56.606972,
+          56.050858
+        ],
+        "tagged16": [
+          63.450775,
+          63.156738,
+          63.082428,
+          62.882996,
+          63.116608,
+          62.954941,
+          66.225212,
+          63.701248,
+          62.916946,
+          62.481079,
+          62.917099,
+          62.494354,
+          62.941055,
+          62.511978,
+          62.806244,
+          63.665161,
+          63.125305,
+          62.932663,
+          62.791214,
+          65.761719,
+          62.628784,
+          62.88932,
+          62.76123,
+          62.323151,
+          63.002472,
+          62.386169
+        ],
+        "tagged32": [
+          69.587791,
+          64.468842,
+          64.17366,
+          63.996964,
+          63.658752,
+          63.759155,
+          63.920135,
+          63.844147,
+          64.114304,
+          64.644623,
+          64.662094,
+          64.834747,
+          65.287476,
+          64.818115,
+          65.193481,
+          64.461517,
+          64.300156,
+          63.984833,
+          63.669128,
+          64.006271,
+          63.750153,
+          64.04007,
+          64.03923,
+          63.830948,
+          63.792114,
+          64.15535
+        ],
+        "displaced": [
+          65.293655,
+          64.676216,
+          64.375687,
+          64.554901,
+          64.347229,
+          64.160004,
+          64.738617,
+          64.66835,
+          64.34478,
+          64.59259,
+          64.109344,
+          65.261009,
+          64.444511,
+          64.740372,
+          64.764328,
+          64.75853,
+          64.504936,
+          64.484947,
+          64.366837,
+          64.312363,
+          64.61586,
+          64.393463,
+          64.410934,
+          64.384232,
+          64.189758,
+          64.035034
+        ]
+      },
+      "median_ns_excluding_warmup": {
+        "current": 58.501587,
+        "rebuilt-control": 61.046829,
+        "rebuilt-hybrid": 56.061081,
+        "tagged16": 62.917099,
+        "tagged32": 64.04007,
+        "displaced": 64.444511
+      },
+      "paired_percent_vs_rebuilt_trie": {
+        "current": -4.217548953156525,
+        "rebuilt-control": 0.0,
+        "rebuilt-hybrid": -8.322795930972926,
+        "tagged16": 2.922218629042561,
+        "tagged32": 5.1371423305595965,
+        "displaced": 5.640798994975116
+      }
+    }
+  },
+  "sources": {
+    "reference": "path-automaton-results.json sources.reproductions provides original-generator.py (generate.py), joined.c, oracle.py and build.sh.",
+    "generate-rows.py": "from pathlib import Path\nimport json\nimport sys\n\nwork, repo=map(Path,sys.argv[1:3])\nsource=(work/\"original-generator.py\").read_text().split(\"\\nkeys=\",1)[0]\nnamespace=dict(__name__=\"automaton\", __file__=str(work/\"original-generator.py\"))\nexec(compile(source,str(work/\"original-generator.py\"),\"exec\"),namespace)\nconstant=namespace[\"constant\"]\nkeys=(work/\"assets.txt\").read_bytes().splitlines()\nedges, ids=namespace[\"automaton\"](keys)\ndigits=[int(chr(byte),16) if chr(byte) in \"0123456789ABCDEFabcdef\" else 16 for byte in range(256)]\n\n# A row may fold its byte labels into 16 slots as long as it can distinguish\n# each outgoing edge. The stored high nibble verifies the full byte.\ndef fold_rows(edges):\n    for shift in range(8):\n        def fold(value):\n            return value if shift==0 else value ^ (value>>shift)\n        rows=[{fold(key):dst for key,dst in row.items()} for row in edges]\n        if all(len(row)==len({key & 15 for key in row}) for row in rows):\n            return shift, rows\n    return None\n\nshift, rows=fold_rows(edges)\nbyte=\"byte.to_u32\" if shift==0 else f\"(byte.to_u32 ^ (byte.to_u32 >> {shift}))\"\nstats={}\nfor form in (\"tagged16\",\"tagged32\",\"displaced\"):\n    if form==\"displaced\":\n        bases=[0]*len(rows)\n        used_rows={0}\n        used_edges={}\n        first=1\n        for state in sorted(range(1,len(rows)),key=lambda i:-len(rows[i])):\n            row=rows[state]\n            base=first\n            while base in used_rows or any(base+(key&15) in used_edges for key in row):\n                base+=1\n            bases[state]=base\n            used_rows.add(base)\n            while first in used_rows:\n                first+=1\n            for key,dst in row.items():\n                used_edges[base+(key&15)]=(base,key,dst)\n        width=max(bases).bit_length()\n        assert 2*width+4 <= 32\n        table=[0]*(max(bases)+16)\n        assets=[0]*(max(bases)+1)\n        for state, base in enumerate(bases):\n            assets[base]=ids[state]\n        for at, (base,key,dst) in used_edges.items():\n            table[at]=(((base<<4)|(key>>4))<<width)|bases[dst]\n        root=bases[1]\n        tag=\"((state << 4) | (key >> 4))\"\n        read=\"trie_next.at (state + (key & 15))\"\n        emit_asset=\"(trie_asset.at state).to_u32\"\n        elem=\"U32\"\n    else:\n        wide=form==\"tagged32\"\n        width=(len(rows)*16-1).bit_length() if wide else (len(rows)-1).bit_length()\n        assert width+4 <= (32 if wide else 16)\n        table=[0]*(16*len(rows))\n        for state,row in enumerate(rows):\n            for key,dst in row.items():\n                table[state*16+(key&15)]=((key>>4)<<width)|(dst*16 if wide else dst)\n        assets=ids\n        root=16 if wide else 1\n        tag=\"(key >> 4)\"\n        address=\"state\" if wide else \"(state << 4)\"\n        read=f\"(trie_next.at ({address} + (key & 15))).to_u32\"\n        emit_asset=\"(trie_asset.at (state >> 4)).to_u32\" if wide else \"(trie_asset.at state).to_u32\"\n        elem=\"U32\" if wide else \"U16\"\n    mask=(1<<width)-1\n    text=constant(\"trie_asset\",\"U16\",assets)\n    text+=constant(\"trie_next\",elem,table)\n    text+=f\"const trie_root: U32 = {root}\\n\"\n    text+=constant(\"hex_values\",\"U8\",digits)\n    text+=f\"\"\"\nfunc transition (state: U32) -> (byte: U8): U32 =>\n  let key = {byte}\n  let edge = {read}\n  return if edge >> {width} == {tag} then edge & {mask} else 0\n\"\"\"\n    text+=namespace[\"SCAN\"].replace(\"trie_asset.at state\",emit_asset)\n    (work/f\"{form}.sq\").write_text(text)\n    stats[form]=dict(states=len(rows),edges=sum(map(len,rows)),slots=len(table),fold_shift=shift,\n                     next_bits=width,bytes=len(table)*(2 if elem==\"U16\" else 4)+len(assets)*2+256)\n(work/\"row-tables.json\").write_text(json.dumps(stats,indent=2)+\"\\n\")\nprint(stats)\n",
+    "replay.c": "#include <assert.h>\n#include <dlfcn.h>\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <time.h>\n\nstruct path { unsigned char *data; uint32_t length; };\nstruct module {\n    void *lib, *instance;\n    void *(*create)(void *, const void *, uint64_t, uint8_t *);\n    void (*drop)(void *);\n    int32_t (*call)(void *, const uint8_t *, size_t, uint64_t, uint64_t *, uint8_t *);\n    void (*memory)(void *, uint8_t **, size_t *);\n    int32_t (*bind)(void *, uint32_t, const uint8_t *, size_t);\n    int32_t (*unbind)(void *, uint32_t);\n    int32_t (*joined)(void *, const uint8_t *, uint32_t, uint64_t *, uint8_t *);\n};\n\nstatic struct module open_module(const char *file) {\n    struct module m = {.lib = dlopen(file, RTLD_LOCAL | RTLD_NOW)};\n    if (!m.lib) { fprintf(stderr, \"%s\\n\", dlerror()); exit(1); }\n    m.create = dlsym(m.lib, \"blot_aot_new\");\n    m.drop = dlsym(m.lib, \"blot_aot_drop\");\n    m.call = dlsym(m.lib, \"blot_aot_call_export\");\n    m.memory = dlsym(m.lib, \"blot_aot_mem_data\");\n    m.bind = dlsym(m.lib, \"blot_aot_bind_ro_memory\");\n    m.unbind = dlsym(m.lib, \"blot_aot_unbind_ro_memory\");\n    m.joined = dlsym(m.lib, \"bench_find_lent\");\n    assert(m.create && m.drop && m.call && m.memory && m.bind && m.unbind);\n    uint8_t trap = 0;\n    m.instance = m.create(NULL, NULL, 0, &trap);\n    assert(m.instance && !trap);\n    return m;\n}\n\nstatic uint64_t call(struct module *m, const char *name, size_t name_len, uint64_t arg) {\n    uint64_t result = 0;\n    uint8_t trap = 0;\n    assert(!m->call(m->instance, (const uint8_t *)name, name_len, arg, &result, &trap));\n    return result;\n}\n\nstatic uint64_t packet(struct module *m, struct path path) {\n    uint64_t size = sizeof(path.length) + path.length;\n    uint64_t offset = call(m, \"squid:allocate\", 14, (size + 3) & ~UINT64_C(3));\n    uint8_t *bytes;\n    size_t available;\n    m->memory(m->instance, &bytes, &available);\n    assert(offset <= available && size <= available - offset);\n    memcpy(bytes + offset, &path.length, sizeof(path.length));\n    memcpy(bytes + offset + sizeof(path.length), path.data, path.length);\n    uint64_t found = call(m, \"find_asset\", 10, offset);\n    call(m, \"squid:finish_invocation\", 23, 0);\n    call(m, \"squid:reset\", 11, 0);\n    return found;\n}\n\nstatic uint64_t bound(struct module *m, struct path path) {\n    assert(!m->bind(m->instance, 1, path.data, path.length));\n    uint64_t found = call(m, \"find_lent\", 9, path.length);\n    assert(!m->unbind(m->instance, 1));\n    call(m, \"squid:finish_invocation\", 23, 0);\n    return found;\n}\n\nstatic uint64_t joined(struct module *m, struct path path) {\n    uint64_t found = 0;\n    uint8_t trap = 0;\n    assert(!m->joined(m->instance, path.data, path.length, &found, &trap));\n    return found;\n}\n\nstatic uint64_t ticks(void) {\n    struct timespec value;\n    assert(!clock_gettime(CLOCK_THREAD_CPUTIME_ID, &value));\n    return (uint64_t)value.tv_sec * 1000000000 + value.tv_nsec;\n}\n\nint main(int argc, char **argv) {\n    assert(argc >= 4);\n    FILE *input = fopen(argv[1], \"r\");\n    assert(input);\n    struct path paths[512];\n    uint64_t expected[512];\n    size_t count = 0;\n    char *line = NULL;\n    size_t capacity = 0;\n    ssize_t size;\n    while ((size = getline(&line, &capacity, input)) > 0) {\n        assert(count < 512 && line[size-1] == '\\n' && size < UINT32_MAX);\n        paths[count++] = (struct path){(unsigned char *)strndup(line, size-1), (uint32_t)size-1};\n    }\n    assert(count);\n    free(line);\n    fclose(input);\n    size_t variants = (size_t)argc - 2;\n    struct module *modules = calloc(variants, sizeof(*modules));\n    assert(modules);\n    uint64_t witness = 0;\n    for (size_t arm = 0; arm < variants; ++arm) {\n        modules[arm] = open_module(argv[arm+2]);\n        assert(modules[arm].joined);\n        for (size_t i = 0; i < count; ++i) {\n            uint64_t answer = joined(&modules[arm], paths[i]);\n            if (arm == 0) {\n                expected[i] = answer;\n                witness += answer;\n            } else {\n                assert(answer == expected[i]);\n            }\n        }\n    }\n    const size_t repeats = 1024;\n    for (unsigned round = 0; round < 26; ++round) {\n        for (size_t j = 0; j < variants; ++j) {\n            size_t arm = (round + (round % 2 ? variants-j-1 : j)) % variants;\n            uint64_t begin = ticks();\n            uint64_t observed = 0;\n            for (size_t repeat = 0; repeat < repeats; ++repeat) {\n                for (size_t i = 0; i < count; ++i) observed += joined(&modules[arm], paths[i]);\n            }\n            uint64_t elapsed = ticks() - begin;\n            assert(observed == repeats * witness);\n            printf(\"%u %s %.6f %llu\\n\", round, argv[arm+2], (double)elapsed/(double)(repeats*count),\n                   (unsigned long long)observed);\n        }\n    }\n    for (size_t arm = 0; arm < variants; ++arm) {\n        modules[arm].drop(modules[arm].instance);\n        dlclose(modules[arm].lib);\n    }\n    for (size_t i = 0; i < count; ++i) free((void *)paths[i].data);\n    free(modules);\n}\n",
+    "assets.txt": "assets/g0/p000.bin\nassets/g0/p008.bin\nassets/g0/p016.bin\nassets/g0/p024.bin\nassets/g0/p032.bin\nassets/g0/p040.bin\nassets/g0/p048.bin\nassets/g0/p056.bin\nassets/g0/p064.bin\nassets/g0/p072.bin\nassets/g0/p080.bin\nassets/g0/p088.bin\nassets/g0/p096.bin\nassets/g0/p104.bin\nassets/g0/p112.bin\nassets/g0/p120.bin\nassets/g1/p001.bin\nassets/g1/p009.bin\nassets/g1/p017.bin\nassets/g1/p025.bin\nassets/g1/p033.bin\nassets/g1/p041.bin\nassets/g1/p049.bin\nassets/g1/p057.bin\nassets/g1/p065.bin\nassets/g1/p073.bin\nassets/g1/p081.bin\nassets/g1/p089.bin\nassets/g1/p097.bin\nassets/g1/p105.bin\nassets/g1/p113.bin\nassets/g1/p121.bin\nassets/g2/p002.bin\nassets/g2/p010.bin\nassets/g2/p018.bin\nassets/g2/p026.bin\nassets/g2/p034.bin\nassets/g2/p042.bin\nassets/g2/p050.bin\nassets/g2/p058.bin\nassets/g2/p066.bin\nassets/g2/p074.bin\nassets/g2/p082.bin\nassets/g2/p090.bin\nassets/g2/p098.bin\nassets/g2/p106.bin\nassets/g2/p114.bin\nassets/g2/p122.bin\nassets/g3/p003.bin\nassets/g3/p011.bin\nassets/g3/p019.bin\nassets/g3/p027.bin\nassets/g3/p035.bin\nassets/g3/p043.bin\nassets/g3/p051.bin\nassets/g3/p059.bin\nassets/g3/p067.bin\nassets/g3/p075.bin\nassets/g3/p083.bin\nassets/g3/p091.bin\nassets/g3/p099.bin\nassets/g3/p107.bin\nassets/g3/p115.bin\nassets/g3/p123.bin\nassets/g4/p004.bin\nassets/g4/p012.bin\nassets/g4/p020.bin\nassets/g4/p028.bin\nassets/g4/p036.bin\nassets/g4/p044.bin\nassets/g4/p052.bin\nassets/g4/p060.bin\nassets/g4/p068.bin\nassets/g4/p076.bin\nassets/g4/p084.bin\nassets/g4/p092.bin\nassets/g4/p100.bin\nassets/g4/p108.bin\nassets/g4/p116.bin\nassets/g4/p124.bin\nassets/g5/p005.bin\nassets/g5/p013.bin\nassets/g5/p021.bin\nassets/g5/p029.bin\nassets/g5/p037.bin\nassets/g5/p045.bin\nassets/g5/p053.bin\nassets/g5/p061.bin\nassets/g5/p069.bin\nassets/g5/p077.bin\nassets/g5/p085.bin\nassets/g5/p093.bin\nassets/g5/p101.bin\nassets/g5/p109.bin\nassets/g5/p117.bin\nassets/g5/p125.bin\nassets/g6/p006.bin\nassets/g6/p014.bin\nassets/g6/p022.bin\nassets/g6/p030.bin\nassets/g6/p038.bin\nassets/g6/p046.bin\nassets/g6/p054.bin\nassets/g6/p062.bin\nassets/g6/p070.bin\nassets/g6/p078.bin\nassets/g6/p086.bin\nassets/g6/p094.bin\nassets/g6/p102.bin\nassets/g6/p110.bin\nassets/g6/p118.bin\nassets/g6/p126.bin\nassets/g7/p007.bin\nassets/g7/p015.bin\nassets/g7/p023.bin\nassets/g7/p031.bin\nassets/g7/p039.bin\nassets/g7/p047.bin\nassets/g7/p055.bin\nassets/g7/p063.bin\nassets/g7/p071.bin\nassets/g7/p079.bin\nassets/g7/p087.bin\nassets/g7/p095.bin\nassets/g7/p103.bin\nassets/g7/p111.bin\nassets/g7/p119.bin\nassets/g7/p127.bin\ndownloads/part00.bin\ndownloads/part01.bin\ndownloads/part02.bin\ndownloads/part03.bin\ndownloads/part04.bin\ndownloads/part05.bin\ndownloads/part06.bin\ndownloads/part07.bin\ndownloads/part08.bin\ndownloads/part09.bin\ndownloads/part10.bin\ndownloads/part11.bin\ndownloads/part12.bin\ndownloads/part13.bin\ndownloads/part14.bin\ndownloads/part15.bin\ndownloads/part16.bin\ndownloads/part17.bin\ndownloads/part18.bin\ndownloads/part19.bin\ndownloads/part20.bin\ndownloads/part21.bin\ndownloads/part22.bin\ndownloads/part23.bin\nindex.html\n",
+    "aliases.txt": "/%2e/assets/%2E%2e//g0/p000.bin\n/%2e/assets/%2E%2e//g0/p008.bin\n/%2e/assets/%2E%2e//g0/p016.bin\n/%2e/assets/%2E%2e//g0/p024.bin\n/%2e/assets/%2E%2e//g0/p032.bin\n/%2e/assets/%2E%2e//g0/p040.bin\n/%2e/assets/%2E%2e//g0/p048.bin\n/%2e/assets/%2E%2e//g0/p056.bin\n/%2e/assets/%2E%2e//g0/p064.bin\n/%2e/assets/%2E%2e//g0/p072.bin\n/%2e/assets/%2E%2e//g0/p080.bin\n/%2e/assets/%2E%2e//g0/p088.bin\n/%2e/assets/%2E%2e//g0/p096.bin\n/%2e/assets/%2E%2e//g0/p104.bin\n/%2e/assets/%2E%2e//g0/p112.bin\n/%2e/assets/%2E%2e//g0/p120.bin\n/%2e/assets/%2E%2e//g1/p001.bin\n/%2e/assets/%2E%2e//g1/p009.bin\n/%2e/assets/%2E%2e//g1/p017.bin\n/%2e/assets/%2E%2e//g1/p025.bin\n/%2e/assets/%2E%2e//g1/p033.bin\n/%2e/assets/%2E%2e//g1/p041.bin\n/%2e/assets/%2E%2e//g1/p049.bin\n/%2e/assets/%2E%2e//g1/p057.bin\n/%2e/assets/%2E%2e//g1/p065.bin\n/%2e/assets/%2E%2e//g1/p073.bin\n/%2e/assets/%2E%2e//g1/p081.bin\n/%2e/assets/%2E%2e//g1/p089.bin\n/%2e/assets/%2E%2e//g1/p097.bin\n/%2e/assets/%2E%2e//g1/p105.bin\n/%2e/assets/%2E%2e//g1/p113.bin\n/%2e/assets/%2E%2e//g1/p121.bin\n/%2e/assets/%2E%2e//g2/p002.bin\n/%2e/assets/%2E%2e//g2/p010.bin\n/%2e/assets/%2E%2e//g2/p018.bin\n/%2e/assets/%2E%2e//g2/p026.bin\n/%2e/assets/%2E%2e//g2/p034.bin\n/%2e/assets/%2E%2e//g2/p042.bin\n/%2e/assets/%2E%2e//g2/p050.bin\n/%2e/assets/%2E%2e//g2/p058.bin\n/%2e/assets/%2E%2e//g2/p066.bin\n/%2e/assets/%2E%2e//g2/p074.bin\n/%2e/assets/%2E%2e//g2/p082.bin\n/%2e/assets/%2E%2e//g2/p090.bin\n/%2e/assets/%2E%2e//g2/p098.bin\n/%2e/assets/%2E%2e//g2/p106.bin\n/%2e/assets/%2E%2e//g2/p114.bin\n/%2e/assets/%2E%2e//g2/p122.bin\n/%2e/assets/%2E%2e//g3/p003.bin\n/%2e/assets/%2E%2e//g3/p011.bin\n/%2e/assets/%2E%2e//g3/p019.bin\n/%2e/assets/%2E%2e//g3/p027.bin\n/%2e/assets/%2E%2e//g3/p035.bin\n/%2e/assets/%2E%2e//g3/p043.bin\n/%2e/assets/%2E%2e//g3/p051.bin\n/%2e/assets/%2E%2e//g3/p059.bin\n/%2e/assets/%2E%2e//g3/p067.bin\n/%2e/assets/%2E%2e//g3/p075.bin\n/%2e/assets/%2E%2e//g3/p083.bin\n/%2e/assets/%2E%2e//g3/p091.bin\n/%2e/assets/%2E%2e//g3/p099.bin\n/%2e/assets/%2E%2e//g3/p107.bin\n/%2e/assets/%2E%2e//g3/p115.bin\n/%2e/assets/%2E%2e//g3/p123.bin\n/%2e/assets/%2E%2e//g4/p004.bin\n/%2e/assets/%2E%2e//g4/p012.bin\n/%2e/assets/%2E%2e//g4/p020.bin\n/%2e/assets/%2E%2e//g4/p028.bin\n/%2e/assets/%2E%2e//g4/p036.bin\n/%2e/assets/%2E%2e//g4/p044.bin\n/%2e/assets/%2E%2e//g4/p052.bin\n/%2e/assets/%2E%2e//g4/p060.bin\n/%2e/assets/%2E%2e//g4/p068.bin\n/%2e/assets/%2E%2e//g4/p076.bin\n/%2e/assets/%2E%2e//g4/p084.bin\n/%2e/assets/%2E%2e//g4/p092.bin\n/%2e/assets/%2E%2e//g4/p100.bin\n/%2e/assets/%2E%2e//g4/p108.bin\n/%2e/assets/%2E%2e//g4/p116.bin\n/%2e/assets/%2E%2e//g4/p124.bin\n/%2e/assets/%2E%2e//g5/p005.bin\n/%2e/assets/%2E%2e//g5/p013.bin\n/%2e/assets/%2E%2e//g5/p021.bin\n/%2e/assets/%2E%2e//g5/p029.bin\n/%2e/assets/%2E%2e//g5/p037.bin\n/%2e/assets/%2E%2e//g5/p045.bin\n/%2e/assets/%2E%2e//g5/p053.bin\n/%2e/assets/%2E%2e//g5/p061.bin\n/%2e/assets/%2E%2e//g5/p069.bin\n/%2e/assets/%2E%2e//g5/p077.bin\n/%2e/assets/%2E%2e//g5/p085.bin\n/%2e/assets/%2E%2e//g5/p093.bin\n/%2e/assets/%2E%2e//g5/p101.bin\n/%2e/assets/%2E%2e//g5/p109.bin\n/%2e/assets/%2E%2e//g5/p117.bin\n/%2e/assets/%2E%2e//g5/p125.bin\n/%2e/assets/%2E%2e//g6/p006.bin\n/%2e/assets/%2E%2e//g6/p014.bin\n/%2e/assets/%2E%2e//g6/p022.bin\n/%2e/assets/%2E%2e//g6/p030.bin\n/%2e/assets/%2E%2e//g6/p038.bin\n/%2e/assets/%2E%2e//g6/p046.bin\n/%2e/assets/%2E%2e//g6/p054.bin\n/%2e/assets/%2E%2e//g6/p062.bin\n/%2e/assets/%2E%2e//g6/p070.bin\n/%2e/assets/%2E%2e//g6/p078.bin\n/%2e/assets/%2E%2e//g6/p086.bin\n/%2e/assets/%2E%2e//g6/p094.bin\n/%2e/assets/%2E%2e//g6/p102.bin\n/%2e/assets/%2E%2e//g6/p110.bin\n/%2e/assets/%2E%2e//g6/p118.bin\n/%2e/assets/%2E%2e//g6/p126.bin\n/%2e/assets/%2E%2e//g7/p007.bin\n/%2e/assets/%2E%2e//g7/p015.bin\n/%2e/assets/%2E%2e//g7/p023.bin\n/%2e/assets/%2E%2e//g7/p031.bin\n/%2e/assets/%2E%2e//g7/p039.bin\n/%2e/assets/%2E%2e//g7/p047.bin\n/%2e/assets/%2E%2e//g7/p055.bin\n/%2e/assets/%2E%2e//g7/p063.bin\n/%2e/assets/%2E%2e//g7/p071.bin\n/%2e/assets/%2E%2e//g7/p079.bin\n/%2e/assets/%2E%2e//g7/p087.bin\n/%2e/assets/%2E%2e//g7/p095.bin\n/%2e/assets/%2E%2e//g7/p103.bin\n/%2e/assets/%2E%2e//g7/p111.bin\n/%2e/assets/%2E%2e//g7/p119.bin\n/%2e/assets/%2E%2e//g7/p127.bin\n/%2e/downloads/%2E%2e//part00.bin\n/%2e/downloads/%2E%2e//part01.bin\n/%2e/downloads/%2E%2e//part02.bin\n/%2e/downloads/%2E%2e//part03.bin\n/%2e/downloads/%2E%2e//part04.bin\n/%2e/downloads/%2E%2e//part05.bin\n/%2e/downloads/%2E%2e//part06.bin\n/%2e/downloads/%2E%2e//part07.bin\n/%2e/downloads/%2E%2e//part08.bin\n/%2e/downloads/%2E%2e//part09.bin\n/%2e/downloads/%2E%2e//part10.bin\n/%2e/downloads/%2E%2e//part11.bin\n/%2e/downloads/%2E%2e//part12.bin\n/%2e/downloads/%2E%2e//part13.bin\n/%2e/downloads/%2E%2e//part14.bin\n/%2e/downloads/%2E%2e//part15.bin\n/%2e/downloads/%2E%2e//part16.bin\n/%2e/downloads/%2E%2e//part17.bin\n/%2e/downloads/%2E%2e//part18.bin\n/%2e/downloads/%2E%2e//part19.bin\n/%2e/downloads/%2E%2e//part20.bin\n/%2e/downloads/%2E%2e//part21.bin\n/%2e/downloads/%2E%2e//part22.bin\n/%2e/downloads/%2E%2e//part23.bin\n/%2e/index.html\n",
+    "small.txt": "/assets/g4/p076.bin?v=76\n/assets/g2/./p090.bin\n/assets/g3%2fp019.bin\n/%61ssets/g5/p037.bin\n/assets/g0/p088.bin?v=88\n/assets/g2/./p122.bin\n/assets/g2/./p114.bin\n/assets/g2/./p026.bin\n/assets/g7%2fp071.bin\n/%61ssets/g5/p061.bin\n/assets/g6/./p070.bin\n/assets/g0/p000.bin?v=0\n/assets/g6/./p062.bin\n/assets/g7%2fp007.bin\n/assets/g4/p092.bin?v=92\n/assets/g2/./p018.bin\n/%61ssets/g1/p001.bin\n/assets/g7%2fp127.bin\n/assets/g7%2fp119.bin\n/%61ssets/g5/p053.bin\n/assets/g7%2fp079.bin\n/assets/g0/p048.bin?v=48\n/assets/g4/p060.bin?v=60\n/assets/g2/./p066.bin\n/assets/g2/./p050.bin\n/assets/g3%2fp035.bin\n/assets/g6/./p022.bin\n/assets/g7%2fp103.bin\n/assets/g4/p052.bin?v=52\n/assets/g3%2fp115.bin\n/assets/g4/p004.bin?v=4\n/assets/g7%2fp039.bin\n/assets/g0/p056.bin?v=56\n/assets/g7%2fp063.bin\n/assets/g4/p124.bin?v=124\n/assets/g4/p108.bin?v=108\n/assets/g3%2fp075.bin\n/assets/g6/./p030.bin\n/%61ssets/g1/p025.bin\n/%61ssets/g1/p097.bin\n/assets/g0/p064.bin?v=64\n/assets/g3%2fp043.bin\n/assets/g6/./p094.bin\n/%61ssets/g5/p005.bin\n/assets/g0/p072.bin?v=72\n/assets/g2/./p074.bin\n/%61ssets/g1/p073.bin\n/assets/g0/p120.bin?v=120\n/assets/g2/./p042.bin\n/%61ssets/g1/p113.bin\n/assets/g0/p016.bin?v=16\n/%61ssets/g5/p029.bin\n/assets/g4/p020.bin?v=20\n/assets/g3%2fp011.bin\n/assets/g0/p040.bin?v=40\n/%61ssets/g5/p109.bin\n/%61ssets/g5/p069.bin\n/assets/g3%2fp067.bin\n/assets/g6/./p110.bin\n/assets/g2/./p106.bin\n/assets/g6/./p054.bin\n/assets/g7%2fp087.bin\n/assets/g4/p036.bin?v=36\n/assets/g3%2fp123.bin\n/assets/g3%2fp003.bin\n/assets/g3%2fp027.bin\n/%61ssets/g5/p117.bin\n/%61ssets/g5/p013.bin\n/%61ssets/g1/p065.bin\n/%61ssets/g5/p101.bin\n/assets/g2/./p082.bin\n/assets/g2/./p098.bin\n/%61ssets/g1/p049.bin\n/assets/g7%2fp023.bin\n/assets/g4/p044.bin?v=44\n/assets/g4/p028.bin?v=28\n/assets/g2/./p034.bin\n/assets/g4/p068.bin?v=68\n/assets/g4/p116.bin?v=116\n/%61ssets/g1/p033.bin\n/%61ssets/g1/p057.bin\n/assets/g3%2fp107.bin\n/assets/g0/p104.bin?v=104\n/assets/g6/./p006.bin\n/assets/g6/./p086.bin\n/assets/g6/./p118.bin\n/%61ssets/g1/p089.bin\n/assets/g2/./p010.bin\n/%61ssets/g5/p093.bin\n/assets/g7%2fp047.bin\n/%61ssets/g5/p045.bin\n/%61ssets/g1/p017.bin\n/%61ssets/g5/p021.bin\n/%61ssets/g5/p125.bin\n/assets/g4/p012.bin?v=12\n/assets/g6/./p126.bin\n/%61ssets/g1/p105.bin\n/assets/g6/./p102.bin\n/%61ssets/g1/p121.bin\n/assets/g0/p080.bin?v=80\n/assets/g3%2fp099.bin\n/assets/g0/p032.bin?v=32\n/assets/g2/./p002.bin\n/assets/g3%2fp083.bin\n/assets/g6/./p046.bin\n/assets/g7%2fp111.bin\n/%61ssets/g1/p009.bin\n/assets/g2/./p058.bin\n/assets/g6/./p038.bin\n/assets/g3%2fp059.bin\n/%61ssets/g5/p085.bin\n/%61ssets/g1/p081.bin\n/assets/g0/p096.bin?v=96\n/assets/g7%2fp055.bin\n/assets/g3%2fp051.bin\n/%61ssets/g1/p041.bin\n/%61ssets/g5/p077.bin\n/assets/g6/./p078.bin\n/assets/g7%2fp031.bin\n/assets/g0/p024.bin?v=24\n/assets/g3%2fp091.bin\n/assets/g7%2fp015.bin\n/assets/g4/p100.bin?v=100\n/assets/g7%2fp095.bin\n/assets/g4/p084.bin?v=84\n/assets/g0/p112.bin?v=112\n/assets/g6/./p014.bin\n/assets/g0/p008.bin?v=8\n",
+    "mixed.txt": "/%61ssets/g5/p061.bin\n/downloads/part18.bin\n/missing/1.bin\n/assets/g2/./p058.bin\n/assets/g2/./p050.bin\n/assets/g7%2fp007.bin\n/assets/g2/./p042.bin\n/%61ssets/g1/p089.bin\n/missing/5.bin\n/downloads/part08.bin\n/assets/g0/p000.bin?v=0\n/downloads/part16.bin\n/%61ssets/g5/p085.bin\n/assets/g2/./p090.bin\n/assets/g4/p028.bin?v=28\n/assets/g7%2fp095.bin\n/downloads/part00.bin\n/assets/g6/./p062.bin\n/assets/g4/p036.bin?v=36\n/%61ssets/g1/p041.bin\n/assets/g2/./p018.bin\n/assets/g6/./p070.bin\n/%61ssets/g1/p081.bin\n/%61ssets/g5/p053.bin\n/downloads/part19.bin\n/downloads/part10.bin\n/%61ssets/g1/p025.bin\n/assets/g7%2fp063.bin\n/assets/g0/p000.bin?v=0\n/%61ssets/g5/p037.bin\n/assets/g7%2fp055.bin\n/assets/g4/p004.bin?v=4\n/assets/g3%2fp075.bin\n/assets/g4/p052.bin?v=52\n/downloads/part03.bin\n/assets/g2/./p066.bin\n/assets/g6/./p094.bin\n/assets/g6/./p030.bin\n/downloads/part11.bin\n/assets/g4/p068.bin?v=68\n/%61ssets/g5/p013.bin\n/%61ssets/g5/p045.bin\n/downloads/part02.bin\n/downloads/part06.bin\n/downloads/part11.bin\n/assets/g4/p060.bin?v=60\n/assets/g4/p012.bin?v=12\n/assets/g7%2fp071.bin\n/downloads/part15.bin\n/downloads/part20.bin\n/assets/g3%2fp019.bin\n/missing/7.bin\n/assets/g6/./p046.bin\n/downloads/part10.bin\n/downloads/part07.bin\n/assets/g3%2fp011.bin\n/%61ssets/g1/p009.bin\n/%61ssets/g5/p005.bin\n/assets/g0/p048.bin?v=48\n/assets/g7%2fp039.bin\n/assets/g4/p020.bin?v=20\n/downloads/part21.bin\n/assets/g7%2fp015.bin\n/%61ssets/g1/p073.bin\n/downloads/part23.bin\n/downloads/part14.bin\n/missing/4.bin\n/assets/g3%2fp051.bin\n/downloads/part09.bin\n/assets/g0/p056.bin?v=56\n/assets/g3%2fp003.bin\n/assets/g7%2fp087.bin\n/downloads/part06.bin\n/assets/g7%2fp079.bin\n/downloads/part13.bin\n/%61ssets/g1/p065.bin\n/assets/g2/./p082.bin\n/assets/g0/p016.bin?v=16\n/downloads/part00.bin\n/downloads/part05.bin\n/assets/g4/p044.bin?v=44\n/%61ssets/g5/p069.bin\n/%61ssets/g5/p021.bin\n/downloads/part15.bin\n/downloads/part04.bin\n/%61ssets/g1/p001.bin\n/missing/0.bin\n/downloads/part12.bin\n/assets/g6/./p054.bin\n/assets/g4/p076.bin?v=76\n/assets/g3%2fp091.bin\n/assets/g3%2fp067.bin\n/assets/g0/p040.bin?v=40\n/assets/g6/./p038.bin\n/assets/g3%2fp059.bin\n/assets/g4/p092.bin?v=92\n/assets/g3%2fp083.bin\n/%61ssets/g1/p017.bin\n/assets/g0/p080.bin?v=80\n/assets/g0/p024.bin?v=24\n/assets/g7%2fp047.bin\n/%61ssets/g1/p049.bin\n/downloads/part01.bin\n/assets/g7%2fp007.bin\n/downloads/part22.bin\n/assets/g2/./p002.bin\n/downloads/part09.bin\n/%61ssets/g5/p029.bin\n/downloads/part04.bin\n/assets/g0/p064.bin?v=64\n/downloads/part03.bin\n/missing/3.bin\n/%61ssets/g5/p077.bin\n/assets/g2/./p002.bin\n/assets/g6/./p006.bin\n/assets/g6/./p022.bin\n/downloads/part12.bin\n/assets/g6/./p078.bin\n/downloads/part13.bin\n/downloads/part08.bin\n/assets/g0/p032.bin?v=32\n/%61ssets/g1/p001.bin\n/assets/g2/./p026.bin\n/assets/g2/./p034.bin\n/%61ssets/g5/p093.bin\n/assets/g3%2fp035.bin\n/downloads/part07.bin\n/assets/g4/p004.bin?v=4\n/assets/g7%2fp031.bin\n/downloads/part05.bin\n/missing/6.bin\n/%61ssets/g1/p033.bin\n/assets/g6/./p086.bin\n/assets/g2/./p010.bin\n/%61ssets/g5/p005.bin\n/assets/g6/./p006.bin\n/assets/g0/p088.bin?v=88\n/assets/g2/./p074.bin\n/assets/g0/p072.bin?v=72\n/downloads/part17.bin\n/assets/g6/./p014.bin\n/assets/g0/p008.bin?v=8\n/assets/g3%2fp043.bin\n/downloads/part01.bin\n/downloads/part02.bin\n/missing/2.bin\n/assets/g7%2fp023.bin\n/downloads/part14.bin\n/%61ssets/g1/p057.bin\n/assets/g3%2fp003.bin\n/assets/g3%2fp027.bin\n/assets/g4/p084.bin?v=84\n"
+  }
+}
