@@ -1809,17 +1809,30 @@ In the C backend the tighter guard cut paired CPU by **5.4%** on the
 fixed-window sparse filename holdout. The scored filename CPU result came
 within **0.4–0.6%** of matched Rust with twofold window growth and used
 **0.6–1.2% less peak RSS** than that build. The dense-log C arm used
-**0.6–1.8% more CPU**. The smaller follow-up is to keep the existing guard
-when a single expression already covers all reads. A larger backend change
-could carry an exact host extent across later loops and confirmation loads
-to reduce repeated checks and code duplication. The Squid examples already
-express these reads through the existing slice interface.
+**0.6–1.8% more CPU**. A larger backend change could carry an exact host
+extent across later loops and confirmation loads to reduce repeated checks
+and code duplication. The Squid examples already express these reads
+through the existing slice interface.
 
 All **9,768** timed outputs matched. The native oracles exercised short and
 missing bindings, wrapping indices, early exits, and state updates before a
 trap. They also checked instance reuse after each trap. The synthetic
 fixtures ran on x64-v2, x64-v3, and x64-v3 with speculation mitigations.
 [Samples, native instructions, and backend prototypes](host-span-x64-results.json)
+
+The C follow-up tried the tighter bound only for incomparable expressions
+and also tested retrying the proof when the original guard fails. The
+retry saved **5.3–6.6% CPU** on the fixed-window sparse filename holdout.
+It used **0.9–2.9% more CPU** than the fastest matched Rust build on the
+scored filename workload. Dense log counts used **0.7–1.6% more CPU**
+than the ordinary C build. The retry stays experimental. All **7,248**
+timed outputs matched. [Follow-up timings and compiler patches](host-span-c-followup-results.json)
+
+The trap oracle also found that the ordinary C backend can lose a mutable
+global write performed before an out-of-bounds read. The original C build
+and the guard retry produce identical native code for that fixture and
+both lose the write. Wtime x64 and Node's Wasm runtime preserve it. This
+failure is independent of the range proof. [Cross-backend state witness](host-span-c-followup-results.json)
 
 ### Keeping the SIMD mask together through inlining
 
