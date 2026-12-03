@@ -1,7 +1,7 @@
 //! Linux host for the literal-search case study. The engines share traversal,
 //! input window rules, and output.
 
-use ignore::{DirEntry, WalkBuilder, WalkState};
+use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
 use libloading::Library;
 use memchr::{memchr, memmem::Finder};
 use memmap2::MmapOptions;
@@ -22,6 +22,8 @@ use std::sync::{Mutex, OnceLock};
 const BLOCK: usize = 256 * 1024;
 const MAPPED_BLOCK: usize = 512 * 1024;
 const FIRST_BLOCK: usize = 4 * 1024;
+const FIRST_SLOT: usize = FIRST_BLOCK + 4;
+const FIRST_BATCH: usize = 8;
 const FIRST_READ_LIMIT: usize = 64 * 1024;
 type Handle = *mut c_void;
 
@@ -80,27 +82,35 @@ impl FirstWindows {
 
     fn read(
         &mut self,
-        mut file: &File,
+        file: &File,
         needle_tail: usize,
         window: &mut [u8],
     ) -> io::Result<Option<usize>> {
         window[..self.length].copy_from_slice(&self.overlap[..self.length]);
-        let count = loop {
-            match file.read(&mut window[self.length..]) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                result => break result?,
-            }
-        };
+        let count = read_retry(file, &mut window[self.length..])?;
         if count == 0 {
             return Ok(None);
         }
         let total = self.length + count;
-        self.length = needle_tail.min(total);
-        self.overlap[..self.length].copy_from_slice(&window[total - self.length..total]);
-        if total == self.capacity {
+        self.remember(&window[..total], needle_tail);
+        Ok(Some(total))
+    }
+
+    fn remember(&mut self, data: &[u8], needle_tail: usize) {
+        self.length = needle_tail.min(data.len());
+        self.overlap[..self.length].copy_from_slice(&data[data.len() - self.length..]);
+        if data.len() == self.capacity {
             self.capacity = (self.capacity * 8).min(FIRST_READ_LIMIT);
         }
-        Ok(Some(total))
+    }
+}
+
+fn read_retry(mut file: &File, data: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match file.read(data) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result,
+        }
     }
 }
 
@@ -361,7 +371,15 @@ impl<'a> Guest<'a> {
     }
 
     fn scan_first_window(&mut self, file: &File, needle: &[u8]) -> io::Result<u64> {
-        let mut windows = FirstWindows::new();
+        self.scan_first_from(file, needle, FirstWindows::new())
+    }
+
+    fn scan_first_from(
+        &mut self,
+        file: &File,
+        needle: &[u8],
+        mut windows: FirstWindows,
+    ) -> io::Result<u64> {
         let header = 8 + needle.len();
         let pointer = self.reserve_packet(header + FIRST_READ_LIMIT)?;
         loop {
@@ -377,6 +395,45 @@ impl<'a> Guest<'a> {
                 return Ok(1);
             }
         }
+    }
+
+    fn scan_first_batch(&mut self, jobs: &[FirstJob], needle: &[u8]) -> io::Result<u64> {
+        let header = 8 + needle.len();
+        let capacity = header + jobs.len() * FIRST_SLOT;
+        let pointer = self.reserve_packet(header + FIRST_READ_LIMIT)?;
+        let packet = self.packet(pointer as usize, capacity)?;
+        packet[..4].copy_from_slice(&((capacity - 4) as u32).to_le_bytes());
+        packet[4..8].copy_from_slice(&[needle.len() as u8, jobs.len() as u8, 0, 0]);
+        packet[8..header].copy_from_slice(needle);
+        let mut lengths = [0; FIRST_BATCH];
+        let (slots, _) = packet[header..].as_chunks_mut::<FIRST_SLOT>();
+        for ((job, slot), length) in jobs.iter().zip(slots).zip(&mut lengths) {
+            *length = read_retry(&job.file, &mut slot[4..])?;
+            slot[..2].copy_from_slice(&(*length as u16).to_le_bytes());
+        }
+        let result = self.call(b"scan_first_batch", pointer);
+        let mut hits = self.finish_scan(result)?;
+        // Save suffixes only for files that need another read. Continuing
+        // those searches reuses the same guest transport packet.
+        let packet = self.packet(pointer as usize, capacity)?;
+        let mut more = [const { None }; FIRST_BATCH];
+        let (slots, _) = packet[header..].as_chunks::<FIRST_SLOT>();
+        for (index, (slot, length)) in slots.iter().zip(lengths).enumerate() {
+            if length == 0 || hits & (1 << index) != 0 {
+                continue;
+            }
+            let mut windows = FirstWindows::new();
+            windows.remember(&slot[4..4 + length], needle.len() - 1);
+            more[index] = Some(windows);
+        }
+        for (index, (job, windows)) in jobs.iter().zip(more).enumerate() {
+            if let Some(windows) = windows
+                && self.scan_first_from(&job.file, needle, windows)? != 0
+            {
+                hits |= 1 << index;
+            }
+        }
+        Ok(hits)
     }
 
     fn scan_windows(
@@ -715,6 +772,107 @@ impl Search<'_> {
     }
 }
 
+struct FirstJob {
+    entry: DirEntry,
+    file: File,
+}
+
+struct BatchVisitor<'a> {
+    search: Search<'a>,
+    jobs: Vec<FirstJob>,
+    found: &'a AtomicBool,
+    failed: &'a AtomicBool,
+    output: &'a Mutex<io::BufWriter<io::Stdout>>,
+}
+
+impl BatchVisitor<'_> {
+    fn flush(&mut self) -> io::Result<()> {
+        if self.jobs.is_empty() {
+            return Ok(());
+        }
+        let needle = self.search.needle;
+        let matches = if matches!(self.search.mode, Mode::SquidDirect) {
+            with_guest(|guest| guest.scan_first_batch(&self.jobs, needle))?
+        } else {
+            let mut matches = 0;
+            for (slot, job) in self.jobs.iter().enumerate() {
+                if self.search.rust_first_window(&job.file)? != 0 {
+                    matches |= 1 << slot;
+                }
+            }
+            matches
+        };
+        if matches != 0 {
+            let mut out = self
+                .output
+                .lock()
+                .map_err(|_| io::Error::other("output lock poisoned"))?;
+            for (slot, job) in self.jobs.iter().enumerate() {
+                if matches & (1 << slot) != 0 {
+                    out.write_all(job.entry.path().as_os_str().as_bytes())?;
+                    out.write_all(b"\0")?;
+                }
+            }
+            self.found.store(true, Ordering::Relaxed);
+        }
+        self.jobs.clear();
+        Ok(())
+    }
+
+    fn add(&mut self, entry: Result<DirEntry, ignore::Error>) -> io::Result<()> {
+        let entry = entry.map_err(io::Error::other)?;
+        if entry.file_type().is_some_and(|kind| kind.is_file()) {
+            let file = self.search.files.open(entry.path())?;
+            self.jobs.push(FirstJob { entry, file });
+            if self.jobs.len() == FIRST_BATCH {
+                self.flush()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ParallelVisitor for BatchVisitor<'_> {
+    fn visit(&mut self, entry: Result<DirEntry, ignore::Error>) -> WalkState {
+        if let Err(error) = self.add(entry) {
+            eprintln!("{error}");
+            self.failed.store(true, Ordering::Relaxed);
+            return WalkState::Quit;
+        }
+        WalkState::Continue
+    }
+}
+
+impl Drop for BatchVisitor<'_> {
+    fn drop(&mut self) {
+        if !self.failed.load(Ordering::Relaxed)
+            && let Err(error) = self.flush()
+        {
+            eprintln!("{error}");
+            self.failed.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+struct BatchBuilder<'a, F> {
+    create: F,
+    found: &'a AtomicBool,
+    failed: &'a AtomicBool,
+    output: &'a Mutex<io::BufWriter<io::Stdout>>,
+}
+
+impl<'a, F: Fn() -> Search<'a>> ParallelVisitorBuilder<'a> for BatchBuilder<'a, F> {
+    fn build(&mut self) -> Box<dyn ParallelVisitor + 'a> {
+        Box::new(BatchVisitor {
+            search: (self.create)(),
+            jobs: Vec::with_capacity(FIRST_BATCH),
+            found: self.found,
+            failed: self.failed,
+            output: self.output,
+        })
+    }
+}
+
 fn run() -> io::Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let usage = || {
@@ -788,18 +946,32 @@ fn run() -> io::Result<bool> {
         }
     } else {
         let failed = AtomicBool::new(false);
-        walk.build_parallel().run(|| {
-            let mut search = create();
-            let (found, failed, output) = (&found, &failed, &output);
-            Box::new(move |entry| {
-                if let Err(error) = search.visit(entry, found, output) {
-                    eprintln!("{error}");
-                    failed.store(true, Ordering::Relaxed);
-                    return WalkState::Quit;
-                }
-                WalkState::Continue
-            })
-        });
+        let batched = first_only
+            && matches!(
+                mode,
+                Mode::SquidDirect | Mode::RustDirect | Mode::RustWindow
+            );
+        if batched {
+            walk.build_parallel().visit(&mut BatchBuilder {
+                create,
+                found: &found,
+                failed: &failed,
+                output: &output,
+            });
+        } else {
+            walk.build_parallel().run(|| {
+                let mut search = create();
+                let (found, failed, output) = (&found, &failed, &output);
+                Box::new(move |entry| {
+                    if let Err(error) = search.visit(entry, found, output) {
+                        eprintln!("{error}");
+                        failed.store(true, Ordering::Relaxed);
+                        return WalkState::Quit;
+                    }
+                    WalkState::Continue
+                })
+            });
+        }
         if failed.load(Ordering::Relaxed) {
             return Err(io::Error::other("a search worker failed"));
         }

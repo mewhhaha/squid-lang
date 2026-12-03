@@ -362,3 +362,42 @@ io scan (packet: #[U8]): U64 =>
   let first_only = packet[3] != 0
   let result = scan_block packet header_bytes needle_length start_limit open_line_matched first_only
   return (result.matched_lines << 1) | (if result.open_line_matched then 1 else 0)
+
+const first_window: U32 = 4096
+const first_slot: U32 = 4 + first_window
+
+// Each slot has a two-byte little-endian length followed by two padding
+// bytes and space for the first 4 KiB of one file.
+io scan_first_batch (packet: #[U8]): U64 =>
+  if packet.length < 4:
+    return panic "short batch packet"
+  let length = packet[0].to_u32
+  let count = packet[1].to_u32
+  if count == 0 or count > 8 or length == 0 or packet.length != 4 + length + count * first_slot:
+    return panic "invalid batch packet"
+  let (left, right) = anchors packet 4 length
+  let distance = right - left
+  let first = simd.u8_splat (packet.at (4 + left))
+  let last = simd.u8_splat (packet.at (4 + right))
+  let short = length <= 16
+  let expected = simd.load_u8x16 4 packet
+  let valid = if short then (1 << length) - 1 else 0
+  let found: U32 = 0
+  for slot in 0 .. count:
+    let at = 4 + length + slot * first_slot
+    let size = (packet.at at).to_u32 | ((packet.at (at + 1)).to_u32 << 8)
+    if size > first_window:
+      return panic "invalid first window length"
+    if size < length:
+      continue
+    let from = at + 4
+    let end = from + size - (length - 1)
+    let fast_end = min end (packet.length - 15) + left
+    let hit: U32 = 0
+    if short:
+      hit := next_literal_short packet 4 length end left distance first last fast_end expected valid from
+    else:
+      hit := next_literal packet 4 length end left distance first last from
+    if hit != 0:
+      found := self | (1 << slot)
+  return found.to_u64

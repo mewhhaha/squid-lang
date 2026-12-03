@@ -14,9 +14,12 @@ reuse cut dense-source copied CPU by **3.4–3.5%** versus the previous
 copied scanner across two 15-round warm-tmpfs placements (**−0.9% to
 +3.1% CPU** and **−1.8% to +0.3% wall** versus matched direct-read Rust),
 while leading both stock ripgrep modes by **37–58% CPU** and **85–86%
-peak RSS**. Matched Rust still leads filename search by **3.5–4.8% CPU**.
+peak RSS**. Batching the initial read windows cut Squid filename-search
+CPU by **5.3–5.4%**. The Rust control also publishes results in batches
+and still leads by **1.7–2.2% CPU** and **1.3–2.9% peak RSS**.
 [Log measurements](#keeping-successful-offset-predictions-in-one-loop) ·
-[Source measurements](#ranked-byte-pairs-and-lf-reuse-on-the-source-tree)
+[Source measurements](#ranked-byte-pairs-and-lf-reuse-on-the-source-tree) ·
+[Filename measurements](#batching-the-first-window-of-each-file)
 
 The runner now includes a read-only borrowed-input arm. On the original
 log workloads it used **23–27% less sparse CPU** and **21–22% less dense
@@ -1437,6 +1440,51 @@ byte-by-byte oracle on **18,144 valid packets** and the x64 module on
 **23,523 packet checks** across all 681 attainable short-needle anchor
 patterns and 56 multi-window chains.
 [Two-placement samples, profiles, and witnesses](ranked-short-lf-results.json)
+
+### Batching the first window of each file
+
+The initial 4 KiB contains a complete match in **6,108 of 9,758 files**
+on the recorded source tree. Parallel filename search now queues up to
+eight files per worker. Squid checks their initial windows in one
+invocation and shares the selected anchor bytes across the batch. Each
+unmatched file keeps its own suffix and resumes with the previous
+window-growth policy. The Rust control runs the same reads and both
+engines write each batch of filenames under one output lock.
+
+| Reference | Paired Squid CPU change | Paired Squid wall change | Paired Squid peak RSS change |
+| --- | ---: | ---: | ---: |
+| Previous Squid | −5.4% to −5.3% | −6.2% to −4.5% | −0.2% to +0.3% |
+| Batched Rust | +1.7% to +2.2% | −0.5% to +3.5% | +1.3% to +2.9% |
+| Stock ripgrep, buffered | −57.2% to −57.0% | −55.5% to −53.7% | −86.7% to −86.6% |
+| Stock ripgrep, mapped | −75.0% to −74.3% | −74.3% to −73.7% | −87.5% to −87.3% |
+
+These are paired medians from 29 timed rounds on each of two four-core
+placements. Preparing the byte anchors once per worker saved under
+**1% CPU** in the preliminary comparison. Batching removed about
+**69%** of the userspace cycle samples inside the generic native export
+wrapper and **15–18%** of the samples elsewhere in the guest module.
+The host still follows the first windows of files without a match.
+[Paired samples, profiles, and build identities](filename-batch-results.json)
+
+The six scored outputs and all 14 standard edge cases matched.
+An independent byte oracle covered **2,040** guest packets across all
+255 needle lengths and eight batch sizes. Seven malformed packets
+trapped, and each instance recovered for the next scan. The filesystem
+checks exercised split literals, empty files, partial reads,
+interruptions, non-UTF-8 paths, and an output write failure.
+In a 19-round follow-up, the single-worker sparse count used
+**0.6–0.8% more CPU** than before. The new host with the previous guest
+used **1.1–1.4% more CPU** in the same comparison.
+[Reproducers and verification](filename-batch-results.json)
+
+The batch keeps ABI 8 and its checked array transport. A scoped native
+call that resolves its export once and finishes
+the scalar invocation in the same step could reduce the remaining
+boundary work across callers. The remaining wrapper samples represent
+about **0.6 million cycles** per scored run, averaged over 15 profiles.
+That is an estimate of the wrapper cost. The full search also has
+guest scanning, file I/O, and output work.
+[Cycle profiles](filename-batch-results.json)
 
 ## The scanner
 
