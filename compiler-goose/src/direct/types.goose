@@ -1108,6 +1108,11 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     let inner, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
                     result = inner;
+                } else if kind.value == squid_check_storage_types::zipped {
+                    if arguments.len != 2 { return 0, fail(self_, m, ty, "zipped type arity"); }
+                    let sources, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
+                    if error != Error.none { return 0, error; }
+                    result = sources;
                 } else if kind.value == squid_check_storage_types::bounded_index {
                     if arguments.len != 1 { return 0, fail(self_, m, ty, "index type arity"); }
                     result = u32_;

@@ -16909,6 +16909,8 @@ recursive fn emitLoopCore(
     unroll2: bool,
     input_locals: u32 = 0,
     ptr_view_step: u32 = 0,
+    zipped_views: Vals = Vals {},
+    zipped_starts: Words = Words {},
 ) -> Error {
     let m .= g.units[f.unit - 1];
     if has_source && tagOf(g, source.ty) == squid_direct_types::Tag.packed {
@@ -17081,7 +17083,11 @@ recursive fn emitLoopCore(
             } else {
                 let previous_range = f.checked_range;
                 f.checked_range = range;
-                let element, error = readElement(g, f, source, current, id);
+                let element, error = if tagOf(g, source.ty) == squid_direct_types::Tag.tuple {
+                    readZippedItem(g, f, zipped_views, zipped_starts, current, id)
+                } else {
+                    readElement(g, f, source, current, id)
+                };
                 f.checked_range = previous_range;
                 if error != squid_direct_types::Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
                 item = element;
@@ -17661,6 +17667,8 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var source = neverVal();
     var source_view_base: u32 = 0xffffffff;
     var ptr_view_step: u32 = 0;
+    var zipped_views = Vals {};
+    var zipped_starts = Words {};
     var range = CheckedRange {};
     var body_no_resize_budget: i64 = 2048;
     let body_no_resize = noStorageResizeInFn(g, f, m, info.body, body_no_resize_budget);
@@ -17949,9 +17957,17 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             if !used_ptr_view {
                 index = constLocal(g, f, 0);
-                let length, error = lengthOf(g, f, source, id);
-                if error != squid_direct_types::Error.none { return neverVal(), error; }
-                end = valOf1(g, squid_direct_types::u32_, length);
+                if tagOf(g, source.ty) == squid_direct_types::Tag.tuple {
+                    let views, starts, length, error = prepareZipLoop(g, f, source, id, body_no_resize);
+                    if error != squid_direct_types::Error.none { return neverVal(), error; }
+                    zipped_views = views;
+                    zipped_starts = starts;
+                    end = valOf1(g, squid_direct_types::u32_, length);
+                } else {
+                    let length, error = lengthOf(g, f, source, id);
+                    if error != squid_direct_types::Error.none { return neverVal(), error; }
+                    end = valOf1(g, squid_direct_types::u32_, length);
+                }
                 if tagOf(g, source.ty) == squid_direct_types::Tag.array {
                     let base, len = ensureCheckedArray(g, f, source);
                     range.slot = w(g, source, 0);
@@ -18476,12 +18492,12 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 wb_done = wd;
             }
             if !wb_done {
-                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step);
+                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts);
                 if ferr != squid_direct_types::Error.none { f.spec_loop_depth = prev_spec_depth; return neverVal(), ferr; }
             }
             popCheckedArraysAt(f, spec_if);
             op(g, OP_else_);
-            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step);
+            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts);
             f.spec_loop_depth = prev_spec_depth;
             if serr != squid_direct_types::Error.none { return neverVal(), serr; }
             close(g, f);
@@ -18522,13 +18538,13 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if ramp_flag != 0xffffffff {
             lget(g, ramp_flag);
             ramp_if = open(g, f, OP_if_);
-            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step);
+            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts);
             f.read_ramp_base = 0xffffffff;
             if fast_err != squid_direct_types::Error.none { return neverVal(), fast_err; }
             popCheckedArraysAt(f, ramp_if);
             op(g, OP_else_);
         }
-        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step);
+        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts);
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
     }

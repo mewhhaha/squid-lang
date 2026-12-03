@@ -107,6 +107,28 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
             else { if !element.present || (op == squid_check_storage_ops::Op.link && kind.present && kind.value.kind != squid_check_storage_types::sized_array) { return Contract {..}, squid_error::Error.invalid_artifact; }
                 same(result, element.value, out.value.element); for arg in args[1..] { same(result, squid_check_types::u32_type, m.typeOf(arg)); } }
         },
+        zip => {
+            let input_shape = m.types.node(input);
+            let output = m.types.node(n.ty);
+            if input_shape.tag != squid_check_types::Tag.product || input_shape.b == 0 ||
+                output.tag != squid_check_types::Tag.nominal || output.a != 0xffffffff ||
+                output.b != squid_check_storage_types::zipped { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let arguments = m.types.nominalArguments(output);
+            if arguments.len != 2 { return Contract {..}, squid_error::Error.invalid_artifact; }
+            same(result, input, arguments[0]);
+            let items = m.types.node(arguments[1]);
+            if items.tag != squid_check_types::Tag.product || items.b != input_shape.b { return Contract {..}, squid_error::Error.invalid_artifact; }
+            let item_types = m.types.list(squid_check_types::List{start:items.a,len:items.b});
+            let sources = m.types.list(squid_check_types::List{start:input_shape.a,len:input_shape.b});
+            for source, index in sources {
+                let view = squid_check_storage_types::info(m.types, source);
+                if !view.present || !squid_check_storage_types::isView(view.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
+                var budget: i64 = 512;
+                let equal, error = equalStorageType(m.types, view.value.element, item_types[index], budget, 0);
+                if error != squid_error::Error.none { return Contract {..}, error; }
+                if !equal { return Contract {..}, squid_error::Error.invalid_artifact; }
+            }
+        },
         load => { if !kind.present || (kind.value.kind != squid_check_storage_types::ref && kind.value.kind != squid_check_storage_types::link) { return Contract {..}, squid_error::Error.invalid_artifact; }
             same(result, kind.value.element, n.ty); },
         length => { if !iter_element.present { return Contract {..}, squid_error::Error.invalid_artifact; } same(result, squid_check_types::u32_type, n.ty); },

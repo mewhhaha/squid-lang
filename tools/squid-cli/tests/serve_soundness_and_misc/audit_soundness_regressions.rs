@@ -1005,3 +1005,13 @@ io main (n: U32): U32 =>
         U32((0..4000).map(|i| i + (i + 1) + (i + 10)).sum())
     );
 }
+
+#[test]
+fn zip_requires_a_nonempty_tuple_of_borrowed_views() {
+    for operand in ["()", "(#[1u32], #[2u32])"] {
+        let source = format!(
+            "io main (): U32 =>\n  let _ = zip {operand}\n  return 0u32\n"
+        );
+        reject_cli(&source, "type_mismatch");
+    }
+}

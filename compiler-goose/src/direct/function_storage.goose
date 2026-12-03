@@ -1764,6 +1764,74 @@ fn readElement(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, conta
     }
     return loaded, squid_direct_types::Error.none;
 }
+fn prepareZipLoop(g: Generator&, f: Fn&, sources: Val, id: u32, body_no_resize: bool) -> Vals, Words, u32, Error {
+    let count = g.types.tupleItems(sources.ty).len;
+    let views = g.reserveVals(count);
+    let shortest = local32(g, f);
+    for at in 0..count {
+        let view, err = tupleItem(g, f, sources, at, id);
+        if err != squid_direct_types::Error.none { return Vals {}, Words {}, 0, err; }
+        g.s.vals[views.start + at] = view;
+        let length = w(g, view, 3);
+        lget(g, length);
+        if at != 0 {
+            lget(g, shortest);
+            lget(g, length);
+            lget(g, shortest);
+            op(g, OP_i32_lt_u);
+            op(g, OP_select);
+        }
+        lset(g, shortest);
+    }
+
+    // Only validate and cache an address if the loop will read from its views.
+    let starts = Words { g.s.words.len as u32, count as u32 };
+    for _ in 0..count { g.s.words.push(0xffffffff); }
+    if body_no_resize {
+        lget(g, shortest);
+        let nonempty = open(g, f, OP_if_);
+        for at in 0..count {
+            let view = g.s.vals[views.start + at];
+            if viewMemKind(g, f, view) != 0 { continue; }
+            let base, err = elementAddress(g, f, view, constLocal(g, f, 0), id, 0, false);
+            if err != squid_direct_types::Error.none { return Vals {}, Words {}, 0, err; }
+            g.s.words[starts.start + at] = base;
+        }
+        popCheckedArraysAt(f, nonempty);
+        close(g, f);
+    }
+    return views, starts, shortest, squid_direct_types::Error.none;
+}
+
+fn readZippedItem(g: Generator&, f: Fn&, views: Vals, starts: Words, index: u32, id: u32) -> Val, Error {
+    let values = g.reserveVals(views.len as i64);
+    var types: Ty[>..<] = [];
+    for at in 0..(views.len as i64) {
+        let view = g.s.vals[views.start + at];
+        let base = g.s.words[starts.start + at];
+        let item, err = if base == 0xffffffff {
+            readElement(g, f, view, index, id, 0, false)
+        } else {
+            readZippedElement(g, f, view, base, index, id)
+        };
+        if err != squid_direct_types::Error.none { return neverVal(), err; }
+        g.s.vals[values.start + at] = item;
+        types.push(item.ty);
+    }
+    let ty, err = g.types.tuple(types);
+    if err != squid_direct_types::Error.none { return neverVal(), err; }
+    return packProduct(g, f, id, ty, values);
+}
+
+fn readZippedElement(g: Generator&, f: Fn&, view: Val, base: u32, index: u32, id: u32) -> Val, Error {
+    let element, err = elementOf(g, f, view.ty, id);
+    if err != squid_direct_types::Error.none { return neverVal(), err; }
+    let step, err = stride(g, f, element, id);
+    if err != squid_direct_types::Error.none { return neverVal(), err; }
+    let address = emitOffsetAddress(g, f, base, index, step);
+    return loadElement(g, f, address, 0, element, id);
+}
+
 fn constLocal(g: Generator&, f: const Fn&, value: u32) -> u32 {
     let made = local32(g, f);
     i32Const(g, value);
@@ -3862,6 +3930,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let address_function = g.runtime_().address;
     match operation {
+        zip => { return expr(g, f, children[0]); },
         length => {
             let da_idx = findDirectArray(f, localRef(m, children[0]));
             if da_idx >= 0 {

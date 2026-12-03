@@ -6,13 +6,6 @@ import parse.ast;
 import support.error;
 import support.option;
 
-fn indexScopeDiagnostic(self_: Engine&, source: u32, text: const u8[:]) -> u32, squid_error::Error {
-    let err = self_.diagnostic(Code.type_mismatch, source);
-    if err != squid_error::Error.none { return 0, err; }
-    self_.diagnostics[self_.diagnostics.len-1].detail = squid_support::some<const u8[:]>(ownDiagnosticText(text));
-    return self_.types.fresh();
-}
-
 // The synthetic length type is scoped to the callback. In particular it must
 // not unify with the type of an outer parameter, which could be reused by a
 // recursive invocation of the very same scope with a different extent.
@@ -22,17 +15,17 @@ recursive fn checkIndexScope(self_: Engine&, source: u32, collection_type: u32, 
     let is_view = input.present && squid_check_storage_types::isView(input.value.kind);
     let element = squid_check_storage_types::readableElement(self_.types, array_ty);
     if !element.present {
-        return indexScopeDiagnostic(self_, source, "@storage.with_indices requires an array or view");
+        return storageTypeDiagnostic(self_, source, "@storage.with_indices requires an array or view");
     }
     var lambda = callback;
     while self_.tree.node(lambda).tag == squid_parse_ast::tag_group { lambda = self_.tree.node(lambda).a; }
     let syntax = self_.tree.node(lambda);
     if syntax.tag != squid_parse_ast::tag_lambda {
-        return indexScopeDiagnostic(self_, callback, "Write an inline function to use this index domain");
+        return storageTypeDiagnostic(self_, callback, "Write an inline function to use this index domain");
     }
     let takes = self_.tree.parameter(syntax.a).own;
     if takes && self_.types.node(self_.types.head(collection_type,0)).tag != squid_check_types::Tag.array {
-        return indexScopeDiagnostic(self_, callback, "An owning index scope needs an owned dynamic array");
+        return storageTypeDiagnostic(self_, callback, "An owning index scope needs an owned dynamic array");
     }
 
     let outside = self_.bindings.len;
@@ -64,7 +57,7 @@ recursive fn checkIndexScope(self_: Engine&, source: u32, collection_type: u32, 
         if !takes || !owned.present || owned.value.kind != squid_check_storage_types::sized_array ||
             !output_length.present || output_length.value != length ||
             squid_check_storage_types::scopedLengthOccurs(self_.types, owned.value.element, self_.unit, source) {
-            return indexScopeDiagnostic(self_, callback, "An index or array tied to this domain cannot leave its callback");
+            return storageTypeDiagnostic(self_, callback, "An index or array tied to this domain cannot leave its callback");
         }
         let dynamic, err = self_.types.array(owned.value.element);
         if err != squid_error::Error.none { return 0, err; }
@@ -74,7 +67,7 @@ recursive fn checkIndexScope(self_: Engine&, source: u32, collection_type: u32, 
         let outer, err = self_.types.resolve(binding.ty, 0);
         if err != squid_error::Error.none { return 0, err; }
         if squid_check_storage_types::scopedLengthOccurs(self_.types, outer, self_.unit, source) {
-            return indexScopeDiagnostic(self_, callback, "This index domain cannot constrain a binding outside its callback");
+            return storageTypeDiagnostic(self_, callback, "This index domain cannot constrain a binding outside its callback");
         }
     }
     return output, squid_error::Error.none;

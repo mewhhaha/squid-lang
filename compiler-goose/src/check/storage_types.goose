@@ -25,6 +25,7 @@ let len_sub: Kind = 36;
 let len_mul: Kind = 37;
 let len_div: Kind = 38;
 let min_length_array: Kind = 39;
+let zipped: Kind = 40;
 let domain_word_base: u32 = 0x80000000;
 let shape_binder_prefix: const u8[:] = "@storage.Shape.";
 let length_literal_base: u32 = 0x10000000;
@@ -109,7 +110,7 @@ fn scopedLengthOccurs(store, id: squid_check_types::Id, unit: u32, scope: u32) -
     return false;
 }
 fn arity(kind: Kind) -> u32 {
-    if hasLength(kind) || kind == shaped_array || kind == min_length_array || (kind >= len_add && kind <= len_div) { return 2; }
+    if hasLength(kind) || kind == shaped_array || kind == min_length_array || kind == zipped || (kind >= len_add && kind <= len_div) { return 2; }
     return 1;
 }
 fn isSized(kind: Kind) -> bool { return kind == sized_array; }
@@ -131,6 +132,7 @@ fn named(spelling: const u8[:]) -> squid_support::Option<Kind> {
     if text == "SizedArray" { return squid_support::Option<Kind> { true, sized_array , ..}; }
     if text == "MinArray" { return squid_support::some(min_length_array); }
     if text == "Packed" { return squid_support::Option<Kind> { true, packed , ..}; }
+    if text == "Zipped" { return squid_support::some(zipped); }
     if text == "Index" { return squid_support::some(bounded_index); }
     if text == "Seq" { return squid_support::Option<Kind> { true, seq , ..}; }
     return squid_support::Option<Kind> { false, 0 , ..};
@@ -152,11 +154,12 @@ fn name(kind: Kind) -> const u8[:] {
         37 => { return "LenMul"; },
         38 => { return "LenDiv"; },
         39 => { return "MinArray"; },
+        40 => { return "Zipped"; },
         _ => { assert(false); return ""; },
     }
 }
 fn identity(unit: u32, declaration: u32) -> squid_support::Option<Kind> {
-    if unit == 0xffffffff && ((declaration >= ref && declaration <= shaped_array) || declaration == min_length_array) {
+    if unit == 0xffffffff && ((declaration >= ref && declaration <= shaped_array) || declaration == min_length_array || declaration == zipped) {
         return squid_support::Option<Kind> { true, declaration , ..};
     }
     return squid_support::Option<Kind> { false, 0 , ..};
@@ -387,6 +390,12 @@ fn iterableElement(store, id: squid_check_types::Id) -> squid_support::Option<sq
     let packed_elem = packedElement(store, id);
     if packed_elem.present { return packed_elem; }
     return seqElement(store, id);
+}
+
+fn loopElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+    let shape = info(store, id);
+    if shape.present && shape.value.kind == zipped { return squid_support::some(shape.value.element); }
+    return iterableElement(store, id);
 }
 
 

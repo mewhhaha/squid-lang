@@ -1627,7 +1627,7 @@ fn nominalIndex(self_: Analyzer&, m: const Module&, unit: u32, decl: u32) -> u32
 }
 fn element(self_: const Analyzer&, m: const Module&, ty: u32) -> squid_support::Option<u32> {
     if ty == 0 || ty >= m.types.nodes.len { return squid_support::none<u32>(); }
-    return squid_check_storage_types::iterableElement(m.types, ty);
+    return squid_check_storage_types::loopElement(m.types, ty);
 }
 fn elementHolds(self_: Analyzer&, m: const Module&, container: u32) -> bool {
     let inner = element(self_, m, container);
@@ -4326,6 +4326,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
     let children = m.children(id);
     let operation, unknown = squid_check_storage_ops::opFromCode(n.c);
     if unknown == squid_error::Error.none {
+        if operation == squid_check_storage_ops::Op.zip { return visit(self_, m, children[0]); }
         if operation == squid_check_storage_ops::Op.length || operation == squid_check_storage_ops::Op.index || operation == squid_check_storage_ops::Op.index_value {
             let container = visit(self_, m, children[0]);
             var exits = container.exits;

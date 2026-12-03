@@ -391,6 +391,20 @@ io first_five () => return do:
   break count
 ```
 
+Use `zip (first, second, ...)` to walk borrowed views in lockstep. Pass a
+nonempty tuple of views, either inline or as a variable. Each iteration yields
+a flat tuple in the same order, with the original element type at each position.
+The shortest view determines the number of iterations. The zipped value borrows
+its sources and produces one tuple at a time.
+
+```squid
+func active_total (scores: &[U32]) -> (active: &[Bool]) -> (weights: &[U32]): U32 =>
+  let total = 0u32
+  for (score, true, weight) in zip (scores, active, weights):
+    total := self + score * weight
+  return total
+```
+
 ## Data, records, tuples, patterns
 
 Declare nominal algebraic types with `type ... is data`, including generic

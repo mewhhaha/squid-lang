@@ -1,0 +1,55 @@
+import * as test from "std/test"
+
+private func weighted (scores: &[U32]) -> (active: &[Bool]) -> (weights: &[U32]): U32 =>
+  let total = 0u32
+  for (score, true, weight) in zip (scores, active, weights):
+    total := self + score * weight
+  return total
+
+@[test.suite]
+test "zip stops at the shortest view":
+  let scores = #[2u32, 3u32, 99u32]
+  let active = #[true, false]
+  let weights = #[4u32, 5u32, 6u32]
+  use test.eq "weighted total" 8u32 (weighted (&scores[0..3]) (&active[0..2]) (&weights[0..3]))
+  use test.eq "empty view" 0u32 (weighted (&scores[0..3]) (&active[0..0]) (&weights[0..3]))
+
+@[test.suite]
+test "zip preserves the type and order of each field":
+  let scores = #[2u32, 3u32]
+  let flags = #[true, true]
+  let labels = #[b"A", b"BC"]
+  let offsets = #[1i32, 2i32]
+  let bonuses = #[4u8, 5u8]
+  let sources = (&scores[0..2], &flags[0..2], &labels[0..2], &offsets[0..2], &bonuses[0..2])
+  let together = zip sources
+  let total = 0u32
+  for (score, flag, label, offset, bonus) in together:
+    if flag and offset == 1i32:
+      total := self + score + label.length + bonus.to_u32
+  use test.eq "flat heterogeneous tuple" 7u32 total
+
+@[test.suite]
+test "zip has no fixed arity":
+  let values = #[1u32, 2u32]
+  let first = &values[0..1]
+  let second = &values[1..2]
+  let result = 0u32
+  for (a, b, c, d, e, f, g, h) in zip (first, second, first, second, first, second, first, second):
+    result := self + a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h
+  use test.eq "eight fields" 56u32 result
+  let single = 0u32
+  for (value,) in zip (second,):
+    single := self + value
+  use test.eq "one field" 2u32 single
+
+@[test.suite]
+test "a local zip shadows the built-in":
+  let zip = func value => value + 1u32
+  use test.eq "local zip" 42u32 (zip 41u32)
+  let values = #[1u32]
+  let view = &values[0..1]
+  let result = 0u32
+  for (a, b) in @storage.zip (view, view):
+    result := self + a + b
+  use test.eq "qualified zip" 2u32 result
