@@ -718,6 +718,86 @@ another **11,160,000**. Eight socket configurations matched the
 and drained the same **8 MiB** response after shutdown.
 [Paired timings, write-queue samples, and witnesses](write-shaping-results.json)
 
+#### Varying pacing rates across connections
+
+The host assigned each accepted socket one of eight rates. It spaced
+their reciprocals evenly around the fixed cap, preserving the mean
+nominal transfer time when each socket sends the same number of bytes.
+The mixed plan used a 256 MiB/s center. The small-file plan used the
+existing gate that applies pacing once eight connections are active
+and lifts it for bulk responses. The Squid guest archive was identical
+to the archived aligned build. The rebuilt host increased the stripped
+executable from **5.34 to 5.60 MB**. The policy comparisons use the same
+host binary where indicated.
+
+A persistent socket sent the same 64 KiB file in **244.1 µs** with the
+cap inherited from the listener and **244.2 µs** with the cap set after
+accept. Both used two TCP data segments. Socket statistics confirmed
+each of the eight configured rates on two live connections, under both
+the fixed and the concurrency-aware policies. In an eight-socket
+burst that sent 64 KiB per socket, varying the rate widened the span
+of final receive timestamps from **39.4 to 85.5 µs** and delayed the
+last delivery from **165.7 to 181.9 µs**. With 1 KiB per socket, the
+final receive span stayed near **24 µs**.
+
+In eleven paired mixed rounds, the **±24% transfer-time spread**
+changed p99 by **−14.3%** in the west and **+12.0%** in the east
+against the same binary with one rate set after accept. Against the
+stock arm with the lowest median p99, the median paired change was
+**−2.5%** in the west and **−7.8%** in the east. Squid led in six of
+eleven pairs on each placement. The unpaired p99 medians were
+**1,173 vs 1,152 µs** in the west and **2,482 vs 2,499 µs** in the
+east. Squid used **3.0–6.4%** more CPU per request and **10.6–11.7%**
+more peak RSS than the strongest matched Rust. Median CPU pressure
+over 60 seconds during those rounds was **15.2–23.0%**.
+
+On the original concurrent small-file plan, spreading the nominal
+12 MiB/s transfer times by **±16%** changed p99 by **−8.2%** in the
+west and **−5.9%** in the east against fixed 12 MiB/s in the same
+binary. Against stock, paired p99 was **7.6% higher** in the west
+and **1.3% lower** in the east, with **7.3–7.4% lower throughput**.
+On the serial holdout, where the live gate stayed inactive, the
+same policy's paired p99 was **22.8% lower** than stock in the west
+and **137.5% higher** in the east.
+
+A nine-round small-file repeat tested an **8 MiB/s** cap on the
+smaller archived host. At the same rate, that host used **12.5–12.7%**
+less peak RSS than the rebuild. Lowering its cap from 12 to 8 MiB/s
+raised paired p99 by **3.9%** in the west and **22.6%** in the east,
+and cut throughput by **4.7–15.1%**. The 8 MiB/s run's paired p99 was
+**7.1–8.4%** lower than the stock arm selected by median p99, and
+**2.2–4.2%** higher than cached SWS. It took **5.3–5.8%** more CPU
+per request and **2.9–3.4%** more peak RSS than the strongest matched
+Rust. The median 60-second CPU pressure was **52.9%** in the west
+and **34.9%** in the east.
+
+In both the mixed and small-file runtime traces, the Go reader was
+runnable for at least half the interval after the observed kernel
+arrival in **486 of 688** tail samples. In the mixed traces, the
+median runnable delay within those tails ranged from **0.32 to
+2.22 ms** across runs. Varying the rate can change when a
+multi-segment transfer finishes. The 1 KiB burst still reached the
+receiver in nearly the same interval.
+
+The spread policy remains experimental. The existing **12 MiB/s**
+concurrency gate has stronger small-file evidence than the lower cap.
+It is a host configuration change and adds per-socket settings when
+the connection count crosses the threshold. A shared egress scheduler
+could space out one-segment replies, which the tested caps could
+scarcely move. It would add coordination on the response path and
+would have to protect bulk throughput. Running the same Go driver
+from a separate machine would show how much runnable delay survives
+away from loopback before undertaking that host change. The loopback
+driver supplies the scores above.
+
+The original driver verified **63,048,000** scored statuses and body
+lengths. The class and trace drivers verified another **2,040,000**.
+Six experimental configurations and the archived 8 MiB/s control
+matched the **283** full, **54** conditional, and **six** wire
+response witnesses and drained the same **8 MiB** body after shutdown.
+
+[Paired timings, receive traces, socket settings, and witnesses](paced-connection-spread-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the

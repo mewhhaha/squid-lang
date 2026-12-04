@@ -13,7 +13,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.6–2.5% more CPU and takes 1.1–2.6% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.5–5.1% more peak RSS than static musl Rust. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image prefix-skip prototype tied matched Rust at 256 KiB and changed four-worker sparse CPU by −0.55% to +0.23% against the fastest Rust. Equivalent 32 KiB log mappings tied on scored peak RSS in a separate repeat. | The prefix-skip prototype used 5.4–5.8% more dense-source CPU than the fastest matched Rust. In the short-packet repeat, Squid used 7.2–7.6% more sparse-log CPU than the fastest matched Rust. |
-| Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. A 256 MiB/s pacing cap cut mixed p99 by 17–23% against the unpaced runner. | With that cap, mixed p99 was 4.8% higher than the fastest stock arm in the west and 3.4% lower in the east. Mixed requests still took 1.5–3.3% more CPU than the strongest matched Rust. Concurrent small-file p99 still trails stock. |
+| Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. A 256 MiB/s pacing cap cut mixed p99 by 17–23% against the unpaced runner. | With that cap, mixed p99 was 4.8% higher than the fastest stock arm in the west and 3.4% lower in the east. Mixed requests still took 1.5–3.3% more CPU than the strongest matched Rust. Concurrent small-file p99 varies by placement and stock control. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
@@ -46,6 +46,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [HTTP code placement and executable file residency](../http-server/SNAPSHOT.md#code-placement-and-executable-file-residency) ·
 [HTTP TCP pacing and segment measurements](../http-server/SNAPSHOT.md#tcp-pacing-rates-and-segment-sizes) ·
 [HTTP unsent-byte threshold and mixed-response pacing](../http-server/SNAPSHOT.md#tcp-pacing-with-an-unsent-byte-threshold) ·
+[HTTP per-connection pacing and receive traces](../http-server/SNAPSHOT.md#varying-pacing-rates-across-connections) ·
 [HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)
 
 ## Original baseline
