@@ -4,6 +4,53 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Forking workers from a single search
+
+The earlier address-space replay spent less CPU retiring mapped pages
+when each worker had its own address space. The full search with four
+independent launches took longer. This prototype starts from one
+invocation, discovers the files once, and lets the parent and three
+forked workers claim jobs from the same atomic cursor. A thread control
+uses the same file plan. The native Squid scanner and its read-only
+input view are unchanged.
+
+| Log plan, 256 KiB per worker | Forked Squid CPU vs threaded Squid | Forked Squid wall time vs threaded Squid | Forked Squid CPU vs forked Rust |
+| --- | ---: | ---: | ---: |
+| Sparse | −8.9% to −7.4% | −13.6% to −12.4% | +0.4% to +1.9% |
+| Dense | −6.1% to −5.2% | −4.3% to −4.0% | −21.0% to −20.4% |
+
+These are paired medians from 31 rounds on each placement with all
+three runners in the same binary. The forked Squid arm also used
+**0.6–3.3% less sparse-log CPU** than prefaulted Rust. Forked Rust used
+less CPU on those logs. Pre-enumerating the jobs with threads changed
+sparse-log CPU by **−0.7% to +1.1%**. The prewarmed guest and per-worker
+CPU affinity trials gave mixed results. The 192 KiB forked reader also
+saved CPU. Results at 64 and 128 KiB varied by width and series.
+
+The aggregate memory samples covered the parent and every worker.
+The 256 KiB forked runner reached **1,430–1,511 KiB** peak sampled
+proportional set size, against **1,332–1,400 KiB** for the threaded
+runner and **652–676 KiB** for buffered Rust. Its summed resident
+memory was **2,744–2,872 KiB**, which includes shared pages counted in
+each process. The ordinary timer reports a single process's high-water
+mark for a forked invocation. The memory comparison uses the separate
+group samples.
+
+On the four-worker source plan, building the entire file list up front
+raised count CPU by **34–40%** even with threads. It raised filename
+CPU by **68–73%**. The maintained runner keeps the threaded walk and
+the 256 KiB log window. A bounded dispatcher that streams directory
+batches to separate address spaces could avoid the up-front file list.
+That would add cross-process job and result handling, and would still
+need to reduce the live input footprint to approach the buffered Rust
+memory figures. The current measurements bound the benefit of the
+simpler fork-and-claim change.
+
+All **6,560** timed outputs and **1,288** memory-sampled outputs matched
+the original witnesses. The independent oracle passed **4,144** file
+checks covering mapped seams, long lines, non-UTF-8 paths, and symlinks.
+[Paired timings, group memory samples, source patches, and witnesses](forked-search-results.json)
+
 ### Giving short count packets room for the last SIMD load
 
 Copied count packets for needles up to 16 bytes now carry 15 zero bytes

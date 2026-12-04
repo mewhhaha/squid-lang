@@ -17,6 +17,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
+[Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Short count packets](../ripgrep/README.md#giving-short-count-packets-room-for-the-last-simd-load) ·
 [Small log-search footprints](../ripgrep/README.md#measuring-small-log-search-footprints) ·
 [Search worker scheduling](../ripgrep/README.md#keeping-a-file-batch-ready-for-workers) ·
