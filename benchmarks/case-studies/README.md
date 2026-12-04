@@ -3,7 +3,8 @@
 Squid leads both matched Rust CSV implementations and stock qsv at
 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native
 SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
-[Toolchain recheck](#rechecking-the-recorded-inputs) ·
+[Release compiler recheck](#rechecking-the-compiler-with-a-1-kib-transport-bank) ·
+[Earlier toolchain recheck](#rechecking-the-recorded-inputs) ·
 [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file)
 
 ## Remaining gaps across the macro case studies
@@ -80,6 +81,41 @@ used **1.5–4.3% more CPU** than Rust and **37.1–40.2% less CPU** than
 stock Gitoxide. All **532** timed indexes matched Git byte for byte.
 The paired comparisons favor keeping the maintained pack build.
 [Samples, input digests, and exact artifact identities](toolchain-recheck-results.json)
+
+### Rechecking the compiler with a 1 KiB transport bank
+
+The qualified release compiler with the 1 KiB initial bank rebuilt
+the four guests from committed source. All six original workloads
+and **20** boundary witnesses reproduced the earlier input and output
+hashes. The table shows paired reductions against the fastest
+reference for each metric on the two original CPU placements.
+
+| Workload | CPU reduction | Wall time reduction | Peak RSS reduction |
+| --- | ---: | ---: | ---: |
+| CSV, 20,000 rows | 32.6–34.5% | 22.9–34.9% | 25.5% |
+| CSV, 200,000 rows | 47.6–48.1% | 46.1–46.6% | 25.5% |
+| ECS replay, 118 live entities | 16.8–19.7% | 15.6–18.5% | 25.3–28.6% |
+| ECS replay, 3,776 live entities | 60.7–60.8% | 50.9–57.5% | 31.2–34.7% |
+| Thumbnails, nine outputs | 4.4–8.1% | 4.2–7.9% | 9.7–10.0% |
+
+CSV and thumbnail results use the 13-round full-suite recheck. The
+replay rows use a separate 31-round repeat. The small replay took
+**11.7% more wall time** than Bevy on CPU 7 in the full suite. It
+took **18.5% less** on the same core in the repeat, with lower CPU
+and peak RSS in both runs. The full-suite result remains in the raw
+record. The new pack guest also produced the original index for the
+larger pack outside the full-suite timing loop.
+
+The separate pack repeat verified **760** indexes against Git. Both
+1 KiB runners led Git and Gitoxide on all three metrics. The GNU
+runner used **1.7–3.3% more CPU** than the strongest matched Rust
+control. The musl runner used **1.7–5.1% more peak RSS** than the
+lowest-RSS matched control. GNU wall time ranged from **1.0% lower**
+to **28.9% higher** than the fastest matched Rust. Median machine-wide
+CPU pressure varied from **23.7% to 70.8%** across the four pack
+comparisons, which limits the wall-time comparison. Across the suite
+and both repeats, all **1,528 timed outputs** matched.
+[Timings, artifact identities, and witnesses](release-compiler-rerun-results.json)
 
 ## CSV analytics
 
