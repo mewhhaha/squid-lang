@@ -23,6 +23,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Search line summaries and reader memory](../ripgrep/README.md#combining-line-counts-across-fixed-mapped-ranges) ·
 [Search filter bounds and literal confirmation](../ripgrep/README.md#carrying-filter-bounds-into-literal-confirmation) ·
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
+[Borrowed pack commands and bounded plan replies](#borrowing-delta-commands-and-capping-plan-replies) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·
 [Profile-guided pack runner and peak RSS](#training-the-linked-pack-runner) ·
@@ -3527,6 +3528,76 @@ case-study implementation.
 All **4,292** timed indexes matched Git byte for byte. The runs also
 passed **1,404** fixture and pipe comparisons and **12** native tests.
 [Paired samples, build patches, and ABI reproducers](pack-layout-and-destination-results.json)
+
+### Borrowing delta commands and capping plan replies
+
+On both original packs, the copied decoder's guest mapping held
+**56–60 KiB** resident at the peak process samples. A per-call page
+trace found that the request bank touched nine pages as command
+allocations grew. Those pages stayed resident after subsequent calls
+returned. The decoded object ring was the same in both engines.
+
+The probe lends the inflated commands to Squid as a read-only view
+and returns copy spans in bounded replies. Each reply gives the next
+command cursor. The host checks both input ranges and the remaining
+output before publishing the reconstructed object. This also handles
+plans that cross several replies, including reread bases. The
+replayer uses the existing materializing path for output larger than
+the cache. The current CLI recognizes both read-only entry signatures
+as ABI 8 exports.
+
+| Plan reply | Guest RSS, `pen.pack` | Guest RSS, `pen-generated.pack` | Additional calls vs copied, small / large |
+| --- | ---: | ---: | ---: |
+| Copied commands and existing plan | 56 KiB | 60 KiB | 0 / 0 |
+| Borrowed commands, up to 4,096 spans | 76 KiB | 88 KiB | 0 / 0 |
+| Borrowed commands, up to 256 spans | 24 KiB | 24 KiB | 108 / 168 |
+| Borrowed commands, up to 126 spans | 16 KiB | 16 KiB | 316 / 517 |
+
+The 126-span limit fits the response's cursor and lane count in the
+initial 1 KiB transport bank. Borrowing commands alone removed the
+request copy while the larger reply touched more pages elsewhere.
+Capping the response recovered **40–44 KiB** of guest RSS, about
+**2%** of the whole musl process on the smaller pack. The page trace
+and scored process RSS are separate measurements.
+
+At 256 spans, scored peak RSS fell **0.2–5.7%** against the copied
+path in the same freshly trained binary. CPU ranged from **1.7% lower
+to 0.6% higher**. Moving to 126 spans changed scored peak RSS by
+**−0.6% to +0.6%** and CPU by **−1.0% to +0.4%** against 256 spans.
+The smallest guest mapping did not give the lowest process RSS in
+every comparison. In the 256-span runs, the executable itself had
+**64–76 KiB** more clean pages resident than matched Rust on the
+smaller pack. On the Squid-history holdout, where process peak RSS
+exceeded 50 MiB, the 256-span change moved peak RSS by less than **0.1%**
+against the copied path in the same binary.
+
+Linking each engine separately shrank the musl Squid executable by
+**24 KiB** and the Rust executable by **89 KiB**. The clean executable
+pages resident in the split musl Squid run exceeded split Rust by
+**168–172 KiB** in the separate samples. In the scored split repeat,
+the fastest split Squid builds used **1.1–2.1%** more CPU than the
+strongest matched Rust. They took **1.0–2.1%** longer. The split musl
+Squid build used **8.4–10.8%** more peak RSS than the strongest
+matched Rust. Scored Squid builds still led both stock tools on every
+original metric. The split and bounded-plan variants remain experiments.
+
+A bounded reply can reduce guest residency through the existing
+read-only view. The whole-process measurements put a limit on the
+benefit of shrinking that reply further. A single-pass decoder could
+lend both command and base bytes and write directly into the existing
+cache reservation. That requires an exclusive destination lifetime
+and a host call that checks all three spans. The ordinary entry ABI
+accepts one read-only view paired with a scalar. It rejects a pair
+of read-only views and writes through a view. The measured candidate
+still has a separate plan-building and application pass.
+[ABI reproducers and earlier destination measurement](pack-layout-and-destination-results.json)
+
+All **4,280** timed indexes matched Git. The probes passed **1,218**
+fixture and pipe checks, including invalid commands after a partial
+reply. The native tests also exercised unbinding and recovering in
+the same guest after a call trapped.
+
+[Builds, paired samples, page traces, and Git witnesses](pack-view-plan-residency-results.json)
 
 ## Reproduce
 
