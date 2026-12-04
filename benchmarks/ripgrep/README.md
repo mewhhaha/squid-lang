@@ -4,6 +4,55 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Sharing the initial image across native source scans
+
+An experimental native entry runs the ordinary Squid count scanner
+with the caller's read-only window and a shared initial memory image.
+It uses the separate-view single-shot compiler from the HTTP
+experiment. The C emitter checks the validated direct call graph. It
+rejects globals, imports, indirect calls, and stores other than a
+constant Squid diagnostic index written immediately before a trap.
+Those diagnostics go to the current call. Bounds checks and the
+trap result remain active. [HTTP prototype](../http-server/SNAPSHOT.md#combining-the-borrowed-lookup-and-its-cleanup)
+
+At 32,224 bytes, removing the instance saved **20–28 KiB** of sampled
+PSS against the scoped entry in the same binary. A preloaded replay
+saved **1.3–2.0 ns** per empty call. Across complete input packets it
+used **0.3–0.7% more CPU**. The call alone accounts for little of the
+end-to-end CPU gap.
+
+The count-only build then discarded the unused instance exports. Its
+second variant stored the scanner's **2,304-byte** initialized prefix
+and installed it once into a zero-filled, read-only mapping with the
+full 64 KiB Wasm memory size. It saved **36–44 KiB** of sampled PSS
+against the count-only build with a full static image. Its four-worker
+PSS was **540–544 KiB**, within **12–20 KiB** of the lowest Rust
+samples. Scored peak RSS fell from the previous compact Squid
+runner's **388 KiB** to **256 KiB**, tying the strongest tested
+matched Rust in the shared-image series.
+
+| Source count, 32,224-byte window | CPU vs fastest matched Rust | Wall time vs fastest matched Rust | Squid and Rust peak RSS |
+| --- | ---: | ---: | ---: |
+| Sparse literal, one worker | +2.2% to +2.4% | +2.1% to +2.2% | 256 KiB each |
+| Sparse literal, four workers | +1.3% to +2.2% | +1.9% to +2.2% | 256 KiB each |
+| Dense literal, four workers | +5.5% to +6.4% | +1.6% to +7.1% | 256 KiB each |
+
+The table uses 19 paired rounds on each placement. The shared-image
+runner beat both stock ripgrep modes in all three count plans. The
+native call and memory changes remain experimental while matched
+Rust leads on time. Supporting this entry in the toolchain would
+require a checked contract for separate input memory and call-local
+trap diagnostics. The measured call cost leaves the remaining CPU
+work in the scanner and host reader.
+
+All **7,664** timed outputs and **1,412** memory-sampled outputs
+matched the original counts and paths. Both native variants matched
+the scoped entry on **6,208** valid calls and **448** malformed
+calls each. The shared-image fixture checked its initialized bytes,
+zero-filled tail, and one-past-end trap. The native Wtime gate passed
+**233** tests for each emitter build, with **two** ignored.
+[Scored trials, proof fixtures, and reproduction scripts](stateless-source-search-results.json)
+
 ### Fitting source count packets inside 32 KiB
 
 The qualified 1 KiB transport compiler rebuilt the copied scanner
