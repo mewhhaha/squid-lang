@@ -2470,6 +2470,51 @@ saturated application. It would need to preserve evaluation and trap
 ordering for patterns that can fail.
 [Paired samples, source patches, and artifact identities](word-confirmation-results.json)
 
+### Branching on a vector comparison
+
+Hardware sampling of the archived static musl runner put **80.8–80.9%**
+of Squid's dense-source userspace cycles in the compiled guest and its
+intrinsics, and **2.7–3.1%** in Wtime's export wrappers. Across 12
+profiled rounds on each placement, Squid used **13.4–14.1%** more
+userspace cycles than Rust in the same binary. The original process
+CPU metric includes kernel time. The hottest guest instructions were
+in the two-anchor mask and the subsequent full-literal confirmation.
+
+One Squid variant compared the literal with a vector XOR and tested
+for differences in active needle lanes. A second used byte equality
+and masked out successful comparisons. Both still reused the loaded
+bytes to find a following newline. The first variant's native code
+computed a vector AND, tested the result, and moved a Boolean into a
+general-purpose register for the branch. A Wtime prototype folded
+that sequence into `ptest` or `vptest` and the branch when each
+intermediate had one use. It kept the Boolean result when another
+use needed it.
+
+Across 17 paired rounds on each placement, the fused build used
+**0.8–3.1% less dense-source CPU** than the rebuilt original scanner.
+Against the same Wasm without the fusion, the change ranged from
+**1.7% lower to 0.2% higher**. Against the archived Squid runner, it
+used **0.18–0.33% more CPU**. The fused build still used **3.2–4.9% more
+CPU** than the strongest matched Rust. The archived Squid runner
+remains the reference.
+
+The local branch fold removes four instructions at each of four
+generated confirmation sites. Its whole-workload effect depends on
+the placement. A broader improvement would let range analysis carry
+the candidate mask's checked span into the confirmation load. The
+first set bit selects a byte within the checked vector, and the hot
+path still checks its address again before loading. Eliminating that
+check requires a proof of the mask width, the owner extent, and the
+extra bytes used for confirmation. Its workload benefit remains
+unmeasured.
+
+All **3,220** timed runs matched their output witnesses. Four native
+scanner builds matched the independent byte oracle on **14,144**
+packets each. Four predicate builds checked the branch, its inverse,
+and materialized results on **5,124** cases each, plus an out-of-bounds
+trap and recovery. The generated branch uses the vector flags on
+both SSE and AVX2. [Profiles, build identities, and paired samples](dense-vector-predicate-results.json)
+
 ### Retiring file pages during one guest call
 
 Reading into a reusable 96 KiB buffer reduced peak RSS by **28–29%**
