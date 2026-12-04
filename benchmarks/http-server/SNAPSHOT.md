@@ -963,6 +963,51 @@ repeat with the exact source's profile, it used **3.9%** more CPU and
 had **59.7%** higher p99. Median host CPU pressure at round start was
 **42.3%** in that repeat.
 
+A second prototype publishes the completed frame through an atomic
+reference on cache hits. Another keeps the original body allocation
+and sends the prepared header and body as two slices. Both preserve
+the write offsets if the socket accepts only part of the response.
+The exact-source training profile counted **690** frame constructions
+across **432,000** requests with the ordinary, locked, shared, and
+paired writers. The separate training corpus covers both lookup
+engines and the small-file and mixed-file paths.
+
+On concurrent small files across both placements, atomic publication changed
+CPU by **+0.2% to +2.6%** and peak RSS by **+4.6% to +4.8%**
+against the same binary with frame reuse disabled. The paired writer
+used **3.4–5.5% more CPU**. Its peak RSS stayed within **0.4%** of
+the control, and p99 shifted from **18.6% lower** in the west to
+**23.3% higher** in the east.
+
+After 12,000 small-file requests, the two frame caches used
+**128–144 KiB** more anonymous PSS than the disabled mode and
+**64 KiB** more file-backed PSS. The paired writer saved
+**32–36 KiB** of anonymous PSS and loaded **64–128 KiB** more
+file-backed PSS.
+
+On mixed traffic, the locked direct writer used **5.7% less CPU**
+in the west and **0.1% more** in the east. It added **3.6–3.9%**
+peak RSS. The repeat across all six plan and placement combinations
+ran at **41.8%** median host CPU pressure. Samples on the concurrent
+small-file plan put the HTTP/1 parser and Tokio's worker loop among
+the largest user-mode cycle contributors in every tested writer.
+
+The existing small-file write buffer remains the default. A
+transport that batches independent ready sockets is a larger
+change. The focused replay measured **17–21% less write CPU**
+with eight ready sockets. The advantage requires actual batches
+and a transport that preserves response order, partial writes, and
+per-connection backpressure. [Batched write replay](#sending-prepared-file-headers-and-bodies)
+
+All **53,592,000** scored statuses and body lengths matched. Both
+lookup engines matched the **283** full, **54** conditional, and
+**six** wire witnesses per configuration. The transport checks
+verified a separate **8 MiB** graceful drain. The raw request checks
+included Date rollover, fragmented input, and pipelining. Hyper
+passed **50** tests, with one ignored, including the new partial-write
+and registered-body checks.
+[Paired timings, memory profiles, source patches, and witnesses](complete-http-frame-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the

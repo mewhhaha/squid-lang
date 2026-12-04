@@ -55,6 +55,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [HTTP TCP pacing and segment measurements](../http-server/SNAPSHOT.md#tcp-pacing-rates-and-segment-sizes) ·
 [HTTP file-frame and write-readiness experiments](../http-server/SNAPSHOT.md#sending-prepared-file-headers-and-bodies) ·
 [HTTP request parsing, short writes, and profile retraining](../http-server/SNAPSHOT.md#reusing-request-bytes-and-scheduling-short-writes) ·
+[HTTP complete frames and split writes](../http-server/SNAPSHOT.md#reusing-complete-small-file-responses) ·
 [HTTP unsent-byte threshold and mixed-response pacing](../http-server/SNAPSHOT.md#tcp-pacing-with-an-unsent-byte-threshold) ·
 [HTTP per-connection pacing and receive traces](../http-server/SNAPSHOT.md#varying-pacing-rates-across-connections) ·
 [HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)
