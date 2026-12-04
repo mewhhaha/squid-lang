@@ -1137,6 +1137,80 @@ shutdown. All **37,488,000** scored status and length checks matched.
 Hyper passed **46** HTTP/1 tests, with **one** ignored.
 [Paired timings, source patch, profiles, and wire witnesses](borrowed-http1-live-results.json)
 
+#### Removing the synthetic request head and borrowing the target path
+
+Two host prototypes removed work from the accepted HTTP/1.1 path.
+The first let the connection advance without an empty `MessageHead`.
+The second reused `http`'s path validation on the request buffer and
+passed a borrowed origin path to the catalog. Requests with absolute,
+authority, or asterisk targets still used the ordinary URI parser.
+Squid's guest and the original Go load generator were the same
+throughout.
+
+A replay of the small and mixed target lists saved **24.5–28.4 ns**
+per path across both cores. That is about **0.4–0.7%** of measured
+server CPU per request, even if every request takes this path. The
+first live screen used the archived optimization profile. Its two
+experimental executables grew by **192 KiB** and **256 KiB**. After
+training them on **216,000** and **324,000** independent requests,
+both returned to the packed control's **5,007,888 bytes**. Training
+included both catalogs and every available dispatch mode.
+
+Removing the head reduced concurrent Squid CPU by **2.6–2.7%** in
+two comparisons, and increased it by **1.2–1.5%** in the other two.
+Its concurrent p99 fell by about **16%** in two comparisons and rose
+by **3.5–7.7%** in the others. In the same raw-path binary, enabling
+the borrowed target changed concurrent CPU by **−1.9% to +3.7%**
+and p99 by **−5.1% to +17.6%**. The mixed gains did not justify
+retaining both parser changes. The raw target needs a scoped path
+from the host HTTP parser because the Squid lookup receives its path
+after URI construction. The isolated replay measures the immediate
+benefit of that interface change on these inputs.
+
+The table compares the best archived Squid arm for each metric with
+the strongest reference measured alongside it, including freshly
+trained Rust variants. Arms are selected by their absolute medians.
+The percentages are medians of the per-round ratios. Positive values
+mean more CPU, latency, throughput, or memory, respectively.
+
+| Workload and placement | CPU vs matched Rust | Peak RSS vs matched Rust | Throughput vs stock | p99 vs stock |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client, west | +4.3% | +4.0% | +10.0% | −22.5% |
+| Small, 1 client, east | +1.8% | +4.0% | +11.5% | −11.1% |
+| Small, 32 clients, west | +2.7% | +3.7% | +2.0% | −4.2% |
+| Small, 32 clients, east | +5.8% | +4.8% | +5.9% | +2.7% |
+| Mixed, 32 clients, west | +3.6% | +3.7% | +12.6% | −20.7% |
+| Mixed, 32 clients, east | +3.2% | +3.0% | +2.9% | +2.8% |
+
+The best archived Squid arms used **21.3–32.0%** less CPU and
+**45.5–48.0%** less peak RSS than stock. Both east concurrent p99
+comparisons favored Squid by absolute median and stock by the median
+paired ratio. The prior packed-relocation repeat placed its small-file
+p99 loss in the west. The east serial rows here come from a clean
+seven-round repeat after the first pass overlapped wire verification.
+
+The separate Go receive traces locate a larger source of tail time.
+With Squid, the reader spent at least half the interval from the
+observed kernel timestamp to the first-byte callback runnable in
+**61–73 of 86** sampled tail requests per concurrent plan and
+placement. With stock SWS that range was **30–58 of 86**. The
+Squid server spent about **64–75%** of its process CPU in the kernel
+in these diagnostic runs. A longer-term server experiment could
+spread ready writes across connections to reduce bursts. The median
+time from kernel arrival to the first-byte callback in Squid's
+sampled tails was **0.52–1.29 ms**. Only a separate scheduler experiment
+can establish how much of that wait the server can influence. It
+would need checks for complete and partial transfers and fairness.
+
+Both host prototypes reproduced the **283** full, **54** conditional,
+and **six** wire witnesses per engine, seven ordered pipeline
+responses, and the same **8 MiB** graceful drain. The borrowed URI
+view matched owned URI parsing in the target oracle and the live
+target checks. Each Hyper tree passed **46** HTTP/1 tests, with
+**one** ignored. All **48,708,000** scored status and length checks
+matched, including the screen and the east serial repeat.
+[Paired timings, receive traces, build inputs, source patches, and wire witnesses](borrowed-origin-and-read-head-results.json)
+
 #### Classifying cache policy and borrowing parsed headers
 
 The prepared response path classified the extension in the raw
