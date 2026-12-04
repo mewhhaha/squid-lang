@@ -26,6 +26,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Search address spaces and page retirement](../ripgrep/README.md#splitting-four-workers-across-two-address-spaces) ·
 [Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
 [Native search code placement](../ripgrep/README.md#placing-the-native-search-code-on-fewer-pages) ·
+[Fusing search prefix masks on x64](../ripgrep/README.md#fusing-prefix-masks-in-native-x64) ·
 [Skipping empty groups before a candidate](../ripgrep/README.md#skipping-empty-groups-before-the-first-candidate) ·
 [Shared native source image](../ripgrep/README.md#sharing-the-initial-image-across-native-source-scans) ·
 [Compact source count packets](../ripgrep/README.md#fitting-source-count-packets-inside-32-kib) ·

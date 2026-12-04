@@ -4,6 +4,55 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Fusing prefix masks in native x64
+
+The x64 optimization recognizes a branch whose only observation is
+whether the combined mask is zero. It reuses two existing 32-start
+AVX2 comparisons for the 64-start prefix scan. The second pair of
+loads uses constant displacements from the first pair's addresses,
+and both pairs share the same loop-invariant comparison vectors.
+The experimental Wasm is byte-identical to the earlier prefix build.
+The emitted fast loop uses four 256-bit loads in place of eight
+128-bit loads and computes two stream addresses per group.
+
+The paired sparse-source replay recovered the earlier x64 regression
+and used **1.6–2.4% less CPU** than the maintained scanner across both
+window sizes and core placements. Dense-source replay changed by
+**−1.29% to +0.57%**. The first fusion still used **4.3–5.2% more
+sparse-source CPU** than the maintained scanner. The extra address
+reuse and the resulting reduction in address spills accounted for the
+rest of the gain.
+
+Across the 19-round sweep and 17-round repeat, four-worker sparse
+counts with 32,224-byte packets used **1.4–3.1% less CPU** than the
+maintained x64 scanner at the same width. Wall time changed by
+**−6.4% to +3.5%**. In the repeat, the candidate used **1.0–3.5% more
+CPU** than the fastest matched Rust. Peak RSS was **392 KiB** against
+**256 KiB** for the lowest-memory Rust control. At 128 KiB, sparse
+CPU ranged from **3.2% lower to 0.1% higher** than matched Rust across
+both series, with at least three times Rust's peak RSS. The copied
+log arm remains above the fastest prefaulted Rust CPU on both
+original log counts.
+
+The compiler patch remains experimental. It preserves the exact
+numeric-mask path and the order of effects across bounds traps.
+The native witnesses exercised all 64 candidate positions, the
+materialized mask, and stores between potentially trapping loads on
+AVX2, SSE, and the Spectre-mitigated path. The byte oracle checked
+**21,312** valid packets and **four** malformed packets per build.
+All **4,568** timed outputs matched the recorded witnesses. The native
+gate passed **243** tests with **two** ignored. Re-emitting the
+qualified CSV, replay, thumbnail, and pack guests produced
+byte-identical x64 objects.
+
+This local backend change reduces prefilter work without changing
+owned-packet residency. A native x64 entry that can use the existing
+shared read-only image would address that separate memory gap. The
+C prototype measured how little of the CPU gap is in the call
+itself. Dense CPU still depends on the work done after an anchor
+match, including literal confirmation and advancing to the next line.
+[Paired timings, instruction traces, and qualification](x64-empty-group-results.json)
+
 ### Skipping empty groups before the first candidate
 
 The two ranked anchor bytes appeared together in **11.5%** of complete
