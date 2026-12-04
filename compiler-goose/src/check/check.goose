@@ -6516,7 +6516,7 @@ fn intrinsicArity(name:const u8[:])->squid_support::Option<i64> {
  if startsBytes(name,"@u32.") || startsBytes(name,"@f32.") {return squid_support::none<i64>();}
  let storage=squid_check_storage_ops::lookup(name);if storage.present {return squid_support::some(squid_check_storage_ops::arity(storage.value) as i64);}let staging,present=squid_check_typed_staging::lookup(name);if present {return squid_support::some(squid_check_typed_staging::arity(staging) as i64);}let simd_=squid_backend_simd_intrinsics::lookup(name);if simd_.present {return squid_support::some(simd_.value.arity as i64);}let collection=squid_backend_collection_ops::lookup(name);if collection.present {return squid_support::some(collection.value.arity as i64);}
  if name=="@hole" {return squid_support::some(0 as i64);}
- for candidate in ["@state.get","@state.set","@effect.of","@effect.descriptor","@effect.count","@array.length","@panic","@domain.check","@flat.encode","@flat.decode","@flat.schema_hash","@flat.kernel_id","@flat.kernel_binding_hash","@flat.kernel_ctx_hash","@flat.kernel_io_hash","@flat.process_id","@flat.process_binding_hash","@flat.encode_wire","@flat.decode_wire","@flat.encode_batch","@flat.decode_batch"] {if name==candidate {return squid_support::some(1 as i64);}}
+ for candidate in ["@state.get","@state.set","@effect.of","@effect.descriptor","@effect.count","@array.length","@panic","@trace","@domain.check","@flat.encode","@flat.decode","@flat.schema_hash","@flat.kernel_id","@flat.kernel_binding_hash","@flat.kernel_ctx_hash","@flat.kernel_io_hash","@flat.process_id","@flat.process_binding_hash","@flat.encode_wire","@flat.decode_wire","@flat.encode_batch","@flat.decode_batch"] {if name==candidate {return squid_support::some(1 as i64);}}
  for candidate in ["@handle","@pipe","@effect.has","@effect.same","@state.run","@effect.provider","@type.same","@type.result","@array.get","@array.fill","@array.generate","@product.get"] {if name==candidate {return squid_support::some(2 as i64);}}
  for candidate in ["@state.reader","@state.writer","@effect.state","@array.set","@type.call"] {if name==candidate {return squid_support::some(3 as i64);}}
  for candidate in ["@effect.run","@effect.reader","@effect.writer"] {if name==candidate {return squid_support::some(4 as i64);}}return squid_support::none<i64>();
@@ -6554,6 +6554,13 @@ fn arrow2(self_:Engine&,first:u32,second:u32,result:u32)->u32,squid_error::Error
 fn arrow3(self_:Engine&,first:u32,second:u32,third:u32,result:u32)->u32,squid_error::Error {let tail,err=arrow2(self_,second,third,result);if err!=squid_error::Error.none {return 0,err;}return self_.types.function(first,tail);}
 recursive fn intrinsic(self_:Engine&,id:u32,name:u32)->u32,squid_error::Error {
  let text=self_.pool.get(name);if self_.editorAt(id) {return self_.captureEditor(id,0,0);}
+ if text=="@trace" {
+  let message,err=self_.types.sequence(squid_check_types::Tag.array,squid_check_types::u32_type);
+  if err!=squid_error::Error.none {return 0,err;}
+  let row,rerr=self_.types.effects.row([squid_check_types::foreign_operation],squid_check_effects::Tail.closed);
+  if rerr!=squid_error::Error.none {return 0,rerr;}
+  return self_.types.functionWithEffects(message,squid_check_types::unit,row);
+ }
  let spec=scalarIntrinsicSpec(text);
  if spec!=0 {
   if spec==2 {return arrow2(self_,squid_check_types::u32_type,squid_check_types::u32_type,squid_check_types::u32_type);}

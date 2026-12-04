@@ -1533,6 +1533,7 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
             let cl = m.closure(id);
             hashNode(ctx, shared, units, m, cl.body, depth + 1);
         },
+        trace => { hashNode(ctx, shared, units, m, n.a, depth + 1); },
         panic => {
             fnvStr(ctx.h, m.panicMessage(id));
         },

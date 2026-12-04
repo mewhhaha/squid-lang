@@ -718,6 +718,15 @@ fn validate_abi_exports(wasm: &[u8], abi: &AbiManifest) -> Result<(), String> {
         declare("squid:allocate", 0)?;
         declare("squid:reset", 0)?;
     }
+    let debug = extract_custom_sections(wasm, "squid:debug")?;
+    if !debug.is_empty() {
+        if debug.as_slice() != [&[1][..]] {
+            return Err("invalid squid:debug metadata".into());
+        }
+        if !(kernels || packets && !single_shot) {
+            declare("squid:memory", 2)?;
+        }
+    }
     if host_ro && !single_shot {
         declare("squid:host_ro", 2)?;
     }
@@ -1325,6 +1334,12 @@ impl WtimeGuest {
                         _ => Ok(vec![Value::I32(1)]),
                     }
                 })
+            } else if module == "squid:debug" && name == "trace" {
+                let exports = Arc::clone(&exports);
+                Arc::new(move |caller, args| {
+                    write_trace(caller, args, &exports)
+                        .map_err(|error| Error::new(ErrorKind::Host, error.to_string()))
+                })
             } else if module == "squid:host/1" {
                 let name = name.to_owned();
                 let callback = Arc::clone(&callback);
@@ -1579,6 +1594,35 @@ fn callback_type_name(ty: ValueType) -> String {
             format!("view_{}", array.element().to_string().to_ascii_lowercase())
         }
     }
+}
+
+fn write_trace(
+    caller: &mut Caller<'_>,
+    args: &[Value],
+    exports: &OnceLock<InvocationExports>,
+) -> Result<Vec<Value>, GuestError> {
+    use std::io::Write;
+
+    let [Value::I32(base), Value::I32(length)] = *args else {
+        return Err(runtime("invalid trace arguments"));
+    };
+    let memory = exports.get().and_then(|exports| exports.memory);
+    let value = read_array(
+        caller.store(),
+        memory,
+        ArrayType::U32,
+        base as u32,
+        length as u32 as usize,
+    )?;
+    let GuestValue::ArrayU32(scalars) = value else {
+        unreachable!("read_array with U32 always returns ArrayU32");
+    };
+    let message: String = scalars
+        .into_iter()
+        .map(|scalar| char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    let _ = writeln!(std::io::stderr().lock(), "{message}");
+    Ok(Vec::new())
 }
 
 fn invoke_callback(

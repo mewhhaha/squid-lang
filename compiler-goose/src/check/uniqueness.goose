@@ -1867,7 +1867,7 @@ fn appendChildren(out: u32[>..<]&, m: const Module&, id: u32) {
     if tag == squid_check_core::Tag.if_value || tag == squid_check_core::Tag.if_stmt || tag == squid_check_core::Tag.state_provider { out.append([n.a, n.b, n.c]); return; }
     if tag == squid_check_core::Tag.block_ || tag == squid_check_core::Tag.suite || tag == squid_check_core::Tag.product || tag == squid_check_core::Tag.record || tag == squid_check_core::Tag.array || tag == squid_check_core::Tag.array_op || tag == squid_check_core::Tag.storage || tag == squid_check_core::Tag.call || tag == squid_check_core::Tag.contract_method { out.append(m.children(id)); return; }
     if tag == squid_check_core::Tag.bind || tag == squid_check_core::Tag.construct { out.push(n.b); return; }
-    if tag == squid_check_core::Tag.return_ || tag == squid_check_core::Tag.project || tag == squid_check_core::Tag.result_associated { out.push(n.a); return; }
+    if tag == squid_check_core::Tag.return_ || tag == squid_check_core::Tag.project || tag == squid_check_core::Tag.result_associated || tag == squid_check_core::Tag.trace { out.push(n.a); return; }
     if tag == squid_check_core::Tag.pattern_bind { out.append([n.b, n.c]); return; }
     if tag == squid_check_core::Tag.match_ { out.append(m.matchInputs(id)); for arm in m.matchArms(id) { out.append([arm.guard_, arm.body]); } return; }
     if tag == squid_check_core::Tag.loop_ { let iteration = m.loopInfo(id); out.append([iteration.first, iteration.end, iteration.body]); return; }
@@ -2280,6 +2280,12 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     loop_ => { return loop_(self_, m, id); },
     break_ => { return breakNode(self_, m, id); },
     spark => { return sparkNode(self_, m, id); },
+    trace => {
+        self_.brief_node = n.a;
+        let arg = visit(self_, m, n.a);
+        self_.brief_node = 0;
+        return Value { exits: arg.exits, .. };
+    },
     flat_op => {
         var exits = false;
         if n.c <= squid_check_core::flat_op_process_binding_hash {

@@ -82,7 +82,7 @@ fn scanNode(self_: Capture&, id: u32) {
     while low < high { let middle = low + (high - low) / 2; if m.erased_declaration_references[middle].node < id { low = middle + 1; } else { high = middle; } }
     if low < m.erased_declaration_references.len && m.erased_declaration_references[low].node == id { self_.reference(m.erased_declaration_references[low].target, id); }
     match n.tag {
-        fork_ => { self_.node(n.a); },
+        fork_, trace => { self_.node(n.a); },
         with_handle => { self_.nodes(m.children(id)); self_.node(n.a); },
         comptime_for => { self_.node(n.b); },
         comptime_if => { self_.node(n.c); self_.node(n.b); self_.node(n.a); },

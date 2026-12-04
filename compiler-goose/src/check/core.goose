@@ -32,7 +32,7 @@ struct FieldName {
     symbol: u32,
     spelling: Name
 }
-enum Tag { invalid, constant, reference, scalar, logical, call, if_value, block_, suite, bind, return_, if_stmt, product, record, construct, project, match_, pattern_bind, update, array, array_op, closure, apply, constructor_function, associated, primitive_function, panic, loop_, break_, type_same, result_associated, type_constructor, operation_value, effect_provider, state_provider, handle, effect_reflection, contract_method, staging, storage, fork_, with_handle, comptime_for, comptime_if, comptime_meta, spark, flat_op }
+enum Tag { invalid, constant, reference, scalar, logical, call, if_value, block_, suite, bind, return_, if_stmt, product, record, construct, project, match_, pattern_bind, update, array, array_op, closure, apply, constructor_function, associated, primitive_function, panic, loop_, break_, type_same, result_associated, type_constructor, operation_value, effect_provider, state_provider, handle, effect_reflection, contract_method, staging, storage, fork_, with_handle, comptime_for, comptime_if, comptime_meta, spark, flat_op, trace }
 let flat_op_encode: u32 = 0;
 let flat_op_decode: u32 = 1;
 let flat_op_encode_wire: u32 = 2;
@@ -700,6 +700,7 @@ fn tagCode(value: Tag) -> u32 {
         comptime_meta => { return 44; },
         spark => { return 45; },
         flat_op => { return 46; },
+        trace => { return 47; },
     }
 }
 fn tagFromCode(code: u32) -> Tag, squid_error::Error {
@@ -751,6 +752,7 @@ fn tagFromCode(code: u32) -> Tag, squid_error::Error {
         44 => { return Tag.comptime_meta, squid_error::Error.none; },
         45 => { return Tag.spark, squid_error::Error.none; },
         46 => { return Tag.flat_op, squid_error::Error.none; },
+        47 => { return Tag.trace, squid_error::Error.none; },
         _ => { return Tag.invalid, squid_error::Error.core_limit; },
     }
 }

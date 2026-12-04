@@ -247,6 +247,14 @@ claim of WIT/Canonical ABI compatibility. The
 [WebAssembly JS interface](https://www.w3.org/TR/wasm-js-api-2/) specifies
 `externref`, imports, and custom-section access used by the adapter.
 
+## Runtime trace
+
+`@trace` uses the import `"squid:debug"."trace"` with signature
+`(i32, i32) -> ()`. The arguments are the byte offset in `squid:memory` and
+the number of little-endian U32 Unicode scalars. The host reads the message
+during the call. A `squid:debug` custom section with the single byte `01`
+declares the memory export for modules without array entrypoints.
+
 ## Lifetime, failure, and reload
 
 Tokens are owned by one guest instance and checked against private identity

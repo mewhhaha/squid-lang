@@ -1257,6 +1257,13 @@ recursive fn applicationSpecial(self_:Builder&,source:u32,callee:u32,syntax:squi
   let value,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.flat_op,ty:result,a:arg,b:self_.tables.nodes[arg].ty,c:op_code, ..});
   return squid_support::some(value),error;
  }
+ if name=="@trace" {
+  if backwards.len!=1 {let error=self_.diagnostic(squid_check_core::Code.invalid_call,source);return squid_support::some(0 as u32),error;}
+  let arg,err=self_.expression(backwards[0].value,depth+1);
+  if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}
+  let value,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.trace,ty:result,a:arg,..});
+  return squid_support::some(value),error;
+ }
  var arity:i64=0;if name=="@effect.provider" || name=="@type.same" || name=="@type.result" || name=="@pipe" {arity=2;}else if name=="@effect.state" || name=="@type.call" {arity=3;}else if name=="@panic" {arity=1;}else {return squid_support::none<u32>(),squid_error::Error.none;}if backwards.len!=arity {let error=self_.diagnostic(squid_check_core::Code.invalid_call,source);return squid_support::some(0 as u32),error;}
  if name=="@pipe" {let val_node,verr=self_.expression(backwards[1].value,depth+1);if verr!=squid_error::Error.none {return squid_support::none<u32>(),verr;}let fn_node,ferr=self_.expression(backwards[0].value,depth+1);if ferr!=squid_error::Error.none {return squid_support::none<u32>(),ferr;}let app_node,aerr=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.apply,ty:result,a:fn_node,b:val_node, ..});return squid_support::some(app_node),aerr;}
  if name=="@panic" {let literal=self_.source.tree.node(self_.unwrap(backwards[0].value));if literal.tag!=squid_parse_ast::tag_string || literal.b!=0 {let error=self_.diagnostic(squid_check_core::Code.unsupported,source);return squid_support::some(0 as u32),error;}let message=self_.source.names.get(literal.a);if message.len>0xffffffff-self_.tables.name_bytes.len {return squid_support::none<u32>(),squid_error::Error.core_limit;}let start=self_.tables.name_bytes.len as u32;self_.tables.name_bytes.append(message);let value,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.panic,ty:result,a:start,b:message.len as u32, ..});return squid_support::some(value),error;}

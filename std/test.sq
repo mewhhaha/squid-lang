@@ -27,7 +27,7 @@ func append_failure (group: Text) -> (failure: Failure) -> (out: own Report): Re
   packet := append_field failure.expected self
   return append_field failure.actual packet
 
-pub func run (body: Unit -> Unit ! { Test }): Report =>
+func run_with_effects (body: Unit -> Unit ! { Test | e }): Report ! {| e} =>
   let passed = 0
   let groups: #[Text] = #[]
   let packet: Report = #[report_magic, report_version, 0, 0]
@@ -41,8 +41,11 @@ pub func run (body: Unit -> Unit ! { Test }): Report =>
   packet[2] := passed
   return packet
 
-pub func suite (body: Unit -> Unit ! { Test }): (Unit -> Report) =>
-  func () => run body
+pub func run (body: Unit -> Unit ! { Test }): Report =>
+  run_with_effects body
+
+pub func suite (body: Unit -> Unit ! { Test | e }): (Unit -> Report ! {| e}) =>
+  func () => run_with_effects body
 
 pub func group (name: Text) -> (body: Unit -> Unit ! { Test }): Unit ! { Test } =>
   use Test.push_group name.copy

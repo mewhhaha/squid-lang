@@ -59,7 +59,7 @@ fn edge(self_: const Graph&,vertex: i64,slot: i64) -> squid_support::Option<i64>
             block_,suite,product,record,array,array_op,storage => { if slot < v.b { return self_.to(Kind.node,m.extra[v.a+slot]); } },
             call,contract_method,break_ => { if slot < v.c { return self_.to(Kind.node,m.extra[v.b+slot]); } },
             bind,construct => { if slot == 0 { return self_.to(Kind.node,v.b); } },
-            return_,project,result_associated,fork_ => { if slot == 0 { return self_.to(Kind.node,v.a); } },
+            return_,project,result_associated,fork_,trace => { if slot == 0 { return self_.to(Kind.node,v.a); } },
             closure => { if slot == 0 { return self_.to(Kind.closure,v.a); } }, match_ => { if slot == 0 { return self_.to(Kind.match_,v.a); } },
             pattern_bind => { if slot == 0 { return self_.to(Kind.pattern,v.a); } if slot == 1 { return self_.to(Kind.node,v.b); } if slot == 2 { return self_.to(Kind.node,v.c); } },
             update => { if slot == 0 { return self_.to(Kind.update,v.a); } }, loop_ => { if slot == 0 { return self_.to(Kind.loop_,v.a); } }, operation_value => { if slot == 0 { return self_.to(Kind.operation_value,v.a); } },

@@ -2230,6 +2230,15 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             op(g, OP_unreachable_);
             return neverVal(), squid_direct_types::Error.none;
         },
+        trace => {
+            let message, error = expr(g, f, n.a);
+            if error != squid_direct_types::Error.none { return message, error; }
+            let base, length = ensureCheckedArray(g, f, message);
+            lget(g, base);
+            lget(g, length);
+            callf(g, g.s.trace_import);
+            return unitVal(), squid_direct_types::Error.none;
+        },
         spark => { return sparkNode(g, f, id); },
         flat_op => { return flatOpNode(g, f, id); },
         _ => {
@@ -3027,7 +3036,7 @@ recursive fn scanNanUses(
                 }
             }
         },
-        return_, project, result_associated, fork_ => {
+        return_, project, result_associated, fork_, trace => {
             scanNanUses(g, f, m, n.a, false, edge_src, edge_dst, edge_len, overflow, left);
         },
         construct => {

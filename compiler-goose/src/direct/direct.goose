@@ -178,6 +178,12 @@ fn emitColdMetadata(g: Generator&) {
     }
     g.module.setCustom("squid:cold", section[..]);
 }
+fn hasTrace(unit: const Module&) -> bool {
+    for node in unit.nodes {
+        if node.tag == squid_check_core::Tag.trace { return true; }
+    }
+    return false;
+}
 fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&) -> Error {
     if !g.hasUnit(entry) { return squid_direct_types::Error.unsupported; }
     g.s.rt_flags_known = true;
@@ -206,6 +212,12 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     if has_parallel_spark {
         let par_sig = g.module.signature([squid_direct_writer::VT_i32], [squid_direct_writer::VT_i32]);
         g.s.par_dispatch_import = g.module.importFunction("squid:par", "dispatch", par_sig);
+    }
+    for unit in g.units {
+        if !hasTrace(unit) { continue; }
+        let trace_sig = g.module.signature([squid_direct_writer::VT_i32, squid_direct_writer::VT_i32], []);
+        g.s.trace_import = g.module.importFunction("squid:debug", "trace", trace_sig);
+        break;
     }
     for at in 0..m.bodies.len {
         if !isEmittedBody(m.bodies[at]) { continue; }
@@ -313,7 +325,9 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let par_run = squid_direct_function::emitParRunHelper(g);
         g.module.exportItem("squid:par_run", squid_direct_writer::EXPORT_function, par_run);
     }
-    if g.s.traps.len != 0 && !g.s.exported_storage && g.module.has_memory {
+    let trace_memory = g.s.trace_import != 0xffffffff && g.module.has_memory;
+    if trace_memory { g.module.setCustom("squid:debug", [1 as u8]); }
+    if (g.s.traps.len != 0 || trace_memory) && !g.s.exported_storage && g.module.has_memory {
         g.module.exportItem("squid:memory", squid_direct_writer::EXPORT_memory, 0);
     }
     if count != 0 && !squid_direct_writer::singleShotEnabled() { squid_direct_function::emitInvocationFinish(g, m); }

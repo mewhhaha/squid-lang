@@ -583,6 +583,40 @@ fn compiler_test_mode_emits_metadata_in_direct_and_session_builds() {
 }
 
 #[test]
+fn cli_trace_writes_dynamic_text_to_stderr_without_changing_results() {
+    let project = TempProject::new().unwrap();
+    let entry = project
+        .write(
+            "trace.sq",
+            r#"import * as text from "std/text"
+import * as test from "std/test"
+
+func compute (n: U32) =>
+  @trace (text.concat "λ: " (text.format #[n, n + 1]))
+  return n + 1
+
+io main (n: U32): U32 => compute n
+
+@[test.suite]
+test "trace through suite":
+  use answer <- compute 6
+  use test.eq "answer" 7 answer
+"#,
+        )
+        .unwrap();
+    let path = entry.to_str().unwrap();
+
+    let run = run_squid(["run", path, "main", "41"]).unwrap();
+    run.assert_ok();
+    assert_eq!(run.stdout.trim(), "42");
+    assert_eq!(run.stderr, "λ: [41, 42]\n");
+
+    let tests = run_squid(["test", path, "--json"]).unwrap();
+    summary(&tests, 0, [1, 0, 1, 0, 1, 0]);
+    assert_eq!(tests.stderr, "λ: [6, 7]\n");
+}
+
+#[test]
 fn cli_fuel_interrupts_non_yielding_wasm_and_runs_the_next_test() {
     let project = TempProject::new().unwrap();
     project

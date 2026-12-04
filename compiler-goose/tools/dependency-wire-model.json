@@ -1629,6 +1629,11 @@
           "flat_op",
           46,
           "flat_op"
+        ],
+        [
+          "trace",
+          47,
+          "trace"
         ]
       ]
     },

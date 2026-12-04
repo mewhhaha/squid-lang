@@ -308,6 +308,7 @@ root struct State {
     exported_host_ro: bool = false,
     // Deterministic parallel worker dispatch (`squid:par`.`dispatch`) and queued workers.
     par_dispatch_import: u32 = 0xffffffff,
+    trace_import: u32 = 0xffffffff,
     exported_par_table: bool = false,
     par_workers: ParWorkerTask[>..] = [],
     par_cap_bindings: u32[>..] = [],

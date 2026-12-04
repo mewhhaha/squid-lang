@@ -326,6 +326,12 @@ fn nodes(self_: Bounds) -> Error {
         match value.tag {
             staging => { let op,error=squid_check_typed_staging::opFromCode(value.c); { let propagated_error = require(error == squid_error::Error.none); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(value.op == squid_check_core::Op.none); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(value.b == 0); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             invalid,constant,type_constructor => {},
+            trace => {
+                let t_err = require(value.ty == squid_check_types::unit && value.op == squid_check_core::Op.none);
+                if t_err != squid_error::Error.none { return t_err; }
+                let arg_err = self_.node(value.a,false);
+                if arg_err != squid_error::Error.none { return arg_err; }
+            },
             reference => { { let propagated_error = index(m.references.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             scalar => { let arity,error=scalarArity(value.op); { let propagated_error = require(error == squid_error::Error.none); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,arity==1); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(value.c <= 1); if propagated_error != squid_error::Error.none { return propagated_error; } } if arity == 1 { { let propagated_error = require(value.b == 0); if propagated_error != squid_error::Error.none { return propagated_error; } } } },
             logical => { { let propagated_error = require(value.op == squid_check_core::Op.and_ || value.op == squid_check_core::Op.or_); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,false); if propagated_error != squid_error::Error.none { return propagated_error; } } },

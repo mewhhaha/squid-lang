@@ -1413,9 +1413,20 @@ alias, code can also construct an array without validation. Validate values at
 the host boundary. Rust hosts can encode a string as U32 lanes with
 `str::chars`; when decoding guest lanes, `char::from_u32` rejects invalid
 Unicode scalar values.
-`@panic` still requires a literal; send a dynamic assertion message through an
-explicit `Array U32 -> U32 ! {Foreign}` host callback or return the `Text` to
-the host.
+Use `@trace` to inspect a value during `squid run` or `squid test`.
+
+```squid
+import * as text from "std/text"
+
+io next (count: U32): U32 =>
+  @trace (text.format count)
+  return count + 1
+```
+
+`@trace` takes `Text`, writes one message followed by a newline to stderr,
+and returns `Unit`. It carries the `Foreign` effect. Use `use result <- call …`
+to bind the return value of a function that traces. `@panic` takes a literal
+message and stops execution.
 
 `text.parse_u32 value` accepts a nonempty sequence of ASCII decimal digits
 in a Text or borrowed text slice, returning `$Some number` (leading zeroes

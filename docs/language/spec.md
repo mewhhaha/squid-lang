@@ -336,7 +336,8 @@ type Log is effect = { write: Text -> Unit }
   higher-order callbacks are templated (Section 6.4), effects performed inside
   callbacks flow directly into the caller without row polymorphism. Storable
   `A -> B` and `*(A -> B)` types declare concrete closed effect sets.
-- `Foreign` is the sole built-in effect, marking host callbacks. Source cannot
+- `Foreign` is the sole built-in effect. It marks host callbacks and
+  `@trace`, which accepts runtime `Text` and returns `Unit`. Source cannot
   declare or handle `Foreign`.
 - **No magic built-in `State` effect.** Scoped `handler` bindings may capture
   and linearly shadow outer locals (Section 9.6), expressing scoped state,
