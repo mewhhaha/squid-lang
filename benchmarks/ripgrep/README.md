@@ -4,6 +4,46 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Splitting cold blocks out of the hot scanner function
+
+Clang trained on the earlier independent Squid source and synthetic
+log corpora. The training driver checked all four search outputs against
+stock ripgrep before using the profile. All variants compiled the same
+generated C from the archived shared-image scanner. The paired profiled
+variants differed only in machine-function splitting.
+
+The split moved **7,489 bytes** of the native scanner function about
+**120 KiB** away from its **2,384-byte** hot part in the static musl
+runner. Against the unsplit profiled arm, it changed paired dense-source
+CPU by **−0.6% to +0.02%** in the 21-round repeats. At 32,224 bytes,
+wall time rose **2.1–2.8%**. At 49,152 bytes it fell **0.6–1.7%**.
+The west wide-buffer median fell from **304 to 256 KiB** scored peak
+RSS. The unprofiled control also reached **256 KiB** there.
+
+Using the profile reduced dense-source userspace cycles from **83–84
+million** to **75–76 million** in the same-Clang comparison. Splitting
+changed those cycles by less than **1%**. The matched Rust and native
+diagnostic used **68–69 million**. Across both widths and placements,
+the best Squid arms still used **2.8–4.0%** more CPU and took
+**1.2–4.4%** longer than the fastest matched Rust by absolute median.
+All five count plans continued to lead both stock ripgrep modes on
+CPU, wall time, and scored peak RSS.
+
+Splitting is a build-time option that needs a representative profile.
+Its measured footprint benefit here recovered an increase from the
+profiled build on one placement. A larger compiler change could
+avoid emitting separate hot copies of the filter and confirmation
+loops when they share one
+validated input extent. That requires the proof to survive control-flow
+joins and preserve the original trap behavior. The remaining userspace
+cycle gap measures the opportunity across the entire scanner.
+
+All **3,368** timed outputs, **60** profiled outputs, and **72**
+additional CLI outputs matched their witnesses. Each of the four shared
+libraries passed **13,518** packet checks and five trap recovery checks.
+
+[Training witnesses, paired timings, native profiles, and link recipes](cold-block-results.json)
+
 ### Forming invariant input addresses before the SIMD loop
 
 Cycle samples located a stack reload and address calculation in the
