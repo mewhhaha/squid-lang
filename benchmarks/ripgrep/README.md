@@ -4,6 +4,65 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Scanning wider blocks for a rare byte
+
+At 256 KiB, all **414** windows on the original sparse log plan
+selected the same rare anchor byte. After the density sample, the
+scanner checked about **100 MiB** and found **257** anchor hits. In a
+prefaulted replay of those exact ranges, the 128-byte AVX2 scan with
+an aligned start used **9.2–13.7% less CPU** than the 32-byte loop.
+Using 512-bit registers gave mixed results. The glibc `memchr` control
+also beat the 32-byte loop. The static musl `memchr` used substantially
+more CPU, so the native prototype uses inlined comparisons.
+
+The Wtime C prototype recognizes a bounded Wasm loop that searches
+32 bytes for the first occurrence of one byte. After the existing
+host-range proof, it checks four vectors at a time for an empty group.
+The aligned variant tests the leading bytes before moving to a
+32-byte boundary. Both advance by whole original blocks and leave the
+block with the first hit to the original loop. This preserves the
+observed position and mask. Short bindings and hardened builds still
+use the checked loop. All three native runners compile identical
+Wasm from ordinary Squid source.
+
+With four address spaces and 192 KiB windows, the two prototypes used
+**2.8–5.3% less sparse-log CPU** than the same build with the previous
+loop. In the 17-round confirmation on both placements, the unaligned
+variant used **5.4–6.2% less CPU** than the fastest matched Rust. Its
+wall time ranged from **15.6% lower to 0.9% higher** than Rust. Its
+sampled aggregate peak PSS was **1,050–1,092 KiB**, compared with
+**648–652 KiB** for the lowest-memory matched Rust control. The
+64 KiB forked variant tied the lowest scored single-process RSS and
+used **10.1–10.6% more CPU** than the fastest Rust on sparse logs.
+
+The phase measurement shows why reducing scan work did not close the
+small-window gap. At 64 KiB the unaligned prototype issued **1,599**
+retirement calls and spent **6.0–6.7 ms** of worker CPU retiring pages.
+At 256 KiB it issued **398** calls and spent **2.5–3.0 ms**. Both widths
+took about **1,627** minor faults. The 64 KiB scan itself took **9.0–9.8
+ms**, including its faults. The larger windows buy time by keeping
+more input mapped at once.
+
+The borrowed scanner's four-worker source counts sometimes slowed
+with the wider native loop. Raising its minimum range from 4 KiB to
+32 KiB also gave mixed source results. The 17-round confirmation had
+**4.0–11.2%** median host CPU pressure across placements and plans.
+The longer-range repeat reached **71.6%**. These builds remain experimental.
+The local lowering saves work on long stretches without hits. Closing
+the remaining time and memory gap together requires reducing the
+kernel cost of retiring small windows or reusing an input buffer
+without paying the measured copying cost. Earlier clocked prototypes
+show those costs and the limits of the scoped host view in ABI 8.
+[Buffered input and lifetime experiments](callback-window-results.json) ·
+[Borrowed-entry reproducer](first-window-results.json)
+
+All **9,436** timed outputs and **528** memory-sampled outputs matched
+the original witnesses. The prototypes also passed **505** CLI checks
+and **686,140** native oracle cases covering long reads, unaligned
+starts, candidate order, short bindings, and recovery after traps in
+AVX2, SSE, and hardened builds.
+[Paired timings, phase profiles, source patches, and witnesses](sparse-wide-scan-results.json)
+
 ### Extending the newline scan after a confirmed match
 
 On the original dense source plan, the 310,128 first matches on a
