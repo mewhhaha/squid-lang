@@ -16,6 +16,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
+[Pack ring layout model](#shrinking-the-pack-ring-without-extra-rereads) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Short count packets](../ripgrep/README.md#giving-short-count-packets-room-for-the-last-simd-load) ·
@@ -2925,6 +2926,35 @@ All **2,508** timed indexes matched Git. The 29 boundary and stream
 witnesses passed, including an evicted chain whose parent was deliberately
 marked as unneeded by the diagnostic.
 [Paired timings, artifact identities, dependency model, and reproduction](pack-admission-results.json)
+
+### Shrinking the pack ring without extra rereads
+
+A trace replay screened **412** ring settings on both original packs.
+It compared a single ring against reserving part of the same memory for
+objects selected by type, size, or earlier references. Below **1 MiB**,
+every partitioned setting increased reread bytes on at least one pack.
+Retaining objects in skipped tail space until an actual write
+overlapped them left the modeled rereads unchanged at every tested
+capacity. Both approaches would require new cache metadata.
+
+Allowing a record to straddle the ring boundary eliminates the padding
+at wrap. At **960 KiB**, the model reproduced **513,079** reread bytes
+on the recorded pack and charged **2,014,354** bytes on the larger pack,
+up just **1,497 bytes** from the 1 MiB runner. The existing contiguous
+ring at that size charged **4,061,534 bytes** on the larger pack.
+The model reproduces the measured baseline's **115** and **251**
+reread objects at 1 MiB. It predicts **115** and **254** at 960 KiB
+without wrap padding.
+
+A smaller contiguous ring is a local capacity change. Earlier macro
+runs measured an **8.5–9.6%** peak RSS reduction at 896 KiB and a
+**2.0–2.2%** CPU penalty on the larger pack. The wrap-spanning layout
+would reclaim **64 KiB** of cache capacity at a much smaller modeled
+reread cost. Its actual RSS depends on whether the decoder and paired
+hasher can consume split spans without scratch copies or aliased pages
+becoming resident. That change touches both read and write paths. The
+model provides a bound for the redesign and leaves the measured pack
+rankings on the 1 MiB runner. [Model inputs, settings, and reproduction](pack-ring-layout-model.json)
 
 ## Reproduce
 
