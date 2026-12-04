@@ -1807,7 +1807,7 @@ fn source(self_: const Analyzer&, m: const Module&, id: u32) -> Place, bool {
             if operation != squid_backend_collection_ops::Op.get && operation != squid_backend_collection_ops::Op.identity { return Place { .. }, false; }
         } else if n.tag == squid_check_core::Tag.storage {
             let operation, unknown = squid_check_storage_ops::opFromCode(n.c);
-            if unknown != squid_error::Error.none || (operation != squid_check_storage_ops::Op.view && operation != squid_check_storage_ops::Op.read && operation != squid_check_storage_ops::Op.ref && operation != squid_check_storage_ops::Op.at && operation != squid_check_storage_ops::Op.link) { return Place { .. }, false; }
+            if unknown != squid_error::Error.none || (operation != squid_check_storage_ops::Op.view && operation != squid_check_storage_ops::Op.full_view && operation != squid_check_storage_ops::Op.read && operation != squid_check_storage_ops::Op.ref && operation != squid_check_storage_ops::Op.at && operation != squid_check_storage_ops::Op.link) { return Place { .. }, false; }
         } else {
             return Place { .. }, false;
         }
@@ -4411,7 +4411,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             if holds(self_, m, n.ty) { return Value { origin: container.origin, exits: container.exits, .. }; }
             return Value { exits: container.exits, .. };
         }
-        if operation == squid_check_storage_ops::Op.view || operation == squid_check_storage_ops::Op.ref || operation == squid_check_storage_ops::Op.at || operation == squid_check_storage_ops::Op.link {
+        if operation == squid_check_storage_ops::Op.view || operation == squid_check_storage_ops::Op.full_view || operation == squid_check_storage_ops::Op.ref || operation == squid_check_storage_ops::Op.at || operation == squid_check_storage_ops::Op.link {
             // A view, ref, or link borrows the storage it names, as a value read out
             // of it does: it is given back where the borrow is last used.
             let container = visit(self_, m, children[0]);

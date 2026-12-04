@@ -440,7 +440,8 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             let end = numberRangeImpl(units, m, definitions, args[2], facts, ArgumentRanges {}, budget);
             return arithmetic(squid_check_core::Op.sub, end, start, 0xffffffff);
         }
-        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.copy) ||
+        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.full_view) ||
+            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.copy) ||
             n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.reserve) ||
             n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.reverse) ||
             n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.from_frozen) {

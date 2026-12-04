@@ -1310,6 +1310,10 @@ those aliases. Inline records and scalar values copy by value.
 storage. Use it for retained history and previous-state data; copy separately
 referenced payloads as needed.
 A view records a borrowed range and length, not a snapshot of its contents.
+Use `&values[..]` for a view spanning the whole collection.
+`consume &values[..]` passes that view as one argument. A space before `&`
+and an adjacent operand after it mark an attached borrow in a call.
+`left & right` and `left&right` use the infix operator.
 `freeze value` produces a read-only shared `*T` handle without copying the
 payload. Functions can return fresh owners directly; their checked lifetime
 transfers to the caller. Return an owner together with any borrowed fields that

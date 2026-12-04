@@ -4798,6 +4798,14 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             return dst, squid_direct_types::Error.none;
         },
+        full_view => {
+            let container, error = expr(g, f, children[0]);
+            if error != squid_direct_types::Error.none { return container, error; }
+            let length, error = lengthOf(g, f, container, id);
+            if error != squid_direct_types::Error.none { return neverVal(), error; }
+            let start = constLocal(g, f, 0);
+            return emitStorageViewVal(g, f, container, start, length, ty, id);
+        },
         view => {
             let container, error = expr(g, f, children[0]);
             if error != squid_direct_types::Error.none { return container, error; }

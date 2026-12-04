@@ -1,0 +1,26 @@
+import * as test from "std/test"
+
+func first_or_zero (items: &[U8]): U8 =>
+  if items.length == 0:
+    return 0
+  return items[0]
+
+func read_ref (value: Ref U32): U32 => @storage.load value
+
+@[test.suite]
+test "a full view can be passed as an attached borrow":
+  let bytes = b"abc"
+  use test.eq "borrowed byte" 'a' (first_or_zero &bytes[..])
+  let whole = &bytes[..]
+  use test.eq "whole view has all bytes" 'c' whole[2]
+  let tail = &bytes[1..3]
+  use test.eq "view uses its own start and length" 'b' (first_or_zero &tail[..])
+  let empty: #[U8] = #[]
+  use test.eq "empty view" 0u8 (first_or_zero &empty[..])
+
+@[test.suite]
+test "attached borrows and infix ampersands":
+  let value = 42u32
+  use test.eq "borrow a scalar" 42u32 (read_ref &value)
+  use test.eq "spaced infix and" 2u32 (6u32 & 3u32)
+  use test.eq "tight infix and" 2u32 (6u32&3u32)

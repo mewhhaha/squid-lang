@@ -188,7 +188,7 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
     let is_growable = m.types.node(input).tag == squid_check_types::Tag.array || is_owned_packed || is_owned_seq;
     var result = Contract {..};
     match op {
-        ref, at, link, view => {
+        ref, at, link, view, full_view => {
             let out = squid_check_storage_types::info(m.types, n.ty); if !out.present { return Contract {..}, squid_error::Error.invalid_artifact; }
             var expected = squid_check_storage_types::view;
             if op == squid_check_storage_ops::Op.ref || op == squid_check_storage_ops::Op.at { expected = squid_check_storage_types::ref; }

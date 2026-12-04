@@ -1292,7 +1292,10 @@ recursive fn prefix(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id
   if node.tag==a_index_access { var intrinsic: const u8[:]="@storage.at"; if t.tag==t_caret { intrinsic="@storage.link"; } return collection_intrinsic(p,source,tokens,intrinsic,[node.a,node.b],t.start); }
   if t.tag==t_caret { return fail(p,source,tokens,c_expected_expression); }
   var head=operand; while p.tree.node(head).tag==a_apply { head=p.tree.node(head).a; }
-  if p.tree.node(head).tag==a_intrinsic&&p.pool.get(p.tree.node(head).a)=="@storage.view" { return operand; }
+  if p.tree.node(head).tag==a_intrinsic {
+   let name=p.pool.get(p.tree.node(head).a);
+   if name=="@storage.view"||name=="@storage.full_view" { return operand; }
+  }
   if node.tag!=a_name&&node.tag!=a_field_access { return fail(p,source,tokens,c_expected_expression); }
   return collection_intrinsic(p,source,tokens,"@storage.ref",[operand],t.start);
  }
@@ -1337,12 +1340,20 @@ recursive fn application(p: Parser&,source: const u8[:],tokens: const Token[:],a
       p.tree.operator_origins.push(squid_parse_ast::OperatorOrigin {node:value,span:Span {d2.start,d2.end},member:m2,member_point:pt2});
      }
     } else if at(p,source,tokens,t_l_bracket)&&current(p,source,tokens).start==p.tree.span(value).end {
-     advance(p,source,tokens); let idx=expression(p,source,tokens);
-     if eat(p,source,tokens,t_dot_dot) { let lim=expression(p,source,tokens); expect(p,source,tokens,t_r_bracket); value=collection_intrinsic(p,source,tokens,"@storage.view",[value,idx,lim],start); }
-     else { expect(p,source,tokens,t_r_bracket); value=add(p,source,tokens,a_index_access,value,idx,0,start); }
+     value=subscript(p,source,tokens,value,start);
     } else { break; }
    }
    continue;
+  }
+  if at(p,source,tokens,t_symbol) {
+   let amp=current(p,source,tokens);
+   let next=peek(p,tokens,1);
+   if text(p,source,amp)=="&" && amp.start>p.tree.span(value).end &&
+      (next==t_identifier||next==t_type_identifier) && amp.end==tokens[p.index+1].start {
+    let argument=prefix(p,source,tokens);
+    value=add(p,source,tokens,a_apply,value,argument,0,start);
+    continue;
+   }
   }
   if (!atom_tag(currentTag(p,tokens))&&!collection_bracket_at(p,source,tokens,0))||(!allow_witness&&at(p,source,tokens,t_colon)) { break; }
   if at(p,source,tokens,t_colon)&&peek(p,tokens,1)==t_newline { break; }
@@ -1356,6 +1367,21 @@ recursive fn application(p: Parser&,source: const u8[:],tokens: const Token[:],a
   let argument=postfix(p,source,tokens); value=add(p,source,tokens,a_apply,value,argument,0,start);
  }
  return value;
+}
+recursive fn subscript(p: Parser&,source: const u8[:],tokens: const Token[:],receiver: Id,start: u32) -> Id {
+ advance(p,source,tokens);
+ if eat(p,source,tokens,t_dot_dot) {
+  expect(p,source,tokens,t_r_bracket);
+  return collection_intrinsic(p,source,tokens,"@storage.full_view",[receiver],start);
+ }
+ let index=expression(p,source,tokens);
+ if eat(p,source,tokens,t_dot_dot) {
+  let limit=expression(p,source,tokens);
+  expect(p,source,tokens,t_r_bracket);
+  return collection_intrinsic(p,source,tokens,"@storage.view",[receiver,index,limit],start);
+ }
+ expect(p,source,tokens,t_r_bracket);
+ return add(p,source,tokens,a_index_access,receiver,index,0,start);
 }
 recursive fn postfix(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let start=current(p,source,tokens).start; var value=atom(p,source,tokens);
@@ -1373,9 +1399,7 @@ recursive fn postfix(p: Parser&,source: const u8[:],tokens: const Token[:]) -> I
   }
   else if at(p,source,tokens,t_l_paren)&&current(p,source,tokens).start==p.tree.span(value).end { let argument=atom(p,source,tokens); value=add(p,source,tokens,a_apply,value,argument,0,start); }
   else if at(p,source,tokens,t_l_bracket)&&current(p,source,tokens).start==p.tree.span(value).end {
-   advance(p,source,tokens); let index=expression(p,source,tokens);
-   if eat(p,source,tokens,t_dot_dot) { let limit=expression(p,source,tokens); expect(p,source,tokens,t_r_bracket); value=collection_intrinsic(p,source,tokens,"@storage.view",[value,index,limit],start); }
-   else { expect(p,source,tokens,t_r_bracket); value=add(p,source,tokens,a_index_access,value,index,0,start); }
+   value=subscript(p,source,tokens,value,start);
   } else { break; }
  }
  return value;

@@ -7302,7 +7302,8 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
             let op_k, ok = squid_check_storage_ops::opFromCode(n.c);
             let ch = m.children(id);
             if ok == squid_error::Error.none &&
-                (op_k == squid_check_storage_ops::Op.read || op_k == squid_check_storage_ops::Op.length || op_k == squid_check_storage_ops::Op.view) &&
+                (op_k == squid_check_storage_ops::Op.read || op_k == squid_check_storage_ops::Op.length || op_k == squid_check_storage_ops::Op.view ||
+                 op_k == squid_check_storage_ops::Op.full_view) &&
                 ch.len > 0 {
                 let b = localRef(m, ch[0]);
                 if b != 0 && isCheckReadContainer(m, m.typeOf(ch[0])) {
@@ -19225,7 +19226,7 @@ recursive fn loopBodyPreservesViewMem(g: Generator&, f: const Fn&, m: const Modu
             let opk, ok = squid_check_storage_ops::opFromCode(n.c);
             if ok != squid_error::Error.none { return false; }
             let ch = m.children(id);
-            if opk == squid_check_storage_ops::Op.view {
+            if opk == squid_check_storage_ops::Op.view || opk == squid_check_storage_ops::Op.full_view {
                 if ch.len < 1 { return false; }
                 let sn = m.types.node(m.typeOf(ch[0]));
                 var src_is_view = false;

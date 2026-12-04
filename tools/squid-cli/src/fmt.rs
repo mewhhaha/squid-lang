@@ -19,6 +19,7 @@ enum TokKind {
     StringLit,
     CharLit,
     Comment,
+    Borrow,
     Symbol,
 }
 
@@ -212,11 +213,19 @@ fn lex_line(line: &str) -> Vec<Token> {
         let start = i;
         let ch = line[i..].chars().next().unwrap();
         i += ch.len_utf8();
+        let kind = if ch == '&'
+            && out.last().is_some_and(|prev| prev.end < start)
+            && bytes.get(i).is_some_and(|&next| is_ident_start(next))
+        {
+            TokKind::Borrow
+        } else {
+            TokKind::Symbol
+        };
         out.push(Token {
             text: ch.to_string(),
             start,
             end: i,
-            kind: TokKind::Symbol,
+            kind,
         });
     }
     out
@@ -289,7 +298,7 @@ fn binary_op_prec(tok: &Token, prev: Option<&Token>) -> Option<u8> {
             }
         }
         "&" => {
-            if is_unary_context(prev) {
+            if tok.kind == TokKind::Borrow || is_unary_context(prev) {
                 None
             } else {
                 Some(50)
@@ -493,7 +502,7 @@ fn can_be_callee_or_prev_arg(tok: Option<&Token>) -> bool {
         TokKind::Number | TokKind::StringLit | TokKind::CharLit => true,
         TokKind::Ident => t.text == "not" || !is_keyword_ident(&t.text),
         TokKind::Symbol => matches!(t.text.as_str(), ")" | "]" | "}"),
-        TokKind::Comment => false,
+        TokKind::Borrow | TokKind::Comment => false,
     }
 }
 
@@ -508,6 +517,7 @@ fn can_start_call_arg(tok: Option<&Token>) -> bool {
             t.text.as_str(),
             "(" | "[" | "{" | "$" | "@" | "#" | "~" | "%" | "`"
         ),
+        TokKind::Borrow => true,
         TokKind::Comment => false,
     }
 }
@@ -1364,8 +1374,11 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
                 false
             } else if pval == "-" && adjacent && is_unary_context(prev_prev) {
                 false
-            } else if pval == "&" && adjacent && is_unary_context(prev_prev) {
-                // Unary borrow slice prefix: `&source[0..n]`
+            } else if pval == "&"
+                && adjacent
+                && (p.kind == TokKind::Borrow || is_unary_context(prev_prev))
+            {
+                // A borrow prefix stays attached to its operand.
                 false
             } else if matches!(val, ".." | "..=") || matches!(pval, ".." | "..=") {
                 // Canonical tight range syntax: `0..n`, `0..=255`, `'a'..='z'`, `-10..=-1`.
@@ -3167,6 +3180,13 @@ func compute_weighted_average (first_samples: #[F64])
 "
         );
         assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn keeps_attached_borrow_arguments_distinct_from_bitwise_and() {
+        let source = "let total = solve &input[..]\nlet mask = left & right\n";
+        assert_eq!(format_source(source), source);
+        assert_eq!(format_source("let mask = left&right\n"), "let mask = left & right\n");
     }
 
     #[test]
