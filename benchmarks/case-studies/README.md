@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The best profiled static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Profiling the musl host cut Squid peak RSS by 8.5–10.3% against the previous musl build. | Against the strongest matched Rust, the best Squid builds used 1.6–1.8% more CPU and took 0.5–2.3% longer. Paired peak RSS tied on the smaller pack and was 1.6–2.0% higher on the larger one. |
+| Git pack indexing | Squid leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The bounded decompression retry saved 0.4–1.9% CPU in the unprofiled Squid builds. | In the profile-guided repeat, the best Squid builds used 0.8–2.4% more CPU and took 1.1–3.2% longer than the strongest matched Rust. Paired peak RSS was 0.3–1.4% lower on the smaller pack and 1.8–1.9% higher on the larger one. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. Four 192 KiB readers led the fastest matched Rust on sparse-log CPU and wall time. The shared-image prefix-skip prototype tied matched Rust at 256 KiB of scored peak RSS on source counts. | Two 64 KiB readers reached 580 KiB of group PSS against 556–560 KiB for matched Rust. That configuration still trailed on sparse-log time. The four-reader winner used over 1 MiB of group PSS. Dense-source CPU still trails the strongest matched Rust. |
 | Immutable-asset HTTP | The runner trained with its own profile used 18.9–31.3% less CPU and 39.2–42.3% less peak RSS than the strongest stock arms. It led stock p99 in the latest repeat, with a 0.2% margin on mixed traffic in the west. | Against the fastest matched Rust, mixed CPU was 0.2% higher in the west and 2.7% lower in the east. Concurrent small files used 4.7–5.3% more CPU. Peak RSS was 2.5–4.3% higher across the six comparisons. |
 
@@ -25,6 +25,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Pack code placement](#native-code-placement-and-executable-residency) ·
 [Pack response placement](#placing-delta-plans-next-to-the-request) ·
+[Pack decompression retry](#retrying-decompression-after-refilling-the-pack-window) ·
 [Counted delta plan appends](#bounding-the-delta-plan-append-loop) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Bounded active search readers](../ripgrep/README.md#limiting-the-number-of-live-search-windows) ·
@@ -3412,6 +3413,56 @@ requests per variant, including malformed commands at the cutoff
 and recovery after traps. The two compiler builds also passed
 **298** executed checks of the focused loop shapes.
 [Paired timings, Wasm comparisons, source patches, and witnesses](pack-bounded-append-results.json)
+
+### Retrying decompression after refilling the pack window
+
+The pack reader now retries libdeflate once after refilling the existing
+64 KiB window. It does this after a failed decode with up to 32 KiB of
+buffered input and up to 96 KiB of declared output. Streams that still
+fail go through the streaming decoder. On a successful retry, the
+reader consumes the verified stream and updates the entry CRC. The model
+puts streaming fallbacks at **64 → 16** and **120 → 41** on the two original
+packs. Compaction moves about **168 KiB** and **376 KiB** across the
+entire runs. [Pack reader](src/pack/reader.rs)
+
+In 23 rounds per original pack on each of two physical cores, the
+unprofiled Squid builds used **0.36–1.93% less CPU** and took
+**0.36–1.73% less wall time** than the same links with the old reader.
+Paired peak RSS was unchanged in all eight comparisons. The shared
+reader saved **0.43–1.87% CPU** in matched Rust. The fastest Squid
+runner still led both stock references on all three original metrics.
+
+After retraining on independent Squid and Ink history, Squid used
+**0.35–3.15% less CPU** than the preceding profiled builds in the
+17-round repeat. Paired peak RSS changed by **−0.35% to +0.17%** on musl
+and rose **1.93–2.16%** on GNU. The strongest matched Rust still led
+Squid by **0.81–2.35%** on CPU. The musl builds used the least memory.
+On the separate Squid-history pack, the profiled builds saved
+**0.37–1.79% CPU**. The unprofiled builds ranged from **1.38% less
+to 0.64% more CPU** there.
+
+A separate experiment widened the end of each decoded copy range to
+check it once. It cut isolated copy-plan CPU by **3.3–5.7%**, or at most
+**0.07 ms per pack**, and changed whole-pack CPU by **−0.71% to
++0.41%**. The pack guest keeps its existing bounds checks. Moving the
+output-size check to plan completion was also tested in isolation.
+The current compiler emitted the same **20,527-byte Wasm** as the
+recorded guest before any of the source experiments.
+
+The local reader change cuts shared inflation work and preserves the
+same memory budget. A general compiler and ABI change could let an
+ordinary owned result write directly into a checked destination. The
+earlier destination prototype saved **0.46–1.69% CPU** by removing the
+plan transfer and separate range walk. That design requires exclusive
+destination access and defined cleanup after a trap.
+[Prototype and ABI reproducers](pack-index-phases-results.json)
+
+All **3,096** timed indexes matched Git byte for byte. The linked builds
+passed **624** fixture and pipe comparisons, including corrupt zlib checksums
+with valid outer pack checksums. The four guest variants reproduced the
+**5,628** recorded plans and agreed on **677** boundary and trap-recovery
+cases per variant. All **7** native tests passed.
+[Paired samples, source patches, and exact artifacts](pack-window-retry-results.json)
 
 ## Reproduce
 

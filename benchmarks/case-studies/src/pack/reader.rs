@@ -96,11 +96,20 @@ impl Decoder {
     ) -> Result<()> {
         let input = reader.peek(1)?;
         if let Some(consumed) = self.complete(input, output) {
-            reader.consume(consumed, Some(crc))
-        } else {
-            // A stream can cross the read buffer.
-            inflate(reader, self.streaming(), output, crc)
+            return reader.consume(consumed, Some(crc));
         }
+        let remaining = input.len();
+        // Keep the 64 KiB buffer. For a stream near the end of the window,
+        // try its compacted prefix once before setting up the streaming inflater.
+        if self.buffered.is_some() && remaining <= 32 * 1024 && output.len() <= 96 * 1024 {
+            let extended = reader.peek(remaining + 1)?;
+            if extended.len() > remaining
+                && let Some(consumed) = self.complete(extended, output)
+            {
+                return reader.consume(consumed, Some(crc));
+            }
+        }
+        inflate(reader, self.streaming(), output, crc)
     }
 
     pub(super) fn hash_large_object(
