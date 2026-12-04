@@ -12,7 +12,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
 | Git pack indexing | The best profiled static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Profiling the musl host cut Squid peak RSS by 8.5–10.3% against the previous musl build. | Against the strongest matched Rust, the best Squid builds used 1.6–1.8% more CPU and took 0.5–2.3% longer. Paired peak RSS tied on the smaller pack and was 1.6–2.0% higher on the larger one. |
-| Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image prefix-skip prototype tied matched Rust at 256 KiB of scored peak RSS for the source count plans. The wider AVX2 prototype used 5.4–6.2% less sparse-log CPU than the fastest matched Rust with four address spaces and 192 KiB windows. | The wider reader still used more aggregate memory than matched Rust. At 64 KiB it tied the lowest scored single-process RSS and used 10.1–10.6% more sparse-log CPU. Extending newline confirmation in the shared-image prototype left a 1.9–3.7% dense-source CPU gap. |
+| Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. Four 192 KiB readers led the fastest matched Rust on sparse-log CPU and wall time. The shared-image prefix-skip prototype tied matched Rust at 256 KiB of scored peak RSS on source counts. | Two 64 KiB readers reached 580 KiB of group PSS against 556–560 KiB for matched Rust. That configuration still trailed on sparse-log time. The four-reader winner used over 1 MiB of group PSS. Dense-source CPU still trails the strongest matched Rust. |
 | Immutable-asset HTTP | The runner trained with its own profile used 18.9–31.3% less CPU and 39.2–42.3% less peak RSS than the strongest stock arms. It led stock p99 in the latest repeat, with a 0.2% margin on mixed traffic in the west. | Against the fastest matched Rust, mixed CPU was 0.2% higher in the west and 2.7% lower in the east. Concurrent small files used 4.7–5.3% more CPU. Peak RSS was 2.5–4.3% higher across the six comparisons. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
@@ -27,6 +27,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pack response placement](#placing-delta-plans-next-to-the-request) ·
 [Counted delta plan appends](#bounding-the-delta-plan-append-loop) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
+[Bounded active search readers](../ripgrep/README.md#limiting-the-number-of-live-search-windows) ·
 [Wider rare-byte scans](../ripgrep/README.md#scanning-wider-blocks-for-a-rare-byte) ·
 [Reusing checked search candidates](../ripgrep/README.md#keeping-checked-candidate-starts-after-a-match) ·
 [Search address spaces and page retirement](../ripgrep/README.md#splitting-four-workers-across-two-address-spaces) ·

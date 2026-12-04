@@ -4,6 +4,66 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Limiting the number of live search windows
+
+The earlier sparse-log phase trace measured **6.0–6.7 ms** of worker
+CPU retiring 64 KiB windows. The new host tested one
+mapping per window and reusing a fixed address, with and without
+`MAP_POPULATE`. Each arm used the same borrowed scanner and preserved
+the preceding page when a literal could cross a boundary. At 64 KiB,
+fixed-address replacement increased sparse-log CPU by **21.7–27.1%**
+against retiring pages inside one mapping. Prefaulting the replacement
+raised that penalty to **25.3–31.8%**. The mapped reader keeps its
+original retirement call.
+
+The second experiment kept the four-CPU placement and changed how
+many readers could hold a live window. Each forked reader claims a
+file and writes its count into one shared slot. The fastest matched
+Rust controls include the same dispatcher and window sizes. The
+following comparisons use 23 paired rounds at each placement.
+
+| Reader configuration | Sparse CPU vs fastest matched Rust | Sparse wall time vs fastest matched Rust | Sampled sparse peak PSS |
+| --- | ---: | ---: | ---: |
+| Two, 64 KiB each | +15.2% to +18.3% | +50.8% to +62.3% | 580 KiB |
+| Two, 192 KiB each | −9.6% to −8.4% | +18.6% to +31.4% | 772–776 KiB |
+| Four, 64 KiB each | +18.0% to +18.6% | +5.4% to +20.9% | 748–768 KiB |
+| Four, 192 KiB each | −6.2% to −1.0% | −8.8% to −3.9% | 1,048–1,104 KiB |
+
+Two 64 KiB readers reached **580 KiB** on dense logs as well. The
+lowest matched Rust samples across both plans and placements were
+**556–560 KiB**. Four 64 KiB readers beat the fastest matched Rust
+on dense CPU by **1.9–2.9%** and wall time by **8.4–9.4%**, with
+equal scored single-process RSS. The separate group sample still
+showed a PSS gap. The two-reader result reduces aggregate memory
+at the cost of parallelism.
+
+A separate Squid variant uses the previous window's match density to
+choose its next search loop. It samples when the density is uncertain.
+The rare-byte loop can switch back to regular search when matches
+become frequent. With two 64 KiB readers, reusing the density saved
+**1.6–3.6%** of sparse-log CPU against the same binary with the hint
+disabled. It saved **2.3–3.4%** on a separate sparse-needle holdout
+with changing density. Wider configurations gave mixed results.
+Warming the guest before forking saved **4 KiB** of sampled
+anonymous PSS with two readers and **12 KiB** with four. It left
+the two-reader CPU result mixed.
+
+The reader cap gives a smaller memory configuration with a measurable
+wall-time cost. The density hint saves some scanning work on small
+windows. Reaching the fastest wall time at the smallest footprint
+would require several scanners to use subranges of a shared window
+and retire it after the last borrow. The earlier rolling scheduler
+cut peak RSS by **18.6–20.9%** against independent windows and spent
+**7.5–17.6% more CPU**. Those results bound the coordination cost a
+shared-window design needs to remove. The new configurations remain
+experimental. [Shared-window scheduler measurements](#sharing-a-mapped-range-across-search-workers)
+
+All **13,480** timed outputs and **3,404** memory-sampled outputs
+matched their witnesses. The **2,204** CLI checks covered edge cases
+including split literals, changing density, missing roots, non-UTF-8
+paths, and a final partial window.
+[Paired timings, memory attribution, source patches, and witnesses](bounded-search-readers-results.json)
+
 ### Keeping checked candidate starts after a match
 
 The original dense source plan had **153,057** matches whose newline
