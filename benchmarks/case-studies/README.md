@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The best public Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The pack-only musl executable cut Squid peak RSS by 9.1–11.0% against the combined musl runner. | In the execution-profile link repeat, the best Squid arms used 0.7–2.2% more CPU and took 0.9–2.2% longer than the strongest matched Rust by absolute median. Squid used 7.0–10.0% more peak RSS on the smaller pack and 9.4% more on the larger one. [Pack-only repeat](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache) · [Execution-profile link repeat](#grouping-pack-functions-reached-during-training) |
+| Git pack indexing | The best Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. In the latest stock comparison, they used 40.3–41.0% less CPU. | In the cold-region outlining repeat, the best Squid arms used 0.8–2.4% more CPU and took 0.9–2.7% longer than the strongest matched Rust by absolute median. Squid used 128–216 KiB more peak RSS across the two latest repeats. [Latest pack repeat](#splitting-cold-blocks-in-the-pack-host) · [Pack-only repeat](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache) |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. In the latest five count-plan repeat, the 192 KiB mapped reader used 15.5–21.0% less dense-log CPU than matched Rust. | Across two widths, the best dense-source Squid arms used 2.8–4.0% more CPU and took 1.2–4.4% longer than matched Rust, with a 256 KiB minimum scored peak RSS for both. Squid took 3.8% longer on sparse logs in the east. On dense logs in the west, one matched Rust arm reached 128 KiB against Squid's 256 KiB. In the separate group-memory probe, two forked Squid readers at 64 KiB reached 576–580 KiB of group PSS against 556–560 KiB for matched Rust. [Latest count repeat](../ripgrep/README.md#splitting-cold-blocks-out-of-the-hot-scanner-function) · [Group-memory probe](../ripgrep/README.md#batching-page-retirement-inside-each-search-worker) |
 | Immutable-asset HTTP | In the startup layout repeat, the best Squid arms used 23.3–31.5% less CPU and 48.0–49.2% less peak RSS than the strongest stock arms. They led stock throughput on all six comparisons and paired p99 on four. | Squid used 1.6–4.5% more CPU and 3.3–4.4% more peak RSS than the strongest matched Rust. Squid's paired concurrent small-file p99 was 9.2% higher than the fastest stock arm in the west and 2.0% higher in the east. [Startup layout repeat](../http-server/SNAPSHOT.md#grouping-startup-code-before-live-request-handling) |
 
@@ -33,6 +33,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Borrowed pack commands and bounded plan replies](#borrowing-delta-commands-and-capping-plan-replies) ·
 [Packed relocations and pack executable residency](#packing-relocations-in-the-musl-pack-runner) ·
 [Pack linker order from execution profiles](#grouping-pack-functions-reached-during-training) ·
+[Cold block placement in the pack runner](#splitting-cold-blocks-in-the-pack-host) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·
 [Profile-guided pack runner and peak RSS](#training-the-linked-pack-runner) ·
@@ -3723,6 +3724,51 @@ public implementation would need checked input and destination spans,
 exclusive lifetimes and trap cleanup. Reducing the symbol spread alone
 left the page-residency gap intact.
 [Paired timings, executed symbols, and page traces](pack-executed-layout-results.json)
+
+### Splitting cold blocks in the pack host
+
+Both split-engine musl builds used the archived guest, host source,
+and independent training profiles from the execution-order study.
+All six rebuilt controls matched their previous binaries byte for
+byte. LLVM split **47.6 KiB** of Squid host code and **42.0 KiB** of
+matched Rust host code into cold fragments. A second repeat outlined
+cold regions earlier in LLVM, both with and without machine splitting.
+
+On the small pack, machine splitting reduced the aligned Squid build's
+sampled code footprint by **five 4 KiB pages** on each core. The cold
+executable runs still installed **548 KiB** of Squid text at peak RSS,
+against **368 KiB** for matched Rust. Sampled execution addresses give
+a lower bound on the code executed. In the unaligned warm runs on the
+larger pack, machine splitting reduced resident Squid text by **64 KiB**.
+Across all warm and cold runs on that link, the change ranged from
+**64 KiB less to 64 KiB more**.
+
+Across the 17-round scored repeat, splitting the aligned Squid build
+left peak RSS flat and changed paired CPU by **−0.2% to +0.5%**.
+In the 13-round repeat, outlining and machine splitting together on
+the unaligned build changed paired CPU by **−1.5% to +1.9%** and peak
+RSS by **−0.8% to +0.2%**. The build variants remain experiments.
+The strongest Squid arms led Git and Gitoxide on all scored metrics
+in the stock repeat. In the outlining repeat, Squid used **0.8–2.4%**
+more CPU and took **0.9–2.7%** longer than the strongest matched Rust.
+The RSS gap across both repeats was **128–216 KiB**.
+
+The profile-guided changes require only a rebuild, with a limited
+measured effect on CPU and resident text. Hashing and decompression
+accounted for about **89–93%** of sampled cycles in the baseline and
+machine-split builds. Squid still pays for building and walking a copy
+plan. The earlier private result-span prototype recovered **0.4–1.6%**
+whole-pack CPU. A public version needs an exclusive caller reservation
+for the ordinary owned result, checked bounds, and release on return
+or trap. The current compiler accepts a single read-only view paired
+with a scalar and rejects two views or writes through a view. The
+current CLI rejects the private writable memory export.
+
+All **2,746** timed indexes, **480** residency-sampled indexes, and
+**320** cycle-profiled indexes matched Git byte for byte. The builds
+passed **3,132** additional fixture and pipe comparisons.
+
+[Paired timings, page samples, build recipes, and ABI checks](pack-cold-block-results.json)
 
 ## Reproduce
 
