@@ -4,6 +4,57 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Batching page retirement inside each search worker
+
+Each forked worker tried scanning two or four files in turn, then
+discarding the consumed pages from all of its read-only mappings.
+With two 64 KiB windows per worker, one `process_madvise` call per
+group reduced the total from **1,599 calls to 800**. Profiling put
+**0.9–1.3 ms** less CPU inside page retirement. Whole-search CPU fell
+**4.5–8.9%** in the 21-round confirmation against separate calls with
+the same file batches. Four 32 KiB windows reduced **3,199 calls to
+802** and saved **8.4–13.6%** of whole-search CPU in that comparison.
+Matched Rust saved **4.4–7.8%** with the same two-window change.
+
+The one-file reader was better at a tight memory budget. At a nominal
+64 KiB per worker, using two 32 KiB windows instead of one 64 KiB
+window used **2.5–5.1% more CPU** and raised scored peak RSS from
+**304 to 432 KiB** in the confirmation. At sampled peak group PSS,
+the batched runner had **352–416 KiB** of resident input against
+**204–272 KiB** for the one-file reader. At a nominal 128 KiB per
+worker, two 64 KiB windows tied the one-file reader's scored RSS.
+CPU ranged from **2.5% lower to 1.0% higher**, and wall time ranged
+from **1.3% lower to 5.6% higher**. The 13-round repeat confirmed the
+64 KiB budget loss and mixed results at 128 KiB. On the uneven-file
+holdout, two 64 KiB windows took **22.1–25.3% longer** than one 128 KiB
+window. The batch variants remain experiments.
+
+The existing 192 KiB reader configurations still supplied the lowest
+Squid CPU time on the original logs. The best Squid configuration
+led every matched Rust arm on log wall time in both confirmations.
+The best sparse-log CPU result changed from a Squid lead at both
+placements to a **2.7% Rust lead** in the west by absolute median.
+The small archived Squid and Rust runners still tied at **292 KiB**
+scored RSS. With two separate readers at 64 KiB, sampled group PSS
+was **576–580 KiB** for Squid and **556–560 KiB** for matched Rust.
+
+All **4,844** timed outputs, **748** memory-sampled outputs and
+**4,896** independent file checks matched. The diagnostic also forced
+the vector call to fail and checked that individual discards preserved
+counts. An older scanner interprets a nonzero borrowed count flag byte
+as filename-only mode. Enabling the newer density hint for that scanner
+at 64 KiB counted **10,565** dense-log lines instead of **898,548**.
+The scored runs use the archived scanner's original flag format.
+
+Keeping one file live per worker is the incremental choice for the
+memory-sensitive runner. A larger change is a stateless borrowed
+entry that keeps the external input bound but takes its metadata
+without a guest packet. The earlier instance measurements put its
+potential guest-page saving at about **8 KiB** with two readers. That
+requires changes to lowering and the native entry contract, and the
+remaining group PSS difference also includes host memory.
+[Paired samples, phase traces, and reproducer](local-retirement-results.json)
+
 ### Placing the native instance next to guest memory
 
 The borrowed scanner touches one 4 KiB guest page per reader. An
