@@ -174,6 +174,66 @@ dedicated client would separate that scheduling effect from loopback
 and shared-machine effects. It would require a second host and the same
 response witnesses. [Timing pairs, joined trace samples, and reproducer](small-file-tail-results.json)
 
+### HTTP/1 buffering and profile reuse
+
+A syscall trace of 12,000 small-file requests found about one successful
+socket receive and one send per request. The archived writer used
+`writev`. Flattening replaced it with a single-buffer send and preserved
+the response byte count. Both modes saw two would-block receives. Large
+responses in the mixed plan continued to use `sendfile`. These counts
+come from the traced run. The performance comparisons use the original
+driver without tracing.
+
+Shrinking the initial read and write buffers from 8 KiB to 1 KiB saved
+**224 KiB** of anonymous resident memory at 32 connections in the clean
+rebuild. The rebuilt executable had about **600 KiB** more file-backed
+resident memory than the archive. Enabling LLVM machine-function
+splitting added another **256 KiB** of file-backed residency in those
+snapshots. The read buffer can still grow as requests require it. The
+bounded writer only coalesces buffered data that fits in 2 KiB.
+
+In a new training run, **47.3%** of the LLVM counter activity was in
+function names absent from the archived profile. Training used separate
+file contents, file sizes, request order, and client counts, with both
+lookup engines and both large-body paths. Applying the new profile to
+the same rebuild reduced executable code from **3,884,181** to
+**3,680,533 bytes**. The sampled file-backed share fell from **3,480** to
+**2,896 KiB**. With 1 KiB buffers and flattened writes, the fresh
+build used **4,056 KiB** of sampled resident memory on small files,
+compared with **4,252 KiB** for the archive. The linked Squid guest was
+identical.
+
+The table compares the freshly profiled 1 KiB flattened writer with the
+archived static Squid build. Each original plan ran nine paired rounds
+on both placements.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −3.27% to −3.17% | +2.19% to +3.44% | −1.26% to +0.51% | +0.20% |
+| Small, 32 clients | −1.80% to +0.06% | +1.11% to +4.58% | −3.12% to −0.50% | −4.76% to −4.40% |
+| Mixed, 32 clients | −3.28% to −0.04% | −4.70% to +3.00% | +1.35% to +1.92% | −1.53% to −1.26% |
+
+The compact build led all four stock modes on CPU per request, peak
+RSS, and throughput. On concurrent small files, it served **4.8–12.2%**
+more requests per second than cached SWS. Its p99 was **22.6–35.1%**
+higher than uncached SWS. The fastest matched Rust CPU medians led the
+compact Squid build by **0.4–2.0%** across the original plans. The compact
+build gives a measured memory and CPU option with a concurrent small-file
+throughput and p99 cost against archived Squid.
+
+In the earlier receive traces, the median interval from request start
+to the observed kernel arrival was **15.4–16.8 µs** in the slowest
+one percent of Squid requests. That interval includes request dispatch
+and loopback delivery. Its median share of the total latency was
+**0.8–1.3%**. Faster response handling has limited room to reduce those
+particular tails if the later scheduling intervals stay the same.
+
+The original-driver comparisons verified **118,968,000** statuses and
+body lengths. All four qualified buffering configurations reproduced
+the archived **283** full, **54** conditional, and **six** wire response
+witnesses per engine. The file-region writer and buffered fallback both
+drained an exact **8 MiB** response after shutdown. [Paired runs, profiles, source patches, and witnesses](http1-buffering-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
