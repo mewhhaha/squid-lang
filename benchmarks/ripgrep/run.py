@@ -19,12 +19,16 @@ RG_REVISION = "669cb4c755db20b26c3af3d923c042ae224c7496"
 RG_SHA256 = "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
 KERNEL_SHA256 = "b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb"
 RUST = "1.99.0"
+GNU_TARGET = "x86_64-unknown-linux-gnu"
+MUSL_TARGET = "x86_64-unknown-linux-musl"
 BLOCK = 256 * 1024
 MAPPED_BLOCK = 512 * 1024
 VARIANTS = ["rg-mmap", "rg-buffered", "rust", "rust-direct", "squid-copy", "squid-direct"]
-STATIC_RUNNER = "cargo-static/x86_64-unknown-linux-gnu/release/squid-literal-search"
+STATIC_RUNNER = f"cargo-static/{GNU_TARGET}/release/squid-literal-search"
+GNU_SCANNER_ARCHIVE = "libsearch_scanner.a"
+MUSL_SCANNER_ARCHIVE = "libsearch_scanner-musl.a"
 STATIC_VARIANTS = ["rust-static", "rust-direct-static", "rust-window-static", "squid-borrowed-static"]
-X64_STATIC_RUNNER = "cargo-x64-static/x86_64-unknown-linux-gnu/release/squid-literal-search"
+X64_STATIC_RUNNER = f"cargo-x64-static/{GNU_TARGET}/release/squid-literal-search"
 X64_STATIC_VARIANTS = ["rust-direct-x64-static", "squid-direct-x64-static"]
 
 
@@ -129,28 +133,32 @@ def edges(out):
     return cases
 
 
-def command(case, variant, out):
+def command(case, variant, out, static_target=GNU_TARGET):
     if variant.startswith("rg-"):
         return [out / "rg", "--no-config", "--encoding", "none", "--fixed-strings", "--text",
                 "--hidden", "--no-ignore", "--color", "never", "--with-filename", "--null",
                 "--mmap" if variant == "rg-mmap" else "--no-mmap", "--threads", str(case.threads),
                 "--count" if case.mode == "count" else "--files-with-matches", "--", case.needle, case.root]
     if variant in STATIC_VARIANTS:
-        return [out / STATIC_RUNNER, variant.removesuffix("-static"), str(case.threads),
+        runner = STATIC_RUNNER.replace(GNU_TARGET, static_target)
+        return [out / runner, variant.removesuffix("-static"), str(case.threads),
                 case.mode, "-", case.needle, case.root]
     if variant in X64_STATIC_VARIANTS:
-        return [out / X64_STATIC_RUNNER, variant.removesuffix("-x64-static"), str(case.threads),
+        runner = X64_STATIC_RUNNER.replace(GNU_TARGET, static_target)
+        return [out / runner, variant.removesuffix("-x64-static"), str(case.threads),
                 case.mode, "-", case.needle, case.root]
     module = "scan-borrowed.so" if variant == "squid-borrowed" else "scan.so"
     return [out / "cargo/release/squid-literal-search", variant, str(case.threads),
             case.mode, out / module, case.needle, case.root]
 
 
-def run_trial(case, variant, out, cpus, *, static_window_kib=512):
+def run_trial(case, variant, out, cpus, *, static_window_kib=512, static_target=GNU_TARGET):
     metrics = out / f"metrics-{os.getpid()}.txt"
     mask = ",".join(map(str, cpus[:case.threads]))
     # A fresh native wrapper keeps the Python launcher's RSS out of wait4.
-    argv = ["taskset", "-c", mask, out / "measure_proc", metrics, *command(case, variant, out)]
+    args = (command(case, variant, out) if static_target == GNU_TARGET
+            else command(case, variant, out, static_target))
+    argv = ["taskset", "-c", mask, out / "measure_proc", metrics, *args]
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         env = os.environ.copy()
         env.pop("SQUID_MAPPED_WINDOW_KIB", None)
@@ -198,17 +206,20 @@ def cdylib_flag(aot):
     raise ValueError(f"{aot} does not advertise an AOT shared-library mode")
 
 
-def build_static_runner(out, target_dir, env, **scanner):
+def build_static_runner(out, target_dir, env, *, target=GNU_TARGET, musl_cc=None, **scanner):
     flags = ["-Ctarget-feature=+crt-static", "-Clinker=clang", "-Clink-arg=-fuse-ld=lld"]
+    if musl_cc is not None:
+        flags = ["-Clink-self-contained=no", "-Crelocation-model=pic", f"-Clinker={musl_cc}",
+                 "-Clink-arg=-pie"]
     subprocess.run(
         ["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
-         "--target", "x86_64-unknown-linux-gnu", "--target-dir", out / target_dir],
+         "--target", target, "--target-dir", out / target_dir],
         check=True, env={**env, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags), **scanner},
     )
     return flags
 
 
-def prepare(args, out):
+def prepare(args, out, target=GNU_TARGET):
     verify(args.ripgrep_archive, RG_SHA256)
     verify(args.kernel_archive, KERNEL_SHA256)
     executable = out / "rg"
@@ -235,11 +246,18 @@ def prepare(args, out):
     subprocess.run(["clang", "-O2", HERE.parent / "goose-suite/measure_proc.c",
                     "-o", out / "measure_proc"], check=True)
     toolchain = {"compiler_sha256": digest(compiler), "aot_sha256": digest(aot), "aot_flags": aot_flags}
+    musl_cc = None
+    if target == MUSL_TARGET:
+        toolchain["zig"] = subprocess.check_output(["zig", "version"], env=env, text=True).strip()
+        musl_cc = out / "musl-cc"
+        musl_cc.write_text('#!/bin/sh\nexec zig cc -target x86_64-linux-musl "$@"\n')
+        musl_cc.chmod(0o755)
     if args.x64_static_host:
         obj = out / "scan.o"
         flags = [*aot_flags, "--object-prefix", "squid_search"]
         subprocess.run([aot, *flags, out / "scan.wasm", "-o", obj], check=True, env=env)
-        rustflags = build_static_runner(out, "cargo-x64-static", env, SQUID_SEARCH_X64_OBJECT=str(obj))
+        rustflags = build_static_runner(out, "cargo-x64-static", env, target=target, musl_cc=musl_cc,
+                                        SQUID_SEARCH_X64_OBJECT=str(obj))
         toolchain.update(x64_static_object_flags=flags, x64_static_rustflags=rustflags)
     if args.borrowed_aot:
         borrowed_aot = args.borrowed_aot.resolve()
@@ -263,12 +281,25 @@ def prepare(args, out):
             subprocess.run(["clang", *link_flags, *sources, "-o", out / "scan-borrowed.so"],
                            check=True, env=env)
             if args.static_host:
-                obj = Path(temporary) / "scanner.o"
-                archive = out / "libsearch_scanner.a"
-                object_flags = [*c_flags, "-nostdlib", "-no-pie", "-Wl,-r"]
-                subprocess.run(["clang", *object_flags, *sources, "-o", obj], check=True, env=env)
-                subprocess.run(["llvm-ar", "rcs", archive, obj], check=True, env=env)
-                rustflags = build_static_runner(out, "cargo-static", env, SQUID_SEARCH_SCANNER_ARCHIVE=str(archive))
+                archive_name = GNU_SCANNER_ARCHIVE if musl_cc is None else MUSL_SCANNER_ARCHIVE
+                archive = Path(temporary) / archive_name
+                if musl_cc is None:
+                    objects = [Path(temporary) / "scanner.o"]
+                    object_flags = [*c_flags, "-nostdlib", "-no-pie", "-Wl,-r"]
+                    subprocess.run(["clang", *object_flags, *sources, "-o", objects[0]], check=True, env=env)
+                else:
+                    zig_cpu = cpu.replace("x86-64", "x86_64").replace("x86_64-v", "x86_64_v")
+                    # musl's calloc can fault in the full reserved Wasm memory.
+                    # Use Wtime's demand-zero mapping for the linked archive.
+                    object_flags = ["-O3", f"-march={zig_cpu}", "-fPIC", "-ffp-contract=off",
+                                    "-DWT_LINEAR_MEMORY_NO_THP=1", "-c"]
+                    objects = [Path(temporary) / f"{source.stem}.o" for source in sources]
+                    for source, obj in zip(sources, objects, strict=True):
+                        subprocess.run([musl_cc, *object_flags, source, "-o", obj], check=True, env=env)
+                subprocess.run(["llvm-ar", "rcs", archive, *objects], check=True, env=env)
+                archive = archive.replace(out / archive_name)
+                rustflags = build_static_runner(out, "cargo-static", env, target=target, musl_cc=musl_cc,
+                                                SQUID_SEARCH_SCANNER_ARCHIVE=str(archive))
                 toolchain.update(static_object_flags=object_flags, static_rustflags=rustflags)
         toolchain.update(borrowed_aot_sha256=digest(borrowed_aot), borrowed_aot_flags=flags,
                          borrowed_link_flags=link_flags,
@@ -284,6 +315,7 @@ def main():
     parser.add_argument("--borrowed-aot", type=Path, help="add the borrowed Squid and windowed Rust arms")
     parser.add_argument("--static-host", action="store_true", help="add the linked borrowed scanner and Rust arms")
     parser.add_argument("--x64-static-host", action="store_true", help="add the linked native x64 scanner and Rust arms")
+    parser.add_argument("--static-musl", action="store_true", help="use Zig and musl for the static runners")
     parser.add_argument("--static-window-kib", type=int, default=512, help="mapped input window of the static arms")
     parser.add_argument("--target-cpu", help="pass an explicit CPU target to wtime-aot")
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
@@ -297,6 +329,9 @@ def main():
         parser.error("building requires --toolchain or --aot")
     if args.static_host and not (args.skip_build or args.borrowed_aot):
         parser.error("--static-host requires a current --borrowed-aot when building")
+    if args.static_musl and not (args.static_host or args.x64_static_host):
+        parser.error("--static-musl requires --static-host or --x64-static-host")
+    target = MUSL_TARGET if args.static_musl else GNU_TARGET
     if args.static_window_kib < 1 or args.static_window_kib * 1024 % os.sysconf("SC_PAGE_SIZE"):
         parser.error("--static-window-kib must specify a positive whole number of pages")
     cpus = [int(cpu) for cpu in args.cpus.split(",")]
@@ -307,7 +342,7 @@ def main():
         parser.error("choose four distinct physical cores")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    toolchain = None if args.skip_build else prepare(args, out)
+    toolchain = None if args.skip_build else prepare(args, out, target)
     borrowed = args.borrowed_aot or args.static_host
     variants = [*VARIANTS, "rust-window", "squid-borrowed"] if borrowed else VARIANTS
     artifacts = ["rg", "scan.wasm", "scan.so", "measure_proc", "cargo/release/squid-literal-search"]
@@ -315,13 +350,15 @@ def main():
         artifacts.extend(("scan-borrowed.wasm", "scan-borrowed.so"))
     if args.static_host:
         variants.extend(STATIC_VARIANTS)
-        artifacts.extend((STATIC_RUNNER, "libsearch_scanner.a"))
+        archive_name = MUSL_SCANNER_ARCHIVE if args.static_musl else GNU_SCANNER_ARCHIVE
+        artifacts.extend((STATIC_RUNNER.replace(GNU_TARGET, target), archive_name))
     if args.x64_static_host:
         variants.extend(X64_STATIC_VARIANTS)
-        artifacts.extend((X64_STATIC_RUNNER, "scan.o"))
+        artifacts.extend((X64_STATIC_RUNNER.replace(GNU_TARGET, target), "scan.o"))
 
     def trial(case, variant):
-        return run_trial(case, variant, out, cpus, static_window_kib=args.static_window_kib)
+        return run_trial(case, variant, out, cpus, static_window_kib=args.static_window_kib,
+                         static_target=target)
 
     edge_cases = edges(out)
     for case in edge_cases:
@@ -348,6 +385,8 @@ def main():
                   cases=[case.__dict__ for case in cases], trials=[])
     if args.static_host:
         result["static_mapped_window_bytes"] = args.static_window_kib * 1024
+    if args.static_host or args.x64_static_host:
+        result["static_target"] = target
     for case in cases:
         reference = trial(case, "rg-mmap")
         for variant in variants[1:]:

@@ -4,6 +4,63 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Static musl runners with demand-zero guest memory
+
+The harness can build the linked C and x64 scanners as static musl
+PIEs with `--static-musl`. The C archive uses Wtime's Linux
+demand-zero mapping for guest linear memory. In the first musl build,
+`calloc` made the scanner's entire reservation resident. Each worker
+reserved up to 4,213 Wasm pages, and four workers reached about
+**1.03 GiB** peak RSS. The demand-zero build reported **1,716 KiB**
+on both log plans with 256 KiB input windows. In a separate one-instance
+probe, creation added **269,652 KiB** with `calloc` and **12 KiB** with
+the mapping. Both builds preserved old bytes, zeroed new pages, and
+enforced the page limit on memory growth.
+
+| Workload and scanner | CPU vs the corresponding GNU runner | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Sparse source, 1 worker, copied x64 | −1.4% to +1.3% | −2.9% to +1.3% | Same |
+| Sparse source, 4 workers, copied x64 | −1.1% to +0.3% | −2.2% to +11.0% | −26.4% to −24.3% |
+| Dense source, 4 workers, copied x64 | −3.9% to −0.5% | −7.6% to −2.1% | −24.3% |
+| Filenames, 4 workers, copied x64 | −2.2% to +1.1% | −4.6% to +1.3% | Same |
+| Sparse logs, borrowed C, 256 KiB | −5.2% to −2.5% | −23.0% to −10.2% | −24.5% to −23.3% |
+| Dense logs, borrowed C, 256 KiB | +0.8% to +2.9% | −4.0% to −2.6% | −24.9% to −23.9% |
+
+The table uses 11 paired rounds per workload on each of two placements.
+The copied runners link the same x64 object. Rebuilding the C guest and
+Rust standard library for both libc targets also gave a **23.5–24.6%**
+musl RSS reduction on the log plans. Against prefaulted matched Rust,
+borrowed musl Squid used **4.4–5.0% less dense-log CPU**. Its sparse-log
+CPU ranged from **2.0% lower to 2.2% higher**. Against buffered Rust in
+the same musl binary, it used the same reported peak RSS and led on CPU
+and wall time on both logs. Copied musl Squid used **5.5–6.4% less CPU**
+than matched musl Rust on filename search, with the same reported RSS.
+Dense source counts still used **0.8–2.1% more CPU** than that Rust arm.
+
+The same Wasm also ran as a linked borrowed x64 object. It used
+**10.7–17.2% more dense-log CPU** than the linked C control. Training
+native profiles on generated logs and a separate Squid compiler tree
+did not close that gap. A separate mapping probe confirmed that an
+unaligned address could make **64 KiB** beyond the next cut resident
+on Btrfs. In the actual four-worker runs, the ordinary mapping
+addresses were already 64 KiB-aligned at the first and twelfth
+windows on both filesystems. Forcing alignment gave no repeatable
+RSS saving. [Linux fault handling source](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/cdd1fa91a6b8c7cd93b3abf9f3ef05b8ce741b61/mm/memory.c)
+
+The musl build is a harness option. A default demand-zero allocator
+in Wtime's Linux C backend could remove the need for the compile flag
+across clients. It would need to preserve the existing bounds, zero
+fill on growth, and cleanup contract. The remaining sparse-log CPU
+gap is small enough to test against the same reader and libc before
+changing the search loop.
+
+All **6,116** timed runs reproduced their output witnesses. The
+follow-up also checked **7,896** file cases with an independent byte
+oracle, covering mapped boundaries, invalid UTF-8 bytes, and literals
+up to 255 bytes. Full GNU and musl harness builds passed all six
+workloads and 17 differential edge cases each.
+[Timing pairs, allocation witness, and build identities](static-musl-results.json)
+
 ### Sharing a mapped range across search workers
 
 A four-worker prototype divided one 512 KiB mapping window at newline
@@ -2608,6 +2665,10 @@ and kernel archives linked above. The runner checks their SHA-256
 digests and writes raw samples to the scratch directory. Build
 `wtime-aot` from that Wtime checkout with
 `cargo +1.99.0 build --release --locked --manifest-path tools/wtime-aot/Cargo.toml`.
+For the musl repeat, install Zig and the Rust `x86_64-unknown-linux-musl`
+target for 1.99.0. Use the Wtime build recorded in the musl results,
+and add `--static-host --static-musl --static-window-kib 256` to the
+command below. The dynamic reference builds keep their GNU linkage.
 
 ```sh
 python3 benchmarks/ripgrep/run.py \
