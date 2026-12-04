@@ -19,6 +19,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pack ring layout model](#shrinking-the-pack-ring-without-extra-rereads) ·
 [Pack ring runtime results](#measuring-wrapped-records-in-the-pack-runner) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
+[Pack code placement](#native-code-placement-and-executable-residency) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
 [Native search code placement](../ripgrep/README.md#placing-the-native-search-code-on-fewer-pages) ·
@@ -3011,6 +3012,59 @@ with a read-only input view. It still rejects two host views and writes
 through a view. An exclusive host destination would need an entry ABI
 contract for capacity, ownership, and trap cleanup.
 [Timings, mapping samples, artifact identities, and ABI reproducers](pack-ring-wrap-results.json)
+
+### Native code placement and executable residency
+
+Sampled cycles from two independent training packs ranked the functions
+in the linked runner. Training covered both engines and both physical
+cores. Functions covering more than 99% of sampled cycles occupied
+**37** executable pages under the original GNU layout and **24** after
+ordering. The musl layout went from **32** to **24** pages. Adding
+64 KiB ELF load segment alignment left those functions on **25** GNU
+pages and **23** musl pages. Each link used the same pack guest and the
+same host sources. The trials include both engines with every candidate
+layout because the linker can affect the Rust reference too.
+
+Ordering alone saved **0.28–0.30%** of peak RSS on musl, about **8 KiB**
+per trial. It still used **1.8–5.1% more** peak RSS than the lowest
+matched Rust after preparing all executable files the same way. On GNU,
+ordering alone added **3.3–3.8%** peak RSS in that comparison and changed
+CPU by **−0.35% to +0.83%** against the default GNU link. Combining
+ordering and 64 KiB alignment also raised peak RSS on both libc builds.
+The scored series used 13 paired rounds with ordinary build outputs and
+17 paired rounds after verifying that all executable file pages were
+read into the cache. Median `some avg60` CPU pressure was **11.6%** and
+**10.7%**, respectively.
+
+The default GNU link led both stock indexers on wall time, CPU, and
+peak RSS in both series. In the cache-controlled run it spent
+**36.9–39.4% less** CPU than the fastest stock reference. It remained
+**0.5–5.6%** behind the fastest matched Rust CPU on the four pack and
+core combinations in that run. The linker experiment stays diagnostic.
+The separate guest plan and host range walk remain candidates for
+larger CPU savings. The private destination prototype saved
+**0.46–1.69%** CPU, and its reproducer shows why the public ABI needs
+an exclusive destination contract to express the same path.
+[Destination and ABI checks](pack-index-phases-results.json)
+
+#### Rechecking the 1 KiB transport bank
+
+Rebuilding the pack guest with the qualified compiler changed two Wasm
+bytes, both holding the initial transport bank size. The paired native
+builds kept identical load segment sizes and addresses. CPU changed by
+**1.3% lower to 1.0% higher** across the two libc builds, two packs, and
+two cores. Musl peak RSS was unchanged. On the larger pack, the GNU
+scored timer reported about **128 KiB** less peak RSS with the smaller
+bank. In a separate run that recorded both the timer and process maps
+for each execution, the timer difference was **4 KiB** and sampled
+anonymous PSS fell **8 KiB**. File-backed PSS held at **1,668 KiB**.
+The two measurements support a small memory saving, with a larger
+timer difference in the original series that did not repeat.
+
+The two layout series, the GNU screen, and the bank recheck verified
+**4,100** timed indexes byte for byte against Git. Both engines passed
+**640** fixture and pipe checks on the relinked and rebuilt runners.
+[Paired timings, file and process residency, and exact artifacts](pack-native-layout-results.json)
 
 ## Reproduce
 
