@@ -25,6 +25,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Counting matched lines with a block mask](../ripgrep/README.md#counting-matched-lines-with-a-block-mask) ·
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Borrowed pack commands and bounded plan replies](#borrowing-delta-commands-and-capping-plan-replies) ·
+[Packed relocations and pack executable residency](#packing-relocations-in-the-musl-pack-runner) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·
 [Profile-guided pack runner and peak RSS](#training-the-linked-pack-runner) ·
@@ -3600,6 +3601,75 @@ reply. The native tests also exercised unbinding and recovering in
 the same guest after a call trapped.
 
 [Builds, paired samples, page traces, and Git witnesses](pack-view-plan-residency-results.json)
+
+### Packing relocations in the musl pack runner
+
+The split-engine musl builds use the same guest and independently
+trained host profiles as the previous repeat. Linking Zig's objects
+with the Rust toolchain's LLD produced byte-identical control binaries.
+Packing the relative relocations reduced Squid's table from **28,608
+to 336 bytes** and matched Rust's from **27,600 to 328 bytes**. The
+stripped executables shrank by about **28 KiB** and remained static PIE.
+
+The separate residency probe sampled installed executable pages and
+the physical file cache. After starting with the executable evicted,
+the west small-pack Squid run populated **187** file pages with the
+ordinary link and **180** with packed relocations. The aligned packed
+build populated **210** pages. Its installed executable text at sampled
+peak RSS fell from **556 to 488 KiB** in that same probe. Alignment can
+therefore lower process RSS while pulling a larger file into the cache.
+
+Compiling the guest C with function and data sections let the linker
+place the guest functions individually. Training on the independent
+catalog and forward packs identified **40** frequently sampled Squid
+symbols and **30** Rust symbols. Ordering those symbols brought their
+code from **43 to 23** pages in Squid and from **39 to 24** in Rust.
+On the cold small-pack runs, the ordered Squid build installed **488 KiB**
+of executable text at sampled peak RSS, down from **552 KiB**.
+Both builds filled **179** executable file-cache pages. The original
+pack inputs were held out of training.
+
+In the 17-round repeat, packing relocations alone changed Squid CPU
+by **−0.59% to +0.01%** and peak RSS by **−0.54% to +1.01%**.
+Adding 64 KiB segment alignment cut the split Squid control's scored
+peak RSS by **2.05–5.92%** across the original packs and placements.
+Function and data sections cut peak RSS by **1.49–3.00%** against the
+unaligned packed link. Symbol ordering after that changed CPU by
+**−0.21% to +0.48%** and peak RSS by **−0.19% to +0.69%**.
+The final east large-pack comparison ran at **45.1%** median host CPU
+pressure. The other three comparisons ran at **1.6–3.2%**.
+
+The best Squid builds in the repeat used **39.8–43.4% less CPU**
+than the fastest stock indexer and led both stock tools on all
+three metrics. Against the strongest matched Rust links, the best
+Squid arms used **1.6–2.1%** more CPU, took **1.1–2.9%** longer,
+and used **8.4–10.4%** more peak RSS. The stronger Rust links
+also benefited from packing and placement.
+
+A separate check isolated function and data sections on the ordinary
+RELA links and exercised both the copied and bounded-view call paths.
+The guest sections removed about **5 KiB** from the executable on
+both libc builds. Musl CPU fell by **0.03–0.64%** across the two paths.
+GNU CPU rose by **0.13–1.03%**. Musl peak RSS moved by **−1.79% to
++2.50%**. The build variants remain experimental.
+
+On the Squid-history holdout, the broader repeat put the best Squid
+CPU **2.0% behind** matched Rust in the west and **2.4% ahead** in
+the east. The lowest Squid peak RSS remained about **0.3% higher**
+on both placements.
+
+A packed link can shrink the file cache footprint without changing
+the guest interface. An architectural change would reduce the code
+and memory needed by the host-to-guest plan boundary itself. Writing a
+Squid-owned result into an exclusive caller reservation would remove
+the intermediate plan and its range walk. That requires an ABI lifetime
+and cleanup contract. The previous private-destination probe measured
+the CPU benefit of the approach. [Destination and ABI checks](pack-layout-and-destination-results.json)
+
+All **4,408** timed indexes and **680** residency-sampled indexes
+matched Git. The probes also passed **2,349** fixture and pipe checks.
+
+[Paired timings, ELF layouts, profiles, and Git index witnesses](pack-elf-residency-results.json)
 
 ## Reproduce
 
