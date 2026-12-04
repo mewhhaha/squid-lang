@@ -14,6 +14,10 @@ pub const empty: Text = ""
 pub func length (value: Text) => value.length
 pub func is_empty (value: Text) => value.length == 0
 pub func at index -> (value: Text) => value.at index
+pub func rune_at (index: U32) -> (value: Text): Maybe Rune => do:
+  if index >= value.length:
+    return $Nothing
+  return Rune.try_from value[index]
 pub func concat (left: Text) -> (right: Text) : Text => @array.concat left right
 
 pub func equal (left: Text) -> (right: Text) : Bool =>

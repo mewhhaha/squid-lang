@@ -1,0 +1,40 @@
+import { try_from } from "std/convert"
+import { Eq } from "std/equality"
+import * as test from "std/test"
+
+func checked_rune (code: U32): Maybe U32 => do:
+  let rune: Maybe Rune = try_from code
+  let $Some value = rune else:
+    return $Nothing
+  return $Some (U32.from value)
+
+@[test.suite]
+test "character conversions preserve valid codes":
+  let ascii: CharCode = 'A'
+  let scalar: RuneCode = 0x1f642
+  let char: Char = from ascii
+  let rune: Rune = from scalar
+  let char_again = Char.from char.code
+  let rune_again = Rune.from rune.code
+  use test.eq "Char through from" 0x41u8 (U8.from char_again)
+  use test.eq "Rune through from" 0x1f642u32 (U32.from rune_again)
+  use test.holds "Char trait equality" (Eq.eq (Char.from ascii) char)
+  use test.holds "Rune equality" (rune == Rune.from scalar)
+  use test.holds "Rune inequality" (rune != Rune.from 0x1f643)
+  let accented: Rune = from 'é'
+  use test.eq "Rune from a character literal" 0xe9u32 (U32.from accented)
+  let $Some largest = Char.try_from 0x7fu8 else:
+    @panic "the largest ASCII character must convert"
+  use test.eq "last ASCII" 0x7fu8 largest.to_u8
+  let rejected: Maybe Char = try_from 0x80u8
+  use test.holds "non ASCII byte stays a byte" (not (Maybe.is_some rejected))
+
+@[test.suite]
+test "Rune rejects surrogate code points and out-of-range values":
+  use test.eq "NUL" ($Some 0u32) (checked_rune 0)
+  use test.eq "before surrogates" ($Some 0xd7ffu32) (checked_rune 0xd7ff)
+  use test.eq "surrogate start" $Nothing (checked_rune 0xd800)
+  use test.eq "surrogate end" $Nothing (checked_rune 0xdfff)
+  use test.eq "after surrogates" ($Some 0xe000u32) (checked_rune 0xe000)
+  use test.eq "highest scalar" ($Some 0x10ffffu32) (checked_rune 0x10ffff)
+  use test.eq "outside Unicode" $Nothing (checked_rune 0x110000)

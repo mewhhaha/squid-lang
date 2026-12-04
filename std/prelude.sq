@@ -49,6 +49,11 @@ pub type Handled [body, handler] is data = $Handled { body: body, handler: handl
 // Represented opaque handles for compiler-verified multi-core batch kernels and isolated processes.
 pub type Kernel [ctx, item, out] is opaque = (U32, (U32, U32), (U32, U32), (U32, U32))
 pub type Process [cfg, cmd, reply] is opaque = (U32, (U32, U32))
+// Domain evidence keeps conversions into these opaque scalar types free.
+pub type CharCode = 0u8..=0x7fu8
+pub type RuneCode = 0..=0xd7ff | 0xe000..=0x10ffff
+pub type Char is opaque = CharCode
+pub type Rune is opaque = RuneCode
 // Text stores Unicode scalar values; std/text validates external scalar arrays.
 pub type Text = #[U32]
 // String stores validated UTF-8 bytes as a zero-overhead opaque wrapper over #[U8].
@@ -61,6 +66,38 @@ pub func F32.from value => value.to_f32
 pub func U32.from value => value.to_u32
 pub func F32.to_f32 (value: F32) => value
 pub func U32.to_u32 (value: U32) => value
+
+@[inline]
+pub func Char.from (code: CharCode): Char => $Char code
+@[inline]
+pub func Rune.from (code: RuneCode): Rune => $Rune code
+
+@[inline]
+pub func Char.code (($Char code): Char): CharCode => code
+@[inline]
+pub func Rune.code (($Rune code): Rune): RuneCode => code
+
+@[inline]
+pub func Char.to_u8 (($Char code): Char): U8 => code
+@[inline]
+pub func Rune.to_u32 (($Rune code): Rune): U32 => code
+
+@[inline]
+pub func Char.eq (left: Char) -> (right: Char): Bool => @u8.eq left.to_u8 right.to_u8
+@[inline]
+pub func Char.ne (left: Char) -> (right: Char): Bool => @u8.ne left.to_u8 right.to_u8
+@[inline]
+pub func Rune.eq (left: Rune) -> (right: Rune): Bool => @u32.eq left.to_u32 right.to_u32
+@[inline]
+pub func Rune.ne (left: Rune) -> (right: Rune): Bool => @u32.ne left.to_u32 right.to_u32
+
+pub func Char.try_from (code: U8): Maybe Char => do:
+  let checked: Maybe CharCode = @domain.check code
+  return Maybe.map Char.from checked
+
+pub func Rune.try_from (code: U32): Maybe Rune => do:
+  let checked: Maybe RuneCode = @domain.check code
+  return Maybe.map Rune.from checked
 
 pub func identity value => value
 pub func apply function -> value => function value

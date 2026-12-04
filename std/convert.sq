@@ -41,6 +41,9 @@ pub const U32.TryFromI32: TryFrom [U32, I32] = { try_from: func value => u32_fro
 pub const U32.TryFromU64: TryFrom [U32, U64] = { try_from: u32_from_unsigned }
 pub const U32.TryFromI64: TryFrom [U32, I64] = { try_from: u32_from_signed }
 
+pub const Char.TryFromU8: TryFrom [Char, U8] = { try_from: Char.try_from }
+pub const Rune.TryFromU32: TryFrom [Rune, U32] = { try_from: Rune.try_from }
+
 pub const I32.TryFromU8: TryFrom [I32, U8] = { try_from: func value => $Some value.to_i32 }
 pub const I32.TryFromU32: TryFrom [I32, U32] = { try_from: func value => i32_from_unsigned value.to_u64 }
 pub const I32.TryFromI32: TryFrom [I32, I32] = { try_from: func value => $Some value }

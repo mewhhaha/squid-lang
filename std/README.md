@@ -76,6 +76,26 @@ statement is discarded. Use `return value` to give the nearest block a result.
 Expression bodies such as `const answer = func () => 42` give the function its
 result directly.
 
+## Characters and runes
+
+`Char` is a one-byte ASCII character. `Rune` is a Unicode scalar backed by
+`U32`. The two types carry the `CharCode` and `RuneCode` domain proofs.
+Wrapping a proven code or reading a character's numeric representation needs
+no validation or allocation.
+
+```squid
+let ch: Char = from 'A'
+let rune: Rune = from 'é'
+let byte: U8 = from ch
+let scalar: U32 = from rune
+let round_trip = Rune.from rune.code
+```
+
+For arbitrary numbers, `Char.try_from` and `Rune.try_from` return `Maybe`.
+The same conversions are available through `std/convert.try_from`.
+`string.chars` yields runes. `text.rune_at` checks a scalar in a legacy
+`Text` array before returning it as a rune.
+
 ## Type equality
 
 Wrap a value or constructor/function witness with `$Type` (or prefix it with

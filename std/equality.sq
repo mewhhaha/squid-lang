@@ -13,6 +13,8 @@ pub const U32.Eq: Eq U32 = { eq: U32.eq }
 pub const I32.Eq: Eq I32 = { eq: I32.eq }
 pub const U64.Eq: Eq U64 = { eq: U64.eq }
 pub const I64.Eq: Eq I64 = { eq: I64.eq }
+pub const Char.Eq: Eq Char = { eq: Char.eq }
+pub const Rune.Eq: Eq Rune = { eq: Rune.eq }
 
 // Eq is an equivalence relation, matching the float order in std/sort.
 func equal_f32 (left: F32) -> (right: F32): Bool =>

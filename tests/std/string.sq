@@ -51,11 +51,17 @@ func core_checks (): Unit ! { test.Test } =>
 
   // Chars iterator & Text interop
   let cps: #[U32] = #[]
-  for cp in string.chars emoji:
-    cps := @storage.push self cp
+  for rune in string.chars emoji:
+    cps := @storage.push self (U32.from rune)
   use test.eq "chars iterator scalars" #[97, 0xe9, 0x20ac, 0x1f680] cps
   let t: Text = string.to_text emoji
   use test.eq "Text scalar count" 4 t.length
+  let $Some last = text.rune_at 3 t else:
+    use test.fail "Text rune" "missing rune"
+    return ()
+  use test.eq "Text rune" 0x1f680 (U32.from last)
+  use test.is_nothing "Text rune beyond end" (text.rune_at 4 t)
+  use test.is_nothing "Text rune rejects invalid input" (text.rune_at 0 #[0xd800])
   use test.eq "String <-> Text round-trip" emoji (string.from_text t)
   use test.eq "text.to_string" emoji (text.to_string t)
   use test.eq "from_scalar valid" ($Some "🚀") (string.from_scalar 0x1f680)

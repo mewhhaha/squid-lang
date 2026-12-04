@@ -397,9 +397,16 @@ EffectLabel = TypePath TypeArg?
   validated UTF-8 bytes (see `std/string`). Default type of `"..."` literals;
   supported across `Eq`, `Hash`, `Ord`, `Codec`, `Format`, `bytes`, `json`, and
   ABI-8 `io` exports.
+- `Char` and `Rune`: opaque scalar types for ASCII and Unicode scalar
+  values, respectively. Their representations are `CharCode` (the `U8`
+  domain `0..=0x7f`) and `RuneCode` (the `U32` domain
+  `0..=0xd7ff | 0xe000..=0x10ffff`). `from` wraps a value with domain
+  evidence, and `code` exposes the same evidence for an infallible round trip.
+  `try_from` checks an unrestricted integer and returns a `Maybe`.
 - `Text`: prelude alias for `#[U32]` Unicode scalar values (see `std/text`).
   `"..."` literals unify contextually with `Text` or string-literal domains
-  (`"red" | "green"`) wherever expected.
+  (`"red" | "green"`) wherever expected. `text.rune_at` checks the index and
+  scalar value before yielding a `Rune`. `string.chars` yields runes.
 - No implicit numeric conversions; conversions are explicit member calls
   (`count.to_f32`).
 
