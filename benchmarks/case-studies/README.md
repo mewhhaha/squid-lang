@@ -1,6 +1,6 @@
 # Four Squid case studies
 
-Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads stock Git and Gitoxide on both packs. Pairing SHA-1 jobs by size cut another **0.6–2.1% CPU** in the focused recheck. Matched Rust using the same batching still leads on CPU. [Toolchain recheck](#rechecking-the-recorded-inputs) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack recheck](#pairing-sha-1-jobs-by-object-size)
+Squid leads both matched Rust CSV implementations and stock qsv at 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native SIMD Rust thumbnail controls on CPU, wall time, and peak RSS. The forward pack scan leads stock Git and Gitoxide on both packs. Pairing SHA-1 jobs by size cut another **0.6–2.1% CPU** in the focused recheck. Matched Rust using the same batching still leads on CPU. [Toolchain recheck](#rechecking-the-recorded-inputs) · [Thumbnail follow-up](#writing-compressed-thumbnail-rows-to-a-seekable-file) · [Pack recheck](#pairing-sha-1-jobs-by-object-size) · [Native x64 comparison](#linking-the-native-x64-pack-guest)
 
 All six workloads verified every output on seven measured runs per arm. Each arm ran once before timing to warm the file cache. The trials alternated order on one logical CPU of a Ryzen 7 7800X3D under Linux. Wall time includes process startup, file reads, and output writes. The Squid commands also include guest instantiation and packet transport. The host used a locked Rust 1.99.0 build and loaded Squid 0.8.2 modules compiled by wtime 0.1.17's native x64 backend. [Raw samples, peak memory, toolchain and input hashes](results.json).
 
@@ -2637,6 +2637,53 @@ also copied bytes into the destination. The replay verified all
 **5,628** deltas against their Git-verified reconstructions, plus
 **147,456** checks of optional fields, truncation, and zero lengths.
 [Paired runs, models, and artifact identities](pack-hash-batches-results.json)
+
+### Linking the native x64 pack guest
+
+Wtime's relocatable x64 backend compiled the same 20,527-byte Wasm
+module as the linked C build. The host still sends the same ABI 8
+packets. The trial compared explicit bounds checks, guard pages, and
+small-code emission. A second x64 build used edge counts from two
+Squid compiler-history packs, one exercising the forward scan and one
+the catalog fallback. Both Pen packs were held out of training.
+
+| Change | Paired CPU | Paired wall time | Paired peak RSS |
+| --- | ---: | ---: | ---: |
+| Unprofiled x64 with guard pages vs linked C | −0.77% to +0.55% | −0.33% to +1.14% | +0.31% to +1.38% |
+| Profiled x64 vs the same unprofiled x64 build | −0.27% to +0.36% | −0.87% to +1.02% | −0.71% to −0.08% |
+| Profiled x64 optimized for size vs the same unprofiled build | +0.14% to +0.43% | +0.20% to +1.94% | −0.72% to −0.31% |
+
+The table uses 23 paired rounds per pack on each of two physical
+cores. Profile guidance increased the x64 object from **37,224** to
+**41,976 bytes**. The profiled build still used **1.5–2.9% more CPU**
+than matched Rust in the unprofiled x64 runner. The maintained linked
+C build used **1.2–3.4% more CPU** than Rust in the same binary. The
+maintained build keeps the C backend.
+
+In a separate per-thread CPU probe of the maintained runner, reading and
+decoding the next object header took **0.38–0.53 ms** more than Rust on the
+recorded pack and **0.98–1.12 ms** more on the larger one. Delta replay and
+its cache work added **0.51–0.81 ms** and **1.13–1.53 ms**, respectively.
+The probe measures disjoint intervals and subtracts a clock-only cost
+estimate. The smaller per-export intervals were sensitive to clock
+overhead and gave mixed results across cores.
+
+Changing only the linked backend is a small integration change. The
+scored runs bound its observed CPU benefit to **under 0.8%**, with a
+peak RSS cost in this comparison. An owned result placed directly in a
+caller-provided span could remove the delta-plan packet and the host's
+second walk over its ranges. Earlier direct-destination measurements
+saved **0.46–1.69% CPU** against the copy-plan runner. Exposing that path
+to ordinary Squid requires an ABI contract for the destination's
+capacity, exclusive lifetime, and behavior on a trap. The existing
+ABI 8 compiler reproducers show where ordinary views and `io` results
+stop short of that contract. [Destination and ABI checks](pack-index-phases-results.json)
+
+All **1,048** uninstrumented trial indexes matched Git byte for byte.
+The linked builds also passed **208** checks of delta fixtures and the
+two original packs read through pipes. The profiled runner reproduced
+all **20** suite boundary witnesses and **six** workload outputs.
+[Samples, training recipe, and artifact identities](pack-x64-linked-results.json)
 
 ## Reproduce
 
