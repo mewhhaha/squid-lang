@@ -21,7 +21,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-const BLOCK: usize = 256 * 1024;
+const BLOCK: usize = 128 * 1024;
 const MAPPED_BLOCK: usize = 512 * 1024;
 const FIRST_BLOCK: usize = 4 * 1024;
 const FIRST_SLOT: usize = FIRST_BLOCK + 4;
@@ -690,7 +690,7 @@ enum Mode {
 
 struct Search<'a> {
     mode: Mode,
-    finder: Finder<'a>,
+    finder: Option<&'a Finder<'a>>,
     needle: &'a [u8],
     first_only: bool,
     mapped_block: usize,
@@ -730,14 +730,13 @@ impl Search<'_> {
             if length < MAPPED_BLOCK {
                 return self.rust_direct(file);
             }
+            let finder = self.finder.expect("Rust mode initializes its matcher");
             return count_mapped(
                 file,
                 length,
                 self.needle.len(),
                 self.mapped_block,
-                |bytes, starts, pending| {
-                    Ok(count_rust_window(bytes, starts, &self.finder, pending))
-                },
+                |bytes, starts, pending| Ok(count_rust_window(bytes, starts, finder, pending)),
             );
         }
         // The benchmark inputs are immutable for the duration of a search.
@@ -757,20 +756,21 @@ impl Search<'_> {
         }
         Ok(count_rust(
             &bytes,
-            &self.finder,
+            self.finder.expect("Rust mode initializes its matcher"),
             self.needle.len(),
             self.first_only,
         ))
     }
 
     fn rust_first_window(&mut self, file: &File) -> io::Result<u64> {
+        let finder = self.finder.expect("Rust mode initializes its matcher");
         let mut windows = FirstWindows::new();
         loop {
             self.buffer.resize(windows.capacity, 0);
             let Some(length) = windows.read(file, self.needle.len() - 1, &mut self.buffer)? else {
                 return Ok(0);
             };
-            if self.finder.find(&self.buffer[..length]).is_some() {
+            if finder.find(&self.buffer[..length]).is_some() {
                 return Ok(1);
             }
         }
@@ -851,6 +851,7 @@ impl Search<'_> {
     }
 
     fn rust_direct(&mut self, file: &File) -> io::Result<u64> {
+        let finder = self.finder.expect("Rust mode initializes its matcher");
         let (mut count, mut matched) = (0, false);
         if self.buffer.is_empty() {
             self.buffer.resize(BLOCK + self.needle.len() - 1, 0);
@@ -858,7 +859,7 @@ impl Search<'_> {
         let mut windows = CountWindows::new(file);
         while let Some((starts, overlap)) = windows.read(&mut self.buffer)? {
             let bytes = &self.buffer[..starts + overlap];
-            let (matches, pending) = count_rust_window(bytes, starts, &self.finder, matched);
+            let (matches, pending) = count_rust_window(bytes, starts, finder, matched);
             count += matches;
             matched = pending;
         }
@@ -1131,9 +1132,13 @@ fn run() -> io::Result<bool> {
             )?)
             .map_err(|_| io::Error::other("guest module already loaded"))?;
     }
+    let finder = match mode {
+        Mode::Rust | Mode::RustDirect | Mode::RustWindow => Some(Finder::new(needle)),
+        _ => None,
+    };
     let create = || Search {
         mode,
-        finder: Finder::new(needle),
+        finder: finder.as_ref(),
         needle,
         first_only,
         mapped_block,

@@ -4,6 +4,47 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Smaller count buffers and one matcher per process
+
+The runner uses 128 KiB buffered count windows. Rust workers share a
+read-only matcher prepared once per invocation. Squid workers use the
+guest matcher directly. The new width applies to both copied Squid and
+buffered Rust. A separate mapped window controls borrowed search.
+
+On the single-worker sparse plan, memory snapshots showed **204 KiB**
+of anonymous resident memory with the new host, down from **336 KiB**
+with the 256 KiB buffer. Under the static timer, median peak RSS fell
+from **700 KiB** to **592 KiB** on both placements. The following table
+compares the new copied Squid build with the archived static musl
+runner over 19 paired rounds on each placement.
+
+| Workload | CPU change | Wall time change | Peak RSS change |
+| --- | ---: | ---: | ---: |
+| Sparse source, 1 worker | +0.4% to +2.3% | −0.2% to +0.8% | about −15.4% |
+| Sparse source, 4 workers | −0.6% to +0.1% | −1.7% to +0.9% | −36.6% to −35.8% |
+| Dense source, 4 workers | 0.0% to +1.6% | −4.3% to +18.7% | −34.9% to −32.7% |
+
+Dense-source wall time on the east placement moved by **−7.0%** in
+the preceding repeat and **+18.7%** in the confirmation. The smaller
+buffer gives a consistent memory saving. Across the four source
+plans, paired peak RSS was within **2.7%** of the lowest-RSS Rust
+control in the confirmation. The mapped Squid arm at 256 KiB led
+the strongest tested Rust arms on log CPU and wall time. It used
+**55–63% more peak RSS** than buffered Rust at 128 KiB.
+
+Shrinking mapped windows from 256 to 192 KiB saved **18.6–26.2%**
+peak RSS on the logs and added **2.8–12.6%** CPU in the confirmation.
+That width adds **130** page retirement calls over the same files.
+The scored mapped arm keeps 256 KiB. Further reducing its footprint
+would require reducing retirement overhead while keeping completed
+pages out of the resident set.
+
+The screens and repeats verified **5,296** timed outputs. Independent
+seam checks covered **3,528** files across the tested widths, including
+non-UTF-8 paths, literals up to 255 bytes, and matches that cross the
+scan-window boundary.
+[Timing pairs, memory snapshots, and output witnesses](input-memory-results.json)
+
 ### Measuring peak RSS below the dynamic timer's floor
 
 The runner now links its timer as a static PIE. Both timers use
@@ -2766,7 +2807,7 @@ extra scheduling. All **2,492** scored outputs matched. [Paired trials and CPU b
 
 `io scan` validates and decodes the wire header and encodes the result. The inner functions borrow one backing array, take named bounds and line state, and return a `ScanResult`. Hoisting the vector bounds saved 1–11% of median paired CPU time across the six direct-read workloads. [Typed scanner comparison](typed-results.json)
 
-Squid selects two low-frequency anchor bytes in the needle using `memchr`'s 256-byte ASCII rank table and compares them at up to 32 candidate starts per iteration using two 16-lane SIMD groups (widened to one 32-byte AVX2 mask on x64). The compiler checks the four affine load ranges together before the leading loop. For needles up to 16 bytes, `scan_block` dispatches once per packet into a call-free SIMD verification loop with preloaded needle and mask vectors, and count mode reuses each confirmed 16-byte load to consume in-window newlines before falling back to `next_line_end`. Long needles and packet tails verify candidates in order via the general path. Filename mode returns after the first confirmed hit. Each count-mode packet owns a bounded set of candidate starts, carries the previous line's hit state, and includes up to `needle length − 1` bytes of lookahead. This preserves matches and line counts across 256 KiB boundaries. [Squid implementation](scan.sq)
+Squid selects two low-frequency anchor bytes in the needle using `memchr`'s 256-byte ASCII rank table and compares them at up to 32 candidate starts per iteration using two 16-lane SIMD groups (widened to one 32-byte AVX2 mask on x64). The compiler checks the four affine load ranges together before the leading loop. For needles up to 16 bytes, `scan_block` dispatches once per packet into a call-free SIMD verification loop with preloaded needle and mask vectors, and count mode reuses each confirmed 16-byte load to consume in-window newlines before falling back to `next_line_end`. Long needles and packet tails verify candidates in order via the general path. Filename mode returns after the first confirmed hit. Each count-mode packet owns a bounded set of candidate starts, carries the previous line's hit state, and includes up to `needle length − 1` bytes of lookahead. This preserves matches and line counts across windows. [Squid implementation](scan.sq)
 
 Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** reads file bytes straight into that packet and reuses the buffer for successive windows. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](src/main.rs)
 
