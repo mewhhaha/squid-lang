@@ -21,6 +21,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Pack code placement](#native-code-placement-and-executable-residency) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
+[Search address spaces and page retirement](../ripgrep/README.md#splitting-four-workers-across-two-address-spaces) ·
 [Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
 [Native search code placement](../ripgrep/README.md#placing-the-native-search-code-on-fewer-pages) ·
 [Initial guest transport bank](../ripgrep/README.md#starting-the-guest-transport-bank-at-1-kib) ·

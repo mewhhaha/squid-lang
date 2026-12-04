@@ -51,6 +51,64 @@ the original witnesses. The independent oracle passed **4,144** file
 checks covering mapped seams, long lines, non-UTF-8 paths, and symlinks.
 [Paired timings, group memory samples, source patches, and witnesses](forked-search-results.json)
 
+### Splitting four workers across two address spaces
+
+Two processes with two workers each claimed files from the same atomic
+job counter as the four-process runner. Against four threads using the
+same precomputed file list, the paired layout used **8.3–9.0% less** CPU
+on sparse logs at 64 KiB. In the cache-controlled confirmation with
+shared result slots and separate CPU masks per group, it used
+**10.1–12.4% less** CPU than the threaded reader. The median TLB interrupt
+counts on the four assigned CPUs fell from **2,918–3,013** to
+**1,046–1,313** on sparse logs, and to **2–3** with four separate address
+spaces. These are CPU-wide diagnostic counters that include background
+activity. The four-process runner still used less CPU than the paired
+layout at the same width.
+
+A shared count per file replaced each worker's output buffer and
+temporary output file. The parent writes results after joining the
+workers. At 64 KiB, the paired runner's sampled group PSS fell from
+**772–776 KiB to 744 KiB** across the two logs and placements. CPU
+increased **0.4–1.9%**. In the cache-controlled repeat, the paired reader
+used **696–760 KiB** of group PSS, compared with **652–684 KiB** for the
+selected matched Rust controls on dense logs and **620–656 KiB** on
+sparse logs. Group PSS accounts for the parent and all workers.
+
+The next prototype published the consumed prefix before scanning the
+remaining one or two pages. A second worker could retire both prefixes
+with one `process_madvise` call. Each reader completed its own retirement
+before advancing. With two pages of scan to overlap, a typical paired
+run grouped **70–130 of 1,599** retirements. The extra scan and handoff
+raised CPU by **2.2–6.0%** against ordinary retirement on 64 KiB windows
+in the cache-controlled repeat. [Linux vector memory advice](https://android.googlesource.com/kernel/common/+/a0fe90ae12d93e144d4325227cd42b718b53173f)
+
+At 64 KiB with four address spaces, the dense-log reader used **7.2–11.0%**
+less CPU and **0.5–7.1%** less wall time than the fastest matched Rust
+across the two cache-controlled series. It tied Rust on scored peak RSS
+at **292 KiB** and still used more aggregate memory. Reducing the window
+to 32 KiB lowered the lowest observed group PSS to **724 KiB**. That
+reader was still **11.6–15.2%** above the lowest matched Rust group PSS
+on dense logs and used **6.6–8.4%** more CPU. On sparse logs, 192 KiB
+with four address spaces came within **4.0–6.8%** of the fastest matched
+Rust CPU. It used **420 KiB** of scored peak RSS compared with Rust's
+**292 KiB** and had higher group PSS.
+
+The address-space split reduces a measured kernel cost while leaving
+the underlying file faults and per-window retirement requests. A bounded
+buffered reader would remove the retirement path entirely. The existing
+64 KiB buffered trace spent **12.9–13.4 ms** filling the buffer, so a
+reader redesign would need to reduce the input copy cost as well.
+The process and retirement changes remain experimental.
+[Buffered input profile](buffered-view-results.json)
+
+All 16 input logs matched fresh generator output byte for byte.
+The experiments checked **11,448** timed outputs, **3,812** memory-sampled
+outputs, **196** interrupt-trace outputs, and **20,496** independent file
+checks. The independent oracle includes literals that start inside or
+across the retiring prefix, unfinished lines, non-UTF-8 paths, and
+failure propagation.
+[Paired timings, source, identities, and witnesses](worker-address-space-results.json)
+
 ### Mapping hints and the remaining search footprint
 
 A four-worker replay touched one byte per cache line of all sixteen
