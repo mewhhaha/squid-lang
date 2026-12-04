@@ -18,6 +18,61 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Static linkage and allocator page size
+
+The same borrowed Squid catalog ran in static GNU and musl PIE
+executables. Both used the inline header writer and file-region
+transport. The GNU build used the system allocator. The musl build
+tested SWS's default mimalloc allocator and the system allocator.
+The linked C guests used demand-zero mappings for linear memory.
+
+On the original mixed plan, the unprofiled GNU static build used
+**24.6–24.8% less peak RSS** than the dynamic GNU server. Its paired
+CPU change ranged from **1.2% lower to effectively unchanged**.
+Preloading jemalloc in the archived profiled server saved less than
+**1% CPU** and more than quadrupled peak RSS.
+
+On this host, the default musl mimalloc build could retain **12 MiB**
+of anonymous huge pages after warmup. With `MIMALLOC_ALLOW_THP=0`,
+it used about **5.3 MiB** peak RSS in the residency probe. Some
+musl system-allocator runs backed a 2,052 KiB anonymous region with
+a 2 MiB page. A process-local base-page launcher brought that build
+to about **4.9 MiB**. The GNU static control used base pages in the
+same probe.
+
+The profiled static GNU and archived profiled dynamic GNU builds
+trained on the same independent corpus. Each scored comparison used
+five paired rounds per plan on each placement. These changes are for
+the static Squid build against the archived dynamic Squid build.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −1.1% to +0.6% | +7.2% to +19.1% | −6.9% to −1.6% | −36.8% to −35.9% |
+| Small, 32 clients | −3.5% to +0.3% | +3.5% to +35.5% | −7.1% to +0.7% | −36.2% to −35.6% |
+| Mixed, 32 clients | −3.2% to +4.2% | −23.5% to +16.8% | −7.5% to +11.3% | −35.9% to −35.4% |
+
+On mixed traffic at the east placement, static Squid led the Rust trie
+in the same binary on all four metrics. It used **1.2% less CPU** and
+had **8.3% lower p99**. At the west placement it used **6.6% more CPU**
+and had **33.6% higher p99**. Against cached SWS, the static Squid
+build used **21.3–22.3% less mixed CPU** and about **50% less peak RSS**.
+Mixed p99 ranged from **2.0% lower to 13.0% higher**. The all-plan
+repeat also included base-page musl builds and the archived profiled
+cached-body controls. Host CPU pressure varied across the rounds.
+
+Static linkage and profile guidance give a repeatable footprint gain
+with the existing handler and transport. The static build's latency
+results leave the mixed tail open. A larger transport change needs
+to account for client wakeup after the response reaches the socket,
+where the earlier trace found most of the delay on slow requests.
+[Joined receive samples](#first-write-and-client-receive-timing)
+
+All **32,160,000** timed responses passed status and length checks.
+Six static build and page-policy configurations each reproduced the
+**283** full, **54** conditional, and **six** wire responses for both
+engines, including an exact 8 MiB graceful drain in the transport test.
+[Paired samples, residency breakdown, and build recipe](static-runtime-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
