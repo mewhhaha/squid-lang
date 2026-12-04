@@ -1466,6 +1466,67 @@ tests, with **two** ignored.
 
 [Paired timings, parser replay, profiles, and wire witnesses](borrowed-suffix-results.json)
 
+#### Grouping startup code before live request handling
+
+The link order used a separate profile of 16 fresh server launches for
+each host build, eight per lookup engine. The collector sampled every
+thread from `exec` and kept samples through the first successful HTTP
+response. It put functions sampled in at least eight launches first,
+then kept the existing cycle-sampled request order. This added 23
+symbols to each linker's ordering list. Each family uses the same
+guest archive and host objects. Relinking with the earlier order
+reproduced both archived binaries apart from their GNU build IDs.
+
+The first residency screen read every executable into cache in place.
+The newer build's base link held **2,608 KiB** of executable text at
+readiness. After preparing private copies by syncing, evicting, and
+reading each file, that fell to **1,904 KiB**. A byte-identical duplicate
+held the same text footprint at readiness. The broad ordering's
+apparent **256 KiB** saving in the first screen disappeared after
+preparation. The tighter ordering saved **64 KiB** of startup text
+for Squid across both placements and both concurrent plans, and
+**32–64 KiB** after 12,000 requests. The older RELR build also benefited
+at the end of three of four plan and placement combinations, with
+**32–96 KiB** less text. In a separate same-inode test, `fsync` alone
+left both base layouts at **2,592–2,608 KiB** of text at readiness.
+Evicting and rereading those same files brought them to
+**1,824–1,904 KiB**. `mincore` found the complete file cached in each
+condition.
+
+These are paired changes for the reordered older RELR Squid link
+against its original order, over seven rounds on each placement.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −0.9% to +1.9% | −17.6% to +2.7% | −1.0% to +4.0% | 0.0% |
+| Small, 32 clients | −1.9% to −1.6% | −15.5% to −6.6% | +5.0% to +8.9% | −1.7% to −1.2% |
+| Mixed, 32 clients | −0.6% to +1.1% | −6.2% to +2.7% | +0.2% to +2.6% | −1.2% to −0.9% |
+
+The newer reordered build used **1.1–2.5% less peak RSS** across all
+six comparisons against its own base link. The older reordered link
+gave the lowest Squid peak RSS in all four concurrent comparisons.
+The best Squid arms still used **1.6–4.5% more CPU** and **3.3–4.4%**
+more peak RSS than the strongest matched Rust. Squid led the stock
+arms on CPU, throughput, and memory on
+all six comparisons. Against the fastest stock p99 by median, the
+best Squid p99 was **9.2% higher** on concurrent small files in the
+west and **2.0% higher** in the east by paired ratio. Squid led stock
+p99 on both serial and both mixed comparisons.
+
+The startup order is a linker option that needs a fresh profile when
+the host changes. A larger layout change could put initialization
+and often-used request code into separate aligned load regions. The
+measured **64 KiB** startup saving establishes what this ordering
+recovers. Additional savings would depend on the loader mapping
+fewer surrounding pages, and would need the same file preparation
+and full-server scoring to verify them.
+
+All **33,264,000** scored statuses and lengths matched. Both reordered
+links reproduced the full, conditional, and wire witnesses for both
+engines, preserved pipelined response order, and drained the same
+**8 MiB** response on shutdown.
+[Paired timings, link identities, and residency samples](startup-layout-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
