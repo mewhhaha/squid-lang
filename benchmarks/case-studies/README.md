@@ -13,7 +13,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Reusing the index fanout for sorting, faster CRCs, and smaller cache records cut GNU CPU by 1.3–2.5% and musl CPU by 0.3–1.8% in the final repeat. | Against the fastest matched Rust, Squid tied one CPU result and used 1.2–2.0% more CPU in the other three. Wall time was 0.2–1.9% higher, and the lowest-memory build used 2.7–4.1% more peak RSS. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image prefix-skip prototype tied matched Rust at 256 KiB of scored peak RSS for the source count plans. The wider AVX2 prototype used 5.4–6.2% less sparse-log CPU than the fastest matched Rust with four address spaces and 192 KiB windows. | The wider reader still used more aggregate memory than matched Rust. At 64 KiB it tied the lowest scored single-process RSS and used 10.1–10.6% more sparse-log CPU. Extending newline confirmation in the shared-image prototype left a 1.9–3.7% dense-source CPU gap. |
-| Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. A 256 MiB/s pacing cap cut mixed p99 by 17–23% against the unpaced runner. | With that cap, mixed p99 was 4.8% higher than the fastest stock arm in the west and 3.4% lower in the east. Mixed requests still took 1.5–3.3% more CPU than the strongest matched Rust. Concurrent small-file p99 varies by placement and stock control. |
+| Immutable-asset HTTP | The runner trained with its own profile used 18.9–31.3% less CPU and 39.2–42.3% less peak RSS than the strongest stock arms. It led stock p99 in the latest repeat, with a 0.2% margin on mixed traffic in the west. | Against the fastest matched Rust, mixed CPU was 0.2% higher in the west and 2.7% lower in the east. Concurrent small files used 4.7–5.3% more CPU. Peak RSS was 2.5–4.3% higher across the six comparisons. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
@@ -52,6 +52,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [HTTP code placement and executable file residency](../http-server/SNAPSHOT.md#code-placement-and-executable-file-residency) ·
 [HTTP TCP pacing and segment measurements](../http-server/SNAPSHOT.md#tcp-pacing-rates-and-segment-sizes) ·
 [HTTP file-frame and write-readiness experiments](../http-server/SNAPSHOT.md#sending-prepared-file-headers-and-bodies) ·
+[HTTP request parsing, short writes, and profile retraining](../http-server/SNAPSHOT.md#reusing-request-bytes-and-scheduling-short-writes) ·
 [HTTP unsent-byte threshold and mixed-response pacing](../http-server/SNAPSHOT.md#tcp-pacing-with-an-unsent-byte-threshold) ·
 [HTTP per-connection pacing and receive traces](../http-server/SNAPSHOT.md#varying-pacing-rates-across-connections) ·
 [HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)

@@ -860,6 +860,91 @@ the original plans.
 
 [Paired timings, source patches, and response witnesses](file-frame-results.json)
 
+#### Reusing request bytes and scheduling short writes
+
+The original Go driver produced request heads of **86–117 bytes**.
+In a replay of those bytes, decoding the URI from a slice of the
+frozen request buffer removed one allocation per request and saved
+**3–5 ns** of thread CPU. The complete server uses about **4–7 µs**
+per request, so the measured parsing gain accounts for about **0.1%**
+of its CPU. Refilling an empty receive buffer when at least 128 bytes
+of its allocation were free avoided about **90%** of reserve calls
+and left replay time within **0.3%**. The URI change moved concurrent
+small-file CPU down **1.5–2.3%** in one full-load repeat, with
+inconsistent effects on mixed CPU and p99 across repetitions.
+
+The write experiment let a short flush of at most 2 KiB yield once
+when a worker or process exceeded a ready-write budget. The most
+promising shared budget, four writes per 8 µs, lowered mixed p99 by
+**11.6%** in the west in the screening round and raised mixed CPU by
+**3.4%** in the east. All tested budgets increased west concurrent
+small-file CPU by **6.3–9.0%** and p99 by **8.7–33.5%**. A follow-up
+activated the shared budget only after queueing a file region of at
+least 16 KiB, for up to its estimated transmission time at the
+configured rate. That avoided most of the small-file penalty. The
+8 µs budget then raised mixed p99 by **8.1%** in the west and **3.0%**
+in the east. The parsing and scheduling changes remain experimental.
+
+The same rebuilt executable trained on **324,000** requests from a
+separate corpus with both lookup engines. Functions absent from the
+archived profile accounted for **46.2%** of the new counter mass.
+Training the exact source cut the executable's text by **6.0%** and
+its text PSS after 10,000 requests from **2,524 to 1,848 KiB**.
+Across the six original plan and placement combinations, peak RSS
+fell **11.3–12.5%** and CPU per request fell **1.3–6.2%** against
+the same source built with the archived profile. Both use the same
+guest archive and linker order, with the parsing and scheduling
+probes disabled for that comparison. Against the archived
+executable, peak RSS was within **0.7%**. This makes retraining the
+host a reproducible way to recover footprint after host code
+changes.
+
+Seven scored rounds per plan and placement compared the retrained
+runner with the stock SWS and Ferron arms and both matched Rust
+builds. It used **18.9–31.3% less CPU** and **39.2–42.3% less peak
+RSS** than the strongest stock arm for each metric. With the probes
+disabled, the remaining matched gaps were as follows. Each column
+uses the matched arm with the best round median for that metric.
+
+| Workload | Placement | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mixed, 32 clients | West | +0.2% | −7.2% | +3.9% | +2.5% |
+| Mixed, 32 clients | East | −2.7% | −11.6% | +17.5% | +4.3% |
+| Small, 32 clients | West | +5.3% | +5.6% | −5.6% | +3.2% |
+| Small, 32 clients | East | +4.7% | −34.1% | +16.8% | +3.4% |
+| Small, 1 client | West | +2.5% | +3.5% | +0.4% | +2.7% |
+| Small, 1 client | East | +4.0% | +0.1% | −0.4% | +3.3% |
+
+The same runner led the fastest stock p99 in that repeat, with a
+margin of **0.2%** on mixed traffic in the west. Its mixed throughput
+there was **5.6%** below the archived executable. Enabling URI
+sharing in the retrained binary reduced east concurrent small-file
+CPU by **1.8%** and raised east mixed CPU by **5.6%** and p99 by
+**14.7%**. Host CPU pressure at round start had a median
+`some avg60` of **8.39%**.
+
+Across the diagnostic repeats, the archived transport's slowest
+1% of requests spent a median **240–1,054 µs** runnable on the
+client after the observed kernel arrival. The joined timestamps
+give a lower bound when the kernel timestamp belongs to a later
+segment. A one-time wake can reschedule a write immediately, so it
+cannot enforce spacing. A larger host change could use send deadlines
+and batch ready sockets, with bounded pending writes and orderly
+cancellation. Running the same driver from a separate machine would
+help estimate how much of the observed tail that change can reach.
+The host can carry out either experiment with the existing Squid
+catalog and ABI.
+
+The original driver verified **87,120,000** scored statuses and body
+lengths. The traced runs checked another **540,000**. Both lookup
+engines matched the **283** full, **54** conditional, and **six**
+wire witnesses per configuration. The transport probes verified
+a separate **8 MiB** graceful drain. The request-byte probes matched
+**300** target, fragmentation, and pipelining witnesses. Hyper's
+HTTP/1 suite passed **47** tests, with one ignored.
+
+[Paired timings, profile overlap, source patches, and witnesses](request-read-and-egress-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
