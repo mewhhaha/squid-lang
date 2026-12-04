@@ -4,6 +4,58 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Fitting source count packets inside 32 KiB
+
+The qualified 1 KiB transport compiler rebuilt the copied scanner
+for a static musl host with trace-only backtraces. A **32,224-byte**
+read window leaves room for the packet header, literal, lookahead,
+and padding inside a 32 KiB transport allocation, even with a
+255-byte literal. The original 128 KiB runner and the smaller
+windows use the same matcher and directory traversal.
+
+| Four-worker source count | CPU vs fastest matched Rust | Wall time vs fastest matched Rust | Squid and Rust peak RSS |
+| --- | ---: | ---: | ---: |
+| Sparse literal | +1.9% to +8.0% | +8.0% to +8.5% | 388 KiB each |
+| Dense literal | +2.5% to +3.4% | +3.4% to +5.2% | 388 KiB each |
+
+The table uses 19 paired rounds on each placement and selects Rust
+separately for each metric. The compact runner with the smaller
+window used **53–57% less scored peak RSS** than the same runner at
+128 KiB. It beat both stock ripgrep modes on all three metrics in
+the four original source plans. Separate memory samples put its
+peak proportional set size at **616–620 KiB**, compared with
+**580–584 KiB** for the compact Rust runner at 32 KiB. Anonymous
+pages accounted for **32–40 KiB** of the difference. The equal
+scored RSS therefore leaves a memory gap in the mapping samples.
+
+An ordinary Squid read-only view let the same count logic scan the
+host buffer without opening a copied packet. At 32,224 bytes it
+used **1.9–4.2% more CPU** than the copied entry in the same binary
+and gave no consistent reduction in sampled memory. Its sampled PSS
+was **44–56 KiB** higher than Rust in that binary. The current
+reader keeps its 128 KiB default while the
+compact runner remains a reproducible low-memory configuration.
+
+Reducing the buffer and using compact backtraces are local build
+and reader changes. Eliminating the remaining per-worker memory
+would require an entry that can run against the caller's span and
+shared static data without a mutable guest instance. The ordinary
+ABI 8 entry reaches arena cleanup even for a read-only scanner.
+Single-shot mode drops that cleanup and puts the input and static
+data in the same linear memory. It still emits a memory store for
+the `panic` in the small `first_byte` reproducer. A checked native
+entry would need to preserve the separate read-only span and carry
+trap diagnostics without writing to the static data image. The
+observed anonymous gap bounds the memory available to save. The
+disassembly establishes the calling constraint, and the timing
+series measures ordinary entries only.
+
+All **4,816** timed outputs and **572** memory-sampled outputs
+matched the original counts and paths. Another **249** comparisons
+checked split literals, exact-length reads, long lines, non-UTF-8
+paths, and symlinks.
+[Timings, mapping samples, Wasm audit, and reproducers](source-count-footprint-results.json)
+
 ### Forking workers from a single search
 
 The earlier address-space replay spent less CPU retiring mapped pages
