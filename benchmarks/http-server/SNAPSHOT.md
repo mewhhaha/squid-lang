@@ -234,6 +234,93 @@ the archived **283** full, **54** conditional, and **six** wire response
 witnesses per engine. The file-region writer and buffered fallback both
 drained an exact **8 MiB** response after shutdown. [Paired runs, profiles, source patches, and witnesses](http1-buffering-results.json)
 
+### Pacing short responses under concurrency
+
+The 32-client tail trace placed much of the delay after the data reached
+the client. This experiment applied Linux TCP pacing to the existing
+socket-activated listener. The original Go driver, request counts,
+bodies, CPU placements, and server binaries stayed the same in the
+fixed-rate comparison. The listener passed its cap to each accepted
+socket. Stock and matched Rust controls used the same request plans.
+
+At **12 MiB/s per connection**, fixed pacing reduced 32-client
+small-file CPU per request by **11.0–13.8%** and p99 by **12.3–22.0%**
+against the same Squid build in the seven-round screen. Throughput led
+cached SWS by **4.9–5.6%**. Small-file p99 was still **4.4–6.0%**
+higher than uncached SWS. The two nine-round repeats again saved
+**10.7–13.3%** concurrent small-file CPU. The east repeat overlapped an
+unrelated compiler job, with CPU pressure peaking at **37%**. The
+fixed cap sharply reduced throughput on the one-client and mixed
+plans.
+
+A diagnostic alternated 1 KiB and 64 KiB responses on one persistent
+connection. Raising the cap before each large transfer and restoring
+it before the next short response still took **5.22 ms** per large
+response, about the same as the fixed cap. Lifting the cap once for
+each connection that carried a large response brought that time down
+to **52.8 µs**, compared with **52.6 µs** without pacing. Linux lowers
+the effective pacing rate when setting a smaller cap. Raising the cap
+leaves the effective rate to be updated by TCP. A socket trace
+confirmed both the reversible and persistent rate changes.
+[Linux socket implementation](https://linux.googlesource.com/linux/kernel/git/torvalds/linux.git/+/a74306e2e676f9775457366fc047a660fbf02f26/net/core/sock.c) ·
+[Linux TCP rate update](https://github.com/torvalds/linux/blob/master/net/ipv4/tcp_input.c)
+
+The next prototype counts live HTTP connections. It enables pacing
+when at least eight are live, and leaves each connection uncapped once
+it sends a file region of at least 16 KiB. It also removes pacing when
+the number of connections falls. This lets single-client traffic use
+the ordinary writer and keeps a subsequent file response from
+reentering the capped state. The original Squid guest is byte-identical.
+
+In separate client traces, the 12 MiB/s cap lowered median runnable
+delay after kernel arrival from **1.81 to 0.96 ms** in the west and
+from **1.26 to 1.03 ms** in the east, within the slowest sampled 1%.
+The 95th-percentile occupancy of the sampled 50 µs arrival buckets
+was three on both placements with and without the cap. This associates
+the latency change with the client's runnable delay. It provides
+insufficient evidence to infer how the cap changed unsampled packet
+bursts.
+
+In seven paired rounds per placement, the concurrency-aware prototype
+led all measured stock modes on 32-client small-file requests. The
+table compares it with the fastest stock median for each metric,
+which was uncached or cached SWS. CPU pressure during that comparison
+varied by round.
+
+| Against the strongest stock arm | West | East |
+| --- | ---: | ---: |
+| CPU per request | −25.5% | −24.3% |
+| p99 | −16.4% | −16.0% |
+| Requests per second | +13.2% | +14.6% |
+| Peak RSS | −32.6% | −32.4% |
+
+In the same executable, the policy reduced concurrent small-file CPU
+by **4.2–6.4%** and p99 by **4.7–14.8%** against unpaced Squid.
+Rust using the same policy still used **0.7–0.8% less CPU**. The
+fastest matched Rust across the recorded configurations led by
+**0.9–5.1%** on CPU. The prototype was built with the prior profile.
+Its sampled resident set contained **588 KiB** more non-anonymous resident
+memory than the maintained compact build even with pacing disabled.
+Enabling pacing in that same executable changed sampled RSS by
+**−16 KiB**.
+
+The concurrency policy recovered the throughput lost to the fixed
+cap on both holdout plans. Mixed throughput was **3.8–6.3%** higher
+than the unpaced prototype in the same binary. The one-client plan
+kept its unpaced rate. Against the maintained compact build, mixed CPU
+rose **1.3–5.9%** and peak RSS rose **12.6–13.9%**. The adaptive results
+therefore remain a prototype. Training the exact executable on
+independent traffic would test how much of the larger resident set
+comes from layout and profile coverage. Moving the client to a
+separate machine would test whether the same tail improvement
+carries beyond loopback.
+
+The original driver verified **73,776,000** statuses and body lengths.
+Five configurations matched the prior **283** full, **54** conditional,
+and **six** wire responses per engine. The file-region and buffered
+writers also drained the same **8 MiB** body after shutdown.
+[Paired runs, kernel traces, patches, and witnesses](socket-pacing-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
