@@ -15,6 +15,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Immutable-asset HTTP | Static Squid uses less CPU and peak RSS and serves more requests per second than all measured stock SWS and Ferron modes in the recheck | At 32 clients on small files, p99 is 25.7% higher than uncached SWS in the west and 17.2% higher than cached SWS in the east. Against Rust in the same static binary, east mixed traffic uses 2.22% more CPU and has 2.36% higher p99. |
 
 [Pack runner measurements](#static-pack-runners) ·
+[Delta length replay](#decoding-the-delta-lengths-once) ·
 [Search count-buffer measurements](../ripgrep/README.md#smaller-count-buffers-and-one-matcher-per-process) ·
 [Search runner measurements](../ripgrep/README.md#static-musl-runners-with-demand-zero-guest-memory) ·
 [Search peak RSS recheck](../ripgrep/README.md#measuring-peak-rss-below-the-dynamic-timers-floor) ·
@@ -2783,6 +2784,43 @@ with an exclusively bound result span. The earlier destination probe
 gives its measured benefit and shows where ABI 8 needs a new contract.
 [Samples, source patches, and witnesses](pack-header-storage-results.json) ·
 [Destination and ABI checks](pack-index-phases-results.json)
+
+### Decoding the delta lengths once
+
+The host reads the base and result lengths before asking Squid to build a
+delta plan. The guest reads both lengths again. A checked 16-byte SIMD
+load decoded both lengths at once on **5,495 of 5,628** recorded deltas.
+Short packets and five-byte lengths used the existing parser. A separate
+variant returned the validated result length with the plan. It let the
+host read the lengths only when falling back to materialization for a
+large or fragmented result.
+
+| Change vs regenerated static GNU Squid | Full-pack CPU | Full-pack wall time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Decode both lengths from one checked load | −0.25% to +1.43% | −0.24% to +1.61% | +0.11% to +3.76% |
+| Return the validated length with the plan | −0.45% to +1.94% | −0.59% to +1.62% | +3.89% to +4.11% |
+| Combine both changes | −1.32% to +1.61% | −0.96% to +2.03% | +4.00% to +4.11% |
+
+The table uses 15 paired rounds on each of two physical cores for both
+original packs. The single-load parser saved **2.9–5.1%** of CPU in plan
+replay, where it removed fewer than 0.15 ms from a complete pack's plans
+in these runs. With the maintained wire format, Squid used **0.84–1.53%**
+more CPU than Rust in the same regenerated static GNU executable. The
+maintained parser and wire format stay in use.
+
+All **420** timed indexes matched Git. The four Squid variants reproduced
+all **5,628** independently checked plans, passed **217** direct plan laws
+with post-trap recovery, and matched Git on **29** pack fixtures and pipe
+cases alongside the Rust control. The fixtures include the 4,096-range
+cutoff and outputs exactly at and one byte above the 1 MiB cache limit.
+
+A local change to the length decoder is cheap to try and has a small
+budget on the full workload. A caller-provided span for an ordinary owned
+result could remove the plan transfer and the host's walk entirely. The
+earlier prototype saved **0.46–1.69%** CPU. Exposing it generally requires
+an ABI contract for capacity, exclusive access, and cleanup when the guest
+traps. [Paired runs, source patches, and witnesses](pack-delta-prefix-results.json) ·
+[Destination prototype and ABI checks](pack-index-phases-results.json)
 
 ## Reproduce
 
