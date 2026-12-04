@@ -733,10 +733,11 @@ pub fn run(mut guest: Option<&mut Guest>, output: &Path, inputs: &[&Path]) -> Re
         bail!("pack study expects one pack file")
     };
     let mut file = File::open(input)?;
-    let mut deferred = file.metadata()?.is_file();
+    let metadata = file.metadata()?;
+    let mut deferred = metadata.is_file();
     let start = Instant::now();
     if deferred {
-        match stream::read(&file, guest.as_deref_mut())? {
+        match stream::read(&file, metadata.len(), guest.as_deref_mut())? {
             stream::Scan::Complete(rows, checksum, stats) => {
                 let objects = rows.len();
                 fs::write(output, write_index(rows, &checksum))?;

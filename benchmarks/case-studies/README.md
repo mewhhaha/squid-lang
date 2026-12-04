@@ -11,11 +11,12 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.6–2.5% more CPU and takes 1.1–2.6% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.5–5.1% more peak RSS than static musl Rust. |
+| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The compact forward index cuts musl peak RSS by 4.1–8.0% against its predecessor. | The fastest new Squid builds use 0.8–2.7% more CPU and take 1.2–2.2% more wall time than the fastest measured matched Rust. The lowest-memory Squid build uses 0.8–1.6% more peak RSS. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image prefix-skip prototype tied matched Rust at 256 KiB and changed four-worker sparse CPU by −0.55% to +0.23% against the fastest Rust. Equivalent 32 KiB log mappings tied on scored peak RSS in a separate repeat. | Extending newline confirmation in the shared-image prototype narrowed the dense-source CPU gap to 1.9–3.7% against the fastest matched Rust. In the short-packet repeat, Squid used 7.2–7.6% more sparse-log CPU than the fastest matched Rust. |
 | Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. A 256 MiB/s pacing cap cut mixed p99 by 17–23% against the unpaced runner. | With that cap, mixed p99 was 4.8% higher than the fastest stock arm in the west and 3.4% lower in the east. Mixed requests still took 1.5–3.3% more CPU than the strongest matched Rust. Concurrent small-file p99 varies by placement and stock control. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
+[Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
 [Pack ring layout model](#shrinking-the-pack-ring-without-extra-rereads) ·
 [Pack ring runtime results](#measuring-wrapped-records-in-the-pack-runner) ·
@@ -2933,6 +2934,80 @@ identifies the capacity, lifetime, and trap-cleanup requirements for
 such a span.
 [Paired runs, cache model, and witnesses](pack-cache-restore-results.json) ·
 [Destination prototype and ABI checks](pack-index-phases-results.json)
+
+### Compacting the forward object index
+
+The forward scanner already stores object offsets in pack order. A
+compact record keeps the header length and recovers the compressed
+range from the next object offset. If the base immediately precedes
+the delta being decoded, the current entry supplies the end. On x64
+the record shrank from **64 to 56 bytes**. Two lookup variants
+replaced the separate offset hash table with a page directory. One
+searched the existing records, and the other searched a dense array
+of offsets. The modeled page directory holds **5.6 and 16.6 KiB**
+of entries at the adaptive page sizes on the two original packs.
+
+Replaying the real offset lookups and appends against the existing
+records used **40–45% less CPU** than the hash-table control. The
+dense offset array used **45–50% less**. The replay verifies every
+resolved parent and measures metadata work in isolation. Searching
+the existing records saved approximately **12–43 µs** per pack.
+
+In the 19-round full-pack repeat on each physical core, the variant
+that searches the existing records saved **0.18–0.57%** CPU on GNU
+and **0.28–1.06%** on musl. Musl peak RSS fell **6.5–7.4%**, to
+**2,544 and 2,800 KiB**. GNU peak RSS rose **1.6–3.4%** on the
+smaller pack and changed by **−1.0% to +0.6%** on the larger one.
+Separate process samples found **56–116 KiB** less anonymous PSS
+on GNU and **60–100 KiB** less on musl. File-backed PSS rose by
+**64 KiB** on GNU and held at **984 KiB** on musl. All variants
+reconstructed the same **115 and 251** reread objects and charged
+the same number of reread bytes.
+
+With the same 64 KiB load segment alignment on both GNU builds,
+the compact index cut peak RSS by **2.0%** on the smaller pack
+and **4.4%** on the larger one. CPU ranged from **0.4% lower to
+0.9% higher**. On the independent Squid-history pack, the default
+GNU layout saved **0.9–1.8% CPU**, while musl CPU changed by at most
+**0.5%**. Peak RSS held in both builds on that input.
+
+The maintained scanner uses the compact record and searches its
+existing offsets. The caller supplies the file length from its
+existing metadata read. In the final 19-round repeat on both
+original packs and cores, the new host changed the scored metrics
+by the following median paired amounts against the preceding scan
+under the same link settings. [Forward scanner](src/pack/stream.rs)
+
+| Link | CPU | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| GNU default | −0.84% to −0.55% | −0.98% to −0.65% | −3.0% to +4.1% |
+| GNU with 64 KiB segment alignment | −1.94% to −0.05% | −3.10% to +0.46% | −4.4% to −2.0% |
+| musl | −1.20% to +0.24% | −1.38% to +0.22% | −8.0% to −4.1% |
+
+The final musl median peak RSS was **2,528 and 2,784 KiB**. The
+fastest new Squid runners used **38.0–39.9% less CPU** than the
+fastest stock indexer and **0.8–2.7% more CPU** than the fastest
+matched Rust. The lowest-memory Squid runner used **0.8–1.6% more
+peak RSS** than matched Rust. Separate GNU samples again found an
+extra **64 KiB** of file-backed PSS with the default link. The
+aligned link showed **4 KiB less** file-backed PSS against its
+control, with the same **56–120 KiB** anonymous PSS reduction.
+
+A separate model estimated two ways to reduce reconstruction work.
+Reusing SHA-1 state requires the parent and child to share the exact
+Git object header and the bytes up to a whole-block boundary. That
+covered **0.18 and 1.60 MB** of the **23.7 and 88.2 MB** of decoded
+delta output. In-place replay for a base's last descendant could
+skip **0.63 and 2.29 MB** of same-position copies when the result
+fits and earlier writes preserve later reads. The latter model
+assumes a dependency pass and an available base. Hash checkpoints
+and last-use tracking would add work beyond the modeled savings.
+
+All **4,820** timed indexes matched Git. The original and final
+builds passed **770** fixture and pipe checks, including a reread of
+the immediately preceding oversized base and lookup across an empty
+directory range. All five native pack tests passed with the final
+source. [Paired timings, memory samples, source patches, and exact artifacts](pack-compact-metadata-results.json)
 
 ### Deferring cache admission for offset deltas
 

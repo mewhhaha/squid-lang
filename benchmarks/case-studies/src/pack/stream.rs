@@ -5,7 +5,6 @@ use super::{
 };
 use crate::aot::Guest;
 use anyhow::{Context, Result, ensure};
-use std::collections::HashMap;
 use std::fs::File;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::ops::Range;
@@ -31,8 +30,7 @@ struct Object {
     crc: u32,
     kind: u8,
     parent: Option<NonZeroU32>,
-    compressed_start: u32,
-    compressed_size: u32,
+    header_bytes: u8,
     payload_size: u32,
     decoded_size: u32,
     cached_at: Option<NonZeroU64>,
@@ -476,6 +474,45 @@ fn remember_delta(
     Ok((hash, expected, cached_at))
 }
 
+// Limit the dense directory even for large packs with few objects. Each
+// slot identifies the first object at or beyond one aligned input range.
+struct OffsetPages {
+    starts: Vec<u32>,
+    shift: u32,
+}
+
+impl OffsetPages {
+    fn new(input_bytes: u64, count: usize) -> Self {
+        let objects = count.clamp(1, 8192) as u64;
+        let width = input_bytes.min(u64::from(u32::MAX)).div_ceil(objects);
+        let page_bytes = width.max(4096).next_power_of_two();
+        Self {
+            starts: Vec::new(),
+            shift: page_bytes.trailing_zeros(),
+        }
+    }
+
+    fn append(&mut self, offset: u32, index: usize) {
+        let page = (u64::from(offset) >> self.shift) as usize;
+        if page >= self.starts.len() {
+            self.starts.resize(page + 1, index as u32);
+        }
+    }
+
+    fn find(&self, objects: &[Object], offset: u32) -> Option<NonZeroU32> {
+        let page = (u64::from(offset) >> self.shift) as usize;
+        let from = *self.starts.get(page)? as usize;
+        let to = self
+            .starts
+            .get(page + 1)
+            .map_or(objects.len(), |&next| next as usize);
+        let found = objects[from..to]
+            .binary_search_by_key(&offset, |object| object.start)
+            .ok()?;
+        NonZeroU32::new((from + found) as u32 + 1)
+    }
+}
+
 struct Resolver<'a> {
     index: Vec<Object>,
     cache: Cache,
@@ -494,7 +531,12 @@ impl Resolver<'_> {
         }
     }
 
-    fn base(&mut self, index: usize, mut guest: Option<&mut Guest>) -> Result<BaseBytes> {
+    fn base(
+        &mut self,
+        index: usize,
+        next_entry: u32,
+        mut guest: Option<&mut Guest>,
+    ) -> Result<BaseBytes> {
         if self.cache.range(&self.index[index]).is_some() {
             self.stats.hits += 1;
             return Ok(BaseBytes::Cached);
@@ -524,10 +566,16 @@ impl Resolver<'_> {
         let mut commands = Vec::new();
         while let Some(node) = self.pending.pop() {
             let object = &self.index[node];
-            let length = object.compressed_size as usize;
-            self.compressed.resize(length, 0);
+            let start = object.start + u32::from(object.header_bytes);
+            // Every reconstructed object precedes the entry being decoded.
+            // The following entry begins immediately after its zlib stream.
+            let end = self
+                .index
+                .get(node + 1)
+                .map_or(next_entry, |next| next.start);
+            self.compressed.resize((end - start) as usize, 0);
             self.file
-                .read_exact_at(&mut self.compressed, u64::from(object.compressed_start))?;
+                .read_exact_at(&mut self.compressed, u64::from(start))?;
             let (decoded, cached_at) = if let Some(parent) = object.parent {
                 let payload_size = object.payload_size as usize;
                 commands.resize(payload_size + 1, 0);
@@ -560,12 +608,12 @@ impl Resolver<'_> {
     }
 }
 
-pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
+pub(super) fn read(file: &File, input_bytes: u64, mut guest: Option<&mut Guest>) -> Result<Scan> {
     // The scan advances the file cursor. Positional rereads leave it alone.
     let mut source = file;
     let mut reader = PackReader::new(&mut source);
     let count = reader.start()?;
-    let mut offsets: HashMap<u32, NonZeroU32> = HashMap::with_capacity(count.min(4096));
+    let mut offsets = OffsetPages::new(input_bytes, count);
     let mut resolver = Resolver {
         index: Vec::with_capacity(count.min(4096)),
         cache: Cache::new(),
@@ -591,14 +639,16 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
         else {
             return Ok(Scan::RefDelta);
         };
-        let compressed_start = reader.position;
+        let header_bytes = u8::try_from(reader.position - start)?;
         let (kind, parent, hash, decoded_size, cached_at) = if let Base::Offset(offset) = base {
             resolver
                 .decoder
                 .object(&mut reader, &mut command, size, &mut crc)?;
-            let &parent = offsets.get(&offset).context("missing base offset")?;
+            let parent = offsets
+                .find(&resolver.index, offset)
+                .context("missing base offset")?;
             let parent_index = parent.get() as usize - 1;
-            let rebuilt = match resolver.base(parent_index, guest.as_deref_mut())? {
+            let rebuilt = match resolver.base(parent_index, start, guest.as_deref_mut())? {
                 BaseBytes::Cached => None,
                 BaseBytes::Restored(bytes) => Some(bytes),
                 BaseBytes::RereadBudget => return Ok(Scan::RereadBudget),
@@ -639,8 +689,7 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
             crc: crc.finalize(),
             kind,
             parent,
-            compressed_start,
-            compressed_size: reader.position - compressed_start,
+            header_bytes,
             // The input reader and the delta decoders cap object sizes at 32 MiB.
             payload_size: size as u32,
             decoded_size: decoded_size as u32,
@@ -648,8 +697,7 @@ pub(super) fn read(file: &File, mut guest: Option<&mut Guest>) -> Result<Scan> {
             hash,
         });
         resolver.decoded_bytes += decoded_size;
-        let object_id = NonZeroU32::new(index as u32 + 1).expect("one-based pack object index");
-        offsets.insert(start, object_id);
+        offsets.append(start, index);
     }
     let digest = reader.checksum()?;
     resolver.cache.flush_hashes();
@@ -701,8 +749,7 @@ fn restored_delta_publishes_only_after_its_hash_matches() {
         crc: 0,
         kind: 3,
         parent: None,
-        compressed_start: 0,
-        compressed_size: 0,
+        header_bytes: 0,
         payload_size: 0,
         decoded_size: bytes.len() as u32,
         cached_at: None,
