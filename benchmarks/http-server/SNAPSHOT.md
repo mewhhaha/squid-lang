@@ -1211,6 +1211,82 @@ target checks. Each Hyper tree passed **46** HTTP/1 tests, with
 matched, including the screen and the east serial repeat.
 [Paired timings, receive traces, build inputs, source patches, and wire witnesses](borrowed-origin-and-read-head-results.json)
 
+#### Giving short writes explicit send deadlines
+
+Earlier experiments yielded a connection once when its write budget
+ran out. Tokio could poll it again immediately. This prototype gives
+eligible writes an earliest send time and uses one Linux timerfd to
+wake the waiting connections. It limits the queue to **64** writes
+and bypasses deferral when the assigned wait would exceed **32 µs**.
+The timer can fire later under load. A connection keeps its permit
+until a partial write finishes. Pending writes are cancelled when
+the connection closes.
+
+One policy schedules short writes of at most 2 KiB. Another does so
+only while a file transfer of at least 16 KiB is estimated to be in
+flight. Both keep the original file-region writer. The guest catalog,
+request plans and original Go load driver are identical throughout.
+
+In the stale-profile screen, assigning one short write every **4 µs**
+with a two-write burst reduced west mixed p99 by **22.8%** and east
+mixed p99 by **6.4%** against the disabled policy in the same binary.
+It added **23.0%** CPU on west concurrent small files. The confirming
+build creates the timer only on its first deferred write and reuses
+the queue storage. It was trained on **864,000** independent requests
+with both lookup engines, both header paths, and four scheduling
+configurations.
+
+The seven-round confirmation gave the following paired changes
+against the disabled policy in the same freshly trained server.
+Each range covers the two original CPU placements.
+
+| Policy | Concurrent small CPU | Concurrent small p99 | Mixed CPU | Mixed p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Short writes, 2 µs and a one-write burst | +9.9% to +13.7% | +1.2% to +8.4% | +4.5% to +6.2% | −3.3% to +6.9% |
+| Short writes, 4 µs and a two-write burst | +13.7% to +20.9% | −1.3% to +1.9% | −0.1% to +4.9% | −1.5% to +6.4% |
+| Short writes during a large transfer, 4 µs and a two-write burst | +0.7% to +2.9% | +5.2% to +6.7% | +2.3% to +5.1% | −2.4% to +8.7% |
+
+The best Squid build with a deadline policy enabled for each metric used
+**3.9–7.9%** more CPU and **2.8–4.9%** more peak RSS than the
+strongest matched Rust. It led stock paired p99 in five of six
+comparisons. East concurrent small-file p99 was **13.6%** higher than
+uncached SWS. The archived Squid arms used **2.3–4.3%** more CPU than
+matched Rust in the same repeat. The deadline scheduler remains
+experimental.
+
+The diagnostic counters deferred **2.6–45.3%** of eligible writes
+in the active runs, including warmup. Of the released tickets,
+**6.3–30.3%** were released more than **16 µs** after their assigned
+time, and **0.2–0.8%** were more than **64 µs** late. The timer
+measures when the connection can be woken, before it gets to poll
+the socket. The large-transfer policy scheduled no writes on the
+small-file plans.
+
+The 95th-percentile occupancy of nonempty **50 µs** buckets did
+not fall for sampled kernel arrivals. It stayed at four arrivals
+on both small-file placements and three on mixed traffic, except
+for the 2 µs policy in the west, where it rose to four. In the
+active runs, the Go reader was runnable for at least half the
+receive-to-callback interval in **61–72 of 86** sampled tail
+requests per case. These separate traces sample arrivals and
+include the tracing overhead.
+
+A local change can narrow when the policy engages, as the
+large-transfer experiment does, with a CPU cost on mixed traffic.
+A lower-level transport could schedule sends without waking each
+connection task for its deadline. It would have to own the pending
+bytes through cancellation and handle partial writes in order.
+The observed lateness makes its p99 benefit uncertain. Both changes
+belong to the host transport, after Squid has returned its lookup.
+
+All **53,136,000** timed response statuses and lengths matched.
+Both policies passed the full, conditional, and wire response
+witnesses, ordered pipelining, and an exact **8 MiB** graceful drain.
+The pressure check verified **772** responses and **64** peer
+aborts per pass. Hyper passed **48** HTTP/1 tests, with **one** ignored.
+
+[Score samples, deadline counters, receive traces, source patches, and wire witnesses](egress-deadline-results.json)
+
 #### Classifying cache policy and borrowing parsed headers
 
 The prepared response path classified the extension in the raw
