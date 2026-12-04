@@ -637,6 +637,87 @@ configurations matched the full, conditional, and wire response
 witnesses and drained the same **8 MiB** response after shutdown.
 [Paired runs, receive timestamps, and witnesses](tcp-delivery-results.json)
 
+#### TCP pacing with an unsent-byte threshold
+
+The aligned native runner used the original Go driver, request plans,
+and CPU placements. The listener set a pacing cap, and the same
+native runner applied the requested `TCP_NOTSENT_LOWAT` to accepted
+sockets. Linux uses that threshold to determine when the TCP send
+queue is writable and whether to add another buffer.
+[Linux TCP queue documentation](https://docs.kernel.org/networking/ip-sysctl.html)
+
+In 11 paired mixed rounds, pacing at **256 MiB/s** reduced p99 by
+**17.2–22.6%** against unpaced Squid and led in **21 of 22** pairs.
+It used **3.0–5.2% less CPU** per request. With the same paced sockets,
+adding a **16 KiB** unsent-byte threshold changed p99 by **0.7–1.4%**
+lower and led in **six of 11** pairs per placement. The table compares
+both variants with the best stock median for each metric.
+
+| Original mixed plan | p99, west | p99, east | CPU per request | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 256 MiB/s | +4.8% | −3.4% | −27.0% to −26.0% | +6.6% to +11.3% | −41.1% to −40.7% |
+| 256 MiB/s and 16 KiB unsent threshold | +7.6% | −5.1% | −26.0% to −25.8% | +6.7% to +10.1% | −40.5% to −39.6% |
+
+Pacing alone used **1.5–3.3%** more mixed CPU per request and
+**2.6–3.3%** more peak RSS than the strongest matched Rust. On the
+serial small-file holdout, both 256 MiB/s variants led stock on all
+four metrics on both placements. On concurrent small files, the
+earlier 12 MiB/s concurrency-aware policy came closer to stock
+p99, trailing by **1.8–4.9%** in the nine-round holdout.
+The separate short-file screen tried caps from 8 to 16 MiB/s. At
+8 MiB/s, p99 was **3.2% higher** than stock in the west and **7.4%**
+lower in the east, with **1.3–13.6%** lower throughput.
+
+Combining pacing with an 8 KiB maximum segment size helped different
+placements depending on whether the unsent threshold was active.
+With the threshold, paired p99 was **5.4% lower** than the fastest
+stock median in the west and **10.4% higher** in the east. With the
+same pacing and segment size, leaving the threshold at its default
+gave **7.3% higher** p99 in the west and **1.1% lower** in the east.
+The extra sendfile calls of a 16 KiB write cap added **10.0–11.5%**
+server CPU against pacing alone in the mixed confirmation.
+
+The response-size diagnostic compared 128 and 256 MiB/s. At the
+higher rate, median 64 KiB response p99 decreased from **1,102 to
+841 µs** in the west and from **955 to 894 µs** in the east. Median
+1 KiB response p99 rose from **509 to 659 µs** and from **490 to
+701 µs**, respectively. The 64 KiB class fell from **406–461** to
+**182–191** requests in the slowest roughly 600 responses per run.
+The two sizes benefit from different delivery patterns.
+
+On the original mixed traffic, the median of each run's highest
+sampled unsent-byte count at 256 MiB/s was **270 bytes** in the west
+and **2,265 bytes** in the east. Adding the 16 KiB threshold kept this
+figure at **2,265 bytes** on both placements. The threshold is well
+above those samples. Adding a 16 KiB write cap as well raised the
+sampled maximum to **65,483 bytes** in both placements. These are
+socket samples from diagnostic runs. They distinguish observed
+write-queue occupancy from the configured readiness threshold.
+
+A separate persistent socket transferred the same 64 KiB file in
+about **244 µs** at 256 MiB/s with either the default threshold or
+the 16 KiB threshold. An 8 KiB maximum segment size raised the count
+from **two to nine** TCP data segments and left the full transfer time
+near **243 µs**. With both limits active, the median transfer needed
+two successful writes and blocked once.
+
+In the slowest sampled 1% at 256 MiB/s, the Go reader was runnable
+for at least half the interval after the observed kernel arrival in
+**415 of 516** requests. The median runnable delay across trace runs
+was **795 µs** in the west and **1,073 µs** in the east. Those traces
+are separate from scoring. The fixed cap is a listener setting with
+a measured mixed p99 gain. A larger scheduler would need to change
+arrival patterns across active connections while preserving the tail
+of large responses. The queue threshold and segment changes remain
+experimental.
+
+The original driver verified **98,304,000** scored statuses and body
+lengths. Separate class, queue, and runtime diagnostics verified
+another **11,160,000**. Eight socket configurations matched the
+**283** full, **54** conditional, and **six** wire response witnesses
+and drained the same **8 MiB** response after shutdown.
+[Paired timings, write-queue samples, and witnesses](write-shaping-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
