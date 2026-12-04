@@ -2287,7 +2287,8 @@ fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_f
         gget(h, r.transport_cap);
         op(h, squid_direct_writer::OP_i32_gt_u);
         open(h, squid_direct_writer::OP_if_);
-        var default_init: u32 = 4096;
+        // Leave room on the first native page for the owner records of small packets.
+        var default_init: u32 = 1024;
         if default_init > transport_budget { default_init = transport_budget; }
         get(h, need);
         k(h, default_init);

@@ -184,13 +184,58 @@ and Rust had the same median input and executable PSS. Squid used
 those anonymous touches would close most of the gap to mapped Rust
 at 32 KiB without further narrowing the window. The measurements
 identify the mapping class. Attributing it to a particular allocation
-requires a separate trace.
+required a separate trace.
+[Guest page attribution](#starting-the-guest-transport-bank-at-1-kib)
 
 All **22,964** timed outputs and **13,680** memory-sampled outputs
 matched the original witnesses. The boundary oracle passed **442**
 checks for the normal layouts, **238** for trace-only, and **4,200**
 file checks for the copied and held boundary paths.
 [Samples, profiles, link identities, and reproducers](search-native-layout-results.json)
+
+### Starting the guest transport bank at 1 KiB
+
+The per-mapping trace found two resident 4 KiB guest linear-memory
+pages per borrowed-search worker, accounting for the **32 KiB**
+anonymous gap to the same mapped Rust runner. The first page became
+resident when the host allocated the 24-byte packet. The scan touched
+the second page when it registered the first packet owner. The 4 KiB
+initial transport reservation placed that owner past the first page.
+
+Starting the transport bank at 1 KiB kept the packet and its first
+owner record on the same page. This is a general change in the
+compiler's packet allocator. Both versions grew across several
+allocations and preserved the used prefix when the bank moved. After
+reset, the next allocation zeroed all **133,144 bytes**.
+[Packet allocation and reset contract](../../docs/host/guest-abi.md)
+
+At 64 KiB windows, the same threaded log runner went from **688 to
+664 KiB** sampled peak PSS across both needles and both placements.
+Mapped Rust reached **644 KiB**. The four-worker forked runner also
+saved **24 KiB** median anonymous PSS. In the 31-round timing repeat,
+threaded 64 KiB CPU ranged from **4.0% lower to 1.4% higher** than the
+4 KiB bank, and paired scored peak RSS ranged from unchanged to
+**19.4% lower**. Scored peak RSS was unchanged in the forked runner.
+Both repeats ran under background CPU load. At 64 KiB, Squid still
+used about **24% more sparse-log CPU** than the fastest matched Rust
+in the repeat. At 256 KiB with forked workers, their sparse-log CPU
+medians were within **0.5%** and both reported **532 KiB** scored peak
+RSS. The larger windows retained more input pages.
+
+A smaller initial bank reduces cold memory for small copied packets.
+The larger runtime opportunity is to avoid registering a copied packet
+as an owner if the compiler can prove the callee only reads it. The
+export wrapper already validates packet bounds and opens the packet
+in place. A specialized entry could pass the checked base and length
+through read-only callees while preserving the packet lifetime across
+the ABI call. It would leave log-mapping retirement costs to the host.
+[Packet export lowering](../../compiler-goose/src/direct/function_entry.goose)
+
+The two original log plans matched the recorded witnesses on **4,900**
+timed runs and **1,404** memory-sampled runs. The separate attribution
+probe checked **272** outputs across both log and four-worker source
+count plans.
+[Samples, allocation probe, and matching artifacts](guest-linear-footprint-results.json)
 
 ### Giving short count packets room for the last SIMD load
 
