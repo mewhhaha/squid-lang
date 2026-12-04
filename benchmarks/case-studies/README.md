@@ -21,6 +21,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [HTTP request parsing and socket readiness](../http-server/SNAPSHOT.md#reusing-the-parsed-request-header-suffix) ·
 [Native search instance placement](../ripgrep/README.md#placing-the-native-instance-next-to-guest-memory) ·
 [Search line summaries and reader memory](../ripgrep/README.md#combining-line-counts-across-fixed-mapped-ranges) ·
+[Search filter bounds and literal confirmation](../ripgrep/README.md#carrying-filter-bounds-into-literal-confirmation) ·
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·

@@ -161,6 +161,60 @@ checks matched their witnesses. The packet oracle passed **189,252**
 cases, including long lines, split matches, and unowned lookahead.
 [Paired measurements, build patches, and ABI reproducers](reverse-count-results.json)
 
+### Carrying filter bounds into literal confirmation
+
+In the sampled dense-source binary, the hot 32-position AVX2 loop
+checks both the Squid view extent and the native memory extent again
+after finding a candidate. The first set bit is in `0..=31`. A
+47-byte view from the start of the group covers the complete 16-byte
+verification load at any of those offsets. The 16-position tail
+needs 31 bytes. Both views exclude bytes outside the checked input.
+
+Keeping the filter cursor relative to candidate starts and using
+these subviews saved **0.7–1.3%** paired packet CPU in the four-arm
+replay. Testing the combined vectors for any candidate before
+extracting their masks added **18.9–20.3%**. In the first full dense
+CLI repeat, the subview changed CPU by **−3.2% to +0.6%** against
+the rebuilt shared-image control and raised peak RSS from **256 to
+264 KiB**. It used **3.5–5.9%** more CPU than the fastest matched
+Rust. The new native control that probes the second 16-byte span
+before calling `memchr` saved **1.7–3.0%** packet CPU against the
+other native control. It used about **0.5–0.7%** more CPU than
+matched Rust in the CLI repeat.
+
+A compiler prototype carried the constant subview extent and the
+masked index bound to the load. It kept the slice creation check,
+including the wraparound case. The prototype removed **12** static
+Wasm trap sites in the scanner and retained all **158** vector
+loads. The same source used about **0.4% less paired CPU** on both
+cores in the scoped packet replay. A prior prototype emitted
+byte-identical Wasm and produced CPU differences as large as **2.1%**
+in that replay. In the actual scoped CLI, the new proof used
+**0.5–0.9%** less CPU than its baseline. Wall time ranged from
+**2.3% lower to 3.0% higher**, with the same **256 KiB** peak RSS.
+It still used **6.8–7.6%** more CPU than the fastest matched Rust.
+The newer variant had to preserve the constant mask's value through
+scalar lowering, which emits the literal without a local. The
+compiler proof and the scanner changes remain experimental.
+
+The current compiler's ordinary view ABI exported `squid:host_ro`.
+Its single-shot build exported only memory 0. The bounded load could
+therefore be timed with the current compiler through a scoped call,
+while the archived shared-image runner still requires the separate
+read-only memory export. A one-time native check for the entire
+borrowed extent could carry the same address proof through filtering,
+confirmation, and newline lookup. That needs a backend proof tied
+to the invocation's live memory binding. The native loop timings
+suggest that this alone may leave a gap on some placements.
+
+All **1,026** timed CLI outputs and **90** independent CLI checks
+matched their witnesses. The native scanners passed **148,698**
+packet checks plus malformed-input recovery. The focused Wasm oracle
+passed **7,488** cases per compiler, including wrapped slice ends,
+short backing spans, and masks that can name an out-of-range load.
+
+[Paired samples, compiler patches, scoped ABI reproducer, and correctness checks](filter-bound-results.json)
+
 ### Confirming a literal and finding LF with one comparison
 
 The short-literal experiment builds one 16-byte vector with the
