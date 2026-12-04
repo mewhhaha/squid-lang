@@ -119,6 +119,79 @@ their witnesses. The independent checks covered **9,324** file cases and
 malformed-packet traps and recovery.
 [Timings, mapping attribution, source patches, and oracles](mapping-hints-and-anchors-results.json)
 
+### Placing the native search code on fewer pages
+
+The static runner's executable pages accounted for much of the
+remaining log-search footprint. Cycle samples from separate generated
+logs and a separate Squid compiler tree identified functions used by
+both Squid and Rust. Linking identical objects with those functions
+together reduced the number of 4 KiB pages that cover the sampled
+functions from **49 to 23** in the borrowed runner and **33 to 17** in
+the copied runner. The mapped sparse-log probe independently observed
+**83 to 67** resident executable pages across both CPU placements.
+[LLVM LLD symbol ordering](https://llvm.org/devmtg/2025-10/slides/tutorials/mpeis.pdf#page=30)
+
+A second build also aligned ELF load segments to 64 KiB boundaries.
+Linux file fault-around is bounded by the mapping and page-table
+range. On the original 64 KiB-window log plans, median executable PSS
+fell from **332–396 KiB to 200 KiB** and median total PSS fell from
+**832–836 KiB to 696 KiB**. In the separate timed runs, median
+`wait4` peak RSS fell from **524 to 264 KiB**. Paired CPU ranged from
+**1.1% lower to 2.9% higher**, and paired wall time was **1.4–5.9%**
+higher. Both link layouts use the same guest and compiled host code.
+[Linux file fault-around implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/e521f516716de7895acd1b5b7fac788214a390b9/mm/memory.c)
+
+The aligned Squid build used less scored peak RSS than 32 KiB buffered
+Rust's **396–408 KiB**. It still used **45–50% more sparse-log CPU**
+than the fastest matched Rust with larger mappings in that repeat.
+In the later comparison with equivalent 32 KiB mappings, both Squid
+and Rust reached **276 KiB** scored peak RSS. The sampled memory
+comparison still favored Rust. The scoring timer gets the process
+peak from `wait4`. The PSS probe accounts for resident pages across
+the search and any forked workers.
+
+Building Rust's standard library with trace-only backtraces reduced
+the borrowed runner's executable text from **391 KiB to 206 KiB**.
+The aligned and ordered 64 KiB build still used **696 KiB** peak PSS
+on the logs. On the source tree, trace-only reduced paired peak RSS by
+**50.0–53.8%** for single-worker sparse count and **15.6–18.8%** for
+four-worker counts. Paired CPU across all four source plans ranged
+from **3.6% lower to 2.1% higher**. The resulting Squid build tied
+the lowest Rust peak RSS on single-worker sparse count and filename
+listing at **264 KiB**. Four-worker counts still used **776 KiB**
+versus Rust's **392–396 KiB**. This build retains panic reporting and
+leaves backtrace symbolization to an offline tool.
+[Rust standard library feature](https://github.com/rust-lang/rust/blob/main/library/std/Cargo.toml) ·
+[Cargo build-std features](https://doc.rust-lang.org/cargo/reference/unstable.html#build-std-features)
+
+Copying only the bytes of a pending literal at a mapping boundary
+allowed the old window to be released sooner. At 32 KiB, it cut
+sampled peak PSS by **12–16 KiB** to **656–684 KiB**, compared with
+buffered Rust's **652 KiB** and **620 KiB** for mapped Rust on both
+sparse placements. Paired sparse CPU rose **4.0–5.7%** and scored
+peak RSS stayed at **276 KiB**. This leaves function ordering and
+segment alignment as the smaller build experiment. Closing the sparse
+CPU gap at this footprint needs a retirement policy that amortizes
+mapping work across more input while sharing a bounded resident
+budget. The seam copy alone did not amortize that work, and the
+earlier shared-window scheduler paid for synchronization on each
+retirement. These timings come from experimental builds.
+[Window-retirement comparison](#sharing-a-mapped-range-across-search-workers)
+
+With the same copied boundary and runner on the sparse logs, Squid
+and Rust had the same median input and executable PSS. Squid used
+**32 KiB** more anonymous PSS and **4 KiB** more stack PSS. Avoiding
+those anonymous touches would close most of the gap to mapped Rust
+at 32 KiB without further narrowing the window. The measurements
+identify the mapping class. Attributing it to a particular allocation
+requires a separate trace.
+
+All **22,964** timed outputs and **13,680** memory-sampled outputs
+matched the original witnesses. The boundary oracle passed **442**
+checks for the normal layouts, **238** for trace-only, and **4,200**
+file checks for the copied and held boundary paths.
+[Samples, profiles, link identities, and reproducers](search-native-layout-results.json)
+
 ### Giving short count packets room for the last SIMD load
 
 Copied count packets for needles up to 16 bytes now carry 15 zero bytes
