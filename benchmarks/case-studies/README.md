@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.5–2.2% more CPU and takes 1.3–2.1% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.7–5.1% more peak RSS than static musl Rust. |
-| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans. Padded count packets reduced dense-source CPU by 2.0–3.8% against the previous Squid runner. | In the latest repeat, Squid used 1.1–2.5% more dense-source CPU and 7.2–7.6% more sparse-log CPU than the fastest matched Rust. It led four-worker sparse-source wall time by 1.8–1.9%. With the lower-floor timer, 256 KiB mapped Squid used 222–261% more log peak RSS than 32 KiB buffered Rust. |
+| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans. Padded count packets reduced dense-source CPU by 2.0–3.8% against the previous Squid runner. | In the short-packet repeat, Squid used 1.1–2.5% more dense-source CPU and 7.2–7.6% more sparse-log CPU than the fastest matched Rust. It led four-worker sparse-source wall time by 1.8–1.9%. With the lower-floor timer, 256 KiB mapped Squid used 222–261% more log peak RSS than 32 KiB buffered Rust. Later forked mapping probes narrowed sparse CPU and still exceeded buffered Rust's group memory. |
 | Immutable-asset HTTP | The compact writer led all measured stock SWS and Ferron modes on CPU per request, peak RSS, and throughput. The pacing prototype led all four stock metrics on 32-client small files in two repeats with background compilation. Training its own profile brought peak RSS back near the compact build. | The retrained prototype used 1.6–1.8% more CPU than Rust with the same pacing on 32-client small files in the lower-pressure repeat. Its p99 was 7.9–10.6% higher than uncached SWS. Mixed p99 still lost to stock in five of six retrained comparisons. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
@@ -20,6 +20,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pack ring runtime results](#measuring-wrapped-records-in-the-pack-runner) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
+[Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
 [Short count packets](../ripgrep/README.md#giving-short-count-packets-room-for-the-last-simd-load) ·
 [Small log-search footprints](../ripgrep/README.md#measuring-small-log-search-footprints) ·
 [Search worker scheduling](../ripgrep/README.md#keeping-a-file-batch-ready-for-workers) ·

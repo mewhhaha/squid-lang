@@ -51,6 +51,74 @@ the original witnesses. The independent oracle passed **4,144** file
 checks covering mapped seams, long lines, non-UTF-8 paths, and symlinks.
 [Paired timings, group memory samples, source patches, and witnesses](forked-search-results.json)
 
+### Mapping hints and the remaining search footprint
+
+A four-worker replay touched one byte per cache line of all sixteen
+original logs and verified the original bytes and retirement counts.
+Unmapping completed prefixes used **72–122% more retirement CPU**
+than `MADV_DONTNEED` with threads and **36–68% more** with separate
+processes across 48–256 KiB windows. Sequential and random mapping
+hints changed the measured CPU with little change in minor faults.
+Two 31-round full-search repeats checked the hints with the existing
+borrowed scanner, both original log needles, and matched Rust with
+the same mapping choices. [Linux mapping advice](https://man7.org/linux/man-pages/man2/madvise.2.html)
+
+At 256 KiB, the sequential hint saved **1.1–5.9%** sparse CPU versus
+the same forked Squid runner without the hint. Dense CPU ranged from
+**7.0% lower to 2.3% higher**. The smaller 96 KiB sequential runner
+still used **9.0–17.6% more sparse CPU** than the fastest matched Rust
+in the corresponding comparisons. At 256 KiB, random advice led
+the fastest matched Rust sparse CPU by **7.5%** on one placement in
+the repeat and used up to **2.2% more** elsewhere. Both hints remain
+diagnostic.
+
+The 64 KiB threaded runner reached about **832 KiB** peak sampled PSS.
+In a separate mapping-level trace, **228–272 KiB** came from mapped
+input and the median for all other mappings combined was **560–564
+KiB**. Buffered Rust reached **652 KiB** total. The 64 KiB forked
+runner reached **960–1,033 KiB** peak sampled PSS. At the same 256 KiB
+window and hint, changing from Rust to Squid in the same forked
+binary added **56 KiB** of median unnamed anonymous memory in the
+attribution sample.
+
+A mapping hint is a small CPU experiment. It did little to reduce
+the aggregate memory footprint. Using the threaded address space as
+a baseline, the buffered Rust footprint leaves about **88–92 KiB**
+for mapped bytes across four workers. A broader design would need
+to reuse more of the worker and guest memory while keeping that
+shared input budget. The earlier shared-window scheduler shows the
+CPU and wall-time cost of synchronizing workers at each retirement.
+[Shared-window comparison](#sharing-a-mapped-range-across-search-workers)
+
+### Checking a third literal byte
+
+The source trace counted **436,784** two-anchor candidates before
+the first confirmed hit on each dense-source line. Checking the
+third-ranked byte would reject **121,948** of them and leave all
+**310,128** matching lines. An ordinary Squid variant checked the
+extra byte before loading the full literal. A second variant filtered
+the candidate mask with an additional SIMD comparison. Across two
+23-round repeats, paired dense-source CPU ranged from **0.6% lower
+to 1.1% higher** for the scalar check and was **1.8–4.0% higher**
+for the extra vector mask. These are comparisons with the same freshly
+rebuilt two-anchor scanner. The extra filters remain diagnostic.
+
+The rebuilt two-anchor scanner led both stock ripgrep modes across the
+four source plans. Against the fastest matched Rust arms in the
+expanded repeat, it used **2.4–4.8% more dense-source CPU**. The
+32 KiB Rust reader still had the lowest measured peak RSS on the
+four-worker source count plans. The reduced set of confirmed candidates
+bounds the benefit of adding more rank checks. A larger compiler
+opportunity would preserve the checked candidate range through literal
+confirmation and newline advancement, without another load or branch
+for each candidate.
+
+All **9,892** timed outputs and **1,224** memory-sampled outputs matched
+their witnesses. The independent checks covered **9,324** file cases and
+**21,312** valid padded and unpadded packets per scanner build, plus
+malformed-packet traps and recovery.
+[Timings, mapping attribution, source patches, and oracles](mapping-hints-and-anchors-results.json)
+
 ### Giving short count packets room for the last SIMD load
 
 Copied count packets for needles up to 16 bytes now carry 15 zero bytes
