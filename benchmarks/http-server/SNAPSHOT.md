@@ -1527,6 +1527,73 @@ engines, preserved pipelined response order, and drained the same
 **8 MiB** response on shutdown.
 [Paired timings, link identities, and residency samples](startup-layout-results.json)
 
+#### Measuring live write batches and restoring inherited pacing
+
+The original Go driver sent the same requests to the startup-ordered
+server. A diagnostic relink recorded accepted-socket writes and reactor
+polls. Its uninstrumented control reproduced the archived binary byte
+for byte. The live traces group writes to distinct sockets by the first
+write's timestamp. A later write in a window may only have become ready
+after the first send. The groups therefore measure a generous batching
+opportunity rather than the number of sockets already ready.
+
+The small-file runs used one send per request. On concurrent small files,
+**19.4–19.6%** of sends belonged to groups of at least two within four
+microseconds on one worker, without crossing a poll boundary. Only
+**0.3–0.4%** belonged to groups of three. At eight microseconds,
+**9.3–10.9%** belonged to groups of three or more. The mixed plan kept
+**60,000** header or buffered sends and **9,477** file sends per trial.
+Only **0.3%** of those writes belonged to groups of three or more at
+eight microseconds on the same worker.
+
+In the ready-socket replay, the ring used **17.9–20.0% more sender CPU**
+than a direct contiguous send on one small response and **2.0–5.6% more**
+on pairs. It saved **1.8–5.3%** at three sockets and **7.5–8.8%** at eight.
+Even applying the largest measured small-frame saving to every group of
+three or more in the eight-microsecond per-worker trace would recover
+less than **1% of send CPU**, before accounting for queue coordination.
+The larger architecture would need to combine ready writes across
+workers and retain each response through partial writes and cancellation.
+Across workers, the same window included **21.7–24.8%** of concurrent
+small writes in groups of four or more. Readiness at the start of those
+windows remains unverified.
+
+The pacing prototype uses one policy across all three plans. Accepted
+sockets inherit a **256 MiB/s** cap and short-response connections can
+temporarily switch to **12 MiB/s** when at least eight connections are
+open. When a connection leaves that mode, the prototype restores its
+original cap. The comparison arm sets the rate to unlimited at the same
+transition. Both variants use the original file-region writer and guest.
+
+On mixed traffic, restoring the cap used **1.1–2.3% less CPU** and
+cut paired p99 by **3.3–11.6%** against releasing to unlimited in the
+same binary. Throughput fell **1.6–4.9%**. Against the older per-plan
+policy in the same binary, it cut mixed p99 by **3.4–5.4%** and increased
+throughput by **1.4–2.4%**, with CPU ranging from **0.06% lower to 0.74% higher**.
+The single-client plan falls below the short-response gate. Its paired
+p99 still varied by **−2.1% to +5.4%** between the two variants.
+
+Across all tested builds, the best Squid arms beat the fastest stock
+p99 median by **8.4–22.5%** in the paired comparison on all six original
+plan and placement combinations. They also led stock CPU and peak RSS
+on all six. Stock throughput was effectively tied on east concurrent
+small files and Squid led the other five comparisons. Squid still used
+**2.3–4.5% more CPU** and **2.5–4.6% more peak RSS** than the strongest
+matched Rust by absolute median. The best Squid throughput was
+**0.5–4.3% lower**. Matched Rust led paired p99 on four comparisons.
+
+Preserving the listener cap is a small transport change with measured
+mixed-tail and throughput tradeoffs. The policy remains experimental.
+
+All **29,568,000** scored and **2,376,000** traced statuses and body
+lengths matched. The transport replay verified **352,800** complete
+frames. Socket tests checked **512** accepted descriptors, and **320**
+additional responses verified the live rate changes. Both pacing variants
+matched the full, conditional, and ordered response witnesses and the
+same **8 MiB** graceful drain.
+
+[Paired timings, batch histograms, transport code, and response witnesses](live-write-batch-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
