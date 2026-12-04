@@ -73,6 +73,45 @@ Six static build and page-policy configurations each reproduced the
 engines, including an exact 8 MiB graceful drain in the transport test.
 [Paired samples, residency breakdown, and build recipe](static-runtime-results.json)
 
+### Static runner recheck under lower CPU contention
+
+The same static GNU and dynamic GNU binaries ran nine rotated rounds
+per plan on each original placement. The recheck used the same request
+plans, load driver, and four stock SWS and Ferron configurations. The
+median system-wide CPU pressure `some avg60` at round start was **4.75%**,
+down from **11.11%** in the earlier all-plan static comparison.
+
+The table gives paired changes for static GNU Squid against the Rust
+trie in the same binary. A negative change favors Squid for CPU,
+p99, and RSS. A positive change favors Squid for throughput.
+
+| Workload | Placement | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | West | +0.35% | −3.73% | +2.24% | −0.10% |
+| Small, 1 client | East | +1.55% | −1.63% | +1.47% | −0.20% |
+| Small, 32 clients | West | +0.60% | −22.89% | +3.44% | +0.47% |
+| Small, 32 clients | East | +3.70% | −4.29% | −3.11% | +0.09% |
+| Mixed, 32 clients | West | −0.17% | −9.45% | +3.95% | −0.09% |
+| Mixed, 32 clients | East | +2.22% | +2.36% | −0.16% | −0.09% |
+
+On mixed traffic, Squid's p99 was lower in **six of nine** west rounds
+and **four of nine** east rounds. The earlier **33.6%** west median
+regression reversed with the same binaries. On mixed traffic against
+cached SWS, Squid used **22.7–25.3% less CPU** and about **50% less peak
+RSS**, served **11.8–17.1%** more requests per second, and had
+**1.6–14.9% lower p99**. At 32 clients on small files, Squid's p99
+was **25.7% higher** than uncached SWS in the west and **17.2% higher**
+than cached SWS in the east. The kernel and client receive traces give
+a way to investigate those tails at the affected placements.
+[Joined receive samples](#first-write-and-client-receive-timing)
+
+All **19,008,000** timed responses passed status and length checks.
+Static and dynamic builds reproduced **283** full, **54** conditional,
+and **six** wire responses per engine. The static build also matched
+the stock graceful drain of an exact **8 MiB** body with the file-region
+and buffered transports.
+[Paired samples, binary identities, and witnesses](static-low-pressure-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
