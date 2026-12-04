@@ -4,6 +4,52 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Forming invariant input addresses before the SIMD loop
+
+Cycle samples located a stack reload and address calculation in the
+32-position SIMD loop that skips empty groups. The native diagnostic
+forms both input addresses once. An archived Wtime C emitter prototype
+did the same behind the existing loop-entry check, using the original
+Wasm bytes. A second version also advanced a native index alongside
+the Wasm cursor.
+
+Forming the addresses once saved **1.1–5.3%** paired CPU in the
+dense-source packet replay across three scanners and two cores. The
+full command gave mixed results over 21 rounds per placement and
+buffer width. At 32,224 bytes, the shared-image scanner changed CPU
+by **−1.6% to +1.0%** and the ordinary scoped scanner saved
+**0.4–1.2%** CPU. Its peak RSS rose from **256 to 264 KiB** and its
+wall time rose **2.7–2.8%**. The second version also slowed some
+dense-log packet runs. Both emitter changes remain experiments.
+
+The best Squid arm at 32,224 bytes used **3.1–4.0%** more CPU and
+took **2.4–4.9%** longer than the fastest matched Rust by absolute
+median. Both reached a minimum of **256 KiB** scored peak RSS.
+At 49,152 bytes Squid used **4.7–5.3%**
+more CPU. Wall time ranged from **2.5% lower to 6.6% higher**.
+In separate profiles at 32,224 bytes, the shared-image control used
+**78–79 million** userspace cycles and the hoisted version used
+**81–82 million**. The native diagnostic and matched Rust used
+**67–68 million** each.
+
+Hoisting input addresses is a small local lowering change. The archived
+shared-image scanner's native function shrank by **111 bytes** in the
+musl build, while the bounded-newline scanner's grew by **141 bytes**.
+A larger change could put the checked fallback out of the hot function
+and carry one validated input extent across the filter, confirmation,
+and newline loops. It would have to preserve live locals and the
+original traps on partial bindings. The current measurements establish
+the cost of address calculation alone.
+
+All **4,828** timed outputs, **110** profiled outputs, and **162**
+additional CLI outputs matched their witnesses. The nine scanner
+builds passed **121,662** packet checks and **45** trap recovery
+checks. All seven guard fixture builds agreed on **259,204** inputs
+each, including **105,407** traps. The native gate passed **233** tests
+with two ignored.
+
+[Paired timings, native profiles, bounds fixture, and emitter patch](stream-base-results.json)
+
 ### Deferring line closure until the next literal
 
 The probe keeps the last confirmed hit pending until it sees a line
