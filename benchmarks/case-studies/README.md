@@ -11,12 +11,13 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The compact forward index cuts musl peak RSS by 4.1–8.0% against its predecessor. | The fastest new Squid builds use 0.8–2.7% more CPU and take 1.2–2.2% more wall time than the fastest measured matched Rust. The lowest-memory Squid build uses 0.8–1.6% more peak RSS. |
+| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Reusing the index fanout for sorting, faster CRCs, and smaller cache records cut GNU CPU by 1.3–2.5% and musl CPU by 0.3–1.8% in the final repeat. | Against the fastest matched Rust, Squid tied one CPU result and used 1.2–2.0% more CPU in the other three. Wall time was 0.2–1.9% higher, and the lowest-memory build used 2.7–4.1% more peak RSS. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image prefix-skip prototype tied matched Rust at 256 KiB of scored peak RSS for the source count plans. The wider AVX2 prototype used 5.4–6.2% less sparse-log CPU than the fastest matched Rust with four address spaces and 192 KiB windows. | The wider reader still used more aggregate memory than matched Rust. At 64 KiB it tied the lowest scored single-process RSS and used 10.1–10.6% more sparse-log CPU. Extending newline confirmation in the shared-image prototype left a 1.9–3.7% dense-source CPU gap. |
 | Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. A 256 MiB/s pacing cap cut mixed p99 by 17–23% against the unpaced runner. | With that cap, mixed p99 was 4.8% higher than the fastest stock arm in the west and 3.4% lower in the east. Mixed requests still took 1.5–3.3% more CPU than the strongest matched Rust. Concurrent small-file p99 varies by placement and stock control. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
+[Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
 [Pack ring layout model](#shrinking-the-pack-ring-without-extra-rereads) ·
 [Pack ring runtime results](#measuring-wrapped-records-in-the-pack-runner) ·
@@ -3011,6 +3012,72 @@ builds passed **770** fixture and pipe checks, including a reread of
 the immediately preceding oversized base and lookup across an empty
 directory range. All five native pack tests passed with the final
 source. [Paired timings, memory samples, source patches, and exact artifacts](pack-compact-metadata-results.json)
+
+### Reusing Git index fanout for sorting
+
+The native encoder uses the Git v2 fanout counts to partition its rows
+in place by the first byte of the object ID. It sorts within each bucket,
+compares IDs by reference, and uses the pack offset to break ties. The
+focused replay saved **0.22 and 0.61 ms** by comparing by reference and
+another **0.04 and 0.08 ms** by partitioning, for **74–78% less encoder
+CPU** overall. The replay checked duplicate IDs and large offsets as
+well as the original Git indexes. [Index encoder](src/pack.rs)
+
+The reader uses libdeflate for each entry's CRC. The same split updates
+took **73–75% less CPU** in replay and reproduced all **8,960 CRCs**.
+Joining the header and body with the preceding CRC implementation saved
+**1–5%** in isolation, and the zlib-rs split replay saved **4%**. The
+libdeflate-only build added **80 KiB** of file-backed PSS on musl, where
+its peak RSS rose about **3%** in the first full-pack runs.
+[Pack reader](src/pack/reader.rs)
+
+The forward cache now stores 32-bit positions, reducing the object record
+from **56 to 48 bytes**. Rebasing the live positions at 2 GiB preserves
+the ring offsets, retires stale entries, and keeps pending hashes valid.
+Position-only builds used **20–52 KiB** less anonymous PSS and kept
+the same **115 and 251** rereads and byte counts. A low-threshold build
+crossed the rebase boundary on both original packs and emitted their
+exact Git indexes. [Forward cache](src/pack/stream.rs)
+
+The combined build used the same AOT guest as the reference. The final
+repeat started with the executable files copied, synced, and read
+into the page cache. Each arm ran 13 timed rounds on each of two physical
+cores for each original pack. Values are median paired changes from the
+preceding native host under the same link settings.
+
+| Static link | CPU | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| GNU | −2.53% to −1.32% | −3.14% to −1.03% | −4.31% to −4.03% |
+| musl | −1.76% to −0.25% | −2.04% to −0.31% | −1.68% to −1.53% |
+
+In the preceding repeat on the original executable files, the combined
+build saved **0.6–1.9% CPU** on GNU and **0.7–1.5%** on musl. Peak RSS
+fell **1.1–1.6%** on GNU and rose **1.7–1.9%** on musl. On the separate
+Squid-history pack, the prepared GNU and musl builds used **0.8% and
+0.5% less CPU**, respectively.
+
+Against the fastest stock reference for each metric, the best Squid
+builds used **38.7–40.5% less CPU**, took **38.4–40.8% less wall time**,
+and used **72.1–75.8% less peak RSS** in the final prepared repeat.
+Against the fastest measured matched Rust, Squid tied one CPU result
+and used **1.2–2.0% more CPU** elsewhere. Wall time was **0.2–1.9%
+higher** and peak RSS was **2.7–4.1% higher**. The remaining gap includes
+work specific to the guest path because the Rust arms also use the new
+encoder, CRC, and cache when run from the combined binary.
+
+All **5,276** timed indexes matched Git. The candidates passed **1,610**
+fixture and pipe comparisons, and the maintained build passed all seven
+native tests, including the new cache rollover test.
+
+Caching first-block dynamic Huffman tables had zero reuse across the
+**1,066 and 1,937** dynamic starts. Four duplicate streams in the larger
+pack accounted for only **164 compressed bytes**. A larger change would
+let an idiomatic owned guest result use a checked destination supplied by
+the caller. The earlier destination prototype saved **0.46–1.69% CPU**
+and requires a contract for capacity, exclusive access, completion,
+and trap cleanup.
+[Samples, source patches, and exact artifacts](pack-input-layout-results.json) ·
+[Destination-span evidence](pack-index-phases-results.json)
 
 ### Deferring cache admission for offset deltas
 

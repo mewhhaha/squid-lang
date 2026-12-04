@@ -689,18 +689,52 @@ fn resolve_offset_trees(
         .collect())
 }
 
-fn write_index(mut rows: Vec<IndexRow>, pack_hash: &[u8]) -> Vec<u8> {
-    rows.sort_unstable_by_key(|row| (row.0, row.2));
-    let mut index = Vec::new();
-    index.extend_from_slice(b"\xfftOc\x00\x00\x00\x02");
-    let mut offsets = [0_u32; 256];
-    for IndexRow(hash, _, _) in &rows {
-        offsets[hash[0] as usize] += 1;
+fn index_fanout(rows: &[IndexRow]) -> [u32; 256] {
+    let mut offsets = [0; 256];
+    for row in rows {
+        offsets[row.0[0] as usize] += 1;
     }
-    let mut total = 0_u32;
-    for count in offsets {
-        total += count;
-        index.extend_from_slice(&total.to_be_bytes());
+    let mut total = 0;
+    for count in &mut offsets {
+        total += *count;
+        *count = total;
+    }
+    offsets
+}
+
+fn index_order(rows: &mut [IndexRow]) {
+    rows.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+}
+
+fn bucket_index(rows: &mut [IndexRow], ends: &[u32; 256]) {
+    // Git's fanout table gives each first byte a disjoint destination range.
+    // Partition in place, then compare full IDs and offsets within each range.
+    let mut next = [0; 256];
+    next[1..].copy_from_slice(&ends[..255]);
+    let mut start = 0;
+    for (bucket, &end) in ends.iter().enumerate() {
+        while next[bucket] < end {
+            let current = next[bucket] as usize;
+            let target = rows[current].0[0] as usize;
+            if target == bucket {
+                next[bucket] += 1;
+            } else {
+                rows.swap(current, next[target] as usize);
+                next[target] += 1;
+            }
+        }
+        index_order(&mut rows[start..end as usize]);
+        start = end as usize;
+    }
+}
+
+fn write_index(mut rows: Vec<IndexRow>, pack_hash: &[u8]) -> Vec<u8> {
+    let ends = index_fanout(&rows);
+    bucket_index(&mut rows, &ends);
+    let mut index = Vec::with_capacity(8 + 4 * ends.len() + rows.len() * 28 + 40);
+    index.extend_from_slice(b"\xfftOc\x00\x00\x00\x02");
+    for count in ends {
+        index.extend_from_slice(&count.to_be_bytes());
     }
     for IndexRow(hash, _, _) in &rows {
         index.extend_from_slice(hash);

@@ -1,13 +1,26 @@
 use super::{Base, DeferredRoot, Entry, MAX_OBJECT, Oid, object_hash, object_hasher, rust_header};
 use crate::aot::{FixedBytePackets, Guest};
 use anyhow::{Context, Result, bail, ensure};
-use crc32fast::Hasher as Crc;
 use libdeflate_sys as buffered;
 use sha1::{Digest, Sha1};
 use std::io::{ErrorKind, Read};
 use std::mem::MaybeUninit;
 use std::ptr::{NonNull, null_mut};
 use zlib_rs::{Inflate, InflateFlush, Status};
+
+#[derive(Default)]
+pub(super) struct EntryCrc(u32);
+
+impl EntryCrc {
+    fn update(&mut self, input: &[u8]) {
+        // The native CRC reads exactly this slice and retains no references.
+        self.0 = unsafe { buffered::libdeflate_crc32(self.0, input.as_ptr().cast(), input.len()) };
+    }
+
+    pub(super) fn finalize(self) -> u32 {
+        self.0
+    }
+}
 
 pub(super) struct Decoder {
     buffered: Option<NonNull<buffered::libdeflate_decompressor>>,
@@ -53,7 +66,7 @@ impl Decoder {
         reader: &mut PackReader<'_>,
         output: &mut Vec<u8>,
         size: usize,
-        crc: &mut Crc,
+        crc: &mut EntryCrc,
     ) -> Result<()> {
         output.clear();
         output.reserve(size + 1);
@@ -67,7 +80,7 @@ impl Decoder {
         &mut self,
         reader: &mut PackReader<'_>,
         output: &mut [u8],
-        crc: &mut Crc,
+        crc: &mut EntryCrc,
     ) -> Result<()> {
         // The layout is the same and this borrow is exclusive to the decoder.
         let output =
@@ -79,7 +92,7 @@ impl Decoder {
         &mut self,
         reader: &mut PackReader<'_>,
         output: &mut [MaybeUninit<u8>],
-        crc: &mut Crc,
+        crc: &mut EntryCrc,
     ) -> Result<()> {
         let input = reader.peek(1)?;
         if let Some(consumed) = self.complete(input, output) {
@@ -96,7 +109,7 @@ impl Decoder {
         scratch: &mut Vec<u8>,
         kind: u8,
         size: usize,
-        crc: &mut Crc,
+        crc: &mut EntryCrc,
     ) -> Result<Oid> {
         scratch.clear();
         scratch.reserve(64 * 1024);
@@ -159,7 +172,7 @@ pub(super) struct Header {
     pub kind: u8,
     pub size: usize,
     pub base: Base,
-    pub crc: Crc,
+    pub crc: EntryCrc,
 }
 
 pub(super) struct PackReader<'a> {
@@ -217,7 +230,7 @@ impl<'a> PackReader<'a> {
             size <= MAX_OBJECT,
             "pack entry exceeds 32 MiB case-study limit"
         );
-        let mut crc = Crc::new();
+        let mut crc = EntryCrc::default();
         self.consume(consumed, Some(&mut crc))?;
         let base = match kind {
             1..=4 => Base::Full,
@@ -264,7 +277,7 @@ impl<'a> PackReader<'a> {
         Ok(&self.buffer[self.first..self.end])
     }
 
-    fn consume(&mut self, count: usize, crc: Option<&mut Crc>) -> Result<()> {
+    fn consume(&mut self, count: usize, crc: Option<&mut EntryCrc>) -> Result<()> {
         self.position = self
             .position
             .checked_add(count.try_into()?)
@@ -294,7 +307,7 @@ fn inflate(
     reader: &mut PackReader<'_>,
     decoder: &mut Inflate,
     out: &mut [MaybeUninit<u8>],
-    crc: &mut Crc,
+    crc: &mut EntryCrc,
 ) -> Result<()> {
     let mut trailer = [MaybeUninit::uninit()];
     loop {
@@ -326,7 +339,7 @@ fn inflate_chunk(
     reader: &mut PackReader<'_>,
     decoder: &mut Inflate,
     output: &mut [MaybeUninit<u8>],
-    crc: &mut Crc,
+    crc: &mut EntryCrc,
 ) -> Result<(Status, usize)> {
     let input = reader.peek(1)?;
     ensure!(!input.is_empty(), "missing zlib stream");
