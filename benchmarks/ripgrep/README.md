@@ -215,6 +215,70 @@ short backing spans, and masks that can name an out-of-range load.
 
 [Paired samples, compiler patches, scoped ABI reproducer, and correctness checks](filter-bound-results.json)
 
+### Counting matched lines with a block mask
+
+For each block, the scanner builds masks of confirmed literal starts
+and LF positions. A literal without an LF belongs to the line where
+it starts. Adding the matched-start mask to the inverted LF mask
+carries a bit through the line to its terminator. Counting the set LF
+bits counts completed matching lines, including lines with more than
+one match. The carry out supplies the state for the next block. The
+scanner checks the real input extent and passes the final partial
+block to the existing scanner.
+
+In a diagnostic replay of the original dense source packets, **6.1%**
+of the 32-byte blocks had a candidate and **6.7%** needed an LF mask.
+Only **7,671 of 6,906,764** blocks closed more than one matching line.
+The 64-byte variant closed more than one in **18,291 of 3,450,918**
+blocks. The wider masks find more matches per block and require more
+work to construct and consume them.
+
+The 32-byte Squid variant used **6.0–7.4% less packet CPU** than the
+archived forward scanner. Clang recognized the portable bit count and
+emitted `popcnt`. The 64-byte Squid variant used **3.7–6.1% more**
+packet CPU. A native 64-byte control, with narrower scalar comparisons
+for shorter literals, was faster than the preceding native control in
+the packet replay. Reusing an anchor vector to look for LF and switching
+to AVX-512 gave mixed results.
+
+In the 23-round command repeat, the 32-byte variant used **1.1–1.4%**
+less CPU than the same shared-image forward scanner at 32,224-byte
+windows. Dispatching to the block masks only for literals up to eight
+bytes saved **1.5–2.0%** against that same control. That arm still
+used **2.7–3.3%** more CPU than the fastest matched Rust. It reached
+**256 KiB** of scored peak RSS, tying the smallest scored Rust arm.
+Its paired wall time was **0.9% lower** in the west and **0.2% higher**
+in the east. The native diagnostic beat matched Rust CPU and wall time
+in the east in that repeat and lost CPU in the west.
+
+Running block masks on all short literals raised dense-log CPU by
+**31.1–32.6%** against the same archived forward host. The short-word
+dispatch used the existing scanner on that longer literal. On the
+`memcpy`, `static`, and `break` holdouts, short-word CPU changed by
+**−2.0% to +1.0%** against the same forward loop. The version that
+borrowed a 47-byte subview used **12.2% more** CPU on west `memcpy`.
+In separate samples, the generated block loop held about three quarters
+of the short-word runner's userspace cycle samples. The native controls
+recorded fewer total userspace cycles than the generated loops.
+
+The block counter itself is expressible in ordinary Squid. The current
+compiler exports `squid:host_ro` from the ordinary build and exports
+only memory 0 with `--single-shot`. In the quieter ordinary-build repeat,
+the block counter changed CPU by **−0.3% to +0.3%** against the same
+compiler and scoped host. Peak RSS rose from **256 to 384 KiB**.
+The shared-image host still needs an external binding for the packet.
+A host call with call-local metadata and a checked external span could
+avoid the ordinary guest state, at the cost of a new lowering and
+runtime path. The current command results leave the local block counter
+experimental.
+
+All **5,104** timed CLI outputs and **40** profiled outputs matched.
+The packet oracle passed **162,216** valid cases and **60** recovery
+checks across the probes. An independent scalar oracle checked
+**1,276,028** mask combinations, including both possible carry inputs.
+
+[Score samples, native profiles, packet witnesses, and source patches](line-mask-results.json)
+
 ### Confirming a literal and finding LF with one comparison
 
 The short-literal experiment builds one 16-byte vector with the

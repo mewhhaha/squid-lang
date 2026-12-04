@@ -22,6 +22,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Native search instance placement](../ripgrep/README.md#placing-the-native-instance-next-to-guest-memory) ·
 [Search line summaries and reader memory](../ripgrep/README.md#combining-line-counts-across-fixed-mapped-ranges) ·
 [Search filter bounds and literal confirmation](../ripgrep/README.md#carrying-filter-bounds-into-literal-confirmation) ·
+[Counting matched lines with a block mask](../ripgrep/README.md#counting-matched-lines-with-a-block-mask) ·
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Borrowed pack commands and bounded plan replies](#borrowing-delta-commands-and-capping-plan-replies) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
