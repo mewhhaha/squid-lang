@@ -38,6 +38,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [HTTP typed finish and trie replay](../http-server/SNAPSHOT.md#timing-the-typed-finish-hook-and-trie-prefixes) ·
 [HTTP scoped and instance-free lookups](../http-server/SNAPSHOT.md#combining-the-borrowed-lookup-and-its-cleanup) ·
 [HTTP code placement and executable file residency](../http-server/SNAPSHOT.md#code-placement-and-executable-file-residency) ·
+[HTTP TCP pacing and segment measurements](../http-server/SNAPSHOT.md#tcp-pacing-rates-and-segment-sizes) ·
 [HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)
 
 ## Original baseline

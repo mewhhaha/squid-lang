@@ -578,6 +578,65 @@ mixed tail after responses had reached the client's kernel, where faster
 lookup and tighter code placement can save little time.
 [Timings, linker inputs, and cache-state checks](native-server-layout-results.json)
 
+#### TCP pacing rates and segment sizes
+
+The aligned native runner used the original Go driver, request plans,
+and CPU placements. Each pacing and segment option was set on the
+private listener before the first connection. The accepted sockets
+inherited the options. The transport variants shared one native
+binary and Squid guest. Every executable used the same cache
+preparation.
+
+A separate socket probe sent the original 64 KiB body through
+`sendfile`. A **128 MiB/s** cap spread the kernel receive timestamps
+across **247 µs**, up from **3.3 µs** without a cap. At **1,024 MiB/s**
+the spread was **32 µs**. These configurations used two TCP data
+segments. Limiting the segment size to 16 KiB or 8 KiB increased the
+count to **five** or **nine**. The kernel timestamps describe when the
+socket received data. The load driver also spends time scheduling its
+reader and processing the response.
+[Linux TCP socket options](https://man7.org/linux/man-pages/man7/tcp.7.html) ·
+[Linux pacing ceiling](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/333a396d71ce4083da31ccbf30772bf2da1509b4/net/core/sock.c)
+
+In the nine-round mixed confirmation, **128 MiB/s** reduced p99 by
+**24.3–25.3%** and CPU per request by **1.9–3.3%** against unpaced Squid.
+Throughput was flat in the west and rose **3.2%** in the east. Against
+the fastest stock p99 arm, the cap was **16.2% higher** in the west and
+**7.8% lower** in the east. The **1,024 MiB/s** cap changed mixed p99
+from **12.7% higher** to **9.5% lower** versus unpaced Squid across the
+two placements. The 4 KiB segment setting and the combined segment and
+rate setting produced mixed results. The screen overlapped unrelated
+compilation and had median `some avg60` CPU pressure above **30%**.
+
+The seven-round small-file holdouts also favored **128 MiB/s** over
+the unpaced control. The table gives paired changes across placements.
+
+| Original plans | p99 | Requests per second | Server CPU per request |
+| --- | ---: | ---: | ---: |
+| Small, 1 client | −42.6% to −21.1% | +3.4% to +11.8% | −3.9% to −1.6% |
+| Small, 32 clients | −22.9% to −3.5% | +4.3% to +8.5% | −3.3% to −1.0% |
+| Mixed, 32 clients | −25.3% to −24.3% | 0.0% to +3.2% | −3.3% to −1.9% |
+
+A separate driver recorded the same request latencies and grouped them
+by response after each run. At **128 MiB/s**, median p99 for the 1 KiB
+class fell from **2,567 to 2,315 µs** in the west and from **1,226 to
+863 µs** in the east. Median p99 for 64 KiB responses rose from
+**2,662 to 2,888 µs** and from **1,518 to 1,560 µs**, respectively.
+The 64 KiB bodies account for about **16%** of requests and made up
+**28–44%** of the paced runner's slowest 1%, up from **16–17%** with
+no cap. A fixed cap is easy to apply and reduces the aggregate tail
+in the confirmation. It remains experimental because the result
+depends on the placement and response size. A larger scheduling change
+would need to spread bulk delivery while preserving the large-response
+latency seen without pacing. Kernel receive timing and the response
+classes give separate measurements for that tradeoff.
+
+The original driver checked **46,848,000** statuses and body lengths.
+The diagnostic driver checked another **4,200,000**. Seven socket
+configurations matched the full, conditional, and wire response
+witnesses and drained the same **8 MiB** response after shutdown.
+[Paired runs, receive timestamps, and witnesses](tcp-delivery-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
