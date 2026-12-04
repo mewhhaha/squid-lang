@@ -1,0 +1,24 @@
+import * as test from "std/test"
+
+func entry (i: U32): U64 =>
+  return ((i.to_u64 * 8019) ^ (i.to_u64 + 19)) | (i.to_u64 << 32)
+
+const table: #[U64] = #run (@array.generate 128 entry)
+
+func lookup (i: U32): U64 => table.at i
+
+func changed_owner (i: U32): U64 =>
+  let owned = table.copy
+  if i >= owned.length:
+    return panic "index out of range"
+  owned[i] := self + 1
+  return owned.at i
+
+@[test.suite]
+test "staged array reads and owning updates":
+  for i in 0..128:
+    use test.eq "staged value" (entry i) (lookup i)
+  use test.eq "modified owner" (entry 37 + 1) (changed_owner 37)
+  use test.eq "unchanged constant" (entry 37) (lookup 37)
+
+test expect_trap "staged array checks the index" => lookup 128

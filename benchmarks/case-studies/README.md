@@ -2326,17 +2326,28 @@ target's scalar build. All **552** indexes and 35 plan boundary cases
 matched. The indexer keeps the scalar operand decoder.
 [Target-specific samples, artifacts, and witnesses](pack-static-mask-results.json)
 
-A `#run` array generator can express the packed 128-entry table in
-ordinary Squid. The compiler materializes its result through Wasm code.
-The generated-table decoder used **29–35% more** isolated CPU than the
-scalar `x86-64-v3` control. A standalone indexed read of a staged
-128-element `#[U64]` table emitted **7,054 Wasm bytes**. The equivalent
-literal emitted **5,784 bytes** and a static data segment. Both returned
-the same 128 values and trapped on the same three invalid indices. A
-general lowering could put eligible staged arrays in static data while
-preserving their build dependencies and materializing owned results
-when they escape. The whole-pack timings quantify the benefit available
-from this table. [Staging reproducer and Wasm evidence](pack-static-mask-results.json)
+A `#run` array generator expresses the packed 128-entry table in ordinary
+Squid. The compiler now puts eligible top-level scalar arrays in static
+data for direct reads. The standalone lookup shrank from **7,030 to
+5,778 Wasm bytes** and matched the equivalent literal byte for byte.
+Both compiler versions returned all 128 values and trapped on the same
+three invalid indices. A retained build refreshed the table after an
+imported constant changed, then restored the original bytes with the
+original source. [Staging reproducer](pack-static-mask-results.json)
+
+With the same generated-table source and `x86-64-v3` C backend, the static
+data saved **26–31%** isolated plan CPU and **0.17–1.73%** whole-pack CPU
+versus the former lowering. All **456** indexes and 35 plan boundary cases
+matched. The table decoder ranged from **1.34% less to 1.67% more** CPU
+than the production linked scalar indexer and used **2.0–3.2%** more peak
+RSS. The production indexer keeps the scalar decoder. It used **40–42%**
+less CPU than Gitoxide, with **0.33–3.72%** more CPU than matched Rust.
+[Paired samples, artifact identities, and witnesses](pack-staged-rodata-results.json)
+
+For code that takes ownership of a staged array, a bulk copy from static
+data could replace the emitted per-element stores. It would still allocate
+an independent owner and copy the bytes. This needs separate measurements
+on workloads that take ownership of large staged arrays.
 
 ### Reserving the delta plan before appending
 

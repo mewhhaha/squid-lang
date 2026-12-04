@@ -96,6 +96,18 @@ recursive fn hashStageValue(g: Generator&, s: const Stage&, v: StageValue, depth
     }
 }
 
+fn releaseStage(s: Stage&) {
+    squid_support_pooled_buffer::deinit(s.functions, stage_function_runs);
+    squid_support_pooled_buffer::deinit(s.parts, part_runs);
+    squid_support_pooled_buffer::deinit(s.aggregates, aggregate_runs);
+    squid_support_pooled_buffer::deinit(s.bindings, binding_runs);
+}
+
+fn recordStageValue(g: Generator&, s: const Stage&, unit: u32, id: u32, value: StageValue) {
+    g.mixStagedDigest(((unit as u64) << 32) | (id as u64));
+    hashStageValue(g, s, value, 0);
+}
+
 fn stagedConstant(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     if m.node(id).c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.read_input) { return neverVal(), g.fail(m, id, "@build.read needs a surrounding #run"); }
@@ -107,8 +119,7 @@ fn stagedConstant(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let failed = stageFailureText(s);
     if failed.len != 0 { error = g.fail(m, id, failed); }
     else {
-        g.mixStagedDigest(((m.unit as u64) << 32) | (id as u64));
-        hashStageValue(g, s, value, 0);
+        recordStageValue(g, s, m.unit, id, value);
         if value.ty != stage_aggregate && value.ty != stage_function { result, error = constant(g, f, id, value.bits, false, value.high); }
         else {
             let ty, lowered = typeOf(g, f, id);
@@ -119,11 +130,40 @@ fn stagedConstant(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
     }
-    squid_support_pooled_buffer::deinit(s.functions, stage_function_runs);
-    squid_support_pooled_buffer::deinit(s.parts, part_runs);
-    squid_support_pooled_buffer::deinit(s.aggregates, aggregate_runs);
-    squid_support_pooled_buffer::deinit(s.bindings, binding_runs);
+    releaseStage(s);
     return result, error;
+}
+
+// Only read-only operands use module data. An escaping array or a captured
+// build-input snapshot follows normal staged materialization.
+fn stagedRodata(g: Generator&, m: const Module&, id: u32, elem_ty: Ty, step: u32) -> squid_direct_emit::RodataEntry, bool {
+    let definition = Fn { unit: m.unit, .. };
+    var s = Stage {..};
+    let value = evaluateStage(g, definition, s, m, id, 0, 0);
+    var entry = squid_direct_emit::RodataEntry {};
+    var ready = stageFailureText(s).len == 0 && value.ty == stage_aggregate && value.returning_to == 0;
+    if ready {
+        let array = s.aggregates.items[value.bits];
+        ready = array.kind == squid_check_core::Tag.array && array.tag == 0 && array.len < 65536 && rodataFits(g, array.len, step);
+        if ready {
+            let parts = s.parts.items[array.start..(array.start as i64) + array.len];
+            for part in parts {
+                if part.value.ty == stage_aggregate || part.value.ty == stage_function || part.value.returning_to != 0 {
+                    ready = false;
+                    break;
+                }
+            }
+            if ready {
+                g.recordStagedDepUnit(m.unit);
+                squid_direct_relocations::stagedRead(m.unit, id);
+                recordStageValue(g, s, m.unit, id, value);
+                entry = beginRodata(g, elem_ty, step, array.len);
+                for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
+            }
+        }
+    }
+    releaseStage(s);
+    return entry, ready;
 }
 
 fn utf8Next(bytes: Chars, pos: i64) -> u32, i64 {

@@ -1,0 +1,3 @@
+func entry (i: U32): U64 => (i.to_u64 * 8019) ^ (i.to_u64 + 19)
+const table: #[U64] = #run (@array.generate 128 entry)
+io value (i: U32): U64 => table.at i

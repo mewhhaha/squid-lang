@@ -3,6 +3,7 @@
 namespace squid_direct_function;
 import .function;
 import .proven;
+import check.typed_staging;
 type ArrayOp = squid_backend_collection_ops::Op;
 
 fn isBoxed(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> bool, Error {
@@ -2090,6 +2091,40 @@ fn extractConstScalar(tm: const Module&, id: u32, elem_tag: squid_direct_types::
     return 0, 0, false;
 }
 
+fn rodataFits(g: const Generator&, count: u32, step: u32) -> bool {
+    return count <= 65536 && (g.module.data.len as u32) + count * step + 16 <= 262144;
+}
+
+fn beginRodata(g: Generator&, elem_ty: Ty, step: u32, count: u32) -> squid_direct_emit::RodataEntry {
+    if !g.module.has_memory {
+        g.module.has_memory = true;
+        g.module.memory_pages = 1;
+        g.module.memory_max_pages = 1;
+    }
+    if !g.s.rodata_started {
+        g.s.rodata_started = true;
+        g.s.rodata_base = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
+    }
+    while (g.module.data.len % 8) != 0 { g.module.data.push(0); }
+    return squid_direct_emit::RodataEntry {
+        addr: g.s.rodata_base + (g.module.data.len as u32),
+        count: count,
+        byte_len: count * step,
+        elem_ty: elem_ty,
+        step: step,
+    };
+}
+
+fn appendRodataScalar(g: Generator&, step: u32, low: u32, high: u32) {
+    let writer = squid_bytes::Writer {data:g.module.data};
+    match step {
+        1 => { g.module.data.push(low as! u8); },
+        2 => { squid_bytes::write_u16(writer, low as! u16); },
+        4 => { squid_bytes::write_u32(writer, low); },
+        _ => { squid_bytes::write_u64(writer, (low as u64) | ((high as u64) << 32)); },
+    }
+}
+
 fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_emit::RodataEntry, bool {
     if ref_node == 0 { return squid_direct_emit::RodataEntry {}, false; }
     let m .= g.units[f.unit - 1];
@@ -2107,7 +2142,10 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
     let body .= tm.body(target.binding);
     if !body || body.is_function || body.scheme.variables.len != 0 { return squid_direct_emit::RodataEntry {}, false; }
     let root = unwrapSingleBody(tm, body.root);
-    if root == 0 || tm.node(root).tag != squid_check_core::Tag.array { return squid_direct_emit::RodataEntry {}, false; }
+    if root == 0 { return squid_direct_emit::RodataEntry {}, false; }
+    let node = tm.node(root);
+    let staged = node.tag == squid_check_core::Tag.staging && node.c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.evaluate);
+    if !staged && node.tag != squid_check_core::Tag.array { return squid_direct_emit::RodataEntry {}, false; }
     let key = squid_direct_emit::key64(target.unit, target.binding);
     let cached, found = g.s.rodata_map.get(key);
     if found && cached != 0 && ((cached - 1) as i64) < g.s.rodata_entries.len {
@@ -2115,8 +2153,6 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         squid_direct_relocations::unpatchableOperand(target.unit, root);
         return g.s.rodata_entries[(cached - 1) as i64], true;
     }
-    let children = tm.children(root);
-    if children.len > 65536 { return squid_direct_emit::RodataEntry {}, false; }
     let arr_ty, aerr = g.types.lower(tm, tm.binding(target.binding).ty, Env {});
     if aerr != squid_direct_types::Error.none {
         g.dropFailure();
@@ -2134,58 +2170,30 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         u64_, i64_, f64_ => { step = 8; },
         _ => { return squid_direct_emit::RodataEntry {}, false; },
     }
-    let byte_len = (children.len as u32) * step;
-    if (g.module.data.len as u32) + byte_len + 16 > 262144 { return squid_direct_emit::RodataEntry {}, false; }
-    for child in children {
-        let _, _, ok = extractConstScalar(tm, child, elem_tag);
-        if !ok { return squid_direct_emit::RodataEntry {}, false; }
+    let children = tm.children(root);
+    if !staged {
+        if !rodataFits(g, children.len as u32, step) { return squid_direct_emit::RodataEntry {}, false; }
+        for child in children {
+            let _, _, ok = extractConstScalar(tm, child, elem_tag);
+            if !ok { return squid_direct_emit::RodataEntry {}, false; }
+        }
     }
     if g.s.parallel_readonly {
         g.s.parallel_aborted = true;
         return squid_direct_emit::RodataEntry {}, false;
     }
-    if !g.module.has_memory {
-        g.module.has_memory = true;
-        g.module.memory_pages = 1;
-        g.module.memory_max_pages = 1;
-    }
-    if !g.s.rodata_started {
-        g.s.rodata_started = true;
-        g.s.rodata_base = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
-    }
-    let align: i64 = if step > 8 { step as i64 } else { 8 };
-    while (g.module.data.len % align) != 0 { g.module.data.push(0); }
-    let addr = g.s.rodata_base + (g.module.data.len as u32);
-    for child in children {
-        let low, high, _ = extractConstScalar(tm, child, elem_tag);
-        if step == 1 {
-            g.module.data.push((low & 0xff) as! u8);
-        } else if step == 2 {
-            g.module.data.push((low & 0xff) as! u8);
-            g.module.data.push(((low >> 8) & 0xff) as! u8);
-        } else if step == 4 {
-            g.module.data.push((low & 0xff) as! u8);
-            g.module.data.push(((low >> 8) & 0xff) as! u8);
-            g.module.data.push(((low >> 16) & 0xff) as! u8);
-            g.module.data.push(((low >> 24) & 0xff) as! u8);
-        } else {
-            g.module.data.push((low & 0xff) as! u8);
-            g.module.data.push(((low >> 8) & 0xff) as! u8);
-            g.module.data.push(((low >> 16) & 0xff) as! u8);
-            g.module.data.push(((low >> 24) & 0xff) as! u8);
-            g.module.data.push((high & 0xff) as! u8);
-            g.module.data.push(((high >> 8) & 0xff) as! u8);
-            g.module.data.push(((high >> 16) & 0xff) as! u8);
-            g.module.data.push(((high >> 24) & 0xff) as! u8);
+    var entry = squid_direct_emit::RodataEntry {};
+    if staged {
+        let table, ready = stagedRodata(g, tm, root, elem_ty, step);
+        if !ready { return entry, false; }
+        entry = table;
+    } else {
+        entry = beginRodata(g, elem_ty, step, children.len as u32);
+        for child in children {
+            let low, high, _ = extractConstScalar(tm, child, elem_tag);
+            appendRodataScalar(g, step, low, high);
         }
     }
-    let entry = squid_direct_emit::RodataEntry {
-        addr: addr,
-        count: children.len as u32,
-        byte_len: byte_len,
-        elem_ty: elem_ty,
-        step: step,
-    };
     g.s.rodata_entries.push(entry);
     g.s.rodata_map.put(key, g.s.rodata_entries.len as u32);
     g.recordInlined(target.unit, target.binding);
