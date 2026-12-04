@@ -2734,6 +2734,36 @@ exclusive access, and trap cleanup.
 [Paired samples, binary identities, and suite witnesses](pack-static-libc-results.json) ·
 [Destination prototype and ABI checks](pack-index-phases-results.json)
 
+### Header response storage and native delta gather
+
+Three ordinary Squid variants built the same ten-byte header response
+from a filled array, a truncated owned input array, or reserved
+storage. Each used the same `io header` interface and the same host as
+the unchanged shared-module control. Across 11 paired rounds per pack
+on CPUs 5 and 7, full-pack CPU changed by **−0.19% to +0.23%** for the
+filled array, **−0.37% to +0.46%** for input reuse, and **−0.09% to
++0.68%** for reserved storage. All **264** timed indexes matched Git.
+The four modules and two linked controls also passed **156** boundary
+and pipe checks.
+
+A separate replay checked all **8,960** header responses. At its best,
+input reuse saved about **6 ns per complete guest call**, or about
+**0.04 ms** across 6,413 headers. The previous whole-pack profile found
+about **1 ms** of additional header CPU on that pack. The response
+storage variants preserve the cost of the guest invocation itself.
+
+Replaying the native gather loop verified all **5,628** reconstructed
+deltas against independently decoded Git objects. Replacing the slice
+length minimum with individual bounds checks saved **3.24%** of gather
+time on one core on the larger pack and added **5.02%** on the other.
+Loading both plan words in a single 64-bit lane added **1.04–2.10%**
+there. The checked header and gather loops stay in the runner. The
+larger opportunity is to eliminate the plan transfer and range walk
+with an exclusively bound result span. The earlier destination probe
+gives its measured benefit and shows where ABI 8 needs a new contract.
+[Samples, source patches, and witnesses](pack-header-storage-results.json) ·
+[Destination and ABI checks](pack-index-phases-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
