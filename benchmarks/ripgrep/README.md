@@ -4,6 +4,63 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Skipping empty groups before the first candidate
+
+The two ranked anchor bytes appeared together in **11.5%** of complete
+64-position groups on the dense source search and **0.06%** on the
+sparse source search. The experimental scanner combines four 16-lane
+masks and skips a group when their union is empty. It does this once
+at the start of each short-literal count packet without a pending
+matched line. It hands the first possible group and the remaining
+bytes to the ordinary scanner.
+
+On the original 32,224-byte packet replays, this saved **6.5–7.3%**
+CPU on sparse source and **5.4–8.7%** on sparse logs. Dense replays
+changed by **−0.7% to +0.3%**. Searching for an empty prefix again
+after every matched line raised dense-source replay CPU by **7–8%**.
+Putting the individual vector loads behind an inline helper also
+brought back checks before each load in the emitted native loop.
+
+| Source plan, shared-image C runner | CPU change vs previous Squid | CPU change vs strongest matched Rust | Scored peak RSS |
+| --- | ---: | ---: | ---: |
+| Sparse count, 1 worker | −0.70% to −0.54% | −0.51% to +0.73% | 256 KiB each |
+| Sparse count, 4 workers | −5.13% to −4.17% | −0.55% to +0.23% | 256 KiB each |
+| Dense count, 4 workers | −2.35% to −1.86% | +5.41% to +5.84% | 256 KiB each |
+
+These are paired medians from 19 rounds on each placement. Four-worker
+sparse wall time ranged from **1.66% lower to 2.19% higher** than the
+fastest matched Rust. Separately sampled four-worker PSS changed by
+at most **4 KiB** against the previous shared-image runner. That
+runner's replacement led both stock ripgrep modes on all three source
+count plans and metrics in the repeat.
+
+The same two ordinary ABI 8 Wasm modules also ran through both
+backends with 128 KiB owned packets. In this repeat the C candidate
+saved **1.2–4.1%** on sparse-source CPU and **1.5–2.0%** on sparse-log
+CPU. It added **1.3–1.6%** dense-source CPU and **1.0–20.6%** peak RSS
+on four-worker sparse source. The native x64 candidate added
+**2.8–5.6%** sparse-source CPU and **8.4–13.8%** sparse-log CPU. Its
+checked fast loop still uses eight 128-bit vector loads and spills
+several address temporaries. The 32-start control already combines its
+masks in 256-bit registers.
+
+The prefix skip remains experimental. It is an ordinary Squid source
+change. The shared-image proof needed to admit register-only
+`v128.or` to run it without an instance. A wider x64 reduction could
+combine adjacent checked loads across the empty-group test and reduce
+the number of live address temporaries. It would need to preserve the
+checked short-range fallback and the exact predicate. The C timings
+show how much the source change can save under the current C
+lowering. The dense gap still needs a reduction in candidate
+confirmation or line advancement.
+
+All **4,044** timed and **112** memory-sampled outputs matched the
+original witnesses. The native byte oracle checked **6,208** valid
+and **448** malformed packets per scanner build, and the CLI fixture
+runs added **252** checks. The experimental Wtime emitter passed
+**233** tests with **two** ignored.
+[Paired samples, source patches, and exact artifacts](grouped-candidate-results.json)
+
 ### Sharing the initial image across native source scans
 
 An experimental native entry runs the ordinary Squid count scanner

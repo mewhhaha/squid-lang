@@ -12,7 +12,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.6–2.5% more CPU and takes 1.1–2.6% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.5–5.1% more peak RSS than static musl Rust. |
-| Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image source prototype tied the lowest matched Rust peak RSS at 256 KiB on all three source counts. Equivalent 32 KiB log mappings tied on scored peak RSS in a separate repeat. | The shared-image source prototype used 1.3–2.2% more CPU on four-worker sparse counts and 5.5–6.4% more on dense counts than the fastest matched Rust. In the short-packet repeat, Squid used 7.2–7.6% more sparse-log CPU than the fastest matched Rust. |
+| Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image prefix-skip prototype tied matched Rust at 256 KiB and changed four-worker sparse CPU by −0.55% to +0.23% against the fastest Rust. Equivalent 32 KiB log mappings tied on scored peak RSS in a separate repeat. | The prefix-skip prototype used 5.4–5.8% more dense-source CPU than the fastest matched Rust. In the short-packet repeat, Squid used 7.2–7.6% more sparse-log CPU than the fastest matched Rust. |
 | Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. A 256 MiB/s pacing cap cut mixed p99 by 17–23% against the unpaced runner. | With that cap, mixed p99 was 4.8% higher than the fastest stock arm in the west and 3.4% lower in the east. Mixed requests still took 1.5–3.3% more CPU than the strongest matched Rust. Concurrent small-file p99 still trails stock. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
@@ -26,6 +26,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Search address spaces and page retirement](../ripgrep/README.md#splitting-four-workers-across-two-address-spaces) ·
 [Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
 [Native search code placement](../ripgrep/README.md#placing-the-native-search-code-on-fewer-pages) ·
+[Skipping empty groups before a candidate](../ripgrep/README.md#skipping-empty-groups-before-the-first-candidate) ·
 [Shared native source image](../ripgrep/README.md#sharing-the-initial-image-across-native-source-scans) ·
 [Compact source count packets](../ripgrep/README.md#fitting-source-count-packets-inside-32-kib) ·
 [Initial guest transport bank](../ripgrep/README.md#starting-the-guest-transport-bank-at-1-kib) ·
