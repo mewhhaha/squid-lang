@@ -2515,6 +2515,35 @@ and materialized results on **5,124** cases each, plus an out-of-bounds
 trap and recovery. The generated branch uses the vector flags on
 both SSE and AVX2. [Profiles, build identities, and paired samples](dense-vector-predicate-results.json)
 
+### Checking the confirmation span once
+
+Each bit in a 32-start SIMD mask identifies a candidate offset from
+0 through 31. Confirming a candidate can read 16 bytes, so the latest
+possible load needs a **47-byte** span from the block start. A compiler
+prototype extended the existing loop-entry check to cover that span
+and removed the repeated check from the fast confirmation path. Short
+spans still use the original checked loop. The Squid variant keeps the
+cursor at the candidate start and uses the same bounded index for the
+load and the reported match.
+
+In the six-workload repeat, the wider proof changed dense-source CPU
+by **−1.65% west** and **+1.97% east** against the same source with
+ordinary lowering. Against the archived Squid runner, dense CPU
+changed by **+0.40% west** and **−0.36% east**. Combining the wider
+proof with the vector-branch fold still used **0.39–1.16% more CPU**
+and **1.95–2.87% more wall time** than the strongest matched Rust
+in the focused dense repeat. The archived runner remains the reference.
+
+All **3,836** timed outputs matched. The ordinary and widened proof
+matched on **139,392** independent window cases each, including
+**37,804** bounds traps. The five scanner builds also matched an
+independent byte oracle on **14,144** packets each. Carrying the span
+through the compiler removed a real check, and the macro timings put
+its contribution below the remaining dense-source gap. A larger
+change would have to reduce the work of finding and confirming the
+candidates themselves across blocks.
+[Paired timings, proof patches, and boundary witnesses](confirmation-span-results.json)
+
 ### Retiring file pages during one guest call
 
 Reading into a reusable 96 KiB buffer reduced peak RSS by **28–29%**
