@@ -23,6 +23,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Pack code placement](#native-code-placement-and-executable-residency) ·
 [Pack response placement](#placing-delta-plans-next-to-the-request) ·
+[Counted delta plan appends](#bounding-the-delta-plan-append-loop) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Search address spaces and page retirement](../ripgrep/README.md#splitting-four-workers-across-two-address-spaces) ·
 [Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
@@ -3230,6 +3231,57 @@ tuple with two views, and rejects indexed writes through a view. An
 owned result backed by a leased host buffer would need checked
 capacity, exclusive access, and cleanup on both completion and trap.
 [Paired timings, residency samples, exact artifacts, and ABI reproducers](pack-response-backing-results.json)
+
+### Bounding the delta plan append loop
+
+Each range consumes at least one command byte and accounts for at
+least one output byte. The counted-loop variant uses the smaller of
+those bounds and 4,096 as its trip limit. It exits when the command
+stream ends. If it reaches the limit first, it still validates the
+next command before falling back to materialization. Across two
+replay series the source change saved **5.2–7.9%** of plan CPU. A
+variant that tracks output bytes remaining saved **7.6–9.9%**. The
+indexed-write control lowered the isolated time by **5.8–7.9%**, but
+its initial fill would write **7.0 and 12.0 MB** for **0.54 and
+1.10 MB** of actual plan ranges.
+
+A straight counted append already allows one Wasm capacity guard
+before the fast loop. An early `break` blocked that proof because its
+exit value references the array. The compiler prototype accepts that
+exit only when it forwards the same owner in the same carried slot.
+It emits the single widened guard for breaks before and after the
+append, keeps the growth fallback, and still rejects a loop that
+reads the array length. With the bytes-remaining source, the patch
+saved a further **3.5–4.5%** in plan replay, for **11.4–13.6%**
+against the maintained source and compiler. The larger pack saved
+up to **0.17 ms** in this replay, about **0.2%** of its full CPU time.
+The probe increased that guest's Wasm from **20,527 to 22,874 bytes**.
+
+In the 23-round confirmation on both packs and cores, enabling the
+guard for the same source changed full-pack CPU by **−1.09% to
++1.70%** on GNU and **−0.46% to +0.25%** on musl. The fastest Squid
+build in each comparison used **0.72–2.90% more CPU** than the
+fastest matched Rust. The maintained build continued to lead both
+stock indexers on CPU, wall time, and peak RSS. The new source and
+compiler variants remain experimental. A separate native gather
+replay tested exact short copies and a 32-byte fallback. Only
+**2.9–4.3%** of ranges missed the existing 64-byte fast path and
+qualified as short. All three copy variants raised replay time.
+
+The local source change lowers the cost of building the plan. A
+caller-owned output span could remove the plan and its second range
+walk. The earlier destination prototype measured **0.46–1.69%** CPU
+savings from that fusion. Supporting it generally requires an ABI
+contract for exclusive access, capacity, and cleanup after traps.
+[Destination prototype and ABI checks](pack-index-phases-results.json)
+
+All **3,108** timed indexes matched Git. The candidates passed
+**840** fixture and pipe checks, and all **5,628** forward plans
+matched the independent decoder. The plan laws covered **673**
+requests per variant, including malformed commands at the cutoff
+and recovery after traps. The two compiler builds also passed
+**298** executed checks of the focused loop shapes.
+[Paired timings, Wasm comparisons, source patches, and witnesses](pack-bounded-append-results.json)
 
 ## Reproduce
 
