@@ -10,11 +10,11 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs | The GNU runner uses 1.15–2.05% more CPU and takes 1.22–2.11% more wall time than matched GNU Rust. The lowest-RSS Squid runner, using musl, uses 5.84–9.10% more peak RSS than matched musl Rust. |
+| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.5–2.2% more CPU and takes 1.3–2.1% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.7–5.1% more peak RSS than static musl Rust. |
 | Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans | Dense-source CPU and four-worker sparse-source wall time still include losses to matched Rust. Sparse-log CPU led prefaulted Rust in the timer recheck and trailed it in the quiet confirmation. The lower-floor timer shows that 256 KiB mapped Squid uses 149–207% more peak RSS than 32 KiB buffered Rust. A 64 KiB mapping narrows that to 24–60%. |
 | Immutable-asset HTTP | Static Squid leads all measured stock SWS and Ferron modes on CPU per request and peak RSS | In the latest full repeat at 32 clients, small-file p99 was 28.5–43.9% higher than uncached SWS and throughput was 2.5–4.3% lower than cached SWS. Against Rust in the same static binary, east mixed traffic used 2.38% more CPU and had 9.83% higher p99. |
 
-[Pack runner measurements](#static-pack-runners) ·
+[Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Small log-search footprints](../ripgrep/README.md#measuring-small-log-search-footprints) ·
 [Search worker scheduling](../ripgrep/README.md#keeping-a-file-batch-ready-for-workers) ·
@@ -2823,6 +2823,54 @@ result could remove the plan transfer and the host's walk entirely. The
 earlier prototype saved **0.46–1.69%** CPU. Exposing it generally requires
 an ABI contract for capacity, exclusive access, and cleanup when the guest
 traps. [Paired runs, source patches, and witnesses](pack-delta-prefix-results.json) ·
+[Destination prototype and ABI checks](pack-index-phases-results.json)
+
+### Restoring evicted pack objects into the cache
+
+When a base leaves the 1 MiB ring, the indexer reconstructs it from the
+pack. The old path held the reconstructed bytes in a temporary buffer and
+copied them into the ring. The native runner now inflates full objects
+and replays checked delta ranges into the ring when the result fits
+beside its base. It checks the original object ID before advancing the
+cache cursor. Oversized results, overlapping ranges, and the guest's
+fragmented-plan fallback still use temporary storage. Both engines use
+the restored cache bytes when the replay can write there directly.
+
+| Squid runner vs its prior build | CPU | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Static GNU | −0.24% to +0.29% | −0.33% to +0.32% | −8.32% to −7.52% |
+| Static musl | −2.04% to −0.41% | −2.07% to −0.41% | −8.91% to −7.65% |
+
+These are paired medians from 23 rounds per pack on each of two physical
+cores. The GNU runner used **37.7–39.5% less CPU** than Gitoxide and led
+Git and Gitoxide on all three metrics. The lowest-RSS Squid runner used
+**2.59 MiB** and **2.84 MiB**. Matched musl Rust used **2.47 MiB** and
+**2.79 MiB**. The fastest matched Rust CPU and wall results still lead
+the GNU Squid runner by the gaps in the overview.
+
+The cache model reproduced **115** and **251** actual reread objects.
+The two most expensive misses accounted for **83%** of reread bytes on
+the recorded pack. The five most expensive misses accounted for **88%**
+on the larger pack. At 1 MiB, least-recently-used eviction doubled
+modeled reread bytes on the larger pack. A 1,152 KiB ring cut modeled
+reread bytes by about a third and raised measured peak RSS on both
+packs. Direct restoration covered all rereads on the two original packs
+and cut CPU in the instrumented reread phase by **13–19%**. That phase
+took only **0.74–2.29 ms** before the change, bounding its full-run effect.
+Separate process snapshots found **92–184 KiB** less anonymous memory
+at the GNU runner's sampled peak. The musl runner's sampled peak also
+had less file-backed memory.
+
+All **4,272** timed indexes matched Git. Both static builds reproduced
+all six case-study outputs and 20 suite boundary witnesses. The extra
+fixture checks verified evicted delta chains, fragmented plans, oversized
+results, and both packs through pipes. Keeping the same ring and removing
+reread copies was a local host change. Removing the forward scan's guest
+plan transfer and range walk needs an exclusive caller-provided output
+span. The earlier prototype measured **0.46–1.69%** CPU savings and
+identifies the capacity, lifetime, and trap-cleanup requirements for
+such a span.
+[Paired runs, cache model, and witnesses](pack-cache-restore-results.json) ·
 [Destination prototype and ABI checks](pack-index-phases-results.json)
 
 ## Reproduce

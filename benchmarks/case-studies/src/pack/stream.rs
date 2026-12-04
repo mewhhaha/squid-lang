@@ -1,6 +1,6 @@
 use super::reader::{Decoder, Header, PackReader};
 use super::{
-    Base, IndexRow, Oid, delta_header, object_hash, object_hash_pair, replay_delta, rust_delta,
+    Base, IndexRow, Oid, delta_header, object_hash, object_hash_pair, replay_delta,
     supports_pair_hashing,
 };
 use crate::aot::Guest;
@@ -46,6 +46,13 @@ struct DeferredHash {
     kind: u8,
     cursor: u64,
     bytes: Range<usize>,
+}
+
+struct DeltaOutput<'a> {
+    cursor: u64,
+    start: usize,
+    base: &'a [u8],
+    bytes: &'a mut [u8],
 }
 
 struct Cache {
@@ -167,6 +174,42 @@ impl Cache {
         self.publish(cursor, object.len())
     }
 
+    fn delta_output<'a>(
+        &'a mut self,
+        parent: &Object,
+        restored: Option<&'a [u8]>,
+        length: usize,
+    ) -> Result<Option<DeltaOutput<'a>>> {
+        let base_range = if restored.is_none() {
+            Some(self.range(parent).context("missing delta base")?)
+        } else {
+            None
+        };
+        let Some((cursor, start)) = self.place(length) else {
+            return Ok(None);
+        };
+        let end = start + length;
+        self.protect_hash(cursor, length);
+        let target = match (restored, base_range) {
+            (Some(base), _) => Some((base, &mut self.arena[start..end])),
+            (_, Some(base)) if base.end <= start => {
+                let (left, right) = self.arena.split_at_mut(start);
+                Some((&left[base], &mut right[..length]))
+            }
+            (_, Some(base)) if end <= base.start => {
+                let (left, right) = self.arena.split_at_mut(base.start);
+                Some((&right[..base.len()], &mut left[start..end]))
+            }
+            _ => None,
+        };
+        Ok(target.map(|(base, bytes)| DeltaOutput {
+            cursor,
+            start,
+            base,
+            bytes,
+        }))
+    }
+
     fn compose(
         &mut self,
         index: usize,
@@ -176,36 +219,19 @@ impl Cache {
         length: usize,
         write: impl FnOnce(&[u8], &mut [u8]) -> Result<()>,
     ) -> Result<(Option<Oid>, Option<NonZeroU64>)> {
-        let placement = self.place(length);
-        let base_range = if restored.is_none() {
-            Some(self.range(parent).context("missing delta base")?)
-        } else {
-            None
-        };
         // Use the byte ring directly when its next reservation does not
         // overlap the source. Otherwise compose before overwriting the base.
-        if let Some((cursor, start)) = placement {
-            let end = start + length;
-            self.protect_hash(cursor, length);
-            let target = match (restored, base_range) {
-                (Some(base), _) => Some((base, &mut self.arena[start..end])),
-                (_, Some(base)) if base.end <= start => {
-                    let (left, right) = self.arena.split_at_mut(start);
-                    Some((&left[base], &mut right[..length]))
-                }
-                (_, Some(base)) if end <= base.start => {
-                    let (left, right) = self.arena.split_at_mut(base.start);
-                    Some((&right[..base.len()], &mut left[start..end]))
-                }
-                _ => None,
-            };
-            if let Some((base, output)) = target {
-                write(base, output)?;
-                let hash = self.hash_placed(index, kind, cursor, start..end);
-                return Ok((hash, self.publish(cursor, length)));
-            }
+        if let Some(DeltaOutput {
+            cursor,
+            start,
+            base,
+            bytes,
+        }) = self.delta_output(parent, restored, length)?
+        {
+            write(base, bytes)?;
+            let hash = self.hash_placed(index, kind, cursor, start..start + length);
+            return Ok((hash, self.publish(cursor, length)));
         }
-
         // A wrap or a long output can overlap the only live copy of its base.
         let base = restored
             .or_else(|| self.get(parent))
@@ -214,6 +240,56 @@ impl Cache {
         write(base, &mut output)?;
         let hash = object_hash(kind, &output);
         Ok((Some(hash), self.insert(&output)))
+    }
+
+    fn restore_full(
+        &mut self,
+        object: &Object,
+        decoder: &mut Decoder,
+        compressed: &[u8],
+    ) -> Result<(BaseBytes, Option<NonZeroU64>)> {
+        let length = object.decoded_size as usize;
+        if let Some((cursor, start)) = self.place(length) {
+            self.protect_hash(cursor, length);
+            let output = &mut self.arena[start..start + length];
+            decoder.base(compressed, output, length)?;
+            verify_restored(object, output)?;
+            return Ok((BaseBytes::Cached, self.publish(cursor, length)));
+        }
+        let mut output = vec![0; length + 1];
+        decoder.base(compressed, &mut output, length)?;
+        output.truncate(length);
+        verify_restored(object, &output)?;
+        Ok((BaseBytes::Restored(output), None))
+    }
+
+    fn restore_from(
+        &mut self,
+        object: &Object,
+        parent: &Object,
+        restored: Option<&[u8]>,
+        length: usize,
+        write: impl FnOnce(&[u8], &mut [u8]) -> Result<()>,
+    ) -> Result<(BaseBytes, Option<NonZeroU64>)> {
+        if let Some(DeltaOutput {
+            cursor,
+            base,
+            bytes,
+            ..
+        }) = self.delta_output(parent, restored, length)?
+        {
+            write(base, bytes)?;
+            verify_restored(object, bytes)?;
+            return Ok((BaseBytes::Cached, self.publish(cursor, length)));
+        }
+        let base = restored
+            .or_else(|| self.get(parent))
+            .context("missing delta base")?;
+        let mut output = vec![0; length];
+        write(base, &mut output)?;
+        verify_restored(object, &output)?;
+        let cached = self.insert(&output);
+        Ok((BaseBytes::Restored(output), cached))
     }
 }
 
@@ -290,25 +366,61 @@ fn with_copy_plan<T, S>(
     )
 }
 
-fn decode_delta(guest: Option<&mut Guest>, base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
+fn write_rust_delta(base: &[u8], delta: &[u8], at: usize, output: &mut [u8]) -> Result<()> {
+    let mut written = 0;
+    replay_delta(base, delta, at, output.len(), |bytes| {
+        let end = written + bytes.len();
+        output[written..end].copy_from_slice(bytes);
+        written = end;
+    })
+}
+
+fn verify_restored(object: &Object, bytes: &[u8]) -> Result<()> {
+    ensure!(
+        Some(object_hash(object.kind, bytes)) == object.hash,
+        "object changed during indexing"
+    );
+    Ok(())
+}
+
+fn restore_delta(
+    cache: &mut Cache,
+    object: &Object,
+    parent: &Object,
+    restored: Option<&[u8]>,
+    guest: Option<&mut Guest>,
+    delta: &[u8],
+) -> Result<(BaseBytes, Option<NonZeroU64>)> {
+    let base_len = parent.decoded_size as usize;
+    let (at, expected) = delta_header(delta, base_len)?;
+    ensure!(
+        expected == object.decoded_size as usize,
+        "object changed during indexing"
+    );
     if let Some(guest) = guest {
-        let (_, expected) = delta_header(delta, base.len())?;
-        let planned = with_copy_plan(guest, base.len(), expected, delta, &mut (), |_, spans| {
-            let mut output = vec![0; expected];
-            gather(spans, base, delta, &mut output)?;
-            Ok(output)
+        let planned = with_copy_plan(guest, base_len, expected, delta, cache, |cache, spans| {
+            cache.restore_from(object, parent, restored, expected, |base, output| {
+                gather(spans, base, delta, output)
+            })
         })?;
-        if let Some(output) = planned {
-            return Ok(output);
+        if let Some(result) = planned {
+            return Ok(result);
         }
-        let length = u32::try_from(base.len())?.to_le_bytes();
-        guest.with_array("delta", 1, &[&length, base, delta], |bytes| {
+        let base = restored
+            .or_else(|| cache.get(parent))
+            .context("missing delta base")?;
+        let length = u32::try_from(base_len)?.to_le_bytes();
+        let output = guest.with_array("delta", 1, &[&length, base, delta], |bytes| {
             ensure!(bytes.len() == expected, "invalid delta output length");
+            verify_restored(object, bytes)?;
             Ok(bytes.to_vec())
-        })
-    } else {
-        rust_delta(base, delta)
+        })?;
+        let cached = cache.insert(&output);
+        return Ok((BaseBytes::Restored(output), cached));
     }
+    cache.restore_from(object, parent, restored, expected, |base, output| {
+        write_rust_delta(base, delta, at, output)
+    })
 }
 
 fn remember_delta(
@@ -358,12 +470,7 @@ fn remember_delta(
         )?
     } else {
         cache.compose(index, parent, uncached, kind, expected, |base, output| {
-            let mut written = 0;
-            replay_delta(base, delta, at, expected, |bytes| {
-                let end = written + bytes.len();
-                output[written..end].copy_from_slice(bytes);
-                written = end;
-            })
+            write_rust_delta(base, delta, at, output)
         })?
     };
     Ok((hash, expected, cached_at))
@@ -413,40 +520,43 @@ impl Resolver<'_> {
             self.pending.push(node);
             anchor = object.parent.map(|parent| parent.get() as usize - 1);
         }
-        let mut bytes: Option<Vec<u8>> = None;
+        let mut base_bytes = BaseBytes::Cached;
+        let mut commands = Vec::new();
         while let Some(node) = self.pending.pop() {
             let object = &self.index[node];
             let length = object.compressed_size as usize;
             self.compressed.resize(length, 0);
             self.file
                 .read_exact_at(&mut self.compressed, u64::from(object.compressed_start))?;
-            let payload_size = object.payload_size as usize;
-            let mut payload = vec![0; payload_size + 1];
-            self.decoder
-                .base(&self.compressed, &mut payload, payload_size)?;
-            payload.truncate(payload_size);
-            let decoded = match object.parent {
-                Some(parent) => decode_delta(
+            let (decoded, cached_at) = if let Some(parent) = object.parent {
+                let payload_size = object.payload_size as usize;
+                commands.resize(payload_size + 1, 0);
+                self.decoder
+                    .base(&self.compressed, &mut commands, payload_size)?;
+                let restored = match &base_bytes {
+                    BaseBytes::Restored(bytes) => Some(bytes.as_slice()),
+                    BaseBytes::Cached => None,
+                    BaseBytes::RereadBudget => unreachable!(),
+                };
+                restore_delta(
+                    &mut self.cache,
+                    object,
+                    &self.index[parent.get() as usize - 1],
+                    restored,
                     guest.as_deref_mut(),
-                    bytes
-                        .as_deref()
-                        .or_else(|| self.cache.get(&self.index[parent.get() as usize - 1]))
-                        .context("missing delta base")?,
-                    &payload,
-                )?,
-                None => payload,
+                    &commands[..payload_size],
+                )?
+            } else {
+                self.cache
+                    .restore_full(object, &mut self.decoder, &self.compressed)?
             };
-            ensure!(
-                Some(object_hash(object.kind, &decoded)) == object.hash,
-                "object changed during indexing"
-            );
-            self.index[node].cached_at = self.cache.insert(&decoded);
+            self.index[node].cached_at = cached_at;
             self.collect_hash();
             self.stats.reread += 1;
-            bytes = Some(decoded);
+            base_bytes = decoded;
         }
         self.stats.reread_bytes = projected;
-        Ok(BaseBytes::Restored(bytes.context("missing delta base")?))
+        Ok(base_bytes)
     }
 }
 
@@ -580,6 +690,52 @@ fn pending_hash_is_finalized_before_cache_wrap_overwrites_its_bytes() {
     cache.arena[reused].fill(113);
     assert_eq!(cache.completed_hashes.as_slice(), &[(0, expected)]);
     assert!(cache.waiting_hashes.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn restored_delta_publishes_only_after_its_hash_matches() {
+    let bytes = [23; 128];
+    let object = Object {
+        start: 0,
+        crc: 0,
+        kind: 3,
+        parent: None,
+        compressed_start: 0,
+        compressed_size: 0,
+        payload_size: 0,
+        decoded_size: bytes.len() as u32,
+        cached_at: None,
+        hash: Some(object_hash(3, &bytes)),
+    };
+    let mut cache = Cache::new();
+    let result = cache.restore_from(&object, &object, Some(&bytes), bytes.len(), |_, output| {
+        output.fill(42);
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(cache.cursor, 0);
+
+    let (state, cached_at) = cache
+        .restore_from(
+            &object,
+            &object,
+            Some(&bytes),
+            bytes.len(),
+            |base, output| {
+                output.copy_from_slice(base);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(matches!(state, BaseBytes::Cached));
+    assert_eq!(
+        cache.get(&Object {
+            cached_at,
+            ..object
+        }),
+        Some(bytes.as_slice())
+    );
 }
 
 #[cfg(test)]
