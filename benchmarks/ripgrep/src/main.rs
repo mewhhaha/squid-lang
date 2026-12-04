@@ -596,23 +596,35 @@ impl<'a> Guest<'a> {
         mut window: impl FnMut(&mut [u8]) -> io::Result<Option<(usize, usize)>>,
     ) -> io::Result<u64> {
         let (mut matches, mut line_hit) = (0, 0);
-        // Reuse one full-size packet. Growing it for larger files can leave
-        // pages from earlier packets resident.
+        // Reuse one packet. Short count scans add fifteen zero bytes so a
+        // SIMD confirmation at the end of the data stays inside the packet.
         let header = 8 + needle.len();
+        let padding = if !first_only && needle.len() <= 16 {
+            15
+        } else {
+            0
+        };
         let capacity = header + BLOCK + needle.len() - 1;
-        let pointer = self.reserve_packet(capacity)?;
+        let allocation = capacity + padding;
+        let pointer = self.reserve_packet(allocation)?;
         loop {
-            let packet = self.packet(pointer as usize, capacity)?;
-            let Some((starts, overlap)) = window(&mut packet[header..])? else {
+            let packet = self.packet(pointer as usize, allocation)?;
+            let Some((starts, overlap)) = window(&mut packet[header..capacity])? else {
                 break;
             };
-            let length = header + starts + overlap - 4;
+            let data_end = header + starts + overlap;
+            packet[data_end..data_end + padding].fill(0);
+            let length = data_end + padding - 4;
             packet[..4].copy_from_slice(&(length as u32).to_le_bytes());
             packet[4..8].copy_from_slice(&[
                 needle.len() as u8,
                 line_hit,
                 overlap as u8,
-                u8::from(first_only),
+                if padding == 0 {
+                    u8::from(first_only)
+                } else {
+                    2
+                },
             ]);
             packet[8..header].copy_from_slice(needle);
             let result = self.scan_packet(pointer)?;

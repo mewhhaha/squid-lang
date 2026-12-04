@@ -11,11 +11,12 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.5–2.2% more CPU and takes 1.3–2.1% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.7–5.1% more peak RSS than static musl Rust. |
-| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans | Dense-source CPU and four-worker sparse-source wall time still include losses to matched Rust. Sparse-log CPU led prefaulted Rust in the timer recheck and trailed it in the quiet confirmation. The lower-floor timer shows that 256 KiB mapped Squid uses 149–207% more peak RSS than 32 KiB buffered Rust. A 64 KiB mapping narrows that to 24–60%. |
+| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans. Padded count packets reduced dense-source CPU by 2.0–3.8% against the previous Squid runner. | In the latest repeat, Squid used 1.1–2.5% more dense-source CPU and 7.2–7.6% more sparse-log CPU than the fastest matched Rust. It led four-worker sparse-source wall time by 1.8–1.9%. With the lower-floor timer, 256 KiB mapped Squid used 222–261% more log peak RSS than 32 KiB buffered Rust. |
 | Immutable-asset HTTP | Static Squid leads all measured stock SWS and Ferron modes on CPU per request and peak RSS | In the latest full repeat at 32 clients, small-file p99 was 28.5–43.9% higher than uncached SWS and throughput was 2.5–4.3% lower than cached SWS. Against Rust in the same static binary, east mixed traffic used 2.38% more CPU and had 9.83% higher p99. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
+[Short count packets](../ripgrep/README.md#giving-short-count-packets-room-for-the-last-simd-load) ·
 [Small log-search footprints](../ripgrep/README.md#measuring-small-log-search-footprints) ·
 [Search worker scheduling](../ripgrep/README.md#keeping-a-file-batch-ready-for-workers) ·
 [Search count-buffer measurements](../ripgrep/README.md#smaller-count-buffers-and-one-matcher-per-process) ·

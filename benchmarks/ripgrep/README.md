@@ -4,6 +4,54 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Giving short count packets room for the last SIMD load
+
+Copied count packets for needles up to 16 bytes now carry 15 zero bytes
+after the input. The scanner uses the real byte length to limit candidate
+starts, literal lookahead, and newline detection. The extra bytes let it
+use its existing 16-byte confirmation at the end of the input. This uses
+the ordinary owned-array ABI. Filename packets and borrowed log scans
+keep their existing paths. [Guest scanner](scan.sq) · [Host packet writer](src/main.rs)
+
+| Source plan | CPU change vs archived Squid | Wall time change vs archived Squid |
+| --- | ---: | ---: |
+| Sparse count, 1 worker | −2.19% to −1.59% | −1.59% to −1.03% |
+| Sparse count, 4 workers | −2.84% to −1.23% | −3.71% to −0.93% |
+| Dense count, 4 workers | −3.76% to −1.97% | −1.16% to −0.23% |
+| Matching filenames | −5.16% to −2.26% | −1.58% to −1.17% |
+
+These are paired medians from 29 rounds on each placement. The filename
+packet is byte-identical. Its timings describe the complete rebuilt
+artifact, including code layout. In a separate replay using the same
+compiled guest with and without padding, padding saved **0.50–0.65%**
+dense-source CPU and added **0.29–0.90%** sparse-source CPU. That replay
+includes packet preparation and invocation cleanup. The full-process
+comparison includes directory traversal and reads as well.
+
+Of the **9,758** source files, **7,920** fit in 32 KiB. Changing the
+count window from 128 KiB to 32 KiB added about **3,445** packets in the
+input model. The same change saved **15–18%** peak RSS on single-worker
+sparse counts and added **3.3–4.9%** CPU in the width screen. With
+padding, 48 KiB saved **52–56%** peak RSS on the four-worker count
+plans and added **0.9–2.1%** CPU in the final series. The runner keeps
+128 KiB count windows. Packing more file windows into a single checked
+invocation could help amortize that extra work. The earlier batching
+probe bounds the savings from grouping alone and records the memory
+cost of staging independent windows. [Earlier batching comparison](file-batch-results.json)
+
+Squid beat both stock ripgrep modes on CPU, wall time, and peak RSS on
+all six original plans. Against the fastest matched Rust CPU medians,
+Squid used **1.1–2.5% more CPU** on dense source and **7.2–7.6% more**
+on sparse logs. Four-worker sparse-source wall time was about **1.8–1.9%**
+lower in this repeat. The single-worker source and borrowed log runners
+still have higher peak RSS than the lowest-memory Rust controls.
+
+All **11,416** timed outputs matched. The independent packet oracle
+checked padding that could otherwise complete a split literal or supply a
+newline, and verified recovery after malformed packets. Both static
+harnesses reproduced the six original output witnesses and passed the
+17 standard edge cases across 14 variants. [Timing pairs, artifact identities, and boundary witnesses](short-count-packets-results.json)
+
 ### Measuring small log-search footprints
 
 The musl harness now links its timer with musl. Both launchers use the
