@@ -798,6 +798,68 @@ response witnesses and drained the same **8 MiB** body after shutdown.
 
 [Paired timings, receive traces, socket settings, and witnesses](paced-connection-spread-results.json)
 
+#### Sending prepared file headers and bodies
+
+The original mixed plan contains **24** full 64 KiB responses among
+**152** requests. The file-region writer sends each prepared header
+with `MSG_MORE`, then sends the body with `sendfile`. A loopback replay
+used the exact 24 file bodies and a fixed replay header. It compared
+the split write with a single `sendfile` from a sealed frame.
+It also tested placing the body at a page boundary and cloning the
+body into an anonymous Btrfs file after the header. Each frame used
+one syscall and a median of two data segments. The split path also
+used two data segments.
+
+Combining the bytes in an ordinary sealed frame increased sender CPU
+by **0.1–4.2%** in the first replay series. The page-aligned frame
+changed CPU by **−2.3% to +6.8%**, and the Btrfs frame by **−3.9% to
++3.3%**, across paced and unpaced repetitions. The 24 sealed frames
+used **1,632 KiB** of allocated shmem on top of the original files.
+The clone shared filesystem extents for the file bodies. Its
+reported block count still includes shared extents. The replay starts
+with the frames prepared, so it excludes the work a live server
+would do to refresh Date and other varying headers.
+
+A separate replay made up to eight sockets ready together and used
+the same file bodies. At eight sockets, synchronous vectored sends
+reduced write CPU by **17.3–19.8%** against the split calls. Batched
+`io_uring` sends reduced it by **20.3–21.4%**. The ring used about
+**2.0%** less CPU than synchronous vectored sends there, and **6.1–8.7%**
+more CPU with one ready socket. The replay starts each burst with
+all its sockets ready. The full HTTP workload has independent
+clients.
+
+The smaller host prototype keeps the same bytes and syscalls and
+puts the prepared header and first file write under one readiness
+check. If the body would block after a successful header write, it
+reports the completed header bytes and resumes the body on the next
+poll. Across both paired mixed repeats, its CPU per request changed
+by **−2.8% to +4.5%** against split writes in the same executable.
+Mixed p99 changed by **−12.4% to +77.9%**. Median host CPU pressure
+over 60 seconds was **31.8–39.9%** in those comparisons. The small-file
+holdouts use the same code in both modes because they never enter the
+file-region writer. The flag's measured p99 was **7.5–13.8%** lower
+on those plans.
+
+The full mixed workload also ran with bodies cached in the existing
+snapshot writer. Keeping headers and bodies in separate vectors used
+**1.0–8.4% more CPU** and **28.5–28.6% more peak RSS** than the
+archived paced file-region runner. Its p99 changed by **−2.2% in the
+east** and **+7.0% in the west**. Flattening cached bodies used
+**74.6–75.1% more peak RSS**. The readiness and frame changes remain
+experimental. A batched transport would need real batches of ready
+sockets, bounded body storage, and cancellation and backpressure
+across the batch.
+
+The focused transport replays checked **507,392** complete headers
+and bodies. Both lookup engines matched the **283** full, **54**
+conditional, and **six** wire responses with each writer. The
+separate transport checks drained the same **8 MiB** body after
+shutdown. All **44,160,000** timed statuses and body lengths matched
+the original plans.
+
+[Paired timings, source patches, and response witnesses](file-frame-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
