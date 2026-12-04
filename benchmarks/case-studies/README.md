@@ -27,6 +27,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Counted delta plan appends](#bounding-the-delta-plan-append-loop) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Wider rare-byte scans](../ripgrep/README.md#scanning-wider-blocks-for-a-rare-byte) ·
+[Reusing checked search candidates](../ripgrep/README.md#keeping-checked-candidate-starts-after-a-match) ·
 [Search address spaces and page retirement](../ripgrep/README.md#splitting-four-workers-across-two-address-spaces) ·
 [Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
 [Native search code placement](../ripgrep/README.md#placing-the-native-search-code-on-fewer-pages) ·

@@ -4,6 +4,68 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Keeping checked candidate starts after a match
+
+The original dense source plan had **153,057** matches whose newline
+left candidate starts in the same 32-position group. The anchor mask
+already excluded most of those starts. Advancing to the next possible
+candidate skipped about **1.56 million** modeled starts. Returning
+that position alongside the matched line saved **1.3–1.6%** in
+dense-source packet replay and gave mixed results end to end.
+
+The first scanner that consumed the remaining mask in place added
+**19–21%** to dense-source replay CPU. Keeping the empty-group scan in a
+separate affine loop restored its fast range check. That build saved
+**6.7–8.4%** on dense-source packet CPU in the two quieter repeats. It
+used **1.0–3.1% less** CPU than the preceding shared-image scanner in
+the first 19-round full run. It used **1.3–2.2% more CPU** than
+the fastest matched Rust in that comparison. Scored peak RSS was
+**264 KiB** for the grouped scanner and **256 KiB** for the
+lowest-memory matched Rust.
+
+The affine loop made dense-log replay **15–21%** slower because it
+removed the successful line-offset predictor. On the original 32,224-byte
+packets, the first four matches within a 1 KiB sample identified two
+consecutive equal short offsets in **3,200 of 3,263** dense-log
+packets and in **zero** dense-source packets. Learning from that sample
+kept dense-log replay within **−0.3% to +2.1%** of the reference on
+both cores while saving **6.1–6.3%** on dense-source packet CPU. The
+owned x64 build still added **2.4–5.5% CPU** on dense logs. Waiting
+for four matches anywhere in the packet added **33.6–36.0% CPU** to
+single-worker sparse-source scans. In user-cycle samples of the sparse
+run, x64 split the hot 32-position predicate into two 128-bit masks and
+called the upper mask helper. The reference packed both halves into one
+AVX2 mask. An inline hint brought single-worker sparse-source CPU
+back to within **1.7–3.3%** of the reference. The new dispatch still
+had mixed full-command results. The case study keeps its
+existing count loop.
+
+The high-contention shared-image repeat had **67.6%** median host
+CPU pressure. The low-contention adaptive repeat had **4.0%**.
+The two additional source literals, `spin_lock` and `memcpy`, also
+matched the stock witnesses. Separate dense-source samples report
+**532–536 KiB** peak PSS for the grouped build and **520–528 KiB**
+for matched Rust with the same window.
+
+The standalone native control uses the same packet witnesses and an
+AVX2 two-anchor scan. It took **21.34 ms** on the dense-source replay,
+compared with **24.17 ms** for the previous shared-image scanner on
+the same core. Retaining its mask added about **2.1 ms**, and the
+64-position AVX-512 control took **23.41 ms**. Those C timings include
+a different newline fallback and serve as a bound for further work.
+A reusable bounded two-anchor search could keep the scan in one compact
+loop and return the first candidate group with a checked extent. That
+requires lowering and native code generation to preserve the bound,
+candidate order, and short-window fallback through the surrounding
+line-count loop.
+
+All **12,390** timed outputs, **308** memory-sampled outputs and
+**84** cycle-profiled outputs matched their witnesses. The native
+checks included **624,640** comparisons across candidate group
+positions, lookahead and pending lines, plus **435** CLI case checks.
+
+[Paired measurements, profile samples, source patches, and witnesses](mask-carry-results.json)
+
 ### Scanning wider blocks for a rare byte
 
 At 256 KiB, all **414** windows on the original sparse log plan
