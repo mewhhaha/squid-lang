@@ -4,6 +4,81 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Fusing SIMD confirmation masks in the native backend
+
+The dense-source sample concentrated in the scanner's two-anchor
+filter and literal confirmation. The generated C formed the byte
+mask, combined it with the requested lanes, and compared the result.
+The C emitter probe turned **23** instances of that Wasm sequence
+into native vector tests. It also tried an XOR test for the cases
+that compare two byte vectors for equality. Both versions kept the
+loads and traps in the original order, including for masks with bits
+above lane 15.
+
+At the 32,224- and 49,152-byte widths, the vector-test build changed
+paired dense-source CPU by **−0.7% to +0.9%** against the freshly
+profiled build of the same Wasm. XOR gave similarly small CPU
+changes. Machine block placement with the earlier profile saved
+**1.4–1.6%** in the first dense-source packet screen. That saving
+varied in the repeat. A new profile trained on independent text with
+four match densities and two separate source trees. It helped the
+dense-log packet replay more than the dense-source command.
+
+Link-time optimization kept the same Wasm, generated C, and training
+profile. ThinLTO used **2.4–3.1% fewer userspace cycles** in the
+separate dense-source profiles. Full LTO saved **2.3–5.1% paired
+CPU** at 32,224 bytes and ranged from **2.4% less to 0.02% more**
+at 49,152 bytes. Specializing functions for constant call arguments
+created a separate scanner body and gave smaller CPU savings at the
+narrow width. Across both linked repeats, the best Squid arms still
+used **2.2–4.9% more CPU** than the strongest matched Rust and tied
+at **256 KiB** scored peak RSS.
+
+The strongest Squid arms in the 21-round dense-source comparisons
+used **2.2–2.9% more CPU** than the strongest matched Rust. They took
+**4.3% longer to 1.2% less wall time** and tied at **256 KiB** scored
+peak RSS. In the five-plan count sweep, Squid led both stock ripgrep
+modes on CPU, wall time, and peak RSS in all ten comparisons. The
+192 KiB mapped Squid log reader used **20.5–20.6% less dense-log CPU**
+than the strongest matched Rust.
+
+The pack experiment's smaller executable mappings also applied to
+search. With one-page groups, the same-binary PGO control's sampled
+total PSS fell **4–24 KiB** in Squid and **4–20 KiB** in Rust across
+the four threaded plans and both core placements. Scored peak RSS
+stayed flat for the Squid mapping variants. The separate PSS runs
+measured the process's resident pages directly, including the
+executable and each worker's input buffer. The smaller logged
+`wait4` values in some vector-test builds corresponded to at most
+**8 KiB** less sampled total PSS than the freshly profiled control.
+Their sampled executable text stayed at **174 KiB**.
+
+An alternate predicate lowering is a local backend change. Both
+variants remain diagnostic given the small and inconsistent CPU
+effects. The filter advances past 32 checked candidate starts at a
+time, but a confirmed candidate's 16-byte load goes through a new
+view check and native extent check. A broader proof could carry the
+filter's validated input extent across those branches into literal
+and newline loads. It would have to prove that the mask's first set
+bit stays in the checked group and preserve the original fallback
+when the host binds a shorter input. The original Wasm makes those
+checks explicit, so the change would apply through ordinary Squid
+views. The best Squid arms spent about **75 million** userspace cycles
+in the dense-source profile, against **67–71 million** in the matched
+Rust samples. That difference bounds the opportunity across the
+whole scanner. [Earlier bounded-load probe](#carrying-filter-bounds-into-literal-confirmation)
+
+All **12,004** timed outputs, **560** residency-sampled outputs,
+**170** profiled outputs, and **252** additional CLI checks matched
+their witnesses. The native fixtures exercised **196,608** masks
+and **36** truncations per build across nine baseline, vector,
+portable, and hardened configurations. Each of the ten scanner
+builds passed **13,518** packet checks and five malformed-packet
+recovery checks. Each native Wtime gate passed **233** tests with
+two ignored, including the gate with XOR emission enabled.
+
+[Paired timings, native profiles, and SIMD oracles](native-mask-predicate-results.json)
+
 ### Splitting cold blocks out of the hot scanner function
 
 Clang trained on the earlier independent Squid source and synthetic
