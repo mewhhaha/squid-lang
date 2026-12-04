@@ -1008,6 +1008,72 @@ passed **50** tests, with one ignored, including the new partial-write
 and registered-body checks.
 [Paired timings, memory profiles, source patches, and witnesses](complete-http-frame-results.json)
 
+#### Packing the static server's relocations
+
+The static GNU build stored **353,928 bytes** of relocation records
+in `.rela.dyn`. Linking the same source, guest archive, optimization
+profile, and symbol order with LLD's RELR option reduced the two
+relocation tables to **4,808 bytes** combined. The stripped
+executable shrank by **384 KiB**. In the cold-inode probe, the
+complete file cache at server readiness fell from **1,319 to
+1,223 pages** on both placements. This saving also appeared in the
+physical file cache. The test used the glibc 2.44 static PIE loader.
+
+An independent userspace profile identified 67 frequently used
+functions. Reordering those functions reduced their footprint from
+**78 to 73** 4 KiB pages. The new order still raised Squid's scored
+peak RSS by **72–136 KiB**. At server readiness the trace already
+showed **128 KiB** more executable text, before the timed traffic.
+This locates the extra footprint in startup code placement. Some
+executable pages had been reclaimed by the end of the timing
+rounds. The packed-relocation repeat refreshed each executable
+and the load generator before every launch.
+
+A separate probe kept every file page cached and touched one byte
+in each of 56 executable regions. Both normal and random access
+advice installed **896** pages. Bracketing the touched pages with
+mapping boundaries installed **56**. An executable with 16 KiB
+mapping boundaries reduced concurrent Squid peak RSS in the phase
+trace by **356–400 KiB**, while both modes still pulled all
+**1,319** executable pages into the cache on a cold launch. It added
+**225** executable mappings. This kernel uses **192 bytes** per
+VMA structure before the associated indexing overhead. The
+mapping split remains a diagnostic.
+[Linux fault-around implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/ca20d5a011d35fc25e328fe31ac47f7aae557c5a/mm/memory.c)
+
+Linking the profiled functions into a separate executable load
+segment also left the entire binary cached at server readiness.
+That build occupied **1,335** cold file pages when the ordinary
+link occupied **1,319**. Packing relocations is a link-only change
+with a verified reduction in file bytes. A startup-aware code
+layout would need to sample initialization as well as steady
+traffic. The phase trace puts the current cost of ignoring startup
+placement at two 64 KiB text regions in this build.
+
+Packing relocations lowered Squid's median peak RSS by **444–456
+KiB** across all six borrowed-dispatch comparisons with the earlier
+link. These are paired changes over seven rounds per plan and placement.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −1.0% to +0.4% | −6.3% to −0.2% | +2.0% to +4.2% | −11.8% to −11.7% |
+| Small, 32 clients | −3.5% to +3.2% | −1.8% to +7.3% | −2.1% to +1.2% | −11.0% |
+| Mixed, 32 clients | −1.9% to +1.5% | −2.0% to +2.0% | −4.8% to −0.3% | −10.3% to −10.2% |
+
+Both catalog engines ran with packed relocations. The strongest
+matched Rust still used **120–168 KiB** less peak RSS than the
+best Squid build in this repeat. The best Squid configurations
+used **45.5–48.1%** less peak RSS than the lowest-memory stock
+server. The packed build is recorded as a benchmark link option
+for this toolchain.
+
+The reordered and packed builds each reproduced the **283** full,
+**54** conditional, and **six** wire witnesses per engine and
+the **8 MiB** graceful drain. The fragmented and pipelined
+borrowed-header checks also matched. All **73,392,000** scored
+status and length checks matched across the three comparisons.
+[Link inputs, recorded phases, timings, and wire witnesses](http-layout-and-relocations-results.json)
+
 #### Serving prepared responses from borrowed request headers
 
 The HTTP/1.1 parser now has an experimental path that offers a
