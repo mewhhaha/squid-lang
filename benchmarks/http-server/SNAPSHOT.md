@@ -382,6 +382,75 @@ The executable also reproduced the prior full, conditional, and wire
 response hashes and drained the same **8 MiB** body after shutdown.
 [Profiles, paired runs, syscall exposure, and socket witnesses](socket-pacing-profile-results.json)
 
+#### Timing the typed finish hook and trie prefixes
+
+The recorded guest exports `squid:finish_invocation`. Wtime's typed
+finish hook looks for `wtime:finish_invocation`, so the adapter used the
+named export. A C-backend probe resolves the existing Squid name as a
+fallback and keeps the original signature, trap checks, and borrow
+cleanup. Switching between named and typed finish in the same artifact
+saved **0.35–1.2 ns** per lookup across the two original path lists and
+cores. Skipping the entry floating-point mode write when the host was
+already using the Wasm mode added **0.51–0.70 ns** to typed lookups in
+the direct test. A separate Wasm fixture verified rounding,
+host-mode restoration on traps, and recovery across five host modes.
+
+Against named finish in the same server binary, typed finish changed CPU
+by **−1.6% to −0.6%** for 32-client small files and by **+0.3% to +3.2%**
+for mixed traffic. The small-file arm still used **2.3–5.6% more CPU**
+than matched Rust in that binary. The direct bound is below **0.04%** of
+request CPU, so the full-server variation provides little support for
+generalizing the C change across Wtime's backends for speed.
+
+An ordinary Squid trie can skip a run of unambiguous edges when the
+remaining raw path bytes match. The three-byte variant skipped
+**32.4%** of transitions on small paths and **39.7%** on mixed paths.
+It resumes ordinary traversal on partial prefixes or escaped input.
+The direct test saved **3.6–4.5%** on small paths and **11.8–19.4%** on
+mixed paths. The generated module grew from **13,683** to **15,339
+bytes**. All four modules returned the same results on **23,580** paths
+and recovered from invalid borrowed bindings.
+
+A four-byte variant allowed literal dots in the prefix and stored
+the dot count in the same descriptor. It skipped **43.2%** of small
+and **41.4%** of mixed transitions. In the follow-up direct test it
+saved **9.3–9.8%** on small paths and **7.7–12.7%** on mixed paths.
+The three-byte variant stayed faster on mixed paths in that test.
+The two dotted variants passed the same path and binding oracle.
+
+The scored trie replay loaded both the control and the three-byte
+guest into the same server binary. The control reproduced the archived
+Wasm byte for byte. The table shows paired changes against that control
+in seven rounds per plan and placement.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −5.5% to −1.2% | −7.7% to +6.6% | 0.0% to +3.1% | −1.8% to −0.5% |
+| Small, 32 clients | +0.4% to +0.6% | −9.5% to −0.8% | −0.4% to +6.5% | +0.8% to +0.9% |
+| Mixed, 32 clients | +1.1% to +2.5% | −2.5% to −0.9% | −0.4% to +2.3% | −0.1% to +1.3% |
+
+The trie still used **1.6–4.0% more CPU** than Rust on the concurrent
+plans in the same dynamic host. The dynamic runner also had **68–75%**
+higher peak RSS than the retrained static Squid arm. The lookup changes
+remain diagnostic. The original driver checked **42,504,000** statuses
+and body lengths across the two comparisons. Each verified probe
+reproduced the **283** full, **54** conditional, and **six** wire
+responses and the exact **8 MiB** graceful-shutdown transfer.
+
+The three-byte shortcut saves **3–4 ns** on small paths and **11–16 ns**
+on mixed paths in the direct test, an estimated **0.06–0.32%** of
+concurrent request CPU at the measured static server costs. Packing
+the intermediates into true radix edges could reduce table size, with
+new work to preserve normalization and fallback for escapes. A larger
+compiler and runtime change could expose a checked, instance-free call
+for exports proven to read only their borrowed input and immutable
+tables. ABI 8's `io` export still uses the per-instance bind, call,
+finish, and unbind sequence even for this scalar result. At **60–110
+ns** for the measured lookup, eliminating all of it would bound the
+CPU gain to a few percent. The client scheduling and socket traces
+point to a separate transport problem for p99.
+[Paired timings, probes, source patches, and witnesses](typed-hook-radix-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
