@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The best public Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The pack-only musl executable cut Squid peak RSS by 9.1–11.0% against the combined musl runner. | With the pack-only links available to both engines, the best public Squid builds used 1.0–2.0% more CPU and took 0.7–2.5% longer than the strongest matched Rust. Squid used 6.4–6.9% more peak RSS on the smaller pack and 1.9–2.4% more on the larger one. [Pack-only repeat](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache) |
+| Git pack indexing | The best public Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The pack-only musl executable cut Squid peak RSS by 9.1–11.0% against the combined musl runner. | In the execution-profile link repeat, the best Squid arms used 0.7–2.2% more CPU and took 0.9–2.2% longer than the strongest matched Rust by absolute median. Squid used 7.0–10.0% more peak RSS on the smaller pack and 9.4% more on the larger one. [Pack-only repeat](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache) · [Execution-profile link repeat](#grouping-pack-functions-reached-during-training) |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The 192 KiB readers led matched Rust on dense-log CPU and the latest log wall times. Separate narrow-window configurations tied Rust on the timer's single-process peak RSS. | In the latest repeat, Rust used 2.7% less sparse-log CPU on one placement by absolute median. Two forked Squid readers at 64 KiB reached 576–580 KiB of group PSS against 556–560 KiB for matched Rust. In the dense-source width repeat, the best existing forward scanners used 2.2–3.4% more CPU and took 1.8–2.6% longer than the fastest matched Rust. [Log repeat](../ripgrep/README.md#batching-page-retirement-inside-each-search-worker) · [Reverse scan and width repeat](../ripgrep/README.md#counting-lines-from-the-end-of-each-search-window) |
 | Immutable-asset HTTP | In the request-head repeat, the best archived Squid arms used 21.3–32.0% less CPU and 45.5–48.0% less peak RSS than the strongest stock arms. They led stock throughput on all six plans and paired p99 on four. | With the freshly trained Rust variants included, Squid used 1.8–5.8% more CPU and 3.0–4.8% more peak RSS than the strongest matched Rust. Both east concurrent p99 comparisons favored Squid by absolute median and stock by 2.7–2.8% in the paired comparison. [Request-head repeat](../http-server/SNAPSHOT.md#removing-the-synthetic-request-head-and-borrowing-the-target-path) |
 
@@ -28,6 +28,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Borrowed pack commands and bounded plan replies](#borrowing-delta-commands-and-capping-plan-replies) ·
 [Packed relocations and pack executable residency](#packing-relocations-in-the-musl-pack-runner) ·
+[Pack linker order from execution profiles](#grouping-pack-functions-reached-during-training) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·
 [Profile-guided pack runner and peak RSS](#training-the-linked-pack-runner) ·
@@ -3672,6 +3673,52 @@ All **4,408** timed indexes and **680** residency-sampled indexes
 matched Git. The probes also passed **2,349** fixture and pipe checks.
 
 [Paired timings, ELF layouts, profiles, and Git index witnesses](pack-elf-residency-results.json)
+
+### Grouping pack functions reached during training
+
+Each split-engine link keeps the cycle-sampled symbol prefix and
+appends functions with a nonzero counter in the existing independent
+catalog and forward pack profiles. One order ranks the added functions
+by counter and the other preserves their original address order. The
+rebuild reproduced both earlier sampled-order links byte for byte and
+used the same 42 link inputs per engine.
+
+With 64 KiB segment alignment, the selected Squid symbols occupied
+**39 pages instead of 46**. The selected Rust symbols occupied
+**30 pages instead of 37**. In the separate residency runs, installed
+executable text at sampled peak RSS was identical for the sampled and
+execution orders under that alignment. On the unaligned links, the
+change in installed Squid text ranged from **64 KiB less to 64 KiB
+more** across placements, packs, and cache conditions. All the warm
+and cold runs verified the Git indexes.
+
+In the 13-round original-pack repeat, the unaligned counter order
+changed Squid CPU by **−0.57% to +0.37%** and peak RSS by **−2.85%
+to 0%** against the unaligned sampled order. With 64 KiB alignment,
+the two orders had equal paired peak RSS on every original plan. The
+unaligned address order saved **3.14%** RSS on the west small-pack
+comparison and increased it by **0.37%** in the east. On the
+Squid-history holdout, that order saved **1.02–2.27%** CPU against
+the sampled order. The best Squid CPU result still trailed matched
+Rust by **1.1–2.3%** by absolute median. The variants remain experiments.
+
+By absolute median, the best Squid arm for each metric led both stock
+indexers on both packs. The matched Rust CPU gap was **0.7–2.2%**.
+The scored RSS gap was **128–196 KiB**, depending on the pack and
+placement. Alternate names for byte-identical link controls were timed
+separately. Their timing spread supplies a check on small differences.
+
+All **1,624** timed indexes and **288** residency-sampled indexes
+matched Git byte for byte.
+
+Keeping the sampled order avoids new profiling work for the current
+build. A larger change is writing an ordinary Squid-owned result into
+an exclusive caller reservation. The earlier private-destination
+experiment saved **0.4–1.6% CPU** in the same-binary comparison. A
+public implementation would need checked input and destination spans,
+exclusive lifetimes and trap cleanup. Reducing the symbol spread alone
+left the page-residency gap intact.
+[Paired timings, executed symbols, and page traces](pack-executed-layout-results.json)
 
 ## Reproduce
 
