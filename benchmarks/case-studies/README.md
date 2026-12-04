@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | Squid leads Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The bounded decompression retry saved 0.4–1.9% CPU in the unprofiled Squid builds. | In the profile-guided repeat, the best Squid builds used 0.8–2.4% more CPU and took 1.1–3.2% longer than the strongest matched Rust. Paired peak RSS was 0.3–1.4% lower on the smaller pack and 1.8–1.9% higher on the larger one. |
+| Git pack indexing | The best public Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. The pack-only musl executable cut Squid peak RSS by 9.1–11.0% against the combined musl runner. | With the pack-only links available to both engines, the best public Squid builds used 1.0–2.0% more CPU and took 0.7–2.5% longer than the strongest matched Rust. Squid used 6.4–6.9% more peak RSS on the smaller pack and 1.9–2.4% more on the larger one. [Pack-only repeat](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache) |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. Four 192 KiB readers led matched Rust by 4.4–4.6% on sparse-log CPU and 13.6–15.1% on dense-log CPU in the latest repeat. Separate configurations tied Rust on the timer's single-process peak RSS. | The fastest matched Rust finished the sparse log search 0.3% sooner on one placement. Two 64 KiB readers in one address space reached 560 KiB of group PSS against 544–548 KiB for matched Rust. The four-reader Squid runner used over 1 MiB. On dense source, the best Squid configurations still used 4.5–4.8% more CPU and took 3.0–3.8% longer than the fastest matched Rust. |
 | Immutable-asset HTTP | The best measured Squid builds used 20.8–30.5% less CPU and 45.5–48.1% less peak RSS than the strongest stock arms in the packed-relocation repeat. They led stock p99 in four of six comparisons. | With packed relocations available to both engines, the best Squid builds used 1.8–6.9% more CPU and 3.1–4.0% more peak RSS than the strongest matched Rust. Squid's p99 was 13.5% higher than stock on concurrent small files in the west and 6.4% higher on mixed traffic in the east. |
 
@@ -3469,6 +3469,63 @@ with valid outer pack checksums. The four guest variants reproduced the
 **5,628** recorded plans and agreed on **677** boundary and trap-recovery
 cases per variant. All **7** native tests passed.
 [Paired samples, source patches, and exact artifacts](pack-window-retry-results.json)
+
+### Linking a pack-only runner and replaying directly into the cache
+
+The pack-only executable keeps the same pack entry point and both engines.
+It omits the other case studies from the executable. GNU and musl build
+the same sources and use the same guest archives as their combined
+runner controls. Fresh profiles use independent Squid and Ink packs and
+cover file input, pipes, the forward scan, and the catalog fallback.
+
+The pack-only musl executable shrank from **1.83 MiB to 0.74 MiB** and
+cut Squid peak RSS by **9.1–11.0%** against the combined profiled musl
+runner. Paired CPU ranged from **0.1% lower to 1.5% higher**. Matched
+Rust benefited from the same links. The original-pack repeat ran 19
+paired rounds per pack on each of two physical cores. The best public
+Squid build for each metric led both stock indexers in every comparison.
+It used **40.5–41.8% less CPU** than the fastest stock reference.
+Separate process samples put the musl savings at **216–236 KiB** of
+file-backed PSS and **20–24 KiB** of anonymous PSS.
+
+| Configuration | CPU vs strongest matched Rust | Wall time vs strongest matched Rust | Peak RSS vs strongest matched Rust |
+| --- | ---: | ---: | ---: |
+| Best public Squid, `pen.pack` | +1.0% to +1.3% | +0.7% to +1.9% | +6.4% to +6.9% |
+| Best public Squid, `pen-generated.pack` | +1.8% to +2.0% | +1.5% to +2.5% | +1.9% to +2.4% |
+| Best private destination, `pen.pack` | +0.4% to +0.9% | +0.3% to +1.2% | +6.7% to +7.0% |
+| Best private destination, `pen-generated.pack` | +1.7% to +2.0% | +1.2% to +2.1% | +1.8% to +2.1% |
+
+Packed relocations reduced the GNU runner's relocation data from
+**85,200 to 1,512 bytes**. Squid's paired peak RSS was essentially flat on
+the larger pack and **4.2% higher** on the smaller one. The musl runner
+still used less memory. Those links remain diagnostic.
+
+The private destination probe uses the current reader and the checked
+cache paths for forward scans and rereads. In the first holdout run it
+trapped at a **2,736,492-byte** transport request. Rebuilding with the
+public runner's **128 MiB** transport budget resolved the failure on GNU
+and musl. The same-binary control keeps returning a checked copy plan.
+Against that control, the private destination, scalar header, and
+deferred-reset combination saved **0.4–1.6% CPU**. The private
+configuration still lost every original scored comparison to the best
+matched Rust link.
+
+On the separate Squid-history pack, the best public links used
+**1.4–2.7% more CPU** and **0.05–0.06% more peak RSS** than matched
+Rust. The private destination links used **1.5–2.1% more CPU** there.
+
+The smaller executable is a low-effort way to reduce the pack application's
+resident footprint. Removing the plan transfer from the portable path
+requires a compiler and host contract that binds a checked destination for
+an ordinary owned array return and releases it on return or trap. The
+current compiler accepts one scalar paired with a read-only view, rejects
+two views and writes through a view, and the public CLI rejects the
+private destination export. The checked-plan decoder remains the public
+case-study implementation.
+
+All **4,292** timed indexes matched Git byte for byte. The runs also
+passed **1,404** fixture and pipe comparisons and **12** native tests.
+[Paired samples, build patches, and ABI reproducers](pack-layout-and-destination-results.json)
 
 ## Reproduce
 
