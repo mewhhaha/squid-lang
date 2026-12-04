@@ -17,6 +17,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
 [Pack ring layout model](#shrinking-the-pack-ring-without-extra-rereads) ·
+[Pack ring runtime results](#measuring-wrapped-records-in-the-pack-runner) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Short count packets](../ripgrep/README.md#giving-short-count-packets-room-for-the-last-simd-load) ·
@@ -2955,6 +2956,55 @@ hasher can consume split spans without scratch copies or aliased pages
 becoming resident. That change touches both read and write paths. The
 model provides a bound for the redesign and leaves the measured pack
 rankings on the 1 MiB runner. [Model inputs, settings, and reproduction](pack-ring-layout-model.json)
+
+#### Measuring wrapped records in the pack runner
+
+The 960 KiB prototype mapped the same Linux backing memory twice so
+the inflater and paired hasher could consume one contiguous span across
+a wrap. Separate mapping samples found **1,496–1,532 KiB** resident in
+the aliases and **960 KiB** of proportional set size. In the scored
+runs, musl peak RSS rose **13.1–14.3%** against the maintained runner.
+Retiring the primary and secondary page mappings as records expired
+brought the sampled ring RSS down to **964 KiB**. That mode used
+**1.7–1.9% less** peak RSS and **1.2–5.4% more CPU** than maintained
+musl Squid. A separate instrumented run counted **74** and **228**
+retirement calls and about **1,100** and **2,500** additional minor
+faults against the unretired mirror. The calls themselves accounted for
+**0.37** and **0.77 ms** of thread CPU, including the measurement calls.
+[Linux mapping advice](https://www.man7.org/linux/man-pages/man2/madvise.2.html)
+
+A safe Rust prototype reserved **8 KiB** after a **976 KiB** logical
+ring. It kept short wrapped records contiguous in the existing buffer
+and used ordinary wrap padding when a record exceeded the reserved
+space. The larger pack reread **252** objects and **2,013,021 bytes**,
+matching the model and adding one object and 164 bytes over the 1 MiB
+runner. The smaller pack kept its original reread counts. Compared
+with the same configurable binary with the suffix disabled, CPU moved
+between **2.5% lower and 0.6% higher** on musl and **3.1% lower and
+2.1% higher** on GNU. These are paired medians from 23 runs per pack
+on each of two physical cores.
+
+The fixed build removed the diagnostic option. On musl it saved
+**1.4%** peak RSS on the smaller pack and added **1.8%** on the larger
+one. It used **3.5–3.6%** more peak RSS than matched musl Rust on the
+original packs. Fixed GNU Squid used **0.7% less to 2.5% more CPU**
+than the archived linked Rust control and led Git and Gitoxide on all
+three original metrics. The fresh Squid-history holdout had mixed CPU
+results and little RSS change against maintained Squid. The wrap
+prototypes remain diagnostic. All **4,748** timed indexes matched Git,
+and **640** boundary and pipe checks passed. The native tests also
+checked hash retirement before a wrapped record is overwritten.
+
+The bounded suffix is a local cache change that avoids remapping or
+copying records. Its modeled **40 KiB** capacity saving became a
+placement-dependent CPU and RSS tradeoff in the whole process. The
+larger CPU opportunity is still the separate guest plan and host range
+walk. The earlier destination prototype measured **0.46–1.69%** CPU
+savings from fusing them. The current compiler accepts a scalar paired
+with a read-only input view. It still rejects two host views and writes
+through a view. An exclusive host destination would need an entry ABI
+contract for capacity, ownership, and trap cleanup.
+[Timings, mapping samples, artifact identities, and ABI reproducers](pack-ring-wrap-results.json)
 
 ## Reproduce
 
