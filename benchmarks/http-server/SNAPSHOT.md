@@ -489,7 +489,8 @@ the archived build's size. Separate warmed small-file samples still
 showed **4,656 KiB** resident versus **4,060 KiB** in the archive.
 File-backed PSS was **3,516 versus 2,900 KiB**, while anonymous
 memory was **1,132 versus 1,152 KiB**. The memory difference is in
-the host's file-backed mappings.
+the host's file-backed mappings. The following residency experiment
+measures how much of that difference changes with file preparation.
 
 The table gives paired changes for the independently profiled
 instance-free runner on the original closed-loop plans. The reference
@@ -521,6 +522,61 @@ All six checked server configurations reproduced the **283** full,
 **8 MiB** graceful-shutdown transfer. The unmodified load driver
 verified **50,688,000** timed statuses and body lengths.
 [Timings, decoded proof, profiles, and reproducers](scoped-view-results.json)
+
+#### Code placement and executable file residency
+
+The linker grouped functions sampled on independent traffic from
+both lookup engines and both CPU placements. The same **89**
+functions occupied **72** pages after ordering, down from **89**.
+Both links used the same source, guest module, and optimization
+profile. In a separate small-file probe, executable PSS fell from
+**1,948 to 1,920 KiB** with function ordering. Aligning the ELF load
+segments to 64 KiB improved that to **1,852 KiB**.
+
+The largest residency difference came from how the executable file
+entered the page cache. A byte-identical copy of the symbol-bearing
+control increased sampled RSS from **3,920 to 4,840 KiB**, while a
+hard link to the original measured **3,916 KiB**. In a same-inode
+test of the stripped control, writing the file and then syncing it
+both produced **4,844 KiB** process RSS. Evicting and reading back
+that file brought it to **3,852 KiB**. All **896** executable text
+pages were cached before launch in each case. The aligned build
+measured **4,448 KiB** after writing or syncing and **3,808 KiB**
+after eviction and readback. The Linux fault handler can map nearby
+cached pages when a program faults on an instruction page.
+[Linux fault-around implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/e521f516716de7895acd1b5b7fac788214a390b9/mm/memory.c)
+
+With the ordinary stripped executables in the original HTTP plans,
+the aligned runner used **7.0–8.4% less** peak RSS and **0.1–1.9%
+less** CPU per request than the stripped control. Against the
+fastest matched Rust, concurrent small-file CPU was **0.1–1.3%
+lower**, while peak RSS still ran about **10% higher** than the
+archived Rust runner. On mixed requests its p99 exceeded the
+fastest stock medians by **10.4–52.4%**.
+
+A second seven-round run at each placement prepared every server and
+the load generator the same way. It copied each executable byte for
+byte, evicted the private copy's cached pages, read it sequentially, and
+confirmed that every file page was cached before scoring. The aligned
+runner used **2.5–3.8% less** peak RSS than the stripped control across
+all six plan and placement combinations. Peak RSS was within **0.9%**
+of the lowest matched Rust measurement throughout. Across those plans
+and placements, CPU per request ranged from **0.2% lower to 4.0% higher**
+than the fastest matched Rust. On concurrent mixed requests, p99 was
+**4.1–15.8% lower** than the fastest matched Rust and **13.0–15.4% higher**
+than the fastest stock server. Both runs led stock on CPU per request,
+peak RSS, and throughput in all six matched plan and placement
+comparisons.
+
+Both runs checked **42,504,000** statuses and body lengths. The three
+layout configurations also matched the **283** full, **54** conditional,
+and **6** wire witnesses plus the separate 8 MiB graceful-shutdown
+check. The layout remains experimental. It gives a small memory win
+with identical file preparation and can be evaluated independently of
+the compiler and lookup ABI. Earlier receive traces placed most of the
+mixed tail after responses had reached the client's kernel, where faster
+lookup and tighter code placement can save little time.
+[Timings, linker inputs, and cache-state checks](native-server-layout-results.json)
 
 ### Assigning connections to two local reactors
 

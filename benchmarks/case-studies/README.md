@@ -12,7 +12,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.5–2.2% more CPU and takes 1.3–2.1% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.7–5.1% more peak RSS than static musl Rust. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. Padded count packets reduced dense-source CPU by 2.0–3.8% against the previous Squid runner. | In the short-packet repeat, Squid used 1.1–2.5% more dense-source CPU and 7.2–7.6% more sparse-log CPU than the fastest matched Rust. It led four-worker sparse-source wall time by 1.8–1.9%. A later link-layout prototype reduced scored log peak RSS to 264 KiB versus 396–408 KiB for buffered Rust. Equivalent 32 KiB mappings tied on scored peak RSS in a separate repeat. The small-footprint Squid variants still trail the fastest matched Rust on sparse-log CPU and four-worker source count peak RSS. |
-| Immutable-asset HTTP | The compact writer led all measured stock SWS and Ferron modes on CPU per request, peak RSS, and throughput. The pacing prototype led all four stock metrics on 32-client small files in two repeats with background compilation. Training its own profile brought peak RSS back near the compact build. | The retrained prototype used 1.6–1.8% more CPU than Rust with the same pacing on 32-client small files in the lower-pressure repeat. Its p99 was 7.9–10.6% higher than uncached SWS. Mixed p99 still lost to stock in five of six retrained comparisons. |
+| Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. With the same executable cache preparation, its peak RSS was within 0.9% of the lowest matched Rust measurement. | With the same executable cache preparation, its CPU per request ranged from 0.2% lower to 4.0% higher than the fastest matched Rust. Mixed p99 was 13.0–15.4% higher than the fastest stock server. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
@@ -35,6 +35,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pacing profile and CPU samples](../http-server/SNAPSHOT.md#training-the-pacing-host-with-its-own-profile) ·
 [HTTP typed finish and trie replay](../http-server/SNAPSHOT.md#timing-the-typed-finish-hook-and-trie-prefixes) ·
 [HTTP scoped and instance-free lookups](../http-server/SNAPSHOT.md#combining-the-borrowed-lookup-and-its-cleanup) ·
+[HTTP code placement and executable file residency](../http-server/SNAPSHOT.md#code-placement-and-executable-file-residency) ·
 [HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)
 
 ## Original baseline
