@@ -4,6 +4,36 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Measuring peak RSS below the dynamic timer's floor
+
+The runner now links its timer as a static PIE. Both timers use
+`wait4` for process CPU and peak RSS. The original dynamically linked
+timer reported **1,716 KiB** for a child touching zero, 128, 256, or
+512 KiB. With the static timer, the medians were **720, 848, 976, and
+1,232 KiB**. At a 2 MiB touch, both reported **2,828 KiB**. The static
+timer exposes differences that the inherited peak previously hid.
+
+The recheck used the archived static musl runners with both timers.
+Each of the six plans ran 13 paired rounds on each placement. The
+table gives paired peak RSS changes for Squid against buffered Rust
+linked with musl. The source plans use copied x64 Squid. The log plans
+use borrowed Squid with 256 KiB windows.
+
+| Workload | West | East |
+| --- | ---: | ---: |
+| Sparse source, 1 worker | +19.05% | +18.29% |
+| Sparse source, 4 workers | −0.84% | +3.38% |
+| Dense source, 4 workers | +3.09% | 0.00% |
+| Matching filenames | +0.68% | +0.68% |
+| Sparse logs | −3.54% | −3.88% |
+| Dense logs | +4.32% | +8.12% |
+
+The single-worker sparse plan used a median **700 KiB** for Squid and
+**588–592 KiB** for Rust. Squid used **73–97% less peak RSS** than both
+stock ripgrep modes across the six plans. All **1,560** timed outputs
+matched their recorded witnesses.
+[Calibrations, archived identities, and paired samples](timer-rss-results.json)
+
 ### Static musl runners with demand-zero guest memory
 
 The harness can build the linked C and x64 scanners as static musl
@@ -2764,7 +2794,8 @@ and peak RSS for each CLI invocation. [Measurement code](../goose-suite/measure_
 ## Reproduce
 
 Use Linux x64, Python 3.11 or later, Rust 1.99.0, Clang with lld, GNU
-tar, and `taskset`. Build the compiler with `sh compiler-goose/build.sh`
+libc static development libraries, GNU tar, and `taskset`. Build the
+compiler with `sh compiler-goose/build.sh`
 and use Wtime `a1c2b56` for both backends. Download the pinned ripgrep
 and kernel archives linked above. The runner checks their SHA-256
 digests and writes raw samples to the scratch directory. Build

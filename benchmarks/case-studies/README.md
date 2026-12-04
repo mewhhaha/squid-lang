@@ -11,11 +11,12 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs | The GNU runner uses 1.15–2.05% more CPU and takes 1.22–2.11% more wall time than matched GNU Rust. The lowest-RSS Squid runner, using musl, uses 5.84–9.10% more peak RSS than matched musl Rust. |
-| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans | Dense source counts use 0.79–2.12% more CPU and 1.21–11.78% more wall time than the strongest matched Rust in each placement. Sparse-source wall time and sparse-log CPU also trail on the west placement. Peak RSS ties the lowest measured Rust value. |
+| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans | Dense source counts use 0.79–2.12% more CPU and 1.21–11.78% more wall time than the strongest matched Rust in the static-runner comparison. Sparse-source wall time and sparse-log CPU also trail in the west. The static-timer recheck found 18–19% higher single-worker sparse RSS and 4–8% higher dense-log RSS than buffered musl Rust. |
 | Immutable-asset HTTP | Static Squid uses less CPU and peak RSS and serves more requests per second than all measured stock SWS and Ferron modes in the recheck | At 32 clients on small files, p99 is 25.7% higher than uncached SWS in the west and 17.2% higher than cached SWS in the east. Against Rust in the same static binary, east mixed traffic uses 2.22% more CPU and has 2.36% higher p99. |
 
 [Pack runner measurements](#static-pack-runners) ·
 [Search runner measurements](../ripgrep/README.md#static-musl-runners-with-demand-zero-guest-memory) ·
+[Search peak RSS recheck](../ripgrep/README.md#measuring-peak-rss-below-the-dynamic-timers-floor) ·
 [HTTP runner measurements](../http-server/SNAPSHOT.md#static-runner-recheck-under-lower-cpu-contention)
 
 ## Original baseline
