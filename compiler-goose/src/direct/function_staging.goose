@@ -363,7 +363,17 @@ recursive fn bindStagePattern(g: Generator&, s: Stage&, m: const Module&, pat_id
             squid_support_pooled_buffer::push(s.bindings, StageBinding {pat.a, value}, binding_runs);
             return true;
         },
-        constant => { return value.ty != stage_aggregate && value.ty != stage_function && value.bits == pat.a && value.high == pat.b; },
+        constant => {
+            var scalar = value;
+            if scalar.ty == stage_aggregate {
+                let nominal = m.types.node(pat.ty);
+                let aggregate = s.aggregates.items[scalar.bits];
+                if nominal.tag != squid_check_types::Tag.nominal || aggregate.kind != squid_check_core::Tag.construct ||
+                    aggregate.nom_unit != nominal.a || aggregate.nom_decl != nominal.b || aggregate.len != 1 { return false; }
+                scalar = s.parts.items[aggregate.start].value;
+            }
+            return scalar.ty != stage_aggregate && scalar.ty != stage_function && scalar.bits == pat.a && scalar.high == pat.b;
+        },
         product => {
             let children = m.patternChildren(pat_id);
             if value.ty != stage_aggregate { return children.len == 0; }
@@ -943,6 +953,26 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                 if n.ty == squid_check_types::i8_type { return StageValue {(((n.a as! i8) as i32) as! u32), n.ty, 0, 0}; }
                 if n.ty == squid_check_types::i16_type { return StageValue {(((n.a as! i16) as i32) as! u32), n.ty, 0, 0}; }
                 return StageValue {n.a, n.ty, 0, n.b};
+            }
+            if ty == squid_check_types::Tag.nominal {
+                let nominal = m.types.node(n.ty);
+                let lowered, lerr = g.types.lower(m, n.ty, f.env);
+                if lerr == squid_direct_types::Error.none && tagOf(g, lowered) == squid_direct_types::Tag.nominal {
+                    let cases, cerr = g.types.variants(lowered);
+                    if cerr == squid_direct_types::Error.none && cases.len == 1 {
+                        let payload = g.types.carrier(g.types.variantPayloads(cases)[0]);
+                        let scalar_ty = if payload == squid_direct_types::u8_ {squid_check_types::u8_type}
+                            else if payload == squid_direct_types::u32_ {squid_check_types::u32_type} else {0 as u32};
+                        if scalar_ty != 0 {
+                            let start = s.parts.items.len as u32;
+                            squid_support_pooled_buffer::push(s.parts, StagePart {0, StageValue {n.a, scalar_ty, 0}}, part_runs);
+                            let index = s.aggregates.items.len as u32;
+                            let ctor_tag = g.types.variantTags(cases)[0];
+                            squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.construct, start, 1, ctor_tag, nominal.a, nominal.b}, aggregate_runs);
+                            return StageValue {index, stage_aggregate, 0};
+                        }
+                    }
+                }
             }
             return stopStage(s, "#run requires a scalar constant");
         },

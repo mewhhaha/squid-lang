@@ -7,7 +7,7 @@
     {
      "body_elaborations": 2602,
      "body_lowerings": 2603,
-     "check_occurs_steps": 6311,
+     "check_occurs_steps": 6313,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 21579,
@@ -47,7 +47,7 @@
     {
      "body_elaborations": 562,
      "body_lowerings": 563,
-     "check_occurs_steps": 4332,
+     "check_occurs_steps": 4334,
      "checker": {
       "associated_steps": 1445,
       "inference_steps": 9549,
@@ -87,7 +87,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4314,
+     "check_occurs_steps": 4316,
      "checker": {
       "associated_steps": 1455,
       "inference_steps": 9396,
@@ -127,7 +127,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4269,
+     "check_occurs_steps": 4271,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9334,
@@ -167,7 +167,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4267,
+     "check_occurs_steps": 4269,
      "checker": {
       "associated_steps": 1437,
       "inference_steps": 9321,
@@ -207,7 +207,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4268,
+     "check_occurs_steps": 4270,
      "checker": {
       "associated_steps": 1437,
       "inference_steps": 9330,
@@ -247,7 +247,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4285,
+     "check_occurs_steps": 4287,
      "checker": {
       "associated_steps": 1445,
       "inference_steps": 9391,
@@ -296,7 +296,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4284,
+     "check_occurs_steps": 4286,
      "checker": {
       "associated_steps": 1442,
       "inference_steps": 9363,
@@ -334,7 +334,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4290,
+     "check_occurs_steps": 4292,
      "checker": {
       "associated_steps": 1442,
       "inference_steps": 9383,
@@ -374,7 +374,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4282,
+     "check_occurs_steps": 4284,
      "checker": {
       "associated_steps": 1440,
       "inference_steps": 9347,
@@ -414,7 +414,7 @@
     {
      "body_elaborations": 559,
      "body_lowerings": 560,
-     "check_occurs_steps": 4304,
+     "check_occurs_steps": 4306,
      "checker": {
       "associated_steps": 1453,
       "inference_steps": 9395,
@@ -454,7 +454,7 @@
     {
      "body_elaborations": 559,
      "body_lowerings": 560,
-     "check_occurs_steps": 4305,
+     "check_occurs_steps": 4307,
      "checker": {
       "associated_steps": 1453,
       "inference_steps": 9413,
@@ -503,7 +503,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4301,
+     "check_occurs_steps": 4303,
      "checker": {
       "associated_steps": 1519,
       "inference_steps": 9482,
@@ -541,7 +541,7 @@
     {
      "body_elaborations": 564,
      "body_lowerings": 565,
-     "check_occurs_steps": 4311,
+     "check_occurs_steps": 4313,
      "checker": {
       "associated_steps": 1689,
       "inference_steps": 9680,
@@ -590,7 +590,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4291,
+     "check_occurs_steps": 4293,
      "checker": {
       "associated_steps": 1519,
       "inference_steps": 9460,
@@ -637,7 +637,7 @@
     {
      "body_elaborations": 560,
      "body_lowerings": 561,
-     "check_occurs_steps": 4285,
+     "check_occurs_steps": 4287,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9363,
@@ -675,7 +675,7 @@
     {
      "body_elaborations": 563,
      "body_lowerings": 564,
-     "check_occurs_steps": 4417,
+     "check_occurs_steps": 4419,
      "checker": {
       "associated_steps": 1460,
       "inference_steps": 9982,
@@ -724,7 +724,7 @@
     {
      "body_elaborations": 679,
      "body_lowerings": 680,
-     "check_occurs_steps": 5577,
+     "check_occurs_steps": 5579,
      "checker": {
       "associated_steps": 1906,
       "inference_steps": 12517,
@@ -771,7 +771,7 @@
     {
      "body_elaborations": 679,
      "body_lowerings": 680,
-     "check_occurs_steps": 5577,
+     "check_occurs_steps": 5579,
      "checker": {
       "associated_steps": 1906,
       "inference_steps": 12517,
@@ -809,7 +809,7 @@
     {
      "body_elaborations": 560,
      "body_lowerings": 561,
-     "check_occurs_steps": 4326,
+     "check_occurs_steps": 4328,
      "checker": {
       "associated_steps": 1456,
       "inference_steps": 9605,
@@ -849,7 +849,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4302,
+     "check_occurs_steps": 4304,
      "checker": {
       "associated_steps": 1449,
       "inference_steps": 9434,
@@ -889,7 +889,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4271,
+     "check_occurs_steps": 4273,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9315,
@@ -929,7 +929,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4294,
+     "check_occurs_steps": 4296,
      "checker": {
       "associated_steps": 1444,
       "inference_steps": 9361,
@@ -969,7 +969,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4440,
+     "check_occurs_steps": 4442,
      "checker": {
       "associated_steps": 1475,
       "inference_steps": 9616,
@@ -1009,7 +1009,7 @@
     {
      "body_elaborations": 564,
      "body_lowerings": 565,
-     "check_occurs_steps": 4398,
+     "check_occurs_steps": 4400,
      "checker": {
       "associated_steps": 1484,
       "inference_steps": 9622,
@@ -1049,7 +1049,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4284,
+     "check_occurs_steps": 4286,
      "checker": {
       "associated_steps": 1438,
       "inference_steps": 9351,
@@ -1089,7 +1089,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4463,
+     "check_occurs_steps": 4465,
      "checker": {
       "associated_steps": 1473,
       "inference_steps": 10061,
@@ -1129,7 +1129,7 @@
     {
      "body_elaborations": 559,
      "body_lowerings": 560,
-     "check_occurs_steps": 4279,
+     "check_occurs_steps": 4281,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9338,
@@ -1169,7 +1169,7 @@
     {
      "body_elaborations": 567,
      "body_lowerings": 568,
-     "check_occurs_steps": 4376,
+     "check_occurs_steps": 4378,
      "checker": {
       "associated_steps": 1453,
       "inference_steps": 9652,
@@ -1209,7 +1209,7 @@
     {
      "body_elaborations": 579,
      "body_lowerings": 580,
-     "check_occurs_steps": 4581,
+     "check_occurs_steps": 4583,
      "checker": {
       "associated_steps": 1631,
       "inference_steps": 10258,
@@ -1249,7 +1249,7 @@
     {
      "body_elaborations": 583,
      "body_lowerings": 584,
-     "check_occurs_steps": 4905,
+     "check_occurs_steps": 4907,
      "checker": {
       "associated_steps": 1672,
       "inference_steps": 10827,
@@ -1289,7 +1289,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4348,
+     "check_occurs_steps": 4350,
      "checker": {
       "associated_steps": 1448,
       "inference_steps": 9387,
@@ -1329,7 +1329,7 @@
     {
      "body_elaborations": 581,
      "body_lowerings": 582,
-     "check_occurs_steps": 4902,
+     "check_occurs_steps": 4904,
      "checker": {
       "associated_steps": 1673,
       "inference_steps": 10864,
@@ -1369,7 +1369,7 @@
     {
      "body_elaborations": 560,
      "body_lowerings": 561,
-     "check_occurs_steps": 4402,
+     "check_occurs_steps": 4404,
      "checker": {
       "associated_steps": 1469,
       "inference_steps": 9743,
@@ -1409,7 +1409,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4324,
+     "check_occurs_steps": 4326,
      "checker": {
       "associated_steps": 1462,
       "inference_steps": 9426,
@@ -1449,7 +1449,7 @@
     {
      "body_elaborations": 583,
      "body_lowerings": 584,
-     "check_occurs_steps": 4892,
+     "check_occurs_steps": 4894,
      "checker": {
       "associated_steps": 1672,
       "inference_steps": 10916,
@@ -1489,7 +1489,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4268,
+     "check_occurs_steps": 4270,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9387,
@@ -1529,7 +1529,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4301,
+     "check_occurs_steps": 4303,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9445,
@@ -1569,7 +1569,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4300,
+     "check_occurs_steps": 4302,
      "checker": {
       "associated_steps": 1451,
       "inference_steps": 9443,
@@ -1609,7 +1609,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4355,
+     "check_occurs_steps": 4357,
      "checker": {
       "associated_steps": 1451,
       "inference_steps": 9466,
@@ -1649,7 +1649,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4310,
+     "check_occurs_steps": 4312,
      "checker": {
       "associated_steps": 1443,
       "inference_steps": 9380,
@@ -1689,7 +1689,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4309,
+     "check_occurs_steps": 4311,
      "checker": {
       "associated_steps": 1441,
       "inference_steps": 9358,
@@ -1729,7 +1729,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4293,
+     "check_occurs_steps": 4295,
      "checker": {
       "associated_steps": 1437,
       "inference_steps": 9414,
@@ -1769,7 +1769,7 @@
     {
      "body_elaborations": 563,
      "body_lowerings": 564,
-     "check_occurs_steps": 4324,
+     "check_occurs_steps": 4326,
      "checker": {
       "associated_steps": 1447,
       "inference_steps": 9533,
@@ -1809,7 +1809,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4302,
+     "check_occurs_steps": 4304,
      "checker": {
       "associated_steps": 1453,
       "inference_steps": 9486,
@@ -1849,7 +1849,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4334,
+     "check_occurs_steps": 4336,
      "checker": {
       "associated_steps": 1444,
       "inference_steps": 9499,
@@ -1889,7 +1889,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4331,
+     "check_occurs_steps": 4333,
      "checker": {
       "associated_steps": 1455,
       "inference_steps": 9528,
@@ -1929,7 +1929,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4276,
+     "check_occurs_steps": 4278,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9368,
@@ -1969,7 +1969,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4284,
+     "check_occurs_steps": 4286,
      "checker": {
       "associated_steps": 1438,
       "inference_steps": 9361,
@@ -2009,7 +2009,7 @@
     {
      "body_elaborations": 693,
      "body_lowerings": 694,
-     "check_occurs_steps": 5609,
+     "check_occurs_steps": 5611,
      "checker": {
       "associated_steps": 2112,
       "inference_steps": 12156,
@@ -2049,7 +2049,7 @@
     {
      "body_elaborations": 695,
      "body_lowerings": 696,
-     "check_occurs_steps": 5659,
+     "check_occurs_steps": 5661,
      "checker": {
       "associated_steps": 2127,
       "inference_steps": 12260,
@@ -2089,7 +2089,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4285,
+     "check_occurs_steps": 4287,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9329,
@@ -2129,7 +2129,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4278,
+     "check_occurs_steps": 4280,
      "checker": {
       "associated_steps": 1444,
       "inference_steps": 9354,
@@ -2169,7 +2169,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4365,
+     "check_occurs_steps": 4367,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9837,
@@ -2209,7 +2209,7 @@
     {
      "body_elaborations": 566,
      "body_lowerings": 567,
-     "check_occurs_steps": 4686,
+     "check_occurs_steps": 4688,
      "checker": {
       "associated_steps": 1608,
       "inference_steps": 10291,
@@ -2249,7 +2249,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4306,
+     "check_occurs_steps": 4308,
      "checker": {
       "associated_steps": 1442,
       "inference_steps": 9359,
@@ -2289,7 +2289,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4357,
+     "check_occurs_steps": 4359,
      "checker": {
       "associated_steps": 1459,
       "inference_steps": 9461,
@@ -2329,7 +2329,7 @@
     {
      "body_elaborations": 559,
      "body_lowerings": 560,
-     "check_occurs_steps": 4341,
+     "check_occurs_steps": 4343,
      "checker": {
       "associated_steps": 1487,
       "inference_steps": 9628,
@@ -2369,7 +2369,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4275,
+     "check_occurs_steps": 4277,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9332,
@@ -2441,7 +2441,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 0,
-     "check_occurs_steps": 4266,
+     "check_occurs_steps": 4268,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9313,
@@ -2511,7 +2511,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 0,
-     "check_occurs_steps": 4271,
+     "check_occurs_steps": 4273,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9337,
@@ -2549,7 +2549,7 @@
     {
      "body_elaborations": 559,
      "body_lowerings": 560,
-     "check_occurs_steps": 4319,
+     "check_occurs_steps": 4321,
      "checker": {
       "associated_steps": 1463,
       "inference_steps": 9532,
@@ -2589,7 +2589,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4264,
+     "check_occurs_steps": 4266,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9300,
@@ -2629,7 +2629,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4274,
+     "check_occurs_steps": 4276,
      "checker": {
       "associated_steps": 1437,
       "inference_steps": 9323,
@@ -2669,7 +2669,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4297,
+     "check_occurs_steps": 4299,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9453,
@@ -2718,7 +2718,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4295,
+     "check_occurs_steps": 4297,
      "checker": {
       "associated_steps": 1440,
       "inference_steps": 9373,
@@ -2756,7 +2756,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4269,
+     "check_occurs_steps": 4271,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9325,
@@ -2796,7 +2796,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4333,
+     "check_occurs_steps": 4335,
      "checker": {
       "associated_steps": 1446,
       "inference_steps": 9528,
@@ -2836,7 +2836,7 @@
     {
      "body_elaborations": 569,
      "body_lowerings": 570,
-     "check_occurs_steps": 4454,
+     "check_occurs_steps": 4456,
      "checker": {
       "associated_steps": 1504,
       "inference_steps": 10281,
@@ -2876,7 +2876,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4274,
+     "check_occurs_steps": 4276,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9354,
@@ -2916,7 +2916,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4310,
+     "check_occurs_steps": 4312,
      "checker": {
       "associated_steps": 1450,
       "inference_steps": 9556,
@@ -2965,7 +2965,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4283,
+     "check_occurs_steps": 4285,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9380,
@@ -3003,7 +3003,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4272,
+     "check_occurs_steps": 4274,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9333,
@@ -3043,7 +3043,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4274,
+     "check_occurs_steps": 4276,
      "checker": {
       "associated_steps": 1438,
       "inference_steps": 9358,
@@ -3099,7 +3099,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4267,
+     "check_occurs_steps": 4269,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9318,
@@ -3137,7 +3137,7 @@
     {
      "body_elaborations": 561,
      "body_lowerings": 562,
-     "check_occurs_steps": 4301,
+     "check_occurs_steps": 4303,
      "checker": {
       "associated_steps": 1450,
       "inference_steps": 9593,
@@ -3177,7 +3177,7 @@
     {
      "body_elaborations": 564,
      "body_lowerings": 565,
-     "check_occurs_steps": 4332,
+     "check_occurs_steps": 4334,
      "checker": {
       "associated_steps": 1464,
       "inference_steps": 9675,
@@ -3217,7 +3217,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4280,
+     "check_occurs_steps": 4282,
      "checker": {
       "associated_steps": 1454,
       "inference_steps": 9414,
@@ -3257,7 +3257,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4359,
+     "check_occurs_steps": 4361,
      "checker": {
       "associated_steps": 1469,
       "inference_steps": 9977,
@@ -3297,7 +3297,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4290,
+     "check_occurs_steps": 4292,
      "checker": {
       "associated_steps": 1441,
       "inference_steps": 9496,
@@ -3337,7 +3337,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4295,
+     "check_occurs_steps": 4297,
      "checker": {
       "associated_steps": 1443,
       "inference_steps": 9528,
@@ -3377,7 +3377,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4277,
+     "check_occurs_steps": 4279,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9350,
@@ -3417,7 +3417,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4354,
+     "check_occurs_steps": 4356,
      "checker": {
       "associated_steps": 1469,
       "inference_steps": 9855,
@@ -3457,7 +3457,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4282,
+     "check_occurs_steps": 4284,
      "checker": {
       "associated_steps": 1444,
       "inference_steps": 9438,
@@ -3497,7 +3497,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4292,
+     "check_occurs_steps": 4294,
      "checker": {
       "associated_steps": 1442,
       "inference_steps": 9447,
@@ -3553,7 +3553,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4270,
+     "check_occurs_steps": 4272,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9332,
@@ -3591,7 +3591,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4276,
+     "check_occurs_steps": 4278,
      "checker": {
       "associated_steps": 1437,
       "inference_steps": 9342,
@@ -3631,7 +3631,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4263,
+     "check_occurs_steps": 4265,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9299,
@@ -3671,7 +3671,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4290,
+     "check_occurs_steps": 4292,
      "checker": {
       "associated_steps": 1444,
       "inference_steps": 9338,
@@ -3711,7 +3711,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4272,
+     "check_occurs_steps": 4274,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9321,
@@ -3751,7 +3751,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4269,
+     "check_occurs_steps": 4271,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9315,
@@ -3791,7 +3791,7 @@
     {
      "body_elaborations": 557,
      "body_lowerings": 558,
-     "check_occurs_steps": 4274,
+     "check_occurs_steps": 4276,
      "checker": {
       "associated_steps": 1438,
       "inference_steps": 9321,
@@ -3831,7 +3831,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4276,
+     "check_occurs_steps": 4278,
      "checker": {
       "associated_steps": 1439,
       "inference_steps": 9330,
@@ -3871,7 +3871,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4269,
+     "check_occurs_steps": 4271,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9314,
@@ -3911,7 +3911,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4274,
+     "check_occurs_steps": 4276,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9328,
@@ -3951,7 +3951,7 @@
     {
      "body_elaborations": 562,
      "body_lowerings": 563,
-     "check_occurs_steps": 4305,
+     "check_occurs_steps": 4307,
      "checker": {
       "associated_steps": 1443,
       "inference_steps": 9423,
@@ -4000,7 +4000,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 0,
-     "check_occurs_steps": 4289,
+     "check_occurs_steps": 4291,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9349,
@@ -4085,7 +4085,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 0,
-     "check_occurs_steps": 4288,
+     "check_occurs_steps": 4290,
      "checker": {
       "associated_steps": 1436,
       "inference_steps": 9349,
@@ -4123,7 +4123,7 @@
     {
      "body_elaborations": 556,
      "body_lowerings": 557,
-     "check_occurs_steps": 4329,
+     "check_occurs_steps": 4331,
      "checker": {
       "associated_steps": 1454,
       "inference_steps": 9545,
@@ -4172,7 +4172,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4262,
+     "check_occurs_steps": 4264,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9296,
@@ -4219,7 +4219,7 @@
     {
      "body_elaborations": 554,
      "body_lowerings": 555,
-     "check_occurs_steps": 4262,
+     "check_occurs_steps": 4264,
      "checker": {
       "associated_steps": 1434,
       "inference_steps": 9296,
@@ -4257,7 +4257,7 @@
     {
      "body_elaborations": 559,
      "body_lowerings": 560,
-     "check_occurs_steps": 4288,
+     "check_occurs_steps": 4290,
      "checker": {
       "associated_steps": 1604,
       "inference_steps": 9586,
@@ -4297,7 +4297,7 @@
     {
      "body_elaborations": 608,
      "body_lowerings": 609,
-     "check_occurs_steps": 4798,
+     "check_occurs_steps": 4800,
      "checker": {
       "associated_steps": 1802,
       "inference_steps": 10801,
@@ -4337,7 +4337,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4286,
+     "check_occurs_steps": 4288,
      "checker": {
       "associated_steps": 1441,
       "inference_steps": 9407,
@@ -4377,7 +4377,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4286,
+     "check_occurs_steps": 4288,
      "checker": {
       "associated_steps": 1441,
       "inference_steps": 9403,
@@ -4417,7 +4417,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4287,
+     "check_occurs_steps": 4289,
      "checker": {
       "associated_steps": 1442,
       "inference_steps": 9408,
@@ -4457,7 +4457,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4286,
+     "check_occurs_steps": 4288,
      "checker": {
       "associated_steps": 1441,
       "inference_steps": 9403,
@@ -4497,7 +4497,7 @@
     {
      "body_elaborations": 560,
      "body_lowerings": 561,
-     "check_occurs_steps": 4361,
+     "check_occurs_steps": 4363,
      "checker": {
       "associated_steps": 1467,
       "inference_steps": 9500,
@@ -4537,7 +4537,7 @@
     {
      "body_elaborations": 569,
      "body_lowerings": 570,
-     "check_occurs_steps": 4402,
+     "check_occurs_steps": 4404,
      "checker": {
       "associated_steps": 1455,
       "inference_steps": 10030,
@@ -4577,7 +4577,7 @@
     {
      "body_elaborations": 609,
      "body_lowerings": 610,
-     "check_occurs_steps": 5299,
+     "check_occurs_steps": 5301,
      "checker": {
       "associated_steps": 1903,
       "inference_steps": 12339,
@@ -4626,7 +4626,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4304,
+     "check_occurs_steps": 4306,
      "checker": {
       "associated_steps": 1516,
       "inference_steps": 9434,
@@ -4664,7 +4664,7 @@
     {
      "body_elaborations": 564,
      "body_lowerings": 565,
-     "check_occurs_steps": 4502,
+     "check_occurs_steps": 4504,
      "checker": {
       "associated_steps": 1686,
       "inference_steps": 9985,
@@ -4713,7 +4713,7 @@
     {
      "body_elaborations": 558,
      "body_lowerings": 559,
-     "check_occurs_steps": 4304,
+     "check_occurs_steps": 4306,
      "checker": {
       "associated_steps": 1435,
       "inference_steps": 9353,
@@ -4751,7 +4751,7 @@
     {
      "body_elaborations": 555,
      "body_lowerings": 556,
-     "check_occurs_steps": 4277,
+     "check_occurs_steps": 4279,
      "checker": {
       "associated_steps": 1440,
       "inference_steps": 9353,

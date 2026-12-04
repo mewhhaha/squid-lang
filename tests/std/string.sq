@@ -64,8 +64,15 @@ func core_checks (): Unit ! { test.Test } =>
   use test.is_nothing "Text rune rejects invalid input" (text.rune_at 0 #[0xd800])
   use test.eq "String <-> Text round-trip" emoji (string.from_text t)
   use test.eq "text.to_string" emoji (text.to_string t)
-  use test.eq "from_scalar valid" ($Some "🚀") (string.from_scalar 0x1f680)
-  use test.is_nothing "from_scalar surrogate" (string.from_scalar 0xd800)
+  use test.eq "from_char" "A" (string.from_char 'A')
+  use test.eq "from_rune" "🚀" (string.from_rune '🚀')
+  let ascii: #[Char] = "A\n"
+  use test.eq "from_chars" "A\n" (string.from_chars (&ascii[..]))
+  use test.eq "to_chars" ($Some ascii) (string.to_chars "A\n")
+  use test.is_nothing "to_chars rejects Unicode" (string.to_chars emoji)
+  let runes: #[Rune] = "aé€🚀"
+  use test.eq "from_runes" emoji (string.from_runes (&runes[..]))
+  use test.eq "to_runes" runes (string.to_runes emoji)
 
   // Slicing at UTF-8 boundaries
   use test.eq "slice valid boundary" ($Some "é€") (string.slice_bytes emoji 1 6)
@@ -95,7 +102,7 @@ func ops_checks (): Unit ! { test.Test } =>
     |> string.push_i32 (-42i32)
     |> string.push_str ",u="
     |> string.push_u32 99
-    |> string.push_char 0x1f680
+    |> string.push_rune '🚀'
   use test.eq "builder finish" "n=-42,u=99🚀" (string.finish b)
   use test.eq "from_u32" "4294967295" (string.from_u32 0xffff_ffff)
   use test.eq "from_i32" "-12345" (string.from_i32 (-12345i32))

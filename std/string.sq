@@ -26,25 +26,6 @@ pub func from_text (value: Text): String =>
 
 pub func to_text (value: String): Text => text.from_string value
 
-pub func from_scalar (cp: U32): Maybe String =>
-  if cp > 0x10ffff or (cp >= 0xd800 and cp <= 0xdfff):
-    return $Nothing
-  if cp < 0x80:
-    return String.from_bytes_own #[cp.to_u8]
-  if cp < 0x800:
-    return String.from_bytes_own #[(0xc0 | (cp >> 6)).to_u8, (0x80 | (cp & 63)).to_u8]
-  if cp < 0x10000:
-    return String.from_bytes_own #[
-      (0xe0 | (cp >> 12)).to_u8,
-      (0x80 | ((cp >> 6) & 63)).to_u8,
-      (0x80 | (cp & 63)).to_u8,
-    ]
-  return String.from_bytes_own #[
-    (0xf0 | (cp >> 18)).to_u8,
-    (0x80 | ((cp >> 12) & 63)).to_u8,
-    (0x80 | ((cp >> 6) & 63)).to_u8,
-    (0x80 | (cp & 63)).to_u8,
-  ]
 pub func concat (left: String) -> (right: String): String => String.concat left right
 pub func equal (left: String) -> (right: String): Bool => String.eq left right
 pub func slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
@@ -272,10 +253,13 @@ pub func push_str (part: String) -> (out: own Builder): Builder =>
   let $Builder { buf } = out
   return $Builder { buf: Array.extend_view buf part.as_bytes }
 
-pub func push_char (cp: U32) -> (out: own Builder): Builder =>
-  case from_scalar cp of
-    $Some s => push_str s out
-    $Nothing => out
+pub func push_char (value: Char) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: buf.push value.to_u8 }
+
+pub func push_rune (value: Rune) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: bytes.append_rune value buf }
 
 pub func push_u32 (value: U32) -> (out: own Builder): Builder =>
   let $Builder { buf } = out
@@ -298,6 +282,38 @@ pub func finish (out: own Builder): String =>
   return case String.from_bytes_own buf of
     $Some s => s.copy
     $Nothing => ""
+
+pub func from_char (value: Char): String =>
+  finish (push_char value (with_capacity 1))
+
+pub func from_rune (value: Rune): String =>
+  finish (push_rune value (with_capacity 4))
+
+pub func from_chars (values: &[Char]): String =>
+  let out = with_capacity values.length
+  for char in values:
+    out := push_char char self
+  return finish out
+
+pub func to_chars (value: String): Maybe #[Char] =>
+  let out: #[Char] = Array.with_capacity value.length
+  for byte in value.as_bytes:
+    let $Some char = Char.try_from byte else:
+      return $Nothing
+    out := self.push char
+  return $Some out
+
+pub func from_runes (values: &[Rune]): String =>
+  let out = with_capacity values.length
+  for rune in values:
+    out := push_rune rune self
+  return finish out
+
+pub func to_runes (value: String): #[Rune] =>
+  let out: #[Rune] = Array.with_capacity (char_count value)
+  for rune in chars value:
+    out := self.push rune
+  return out
 
 pub func parse_u32 (value: String): Maybe U32 =>
   bytes.parse_u32_view value.as_bytes

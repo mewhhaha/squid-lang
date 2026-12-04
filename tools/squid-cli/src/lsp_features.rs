@@ -1181,6 +1181,8 @@ fn is_builtin_type_name(s: &str) -> bool {
             | "F64"
             | "Never"
             | "Text"
+            | "Char"
+            | "Rune"
             | "Maybe"
             | "Result"
             | "Array"

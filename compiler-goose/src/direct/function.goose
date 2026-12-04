@@ -3299,6 +3299,18 @@ fn constant(g: Generator&, f: Fn&, id: u32, bits: u32, literal:bool=false, high:
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     if literal && ty!=squid_direct_types::unit { squid_direct_relocations::operand(m.unit,id,g.s.code.len); }
     if ty == squid_direct_types::unit { return unitVal(), squid_direct_types::Error.none; }
+    if tagOf(g, ty) == squid_direct_types::Tag.nominal {
+        let cases, err = g.types.variants(ty);
+        if err == squid_direct_types::Error.none && cases.len == 1 {
+            let payload_ty = g.types.variantPayloads(cases)[0];
+            if isScalarTag(tagOf(g, payload_ty)) {
+                pushConstant(g, payload_ty, bits, high);
+                let value, verr = pop(g, f, payload_ty, id);
+                if verr != squid_direct_types::Error.none { return value, verr; }
+                return wrapVariant(g, f, ty, g.types.variantTags(cases)[0], value, id);
+            }
+        }
+    }
     if !isScalarTag(tagOf(g, ty)) { return neverVal(), g.fail(m, id, "constant of a composite type"); }
     pushConstant(g, ty, bits, high);
     let value, err = pop(g, f, ty, id);

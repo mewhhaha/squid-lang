@@ -1,0 +1,54 @@
+import * as test from "std/test"
+
+const ascii: Char = 'A'
+const rocket: Rune = '🚀'
+
+func code (value: Rune): U32 => from value
+func ascii_code (value: Char): U8 => from value
+
+func ascii_pattern (value: Char): Bool =>
+  case value of
+    'A'..='Z' => true
+    _ => false
+
+func rune_array_pattern (values: #[Rune]): Bool =>
+  case values of
+    "é🚀" => true
+    _ => false
+
+func staged_rune (): Rune => 'é'
+
+@[test.suite]
+test "character literals use contextual types":
+  let byte: U8 = 'A'
+  let scalar: U32 = 'A'
+  let accent: Rune = 'é'
+  let ascii_rune: Rune = 'A'
+  let accent_scalar: U32 = 'é'
+  use test.eq "ASCII byte" 65u8 byte
+  use test.eq "ASCII scalar" 65u32 scalar
+  use test.eq "ASCII rune" 65u32 (code ascii_rune)
+  use test.eq "accent scalar" 233u32 accent_scalar
+  use test.eq "ASCII argument" 10u8 (ascii_code '\n')
+  use test.eq "rune argument" 233u32 (code 'é')
+  let staged = #run (staged_rune ())
+  use test.eq "staged rune" 233u32 (code staged)
+  use test.eq "rune constant" 0x1f680u32 (code rocket)
+  use test.eq "non-ASCII defaults to U32" 233u32 'é'
+  use test.holds "rune comparison" ('é' == accent)
+  use test.holds "character range pattern" (ascii_pattern ascii)
+
+@[test.suite]
+test "string literals use the array element representation":
+  let bytes: #[U8] = "é🚀"
+  let scalars: #[U32] = "é🚀"
+  let characters: #[Char] = "A\n"
+  let runes: #[Rune] = "é🚀"
+  use test.eq "UTF-8 bytes" b"\xc3\xa9\xf0\x9f\x9a\x80" bytes
+  use test.eq "numeric scalars" #[233u32, 0x1f680u32] scalars
+  use test.eq "ASCII characters" 2 characters.length
+  use test.eq "escape" 10u8 (ascii_code characters[1])
+  use test.eq "Unicode runes" 2 runes.length
+  use test.eq "supplementary rune" 0x1f680u32 (code runes[1])
+  use test.holds "rune string pattern" (rune_array_pattern "é🚀")
+  use test.holds "rune string pattern mismatch" (not (rune_array_pattern "éA"))

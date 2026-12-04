@@ -92,16 +92,22 @@ Scalars: `Unit` (`()`), `Bool` (`true`, `false`), `U8` (`42u8`, `0xff_u8`),
 `I8` (`-12i8`), `U16` (`1000u16`), `I16` (`-500i16`),
 `U32` (`42`, `0xFF`, `4_096`, `100u32`), `I32` (`-42i32`), `U64` (`100u64`),
 `I64` (`-9223372036854775808i64`), `F32` (`1.0`, `1e-5`, `1f32`), and `F64`
-(`1.5f64`). Character literals (`'a'`, `'\n'`, `'\x1b'`, `'é'`) type-check to
-`U8` (default when `<= 255`) or `U32` (any Unicode scalar), byte-string
-literals (`b"hi\n"`) produce `#[U8]`, and string literals (`"hi"`) default to
-opaque UTF-8 `String` (`#[U8]`) while unifying contextually with `Text` (`#[U32]`)
-or literal string domains. No implicit numeric conversion. Unsigned
-and signed integer arithmetic wraps at its bit width; `F32` rounds to binary32
-(canonical quiet NaN `0x7fc00000`) and `F64` rounds to binary64 (canonical
-quiet NaN `0x7ff8000000000000`) on arithmetic and rounding producers (`+`, `-`,
-`*`, `/`, `sqrt`, `floor`, `ceil`, `trunc`). Prefix `-` negates floats bitwise;
-parenthesize negative arguments: `F32.abs (-2.0)`.
+(`1.5f64`). Character literals use the expected `Char`, `Rune`, `U8`, or
+`U32` type. The `Char` and `U8` forms require ASCII. With no expected type,
+`'A'` defaults to `U8` and `'é'` to `U32`.
+
+String literals default to opaque UTF-8 `String`. A `#[U8]` context yields
+UTF-8 bytes, and `#[Rune]` or `#[U32]` yields Unicode scalars. A `#[Char]`
+context accepts only ASCII. For example, `"é"` is two bytes in `#[U8]` and one
+scalar in `#[Rune]`. Byte-string literals such as `b"\xff"` produce arbitrary
+`#[U8]` data. A string literal can also inhabit a matching string domain.
+
+Squid has no implicit numeric conversion. Integer arithmetic wraps at its
+bit width. `F32` rounds to binary32 (canonical quiet NaN `0x7fc00000`) and
+`F64` rounds to binary64 (canonical quiet NaN `0x7ff8000000000000`) on
+arithmetic and rounding operations (`+`, `-`, `*`, `/`, `sqrt`, `floor`, `ceil`, `trunc`). Prefix
+`-` negates floats bitwise. Parenthesize negative arguments as in
+`F32.abs (-2.0)`.
 
 `@u32.trailing_zeros` and `@u64.trailing_zeros` count zero bits below the least
 significant set bit. Both return a `U32`. Zero returns the operand width, 32

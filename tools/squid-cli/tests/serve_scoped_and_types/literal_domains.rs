@@ -1033,3 +1033,25 @@ func score (m: Mode) -> (n: Small): U32 =>
     check(&mut guest, "run_par", true, 68u32);
     compiler.close().unwrap();
 }
+
+#[test]
+fn character_literals_enforce_ascii_and_opaque_types() {
+    let options = BuildOptions::default();
+    for ty in ["U8", "Char"] {
+        reject(
+            &format!("io sample (): {ty} => 'é'\n"),
+            "integer_range",
+            &options,
+        );
+    }
+    reject(
+        "io sample (): U32 => do:\n  let value: #[Char] = \"é\"\n  return value.length\n",
+        "type_mismatch",
+        &options,
+    );
+    reject(
+        "io sample (): U32 => do:\n  let value: Rune = 0xd800\n  return value.to_u32\n",
+        "type_mismatch",
+        &options,
+    );
+}

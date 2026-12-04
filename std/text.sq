@@ -228,6 +228,9 @@ pub func builder () : Builder => Array.with_capacity 64
 pub func push scalar -> (out: own Builder) : Builder =>
   out := @storage.push self scalar
   return out
+pub func push_rune (value: Rune) -> (out: own Builder): Builder =>
+  push value.to_u32 out
+
 pub func append (value: Text) -> (out: own Builder) : Builder =>
   return Array.extend out value
 pub func finish (out: own Builder) : Text => out
@@ -373,6 +376,8 @@ pub const I64.Format: Format I64 = {
 pub const Bool.Format: Format Bool = {
   format: func value => if value then "true" else "false",
 }
+pub const Char.Format: Format Char = { format: func value => #[value.to_u8.to_u32] }
+pub const Rune.Format: Format Rune = { format: func value => #[value.to_u32] }
 pub const String.Format: Format String = {
   format: func value => quote (from_string value),
 }

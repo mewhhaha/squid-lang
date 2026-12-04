@@ -126,7 +126,15 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 - Integer literals accept optional width suffixes (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`), adopt the expected integer or integer-domain type, and default to `U32`.
 - Float literals accept optional width suffixes (`f32`, `f64`), adopt the expected float type, and default to `F32`.
 - Out-of-range literals are errors. Integers never coerce to floats.
-- String literals (`"..."`) unify contextually with opaque UTF-8 `String` (`#[U8]`), `Text` (`#[U32]`), or literal string domains (`"red" | "green"`), defaulting to `String` when unconstrained. Byte-string literals (`b"..."`) have type `#[U8]`. Character literals (`'a'`, `'é'`) type-check to `U8` (default when `<= 255`) or `U32`.
+- Character literals represent one Unicode scalar. ASCII literals such as `'a'`
+  adopt an expected `Char`, `Rune`, `U8`, or `U32` type. Non-ASCII literals
+  such as `'é'` adopt `Rune` or `U32`. With no expected type they default to
+  `U8` for ASCII and `U32` otherwise.
+- String literals (`"..."`) default to UTF-8 `String`. An expected `#[U8]`
+  selects UTF-8 bytes, `#[U32]` or `#[Rune]` selects Unicode scalars, and
+  `#[Char]` selects ASCII characters and rejects non-ASCII input. A string
+  literal also adopts an expected literal string domain (`"red" | "green"`).
+  Byte-string literals (`b"..."`) produce `#[U8]` and allow arbitrary bytes.
 - `true` / `false` have type `Bool`; `()` has type `Unit`.
 
 ### 3.5 Punctuation Table

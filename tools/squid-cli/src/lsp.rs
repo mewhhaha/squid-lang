@@ -37,6 +37,8 @@ const BUILTIN_TYPES: &[&str] = &[
     "F32",
     "F64",
     "Text",
+    "Char",
+    "Rune",
     "Array",
     "Packed",
     "Seq",

@@ -293,6 +293,16 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "64-bit IEEE 754 double-precision floating-point number. Literal suffix `f64` (e.g. `1.5f64`).",
             "Squid Spec §3.4 — Built-in Types",
         )),
+        "Char" => Some((
+            "type Char is opaque = CharCode",
+            "One-byte ASCII character. A single-quoted ASCII literal adopts this type in a Char context. Use Char.try_from for an arbitrary U8.",
+            "Squid Spec — Character Literals",
+        )),
+        "Rune" => Some((
+            "type Rune is opaque = RuneCode",
+            "Unicode scalar carried by U32. Single-quoted literals adopt this type in a Rune context. String literals also support arrays of Rune.",
+            "Squid Spec — Character Literals",
+        )),
         "Text" => Some((
             "type Text = #[U32]",
             "Prelude alias for an owned contiguous array of Unicode scalar values (`#[U32]`). Constructed by string literals `\"...\"`; see `std/text` for utilities.",

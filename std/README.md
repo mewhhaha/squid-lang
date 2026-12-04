@@ -84,8 +84,11 @@ Wrapping a proven code or reading a character's numeric representation needs
 no validation or allocation.
 
 ```squid
-let ch: Char = from 'A'
-let rune: Rune = from 'é'
+let ch: Char = 'A'
+let rune: Rune = 'é'
+let ascii: #[Char] = "abc"
+let runes: #[Rune] = "café"
+let utf8: #[U8] = "café"
 let byte: U8 = from ch
 let scalar: U32 = from rune
 let round_trip = Rune.from rune.code
@@ -93,8 +96,11 @@ let round_trip = Rune.from rune.code
 
 For arbitrary numbers, `Char.try_from` and `Rune.try_from` return `Maybe`.
 The same conversions are available through `std/convert.try_from`.
-`string.chars` yields runes. `text.rune_at` checks a scalar in a legacy
-`Text` array before returning it as a rune.
+`string.chars` yields runes. Use `string.from_char` and `string.from_rune`
+for individual values, or `from_chars` and `from_runes` for borrowed arrays.
+`string.to_chars` returns `Maybe #[Char]` because its input may contain
+non-ASCII scalars. `string.to_runes` returns `#[Rune]`. `text.rune_at` checks
+an index and scalar value in `Text` (`#[U32]`).
 
 ## Type equality
 

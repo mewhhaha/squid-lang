@@ -21,7 +21,7 @@ test "character conversions preserve valid codes":
   use test.holds "Char trait equality" (Eq.eq (Char.from ascii) char)
   use test.holds "Rune equality" (rune == Rune.from scalar)
   use test.holds "Rune inequality" (rune != Rune.from 0x1f643)
-  let accented: Rune = from 'é'
+  let accented: Rune = 'é'
   use test.eq "Rune from a character literal" 0xe9u32 (U32.from accented)
   let $Some largest = Char.try_from 0x7fu8 else:
     @panic "the largest ASCII character must convert"

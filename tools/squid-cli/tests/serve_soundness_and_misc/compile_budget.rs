@@ -73,9 +73,9 @@ fn assert_budget(source: &str, nodes: u64, allocated: u64, allocation_percent: u
     built.assert_ok();
     let metrics = &built.raw_response;
     let type_nodes = metrics.get("type_nodes").unwrap().as_u64().unwrap();
-    // The prelude's zip cursor adds 262 type nodes on each of these four
-    // workloads. Keep the existing allowance for work on the entry source.
-    let type_limit = (nodes * 150).div_ceil(100) + 262;
+    // Across all four workloads, the prelude adds 262 type nodes for the zip
+    // cursor and 390 for Char and Rune. Keep the entry source budget fixed.
+    let type_limit = (nodes * 150).div_ceil(100) + 262 + 390;
     assert!(
         type_nodes <= type_limit,
         "type_nodes: {type_nodes}, limit {type_limit}"
