@@ -321,6 +321,67 @@ and **six** wire responses per engine. The file-region and buffered
 writers also drained the same **8 MiB** body after shutdown.
 [Paired runs, kernel traces, patches, and witnesses](socket-pacing-results.json)
 
+#### Training the pacing host with its own profile
+
+The same host source was profiled on **1,088,000** requests with
+independent file contents, sizes, and request order. Training exercised
+both lookup engines, the buffered and file-region paths, and short
+responses with pacing. The new profile cut executable code by
+**201 KiB** and file-backed resident memory by **584 KiB**. In the
+32-client memory probe the retrained host reached **4,064 KiB**, within
+**8 KiB** of the maintained compact build. The linked Squid guest stayed
+byte-identical.
+
+In the seven-round repeat on all three original plans, pacing reduced
+concurrent small-file p99 by **12.4–21.6%** against unpaced Squid in the
+same executable. Against the fastest stock p99 median at each
+placement, the paired change ranged from **0.8% lower to 2.7% higher**.
+A nine-round comparison of both profiles measured **8.9–19.5% lower**
+small-file p99 than the fastest stock arms. The retrained prototype led
+all four stock metrics in both placements in that comparison. In the
+lower-pressure repeat, the same paced executable still used
+**12.8% less CPU** and had **15.7–16.8% lower p99** than its unpaced
+control. Squid's p99 remained **7.9–10.6% higher** than uncached SWS. Squid still used **1.9–3.4% more CPU** than Rust with the same pacing
+on concurrent small files across the two repeats. Background
+compilation overlapped parts of the series. In direct concurrent
+comparisons with the prior profile, the fresh profile reduced CPU by
+**4.3–7.2%** and peak RSS by **11.6–12.4%**. Mixed p99 still lost to
+the fastest stock arm in five of six placement comparisons. The
+pacing policy remains experimental.
+
+A separate syscall trace counted responses written while the socket cap
+was active. It found no paced writes on the one-client plan and **99.9%**
+paced writes on the 32-client small-file plan. On the mixed plan only
+**2.2%** of successful output calls and **0.3%** of output bytes were
+subject to the cap. The last capped write occurred within the first
+**10%** of the trace. TCP can update its effective rate after the cap
+changes, so the trace describes when the ceiling was configured.
+Continued per-transfer pacing cannot account for the bulk of the mixed
+result in this replay.
+
+User-space cycle profiles of this exact executable put **8.5–11.9%**
+of Squid samples in generated guest and Wtime functions. The trie walk
+accounted for **4.7–6.9%**, with its largest cluster next to the dependent
+transition-table load. Named export calls accounted for **2.2–3.2%**.
+The Rust lookup can be inlined into the HTTP handler, so its work can
+appear in the handler's samples. The symbol-bearing copy had the same
+machine code and instruction addresses as the scored executable.
+
+The small runtime follow-up is to bind a checked finish hook for the
+existing Squid export. The recorded typed finish symbol returned
+unsupported, so the handler called the named export twice. Removing
+all sampled dispatch would bound the opportunity at **2.2–3.2% of
+sampled user-space cycles**, with a smaller bound on total request CPU.
+A wider compiler experiment would shorten dependent trie transitions
+while preserving normalization and the borrowed input's bounds. It
+has more scope within the guest and needs to justify any new static
+data or lookup branches on full-server measurements.
+
+The original driver verified **66,408,000** statuses and body lengths.
+The executable also reproduced the prior full, conditional, and wire
+response hashes and drained the same **8 MiB** body after shutdown.
+[Profiles, paired runs, syscall exposure, and socket witnesses](socket-pacing-profile-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the

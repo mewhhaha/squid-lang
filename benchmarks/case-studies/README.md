@@ -12,7 +12,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.5–2.2% more CPU and takes 1.3–2.1% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.7–5.1% more peak RSS than static musl Rust. |
 | Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans. Padded count packets reduced dense-source CPU by 2.0–3.8% against the previous Squid runner. | In the latest repeat, Squid used 1.1–2.5% more dense-source CPU and 7.2–7.6% more sparse-log CPU than the fastest matched Rust. It led four-worker sparse-source wall time by 1.8–1.9%. With the lower-floor timer, 256 KiB mapped Squid used 222–261% more log peak RSS than 32 KiB buffered Rust. |
-| Immutable-asset HTTP | The freshly profiled compact writer led all measured stock SWS and Ferron modes on CPU per request, peak RSS, and throughput. A concurrency-aware pacing prototype also led all four metrics on 32-client small files in a later repeat. | The compact writer's 32-client small-file p99 was 22.6–35.1% higher than uncached SWS. The pacing prototype led SWS p99 by 16.0–16.4% and used more memory than the compact build. The fastest matched Rust CPU medians led the compact build by 0.4–2.0% across the original plans. |
+| Immutable-asset HTTP | The compact writer led all measured stock SWS and Ferron modes on CPU per request, peak RSS, and throughput. The pacing prototype led all four stock metrics on 32-client small files in two repeats with background compilation. Training its own profile brought peak RSS back near the compact build. | The retrained prototype used 1.6–1.8% more CPU than Rust with the same pacing on 32-client small files in the lower-pressure repeat. Its p99 was 7.9–10.6% higher than uncached SWS. Mixed p99 still lost to stock in five of six retrained comparisons. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
@@ -27,6 +27,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [HTTP runner measurements](../http-server/SNAPSHOT.md#static-runner-recheck-under-lower-cpu-contention) ·
 [HTTP buffering and profile measurements](../http-server/SNAPSHOT.md#http1-buffering-and-profile-reuse) ·
 [Concurrency-aware HTTP pacing](../http-server/SNAPSHOT.md#pacing-short-responses-under-concurrency) ·
+[Pacing profile and CPU samples](../http-server/SNAPSHOT.md#training-the-pacing-host-with-its-own-profile) ·
 [HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)
 
 ## Original baseline
