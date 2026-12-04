@@ -8,6 +8,7 @@ use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
@@ -306,6 +307,7 @@ struct Queue {
 
 struct Work {
     workers: usize,
+    needs_files: AtomicBool,
     queue: Mutex<Queue>,
     available: Condvar,
 }
@@ -329,14 +331,23 @@ impl Work {
     }
 
     fn needs_files(&self) -> bool {
-        let queue = self.queue.lock().unwrap();
-        !queue.cancelled && queue.active + queue.ready.len() < self.workers
+        self.needs_files.load(Ordering::Relaxed)
+    }
+
+    fn update_demand(&self, queue: &Queue) {
+        // Batches help balance the work. The queue lock still protects
+        // submissions, cancellation and all job accounting.
+        let needs_files = !queue.cancelled && queue.active + queue.ready.len() < self.workers + 1;
+        if self.needs_files.load(Ordering::Relaxed) != needs_files {
+            self.needs_files.store(needs_files, Ordering::Relaxed);
+        }
     }
 
     fn submit(&self, job: Job) {
         let mut queue = self.queue.lock().unwrap();
         if !queue.cancelled {
             queue.ready.push(job);
+            self.update_demand(&queue);
             self.available.notify_one();
         }
     }
@@ -347,6 +358,7 @@ impl Work {
         if failed {
             queue.cancelled = true;
         }
+        self.update_demand(&queue);
         if queue.active == 0 || failed {
             self.available.notify_all();
         }
@@ -373,6 +385,7 @@ pub(crate) fn walk<V: Visitor>(
 
     let work = Work {
         workers: threads,
+        needs_files: AtomicBool::new(ready.len() <= threads),
         queue: Mutex::new(Queue {
             ready,
             ..Queue::default()

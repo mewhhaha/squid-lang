@@ -4,6 +4,56 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Keeping a file batch ready for workers
+
+The Linux walker now keeps one extra batch available when possible. A
+relaxed atomic flag tells directory workers when to offer another batch.
+The queue lock still protects submission, cancellation, and job counts.
+Squid and matched Rust share the walker.
+
+A trace of the original sparse-source runner measured **0.17–0.27 ms**
+of queue waits per run when summed across all four Squid workers, using
+the median on each core placement. The lock-free hint alone changed
+sparse-source CPU by **−0.06% to +0.00%** in the screen. Allowing one more
+batch gave a larger improvement and was checked on all six plans in 19-
+and 23-round repeats on each placement.
+
+| Workload | Paired CPU change | Paired wall-time change | Paired peak RSS change |
+| --- | ---: | ---: | ---: |
+| Sparse source, 1 worker | −1.99% to +0.29% | −1.97% to +0.18% | −1.36% to 0.00% |
+| Sparse source, 4 workers | −5.81% to +0.76% | −6.11% to −0.13% | −5.02% to 0.00% |
+| Dense source | −1.85% to −0.41% | −6.97% to +1.07% | −5.86% to 0.00% |
+| Matching filenames | −4.99% to −2.97% | −2.28% to +2.64% | 0.00% |
+| Sparse logs | −1.75% to −0.28% | −10.09% to −3.04% | −3.26% to 0.00% |
+| Dense logs | −2.29% to +1.62% | −2.18% to +1.86% | −0.81% to 0.00% |
+
+The table compares the new walker with the prior walker using the same
+guest artifacts. Source cases use the 128 KiB copied scanner. Log cases
+use the borrowed scanner with 256 KiB mapped windows. The single-worker
+path bypasses the scheduler and shows the variation on a control case.
+
+Squid led both stock ripgrep modes across the six plans. Compared with
+the fastest matched Rust arms, the four-worker sparse-source wall result
+ranged from **1.25% faster to 3.15% slower**. Dense-source CPU was
+**0.76–5.42% higher**. Sparse logs used **7.94–10.53% more CPU** than
+prefaulted Rust and **78.79–84.38% more peak RSS** than the lowest-memory
+buffered Rust. Median CPU pressure in these runs was **0.8–1.8%**, down
+from **10.4–10.8%** in the earlier buffer confirmation. The machine was
+less contended and the resulting gaps varied by workload.
+
+The queue change helps the reader distribute work. Closing the dense
+CPU gap also calls for reducing per-byte scan cost. Combining literal
+confirmation and newline advancement across the compiler's SIMD lowering
+could help there. The existing per-file batching probe saved less than
+1% CPU and used more memory, which bounds what removing calls alone can
+achieve in that form. [File batching probe](file-batch-results.json)
+
+All **4,004** timed outputs matched the original witnesses. A separate
+check reproduced **17** edge witnesses on eight arms. The regular GNU
+and musl harnesses each reproduced all six outputs and 17 edge cases
+across 14 variants.
+[Paired timings, profiles, and artifact identities](directory-scheduling-results.json)
+
 ### Smaller count buffers and one matcher per process
 
 The runner uses 128 KiB buffered count windows. Rust workers share a
