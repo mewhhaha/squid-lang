@@ -4,6 +4,53 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Placing the native instance next to guest memory
+
+The borrowed scanner touches one 4 KiB guest page per reader. An
+experimental Linux C backend placed the 192-byte instance header just
+ahead of linear memory, so the header and the scanner's packet used
+the same page. Both variants used the same scanner objects and
+ordinary ABI 8 calls. The direct probes confirmed the shared page,
+rejected a host binding that overlapped guest memory, and checked
+packet relocation and zeroing across 133,144 bytes.
+
+| Original log plans at 64 KiB per reader | Separate header | Packed header | Matched Rust |
+| --- | ---: | ---: | ---: |
+| Two readers in one address space | 560 KiB | 560 KiB | 544–548 KiB |
+| Two forked readers | 580 KiB | 576–580 KiB | 556–560 KiB |
+
+These are median peak group PSS values across the two literals and
+two CPU placements. The direct traces put **8 KiB** in two guest
+mappings for the threaded runner. With the headers packed, the
+remaining anonymous pages still accounted for another **4 KiB**
+above Rust. The ordinary stack accounted for **0–4 KiB** of the
+difference. In the 23-round repeat, packing changed paired CPU by
+**−0.8% to +0.2%** in the threaded layout and **−0.2% to +2.2%**
+with two forked readers. Both variants measured **292 KiB**
+of scored peak RSS at 64 KiB.
+
+The four-reader control at 192 KiB still used **4.4–4.6% less CPU**
+than the fastest tested Rust on sparse logs and **13.6–15.1% less**
+on dense logs. On sparse logs it finished **0.8% sooner** in the
+east and **0.3% later** in the west. On dense logs it finished
+**15.8–18.4% sooner**. It used over 1 MiB of group PSS. The
+two-reader Squid controls tied the lowest scored Rust peak RSS at
+**292 KiB**.
+
+Packing is a local runtime change with at most a one-page gain in
+the measured forked layout. Removing the two private guest pages
+would target **8 KiB** in the threaded layout. That requires an
+entry that can run with call-local metadata and a checked external
+input span. The ordinary ABI 8 and single-shot reproducers below
+show where the current lowering still needs guest state or folds
+the view into linear memory.
+
+All **2,424** timed and **1,656** memory-sampled outputs matched the
+original witnesses. The independent oracle checked **4,896** file
+results across both layouts, including long lines, split literals,
+and non-UTF-8 paths.
+[Paired samples, source patch, probes, and exact artifacts](packed-search-instance-results.json)
+
 ### Combining line counts across fixed mapped ranges
 
 The shared-window prototype gives workers fixed byte ranges. Each
