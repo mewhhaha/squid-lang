@@ -1008,6 +1008,69 @@ passed **50** tests, with one ignored, including the new partial-write
 and registered-body checks.
 [Paired timings, memory profiles, source patches, and witnesses](complete-http-frame-results.json)
 
+#### Serving prepared responses from borrowed request headers
+
+The HTTP/1.1 parser now has an experimental path that offers a
+scoped view of a complete request head to the server's service. The
+service can return its usual response future while the parser still
+borrows the input. The connection advances its read buffer only when
+the service accepts. A declined request continues through the same
+parser and builds the usual owned request and header map. Explicit
+framing, upgrade, expectation, and connection fields use that path.
+
+Both catalog engines can serve an eligible GET from an existing
+prepared response template. Cold templates, misses, conditional
+requests, and connections that need request logging still use the
+ordinary service. The benchmark uses the same Squid guest for the
+borrowed and owned modes.
+
+Warmed connections accepted **12,000 of 12,000** concurrent
+small-file requests and **9,475 of 12,000** mixed requests on each
+placement with either catalog. On small files, Hyper's request
+parser accounted for **12.8–13.7%** of sampled Squid userspace
+cycles in borrowed mode, down from **20.2–20.3%**. The corresponding
+Squid executable mappings used **64 KiB** less PSS in the separate
+small-file and mixed runs. Total sampled PSS fell **32–64 KiB**.
+
+The first live screen used the earlier optimization profile and
+saved **1.4–2.5%** Squid CPU across all six comparisons. The
+confirming build trained the exact source on **216,000** independent
+requests, including both dispatch modes and both catalog engines.
+These are paired changes from owned to borrowed dispatch in that
+build over seven rounds per plan and placement.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −2.9% to −0.1% | +0.7% to +16.2% | −1.2% to +1.6% | +0.3% to +1.1% |
+| Small, 32 clients | −1.0% to −0.3% | −13.2% to −1.2% | −1.2% to +0.6% | +0.1% to +0.4% |
+| Mixed, 32 clients | −1.3% to +1.1% | −9.7% to −2.9% | +3.2% to +8.9% | −0.8% to −0.2% |
+
+The best Squid configurations still used **0.8–4.8% more CPU**
+and **3.0–4.0% more peak RSS** than the strongest matched Rust in
+this repeat. They led stock p99 on five of six comparisons. The
+mixed east result was **8.0% higher** than uncached SWS. Median host
+CPU pressure at round start was **11.2%**.
+
+The scoped hook is a host-library change. Hyper's standard service
+receives an owned `Request<Body>`, and Squid sees the path after
+that request has been built. The live prototype handles eligible
+requests before constructing the header map and uses the existing
+write path. Carrying an accepted response directly through the
+connection state could eliminate the empty request head that the
+prototype still constructs. That change would need a fresh check
+of keep-alive, partial writes, and reused connections.
+
+The live checks sent a fragmented GET followed on the same connection
+by pipelined range, HEAD, full-file, conditional, and closing
+requests. Both engines served the intended borrowed requests,
+preserved response order, and returned the same statuses, stable
+headers, and body hashes as ordinary dispatch. Both modes also
+matched the **283** full, **54** conditional, and **six** wire
+witnesses per engine and drained the same **8 MiB** response on
+shutdown. All **37,488,000** scored status and length checks matched.
+Hyper passed **46** HTTP/1 tests, with **one** ignored.
+[Paired timings, source patch, profiles, and wire witnesses](borrowed-http1-live-results.json)
+
 #### Classifying cache policy and borrowing parsed headers
 
 The prepared response path classified the extension in the raw
@@ -1060,7 +1123,7 @@ version would need a scoped handler interface that can consume the
 borrowed head before the connection buffer advances. Ordinary
 services would still receive their full request, and the connection
 would retain control of pipelining, keep-alive, and partial I/O.
-That interface and its effect on live p99 remain unverified.
+[Follow-up live server experiment](#serving-prepared-responses-from-borrowed-request-headers)
 
 Both policy modes matched the **283** full, **54** conditional,
 and **six** wire responses per engine and drained the same **8 MiB**
