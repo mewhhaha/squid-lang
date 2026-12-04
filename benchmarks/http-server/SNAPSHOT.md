@@ -1008,6 +1008,66 @@ passed **50** tests, with one ignored, including the new partial-write
 and registered-body checks.
 [Paired timings, memory profiles, source patches, and witnesses](complete-http-frame-results.json)
 
+#### Classifying cache policy and borrowing parsed headers
+
+The prepared response path classified the extension in the raw
+request URI with two sorted membership searches. An exact match on
+the extension's bytes returns the same Cache-Control policy,
+including the ordinary policy for uppercase or escaped suffixes
+that did not match the lists. In replay on the original targets,
+classification took **5.4–5.6 ns** per target, down from **33.7–34.0
+ns**. The separate path list covered each extension, aliases, and
+other suffixes. The direct match also agreed on **160,000** generated
+paths in each replay process.
+
+Samples on concurrent small files put `memcmp` at **3.1–3.9%** of
+userspace cycles with the sorted lookup and at most **0.1%** after
+the change. The full-server CPU gain was smaller. With the same
+executable and prepared file cache, paired CPU on concurrent small
+files fell **0.6–0.9%**, while p99 rose **4.9–7.3%**. The mixed plan
+changed by **0.1–0.5% less CPU**. The lowest peak RSS in this repeat
+still came from the earlier executables.
+
+With the earlier linker symbol order, a second seven-round repeat
+put concurrent small-file CPU **5.2% lower** in the west and **2.0%
+higher** in the east for the direct classifier. Its p99 changed by
+**−17.0%** and **+8.9%**, respectively. Mixed CPU fell **1.7–2.6%**.
+The best Squid arms still used **0.3–2.4% more CPU** and **3.0–3.3%
+more peak RSS** than the strongest matched Rust on the concurrent
+plans. The classifier remains experimental.
+
+Independent 400,000-request samples attributed roughly **two thirds**
+of process CPU to system time on the concurrent small-file plan. The
+user and system differences between Squid and matched Rust varied by
+build and placement. The guest lookup accounted for **4.7–5.3%** of
+sampled Squid userspace cycles and the HTTP/1 parser accounted for
+**18.1–20.2%**. These measurements put the CPU available to save in
+the cache policy below one percent of a complete request.
+
+A separate parser replay gave a synchronous callback a validated URI
+and borrowed raw headers. It checked the request's conditional fields
+and kept every raw name and value until the callback returned. The
+projection declined heads with framing, connection, upgrade, or
+expectation fields. Compared with materializing the
+ordinary header map, the borrowed observer took **93–97 ns** on small
+files and **92–96 ns** on mixed requests, down from **213–219 ns**
+across both captures and cores. It matched every header after
+reconstruction as well as URI, method, framing, and consumed length.
+
+The **117–123 ns** replay saving is about **3%** of concurrent
+small-file request CPU if it carries through to the server. A live
+version would need a scoped handler interface that can consume the
+borrowed head before the connection buffer advances. Ordinary
+services would still receive their full request, and the connection
+would retain control of pipelining, keep-alive, and partial I/O.
+That interface and its effect on live p99 remain unverified.
+
+Both policy modes matched the **283** full, **54** conditional,
+and **six** wire responses per engine and drained the same **8 MiB**
+response on shutdown in both linker layouts. All **49,872,000**
+timed status and length checks matched.
+[Paired timings, CPU accounting, source patches, and reproducers](cache-policy-and-borrowed-head-results.json)
+
 #### Reusing the parsed request header suffix
 
 The 128 captured small-file requests use distinct targets and identical
