@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import statistics
 import struct
 import subprocess
@@ -131,20 +132,69 @@ def link_c_guest(aot, wasm, output, options, inputs=(), libraries=(), *, prefer_
     return options
 
 
-def archive_pack_guest(aot, wasm, output):
+def archive_pack_guest(aot, wasm, output, *, cc="clang", static=False):
     with tempfile.TemporaryDirectory(prefix="pack-c-", dir=output.parent) as temp:
         build = Path(temp)
         generated = build / "generated"
-        run(aot, "--backend", "c", "--blot-cdylib", wasm, "-o", generated)
+        help_text = subprocess.run([aot, "--help"], text=True, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT).stdout
+        mode = "--cdylib" if re.search(r"--cdylib(?:\s|\])", help_text) else "--blot-cdylib"
+        target = ()
+        flags = ("-ffunction-sections", "-fdata-sections")
+        if static:
+            target = ("--target-cpu", "x86-64-v3")
+            flags = ("-march=x86_64_v3", "-ffp-contract=off", REPLAY_BASE_PAGES_FLAG)
+        if mode == "--cdylib":
+            # The linked runner uses the original exported symbol names.
+            flags += tuple(f"-Dwtime_aot_{name}=blot_aot_{name}"
+                           for name in ("new", "drop", "mem_data", "call_export"))
+        run(aot, "--backend", "c", mode, *target, wasm, "-o", generated)
+        if static and "WT_LINEAR_MEMORY_NO_THP" not in (generated / "rt_exports.c").read_text():
+            raise ValueError(f"{aot} does not support base pages for C linear memory")
         objects = []
         for source in sorted(generated.glob("*.c")):
-            target = build / source.with_suffix(".o").name
-            run("clang", "-O3", "-fPIC", "-ffunction-sections", "-fdata-sections",
-                "-c", source, "-o", target)
-            objects.append(target)
+            obj = build / source.with_suffix(".o").name
+            run(cc, "-O3", "-fPIC", *flags, "-c", source, "-o", obj)
+            objects.append(obj)
         archive = build / output.name
         run("ar", "rcs", archive, *objects)
         archive.replace(output)
+
+
+def build_static_pack(args, wasm, archive):
+    libc = args.pack_static
+    target = f"x86_64-unknown-linux-{libc}"
+    cargo = args.work / f"cargo-pack-{libc}"
+    cargo.mkdir(exist_ok=True)
+    zig = shutil.which("zig")
+    if zig is None:
+        raise ValueError("A static pack runner requires Zig")
+    cc = cargo / "pack-cc"
+    # cc-rs can add a Rust target spelling that Zig does not accept.
+    cc.write_text(
+        "#!/usr/bin/env python3\nimport os, sys\n"
+        f"arguments = [arg for arg in sys.argv[1:] if arg != '--target={target}']\n"
+        f"os.execv({zig!r}, [{zig!r}, 'cc', '-target', 'x86_64-linux-{libc}', *arguments])\n"
+    )
+    cc.chmod(0o755)
+    archive_pack_guest(args.pack_aot, wasm, archive, cc=cc, static=True)
+    flags = ["-Ctarget-cpu=x86-64-v3"]
+    if libc == "gnu":
+        flags += ["-Ctarget-feature=+crt-static", "-Clinker=clang", "-Clink-arg=-fuse-ld=lld"]
+    else:
+        flags += ["-Clink-self-contained=no", "-Crelocation-model=pic",
+                  f"-Clinker={cc}", "-Clink-arg=-pie"]
+    env = {
+        **os.environ,
+        "RUSTC_BOOTSTRAP": "1",
+        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags),
+        f"CC_{target.replace('-', '_')}": str(cc),
+        "SQUID_PACK_GUEST_ARCHIVE": str(archive),
+    }
+    run("cargo", "+1.99.0", "build", "-Z", "build-std=std,panic_abort", "--release",
+        "--locked", "--manifest-path", HERE / "Cargo.toml", "--target", target,
+        "--target-dir", cargo, "--bin", "squid-case-studies", env=env)
+    return cargo / target / "release/squid-case-studies"
 
 
 def build(args):
@@ -169,10 +219,16 @@ def build(args):
             run(module_aot, "--backend", "x64", "--guard-pages", "--blot-cdylib", wasm,
                 "-o", modules / f"{name}.so")
     pack_archive = modules / "libpack_guest.a"
-    archive_pack_guest(aot, modules / "pack.wasm", pack_archive)
+    host_env = os.environ.copy()
+    if args.pack_static:
+        host_env.pop("SQUID_PACK_GUEST_ARCHIVE", None)
+        args.pack_binary = build_static_pack(args, modules / "pack.wasm", pack_archive)
+    else:
+        archive_pack_guest(args.pack_aot, modules / "pack.wasm", pack_archive)
+        host_env["SQUID_PACK_GUEST_ARCHIVE"] = str(pack_archive)
     cargo = args.work / "cargo"
     run("cargo", "+1.99.0", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml",
-        env={**os.environ, "CARGO_TARGET_DIR": str(cargo), "SQUID_PACK_GUEST_ARCHIVE": str(pack_archive)})
+        env={**host_env, "CARGO_TARGET_DIR": str(cargo)})
     replay_wasm = modules / "replay-wtime.wasm"
     replay_wasm.write_bytes(wtime_aot.adapt((modules / "replay.wasm").read_bytes(), b"call_array_u32_array_u32"))
     args.replay_link_flags = link_c_guest(
@@ -220,6 +276,8 @@ def sample(args, binary, modules, timer, study, inputs, arm, where):
         command = csv_command(binary, modules, arm, output, inputs[0])
     else:
         module = modules / f"{study}.so" if arm == "squid" and study != "pack" else "-"
+        if study == "pack":
+            binary = getattr(args, "pack_binary", binary)
         command = [binary, study, arm, module, output, *inputs]
     metrics = where / "metrics.txt"
     measured = run(timer, metrics, *command, text=True, stdout=subprocess.PIPE,
@@ -232,6 +290,7 @@ def sample(args, binary, modules, timer, study, inputs, arm, where):
 
 def verify_boundaries(args, binary, modules):
     """Cover syntax, delta dependencies, empty selections and image edges."""
+    pack_binary = getattr(args, "pack_binary", binary)
     with tempfile.TemporaryDirectory(prefix="witnesses-", dir=args.work) as temp:
         work = Path(temp)
         input_csv = work / "quoted.csv"
@@ -326,7 +385,7 @@ def verify_boundaries(args, binary, modules):
             capture("git", "index-pack", "--index-version=2", "--no-rev-index", "-o", index, input_pack)
             output = work / "actual.idx"
             for arm in ("squid", "rust"):
-                result = run(binary, "pack", arm, "-", output, input_pack,
+                result = run(pack_binary, "pack", arm, "-", output, input_pack,
                              stderr=subprocess.PIPE if rereads is not None else None)
                 if rereads is not None and f"reread_objects={rereads}".encode() not in result.stderr.split():
                     raise ValueError(f"{arm} {name} pack reread count differs")
@@ -478,7 +537,8 @@ def verify_boundaries(args, binary, modules):
         rejected_index = work / "rejected.idx"
         for malformed_pack in (corrupt_pack, corrupt_object, corrupt_size):
             for arm in ("squid", "rust"):
-                failure = subprocess.run([binary, "pack", arm, "-", rejected_index, malformed_pack], capture_output=True)
+                failure = subprocess.run([pack_binary, "pack", arm, "-", rejected_index, malformed_pack],
+                                         capture_output=True)
                 if failure.returncode == 0 or rejected_index.exists():
                     raise ValueError(f"{arm} indexed {malformed_pack.name}")
 
@@ -666,6 +726,9 @@ def main():
     parser.add_argument("--compiler", type=Path)
     parser.add_argument("--replay-aot", type=Path, help="use this wtime-aot for ECS replay")
     parser.add_argument("--thumbnail-aot", type=Path, help="use this wtime-aot for thumbnails")
+    parser.add_argument("--pack-aot", type=Path, help="use this wtime-aot for pack indexing")
+    parser.add_argument("--pack-static", choices=("gnu", "musl"),
+                        help="build the Squid and matched Rust pack runner as a static PIE")
     parser.add_argument("--replay-base-pages", action="store_true",
                         help="require base pages for ECS replay's Wasm linear memory")
     parser.add_argument("--std-root", type=Path, default=ROOT / "std")
@@ -679,7 +742,8 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    for name in ("toolchain", "compiler", "std_root", "qsv", "gix", "work", "pack", "output", "replay_aot", "thumbnail_aot"):
+    for name in ("toolchain", "compiler", "std_root", "qsv", "gix", "work", "pack",
+                 "output", "replay_aot", "thumbnail_aot", "pack_aot"):
         path = getattr(args, name)
         if path is not None:
             setattr(args, name, path.resolve())
@@ -689,6 +753,8 @@ def main():
         args.replay_aot = args.toolchain / "bin/wtime-aot"
     if args.thumbnail_aot is None:
         args.thumbnail_aot = args.toolchain / "bin/wtime-aot"
+    if args.pack_aot is None:
+        args.pack_aot = args.toolchain / "bin/wtime-aot"
     args.replay_link_flags = REPLAY_LINK_FLAGS
     if args.replay_base_pages:
         args.replay_link_flags += (REPLAY_BASE_PAGES_FLAG,)
@@ -722,7 +788,8 @@ def main():
         },
         "pack_native": {
             "archive_sha256": sha(modules / "libpack_guest.a"),
-            "runner_sha256": sha(binary),
+            "runner_sha256": sha(getattr(args, "pack_binary", binary)),
+            "wtime_aot_sha256": sha(args.pack_aot),
             "clang_version": capture("clang", "--version").splitlines()[0],
         },
         "replay_native": {
@@ -738,6 +805,8 @@ def main():
         "boundary_witnesses": verify_boundaries(args, binary, modules),
         "cases": measure(args, pack, binary, modules, timer),
     }
+    if args.pack_static:
+        result["pack_native"].update(libc=args.pack_static, zig_version=capture("zig", "version"))
     args.output.write_text(json.dumps(result, indent=2) + "\n")
 
 

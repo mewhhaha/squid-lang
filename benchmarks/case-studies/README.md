@@ -2696,6 +2696,44 @@ two original packs read through pipes. The profiled runner reproduced
 all **20** suite boundary witnesses and **six** workload outputs.
 [Samples, training recipe, and artifact identities](pack-x64-linked-results.json)
 
+### Static pack runners
+
+The pack harness builds static GNU and musl runners from the same
+Squid Wasm. Each executable includes the matched Rust implementation.
+Both builds give the C guest demand-zero linear memory with base pages.
+The paired recheck uses a regenerated dynamic GNU runner with the same
+Wasm, C target, allocator policy, and Rust standard-library sources.
+
+| Static runner | CPU vs regenerated dynamic | Wall time vs regenerated dynamic | Peak RSS vs regenerated dynamic |
+| --- | ---: | ---: | ---: |
+| GNU | −0.66% to −0.29% | −0.63% to −0.18% | −32.56% to −28.88% |
+| musl | +0.28% to +1.18% | +0.22% to +1.06% | −44.69% to −41.87% |
+
+These are paired medians from 23 rounds per pack on two physical
+cores. The static GNU build used **1.15–2.05% more CPU** than Rust in
+the same binary. Static musl used **1.33–1.99% more CPU** and
+**5.84–9.10% more peak RSS** than its matched Rust arm. It used
+**37–38% less CPU** and **89–90% less peak RSS** than stock Gitoxide.
+
+Separate process snapshots put Squid's non-anonymous resident memory
+at about **3.3 MiB** in the dynamic runner, **1.8 MiB** in static GNU,
+and **1.1 MiB** in static musl. The sampled anonymous memory changes
+were smaller.
+
+All **1,272** timed indexes matched Git across the initial and
+confirmation series. Both static runners reproduced the six original
+suite outputs and 20 boundary witnesses, plus the 26 additional pack
+fixtures and pipe cases in both Squid and Rust.
+
+Static linkage reduces the process footprint through a build option.
+The remaining CPU and same-libc memory gaps still include the delta
+plan transfer and host range walk. A host-supplied destination for an
+ordinary owned result would remove those steps. The earlier prototype
+measured the potential benefit and needs a contract for bounds,
+exclusive access, and trap cleanup.
+[Paired samples, binary identities, and suite witnesses](pack-static-libc-results.json) ·
+[Destination prototype and ABI checks](pack-index-phases-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
@@ -2723,6 +2761,12 @@ python3 benchmarks/case-studies/run.py \
 ```
 
 Pass `--pack /path/to/pack-48ed23befd901373895196be60995aa37e10ea9a.pack` for the recorded pack. With the option omitted, the runner uses Git to prepare a new pack from the pinned Pen revision `630f25b61dd3137be6329be28387940ffe1637e8`. A new input can change timings and output hashes. The CSV endpoint can also revise historical rows. The report records the actual input digests.
+
+Pass `--pack-static gnu` or `--pack-static musl` to build the pack runner
+as a static PIE. Both the Squid and matched Rust arms use that executable.
+These builds use Zig, Rust 1.99.0 with `rust-src`, and an AOT compiler with
+base-page allocation for C linear memory. Use `--pack-aot` to select the
+AOT binary recorded for the static comparison.
 
 The runner uses the repository's `std/` for the case study sources. Supply `--std-root` to choose another compatible standard library. Reproduce earlier compiler comparisons using their recorded revision and the same AOT backend and workload inputs.
 
