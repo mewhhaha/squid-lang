@@ -34,6 +34,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Concurrency-aware HTTP pacing](../http-server/SNAPSHOT.md#pacing-short-responses-under-concurrency) ·
 [Pacing profile and CPU samples](../http-server/SNAPSHOT.md#training-the-pacing-host-with-its-own-profile) ·
 [HTTP typed finish and trie replay](../http-server/SNAPSHOT.md#timing-the-typed-finish-hook-and-trie-prefixes) ·
+[HTTP scoped and instance-free lookups](../http-server/SNAPSHOT.md#combining-the-borrowed-lookup-and-its-cleanup) ·
 [HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)
 
 ## Original baseline

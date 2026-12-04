@@ -451,6 +451,77 @@ CPU gain to a few percent. The client scheduling and socket traces
 point to a separate transport problem for p99.
 [Paired timings, probes, source patches, and witnesses](typed-hook-radix-results.json)
 
+#### Combining the borrowed lookup and its cleanup
+
+A native C wrapper binds the request bytes, enters the guest, runs
+the finish hook, and clears the binding before returning. It checks
+the stack and floating-point mode once for both calls. The ordinary
+guest is byte-identical to the archived one. The wrapper saved
+**9–10 ns** per lookup against separate calls with the typed finish
+hook across the original small and mixed path lists.
+
+The compiler's existing single-shot mode emits an offset and length
+and puts input and static data in the same linear memory. An
+experimental build kept the read-only input in its separate memory.
+The lookup and its only reachable helper used integer operations
+and loads, with no global accesses, imports, or memory writes.
+That check allowed repeated calls without a finish hook and brought
+lookup time to **38–39 ns**. A second native wrapper checked the
+decoded call graph and used a constant image of the initialized
+tables without instantiating the guest. It brought the same lookup
+to **36–37 ns**, against **58–60 ns** for the separate typed calls.
+
+The instance-free path matched **23,580** original and generated
+path cases, including escaped separators, malformed escapes, and
+misses. It rejected an export whose helper wrote to memory. A
+separate fixture passed **4,096** out-of-bounds trap checks and
+**4,096** successful calls without creating an instance. The fused
+wrapper also cleared the borrowed binding after entry or cleanup
+traps, preserved the caller's floating-point mode, and rejected
+invalid binding ranges. The server discards the instance when
+cleanup fails.
+
+The new server built with an older profile used about **13–14%**
+more scored peak RSS than the archived retrained server on the
+concurrent plans. Training the exact instance-free build on
+**612,000** independent requests brought its executable text below
+the archived build's size. Separate warmed small-file samples still
+showed **4,656 KiB** resident versus **4,060 KiB** in the archive.
+File-backed PSS was **3,516 versus 2,900 KiB**, while anonymous
+memory was **1,132 versus 1,152 KiB**. The memory difference is in
+the host's file-backed mappings.
+
+The table gives paired changes for the independently profiled
+instance-free runner on the original closed-loop plans. The reference
+for each metric is the arm with the best overall median on that
+placement.
+
+| Workload | CPU per request vs matched Rust | p99 vs stock | Peak RSS vs matched Rust |
+| --- | ---: | ---: | ---: |
+| Small, 1 client | +1.3% to +3.8% | −4.7% to −2.8% | +15.0% to +15.1% |
+| Small, 32 clients | −1.3% to +0.8% | +1.7% to +10.1% | +14.7% to +14.9% |
+| Mixed, 32 clients | +0.8% to +1.6% | +9.0% to +24.7% | +13.5% to +13.6% |
+
+The instance-free runner led all stock arms on CPU per request,
+throughput, and peak RSS in these nine-round comparisons. The
+median `some avg60` CPU pressure at round start was **3.4%**.
+
+Fusing the existing calls is a small runtime change. The direct
+savings bound its request CPU contribution at about **0.25%** on
+concurrent small files. A checked instance-free entry would require
+the compiler and host to agree on which static memory may be
+snapshotted and which effects disqualify an export. Even the full
+direct lookup savings account for about **0.6%** of request CPU at
+the measured server cost. The two native entry paths remain
+experimental. They leave the client scheduling component of p99
+open.
+
+All six checked server configurations reproduced the **283** full,
+**54** conditional, and **six** wire responses, plus the exact
+**8 MiB** graceful-shutdown transfer. The unmodified load driver
+verified **50,688,000** timed statuses and body lengths.
+[Timings, decoded proof, profiles, and reproducers](scoped-view-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
