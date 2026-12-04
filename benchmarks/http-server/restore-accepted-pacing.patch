@@ -1,0 +1,143 @@
+--- a/src/server/tcp.rs
++++ b/src/server/tcp.rs
+@@ -350,29 +350,64 @@
+
+     #[derive(Debug)]
+     struct PacingLease {
+-        enabled: bool,
+-        rate: u64,
++        threshold: usize,
++        #[cfg(all(target_os = "linux", feature = "file-region"))]
++        short_rate: u64,
++        #[cfg(all(target_os = "linux", feature = "file-region"))]
++        release_rate: u64,
++        #[cfg(all(target_os = "linux", feature = "file-region"))]
+         bounded: std::sync::atomic::AtomicBool,
+     }
+
+     impl PacingLease {
+-        fn new() -> Self {
++        fn new(_tcp: &TcpStream) -> Self {
+             let config = concurrent_pacing();
+-            let rate = config.map_or(0, |(rates, _)| next_pacing_rate(rates));
+-            let enabled = config.is_some();
+-            if enabled {
++            let threshold = config.map_or(0, |(_, threshold)| *threshold);
++            if threshold != 0 {
+                 PACING_CONNECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+             }
+-            Self { enabled, rate, bounded: std::sync::atomic::AtomicBool::new(false) }
++            #[cfg(all(target_os = "linux", feature = "file-region"))]
++            {
++                static RESTORE_RATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++                let release_rate = if threshold != 0
++                    && *RESTORE_RATE.get_or_init(|| {
++                        std::env::var("HTTP_PROBE_RESTORE_PACING").as_deref() == Ok("1")
++                    })
++                {
++                    // Without a known restoration rate, leave this socket's pacing alone.
++                    AddrStream::pacing_rate(_tcp).unwrap_or(0)
++                } else {
++                    u64::MAX
++                };
++                let short_rate = config
++                    .map_or(0, |(rates, _)| next_pacing_rate(rates))
++                    .min(release_rate);
++                Self {
++                    threshold,
++                    short_rate,
++                    release_rate,
++                    bounded: std::sync::atomic::AtomicBool::new(false),
++                }
++            }
++            #[cfg(not(all(target_os = "linux", feature = "file-region")))]
++            Self { threshold }
++        }
++
++        fn enabled(&self) -> bool {
++            self.threshold != 0
+         }
+
+         #[cfg(all(target_os = "linux", feature = "file-region"))]
+         fn update(&self, tcp: &TcpStream, bulk: bool) -> io::Result<()> {
+             use std::sync::atomic::Ordering;
+-            let &(_, threshold) = concurrent_pacing().expect("pacing lease has a configuration");
+-            let bounded = !bulk && PACING_CONNECTIONS.load(Ordering::Relaxed) >= threshold;
++            let bounded = self.short_rate < self.release_rate
++                && !bulk
++                && PACING_CONNECTIONS.load(Ordering::Relaxed) >= self.threshold;
+             if self.bounded.load(Ordering::Relaxed) != bounded {
+-                AddrStream::set_rate(tcp, if bounded { self.rate } else { u64::MAX })?;
++                AddrStream::set_rate(
++                    tcp,
++                    if bounded { self.short_rate } else { self.release_rate },
++                )?;
+                 self.bounded.store(bounded, Ordering::Relaxed);
+             }
+             Ok(())
+@@ -381,7 +416,7 @@
+
+     impl Drop for PacingLease {
+         fn drop(&mut self) {
+-            if self.enabled {
++            if self.enabled() {
+                 PACING_CONNECTIONS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+             }
+         }
+@@ -411,12 +446,13 @@
+                 Self::limit_socket(&tcp);
+                 Self::pace_at_accept(&tcp);
+             }
++            let pacing_lease = PacingLease::new(&tcp);
+             AddrStream {
+                 inner: tcp,
+                 remote_addr,
+                 local_addr,
+                 bulk_pacing: std::sync::atomic::AtomicBool::new(false),
+-                pacing_lease: PacingLease::new(),
++                pacing_lease,
+             }
+         }
+
+@@ -466,6 +502,23 @@
+         }
+
+         #[cfg(all(target_os = "linux", feature = "file-region"))]
++        fn pacing_rate(tcp: &TcpStream) -> Option<u64> {
++            let mut rate = 0u64;
++            let mut length = std::mem::size_of::<u64>() as libc::socklen_t;
++            // The stream owns its descriptor, and the kernel writes to the live scalar.
++            let result = unsafe {
++                libc::getsockopt(
++                    tcp.as_raw_fd(),
++                    libc::SOL_SOCKET,
++                    libc::SO_MAX_PACING_RATE,
++                    (&mut rate as *mut u64).cast(),
++                    &mut length,
++                )
++            };
++            (result == 0 && length as usize == std::mem::size_of::<u64>()).then_some(rate)
++        }
++
++        #[cfg(all(target_os = "linux", feature = "file-region"))]
+         fn set_rate(tcp: &TcpStream, rate: u64) -> io::Result<()> {
+             let result = unsafe {
+                 libc::setsockopt(tcp.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MAX_PACING_RATE,
+@@ -479,7 +532,7 @@
+
+         #[cfg(all(target_os = "linux", feature = "file-region"))]
+         fn before_buffered(tcp: &TcpStream, bulk: &std::sync::atomic::AtomicBool, lease: &PacingLease) -> io::Result<()> {
+-            if lease.enabled {
++            if lease.enabled() {
+                 lease.update(tcp, bulk.load(std::sync::atomic::Ordering::Relaxed))
+             } else {
+                 Self::pace(tcp, bulk, false)
+@@ -557,7 +610,7 @@
+         #[cfg(all(target_os = "linux", feature = "file-region"))]
+         fn prepare_region_pacing(&self, region: &crate::server::file_region::FileRegion) -> io::Result<()> {
+             let large = region.remaining >= 16 * 1024;
+-            if self.pacing_lease.enabled {
++            if self.pacing_lease.enabled() {
+                 use std::sync::atomic::Ordering;
+                 if large {
+                     self.bulk_pacing.store(true, Ordering::Relaxed);

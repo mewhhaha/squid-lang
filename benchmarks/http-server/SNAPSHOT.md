@@ -1594,6 +1594,72 @@ same **8 MiB** graceful drain.
 
 [Paired timings, batch histograms, transport code, and response witnesses](live-write-batch-results.json)
 
+#### Keeping the accepted socket's pacing cap in the transport
+
+The native Hyper variant captures the socket's current rate when
+it creates the pacing lease, after any accept-time socket configuration.
+It uses that rate as a ceiling on the short-response rate and restores
+it on a bulk transfer or when the live connection count falls below
+the threshold. Applying the adaptive cap requires a usable restoration
+rate. The lease also keeps its connection threshold locally.
+The benchmark exposes the earlier release behavior and the new
+restore behavior in the same binary.
+
+The exact-source training run used **468,000** independent requests
+covering both catalog engines, both header dispatch modes, and three
+pacing configurations. The trained executable was **5,007,888 bytes**,
+the same size as the earlier wrapper build. Both builds link the same
+Squid guest archive.
+
+Over seven paired rounds per plan and placement, restoring the cap
+changed Squid's results against releasing it in the same native binary.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −0.5% to +1.0% | +1.6% to +3.0% | −2.3% to −1.6% | 0.0% |
+| Small, 32 clients | −0.6% to +0.1% | +6.7% to +7.6% | −1.7% to −1.2% | −1.9% to 0.0% |
+| Mixed, 32 clients | −2.9% to −2.4% | −7.3% to −6.5% | +0.03% to +1.5% | −0.4% to +0.1% |
+
+On mixed traffic the native restore mode also used **0.5–2.1% less
+CPU** and had **9.0–12.6% lower p99** than the wrapper in the same
+policy. Throughput rose **1.0–8.5%** and peak RSS rose **1.0–1.7%**.
+The native restore policy is a measured option for mixed traffic. Native
+release gave the lowest Squid p99 on both concurrent small-file runs.
+
+Across all tested builds, the best Squid arms used **2.3–5.2% more
+CPU** and **2.6–4.7% more peak RSS** than the strongest matched Rust by
+median. The best Squid throughput was **0.4–3.0% lower**. Squid led the
+stock servers on CPU, throughput, and peak RSS in all six comparisons.
+Squid's paired p99 was lower in five comparisons, with **0.9% higher**
+p99 on west serial traffic.
+
+In the separate residency runs, the native Squid engine held **64 KiB**
+more read-only executable PSS than Rust at the end of both concurrent
+plans. The two engines had identical executable-text PSS. The pure
+guest uses a **64 KiB** constant image with a **9,569-byte** initialized
+prefix. Twelve full zero-only pages of that image were resident in
+Squid at the sampled endpoint in all four plan and placement
+combinations. These pages account for **48 KiB** of the **64 KiB**
+read-only difference. A compact, shared backing image could leave the
+zero-only pages demand-zero and preserve the original logical memory
+extent. That is a backend change with a measured footprint target.
+
+The exact native build spent **71–76%** of sampled process CPU time in
+the kernel. The pure lookup entry and generated guest function accounted
+for **6–9%** of sampled userspace cycles. Even eliminating their entire
+cost would save only about **1.5–2.6%** of request CPU on these plans.
+
+All **29,736,000** scored, **720,000** residency-sampled, and
+**4,320,000** profiled statuses and lengths matched. A separate kernel
+trace verified the configured rates and **912** full responses across
+both engines, including a stricter listener cap, an accept-time override,
+and the connection count falling below the threshold. Both modes passed
+the full, conditional, and ordered response witnesses and the same
+**8 MiB** graceful drain. Hyper passed **48** HTTP/1 tests with two
+ignored.
+
+[Native Hyper patch](restore-accepted-pacing.patch) · [Paired timings, training, profiles, and witnesses](native-pacing-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
