@@ -103,7 +103,7 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "return" => Some((
             "return expr  |  return[function] expr",
-            "Returns from the current function, or from the active named function in brackets. Named returns currently require an inlineable call path.",
+            "Supplies the nearest result scope in the current call. A `do:` opens its own result scope. Naming a function in brackets exits that active function through an inlineable call path.",
             "Squid Spec §5.1, §7 — Control Flow",
         )),
         "if" => Some((
@@ -147,8 +147,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §7 — Loops",
         )),
         "break" => Some((
-            "break [value]",
-            "Exits the nearest enclosing `for` loop or yields `value` from an enclosing `do:` block.",
+            "break",
+            "Exits the nearest enclosing `for` loop. Use `return value` to give a `do:` block its result.",
             "Squid Spec §7 — Control Flow",
         )),
         "continue" => Some((
@@ -172,8 +172,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §10 — Effects & Handlers",
         )),
         "do" => Some((
-            "do:\n  ...\n  break value",
-            "Opens an indented expression block that evaluates statements and yields its result via `break value`.",
+            "do:\n  ...\n  return value",
+            "Opens a result scope. `return value` finishes the block, and falling through produces Unit.",
             "Squid Spec §7 — Blocks",
         )),
         "fork" => Some((

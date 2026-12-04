@@ -1,3 +1,3 @@
-// rejects: function_return_required
+// rejects: break_scope
 io const invalid = func () => do:
-  break 42
+  break

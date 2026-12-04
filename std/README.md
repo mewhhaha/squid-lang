@@ -56,11 +56,11 @@ const transform = compose double increment
 
 io const answer = func () => return transform 20
 
-io const inferred = func () => return do:
+io const inferred = func () => do:
   let same = func value => return value
   if same true:
-    break same 42
-  break 0
+    return same 42
+  return 0
 ```
 
 `answer ()` returns 42. Closures capture values without observable aliased
@@ -71,11 +71,10 @@ corresponding provider. Deferred work uses ordinary Unit callbacks; `and` and
 `or` short-circuit their right operand directly. See
 [effects and controlled IO](../docs/language/effects-and-io.md).
 
-Plain `do:` blocks already return `()` when they fall through. No trailing
-`break ()` is needed, and their last expression statement is discarded. A
-non-unit result needs an explicit `break value` on every reachable path.
-Expression bodies such as `const answer = func () => return 42` still return
-their expression.
+Plain `do:` blocks produce `()` when they fall through. Their last expression
+statement is discarded. Use `return value` to give the nearest block a result.
+Expression bodies such as `const answer = func () => 42` give the function its
+result directly.
 
 ## Type equality
 
@@ -91,10 +90,10 @@ io const same_type = $Type 1 == $Type 2                // True
 io const same_nominal = $Type $Count == $Type ($Count 42) // True
 io const different = $Type $Count != $Type $Other       // True
 
-io const compare = func () => return do:
+io const compare = func () => do:
   let head = $Type $Count
   let witness = $Type ($Count 0)
-  break head == witness
+  return head == witness
 ```
 
 `Type` and its associated `eq`/`ne` functions are ordinary prelude declarations.
@@ -139,17 +138,17 @@ and `$Some(value)` are equivalent in expressions and patterns.
 | `Result.to_maybe candidate`            | Keeps `$Ok` as `$Some`, discards `$Err` as `$Nothing`                |
 
 ```squid
-const nonzero = func value => return do:
+const nonzero = func value => do:
   if value == 0:
-    break $Nothing
-  break $Some value
+    return $Nothing
+  return $Some value
 
 const candidate = Maybe.bind ($Some 40) nonzero
 
-io const answer = func () => return do:
+io const answer = func () => do:
   let $Some value = Maybe.map (U32.add 2) candidate else:
-    break 0
-  break Result.unwrap_or 0 (Maybe.to_result false ($Some value))
+    return 0
+  return Result.unwrap_or 0 (Maybe.to_result false ($Some value))
 
 io const inspect = func () => return case $Some ($Some 42) of
   $Some ($Some value) => value
@@ -164,14 +163,14 @@ functions:
 
 ```squid
 const try = monad Maybe
-const add_present = func left -> right => return do try:
+const add_present = func left -> right => do try:
   use first <- left
   use second <- right
-  break first + second
+  return first + second
 ```
 
 `$Nothing` skips the rest of the block. `monad Result` propagates `$Err` in the
-same way. `break value` lifts with `pure`; `break $ candidate` forwards an
+same way. `return value` lifts with `pure`; `return $ candidate` forwards an
 already wrapped result. `use candidate` binds and discards its successful
 payload, so it still short-circuits. Falling through lifts Unit. Ordinary `let`
 and expression statements do not unwrap values. Nested `do` blocks select their
@@ -237,10 +236,10 @@ Nominal types can define associated functions in their owning module:
 
 ```squid
 type Vec2 is data = $Vec2 { x: F32, y: F32 }
-const Vec2.add = func (a: Vec2) -> (b: Vec2) => return do:
+const Vec2.add = func (a: Vec2) -> (b: Vec2) => do:
   let $Vec2 { x: ax, y: ay } = a
   let $Vec2 { x: bx, y: by } = b
-  break $Vec2 { x: ax + bx, y: ay + by }
+  return $Vec2 { x: ax + bx, y: ay + by }
 
 const twice = func value => return value + value
 io const answer = func (value: F32) => return twice value
@@ -270,7 +269,7 @@ ordinary arguments eagerly; `$` neither defers work nor handles effects.
 
 ```squid
 io const answer = func () => return U32.mul 2 $ U32.add 1 $ 20
-io const discarded = func () => return do:
+io const discarded = func () => do:
   use identity $ 42
 
 const invoke = func callback => return callback 41
@@ -278,7 +277,7 @@ io const callback_example = func () => return invoke $ func value => return valu
 ```
 
 An infix RHS can also be a `do:` block or `case` expression without parentheses.
-`break f $ value` gives the call result to the block; `break $ value`
+`return f $ value` gives the call result to the block; `return $ value`
 resolver-forwarding syntax passes through an already wrapped monadic result.
 
 ## Adding multiword numbers

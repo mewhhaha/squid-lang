@@ -1,8 +1,8 @@
 type Change is data = $Plus U32 | $Set U32 | $Scale U32 | $Skip
-io const branch = func (early: Bool) => return do:
+io const branch = func (early: Bool): U32 => do:
   let anchor: Array U32 = #[]
   let rows = if early then (do:
-    return 7
+    return[branch] 7
   ) else #[40, 2]
   return rows.at 0 + rows.at 1
 io const traverse = func (count: U32) => return do:

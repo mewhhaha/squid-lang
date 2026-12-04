@@ -1783,7 +1783,7 @@
       "shared_uses": 3,
       "use_expansions": 3
      },
-     "core_nodes": 2672,
+     "core_nodes": 2670,
      "effect_rows": 5200,
      "emitted_functions": 54,
      "filename": "direct/providers.sq",
@@ -1797,11 +1797,11 @@
      "syntax_nodes": 6044,
      "type_nodes": 13345,
      "type_versions": 1913,
-     "wasm_bytes": 6535
+     "wasm_bytes": 6522
     }
    ],
-   "wasm_bytes": 6535,
-   "wasm_sha256": "3c3fe3019dd4bcf58ec4b0d16d548f18f26bcc8d5e3796f4f9472878b7d99e9f"
+   "wasm_bytes": 6522,
+   "wasm_sha256": "f57bfe19678478d6d66662b245c65bfde4891f064b45e302b364fb126a175047"
   },
   "direct/recursive_data.sq": {
    "exit": 0,

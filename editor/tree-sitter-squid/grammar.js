@@ -408,7 +408,8 @@ export default grammar({
     type_parameter_field: ($) =>
       seq(field("name", $.identifier), ":", $._type_parameter),
 
-    forward_break: (_) => seq("break", alias(token(/\$[ \t]+/), "$")),
+    forward_break: (_) =>
+      seq(choice("return", "break"), alias(token(/\$[ \t]+/), "$")),
 
     constructor_marker: (_) => prec(-1, "$"),
     staging_marker: (_) =>

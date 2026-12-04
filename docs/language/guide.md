@@ -118,18 +118,25 @@ callbacks. Captured scalar arguments copy their current value. The prelude uses
 these aliases for terminal U32/F32 operations. Storage capacities and SIMD lane
 selectors retain their literal-only rules.
 
-Function bodies support both single-expression implicit return
-(`func x => x + 1`) and indented block bodies (`func x =>` followed by an
-indented suite ending with explicit `return x` or `return use call`). The
-earlier explicit forms `func x => return x`, `func x => do:` with `return x`,
-and `func x => return do:` with `break value` remain supported for existing
-code. Every path through a block body must return; `break value` finishes a
-`do:` block.
+A function produces the result of the expression after `=>`. Use a `do:`
+expression when the body needs statements.
 
-Separate curried parameters with `->`: `func first -> second => return body`
-means `func first => return func second => return body`, and
-`func (first: U32) -> (second: U32) : U32 => return body` places the result
-annotation on the final stage. A call still uses `f first second`; `f first`
+```squid
+const next = func x => x + 1
+
+const checked = func (x: U32) => do:
+  if x == 0:
+    return 0
+  return next x
+```
+
+An indented suite directly after `=>` is the function's result scope. Each
+reachable path through that form ends with `return` or diverges. An explicit
+`do:` expression that falls through produces Unit.
+
+Separate curried parameters with `->`: `func first -> second => body` means
+`func first => func second => body`. A result annotation belongs to the final
+stage. A call still uses `f first second`; `f first`
 remains a partial application. The same rule applies to associated functions and
 callbacks. Parameter names in this positional form are local names, not part of
 the callable's public type. To run work **between** curried stages, write the
@@ -137,18 +144,17 @@ explicit nested lambdas; the short form introduces no such work or extra
 allocation beyond the equivalent chain.
 
 Write a result annotation with `:` before `=>`, for example
-`func (x: U32) -> (y: U32): U32 => return x + y`. Type arrows keep their usual
+`func (x: U32) -> (y: U32): U32 => x + y`. Type arrows keep their usual
 meaning in a binding annotation: `const add: U32 -> U32 -> U32 = ...`.
-Whitespace-separated function parameters and implicit function results are
-rejected.
+Curried parameters require the arrow separator.
 
 Module functions may also use a named declaration. Parameters, currying, result
 annotations and explicit returns work like function values:
 
 ```squid
-func add (left: U32) -> (right: U32): U32 => return @u32.add left right
+func add (left: U32) -> (right: U32): U32 => @u32.add left right
 const plus_two = add 2
-io answer (): U32 => return plus_two 40
+io answer (): U32 => plus_two 40
 ```
 
 `pub func` marks a function as supported API. Tags may decorate the
@@ -241,53 +247,40 @@ restored after the RHS. Rebinding requires purity, like `let`; record and array
 paths such as `world.camera.position := self + offset` are supported. A path
 through storage needs a unique root (see [Owned updates and copies](#owned-updates-and-copies)).
 
-`break value` finishes the nearest `do` block with that value, even from inside
-a loop. Bare `break` exits the nearest loop; `return value` exits the innermost
-function. Falling through a `do` produces Unit; a last expression statement is
-discarded. Branch-local bindings do not escape. Rebinding an existing outer name
-flows out of `if`, `if let`, and the `do:` arms of a `case` used as a statement;
-a branch or arm that leaves it alone carries its previous value. Outcomes that
-reach the join must have the same type; a branch that exits, panics, or breaks
-contributes nothing. A `break value` written directly in such an arm still exits
-only the arm's `do:`: its value is discarded and the arm's rebindings carry out.
-A `break value` nested in an `if` or loop inside an arm that rebinds an outer
-name is rejected with `case_arm_return`. For a value, use
-`if condition then value else alternative`.
-
-Use `return[find] item` to leave the active named function `find` from an
-inlineable callback or helper in the same module. The named return supplies
-the function's result and skips the rest of the traversal. Ordinary
-`return item` returns from the current callback.
-
-A `return` cannot cross a monadic continuation: a resolver may skip or repeat
-that continuation, so the compiler reports `return_across_continuation` at the
-source. Use `break value` to finish the monadic block, then return from the
-enclosing function. An effect clause can return from a request loop in the
-function body's `do`; this cancels the captured computation. A request callback
-inside a nested `do` has the same diagnostic. Its `break value` exits that inner
-block.
-
-When migrating older code, change a `return value` that supplied a `do` result
-to `break value`, and change monadic `return $ wrapped` to `break $ wrapped`.
-Keep `return value` where the intent is to leave the whole function, including
-from a nested match arm. A bare `break` still leaves only the nearest loop.
+`return value` finishes the nearest result scope in the current call. A
+`do:` expression opens a result scope. Conditions and loops inside it share
+that scope. A callback has its own function body and result scope. Bare
+`break` exits the nearest loop. Falling through a `do:` produces Unit and
+its last expression statement is discarded.
 
 ```squid
-io choose (flag: Bool) : U32 => return do:
-  let inner = do:
+func answer (flag: Bool): U32 => do:
+  let value = do:
     if flag:
-      return 7
-    break 3
-  break inner + 1
-
-io from_case (flag: Bool) : U32 => return do:
-  case flag of
-    true => do:
-      return 42
-    false => do:
-      let ignored = ()
-  break 0
+      return 40
+    else:
+      return 10
+  return value + 2
 ```
+
+Here `answer true` produces `42`. The two inner returns supply `value`.
+`return use call` sequences the call before yielding its result.
+
+Use `return[find] item` to leave the active named function `find` from an
+inlineable callback or helper in the same module. It supplies the function's
+result and skips the rest of the traversal.
+
+Branch-local bindings stay in their branch. Rebinding an existing outer name
+carries out through `if`, `if let`, and the `do:` arms of a statement
+`case`. A return directly in such an arm finishes the arm and discards its
+value. A nested return in an arm that rebinds an outer name currently reports
+`case_arm_return`. Use an expression `case` when you need the arms' values.
+
+In existing code, replace `break value` with `return value` in a `do:`.
+Check each existing `return` inside a nested `do:` for its intended target.
+Use `return[name] value` for a named function exit, or restructure the code so
+the return is in the function's result scope. The compiler still accepts
+`break value` and the inline `=> return expr` spelling during migration.
 
 ```squid
 type Beat is data = $Up | $Down
@@ -350,7 +343,7 @@ branches and statement `case` arms also carry outward. Any other nested `do:`,
 such as a statement-level `do:` or an arm of a `case` whose value is used, keeps
 its own scope: a `:=` of an outer local there that is never read inside that
 block is rejected with `dead_rebinding`. Rebind with `if`/`else` or a statement
-`case`, or assign the value of a `case` expression. `break value` exits the
+`case`, or assign the value of a `case` expression. `return value` exits the
 enclosing `do`; a loop creates no new `do` boundary. Bare `break` exits the
 nearest loop and carries its latest local values into the statements after it.
 In a request loop it also cancels the captured computation. `continue` skips the
@@ -1600,9 +1593,9 @@ io answer () => return checked (@computation (func () => return do:
 ```
 
 Indent each clause suite after `=>`. `yield value` supplies the operation result
-and ends the clause. `break value` cancels the computation and exits the nearest
+and ends the clause. `return value` cancels the computation and exits the nearest
 enclosing `do`. Bare `break` cancels the computation, exits the request loop,
-and runs the following statements. `return value` exits the handler function. A
+and runs the following statements. A
 `complete` clause receives the thunk's final result and must exit; it cannot
 yield. Every operation clause must reply or exit on each path. There are no
 prelude constructors to import.
@@ -2153,14 +2146,14 @@ Monadic blocks use an ordinary prelude adapter:
 
 ```squid
 const try = monad Maybe
-func sequence candidate => return do try:
+func sequence candidate => do try:
   use value <- candidate
-  break value + 1
+  return value + 1
 io answer () => return Maybe.unwrap_or 0 (sequence ($Some 41))
 ```
 
 `use` calls the selected type's `bind` with the remaining block as a function.
-`break value` calls `pure`; `break $ expression` forwards an existing wrapped
+`return value` calls `pure`; `return $ expression` forwards an existing wrapped
 result. A failed `Maybe` or `Result` bind skips subsequent effects and loop
 iterations. The resolver expression runs once, nested `do` blocks have
 independent rules, and unrelated effects remain visible. The same adapter
@@ -2171,7 +2164,7 @@ functions.
 Monadic loops use the selected type's `iterate initial step` member. Each step
 returns a wrapped `$Continue state` or `$Done result` using the prelude's
 `Iteration state result` type. `Maybe.iterate` and `Result.iterate` use constant
-call stack; failure skips later steps, and `break value` still exits the nearest
+call stack; failure skips later steps, and `return value` still exits the nearest
 `do`. Custom monads need an `iterate` member only for blocks containing loops.
 
 ```squid

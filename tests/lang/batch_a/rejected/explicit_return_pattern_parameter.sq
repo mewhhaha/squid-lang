@@ -1,4 +1,7 @@
-// rejects: function_return_required
+// rejects: type_mismatch
 type Box is data = $Box U32
-io const invalid = func ($Box value) => do:
-  break value
+func invalid ($Box value): U32 => do:
+  if value == 0:
+    return value
+
+io answer () => invalid ($Box 1)

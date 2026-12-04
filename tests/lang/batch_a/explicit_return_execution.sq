@@ -1,6 +1,6 @@
 import * as test from "std/test"
 
-const add = func x -> y => return x + y
+const add = func x -> y => x + y
 const fn = 40
 const add_typed = func (x: U32) -> (y: U32): U32 => return x + y
 type Box is data = $Box U32
@@ -12,8 +12,36 @@ const choose = func flag => do:
   return 7
 const nested = func () => do:
   let value = do:
-    break 40
+    return 40
   return value + 2
+const from_constant: U32 = do:
+  return 42
+
+func choose_nested (flag: Bool): U32 => do:
+  let value = do:
+    if flag:
+      return 40
+    else:
+      return 10
+  return value + 2
+
+func from_loop (limit: U32): U32 => do:
+  let value = do:
+    for i in 0..limit:
+      if i == 2:
+        return i
+    return limit
+  return value + 40
+
+func from_callback (value: U32): U32 => do:
+  let accept = func (item: U32): U32 => do:
+    return item + 1
+  return accept value + 1
+
+func from_use (value: U32): U32 => do:
+  let adjusted = do:
+    return use add value 1
+  return adjusted + 1
 io const direct = func (x: U32) => return x
 io const partial = func () => return (add 40) 2
 io const old_identifier = func () => return add fn 2
@@ -35,3 +63,13 @@ test "explicit function returns and arrow separated currying execute in Wasm":
   use test.eq "return after branch" 7 (selected false)
   use test.eq "block binding" 42 (block ())
   use test.eq "returned do block" 42 (returned_block ())
+
+@[test.suite]
+test "bare returns finish the nearest value scope":
+  use test.eq "nested true branch" 42 (choose_nested true)
+  use test.eq "nested false branch" 12 (choose_nested false)
+  use test.eq "loop inside a block" 42 (from_loop 5)
+  use test.eq "loop falls through" 41 (from_loop 1)
+  use test.eq "callback has its own scope" 42 (from_callback 40)
+  use test.eq "return use finishes the block" 42 (from_use 40)
+  use test.eq "constant has a result scope" 42 from_constant

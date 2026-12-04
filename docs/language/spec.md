@@ -782,9 +782,12 @@ let score = fork world:
 - `if cond:` / `if let pat = expr:` / `else if` / `else:`.
 - `for ever:`, `for start..end:`, `for pat in range_or_collection:`. The
   pattern binds names for matching elements. A nonmatching element is skipped.
-- `return expr` (or `return use call`) leaves the innermost function (or `fork`
-  block). `break` leaves the innermost loop; `continue` starts its next
-  iteration.
+- A function evaluates its body expression to produce its result. An indented
+  function-body suite, `do:`, `fork`, or `region:` provides a result scope.
+  `return expr` supplies the nearest result scope in the current call.
+  `return use call` sequences the call and supplies its result. Falling through
+  an explicit `do:` produces Unit. `break` leaves the innermost loop and
+  `continue` starts its next iteration.
 - `return[find] value` returns from the active function `find` in the same
   module. The brackets attach to `return` and name the function. The payload
   must match that function's result. `return[find] use call` sequences the
@@ -922,7 +925,7 @@ Integer `+`, `-`, `*` wrap deterministically at bit width; floats follow IEEE 75
 | Row-polymorphic records, `@record.merge`, `std/path` | Closed structural records |
 | `forall`, `exists`, `pack`, `unpack`, `@code.*`, `@proof.*`, `@usage.*` | Monomorphized generics, `#[n; T]`, `#run`, `#for` |
 | Untyped `#quote` / `#(...)` macros | Typed body-only `#for` / `#if` over `#fields` / `#variants` |
-| `=> return do:` with `break value`, `#do:` | `=> expr` or `=>` suite with `return`; `break` is loop-only |
+| `=> return do:` with `break value` | `=> do:` with `return value`. The compiler still parses the earlier spelling during migration. |
 | Custom `infix`/`infixl`/`infixr`, backtick infix, `.x` selectors, `:x` witnesses | Lexical operator precedence (`func (++) ...`), prelude operators via `@type.call` / `@pipe`, `.name` chaining, explicit type args |
 | `Bool.not`, `@hole`, `@storage.copy` | `not`, `_`, `@copy` |
 

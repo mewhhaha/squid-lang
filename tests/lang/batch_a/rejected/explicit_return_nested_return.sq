@@ -1,4 +1,5 @@
-// rejects: function_return_required
-io const invalid = func () => do:
-  let inner = func () => return 42
-  break inner ()
+// rejects: type_mismatch
+io const invalid = func (): U32 => do:
+  let inner = func () => do:
+    return 42u32
+  let _ = inner ()

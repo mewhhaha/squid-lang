@@ -119,7 +119,7 @@ func folded step -> initial -> (node: Node s) => case node of
   $Leaf value => step initial value
   $Branch { left, right } => do:
     use accumulated <- folded step initial left
-    break folded step accumulated right
+    return folded step accumulated right
 
 func length ($Tree node) => node_length node
 func total identity -> ($Tree node) => node_total identity node
@@ -170,8 +170,8 @@ func get_node (index: U32) -> (node: Node s) : s => case node of
   $Leaf value => value
   $Branch { left, right } => do:
     if @u32.lt index (node_length left):
-      break get_node index left
-    break get_node (@u32.sub index (node_length left)) right
+      return get_node index left
+    return get_node (@u32.sub index (node_length left)) right
 func get (index: U32) -> ($Tree node) =>
   if not (@u32.lt index (node_length node)):
     return @panic "summary index out of bounds"
@@ -189,11 +189,11 @@ func query_node (combine: s -> s -> s) -> identity -> (start: U32) -> (count: U3
     $Branch { left, right } => do:
       let left_length = node_length left
       if U32.ge start left_length:
-        break query_node combine identity (@u32.sub start left_length) count right
+        return query_node combine identity (@u32.sub start left_length) count right
       let left_count = @u32.sub left_length start
       if U32.le count left_count:
-        break query_node combine identity start count left
-      break combine (query_node combine identity start left_count left) (query_node combine identity 0 (@u32.sub count left_count) right)
+        return query_node combine identity start count left
+      return combine (query_node combine identity start left_count left) (query_node combine identity 0 (@u32.sub count left_count) right)
 func query (combine: s -> s -> s) -> identity -> (start: U32) -> (count: U32) -> ($Tree node) =>
   let size = node_length node
   if U32.gt start size:
@@ -207,8 +207,8 @@ func set_node (combine: s -> s -> s) -> (index: U32) -> value -> (node: Node s) 
   $Leaf _ => $Leaf value
   $Branch { left, right } => do:
     if @u32.lt index (node_length left):
-      break branch combine (set_node combine index value left) right
-    break branch combine left (set_node combine (@u32.sub index (node_length left)) value right)
+      return branch combine (set_node combine index value left) right
+    return branch combine left (set_node combine (@u32.sub index (node_length left)) value right)
 func set (combine: s -> s -> s) -> (index: U32) -> value -> ($Tree node) =>
   if not (@u32.lt index (node_length node)):
     return @panic "summary index out of bounds"

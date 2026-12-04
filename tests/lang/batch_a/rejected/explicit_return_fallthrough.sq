@@ -1,4 +1,4 @@
-// rejects: function_return_required
-io const invalid = func (flag: Bool) => do:
+// rejects: type_mismatch
+io const invalid = func (flag: Bool): U32 => do:
   if flag:
-    return ()
+    return 42
