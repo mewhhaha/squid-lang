@@ -112,6 +112,68 @@ the stock graceful drain of an exact **8 MiB** body with the file-region
 and buffered transports.
 [Paired samples, binary identities, and witnesses](static-low-pressure-results.json)
 
+### Where concurrent small-file latency accumulates
+
+Nine new paired rounds on each original placement reproduced the
+small-file p99 gap. With 32 clients, static GNU Squid had **20.05%**
+higher p99 than uncached SWS in the west and **8.59%** higher in the
+east. Squid used **62.4–63.4% less CPU per request** and served
+**50.6–62.7% more requests per second**. This repeat used the same
+server binaries, original request plan, and closed-loop load driver.
+
+A separate diagnostic joined kernel receive timestamps to Go runtime
+events. In the slowest sampled 1% of Squid requests, the client reader
+was runnable for at least half the interval from kernel arrival to the
+first-byte callback in **193 of 258** west samples and **209 of 258**
+east samples. The median runnable delay was **0.31 ms** and **1.16 ms**,
+respectively. Subtracting all overlapping Go stop-the-world time leaves
+**0.25 ms** and **0.99 ms**. All of these tail samples used persistent
+connections and returned 1 KiB bodies. The timestamps can describe a
+later segment in the same read. This bounds the measured delay from
+below. The Go runtime trace was recorded separately from scoring.
+
+Smaller batches of I/O readiness events and a longer wait between Tokio I/O
+polls could change when responses reach client sockets. A rebuild with
+Tokio 1.53.1 and the same guest and profile tested these settings with
+the original closed-loop driver.
+
+| Change vs the same rebuild at default settings | Small-file p99, west | Small-file p99, east |
+| --- | ---: | ---: |
+| Read up to 8 ready I/O events per poll | −4.53% | +2.39% |
+| Read up to 16 ready I/O events per poll | +0.99% | +3.17% |
+| Poll for I/O after 15 scheduler ticks | −7.04% | +5.79% |
+| Poll for I/O after 127 scheduler ticks | −8.21% | +0.53% |
+
+The seven-round repeat covered all three original plans. Polling after
+127 ticks increased p99 by **8.08–13.07%** on concurrent small files
+and **0.02–16.76%** on the mixed plan. It saved **0.99–1.98%** mixed
+CPU. The case study keeps the original reactor settings. The archived
+static Squid runner continued to lead all stock modes on CPU per
+request and peak RSS. At 32 clients it had **28.47–43.87%** higher
+small-file p99 than uncached SWS and **2.52–4.28%** lower throughput
+than cached SWS. On mixed traffic in the east it used **2.38%** more
+CPU and had **9.83%** higher p99 than Rust in the same binary.
+
+A separate client test held the offered rate at 90,000 requests/s.
+On that test, Squid's p99 was **29.5–38.6% lower** than uncached SWS
+and **4.5–21.7% higher** than cached SWS. At 140,000 requests/s, the
+Squid comparison with cached SWS ranged from **9.5% lower to 46.6%
+higher**. The offered-rate experiment shows how the p99 ordering
+depends on the load. The scored results still use the closed-loop
+driver and include the full response body.
+
+The original driver checked **40,080,000** timed statuses and body
+lengths. The rebuilt server matched all **283** full, **54** conditional,
+and **six** wire responses per engine at both polling settings. The
+127-tick setting also drained an exact **8 MiB** response after shutdown.
+
+Scheduler tuning is a small server change. The trace locates much of
+the observed tail after the response reaches the client's kernel,
+outside the Squid lookup's execution. A physical-network repeat with a
+dedicated client would separate that scheduling effect from loopback
+and shared-machine effects. It would require a second host and the same
+response witnesses. [Timing pairs, joined trace samples, and reproducer](small-file-tail-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the

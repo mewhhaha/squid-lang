@@ -12,7 +12,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs | The GNU runner uses 1.15–2.05% more CPU and takes 1.22–2.11% more wall time than matched GNU Rust. The lowest-RSS Squid runner, using musl, uses 5.84–9.10% more peak RSS than matched musl Rust. |
 | Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans | With one file batch ready ahead of the workers, four-worker sparse-source wall time ranged from 1.25% faster to 3.15% slower than the fastest matched Rust. Dense-source CPU was 0.76–5.42% higher. Sparse-log CPU was 7.94–10.53% higher than prefaulted Rust, and mapped Squid used 77–86% more peak RSS than buffered Rust across both log plans. |
-| Immutable-asset HTTP | Static Squid uses less CPU and peak RSS and serves more requests per second than all measured stock SWS and Ferron modes in the recheck | At 32 clients on small files, p99 is 25.7% higher than uncached SWS in the west and 17.2% higher than cached SWS in the east. Against Rust in the same static binary, east mixed traffic uses 2.22% more CPU and has 2.36% higher p99. |
+| Immutable-asset HTTP | Static Squid leads all measured stock SWS and Ferron modes on CPU per request and peak RSS | In the latest full repeat at 32 clients, small-file p99 was 28.5–43.9% higher than uncached SWS and throughput was 2.5–4.3% lower than cached SWS. Against Rust in the same static binary, east mixed traffic used 2.38% more CPU and had 9.83% higher p99. |
 
 [Pack runner measurements](#static-pack-runners) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
@@ -20,7 +20,8 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Search count-buffer measurements](../ripgrep/README.md#smaller-count-buffers-and-one-matcher-per-process) ·
 [Search runner measurements](../ripgrep/README.md#static-musl-runners-with-demand-zero-guest-memory) ·
 [Search peak RSS recheck](../ripgrep/README.md#measuring-peak-rss-below-the-dynamic-timers-floor) ·
-[HTTP runner measurements](../http-server/SNAPSHOT.md#static-runner-recheck-under-lower-cpu-contention)
+[HTTP runner measurements](../http-server/SNAPSHOT.md#static-runner-recheck-under-lower-cpu-contention) ·
+[HTTP small-file tail recheck](../http-server/SNAPSHOT.md#where-concurrent-small-file-latency-accumulates)
 
 ## Original baseline
 
