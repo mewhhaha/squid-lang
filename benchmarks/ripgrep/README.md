@@ -4,6 +4,49 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Confirming a literal and finding LF with one comparison
+
+The short-literal experiment builds one 16-byte vector with the
+literal in the leading lanes and LF in the remaining lanes. One
+comparison confirms the literal and identifies any following LF in
+the loaded bytes. The needle mask separates the two results. The
+scanner still checks the owned window before consuming a newline and
+carries a matched line across windows.
+
+On the original dense-source tape, the two shared-image variants used
+**2.8–3.8% less packet CPU**. The first CLI run showed **1.3–4.7%**
+less dense-source CPU for the copied SIMD variant against the same
+runner with the original scanner. The 19-round repeat measured
+**0.34–0.67% more CPU** for that variant. The shared-image variant's
+repeat ranged from **0.97% less to 0.39% more CPU**. The two
+source-needle holdouts also gave mixed results. The maintained
+scanner keeps its existing comparison and newline scan.
+
+The fastest measured Squid configurations still led both stock
+ripgrep modes on dense source. In the 19-round repeat, the fastest
+matched Rust used less CPU and wall time. Squid used **4.5–4.8% more
+CPU** and took **3.0–3.8% longer**, with **256 KiB** peak RSS for the
+lowest-memory configurations of both engines.
+
+The separate hardware profile measured **77.2 million** median
+userspace cycles in the shared-image reference and **64.5 million**
+in matched Rust. Scanner bodies accounted for **80%** of sampled
+userspace cycles in that Squid build. Standalone experiments with a
+single overlapping load, multiple AVX2 groups, aligned starts, and
+the SSE4.2 ordered comparison added **3–69%** CPU on the original
+dense-source tape. The local fusion removes a comparison, and the
+CLI repeat puts its effect below the remaining gap. A reusable native
+matcher could carry checked start ranges and precomputed needle
+vectors across the scan and newline loops. It would have to preserve
+candidate order, the short tail, and the pending-line result. The
+profile locates the work the matcher needs to reduce.
+
+All **3,164** timed outputs and **50** hardware-profiled outputs
+matched their witnesses. The native oracles and **207** CLI checks
+covered all short needle lengths, lookahead with an unowned newline,
+pending lines, malformed packets, and recovery.
+[Paired timings, source patches, and exact artifacts](fused-literal-newline-results.json)
+
 ### Limiting the number of live search windows
 
 The earlier sparse-log phase trace measured **6.0–6.7 ms** of worker
