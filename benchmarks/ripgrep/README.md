@@ -2439,6 +2439,37 @@ growth in loops. The restored loop measures the cost of losing fusion in the
 probe, and the maintained scanner already captures that gain.
 [Paired timings, hot instructions, and source patches](count-predictor-results.json)
 
+### Short-literal confirmation with scalar words
+
+The copied scanner loads 16 bytes to confirm a short literal and can
+reuse the vector to find the following newline. A two-word prototype
+checked the literal with masked 64-bit comparisons. Another prototype
+dispatched once per packet to a one-word comparison for literals of
+up to eight bytes, then used the same scan loop with SIMD confirmation
+for longer literals.
+
+| Prototype | Paired dense-source CPU change |
+| --- | ---: |
+| Two masked words | +0.1% to +0.9% |
+| One word with tuple patterns in the confirmation parameters | +26.4% to +28.2% |
+| One word with named parameters and destructuring in the body | +11.2% to +11.3% |
+| Also inline the specialized count loop | +47.2% to +61.4% |
+
+These are paired medians from nine rounds on each placement with the
+same host and guard-page x64 target. All **1,080** timed outputs and the
+17 standard edge cases matched. Tuple patterns in the curried callback
+produced a partial application and six indirect call sites in the count
+loops. Naming the parameters removed those sites. Forcing the count
+loop to inline brought back separate calls to the SIMD mask helper.
+The maintained scanner uses vector confirmation.
+
+For code using this callback shape, moving the destructuring into the
+body lets the current compiler specialize the call. A compiler change
+could group irrefutable parameter patterns with the rest of the
+saturated application. It would need to preserve evaluation and trap
+ordering for patterns that can fail.
+[Paired samples, source patches, and artifact identities](word-confirmation-results.json)
+
 ### Retiring file pages during one guest call
 
 Reading into a reusable 96 KiB buffer reduced peak RSS by **28–29%**
