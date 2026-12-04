@@ -1660,6 +1660,80 @@ ignored.
 
 [Native Hyper patch](restore-accepted-pacing.patch) · [Paired timings, training, profiles, and witnesses](native-pacing-results.json)
 
+#### Measuring compact guest images and file-page residency
+
+The same Wasm and native pacing host were relinked with three
+representations of the immutable guest memory. The static control
+emitted C byte for byte identical to the archived emitter. One
+prototype copied the initialized prefix into a demand-zero mapping.
+Another reused the native emitter's existing segment data and skipped
+copying whole pages that end up zero. Both mapped the full guest extent,
+published the image read-only, and kept the original load bounds.
+
+Reusing segment data cut **64 KiB** from the executable. After the
+original concurrent plans, all three layouts still charged **688 KiB**
+of read-only executable PSS to Squid and **624 KiB** to the matched
+Rust engine. The file-page trace showed the same 64 KiB region mapped
+in Squid in all three builds. For the compact builds, the source of the
+first copy was in that region, and the anonymous copy could add pages
+of its own. Across seven paired rounds per plan and placement, peak
+RSS changed by **−0.2% to +0.2%** and CPU per request changed by
+**−2.3% to +2.5%**. The mixed west p99 rose **3.9%** with the prefix
+and **8.1%** with segment reuse. The static image remains the control.
+
+Moving the full image and the reused segment bytes to the start of
+`.rodata` brought another read-only region into the Rust process.
+Squid's read-only PSS was unchanged with the full image and rose by
+**64 KiB** with the compact image. The Rust engine shared the binary
+and ran both placements with the same linker order for executable
+code, so the trial could detect a narrower gap caused by higher
+absolute memory use in the reference.
+
+The isolation probe keeps the original file-backed image. At library
+load it applies `MADV_RANDOM` to the complete host pages in the zero
+tail. Linux limits neighboring-page faults to the current mapping, so
+loads from the initialized prefix leave the isolated tail nonresident.
+After both concurrent plans, on both core placements, Squid's read-only
+PSS fell from **688 to 640 KiB** and Rust stayed at **624 KiB**.
+The three-round residency repeat with the original warmup, request,
+and connection counts confirmed that change on all six combinations.
+Total Squid PSS at the end of those runs fell by **24–52 KiB**.
+The image still starts at the same file offset, and the stripped
+executable is still **5,007,888 bytes**.
+[Linux read-fault implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/ca20d5a011d35fc25e328fe31ac47f7aae557c5a/mm/memory.c#6062)
+
+Across seven scored rounds per plan and placement, isolating the tail
+changed paired Squid peak RSS by **−0.3% to +1.9%** and CPU per request
+by **−1.3% to +1.1%**. Paired p99 changed by **−9.9% to +15.4%** and
+throughput by **−4.1% to +2.7%**. The file-page saving did not yield
+a consistent peak RSS improvement.
+
+The best Squid arms in this repeat led stock CPU, peak RSS, throughput,
+and paired p99 on all six plans and placements. The strongest matched
+Rust still used less CPU and peak RSS in all six. Squid's gap by median
+was **2.8–3.8%** on CPU and **3.0–3.9%** on peak RSS. Squid's best
+throughput led on two comparisons and its lowest p99 led on one.
+
+A backend can apply the zero-tail split with one startup call when the
+read-only graph proof and a sufficiently large zero tail both hold.
+A more general native image format could store only nonzero runs and
+give other read-only guests their own page-aligned backing. That would
+also reduce artifact size, with loader and platform work to preserve
+zero-filled reads, original address bounds, and library lifetime. The
+compact mapping measured an artifact saving of **64 KiB** on this
+guest. Its anonymous copy and file faults need to be accounted for
+before it can deliver a process-memory saving.
+
+All **57,288,000** scored and **7,305,600** residency-sampled requests
+matched the recorded status and length. The four modes agreed across
+**94,320** independent path checks and **614,504** address boundary
+and data checks. They reproduced the full, conditional, and ordered
+response witnesses and the same **8 MiB** graceful drain. The
+standalone isolation patch reproduced the scored generated C and
+passed **233** native Wtime tests, with two ignored.
+
+[Zero-tail isolation patch for the archived AOT emitter](isolate-zero-tail.patch) · [Raw timings, page residency, backend experiment, and witnesses](compact-image-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the

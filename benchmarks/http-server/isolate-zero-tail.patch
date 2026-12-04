@@ -1,0 +1,31 @@
+--- a/tools/wtime-aot/src/cgen/runtime.rs
++++ b/tools/wtime-aot/src/cgen/runtime.rs
+@@ -795,6 +795,28 @@
+         }
+     }
+     s.push_str("};\n");
++    let stored = image.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
++    if std::env::var("WTIME_PROBE_PURE_IMAGE").as_deref() == Ok("isolate-zero") && image.len() - stored >= 4096 {
++        writeln!(s, r#"
++#if defined(__linux__)
++#include <sys/mman.h>
++#include <unistd.h>
++static __attribute__((constructor)) void wt_probe_isolate_zero_tail(void) {{
++  long page_size = sysconf(_SC_PAGESIZE);
++  if (page_size <= 0) return;
++  uintptr_t page = (uintptr_t)page_size;
++  uintptr_t base = (uintptr_t)WT_PROBE_IMAGE;
++  uintptr_t first_zero = base + {stored}u;
++  uintptr_t start = first_zero + ((page - first_zero % page) % page);
++  uintptr_t end = base + sizeof(WT_PROBE_IMAGE);
++  end -= end % page;
++  // Split the zero-only tail into its own VMA so faults in the initialized
++  // prefix cannot populate it. Accesses to the tail still read the same bytes.
++  if (start < end) (void)madvise((void *)start, end - start, MADV_RANDOM);
++}}
++#endif
++"#).unwrap();
++    }
+     let entry = top_c_call(module, entry, &["0".into(), "(int32_t)(uint32_t)byte_len".into()]);
+     writeln!(
+         s,
