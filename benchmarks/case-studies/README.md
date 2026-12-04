@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.5–2.2% more CPU and takes 1.3–2.1% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.7–5.1% more peak RSS than static musl Rust. |
+| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Direct cache restoration cuts Squid peak RSS by 7.5–8.9%. | The GNU runner uses 1.6–2.5% more CPU and takes 1.1–2.6% more wall time than the fastest measured matched Rust. Static musl Squid uses 1.5–5.1% more peak RSS than static musl Rust. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image source prototype tied the lowest matched Rust peak RSS at 256 KiB on all three source counts. Equivalent 32 KiB log mappings tied on scored peak RSS in a separate repeat. | The shared-image source prototype used 1.3–2.2% more CPU on four-worker sparse counts and 5.5–6.4% more on dense counts than the fastest matched Rust. In the short-packet repeat, Squid used 7.2–7.6% more sparse-log CPU than the fastest matched Rust. |
 | Immutable-asset HTTP | The aligned native runner led measured stock servers on CPU per request, peak RSS, and throughput across six plan and placement combinations. A 256 MiB/s pacing cap cut mixed p99 by 17–23% against the unpaced runner. | With that cap, mixed p99 was 4.8% higher than the fastest stock arm in the west and 3.4% lower in the east. Mixed requests still took 1.5–3.3% more CPU than the strongest matched Rust. Concurrent small-file p99 still trails stock. |
 
@@ -21,6 +21,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 [Pack ring runtime results](#measuring-wrapped-records-in-the-pack-runner) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Pack code placement](#native-code-placement-and-executable-residency) ·
+[Pack response placement](#placing-delta-plans-next-to-the-request) ·
 [Forked log-search results](../ripgrep/README.md#forking-workers-from-a-single-search) ·
 [Search address spaces and page retirement](../ripgrep/README.md#splitting-four-workers-across-two-address-spaces) ·
 [Mapping hints and search memory](../ripgrep/README.md#mapping-hints-and-the-remaining-search-footprint) ·
@@ -3106,6 +3107,50 @@ The two layout series, the GNU screen, and the bank recheck verified
 **4,100** timed indexes byte for byte against Git. Both engines passed
 **640** fixture and pipe checks on the relinked and rebuilt runners.
 [Paired timings, file and process residency, and exact artifacts](pack-native-layout-results.json)
+
+### Placing delta plans next to the request
+
+The maintained 1 KiB guest returned **98.4%** and **96.6%** of delta
+plan bytes at an address separate from the request on the original
+and larger packs, respectively. Reserving 128 KiB once through
+`squid:allocate` moved all of those replies to the end of the current
+request. The ordinary allocation control returned every reply at the
+request address. That control uses a Squid helper to reserve the
+same array, which bypasses the compiler's response allocation rule
+for this export. The original guest reproduced the qualified Wasm
+byte for byte.
+
+The focused replay checked all **5,628** forward plans against an
+independent decoder before timing. The best median paired reservation
+saved at most **0.023 ms** per pack across the two cores. The replay
+covers packet setup, the guest call, and invocation cleanup. It omits
+inflation and reading the plan to reconstruct the object. That gain
+accounts for about **2%** of the earlier **1.1–1.4 ms** CPU overhead on
+the larger pack for producing and applying the plan.
+
+The confirmation used 19 paired rounds per pack and core. Reserving
+64 KiB changed GNU CPU by **−1.15% to +0.01%** against the same
+instrumented runner with no reservation. Scored peak RSS rose
+**0.66–3.90%**, and separately sampled anonymous PSS rose **20–28 KiB**.
+Musl CPU changed by **−0.22% to +0.28%**. The ordinary allocation
+control changed CPU by at most **0.60%** in either direction across
+both libc builds. The reservation remains an experiment. The
+maintained runner led both stock indexers on all three metrics and
+still trailed matched Rust in a 13-round repeat against six archived
+Rust controls with median CPU pressure of **1.4%**. The three series
+verified **2,512** timed indexes. The trial configurations passed
+**448** fixture and pipe checks across the two libc builds.
+
+The local change costs one host call at startup and moves where the
+plan is stored. Removing the separate plan and range walk would
+require an exclusive, bounded destination that the guest can fill
+directly. The private destination experiments measured **0.46–1.69%**
+CPU savings from that fusion. On the qualified compiler, the ABI 8
+reproducer accepts a scalar with one read-only view, rejects an entry
+tuple with two views, and rejects indexed writes through a view. An
+owned result backed by a leased host buffer would need checked
+capacity, exclusive access, and cleanup on both completion and trap.
+[Paired timings, residency samples, exact artifacts, and ABI reproducers](pack-response-backing-results.json)
 
 ## Reproduce
 
