@@ -11,13 +11,14 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Reusing the index fanout for sorting, faster CRCs, and smaller cache records cut GNU CPU by 1.3–2.5% and musl CPU by 0.3–1.8% in the final repeat. | Against the fastest matched Rust, Squid tied one CPU result and used 1.2–2.0% more CPU in the other three. Wall time was 0.2–1.9% higher, and the lowest-memory build used 2.7–4.1% more peak RSS. |
+| Git pack indexing | The best profiled static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. Profiling the musl host cut Squid peak RSS by 8.5–10.3% against the previous musl build. | Against the strongest matched Rust, the best Squid builds used 1.6–1.8% more CPU and took 0.5–2.3% longer. Paired peak RSS tied on the smaller pack and was 1.6–2.0% higher on the larger one. |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. The shared-image prefix-skip prototype tied matched Rust at 256 KiB of scored peak RSS for the source count plans. The wider AVX2 prototype used 5.4–6.2% less sparse-log CPU than the fastest matched Rust with four address spaces and 192 KiB windows. | The wider reader still used more aggregate memory than matched Rust. At 64 KiB it tied the lowest scored single-process RSS and used 10.1–10.6% more sparse-log CPU. Extending newline confirmation in the shared-image prototype left a 1.9–3.7% dense-source CPU gap. |
 | Immutable-asset HTTP | The runner trained with its own profile used 18.9–31.3% less CPU and 39.2–42.3% less peak RSS than the strongest stock arms. It led stock p99 in the latest repeat, with a 0.2% margin on mixed traffic in the west. | Against the fastest matched Rust, mixed CPU was 0.2% higher in the west and 2.7% lower in the east. Concurrent small files used 4.7–5.3% more CPU. Peak RSS was 2.5–4.3% higher across the six comparisons. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·
+[Profile-guided pack runner and peak RSS](#training-the-linked-pack-runner) ·
 [Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
 [Pack ring layout model](#shrinking-the-pack-ring-without-extra-rereads) ·
 [Pack ring runtime results](#measuring-wrapped-records-in-the-pack-runner) ·
@@ -3080,6 +3081,62 @@ and requires a contract for capacity, exclusive access, completion,
 and trap cleanup.
 [Samples, source patches, and exact artifacts](pack-input-layout-results.json) ·
 [Destination-span evidence](pack-index-phases-results.json)
+
+### Training the linked pack runner
+
+The static GNU and musl hosts trained on three independent packs,
+covering both engines, forward scans, catalog fallback, and pipes.
+The host-only builds use the previous AOT guest archives. The GNU
+guest profile uses Clang to train Wtime's C translation of the
+same Squid Wasm. Each stage checked the exact index against Git.
+The weighted host variant counts regular-file forward traces four
+times. The training excludes both scored Pen packs.
+
+Host profiling reduced linked machine code by **8.6%** on GNU and
+**11.7%** on musl. Training the C guest on its own increased its
+machine code from **30,825 to 39,027 bytes**. It saved **0.1–1.2%**
+CPU in the screen against the same Clang guest without a profile.
+The confirmation used 17 paired rounds per pack on each of two
+physical cores. The table shows each profiled Squid runner against
+the preceding Squid runner with the same libc.
+
+| Profiled build | CPU | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| GNU host | −0.77% to −0.08% | −1.08% to +0.13% | −4.61% to −4.54% |
+| GNU host and guest, with machine function splitting | −0.77% to −0.25% | −0.98% to +0.16% | −10.19% to −6.13% |
+| Musl host | −1.44% to +0.12% | −1.90% to +0.44% | −10.26% to −8.51% |
+| Musl host, weighted toward regular files | −1.81% to +1.44% | −2.08% to +1.65% | −11.94% to −7.81% |
+
+Across the four original comparisons, the best Squid build per
+metric used **38.9–40.2% less CPU**, took **38.7–40.4% less wall
+time**, and used **72.8–76.2% less peak RSS** than the strongest
+stock indexer. The strongest matched Rust includes the profiled
+executables. Squid used **1.6–1.8% more CPU** and took **0.5–2.3%**
+longer. The smaller pack's two comparisons tied on median paired
+peak RSS. The larger pack used **1.6–2.0%** more memory. The median
+system-wide CPU pressure `some avg60` was **11.45%** in the confirmation.
+
+Independent process snapshots traced the ordinary musl profile's
+memory saving to **160–272 KiB** less file-backed PSS and **12 KiB**
+less anonymous PSS. The same build used **1.7% less to 1.4% more CPU**
+on the Squid-history holdout and **1.4–2.5% less CPU** on a separate
+reference-delta pack that exercised catalog fallback. Both holdouts
+had less than **0.7%** peak RSS savings.
+
+The ordinary musl host profile provides a reproducible footprint
+improvement at the cost of an instrumented training build. Further
+profile specialization helped individual CPU results and left the
+matched gap open. The measured **0.46–1.69%** CPU savings from an
+exclusive result-span prototype are comparable to that gap. This
+would remove the delta plan and the second range walk. Expressing it
+through Squid's ordinary owned return requires ABI support for
+destination capacity, exclusive access, and cleanup when the guest
+returns or traps. [Destination prototype and ABI checks](pack-index-phases-results.json)
+
+All **2,524** timed indexes matched Git. The instrumented builds
+matched Git on **54** training runs, the profiled builds passed
+**490** fixture and pipe checks, and all **seven** native tests passed.
+[Training and build recipes, paired timings, and exact artifacts](pack-linked-pgo-results.json)
 
 ### Deferring cache admission for offset deltas
 
