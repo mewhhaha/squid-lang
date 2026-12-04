@@ -4,6 +4,62 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Deferring line closure until the next literal
+
+The probe keeps the last confirmed hit pending until it sees a line
+feed between that hit and the next one. One 16-byte vector confirms
+the new literal and checks the preceding bytes for LF. A separate
+search handles the remaining interval when the vector finds no LF.
+Only owned bytes can close the last line in a packet. In the original
+dense-source replay, the preceding bytes proved **288,170** line
+boundaries and left **11,809** intervals to the fallback search.
+
+The original dense-source command gave these paired changes against
+the forward control in the same runner, over 21 rounds per placement.
+
+| Deferred scanner | CPU change | Wall-time change | Scored peak RSS |
+| --- | ---: | ---: | ---: |
+| Archived Squid with a shared immutable image | +0.8% to +1.9% | +1.6% to +5.7% | 256 KiB for both |
+| Current Squid with an invocation-scoped view | +4.4% to +9.0% | +4.7% to +10.6% | 256 KiB for both |
+| Native diagnostic with a bounded tail | −0.5% to +0.4% | −4.6% to +2.5% | 256 KiB for both |
+
+The best tested Squid arm used **4.9–5.3% more CPU** and took
+**3.1–5.7% longer** than the fastest matched Rust by absolute median.
+In the separate cycle samples, the native forward and deferred loops
+both used about **67–68 million** userspace cycles against Rust's
+**66–67 million**. The generated Squid scanner accounted for
+**81–82%** of sampled userspace cycles in the scoped deferred build.
+The forward scanner remains the maintained implementation.
+
+The native deferred counter initially saved **45–49%** CPU on dense
+logs against a forward control that fell back to musl `memchr` for LF.
+Giving both native arms the same bounded SIMD newline search reduced
+the deferred saving to **5.1–7.4%**. The mapped Squid log reader still
+used less CPU than either buffered diagnostic. The native controls
+help locate costs in the algorithm and C runtime.
+
+The deferred scanner compiles in ordinary Squid. The archived verifier
+needed four register-only SIMD operations in its stateless allowlist.
+Both versions still rejected the SIMD store in the independent fixture.
+Current ordinary lowering exports the borrowed input as `squid:host_ro`.
+The current `--single-shot` build emits only memory 0, so that output
+cannot supply the separate binding required by the shared-image runner.
+
+A bounded newline search is the incremental native improvement. It
+avoids depending on the C library for longer spans, with the largest
+measured benefit in the native dense-log diagnostic. A general compiler
+and backend change could carry one checked borrowed span through both
+SIMD matching and newline search. It would need to preserve the external
+binding and pending-line state. The measured native versus generated
+cycle counts bound how much scanner work is available to recover.
+
+All **5,644** timed command outputs, **70** cycle-profiled outputs,
+and **108** additional CLI checks matched their witnesses. The native
+and generated packet oracles passed **256,842** valid packet checks
+and **95** trap recovery checks. The archived Wtime test gate passed
+**233** tests with **two** ignored.
+[Paired timings, verifier patch, and reproducers](deferred-line-results.json)
+
 ### Batching page retirement inside each search worker
 
 Each forked worker tried scanning two or four files in turn, then
