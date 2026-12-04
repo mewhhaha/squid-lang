@@ -4,6 +4,57 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Combining line counts across fixed mapped ranges
+
+The shared-window prototype gives workers fixed byte ranges. Each
+worker reports its completed matches and whether its first and last
+line fragments match. The host combines those reports in file order,
+so a literal split across a range or two hits on one line still count
+once. This removes the need to find a newline before publishing a
+range. The single-call version computes the report in ordinary Squid
+inside the existing borrowed-view invocation.
+
+At 128 KiB with four workers, the single-call version used
+**7.3–14.9% less CPU** than composing the report in the host with
+separate guest calls. Compared with the prepared newline-cut
+scheduler, wall time fell **16.8–27.5%** and CPU ranged from a tie to
+**4.1% higher**. The separate resource runs still saw roughly
+**2,100 voluntary context switches** per search, compared with
+**5–6** for four independent forked readers. The shared version used
+**676–680 KiB** of group PSS and remained slower than independent
+readers. On a separate long-line corpus it preserved every count
+without restarting the file, and it used more CPU than the
+newline-cut scheduler's sequential fallback.
+
+With two 64 KiB readers in one address space, Squid reached **560 KiB**
+of group PSS, down from **580 KiB** with the readers forked separately.
+Matched Rust reached **544 KiB** with the same layout. Both engines
+had **136 KiB** of resident input. Squid had **12 KiB** more anonymous
+memory and **4 KiB** more stack. The one-address-space Squid runner
+used **12.5–17.7%** more CPU than the forked runner at the same width.
+Shrinking each window to 32 KiB left group PSS at **560 KiB** and
+raised CPU. Four independent 192 KiB Squid readers still led the
+fastest matched Rust on sparse and dense CPU and wall time in the
+13-round repeat. Separate two-reader configurations tied Rust at
+**292 KiB** on the timer's single-process peak RSS.
+
+The next memory opportunity is the worker guest state. In the ABI 8
+reproducers, a `U32` or byte packet paired with a borrowed view
+compiled, while `U64` and a scalar tuple paired with the view were
+rejected. The ordinary `U32` build bound host memory and returned
+the expected value. The single-shot build emitted only memory 0
+and rejected the same external binding. A stateless borrowed
+entry would need to preserve the external input mapping and check
+the metadata span and input span for each call. That is a runtime
+and lowering change. Reducing the input window alone left the
+measured guest-state gap.
+
+All **6,508** original timed outputs, **1,924** memory-sampled outputs,
+and **624** long-line holdout outputs matched. The independent oracle
+also passed **6,528** checks covering split literals, empty ranges,
+non-UTF-8 paths, and lines crossing several pieces.
+[Paired samples, source patches, and ABI reproducers](shared-line-summary-results.json)
+
 ### Confirming a literal and finding LF with one comparison
 
 The short-literal experiment builds one 16-byte vector with the
