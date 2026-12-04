@@ -243,12 +243,16 @@ def prepare(args, out, target=GNU_TARGET):
     subprocess.run([aot, *aot_flags, out / "scan.wasm", "-o", out / "scan.so"], check=True)
     subprocess.run(["cargo", f"+{RUST}", "build", "--release", "--locked", "--manifest-path", HERE / "Cargo.toml"],
                    check=True, env={**env, "CARGO_TARGET_DIR": str(out / "cargo")})
-    # Reduce the initial RSS that the timing process passes on to its children.
+    # Keep launcher memory out of small children's wait4 peak as far as possible.
+    timer_driver = ["clang"]
     timer_flags = ["-O2", "-fuse-ld=lld", "-static-pie"]
-    subprocess.run(["clang", *timer_flags, HERE.parent / "goose-suite/measure_proc.c",
+    if target == MUSL_TARGET:
+        timer_driver = ["zig", "cc", "-target", "x86_64-linux-musl"]
+        timer_flags = ["-O2", "-static-pie"]
+    subprocess.run([*timer_driver, *timer_flags, HERE.parent / "goose-suite/measure_proc.c",
                     "-o", out / "measure_proc"], check=True)
     toolchain = {"compiler_sha256": digest(compiler), "aot_sha256": digest(aot),
-                 "aot_flags": aot_flags, "timer_flags": timer_flags}
+                 "aot_flags": aot_flags, "timer_driver": timer_driver, "timer_flags": timer_flags}
     musl_cc = None
     if target == MUSL_TARGET:
         toolchain["zig"] = subprocess.check_output(["zig", "version"], env=env, text=True).strip()

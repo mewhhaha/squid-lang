@@ -11,11 +11,12 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
 | Git pack indexing | The static runners lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs | The GNU runner uses 1.15–2.05% more CPU and takes 1.22–2.11% more wall time than matched GNU Rust. The lowest-RSS Squid runner, using musl, uses 5.84–9.10% more peak RSS than matched musl Rust. |
-| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans | With one file batch ready ahead of the workers, four-worker sparse-source wall time ranged from 1.25% faster to 3.15% slower than the fastest matched Rust. Dense-source CPU was 0.76–5.42% higher. Sparse-log CPU was 7.94–10.53% higher than prefaulted Rust, and mapped Squid used 77–86% more peak RSS than buffered Rust across both log plans. |
+| Recursive literal search | The static musl builds lead both ripgrep modes on all three metrics in the six original plans | Dense-source CPU and four-worker sparse-source wall time still include losses to matched Rust. Sparse-log CPU led prefaulted Rust in the timer recheck and trailed it in the quiet confirmation. The lower-floor timer shows that 256 KiB mapped Squid uses 149–207% more peak RSS than 32 KiB buffered Rust. A 64 KiB mapping narrows that to 24–60%. |
 | Immutable-asset HTTP | Static Squid leads all measured stock SWS and Ferron modes on CPU per request and peak RSS | In the latest full repeat at 32 clients, small-file p99 was 28.5–43.9% higher than uncached SWS and throughput was 2.5–4.3% lower than cached SWS. Against Rust in the same static binary, east mixed traffic used 2.38% more CPU and had 9.83% higher p99. |
 
 [Pack runner measurements](#static-pack-runners) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
+[Small log-search footprints](../ripgrep/README.md#measuring-small-log-search-footprints) ·
 [Search worker scheduling](../ripgrep/README.md#keeping-a-file-batch-ready-for-workers) ·
 [Search count-buffer measurements](../ripgrep/README.md#smaller-count-buffers-and-one-matcher-per-process) ·
 [Search runner measurements](../ripgrep/README.md#static-musl-runners-with-demand-zero-guest-memory) ·

@@ -4,6 +4,61 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Measuring small log-search footprints
+
+The musl harness now links its timer with musl. Both launchers use the
+same `wait4` process metrics. A freestanding child that touched 128,
+256, or 512 KiB reported those sizes under the musl timer. The GNU
+timer reported **592 KiB** at each size and with no data pages touched.
+The musl timer reported zero for the empty child and for touches below
+128 KiB in this calibration. The revised launcher resolves differences
+at the sizes used by the search processes.
+
+On the one-worker sparse-source plan, the GNU timer put copied Squid
+and the 64 KiB buffered Rust arm at **592 KiB** on both placements.
+The musl timer measured **524–572 KiB** for Squid and **440 KiB** for
+Rust. The new measurements also distinguish the log readers. The
+maintained 256 KiB mapped Squid arm used **1,316–1,416 KiB**. Buffered
+Rust at 32 KiB used **440–568 KiB**. Both widths are per worker.
+
+| Squid log reader vs the maintained 256 KiB mapping | Paired CPU change | Paired peak RSS change |
+| --- | ---: | ---: |
+| Mapped, 128 KiB | +8.5% to +13.6% | −33.1% to −30.3% |
+| Buffered with the same borrowed scanner, 64 KiB | +52.8% to +60.8% | −53.1% to −51.0% |
+
+Using the tracked scanner at 128 KiB is a small adjustment if memory is
+the constraint. The table uses 19 pairs on each placement with the
+musl timer. The rebuilt 128 KiB arm uses byte-identical Wasm. The
+256 KiB mapping led both stock ripgrep modes across the
+original plans with the copied scanner on source plans. Its log CPU
+also led prefaulted Rust in this series. The earlier quiet confirmation
+still measured a sparse-log CPU loss. The 64 KiB mapping beat buffered
+Rust at 32 KiB on log CPU and wall time in the timer recheck, and used
+**23.9–60.0%** more peak RSS.
+
+On the sparse logs, filling a 64 KiB buffered borrowed view took
+**12.9–13.4 ms** of worker CPU. The scanner used **2.5–2.9 ms**. Reducing
+the mapped window from 256 to 64 KiB increased retirement calls from
+**398 to 1,599** and increased their measured CPU from **2.16–2.23 ms**
+to **5.05–5.32 ms**. Removing the scanner's preliminary density pass
+saved some CPU at 128 KiB. At 256 KiB the adaptive variant ranged from
+**1.49% higher to 1.33% lower** across the original log counts in the
+full confirmation. The smaller windows primarily pay for input handling.
+
+At 64 KiB, four independent address spaces reduced retirement CPU by
+**28.6–30.2%** in a replay that touched each cache line of the original
+logs. Four separate Squid processes saved **14.9–17.8%** worker CPU on
+the original searches and took **2.2–7.7%** longer including launch and
+collection. Persistent workers could move the launch cost out of each
+search. They would require coordinated directory traversal, result
+collection, and measurement of aggregate peak memory. A single child
+peak does not measure the footprint of that architecture.
+
+All **8,856** timed outputs matched. The independent seam suite checked
+**4,480** files, including dense-to-sparse transitions and split literals.
+The normal GNU and musl harnesses each reproduced all six outputs and
+17 edge cases across 14 variants. [Paired timings, phase profiles, calibration, and reproducer](buffered-view-results.json)
+
 ### Keeping a file batch ready for workers
 
 The Linux walker now keeps one extra batch available when possible. A
