@@ -102,6 +102,65 @@ also passed **6,528** checks covering split literals, empty ranges,
 non-UTF-8 paths, and lines crossing several pieces.
 [Paired samples, source patches, and ABI reproducers](shared-line-summary-results.json)
 
+### Counting lines from the end of each search window
+
+On the original dense source plan, **297,559 of 310,128** matching lines
+had a preceding LF in the 16-byte load that confirms the last literal on
+the line. A forward confirmation of the first literal could see the
+following LF on **215,943** lines. The reverse scanner owns the same
+candidate starts and terminating LF bytes as the forward scanner. It
+counts each matched line once and carries the final partial-line match to
+the next window.
+
+In exact packet replay, the tuned native reverse loop used **7.9–8.3%**
+less CPU than the previous shared-image scanner. The native forward
+control used about **11% less**. The first ordinary Squid variants spent
+**77–83% more** packet CPU than the owned forward control. Inlining the
+four vector loads recovered about **10 ms** per replay. The emitted Wasm
+still checked each load because the SIMD window proof recognized an
+increasing cursor only.
+
+A compiler prototype added a decreasing-cursor proof with a checked
+fallback for underflow or an insufficient extent. It reduced paired
+packet CPU by **12.3–13.0%** against the same reverse source. A second
+prototype lowered leading-zero counts to one Wasm instruction. With both
+changes, reverse replay used **0.3–1.0% more CPU** than the owned forward
+scanner in the focused comparison. The first compiler rejects
+`@u32.leading_zeros`, and the reproducer shows a separate check before
+each backward vector load. The prototype emits a fast loop after one
+extent check. With the current `--single-shot` lowering, the view entry
+exports memory 0 alone. The older shared-image binding needs a separate
+read-only memory export.
+
+| Original dense source, reverse with both compiler changes | Paired CPU change vs the same forward host | Paired peak RSS change |
+| --- | ---: | ---: |
+| 128 KiB, 23-round confirmation | −2.7% to −1.0% | +16.5% |
+| 128 KiB, 19-round width repeat | +0.8% to +1.1% | +16.5% |
+| 32,224-byte windows, width repeat | −1.5% to +0.8% | +1.0% |
+| 49,152-byte windows, width repeat | +1.4% to +2.5% | −1.0% to +1.0% |
+
+In the width repeat, the most memory-efficient reverse runner reached
+**396 KiB** and used **2.7–4.6% more CPU** than the fastest matched Rust.
+Matched Rust and the existing shared-image scanner reached **256 KiB**.
+Against the same forward runner, three independent source needles gave
+CPU changes of **−0.6% to +4.3%**. The reverse decoder and its compiler
+changes remain experimental.
+
+An inline highest-set-bit operation is a small compiler change. Its
+measured saving was roughly **0.6–0.8 ms** of reverse packet CPU. A
+larger change could carry an already checked input span through the
+forward prefilter, literal confirmation, and newline lookup. It would
+need a bounded extent and a read-only binding that survives lowering.
+The native forward diagnostic used about **10% fewer userspace cycles**
+than the shared-image reference and about **6% more** than matched Rust
+in the separate profile. Those samples give a scale for the remaining
+scanner work.
+
+All **2,460** timed results, **35** profiled results, and **140** CLI
+checks matched their witnesses. The packet oracle passed **189,252**
+cases, including long lines, split matches, and unowned lookahead.
+[Paired measurements, build patches, and ABI reproducers](reverse-count-results.json)
+
 ### Confirming a literal and finding LF with one comparison
 
 The short-literal experiment builds one 16-byte vector with the
