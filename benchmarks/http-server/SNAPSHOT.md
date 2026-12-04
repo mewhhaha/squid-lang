@@ -18,6 +18,54 @@ The recorded catalog covers 153 regular files and about 1.63 MiB of content. The
 
 ## Results
 
+### Assigning connections to two local reactors
+
+Two current-thread Tokio reactors each kept their connections for the
+life of the socket. The first prototype accepted on a shared listener.
+The second used two sockets on the same port with `SO_REUSEPORT`.
+The third accepted on one listener and sent successive sockets to
+alternating reactors. All three kept the original two-core server
+affinity, the same blocking-thread budget, and the same request handler,
+catalog, response headers, and file-region writes.
+
+In the first mixed trial, one reactor sometimes accounted for **92%**
+of server reactor CPU with a shared listener. The round-robin version
+gave the less active reactor **46.6–50.0%** of their combined CPU time in
+its mixed trial. Against the two-worker Squid control in that trial,
+round-robin CPU fell **0.4–2.3%** and throughput rose **1.4–7.5%**.
+Mixed p99 rose **11.5–14.8%** across the two placements.
+
+The follow-up used all three original plans and added profiled Squid,
+profiled matched Rust, and the four stock SWS and Ferron configurations.
+These are paired changes for round-robin Squid against the two-worker
+Squid control over five rounds per placement and plan.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −3.1% to −1.3% | −3.1% to +13.5% | 0.0% to +0.5% | −3.8% to −3.3% |
+| Small, 32 clients | −1.7% to +0.9% | +3.5% to +34.9% | −3.4% to −3.2% | −3.5% to −2.0% |
+| Mixed, 32 clients | −11.4% to −2.1% | −34.0% to +45.9% | +1.9% to +30.7% | −3.5% to −3.3% |
+
+On mixed traffic, round-robin Squid used **7.4–8.6% more CPU** than
+profiled Rust. It used **18.9% less CPU** than cached SWS, with p99
+ranging from **10.2% lower to 50.6% higher**. The previously profiled
+two-worker Squid build used **1.8–3.8% more mixed CPU** than its matched
+Rust build. Host CPU pressure varied throughout both placements. The
+maintained server keeps the two-worker runtime.
+
+Switching to one reactor is a configuration change. It saved **1.7–19.8%**
+mixed CPU in the follow-up and lost **16.1–17.8%** throughput. A larger
+transport change needs to account for the delay from socket delivery to
+client receive as well as time on the server. An isolated load-driver
+host would help attribute those intervals while the original loopback
+plans remain the scoring control. [Earlier receive trace](#file-write-scheduling-and-client-receive-time)
+
+All **26,640,000** timed responses passed status and length checks. Each
+sharding mode reproduced **283** full, **54** conditional, and **six**
+wire responses per engine. Each also passed the client-reset, range,
+buffered fallback, and exact 8 MiB graceful-drain checks.
+[Paired samples, thread counters, and source patches](local-reactor-results.json)
+
 ### Worker count and request target storage
 
 The same HTTP server ran with two Tokio workers, one Tokio worker,
