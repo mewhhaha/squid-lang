@@ -1396,6 +1396,76 @@ HTTP/1.0, conditional requests, range responses, and the 8 MiB graceful
 drain. Hyper passed **48** HTTP/1 tests, with **two** ignored.
 [Paired timings, parser and scheduler profiles, source patches, and witnesses](request-envelope-results.json)
 
+#### Reusing validated headers in borrowed dispatch
+
+Each connection can remember the header suffix of its first accepted
+bodyless HTTP/1.1 GET. The entry stores up to **192 bytes and 12
+headers**. On a subsequent GET, the parser validates the new target
+and compares the entire suffix, including the final CRLF. An exact
+match supplies the original header names and values in wire order.
+The service can check names without looking up values. A mismatch
+uses the original parser. If the borrowed service declines an exact
+match, the ordinary service receives the request without a second
+borrowed callback.
+
+The borrowed callback still owns its response before the connection
+consumes the request bytes. The Squid guest, Go driver, and response
+write path are the same in both runs. The confirming build trained
+on **324,000** independent requests covering both engines and the
+owned, borrowed, and repeated-header modes. Its stripped executable
+was **5,007,888 bytes**, matching the size of the packed control.
+
+On the original captured heads, the parser replay saved **33.3–42.0%**,
+about **34–44 ns** per head. The small-file tape accepted every head
+through the borrowed callback. With eight distinct suffixes, replay
+CPU instead rose **1.5–2.1%**. With 128 suffixes, it rose **6.5–7.7%**.
+A miss can scan the target again in the ordinary parser. The saved
+time on the original tape accounts for roughly **1%** of a complete
+concurrent request at the observed server CPU cost.
+
+In the seven-round repeat, enabling header reuse changed Squid's
+paired results against ordinary borrowed dispatch in the same binary.
+
+| Workload | CPU per request | p99 | Requests per second | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client | −1.2% to +0.2% | −8.9% to +8.5% | −1.1% to +1.9% | 0.0% |
+| Small, 32 clients | −1.6% to −1.5% | −4.5% to −3.4% | +0.9% to +1.8% | +0.2% to +0.4% |
+| Mixed, 32 clients | −0.9% to +0.7% | −1.3% to +10.2% | −3.1% to −1.2% | +0.2% to +0.9% |
+
+On concurrent small files, matched Rust saved **2.6–3.4% CPU**
+from the same change. The best Squid CPU across all tested builds
+remained **3.3–5.6%** above the fastest matched Rust. On both
+concurrent small-file placements, the best Squid p99 was **6.9–8.2%**
+higher than the fastest stock p99 by the paired comparison. The west
+small-file throughput was **0.5%** below the fastest stock arm.
+The repeated-header path remains experimental.
+
+In separate concurrent small-file profiles, the parser accounted for
+**10.3–11.7%** of sampled Squid userspace cycles with ordinary borrowed
+dispatch and **7.6–8.5%** with reuse. About two thirds of process CPU
+time was still in the kernel. In separate warmed memory samples, the
+retrained executable held **848 KiB** more executable text and
+read-only PSS than the archive in both modes. Enabling reuse added
+**12 KiB** of anonymous PSS to the same executable.
+
+A short-term parser change could stop
+proposing reuse on a connection after repeated mismatches. It would
+reduce repeated target scans on diverse heads at the cost of missing
+later repeats. A transport that batches already-ready sockets could
+reduce the kernel work, with backpressure and partial-write ownership
+across the batch. The earlier ready-socket replay bounds its potential
+savings before the full HTTP workload is tested.
+[Batched write replay](#sending-prepared-file-headers-and-bodies)
+
+All **31,632,000** scored statuses and lengths matched. Both modes also
+reproduced the full response, conditional, and wire witnesses for both
+engines, plus the same **8 MiB** shutdown drain. The added wire check
+covered repeated fields, changing paths, fragmented and pipelined input,
+conditional fallbacks, and an invalid target. Hyper passed **48** HTTP/1
+tests, with **two** ignored.
+
+[Paired timings, parser replay, profiles, and wire witnesses](borrowed-suffix-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
