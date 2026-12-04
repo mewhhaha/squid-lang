@@ -2987,9 +2987,10 @@ on each of two physical cores.
 The fixed build removed the diagnostic option. On musl it saved
 **1.4%** peak RSS on the smaller pack and added **1.8%** on the larger
 one. It used **3.5–3.6%** more peak RSS than matched musl Rust on the
-original packs. Fixed GNU Squid used **0.7% less to 2.5% more CPU**
-than the archived linked Rust control and led Git and Gitoxide on all
-three original metrics. The fresh Squid-history holdout had mixed CPU
+original packs. Fixed GNU Squid used **0.3% less to 2.4% more CPU**
+than the archived linked Rust control. Its wall time ranged from
+**0.7% lower to 2.5% higher**. It led Git and Gitoxide on all three
+original metrics. The fresh Squid-history holdout had mixed CPU
 results and little RSS change against maintained Squid. The wrap
 prototypes remain diagnostic. All **4,748** timed indexes matched Git,
 and **640** boundary and pipe checks passed. The native tests also
