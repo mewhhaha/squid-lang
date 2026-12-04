@@ -15,6 +15,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Immutable-asset HTTP | The freshly profiled compact writer led all measured stock SWS and Ferron modes on CPU per request, peak RSS, and throughput. It used 4.4–4.8% less peak RSS than archived Squid on concurrent small files. | At 32 clients, small-file p99 was 22.6–35.1% higher than uncached SWS. The fastest matched Rust CPU medians led the compact build by 0.4–2.0% across the original plans. |
 
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
+[Pack cache admission experiment](#deferring-cache-admission-for-offset-deltas) ·
 [Delta length replay](#decoding-the-delta-lengths-once) ·
 [Short count packets](../ripgrep/README.md#giving-short-count-packets-room-for-the-last-simd-load) ·
 [Small log-search footprints](../ripgrep/README.md#measuring-small-log-search-footprints) ·
@@ -2874,6 +2875,52 @@ identifies the capacity, lifetime, and trap-cleanup requirements for
 such a span.
 [Paired runs, cache model, and witnesses](pack-cache-restore-results.json) ·
 [Destination prototype and ABI checks](pack-index-phases-results.json)
+
+### Deferring cache admission for offset deltas
+
+The forward scan reconstructed **10.4 MB** and **34.3 MB** of deltas that
+no later object used as a base. Those are 44% and 39% of the decoded
+delta bytes on the two packs. A diagnostic used the complete dependency
+trace to identify these objects. It kept the Squid plan decoder and
+compared three ways to hash the output outside the cache against the
+ordinary 1 MiB ring in the same binary.
+
+| Uncached output | Paired CPU change | Paired peak RSS change |
+| --- | ---: | ---: |
+| Hash checked spans directly, GNU | +1.4% to +4.7% | −1.2% to +3.6% |
+| Gather in one scratch buffer, GNU | +1.3% to +5.4% | +3.7% to +10.1% |
+| Gather in two buffers and hash in pairs, GNU | −0.5% to +1.0% | +3.7% to +14.8% |
+| Gather in two buffers and hash in pairs, musl | +0.7% to +1.4% | +4.5% to +11.2% |
+
+Entering SHA-1 for each span left the existing paired hashing path and
+added work across **23,881** and **39,286** spans. The paired scratch
+buffers recovered most of that cost. Their one CPU lead came on the
+larger pack on one core with a 256 KiB output limit. Peak RSS rose
+11.0% in that comparison. Shrinking the ring to 896 KiB without changing
+admission cut musl peak RSS by **8.5–9.6%** in the diagnostic build and
+raised CPU by **2.0–2.2%** on the larger pack. The simulated baseline
+replays roughly twice as many bytes on that pack with the smaller
+ring. The maintained runner keeps the 1 MiB ring and paired hashing.
+
+The simplest experiment adds a scratch buffer at the existing
+host boundary. A streaming version would need to discover dependencies
+from the compressed pack. Modeling up to 64 consecutive deltas and
+128 KiB of staged commands reduced reread bytes from **513 to 141 kB**
+and **2,013 to 1,490 kB**. It increased the count of reconstructed
+objects from **115 to 159** and **251 to 636**, respectively. Smaller
+batches of up to 16 deltas and 64 KiB more than doubled reread bytes.
+Implementing actual lookahead would require staging, indexing local
+dependencies, and validating objects whose bases crossed a batch
+boundary. The timing with complete dependency information and the
+bounded model give little room for that extra work. A forward replay
+that writes directly into a caller-owned ring span would avoid that
+extra bookkeeping. The destination experiment above puts the measured
+CPU opportunity at **0.46–1.69%** and documents the required ABI changes.
+
+All **2,508** timed indexes matched Git. The 29 boundary and stream
+witnesses passed, including an evicted chain whose parent was deliberately
+marked as unneeded by the diagnostic.
+[Paired timings, artifact identities, dependency model, and reproduction](pack-admission-results.json)
 
 ## Reproduce
 
