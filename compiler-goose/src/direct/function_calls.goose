@@ -153,6 +153,12 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
 // Marks a primitive node (rather than a binding) as a partial target.
 let primitive_node_bit: u32 = 0x80000000;
 
+fn namedReturnDeclaration(g: const Generator&, target: BindingRef) -> squid_check_core::Name {
+    let candidate .= g.units[target.unit-1].body(target.binding);
+    if candidate {return candidate.declaration_name;}
+    return squid_check_core::Name {..};
+}
+
 // Calls the closure `callee` with one argument.
 fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_tail: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -960,7 +966,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let exit = open(g, f, OP_block);
     let s .= g.s;
     let labels_mark = s.labels.len;
-    s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
+    s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function, named_unit: target.unit, named_declaration: namedReturnDeclaration(g, target), named_result: ty });
 
     s.serial += 1;
     f.serial = s.serial;
@@ -3639,7 +3645,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let exit = open(g, f, OP_block);
     let s .= g.s;
     let labels_mark = s.labels.len;
-    s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
+    s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function, named_unit: target.unit, named_declaration: namedReturnDeclaration(g, target), named_result: after });
 
     s.serial += 1;
     f.serial = s.serial;
@@ -4222,7 +4228,13 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const squid
     if n.tag == squid_check_core::Tag.associated {
         let left = g.s.vals[forwarded.start];
         let tag = tagOf(g, left.ty);
-        if n.op != squid_check_core::Op.none && isScalarTag(tag) {
+        var all_scalar = isScalarTag(tag);
+        if all_scalar {
+            for at in 1..(forwarded.len as i64) {
+                if !isScalarTag(tagOf(g, g.s.vals[forwarded.start + at].ty)) { all_scalar = false; break; }
+            }
+        }
+        if n.op != squid_check_core::Op.none && all_scalar {
             for at in 1..(forwarded.len as i64) {
                 let value = g.s.vals[forwarded.start + at];
                 if value.ty != left.ty {
@@ -4245,9 +4257,28 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const squid
             let value, error = pop(g, f, popped_ty, id);
             return value, true, error;
         }
-        let identity, has_identity = g.receiverIdentity(left.ty);
-        if !has_identity { return neverVal(), false, squid_direct_types::Error.none; }
-        let target, has_target = g.dispatchTarget(tm, identity, n.c, squid_check_types::Operator.none);
+        var target = BindingRef { 0, 0 };
+        var has_target = false;
+        if isScalarTag(tag) && forwarded.len == 2 && n.op != squid_check_core::Op.none {
+            let right = g.s.vals[forwarded.start + 1];
+            let r_identity, has_r_identity = g.receiverIdentity(right.ty);
+            if has_r_identity {
+                target, has_target = g.findReverseDispatchTarget(tm, r_identity, n.op);
+            }
+        }
+        if !has_target {
+            let identity, has_identity = g.receiverIdentity(left.ty);
+            if has_identity {
+                target, has_target = g.dispatchTarget(tm, identity, n.c, squid_check_types::Operator.none);
+            }
+        }
+        if !has_target && forwarded.len == 2 && n.op != squid_check_core::Op.none {
+            let right = g.s.vals[forwarded.start + 1];
+            let r_identity, has_r_identity = g.receiverIdentity(right.ty);
+            if has_r_identity {
+                target, has_target = g.findReverseDispatchTarget(tm, r_identity, n.op);
+            }
+        }
         if !has_target { return neverVal(), false, squid_direct_types::Error.none; }
         let full, error = curried(g, forwarded, result);
         if error != squid_direct_types::Error.none { return neverVal(), false, error; }
@@ -4313,7 +4344,7 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false)
     let result, result_error = g.types.lower(m, m.typeOf(id), f.env);
     let has_result = result_error == squid_direct_types::Error.none;
     let tag = tagOf(g, left.ty);
-    if n.op != squid_check_core::Op.none && isScalarTag(tag) {
+    if n.op != squid_check_core::Op.none && isScalarTag(tag) && (!has_right || isScalarTag(tagOf(g, right.ty))) {
         let machine, error = scalarMember(g, f, m, left.ty, n.c, n.op, id);
         if error != squid_direct_types::Error.none { return neverVal(), error; }
         var popped_ty = scalarResult(machine, left.ty);
@@ -4384,14 +4415,36 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false)
         }
         return popped, perr;
     }
-    let identity, has_identity = g.receiverIdentity(left.ty);
+    var target = BindingRef { 0, 0 };
+    var has_target = false;
+    var has_identity = false;
+    if isScalarTag(tag) && has_right && n.op != squid_check_core::Op.none {
+        let r_identity, has_r_identity = g.receiverIdentity(right.ty);
+        if has_r_identity {
+            has_identity = true;
+            target, has_target = g.findReverseDispatchTarget(m, r_identity, n.op);
+        }
+    }
+    if !has_target {
+        let identity, has_l_identity = g.receiverIdentity(left.ty);
+        if has_l_identity {
+            has_identity = true;
+            target, has_target = g.dispatchTarget(m, identity, n.c, squid_check_types::Operator.none);
+        }
+    }
+    if !has_target && has_right && n.op != squid_check_core::Op.none {
+        let r_identity, has_r_identity = g.receiverIdentity(right.ty);
+        if has_r_identity {
+            has_identity = true;
+            target, has_target = g.findReverseDispatchTarget(m, r_identity, n.op);
+        }
+    }
     if !has_identity {
         g.failOpen(m, id);
         g.put("associated member on a ");
         g.put(squid_direct_types::tagName(tag));
         return neverVal(), g.failClose();
     }
-    let target, has_target = g.dispatchTarget(m, identity, n.c, squid_check_types::Operator.none);
     if !has_target { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.missing_associated, "no associated member for this receiver"); }
     var owned = g.saveVals([left]);
     if has_right { owned = g.saveVals([left, right]); }

@@ -25,7 +25,7 @@ func build_csr (): (#[U32], #[brand.Vertex]) =>
   for v in 0 .. BENCH_N:
     start[v + 1] := self + start[v]
 
-  let cursor = copy start
+  let cursor = @copy start
   let edges = @array.fill ne (brand.mint 0 BENCH_N)
   for e in 0 .. ne:
     let s = esrc[e]

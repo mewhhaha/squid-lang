@@ -249,13 +249,13 @@ io const self_rows = func (input: U32) => return do:
   let seed: #[math.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0]
   let access = render.empty_frame ()
   access := render.push_extra ($render.Draw {mesh: 5, material: 6, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&seed[0..2]) self
-  let snap1 = @storage.copy access.draws
+  let snap1 = @copy access.draws
   for draw in snap1:
-    let extra = @storage.copy access.vectors
+    let extra = @copy access.vectors
     access := render.push_extra draw (&extra[draw.extra.start..@u32.add draw.extra.start draw.extra.count]) self
-  let snap2 = @storage.copy access.draws
+  let snap2 = @copy access.draws
   for draw in snap2:
-    let extra = @storage.copy access.vectors
+    let extra = @copy access.vectors
     access := render.push_extra draw (&extra[draw.extra.start..@u32.add draw.extra.start draw.extra.count]) self
   let prefix = &access.vectors[0..2]
   return pack access.vectors access.draws prefix

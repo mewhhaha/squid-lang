@@ -78,7 +78,7 @@ func sum_terms (plan: bigint.NttPlan) -> (a: U32) -> (b: U32): (bigint.BigUint, 
 // Write a U64 < 10^18 as exactly 18 zero-padded ASCII digits into `dst[off..off+18]`.
 func write_18_digits (dst: own #[U8]) -> (off: U32) -> (v: U64): #[U8] =>
   if off > dst.length or 18 > dst.length - off:
-    panic "write_18_digits out of bounds"
+    @panic "write_18_digits out of bounds"
   let digits = DIGIT_PAIRS
   let x = v
   for step in 0 .. 9:
@@ -105,13 +105,13 @@ func decimal_blocks (plan: bigint.NttPlan) -> (dst: own #[U8]) -> (off: U32) -> 
     let $bigint.BigUint { limbs } = shifted
     let arr = @array.fill words 0u64
     if words == 0 or words > arr.length:
-      panic "decimal_blocks words out of bounds"
+      @panic "decimal_blocks words out of bounds"
     let top = words - 1
     if top >= arr.length:
-      panic "decimal_blocks top out of bounds"
+      @panic "decimal_blocks top out of bounds"
     let copy_len = if limbs.length < words then limbs.length else words
     if copy_len > arr.length or copy_len > limbs.length:
-      panic "decimal_blocks copy out of bounds"
+      @panic "decimal_blocks copy out of bounds"
     for i in 0 .. copy_len:
       arr[i] := limbs[i]
     for c in 0 .. blocks:
@@ -147,7 +147,7 @@ func fractional_digits (plan: bigint.NttPlan) -> (p: bigint.BigUint) -> (q: bigi
   let blocks = if n <= 1 then 0 else (n - 1 + 17) / 18
   let raw = @array.fill (1 + blocks * 18) '0'
   if raw.length == 0:
-    panic "fractional_digits empty buffer"
+    @panic "fractional_digits empty buffer"
   raw[0] := '2'
   if blocks == 0:
     return (raw, true)
@@ -181,7 +181,7 @@ func push_u32_dec (out: own #[U8]) -> (v: U32): #[U8] =>
     if x == 0:
       break
     if n >= digs.length:
-      panic "u32 digit overflow"
+      @panic "u32 digit overflow"
     digs[n] := (48 + (x % 10)).to_u8
     n := self + 1
     x := self / 10
@@ -216,7 +216,7 @@ io bench (inp: #[U32]): #[U8] =>
       break
     let take = if i + 10 <= n then 10 else n - i
     if i > raw.length or take > raw.length - i:
-      panic "edigits output out of bounds"
+      @panic "edigits output out of bounds"
     for j in 0 .. take:
       out := self.push raw[i + j]
     if take < 10:

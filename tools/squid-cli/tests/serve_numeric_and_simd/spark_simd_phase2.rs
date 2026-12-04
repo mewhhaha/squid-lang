@@ -48,7 +48,7 @@ func apply_f32_op (op: U32) -> (a: F32) -> (b: F32) : F32 => return
 func spark_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
   if ys.length < xs.length:
     break #[]
-  break spark #[apply_f32_op op xs[i] ys[i] | i <- 0..xs.length]
+  break @spark #[apply_f32_op op xs[i] ys[i] | i <- 0..xs.length]
 
 // Scalar loop path for exact bit-for-bit comparison.
 func scalar_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
@@ -91,21 +91,21 @@ io get_staged_nan_checks (unused: U32) : #[F32] => return staged_nan_checks
 io get_spark_nan_checks (unused: U32) : #[F32] => return do:
   let a = #[0.0, inf, 0.0, -1.0, non_canon_nan, non_canon_nan, non_canon_nan, non_canon_nan]
   let b = #[0.0, inf, inf, 1.0, 1.0, 1.0, 1.0, 1.0]
-  let r0 = spark #[a[i] / b[i] | i <- 0..4]
-  let r1 = spark #[a[i] - b[i] | i <- 0..4]
-  let r2 = spark #[a[i] * b[i] | i <- 0..4]
-  let r3 = spark #[sqrt a[i] | i <- 0..4]
-  let r4 = spark #[floor a[i] | i <- 4..8]
-  let r5 = spark #[ceil a[i] | i <- 4..8]
-  let r6 = spark #[trunc a[i] | i <- 4..8]
-  let r7 = spark #[a[i] + b[i] | i <- 4..8]
-  let r8 = spark #[F32.neg (a[i] / b[i]) | i <- 0..4]
-  let r9 = spark #[F32.abs a[i] | i <- 4..8]
-  let r10 = spark #[a[i] | i <- 4..8]
+  let r0 = @spark #[a[i] / b[i] | i <- 0..4]
+  let r1 = @spark #[a[i] - b[i] | i <- 0..4]
+  let r2 = @spark #[a[i] * b[i] | i <- 0..4]
+  let r3 = @spark #[sqrt a[i] | i <- 0..4]
+  let r4 = @spark #[floor a[i] | i <- 4..8]
+  let r5 = @spark #[ceil a[i] | i <- 4..8]
+  let r6 = @spark #[trunc a[i] | i <- 4..8]
+  let r7 = @spark #[a[i] + b[i] | i <- 4..8]
+  let r8 = @spark #[F32.neg (a[i] / b[i]) | i <- 0..4]
+  let r9 = @spark #[F32.abs a[i] | i <- 4..8]
+  let r10 = @spark #[a[i] | i <- 4..8]
   let conds = #[false, true, false, true]
-  let r11 = spark #[if conds[i] then (0.0 / 0.0) else a[4 + i] | i <- 0..4]
-  let r12 = spark #[F32.min a[4 + i] b[4 + i] | i <- 0..4]
-  let r13 = spark #[F32.min b[4 + i] a[4 + i] | i <- 0..4]
+  let r11 = @spark #[if conds[i] then (0.0 / 0.0) else a[4 + i] | i <- 0..4]
+  let r12 = @spark #[F32.min a[4 + i] b[4 + i] | i <- 0..4]
+  let r13 = @spark #[F32.min b[4 + i] a[4 + i] | i <- 0..4]
   if r0.length < 4 or r1.length < 4 or r2.length < 4 or r3.length < 4 or r4.length < 4 or r5.length < 4 or r6.length < 4 or r7.length < 4 or r8.length < 4 or r9.length < 4 or r10.length < 4 or r11.length < 4 or r12.length < 4 or r13.length < 4:
     break #[]
   break #[
@@ -124,12 +124,12 @@ io get_std_simd_nan (unused: U32) : #[F32] => return do:
   break #[m0, m1, m2, m3, n0, n1, n2, n3, g0, g1, a0, a1]
 
 // #run comptime evaluation of spark expressions (both array and range sources).
-const staged_spark_range: #[U32] = #run (spark #[i * 3 + 1 | i <- 0..6])
-const staged_spark_arr: #[F32] = #run (spark #[x + 1.0 | x <- #[1.0, -0.0, 0.0 / 0.0, sqrt (-1.0), 2.5]])
+const staged_spark_range: #[U32] = #run (@spark #[i * 3 + 1 | i <- 0..6])
+const staged_spark_arr: #[F32] = #run (@spark #[x + 1.0 | x <- #[1.0, -0.0, 0.0 / 0.0, sqrt (-1.0), 2.5]])
 io get_staged_spark_range (unused: U32) : #[U32] => return staged_spark_range
 io get_staged_spark_arr (unused: U32) : #[F32] => return staged_spark_arr
 io get_runtime_spark_arr (unused: U32) : #[F32] => return
-  spark #[x + 1.0 | x <- #[1.0, -0.0, 0.0 / 0.0, sqrt (-1.0), 2.5]]
+  @spark #[x + 1.0 | x <- #[1.0, -0.0, 0.0 / 0.0, sqrt (-1.0), 2.5]]
 "#,
         &BuildOptions::default(),
         |guest, _| {
@@ -185,7 +185,7 @@ fn unsigned_ops_bool_masks_affine_streams_and_wrapping_fallback() {
 
 io spark_u32 (n: U32) : #[U32] => return do:
   let shift: U32 = 5
-  break spark #[mix_u32 (i + 0xfffffffd) shift | i <- 0..n]
+  break @spark #[mix_u32 (i + 0xfffffffd) shift | i <- 0..n]
 
 io scalar_u32 (n: U32) : #[U32] => return do:
   let shift: U32 = 5
@@ -195,12 +195,12 @@ io scalar_u32 (n: U32) : #[U32] => return do:
 // Verify stored words in linear memory are STRICTLY 0 or 1 (never 0xffffffff) by
 // testing exact scalar equality against true (1) and false (0); 0xffffffff returns 99!
 io spark_bool_strict (n: U32) : #[U32] => return do:
-  let a = spark #[(i & 1) == 0 | i <- 0..n]
-  let b = spark #[(i & 2) != 0 | i <- 0..n]
+  let a = @spark #[(i & 1) == 0 | i <- 0..n]
+  let b = @spark #[(i & 2) != 0 | i <- 0..n]
   if a.length < n or b.length < n:
     break #[]
   let flag: Bool = (n & 1) == 1
-  let c = spark #[if flag then ((Bool.not a[i]) and b[i]) or (a[i] == b[i]) else (a[i] != b[i]) | i <- 0..n]
+  let c = @spark #[if flag then ((Bool.not a[i]) and b[i]) or (a[i] == b[i]) else (a[i] != b[i]) | i <- 0..n]
   break @array.generate n (func (i: U32) : U32 => return
     if i < c.length then (if c[i] == true then 1 else if c[i] == false then 0 else 99) else 99)
 
@@ -210,39 +210,39 @@ const table: #[U32] = #[10, 20, 30, 40, 50, 60, 70, 80, 90]
 io affine_normal (offset: U32) : #[U32] => return do:
   if offset > 3:
     break #[]
-  break spark #[table[offset + i] + table[i + 1] | i <- 0..6]
+  break @spark #[table[offset + i] + table[i + 1] | i <- 0..6]
 
 // Unsigned wrap: offset = 0xfffffffe, start = 2 -> offset + start wraps to 0!
 // Pre-loop proof detects wrap (base_idx < offset) and falls back to scalar loop.
 io affine_wrap_ok (unused: U32) : #[U32] => return do:
   let off: U32 = 0xfffffffe
-  break spark #[table.at (off + i) | i <- 2..7]
+  break @spark #[table.at (off + i) | i <- 2..7]
 
 // Conditional short-array guard: arr.len == 3 < 8 -> pre-loop proof fails,
 // falls back cleanly to scalar loop so out-of-bounds lane NEVER executes!
 io affine_short_guarded (unused: U32) : #[U32] => return do:
   let short = #[11, 22, 33]
-  break spark #[if i < short.length then short[i] else 99 | i <- 0..8]
+  break @spark #[if i < short.length then short[i] else 99 | i <- 0..8]
 
 // Array-generator gather falls back to scalar cleanly.
 io gather_fallback (unused: U32) : #[U32] => return do:
   let idxs = #[4, 1, 7, 0, 2]
-  break spark #[if x < table.length then table[x] else 0 | x <- idxs]
+  break @spark #[if x < table.length then table[x] else 0 | x <- idxs]
 
 // Integer division and trapping logical RHS fall back to scalar preserving exact trap order.
 io guarded_div (xs: #[U32]) : #[U32] => return
-  spark #[if x != 0 then 100 / x else 0 | x <- xs]
+  @spark #[if x != 0 then 100 / x else 0 | x <- xs]
 
 io guarded_and_div (xs: #[U32]) : #[U32] => return do:
-  let flags = spark #[x != 0 and (100 / x > 10) | x <- xs]
-  break spark #[if f then 1 else 0 | f <- flags]
+  let flags = @spark #[x != 0 and (100 / x > 10) | x <- xs]
+  break @spark #[if f then 1 else 0 | f <- flags]
 
 io trap_div (xs: #[U32]) : #[U32] => return
-  spark #[100 / x | x <- xs]
+  @spark #[100 / x | x <- xs]
 
 // Nested spark: outer scalar fallback, inner vectorized, escape-safe.
 io nested_spark (unused: U32) : #[U32] => return do:
-  let rows = spark #[spark #[r * 10 + c | c <- 0..5] | r <- 0..3]
+  let rows = @spark #[@spark #[r * 10 + c | c <- 0..5] | r <- 0..3]
   if rows.length < 3:
     break #[]
   let r0 = rows[0]
@@ -301,8 +301,8 @@ io nested_spark (unused: U32) : #[U32] => return do:
 fn spark_work_counters_and_replay_after_unpatchable_and_inlined_edits() {
     let v1 = r#"func scale_helper (x: F32) : F32 => return x * 2.0 + 3.0
 func unrelated (n: U32) : U32 => return n + 10
-io simd_map (xs: #[F32]) : #[F32] => return spark #[scale_helper x + 1.0 | x <- xs]
-io fallback_map (xs: #[U32]) : #[U32] => return spark #[100 / x | x <- xs]
+io simd_map (xs: #[F32]) : #[F32] => return @spark #[scale_helper x + 1.0 | x <- xs]
+io fallback_map (xs: #[U32]) : #[U32] => return @spark #[100 / x | x <- xs]
 io call_unrelated (n: U32) : U32 => return unrelated n
 "#;
     let (_project, mut client) = open_project([("main.sq", v1)], BuildOptions::default());

@@ -36,10 +36,10 @@
 ["if" "then" "else" "case" "of"] @keyword.control.conditional
 ["for" "in" "continue"] @keyword.control.repeat
 (ever_loop "ever" @keyword.control.repeat)
-["return" "break" "yield" "panic"] @keyword.control.return
+["return" "break" "yield"] @keyword.control.return
 (request_complete_header "complete" @keyword.control)
 (handler_header "handler" @keyword.storage.type)
-["do" "fork" "region" "freeze" "copy" "spark" "par_spark" "par_reduce" "test"] @keyword.control
+["do" "fork" "region" "freeze" "test"] @keyword.control
 
 (self) @variable.builtin
 (intrinsic) @function.builtin
@@ -47,6 +47,8 @@
 (type_identifier) @type
 (type_parameter) @type.parameter
 (identifier) @variable
+(named_return_target target: (identifier) @function)
+((intrinsic) @keyword.control.return (#eq? @keyword.control.return "@panic"))
 (binding_annotation (identifier) @keyword.control
   (#eq? @keyword.control "where"))
 (integer) @constant.numeric.integer

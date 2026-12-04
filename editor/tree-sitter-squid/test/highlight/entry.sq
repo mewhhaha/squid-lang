@@ -65,5 +65,10 @@ const kernel = 1
 const process = 2
 //    ^^^^^^^ variable
 
-func map_xs xs => return spark #[x | x <- xs]
-//                       ^^^^^ keyword.control
+func map_xs xs => return @spark #[x | x <- xs]
+//                       ^^^^^^ function.builtin
+
+func finish x =>
+  return[finish] @copy x
+//       ^^^^^^ function
+//               ^^^^^ function.builtin

@@ -47,7 +47,7 @@ test "folds preserve order and finish empty states":
 test "sequence preserves fields and the first failure":
   let candidates = ($Some 7u32, $Some true, $Some b"cat")
   let $Some (amount, ready, word) = sequence candidates else:
-    panic "expected a sequenced tuple"
+    @panic "expected a sequenced tuple"
   use test.eq "amount" 7u32 amount
   use test.eq "ready" true ready
   use test.eq "word" b"cat" word
@@ -56,11 +56,11 @@ test "sequence preserves fields and the first failure":
   let first: Result [U32, U32] = $Err 17u32
   let second: Result [Bool, U32] = $Err 29u32
   let $Err error = sequence (first, second) else:
-    panic "expected a failure"
+    @panic "expected a failure"
   use test.eq "first error" 17u32 error
   let number: Result [U32, U32] = $Ok 10u32
   let flag: Result [Bool, U32] = $Ok true
   let $Ok (n, valid) = sequence (number, flag) else:
-    panic "expected success"
+    @panic "expected success"
   use test.eq "result number" 10u32 n
   use test.eq "result flag" true valid

@@ -95,7 +95,7 @@ func shrink_owned (xs: own #[U32]): #[U32] =>
   return xs
 io main (): #[U32] =>
   let rows: #[U32] = #[42]
-  let saved = @storage.copy rows
+  let saved = @copy rows
   rows := add_one_owned self
   let grown_len = @storage.length rows
   let saved_after_grow = @storage.length saved
@@ -152,7 +152,7 @@ func append (h: Holder) -> (v: U32): U32 =>
   return @storage.length h.rows
 io main (): U32 =>
   let base: #[U32] = #[1]
-  let fresh: Holder = { rows: @storage.copy base }
+  let fresh: Holder = { rows: @copy base }
   return append fresh 9 + @storage.length base
 "##,
         "aliased_update",
@@ -165,7 +165,7 @@ func append (h: own Holder) -> (v: U32): Holder =>
   return h
 io main (): U32 =>
   let base: #[U32] = #[1]
-  let fresh: Holder = { rows: @storage.copy base }
+  let fresh: Holder = { rows: @copy base }
   fresh := append self 9
   return @storage.length fresh.rows + @storage.length base
 "##,

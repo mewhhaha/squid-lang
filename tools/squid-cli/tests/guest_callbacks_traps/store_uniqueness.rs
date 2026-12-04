@@ -45,7 +45,7 @@ io intrinsics (n: U32) : U32 => return do:
 io copied (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let saved = rows
-  let snapshot = @storage.copy rows
+  let snapshot = @copy rows
   if 0 < snapshot.length:
     snapshot[0] := n
   break saved[0] * 100 + snapshot.at 0
@@ -1141,7 +1141,7 @@ func fork_push (board: own #[U32]) -> (slot: U32) -> (piece: U32): (U32, #[U32])
 
 io test_storage_push (): U32 =>
   let base = #[1.0, 2.0, 3.0]
-  let snap = copy base
+  let snap = @copy base
   let updated = scale_and_append base 2.0
   let s1 = @f32.to_u32 (snap[0] + updated.at 3)
 
@@ -1224,7 +1224,7 @@ func step_counter (st: own Counter) -> (delta: U32): (Counter, U32) =>
 
 io test_readme_patterns (): U32 =>
   let base = #[1.0, 2.0, 3.0]
-  let snapshot = copy base
+  let snapshot = @copy base
   let updated = scale_and_append base 2.0
   let p1 = @f32.to_u32 (snapshot[0] + updated.at 3)
 

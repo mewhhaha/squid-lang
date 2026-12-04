@@ -18,7 +18,7 @@ func build_tree (depth: U32): #[TNode] =>
   let root: U32 = 2
   for pair in 0 .. (1 << (depth - 1)):
     if root >= pool.length:
-      panic "bintrees root out of bounds"
+      @panic "bintrees root out of bounds"
     pool[root] := $TNode { l: root - 2, r: root - 1 }
     let carry = pair
     let left_span: U32 = 4
@@ -27,7 +27,7 @@ func build_tree (depth: U32): #[TNode] =>
         break
       root := self + 1
       if root >= pool.length:
-        panic "bintrees root out of bounds"
+        @panic "bintrees root out of bounds"
       pool[root] := $TNode { l: root - left_span, r: root - 1 }
       carry := self >> 1
       left_span := self << 1

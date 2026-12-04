@@ -151,6 +151,10 @@ struct Label {
     result: u32,
     // function: the body's own exit, the target of every unmatched return.
     kind: LabelKind = LabelKind.block_,
+    escape_barrier: bool = false,
+    named_unit: u32 = 0,
+    named_declaration: squid_check_core::Name = squid_check_core::Name {..},
+    named_result: squid_direct_types::Ty = 0,
     // Loops: the backedge target depth, current iteration and exit values.
     top: u32 = 0,
     iteration: Vals = Vals {},
@@ -828,6 +832,41 @@ fn findDispatchTarget(g: const Generator&, m: const Module&, identity: NominalId
             // Unit zero names built-in receivers; nominals carry their unit.
             if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
             if member != 0 { if method.member != member { continue; } } else if method.operator != operator { continue; }
+            var target = method.target;
+            if target.unit == 0 { target.unit = catalog.unit; }
+            if !hasUnit(g, target.unit) { continue; }
+            let defining .= unitModule(g, target.unit);
+            if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
+            return resolve(g, catalog, target), true;
+        }
+    }
+    return BindingRef { 0, 0 }, false;
+}
+fn reverseOpMethodName(op: squid_check_core::Op) -> const u8[:] {
+    match op {
+        add => { return "radd"; },
+        sub => { return "rsub"; },
+        mul => { return "rmul"; },
+        div => { return "rdiv"; },
+        rem => { return "rrem"; },
+        _ => { return ""; },
+    }
+}
+fn findReverseDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, op: squid_check_core::Op) -> BindingRef, bool {
+    let rname = reverseOpMethodName(op);
+    if rname.len == 0 { return BindingRef { 0, 0 }, false; }
+    var owner_unit = m.unit;
+    if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
+    for index in 0..2 {
+        if index == 1 && owner_unit == m.unit { continue; }
+        var catalog_unit = m.unit;
+        if index == 1 { catalog_unit = owner_unit; }
+        let catalog .= unitModule(g, catalog_unit);
+        for method in catalog.associated {
+            if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
+            if method.member == 0 { continue; }
+            let sp = catalog.fieldSpelling(method.member);
+            if !sp.present || sp.value != rname { continue; }
             var target = method.target;
             if target.unit == 0 { target.unit = catalog.unit; }
             if !hasUnit(g, target.unit) { continue; }

@@ -1370,6 +1370,8 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
             } else if matches!(val, ".." | "..=") || matches!(pval, ".." | "..=") {
                 // Canonical tight range syntax: `0..n`, `0..=255`, `'a'..='z'`, `-10..=-1`.
                 false
+            } else if pval == "return" && val == "[" && adjacent {
+                false
             } else if matches!(val, "(" | "[") {
                 !adjacent
                     || matches!(
@@ -3020,6 +3022,14 @@ func prec (a: U32) -> (b: U32) -> (c: U32) -> (p: Bool) -> (q: Bool) -> (r: Bool
 "
         );
         assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn keeps_named_return_target_attached() {
+        let src = "func f (x: U32): U32 =>\n  return[f]    @copy x\n";
+        let expected = "func f (x: U32): U32 =>\n  return[f] @copy x\n";
+        assert_eq!(format_source(src), expected);
+        assert_eq!(format_source(expected), expected);
     }
 
     #[test]

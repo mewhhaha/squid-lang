@@ -66,7 +66,7 @@ func mandelbrot_byte (size: U32) -> (y: U32) -> (bx: U32): U8 =>
 
 io mandelbrot_par (size: U32): U64 =>
   let row_bytes = (size + 7) / 8
-  let out = par_spark #[mandelbrot_byte size y bx | y <- 0 .. size, bx <- 0 .. row_bytes]
+  let out = @par_spark #[mandelbrot_byte size y bx | y <- 0 .. size, bx <- 0 .. row_bytes]
   let acc: U64 = 0u64
   for i in 0 .. out.length:
     acc := self * 131u64 + out[i].to_u64
@@ -100,13 +100,13 @@ func step_body (b: Body) -> (dt: F32): Body =>
   }
 
 io ecs_tick_par (n: U32): U64 =>
-  let init_bodies = spark %[make_body i | i <- 0 .. n]
+  let init_bodies = @spark %[make_body i | i <- 0 .. n]
   let cur: *%[Body] = freeze init_bodies
   let dt: F32 = 0.016
   for _ in 0 .. 8:
-    let next = par_spark %[step_body b dt | b <- cur]
+    let next = @par_spark %[step_body b dt | b <- cur]
     cur := freeze next
-  return par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
+  return @par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
 
 // 3. 2x2 Box-filter RGB thumbnail downscale over frozen image `*#[U8]`.
 func downsample_channel (src: *#[U8]) -> (row_stride: U32) -> (row2_stride: U32) -> (oy: U32) -> (ox: U32) -> (ch: U32): U8 =>
@@ -122,13 +122,13 @@ func downsample_channel (src: *#[U8]) -> (row_stride: U32) -> (row2_stride: U32)
 io thumbnail_par (dim: U32): U64 =>
   let w = dim
   let h = dim
-  let src_mut = spark #[((i * 73 + 19) & 255).to_u8 | i <- 0 .. (w * h * 3)]
+  let src_mut = @spark #[((i * 73 + 19) & 255).to_u8 | i <- 0 .. (w * h * 3)]
   let src: *#[U8] = freeze src_mut
   let out_w = w / 2
   let out_h = h / 2
   let row_stride = w * 3
   let row2_stride = w * 6
-  let thumb = par_spark #[downsample_channel src row_stride row2_stride oy ox ch | oy <- 0 .. out_h, ox <- 0 .. out_w, ch <- 0 .. 3]
+  let thumb = @par_spark #[downsample_channel src row_stride row2_stride oy ox ch | oy <- 0 .. out_h, ox <- 0 .. out_w, ch <- 0 .. 3]
   let checksum: U64 = 0u64
   for i in 0 .. thumb.length:
     checksum := self + thumb[i].to_u64
@@ -187,4 +187,4 @@ func scan_chunk (hay: &[U8]) -> (c: U32) -> (chunks: U32): U64 =>
 
 io ripgrep_par (hay: &[U8]): U64 =>
   let chunks: U32 = 32
-  return par_reduce 0u64 (func a -> b => a + b) #[scan_chunk hay c chunks | c <- 0 .. chunks]
+  return @par_reduce 0u64 (func a -> b => a + b) #[scan_chunk hay c chunks | c <- 0 .. chunks]

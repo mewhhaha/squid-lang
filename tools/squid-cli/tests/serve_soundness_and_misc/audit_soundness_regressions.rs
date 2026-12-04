@@ -228,7 +228,7 @@ func set_last (xs: own ArrList) -> (v: U32): ArrList =>
 
 io run (n: U32): U32 =>
   let orig = build n
-  let cloned = copy orig
+  let cloned = @copy orig
   let cloned2 = set_last (own cloned) 999
   return last_val orig * 1000 + last_val cloned2
 "####,
@@ -546,7 +546,7 @@ io test_comptime_misc (): U32 =>
   let p: Pair = { a: 3, b: 7 }
   let total: U32 = 0
   #for f in #fields Pair:
-    let xs = spark #[p.(f) + i | i <- 0..4]
+    let xs = @spark #[p.(f) + i | i <- 0..4]
     total := total + xs.at 3
   return (w.items.length + w.count) * 10000 + (ha.xs.length + ha.n) * 1000 + (h.a.at 0 + h.b.at 0) * 100 + total
 "####,

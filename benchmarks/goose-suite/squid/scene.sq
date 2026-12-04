@@ -81,7 +81,7 @@ io bench (): #[U32] =>
         pool[i].local := local
       let p = pool[i].parent
       if p >= pool.length:
-        panic "scene parent out of bounds"
+        @panic "scene parent out of bounds"
       let parent = if i == 0 then ident else pool[p].world
       let w = compose parent local
       pool[i].world := w

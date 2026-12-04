@@ -1,0 +1,63 @@
+import * as test from "std/test"
+
+@[inline]
+func each (stop: U32) -> visit =>
+  for n in 0..stop:
+    use visit n
+  return ()
+
+func find (needle: U32) -> (limit: U32): U32 =>
+  let visit = func (item: U32) =>
+    if item == needle:
+      return[find] item
+    if item > needle:
+      return @panic "visited after match"
+    return ()
+  use each limit visit
+  return 0xffffffff
+
+@[inline]
+func field (raw: U32): U32 =>
+  if raw == 0:
+    return[load] 42
+  return raw
+
+func load (raw: U32): U32 =>
+  let value = field raw
+  return value + 1
+
+@[test.suite]
+test "named return stops the producer and keeps the total pure":
+  use test.eq "find 0 10" 0 (find 0 10)
+  use test.eq "find 8 10" 8 (find 8 10)
+  use test.eq "find 10 10" 0xffffffff (find 10 10)
+  let find_eight = find 8
+  use test.eq "partial find" 8 (find_eight 10)
+
+@[test.suite]
+test "a separately declared helper exits the named caller":
+  use test.eq "load 0" 42 (load 0)
+  use test.eq "load 2" 3 (load 2)
+
+@[inline]
+func first_two (limit: U32) -> visit: Unit =>
+  use each limit (func (item: U32) =>
+    use visit item
+    if item == 1:
+      return[first_two] ()
+    return ())
+  return ()
+
+func take_check (needle: U32): U32 =>
+  use first_two 10 (func (item: U32) =>
+    if item == needle:
+      return[take_check] item
+    if item > 1:
+      return @panic "visited after take"
+    return ())
+  return 99
+
+@[test.suite]
+test "an upstream limit resumes the caller and a downstream match exits it":
+  use test.eq "upstream limit" 99 (take_check 5)
+  use test.eq "downstream match" 1 (take_check 1)

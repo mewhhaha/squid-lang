@@ -15,7 +15,7 @@ func fold_window step -> initial -> (values: #[a]) =>
   return acc
 pub func fold step -> initial -> (width: U32) -> values =>
   if @u32.eq width 0:
-    return panic "rolling requires a positive width"
+    return @panic "rolling requires a positive width"
   return $Fold { width, cursor: values.iter, step, initial, window: $Nothing }
 pub func Fold.iter (state: Fold [i, a, s, f]) => state
 pub func Fold.next (state: Fold [i, a, s, f]) => case state.window of
@@ -47,7 +47,7 @@ pub type Monoid [i, s, f] is opaque = {
 }
 pub func monoid (combine: s -> s -> s) -> (identity: s) -> (width: U32) -> values =>
   if @u32.eq width 0:
-    return panic "rolling requires a positive width"
+    return @panic "rolling requires a positive width"
   return $Monoid { width, cursor: values.iter, combine, identity, window: $Nothing }
 pub func Monoid.iter (state: Monoid [i, s, f]) => state
 pub func Monoid.next (state: Monoid [i, s, f]) => case state.window of
@@ -75,7 +75,7 @@ pub type Group [i, s, f, g] is opaque = {
 }
 pub func group (combine: s -> s -> s) -> (inverse: s -> s) -> (identity: s) -> (width: U32) -> values =>
   if @u32.eq width 0:
-    return panic "rolling requires a positive width"
+    return @panic "rolling requires a positive width"
   return $Group { width, cursor: values.iter, combine, inverse, identity, window: $Nothing, total: identity }
 pub func Group.iter (state: Group [i, s, f, g]) => state
 pub func Group.next (state: Group [i, s, f, g]) => case state.window of

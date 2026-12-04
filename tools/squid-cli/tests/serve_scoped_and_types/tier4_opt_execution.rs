@@ -33,7 +33,7 @@ io soa_deferred_nan (packed: U32): #[F32] =>
   for _ in 0 .. steps:
     if px.length < n or vx.length < n:
       break
-    px := spark #[px[i] + vx[i] | i <- 0 .. n]
+    px := @spark #[px[i] + vx[i] | i <- 0 .. n]
   return px
 
 // 2. Maybe Vec3 if-let loop with deferred NaN canonicalization (preserves $Nothing and exact 0x7fc00000)
@@ -434,7 +434,7 @@ io nested_grow_oob (n: U32): U32 =>
 func step_spark (px: #[F32]) -> (vx: #[F32]): #[F32] =>
   if vx.length < px.length:
     return #[]
-  return spark #[px[i] + vx[i] | i <- 0 .. px.length]
+  return @spark #[px[i] + vx[i] | i <- 0 .. px.length]
 
 // Uniquely-owned array forwarded into inlined spark helper (in-place reuse!)
 io spark_inline_unique (n: U32): #[F32] =>
@@ -480,7 +480,7 @@ io spark_direct_invariant_safe (n: U32): #[F32] =>
   for _ in 0 .. 4:
     if out.length < n or vx.length < n:
       break
-    out := spark #[out[i] + vx[i] | i <- 0 .. n]
+    out := @spark #[out[i] + vx[i] | i <- 0 .. n]
   return out
 "####,
         &BuildOptions::default(),

@@ -921,9 +921,9 @@ const RANGE: &str = r###"
 func prefix (xs: #[U32]) -> (end: U32) -> (bias: U32): #[U32] =>
   let output: #[U32] = @array.fill xs.length 0
   if end > xs.length:
-    panic "prefix out of bounds"
+    @panic "prefix out of bounds"
   if output.length != xs.length:
-    panic "prefix length mismatch"
+    @panic "prefix length mismatch"
   for i in 0 .. end:
     output[i] := xs[i] + bias
   return output

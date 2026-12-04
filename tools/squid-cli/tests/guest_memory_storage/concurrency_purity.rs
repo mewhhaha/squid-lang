@@ -18,7 +18,7 @@ io test_k1_box (x: U32): U32 =>
   return @u32.add (unwrap_pos b1) (unwrap_pos b2)
 
 io test_nested_spark (): Array U32 =>
-  let rows = spark #[#[x, @u32.add x 1] | x <- 0..2]
+  let rows = @spark #[#[x, @u32.add x 1] | x <- 0..2]
   if rows.length < 2:
     return #[]
   let r0 = rows[0]
@@ -34,7 +34,7 @@ func scratch_iter (x: U32): U32 =>
     acc := @u32.add self tmp[i]
   return acc
 
-io test_scratch_spark (n: U32): Array U32 => return spark #[scratch_iter x | x <- 0..n]
+io test_scratch_spark (n: U32): Array U32 => return @spark #[scratch_iter x | x <- 0..n]
 "#);
         assert_eq!(guest.call("test_k1_box", U32(5)).unwrap(), U32(24));
         assert_eq!(
@@ -59,7 +59,7 @@ fn kernel_and_process_handles_visibility_wire_types_and_opacity() {
 type Ctx is data = $Ctx { scale: U32, weights: #[U32] }
 type PState is data = $PState { total: U32, log: #[U32] }
 
-func prep_ctx (w: #[U32]): Ctx => return $Ctx { scale: 2, weights: @storage.copy w }
+func prep_ctx (w: #[U32]): Ctx => return $Ctx { scale: 2, weights: @copy w }
 func run_item (c: Ctx) -> (q: Query): U32 => return @u32.mul c.scale q.x
 func run_item_alt (c: Ctx) -> (q: Query): U32 => return @u32.add c.scale q.x
 
@@ -198,11 +198,11 @@ func r (c: U32) -> (x: U32): U32 => return @u32.add c x
         "kernel_callable",
     );
 
-    // Reject shallow `@storage.copy` mutating nested inner arrays on composites or shared nested arrays
+    // Reject shallow `@copy` mutating nested inner arrays on composites or shared nested arrays
     reject(
         r#"const nested: #[#[U32]] = #[#[1, 2]]
 io bad (): U32 =>
-  let c = copy { box: nested }
+  let c = @copy { box: nested }
   c.box[0][0] := 99
   return nested[0][0]
 "#,
@@ -212,7 +212,7 @@ io bad (): U32 =>
     reject(
         r#"io bad (): U32 =>
   let s: *#[#[U32]] = freeze #[#[1, 2]]
-  let c: #[#[U32]] = copy s
+  let c: #[#[U32]] = @copy s
   c[0][0] := 99
   return s[0][0]
 "#,
@@ -223,7 +223,7 @@ io bad (): U32 =>
         r#"type Boxed is data = $Boxed { rows: #[#[U32]] }
 const nested: #[#[U32]] = #[#[1, 2]]
 io bad (): U32 =>
-  let c = copy ($Boxed { rows: nested })
+  let c = @copy ($Boxed { rows: nested })
   c.rows[0][0] := 99
   return nested[0][0]
 "#,
@@ -258,7 +258,7 @@ func run_fill (): U32 =>
     reject(
         &[
             fill_decls,
-            r#"io bad (xs: #[U32]): #[U32] => return spark #[run_fill () | x <- xs]
+            r#"io bad (xs: #[U32]): #[U32] => return @spark #[run_fill () | x <- xs]
 "#,
         ]
         .concat(),
@@ -293,7 +293,7 @@ func pick (): Unit -> Unit => return touch_pool
 func body (x: U32): U32 =>
 {snippet}
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#
             ),
             "aliased_update",
@@ -307,7 +307,7 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
   return row[0]
 io bad (): #[U32] =>
   let seed: #[U32] = #[0]
-  return spark #[touch row | row <- #[seed]]
+  return @spark #[touch row | row <- #[seed]]
 "#,
         "aliased_update",
     );
@@ -319,12 +319,12 @@ io bad (): #[U32] =>
 io bad (): #[U32] =>
   let seed: #[U32] = #[0]
   let xs: #[#[U32]] = #[seed]
-  return spark #[touch row | row <- xs]
+  return @spark #[touch row | row <- xs]
 "#,
         "aliased_update",
     );
 
-    // (b4) #process global mutation & Config/Cmd mutation vs @storage.copy accepted
+    // (b4) #process global mutation & Config/Cmd mutation vs @copy accepted
     reject(
         r#"const shared_arr: #[U32] = #[1, 2, 3]
 func p_init (_: U32): #[U32] =>
@@ -373,7 +373,7 @@ func p_step (s: own #[U32]) -> (cmd: #[U32]): (#[U32], U32) =>
 
     {
         let mut guest = run(r#"const shared_arr: #[U32] = #[1, 2, 3]
-func p_init (_: U32): #[U32] => return @storage.copy shared_arr
+func p_init (_: U32): #[U32] => return @copy shared_arr
 func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) =>
   if s.length < 1:
     return (s, 0)
@@ -444,7 +444,7 @@ func body (x: U32): U32 =>
   let scratch: #[U32] = #[0, 0]
   {body}
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#
         )
     };
@@ -665,7 +665,7 @@ func Recv.touch (_: Recv): U32 =>
             r#"store-side self mutation on index store"#,
             r#"func mutate_self (arr: #[U32]): #[U32] =>
   arr := @storage.push self 11
-  return @storage.copy arr"#,
+  return @copy arr"#,
             r#"let holder = #[pool]
   holder[0] := mutate_self self"#,
         ),
@@ -673,7 +673,7 @@ func Recv.touch (_: Recv): U32 =>
             r#"store-side self mutation on field rebind"#,
             r#"func mutate_self (arr: #[U32]): #[U32] =>
   arr := @storage.push self 11
-  return @storage.copy arr"#,
+  return @copy arr"#,
             r#"let box = { arr: pool }
   box.arr := mutate_self self"#,
         ),
@@ -706,7 +706,7 @@ func run_with_cell (): U32 =>
     reject(
         &[
             with_cell_decls,
-            r#"io bad (xs: #[U32]): #[U32] => return spark #[run_with_cell () | x <- xs]
+            r#"io bad (xs: #[U32]): #[U32] => return @spark #[run_with_cell () | x <- xs]
 "#,
         ]
         .concat(),
@@ -730,7 +730,7 @@ func run_state_prov (): U32 =>
     reject(
         &[
             state_prov_decls,
-            r#"io bad (xs: #[U32]): #[U32] => return spark #[run_state_prov () | x <- xs]
+            r#"io bad (xs: #[U32]): #[U32] => return @spark #[run_state_prov () | x <- xs]
 "#,
         ]
         .concat(),
@@ -753,7 +753,7 @@ func run_stored_op (): U32 =>
     reject(
         &[
             stored_op_decls,
-            r#"io bad (xs: #[U32]): #[U32] => return spark #[run_stored_op () | x <- xs]
+            r#"io bad (xs: #[U32]): #[U32] => return @spark #[run_stored_op () | x <- xs]
 "#,
         ]
         .concat(),
@@ -779,7 +779,7 @@ func run_nested_with (): U32 =>
     reject(
         &[
             nested_with_decls,
-            r#"io bad (xs: #[U32]): #[U32] => return spark #[run_nested_with () | x <- xs]
+            r#"io bad (xs: #[U32]): #[U32] => return @spark #[run_nested_with () | x <- xs]
 "#,
         ]
         .concat(),
@@ -799,7 +799,7 @@ func write_first (rows: #[#[U32]]): U32 =>
 func body (_: U32): U32 =>
   let rows = array.slice 0 1 #[pool]
   return write_first rows
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#,
         "aliased_update",
     );
@@ -812,7 +812,7 @@ func body (x: U32): U32 =>
   let popped = @storage.pop stack
   popped := @storage.push self 99
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#,
         "aliased_update",
     );
@@ -863,7 +863,7 @@ func fill_nested (dst: own #[Unit -> Unit]) -> (p: #[U32]): #[Unit -> Unit] =>
 func body (x: U32): U32 =>
   {body}
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#
             ),
             "aliased_update",
@@ -879,7 +879,7 @@ func body (x: U32): U32 =>
   let ys = #[...#[pool]]
   push_grow ys[0] 99
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#,
         "aliased_update",
     );
@@ -889,12 +889,12 @@ io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
     reject(
         r#"type Holder is data = $Holder { arr: #[#[U32]] }
 func body (sw: *Holder) -> (x: U32): U32 =>
-  let r: Holder = copy sw
+  let r: Holder = @copy sw
   let _ = @simd.store r.arr[0] 0 (99, 0, 0, 0)
   return x
 io bad (xs: #[U32]): #[U32] =>
   let sw: *Holder = freeze ($Holder { arr: #[#[1, 2, 3, 4]] })
-  return spark #[body sw x | x <- xs]
+  return @spark #[body sw x | x <- xs]
 "#,
         "aliased_update",
     );
@@ -902,7 +902,7 @@ io bad (xs: #[U32]): #[U32] =>
     {
         let mut guest = run(r#"type Holder is data = $Holder { arr: #[U32] }
 func body (sw: *Holder) -> (x: U32): U32 =>
-  let r: Holder = copy sw
+  let r: Holder = @copy sw
   let _ = @simd.store r.arr 0 (@u32.add x 10, 0, 0, 0)
   let ra = r.arr
   let sa = sw.arr
@@ -911,7 +911,7 @@ func body (sw: *Holder) -> (x: U32): U32 =>
   return 0
 io good (xs: #[U32]): #[U32] =>
   let sw: *Holder = freeze ($Holder { arr: #[1, 2, 3, 4] })
-  return spark #[body sw x | x <- xs]
+  return @spark #[body sw x | x <- xs]
 "#);
         assert_eq!(guest.call("good", words([5, 7])).unwrap(), words([16, 18]));
     }
@@ -927,7 +927,7 @@ func body (x: U32): U32 =>
   let p = @storage.load r
   push_grow p 99
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#,
         "aliased_update",
     );
@@ -973,7 +973,7 @@ func body (x: U32): U32 =>
   let p = f0 pool (x == 0)
   p := @storage.push self 99
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#,
     );
     reject(&diamond, "aliased_update");
@@ -994,7 +994,7 @@ func body (x: U32): U32 =>
   let w = dispatch x pool
   w[0] := @storage.push self 99
   return x
-io bad (xs: #[U32]): #[U32] => return spark #[body x | x <- xs]
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]
 "#,
         widen_calls.join("\n")
     );
@@ -1075,7 +1075,7 @@ func precise_body (x: U32): U32 =>
   fresh_r := #[1]
   fresh_r[0] := 92
 
-  let copied = @storage.copy pool
+  let copied = @copy pool
   if copied.length < 1:
     return 0
   copied[0] := 91
@@ -1090,7 +1090,7 @@ func precise_body (x: U32): U32 =>
     return 0
   return @u32.add x (@u32.add copied[0] computed_lut[1])
 
-io precise_spark (xs: #[U32]): #[U32] => return spark #[precise_body x | x <- xs]
+io precise_spark (xs: #[U32]): #[U32] => return @spark #[precise_body x | x <- xs]
 "#);
         assert_eq!(
             guest.call("precise_spark", words([1, 2])).unwrap(),

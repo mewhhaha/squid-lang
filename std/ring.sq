@@ -44,10 +44,10 @@ pub func wrap (p: Pow2) -> (index: U32): U32 =>
 pub func masked_index (values: #[n; a]) -> (raw: U32): Index n =>
   let len = values.length
   if len == 0:
-    return panic "ring buffer cannot have zero length"
+    return @panic "ring buffer cannot have zero length"
   let slot = raw & (len - 1)
   if slot >= len:
-    return panic "ring mask out of bounds"
+    return @panic "ring mask out of bounds"
   return @storage.index values slot
 
 // O(1) masked circular queue / sliding window backed by a power-of-two array.
@@ -97,7 +97,7 @@ pub func at_wrapped (r: Ring a) -> (raw_index: U32): a =>
   let $Ring { buf, ring_mask: _, head: _, count: _, fill: _ } = r
   let len = buf.length
   if len == 0:
-    return panic "empty ring backing"
+    return @panic "empty ring backing"
   let slot = raw_index & (len - 1)
   return buf[slot]
 
@@ -107,7 +107,7 @@ pub func set_wrapped (r: own Ring a) -> (raw_index: U32) -> (value: a): Ring a =
   let $Ring { buf, ring_mask, head, count, fill } = r
   let len = buf.length
   if len == 0:
-    return panic "empty ring backing"
+    return @panic "empty ring backing"
   let slot = raw_index & (len - 1)
   buf[slot] := value
   return $Ring { buf, ring_mask, head, count, fill }
@@ -134,7 +134,7 @@ pub func push_overwrite (r: own Ring a) -> (value: a): Ring a =>
   let $Ring { buf, ring_mask, head, count, fill } = r
   let len = buf.length
   if len == 0:
-    return panic "empty ring backing"
+    return @panic "empty ring backing"
   let m = len - 1
   let tail = (head + count) & m
   buf[tail] := value
@@ -164,7 +164,7 @@ pub func push_back (r: own Ring a) -> (value: a): Ring a =>
   let $Ring { buf, ring_mask, head, count, fill } = r
   let len = buf.length
   if len == 0:
-    return panic "empty ring backing"
+    return @panic "empty ring backing"
   let tail = (head + count) & (len - 1)
   buf[tail] := value
   return $Ring { buf, ring_mask, head, count: count + 1, fill }

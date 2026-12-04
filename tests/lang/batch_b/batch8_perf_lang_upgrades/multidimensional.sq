@@ -7,8 +7,8 @@ io grid2d (args: #[U32]): U32 =>
   let y1 = args[1]
   let x0 = args[2]
   let x1 = args[3]
-  let a = spark #[y * 100 + x | y <- y0 .. y1, x <- x0 .. x1]
-  let b = par_spark #[y * 100 + x | y <- y0 .. y1, x <- x0 .. x1]
+  let a = @spark #[y * 100 + x | y <- y0 .. y1, x <- x0 .. x1]
+  let b = @par_spark #[y * 100 + x | y <- y0 .. y1, x <- x0 .. x1]
   if a.length != b.length:
     return 0xffffffff
   let acc = a.length
@@ -23,8 +23,8 @@ io grid3d_const3 (args: #[U32]): U32 =>
     return 0
   let h = args[0]
   let w = args[1]
-  let a = spark #[((oy * w + ox) * 3 + ch) & 255 | oy <- 0 .. h, ox <- 0 .. w, ch <- 0 .. 3]
-  let b = par_spark #[((oy * w + ox) * 3 + ch) & 255 | oy <- 0 .. h, ox <- 0 .. w, ch <- 0 .. 3]
+  let a = @spark #[((oy * w + ox) * 3 + ch) & 255 | oy <- 0 .. h, ox <- 0 .. w, ch <- 0 .. 3]
+  let b = @par_spark #[((oy * w + ox) * 3 + ch) & 255 | oy <- 0 .. h, ox <- 0 .. w, ch <- 0 .. 3]
   if a.length != b.length:
     return 0xffffffff
   let acc = a.length
@@ -41,7 +41,7 @@ io grid3d_dyn (args: #[U32]): U32 =>
   let w = args[1]
   let c0 = args[2]
   let c1 = args[3]
-  let b = par_spark #[oy * 1000 + ox * 10 + ch | oy <- 0 .. h, ox <- 0 .. w, ch <- c0 .. c1]
+  let b = @par_spark #[oy * 1000 + ox * 10 + ch | oy <- 0 .. h, ox <- 0 .. w, ch <- c0 .. c1]
   let acc = b.length
   for i in 0 .. b.length:
     acc := self * 17 + b[i]

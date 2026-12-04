@@ -50,14 +50,14 @@ func write_item (item: own #[U8]) -> (seed: U64) -> (qty: U32) -> (price: U32): 
   if value >= 10000:
     let digit = value / 10000
     if at >= item.length:
-      panic "item buffer overflow"
+      @panic "item buffer overflow"
     item[at] := (48 + digit).to_u8
     at := self + 1
     value := self - digit * 10000
   if price >= 1000:
     let digit = value / 1000
     if at >= item.length:
-      panic "item buffer overflow"
+      @panic "item buffer overflow"
     item[at] := (48 + digit).to_u8
     at := self + 1
     value := self - digit * 1000
@@ -66,7 +66,7 @@ func write_item (item: own #[U8]) -> (seed: U64) -> (qty: U32) -> (price: U32): 
   let tail = value - hundreds * 100
   let tens = tail / 10
   if at >= item.length or 4 > item.length - at:
-    panic "item buffer overflow"
+    @panic "item buffer overflow"
   item[at] := (48 + hundreds).to_u8
   item[at + 1] := (48 + tens).to_u8
   item[at + 2] := (48 + tail - tens * 10).to_u8
@@ -91,7 +91,7 @@ const HASH_PRICE: U32 = 1536
 // on the remaining bits is one multiplication and a low-byte correction.
 func fragment_offsets (table: own #[U64]) -> (base: U32) -> (fragment: #[U8]) -> (factor: U64): #[U64] =>
   if base > table.length or 256 > table.length - base:
-    panic "fragment table out of bounds"
+    @panic "fragment table out of bounds"
   for initial in 0 .. 256:
     let h = initial.to_u64
     for byte in fragment:
@@ -115,7 +115,7 @@ func fnv_fixed (h: U64) -> (base: U32) -> (factor: U64): U64 =>
 
 func fnv_span (buf: #[U8]) -> (start: U32) -> (stop: U32) -> (state: U64): U64 =>
   if stop > buf.length:
-    panic "fnv_span out of bounds"
+    @panic "fnv_span out of bounds"
   let h = state
   for i in start .. stop:
     h := rng.fnv_step self buf[i]

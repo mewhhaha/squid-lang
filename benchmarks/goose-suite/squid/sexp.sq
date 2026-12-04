@@ -112,7 +112,7 @@ func run_batch (count: U32) -> (seed: U64): (U32, U32, U32, U32, I64, U64) =>
         break
       pos := self + 1
       if sp >= 16:
-        panic "sexp stack overflow"
+        @panic "sexp stack overflow"
       let first = st_chain[sp]
       let value = simd.u32_add st_values[sp] (simd.u32_splat 1)
       sp := self - 1
@@ -130,13 +130,13 @@ func run_batch (count: U32) -> (seed: U64): (U32, U32, U32, U32, I64, U64) =>
         pos := self + 1
         sp := self + 1
         if sp >= 16:
-          panic "sexp stack overflow"
+          @panic "sexp stack overflow"
         st_chain[sp] := NONE_IDX
         st_values[sp] := ZERO
       else:
         let start = pos
         if sp >= 16:
-          panic "sexp stack overflow"
+          @panic "sexp stack overflow"
         let prev = if sp == 0 then NONE_IDX else st_chain[sp]
         let idx = pool.length
         let value = ZERO

@@ -59,7 +59,7 @@ func reciprocal (dn: U64): U64 =>
 // Precompute floor((2^128 - 1) / normalized) - 2^64 once per divisor.
 pub func divisor (d: U64): Divisor =>
   if d == 0u64:
-    panic "zero word divisor"
+    @panic "zero word divisor"
   let shift = (leading_zeros d).to_u64
   let normalized = d << shift
   return $Divisor { normalized, inverse: reciprocal normalized, shift }
@@ -68,7 +68,7 @@ pub func divisor (d: U64): Divisor =>
 pub func div_rem (by: Divisor) -> (hi: U64) -> (lo: U64): (U64, U64) =>
   let $Divisor { normalized, inverse, shift } = by
   if hi >= (normalized >> shift):
-    panic "word quotient overflow"
+    @panic "word quotient overflow"
   let high = if shift == 0u64 then hi else (hi << shift) | (lo >> (64u64 - shift))
   let low = lo << shift
   let (pl, ph) = U64.mul_wide high inverse

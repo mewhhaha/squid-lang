@@ -8,7 +8,7 @@ const scaled = func (rows: Array U32) -> (k: U32) => return #[@u32.mul rows[0] k
 const apply_to = func f -> grid => return f grid
 const run = func (n: U32) => return do:
   let grid = #[#[1, 2], #[3, 4]]
-  let row = @storage.copy (first_of grid)
+  let row = @copy (first_of grid)
   row[0] := n
   grid[1][0] := n
   break @u32.add row[0] grid[1][0]

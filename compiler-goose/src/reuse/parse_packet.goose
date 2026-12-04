@@ -187,6 +187,10 @@ fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
     for &node in tree.nodes.items {
         let tag = node.tag;
         if tag > squid_parse_ast::tag_pattern_range { return false; }
+        if tag==squid_parse_ast::tag_function_return_stmt {
+            if !relocate(prefix, names, node.b) {return false;}
+            continue;
+        }
         let kind = reloc_kind[tag];
         if kind == 0 { continue; }
         if kind == 1 {

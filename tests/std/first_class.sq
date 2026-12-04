@@ -16,9 +16,9 @@ test "boolean expression shorthand" => double 21 == 42
 test "unit block falls through cleanly":
   let total = double 4 + double 6
   if total != 20:
-    panic "unexpected total"
+    @panic "unexpected total"
 
-test expect_trap "bare panic traps" => panic "expected failure"
+test expect_trap "bare panic traps" => @panic "expected failure"
 
 test expect_trap "division by zero traps":
   let zero = #[0]

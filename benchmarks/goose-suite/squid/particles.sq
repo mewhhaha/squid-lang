@@ -57,7 +57,7 @@ io bench (): #[U32] =>
         vy := simd.store i next_vy self
     tile_start := tile_end
   if px.length < BENCH_N or py.length < BENCH_N or pz.length < BENCH_N or vx.length < BENCH_N or vy.length < BENCH_N or vz.length < BENCH_N:
-    panic "particles buffer length mismatch"
+    @panic "particles buffer length mismatch"
   for _ in 0 .. STEPS:
     for i in (groups * 4) .. BENCH_N:
       let dy = vy[i] - 0.0625

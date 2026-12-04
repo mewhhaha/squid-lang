@@ -6,7 +6,7 @@ fn global_copies_preserve_variants_and_bits() {
         r###"
 type Sample is data = $Empty | $Reading {word: U32, value: F32}
 const samples: Array Sample = #[$Reading {word: 0xffffffff, value: -0.0}, $Empty, $Reading {word: 0x80000000, value: 1.5}]
-const saved: Array Sample = @storage.copy samples
+const saved: Array Sample = @copy samples
 const value_of = func (sample: Sample): F32 => return case sample of
   $Reading {word, value} => value
   $Empty => 9.0
@@ -16,7 +16,7 @@ const word_of = func (sample: Sample): U32 => return case sample of
 io const values = func () => return #[value_of (saved.at 0), value_of (saved.at 2)]
 io const words = func () => return #[word_of (saved.at 0), word_of (saved.at 1), word_of (saved.at 2)]
 io const change_copy = func () => return do:
-  let local = @storage.copy samples
+  let local = @copy samples
   local := @storage.truncate self 0
   local := @storage.push self $Empty
   return word_of (local.at 0)
@@ -43,11 +43,11 @@ const build = func (items: Array U32): Array U32 => return do:
   let result: Array U32 = #[items.at 0 + 1]
   return result
 const rows: Array U32 = build seed
-const saved: Array U32 = @storage.copy seed
+const saved: Array U32 = @copy seed
 io const read = func () => return rows.at (@u32.sub (@storage.length rows) 1) + saved.at 0
 io const change_copy = func (value: U32) => return do:
-  let local_seed = @storage.copy seed
-  let local_rows = @storage.copy rows
+  let local_seed = @copy seed
+  let local_rows = @copy rows
   local_seed := @storage.push self value
   local_rows := @storage.push self (value + 1)
   return local_rows.at 1 + local_seed.at 1 + saved.at 0

@@ -7,7 +7,7 @@ fn scalar_array_snapshots() {
 const update = func index => return do:
   let values = #[10, 20, 30]
   let before = values
-  values := @storage.copy values
+  values := @copy values
   if index < values.length:
     values[index] := @u32.add self 1
   break @u32.add (before.at index) (values.at index)

@@ -348,19 +348,19 @@ func pick (xs: #[U32]): #[U32] => return xs.copy
 
 ## PARALLEL_MUTABLE_CAPTURE
 
-**Cause:** A `par_spark` or `par_reduce` body captured a non-frozen owned container (`#[T]`, `%[T]`, `~[T]`, or a record owning one).
+**Cause:** A `@par_spark` or `@par_reduce` body captured a non-frozen owned container (`#[T]`, `%[T]`, `~[T]`, or a record owning one).
 
 - Borrow a read-only view (`let v = &xs[0u32..xs.length]`) or `freeze` the owner (`*T`) before capturing it.
 
 ```squid
 // Before
 func sq (xs: #[U32]): #[U32] =>
-  return par_spark #[xs[i] * xs[i] | i <- 0u32..xs.length]
+  return @par_spark #[xs[i] * xs[i] | i <- 0u32..xs.length]
 
 // After
 func sq (xs: #[U32]): #[U32] =>
   let v = &xs[0u32..xs.length]
-  return par_spark #[v[i] * v[i] | i <- 0u32..v.length]
+  return @par_spark #[v[i] * v[i] | i <- 0u32..v.length]
 ```
 
 ---
@@ -448,10 +448,10 @@ io main (): U32 =>
 
 ## KERNEL_EFFECTFUL
 
-**Cause:** A `#kernel`, `#process`, or `spark` comprehension performs an algebraic effect or violates purity/generator constraints.
+**Cause:** A `#kernel`, `#process`, or `@spark` comprehension performs an algebraic effect or violates purity/generator constraints.
 
 - `#kernel` and `#process` functions must be completely pure (`! {}`); move host I/O and effect handling to the caller/host boundary and pass read values in as parameters.
-- Keep `spark #[expr | i <- 0 .. n]` pure with simple range generators and read-only outer inputs.
+- Keep `@spark #[expr | i <- 0 .. n]` pure with simple range generators and read-only outer inputs.
 
 ```squid
 // Before

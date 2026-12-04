@@ -92,7 +92,7 @@ func test_fork_returns_fresh_and_copy (): U32 =>
     return out
   let snap: #[U32] = fork xs:
     xs[1] := 88
-    return copy xs
+    return @copy xs
   // xs is still [3, 4, 5]; fresh is [50, 4, 77]; snap is [3, 88, 5]
   return fresh.at 0 + fresh.at 1 + fresh.at 2 + snap.at 0 + snap.at 1 + snap.at 2 + xs[0] + xs[1] + xs[2]
 

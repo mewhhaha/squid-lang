@@ -99,6 +99,6 @@ func finish_buf (out: own Buffer): #[U32] =>
   if (byte_count & 3) != 0:
     words := self.push partial_word
   if words.length == 0:
-    panic "empty buffer"
+    @panic "empty buffer"
   words[0] := byte_count
   return words

@@ -1212,7 +1212,12 @@ fn next_token(source:const u8[:], cursor:i64, line:i64&, result:Result&) -> Toke
      while at<slen && (byte_class[source[at]]&13)!=0 { at++; }
     }
    }
-   return Token {squid_parse_token::intrinsic,start as u32,at as u32};
+   let spelling=source[start..at];
+   let tag=if spelling=="@spark" {squid_parse_token::kw_spark}
+     else if spelling=="@par_spark" {squid_parse_token::kw_par_spark}
+     else if spelling=="@par_reduce" {squid_parse_token::kw_par_reduce}
+     else {squid_parse_token::intrinsic};
+   return Token {tag,start as u32,at as u32};
   }
   if c=='/'&&at+1<slen&&source[at+1]=='/' { at+=2;
    while at<=slen-8 {

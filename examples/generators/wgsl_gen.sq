@@ -59,7 +59,7 @@ func tokenize (source: Text): Result [#[Text], Text] =>
       tokens := @storage.push self (@array.generate tok_len (func j => return source.at (start + j)))
 
 func token (tokens: #[Text]) -> (i: U32): Text =>
-  return if i < tokens.length then copy tokens[i] else ""
+  return if i < tokens.length then @copy tokens[i] else ""
 
 func is_token (tokens: #[Text]) -> (i: U32) -> (expected: Text): Bool =>
   return i < tokens.length and text.equal tokens[i] expected
@@ -181,7 +181,7 @@ func float_literal (raw: Text): Maybe Text =>
 
 func constant (raw: Text): Maybe (Text, Text) =>
   if text.equal raw "true" or text.equal raw "false":
-    return $Some ("Bool", copy raw)
+    return $Some ("Bool", @copy raw)
   if raw.length == 0:
     return $Nothing
   if raw.at (raw.length - 1) == 117:
@@ -225,7 +225,7 @@ func generate_declarations (tokens: #[Text]): Result [Text, Text] =>
           out := text.append generated self
           i := next
         $Err message => do:
-          return $Err (copy message)
+          return $Err (@copy message)
     else:
       if is_token tokens i "{":
         nesting := self + 1
@@ -242,4 +242,4 @@ func generate_declarations (tokens: #[Text]): Result [Text, Text] =>
 io generate (source: Text): Result [Text, Text] =>
   return case tokenize source of
     $Ok tokens => generate_declarations tokens
-    $Err message => $Err (copy message)
+    $Err message => $Err (@copy message)

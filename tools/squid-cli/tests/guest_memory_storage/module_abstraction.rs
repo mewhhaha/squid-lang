@@ -52,11 +52,11 @@ const make = func value => return $Box { value: value }
 const read = func ($Box value) => return value.value
 const field = func value => return value.value
 const wrap = func (own value) => return $Wrapped value
-const unwrap = func ($Wrapped value) => return @storage.copy value
+const unwrap = func ($Wrapped value) => return @copy value
 io const answer = func (value: U32) => return @u32.add (read (make value)) (field (make 2))
 io const shared = func (value: U32) => return do:
   let original = #[value, 2]
-  let copied = unwrap (wrap (@storage.copy original))
+  let copied = unwrap (wrap (@copy original))
   break @u32.add (@array.get original 0) (copied.at 1)
 "#);
     for _ in 0..1000 {

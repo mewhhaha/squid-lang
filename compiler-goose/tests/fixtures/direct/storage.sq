@@ -34,7 +34,7 @@ io views (n: U32): U32 => return do:
   break total + n
 io copies (n: U32): U32 => return do:
   let values: Array U32 = #[1, 2]
-  let original = @storage.copy values
+  let original = @copy values
   values[0] := n
   break original[0] * 100 + values[0]
 io generated (n: U32): U32 => return do:

@@ -23,7 +23,7 @@ const KEYWORDS: &[&str] = &[
     "func", "const", "let", "io", "type", "is", "data", "effect", "contract", "opaque", "import",
     "from", "as", "pub", "own", "return", "if", "then", "else", "case", "of", "for", "in",
     "ever", "break", "continue", "use", "handler", "true", "false", "and", "or", "not", "self",
-    "where", "implement", "do", "fork", "region", "freeze", "layer", "spark", "par_spark", "par_reduce", "test",
+    "where", "implement", "do", "fork", "region", "freeze", "layer", "test",
 ];
 
 const BUILTIN_TYPES: &[&str] = &[
@@ -6968,9 +6968,6 @@ fn is_valid_squid_ident(name: &str) -> bool {
             | "or"
             | "of"
             | "return"
-            | "spark"
-            | "par_spark"
-            | "par_reduce"
             | "true"
             | "then"
             | "type"
@@ -8265,6 +8262,28 @@ io main (input: Text): U32 =>
         };
         let c4 = build_completion_json(&tc, &doc4, &open, 1, 5, &[], &mut None, &mut index);
         assert!(c4.contains("\"@panic\""), "expected @panic completion, got: {c4}");
+        for (prefix, intrinsic) in [
+            ("@co", "@copy"),
+            ("@sp", "@spark"),
+            ("@pa", "@par_spark"),
+            ("@pa", "@par_reduce"),
+        ] {
+            let doc = OpenDoc {
+                text: format!("func f (): U32 =>\n  {prefix}\n"),
+                uri: doc4.uri.clone(),
+                path: doc4.path.clone(),
+                version: doc4.version,
+                last_compiler_diags: Vec::new(),
+            };
+            let completions = build_completion_json(
+                &tc, &doc, &open, 1, prefix.len() + 2, &[], &mut None, &mut index,
+            );
+            assert!(
+                completions.contains(&format!("\"{intrinsic}\"")),
+                "expected {intrinsic} completion, got: {completions}"
+            );
+        }
+
 
         // 5. Type position `let m: Ma` -> completes `Map` with auto-import from `std/map`
         let doc5 = OpenDoc {

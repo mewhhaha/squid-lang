@@ -30,17 +30,17 @@ const recur_logged = func (state: own Array U32) -> (src: Array U32) -> (log: U3
     use _ <- log word
   return state
 io const run = func (bounds: Array U32): Array U32 => return do:
-  let state = @storage.copy saved
+  let state = @copy saved
   let local_input: Array U32 = @array.generate 96 (func index => return @u32.add (@u32.mul index 123456789) 0xF0000000)
   return recur state local_input (bounds.at 0) (bounds.at 1)
 io const alias = func (bounds: Array U32): Array U32 => return do:
-  let state = @storage.copy input
+  let state = @copy input
   return recur state state.copy (bounds.at 0) (bounds.at 1)
 io const trap_input = func (log: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return do:
-  use _ <- recur_logged (@storage.copy saved) short_input log 40
+  use _ <- recur_logged (@copy saved) short_input log 40
   return ()
 io const trap_state = func (log: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return do:
-  use _ <- recur_logged (@storage.copy short_state) input log 40
+  use _ <- recur_logged (@copy short_state) input log 40
   return ()
 io const empty = func (bounds: Array U32): Array U32 => return do:
   let state: Array U32 = #[]
@@ -49,7 +49,7 @@ io const empty = func (bounds: Array U32): Array U32 => return do:
 "###;
 const DYNAMIC_EXPORT: &str = r###"
 io const dynamic = func (end: U32): Array U32 => return do:
-  let state = @storage.copy saved
+  let state = @copy saved
   let local_input: Array U32 = @array.generate 96 (func index => return @u32.add (@u32.mul index 123456789) 0xF0000000)
   return dynamic_recur state local_input 0 end
 "###;

@@ -80,7 +80,7 @@ io pool_stress (n: U32): U64 =>
     if (i & 1) == 0 and pool.is_alive p handles[i]:
       stale_hits := self + 1
   if stale_hits != 0:
-    return panic "ABA violation: stale handle appeared alive"
+    return @panic "ABA violation: stale handle appeared alive"
   // Dense map_in_place over all live particles (hole-free)
   p := pool.map_in_place self (func pt => { x: pt.x + pt.vx, y: pt.y + pt.vy, vx: pt.vx, vy: pt.vy })
   // Compare fold_live vs SoA packed snapshot
@@ -90,7 +90,7 @@ io pool_stress (n: U32): U64 =>
   for pt in packed:
     sum_packed := self + pt.x.to_u64 + pt.y.to_u64
   if sum_fold != sum_packed:
-    return panic "fold_live and to_packed disagreed"
+    return @panic "fold_live and to_packed disagreed"
   return sum_fold + (pool.length p).to_u64 * 1000000u64 + (new_handles.length).to_u64
 "##,
         |guest| {

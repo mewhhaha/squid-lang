@@ -57,7 +57,7 @@ const update = func (captured: Array U32) -> (argument: own Array U32) -> (amoun
 io const descriptors = func (input: U32) => return do:
   let first: Array U32 = #[input, 31]
   let second: Array U32 = #[@u32.add input 10, 37]
-  first := update (@storage.copy first) first 1
+  first := update (@copy first) first 1
   second := update first second 2
   let total: U32 = 0
   for index in 0 .. 3:

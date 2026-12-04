@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+io main (x: U64): U64 =>
+  let inc = func v => return v + 1
+  let one: U8 = 1
+  let a = inc one
+  return inc x

@@ -63,7 +63,7 @@ func step_owned_pair (st: own SoaPair) -> (steps: U32): (SoaPair, U32) =>
   for _ in 0 .. steps:
     if px.length < n or vx.length < n:
       break
-    px := spark #[px[i] + vx[i] | i <- 0 .. n]
+    px := @spark #[px[i] + vx[i] | i <- 0 .. n]
   let sum = 0.0
   if px.length >= n:
     for i in 0 .. n:
@@ -82,7 +82,7 @@ io spark_aliased_no_corrupt (n: U32): U32 =>
   let saved = px
   if px.length < n:
     return 0
-  px := spark #[px[i] * 2.0 + 1.0 | i <- 0 .. n]
+  px := @spark #[px[i] * 2.0 + 1.0 | i <- 0 .. n]
   let s_old = 0.0
   let s_new = 0.0
   if saved.length < n or px.length < n:
@@ -97,8 +97,8 @@ io spark_reuse_guards (n: U32): U32 =>
   let px = array.generate n (func i => U32.to_f32 (i + 1))
   if px.length < n or n < 1:
     return 0
-  let shifted = spark #[px[i + 1] + 10.0 | i <- 0 .. (n - 1)]
-  let sub = spark #[px[i] * 2.0 | i <- 1 .. n]
+  let shifted = @spark #[px[i + 1] + 10.0 | i <- 0 .. (n - 1)]
+  let sub = @spark #[px[i] * 2.0 | i <- 1 .. n]
   let acc = 0.0
   if sub.length < shifted.length:
     return 0

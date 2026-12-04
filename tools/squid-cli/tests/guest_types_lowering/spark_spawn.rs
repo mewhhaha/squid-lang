@@ -17,8 +17,8 @@ fn program() -> String {
 #[test]
 fn spark_and_fixed_kernels_preserve_bits_cardinality_and_order() {
     let kernels = r##"
-io snapshot (read: U32 -> Array U32 ! { Foreign }): Array U32 => return spark #[@u32.add x x | x <- read 7]
-io keep_float (xs: Array F32): Array F32 => return spark #[x | x <- xs]
+io snapshot (read: U32 -> Array U32 ! { Foreign }): Array U32 => return @spark #[@u32.add x x | x <- read 7]
+io keep_float (xs: Array F32): Array F32 => return @spark #[x | x <- xs]
 #kernel func negative (x: U32): F32 => return @f32.neg (@u32.to_f32 x)
 #kernel func reciprocal (x: U32): F32 => return @f32.div 1.0 (@u32.to_f32 x)
 "##;
@@ -151,8 +151,8 @@ fn spark_accepts_pure_helpers_and_rejects_invalid_generators_effects_and_intrins
     run(
         r##"func hidden (x: U32): U32 => return @u32.add x 1
 const captured: U32 = 5
-io pure_spark (xs: Array U32): Array U32 => return spark #[@u32.add (hidden x) captured | x <- xs]
-io range_spark (n: U32): Array U32 => return spark #[@u32.add x 10 | x <- 0..n]
+io pure_spark (xs: Array U32): Array U32 => return @spark #[@u32.add (hidden x) captured | x <- xs]
+io range_spark (n: U32): Array U32 => return @spark #[@u32.add x 10 | x <- 0..n]
 "##,
         |guest| {
             assert_call(guest, "pure_spark", words([1, 2, 3]), words([7, 8, 9]));
@@ -161,20 +161,20 @@ io range_spark (n: U32): Array U32 => return spark #[@u32.add x 10 | x <- 0..n]
     );
     for (source, code) in [
         (
-            "io nope (xs: Array U32) => return spark #[x | x <- xs, x <- xs]\n",
+            "io nope (xs: Array U32) => return @spark #[x | x <- xs, x <- xs]\n",
             "spark_generator",
         ),
         (
-            "io nope (xs: Array U32) => return spark #[x | x <- xs, x < 8]\n",
+            "io nope (xs: Array U32) => return @spark #[x | x <- xs, x < 8]\n",
             "spark_generator",
         ),
         (
-            "io nope (xs: U32) => return spark #[x | x <- xs]\n",
+            "io nope (xs: U32) => return @spark #[x | x <- xs]\n",
             "type_mismatch",
         ),
         (
-            "io nope (xs: Array U32) => return @spark #[x | x <- xs]\n",
-            "unknown_intrinsic",
+            "io nope (xs: Array U32) => return spark #[x | x <- xs]\n",
+            "unknown_value",
         ),
         (
             "io nope (xs: Array U32) => return @spark.within 100 #[x | x <- xs]\n",
@@ -182,7 +182,7 @@ io range_spark (n: U32): Array U32 => return spark #[@u32.add x 10 | x <- 0..n]
         ),
         (
             r##"effect Ping: Unit -> U32
-io nope (xs: Array U32): Array U32 ! { Ping } => return spark #[Ping () | x <- xs]
+io nope (xs: Array U32): Array U32 ! { Ping } => return @spark #[Ping () | x <- xs]
 "##,
             "spark_effectful",
         ),

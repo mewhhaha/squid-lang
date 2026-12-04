@@ -8,6 +8,10 @@ func array_checks (): Unit ! { test.Test } =>
   use test.eq "middle slice" #[3, 4] (array.slice 1 2 values)
   let empty: #[U32] = #[]
   use test.eq "empty slice at the end" empty (array.slice 4 0 values)
+  let double = func (value: U32) => value * 2
+  use test.eq "iterate starts at the seed" #[3, 6, 12, 24] (array.iterate 4 double 3)
+  use test.eq "iterate once returns the seed" #[3] (array.iterate 1 double 3)
+  use test.eq "iterate zero times is empty" empty (array.iterate 0 double 3)
   use test.eq "concat" #[2, 3, 4, 5, 6, 7] (array.concat values #[6, 7])
   let zipped = array.zip values #[true, false]
   let zipped_count = zipped.length
@@ -25,6 +29,25 @@ func array_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_array (): test.Report => test.run array_checks
+
+func transpose_checks (): Unit ! { test.Test } =>
+  let rows = #[#[1, 2, 3], #[4, 5, 6]]
+  let columns = array.transpose rows
+  use test.eq "column count" 3 columns.length
+  use test.eq "first column" #[1, 4] (columns.at 0)
+  use test.eq "second column" #[2, 5] (columns.at 1)
+  use test.eq "third column" #[3, 6] (columns.at 2)
+  let empty: #[#[U32]] = #[]
+  use test.eq "no rows" 0 (array.transpose empty).length
+  let zero_width: #[#[U32]] = #[#[], #[]]
+  use test.eq "zero-width rows" 0 (array.transpose zero_width).length
+  return ()
+
+io test_transpose (): test.Report => test.run transpose_checks
+
+io trap_transpose_ragged (): U32 =>
+  let columns = array.transpose #[#[1], #[2, 3]]
+  return columns.length
 
 func binary_search_checks (): Unit ! { test.Test } =>
   let empty: #[U32] = #[]

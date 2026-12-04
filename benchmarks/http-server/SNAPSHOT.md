@@ -945,6 +945,24 @@ HTTP/1 suite passed **47** tests, with one ignored.
 
 [Paired timings, profile overlap, source patches, and witnesses](request-read-and-egress-results.json)
 
+#### Reusing complete small-file responses
+
+The prepared header path still copies a small immutable body into
+Hyper's connection write buffer. One prototype associates a permanent
+body slice with its validated header template. It builds the complete
+HTTP/1.1 wire response for the current Date and reuses it on eligible
+keep-alive GETs. The copying arm puts the frame into the existing
+buffer. The direct arm holds the frame across a partial socket write
+and sends it before the next response. The ordinary encoder handles
+conditional requests, ranges, HEAD, HTTP/1.0, and connection close.
+
+With the earlier profile, the locked direct cache used **2.6–2.7%**
+more concurrent small-file CPU and **2.4%** more peak RSS than the
+same binary with the cache disabled. In the 11-round west small-file
+repeat with the exact source's profile, it used **3.9%** more CPU and
+had **59.7%** higher p99. Median host CPU pressure at round start was
+**42.3%** in that repeat.
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the

@@ -6,7 +6,7 @@ type Item is data = $Item { value: U32 }
 const stored = @array.generate 8193 (func i => return $Item { value: i })
 io const frozen_item = func (index: U32) => return (stored.at index).value
 io const frozen_edit = func (value: U32) => return do:
-  let xs = @storage.copy stored
+  let xs = @copy stored
   if 8192 < xs.length:
     xs[8192].value := value
   break #[(stored.at 8192).value, (xs.at 8192).value]

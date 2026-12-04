@@ -30,14 +30,14 @@ io const booleans = func (input: Bool): Bool => return do:
   return rows[1]
 const target: Array U32 = #[9]
 io const rhs_trap = func (denominator: U32): U32 => return do:
-  let local = @storage.copy target
+  let local = @copy target
   let value = @u32.div 42 denominator
   if 0 < local.length:
     local[0] := value
   return local.at 0
 io const read = func (): U32 => return target.at 0
 io const destination_first = func (index: U32): U32 => return do:
-  let rows = @storage.copy target
+  let rows = @copy target
   if index >= rows.length:
     @panic "out of bounds"
   rows[index] := @u32.div 42 (@u32.sub index 1)

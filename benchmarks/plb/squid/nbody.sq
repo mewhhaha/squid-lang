@@ -26,7 +26,7 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
       if t == 0u64:
         break
       if n >= digs.length:
-        panic "digit buffer overflow"
+        @panic "digit buffer overflow"
       digs[n] := (48u64 + (t % 10u64)).to_u8
       n := self + 1
       t := self / 10u64
@@ -48,7 +48,7 @@ func push_f64_9 (out: own #[U8]) -> (val: F64): #[U8] =>
 
 func energy (bx: #[F64]) -> (by: #[F64]) -> (bz: #[F64]) -> (vx: #[F64]) -> (vy: #[F64]) -> (vz: #[F64]) -> (bm: #[F64]): F64 =>
   if bx.length < 5 or by.length < 5 or bz.length < 5 or vx.length < 5 or vy.length < 5 or vz.length < 5 or bm.length < 5:
-    panic "nbody requires 5 bodies"
+    @panic "nbody requires 5 bodies"
   let e: F64 = 0.0f64
   for i in 0 .. 5:
     e := self + 0.5f64 * bm[i] * (vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i])

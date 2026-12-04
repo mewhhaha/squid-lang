@@ -303,7 +303,7 @@ io load (index: U32): #[U32] =>
   let lanes = @simd.load table index
   return simd.store 0 lanes (@array.fill 4 0)
 io store (index: U32): #[U32] =>
-  let owned = @storage.copy table
+  let owned = @copy table
   return @simd.store owned index (91, 92, 93, 94)
 io short (length: U32): #[F32] =>
   let input = @array.fill length 1.5
@@ -313,7 +313,7 @@ io store_short (length: U32): #[F32] =>
   let input = @array.fill length 1.5
   return simd.store 0 (simd.f32_splat 2.5) input
 io speculate (x: U32): #[U32] =>
-  let dst = @storage.copy table
+  let dst = @copy table
   let seen = fork dst:
     dst := @simd.store dst 1 (simd.u32_splat x)
     return dst[4]

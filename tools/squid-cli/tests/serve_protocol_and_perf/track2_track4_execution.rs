@@ -32,11 +32,11 @@ io test_relaxed_ops (n: U32): Array U32 =>
     let fi = @u32.to_f32 i
     a[i] := fi * 0.5 + 1.0
     b[i] := 10.0 - fi * 0.25
-  let lo = spark #[F32.min a[i] b[i] | i <- 0 .. n]
-  let hi = spark #[F32.max a[i] b[i] | i <- 0 .. n]
+  let lo = @spark #[F32.min a[i] b[i] | i <- 0 .. n]
+  let hi = @spark #[F32.max a[i] b[i] | i <- 0 .. n]
   if lo.length < n or hi.length < n:
     return #[]
-  let tr = spark #[@f32.to_u32 (lo[i] + hi[i]) | i <- 0 .. n]
+  let tr = @spark #[@f32.to_u32 (lo[i] + hi[i]) | i <- 0 .. n]
   let out = @array.fill (n * 3) 0
   let n2 = n * 2
   if tr.length < n or n > out.length or n > out.length - n or n2 > out.length or n > out.length - n2:

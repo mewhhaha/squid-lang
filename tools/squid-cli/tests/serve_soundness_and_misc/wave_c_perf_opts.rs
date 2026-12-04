@@ -245,7 +245,7 @@ io test_packing (n: U32): #[U32] =>
   bp2.kind := $D
   bp2.byte := U32.to_u8 99
   bp2.flag2 := true
-  let recs_cp = @storage.copy recs
+  let recs_cp = @copy recs
   if recs_cp.length < 6 or recs.length < 6:
     return #[]
   let check_bp: U32 = if not bp2.flag1 and bp2.flag2 and kind_val bp2.kind == 4 and U8.to_u32 bp2.byte == 99 and bp.flag1 and kind_val bp.kind == 3 and recs_cp[5].id == recs[5].id then 1 else 0

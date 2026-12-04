@@ -38,7 +38,7 @@ fn simd_stores_check_the_span_and_write_only_to_copy() {
 const words = #[11,22,33,44,55,66]
 io const write = func (index: U32) => return do:
   let owner: Array U32 = #[]
-  let changed = @simd.store (@storage.copy words) index (9,8,7,6)
+  let changed = @simd.store (@copy words) index (9,8,7,6)
   return changed[0]
 io const read = func () => return do:
   let (a,b,c,d) = @simd.load words 1

@@ -2,7 +2,7 @@ import * as flow from "std/iter"
 import * as test from "std/test"
 
 func unavailable (): #[U32] =>
-  panic "source started"
+  @panic "source started"
 
 type Rows is data = $Rows U32
 
@@ -39,7 +39,7 @@ test "stream comprehensions compose with array and scalar consumers":
 test "a stream comprehension stops all its generators":
   let observed = func row -> column =>
     if row == 2u32 and column == 2u32:
-      panic "the deciding row was visited again"
+      @panic "the deciding row was visited again"
     return row * 10 + column
   use found <- flow.stream [observed row column | row <- $Rows 1u32, column <- 0u32..3u32]
     |> flow.find (func value => value == 21u32)

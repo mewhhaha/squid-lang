@@ -2,7 +2,7 @@ import * as array from "std/array"
 io solve (values: Array U32): Array U32 =>
   let dest = array.fill values.length 0
   if dest.length > values.length:
-    return panic "dest length"
+    return @panic "dest length"
   for i in 0..dest.length:
     dest[i] := values[i] + i
   let sum = 0

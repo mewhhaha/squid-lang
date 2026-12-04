@@ -254,6 +254,11 @@ A `break value` nested in an `if` or loop inside an arm that rebinds an outer
 name is rejected with `case_arm_return`. For a value, use
 `if condition then value else alternative`.
 
+Use `return[find] item` to leave the active named function `find` from an
+inlineable callback or helper in the same module. The named return supplies
+the function's result and skips the rest of the traversal. Ordinary
+`return item` returns from the current callback.
+
 A `return` cannot cross a monadic continuation: a resolver may skip or repeat
 that continuation, so the compiler reports `return_across_continuation` at the
 source. Use `break value` to finish the monadic block, then return from the
@@ -797,7 +802,7 @@ backend to pick dense sequential layouts automatically:
 (`%[a, ...xs, b]`), `for` loops, `freeze` (`*%[T]`), `fork` rollback, module
 `const` values, and prelude methods (`Packed.length`, `is_empty`,
 `with_capacity`, `reserve`, `push`, `pop`, `extend`, `extend_array`,
-`extend_view`, `copy`, `concat`, `to_array`, `from_array`, plus
+`extend_view`, `@copy`, `concat`, `to_array`, `from_array`, plus
 `Array.to_packed`, `Array.from_packed`, `Array.extend_packed`).
 
 Sequences (`~[T]` / `Seq T`) are 16-way Wasm SIMD-routed RRB trees with a
@@ -805,7 +810,7 @@ readable inline focus gap and specialized leaves (flat buffers, split-stream
 packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, and
 `O(1)` `Seq.repeat` / `Seq.ramp` descriptors). They support indexing (`s[i]`),
 indexed updates (`s[i] := v`), `push`/`pop`/`push_front`/`pop_front`,
-`insert`/`remove`, `O(1)` `reverse`, `O(1)` `freeze` (`*~[T]`) and `copy`
+`insert`/`remove`, `O(1)` `reverse`, `O(1)` `freeze` (`*~[T]`) and `@copy`
 structural sharing (CoW), `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`,
 leaf-streaming `for` loops, `O(1)` `fork` rollback, comprehensions
 (`~[x * 2 | x <- xs]`), spreads (`~[a, ...xs, b]`), and module `const` values.
@@ -1308,7 +1313,7 @@ use. Assigning an owner to another binding, placing it in an access record or
 capturing it in a known callback preserves its identity. Stores write through
 those aliases. Inline records and scalar values copy by value.
 
-`values.copy` (in std, `@storage.copy values`) creates independent array
+`values.copy` (in std, `@copy values`) creates independent array
 storage. Use it for retained history and previous-state data; copy separately
 referenced payloads as needed.
 A view records a borrowed range and length, not a snapshot of its contents.
@@ -2023,7 +2028,7 @@ read-only: none of them permit indexed `:=`, field `:=`, `@simd.store`, or
 length changes. Updates use `:=` on a uniquely owned local or `own` parameter
 (and fail with `aliased_update` while any borrow or alias is live; rebinding a
 scalar/record local with `:=` produces a new version while existing `&local`
-references keep reading the earlier value). `@storage.copy` (`values.copy`)
+references keep reading the earlier value). `@copy` (`values.copy`)
 makes an independent copy. `freeze value` creates a read-only `*T` shared
 handle; `@simd.store` likewise requires unique ownership.
 
@@ -2269,7 +2274,7 @@ structure is unchanged before writing.
 
 Squid provides composable, compiler-verified concurrency and deterministic memory primitives:
 
-1. **`spark #[expr | pat <- source]` & `spark %[expr | pat <- source]`** —
+1. **`@spark #[expr | pat <- source]` & `@spark %[expr | pat <- source]`** —
    synchronous, pure (`! {}`), ordered data-parallel map returning `#[T]` or
    packed SoA `%[T]`. Accepts an unguarded irrefutable collection generator
    (`#[T]`, `*[T]`, `%[T]`, `*%[T]`, `&[T]`) or 1D/2D/3D `U32` range generators
@@ -2279,13 +2284,13 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
    packed SoA record kernels to Wasm SIMD (`v128`, including 64-byte/iter
    `i8x16` affine `U8` fills) and compiling non-numeric pure maps to a
    preallocated direct loop.
-2. **`par_spark #[...]` / `par_spark %[...]` & `par_reduce init combine #[expr | pat <- source]`** —
+2. **`@par_spark #[...]` / `@par_spark %[...]` & `@par_reduce init combine #[expr | pat <- source]`** —
    deterministic shared-memory parallel map (dense `#[T]` or packed SoA `%[T]`,
    1D or row-partitioned 2D/3D ranges) and map-reduce (with selective SoA column
    loads over `*%[T]`). Captures must be shareable (`*T`, `&[T]`, or scalars;
    non-frozen owned containers are rejected statically with `parallel_mutable_capture`).
    Native AOT hosts (`squid run --aot`) run chunks across an OS thread pool
-   (`SQUID_THREADS=N`) and combine `par_reduce` partials in fixed deterministic
+   (`SQUID_THREADS=N`) and combine `@par_reduce` partials in fixed deterministic
    order, keeping even `F32`/`F64` reductions bit-exact across thread counts.
 3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary
    arrays created inside `region:` rewind automatically on exit (while an owned
@@ -2311,7 +2316,7 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
 ```squid
 // Pure data-parallel map (vectorizes to 4-wide Wasm SIMD):
 io double (xs: #[U32]): #[U32] =>
-  return spark #[x * 2 | x <- xs]
+  return @spark #[x * 2 | x <- xs]
 
 // Stateless multi-core batch kernel:
 #kernel func mix_u32 (x: U32): U32 =>

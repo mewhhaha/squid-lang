@@ -161,8 +161,8 @@ io spark_fma (n: U32): #[U32] =>
     a[i] := if i == 3 then inf else f * 0.5
     b[i] := if i == 3 then 0.0 else 0.25
     c[i] := 10.0 + f
-  let r1 = spark #[a[i] * b[i] + c[i] | i <- 0 .. n]
-  let r2 = spark #[c[i] - a[i] * b[i] | i <- 0 .. n]
+  let r1 = @spark #[a[i] * b[i] + c[i] | i <- 0 .. n]
+  let r2 = @spark #[c[i] - a[i] * b[i] | i <- 0 .. n]
   let out = @array.fill (n * 2) 0
   if r1.length < n or r2.length < n or out.length < n:
     return out

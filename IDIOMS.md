@@ -8,7 +8,7 @@ Squid puts memory layout in the type symbol so hot loops stay dense without chan
 
 | Type | Literal / Constructor | Layout & Complexity | Use When |
 |---|---|---|---|
-| `#[T]` (`Array T`) | `#[1, 2, 3]` | Contiguous dynamic buffer; O(1) index, amortized O(1) push | Default collection, random access, `spark` SIMD, in-place updates |
+| `#[T]` (`Array T`) | `#[1, 2, 3]` | Contiguous dynamic buffer; O(1) index, amortized O(1) push | Default collection, random access, `@spark` SIMD, in-place updates |
 | `#[n; T]` | `#[4; F32]` | Equal-length-checked fixed array family | Matrices, small fixed vectors, zero-bounds-check hot inner loops |
 | `&[T]` (`View T`) | `&xs[start..end]` | Zero-copy read-only borrowed slice | Passing read-only subranges without copying |
 | `%[T]` (`Packed T`) | `%[1, 2, 3]` | Non-indexable dense sequential storage: SoA columns for records/tuples, dense U8 tag + payload streams for sums | Event/command logs, particle SoA sweeps, sum-type streams scanned with `for` + `case` |
@@ -83,7 +83,7 @@ io main (): F32 =>
 
 ## 3. Flat Control Flow & Exhaustive Patterns
 
-- **Use `let <pattern> = expr else:` for early exits** instead of deeply nested `case` blocks. The `else:` branch must exit (`return`, `break`, `continue`, or `panic`).
+- **Use `let <pattern> = expr else:` for early exits** instead of deeply nested `case` blocks. The `else:` branch must exit (`return`, `break`, `continue`, or `@panic`).
 - **Use `if let` when only the matching branch matters.**
 - **Use `do:` + `break value`** to scope local setup inside an expression without introducing a helper function.
 - **Match multiple values at once with `case a, b of`** instead of nested `case` or tuple allocations.
@@ -121,8 +121,8 @@ io main (): U32 => pick_limit $Fast ($Some 140) + bounded_step #[10, 20] 1 + spl
 
 ## 4. High-Throughput SIMD, Deterministic Parallelism & Scaling Primitives
 
-- **Vectorize pure elementwise maps with `spark`.** `spark #[expr | i <- 0 .. n]` compiles to 4-wide Wasm `v128` SIMD (and reuses uniquely owned buffers in place when assigned back).
-- **Scale across CPU cores with `par_spark` and `par_reduce`.** `par_spark #[expr | i <- 0 .. n]` and `par_reduce init combine #[expr | i <- 0 .. n]` outline pure parallel chunk workers over native OS threads (`SQUID_THREADS=N`) with deterministic fixed-chunk reduction order (bit-exact across thread counts, even for `F32`/`F64`). Captures must be shareable (`*T`, `&[T]`, or scalars — non-frozen owned containers are statically rejected with `PARALLEL_MUTABLE_CAPTURE`).
+- **Vectorize pure elementwise maps with `@spark`.** `@spark #[expr | i <- 0 .. n]` compiles to 4-wide Wasm `v128` SIMD (and reuses uniquely owned buffers in place when assigned back).
+- **Scale across CPU cores with `@par_spark` and `@par_reduce`.** `@par_spark #[expr | i <- 0 .. n]` and `@par_reduce init combine #[expr | i <- 0 .. n]` outline pure parallel chunk workers over native OS threads (`SQUID_THREADS=N`) with deterministic fixed-chunk reduction order (bit-exact across thread counts, even for `F32`/`F64`). Captures must be shareable (`*T`, `&[T]`, or scalars — non-frozen owned containers are statically rejected with `PARALLEL_MUTABLE_CAPTURE`).
 - **Stream host buffers zero-copy with `&[T]`.** Entrypoints taking `buf: &[U8]` (or `&[U32]`, `&[F32]`, `&[F64]`, `(meta, &[T])`) read directly from read-only host memory (`squid:host_ro`, memory 1) without copying through the transport bank.
 - **Compose zero-alloc pipelines and dense structures.** Use `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for fused zero-allocation pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]` to guide inlining and cold-code placement.
 - **Write direct `for v in xs:` reductions.** `for v in xs: acc := self + v` automatically lowers to 16-wide `v128` SIMD for `U32`/`I32`, 8-wide `v128` for `U64`/`I64`, and exact IEEE-754 left-to-right 4× unrolled loops for `F32`/`F64` across `#[T]`, `%[T]`, and `~[T]`.
@@ -133,7 +133,7 @@ io main (): U32 => pick_limit $Fast ($Some 140) + bounded_step #[10, 20] 1 + spl
 func saxpy (a: F32) -> (xs: #[F32]) -> (ys: #[F32]): #[F32] =>
   if ys.length < xs.length:
     return #[]
-  return spark #[a * xs[i] + ys[i] | i <- 0 .. xs.length]
+  return @spark #[a * xs[i] + ys[i] | i <- 0 .. xs.length]
 
 func sum_f32 (xs: #[F32]): F32 =>
   let acc: F32 = 0.0
@@ -242,7 +242,7 @@ io main (): U32 => weighted_sum ($Stats {})
 
 ## 8. Error Handling & Anti-Patterns
 
-- **Use `Maybe a`** when absence is ordinary and needs no reason; **use `Result [a, e]`** when callers need a typed error reason; reserve `panic` for unrecoverable invariant bugs.
+- **Use `Maybe a`** when absence is ordinary and needs no reason; **use `Result [a, e]`** when callers need a typed error reason; reserve `@panic` for unrecoverable invariant bugs.
 - **Chain fallible steps flatly** with `let $Ok v = ... else: return $Err ...`, `Result.map`, `Result.bind`, and `Result.unwrap_or`.
 
 ```squid
@@ -268,9 +268,9 @@ io main (): U32 =>
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |
 | `~[T]` for frequent reverse/split/front ops | Copying `#[T]` on every front edit | O(1) `.reverse`/`.copy` and O(log16 m) `.split`/`.concat` |
-| `freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes and `par_spark` workers |
+| `freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes and `@par_spark` workers |
 | `region:` around loop-local temporary scratch | Letting per-iteration scratch accumulate | O(1) deterministic rewind with compile-time escape checking |
-| `par_spark` / `par_reduce` over `*T` / `&[T]` | Manual thread partitioning | Deterministic fixed-chunk parallel scaling with zero data races |
+| `@par_spark` / `@par_reduce` over `*T` / `&[T]` | Manual thread partitioning | Deterministic fixed-chunk parallel scaling with zero data races |
 | `std/iter`, `std/ring`, `std/pool` | Ad-hoc intermediate arrays / modulo queues | Zero-alloc push streams, power-of-two masked rings, dense generational handles |
 | ``x `F32.min` y`` or `|>` chains | Deeply nested right-leaning parens | Clear left-to-right data flow |
 | Small `handler`s composed with `layer` | Monolithic effect records | Easier deterministic testing and local reuse |

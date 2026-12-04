@@ -13,14 +13,14 @@ fn application_arrays_survive_entries_and_failed_calls() {
 const values: Array U32 = #[40, 9]
 const other: Array {amount: U32} = #[{amount: 7}]
 io const count = func (add: Bool) => return do:
-  let local = @storage.copy values
+  let local = @copy values
   if add:
     local := @storage.push self 11
   return @storage.length local
 io const advance = func (n: U32) => return do:
   let scratch: Array U32 = #[n]
-  let local = @storage.copy values
-  let previous = @storage.copy local
+  let local = @copy values
+  let previous = @copy local
   local := @storage.truncate self 0
   local := @storage.push self scratch[0]
   return @u32.add (previous.at 0) (local.at 0)
@@ -96,7 +96,7 @@ io const answer = func () => return do:
     let link: ^U32 = ^items[0]
     let view: &[U32] = &items[0..1]
     let saved = peek first
-    let copied = @storage.copy items
+    let copied = @copy items
     if 0 < copied.length:
       copied[0] := 99
     break @u32.add (@u32.add saved (@storage.load link)) (view.at 0)
@@ -254,7 +254,7 @@ io const answer = func () => return do:
   let grown = @storage.push rows {value: 1, target: ^pool[0]}
   let grown = @storage.push rows {target: ^pool[1], value: 2}
   let row = rows.at 1
-  let copied = @storage.copy rows
+  let copied = @copy rows
   if 0 < copied.length:
     copied[0] := {value: 9, target: ^pool[1]}
   break @u32.add (@storage.load row.target) (rows.at 0).value

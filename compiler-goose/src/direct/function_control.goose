@@ -2479,7 +2479,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let depth = open(g, f, OP_block);
     let s .= g.s;
     let mark = s.labels.len;
-    s.labels.push(squid_direct_emit::Label { target: id, depth: depth, result: result });
+    s.labels.push(squid_direct_emit::Label { target: id, depth: depth, result: result, escape_barrier: is_region });
     var last = unitVal();
     let children = m.children(id);
     let saved = f.scratch_cut;
@@ -3350,8 +3350,45 @@ fn returnTarget(g: const Generator&, f: const Fn&, target: u32) -> i64, bool {
 recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
-    let at, releases = returnTarget(g, f, n.b);
-    let fn_exit = at >= 0 && (g.s.labels[at].kind == squid_direct_emit::LabelKind.function ||
+    var at: i64 = -1;
+    var releases = false;
+    if n.c == 1 {
+        let target = m.fieldSpelling(n.b);
+        if !target.present {return neverVal(), g.fail(m, id, "named return has no target name");}
+        var crosses_cleanup = false;
+        var index = g.s.labels.len;
+        while index > f.physical_labels_base {
+            index -= 1;
+            let label = g.s.labels[index];
+            crosses_cleanup = crosses_cleanup || label.escape_barrier;
+            if label.named_unit == f.unit && m.name(label.named_declaration) == target.value {
+                at = index;
+                break;
+            }
+        }
+        if at < 0 {
+            let frame = g.s.instances[f.instance_id].key;
+            if frame.kind == squid_direct_emit::InstanceKind.named {
+                return neverVal(), g.fail(m, id, "named return requires an active inlined target");
+            }
+            // Table entries for specialized downward closures have no
+            // matching caller label. This entry is valid only when unused.
+            op(g, OP_unreachable_);
+            return neverVal(), squid_direct_types::Error.none;
+        }
+        let result_type, type_error = typeOf(g, f, n.a);
+        if type_error != squid_direct_types::Error.none { return neverVal(), type_error; }
+        let owns_memory, memory_error = g.holdsMemory(result_type);
+        if memory_error != squid_direct_types::Error.none { return neverVal(), memory_error; }
+        if owns_memory || f.handles_len != 0 || crosses_cleanup {
+            return neverVal(), g.fail(m, id, "experimental named return requires a non-owning result and a plain synchronous scope");
+        }
+    } else {
+        let local_target, local_releases = returnTarget(g, f, n.b);
+        at=local_target;
+        releases=local_releases;
+    }
+    let fn_exit = n.c == 0 && at >= 0 && (g.s.labels[at].kind == squid_direct_emit::LabelKind.function ||
         (at == f.labels_base + 1 && f.fn_return_block != 0 && n.b == f.fn_return_block));
     let clean = fn_exit && !releases && f.tco_inhibit == 0 && f.handles_len == 0 && f.scratch_cut.target == 0;
     let prev_tail = f.tail_call_node;
@@ -3480,6 +3517,14 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     if at >= 0 {
         let label = g.s.labels[at];
+        if n.c==1 && label.named_result!=0 && value.ty!=label.named_result {
+            g.failOpen(m, id);
+            g.put("named return payload ");
+            g.put(squid_direct_types::tagName(tagOf(g, value.ty)));
+            g.put(" does not match ");
+            g.put(squid_direct_types::tagName(tagOf(g, label.named_result)));
+            return neverVal(), g.failClose();
+        }
         let delivered = deliver(g, f, value, label.result, id);
         if delivered != squid_direct_types::Error.none { return neverVal(), delivered; }
         // Merge saved escape marks for every enclosing releasing loop left by this return.

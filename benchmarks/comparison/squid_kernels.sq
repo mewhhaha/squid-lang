@@ -14,7 +14,7 @@ io prime_sieve (seed: U32): U32 =>
   let limit = 100000 + (seed % 256)
   let flags = @array.fill limit true
   if flags.length < limit:
-    return panic "sieve length"
+    return @panic "sieve length"
   if limit > 0:
     flags[0] := false
   if limit > 1:
@@ -96,8 +96,8 @@ io mandelbrot_f32 (seed: U32): U32 =>
 func integrate_particles (px: #[F32]) -> (vx: #[F32]) -> (ax: #[F32]) -> (dt: F32): #[F32] =>
   let half_dt2 = 0.5 * dt * dt
   if px.length > vx.length or px.length > ax.length:
-    return panic "particle array length mismatch"
-  return spark #[px.at i + vx.at i * dt + ax.at i * half_dt2 | i <- 0 .. px.length]
+    return @panic "particle array length mismatch"
+  return @spark #[px.at i + vx.at i * dt + ax.at i * half_dt2 | i <- 0 .. px.length]
 
 io particle_spark_simd (seed: U32): U32 =>
   let n: U32 = 65536
@@ -121,7 +121,7 @@ io particle_spark_simd (seed: U32): U32 =>
 // 6. Top-down merge sort over 100,000 U32 elements using owned ping-pong buffers.
 func merge_range (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -> (hi: U32): #[U32] =>
   if hi > src.length or hi > dst.length or mid > hi:
-    return panic "merge_range out of bounds"
+    return @panic "merge_range out of bounds"
   let i = lo
   let j = mid
   let k = lo
@@ -129,7 +129,7 @@ func merge_range (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -
     if i >= mid or j >= hi:
       break
     if k >= dst.length:
-      return panic "merge_range dst out of bounds"
+      return @panic "merge_range dst out of bounds"
     if src[i] <= src[j]:
       dst[k] := src[i]
       i := self + 1
@@ -141,7 +141,7 @@ func merge_range (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -
     if i >= mid:
       break
     if k >= dst.length:
-      return panic "merge_range dst out of bounds"
+      return @panic "merge_range dst out of bounds"
     dst[k] := src[i]
     i := self + 1
     k := self + 1
@@ -149,7 +149,7 @@ func merge_range (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -
     if j >= hi:
       break
     if k >= dst.length:
-      return panic "merge_range dst out of bounds"
+      return @panic "merge_range dst out of bounds"
     dst[k] := src[j]
     j := self + 1
     k := self + 1
@@ -195,6 +195,6 @@ io merge_sort (seed: U32): U32 =>
   let hash: U32 = 0
   for i in 0 .. sorted.length:
     if i > 0 and sorted[i] < sorted[i - 1]:
-      return panic "not sorted"
+      return @panic "not sorted"
     hash := (self * 31) ^ sorted[i]
   return hash

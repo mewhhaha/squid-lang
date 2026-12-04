@@ -30,7 +30,7 @@ pub func contains (set: BitSet) -> (index: U32): Bool =>
 // Insert first, first + step, ... up to the exclusive size of the set.
 pub func insert_stride (set: own BitSet) -> (first: U32) -> (step: U32): BitSet =>
   if step == 0:
-    panic "bitset stride must be positive"
+    @panic "bitset stride must be positive"
   let $BitSet { size, words } = set
   if first < size:
     let last = size - 1

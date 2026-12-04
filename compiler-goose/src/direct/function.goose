@@ -403,6 +403,7 @@ struct Fn {
     locals_base: i64 = 0,
     shadows_base: i64 = 0,
     labels_base: i64 = 0,
+    physical_labels_base: i64 = 0,
     parameter_words: u32 = 0,
     bindings: squid_support_intmap::Map = squid_support_intmap::Map {},
     with_cells: squid_support_intmap::Map = squid_support_intmap::Map {},

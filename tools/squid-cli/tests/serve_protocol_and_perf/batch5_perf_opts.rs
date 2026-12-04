@@ -324,7 +324,7 @@ func check_spans (labels: &[U32]) -> (spans: &[Span]): U32 =>
     let start = sp.start
     let count = sp.count
     if start > labels.length or count > labels.length - start:
-      return panic "span outside labels"
+      return @panic "span outside labels"
     let end = start + count
     if end <= labels.length:
       for i in start .. end:

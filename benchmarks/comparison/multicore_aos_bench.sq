@@ -139,7 +139,7 @@ func sim_step (st: own SimState) -> (cmd: U32): (SimState, U32) =>
     return ($SimState { tick: tick + 1, pos, vel }, tick + 1)
   // Physics tick (AoS Vec4 auto-SIMD over persistent owned arrays)
   if pos.length > vel.length:
-    return panic "velocity length mismatch"
+    return @panic "velocity length mismatch"
   for i in 0 .. pos.length:
     let $Vec4 { x: px, y: py, z: pz, w: pw } = pos[i]
     let $Vec4 { x: vx, y: vy, z: vz, w: vw } = vel[i]

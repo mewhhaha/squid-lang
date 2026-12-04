@@ -827,7 +827,7 @@ io const packed = func (value: U32) => return do:
   let rows = #[{x: value, y: value + 1}]
   let original = rows
   rows := #[{x: value + 40, y: value + 1}, ...self]
-  let items = @storage.copy rows
+  let items = @copy rows
   let before = items.copy
   if 0 < items.length:
     items[0] := {x: self.x + 1, y: self.y + 2}

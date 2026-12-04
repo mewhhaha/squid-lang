@@ -14,7 +14,7 @@ func push_u32_dec (out: own #[U8]) -> (v: U32): #[U8] =>
     if x == 0:
       break
     if n >= digs.length:
-      panic "u32 digit overflow"
+      @panic "u32 digit overflow"
     digs[n] := (48 + (x % 10)).to_u8
     n := self + 1
     x := self / 10
@@ -83,7 +83,7 @@ func extract_three (inp: #[U8]): (#[U8], U32) =>
       break
     if ch > '\r':
       if slen >= seq.length:
-        panic "extract_three overflow"
+        @panic "extract_three overflow"
       seq[slen] := (ch >> 1u8) & 3u8
       slen := self + 1
   return (seq, slen)
@@ -92,7 +92,7 @@ func extract_three (inp: #[U8]): (#[U8], U32) =>
 // in L1 cache (total 4,436 U32 counters = 17.3 KiB).
 func count_small_all (seq: #[U8]) -> (n: U32): (#[U32], #[U32], #[U32], #[U32], #[U32]) =>
   if n > seq.length:
-    panic "count_small_all n out of bounds"
+    @panic "count_small_all n out of bounds"
   let t1 = @array.fill 4 0
   let t2 = @array.fill 16 0
   let t3 = @array.fill 64 0
@@ -121,7 +121,7 @@ func grow_u64_table (old: #[U64]) -> (new_bits: U32): #[U64] =>
   let ncap = 1 << new_bits
   let tbl = @array.fill ncap 0u64
   if tbl.length == 0:
-    panic "empty hash table"
+    @panic "empty hash table"
   let nmask = tbl.length - 1
   let key_mask: U64 = 0x0000_000f_ffff_ffffu64
   for i in 0 .. old.length:
@@ -141,9 +141,9 @@ func grow_u64_table (old: #[U64]) -> (new_bits: U32): #[U64] =>
 // `tbl`'s buffer metadata and avoid per-iteration runtime/pool checks.
 func scan_hash_chunk (tbl: own #[U64]) -> (limit: U32) -> (used_in: U32) -> (seq: #[U8]) -> (start: U32) -> (n: U32) -> (k_mask: U64) -> (code_in: U64): (#[U64], U32, U64, U32) =>
   if tbl.length == 0:
-    panic "empty hash table"
+    @panic "empty hash table"
   if n > seq.length:
-    panic "scan_hash_chunk n out of bounds"
+    @panic "scan_hash_chunk n out of bounds"
   let mask = tbl.length - 1
   let key_mask: U64 = 0x0000_000f_ffff_ffffu64
   let inc: U64 = 1u64 << 36u64
@@ -175,7 +175,7 @@ func count_hash_reuse (tbl: own #[U64]) -> (bits_in: U32) -> (seq: #[U8]) -> (n:
   if n < k:
     return (tbl, bits_in, 0)
   if n > seq.length or k == 0 or k > seq.length:
-    panic "count_hash_reuse bounds"
+    @panic "count_hash_reuse bounds"
   let bits = bits_in
   let cap = 1 << bits
   let limit = (cap * 3) >> 2
@@ -185,7 +185,7 @@ func count_hash_reuse (tbl: own #[U64]) -> (bits_in: U32) -> (seq: #[U8]) -> (n:
   let code: U64 = 0u64
   let k_pre = k - 1
   if k_pre > seq.length:
-    panic "count_hash_reuse k_pre bounds"
+    @panic "count_hash_reuse k_pre bounds"
   for i in 0 .. k_pre:
     code := (self << 2u64) | seq[i].to_u64
   let pos = k_pre
@@ -202,7 +202,7 @@ func count_hash_reuse (tbl: own #[U64]) -> (bits_in: U32) -> (seq: #[U8]) -> (n:
     cap := 1 << bits
     limit := (cap * 3) >> 2
   if tbl.length == 0:
-    panic "empty hash table"
+    @panic "empty hash table"
   let mask = tbl.length - 1
   let h = (target ^ (target >> 17u64) ^ (target >> 7u64)).to_u32
   let res: U32 = 0
@@ -222,7 +222,7 @@ func push_freq_table (out: own #[U8]) -> (tbl: #[U32]) -> (k: U32) -> (total: U3
   let keys = @array.fill m 0
   let vals = @array.fill m 0
   if m > tbl.length or m > keys.length or m > vals.length:
-    panic "push_freq_table length mismatch"
+    @panic "push_freq_table length mismatch"
   for i in 0 .. m:
     keys[i] := i
     vals[i] := tbl[i]
@@ -256,12 +256,12 @@ func push_freq_table (out: own #[U8]) -> (tbl: #[U32]) -> (k: U32) -> (total: U3
       if not swap:
         break
       if j >= keys.length or j >= vals.length:
-        panic "sort index out of bounds"
+        @panic "sort index out of bounds"
       keys[j] := pk
       vals[j] := pv
       j := self - 1
     if j >= keys.length or j >= vals.length:
-      panic "sort index out of bounds"
+      @panic "sort index out of bounds"
     keys[j] := kv
     vals[j] := vv
   for i in 0 .. m:

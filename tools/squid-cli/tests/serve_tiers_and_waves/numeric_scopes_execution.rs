@@ -18,7 +18,7 @@ io const divide = func (count: U32) => return @array.generate count (func index 
   break @u32.div 12 divisor)
 io const shared = func (count: U32) => return do:
   let original = @array.generate count integer
-  let saved = @storage.copy original
+  let saved = @copy original
   let last = @u32.sub count 1
   if @u32.lt 0 (@array.length original) and @u32.lt 0 (@array.length saved) and @u32.lt last (@array.length saved):
     original[0] := 99

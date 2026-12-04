@@ -143,7 +143,7 @@ fn transport_packets_are_copied_and_application_owners_survive_traps() {
 const world: Array U32 = #[40]
 io const exchange = func (input: Array U32): Array U32 => return do:
   let next = input.at 0
-  let out = @storage.copy world
+  let out = @copy world
   out := @storage.push self next
   return out
 io const read = func () => return world[0]
@@ -194,7 +194,7 @@ io build (input: #[U8]): #[U8] =>
   let out: #[U8] = @storage.with_capacity count
   out := Array.extend_view self (&input[2..2 + count])
   if input.at 0 == 1:
-    return panic "abort staged response"
+    return @panic "abort staged response"
   if input.at 0 == 2:
     return input
   if input.at 0 == 3:
@@ -287,7 +287,7 @@ fn cold_response_uses_one_large_backing_allocation() {
 io reply (count: U32): #[U8] =>
   let out: #[U8] = @array.fill count 19u8
   if count == 700002:
-    return panic "abort cold response"
+    return @panic "abort cold response"
   return out
 "#,
         )
@@ -372,7 +372,7 @@ type Row = { a: U64, b: U64, c: U32, d: U32 }
 io update (index: U32): #[U64] =>
   let rows: #[Row] = #[{a: 0xfedcba9876543210u64, b: 42u64, c: 100, d: 200}]
   if index >= rows.length:
-    return panic "index out of bounds"
+    return @panic "index out of bounds"
   rows[index] := {a: self.a, b: self.b + 1u64, c: self.d, d: self.c}
   let {a, b, c, d} = rows[index]
   return #[a, b, c.to_u64, d.to_u64]

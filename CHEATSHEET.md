@@ -92,18 +92,18 @@ func unwrap_or_zero (opt: Maybe U32): U32 =>
 - Non-entry functions returning storage must return a fresh value, `.copy`, or an `own` parameter (`[RESULT_NOT_OWNED]`).
 - Module `const` arrays are deeply immutable; copy (`pool.copy`) before updating.
 
-## 5. Fast SIMD (`spark`), Shared-Memory Parallelism (`par_spark` / `par_reduce`) & `#kernel` / `#process`
+## 5. Fast SIMD (`@spark`), Shared-Memory Parallelism (`@par_spark` / `@par_reduce`) & `#kernel` / `#process`
 
 ```squid
 // Auto-vectorized 4-wide Wasm v128 SIMD (must be pure)
 func saxpy (a: F32) -> (xs: #[F32]) -> (ys: #[F32]): #[F32] =>
   if ys.length < xs.length:
     return #[]
-  return spark #[a * xs[i] + ys[i] | i <- 0 .. xs.length]
+  return @spark #[a * xs[i] + ys[i] | i <- 0 .. xs.length]
 
 // Deterministic multi-core parallel map & reduction (immutable captures only: *T, &[T], scalars)
 func sum_squares_par (xs: &[U32]): U32 =>
-  return par_reduce 0u32 (+) #[xs[i] * xs[i] | i <- 0u32 .. xs.length]
+  return @par_reduce 0u32 (+) #[xs[i] * xs[i] | i <- 0u32 .. xs.length]
 ```
 
 ## 6. Algebraic Effects

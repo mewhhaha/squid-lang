@@ -12,7 +12,7 @@ const explicit_writer = func (destination: own Array U32) -> (pool: Array U32): 
   destination := @storage.push self (pool.at (@u32.sub (@storage.length pool) 1))
   return destination
 io const global_writer = func (input: U32) => return do:
-  let pool = @storage.copy implicit_pool
+  let pool = @copy implicit_pool
   pool := @storage.push self (@u32.add input 7)
   let destination: Array U32 = #[input]
   destination := implicit_writer self

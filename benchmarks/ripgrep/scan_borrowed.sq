@@ -7,7 +7,7 @@ func literal_at (input: &[U8]) -> (needle: #[U8]) -> (needle_length: U32) -> (cu
   if cursor > input.length or needle_length > input.length - cursor:
     return false
   if needle.length < 4 or needle_length > needle.length - 4:
-    return panic "needle out of bounds"
+    return @panic "needle out of bounds"
   for i in 0..needle_length:
     let np = 4 + i
     let hp = cursor + i
@@ -251,14 +251,14 @@ func scan_sparse_region (input: &[U8]) -> (needle: #[U8]) -> (length: U32) -> (l
 io scan_borrowed (parts: (#[U8], &[U8])): U64 =>
   let (packet, input) = parts
   if packet.length < 4:
-    return panic "short scan metadata"
+    return @panic "short scan metadata"
   let needle_length = packet[0].to_u32
   if needle_length == 0 or needle_length > packet.length - 4:
-    return panic "invalid needle length"
+    return @panic "invalid needle length"
   let open_line_matched = packet[1] != 0
   let lookahead = packet[2].to_u32
   if lookahead > input.length:
-    return panic "lookahead exceeds haystack"
+    return @panic "lookahead exceeds haystack"
   let start_limit = input.length - lookahead
   let first_only = packet[3] != 0
   if first_only or start_limit < 16384:

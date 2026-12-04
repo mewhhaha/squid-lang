@@ -75,7 +75,7 @@ io const wrapped = func (bounds: Array U32): Array U32 => return do:
 io const zeroed = func (bounds: Array U32): Array U32 => return do:
   let rows: Array U32 = @array.fill 96 1
   return scan_zero rows bounds
-io const read = func (): Array U32 => return @storage.copy persisted
+io const read = func (): Array U32 => return @copy persisted
 "####,
     ]
     .concat();

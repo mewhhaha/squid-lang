@@ -576,7 +576,7 @@ func mk_big (v: U32): Big20 => return $Big20 {
   f15: 15, f16: 16, f17: 17, f18: 18, f19: @u32.add v 19
 }
 
-func prep_k (w: #[U32]): KPrep => return $KPrep { scale: if w.length > 0 then w[0] else 0, table: @storage.copy w }
+func prep_k (w: #[U32]): KPrep => return $KPrep { scale: if w.length > 0 then w[0] else 0, table: @copy w }
 func run_k (ctx: KPrep) -> (it: KItem): KOut =>
   let s = @u32.add (@u32.mul ctx.scale it.a) (@f32.to_u32 it.c)
   return $KOut { sum: s, ok: it.flag }
@@ -614,7 +614,7 @@ io test_flat_roundtrip (seed: U32): #[U32] =>
     $Some _ => 0
   // Verify non-canonical Bool (> 1) returns $Nothing in @flat.decode!
   // Field order of Packet (UTF-8 sorted!): bigs (60), flag (1 at index 60), grid (6)
-  let bad_enc = @storage.copy enc
+  let bad_enc = @copy enc
   if bad_enc.length > 60:
     bad_enc[60] := 2
   let dec3: Maybe Packet = flat.decode bad_enc

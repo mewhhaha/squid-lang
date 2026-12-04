@@ -20,7 +20,7 @@ func next_pow2 (v: U32): U32 =>
 
 func fnv_span (buf: #[U8]) -> (start: U32) -> (len: U32): U64 =>
   if start > buf.length or len > buf.length - start:
-    panic "fnv_span out of bounds"
+    @panic "fnv_span out of bounds"
   let h: U64 = rng.FNV_OFFSET
   for i in 0 .. len:
     h := rng.fnv_step self buf[start + i]
@@ -70,7 +70,7 @@ func build_text (vocab: U32): #[U8] =>
     let n = 3 + (r % 12u64).to_u32
     let start = i * 16
     if start > dict.length or 16 > dict.length - start:
-      panic "dict span out of bounds"
+      @panic "dict span out of bounds"
     for j in 0 .. n:
       r := rng.xs_next self
       dict[start + j] := (97 + (r % 26u64).to_u32).to_u8
@@ -131,7 +131,7 @@ io bench (): #[U32] =>
   let nslots = next_pow2 (vocab * 4)
   let slots = @array.fill nslots ($Slot { packed: 0, count: 0 })
   if slots.length == 0:
-    panic "empty hash table"
+    @panic "empty hash table"
   let mask = slots.length - 1
   let distinct: U32 = 0
   let probes: U64 = 0u64

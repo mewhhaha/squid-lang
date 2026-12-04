@@ -102,8 +102,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §9.3 — Ownership",
         )),
         "return" => Some((
-            "return expr",
-            "Exits the enclosing function with `expr`. Every control-flow path in an indented function suite must terminate with an explicit `return`.",
+            "return expr  |  return[function] expr",
+            "Returns from the current function, or from the active named function in brackets. Named returns currently require an inlineable call path.",
             "Squid Spec §5.1, §7 — Control Flow",
         )),
         "if" => Some((
@@ -191,18 +191,18 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Converts a uniquely owned value `T` into an immutable, `O(1)`-shareable frozen handle `*T` with zero copying (spends the original owned binding).",
             "Squid Spec §1, §9 — Frozen Values",
         )),
-        "spark" => Some((
-            "spark #[expr | i <- 0 .. n]",
+        "@spark" => Some((
+            "@spark #[expr | i <- 0 .. n]",
             "Auto-vectorizes a pure elementwise array comprehension straight to WebAssembly `v128` SIMD.",
             "Squid Spec §11 — Sparks & SIMD",
         )),
-        "par_spark" => Some((
-            "par_spark #[expr | i <- 0 .. n]",
+        "@par_spark" => Some((
+            "@par_spark #[expr | i <- 0 .. n]",
             "Executes a pure data-parallel array comprehension across native OS worker threads with deterministic chunking; captured bindings must be immutable (`*T`, `&[T]`, or scalars).",
             "Squid Spec §11 — Deterministic Parallelism",
         )),
-        "par_reduce" => Some((
-            "par_reduce init combine #[expr | i <- 0 .. n]",
+        "@par_reduce" => Some((
+            "@par_reduce init combine #[expr | i <- 0 .. n]",
             "Executes a deterministic parallel map-reduce across native OS worker threads with fixed chunk-tree reduction order, producing bit-exact results independent of thread count.",
             "Squid Spec §11 — Deterministic Parallelism",
         )),
@@ -245,11 +245,6 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "_ (wildcard / typed hole)",
             "In patterns, matches and discards any value. In expressions, acts as a typed hole.",
             "Squid Spec §3.3 — Names",
-        )),
-        "panic" => Some((
-            "panic (msg: Text): Never",
-            "Immediately traps (terminates) the current WebAssembly guest invocation with a diagnostic message.",
-            "Squid Spec §1 — Traps",
         )),
 
         // --- Built-in Types ---
@@ -405,6 +400,11 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Intrinsic trap that aborts the current guest invocation with `msg`.",
             "Squid Spec §1 — Traps",
         )),
+        "@copy" => Some((
+            "@copy value",
+            "Creates an independent owned copy. Copying a frozen value produces an owned value of its inner type.",
+            "Squid Spec §9 — Ownership",
+        )),
         "@handle" => Some((
             "@handle handler_expr expr",
             "Installs an effect handler around a computation.",
@@ -550,6 +550,10 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
 pub const INTRINSIC_DOCS: &[(&str, &str, &str)] = &[
     ("@hole", "@hole", "Explicit typed hole placeholder reporting expected type and visible bindings."),
     ("@panic", "@panic (msg: Text): Never", "Immediately traps the guest invocation with `msg`."),
+    ("@copy", "@copy value", "Creates an independent owned copy."),
+    ("@spark", "@spark #[expr | i <- 0..n]", "Vectorizes a pure array comprehension."),
+    ("@par_spark", "@par_spark #[expr | i <- 0..n]", "Runs a deterministic parallel array comprehension."),
+    ("@par_reduce", "@par_reduce init combine #[expr | i <- 0..n]", "Runs a deterministic parallel map-reduce."),
     ("@handle", "@handle handler expr", "Installs an effect handler around an expression."),
     ("@array.fill", "@array.fill (count: U32) (val: a): #[a]", "Allocates an array of `count` copies of `val`."),
     ("@array.generate", "@array.generate (count: U32) (f: U32 -> a): #[a]", "Allocates an array by calling `f i` for `0..count`."),

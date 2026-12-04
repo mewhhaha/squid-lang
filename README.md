@@ -165,14 +165,14 @@ io main (): #[U32] => encode_fields ($Player { id: 7 }) // #[10, 7, 20, 100]
 
 → [Expression tags & comptime](docs/language/guide.md#expression-tags)
 
-### SIMD by default with `spark`
+### SIMD by default with `@spark`
 
-Mark an elementwise comprehension with `spark` to auto-vectorize straight to Wasm `v128` SIMD—the mechanism behind Squid's **2.25×** lead over C++ on `particles`.
+Mark an elementwise comprehension with `@spark` to auto-vectorize straight to Wasm `v128` SIMD—the mechanism behind Squid's **2.25×** lead over C++ on `particles`.
 
 ```squid
 func integrate (px: #[F32]) -> (vx: #[F32]) -> (ax: #[F32]) -> (dt: F32): #[F32] =>
   let half_dt2 = 0.5 * dt * dt
-  return spark #[px[i] + vx[i] * dt + ax[i] * half_dt2 | i <- 0 .. px.length]
+  return @spark #[px[i] + vx[i] * dt + ax[i] * half_dt2 | i <- 0 .. px.length]
 ```
 
 → [Sparks, kernels & processes](docs/language/guide.md#sparks-kernels-and-isolated-processes)
@@ -298,6 +298,7 @@ Extract an archive and put `bin/` on your `PATH` to use the standalone `squid` C
 # Type-check, compile to Wasm ABI 8, or AOT-compile to a native binary via wtime-aot
 squid check path/to/app.sq
 squid build path/to/app.sq app.wasm
+squid build path/to/app.sq app.wasm --wasm-opt
 squid build path/to/app.sq app.wasm --aot -o app
 
 # Compile and run directly through the embedded wtime runtime
@@ -313,6 +314,9 @@ squid guide --cheatsheet
 squid guide --idioms
 squid guide --list
 ```
+
+The optional `--wasm-opt` build flag uses Binaryen's `wasm-opt -O2` to optimize
+the guest module for runtime speed. It requires `wasm-opt` on your `PATH`.
 
 ### Build from source
 

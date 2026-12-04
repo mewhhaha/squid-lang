@@ -1,0 +1,168 @@
+import * as array from "std/array"
+import { Default } from "std/default"
+import { Eq } from "std/equality"
+import * as test from "std/test"
+
+type Vec3 is data = $Vec3 { x: F64, y: F64, z: F64 }
+func Vec3.mul (v: Vec3) -> (s: F64): Vec3 => return $Vec3 { x: v.x * s, y: v.y * s, z: v.z * s }
+func Vec3.rmul (s: F64) -> (v: Vec3): Vec3 => return $Vec3 { x: s * v.x, y: s * v.y, z: s * v.z }
+
+// Call-site literal inference through polymorphic and curried helpers.
+func add a -> b => return a + b
+func add3 a -> b -> c => return a + b + c
+func pair_sum (a, b) => return a + b
+func make_adder k => return func v => return v + k
+
+// Return-type and right-operand literal inference.
+func inc_ret x: U64 => return x + 1
+func half_ret x: F64 => return x * 0.5
+func take_u64 (n: U64): U64 => return n
+func add_right a -> (b: U64) => return a + b
+
+// Unannotated helpers inferred from call sites.
+func inc_u64 x => return x + 1
+func half_f64 x => return x * 0.5
+func dbl x => return x + x
+func quad_plus1 x => return dbl (dbl x) + 1
+func total_stats s => return s.hp + s.mp + 1
+func is_zero x => return x == 0
+func is_big x => return x > 100
+func pick_nz x => return if x == 0 then 1 else x
+func shr1 x => return x >> 1
+func get0 xs => return if xs.length > 0 then xs[0] else 0
+func first_plus1 xs => return if xs.length > 0 then xs[0] + 1 else 0
+func call_get f -> x => return f x + 1
+func double_vec v => return 2.0 * v
+func triple_vec v => return v * 3.0
+func double_f64 v => return 2.0 * v
+func scale_gen a -> b => return a * b
+func unused_helper x => return x + 1
+
+// Untyped module constants inferred from usage.
+const BASE_U64 = 10
+const SCALE_F64 = 3.5
+
+// Unannotated destructuring patterns and partial where clauses.
+func rec_sum { x, y } => return x + y
+func head_or (xs: #[a]) -> fallback =>
+  return case xs of
+    [x, ...] => x
+    _ => fallback
+func same_val (a: t) -> b where { Eq t } => return Eq.eq a b
+
+@[test.suite]
+test "call-site literal inference across polymorphic helpers and lambdas":
+  let x: U64 = 40
+  let y: F64 = 2.0
+  let u8v: U8 = 7
+  let i64v: I64 = 10
+  let u64_41: U64 = 41
+  let u64_43: U64 = 43
+  let u8_8: U8 = 8
+  let i64_5: I64 = 5
+  use test.eq "add right literal u64" u64_41 (add x 1)
+  use test.eq "add left literal u64" u64_41 (add 1 x)
+  use test.eq "add right literal f64" 2.5 (add y 0.5)
+  use test.eq "add left literal f64" 2.5 (add 0.5 y)
+  use test.eq "add literal u8" u8_8 (add u8v 1)
+  use test.eq "add literal i64" i64_5 (add i64v (-5))
+  use test.eq "add3 literals u64" u64_43 (add3 x 1 2)
+  let add_x = add x
+  use test.eq "partial application literal" u64_41 (add_x 1)
+  use test.eq "tuple pair_sum" u64_41 (pair_sum (x, 1))
+  use test.eq "returned closure make_adder" u64_41 (make_adder 1 x)
+  let p0: U64 = 10
+  let p1: U64 = 20
+  let pts = #[{ x: p0 }, { x: p1 }]
+  let inc1 = array.map (func p => return p.x + 1) pts
+  let inc2 = pts |> array.map (func p => return p.x + 1)
+  let u64_11: U64 = 11
+  let u64_21: U64 = 21
+  use test.eq "map lambda 0" u64_11 inc1[0]
+  use test.eq "map lambda 1" u64_21 inc1[1]
+  use test.eq "pipe map lambda 0" u64_11 inc2[0]
+  use test.eq "pipe map lambda 1" u64_21 inc2[1]
+
+@[test.suite]
+test "return-type, right-operand, and trait-result literal inference":
+  let x: U64 = 9
+  let y: F64 = 3.5
+  let u64_10: U64 = 10
+  let u64_15: U64 = 15
+  let u64_11: U64 = 11
+  use test.eq "inc_ret" u64_10 (inc_ret 9)
+  use test.eq "half_ret" 4.5 (half_ret 9.0)
+  let inferred_arg = take_u64 (x + 1)
+  use test.eq "expected arg" u64_10 inferred_arg
+  let delayed = x + 1
+  use test.eq "delayed expected arg" u64_10 (take_u64 delayed)
+  use test.eq "add_right" u64_15 (add_right 5 10)
+  use test.eq "default plus u64" x (Default.default () + x)
+  use test.eq "default plus f64" 3.5 (Default.default () + y)
+  let local_inc = func v => return v + 1
+  use test.eq "local lambda result in arithmetic" u64_11 (local_inc 1 + x)
+
+@[test.suite]
+test "unannotated module helpers, reverse operators, and untyped consts":
+  let x: U64 = 10
+  let u64_0: U64 = 0
+  let u64_1: U64 = 1
+  let u64_5: U64 = 5
+  let u64_11: U64 = 11
+  let u64_12: U64 = 12
+  let u64_20: U64 = 20
+  let u64_31: U64 = 31
+  let u64_41: U64 = 41
+  let u64_101: U64 = 101
+  use test.eq "inc_u64" u64_11 (inc_u64 x)
+  use test.eq "half_f64" 3.5 (half_f64 7.0)
+  use test.eq "quad_plus1" u64_41 (quad_plus1 x)
+  use test.eq "total_stats" u64_31 (total_stats { hp: x, mp: u64_20 })
+  use test.eq "is_zero true" true (is_zero u64_0)
+  use test.eq "is_zero false" false (is_zero x)
+  use test.eq "is_big false" false (is_big x)
+  use test.eq "is_big true" true (is_big u64_101)
+  use test.eq "pick_nz zero" u64_1 (pick_nz u64_0)
+  use test.eq "pick_nz nonzero" x (pick_nz x)
+  use test.eq "shr1" u64_5 (shr1 x)
+  let arr: #[U64] = #[10, 20, 30]
+  use test.eq "get0" x (get0 arr)
+  use test.eq "first_plus1" u64_11 (first_plus1 arr)
+  use test.eq "call_get" u64_12 (call_get (func n => return n + 1) x)
+  use test.eq "untyped const u64" u64_20 (x + BASE_U64)
+  use test.eq "untyped const f64" 7.0 (2.0 * SCALE_F64)
+  let v = $Vec3 { x: 1.0, y: 2.0, z: 3.0 }
+  let dv = double_vec v
+  let tv = triple_vec v
+  let sv1 = scale_gen 2.0 v
+  let sv2 = scale_gen v 3.0
+  use test.eq "double_vec.x" 2.0 dv.x
+  use test.eq "double_vec.y" 4.0 dv.y
+  use test.eq "double_vec.z" 6.0 dv.z
+  use test.eq "triple_vec.x" 3.0 tv.x
+  use test.eq "triple_vec.y" 6.0 tv.y
+  use test.eq "triple_vec.z" 9.0 tv.z
+  use test.eq "double_f64 scalar" 6.0 (double_f64 3.0)
+  use test.eq "scale_gen rmul.y" 4.0 sv1.y
+  use test.eq "scale_gen mul.y" 6.0 sv2.y
+  use test.eq "scale_gen scalar" 6.0 (scale_gen 2.0 3.0)
+
+@[test.suite]
+test "unannotated destructuring patterns and partial where clauses":
+  let u64_0: U64 = 0
+  let u64_5: U64 = 5
+  let u64_7: U64 = 7
+  let u64_10: U64 = 10
+  let u64_12: U64 = 12
+  let u64_32: U64 = 32
+  let u64_42: U64 = 42
+  use test.eq "rec_sum" u64_42 (rec_sum { x: u64_10, y: u64_32 })
+  let local_rec_sum = func { x, y } => return x + y
+  use test.eq "local_rec_sum" u64_12 (local_rec_sum { x: u64_5, y: u64_7 })
+  let xs: #[U64] = #[10, 20]
+  let empty: #[U64] = #[]
+  use test.eq "head_or nonempty" u64_10 (head_or xs 0)
+  use test.eq "head_or empty" u64_0 (head_or empty 0)
+  use test.eq "same_val u64" true (same_val u64_42 42)
+  use test.eq "same_val u64 ne" false (same_val u64_42 7)
+  use test.eq "same_val bool" true (same_val true true)

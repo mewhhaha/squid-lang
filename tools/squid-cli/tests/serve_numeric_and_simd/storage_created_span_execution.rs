@@ -37,7 +37,7 @@ io const mixed = func (input: own Array U32): Array U32 => return do:
   return #[local.at 0, local.at 1, local.at 2, local.at 3, input.at 0, input.at 1, input.at 2, input.at 3]
 io const globals = func (): Array U32 => return do:
   let local: Array U32 = #[1, 2, 3, 4]
-  let g: Array U32 = @storage.copy global
+  let g: Array U32 = @copy global
 @GLOBAL@
   return #[local.at 0, local.at 1, local.at 2, local.at 3, g.at 0, g.at 1, g.at 2, g.at 3]
 io const skipped = func (input: own Array U32): U32 => return do:
@@ -73,7 +73,7 @@ io const prefix_trap = func (end: U32): Array U32 => return do:
   for index in 0 .. end:
     out := @storage.push self (@u32.add (base.at index) 1)
   return out
-io const read_global = func (): Array U32 => return @storage.copy global
+io const read_global = func (): Array U32 => return @copy global
 const copy_float = func (dst: own Array F32) -> (src: Array F32) -> (index: U32): Array F32 => return do:
   if index < dst.length and index < src.length:
     dst[index] := src[index]

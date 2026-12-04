@@ -26,7 +26,7 @@ WebAssembly. Every design rule below is an invariant:
 3. **No borrow-checker lifetimes, no hidden copies.** Read borrows are lexical
    and non-escaping. Ownership transfers explicitly via `own`. The compiler
    reuses linear memory in place and never inserts an implicit `O(n)` copy:
-   diverging timelines explicitly choose `copy`, `freeze` (`*T`), or `fork`.
+   diverging timelines explicitly choose `@copy`, `freeze` (`*T`), or `fork`.
 4. **A module parses without knowing any declaration.** Operator precedence and
    associativity are derived lexically, name casing decides syntactic class, and
    no declaration alters parsing.
@@ -37,7 +37,7 @@ WebAssembly. Every design rule below is an invariant:
 6. **One meaning per program.** Every build tier preserves identical wrapping
    integers, IEEE 754 floats (with canonical positive quiet NaN `0x7fc00000`
    produced by all `F32` arithmetic and rounding operations `+`, `-`, `*`, `/`,
-   `sqrt`, `floor`, `ceil`, and `trunc` across scalar Wasm, `spark` SIMD,
+   `sqrt`, `floor`, `ceil`, and `trunc` across scalar Wasm, `@spark` SIMD,
    `std/simd`, and `#run`), trap behavior, and effect order.
 7. **Effects are visible.** Effectful calls appear only in `use` statements
    (or `return use`). Everything between `use` lines is pure and freely
@@ -412,8 +412,8 @@ unique ownership (`own`) rather than separate grow/resize types:
 | `#[T]` | Dynamic (`Array T`) | Contiguous indexable array; supports in-place element writes and `push` / `pop` / `truncate` / `reserve` / `extend` whenever uniquely owned (`own`), and read-only indexing/iteration when borrowed or frozen (`*#[T]`) |
 | `#[n; T]` | Fixed / length-linked | Statically fixed length with literal or symbolic linear length arithmetic (`n`, `n + 1`, `a + b`, `n - 1`); shares length across fields or parameters, proves equal length at zero runtime cost, accepts `0..<n` indices without bounds checks, and forbids length changes |
 | `#[k..; T]` | Minimum-length / non-empty | Contiguous array statically guaranteed to hold at least `k` elements (e.g. `#[1..; T]` non-empty array created via `Array.non_empty` or literals, permitting total `head` / `last` / `reduce` without `Maybe`) |
-| `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `copy` / `freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
-| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`freeze` (`*~[T]`)/`copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
+| `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `@copy` / `freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
+| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`freeze` (`*~[T]`)/`@copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
 
 - **Read-only borrow coercion:** A borrowed (non-`own`) parameter of type `#[T]`
   accepts `#[T]`, `#[n; T]`, and `*#[T]`. Inside the callee the array cannot
@@ -433,7 +433,7 @@ unique ownership (`own`) rather than separate grow/resize types:
 - Aliasing, storing in history buffers, or capturing `*T` in closures is `O(1)`.
 - Linear types (`#[T]`, `#[n; T]`, structs containing them) pay **zero**
   reference-counting overhead. Only `*T` carries shared lifetime management.
-- To evolve a `*T` in place again, take an explicit `copy` (yielding linear `T`).
+- To evolve a `*T` in place again, take an explicit `@copy` (yielding linear `T`).
 
 ### 6.4 Callables (2A + 2B Model)
 
@@ -591,7 +591,7 @@ Range       = Expression ".." Expression
   module's `Step` protocol. It evaluates its generators, guards, and result
   during traversal without building a collection. If a consumer stops, the
   source returns its final step without evaluating any more qualifiers.
-- `spark #[body | pat <- source]` and `spark %[body | pat <- source]` are
+- `@spark #[body | pat <- source]` and `@spark %[body | pat <- source]` are
   synchronous, pure (`! {}`), ordered data-parallel maps producing dense `#[T]`
   or packed SoA `%[T]`. Generators may be a single unguarded irrefutable
   collection (`#[T]`, `*[T]`, `%[T]`, `*%[T]`, `&[T]`) or 1D/2D/3D `U32` ranges
@@ -600,17 +600,17 @@ Range       = Expression ".." Expression
   reachable from outer captures, the generator source, or module globals.
   Eligible scalar, packed SoA record, and affine `U8` kernels vectorize to Wasm
   SIMD (`v128`).
-- `par_spark #[body | ...]` / `par_spark %[body | ...]` and
-  `par_reduce init combine #[body | pat <- source]` are deterministic shared-memory
-  parallel comprehensions. Multi-dimensional `par_spark` ranges partition the
+- `@par_spark #[body | ...]` / `@par_spark %[body | ...]` and
+  `@par_reduce init combine #[body | pat <- source]` are deterministic shared-memory
+  parallel comprehensions. Multi-dimensional `@par_spark` ranges partition the
   outermost dimension across chunks and run inner dimensions sequentially with
   zero index divisions (unrolling small constant innermost bounds `0..C`,
   `C <= 4`). They require pure (`! {}`) bodies (and pure
-  `init_ty -> init_ty -> init_ty ! {}` combiners for `par_reduce`), and reject
+  `init_ty -> init_ty -> init_ty ! {}` combiners for `@par_reduce`), and reject
   capturing any non-frozen owned container (`parallel_mutable_capture`): only frozen handles
   (`*T`), borrowed views (`&[T]`), and scalars may be captured. Native AOT hosts
   execute fixed deterministic chunks in parallel (`squid:par.dispatch` /
-  `squid:par_run`) and combine `par_reduce` partial results in fixed chunk order
+  `squid:par_run`) and combine `@par_reduce` partial results in fixed chunk order
   for bit-exact reproducibility independent of thread count.
 - Declaration attributes `@[inline]` and `@[cold]` guide direct-backend inlining
   and emit the `squid:cold` custom section for AOT cold-path placement.
@@ -681,10 +681,11 @@ RegionExpr = "region" ":" Suite
 ```
 Statement = LetStmt | UseStmt | Rebind | IfStmt | CaseExpr | ForStmt
           | HandlerStmt | ComptimeFor | ComptimeIf
-          | "return" "use"? Expression
+          | "return" ReturnTarget? "use"? Expression
           | "break"
           | "continue"
           | Expression
+ReturnTarget = "[" QualifiedName "]"  // immediately after "return"
 ```
 
 ### 9.1 `let` (Always New Names)
@@ -718,17 +719,17 @@ Place  = LowerName ("." LowerName | "[" Expression "]")*
 - **In-place reuse & FBIP:** Updating an array path (`rows[i] := ...`) or
   reconstructing a matching data variant on a linear local reuses storage in
   place with zero allocation. If the compiler cannot prove linearity at an array
-  update, it rejects the statement with an error suggesting `copy` or `own`.
+  update, it rejects the statement with an error suggesting `@copy` or `own`.
 - Rebinding an outer local inside `if`, `if let`, statement `case`, `handler`, or
   `for` carries out to the statements that follow (types must match at joins and
   loop backedges).
 
-### 9.3 Ownership, Borrowing, `own`, `freeze`, and `copy`
+### 9.3 Ownership, Borrowing, `own`, `freeze`, and `@copy`
 
 1. **Inline values** (scalars, tuples, flat records/enums containing no heap
    arrays) copy implicitly in `O(1)`.
 2. **Linear ownership inside a function:**
-   - A local is linear when bound to an array literal, comprehension, `copy`,
+   - A local is linear when bound to an array literal, comprehension, `@copy`,
      call result, or `own` parameter, and remains linear across its own `:=`.
    - Record fields are **independently linear along disjoint paths**: borrowing
      `world.terrain` does not prevent shadowing `world.robots.pos[i] := ...` in
@@ -746,9 +747,9 @@ Place  = LowerName ("." LowerName | "[" Expression "]")*
    - Every non-`io` call result is linear and belongs solely to the caller.
    - Partial application cannot supply an `own` parameter unless the whole call
      is saturated.
-4. **Explicit `copy` and `freeze`:**
-   - `copy x`: explicit independent linear clone (`O(n)`). When `x` is already
-     linear at its last use, `copy x` compiles to a zero-cost move.
+4. **Explicit `@copy` and `freeze`:**
+   - `@copy x`: explicit independent linear clone (`O(n)`). When `x` is already
+     linear at its last use, `@copy x` compiles to a zero-cost move.
    - `freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
 
 ### 9.4 Speculative Shadowing: `fork`
@@ -771,7 +772,7 @@ let score = fork world:
   copy.
 - **Rules:**
   - The listed linear locals cannot be returned out of `fork` (return computed
-    results, scalars, or an explicit `copy` of a small slice).
+    results, scalars, or an explicit `@copy` of a small slice).
   - Inside `fork`, `Foreign` effects are forbidden (speculative work must be
     pure or locally handled).
 
@@ -783,6 +784,11 @@ let score = fork world:
 - `return expr` (or `return use call`) leaves the innermost function (or `fork`
   block). `break` leaves the innermost loop; `continue` starts its next
   iteration.
+- `return[find] value` returns from the active function `find` in the same
+  module. The brackets attach to `return` and name the function. The payload
+  must match that function's result. `return[find] use call` sequences the
+  payload call first. The current backend supports non-owning results across
+  calls it can inline into the target.
 - An expression used as a statement must have type `Unit`; discard non-`Unit`
   values explicitly with `let _ = expr`.
 
@@ -891,7 +897,7 @@ The following conditions trap the current Wasm invocation (uncatchable):
 - Array index or slice range out of bounds (when not statically eliminated by
   `#[T]` or `#[n; T]`).
 - Integer division or remainder by zero, or `MIN / -1` on signed integers.
-- Explicit `panic "message"`.
+- Explicit `@panic "message"`.
 - Appending beyond planned/available linear memory, or stack exhaustion.
 - Invoking a host `Foreign` callback after its originating invocation ends.
 
@@ -917,7 +923,7 @@ Integer `+`, `-`, `*` wrap deterministically at bit width; floats follow IEEE 75
 | Untyped `#quote` / `#(...)` macros | Typed body-only `#for` / `#if` over `#fields` / `#variants` |
 | `=> return do:` with `break value`, `#do:` | `=> expr` or `=>` suite with `return`; `break` is loop-only |
 | Custom `infix`/`infixl`/`infixr`, backtick infix, `.x` selectors, `:x` witnesses | Lexical operator precedence (`func (++) ...`), prelude operators via `@type.call` / `@pipe`, `.name` chaining, explicit type args |
-| `Bool.not`, `@panic`, `@hole`, `@storage.copy` | `not`, `panic`, `_`, `copy` |
+| `Bool.not`, `@hole`, `@storage.copy` | `not`, `_`, `@copy` |
 
 ---
 

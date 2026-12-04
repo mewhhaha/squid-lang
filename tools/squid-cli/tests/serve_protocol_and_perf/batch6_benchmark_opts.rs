@@ -439,7 +439,7 @@ const catalog = $BigCatalog {
 const nested = { inner: catalog, tag: 777 }
 
 // Impure sibling MUST NOT be folded away when projecting another field!
-const trapping_record = { ok: 42, boom: (func (x: U32): U32 => panic "must trap") 0 }
+const trapping_record = { ok: 42, boom: (func (x: U32): U32 => @panic "must trap") 0 }
 
 type ViewPair is data = $ViewPair {
   a: &[U32], b: &[U32], c: &[U32], d: &[U32],

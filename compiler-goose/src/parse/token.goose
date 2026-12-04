@@ -127,7 +127,6 @@ fn keyword(value: const u8[:]) -> Tag {
             if value=="break" { return kw_break; }
             if value=="const" { return kw_const; }
             if value=="false" { return kw_false; }
-            if value=="spark" { return kw_spark; }
         },
         6 => {
             if value=="effect" { return kw_effect; }
@@ -136,12 +135,6 @@ fn keyword(value: const u8[:]) -> Tag {
         },
         8 => {
             if value=="continue" { return kw_continue; }
-        },
-        9 => {
-            if value=="par_spark" { return kw_par_spark; }
-        },
-        10 => {
-            if value=="par_reduce" { return kw_par_reduce; }
         },
         _ => {},
     }

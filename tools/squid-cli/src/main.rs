@@ -35,7 +35,7 @@ Squid — zero-GC, ownership-checked language compiling to WebAssembly + wtime
 
 Usage:
   squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot [--opt=fast|peak]] [options]
-  squid build <ENTRY.sq> [OUTPUT.wasm] [--wasi [--export NAME]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
+  squid build <ENTRY.sq> [OUTPUT.wasm] [--wasm-opt | --wasi [--export NAME]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>
@@ -62,6 +62,7 @@ Project options:
   --heap-mb 1..1024         Wasm heap memory budget in MiB (default: 128)
   --transport-mb 1..1024    Wasm transport budget in MiB (default: 2)
   --wasi                    Emit a WASI preview 1 _start module (stdin -> stdout)
+  --wasm-opt                Optimize guest Wasm for speed with Binaryen's wasm-opt -O2 (build)
   --export NAME             Target Squid export for --wasi (default: sole export, main, or solve)
   --relaxed-simd            Enable Wasm 3.0 relaxed SIMD (FMA, min/max, trunc)
   --tail-calls              Enable Wasm 3.0 return_call tail calls
@@ -431,13 +432,13 @@ fn build_wtime_config(profile: Option<&str>, fuel: Option<u64>) -> Result<Config
     Ok(cfg)
 }
 
-// Stage the raw compiler module so a wrapper error leaves the destination intact.
-struct WasiBuildFile(PathBuf);
+// Stage the compiler output until postprocessing and validation succeed.
+struct StagedWasm(PathBuf);
 
-impl WasiBuildFile {
+impl StagedWasm {
     fn create(dest: &Path) -> std::io::Result<Self> {
         loop {
-            let path = make_temp_wasm("wasi-build");
+            let path = make_temp_wasm("staged-build");
             if path.file_name() == dest.file_name() {
                 continue;
             }
@@ -449,15 +450,22 @@ impl WasiBuildFile {
         }
     }
 
-    fn finish(&self, dest: &str, export: Option<&str>) -> Result<wasi::WasiWrapResult, String> {
+    fn finish_wasi(&self, dest: &str, export: Option<&str>) -> Result<wasi::WasiWrapResult, String> {
         let raw = fs::read(&self.0).map_err(|e| format!("reading compiler output: {e}"))?;
         let wrapped = wasi::wrap_module_as_wasi(&raw, export)?;
         fs::write(dest, &wrapped.bytes).map_err(|e| format!("writing {dest}: {e}"))?;
         Ok(wrapped)
     }
+
+    fn finish_optimized(&self, dest: &str, opts: &[String]) -> Result<(usize, usize), String> {
+        let raw = fs::read(&self.0).map_err(|e| format!("reading compiler output: {e}"))?;
+        let optimized = wasi::optimize_guest_wasm(&raw, opts)?;
+        fs::write(dest, &optimized).map_err(|e| format!("writing {dest}: {e}"))?;
+        Ok((raw.len(), optimized.len()))
+    }
 }
 
-impl Drop for WasiBuildFile {
+impl Drop for StagedWasm {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
@@ -497,6 +505,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     let mut options: Vec<String> = Vec::new();
     let mut json = false;
     let mut wasi = false;
+    let mut wasm_opt = false;
     let mut wasi_export: Option<String> = None;
     let mut aot = false;
     let mut aot_out: Option<String> = None;
@@ -511,6 +520,9 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
             i += 1;
         } else if command == "build" && arg == "--wasi" {
             wasi = true;
+            i += 1;
+        } else if command == "build" && arg == "--wasm-opt" {
+            wasm_opt = true;
             i += 1;
         } else if command == "build" && arg == "--export" {
             let Some(val) = args.get(i + 1) else {
@@ -634,6 +646,10 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         eprintln!("--wasi and --aot cannot be combined");
         return 2;
     }
+    if wasi && wasm_opt {
+        eprintln!("--wasm-opt is for guest Wasm builds. --wasi already runs its own size optimization.");
+        return 2;
+    }
     if wasi_export.is_some() && !wasi {
         eprintln!("--export requires --wasi");
         return 2;
@@ -666,24 +682,26 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         },
         entry.clone(),
     ];
-    let mut wasi_file = None;
+    let mut staged_file = None;
     if let Some(dest) = &destination {
-        if wasi {
-            let stage = match WasiBuildFile::create(Path::new(dest)) {
+        if wasi || wasm_opt {
+            let stage = match StagedWasm::create(Path::new(dest)) {
                 Ok(file) => file,
                 Err(e) => {
-                    eprintln!("Failed to stage WASI build for {dest}: {e}");
+                    eprintln!("Failed to stage Wasm build for {dest}: {e}");
                     return 1;
                 }
             };
             compiler_args.push(stage.0.to_string_lossy().into_owned());
-            compiler_args.push("--single-shot".to_string());
-            wasi_file = Some(stage);
+            if wasi {
+                compiler_args.push("--single-shot".to_string());
+            }
+            staged_file = Some(stage);
         } else {
             compiler_args.push(dest.clone());
         }
     }
-    compiler_args.extend(options);
+    compiler_args.extend_from_slice(&options);
 
     let compile = if command == "check" {
         generator_check::check_if_configured(tc, Path::new(&entry), &compiler_args[2..]).and_then(
@@ -715,7 +733,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         };
     }
 
-    if json && (!wasi || !res.success) {
+    if json && ((!wasi && !wasm_opt) || !res.success) {
         if !res.stdout.is_empty() {
             print!("{}", diag::enrich_compiler_output(&res.stdout));
         }
@@ -738,6 +756,27 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         return 1;
     }
 
+    if wasm_opt
+        && let (Some(file), Some(dest)) = (&staged_file, &destination)
+    {
+        match file.finish_optimized(dest, &options) {
+            Ok((before, after)) if json => {
+                println!(r#"{{"success":true,"compiler":{},"bytes":{after},"wasm_opt":{{"status":"applied","before":{before},"after":{after}}}}}"#,
+                    compiler_output_json(&res.stdout));
+                return 0;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("Failed to optimize Wasm: {error}");
+                if json {
+                    println!(r#"{{"success":false,"compiler":{},"wasm_opt":{{"status":"failed","error":{}}}}}"#,
+                        compiler_output_json(&res.stdout), json_escape(&error));
+                }
+                return 1;
+            }
+        }
+    }
+
     if command == "check"
         && let Ok(source) = fs::read_to_string(&entry)
     {
@@ -750,8 +789,8 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     }
 
     if let Some(dest) = &destination {
-        if let Some(file) = wasi_file {
-            let wrapped = match file.finish(dest, wasi_export.as_deref()) {
+        if wasi && let Some(file) = staged_file {
+            let wrapped = match file.finish_wasi(dest, wasi_export.as_deref()) {
                 Ok(wrapped) => wrapped,
                 Err(error) => {
                     eprintln!("Failed to emit WASI module: {error}");

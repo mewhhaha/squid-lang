@@ -392,13 +392,13 @@ pub func Array.pop (values: own #[a]): (#[a], a) =>
   let value = @storage.pop values
   return (values, value)
 // `values.copy` is independent storage with the same elements.
-pub func Array.copy (values: #[a]): #[a] => @storage.copy values
+pub func Array.copy (values: #[a]): #[a] => @copy values
 pub func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 pub func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 pub func Array.non_empty (values: #[a]): Maybe #[1..; a] =>
   if values.length > 0:
     let ne: #[1..; a] = values
-    return $Some (@storage.copy ne)
+    return $Some (@copy ne)
   return $Nothing
 pub func Array.non_empty_own (values: own #[a]): Maybe #[1..; a] =>
   if values.length > 0:
@@ -416,7 +416,7 @@ pub func SizedArray.first (values: #[n + 1; a]): a => values[0]
 pub func SizedArray.last (values: #[n + 1; a]): a => values[values.length - 1]
 pub func MinArray.first (values: #[1..; a]): a => values[0]
 pub func MinArray.last (values: #[1..; a]): a => values[values.length - 1]
-pub func MinArray.copy (values: #[1..; a]): #[1..; a] => @storage.copy values
+pub func MinArray.copy (values: #[1..; a]): #[1..; a] => @copy values
 pub func MinArray.push (values: own #[1..; a]) -> (value: a): #[1..; a] =>
   return @storage.push values value
 
@@ -437,7 +437,7 @@ pub func Packed.extend_array (values: own %[a]) -> (more: #[a]): %[a] =>
   return @storage.extend values more
 pub func Packed.extend_view (values: own %[a]) -> (more: &[a]): %[a] =>
   return @storage.extend values more
-pub func Packed.copy (values: %[a]): %[a] => @storage.copy values
+pub func Packed.copy (values: %[a]): %[a] => @copy values
 pub func Packed.concat (left: %[a]) -> (right: %[a]): %[a] =>
   let out: %[a] = @storage.with_capacity (U32.add (Packed.length left) (Packed.length right))
   out := @storage.extend out left
@@ -498,7 +498,7 @@ pub func Seq.ramp (start: U32) -> (step: U32) -> (count: U32): ~[U32] =>
   return @storage.ramp start step count
 pub func Seq.from_frozen_array (values: *#[a]): ~[a] =>
   return @storage.from_frozen values
-pub func Seq.copy (values: ~[a]): ~[a] => @storage.copy values
+pub func Seq.copy (values: ~[a]): ~[a] => @copy values
 pub func Seq.extend (values: own ~[a]) -> (more: ~[a]): ~[a] =>
   return @storage.extend values more
 pub func Seq.extend_array (values: own ~[a]) -> (more: #[a]): ~[a] =>
@@ -854,7 +854,7 @@ pub const F64.to_f64 = @f64.to_f64
 
 // Dense arrays use the element's storage layout.
 pub func Array.create (count: U32) -> value => @array.fill count value
-pub func Array.clone (values: #[a]): #[a] => @storage.copy values
+pub func Array.clone (values: #[a]): #[a] => @copy values
 pub func Array.slice (values: #[a]) -> (start: U32) -> (count: U32): #[a] =>
   @array.slice values start count
 pub func Array.concat (left: #[a]) -> (right: #[a]): #[a] =>
@@ -917,7 +917,7 @@ pub func String.is_empty (value: String): Bool =>
 
 pub func String.copy (value: String): String =>
   let $String bytes = value
-  return $String (@storage.copy bytes)
+  return $String (@copy bytes)
 
 pub func String.as_bytes (value: String): &[U8] =>
   let $String bytes = value
@@ -925,7 +925,7 @@ pub func String.as_bytes (value: String): &[U8] =>
 
 pub func String.to_bytes (value: String): #[U8] =>
   let $String bytes = value
-  return @storage.copy bytes
+  return @copy bytes
 
 pub func String.from_bytes_view (raw: &[U8]): Maybe String =>
   if not (utf8_view_valid raw):
@@ -935,7 +935,7 @@ pub func String.from_bytes_view (raw: &[U8]): Maybe String =>
 pub func String.from_bytes (raw: #[U8]): Maybe String =>
   if not (utf8_view_valid (&raw[0..raw.length])):
     return $Nothing
-  return $Some ($String (@storage.copy raw))
+  return $Some ($String (@copy raw))
 
 pub func String.from_bytes_own (raw: own #[U8]): Maybe String =>
   if not (utf8_view_valid (&raw[0..raw.length])):

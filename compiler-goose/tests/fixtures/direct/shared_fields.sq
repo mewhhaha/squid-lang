@@ -1,5 +1,5 @@
 type Packet is data = $Packet {head: U32, tail: Array U32} | $Alternate {tail: Array U32, head: U32}
-func read (value: Packet) => return @storage.copy value.tail
+func read (value: Packet) => return @copy value.tail
 io first (n: U32): U32 => return do:
   let a = $Packet {head: 1, tail: #[n, 2]}
   let b = $Alternate {tail: #[30, 40, 50], head: 9}

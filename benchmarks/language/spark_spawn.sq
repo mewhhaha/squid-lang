@@ -17,8 +17,8 @@ io live (host: Array U32 -> U32 ! { Foreign }) => return do @effect.provider Sta
   use endpoint <- request 11
   return endpoint
 
-io twice (xs: Array U32): Array U32 => return spark #[@u32.mul x 2 | x <- xs]
-io spark_mix (xs: Array U32): Array U32 => return spark #[@u32.bit_xor (@u32.mul x 1664525) 1013904223 | x <- xs]
+io twice (xs: Array U32): Array U32 => return @spark #[@u32.mul x 2 | x <- xs]
+io spark_mix (xs: Array U32): Array U32 => return @spark #[@u32.bit_xor (@u32.mul x 1664525) 1013904223 | x <- xs]
 io ordinary_mix (xs: Array U32): Array U32 => return #[@u32.bit_xor (@u32.mul x 1664525) 1013904223 | x <- xs]
 io indexed_mix (xs: Array U32): Array U32 => return @array.generate xs.length (func i => return @u32.bit_xor (@u32.mul (xs.at i) 1664525) 1013904223)
 

@@ -53,7 +53,7 @@ io const array_SHAPE = func (count: U32) => return do:
   return total
 io const snapshot_SHAPE = func (count: U32) => return do:
   let values = @array.generate count (func index => return shape.make_SHAPE (@u32.to_f32 index))
-  let old = @storage.copy values
+  let old = @copy values
   if 0 < values.length and 0 < old.length:
     values[0] := shape.make_SHAPE 1000.0
     return shape.read_SHAPE values[0] + shape.read_SHAPE old[0]

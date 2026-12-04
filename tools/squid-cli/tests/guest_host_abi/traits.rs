@@ -76,7 +76,7 @@ fn invalid_associated_type_edit_preserves_last_good_revision() {
 
 const SOURCE: &str = r#"
 type Source s { item } is trait = { first: s -> item }
-const Array.Source: Source #[a] { item: a } = { first: func values => return if @u32.lt 0 (@array.length values) then copy (@array.get values 0) else @panic "empty" }
+const Array.Source: Source #[a] { item: a } = { first: func values => return if @u32.lt 0 (@array.length values) then @copy (@array.get values 0) else @panic "empty" }
 "#;
 
 #[test]

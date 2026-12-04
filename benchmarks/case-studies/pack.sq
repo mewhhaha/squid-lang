@@ -1,6 +1,6 @@
 func next_byte (input: #[U8]) -> (at: U32): U32 =>
   if at >= input.length:
-    return panic "truncated pack entry"
+    return @panic "truncated pack entry"
   return input[at].to_u32
 
 // The first two bytes carry kind and header length. Two little-endian words
@@ -17,7 +17,7 @@ io header (input: #[U8]): #[U8] =>
       break
     let byte = next_byte input at
     if shift >= 32 or (byte & 127) > (0xffffffff >> shift):
-      return panic "pack object size overflows"
+      return @panic "pack object size overflows"
     size := self | ((byte & 127) << shift)
     shift := self + 7
     at := self + 1
@@ -33,7 +33,7 @@ io header (input: #[U8]): #[U8] =>
       byte := next_byte input at
       at := self + 1
       if distance >= 0x1ffffff:
-        return panic "pack offset overflows"
+        return @panic "pack offset overflows"
       distance := ((self + 1) << 7) | (byte & 127)
   return #[kind.to_u8, at.to_u8, size.to_u8, (size >> 8).to_u8, (size >> 16).to_u8, (size >> 24).to_u8,
     distance.to_u8, (distance >> 8).to_u8, (distance >> 16).to_u8, (distance >> 24).to_u8]
@@ -48,26 +48,26 @@ func delta_size (input: #[U8]) -> (start: U32): (U32, U32) =>
     let byte = next_byte input at
     at := self + 1
     if bit == 4 and byte > 15:
-      return panic "delta size overflows"
+      return @panic "delta size overflows"
     value := self | ((byte & 127) << (bit * 7))
     if byte < 128:
       return (value, at)
-  return panic "delta size overflows"
+  return @panic "delta size overflows"
 
 type Delta is data = $Delta { start: U32, end: U32, size: U32 }
 type Base is data = $Base { start: U32, length: U32, in_result: Bool }
 
 func read_delta (input: #[U8]) -> (start: U32) -> (end: U32) -> (base_len: U32): Delta =>
   if end - start < 2:
-    return panic "truncated delta sizes"
+    return @panic "truncated delta sizes"
   let (declared, offset) = delta_size input start
   if declared != base_len:
-    return panic "delta base size differs"
+    return @panic "delta base size differs"
   let (size, commands) = delta_size input offset
   if commands > end:
-    return panic "truncated delta size"
+    return @panic "truncated delta size"
   if size > 33554432:
-    return panic "delta exceeds guest result limit"
+    return @panic "delta exceeds guest result limit"
   return $Delta { start: commands, end, size }
 
 func copy_operand (input: #[U8]) -> (start: U32) -> (cmd: U32): (U32, U32, U32) =>
@@ -101,7 +101,7 @@ func append_delta (result: own #[U8]) -> (input: #[U8]) -> (base: Base) -> (delt
       let (pos, length, next) = copy_operand input at cmd
       at := next
       if at > end or pos > base_len or length > base_len - pos or length > limit - written:
-        return panic "delta copy exceeds bounds"
+        return @panic "delta copy exceeds bounds"
       let start = base.start + pos
       if base.in_result:
         // The source is in the already written portion of this owner.
@@ -111,18 +111,18 @@ func append_delta (result: own #[U8]) -> (input: #[U8]) -> (base: Base) -> (delt
       written := self + length
     else:
       if cmd == 0 or cmd > end - at or cmd > limit - written:
-        return panic "invalid delta insert"
+        return @panic "invalid delta insert"
       result := Array.extend_view self (&input[at..at + cmd])
       at := self + cmd
       written := self + cmd
   if written != limit:
-    return panic "delta output size differs"
+    return @panic "delta output size differs"
   return result
 
 io delta (input: #[U8]): #[U8] =>
   let length = word input 0
   if length > input.length - 4:
-    return panic "truncated delta base"
+    return @panic "truncated delta base"
   let instructions = read_delta input (4 + length) input.length length
   let base = $Base { start: 4, length, in_result: false }
   let result: #[U8] = @storage.with_capacity instructions.size
@@ -135,7 +135,7 @@ io delta_tree (input: #[U8]): #[U8] =>
   let total = word input 0
   let external_bytes = word input 4
   if external_bytes > input.length - 8 or total > 67108864:
-    return panic "invalid delta batch"
+    return @panic "invalid delta batch"
   let result: #[U8] = @storage.with_capacity total
   let at = 8 + external_bytes
   for ever:
@@ -146,7 +146,7 @@ io delta_tree (input: #[U8]): #[U8] =>
     let delta_len = word input (at + 8)
     at := self + 12
     if delta_len > input.length - at:
-      return panic "truncated batch delta"
+      return @panic "truncated batch delta"
     let written = result.length
     let external = (token & 0x80000000) != 0
     let in_result = token != 0 and not external
@@ -154,19 +154,19 @@ io delta_tree (input: #[U8]): #[U8] =>
     let start = if in_result then token - 1 else 8 + offset
     if in_result:
       if start > written or length > written - start:
-        return panic "invalid batch base"
+        return @panic "invalid batch base"
     else:
       if offset > external_bytes or length > external_bytes - offset or (token == 0 and length != external_bytes):
-        return panic "invalid external batch base"
+        return @panic "invalid external batch base"
     let base = $Base { start, length, in_result }
     let end = at + delta_len
     let instructions = read_delta input at end length
     if instructions.size > total - written:
-      return panic "delta batch exceeds output size"
+      return @panic "delta batch exceeds output size"
     result := append_delta self input base instructions
     at := end
   if result.length != total:
-    return panic "delta batch output size differs"
+    return @panic "delta batch output size differs"
   return result
 
 // Each lane packs the range length and its starting offset. The high bit of
@@ -194,20 +194,20 @@ io delta_plan (input: #[U8]): #[U64] =>
       length := copy_length
       at := next
       if at > instructions.end or offset > base_len or length > base_len - offset:
-        return panic "delta copy exceeds bounds"
+        return @panic "delta copy exceeds bounds"
     else:
       if cmd == 0 or cmd > instructions.end - at:
-        return panic "invalid delta insert"
+        return @panic "invalid delta insert"
       offset := (at - 4) | 0x80000000
       length := cmd
       at := self + cmd
     if length > instructions.size - written:
-      return panic "delta output exceeds size"
+      return @panic "delta output exceeds size"
     // A highly fragmented plan is handled by the materializing decoder.
     if spans.length == 4096:
       return #[]
     spans := @storage.push self ((length.to_u64 << 32) | offset.to_u64)
     written := self + length
   if written != instructions.size:
-    return panic "delta output size differs"
+    return @panic "delta output size differs"
   return spans

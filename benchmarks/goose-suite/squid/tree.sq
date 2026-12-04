@@ -10,7 +10,7 @@ func build_rec (pool: own #[U32]) -> (d: U32) -> (root: U32) -> (seed: U64): #[U
   let slot = root >> 1
   let shift = (root & 1) << 4
   if slot >= pool.length:
-    panic "tree slot out of bounds"
+    @panic "tree slot out of bounds"
   pool[slot] := self | ((seed % 1000u64).to_u32 << shift)
   if d == 0:
     return pool
@@ -24,7 +24,7 @@ io bench (): #[U32] =>
   let total: I64 = 0i64
   let pairs = cap / 2
   if pairs >= pool.length:
-    panic "tree pool too small"
+    @panic "tree pool too small"
   for p in 0 .. PASSES:
     // Each pass visits every node in the tree's stored postorder.
     for i in 0 .. pairs:

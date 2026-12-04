@@ -77,12 +77,12 @@ fn rejects_mutable_captures_rebinds_and_effects() {
             r###"
 io bad (n: U32): #[U32] =>
   let xs = @array.fill n 7
-  return par_spark #[xs[i] + 1 | i <- 0 .. xs.length]
+  return @par_spark #[xs[i] + 1 | i <- 0 .. xs.length]
 "###,
             "parallel_mutable_capture",
         ),
         (
-            "io bad (xs: #[U32]): #[U32] =>\n  return par_spark #[x * 2 | x <- xs]\n",
+            "io bad (xs: #[U32]): #[U32] =>\n  return @par_spark #[x * 2 | x <- xs]\n",
             "parallel_mutable_capture",
         ),
         (
@@ -90,7 +90,7 @@ io bad (n: U32): #[U32] =>
 type Box is data = $Box { items: #[U32] }
 io bad (n: U32): U32 =>
   let b = $Box { items: @array.fill n 3 }
-  return par_reduce 0 (func a -> c => a + c) #[b.items[i] | i <- 0 .. b.items.length]
+  return @par_reduce 0 (func a -> c => a + c) #[b.items[i] | i <- 0 .. b.items.length]
 "###,
             "parallel_mutable_capture",
         ),
@@ -98,7 +98,7 @@ io bad (n: U32): U32 =>
             r###"
 io bad (n: U32): #[U32] =>
   let total = 0
-  return par_spark #[(do:
+  return @par_spark #[(do:
     total := self + i
     return i) | i <- 0 .. n]
 "###,
@@ -107,7 +107,7 @@ io bad (n: U32): #[U32] =>
         (
             r###"
 io bad (cb: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
-  return par_reduce 0 (func a -> b => a + b) #[(do:
+  return @par_reduce 0 (func a -> b => a + b) #[(do:
     use v <- cb i
     return v) | i <- 0 .. 16]
 "###,
@@ -116,7 +116,7 @@ io bad (cb: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
         (
             r###"
 io bad (cb: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
-  return par_reduce 0 (func a -> b => do:
+  return @par_reduce 0 (func a -> b => do:
     use v <- cb (a + b)
     return v) #[i | i <- 0 .. 16]
 "###,
@@ -135,15 +135,15 @@ fn parallel_spark_over_frozen_arrays_and_ranges() {
 func mix (x: U32) -> (k: U32): U32 => (x * 2654435761) ^ (k * 40503)
 
 io map_frozen (n: U32): #[U32] =>
-  let raw = spark #[i * 3 + 1 | i <- 0 .. n]
+  let raw = @spark #[i * 3 + 1 | i <- 0 .. n]
   let frozen: *#[U32] = freeze raw
   let scale: U32 = 17
-  return par_spark #[mix frozen[i] scale | i <- 0 .. frozen.length]
+  return @par_spark #[mix frozen[i] scale | i <- 0 .. frozen.length]
 
 io map_source (n: U32): #[U32] =>
-  let raw = spark #[i + 5 | i <- 0 .. n]
+  let raw = @spark #[i + 5 | i <- 0 .. n]
   let frozen: *#[U32] = freeze raw
-  return par_spark #[x * x + 1 | x <- frozen]
+  return @par_spark #[x * x + 1 | x <- frozen]
 "###;
     let mut guest = guest(&compile(source));
     assert!(lanes(&mut guest, "map_frozen", 0).is_empty());
@@ -185,14 +185,14 @@ func add_f64 (a: F64) -> (b: F64): F64 => a + b
 
 io sum_u64 (n: U32): U64 =>
   // Non-identity init (100u64) must be applied exactly once even across 32 chunks!
-  return par_reduce 100u64 (func a -> b => a + b) #[((i.to_u64 + 1u64) * 3u64) | i <- 0 .. n]
+  return @par_reduce 100u64 (func a -> b => a + b) #[((i.to_u64 + 1u64) * 3u64) | i <- 0 .. n]
 
 io sum_f64_bits (n: U32): U64 =>
-  let acc = par_reduce 0.5f64 add_f64 #[1.0f64 / (i.to_f64 + 1.0f64) | i <- 0 .. n]
+  let acc = @par_reduce 0.5f64 add_f64 #[1.0f64 / (i.to_f64 + 1.0f64) | i <- 0 .. n]
   return acc.to_bits
 
 io sum_host_view (buf: &[U8]): U64 =>
-  return par_reduce 0u64 (func a -> b => a + b) #[b.to_u64 * 7u64 | b <- buf]
+  return @par_reduce 0u64 (func a -> b => a + b) #[b.to_u64 * 7u64 | b <- buf]
 "###;
     let mut guest = guest(&compile(source));
     for (n, expected) in [(0, 100), (5, 145), (2048, 6294628)] {
@@ -252,7 +252,7 @@ func check_item (i: U32): U32 =>
   return i
 
 io boom (n: U32): U32 =>
-  return par_reduce 0 (func a -> b => a + b) #[check_item i | i <- 0 .. n]
+  return @par_reduce 0 (func a -> b => a + b) #[check_item i | i <- 0 .. n]
 "###;
     guest(&compile(source)).call_expect_trap("boom", AbiValue::U32(512));
     for opt in ["--opt=fast", "--opt=peak"] {

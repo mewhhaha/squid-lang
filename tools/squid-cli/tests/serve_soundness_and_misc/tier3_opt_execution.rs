@@ -15,7 +15,7 @@ io spark_f32_unroll (n: U32): #[F32] =>
   for _ in 0 .. 3:
     if px.length < n or vx.length < n:
       break
-    px := spark #[px[i] + vx[i] * 2.0 + px[i] * 0.0 | i <- 0 .. n]
+    px := @spark #[px[i] + vx[i] * 2.0 + px[i] * 0.0 | i <- 0 .. n]
   return px
 
 // 2. 4x unrolled spark Bool mask load/store across arbitrary counts
@@ -27,7 +27,7 @@ io spark_bool_unroll (n: U32): #[U32] =>
   for i in 0 .. n:
     a[i] := i % 5
     b[i] := (i * 3) % 5
-  let mask = spark #[a[i] >= b[i] | i <- 0 .. n]
+  let mask = @spark #[a[i] >= b[i] | i <- 0 .. n]
   let out = @array.fill n 0
   if mask.length < n or out.length < n:
     return out
@@ -446,7 +446,7 @@ func step_boxed (st: own BoxedState) -> (cmd: U32): (BoxedState, U32) =>
     extra := self + 5
   if cmd == 2:
     // Fast-path with temporary snapshot allocation (released by releaseEntry)
-    let tmp = @storage.copy a
+    let tmp = @copy a
     let tsum: U32 = 0
     for i in 0 .. tmp.length:
       tsum := self + tmp[i]

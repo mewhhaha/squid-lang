@@ -6,7 +6,7 @@ import .function;
 // A body that begins at the top of the generator's stacks.
 fn newFn(g: Generator&, unit: u32, instance_id: u32) -> Fn {
     g.s.serial += 1;
-    return Fn { sites_base:squid_direct_relocations::mark(), unit: unit, instance_id: instance_id, serial: g.s.serial, handles_base: g.s.handles.len, handle_cells_base: g.s.handle_cells_len, code_base: g.s.code.len, locals_base: g.s.locals.len, shadows_base: g.s.v128_shadows.len, labels_base: g.s.labels.len };
+    return Fn { sites_base:squid_direct_relocations::mark(), unit: unit, instance_id: instance_id, serial: g.s.serial, handles_base: g.s.handles.len, handle_cells_base: g.s.handle_cells_len, code_base: g.s.code.len, locals_base: g.s.locals.len, shadows_base: g.s.v128_shadows.len, labels_base: g.s.labels.len, physical_labels_base: g.s.labels.len };
 }
 
 // ----- host boundary -----------------------------------------------------
@@ -3369,7 +3369,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     }
     g.s.slots[slot] = squid_direct_emit::Slot { true, made };
     let exit = open(g, f, OP_block);
-    g.s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
+    g.s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function, named_unit: unit, named_declaration: body.declaration_name, named_result: g.s.instances[id].result });
     if root != 0 && m.node(root).tag == squid_check_core::Tag.block_ && m.node(root).c == 0 {
         f.fn_return_block = root;
     } else if root != 0 && m.node(root).tag == squid_check_core::Tag.return_ && m.node(root).a != 0 && m.node(m.node(root).a).tag == squid_check_core::Tag.block_ && m.node(m.node(root).a).c == 0 {
@@ -3871,7 +3871,13 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         g.s.slots[slot] = squid_direct_emit::Slot { true, made };
     }
     let exit = open(g, f, OP_block);
-    g.s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function });
+    var active_label = squid_direct_emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: squid_direct_emit::LabelKind.function };
+    if key.kind == squid_direct_emit::InstanceKind.named {
+        active_label.named_unit=unit;
+        active_label.named_declaration=namedReturnDeclaration(g, BindingRef { unit, key.id });
+        active_label.named_result=g.s.instances[id].result;
+    }
+    g.s.labels.push(active_label);
     var has_tco_loop = false;
     if key.kind == squid_direct_emit::InstanceKind.named && !closure {
         if root != 0 && m.node(root).tag == squid_check_core::Tag.block_ && m.node(root).c == 0 {

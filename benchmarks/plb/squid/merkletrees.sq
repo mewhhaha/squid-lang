@@ -14,7 +14,7 @@ func alloc_node (nodes: own #[MNode]) -> (freelist: own #[U32]) -> (flen: U32) -
     let nflen = flen - 1
     let idx = freelist.at nflen
     if idx >= nodes.length:
-      panic "freelist index out of bounds"
+      @panic "freelist index out of bounds"
     nodes[idx] := nd
     return (idx, nodes, freelist, nflen)
   let idx = nodes.length
@@ -30,7 +30,7 @@ func make_tree (depth: U32) -> (nodes: own #[MNode]) -> (freelist: own #[U32]) -
 
 func cal_hash (idx: U32) -> (nodes: own #[MNode]): #[MNode] =>
   if idx >= nodes.length:
-    panic "node index out of bounds"
+    @panic "node index out of bounds"
   let nd = nodes[idx]
   if (nd.flags & 1) != 0:
     return nodes
@@ -43,7 +43,7 @@ func cal_hash (idx: U32) -> (nodes: own #[MNode]): #[MNode] =>
   nodes := cal_hash nd.r self
   let h = (nodes.at nd.l).hash + (nodes.at nd.r).hash
   if idx >= nodes.length:
-    panic "node index out of bounds"
+    @panic "node index out of bounds"
   nodes[idx] := $MNode { hash: h, val: nd.val, l: nd.l, r: nd.r, flags: nd.flags | 1 }
   return nodes
 

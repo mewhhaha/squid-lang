@@ -200,7 +200,7 @@ func world_step (st: own EcsWorld) -> (cmd: U32): (EcsWorld, U32) =>
       active_meta := next_am
     out := ecs.membership_revision active_meta
   if cmd == 5:
-    let snap_alive = $ecs.Entities { count: alive.count, words: @storage.copy alive.words }
+    let snap_alive = $ecs.Entities { count: alive.count, words: @copy alive.words }
     let snap_pos: ecs.Pool Pos = ecs.copy_into identity (ecs.pool ()) pos
     let snap_vel: ecs.Pool Vel = ecs.copy_into identity (ecs.pool ()) vel
     let snap_act: ecs.Pool Bool = ecs.copy_into identity (ecs.pool ()) active
@@ -256,9 +256,9 @@ func step_soa (st: own SoaWorld) -> (_: U32): (SoaWorld, U32) =>
   let $SoaWorld { px, py, pz, vx, vy, vz } = st
   let n = px.length
   for _ in 0 .. 100:
-    px := spark #[px[i] + vx[i] | i <- 0 .. n]
-    py := spark #[py[i] + vy[i] | i <- 0 .. n]
-    pz := spark #[pz[i] + vz[i] | i <- 0 .. n]
+    px := @spark #[px[i] + vx[i] | i <- 0 .. n]
+    py := @spark #[py[i] + vy[i] | i <- 0 .. n]
+    pz := @spark #[pz[i] + vz[i] | i <- 0 .. n]
   let sum: U32 = 0
   for i in 0 .. n:
     sum := self + F32.to_u32 ((px[i] + py[i] + pz[i]) * 16.0)

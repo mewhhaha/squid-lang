@@ -22,7 +22,7 @@ func empty_fallback (_: U32): U32 => 0u32
 io count_newlines_par (buf: &[U8]): U32 =>
   if buf.length == 0u32:
     return empty_fallback 0u32
-  return par_reduce 0u32 (+) #[if buf[i] == 10u8 then 1u32 else 0u32 | i <- 0u32..buf.length]
+  return @par_reduce 0u32 (+) #[if buf[i] == 10u8 then 1u32 else 0u32 | i <- 0u32..buf.length]
 
 // End-to-end scaling pipeline combining region:, par_spark, std/iter, std/ring, and std/pool:
 io run_pipeline (n: U32): U32 =>
@@ -31,9 +31,9 @@ io run_pipeline (n: U32): U32 =>
 
   // 1. Deterministic O(1) scratch region returning only an owned summary array:
   let summary: #[U32] = region:
-    let mixed = par_spark #[mix32 (i + 1u32) | i <- 0u32..n]
+    let mixed = @par_spark #[mix32 (i + 1u32) | i <- 0u32..n]
     let mv = &mixed[0u32..mixed.length]
-    let total = par_reduce 0u32 (+) #[mv[i] | i <- 0u32..mv.length]
+    let total = @par_reduce 0u32 (+) #[mv[i] | i <- 0u32..mv.length]
     let filtered = iter.from_view mv
       |> iter.filter (func (x: U32) => (x & 3u32) == 0u32)
       |> iter.map (func (x: U32) => x >> 2u32)

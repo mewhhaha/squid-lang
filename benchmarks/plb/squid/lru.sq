@@ -8,7 +8,7 @@ type Node is data = $Node { key: U32, val: U32, prev: U32, next: U32 }
 
 func find_slot (slots: #[Slot]) -> (shift: U32) -> (key: U32): U32 =>
   if slots.length == 0:
-    panic "empty lru table"
+    @panic "empty lru table"
   let mask = slots.length - 1
   let i = (key * 2654435769) >> shift
   for ever:
@@ -33,13 +33,13 @@ io bench (inp: #[U32]): #[U32] =>
   let shift = 32 - bits
   let slots = @array.fill nslots ($Slot { key: 0, node: NONE })
   if slots.length == 0:
-    panic "empty lru table"
+    @panic "empty lru table"
   let mask = slots.length - 1
 
   // Sentinel head = 0; pool capacity = size + 1 (16 bytes/node).
   let nodes = @array.fill (size + 1) ($Node { key: 0, val: 0, prev: 0, next: 0 })
   if nodes.length == 0:
-    panic "empty node pool"
+    @panic "empty node pool"
   let pool_used: U32 = 1
   let count: U32 = 0
 
@@ -56,17 +56,17 @@ io bench (inp: #[U32]): #[U32] =>
     let f = slots[at].node
     if f != NONE:
       if f >= nodes.length:
-        panic "node index out of bounds"
+        @panic "node index out of bounds"
       let nd = nodes[f]
       let prev = nd.prev
       let next = nd.next
       if prev >= nodes.length or next >= nodes.length:
-        panic "node link out of bounds"
+        @panic "node link out of bounds"
       nodes[prev].next := next
       nodes[next].prev := prev
       let hp = nodes[0].prev
       if hp >= nodes.length:
-        panic "node head out of bounds"
+        @panic "node head out of bounds"
       nodes[f] := $Node { key: nd.key, val: k0, prev: hp, next: 0 }
       nodes[hp].next := f
       nodes[0].prev := f
@@ -74,18 +74,18 @@ io bench (inp: #[U32]): #[U32] =>
       if count == size:
         let lru = nodes[0].next
         if lru >= nodes.length:
-          panic "lru node out of bounds"
+          @panic "lru node out of bounds"
         let lnd = nodes[lru]
         let old = find_slot slots shift lnd.key
         let prev = lnd.prev
         let next = lnd.next
         if prev >= nodes.length or next >= nodes.length:
-          panic "node link out of bounds"
+          @panic "node link out of bounds"
         nodes[prev].next := next
         nodes[next].prev := prev
         let hp = nodes[0].prev
         if hp >= nodes.length:
-          panic "node head out of bounds"
+          @panic "node head out of bounds"
         nodes[lru] := $Node { key: k0, val: k0, prev: hp, next: 0 }
         nodes[hp].next := lru
         nodes[0].prev := lru
@@ -107,7 +107,7 @@ io bench (inp: #[U32]): #[U32] =>
         pool_used := self + 1
         let hp = nodes[0].prev
         if e >= nodes.length or hp >= nodes.length:
-          panic "node pool out of bounds"
+          @panic "node pool out of bounds"
         nodes[e] := $Node { key: k0, val: k0, prev: hp, next: 0 }
         nodes[hp].next := e
         nodes[0].prev := e
@@ -119,17 +119,17 @@ io bench (inp: #[U32]): #[U32] =>
     let g = slots[(find_slot slots shift k1) & mask].node
     if g != NONE:
       if g >= nodes.length:
-        panic "node index out of bounds"
+        @panic "node index out of bounds"
       let nd = nodes[g]
       let prev = nd.prev
       let next = nd.next
       if prev >= nodes.length or next >= nodes.length:
-        panic "node link out of bounds"
+        @panic "node link out of bounds"
       nodes[prev].next := next
       nodes[next].prev := prev
       let hp = nodes[0].prev
       if hp >= nodes.length:
-        panic "node head out of bounds"
+        @panic "node head out of bounds"
       nodes[g] := $Node { key: nd.key, val: nd.val, prev: hp, next: 0 }
       nodes[hp].next := g
       nodes[0].prev := g

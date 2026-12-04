@@ -16,7 +16,7 @@ func after_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (separator_at: 
         let value: Field = {start, end, next: separator_at, separator: 10, escaped}
         return $Some value
       return $Nothing
-    return panic "CSV separator out of bounds"
+    return @panic "CSV separator out of bounds"
   let separator = input[separator_at]
   if separator == 44 or separator == 10:
     let value: Field = {start, end, next: separator_at + 1, separator, escaped}
@@ -28,7 +28,7 @@ func after_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (separator_at: 
     if next_at < input.length and input[next_at] == 10:
       let value: Field = {start, end, next: separator_at + 2, separator: 10, escaped}
       return $Some value
-  return panic "invalid CSV separator"
+  return @panic "invalid CSV separator"
 
 func field (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Field =>
   if at < input.length and input[at] == 34:
@@ -38,7 +38,7 @@ func field (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Field =>
     for ever:
       let $Some end = bytes.index_of_byte 34 scan input else:
         if eof:
-          return panic "unterminated quoted CSV field"
+          return @panic "unterminated quoted CSV field"
         return $Nothing
       let next_end = end + 1
       if next_end >= input.length or input[next_end] != 34:
@@ -122,7 +122,7 @@ func field_span (field: Field): Span =>
 
 func record (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Row =>
   if at >= input.length:
-    return panic "CSV record out of bounds"
+    return @panic "CSV record out of bounds"
   if input[at] == 34:
     if let $Some row = quoted_record input at:
       return $Some row
@@ -132,15 +132,15 @@ func record (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Row =>
   let $Some agency = field input at eof else:
     return $Nothing
   if agency.separator != 44:
-    return panic "expected three CSV columns"
+    return @panic "expected three CSV columns"
   let $Some borough = field input agency.next eof else:
     return $Nothing
   if borough.separator != 44:
-    return panic "expected three CSV columns"
+    return @panic "expected three CSV columns"
   let $Some complaint = field input borough.next eof else:
     return $Nothing
   if complaint.separator != 10:
-    return panic "expected three CSV columns"
+    return @panic "expected three CSV columns"
   let value: Row = {agency: field_span agency, borough: field_span borough,
     complaint: field_span complaint, next: complaint.next}
   return $Some value
@@ -163,7 +163,7 @@ func is_nypd (input: #[U8]) -> (span: Span): Bool =>
   if span.end - s != 4:
     return false
   if s >= input.length or 4 > input.length - s:
-    return panic "CSV span out of bounds"
+    return @panic "CSV span out of bounds"
   return input[s] == 78 and input[s + 1] == 89 and input[s + 2] == 80 and input[s + 3] == 68
 
 // Mix full words so short fields avoid a dependency for each byte.
@@ -195,7 +195,7 @@ func hash_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (before: U64): U
   else:
     let low_len = min 8 tail
     if at > input.length or tail > input.length - at or low_len > input.length - at:
-      return panic "CSV hash field out of bounds"
+      return @panic "CSV hash field out of bounds"
     for i in 0 .. low_len:
       low := self | (input[at + i].to_u64 << (i * 8).to_u64)
     for i in 8 .. tail:
@@ -216,7 +216,7 @@ func grow_heads (capacity: U32) -> (groups: own #[Group]) =>
     let group = groups[index]
     let bucket = group.hash & (capacity - 1)
     if bucket >= heads.length:
-      return panic "CSV hash bucket out of bounds"
+      return @panic "CSV hash bucket out of bounds"
     groups[index].next := heads[bucket]
     heads[bucket] := index + 1
   return (groups, heads)
@@ -242,7 +242,7 @@ func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own
       keys := Array.extend_view self (&input[key.first..key.split])
       keys := Array.extend_view self (&input[key.next..key.end])
     if bucket >= heads.length:
-      return panic "CSV hash bucket out of bounds"
+      return @panic "CSV hash bucket out of bounds"
     let head = heads[bucket]
     groups := @storage.push self {start: position, split: position + split, end: keys.length, count: 1, next: head, hash}
     heads[bucket] := groups.length
@@ -253,10 +253,10 @@ func count_key (input: #[U8]) -> (key: Key) -> (keys: own #[U8]) -> (groups: own
   else:
     let idx = link - 1
     if idx >= groups.length:
-      return panic "CSV group index out of bounds"
+      return @panic "CSV group index out of bounds"
     let count = groups[idx].count
     if count == 0xffffffff:
-      return panic "CSV count exceeds U32"
+      return @panic "CSV count exceeds U32"
     groups[idx].count := count + 1
   return (keys, groups, heads)
 
@@ -271,7 +271,7 @@ func count_escaped_key (input: #[U8]) -> (borough: Span) -> (complaint: Span) ->
 func compare_field (keys: #[U8]) -> (a: U32) -> (a_end: U32) -> (b: U32) -> (b_end: U32): I32 =>
   let length = if a_end - a < b_end - b then a_end - a else b_end - b
   if a > keys.length or length > keys.length - a or b > keys.length or length > keys.length - b:
-    return panic "CSV compare_field out of bounds"
+    return @panic "CSV compare_field out of bounds"
   for i in 0 .. length:
     let left = keys[a + i].to_i32
     let right = keys[b + i].to_i32
@@ -296,7 +296,7 @@ func sift_groups (keys: #[U8]) -> (limit: U32) -> (start: U32) -> (groups: own #
     if right < limit and compare_group keys (groups.at left) (groups.at right) < 0:
       child := right
     if parent >= groups.length or child >= groups.length:
-      return panic "CSV heap index out of bounds"
+      return @panic "CSV heap index out of bounds"
     let prior = groups[parent]
     let next = groups[child]
     if compare_group keys prior next >= 0:
@@ -320,7 +320,7 @@ func sort_groups (keys: #[U8]) -> (groups: own #[Group]): #[Group] =>
       break
     end := self - 1
     if end >= groups.length:
-      return panic "CSV heap length out of bounds"
+      return @panic "CSV heap length out of bounds"
     let first = groups[0]
     groups[0] := groups[end]
     groups[end] := first
@@ -329,7 +329,7 @@ func sort_groups (keys: #[U8]) -> (groups: own #[Group]): #[Group] =>
 
 func write_field (keys: #[U8]) -> (start: U32) -> (end: U32) -> (out: own #[U8]): #[U8] =>
   if end > keys.length:
-    return panic "CSV write_field out of bounds"
+    return @panic "CSV write_field out of bounds"
   let quoted = false
   for i in start .. end:
     let byte = keys[i]
@@ -365,7 +365,7 @@ func check_header (input: #[U8]) -> (row: Row): Unit =>
   let borough_matches = bytes.equal_range input row.borough.start row.borough.end (bytes.from_text "borough")
   let kind_matches = bytes.equal_range input row.complaint.start row.complaint.end (bytes.from_text "complaint_type")
   if not (agency_matches and borough_matches and kind_matches):
-    return panic "unexpected CSV columns"
+    return @panic "unexpected CSV columns"
   return ()
 
 // A read discards consumed bytes and fills the window after any unfinished record.
@@ -411,5 +411,5 @@ io stream_counts (read: U32 -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
     if eof:
       break
   if not saw_header:
-    return panic "expected CSV header"
+    return @panic "expected CSV header"
   return publish keys groups

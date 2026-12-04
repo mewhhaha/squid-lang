@@ -1,4 +1,16 @@
 pub func generate count -> generator => @array.generate count generator
+
+/// Return up to `count` successive values, starting with `seed`.
+pub func iterate (count: U32) -> (advance: a -> a ! {| e}) -> (seed: a): #[a] ! {| e} =>
+  let values = #[]
+  let current = seed
+  for index in 0..count:
+    if index != 0:
+      use next <- advance current
+      current := next
+    values := self.push current
+  return values
+
 pub func fill count -> value => @array.fill count value
 pub func length values => values.length
 pub func is_empty values => values.length == 0
@@ -7,7 +19,7 @@ pub func is_empty values => values.length == 0
 pub func at index -> values => values.at index
 pub func replace index -> value -> values =>
   if index >= values.length:
-    panic "array index out of bounds"
+    @panic "array index out of bounds"
   return @array.set values index value
 
 pub func get index -> values => return
@@ -38,7 +50,7 @@ pub func map transform -> values => return
 // start/count, followed by the collection, like at/get/replace/set above.
 pub func slice start -> count -> values =>
   if start > values.length or count > values.length - start:
-    panic "array slice out of bounds"
+    @panic "array slice out of bounds"
   return generate count (func index => values.at (start + index))
 
 // Inclusive U32 scan into one independent destination.
@@ -93,10 +105,10 @@ pub func flatten_read (read: U32 -> a) -> (length: U32) -> ranges =>
   for index in 0 .. ranges.length:
     let range = ranges.at index
     if range.start > length or range.count > length - range.start:
-      panic "array flatten range out of bounds"
+      @panic "array flatten range out of bounds"
     let next = total + range.count
     if next < total:
-      panic "array flatten length overflow"
+      @panic "array flatten length overflow"
     total := next
   let result: #[a] = #[]
   for index in 0 .. ranges.length:
@@ -112,7 +124,7 @@ pub func concat left -> right : #[a] =>
   let right_count: U32 = right.length
   let count: U32 = left_count + right_count
   if count < left_count:
-    panic "array concatenation length overflow"
+    @panic "array concatenation length overflow"
   let read_left: U32 -> a = func (index: U32) : a => left.at index
   let read_right: U32 -> a = func (index: U32) : a => right.at index
   return generate count (func (index: U32) : a => return
@@ -122,13 +134,24 @@ pub func concat left -> right : #[a] =>
 pub func push (value: a) -> values : #[a] =>
   let count: U32 = values.length
   if count == 0xFFFFFFFF:
-    panic "array append length overflow"
+    @panic "array append length overflow"
   let read: U32 -> a = func (index: U32) : a => values.at index
   return generate (count + 1) (func (index: U32) : a => if index == count then value else read index)
 
 // zip stops at the end of the shorter input.
 pub func zip left -> right => return
   generate (min left.length right.length) (func index => (left.at index, right.at index))
+
+// Turn rows into columns. Ragged rows trap. Empty and zero-width inputs return #[].
+pub func transpose (rows: #[#[a]]): #[#[a]] =>
+  if rows.length == 0:
+    return #[]
+  let width = rows[0].length
+  for row in rows:
+    if row.length != width:
+      @panic "array transpose requires equal row lengths"
+  return generate width (func column =>
+    return generate rows.length (func row => (rows.at row).at column))
 
 pub func fold_left reduce -> initial -> values =>
   let state = initial

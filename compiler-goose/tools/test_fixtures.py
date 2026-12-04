@@ -472,6 +472,20 @@ qualified imports. Re-recorded `expected.json`: 0 exit-code diffs, 0 diagnostic
 diffs, 0 Wasm byte/SHA diffs across all 113 fixtures; only JSON prelude work
 counters updated (+3 prelude bodies in `std/prelude.sq`).
 
+Type Inference Improvements (4 December 2026: call-site literal propagation,
+deferred literal defaulting for unannotated helpers/consts, operator & trait
+result narrowing, unannotated destructuring patterns, partial `where` clauses,
+and direct backend reverse-operator dispatch) expanded call-site literal uses
+before defaulting, deferred literal defaulting for unannotated helpers and
+untyped module constants (fixing `schemeIntoWork` pending-literal outer
+tracking), added operator right-operand/return-type/reverse-dispatch narrowing
+plus direct-backend `radd`/`rsub`/`rmul`/`rdiv`/`rrem` dispatch, and enabled
+record pattern inference on type variables and partial `where`
+annotations. Re-recorded `expected.json`: 0 exit-code diffs, 0 diagnostic
+diffs; 113 of 114 fixtures keep byte-identical Wasm, and
+`direct/generic_comprehensions.sq` shrinks by 4 bytes (7670 -> 7666) by
+inferring `3` directly as `U32` and dropping a redundant local.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

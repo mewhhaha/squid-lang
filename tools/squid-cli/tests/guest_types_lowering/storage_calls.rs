@@ -622,7 +622,7 @@ io const answer = func (input: U32): U32 => return do:
     );
     run(
         r##"
-const copied = func (rows: Array U32) => return @storage.copy rows
+const copied = func (rows: Array U32) => return @copy rows
 io const answer = func (input: U32): U32 => return do:
   let original: Array U32 = #[input]
   let independent = copied original

@@ -5,8 +5,8 @@ io dot_lengths (args: #[U32]): U32 =>
   let n_left = args.at 0
   let n_right = args.at 1
   let seed = args.at 2
-  let left = spark #[(seed + i * 17) & 0x3ff | i <- 0 .. n_left]
-  let right = spark #[(seed + i * 31) & 0x3ff | i <- 0 .. n_right]
+  let left = @spark #[(seed + i * 17) & 0x3ff | i <- 0 .. n_left]
+  let right = @spark #[(seed + i * 31) & 0x3ff | i <- 0 .. n_right]
   return iter.zip_arrays left right
     |> iter.map (func pair =>
       let (a, b) = pair
@@ -17,8 +17,8 @@ io dot_chained_xor (args: #[U32]): U32 =>
   let n_left = args.at 0
   let n_right = args.at 1
   let seed = args.at 2
-  let left = spark #[(seed + i * 13 + 3) | i <- 0 .. n_left]
-  let right = spark #[(seed + i * 29 + 7) | i <- 0 .. n_right]
+  let left = @spark #[(seed + i * 13 + 3) | i <- 0 .. n_left]
+  let right = @spark #[(seed + i * 29 + 7) | i <- 0 .. n_right]
   return iter.zip_arrays left right
     |> iter.map (func pair =>
       let (a, b) = pair
@@ -31,8 +31,8 @@ io dot_views (args: #[U32]): U32 =>
   let n_right = args.at 1
   let off_l = args.at 2
   let off_r = args.at 3
-  let left = spark #[i * 3 + 1 | i <- 0 .. n_left]
-  let right = spark #[i * 5 + 2 | i <- 0 .. n_right]
+  let left = @spark #[i * 3 + 1 | i <- 0 .. n_left]
+  let right = @spark #[i * 5 + 2 | i <- 0 .. n_right]
   let lv = left.view off_l n_left
   let rv = right.view off_r n_right
   return iter.zip_views lv rv

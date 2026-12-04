@@ -93,7 +93,7 @@ io const wide_source_trap = func (log: Array U32 -> U32 ! {Foreign}): Unit ! {Fo
   use _ <- merge_logged target log late_src late_src 0 23 63 0
   return ()
 io const wide_alias = func (): Array U32 => return do:
-  let rows = @storage.copy wide_src
+  let rows = @copy wide_src
   return merge rows rows.copy 0 23 47
 io const wide_ties = func (right: U32): Array U32 => return do:
   let rows: Array U32 = @array.fill 48 7
@@ -114,7 +114,7 @@ io const positions = func (bounds: Array U32): U32 => return do:
     let equal: Array U32 = @array.fill 48 7
     return merge_positions target equal (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
   if @u32.eq (bounds.at 5) 3:
-    let rows = @storage.copy wide_src
+    let rows = @copy wide_src
     return merge_positions rows rows.copy (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
   return merge_positions target wide_src (bounds.at 0) (bounds.at 1) (bounds.at 2) (bounds.at 4)
 "###;

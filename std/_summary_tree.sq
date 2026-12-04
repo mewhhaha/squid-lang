@@ -24,7 +24,7 @@ func node_total identity -> (node: Node s) => case node of
   $Leaf value => value
   $Branch { total } => total
 func nonempty_total (node: Node s) => case node of
-  $Empty => panic "empty summary branch"
+  $Empty => @panic "empty summary branch"
   $Leaf value => value
   $Branch { total } => total
 
@@ -36,7 +36,7 @@ func branch (combine: s -> s -> s) -> (left: Node s) -> (right: Node s) : Node s
   let left_length = node_length left
   let right_length = node_length right
   if U32.gt right_length (@u32.sub 4294967295 left_length):
-    return panic "summary length overflow"
+    return @panic "summary length overflow"
   let height = node_height left
   if U32.gt (node_height right) height:
     height := node_height right
@@ -52,19 +52,19 @@ func branch (combine: s -> s -> s) -> (left: Node s) -> (right: Node s) : Node s
 func balance (combine: s -> s -> s) -> (left: Node s) -> (right: Node s) : Node s =>
   if U32.gt (node_height left) (@u32.add (node_height right) 1):
     let $Branch { left: far, right: near } = left else:
-      return panic "invalid summary height"
+      return @panic "invalid summary height"
     if U32.ge (node_height far) (node_height near):
       return branch combine far (branch combine near right)
     let $Branch { left: middle_left, right: middle_right } = near else:
-      return panic "invalid summary height"
+      return @panic "invalid summary height"
     return branch combine (branch combine far middle_left) (branch combine middle_right right)
   if U32.gt (node_height right) (@u32.add (node_height left) 1):
     let $Branch { left: near, right: far } = right else:
-      return panic "invalid summary height"
+      return @panic "invalid summary height"
     if U32.ge (node_height far) (node_height near):
       return branch combine (branch combine left near) far
     let $Branch { left: middle_left, right: middle_right } = near else:
-      return panic "invalid summary height"
+      return @panic "invalid summary height"
     return branch combine (branch combine left middle_left) (branch combine middle_right far)
   return branch combine left right
 
@@ -75,16 +75,16 @@ func join (combine: s -> s -> s) -> (left: Node s) -> (right: Node s) : Node s =
     return left
   if U32.gt (node_height left) (@u32.add (node_height right) 1):
     let $Branch { left: far, right: near } = left else:
-      return panic "invalid summary height"
+      return @panic "invalid summary height"
     return balance combine far (join combine near right)
   if U32.gt (node_height right) (@u32.add (node_height left) 1):
     let $Branch { left: near, right: far } = right else:
-      return panic "invalid summary height"
+      return @panic "invalid summary height"
     return balance combine (join combine left near) far
   return branch combine left right
 
 func drop_first (combine: s -> s -> s) -> (node: Node s) : Node s => case node of
-  $Empty => panic "summary index out of bounds"
+  $Empty => @panic "summary index out of bounds"
   $Leaf _ => $Empty
   $Branch { left, right } => join combine (drop_first combine left) right
 
@@ -131,7 +131,7 @@ func read identity -> count -> cursor =>
 func reduce (combine: s -> s -> s) -> ($Tree node) => $Tree (reduced combine node)
 func fold step -> initial -> ($Tree node) => folded step initial node
 func first_node (node: Node s) : s => case node of
-  $Empty => panic "summary index out of bounds"
+  $Empty => @panic "summary index out of bounds"
   $Leaf value => value
   $Branch { left } => first_node left
 func first ($Tree node) => first_node node
@@ -166,7 +166,7 @@ func build (combine: s -> s -> s) -> values =>
   return $Tree node
 
 func get_node (index: U32) -> (node: Node s) : s => case node of
-  $Empty => panic "summary index out of bounds"
+  $Empty => @panic "summary index out of bounds"
   $Leaf value => value
   $Branch { left, right } => do:
     if @u32.lt index (node_length left):
@@ -174,7 +174,7 @@ func get_node (index: U32) -> (node: Node s) : s => case node of
     break get_node (@u32.sub index (node_length left)) right
 func get (index: U32) -> ($Tree node) =>
   if not (@u32.lt index (node_length node)):
-    return panic "summary index out of bounds"
+    return @panic "summary index out of bounds"
   return get_node index node
 
 func query_node (combine: s -> s -> s) -> identity -> (start: U32) -> (count: U32) -> (node: Node s) : s =>
@@ -197,13 +197,13 @@ func query_node (combine: s -> s -> s) -> identity -> (start: U32) -> (count: U3
 func query (combine: s -> s -> s) -> identity -> (start: U32) -> (count: U32) -> ($Tree node) =>
   let size = node_length node
   if U32.gt start size:
-    return panic "summary range out of bounds"
+    return @panic "summary range out of bounds"
   if U32.gt count (@u32.sub size start):
-    return panic "summary range out of bounds"
+    return @panic "summary range out of bounds"
   return query_node combine identity start count node
 
 func set_node (combine: s -> s -> s) -> (index: U32) -> value -> (node: Node s) : Node s => case node of
-  $Empty => panic "summary index out of bounds"
+  $Empty => @panic "summary index out of bounds"
   $Leaf _ => $Leaf value
   $Branch { left, right } => do:
     if @u32.lt index (node_length left):
@@ -211,6 +211,6 @@ func set_node (combine: s -> s -> s) -> (index: U32) -> value -> (node: Node s) 
     break branch combine left (set_node combine (@u32.sub index (node_length left)) value right)
 func set (combine: s -> s -> s) -> (index: U32) -> value -> ($Tree node) =>
   if not (@u32.lt index (node_length node)):
-    return panic "summary index out of bounds"
+    return @panic "summary index out of bounds"
   return $Tree (set_node combine index value node)
 func concat (combine: s -> s -> s) -> ($Tree left) -> ($Tree right) => $Tree (join combine left right)

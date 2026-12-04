@@ -94,7 +94,7 @@ io const array = func (index_effect: U32 -> U32 ! {Foreign}): Array U32 ! {Forei
   return #[(rows.at idx).text.at 0]
 io const copied = func (): U32 => return do:
   let rows: Array Row = #[]
-  let copy = @storage.copy rows
+  let copy = @copy rows
   return copy.length
 io const plain = func (count: U32): U32 => return do:
   let rows: Array Plain = #[]

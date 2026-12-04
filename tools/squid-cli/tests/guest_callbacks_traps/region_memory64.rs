@@ -21,7 +21,7 @@ io bench_scalar_region (iters: U32): U32 =>
   let total = 0u32
   for i in 0u32..iters:
     let score: U32 = region:
-      let scratch = spark #[i + k | k <- 0u32..16384u32]
+      let scratch = @spark #[i + k | k <- 0u32..16384u32]
       if scratch.length >= 16384u32:
         return scratch[0u32] + scratch[16383u32]
       return 0u32
@@ -33,7 +33,7 @@ io bench_owned_array_region (iters: U32): U32 =>
   let acc = 0u32
   for i in 0u32..iters:
     let out: #[U32] = region:
-      let scratch = spark #[i + k | k <- 0u32..16384u32]
+      let scratch = @spark #[i + k | k <- 0u32..16384u32]
       if scratch.length >= 16384u32:
         let res = #[scratch[0u32], scratch[100u32], scratch[16383u32]]
         return res
@@ -47,7 +47,7 @@ io bench_heap_array_region (iters: U32): U32 =>
   let acc = 0u32
   for i in 0u32..iters:
     let out: #[U32] = region:
-      let scratch = spark #[i + k | k <- 0u32..16384u32]
+      let scratch = @spark #[i + k | k <- 0u32..16384u32]
       let res: #[U32] = #[]
       if scratch.length >= 16384u32:
         res := res.push scratch[1u32]
@@ -62,7 +62,7 @@ io unit_region_write (n: U32): U32 =>
   let dst = #[0u32, 0u32, 0u32, 0u32]
   for i in 0u32..n:
     region:
-      let tmp = spark #[i + k | k <- 0u32..4096u32]
+      let tmp = @spark #[i + k | k <- 0u32..4096u32]
       if tmp.length >= 4096u32:
         dst[0u32] := dst[0u32] + tmp[0u32]
         dst[1u32] := dst[1u32] + tmp[4095u32]
@@ -190,14 +190,14 @@ import * as ring from "std/ring"
 
 io mem64_workload (n: U32): U32 =>
   let sum: U32 = region:
-    let a = spark #[i * 3u32 + 1u32 | i <- 0u32..n]
+    let a = @spark #[i * 3u32 + 1u32 | i <- 0u32..n]
     let va = &a[0u32..a.length]
-    let b = par_spark #[va[i] ^ 0x55aa55aau32 | i <- 0u32..va.length]
+    let b = @par_spark #[va[i] ^ 0x55aa55aau32 | i <- 0u32..va.length]
     let vb = &b[0u32..b.length]
     let q = ring.new 64u32 0u32
     for i in 0u32..vb.length:
       q := ring.push_overwrite q vb[i]
-    let acc = par_reduce 0u32 (+) #[vb[i] | i <- 0u32..vb.length]
+    let acc = @par_reduce 0u32 (+) #[vb[i] | i <- 0u32..vb.length]
     let head = case ring.peek_front q of
       $Some v => v
       $Nothing => 0u32
@@ -252,8 +252,8 @@ io mem64_workload (n: U32): U32 =>
 fn formatter_preserves_region_parallel_forms_and_contextual_identifiers() {
     let input = r#"func demo (n: U32): U32 =>
   let region = 1u32
-  let a = par_spark #[i + region | i <- 0u32..n]
-  let total = par_reduce 0u32 (+) #[a[i] | i <- 0u32..n]
+  let a = @par_spark #[i + region | i <- 0u32..n]
+  let total = @par_reduce 0u32 (+) #[a[i] | i <- 0u32..n]
   let res = region:
     let tmp = #[total, 2u32]
     return tmp[0u32] + tmp[1u32]
@@ -261,8 +261,8 @@ fn formatter_preserves_region_parallel_forms_and_contextual_identifiers() {
 "#;
     let formatted = format_source(input);
     for fragment in [
-        "par_spark #[",
-        "par_reduce 0u32 (+) #[",
+        "@par_spark #[",
+        "@par_reduce 0u32 (+) #[",
         "let region = 1u32",
         "let res = region:",
     ] {

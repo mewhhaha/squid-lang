@@ -44,7 +44,7 @@ io const run = func (value: U32) => return do:
   break 0
 io const captured = func (value: U32) => return do:
   let original = #[value, 7]
-  let saved = capture (@storage.copy original)
+  let saved = capture (@copy original)
   original[0] := 0
   break @u32.add (saved ()) 2
 "####

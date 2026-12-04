@@ -1106,15 +1106,14 @@ recursive fn lambda_body(p: Parser&,source: const u8[:],tokens: const Token[:]) 
  if at(p,source,tokens,t_newline)&&peek(p,tokens,1)==t_indent {
   return suite_body(p,source,tokens,true,true);
  } else {
+  let token=current(p,source,tokens);
   let returned=eat(p,source,tokens,t_kw_return);
-  if returned&&eat(p,source,tokens,t_kw_use) {
-   let ret_start=current(p,source,tokens).start;
-   let tmp=collection_name(p,source,tokens,ret_start);
-   let used=expression(p,source,tokens);
-   let use_stmt=add(p,source,tokens,a_use_stmt,tmp,used,0,ret_start);
-   let tmp_ref=add(p,source,tokens,a_name,tmp,0,0,ret_start);
-   let ret_stmt=add(p,source,tokens,a_function_return_stmt,tmp_ref,0,0,ret_start);
-   body=list_node(p,source,tokens,a_block,[use_stmt,ret_stmt],ret_start);
+  let target=if returned {return_target(p,source,tokens,token.end)} else {0 as Symbol};
+  if returned && (target!=0 || at(p,source,tokens,t_kw_use)) {
+   let start=if target==0 && p.index+1<tokens.len {tokens[p.index+1].start} else {token.start};
+   let binding,ret=function_return_parts(p,source,tokens,start,target);
+   if binding!=0 {body=list_node(p,source,tokens,a_block,[binding,ret],start);}
+   else {body=list_node(p,source,tokens,a_block,[ret],start);}
    is_suite_body=true;
   } else if !returned&&(at(p,source,tokens,t_kw_use)||assignment_operator(p,tokens)==t_colon_equal||assignment_operator(p,tokens)==t_equal) {
    let stmt_start=current(p,source,tokens).start;
@@ -1405,7 +1404,6 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  }
  if t.tag==t_identifier&&peek(p,tokens,1)!=t_dot {
   let spelling=text(p,source,t);
-  if spelling=="panic" { advance(p,source,tokens); let __cleanup_result_panic_0: Id = add(p,source,tokens,a_intrinsic,intern(p,source,tokens,"@panic"),0,0,start); { p.depth--; } return __cleanup_result_panic_0; }
   if spelling=="_" { advance(p,source,tokens); let __cleanup_result_hole_0: Id = add(p,source,tokens,a_intrinsic,intern(p,source,tokens,"@hole"),0,0,start); { p.depth--; } return __cleanup_result_hole_0; }
  }
  if t.tag==t_identifier||t.tag==t_type_identifier {
@@ -1892,18 +1890,34 @@ recursive fn record(p: Parser&,source: const u8[:],tokens: const Token[:],name: 
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_brace) { let point=current(p,source,tokens).start; let key=lower_identifier(p,source,tokens); var value: Id=0; if eat(p,source,tokens,t_colon) { value=expression(p,source,tokens); } fields.push(add(p,source,tokens,a_field,key,value,0,point)); if !eat(p,source,tokens,t_comma) { break; } }
  expect(p,source,tokens,t_r_brace); let range=list(p,source,tokens,fields.items); let __cleanup_result_66_0: Id = add(p,source,tokens,a_record,name,range.start,range.len,start); fields.deinit(); return __cleanup_result_66_0;
  fields.deinit(); }
+fn return_target(p: Parser&, source: const u8[:], tokens: const Token[:], after_return: u32) -> Symbol {
+ if !at(p,source,tokens,t_l_bracket) || current(p,source,tokens).start!=after_return {return 0;}
+ advance(p,source,tokens);
+ let name=qualified(p,source,tokens);
+ expect(p,source,tokens,t_r_bracket);
+ return name;
+}
+recursive fn function_return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol) -> Id,Id {
+ if eat(p,source,tokens,t_kw_use) {
+  let tmp=collection_name(p,source,tokens,start);
+  let value=expression(p,source,tokens);
+  let binding=add(p,source,tokens,a_use_stmt,tmp,value,0,start);
+  let reference=add(p,source,tokens,a_name,tmp,0,0,start);
+  return binding,add(p,source,tokens,a_function_return_stmt,reference,target,0,start);
+ }
+ let value=expression(p,source,tokens);
+ return 0,add(p,source,tokens,a_function_return_stmt,value,target,0,start);
+}
 recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],unwrap_expr: bool,keep_block: bool) -> Id,bool {
  if !enter(p,source,tokens) { return 0,false; }
  let start=expect(p,source,tokens,t_newline).start; expect(p,source,tokens,t_indent); var statements=ScratchIdBuffer {};  newlines(p,source,tokens);
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_dedent)&&!at(p,source,tokens,t_eof) {
-  if at(p,source,tokens,t_kw_return)&&peek(p,tokens,1)==t_kw_use {
-   let ret_start=advance(p,source,tokens).start; advance(p,source,tokens);
-   let tmp=collection_name(p,source,tokens,ret_start);
-   let used=expression(p,source,tokens);
-   let use_stmt=add(p,source,tokens,a_use_stmt,tmp,used,0,ret_start);
-   let tmp_ref=add(p,source,tokens,a_name,tmp,0,0,ret_start);
-   let ret_stmt=add(p,source,tokens,a_function_return_stmt,tmp_ref,0,0,ret_start);
-   statements.push(use_stmt); statements.push(ret_stmt);
+  if at(p,source,tokens,t_kw_return) {
+   let token=advance(p,source,tokens);
+   let target=return_target(p,source,tokens,token.end);
+   let binding,ret=function_return_parts(p,source,tokens,token.start,target);
+   if binding!=0 {statements.push(binding);}
+   statements.push(ret);
   } else {
    statements.push(statement(p,source,tokens));
   }
@@ -1923,7 +1937,13 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   let pat=pattern(p,source,tokens); var annotation: Id=0; if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); } let constraints=where_clause(p,source,tokens); expect(p,source,tokens,t_equal); let value=expression(p,source,tokens); var fallback: Id=0;
   if eat(p,source,tokens,t_kw_else) { expect(p,source,tokens,t_colon); fallback=suite(p,source,tokens); } return add(p,source,tokens,a_let_stmt,pat,value,extra(p,source,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
  }
- if eat(p,source,tokens,t_kw_return) { let value=expression(p,source,tokens); return add(p,source,tokens,a_function_return_stmt,value,0,0,start); }
+ if at(p,source,tokens,t_kw_return) {
+  let token=advance(p,source,tokens);
+  let target=return_target(p,source,tokens,token.end);
+  let binding,ret=function_return_parts(p,source,tokens,start,target);
+  if binding!=0 {return list_node(p,source,tokens,a_block,[binding,ret],start);}
+  return ret;
+ }
  if eat(p,source,tokens,t_kw_break) {
   if at(p,source,tokens,t_newline)||at(p,source,tokens,t_dedent)||at(p,source,tokens,t_eof) { return add(p,source,tokens,a_break_stmt,0,0,0,start); }
   var forwarding: u32=0; if eat(p,source,tokens,t_dollar) { forwarding=1; } let value=expression(p,source,tokens); return add(p,source,tokens,a_return_stmt,value,forwarding,0,start);

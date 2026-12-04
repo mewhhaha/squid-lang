@@ -65,7 +65,7 @@ deno run --allow-read --allow-write --allow-run --allow-env=SQUID_CLIENT_TEST_AM
 - [2026-12-02-par-macro-lang/results.json](../evidence/measurements/2026-12-02-par-macro-lang/results.json):
   Post-language-upgrade `par_macro_bench` steady-state in-process medians (`9`
   rounds × `1, 4, 8` threads, 48/48 bit-exact U64 checksums) with packed SoA
-  `spark %[...]` / `par_spark %[...]` SIMD + FBIP reuse, 2D/3D `par_spark`,
+  `@spark %[...]` / `@par_spark %[...]` SIMD + FBIP reuse, 2D/3D `par_spark`,
   2× `F64x2` Mandelbrot SIMD, 64-byte `i8x16.add` affine `U8` fills + widening
   SIMD checksums, and 32-byte AVX2 `&[U8]` literal-prefix fast-skip (**12/12
   clean sweep** across 1T/4T/8T vs Rust 1.99 `-O3` & C++20 `-O3`; cold compile

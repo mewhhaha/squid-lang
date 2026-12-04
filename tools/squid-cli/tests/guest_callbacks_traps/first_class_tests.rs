@@ -26,7 +26,7 @@ test "bool shortcut" => helper 21 == 42
 test "unit fallthrough":
   let _ = helper 3
 
-test expect_trap "bare panic" => panic "boom"
+test expect_trap "explicit panic" => @panic "boom"
 "#;
 
 fn test_options() -> BuildOptions {
@@ -75,7 +75,7 @@ fn normal_builds_strip_tests_and_test_builds_emit_and_run_cases() {
         (Check, "__squid_test_0", "private helper suite", "", 7),
         (Check, "__squid_test_1", "bool shortcut", "", 10),
         (Check, "__squid_test_2", "unit fallthrough", "", 12),
-        (Trap, "__squid_test_3", "bare panic", "", 15),
+        (Trap, "__squid_test_3", "explicit panic", "", 15),
     ];
     let actual = metadata
         .iter()

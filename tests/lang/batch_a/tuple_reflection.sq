@@ -47,7 +47,7 @@ test "reflected tuple updates target the original position":
 func read_view (view: &[a]) -> (index: U32): a =>
   if @u32.lt index (@storage.length view):
     return @storage.read view index
-  return panic "index out of range"
+  return @panic "index out of range"
 
 func read_row (views: inputs) -> (index: U32) =>
   return #for field in #fields inputs into tuple:

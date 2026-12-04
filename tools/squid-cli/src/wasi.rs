@@ -765,14 +765,7 @@ fn try_optimize_with_wasm_opt(
     features: &WasmFeaturesUsed,
     engine: &Engine,
 ) -> WasmOptStatus {
-    cmd.args([
-        "--enable-bulk-memory",
-        "--enable-simd",
-        "--enable-multivalue",
-        "--enable-sign-ext",
-        "--enable-nontrapping-float-to-int",
-        "--enable-mutable-globals",
-    ]);
+    cmd.args(WASM_OPT_BASE_FEATURES);
     if features.tail_calls {
         cmd.arg("--enable-tail-call");
     }
@@ -785,52 +778,126 @@ fn try_optimize_with_wasm_opt(
         "--strip-debug",
         "--strip-producers",
         "--strip-target-features",
-        "-",
-        "-o",
-        "-",
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    ]);
+
+    let optimized = match run_wasm_opt(cmd, wasm, engine) {
+        Ok(bytes) => bytes,
+        Err(WasmOptError::NotFound) => return WasmOptStatus::NotFound,
+        Err(WasmOptError::Failed(reason)) => return WasmOptStatus::Failed(reason),
+    };
+    let before = wasm.len();
+    let after = optimized.len();
+    if after >= before {
+        return WasmOptStatus::NotSmaller;
+    }
+    *wasm = optimized;
+    WasmOptStatus::Applied { before, after }
+}
+
+const WASM_OPT_BASE_FEATURES: &[&str] = &[
+    "--enable-bulk-memory",
+    "--enable-simd",
+    "--enable-multivalue",
+    "--enable-sign-ext",
+    "--enable-nontrapping-float-to-int",
+    "--enable-mutable-globals",
+];
+
+pub fn optimize_guest_wasm(wasm: &[u8], compiler_options: &[String]) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new("wasm-opt");
+    cmd.args(WASM_OPT_BASE_FEATURES)
+        .args(["--enable-reference-types", "-O2"]);
+    for option in compiler_options {
+        match option.as_str() {
+            "--tail-calls" => {
+                cmd.arg("--enable-tail-call");
+            }
+            "--relaxed-simd" => {
+                cmd.arg("--enable-relaxed-simd");
+            }
+            "--wasm3" => {
+                cmd.args(["--enable-tail-call", "--enable-relaxed-simd"]);
+            }
+            "--memory64" => {
+                cmd.arg("--enable-memory64");
+            }
+            _ => {}
+        }
+    }
+    let engine = Engine::new(Config::default()).map_err(|e| e.to_string())?;
+    let optimized = run_wasm_opt(cmd, wasm, &engine).map_err(|error| match error {
+        WasmOptError::NotFound => "wasm-opt not found on PATH".into(),
+        WasmOptError::Failed(reason) => reason,
+    })?;
+    validate_guest_optimization(wasm, &optimized)?;
+    Ok(optimized)
+}
+
+fn validate_guest_optimization(original: &[u8], optimized: &[u8]) -> Result<(), String> {
+    fn squid_metadata(wasm: &[u8]) -> Result<Vec<&[u8]>, String> {
+        let mut metadata = Vec::new();
+        for section in parse_sections(wasm)? {
+            if section.id == SEC_CUSTOM
+                && ByteReader::new(section.payload).name()?.starts_with("squid:")
+            {
+                metadata.push(section.payload);
+            }
+        }
+        metadata.sort_unstable();
+        Ok(metadata)
+    }
+
+    if squid_metadata(original)? != squid_metadata(optimized)? {
+        return Err("wasm-opt changed Squid guest metadata".into());
+    }
+    parse_abi_manifest(optimized)?.ok_or("optimized module is missing the Squid guest ABI")?;
+    Ok(())
+}
+
+enum WasmOptError {
+    NotFound,
+    Failed(String),
+}
+
+fn run_wasm_opt(mut cmd: Command, wasm: &[u8], engine: &Engine) -> Result<Vec<u8>, WasmOptError> {
+    cmd.args(["-", "-o", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return WasmOptStatus::NotFound,
-        Err(e) => return WasmOptStatus::Failed(e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(WasmOptError::NotFound),
+        Err(e) => return Err(WasmOptError::Failed(e.to_string())),
     };
     let mut stdin = child.stdin.take().expect("piped wasm-opt stdin");
     // Feed the input concurrently while draining both output pipes.
     let (written, output) = std::thread::scope(|scope| {
-        let input = wasm.as_slice();
-        let writer = scope.spawn(move || stdin.write_all(input));
+        let writer = scope.spawn(move || stdin.write_all(wasm));
         let output = child.wait_with_output();
         (writer.join().expect("wasm-opt stdin writer"), output)
     });
     let output = match output {
         Ok(output) => output,
-        Err(e) => return WasmOptStatus::Failed(e.to_string()),
+        Err(e) => return Err(WasmOptError::Failed(e.to_string())),
     };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return WasmOptStatus::Failed(
+        return Err(WasmOptError::Failed(
             format!("{} {}", output.status, stderr.trim())
                 .trim_end()
                 .into(),
-        );
+        ));
     }
     if let Err(e) = written {
-        return WasmOptStatus::Failed(format!("writing optimizer input: {e}"));
+        return Err(WasmOptError::Failed(format!(
+            "writing optimizer input: {e}"
+        )));
     }
     if let Err(e) = engine.compile(&output.stdout) {
-        return WasmOptStatus::Failed(format!("invalid optimizer output: {e}"));
+        return Err(WasmOptError::Failed(format!("invalid optimizer output: {e}")));
     }
-    let before = wasm.len();
-    let after = output.stdout.len();
-    if after >= before {
-        return WasmOptStatus::NotSmaller;
-    }
-    *wasm = output.stdout;
-    WasmOptStatus::Applied { before, after }
+    Ok(output.stdout)
 }
 
 fn select_export<'a>(
@@ -3871,6 +3938,20 @@ mod tests {
                 },
                 WASM_MAGIC.to_vec()
             )
+        );
+    }
+
+    #[test]
+    fn guest_optimization_rejects_lost_squid_metadata() {
+        let mut original = WASM_MAGIC.to_vec();
+        let mut metadata = Vec::new();
+        encode_name(&mut metadata, "squid:tests");
+        metadata.push(1);
+        write_section(&mut original, SEC_CUSTOM, &metadata);
+
+        assert_eq!(
+            validate_guest_optimization(&original, &WASM_MAGIC).unwrap_err(),
+            "wasm-opt changed Squid guest metadata"
         );
     }
 

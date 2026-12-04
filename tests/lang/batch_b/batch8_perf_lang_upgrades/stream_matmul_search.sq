@@ -8,7 +8,7 @@ io stream_map_sum (args: #[U32]): U32 =>
     return 0
   let seed = args[0]
   let n = args[1]
-  let xs = spark #[(seed + i * 7919) & 0xffff | i <- 0 .. n]
+  let xs = @spark #[(seed + i * 7919) & 0xffff | i <- 0 .. n]
   let a = iter.from_array xs |> iter.sum
   let b = iter.from_array xs |> iter.map (func v => return v * v + 3) |> iter.sum
   let c = iter.from_array xs
@@ -25,11 +25,11 @@ io matmul_check (args: #[U32]): U32 =>
   if size > 64:
     return 0
   let total_cells = size * size
-  let left = spark #[(seed + i * 17) & 255 | i <- 0 .. total_cells]
-  let right = spark #[(seed + i * 31) & 255 | i <- 0 .. total_cells]
+  let left = @spark #[(seed + i * 17) & 255 | i <- 0 .. total_cells]
+  let right = @spark #[(seed + i * 31) & 255 | i <- 0 .. total_cells]
   let output = array.fill total_cells 0
   if left.length < total_cells or right.length < total_cells or output.length < total_cells:
-    return panic "size"
+    return @panic "size"
   for row in 0 .. size:
     for col in 0 .. size:
       let total = 0
@@ -51,10 +51,10 @@ io matmul_self_alias (args: #[U32]): U32 =>
   if size > 64:
     return 0
   let total_cells = size * size
-  let a = spark #[(seed + i * 13) & 63 | i <- 0 .. total_cells]
+  let a = @spark #[(seed + i * 13) & 63 | i <- 0 .. total_cells]
   let out = array.fill total_cells 0
   if a.length < total_cells or out.length < total_cells:
-    return panic "size"
+    return @panic "size"
   for row in 0 .. size:
     for col in 0 .. size:
       let total = 0
@@ -71,11 +71,11 @@ io matmul_self_alias (args: #[U32]): U32 =>
 const MAT12: U32 = 12
 
 io matmul_tiled12 (seed: U32): U32 =>
-  let left = spark #[(seed + i * 17) & 255 | i <- 0 .. (MAT12 * MAT12)]
-  let right = spark #[(seed + i * 31) & 255 | i <- 0 .. (MAT12 * MAT12)]
+  let left = @spark #[(seed + i * 17) & 255 | i <- 0 .. (MAT12 * MAT12)]
+  let right = @spark #[(seed + i * 31) & 255 | i <- 0 .. (MAT12 * MAT12)]
   let output = array.fill (MAT12 * MAT12) 0
   if left.length < MAT12 * MAT12 or right.length < MAT12 * MAT12 or output.length < MAT12 * MAT12:
-    return panic "size"
+    return @panic "size"
   for row in 0 .. MAT12:
     for col in 0 .. MAT12:
       let total = 0
@@ -85,7 +85,7 @@ io matmul_tiled12 (seed: U32): U32 =>
   return iter.from_array output |> iter.sum
 
 io bsearch_const_unroll (needle: U32): U32 =>
-  let values = spark #[i * 3 | i <- 0 .. 16]
+  let values = @spark #[i * 3 | i <- 0 .. 16]
   return case array.binary_search_u32 needle values of
     $Some idx => idx + 1
     $Nothing => 0
@@ -95,7 +95,7 @@ io bsearch_dynamic (args: #[U32]): U32 =>
     return 0
   let n = args[0]
   let needle = args[1]
-  let values = spark #[i * 3 | i <- 0 .. n]
+  let values = @spark #[i * 3 | i <- 0 .. n]
   return case array.binary_search_u32 needle values of
     $Some idx => idx + 1
     $Nothing => 0

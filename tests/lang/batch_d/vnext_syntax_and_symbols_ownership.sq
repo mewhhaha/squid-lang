@@ -45,7 +45,7 @@ func build_resize_and_freeze (): U32 =>
   let b = shared
   let s = sum_borrowed a + b.at 0 + b.at 1
   // copy unfreezes into a fresh linear array we can mutate in place!
-  let fresh: #[U32] = copy shared
+  let fresh: #[U32] = @copy shared
   if fresh.length > 0:
     fresh[0] := 100
   return popped + s + fresh.at 0 + shared.at 0
@@ -57,7 +57,7 @@ func freeze_and_copy_world (): U32 =>
   let a = read_world_score sw
   let b = sw.tick + sw.scores.at 2
   // Deep copy *World -> fresh linear World that can be mutated without touching *World!
-  let w2: World = copy sw
+  let w2: World = @copy sw
   w2.scores := self.replace 0 50
   w2.tick := 9
   return a + b + w2.scores.at 0 + sw.scores.at 0 + w2.tick

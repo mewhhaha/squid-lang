@@ -10,7 +10,7 @@ func lookup (i: U32): U64 => table.at i
 func changed_owner (i: U32): U64 =>
   let owned = table.copy
   if i >= owned.length:
-    return panic "index out of range"
+    return @panic "index out of range"
   owned[i] := self + 1
   return owned.at i
 

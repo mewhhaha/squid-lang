@@ -5,8 +5,8 @@ io u8_affine_and_sum (args: #[U32]): U64 =>
     return 0u64
   let start = args[0]
   let n = args[1]
-  let buf = spark #[((i * 73 + 19) & 255).to_u8 | i <- start .. (start + n)]
-  let cbuf = spark #[42u8 | _ <- 0 .. n]
+  let buf = @spark #[((i * 73 + 19) & 255).to_u8 | i <- start .. (start + n)]
+  let cbuf = @spark #[42u8 | _ <- 0 .. n]
   let s64: U64 = 0u64
   for i in 0 .. buf.length:
     s64 := self + buf[i].to_u64
@@ -21,7 +21,7 @@ io scan_literal_mem0 (args: #[U32]): U32 =>
   let len = args[0]
   let match_pos = args[1]
   let end_arg = args[2]
-  let hay = spark #[
+  let hay = @spark #[
     if match_pos + 5 < len and i == match_pos then 69u8
     else if match_pos + 5 < len and i == match_pos + 1 then 82u8
     else if match_pos + 5 < len and i == match_pos + 2 then 82u8

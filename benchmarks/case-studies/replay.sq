@@ -36,14 +36,14 @@ func move_rows (ranges: #[LiveRange]) -> (rows: own #[Row]): #[Row] =>
     let first = range.first
     let end = range.end
     if end > length:
-      return panic "live range exceeds component storage"
+      return @panic "live range exceeds component storage"
     for id in first .. end:
       rows[id] := {x: self.x + self.vx, z: self.z + self.vz, vx: self.vx, vz: self.vz}
   return rows
 
 func checkpoint (ranges: #[LiveRange]) -> (count: U32) -> (rows: #[Row]) -> (tick: U32) -> (output: own #[U32]): #[U32] =>
   if count > (0xffffffff - 2) / 5:
-    return panic "replay checkpoint is too large"
+    return @panic "replay checkpoint is too large"
   let words = 2 + 5 * count
   if output.length < words:
     output := @storage.reserve self words
@@ -52,7 +52,7 @@ func checkpoint (ranges: #[LiveRange]) -> (count: U32) -> (rows: #[Row]) -> (tic
   if output.length > words:
     output := @storage.truncate self words
   if output.length < 2:
-    return panic "missing replay checkpoint header"
+    return @panic "missing replay checkpoint header"
   output[0] := tick
   output[1] := count
   let at: U32 = 2
@@ -61,10 +61,10 @@ func checkpoint (ranges: #[LiveRange]) -> (count: U32) -> (rows: #[Row]) -> (tic
     let first = range.first
     let end = range.end
     if end > length:
-      return panic "live range exceeds component storage"
+      return @panic "live range exceeds component storage"
     for id in first .. end:
       if at >= output.length or output.length - at < 5:
-        return panic "replay checkpoint exceeds live count"
+        return @panic "replay checkpoint exceeds live count"
       let row = rows[id]
       output[at] := id
       output[at + 1] := row.x
@@ -73,7 +73,7 @@ func checkpoint (ranges: #[LiveRange]) -> (count: U32) -> (rows: #[Row]) -> (tic
       output[at + 4] := row.vz
       at := self + 5
   if at != words:
-    return panic "replay checkpoint is short"
+    return @panic "replay checkpoint is short"
   return output
 
 // Entity IDs index stable rows. Membership edits rebuild ordered live ranges,
@@ -81,11 +81,11 @@ func checkpoint (ranges: #[LiveRange]) -> (count: U32) -> (rows: #[Row]) -> (tic
 io replay (exchange: #[U32] -> #[U32] ! {Foreign}): Unit ! {Foreign} =>
   use tape <- exchange #[]
   if tape.length < 2:
-    return panic "truncated replay tape"
+    return @panic "truncated replay tape"
   let initial = tape[0]
   let ticks = tape[1]
   if initial > (tape.length - 2) / 2 or ticks == 0xffffffff:
-    return panic "invalid replay dimensions"
+    return @panic "invalid replay dimensions"
   let rows: #[Row] = Array.with_capacity initial
   let alive: #[U32] = @array.fill (initial >> 5) 0xffffffff
   let leftover = initial & 31
@@ -103,7 +103,7 @@ io replay (exchange: #[U32] -> #[U32] ! {Foreign}): Unit ! {Foreign} =>
     let event_count = tape.at at
     at := self + 1
     if event_count > (tape.length - at) / 4:
-      return panic "truncated replay events"
+      return @panic "truncated replay events"
     for _ in 0 .. event_count:
       let tag = tape.at at
       let id = tape.at (at + 1)
@@ -114,24 +114,24 @@ io replay (exchange: #[U32] -> #[U32] ! {Foreign}): Unit ! {Foreign} =>
       let shift = id & 31
       if tag == 0:
         if id != rows.length:
-          return panic "spawn identity is out of order"
+          return @panic "spawn identity is out of order"
         rows := @storage.push self (spawned id x z)
         if shift == 0:
           alive := @storage.push self 1
         else:
           if page >= alive.length:
-            return panic "missing replay presence word"
+            return @panic "missing replay presence word"
           alive[page] := self | (1 << shift)
         count := self + 1
         membership_changed := true
       else:
         if id >= rows.length or page >= alive.length or (alive[page] & (1 << shift)) == 0:
-          return panic "event targets a dead entity"
+          return @panic "event targets a dead entity"
         if tag == 1:
           rows[id] := {x: self.x, z: self.z, vx: x, vz: z}
         else:
           if tag != 2:
-            return panic "unknown replay event"
+            return @panic "unknown replay event"
           alive[page] := self & ((1 << shift) ^ 0xffffffff)
           count := self - 1
           membership_changed := true
@@ -142,5 +142,5 @@ io replay (exchange: #[U32] -> #[U32] ! {Foreign}): Unit ! {Foreign} =>
       buffer := checkpoint ranges count rows tick self
       use _ <- exchange buffer
   if at != tape.length:
-    return panic "unexpected trailing replay words"
+    return @panic "unexpected trailing replay words"
   return ()

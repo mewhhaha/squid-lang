@@ -1,7 +1,7 @@
 import * as array from "std/array"
 
 io run (seed: U32): U32 =>
-  let values = spark #[index * 3 | index <- 0..4096]
+  let values = @spark #[index * 3 | index <- 0..4096]
   let total = 0
   for index in 0..4096:
     let needle = (seed + index * 7919) & 16383

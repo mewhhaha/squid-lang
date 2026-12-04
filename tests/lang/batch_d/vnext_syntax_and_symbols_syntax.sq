@@ -47,7 +47,7 @@ func chain_ops (start: U32): U32 =>
 
 func guard_nonzero (x: U32): U32 =>
   if x == 0:
-    panic "must be nonzero"
+    @panic "must be nonzero"
   return x + 1
 
 type Counter is effect = {

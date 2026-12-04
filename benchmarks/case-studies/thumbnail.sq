@@ -13,7 +13,7 @@ const pack_two_rgb: simd.U8x16 = (0x10100a0908020100u64, 0x1010101010101010u64)
 
 func read_word (input: #[U8]) -> (at: U32): U32 =>
   if at >= input.length or 4 > input.length - at:
-    return panic "short header"
+    return @panic "short header"
   return input[at].to_u32 | (input[at + 1].to_u32 << 8) | (input[at + 2].to_u32 << 16) | (input[at + 3].to_u32 << 24)
 
 // Crop incomplete edge cells. Resize in the reference's RGB8 vertical-first pass order.
@@ -38,7 +38,7 @@ func resize_2x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset: U32) 
       vertical := simd.store_u8x16 pos lanes self
       pos := self + 16
     if crop > vertical.length:
-      return panic "vertical buffer length"
+      return @panic "vertical buffer length"
     for byte in pos .. crop:
       let sum: U32 = 1
       for row in 0 .. 2:
@@ -71,13 +71,13 @@ func resize_2x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset: U32) 
       for col in 0 .. 2:
         let at = begin + col * 3
         if at >= vertical.length or 3 > vertical.length - at:
-          return panic "vertical pixel out of bounds"
+          return @panic "vertical pixel out of bounds"
         red := self + vertical[at].to_u32
         green := self + vertical[at + 1].to_u32
         blue := self + vertical[at + 2].to_u32
       let pixel = row_start + x * 3
       if pixel >= result.length or 3 > result.length - pixel:
-        return panic "result pixel out of bounds"
+        return @panic "result pixel out of bounds"
       result[pixel] := (red >> 1).to_u8
       result[pixel + 1] := (green >> 1).to_u8
       result[pixel + 2] := (blue >> 1).to_u8
@@ -131,7 +131,7 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       vert4 := simd.store_u8x16 pos v4 self
       pos := self + 16
     if crop4 > vert4.length:
-      return panic "vertical buffer length"
+      return @panic "vertical buffer length"
     for byte in pos .. crop4:
       let sum: U32 = 2
       for row in 0 .. 4:
@@ -168,13 +168,13 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       for col in 0 .. 4:
         let at = begin + col * 3
         if at >= vert4.length or 3 > vert4.length - at:
-          return panic "vert4 pixel out of bounds"
+          return @panic "vert4 pixel out of bounds"
         red := self + vert4[at].to_u32
         green := self + vert4[at + 1].to_u32
         blue := self + vert4[at + 2].to_u32
       let pixel = row_start + x * 3
       if pixel >= result.length or 3 > result.length - pixel:
-        return panic "result pixel out of bounds"
+        return @panic "result pixel out of bounds"
       result[pixel] := (red >> 2).to_u8
       result[pixel + 1] := (green >> 2).to_u8
       result[pixel + 2] := (blue >> 2).to_u8
@@ -203,14 +203,14 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       vert8 := simd.store_u8x16 pos8 v8 self
       pos8 := self + 16
     if crop4 > vert4.length:
-      return panic "vertical buffer length"
+      return @panic "vertical buffer length"
     for byte in pos8 .. crop4:
       let sum: U32 = 2
       for row in 0 .. 4:
         sum := self + (input.at (r4 + row * stride + byte)).to_u32
       vert4[byte] := (sum >> 2).to_u8
     if crop8 > vert8.length:
-      return panic "vertical buffer length"
+      return @panic "vertical buffer length"
     for byte in pos8 .. crop8:
       let sum: U32 = 4
       for row in 0 .. 8:
@@ -247,13 +247,13 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       for col in 0 .. 4:
         let at = begin + col * 3
         if at >= vert4.length or 3 > vert4.length - at:
-          return panic "vert4 pixel out of bounds"
+          return @panic "vert4 pixel out of bounds"
         red := self + vert4[at].to_u32
         green := self + vert4[at + 1].to_u32
         blue := self + vert4[at + 2].to_u32
       let pixel = row_start + x * 3
       if pixel >= result.length or 3 > result.length - pixel:
-        return panic "result pixel out of bounds"
+        return @panic "result pixel out of bounds"
       result[pixel] := (red >> 2).to_u8
       result[pixel + 1] := (green >> 2).to_u8
       result[pixel + 2] := (blue >> 2).to_u8
@@ -286,13 +286,13 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       for col in 0 .. 8:
         let at = begin + col * 3
         if at >= vert8.length or 3 > vert8.length - at:
-          return panic "vert8 pixel out of bounds"
+          return @panic "vert8 pixel out of bounds"
         red := self + vert8[at].to_u32
         green := self + vert8[at + 1].to_u32
         blue := self + vert8[at + 2].to_u32
       let pixel = row_start + x * 3
       if pixel >= result.length or 3 > result.length - pixel:
-        return panic "result pixel out of bounds"
+        return @panic "result pixel out of bounds"
       result[pixel] := (red >> 3).to_u8
       result[pixel + 1] := (green >> 3).to_u8
       result[pixel + 2] := (blue >> 3).to_u8
@@ -320,7 +320,7 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       vert4 := simd.store_u8x16 pos v4 self
       pos := self + 16
     if crop4 > vert4.length:
-      return panic "vertical buffer length"
+      return @panic "vertical buffer length"
     for byte in pos .. crop4:
       let sum: U32 = 2
       for row in 0 .. 4:
@@ -357,13 +357,13 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       for col in 0 .. 4:
         let at = begin + col * 3
         if at >= vert4.length or 3 > vert4.length - at:
-          return panic "vert4 pixel out of bounds"
+          return @panic "vert4 pixel out of bounds"
         red := self + vert4[at].to_u32
         green := self + vert4[at + 1].to_u32
         blue := self + vert4[at + 2].to_u32
       let pixel = row_start + x * 3
       if pixel >= result.length or 3 > result.length - pixel:
-        return panic "result pixel out of bounds"
+        return @panic "result pixel out of bounds"
       result[pixel] := (red >> 2).to_u8
       result[pixel + 1] := (green >> 2).to_u8
       result[pixel + 2] := (blue >> 2).to_u8
@@ -376,7 +376,7 @@ io thumbnails (input: #[U8]): #[U8] =>
   let width = read_word input 0
   let height = read_word input 4
   if width < 8 or height < 8 or width > 16384 or height > 16384 or input.length != 8 + 3 * width * height:
-    return panic "invalid RGB8 payload"
+    return @panic "invalid RGB8 payload"
   let first = size width height 1
   let second = size width height 2
   let third = size width height 3

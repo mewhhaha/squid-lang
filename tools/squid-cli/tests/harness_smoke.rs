@@ -154,7 +154,7 @@ type Point = { x: U32, y: U32 }
 func shift (p: Point): Point => return { x: p.x + 1, y: p.y + 2 }
 io point_packet (p: #[U32]): #[U32] =>
   if p.length != 2:
-    panic "expected point packet"
+    @panic "expected point packet"
   let next = shift { x: p[0], y: p[1] }
   return #[next.x, next.y]
 
@@ -163,7 +163,7 @@ io pair_len (arg: (U32, &[U8])): U32 =>
   let (base, view) = arg
   return base + view.length
 
-io fail (_: Unit): U32 => panic "native smoke panic"
+io fail (_: Unit): U32 => @panic "native smoke panic"
 
 io increment (cb: U32 -> U32 ! {Foreign}): U32 =>
   use result <- cb 41

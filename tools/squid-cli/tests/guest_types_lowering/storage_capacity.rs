@@ -69,7 +69,7 @@ const slot_9: Array U32 = #[9]
 const slot_10: Array U32 = #[10]
 const slot_11: Array U32 = #[11]
 io const answer = func (extra: U32): Array U32 => return do:
-  let local = @storage.copy slot_0
+  let local = @copy slot_0
   for i in 0 .. extra:
     local := @storage.push self i
   return #[local.length - 1 + slot_1[0] + slot_2[0] + slot_3[0] + slot_4[0] + slot_5[0] + slot_6[0] + slot_7[0] + slot_8[0] + slot_9[0] + slot_10[0] + slot_11[0]]

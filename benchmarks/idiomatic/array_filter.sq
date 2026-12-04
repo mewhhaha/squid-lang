@@ -1,6 +1,6 @@
 import * as iter from "std/iter"
 io run (seed: U32): U32 =>
-  let values = spark #[(seed + index * 7919) & 0xffff | index <- 0 .. 8192]
+  let values = @spark #[(seed + index * 7919) & 0xffff | index <- 0 .. 8192]
   return iter.from_array values
     |> iter.filter (func value => return value % 3 == 0)
     |> iter.sum

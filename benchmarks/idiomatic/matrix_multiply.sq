@@ -4,11 +4,11 @@ import * as iter from "std/iter"
 const SIZE: U32 = 24
 
 io run (seed: U32): U32 =>
-  let left = spark #[(seed + index * 17) & 255 | index <- 0..(SIZE * SIZE)]
-  let right = spark #[(seed + index * 31) & 255 | index <- 0..(SIZE * SIZE)]
+  let left = @spark #[(seed + index * 17) & 255 | index <- 0..(SIZE * SIZE)]
+  let right = @spark #[(seed + index * 31) & 255 | index <- 0..(SIZE * SIZE)]
   let output = array.fill (SIZE * SIZE) 0
   if left.length < SIZE * SIZE or right.length < SIZE * SIZE or output.length < SIZE * SIZE:
-    return panic "matrix size"
+    return @panic "matrix size"
   for row in 0..SIZE:
     for column in 0..SIZE:
       let total = 0

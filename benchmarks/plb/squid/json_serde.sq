@@ -102,9 +102,9 @@ func rotl (x: U32) -> (s: U32): U32 => (x << s) | (x >> (32 - s))
 
 func md5_block (h: own #[U32]) -> (blk: #[U8]) -> (off: U32): #[U32] =>
   if off > blk.length or 64 > blk.length - off:
-    panic "md5_block input out of bounds"
+    @panic "md5_block input out of bounds"
   if h.length < 4:
-    panic "md5_block state too short"
+    @panic "md5_block state too short"
   let w = @array.fill 16 0
   for i in 0 .. 16:
     let base = i << 2
@@ -162,14 +162,14 @@ func append_md5_hex (out: own #[U8]) -> (bytes: #[U8]): #[U8] =>
   let rest = total - full
   let tail = @array.fill 128 0u8
   if full > bytes.length or rest > bytes.length - full or rest >= tail.length:
-    panic "md5 tail out of bounds"
+    @panic "md5 tail out of bounds"
   for k in 0 .. rest:
     tail[k] := bytes[full + k]
   tail[rest] := 0x80u8
   let end: U32 = if rest < 56 then 64 else 128
   let pad_off = end - 8
   if pad_off > tail.length or 8 > tail.length - pad_off:
-    panic "md5 pad out of bounds"
+    @panic "md5 pad out of bounds"
   let bitlen: U64 = total.to_u64 << 3u64
   for k in 0 .. 8:
     tail[pad_off + k] := (bitlen >> (k.to_u64 << 3u64)).to_u8
@@ -177,7 +177,7 @@ func append_md5_hex (out: own #[U8]) -> (bytes: #[U8]): #[U8] =>
   if end == 128:
     h := md5_block self tail 64
   if h.length < 4:
-    panic "md5 digest too short"
+    @panic "md5 digest too short"
   let hex = HEX
   for wi in 0 .. 4:
     let word = h[wi]
@@ -296,7 +296,7 @@ func append_i64_ascii (out: own #[U8]) -> (v: I64): #[U8] =>
     if x == 0u64:
       break
     if n >= digs.length:
-      panic "i64 digit overflow"
+      @panic "i64 digit overflow"
     digs[n] := (48u64 + (x % 10u64)).to_u8
     n := self + 1
     x := self / 10u64
@@ -436,7 +436,7 @@ func format_f64_ryu (out: own #[U8]) -> (val: F64): #[U8] =>
     x := self / 100u64
     idx := self - 2
     if idx > text.length or 3 > text.length - idx:
-      panic "ryu digit buffer overflow"
+      @panic "ryu digit buffer overflow"
     text[idx + 1] := digit_pairs.at (r << 1)
     text[idx + 2] := digit_pairs.at ((r << 1) + 1)
   if idx == 1:
@@ -452,11 +452,11 @@ func format_f64_ryu (out: own #[U8]) -> (val: F64): #[U8] =>
     out := self.push '-'
 
   if trim >= text.length:
-    panic "ryu trim out of bounds"
+    @panic "ryu trim out of bounds"
   if point > 0i32 and point < trim.to_i32:
     let pt = point.to_u32
     if pt >= text.length:
-      panic "ryu point out of bounds"
+      @panic "ryu point out of bounds"
     for i in 0 .. pt:
       out := self.push text[i + 1]
     out := self.push '.'
@@ -872,7 +872,7 @@ func parse_doc (src: #[U8]) -> (start_pos: U32) -> (strs: own #[U8]) -> (points:
 
 func append_json_string (out: own #[U8]) -> (strs: #[U8]) -> (off: U32) -> (len: U32): #[U8] =>
   if off > strs.length or len > strs.length - off:
-    panic "json string out of bounds"
+    @panic "json string out of bounds"
   out := self.push '\"'
   let plain = true
   for i in 0 .. len:
@@ -917,7 +917,7 @@ func write_doc (out: own #[U8]) -> (doc: GeoDoc) -> (strs: #[U8]) -> (points: #[
   let feat_first = doc.feat_first
   let feat_count = doc.feat_count
   if feat_first > features.length or feat_count > features.length - feat_first:
-    panic "write_doc features out of bounds"
+    @panic "write_doc features out of bounds"
   for fi in 0 .. feat_count:
     let f = features[feat_first + fi]
     if fi > 0:
@@ -932,7 +932,7 @@ func write_doc (out: own #[U8]) -> (doc: GeoDoc) -> (strs: #[U8]) -> (points: #[
     let coords_first = f.coords_first
     let coords_count = f.coords_count
     if coords_first > rings.length or coords_count > rings.length - coords_first:
-      panic "write_doc rings out of bounds"
+      @panic "write_doc rings out of bounds"
     for ri in 0 .. coords_count:
       let ring = rings[coords_first + ri]
       if ri > 0:
@@ -943,7 +943,7 @@ func write_doc (out: own #[U8]) -> (doc: GeoDoc) -> (strs: #[U8]) -> (points: #[
         if pi > 0:
           out := self.push ','
         if at >= points.length or 2 > points.length - at:
-          panic "write_doc points out of bounds"
+          @panic "write_doc points out of bounds"
         out := self.push '['
         out := format_f64_ryu self points[at]
         out := self.push ','
@@ -956,7 +956,7 @@ func write_doc (out: own #[U8]) -> (doc: GeoDoc) -> (strs: #[U8]) -> (points: #[
 
 io bench (inp: #[U8]): #[U8] =>
   if inp.length < 4:
-    panic "json_serde input too short"
+    @panic "json_serde input too short"
   let n = inp[0].to_u32 | (inp[1].to_u32 << 8) | (inp[2].to_u32 << 16) | (inp[3].to_u32 << 24)
   let src_len = inp.length - 4
   let est_pts = (src_len >> 4) + 64

@@ -7,8 +7,8 @@ use squid_cli::wasm_abi::GuestError;
 
 const LIBRARY: &str = r###"type Probe is data = $Probe U32
 const copy = func (value: U32) => return value
-const advance = func (value: U32) => return func (delta: U32) => return @u32.add (copy value) (copy delta)
-const forwarded = func (value: U32) => return advance (copy value) 0
+const advance = func (value: U32) => return func (delta: U32) => return @u32.add (@copy value) (@copy delta)
+const forwarded = func (value: U32) => return advance (@copy value) 0
 const invoke = func callback => return func (index: U32) => return callback index
 const Probe.choose = func (unused: Probe) => return do:
   let copied = forwarded 0

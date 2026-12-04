@@ -26,9 +26,9 @@ func rotl (x: U32) -> (s: U32): U32 => (x << s) | (x >> (32 - s))
 
 func md5_block (h: own #[U32]) -> (blk: #[U8]) -> (off: U32): #[U32] =>
   if off > blk.length or 64 > blk.length - off:
-    panic "md5_block input out of bounds"
+    @panic "md5_block input out of bounds"
   if h.length < 4:
-    panic "md5_block state too short"
+    @panic "md5_block state too short"
   let w = @array.fill 16 0
   for i in 0 .. 16:
     let base = i << 2
@@ -155,7 +155,7 @@ func push_u32_ascii (out: own #[U8]) -> (v: U32): #[U8] =>
     if t == 0:
       break
     if n >= d.length:
-      panic "u32 digit overflow"
+      @panic "u32 digit overflow"
     d[n] := (48 + (t % 10)).to_u8
     n := self + 1
     t := self / 10
@@ -181,7 +181,7 @@ io bench (inp: #[U32]): #[U8] =>
     let ci = simd.f64_splat (y.to_f64 * inv - 1.0f64)
     let row_off = y * row_bytes
     if row_off > image.length or row_bytes > image.length - row_off:
-      panic "mandelbrot row out of bounds"
+      @panic "mandelbrot row out of bounds"
     for bx in 0 .. row_bytes:
       let px = bx << 3
       let cr0 = simd.load_f64x2 px xs
@@ -203,14 +203,14 @@ io bench (inp: #[U32]): #[U8] =>
   let rest = total - full
   let tail = @array.fill 128 0u8
   if full > image.length or rest > image.length - full or rest >= tail.length:
-    panic "md5 tail out of bounds"
+    @panic "md5 tail out of bounds"
   for k in 0 .. rest:
     tail[k] := image[full + k]
   tail[rest] := 0x80u8
   let end: U32 = if rest < 56 then 64 else 128
   let pad_off = end - 8
   if pad_off > tail.length or 8 > tail.length - pad_off:
-    panic "md5 pad out of bounds"
+    @panic "md5 pad out of bounds"
   let bitlen: U64 = total.to_u64 << 3u64
   for k in 0 .. 8:
     tail[pad_off + k] := (bitlen >> (k.to_u64 << 3u64)).to_u8
@@ -225,7 +225,7 @@ io bench (inp: #[U32]): #[U8] =>
   out := push_u32_ascii self size
   out := self.push '\n'
   if h.length < 4:
-    panic "md5 digest too short"
+    @panic "md5 digest too short"
   let hex = HEX
   for wi in 0 .. 4:
     let word = h[wi]

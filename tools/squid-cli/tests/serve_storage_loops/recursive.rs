@@ -177,14 +177,14 @@ fn borrowed_formal() {
 
 const SORT_EXPORTS: &str = r###"
 io const merge_sorted = func (input: Array U32): Array U32 => return do:
-  let values = @storage.copy input
+  let values = @copy input
   let temp: Array U32 = @array.fill 64 0
   if @u32.lt 0 values.length:
     let (sorted, _) = merge_sort_helper values temp 0 (@u32.sub values.length 1)
     return sorted
   return values
 io const quick_sorted = func (input: Array U32): Array U32 => return do:
-  let values = @storage.copy input
+  let values = @copy input
   return quick_sort values 0 values.length
 io const empty_range = func (): Array U32 => return do:
   let values: Array U32 = #[9, 5, 3]
@@ -322,7 +322,7 @@ const RESIZE: &str = r###"  values := @storage.truncate self 0
   if @u32.lt 0 n:
     values := walk own values (@u32.sub n 1)"###;
 
-const FREEZE: &str = r###"  let fixed = @storage.share (@storage.copy values)
+const FREEZE: &str = r###"  let fixed = @storage.share (@copy values)
   if @u32.lt 0 n:
     values := walk own values (@u32.sub n 1)"###;
 

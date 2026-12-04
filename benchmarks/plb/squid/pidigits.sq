@@ -7,7 +7,7 @@ func bi_mul (a: own #[U64]) -> (alen: U32) -> (m: U64): (#[U64], U32) =>
   if alen == 0 or m == 0u64:
     return (a, 0)
   if alen > a.length:
-    panic "bi_mul length out of bounds"
+    @panic "bi_mul length out of bounds"
   let carry: U64 = 0u64
   for i in 0 .. alen:
     let (lo, hi) = U64.mul_wide a[i] m
@@ -27,7 +27,7 @@ func bi_add_scaled (dst: own #[U64]) -> (dlen: U32) -> (src: #[U64]) -> (slen: U
   if slen == 0 or m == 0u64:
     return (dst, dlen)
   if slen > src.length:
-    panic "bi_add_scaled src out of bounds"
+    @panic "bi_add_scaled src out of bounds"
   let maxl = if dlen > slen then dlen else slen
   let carry: U64 = 0u64
   let i: U32 = 0
@@ -57,7 +57,7 @@ func bi_sub_scaled (dst: own #[U64]) -> (dlen: U32) -> (src: #[U64]) -> (slen: U
   if m == 0u64 or slen == 0:
     return (dst, dlen)
   if dlen > dst.length or slen > src.length:
-    panic "bi_sub_scaled length out of bounds"
+    @panic "bi_sub_scaled length out of bounds"
   let borrow: U64 = 0u64
   for i in 0 .. dlen:
     let dv = dst[i]
@@ -103,7 +103,7 @@ io bench (inp: #[U32]): #[U32] =>
   let den = @array.fill cap 0u64
   let rem = @array.fill cap 0u64
   if num.length == 0 or s.length == 0 or den.length == 0:
-    panic "pidigits empty buffer"
+    @panic "pidigits empty buffer"
   num[0] := 1u64
   s[0] := 3u64
   den[0] := 1u64
@@ -121,7 +121,7 @@ io bench (inp: #[U32]): #[U32] =>
     let d3: U64 = 0u64
     let rlen: U32 = slen
     if slen > s.length:
-      panic "pidigits slen out of bounds"
+      @panic "pidigits slen out of bounds"
     for i in 0 .. slen:
       if i < rem.length:
         rem[i] := s[i]
@@ -166,7 +166,7 @@ io bench (inp: #[U32]): #[U32] =>
         break
       // s = rem * 10, num = num * 10
       if rlen > rem.length:
-        panic "pidigits rlen out of bounds"
+        @panic "pidigits rlen out of bounds"
       for i in 0 .. rlen:
         if i < s.length:
           s[i] := rem[i]

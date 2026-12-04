@@ -34,7 +34,7 @@ func break_loop (arr: #[U32]) -> (target: U32): U32 =>
 
 func never_lhs (flag: Bool) -> (x: U32): Bool =>
   if flag:
-    return (panic "left_boom") and (x == 1)
+    return (@panic "left_boom") and (x == 1)
   return x == 1
 
 io run_classify (args: #[U32]): U32 =>

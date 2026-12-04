@@ -2,7 +2,7 @@ import * as test from "std/test"
 import * as array from "std/array"
 
 io div_rem_spark (vals: #[U32]): #[U32] =>
-  return spark #[
+  return @spark #[
     (x / 1 + x % 1)
       ^ ((x / 3) ^ (x % 3))
       ^ ((x / 5) ^ (x % 5))
@@ -26,13 +26,13 @@ io gen_u8 (n: U32): #[U8] =>
 
 io gen_bool (n: U32): #[U32] =>
   let arr = array.generate n (func i => return (i % 7) < 3)
-  return spark #[if b then 1 else 0 | b <- arr]
+  return @spark #[if b then 1 else 0 | b <- arr]
 
 io gen_f32_nan (n: U32): #[U32] =>
   let arr = array.generate n (func i =>
     let z: F32 = 0.0
     return if i % 3 == 0 then z / z else i.to_f32 * 0.5)
-  return spark #[x.to_bits | x <- arr]
+  return @spark #[x.to_bits | x <- arr]
 
 @[test.suite]
 test "constant-divisor SIMD matches scalar div and rem":

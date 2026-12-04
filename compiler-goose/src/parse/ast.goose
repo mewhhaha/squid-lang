@@ -159,7 +159,7 @@ struct Diagnostic {
 fn message(value: Diagnostic) -> const u8[:] {
  if value.code == code_GPU_FRONTEND_SYNTAX_ERROR { return "This syntax is not allowed in this position"; }
  if value.code == code_expected_token { return "Expected a syntax token"; }
- if value.code == code_spark_generator { return "A spark requires one unguarded generator: spark #[result | pattern <- source]"; }
+ if value.code == code_spark_generator { return "A spark requires one unguarded generator: @spark #[result | pattern <- source]"; }
  if value.code == code_expected_expression { return "Expected an expression"; }
  if value.code == code_function_return_required { return "A function body requires return or a do block with explicit returns"; }
  if value.code == code_expected_type { return "Expected a type"; }

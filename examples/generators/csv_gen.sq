@@ -58,7 +58,7 @@ io generate (source: Text): Result [Text, Text] =>
     let fields = case read_row line of
       $Ok fields => fields
       $Err message => do:
-        return $Err (copy message)
+        return $Err (@copy message)
     if fields.length != 3:
       return $Err "Expected three CSV columns"
     if not header:

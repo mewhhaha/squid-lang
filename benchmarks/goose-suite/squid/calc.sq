@@ -25,26 +25,26 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
     let v = 1 + ((s >> 8u64) % 99u64).to_u32
     if v >= 10:
       if tlen >= text.length:
-        panic "calc text overflow"
+        @panic "calc text overflow"
       text[tlen] := (48 + v / 10).to_u8
       tlen := self + 1
     if tlen >= text.length:
-      panic "calc text overflow"
+      @panic "calc text overflow"
     text[tlen] := (48 + v % 10).to_u8
     return (text, tlen + 1, s)
   case k of
     1 => do:
       if tlen >= text.length:
-        panic "calc text overflow"
+        @panic "calc text overflow"
       text[tlen] := '-'
       return gen_expr text (tlen + 1) (d - 1) s
     2 => do:
       if tlen >= text.length:
-        panic "calc text overflow"
+        @panic "calc text overflow"
       text[tlen] := '('
       let (group, stop, next_seed) = gen_expr text (tlen + 1) (d - 1) s
       if stop >= group.length:
-        panic "calc text overflow"
+        @panic "calc text overflow"
       group[stop] := ')'
       return (group, stop + 1, next_seed)
     _ => do:
@@ -57,7 +57,7 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
           2 => '*'
           _ => '/'
       if l1 >= t1.length or 3 > t1.length - l1:
-        panic "calc text overflow"
+        @panic "calc text overflow"
       t1[l1] := ' '
       t1[l1 + 1] := op_ch
       t1[l1 + 2] := ' '
@@ -70,7 +70,7 @@ func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64):
   case kind of
     0 => do:
       if tlen > text.length:
-        panic "calc text overflow"
+        @panic "calc text overflow"
       let i = tlen
       let patched = false
       for ever:
@@ -91,7 +91,7 @@ func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64):
       tlen := self / 2
     3 => do:
       if tlen >= text.length or 4 > text.length - tlen:
-        panic "calc text overflow"
+        @panic "calc text overflow"
       text[tlen] := ' '
       text[tlen + 1] := '/'
       text[tlen + 2] := ' '
@@ -103,7 +103,7 @@ func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64):
 
 func skip (text: #[U8]) -> (tlen: U32) -> (pos: U32): U32 =>
   if tlen > text.length:
-    panic "calc tlen out of bounds"
+    @panic "calc tlen out of bounds"
   let p = pos
   for ever:
     if p >= tlen:
@@ -140,7 +140,7 @@ func sum_node (pool: #[Expr]) -> (op: U8) -> (l: U32) -> (r: U32): Expr =>
 
 func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
   if tlen > text.length:
-    panic "calc tlen out of bounds"
+    @panic "calc tlen out of bounds"
   let p = skip text tlen pos
   if p >= tlen:
     return (pool, p, 0, E_EOF)
@@ -184,7 +184,7 @@ func parse_factor (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U
 
 func parse_term (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
   if tlen > text.length:
-    panic "calc tlen out of bounds"
+    @panic "calc tlen out of bounds"
   let (p0, pos0, lhs0, err0) = parse_factor text tlen pool pos
   if err0 != 0:
     return (p0, pos0, 0, err0)
@@ -210,7 +210,7 @@ func parse_term (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32
 
 func parse_expr (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]) -> (pos: U32): (#[Expr], U32, U32, U32) =>
   if tlen > text.length:
-    panic "calc tlen out of bounds"
+    @panic "calc tlen out of bounds"
   let (p0, pos0, lhs0, err0) = parse_term text tlen pool pos
   if err0 != 0:
     return (p0, pos0, 0, err0)

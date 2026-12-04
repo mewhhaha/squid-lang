@@ -111,7 +111,7 @@ type Position is data = $Position {z: U32, x: F32}
 type Box a is data = $Box {value: a}
 const seed_positions: Array Position = #[$Position (7, 1.5)]
 io const read = func (): Array F32 => return do:
-  let positions = @storage.copy seed_positions
+  let positions = @copy seed_positions
   let first = positions.at 0
   let $Position (z, x) = first
   let boxes: Array (Box U32) = #[$Box 40]
@@ -166,7 +166,7 @@ const points: Array Point = #[$Point (7, 1.5)]
 io const answer = func (step: F32): Array F32 => return do:
   let current = $Point (points[0].z, points[0].x + step)
   let world = $World #[current]
-  let checkpoint = @storage.copy world.points
+  let checkpoint = @copy world.points
   let before = world.points.at 0
   world.points := do:
     let pts = self
@@ -363,14 +363,14 @@ io const answer = func (): Array U32 => return do:
   for i in 0 .. 2:
     let rows: Array Choice = #[$No]
     rows[0] := $Rows (&owner[0..1])
-    let copied = @storage.copy rows
+    let copied = @copy rows
     total := self + (case copied.at 0 of
       $No => 0
       $Rows view => view.at 0)
   let counts = @array.generate 2 (func i => return do:
     let generated_rows: Array Choice = #[$No]
     generated_rows[0] := $Rows (&owner[0..1])
-    let copied = @storage.copy generated_rows
+    let copied = @copy generated_rows
     return case copied.at 0 of
       $No => 0
       $Rows view => view.at 0)

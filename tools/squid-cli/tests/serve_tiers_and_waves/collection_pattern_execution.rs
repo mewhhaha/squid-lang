@@ -45,7 +45,7 @@ func mutate_after_scalar_case (xs: own #[U32]): U32 =>
 const STAGED_RESULT: U32 = #run do:
   let p0: #[2; U32] = #[10, 3]
   let p1: #[2; U32] = #[20, 7]
-  let sums = spark #[a + b | [a, b] <- #[p0, p1]]
+  let sums = @spark #[a + b | [a, b] <- #[p0, p1]]
   if sums.length < 2:
     break 0
   break sums[0] * 100 + sums[1]

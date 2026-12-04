@@ -47,7 +47,7 @@ func fannkuch_simd (n: U32): (U32, U32) =>
   let swap01 = simd.load_u8x16 16 rot_tbl
   let count = @array.fill 16 0
   if n > count.length:
-    panic "fannkuch_simd n exceeds 16"
+    @panic "fannkuch_simd n exceeds 16"
   let max_flips: U32 = 0
   let checksum: U32 = 0
 
@@ -92,7 +92,7 @@ func fannkuch_scalar (n: U32): (U32, U32) =>
   let perm1 = @array.fill n 0
   let count = @array.fill n 0
   if n > perm.length or n > perm1.length or n > count.length:
-    panic "fannkuch buffer length mismatch"
+    @panic "fannkuch buffer length mismatch"
   for i in 0 .. n:
     perm1[i] := i
 
@@ -103,7 +103,7 @@ func fannkuch_scalar (n: U32): (U32, U32) =>
 
   for ever:
     if r > count.length:
-      panic "fannkuch r out of bounds"
+      @panic "fannkuch r out of bounds"
     for j in 1 .. r:
       count[j] := j + 1
     r := 1
@@ -117,14 +117,14 @@ func fannkuch_scalar (n: U32): (U32, U32) =>
         if k == 0:
           break
         if k >= perm.length:
-          panic "fannkuch perm index out of bounds"
+          @panic "fannkuch perm index out of bounds"
         let half = (k + 1) >> 1
         if half > perm.length or half > k:
-          panic "fannkuch half out of bounds"
+          @panic "fannkuch half out of bounds"
         for lo in 0 .. half:
           let hi = k - lo
           if hi >= perm.length:
-            panic "fannkuch hi out of bounds"
+            @panic "fannkuch hi out of bounds"
           let tmp = perm[lo]
           perm[lo] := perm[hi]
           perm[hi] := tmp

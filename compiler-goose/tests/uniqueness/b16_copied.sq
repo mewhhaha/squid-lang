@@ -6,6 +6,6 @@ const keep = func (values: Array U32) => return values[0]
 const run = func (n: U32) => return do:
   let rows = #[1, 2]
   let saved = rows
-  let edited = @storage.copy saved
+  let edited = @copy saved
   edited[0] := n
   break edited

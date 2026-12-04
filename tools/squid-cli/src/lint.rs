@@ -1128,9 +1128,6 @@ fn is_keyword_or_builtin_ident(s: &str) -> bool {
             | "region"
             | "freeze"
             | "layer"
-            | "spark"
-            | "par_spark"
-            | "par_reduce"
             | "test"
     )
 }
@@ -2232,16 +2229,16 @@ fn lint_expressions(source: &str, tokens: &[Tok], out: &mut Vec<LintDiagnostic>)
             }
         }
 
-        // 8. Pure elementwise comprehension `#[expr | i <- a..b]` missing `spark`
-        let preceded_by_spark = i > 0
-            && tokens[i - 1].kind == TokKind::Ident
+        // 8. Pure elementwise comprehension without a vectorization form.
+        let preceded_by_spark = i >= 2
+            && tokens[i - 2].text == "@"
             && matches!(tokens[i - 1].text.as_str(), "spark" | "par_spark");
         let in_par_reduce = {
             let mut k = i;
             let mut found = false;
             while k > 0 && tokens[k - 1].kind != TokKind::Newline {
                 k -= 1;
-                if tokens[k].kind == TokKind::Ident && tokens[k].text == "par_reduce" {
+                if k > 0 && tokens[k].text == "par_reduce" && tokens[k - 1].text == "@" {
                     found = true;
                     break;
                 }
@@ -2302,13 +2299,13 @@ fn lint_expressions(source: &str, tokens: &[Tok], out: &mut Vec<LintDiagnostic>)
                         tag: None,
                         start: tok.start,
                         end: tokens[ci].end,
-                        message: "Pure elementwise comprehension can use `spark #[...]` for SIMD vectorization".to_string(),
+                        message: "Pure elementwise comprehension can use `@spark #[...]` for SIMD vectorization".to_string(),
                         fix: Some(LintFix {
-                            title: "Add `spark` for SIMD auto-vectorization".to_string(),
+                            title: "Add `@spark` for SIMD auto-vectorization".to_string(),
                             edits: vec![LintEdit {
                                 start: tok.start,
                                 end: tok.start,
-                                new_text: "spark ".to_string(),
+                                new_text: "@spark ".to_string(),
                             }],
                         }),
                     });
@@ -4613,9 +4610,7 @@ fn lint_prefer_prelude(
                 }
             }
 
-            // 7. Raw `@...` compiler intrinsics in non-library code:
-            //    Low-level `@...` intrinsics belong in `std/` library internals, not application code.
-            //    Warn on every raw `@...` (except `@panic` and `@hole`) and offer one-click prelude/operator fixes!
+            // 7. Prefer a known prelude or language equivalent for an intrinsic.
             if !is_library {
                 for i in 0..line.len().saturating_sub(1) {
                     if line[i].kind != TokKind::Symbol
@@ -4632,10 +4627,6 @@ fn lint_prefer_prelude(
 
                     if !is_namespaced {
                         let name = line[i + 1].text.as_str();
-                        // `@panic` is the normal user-facing trap; `@hole` is handled by `TODO_HOLE`.
-                        if matches!(name, "panic" | "hole") {
-                            continue;
-                        }
                         if name == "pipe"
                             && i + 3 < line.len()
                             && is_simple_value_tok(&line[i + 2])
@@ -4661,18 +4652,6 @@ fn lint_prefer_prelude(
                                     }],
                                 }),
                             });
-                        } else {
-                            out.push(LintDiagnostic {
-                                code: "RAW_INTRINSIC",
-                                severity: LintSeverity::Warning,
-                                tag: None,
-                                start: line[i].start,
-                                end: line[i + 1].end,
-                                message: format!(
-                                    "Avoid raw compiler intrinsic `@{name}` in non-library code; prefer prelude or `std/*` functions"
-                                ),
-                                fix: None,
-                            });
                         }
                         continue;
                     }
@@ -4682,9 +4661,6 @@ fn lint_prefer_prelude(
                     let intr_end = line[i + 3].end;
                     let arg1 = line.get(i + 4);
                     let arg2 = line.get(i + 5);
-
-                    // Try to build an exact prelude/operator quick-fix first
-                    let mut emitted = false;
 
                     // Storage & array intrinsics
                     match (ns, op) {
@@ -4711,9 +4687,8 @@ fn lint_prefer_prelude(
                                     }],
                                 }),
                             });
-                            emitted = true;
                         }
-                        ("storage", "copy" | "reverse" | "split" | "slice" | "view")
+                        ("storage", "reverse" | "split" | "slice" | "view")
                             if arg1.is_some_and(|a| a.kind == TokKind::Ident) =>
                         {
                             let a = arg1.unwrap();
@@ -4736,9 +4711,8 @@ fn lint_prefer_prelude(
                                     }],
                                 }),
                             });
-                            emitted = true;
                         }
-                        ("array", "get") | ("storage", "read")
+                        ("array", "get")
                             if arg1.is_some_and(|a| a.kind == TokKind::Ident)
                                 && arg2.is_some_and(is_simple_value_tok) =>
                         {
@@ -4751,19 +4725,18 @@ fn lint_prefer_prelude(
                                 start: line[i].start,
                                 end: idx.end,
                                 message: format!(
-                                    "Avoid raw intrinsic `@{ns}.{op}` in non-library code; use `{xs}[{}]`",
+                                    "Avoid raw intrinsic `@array.get` in non-library code; use `{xs}.at {}`",
                                     idx.text
                                 ),
                                 fix: Some(LintFix {
-                                    title: format!("Replace with `{xs}[{}]`", idx.text),
+                                    title: format!("Replace with `{xs}.at {}`", idx.text),
                                     edits: vec![LintEdit {
                                         start: line[i].start,
                                         end: idx.end,
-                                        new_text: format!("{xs}[{}]", idx.text),
+                                        new_text: format!("{xs}.at {}", idx.text),
                                     }],
                                 }),
                             });
-                            emitted = true;
                         }
                         ("array", "fill" | "slice" | "concat") => {
                             let prelude_fn = match op {
@@ -4790,7 +4763,6 @@ fn lint_prefer_prelude(
                                     }],
                                 }),
                             });
-                            emitted = true;
                         }
                         (
                             "storage",
@@ -4798,11 +4770,8 @@ fn lint_prefer_prelude(
                             | "extend"
                             | "reserve"
                             | "truncate"
-                            | "pop"
                             | "push_front"
-                            | "pop_front"
-                            | "insert"
-                            | "remove",
+                            | "insert",
                         ) if arg1.is_some_and(|a| a.kind == TokKind::Ident && a.text == "self") => {
                             let a = arg1.unwrap();
                             out.push(LintDiagnostic {
@@ -4823,14 +4792,12 @@ fn lint_prefer_prelude(
                                     }],
                                 }),
                             });
-                            emitted = true;
                         }
-                        ("storage", "repeat" | "ramp" | "from_frozen" | "concat") => {
+                        ("storage", "repeat" | "ramp" | "from_frozen") => {
                             let prelude_fn = match op {
                                 "repeat" => "Seq.repeat",
                                 "ramp" => "Seq.ramp",
                                 "from_frozen" => "Seq.from_frozen_array",
-                                "concat" => "Seq.concat",
                                 _ => unreachable!(),
                             };
                             out.push(LintDiagnostic {
@@ -4851,7 +4818,17 @@ fn lint_prefer_prelude(
                                     }],
                                 }),
                             });
-                            emitted = true;
+                        }
+                        ("storage", "with_capacity") => {
+                            out.push(LintDiagnostic {
+                                code: "RAW_INTRINSIC",
+                                severity: LintSeverity::Warning,
+                                tag: None,
+                                start: line[i].start,
+                                end: intr_end,
+                                message: "Use prelude `Array.with_capacity`, `Packed.with_capacity`, or `Seq.with_capacity` for `@storage.with_capacity`".to_string(),
+                                fix: None,
+                            });
                         }
                         // Scalar binary ops -> operators (`+`, `-`, `*`, etc.)
                         ("u8" | "u32" | "i32" | "u64" | "i64" | "f32" | "f64", _) => {
@@ -4899,7 +4876,6 @@ fn lint_prefer_prelude(
                                         }],
                                     }),
                                 });
-                                emitted = true;
                             } else if op == "abs" {
                                 out.push(LintDiagnostic {
                                     code: "RAW_INTRINSIC",
@@ -4919,7 +4895,6 @@ fn lint_prefer_prelude(
                                         }],
                                     }),
                                 });
-                                emitted = true;
                             } else if op == "bit_not" {
                                 out.push(LintDiagnostic {
                                     code: "RAW_INTRINSIC",
@@ -4939,7 +4914,6 @@ fn lint_prefer_prelude(
                                         }],
                                     }),
                                 });
-                                emitted = true;
                             } else if ns == "f32"
                                 && matches!(op, "sqrt" | "floor" | "ceil" | "trunc")
                             {
@@ -4961,7 +4935,6 @@ fn lint_prefer_prelude(
                                         }],
                                     }),
                                 });
-                                emitted = true;
                             } else if op.starts_with("to_")
                                 && matches!(
                                     op,
@@ -4989,34 +4962,9 @@ fn lint_prefer_prelude(
                                         }],
                                     }),
                                 });
-                                emitted = true;
                             }
                         }
                         _ => {}
-                    }
-
-                    // Catch-all warning for any other raw `@ns.op` intrinsic in non-library code
-                    if !emitted {
-                        let extra_hint = if ns == "storage" && op == "with_capacity" {
-                            "; use `Array.with_capacity`, `Packed.with_capacity`, or `Seq.with_capacity`"
-                        } else if ns == "storage" && op == "push" {
-                            "; use `xs := self.push value`"
-                        } else if ns == "array" && op == "set" {
-                            "; use in-place `xs[i] := value` or `Array.set`"
-                        } else {
-                            "; prefer prelude or `std/*` wrappers"
-                        };
-                        out.push(LintDiagnostic {
-                            code: "RAW_INTRINSIC",
-                            severity: LintSeverity::Warning,
-                            tag: None,
-                            start: line[i].start,
-                            end: intr_end,
-                            message: format!(
-                                "Avoid raw compiler intrinsic `@{ns}.{op}` in non-library code{extra_hint}"
-                            ),
-                            fix: None,
-                        });
                     }
                 }
             }
@@ -5854,7 +5802,7 @@ func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (
             "sqrt",
             "not",
             "xs.length",
-            "xs[0]",
+            "xs.at 0",
             "Array.create",
             "let copy_xs: #[U32] = collect xs",
             "Maybe.unwrap_or 0 opt",
@@ -5868,18 +5816,28 @@ func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (
             );
         }
 
-        // Non-library code warns on all raw `@...` intrinsics (except `@panic` / `@hole`),
-        // while `std/` library files are exempt.
+        // Warn only when a known equivalent is available. Library files are exempt.
         let intr_src = "\
 func low_level (a: U32) -> (b: U32) -> (f: F32): U64 =>
   let s = @u32.add a b
   let r = @f32.sqrt f
   let w = @u32.to_u64 s
   let cap: #[U32] = @storage.with_capacity 8
-  let _ = @simd.splat 1u32
+  let _ = @simd.u8x16.splat 1u8
+  let _ = @u64.mul_wide w w
+  let _ = @array.set cap 0 1
+  cap := do:
+    let _ = @storage.pop self
+    break self
+  let fixed: #[1; U32] = #[1]
+  let _ = @storage.concat fixed fixed
   if w == 0u64:
     @panic \"boom\"
-  let _ = (r, cap)
+  let squared = @spark #[i * i | i <- 0..8]
+  let parallel = @par_spark #[i * i | i <- 0..8]
+  let total = @par_reduce 0 (func a -> b => a + b) #[i | i <- 0..8]
+  let copied = @copy squared
+  let _ = (r, cap, parallel, total, copied)
   return w
 ";
         let app_diags = lint_source_with_path(intr_src, Some(Path::new("src/main.sq")));
@@ -5888,7 +5846,7 @@ func low_level (a: U32) -> (b: U32) -> (f: F32): U64 =>
             .filter(|d| d.code == "RAW_INTRINSIC")
             .map(|d| d.message.as_str())
             .collect();
-        assert_eq!(raw_msgs.len(), 5, "expected 5 RAW_INTRINSIC warnings (excluding @panic), got: {raw_msgs:?}");
+        assert_eq!(raw_msgs.len(), 4, "expected warnings only for the four known equivalents, got: {raw_msgs:?}");
         assert!(app_diags.iter().any(|d| d.code == "RAW_INTRINSIC"
             && d.fix.as_ref().is_some_and(|f| f.edits[0].new_text == "a + b")));
         assert!(app_diags.iter().any(|d| d.code == "RAW_INTRINSIC"

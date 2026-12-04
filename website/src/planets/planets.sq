@@ -491,7 +491,7 @@ io frame (input: #[F32]): #[U32] =>
   let canvas = $Canvas {
     width,
     height,
-    pixels: spark #[star i slide tick | i <- 0..width * height],
+    pixels: @spark #[star i slide tick | i <- 0..width * height],
     depth: Array.create (width * height) (-100000.0),
   }
 

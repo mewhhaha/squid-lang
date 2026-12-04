@@ -5,15 +5,15 @@ import * as text from "std/text"
 import * as bytes from "std/bytes"
 
 io check_u8_spark (n: U32): U32 =>
-  let buf = spark #[((i * 73 + 19) & 255).to_u8 | i <- 0 .. n]
-  let shifted = spark #[(b + 7u8) ^ 0x5au8 | b <- buf]
+  let buf = @spark #[((i * 73 + 19) & 255).to_u8 | i <- 0 .. n]
+  let shifted = @spark #[(b + 7u8) ^ 0x5au8 | b <- buf]
   let acc = 0
   for i in 0 .. shifted.length:
     acc := self * 31 + shifted[i].to_u32
   return acc
 
 io check_two_arm_select (seed: U32): U32 =>
-  let values = spark #[i * 3 | i <- 0 .. 17]
+  let values = @spark #[i * 3 | i <- 0 .. 17]
   let sum = 0
   for q in 0 .. 55:
     let needle = (seed + q) % 55
@@ -49,8 +49,8 @@ io check_fib_unroll (n: U32): U32 =>
   return a
 
 io check_strided_dot (size: U32): U32 =>
-  let left = spark #[(i * 17 + 3) & 255 | i <- 0 .. (size * size)]
-  let right = spark #[(i * 31 + 5) & 255 | i <- 0 .. (size * size)]
+  let left = @spark #[(i * 17 + 3) & 255 | i <- 0 .. (size * size)]
+  let right = @spark #[(i * 31 + 5) & 255 | i <- 0 .. (size * size)]
   let sum = 0
   for r in 0 .. size:
     for c in 0 .. size:
@@ -63,7 +63,7 @@ io check_strided_dot (size: U32): U32 =>
 io check_histogram_unroll (n: U32): U32 =>
   let bins = array.fill 256 0
   if bins.length < 256:
-    return panic "bins"
+    return @panic "bins"
   let state = 77
   for _ in 0 .. n:
     state := self * 1664525 + 1013904223
@@ -85,7 +85,7 @@ io check_text_and_bytes (seed: U32): U32 =>
   let h = 0
   for ch in t:
     h := self * 31 + ch
-  let raw = spark #[((i * 13 + 7) & 255).to_u8 | i <- 0 .. 40]
+  let raw = @spark #[((i * 13 + 7) & 255).to_u8 | i <- 0 .. 40]
   let found = case bytes.index_of_byte_view (raw.at 29) 5 35 (&raw[0 .. 40]) of
     $Some idx => idx
     $Nothing => 999

@@ -10,7 +10,7 @@ Earlier counted-runtime/List-layout measurements and optimizer details remain in
 Use `Array a` (`#[a]`) for dynamic contiguous rows and `#[N; a]` when the
 length is statically fixed. Current arrays have checked contiguous row storage;
 in-place element updates and length changes (`@storage.push`, `@storage.pop`,
-`@storage.truncate`) require unique ownership. Use `@storage.copy` when an
+`@storage.truncate`) require unique ownership. Use `@copy` when an
 independent snapshot is needed, and `freeze` (`*T`) for O(1) read-only sharing.
 
 Collection-producing helpers may copy substantial rows. Keep input and output
