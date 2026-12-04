@@ -15,6 +15,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. Four 192 KiB readers led the fastest matched Rust on sparse-log CPU and wall time. The shared-image prefix-skip prototype tied matched Rust at 256 KiB of scored peak RSS on source counts. | Two 64 KiB readers reached 580 KiB of group PSS against 556–560 KiB for matched Rust. That configuration still trailed on sparse-log time. The four-reader winner used over 1 MiB of group PSS. In the latest dense-source repeat the best Squid configurations used 4.5–4.8% more CPU and took 3.0–3.8% longer than the fastest matched Rust. |
 | Immutable-asset HTTP | The runner trained with its own profile used 18.9–31.3% less CPU and 39.2–42.3% less peak RSS than the strongest stock arms. It led stock p99 in the latest repeat, with a 0.2% margin on mixed traffic in the west. | Against the fastest matched Rust, mixed CPU was 0.2% higher in the west and 2.7% lower in the east. Concurrent small files used 4.7–5.3% more CPU. Peak RSS was 2.5–4.3% higher across the six comparisons. |
 
+[HTTP request parsing and socket readiness](../http-server/SNAPSHOT.md#reusing-the-parsed-request-header-suffix) ·
 [Pack runner measurements](#restoring-evicted-pack-objects-into-the-cache) ·
 [Compact pack metadata and offset lookups](#compacting-the-forward-object-index) ·
 [Pack checksums, cache records, and index ordering](#reusing-git-index-fanout-for-sorting) ·

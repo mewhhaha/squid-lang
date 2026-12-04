@@ -1008,6 +1008,55 @@ passed **50** tests, with one ignored, including the new partial-write
 and registered-body checks.
 [Paired timings, memory profiles, source patches, and witnesses](complete-http-frame-results.json)
 
+#### Reusing the parsed request header suffix
+
+The 128 captured small-file requests use distinct targets and identical
+HTTP version and header bytes. On the mixed tape, the most common byte
+sequence accounts for **128 of 152** requests. The connection-local
+prototype remembers up to **192 bytes and 12 headers** from a bodyless
+HTTP/1.1 GET with ordinary keep-alive semantics. It validates each new
+target and reuses the parsed headers only if the entire saved suffix
+matches. One variant appends the cached values to Hyper's recycled map.
+The other clones the cached map.
+
+On the original captured heads, appending saved **14.5–17.0%** in
+parser replay and cloning saved **18.7–22.2%**. That is about **30–44 ns**
+per head, roughly **1%** of the CPU budget of a complete concurrent
+small-file request. After training the exact build on independent
+traffic, appending changed Squid concurrent small-file CPU by **+1.65%**
+in the west and **−1.12%** in the east. It increased p99 by **14.1%**
+and **2.1%**, respectively. The clone variant changed CPU by **+3.24%**
+and **+0.05%**. Both comparisons use seven rounds and the same executable
+with the cache disabled as their control.
+
+In the sampled runs, parsing fell from **19.1–19.2%** of Squid userspace
+cycles to **13.4–14.3%** with appending. The Tokio worker's share reached
+**29.8%** in the west. After 12,000 concurrent small-file requests,
+the cache added **16–24 KiB** of total PSS to the same executable. The
+best Squid arms still used **1.6–2.8%** more CPU and **3.4%** more peak
+RSS than the strongest matched Rust on concurrent small files in
+this repeat. Training separate binaries for the append and disabled modes
+left concurrent small-file Squid **5.0–5.9%** behind matched Rust on CPU.
+The original host parser remains the default.
+
+The earlier batched socket replay used eight simultaneously ready
+sockets. A link-time counter in the current runner found an average of
+**1.92–2.01** events per nonempty epoll poll on concurrent small files
+and **2.16–2.23** on mixed traffic. Only **0.98–1.14%** of nonempty
+small-file polls and **1.55–2.58%** of mixed polls returned at least
+eight events. Those polls accounted for **7.2–9.8%** of small-file events
+and **10.5–15.7%** of mixed events. The counts include reactor wakes and
+read readiness. A batching transport would need to gather writes across
+already runnable connections and send single responses promptly.
+[Earlier batched send replay](#sending-prepared-file-headers-and-bodies)
+
+All **35,472,000** scored statuses and body lengths in the exact-profile
+and mode-specific comparisons matched. The replay and wire checks
+covered reused headers with different targets, fragmentation, pipelining, connection close,
+HTTP/1.0, conditional requests, range responses, and the 8 MiB graceful
+drain. Hyper passed **48** HTTP/1 tests, with **two** ignored.
+[Paired timings, parser and scheduler profiles, source patches, and witnesses](request-envelope-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
