@@ -4,6 +4,66 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Extending the newline scan after a confirmed match
+
+On the original dense source plan, the 310,128 first matches on a
+line included **215,943** with a newline in the 16-byte confirmation
+load and another **46,394** with one in the next 16 bytes. Only
+**19,267** were within reach of the existing offset predictor after
+the previous matched line. The prototype extends the confirmation
+scan by one vector when the next 16 bytes are within the owned
+window. A separate change scans 32 bytes per step when looking for
+a newline after those checks. Both retain the same literal comparison,
+pending-line flag, and lookahead limits.
+
+In two packet replay series, the extended confirmation scan used
+**3.1–7.3% less dense-log CPU**. The wider general newline loop used
+**2.1–3.1% less dense-source replay CPU**, while widening it to 64 bytes
+added **11.9–17.8%** on dense logs. On the linked x64 runner in the
+first series of all six original plans, combining both changes used
+**6.9–7.1% less dense-log CPU** and **6.9–9.8% less wall time** than
+the same build with the previous scanner. Dense-source CPU changed
+by **−2.0%** in the west and **+0.7%** in the east. Median host CPU
+pressure was **44–69%** over the source and log rounds.
+
+The 19-round log confirmation ran at **12.5–12.8%** median CPU
+pressure and included the archived 192 and 256 KiB mapped controls.
+At a **32,224-byte** packet width, the combined scanner used
+**3.3–7.0% less dense-log CPU** and **7.3–17.4% less wall time** than
+the previous scanner at the same width. Its median peak RSS was
+**392 KiB** on both placements. It used **14.8–15.6% more CPU** and
+**5.5–16.6% more wall time** than the strongest matched Rust, with
+**3.0–8.5% less peak RSS**. The preceding width screen's lead on all
+three paired medians failed to repeat. At 128 KiB, combining the changes
+saved **4.0–4.5%** dense-log CPU and added **1.1–2.9%** sparse-log CPU.
+
+With the shared-image C backend, extending confirmation alone used
+**2.4–2.9% less dense-source CPU** in the 19-round repeat. Against the
+strongest matched Rust, it used **1.9–3.7% more CPU** and
+**7.2–17.2% more wall time**, with **256 KiB** median peak RSS for
+both engines. Extending just the general newline loop saved
+**1.9–2.5%** dense-source CPU against the same shared-image reference.
+The rebuilt reference has identical loadable segments to the
+archived one.
+
+The additional confirmation load remains experimental. It is a small
+source change that helps when many literals match, with a sparse-log
+cost in the copied runner. The combined short-count Wasm function
+grew from **3,558 to 4,495 bytes** and from **16 to 24 static vector
+loads**. A reusable checked byte-search lowering could keep the
+newline loop in one native implementation, preserve the window
+bounds, and avoid inlining it into several confirmation paths. The
+measurements leave **1.9–3.7%** dense-source CPU to recover even in
+the faster shared-image variant.
+
+All **5,868** timed outputs matched. The seven owned scanners each
+passed **21,312** valid packets and four malformed packets with
+recovery. The four shared-image scanners each passed **6,208** valid
+and **448** malformed packets. Linked runners also passed **276**
+output checks across CLI edge cases and packet seams.
+
+[Paired timings, Wasm sizes, source changes, and witnesses](newline-span-results.json)
+
 ### Fusing prefix masks in native x64
 
 The x64 optimization recognizes a branch whose only observation is
