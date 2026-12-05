@@ -57,6 +57,103 @@ func graph_checks (): Unit ! { test.Test } =>
     _ => #[]
   let cyc_res = graph.toposort #[0u32, 1, 2] cyclic
   use test.is_nothing "toposort rejects cycle" cyc_res
+  let dag_cyc = graph.has_cycle #[0u32, 1, 2, 3] dag_edges
+  let cyc_cyc = graph.has_cycle #[0u32, 1, 2] cyclic
+  use test.holds_not "has_cycle false on DAG" dag_cyc
+  use test.holds "has_cycle true on cycle" cyc_cyc
+
+  // DFS preorder & postorder
+  let pre = graph.dfs_preorder 0u32 dag_edges
+  let post = graph.dfs_postorder 0u32 dag_edges
+  use test.eq "dfs_preorder" #[0u32, 1, 3, 2] pre
+  use test.eq "dfs_postorder" #[3u32, 1, 2, 0] post
+
+  // 0-1 BFS
+  let zero_one = func (u: U32): #[(U32, U32)] => case u of
+    0u32 => #[(1u32, 1u32), (2u32, 0u32)]
+    2u32 => #[(1u32, 0u32), (3u32, 1u32)]
+    1u32 => #[(3u32, 0u32)]
+    _ => #[]
+  let d01 = graph.bfs_01 0u32 zero_one
+  use test.eq "bfs_01 0->1" ($Just 0u32) (d01.get 1u32)
+  use test.eq "bfs_01 0->3" ($Just 0u32) (d01.get 3u32)
+
+  // A*
+  let $Just (acost, apath) = graph.astar 0u32 (func u => u == 3u32) (func _ => 0u64) weighted else:
+    @panic "expected astar path"
+  use test.eq "astar cost" 4u64 acost
+  use test.eq "astar path" #[0u32, 2, 1, 3] apath
+
+  // Bellman-Ford (negative edge + negative cycle detection)
+  let neg_edges = func (u: U32): #[(U32, I64)] => case u of
+    0u32 => #[(1u32, 5i64), (2u32, 2i64)]
+    1u32 => #[(2u32, -4i64)]
+    2u32 => #[(3u32, 3i64)]
+    _ => #[]
+  let bf_res = graph.bellman_ford #[0u32, 1, 2, 3] 0u32 neg_edges
+  case bf_res of
+    $Ok bfd =>
+      use test.eq "bellman_ford 0->2" ($Just 1i64) (bfd.get 2u32)
+      use test.eq "bellman_ford 0->3" ($Just 4i64) (bfd.get 3u32)
+    $Err _ =>
+      use test.fail "bellman_ford" "unexpected negative cycle"
+
+  let neg_cycle = func (u: U32): #[(U32, I64)] => case u of
+    0u32 => #[(1u32, 1i64)]
+    1u32 => #[(2u32, -3i64)]
+    2u32 => #[(0u32, 1i64)]
+    _ => #[]
+  let bf_neg = graph.bellman_ford #[0u32, 1, 2] 0u32 neg_cycle
+  use test.is_err "bellman_ford detects negative cycle" bf_neg
+
+  // Floyd-Warshall
+  let fw = graph.floyd_warshall 4 #[(0u32, 1u32, 3i64), (1u32, 2u32, -2i64), (0u32, 2u32, 5i64), (2u32, 3u32, 2i64)]
+  use test.eq "floyd 0->2" ($Just 1i64) ((fw.at 0).at 2)
+  use test.eq "floyd 0->3" ($Just 3i64) ((fw.at 0).at 3)
+  use test.is_nothing "floyd 3->0" ((fw.at 3).at 0)
+
+  // SCC (Kosaraju): {0,1,2} cycle -> {3,4} cycle -> {5}
+  let scc_edges = func (u: U32): #[U32] => case u of
+    0u32 => #[1u32]
+    1u32 => #[2u32]
+    2u32 => #[0u32, 3u32]
+    3u32 => #[4u32]
+    4u32 => #[3u32, 5u32]
+    _ => #[]
+  let comps = graph.scc #[0u32, 1, 2, 3, 4, 5] scc_edges
+  use test.eq "scc count" 3u32 comps.length
+
+  // Connected components
+  let undir = func (u: U32): #[U32] => case u of
+    0u32 => #[1u32]
+    1u32 => #[0u32]
+    2u32 => #[3u32]
+    3u32 => #[2u32]
+    _ => #[]
+  let ccs = graph.connected_components #[0u32, 1, 2, 3, 4] undir
+  use test.eq "connected_components count" 3u32 ccs.length
+
+  // Kruskal MST
+  let (mst_w, mst_e) = graph.mst_kruskal 4 #[(0u32, 1u32, 10u64), (0u32, 2u32, 6u64), (0u32, 3u32, 5u64), (1u32, 3u32, 15u64), (2u32, 3u32, 4u64)]
+  use test.eq "mst_kruskal total weight" 19u64 mst_w
+  use test.eq "mst_kruskal edge count" 3u32 mst_e.length
+
+  // Bipartiteness
+  let bip = func (u: U32): #[U32] => case u of
+    0u32 => #[1u32, 3u32]
+    1u32 => #[0u32, 2u32]
+    2u32 => #[1u32, 3u32]
+    3u32 => #[2u32, 0u32]
+    _ => #[]
+  let bip_res = graph.is_bipartite #[0u32, 1, 2, 3] bip
+  use test.is_some "is_bipartite square" bip_res
+  let tri = func (u: U32): #[U32] => case u of
+    0u32 => #[1u32, 2u32]
+    1u32 => #[0u32, 2u32]
+    2u32 => #[0u32, 1u32]
+    _ => #[]
+  let tri_res = graph.is_bipartite #[0u32, 1, 2] tri
+  use test.is_nothing "is_bipartite rejects triangle" tri_res
   return ()
 
 io test_graph (): test.Report => test.run graph_checks

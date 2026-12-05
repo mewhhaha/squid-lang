@@ -7,6 +7,7 @@ import { Format } from "./text"
 import * as text from "./text"
 import * as bytes from "./bytes"
 import * as math from "./math"
+import * as deque from "./deque"
 
 // ---------------------------------------------------------------------------
 // Point & Dir
@@ -18,6 +19,9 @@ pub type Point is data = $Point { row: I32, col: I32 }
 @[derive(Eq, Hash, Ord)]
 pub type Dir is data = $North | $East | $South | $West
 
+@[derive(Eq, Hash, Ord)]
+pub type Dir8 is data = $N | $NE | $E | $SE | $S | $SW | $W | $NW
+
 func format_point (p: Point): Text =>
   text.concat "(" (text.concat (Format.format p.row) (text.concat ", " (text.concat (Format.format p.col) ")")))
 
@@ -27,10 +31,71 @@ func format_dir (d: Dir): Text => case d of
   $South => "South"
   $West => "West"
 
+func format_dir8 (d: Dir8): Text => case d of
+  $N => "N"
+  $NE => "NE"
+  $E => "E"
+  $SE => "SE"
+  $S => "S"
+  $SW => "SW"
+  $W => "W"
+  $NW => "NW"
+
 pub const Point.Format: Format Point = { format: format_point }
 pub const Dir.Format: Format Dir = { format: format_dir }
+pub const Dir8.Format: Format Dir8 = { format: format_dir8 }
 
 pub const dirs4: #[Dir] = #[$North, $East, $South, $West]
+pub const dirs8: #[Dir8] = #[$N, $NE, $E, $SE, $S, $SW, $W, $NW]
+
+@[inline]
+pub func Dir8.turn_right (d: Dir8): Dir8 => case d of
+  $N => $NE
+  $NE => $E
+  $E => $SE
+  $SE => $S
+  $S => $SW
+  $SW => $W
+  $W => $NW
+  $NW => $N
+
+@[inline]
+pub func Dir8.turn_left (d: Dir8): Dir8 => case d of
+  $N => $NW
+  $NW => $W
+  $W => $SW
+  $SW => $S
+  $S => $SE
+  $SE => $E
+  $E => $NE
+  $NE => $N
+
+@[inline]
+pub func Dir8.opposite (d: Dir8): Dir8 => case d of
+  $N => $S
+  $NE => $SW
+  $E => $W
+  $SE => $NW
+  $S => $N
+  $SW => $NE
+  $W => $E
+  $NW => $SE
+
+@[inline]
+pub func Dir8.delta (d: Dir8): (I32, I32) => case d of
+  $N => (-1i32, 0i32)
+  $NE => (-1i32, 1i32)
+  $E => (0i32, 1i32)
+  $SE => (1i32, 1i32)
+  $S => (1i32, 0i32)
+  $SW => (1i32, -1i32)
+  $W => (0i32, -1i32)
+  $NW => (-1i32, -1i32)
+
+@[inline]
+pub func Dir8.step (d: Dir8) -> (p: Point): Point =>
+  let (dr, dc) = d.delta
+  return $Point { row: p.row + dr, col: p.col + dc }
 
 @[inline]
 pub func Dir.turn_right (d: Dir): Dir => case d of
@@ -78,8 +143,24 @@ pub func Point.step (p: Point) -> (d: Dir): Point =>
   d.step p
 
 @[inline]
+pub func Point.step8 (p: Point) -> (d: Dir8): Point =>
+  d.step p
+
+@[inline]
+pub func Point.scale (p: Point) -> (k: I32): Point =>
+  $Point { row: p.row * k, col: p.col * k }
+
+@[inline]
+pub func Point.neg (p: Point): Point =>
+  $Point { row: -p.row, col: -p.col }
+
+@[inline]
 pub func Point.manhattan (a: Point) -> (b: Point): U32 =>
   math.abs_diff_i32 a.row b.row + math.abs_diff_i32 a.col b.col
+
+@[inline]
+pub func Point.chebyshev (a: Point) -> (b: Point): U32 =>
+  max (math.abs_diff_i32 a.row b.row) (math.abs_diff_i32 a.col b.col)
 
 pub func Point.neighbors4 (p: Point): #[Point] =>
   #[
@@ -114,6 +195,14 @@ pub type Grid a is data = $Grid {
 /// Construct a `width x height` grid filled with `value`.
 pub func fill (width: U32) -> (height: U32) -> (value: a): Grid a =>
   $Grid { cells: @array.fill (width * height) value, width, height }
+
+/// Construct a `width x height` grid by evaluating `f row col` at each cell.
+pub func from_fn (width: U32) -> (height: U32) -> (f: U32 -> U32 -> a): Grid a =>
+  let cells: #[a] = Array.with_capacity (width * height)
+  for r in 0..height:
+    for c in 0..width:
+      cells := @storage.push self (f r c)
+  return $Grid { cells, width, height }
 
 /// Parse a rectangular LF/CRLF byte grid from `raw`.
 pub func from_bytes (raw: &[U8]): Grid U8 =>
@@ -291,6 +380,178 @@ pub func map (f: a -> b) -> (g: Grid a): Grid b =>
     out := @storage.push self (f g.cells[i])
   return $Grid { cells: out, width: g.width, height: g.height }
 
+/// Transform every cell with `f row col value`, preserving grid dimensions.
+pub func map_indexed (f: U32 -> U32 -> a -> b) -> (g: Grid a): Grid b =>
+  let out: #[b] = Array.with_capacity g.cells.length
+  for r in 0..g.height:
+    let base = r * g.width
+    for c in 0..g.width:
+      let idx = base + c
+      if idx < g.cells.length:
+        out := @storage.push self (f r c g.cells[idx])
+  return $Grid { cells: out, width: g.width, height: g.height }
+
+/// Return a zero-copy view of row `r` (traps if out of bounds).
+pub func row (r: U32) -> (g: Grid a): &[a] =>
+  if r >= g.height:
+    @panic "grid.row index out of bounds"
+  let start = r * g.width
+  let end = start + g.width
+  return g.cells.as_view.slice_clamped start end
+
+/// Return a fresh array containing column `c` from top to bottom (traps if out of bounds).
+pub func col (c: U32) -> (g: Grid a): #[a] =>
+  if c >= g.width:
+    @panic "grid.col index out of bounds"
+  let out: #[a] = Array.with_capacity g.height
+  for r in 0..g.height:
+    let idx = r * g.width + c
+    if idx < g.cells.length:
+      out := @storage.push self (@copy g.cells[idx])
+  return out
+
+/// Mirror the grid horizontally (reversing every row).
+pub func flip_h (g: Grid a): Grid a =>
+  let out: #[a] = Array.with_capacity g.cells.length
+  for r in 0..g.height:
+    let base = r * g.width
+    for c_inv in 0..g.width:
+      let idx = base + (g.width - 1 - c_inv)
+      if idx < g.cells.length:
+        out := @storage.push self (@copy g.cells[idx])
+  return $Grid { cells: out, width: g.width, height: g.height }
+
+/// Mirror the grid vertically (reversing the order of rows).
+pub func flip_v (g: Grid a): Grid a =>
+  let out: #[a] = Array.with_capacity g.cells.length
+  for r_inv in 0..g.height:
+    let base = (g.height - 1 - r_inv) * g.width
+    for c in 0..g.width:
+      let idx = base + c
+      if idx < g.cells.length:
+        out := @storage.push self (@copy g.cells[idx])
+  return $Grid { cells: out, width: g.width, height: g.height }
+
+/// Extract a rectangular subgrid of size `w x h` starting at `(r0, c0)` (traps if out of bounds).
+pub func subgrid (r0: U32) -> (c0: U32) -> (w: U32) -> (h: U32) -> (g: Grid a): Grid a =>
+  if r0 > g.height or h > g.height - r0 or c0 > g.width or w > g.width - c0:
+    @panic "grid.subgrid out of bounds"
+  let out: #[a] = Array.with_capacity (w * h)
+  for dr in 0..h:
+    let base = (r0 + dr) * g.width + c0
+    for dc in 0..w:
+      let idx = base + dc
+      if idx < g.cells.length:
+        out := @storage.push self (@copy g.cells[idx])
+  return $Grid { cells: out, width: w, height: h }
+
+/// Count cells equal to `target`.
+pub func count (target: a) -> (g: Grid a): U32 where { Eq a } =>
+  let total = 0u32
+  for i in 0..g.cells.length:
+    if eq g.cells[i] target:
+      total := self + 1
+  return total
+
+/// Count cells satisfying `pred`.
+pub func count_by (pred: a -> Bool) -> (g: Grid a): U32 =>
+  let total = 0u32
+  for i in 0..g.cells.length:
+    if pred g.cells[i]:
+      total := self + 1
+  return total
+
+/// Return all 4-connected `(row, col)` coordinates reachable from `(start_row, start_col)`
+/// where every visited cell satisfies `can_enter`.
+pub func flood_fill (start_row: U32) -> (start_col: U32) -> (can_enter: a -> Bool) -> (g: Grid a): #[(U32, U32)] =>
+  if start_row >= g.height or start_col >= g.width:
+    return #[]
+  let start_idx = start_row * g.width + start_col
+  if start_idx >= g.cells.length or not (can_enter g.cells[start_idx]):
+    return #[]
+  let seen: #[Bool] = @array.fill (g.width * g.height) false
+  seen[start_idx] := true
+  let q: deque.Deque (U32, U32) = deque.empty ()
+  q := self.push_back (start_row, start_col)
+  let out: #[(U32, U32)] = #[]
+  for ever:
+    let (next_q, popped) = q.pop_front
+    q := next_q
+    let $Just (r, c) = popped else:
+      return out
+    out := @storage.push self (r, c)
+    for (nr, nc) in neighbors4 r c g:
+      let nidx = nr * g.width + nc
+      if nidx < seen.length and nidx < g.cells.length and not seen[nidx]:
+        if can_enter g.cells[nidx]:
+          seen[nidx] := true
+          q := self.push_back (nr, nc)
+
+/// Return the 4-connected region containing `(start_row, start_col)` whose cells equal the start cell.
+pub func connected_region (start_row: U32) -> (start_col: U32) -> (g: Grid a): #[(U32, U32)] where { Eq a } =>
+  if start_row >= g.height or start_col >= g.width:
+    return #[]
+  let target = at start_row start_col g
+  return flood_fill start_row start_col (func cell => eq cell target) g
+
+/// Borrowing cursor over all `((row, col), value)` entries in row-major order.
+pub type GridCursor a is data = $GridCursor {
+  cells: &[a],
+  width: U32,
+  index: U32,
+}
+
+@[inline]
+pub func Grid.iter (g: Grid a): GridCursor a =>
+  $GridCursor { cells: &g.cells[..], width: g.width, index: 0 }
+
+@[inline]
+pub func GridCursor.iter (c: GridCursor a): GridCursor a => c
+
+@[inline]
+pub func GridCursor.next (c: GridCursor a): Maybe (((U32, U32), a), GridCursor a) =>
+  if c.index >= c.cells.length or c.width == 0:
+    return $Nothing
+  let r = c.index / c.width
+  let col_i = c.index % c.width
+  return $Just (((r, col_i), @copy c.cells[c.index]), $GridCursor { cells: c.cells, width: c.width, index: c.index + 1 })
+
+/// Return all `(row, col)` coordinates in row-major order.
+pub func coords (g: Grid a): #[(U32, U32)] =>
+  let out: #[(U32, U32)] = Array.with_capacity (g.width * g.height)
+  for r in 0..g.height:
+    for c in 0..g.width:
+      out := @storage.push self (r, c)
+  return out
+
+func grid_eq (left: Grid a) -> (right: Grid a): Bool where { Eq a } =>
+  if left.width != right.width or left.height != right.height or left.cells.length != right.cells.length:
+    return false
+  for i in 0..left.cells.length:
+    if not (eq left.cells[i] right.cells[i]):
+      return false
+  return true
+
+pub const Grid.Eq: Eq (Grid a) where { Eq a } = { eq: grid_eq }
+pub func Grid.eq (left: Grid a) -> (right: Grid a): Bool where { Eq a } => grid_eq left right
+pub func Grid.ne (left: Grid a) -> (right: Grid a): Bool where { Eq a } => not (grid_eq left right)
+
+func format_grid (g: Grid a): Text where { Format a } =>
+  let b = text.builder ()
+  for r in 0..g.height:
+    if r > 0:
+      b := text.append "\n" self
+    let base = r * g.width
+    for c in 0..g.width:
+      if c > 0:
+        b := text.append " " self
+      let idx = base + c
+      if idx < g.cells.length:
+        b := text.append (Format.format g.cells[idx]) self
+  return text.finish b
+
+pub const Grid.Format: Format (Grid a) where { Format a } = { format: format_grid }
+
 // Receiver methods for Grid (`g.width` and `g.height` are direct fields).
 @[inline]
 pub func Grid.in_bounds (g: Grid a) -> (row: I32) -> (col: I32): Bool => in_bounds row col g
@@ -311,4 +572,15 @@ pub func Grid.find_all (g: Grid a) -> (target: a): #[(U32, U32)] where { Eq a } 
 pub func Grid.transpose (g: Grid a): Grid a => transpose g
 pub func Grid.rotate_cw (g: Grid a): Grid a => rotate_cw g
 pub func Grid.rotate_ccw (g: Grid a): Grid a => rotate_ccw g
+pub func Grid.flip_h (g: Grid a): Grid a => flip_h g
+pub func Grid.flip_v (g: Grid a): Grid a => flip_v g
 pub func Grid.map (g: Grid a) -> (f: a -> b): Grid b => map f g
+pub func Grid.map_indexed (g: Grid a) -> (f: U32 -> U32 -> a -> b): Grid b => map_indexed f g
+pub func Grid.row (g: Grid a) -> (r: U32): &[a] => row r g
+pub func Grid.col (g: Grid a) -> (c: U32): #[a] => col c g
+pub func Grid.subgrid (g: Grid a) -> (r0: U32) -> (c0: U32) -> (w: U32) -> (h: U32): Grid a => subgrid r0 c0 w h g
+pub func Grid.count (g: Grid a) -> (target: a): U32 where { Eq a } => count target g
+pub func Grid.count_by (g: Grid a) -> (pred: a -> Bool): U32 => count_by pred g
+pub func Grid.flood_fill (g: Grid a) -> (start_row: U32) -> (start_col: U32) -> (can_enter: a -> Bool): #[(U32, U32)] => flood_fill start_row start_col can_enter g
+pub func Grid.connected_region (g: Grid a) -> (start_row: U32) -> (start_col: U32): #[(U32, U32)] where { Eq a } => connected_region start_row start_col g
+pub func Grid.coords (g: Grid a): #[(U32, U32)] => coords g

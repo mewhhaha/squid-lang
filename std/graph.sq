@@ -1,12 +1,17 @@
-//! Graph traversal and shortest-path algorithms: BFS reachability, BFS
-//! distances & shortest path, Dijkstra's algorithm, and Kahn's topological sort.
+//! Graph traversal, shortest-path, connectivity, and spanning-tree algorithms:
+//! BFS, DFS, 0-1 BFS, Dijkstra, A*, Bellman-Ford, Floyd-Warshall, Kahn's
+//! topological sort, cycle detection, Kosaraju SCC, connected components,
+//! Kruskal MST, and bipartiteness testing.
 
 import { Eq, eq } from "./equality"
 import { Hash } from "./hash"
+import { Ord } from "./ord"
 import * as map from "./map"
 import * as set from "./set"
 import * as deque from "./deque"
 import * as heap from "./heap"
+import * as dsu from "./dsu"
+import * as sort from "./sort"
 
 /// Return the set of all nodes reachable from `start` via `neighbors`.
 pub func bfs_reachable (start: n) -> (neighbors: n -> #[n] ! { | e }): set.Set n ! { | e }
@@ -178,3 +183,359 @@ pub func toposort (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): Maybe #[n] ! { 
     if order.length != nodes.length:
       return $Nothing
     return $Just order
+
+/// Return `true` if the directed graph over `nodes` contains at least one cycle.
+pub func has_cycle (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): Bool ! { | e }
+  where { Hash n, Eq n } =>
+    use sorted <- toposort nodes edges
+    return not (Maybe.is_some sorted)
+
+/// Iterative depth-first traversal returning visited nodes in preorder.
+pub func dfs_preorder (start: n) -> (neighbors: n -> #[n] ! { | e }): #[n] ! { | e }
+  where { Hash n, Eq n } =>
+    let visited: set.Set n = set.empty ()
+    let order: #[n] = #[]
+    let stack: #[n] = #[start]
+    for ever:
+      if stack.length == 0:
+        return order
+      let (next_st, cur) = stack.pop
+      stack := next_st
+      let (next_v, added) = set.insert_new (@copy cur) visited
+      visited := next_v
+      if not added:
+        continue
+      order := @storage.push self (@copy cur)
+      use nexts <- neighbors cur
+      let i = nexts.length
+      for ever:
+        if i == 0:
+          break
+        i := self - 1
+        let nxt = nexts[i]
+        if not (visited.contains nxt):
+          stack := @storage.push self (@copy nxt)
+
+/// Iterative depth-first traversal returning visited nodes in postorder.
+pub func dfs_postorder (start: n) -> (neighbors: n -> #[n] ! { | e }): #[n] ! { | e }
+  where { Hash n, Eq n } =>
+    let visited: set.Set n = set.empty ()
+    let order: #[n] = #[]
+    let stack: #[(n, Bool)] = #[(start, false)]
+    for ever:
+      if stack.length == 0:
+        return order
+      let (next_st, (cur, expanded)) = stack.pop
+      stack := next_st
+      if expanded:
+        order := @storage.push self cur
+      else:
+        let (next_v, added) = set.insert_new (@copy cur) visited
+        visited := next_v
+        if not added:
+          continue
+        stack := @storage.push self (@copy cur, true)
+        use nexts <- neighbors cur
+        let i = nexts.length
+        for ever:
+          if i == 0:
+            break
+          i := self - 1
+          let nxt = nexts[i]
+          if not (visited.contains nxt):
+            stack := @storage.push self (@copy nxt, false)
+
+/// 0-1 BFS for graphs whose edge weights are `0` or `1` (O(V + E)).
+pub func bfs_01 (start: n) -> (neighbors: n -> #[(n, U32)] ! { | e }): map.Map [n, U32] ! { | e }
+  where { Hash n, Eq n } =>
+    let dist: map.Map [n, U32] = map.empty ()
+    dist := self.insert (@copy start) 0u32
+    let dq: deque.Deque (n, U32) = deque.empty ()
+    dq := self.push_front (start, 0u32)
+    for ever:
+      let (next_dq, popped) = dq.pop_front
+      dq := next_dq
+      let $Just (cur, d) = popped else:
+        return dist
+      if let $Just best = dist.get cur:
+        if d > best:
+          continue
+      use nexts <- neighbors cur
+      for (nxt, w) in nexts:
+        let cand = d + w
+        let improve = case dist.get nxt of
+          $Just old => cand < old
+          $Nothing => true
+        if improve:
+          dist := self.insert (@copy nxt) cand
+          if w == 0u32:
+            dq := self.push_front (nxt, cand)
+          else:
+            dq := self.push_back (nxt, cand)
+
+/// A* shortest path with admissible heuristic `heuristic` (non-negative `U64` costs).
+/// Returns `$Just (total_cost, path)` or `$Nothing` if unreachable.
+pub func astar (start: n)
+  -> (is_goal: n -> Bool ! { | e })
+  -> (heuristic: n -> U64 ! { | e })
+  -> (neighbors: n -> #[(n, U64)] ! { | e }): Maybe (U64, #[n]) ! { | e }
+  where { Hash n, Eq n } =>
+    let g_score: map.Map [n, U64] = map.empty ()
+    g_score := self.insert (@copy start) 0u64
+    let parent: map.Map [n, n] = map.empty ()
+    let pq: heap.PriorityQueue [U64, (U64, n)] = heap.pq_empty ()
+    use h0 <- heuristic start
+    pq := self.push h0 (0u64, @copy start)
+    for ever:
+      let (next_pq, popped) = pq.pop
+      pq := next_pq
+      let $Just (_, (g, cur)) = popped else:
+        return $Nothing
+      if let $Just best = g_score.get cur:
+        if g > best:
+          continue
+      use reached <- is_goal cur
+      if reached:
+        return $Just (g, reconstruct_path start cur parent)
+      use nexts <- neighbors cur
+      for (nxt, weight) in nexts:
+        let cand_g = g + weight
+        let improve = case g_score.get nxt of
+          $Just old => cand_g < old
+          $Nothing => true
+        if improve:
+          g_score := self.insert (@copy nxt) cand_g
+          parent := self.insert (@copy nxt) (@copy cur)
+          use h <- heuristic nxt
+          pq := self.push (cand_g + h) (cand_g, nxt)
+
+/// Bellman-Ford single-source shortest paths supporting negative `I64` weights.
+/// Returns `$Ok dist_map`, or `$Err ()` if a negative-weight cycle is reachable from `start`.
+pub func bellman_ford (nodes: &[n])
+  -> (start: n)
+  -> (edges: n -> #[(n, I64)] ! { | e }): Result [map.Map [n, I64], Unit] ! { | e }
+  where { Hash n, Eq n } =>
+    let all_edges: #[(n, n, I64)] = #[]
+    for i in 0..nodes.length:
+      let u = @copy nodes[i]
+      use nexts <- edges u
+      for (v, w) in nexts:
+        all_edges := @storage.push self (@copy u, v, w)
+    let dist: map.Map [n, I64] = map.with_capacity nodes.length
+    dist := self.insert start 0i64
+    let n_count = nodes.length
+    if n_count > 1:
+      for _ in 0..(n_count - 1):
+        let changed = false
+        for i in 0..all_edges.length:
+          let (u, v, w) = all_edges[i]
+          if let $Just du = dist.get u:
+            let cand = du + w
+            let improve = case dist.get v of
+              $Just dv => cand < dv
+              $Nothing => true
+            if improve:
+              dist := self.insert (@copy v) cand
+              changed := true
+        if not changed:
+          break
+    // One extra relaxation pass detects reachable negative cycles.
+    for i in 0..all_edges.length:
+      let (u, v, w) = all_edges[i]
+      if let $Just du = dist.get u:
+        let cand = du + w
+        if let $Just dv = dist.get v:
+          if cand < dv:
+            return $Err ()
+    return $Ok dist
+
+/// Floyd-Warshall all-pairs shortest paths over vertices `0..n`.
+/// Returns an `n x n` matrix where entry `[i][j]` is `$Just dist` or `$Nothing` if unreachable.
+pub func floyd_warshall (n: U32) -> (edges: &[(U32, U32, I64)]): #[#[Maybe I64]] =>
+  let flat: #[Maybe I64] = @array.fill (n * n) $Nothing
+  for i in 0..n:
+    let diag = i * n + i
+    if diag < flat.length:
+      flat[diag] := $Just 0i64
+  for e in 0..edges.length:
+    let (u, v, w) = edges[e]
+    if u < n and v < n:
+      let idx = u * n + v
+      if idx < flat.length:
+        let better = case flat[idx] of
+          $Just old => w < old
+          $Nothing => true
+        if better:
+          flat[idx] := $Just w
+  for k in 0..n:
+    for i in 0..n:
+      let ik = i * n + k
+      if ik < flat.length:
+        if let $Just a = flat[ik]:
+          for j in 0..n:
+            let kj = k * n + j
+            let ij = i * n + j
+            if kj < flat.length and ij < flat.length:
+              if let $Just b = flat[kj]:
+                let cand = a + b
+                let better = case flat[ij] of
+                  $Just old => cand < old
+                  $Nothing => true
+                if better:
+                  flat[ij] := $Just cand
+  let out: #[#[Maybe I64]] = Array.with_capacity n
+  for i in 0..n:
+    let row: #[Maybe I64] = Array.with_capacity n
+    for j in 0..n:
+      let idx = i * n + j
+      let cell: Maybe I64 = if idx < flat.length then flat[idx] else $Nothing
+      row := @storage.push self cell
+    out := @storage.push self row
+  return out
+
+/// Kosaraju's strongly connected components of a directed graph over `nodes`.
+/// Returns components in topological condensation order (O(V + E)).
+pub func scc (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): #[#[n]] ! { | e }
+  where { Hash n, Eq n } =>
+    let adj: map.Map [n, #[n]] = map.with_capacity nodes.length
+    let rev: map.Map [n, #[n]] = map.with_capacity nodes.length
+    for i in 0..nodes.length:
+      let u = @copy nodes[i]
+      rev := self.upsert (@copy u) #[] (func prev => @copy prev)
+      use nexts <- edges u
+      for v in nexts:
+        let u_copy = @copy u
+        rev := self.upsert (@copy v) #[u_copy] (func prev => Array.push (@copy prev) (@copy u_copy))
+      adj := self.insert u nexts
+    // Pass 1: iterative DFS postorder over all nodes.
+    let visited: set.Set n = set.with_capacity nodes.length
+    let finish: #[n] = Array.with_capacity nodes.length
+    for i in 0..nodes.length:
+      let start = @copy nodes[i]
+      if visited.contains start:
+        continue
+      let stack: #[(n, Bool)] = #[(start, false)]
+      for ever:
+        if stack.length == 0:
+          break
+        let (next_st, (cur, expanded)) = stack.pop
+        stack := next_st
+        if expanded:
+          finish := @storage.push self cur
+        else:
+          let (next_v, added) = set.insert_new (@copy cur) visited
+          visited := next_v
+          if not added:
+            continue
+          stack := @storage.push self (@copy cur, true)
+          if let $Just nexts = adj.get cur:
+            for nxt in nexts:
+              if not (visited.contains nxt):
+                stack := @storage.push self (nxt, false)
+    // Pass 2: DFS on reversed graph in reverse finish order.
+    let seen: set.Set n = set.with_capacity nodes.length
+    let comps: #[#[n]] = #[]
+    let idx = finish.length
+    for ever:
+      if idx == 0:
+        return comps
+      idx := self - 1
+      let root = @copy finish[idx]
+      if seen.contains root:
+        continue
+      let comp: #[n] = #[]
+      let stack: #[n] = #[root]
+      for ever:
+        if stack.length == 0:
+          break
+        let (next_st, cur) = stack.pop
+        stack := next_st
+        let (next_s, added) = set.insert_new (@copy cur) seen
+        seen := next_s
+        if not added:
+          continue
+        comp := @storage.push self (@copy cur)
+        if let $Just prevs = rev.get cur:
+          for p in prevs:
+            if not (seen.contains p):
+              stack := @storage.push self p
+      comps := @storage.push self comp
+
+/// Partition `nodes` into connected components of an undirected graph.
+pub func connected_components (nodes: &[n]) -> (neighbors: n -> #[n] ! { | e }): #[#[n]] ! { | e }
+  where { Hash n, Eq n } =>
+    let visited: set.Set n = set.with_capacity nodes.length
+    let comps: #[#[n]] = #[]
+    for i in 0..nodes.length:
+      let start = @copy nodes[i]
+      if visited.contains start:
+        continue
+      let comp: #[n] = #[]
+      let q: deque.Deque n = deque.empty ()
+      let (v1, _) = set.insert_new (@copy start) visited
+      visited := v1
+      q := self.push_back start
+      for ever:
+        let (next_q, popped) = q.pop_front
+        q := next_q
+        let $Just cur = popped else:
+          break
+        comp := @storage.push self (@copy cur)
+        use nexts <- neighbors cur
+        for nxt in nexts:
+          let (next_v, added) = set.insert_new (@copy nxt) visited
+          visited := next_v
+          if added:
+            q := self.push_back nxt
+      comps := @storage.push self comp
+    return comps
+
+/// Kruskal's minimum spanning tree (or forest) over vertices `0..n` and undirected weighted edges `(u, v, weight)`.
+/// Returns `(total_weight, chosen_edges)`.
+pub func mst_kruskal (n: U32) -> (edges: &[(U32, U32, U64)]): (U64, #[(U32, U32, U64)]) =>
+  let copy_edges: #[(U32, U32, U64)] = Array.with_capacity edges.length
+  for i in 0..edges.length:
+    copy_edges := @storage.push self edges[i]
+  let sorted = sort.sort_by_key (func (_, _, w) => w) copy_edges
+  let uf = dsu.new n
+  let chosen: #[(U32, U32, U64)] = Array.with_capacity (if n > 0 then n - 1 else 0)
+  let total: U64 = 0
+  for e in sorted:
+    let (u, v, w) = e
+    if u < n and v < n:
+      let (next_uf, merged) = uf.union u v
+      uf := next_uf
+      if merged:
+        total := self + w
+        chosen := @storage.push self (u, v, w)
+  return (total, chosen)
+
+/// Test whether an undirected graph over `nodes` is bipartite.
+/// Returns `$Just color_map` if 2-colorable, or `$Nothing` if an odd cycle exists.
+pub func is_bipartite (nodes: &[n]) -> (neighbors: n -> #[n] ! { | e }): Maybe (map.Map [n, Bool]) ! { | e }
+  where { Hash n, Eq n } =>
+    let color: map.Map [n, Bool] = map.with_capacity nodes.length
+    for i in 0..nodes.length:
+      let start = @copy nodes[i]
+      if color.contains start:
+        continue
+      color := self.insert (@copy start) false
+      let q: deque.Deque n = deque.empty ()
+      q := self.push_back start
+      for ever:
+        let (next_q, popped) = q.pop_front
+        q := next_q
+        let $Just cur = popped else:
+          break
+        let cur_c = color.get_or cur false
+        let next_c = not cur_c
+        use nexts <- neighbors cur
+        for nxt in nexts:
+          case color.get nxt of
+            $Just existing =>
+              if existing != next_c:
+                return $Nothing
+            $Nothing =>
+              color := self.insert (@copy nxt) next_c
+              q := self.push_back nxt
+    return $Just color

@@ -1,0 +1,711 @@
+//! Ordered map (`BTreeMap [k, v]`) and ordered set (`BTreeSet a`) backed by a
+//! flat arena AVL tree with O(log n) lookup, insertion, deletion, predecessor/
+//! successor queries, and sorted range traversal.
+
+import { Default } from "./default"
+import { Eq, eq } from "./equality"
+import { Ord } from "./ord"
+import * as ord from "./ord"
+
+const NONE: U32 = 0xffff_ffffu32
+
+type BNode [k, v] is data =
+  | $Dead
+  | $Live { key: k, value: v, left: U32, right: U32, height: U32 }
+
+pub type BTreeMap [k, v] is data = $BTreeMap {
+  nodes: #[BNode [k, v]],
+  free: #[U32],
+  root: U32,
+  count: U32,
+}
+
+pub func empty (): BTreeMap [k, v] =>
+  $BTreeMap { nodes: #[], free: #[], root: NONE, count: 0 }
+
+pub func with_capacity (cap: U32): BTreeMap [k, v] =>
+  $BTreeMap { nodes: Array.with_capacity cap, free: #[], root: NONE, count: 0 }
+
+@[inline]
+pub func length (m: BTreeMap [k, v]): U32 => m.count
+
+@[inline]
+pub func is_empty (m: BTreeMap [k, v]): Bool => m.count == 0
+
+pub func clear (_: own BTreeMap [k, v]): BTreeMap [k, v] => empty ()
+
+func node_height (nodes: &[BNode [k, v]]) -> (idx: U32): U32 =>
+  if idx == NONE or idx >= nodes.length:
+    return 0u32
+  return case nodes[idx] of
+    $Live { height } => height
+    $Dead => 0u32
+
+func node_balance (nodes: &[BNode [k, v]]) -> (idx: U32): I32 =>
+  if idx == NONE or idx >= nodes.length:
+    return 0i32
+  return case nodes[idx] of
+    $Live { left, right } =>
+      (node_height nodes left).to_i32 - (node_height nodes right).to_i32
+    $Dead => 0i32
+
+func refresh_height (nodes: own #[BNode [k, v]]) -> (idx: U32): #[BNode [k, v]] =>
+  if idx == NONE or idx >= nodes.length:
+    return nodes
+  if let $Live { key, value, left, right } = nodes[idx]:
+    let hl = node_height (&nodes[..]) left
+    let hr = node_height (&nodes[..]) right
+    let h = (if hl > hr then hl else hr) + 1u32
+    nodes[idx] := $Live { key: @copy key, value: @copy value, left, right, height: h }
+  return nodes
+
+func set_child (nodes: own #[BNode [k, v]]) -> (parent: U32) -> (is_right: Bool) -> (child: U32): #[BNode [k, v]] =>
+  if parent == NONE or parent >= nodes.length:
+    return nodes
+  if let $Live { key, value, left, right, height } = nodes[parent]:
+    let nl = if is_right then left else child
+    let nr = if is_right then child else right
+    nodes[parent] := $Live { key: @copy key, value: @copy value, left: nl, right: nr, height }
+  return nodes
+
+func rotate_right (nodes: own #[BNode [k, v]]) -> (y: U32): (#[BNode [k, v]], U32) =>
+  if y == NONE or y >= nodes.length:
+    return (nodes, y)
+  let $Live { left: x } = nodes[y] else:
+    return (nodes, y)
+  if x == NONE or x >= nodes.length:
+    return (nodes, y)
+  let $Live { right: t2 } = nodes[x] else:
+    return (nodes, y)
+  nodes := set_child self y false t2
+  nodes := set_child self x true y
+  nodes := refresh_height self y
+  nodes := refresh_height self x
+  return (nodes, x)
+
+func rotate_left (nodes: own #[BNode [k, v]]) -> (x: U32): (#[BNode [k, v]], U32) =>
+  if x == NONE or x >= nodes.length:
+    return (nodes, x)
+  let $Live { right: y } = nodes[x] else:
+    return (nodes, x)
+  if y == NONE or y >= nodes.length:
+    return (nodes, x)
+  let $Live { left: t2 } = nodes[y] else:
+    return (nodes, x)
+  nodes := set_child self x true t2
+  nodes := set_child self y false x
+  nodes := refresh_height self x
+  nodes := refresh_height self y
+  return (nodes, y)
+
+func rebalance_node (nodes: own #[BNode [k, v]]) -> (idx: U32): (#[BNode [k, v]], U32) =>
+  nodes := refresh_height self idx
+  let bal = node_balance (&nodes[..]) idx
+  if bal > 1i32:
+    if let $Live { left } = nodes[idx]:
+      if node_balance (&nodes[..]) left < 0i32:
+        let (n1, new_left) = rotate_left nodes left
+        nodes := set_child n1 idx false new_left
+      return rotate_right nodes idx
+  if bal < -1i32:
+    if let $Live { right } = nodes[idx]:
+      if node_balance (&nodes[..]) right > 0i32:
+        let (n1, new_right) = rotate_right nodes right
+        nodes := set_child n1 idx true new_right
+      return rotate_left nodes idx
+  return (nodes, idx)
+
+func rebalance_path (nodes: own #[BNode [k, v]]) -> (root: U32) -> (path: &[(U32, Bool)]): (#[BNode [k, v]], U32) =>
+  let cur_root = root
+  let i = path.length
+  for ever:
+    if i == 0:
+      return (nodes, cur_root)
+    i := self - 1
+    let (node_idx, _) = path[i]
+    let (n1, new_sub) = rebalance_node nodes node_idx
+    nodes := n1
+    if i == 0:
+      cur_root := new_sub
+    else:
+      let (parent_idx, parent_right) = path[i - 1]
+      if new_sub != node_idx:
+        nodes := set_child self parent_idx parent_right new_sub
+
+func alloc_node (nodes: own #[BNode [k, v]]) -> (free: own #[U32]) -> (key: k) -> (value: v): (#[BNode [k, v]], #[U32], U32) =>
+  let leaf = $Live { key, value, left: NONE, right: NONE, height: 1u32 }
+  if free.length > 0:
+    let (next_free, slot) = free.pop
+    if slot < nodes.length:
+      nodes[slot] := leaf
+      return (nodes, next_free, slot)
+    let pos = nodes.length
+    nodes := @storage.push self leaf
+    return (nodes, next_free, pos)
+  let pos = nodes.length
+  nodes := @storage.push self leaf
+  return (nodes, free, pos)
+
+/// Look up `key` in O(log n) time.
+pub func get (key: k) -> (m: BTreeMap [k, v]): Maybe v where { Ord k } =>
+  let cur = m.root
+  for ever:
+    if cur == NONE or cur >= m.nodes.length:
+      return $Nothing
+    case m.nodes[cur] of
+      $Dead =>
+        return $Nothing
+      $Live { key: nk, value: nv, left, right } =>
+        case Ord.cmp key nk of
+          $ord.Less =>
+            cur := left
+          $ord.Greater =>
+            cur := right
+          $ord.Equal =>
+            return $Just (@copy nv)
+
+pub func contains (key: k) -> (m: BTreeMap [k, v]): Bool where { Ord k } =>
+  Maybe.is_some (get key m)
+
+pub func get_or (fallback: v) -> (key: k) -> (m: BTreeMap [k, v]): v where { Ord k } =>
+  case get key m of
+    $Just v => v
+    $Nothing => fallback
+
+/// Insert `initial` if `key` is absent, or replace with `update old` if present.
+pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
+  let $BTreeMap { nodes, free, root, count } = m
+  if root == NONE:
+    let (n1, f1, idx) = alloc_node nodes free key initial
+    return $BTreeMap { nodes: n1, free: f1, root: idx, count: 1u32 }
+  let path: #[(U32, Bool)] = #[]
+  let cur = root
+  let found_idx = NONE
+  let parent_idx = NONE
+  let attach_right = false
+  for ever:
+    if cur == NONE or cur >= nodes.length:
+      break
+    let $Live { key: nk, left, right } = nodes[cur] else:
+      break
+    let c = Ord.cmp key nk
+    if c.is_equal:
+      found_idx := cur
+      break
+    if c.is_less:
+      path := @storage.push self (cur, false)
+      if left == NONE:
+        parent_idx := cur
+        attach_right := false
+        break
+      cur := left
+    else:
+      path := @storage.push self (cur, true)
+      if right == NONE:
+        parent_idx := cur
+        attach_right := true
+        break
+      cur := right
+  if found_idx != NONE and found_idx < nodes.length:
+    if let $Live { value: nv, left, right, height } = nodes[found_idx]:
+      nodes[found_idx] := $Live { key, value: update nv, left, right, height }
+    return $BTreeMap { nodes, free, root, count }
+  if parent_idx != NONE:
+    let (n1, f1, leaf) = alloc_node nodes free key initial
+    let n2 = set_child n1 parent_idx attach_right leaf
+    let (n3, new_root) = rebalance_path n2 root (&path[..])
+    return $BTreeMap { nodes: n3, free: f1, root: new_root, count: count + 1 }
+  return $BTreeMap { nodes, free, root, count }
+
+/// Insert `(key, value)` in O(log n) time, overwriting any existing binding.
+pub func insert (key: k) -> (value: v) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
+  upsert key value (always value) m
+
+/// Remove `key` in O(log n) time, returning `(updated_map, removed_value)`.
+pub func remove_entry (key: k) -> (m: own BTreeMap [k, v]): (BTreeMap [k, v], Maybe v) where { Ord k } =>
+  let $BTreeMap { nodes, free, root, count } = m
+  let path: #[(U32, Bool)] = #[]
+  let cur = root
+  let found = false
+  for ever:
+    if cur == NONE or cur >= nodes.length:
+      break
+    let $Live { key: nk, left, right } = nodes[cur] else:
+      break
+    let c = Ord.cmp key nk
+    if c.is_equal:
+      found := true
+      break
+    if c.is_less:
+      path := @storage.push self (cur, false)
+      cur := left
+    else:
+      path := @storage.push self (cur, true)
+      cur := right
+  if not found or cur >= nodes.length:
+    return ($BTreeMap { nodes, free, root, count }, $Nothing)
+  let $Live { value: removed_val, left: t_left, right: t_right, height: t_height } = nodes[cur] else:
+    return ($BTreeMap { nodes, free, root, count }, $Nothing)
+  let out_val = @copy removed_val
+  let victim = cur
+  let replacement = NONE
+  if t_left != NONE and t_right != NONE:
+    // Replace target's key/value with its in-order successor, then splice out successor.
+    path := @storage.push self (cur, true)
+    let succ = t_right
+    for ever:
+      if succ >= nodes.length:
+        break
+      let $Live { left: sl } = nodes[succ] else:
+        break
+      if sl == NONE:
+        break
+      path := @storage.push self (succ, false)
+      succ := sl
+    if succ < nodes.length:
+      if let $Live { key: sk, value: sv, right: sr } = nodes[succ]:
+        nodes[cur] := $Live { key: @copy sk, value: @copy sv, left: t_left, right: t_right, height: t_height }
+        victim := succ
+        replacement := sr
+  else:
+    replacement := if t_left != NONE then t_left else t_right
+  let new_root = root
+  if path.length == 0:
+    new_root := replacement
+  else:
+    let (p_idx, p_right) = path[path.length - 1]
+    nodes := set_child self p_idx p_right replacement
+  if victim < nodes.length:
+    nodes[victim] := $Dead
+    free := @storage.push self victim
+  let (n2, final_root) = rebalance_path nodes new_root (&path[..])
+  return ($BTreeMap { nodes: n2, free, root: final_root, count: count - 1 }, $Just out_val)
+
+/// Remove `key` in O(log n) time.
+pub func remove (key: k) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
+  let (next, _) = remove_entry key m
+  return next
+
+/// Return the smallest `(key, value)` entry, or `$Nothing` if empty.
+pub func min_entry (m: BTreeMap [k, v]): Maybe (k, v) =>
+  let cur = m.root
+  if cur == NONE:
+    return $Nothing
+  for ever:
+    if cur >= m.nodes.length:
+      return $Nothing
+    case m.nodes[cur] of
+      $Dead =>
+        return $Nothing
+      $Live { key, value, left } =>
+        if left == NONE:
+          return $Just (@copy key, @copy value)
+        cur := left
+
+/// Return the largest `(key, value)` entry, or `$Nothing` if empty.
+pub func max_entry (m: BTreeMap [k, v]): Maybe (k, v) =>
+  let cur = m.root
+  if cur == NONE:
+    return $Nothing
+  for ever:
+    if cur >= m.nodes.length:
+      return $Nothing
+    case m.nodes[cur] of
+      $Dead =>
+        return $Nothing
+      $Live { key, value, right } =>
+        if right == NONE:
+          return $Just (@copy key, @copy value)
+        cur := right
+
+/// Return the greatest entry with `entry_key <= key`, or `$Nothing`.
+pub func floor (key: k) -> (m: BTreeMap [k, v]): Maybe (k, v) where { Ord k } =>
+  let cur = m.root
+  let best = NONE
+  for ever:
+    if cur == NONE or cur >= m.nodes.length:
+      break
+    case m.nodes[cur] of
+      $Dead =>
+        break
+      $Live { key: nk, value: nv, left, right } =>
+        case Ord.cmp key nk of
+          $ord.Equal =>
+            return $Just (@copy nk, @copy nv)
+          $ord.Less =>
+            cur := left
+          $ord.Greater =>
+            best := cur
+            cur := right
+  if best == NONE or best >= m.nodes.length:
+    return $Nothing
+  return case m.nodes[best] of
+    $Live { key: bk, value: bv } => $Just (@copy bk, @copy bv)
+    $Dead => $Nothing
+
+/// Return the least entry with `entry_key >= key`, or `$Nothing`.
+pub func ceiling (key: k) -> (m: BTreeMap [k, v]): Maybe (k, v) where { Ord k } =>
+  let cur = m.root
+  let best = NONE
+  for ever:
+    if cur == NONE or cur >= m.nodes.length:
+      break
+    case m.nodes[cur] of
+      $Dead =>
+        break
+      $Live { key: nk, value: nv, left, right } =>
+        case Ord.cmp key nk of
+          $ord.Equal =>
+            return $Just (@copy nk, @copy nv)
+          $ord.Greater =>
+            cur := right
+          $ord.Less =>
+            best := cur
+            cur := left
+  if best == NONE or best >= m.nodes.length:
+    return $Nothing
+  return case m.nodes[best] of
+    $Live { key: bk, value: bv } => $Just (@copy bk, @copy bv)
+    $Dead => $Nothing
+
+/// Sorted borrowing cursor yielding `(key, value)` pairs in ascending key order.
+pub type BTreeMapCursor [k, v] is opaque = {
+  nodes: &[BNode [k, v]],
+  stack: #[U32],
+}
+
+func push_left_spine (nodes: &[BNode [k, v]]) -> (start: U32) -> (stack: own #[U32]): #[U32] =>
+  let cur = start
+  for ever:
+    if cur == NONE or cur >= nodes.length:
+      return stack
+    stack := @storage.push self cur
+    case nodes[cur] of
+      $Live { left } =>
+        cur := left
+      $Dead =>
+        return stack
+
+pub func BTreeMap.iter (m: BTreeMap [k, v]): BTreeMapCursor [k, v] =>
+  let nodes = &m.nodes[..]
+  let stack = push_left_spine nodes m.root (Array.with_capacity 48)
+  return $BTreeMapCursor { nodes, stack }
+
+pub func BTreeMapCursor.iter (cursor: BTreeMapCursor [k, v]): BTreeMapCursor [k, v] => cursor
+
+pub func BTreeMapCursor.next (cursor: BTreeMapCursor [k, v]): Maybe ((k, v), BTreeMapCursor [k, v]) =>
+  let $BTreeMapCursor { nodes, stack } = cursor
+  let st = @copy stack
+  for ever:
+    if st.length == 0:
+      return $Nothing
+    let (next_st, idx) = st.pop
+    st := next_st
+    if idx < nodes.length:
+      if let $Live { key, value, right } = nodes[idx]:
+        let pushed = push_left_spine nodes right st
+        return $Just ((@copy key, @copy value), $BTreeMapCursor { nodes, stack: pushed })
+
+/// Return all entries with `low <= key <= high` in ascending key order.
+pub func range (low: k) -> (high: k) -> (m: BTreeMap [k, v]): #[(k, v)] where { Ord k } =>
+  if (Ord.cmp low high).is_greater or m.root == NONE:
+    return #[]
+  let out: #[(k, v)] = #[]
+  let stack: #[U32] = #[]
+  let cur = m.root
+  for ever:
+    for ever:
+      if cur == NONE or cur >= m.nodes.length:
+        break
+      let $Live { key: nk, left, right } = m.nodes[cur] else:
+        break
+      if (Ord.cmp nk low).is_less:
+        cur := right
+      else:
+        stack := @storage.push self cur
+        cur := left
+    if stack.length == 0:
+      return out
+    let (next_st, idx) = stack.pop
+    stack := next_st
+    if idx < m.nodes.length:
+      if let $Live { key: nk, value: nv, right } = m.nodes[idx]:
+        if (Ord.cmp nk high).is_greater:
+          return out
+        if not (Ord.cmp nk low).is_less:
+          out := @storage.push self (@copy nk, @copy nv)
+        cur := right
+
+pub func entries (m: BTreeMap [k, v]): #[(k, v)] =>
+  let out: #[(k, v)] = Array.with_capacity m.count
+  for pair in m:
+    out := @storage.push self pair
+  return out
+
+pub func keys (m: BTreeMap [k, v]): #[k] =>
+  let out: #[k] = Array.with_capacity m.count
+  for (k, _) in m:
+    out := @storage.push self k
+  return out
+
+pub func values (m: BTreeMap [k, v]): #[v] =>
+  let out: #[v] = Array.with_capacity m.count
+  for (_, v) in m:
+    out := @storage.push self v
+  return out
+
+pub func from_entries (pairs: &[(k, v)]): BTreeMap [k, v] where { Ord k } =>
+  let m: BTreeMap [k, v] = with_capacity pairs.length
+  for i in 0..pairs.length:
+    let (k, v) = @copy pairs[i]
+    m := insert k v self
+  return m
+
+pub func extend (dst: own BTreeMap [k, v]) -> (src: BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
+  let out = dst
+  for (k, v) in src:
+    out := insert k v self
+  return out
+
+pub func retain (keep: k -> v -> Bool) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
+  let out: BTreeMap [k, v] = empty ()
+  for (k, v) in m:
+    if keep k v:
+      out := insert k v self
+  return out
+
+func btreemap_eq (left: BTreeMap [k, v]) -> (right: BTreeMap [k, v]): Bool where { Eq k, Eq v } =>
+  if left.count != right.count:
+    return false
+  let a = entries left
+  let b = entries right
+  if a.length != b.length:
+    return false
+  for i in 0..a.length:
+    let (ka, va) = a[i]
+    let (kb, vb) = b[i]
+    if not (eq ka kb) or not (eq va vb):
+      return false
+  return true
+
+pub const BTreeMap.Eq: Eq (BTreeMap [k, v]) where { Eq k, Eq v } = { eq: btreemap_eq }
+pub func BTreeMap.eq (left: BTreeMap [k, v]) -> (right: BTreeMap [k, v]): Bool where { Eq k, Eq v } => btreemap_eq left right
+pub func BTreeMap.ne (left: BTreeMap [k, v]) -> (right: BTreeMap [k, v]): Bool where { Eq k, Eq v } => not (btreemap_eq left right)
+pub const BTreeMap.Default: Default (BTreeMap [k, v]) = { default: empty }
+
+func collect_btreemap (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): BTreeMap [k, v] where { Ord k } =>
+  let out: BTreeMap [k, v] = empty ()
+  let current = source
+  for ever:
+    let $Just ((k, v), rest) = next current else:
+      break
+    out := insert k v self
+    current := rest
+  return out
+
+pub const BTreeMap.FromIterator: FromIterator [BTreeMap [k, v], cursor, (k, v)] where { Ord k } = {
+  collect: collect_btreemap,
+}
+
+// Receiver methods for BTreeMap.
+@[inline]
+pub func BTreeMap.length (m: BTreeMap [k, v]): U32 => m.count
+@[inline]
+pub func BTreeMap.is_empty (m: BTreeMap [k, v]): Bool => m.count == 0
+pub func BTreeMap.clear (m: own BTreeMap [k, v]): BTreeMap [k, v] => clear m
+pub func BTreeMap.get (m: BTreeMap [k, v]) -> (key: k): Maybe v where { Ord k } => get key m
+pub func BTreeMap.contains (m: BTreeMap [k, v]) -> (key: k): Bool where { Ord k } => contains key m
+pub func BTreeMap.get_or (m: BTreeMap [k, v]) -> (key: k) -> (fallback: v): v where { Ord k } => get_or fallback key m
+pub func BTreeMap.insert (m: own BTreeMap [k, v]) -> (key: k) -> (value: v): BTreeMap [k, v] where { Ord k } => insert key value m
+pub func BTreeMap.upsert (m: own BTreeMap [k, v]) -> (key: k) -> (initial: v) -> (update: v -> v): BTreeMap [k, v] where { Ord k } => upsert key initial update m
+pub func BTreeMap.remove (m: own BTreeMap [k, v]) -> (key: k): BTreeMap [k, v] where { Ord k } => remove key m
+pub func BTreeMap.remove_entry (m: own BTreeMap [k, v]) -> (key: k): (BTreeMap [k, v], Maybe v) where { Ord k } => remove_entry key m
+pub func BTreeMap.min_entry (m: BTreeMap [k, v]): Maybe (k, v) => min_entry m
+pub func BTreeMap.max_entry (m: BTreeMap [k, v]): Maybe (k, v) => max_entry m
+pub func BTreeMap.floor (m: BTreeMap [k, v]) -> (key: k): Maybe (k, v) where { Ord k } => floor key m
+pub func BTreeMap.ceiling (m: BTreeMap [k, v]) -> (key: k): Maybe (k, v) where { Ord k } => ceiling key m
+pub func BTreeMap.range (m: BTreeMap [k, v]) -> (low: k) -> (high: k): #[(k, v)] where { Ord k } => range low high m
+pub func BTreeMap.entries (m: BTreeMap [k, v]): #[(k, v)] => entries m
+pub func BTreeMap.keys (m: BTreeMap [k, v]): #[k] => keys m
+pub func BTreeMap.values (m: BTreeMap [k, v]): #[v] => values m
+pub func BTreeMap.extend (m: own BTreeMap [k, v]) -> (src: BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } => extend m src
+pub func BTreeMap.retain (m: own BTreeMap [k, v]) -> (keep: k -> v -> Bool): BTreeMap [k, v] where { Ord k } => retain keep m
+
+// ---------------------------------------------------------------------------
+// BTreeSet a (ordered set backed by BTreeMap [a, Unit])
+// ---------------------------------------------------------------------------
+
+pub type BTreeSet a is data = $BTreeSet (BTreeMap [a, Unit])
+
+pub func set_empty (): BTreeSet a => $BTreeSet (empty ())
+pub func set_with_capacity (cap: U32): BTreeSet a => $BTreeSet (with_capacity cap)
+pub func set_singleton (value: a): BTreeSet a where { Ord a } => $BTreeSet (insert value () (empty ()))
+
+@[inline]
+pub func set_length (($BTreeSet m): BTreeSet a): U32 => m.count
+
+@[inline]
+pub func set_is_empty (($BTreeSet m): BTreeSet a): Bool => m.count == 0
+
+pub func set_clear (_: own BTreeSet a): BTreeSet a => set_empty ()
+
+pub func set_contains (value: a) -> (($BTreeSet m): BTreeSet a): Bool where { Ord a } =>
+  contains value m
+
+pub func set_insert (value: a) -> (s: own BTreeSet a): BTreeSet a where { Ord a } =>
+  let $BTreeSet m = s
+  return $BTreeSet (insert value () m)
+
+pub func set_insert_new (value: a) -> (s: own BTreeSet a): (BTreeSet a, Bool) where { Ord a } =>
+  let $BTreeSet m = s
+  let existed = contains value m
+  if existed:
+    return ($BTreeSet m, false)
+  return ($BTreeSet (insert value () m), true)
+
+pub func set_remove (value: a) -> (s: own BTreeSet a): BTreeSet a where { Ord a } =>
+  let $BTreeSet m = s
+  return $BTreeSet (remove value m)
+
+pub func set_min (($BTreeSet m): BTreeSet a): Maybe a =>
+  case min_entry m of
+    $Just (k, _) => $Just k
+    $Nothing => $Nothing
+
+pub func set_max (($BTreeSet m): BTreeSet a): Maybe a =>
+  case max_entry m of
+    $Just (k, _) => $Just k
+    $Nothing => $Nothing
+
+pub func set_floor (value: a) -> (($BTreeSet m): BTreeSet a): Maybe a where { Ord a } =>
+  case floor value m of
+    $Just (k, _) => $Just k
+    $Nothing => $Nothing
+
+pub func set_ceiling (value: a) -> (($BTreeSet m): BTreeSet a): Maybe a where { Ord a } =>
+  case ceiling value m of
+    $Just (k, _) => $Just k
+    $Nothing => $Nothing
+
+pub func set_range (low: a) -> (high: a) -> (s: BTreeSet a): #[a] where { Ord a } =>
+  let $BTreeSet m = s
+  let pairs = range low high m
+  let out: #[a] = Array.with_capacity pairs.length
+  for (k, _) in pairs:
+    out := @storage.push self k
+  return out
+
+pub type BTreeSetCursor a is opaque = { inner: BTreeMapCursor [a, Unit] }
+
+pub func BTreeSet.iter (($BTreeSet m): BTreeSet a): BTreeSetCursor a =>
+  $BTreeSetCursor { inner: BTreeMap.iter m }
+
+pub func BTreeSetCursor.iter (c: BTreeSetCursor a): BTreeSetCursor a => c
+
+pub func BTreeSetCursor.next (c: BTreeSetCursor a): Maybe (a, BTreeSetCursor a) =>
+  let $BTreeSetCursor { inner } = c
+  return case BTreeMapCursor.next inner of
+    $Just ((k, _), next_inner) => $Just (k, $BTreeSetCursor { inner: next_inner })
+    $Nothing => $Nothing
+
+pub func set_from_array (items: &[a]): BTreeSet a where { Ord a } =>
+  let out: BTreeSet a = set_with_capacity items.length
+  for i in 0..items.length:
+    out := set_insert (@copy items[i]) self
+  return out
+
+pub func set_to_array (($BTreeSet m): BTreeSet a): #[a] => keys m
+
+pub func set_union (left: BTreeSet a) -> (right: BTreeSet a): BTreeSet a where { Ord a } =>
+  let out: BTreeSet a = set_empty ()
+  for v in left:
+    out := set_insert v self
+  for v in right:
+    out := set_insert v self
+  return out
+
+pub func set_intersection (left: BTreeSet a) -> (right: BTreeSet a): BTreeSet a where { Ord a } =>
+  let out: BTreeSet a = set_empty ()
+  for v in left:
+    if set_contains v right:
+      out := set_insert v self
+  return out
+
+pub func set_difference (left: BTreeSet a) -> (right: BTreeSet a): BTreeSet a where { Ord a } =>
+  let out: BTreeSet a = set_empty ()
+  for v in left:
+    if not (set_contains v right):
+      out := set_insert v self
+  return out
+
+pub func set_symmetric_difference (left: BTreeSet a) -> (right: BTreeSet a): BTreeSet a where { Ord a } =>
+  let out = set_difference left right
+  for v in right:
+    if not (set_contains v left):
+      out := set_insert v self
+  return out
+
+pub func set_is_subset (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Ord a } =>
+  if set_length left > set_length right:
+    return false
+  for v in left:
+    if not (set_contains v right):
+      return false
+  return true
+
+pub func set_is_superset (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Ord a } =>
+  set_is_subset right left
+
+pub func set_is_disjoint (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Ord a } =>
+  for v in left:
+    if set_contains v right:
+      return false
+  return true
+
+func btreeset_eq (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Eq a } =>
+  let $BTreeSet ml = left
+  let $BTreeSet mr = right
+  return btreemap_eq ml mr
+
+pub const BTreeSet.Eq: Eq (BTreeSet a) where { Eq a } = { eq: btreeset_eq }
+pub func BTreeSet.eq (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Eq a } => btreeset_eq left right
+pub func BTreeSet.ne (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Eq a } => not (btreeset_eq left right)
+pub const BTreeSet.Default: Default (BTreeSet a) = { default: set_empty }
+
+func collect_btreeset (source: cursor) -> (next: cursor -> Maybe (a, cursor)): BTreeSet a where { Ord a } =>
+  let out: BTreeSet a = set_empty ()
+  let current = source
+  for ever:
+    let $Just (v, rest) = next current else:
+      break
+    out := set_insert v self
+    current := rest
+  return out
+
+pub const BTreeSet.FromIterator: FromIterator [BTreeSet a, cursor, a] where { Ord a } = {
+  collect: collect_btreeset,
+}
+
+// Receiver methods for BTreeSet.
+@[inline]
+pub func BTreeSet.length (s: BTreeSet a): U32 => set_length s
+@[inline]
+pub func BTreeSet.is_empty (s: BTreeSet a): Bool => set_is_empty s
+pub func BTreeSet.clear (s: own BTreeSet a): BTreeSet a => set_clear s
+pub func BTreeSet.contains (s: BTreeSet a) -> (value: a): Bool where { Ord a } => set_contains value s
+pub func BTreeSet.insert (s: own BTreeSet a) -> (value: a): BTreeSet a where { Ord a } => set_insert value s
+pub func BTreeSet.insert_new (s: own BTreeSet a) -> (value: a): (BTreeSet a, Bool) where { Ord a } => set_insert_new value s
+pub func BTreeSet.remove (s: own BTreeSet a) -> (value: a): BTreeSet a where { Ord a } => set_remove value s
+pub func BTreeSet.min (s: BTreeSet a): Maybe a => set_min s
+pub func BTreeSet.max (s: BTreeSet a): Maybe a => set_max s
+pub func BTreeSet.floor (s: BTreeSet a) -> (value: a): Maybe a where { Ord a } => set_floor value s
+pub func BTreeSet.ceiling (s: BTreeSet a) -> (value: a): Maybe a where { Ord a } => set_ceiling value s
+pub func BTreeSet.range (s: BTreeSet a) -> (low: a) -> (high: a): #[a] where { Ord a } => set_range low high s
+pub func BTreeSet.to_array (s: BTreeSet a): #[a] => set_to_array s
+pub func BTreeSet.union (s: BTreeSet a) -> (other: BTreeSet a): BTreeSet a where { Ord a } => set_union s other
+pub func BTreeSet.intersection (s: BTreeSet a) -> (other: BTreeSet a): BTreeSet a where { Ord a } => set_intersection s other
+pub func BTreeSet.difference (s: BTreeSet a) -> (other: BTreeSet a): BTreeSet a where { Ord a } => set_difference s other
+pub func BTreeSet.symmetric_difference (s: BTreeSet a) -> (other: BTreeSet a): BTreeSet a where { Ord a } => set_symmetric_difference s other
+pub func BTreeSet.is_subset (s: BTreeSet a) -> (other: BTreeSet a): Bool where { Ord a } => set_is_subset s other
+pub func BTreeSet.is_superset (s: BTreeSet a) -> (other: BTreeSet a): Bool where { Ord a } => set_is_superset s other
+pub func BTreeSet.is_disjoint (s: BTreeSet a) -> (other: BTreeSet a): Bool where { Ord a } => set_is_disjoint s other

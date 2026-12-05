@@ -63,6 +63,41 @@ func grid_checks (): Unit ! { test.Test } =>
 
   let filled = grid.fill 4 2 7u32
   use test.eq "grid.fill" 7u32 (filled.at 1 3)
+
+  // Batch 4 additions: Dir8, Point helpers, from_fn, row/col, flip_h/v, map_indexed, subgrid, count, flood_fill, iter, Eq, Format
+  let d8 = $grid.NE
+  use test.eq "Dir8.turn_right" $grid.E d8.turn_right
+  use test.eq "Dir8.turn_left" $grid.N d8.turn_left
+  use test.eq "Dir8.opposite" $grid.SW d8.opposite
+  use test.eq "Point.step8" ($grid.Point { row: 1i32, col: 4i32 }) (p.step8 $grid.NE)
+  use test.eq "Point.chebyshev" 3u32 (p.chebyshev ($grid.Point { row: 0i32, col: 6i32 }))
+  use test.eq "Point.scale" ($grid.Point { row: 6i32, col: 9i32 }) (p.scale 3i32)
+  use test.eq "Point.neg" ($grid.Point { row: -2i32, col: -3i32 }) p.neg
+
+  let fn_g = grid.from_fn 3 2 (func r -> c => r * 10u32 + c)
+  use test.eq "from_fn (1,2)" 12u32 (fn_g.at 1 2)
+  use test.eq "grid.row 1 len" 3u32 (fn_g.row 1).length
+  use test.eq "grid.col 2" #[2u32, 12u32] (fn_g.col 2)
+  use test.eq "flip_h (0,0)" 2u32 (fn_g.flip_h.at 0 0)
+  use test.eq "flip_v (0,0)" 10u32 (fn_g.flip_v.at 0 0)
+  use test.holds "Grid.Eq double flip" (fn_g == fn_g.flip_h.flip_h)
+  let sub = fn_g.subgrid 0 1 2 2
+  use test.eq "subgrid (1,1)" 12u32 (sub.at 1 1)
+  let mi = fn_g.map_indexed (func r -> c -> v => v + r + c)
+  use test.eq "map_indexed (1,2)" 15u32 (mi.at 1 2)
+  let iter_sum = 0u32
+  for ((r, c), v) in fn_g:
+    iter_sum := self + r + c + v
+  // cells: 0,1,2,10,11,12 (sum 36) + rows: 0+0+0+1+1+1 (3) + cols: 0+1+2+0+1+2 (6) = 45
+  use test.eq "Grid.iter sum" 45u32 iter_sum
+  use test.eq "Grid.coords len" 6u32 fn_g.coords.length
+
+  let island = grid.from_bytes b"AA.B\nAA..\n..BB\n"
+  use test.eq "Grid.count A" 4u32 (island.count 'A')
+  use test.eq "Grid.count_by dot" 5u32 (island.count_by (func b => b == '.'))
+  use test.eq "connected_region A" 4u32 (island.connected_region 0 0).length
+  use test.eq "flood_fill top-right dots" 3u32 (island.flood_fill 0 2 (func b => b == '.')).length
+  use test.eq "flood_fill bottom-left dots" 2u32 (island.flood_fill 2 0 (func b => b == '.')).length
   return ()
 
 io test_grid (): test.Report => test.run grid_checks

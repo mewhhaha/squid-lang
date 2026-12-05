@@ -1,0 +1,43 @@
+import * as dsu from "std/dsu"
+import * as test from "std/test"
+
+func dsu_checks (): Unit ! { test.Test } =>
+  let uf = dsu.new 6
+  use test.eq "initial len" 6u32 uf.length
+  use test.eq "initial components" 6u32 uf.component_count
+  use test.holds_not "0 and 1 separate" (uf.same 0 1)
+  use test.eq "singleton size" 1u32 (uf.component_size 2)
+
+  let (uf, m1) = uf.union 0 1
+  use test.holds "union 0 1 merged" m1
+  let (uf, m2) = uf.union 1 2
+  use test.holds "union 1 2 merged" m2
+  let (uf, m3) = uf.union 0 2
+  use test.holds_not "union 0 2 already same" m3
+  use test.eq "components after 2 merges" 4u32 uf.component_count
+  use test.holds "0 and 2 connected" (uf.same 0 2)
+  use test.eq "size of 0..2" 3u32 (uf.component_size 1)
+
+  let (uf, m4) = uf.union 3 4
+  use test.holds "union 3 4 merged" m4
+  let (uf, r0) = uf.find 0
+  let (uf, r2) = uf.find 2
+  use test.eq "same root 0 and 2" r0 r2
+
+  let grps = uf.groups
+  use test.eq "group count" 3u32 grps.length
+  use test.eq "group 0" #[0u32, 1, 2] (grps.at 0)
+  use test.eq "group 1" #[3u32, 4] (grps.at 1)
+  use test.eq "group 2" #[5u32] (grps.at 2)
+
+  // Stress path compression across a chain of 64 nodes
+  let big = dsu.new 64
+  for i in 1u32..64u32:
+    let (next, _) = big.union (i - 1) i
+    big := next
+  use test.eq "chain components" 1u32 big.component_count
+  use test.eq "chain size" 64u32 (big.component_size 63)
+  use test.holds "chain ends same" (big.same 0 63)
+  return ()
+
+io test_dsu (): test.Report => test.run dsu_checks

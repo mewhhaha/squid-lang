@@ -1,0 +1,97 @@
+import * as btree from "std/btree"
+import * as test from "std/test"
+
+func btree_checks (): Unit ! { test.Test } =>
+  // BTreeMap insertion, overwrite, balancing across 64 elements, sorted iter, range, floor/ceiling, delete
+  let m: btree.BTreeMap [U32, U32] = btree.empty ()
+  use test.holds "empty initially" m.is_empty
+  use test.is_nothing "min empty" m.min_entry
+  use test.is_nothing "max empty" m.max_entry
+
+  // Insert 0..64 in scrambled order (via coprime stride 19 mod 64) to exercise all AVL rotations
+  for i in 0u32..64u32:
+    let k = (i * 19u32 + 7u32) % 64u32
+    m := self.insert k (k * 10u32)
+  use test.eq "length 64" 64u32 m.length
+  use test.eq "min_entry" ($Just (0u32, 0u32)) m.min_entry
+  use test.eq "max_entry" ($Just (63u32, 630u32)) m.max_entry
+  use test.eq "get 42" ($Just 420u32) (m.get 42u32)
+  use test.is_nothing "get 99" (m.get 99u32)
+  use test.eq "get_or miss" 777u32 (m.get_or 99u32 777u32)
+
+  // Verify sorted iteration
+  let sorted_keys: #[U32] = #[]
+  for (k, v) in m:
+    sorted_keys := self.push k
+    if v != k * 10u32:
+      use test.fail "value mismatch" "corrupted value"
+  use test.eq "iter count 64" 64u32 sorted_keys.length
+  use test.eq "iter first 0" 0u32 (sorted_keys.at 0)
+  use test.eq "iter last 63" 63u32 (sorted_keys.at 63)
+
+  // Upsert & overwrite
+  let m2 = (@copy m).upsert 10u32 0u32 (func old => old + 5u32)
+  use test.eq "upsert existing" ($Just 105u32) (m2.get 10u32)
+  let m3 = m2.upsert 100u32 999u32 (func old => old + 1u32)
+  use test.eq "upsert new" ($Just 999u32) (m3.get 100u32)
+  use test.eq "len 65" 65u32 m3.length
+
+  // Floor, ceiling, range
+  let sparse = btree.from_entries #[(10u32, "a"), (20u32, "b"), (30u32, "c"), (40u32, "d")]
+  use test.eq "floor exact" ($Just (20u32, "b")) (sparse.floor 20u32)
+  use test.eq "floor between" ($Just (20u32, "b")) (sparse.floor 25u32)
+  use test.is_nothing "floor below min" (sparse.floor 5u32)
+  use test.eq "ceiling exact" ($Just (30u32, "c")) (sparse.ceiling 30u32)
+  use test.eq "ceiling between" ($Just (30u32, "c")) (sparse.ceiling 25u32)
+  use test.is_nothing "ceiling above max" (sparse.ceiling 50u32)
+  use test.eq "range [15, 35]" #[(20u32, "b"), (30u32, "c")] (sparse.range 15u32 35u32)
+  use test.eq "range [10, 40]" #[(10u32, "a"), (20u32, "b"), (30u32, "c"), (40u32, "d")] (sparse.range 10u32 40u32)
+
+  // Delete every even key from 0..64 and check surviving odd keys & slot reuse
+  let md = @copy m
+  for i in 0u32..32u32:
+    let (next_m, removed) = md.remove_entry (i * 2u32)
+    md := next_m
+    case removed of
+      $Just v =>
+        if v != i * 20u32:
+          use test.fail "remove_entry mismatch" "expected even value"
+      $Nothing =>
+        use test.fail "remove_entry missing" "expected Just"
+  use test.eq "len after 32 deletes" 32u32 md.length
+  use test.eq "min after deletes" ($Just (1u32, 10u32)) md.min_entry
+  use test.eq "max after deletes" ($Just (63u32, 630u32)) md.max_entry
+  let odd_keys = md.keys
+  use test.eq "odd_keys len" 32u32 odd_keys.length
+  use test.eq "odd_keys[0]" 1u32 (odd_keys.at 0)
+  use test.eq "odd_keys[15]" 31u32 (odd_keys.at 15)
+  use test.eq "odd_keys[31]" 63u32 (odd_keys.at 31)
+
+  // Re-insert into freed slots and verify Eq
+  let md2 = (@copy md).retain (func k -> _ => k <= 7u32)
+  let expected_small = btree.from_entries #[(1u32, 10u32), (3u32, 30u32), (5u32, 50u32), (7u32, 70u32)]
+  use test.holds "BTreeMap.Eq after retain" (md2 == expected_small)
+
+  // BTreeSet operations
+  let s1 = btree.set_from_array #[50u32, 10, 30, 20, 40, 20]
+  let s2 = btree.set_from_array #[30u32, 40, 50, 60]
+  use test.eq "BTreeSet sorted to_array" #[10u32, 20, 30, 40, 50] s1.to_array
+  use test.eq "BTreeSet min" ($Just 10u32) s1.min
+  use test.eq "BTreeSet max" ($Just 50u32) s1.max
+  use test.eq "BTreeSet floor 35" ($Just 30u32) (s1.floor 35u32)
+  use test.eq "BTreeSet ceiling 35" ($Just 40u32) (s1.ceiling 35u32)
+  use test.eq "BTreeSet range" #[20u32, 30, 40] (s1.range 20u32 40u32)
+  use test.eq "BTreeSet union" #[10u32, 20, 30, 40, 50, 60] (s1.union s2).to_array
+  use test.eq "BTreeSet intersection" #[30u32, 40, 50] (s1.intersection s2).to_array
+  use test.eq "BTreeSet difference" #[10u32, 20] (s1.difference s2).to_array
+  use test.eq "BTreeSet sym_diff" #[10u32, 20, 60] (s1.symmetric_difference s2).to_array
+  use test.holds "BTreeSet is_subset" ((s1.intersection s2).is_subset s1)
+  let s_col: btree.BTreeSet U32 = collect #[9u32, 3, 6, 3]
+  use test.eq "BTreeSet FromIterator" #[3u32, 6, 9] s_col.to_array
+  let s_sum = 0u32
+  for x in s_col:
+    s_sum := self + x
+  use test.eq "BTreeSet iter sum" 18u32 s_sum
+  return ()
+
+io test_btree (): test.Report => test.run btree_checks

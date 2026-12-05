@@ -1,0 +1,103 @@
+//! Disjoint Set Union (Union-Find) with path halving and union by size.
+
+pub type Dsu is data = $Dsu {
+  parent: #[U32],
+  size: #[U32],
+  components: U32,
+}
+
+/// Create a DSU of `n` singleton elements `0..n`.
+pub func new (n: U32): Dsu =>
+  let parent = @array.generate n (func i => i)
+  let size = @array.fill n 1u32
+  return $Dsu { parent, size, components: n }
+
+@[inline]
+pub func length (d: Dsu): U32 => d.parent.length
+
+@[inline]
+pub func component_count (d: Dsu): U32 => d.components
+
+/// Return the representative root of `x` without mutating the DSU (O(log n)).
+pub func find_root (x: U32) -> (d: Dsu): U32 =>
+  if x >= d.parent.length:
+    @panic "dsu index out of bounds"
+  let cur = x
+  for ever:
+    let p = d.parent[cur]
+    if p == cur:
+      return cur
+    cur := p
+
+/// Return `(updated_dsu, root)` using path halving (amortized O(alpha(n))).
+pub func find (x: U32) -> (d: own Dsu): (Dsu, U32) =>
+  let $Dsu { parent, size, components } = d
+  if x >= parent.length:
+    @panic "dsu index out of bounds"
+  let cur = x
+  for ever:
+    let p = parent[cur]
+    if p == cur:
+      return ($Dsu { parent, size, components }, cur)
+    let gp = parent[p]
+    parent[cur] := gp
+    cur := gp
+
+/// Return `true` if `a` and `b` belong to the same component.
+pub func same (a: U32) -> (b: U32) -> (d: Dsu): Bool =>
+  find_root a d == find_root b d
+
+/// Merge the components of `a` and `b`, returning `(dsu, true)` if merged or `(dsu, false)` if already united.
+pub func union (a: U32) -> (b: U32) -> (d: own Dsu): (Dsu, Bool) =>
+  let (d1, ra) = find a d
+  let (d2, rb) = find b d1
+  if ra == rb:
+    return (d2, false)
+  let $Dsu { parent, size, components } = d2
+  let sa = size[ra]
+  let sb = size[rb]
+  if sa < sb:
+    parent[ra] := rb
+    size[rb] := sa + sb
+  else:
+    parent[rb] := ra
+    size[ra] := sa + sb
+  return ($Dsu { parent, size, components: components - 1 }, true)
+
+/// Return the number of elements in `x`'s component.
+pub func component_size (x: U32) -> (d: Dsu): U32 =>
+  let r = find_root x d
+  return d.size[r]
+
+/// Group all elements `0..length d` into arrays by component, ordered by first appearance.
+pub func groups (d: Dsu): #[#[U32]] =>
+  let n = d.parent.length
+  let bucket_of: #[U32] = @array.fill n 0xffff_ffffu32
+  let out: #[#[U32]] = Array.with_capacity d.components
+  for i in 0..n:
+    let r = find_root i d
+    let bid = bucket_of[r]
+    if bid == 0xffff_ffffu32:
+      let next_id = out.length
+      bucket_of[r] := next_id
+      out := @storage.push self #[i]
+    else:
+      if bid < out.length:
+        let grp = @copy out[bid]
+        out[bid] := @storage.push grp i
+  return out
+
+// Receiver methods for Dsu.
+@[inline]
+pub func Dsu.length (d: Dsu): U32 => length d
+@[inline]
+pub func Dsu.component_count (d: Dsu): U32 => component_count d
+@[inline]
+pub func Dsu.find_root (d: Dsu) -> (x: U32): U32 => find_root x d
+pub func Dsu.find (d: own Dsu) -> (x: U32): (Dsu, U32) => find x d
+@[inline]
+pub func Dsu.same (d: Dsu) -> (a: U32) -> (b: U32): Bool => same a b d
+pub func Dsu.union (d: own Dsu) -> (a: U32) -> (b: U32): (Dsu, Bool) => union a b d
+@[inline]
+pub func Dsu.component_size (d: Dsu) -> (x: U32): U32 => component_size x d
+pub func Dsu.groups (d: Dsu): #[#[U32]] => groups d
