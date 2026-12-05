@@ -1734,6 +1734,60 @@ passed **233** native Wtime tests, with two ignored.
 
 [Zero-tail isolation patch for the archived AOT emitter](isolate-zero-tail.patch) · [Raw timings, page residency, backend experiment, and witnesses](compact-image-results.json)
 
+#### Reclaiming startup pages in the HTTP runner
+
+The pack experiment's startup hook also applies to the native HTTP
+runner. The archived HTTP link reproduced byte for byte. The new
+build adds the same constructor to both lookup engines. It splits
+complete pages in non-writable executable and data segments, then
+drops mappings installed during startup. The kernel faults the
+original executable pages back into the smaller ranges as needed.
+[Linux file fault handling](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/ca20d5a011d35fc25e328fe31ac47f7aae557c5a/mm/memory.c#6088)
+
+After 12,000 requests in the short residency runs, one-page groups
+with the discard step saved **1,168–1,216 KiB** of sampled peak RSS
+for Squid against the same executable with its hook disabled.
+Squid's executable-text PSS fell from **1,896 KiB** to
+**916–928 KiB**. The process had **1,153** mappings with one-page
+groups, **587** with two-page groups, and **25** with the hook off.
+The one-page groups also added **255–263** minor faults. These
+snapshots include startup and warmup.
+
+In a separate repeat using the original request counts and warmup,
+Squid's end-of-run PSS fell by **1,160–1,230 KiB** against the same
+binary with the hook off. Squid had **6–34 KiB** less PSS than Rust
+with the same hook in five comparisons and **8 KiB** more in one.
+
+Across seven scored rounds per plan and placement, one-page groups
+with the discard step reduced Squid's paired peak RSS by
+**32.3–38.5%** against the same binary with the hook off. Matched
+Rust saved **30.7–35.3%** with the same change. The lowest Squid
+peak RSS tied on east mixed traffic and was **12–32 KiB** higher
+than matched Rust in the other five comparisons. Squid's paired CPU
+with the hook ranged from **1.4% lower to 2.7% higher**.
+
+The best Squid builds led the measured stock servers on CPU,
+throughput, paired p99, and peak RSS in all six comparisons. Squid's
+best builds used **1.1–4.4% more CPU** by median than the strongest
+matched Rust. Squid led matched Rust on throughput in two
+comparisons and on median p99 in five. The best median p99 on west
+mixed traffic was **15.8% higher** than matched Rust.
+
+A startup hook can apply this layout using the existing native link.
+The measured resident-memory saving comes with more mappings and
+startup faults. A linker could use independent execution profiles to
+group startup, request-handling, and cold code on separate sets of
+pages. That would require layout and loader work while preserving
+relocations and load permissions. The earlier CPU profile put
+**71–76%** of request CPU in the kernel. [CPU and residency profile](#keeping-the-accepted-sockets-pacing-cap-in-the-transport)
+
+All **36,540,000** scored and **4,545,600** residency-sampled statuses
+and body lengths matched. The server reproduced the full, conditional,
+and ordered response witnesses and drained the same **8 MiB** response
+on shutdown.
+
+[Paired timings, file-page snapshots, and hook source](startup-page-reclaim-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
