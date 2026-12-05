@@ -1,3 +1,4 @@
+import * as array from "std/array"
 import * as simd from "std/simd"
 import * as test from "std/test"
 
@@ -162,6 +163,88 @@ func simd_checks (): Unit ! { test.Test } =>
   let big_end: U32 = 0xffff_ffff
   let exp_big: U32 = 0xffff_fffd + 0xffff_fffe
   use test.eq "iv_rem d=U32_MAX" exp_big (sum_iv_rem big_start big_end big_d)
+
+  // Scalar bit intrinsics on U32 and U64 (runtime + compile-time #run)
+  let b32: U32 = 0x1234_5678
+  use test.eq "u32 count_ones" 13 b32.count_ones
+  use test.eq "u32 count_ones zero" 0 (0u32).count_ones
+  use test.eq "u32 count_ones all" 32 (0xffff_ffff).count_ones
+  use test.eq "u32 leading_zeros" 3 b32.leading_zeros
+  use test.eq "u32 leading_zeros zero" 32 (0u32).leading_zeros
+  use test.eq "u32 trailing_zeros" 3 b32.trailing_zeros
+  use test.eq "u32 trailing_zeros zero" 32 (0u32).trailing_zeros
+  use test.eq "u32 rotate_left" 0x2345_6781 (b32.rotate_left 4)
+  use test.eq "u32 rotate_right" 0x8123_4567 (b32.rotate_right 4)
+  use test.eq "u32 rotate_left zero" b32 (b32.rotate_left 0)
+
+  let b64: U64 = 0x0123_4567_89ab_cdefu64
+  use test.eq "u64 count_ones" 32 b64.count_ones
+  use test.eq "u64 count_ones zero" 0 (0u64).count_ones
+  use test.eq "u64 leading_zeros" 7 b64.leading_zeros
+  use test.eq "u64 leading_zeros zero" 64 (0u64).leading_zeros
+  use test.eq "u64 trailing_zeros" 0 b64.trailing_zeros
+  use test.eq "u64 trailing_zeros zero" 64 (0u64).trailing_zeros
+  use test.holds "u64 rotate_left" ((b64.rotate_left 8u64) == 0x2345_6789_abcd_ef01u64)
+  use test.holds "u64 rotate_right" ((b64.rotate_right 8u64) == 0xef01_2345_6789_abcdu64)
+
+  let staged_u32_pop: U32 = #run (0x1234_5678u32).count_ones
+  let staged_u32_clz: U32 = #run (0x1234_5678u32).leading_zeros
+  let staged_u32_rotl: U32 = #run U32.rotate_left 0x1234_5678u32 4
+  let staged_u64_pop: U32 = #run (0x0123_4567_89ab_cdefu64).count_ones
+  let staged_u64_clz: U32 = #run (0x0123_4567_89ab_cdefu64).leading_zeros
+  let staged_u64_rotr: U64 = #run U64.rotate_right 0x0123_4567_89ab_cdefu64 8u64
+  use test.eq "staged u32 popcnt" 13 staged_u32_pop
+  use test.eq "staged u32 clz" 3 staged_u32_clz
+  use test.eq "staged u32 rotl" 0x2345_6781 staged_u32_rotl
+  use test.eq "staged u64 popcnt" 32 staged_u64_pop
+  use test.eq "staged u64 clz" 7 staged_u64_clz
+  use test.holds "staged u64 rotr" (staged_u64_rotr == 0xef01_2345_6789_abcdu64)
+
+  // SIMD u8_popcnt, i16_extadd_pairwise_u, u8_shuffle (const & dynamic), horizontal reductions
+  let bytes_v: simd.U8x16 = (0x0706_0504_0302_0100u64, 0x0f0e_0d0c_0b0a_0908u64)
+  let bytes_hi: simd.U8x16 = (0x1716_1514_1312_1110u64, 0x1f1e_1d1c_1b1a_1918u64)
+  let pop_v = simd.u8_popcnt bytes_v
+  let (p0, p1) = pop_v
+  use test.holds "u8_popcnt" (p0 == 0x0302_0201_0201_0100u64 and p1 == 0x0403_0302_0302_0201u64)
+  use test.eq "u8_sum_all popcnt" 32 (simd.u8_sum_all pop_v)
+  use test.eq "u8_sum_all 0..15" 120 (simd.u8_sum_all bytes_v)
+  use test.eq "u8_min_all" 0u8 (simd.u8_min_all bytes_v)
+  use test.eq "u8_max_all" 15u8 (simd.u8_max_all bytes_v)
+  use test.eq "u8_min_all shifted" 16u8 (simd.u8_min_all bytes_hi)
+  use test.eq "u8_max_all shifted" 31u8 (simd.u8_max_all bytes_hi)
+
+  let pair_sum = simd.i16_extadd_pairwise_u bytes_v
+  let (ps0, ps1) = pair_sum
+  use test.holds "i16_extadd_pairwise_u" (ps0 == 0x000d_0009_0005_0001u64 and ps1 == 0x001d_0019_0015_0011u64)
+
+  let shuf_const = simd.u8_shuffle (0x1007_1106_1205_1304u64, 0x180f_190e_1a0d_1b0cu64) bytes_v bytes_hi
+  let (sc0, sc1) = shuf_const
+  use test.holds "u8_shuffle const" (sc0 == 0x1007_1106_1205_1304u64 and sc1 == 0x180f_190e_1a0d_1b0cu64)
+
+  let dyn_mask: simd.U8x16 = (0x1007_1106_1205_1304u64 + (if big_start == 0 then 1u64 else 0u64), 0x180f_190e_1a0d_1b0cu64)
+  let shuf_dyn = simd.u8_shuffle dyn_mask bytes_v bytes_hi
+  let (sd0, sd1) = shuf_dyn
+  use test.holds "u8_shuffle dynamic" (sd0 == sc0 and sd1 == sc1)
+
+  let u4: simd.U32x4 = (42, 7, 99, 13)
+  use test.eq "u32_min_all" 7 (simd.u32_min_all u4)
+  use test.eq "u32_max_all" 99 (simd.u32_max_all u4)
+  use test.eq "u64_popcnt_all" 64 (simd.u64_popcnt_all (b64, b64))
+
+  // load_u16x8 / store_u16x8 and load_u64x2 / store_u64x2
+  let arr16 = #[10u16, 20u16, 30u16, 40u16, 50u16, 60u16, 70u16, 80u16]
+  let v16 = simd.load_u16x8 0 arr16
+  let v16_doubled = simd.i16_add v16 v16
+  let arr16_out = simd.store_u16x8 0 v16_doubled (array.fill 8 0u16)
+  use test.eq "u16x8 load/store 0" 20u16 arr16_out[0]
+  use test.eq "u16x8 load/store 7" 160u16 arr16_out[7]
+
+  let arr64 = #[0x1111_2222_3333_4444u64, 0x5555_6666_7777_8888u64, 0x9999_aaaa_bbbb_ccccu64]
+  let v64 = simd.load_u64x2 1 arr64
+  let v64_xor = simd.u64_xor v64 (simd.u64_splat 0xffu64)
+  let arr64_out = simd.store_u64x2 0 v64_xor (array.fill 2 0u64)
+  use test.holds "u64x2 load/store 0" (arr64_out[0] == 0x5555_6666_7777_8877u64)
+  use test.holds "u64x2 load/store 1" (arr64_out[1] == 0x9999_aaaa_bbbb_cc33u64)
   return ()
 
 io test_simd (): test.Report => test.run simd_checks

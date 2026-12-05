@@ -115,6 +115,16 @@ pub func f32_sum_pairwise (values: F32x4) =>
 pub func u32_sum (values: U32x4) =>
   let (a, b, c, d) = values
   return ((a + b) + c) + d
+pub func u32_min_all (values: U32x4): U32 =>
+  let a = u32_min values (u32_swizzle (2, 3, 0, 1) values)
+  let b = u32_min a (u32_swizzle (1, 0, 3, 2) a)
+  let (x, _, _, _) = b
+  return x
+pub func u32_max_all (values: U32x4): U32 =>
+  let a = u32_max values (u32_swizzle (2, 3, 0, 1) values)
+  let b = u32_max a (u32_swizzle (1, 0, 3, 2) a)
+  let (x, _, _, _) = b
+  return x
 // Dot products group exactly like std/vector's `Vec3.dot`, left to right:
 // `((a.x * b.x + a.y * b.y) + a.z * b.z) + a.w * b.w`; `f32_dot3` ignores lane 3.
 pub func f32_dot (left: F32x4) -> (right: F32x4) =>
@@ -164,6 +174,7 @@ pub func f64_dot (left: F64x2) -> (right: F64x2): F64 =>
   let (a, b) = f64_mul left right
   return a + b
 
+pub func u64_splat (value: U64): U64x2 => (value, value)
 pub func u64_and (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.bit_and left right
 pub func u64_or (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.bit_or left right
 pub func u64_xor (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.bit_xor left right
@@ -173,6 +184,9 @@ pub func u64_select (mask: U64x2) -> (yes: U64x2) -> (no: U64x2): U64x2 => @simd
 pub func u64_shuffle (lanes: (U32, U32)) -> (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.shuffle lanes (left, right)
 pub func u64_any_true (mask: U64x2): Bool => @simd.u64x2.any_true mask
 pub func u64_all_true (mask: U64x2): Bool => @simd.u64x2.all_true mask
+pub func u64_popcnt_all (lanes: U64x2): U32 =>
+  let (a, b) = lanes
+  return a.count_ones + b.count_ones
 
 pub func u8_splat (value: U8): U8x16 => @simd.u8x16.splat value
 pub func u8_add (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.add left right
@@ -186,6 +200,8 @@ pub func u8_gt (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.gt left rig
 pub func u8_le (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.le left right
 pub func u8_ge (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.ge left right
 pub func u8_swizzle (table: U8x16) -> (indices: U8x16): U8x16 => @simd.u8x16.swizzle table indices
+pub func u8_shuffle (lanes: U8x16) -> (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.shuffle lanes (left, right)
+pub func u8_popcnt (lanes: U8x16): U8x16 => @simd.u8x16.popcnt lanes
 pub func u8_avgr (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.avgr left right
 pub func u8_bitmask (lanes: U8x16): U32 => @simd.u8x16.bitmask lanes
 pub func u8_narrow (low: I16x8) -> (high: I16x8): U8x16 => @simd.u8x16.narrow low high
@@ -193,6 +209,7 @@ pub func u8_narrow (low: I16x8) -> (high: I16x8): U8x16 => @simd.u8x16.narrow lo
 pub func i16_splat (value: U32): I16x8 => @simd.i16x8.splat value
 pub func i16_extend_low_u (bytes: U8x16): I16x8 => @simd.i16x8.extend_low_u bytes
 pub func i16_extend_high_u (bytes: U8x16): I16x8 => @simd.i16x8.extend_high_u bytes
+pub func i16_extadd_pairwise_u (bytes: U8x16): I16x8 => @simd.i16x8.extadd_pairwise_u bytes
 pub func i16_add (left: I16x8) -> (right: I16x8): I16x8 => @simd.i16x8.add left right
 pub func i16_sub (left: I16x8) -> (right: I16x8): I16x8 => @simd.i16x8.sub left right
 pub func i16_mul (left: I16x8) -> (right: I16x8): I16x8 => @simd.i16x8.mul left right
@@ -202,7 +219,34 @@ pub func i16_shr_s (count: U32) -> (lanes: I16x8): I16x8 => @simd.i16x8.shr_s la
 pub func i16_min (left: I16x8) -> (right: I16x8): I16x8 => @simd.i16x8.min left right
 pub func i16_max (left: I16x8) -> (right: I16x8): I16x8 => @simd.i16x8.max left right
 
+pub func u8_min_all (values: U8x16): U8 =>
+  let a = u8_min values (u64_shuffle (1, 0) values values)
+  let b = u8_min a (u8_shuffle (0x0302010007060504u64, 0u64) a a)
+  let c = u8_min b (u8_shuffle (0x01000302u64, 0u64) b b)
+  let d = u8_min c (u8_shuffle (0x0001u64, 0u64) c c)
+  let (lo, _) = d
+  return (lo & 0xffu64).to_u8
+
+pub func u8_max_all (values: U8x16): U8 =>
+  let a = u8_max values (u64_shuffle (1, 0) values values)
+  let b = u8_max a (u8_shuffle (0x0302010007060504u64, 0u64) a a)
+  let c = u8_max b (u8_shuffle (0x01000302u64, 0u64) b b)
+  let d = u8_max c (u8_shuffle (0x0001u64, 0u64) c c)
+  let (lo, _) = d
+  return (lo & 0xffu64).to_u8
+
+pub func u8_sum_all (values: U8x16): U32 =>
+  let p = i16_extadd_pairwise_u values
+  let q = i16_add p (u64_shuffle (1, 0) p p)
+  let (lo, _) = q
+  let s = lo + (lo >> 32u64)
+  return ((s + (s >> 16u64)) & 0xffffu64).to_u32
+
 pub func load_u8x16 (index: U32) -> values: U8x16 => @simd.load_u8x16 values index
 pub func store_u8x16 (index: U32) -> (lanes: U8x16) -> (values: own #[U8]): #[U8] => @simd.store_u8x16 values index lanes
+pub func load_u16x8 (index: U32) -> values: I16x8 => @simd.load_u16x8 values index
+pub func store_u16x8 (index: U32) -> (lanes: I16x8) -> (values: own #[U16]): #[U16] => @simd.store_u16x8 values index lanes
+pub func load_u64x2 (index: U32) -> values: U64x2 => @simd.load_u64x2 values index
+pub func store_u64x2 (index: U32) -> (lanes: U64x2) -> (values: own #[U64]): #[U64] => @simd.store_u64x2 values index lanes
 pub func load_f64x2 (index: U32) -> values: F64x2 => @simd.load_f64x2 values index
 pub func store_f64x2 (index: U32) -> (lanes: F64x2) -> (values: own #[F64]): #[F64] => @simd.store_f64x2 values index lanes

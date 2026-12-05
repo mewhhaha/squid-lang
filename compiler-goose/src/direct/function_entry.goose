@@ -1514,7 +1514,7 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
             let aop = m.arrayOperation(id);
             let ch = m.children(id);
             match aop {
-                get, length, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2 => {},
+                get, length, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2 => {},
                 fill => {
                     if ch.len != 2 { return false; }
                     match m.types.node(m.typeOf(ch[1])).tag {
@@ -1693,7 +1693,9 @@ recursive fn scanSccParamAliases(
                 let aop = m.arrayOperation(rhs);
                 let is_sstore = aop == squid_backend_collection_ops::Op.simd_store ||
                     aop == squid_backend_collection_ops::Op.simd_store_u8x16 ||
-                    aop == squid_backend_collection_ops::Op.simd_store_f64x2;
+                    aop == squid_backend_collection_ops::Op.simd_store_f64x2 ||
+                    aop == squid_backend_collection_ops::Op.simd_store_u16x8 ||
+                    aop == squid_backend_collection_ops::Op.simd_store_u64x2;
                 let ch = m.children(rhs);
                 if is_sstore && ch.len >= 3 && inBindingSet(same, same_len, localRef(m, ch[0])) {
                     written = true;
@@ -2027,7 +2029,8 @@ recursive fn scanSccParamAliases(
             let ch = m.children(id);
             let is_ro = aop == squid_backend_collection_ops::Op.get || aop == squid_backend_collection_ops::Op.length ||
                 aop == squid_backend_collection_ops::Op.simd_load || aop == squid_backend_collection_ops::Op.simd_load_u8x16 ||
-                aop == squid_backend_collection_ops::Op.simd_load_f64x2;
+                aop == squid_backend_collection_ops::Op.simd_load_f64x2 || aop == squid_backend_collection_ops::Op.simd_load_u16x8 ||
+                aop == squid_backend_collection_ops::Op.simd_load_u64x2;
             if is_ro && ch.len > 0 && inBindingSet(same, same_len, localRef(m, ch[0])) {
                 for ci in 1..ch.len {
                     scanSccParamAliases(g, m, spec, pi, pty, own_param, ch[ci], same, same_len, changed, written, resized, escaped, ret_pos, budget);

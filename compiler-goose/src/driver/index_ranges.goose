@@ -161,7 +161,8 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         let value = (n.b as u64) << 32 | (n.a as u64);
         return Interval {value, value};
     }
-    if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.trailing_zeros {
+    if n.tag == squid_check_core::Tag.scalar &&
+        (n.op == squid_check_core::Op.trailing_zeros || n.op == squid_check_core::Op.leading_zeros || n.op == squid_check_core::Op.popcnt) {
         let max_bits: u64 = if m.typeOf(n.a) == squid_check_types::u64_type { 64 } else { 32 };
         return Interval {0, max_bits};
     }

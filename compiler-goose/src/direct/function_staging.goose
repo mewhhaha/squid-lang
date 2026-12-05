@@ -620,6 +620,14 @@ fn stageInteger(s: Stage&, op: squid_check_core::Op, left: StageValue, right: St
         bit_not => { bits = a ^ mask; },
         shift_left => { bits = a << shift; },
         shift_right => { bits = if signed { (x >> shift) as! u64 } else { a >> shift }; },
+        rotl => {
+            if shift == 0 { bits = a; }
+            else { bits = (a << shift) | (a >> ((shift_mask + 1) - shift)); }
+        },
+        rotr => {
+            if shift == 0 { bits = a; }
+            else { bits = (a >> shift) | (a << ((shift_mask + 1) - shift)); }
+        },
         from_bits => { return stageWide(a, squid_check_types::f64_type); },
         mul_wide => {
             let al = a & 0xffffffff;
@@ -668,6 +676,36 @@ fn stageScalar(s: Stage&, op: squid_check_core::Op, left: StageValue, right: Sta
             return StageValue {count as u32, squid_check_types::u32_type, 0};
         }
         return stopStage(s, "trailing_zeros requires U32 or U64");
+    }
+    if op == squid_check_core::Op.leading_zeros {
+        if left.ty == squid_check_types::u32_type {
+            var count: u32 = 32;
+            var v = left.bits;
+            while v != 0 { count -= 1; v >>= 1; }
+            return StageValue {count, squid_check_types::u32_type, 0};
+        }
+        if left.ty == squid_check_types::u64_type {
+            var count: u32 = 64;
+            var v = ((left.high as u64) << 32) | (left.bits as u64);
+            while v != 0 { count -= 1; v >>= 1; }
+            return StageValue {count, squid_check_types::u32_type, 0};
+        }
+        return stopStage(s, "leading_zeros requires U32 or U64");
+    }
+    if op == squid_check_core::Op.popcnt {
+        if left.ty == squid_check_types::u32_type {
+            var count: u32 = 0;
+            var v = left.bits;
+            while v != 0 { v &= v - 1; count += 1; }
+            return StageValue {count, squid_check_types::u32_type, 0};
+        }
+        if left.ty == squid_check_types::u64_type {
+            var count: u32 = 0;
+            var v = ((left.high as u64) << 32) | (left.bits as u64);
+            while v != 0 { v &= v - 1; count += 1; }
+            return StageValue {count, squid_check_types::u32_type, 0};
+        }
+        return stopStage(s, "popcnt requires U32 or U64");
     }
     if left.ty == squid_check_types::f64_type { return stageFloating64(s, op, left, right); }
     if left.ty >= squid_check_types::u8_type && left.ty < squid_check_types::never && left.ty != squid_check_types::f64_type {

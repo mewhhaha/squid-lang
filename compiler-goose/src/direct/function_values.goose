@@ -185,6 +185,8 @@ fn scalarI64(g: Generator&, f: const Fn&, operation: Op, signed: bool, id: u32) 
         bit_or => { code = OP_i64_or; },
         bit_xor => { code = OP_i64_xor; },
         shift_left => { code = OP_i64_shl; },
+        rotl => { code = OP_i64_rotl; },
+        rotr => { code = OP_i64_rotr; },
         from_bits => { code = OP_f64_reinterpret_i64; },
         div => { code = if signed { OP_i64_div_s } else { OP_i64_div_u }; },
         rem => { code = if signed { OP_i64_rem_s } else { OP_i64_rem_u }; },
@@ -1399,11 +1401,13 @@ fn wideLaneOpcode(op_: Op, float: bool) -> u32 {
         i8x16_le_u => { return SIMD_i8x16_le_u; },
         i8x16_ge_u => { return SIMD_i8x16_ge_u; },
         i8x16_swizzle => { return SIMD_i8x16_swizzle; },
+        i8x16_popcnt => { return SIMD_i8x16_popcnt; },
         i8x16_avgr_u => { return SIMD_i8x16_avgr_u; },
         i8x16_bitmask => { return SIMD_i8x16_bitmask; },
         i8x16_narrow_u => { return SIMD_i8x16_narrow_i16x8_u; },
         i16x8_extend_low_u => { return SIMD_i16x8_extend_low_i8x16_u; },
         i16x8_extend_high_u => { return SIMD_i16x8_extend_high_i8x16_u; },
+        i16x8_extadd_pairwise_u => { return SIMD_i16x8_extadd_pairwise_i8x16_u; },
         i16x8_add => { return SIMD_i16x8_add; },
         i16x8_sub => { return SIMD_i16x8_sub; },
         i16x8_mul => { return SIMD_i16x8_mul; },
@@ -1456,7 +1460,7 @@ fn laneOpcode(op_: Op, float: bool) -> u32 {
 fn laneSelectorOperand(op_: Op, left: u32, right: u32) -> u32 {
     match op_ {
         broadcast => { return right; },
-        shuffle, swizzle => { return left; },
+        shuffle, swizzle, i8x16_shuffle => { return left; },
         _ => { return 0; },
     }
 }
@@ -1471,6 +1475,50 @@ fn literalLaneSelector(m: const Module&, selectors: u32, broadcast: bool, lane: 
     let literal = m.node(source);
     if literal.tag != squid_check_core::Tag.constant { return ConstU32 {}, false; }
     return ConstU32 { value: literal.a, unit: m.unit, node: source }, true;
+}
+fn literalU64LaneSelector(m: const Module&, selectors: u32, lane: i64) -> ConstU64, bool {
+    if selectors == 0 { return ConstU64 {}, false; }
+    let node = m.node(selectors);
+    if node.tag != squid_check_core::Tag.product || node.b != 2 || lane >= 2 { return ConstU64 {}, false; }
+    let source = m.children(selectors)[lane];
+    let literal = m.node(source);
+    if literal.tag != squid_check_core::Tag.constant { return ConstU64 {}, false; }
+    return ConstU64 { value: (literal.a as u64) | ((literal.b as u64) << 32), unit: m.unit, node: source }, true;
+}
+fn wideLaneByteShuffle(g: Generator&, f: Fn&, selectors: Val, candidates: Val, result_ty: Ty, id: u32, selector_node: u32) -> Val, Error {
+    var words: u64[2] = [0; 2];
+    var facts: ConstU64[2] = [ConstU64 {}; 2];
+    var constant = true;
+    for lane in 0..2 {
+        var fact, known = literalU64LaneSelector(g.units[f.unit - 1], selector_node, lane);
+        if !known { fact, known = constU64(f, w(g, selectors, lane), true); }
+        if !known { constant = false; break; }
+        facts[lane] = fact;
+        words[lane] = fact.value;
+    }
+    let first = ensureV128(g, f, Val { candidates.ty, candidates.start, 2 });
+    let second = ensureV128(g, f, Val { candidates.ty, candidates.start + 2, 2 });
+    if constant {
+        for fact in facts { useConstU64(fact); }
+        lget(g, first);
+        lget(g, second);
+        simdOp(g, SIMD_i8x16_shuffle);
+        for b in 0..8 { op(g, ((words[0] >> ((b as u32) * 8)) & 31) as u8); }
+        for b in 0..8 { op(g, ((words[1] >> ((b as u32) * 8)) & 31) as u8); }
+        return popV128(g, f, result_ty), squid_direct_types::Error.none;
+    }
+    let mask_v = ensureV128(g, f, selectors);
+    lget(g, first);
+    lget(g, mask_v);
+    simdOp(g, SIMD_i8x16_swizzle);
+    lget(g, second);
+    lget(g, mask_v);
+    i32Const(g, 16);
+    simdOp(g, SIMD_i8x16_splat);
+    simdOp(g, SIMD_i8x16_sub);
+    simdOp(g, SIMD_i8x16_swizzle);
+    simdOp(g, SIMD_v128_or);
+    return popV128(g, f, result_ty), squid_direct_types::Error.none;
 }
 fn wideLaneShuffle(g: Generator&, f: Fn&, selectors: Val, candidates: Val, result_ty: Ty, id: u32, selector_node: u32) -> Val, Error {
     var indices: u32[2] = [0; 2];
@@ -1568,6 +1616,9 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
     if left.len == 2 {
         if op_ == squid_check_core::Op.shuffle && right.len == 4 {
             return wideLaneShuffle(g, f, left, right, result_ty, id, selector_node);
+        }
+        if op_ == squid_check_core::Op.i8x16_shuffle && right.len == 4 {
+            return wideLaneByteShuffle(g, f, left, right, result_ty, id, selector_node);
         }
         let a = ensureV128(g, f, left);
         if op_ == squid_check_core::Op.bits || op_ == squid_check_core::Op.from_bits {
@@ -1709,6 +1760,30 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         }
         return g.fail(m, id, "trailing_zeros requires U32 or U64");
     }
+    if op_ == squid_check_core::Op.leading_zeros {
+        if tag == squid_direct_types::Tag.u32_ {
+            op(g, squid_direct_writer::OP_i32_clz);
+            return squid_direct_types::Error.none;
+        }
+        if tag == squid_direct_types::Tag.u64_ {
+            op(g, squid_direct_writer::OP_i64_clz);
+            op(g, OP_i32_wrap_i64);
+            return squid_direct_types::Error.none;
+        }
+        return g.fail(m, id, "leading_zeros requires U32 or U64");
+    }
+    if op_ == squid_check_core::Op.popcnt {
+        if tag == squid_direct_types::Tag.u32_ {
+            op(g, squid_direct_writer::OP_i32_popcnt);
+            return squid_direct_types::Error.none;
+        }
+        if tag == squid_direct_types::Tag.u64_ {
+            op(g, squid_direct_writer::OP_i64_popcnt);
+            op(g, OP_i32_wrap_i64);
+            return squid_direct_types::Error.none;
+        }
+        return g.fail(m, id, "popcnt requires U32 or U64");
+    }
     if tag == squid_direct_types::Tag.f64_ { return scalarF64(g, f, op_, id, canonicalize); }
     if tag == squid_direct_types::Tag.u64_ || tag == squid_direct_types::Tag.i64_ {
         return scalarI64(g, f, op_, tag == squid_direct_types::Tag.i64_, id);
@@ -1744,6 +1819,8 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         shift_left => { code = OP_i32_shl; },
         shift_right => { code = if signed { OP_i32_shr_s } else { OP_i32_shr_u }; },
         shift_right_signed => { code = OP_i32_shr_s; },
+        rotl => { code = OP_i32_rotl; },
+        rotr => { code = OP_i32_rotr; },
         neg => {
             if float { code = OP_f32_neg; }
             else {

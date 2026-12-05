@@ -133,6 +133,16 @@ pub const U32.bit_xor = @u32.bit_xor
 pub func U32.bit_not value => @u32.bit_xor value 0xFFFFFFFF
 pub const U32.shl = @u32.shl
 pub const U32.shr = @u32.shr
+@[inline]
+pub func U32.trailing_zeros (value: U32): U32 => @u32.trailing_zeros value
+@[inline]
+pub func U32.leading_zeros (value: U32): U32 => @u32.leading_zeros value
+@[inline]
+pub func U32.count_ones (value: U32): U32 => @u32.popcnt value
+@[inline]
+pub func U32.rotate_left (value: U32) -> (count: U32): U32 => @u32.rotl value count
+@[inline]
+pub func U32.rotate_right (value: U32) -> (count: U32): U32 => @u32.rotr value count
 pub func U32.abs value => value
 pub const U32.eq = @u32.eq
 pub const U32.ne = @u32.ne
@@ -746,6 +756,16 @@ pub const U64.bit_xor = @u64.bit_xor
 pub const U64.bit_not = @u64.bit_not
 pub const U64.shl = @u64.shl
 pub const U64.shr = @u64.shr
+@[inline]
+pub func U64.trailing_zeros (value: U64): U32 => @u64.trailing_zeros value
+@[inline]
+pub func U64.leading_zeros (value: U64): U32 => @u64.leading_zeros value
+@[inline]
+pub func U64.count_ones (value: U64): U32 => @u64.popcnt value
+@[inline]
+pub func U64.rotate_left (value: U64) -> (count: U64): U64 => @u64.rotl value count
+@[inline]
+pub func U64.rotate_right (value: U64) -> (count: U64): U64 => @u64.rotr value count
 pub const U64.abs = @u64.abs
 pub const U64.to_u8 = @u64.to_u8
 pub const U64.to_i8 = @u64.to_i8

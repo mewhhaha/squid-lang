@@ -64,6 +64,7 @@ let SIMD_v128_bitselect: u32 = 82;
 let SIMD_v128_any_true: u32 = 83;
 let SIMD_v128_store32_lane: u32 = 90;
 let SIMD_v128_load32_zero: u32 = 92;
+let SIMD_i8x16_popcnt: u32 = 98;
 let SIMD_i8x16_all_true: u32 = 99;
 let SIMD_i8x16_bitmask: u32 = 100;
 let SIMD_i8x16_narrow_i16x8_u: u32 = 102;

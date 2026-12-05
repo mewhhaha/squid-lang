@@ -4,7 +4,7 @@ import check.core;
 import support.option;
 
 enum Lane { unsigned, floating }
-enum Shape { unary, convert, binary, compare, shift, reduce, select, madd, shuffle, swizzle, broadcast, splat_u8, splat_u32, bitmask }
+enum Shape { unary, convert, binary, compare, shift, reduce, select, madd, shuffle, shuffle_u8, swizzle, broadcast, splat_u8, splat_u32, bitmask }
 struct Intrinsic { op: squid_check_core::Op, arity: u8 = 0, floating: bool = false, wide: bool = false, shape: Shape = Shape.unary }
 struct Entry { name: const u8[:], op: squid_check_core::Op, shape: Shape }
 fn lane(value: Intrinsic) -> Lane { if value.floating { return Lane.floating; } return Lane.unsigned; }
@@ -109,6 +109,8 @@ let u8x16_ops = [
     Entry { "le", squid_check_core::Op.i8x16_le_u, Shape.binary , ..},
     Entry { "ge", squid_check_core::Op.i8x16_ge_u, Shape.binary , ..},
     Entry { "swizzle", squid_check_core::Op.i8x16_swizzle, Shape.binary , ..},
+    Entry { "shuffle", squid_check_core::Op.i8x16_shuffle, Shape.shuffle_u8 , ..},
+    Entry { "popcnt", squid_check_core::Op.i8x16_popcnt, Shape.unary , ..},
     Entry { "avgr", squid_check_core::Op.i8x16_avgr_u, Shape.binary , ..},
     Entry { "bitmask", squid_check_core::Op.i8x16_bitmask, Shape.bitmask , ..},
     Entry { "narrow", squid_check_core::Op.i8x16_narrow_u, Shape.binary , ..},
@@ -117,6 +119,7 @@ let i16x8_ops = [
     Entry { "splat", squid_check_core::Op.i16x8_splat, Shape.splat_u32 , ..},
     Entry { "extend_low_u", squid_check_core::Op.i16x8_extend_low_u, Shape.unary , ..},
     Entry { "extend_high_u", squid_check_core::Op.i16x8_extend_high_u, Shape.unary , ..},
+    Entry { "extadd_pairwise_u", squid_check_core::Op.i16x8_extadd_pairwise_u, Shape.unary , ..},
     Entry { "add", squid_check_core::Op.i16x8_add, Shape.binary , ..},
     Entry { "sub", squid_check_core::Op.i16x8_sub, Shape.binary , ..},
     Entry { "mul", squid_check_core::Op.i16x8_mul, Shape.binary , ..},

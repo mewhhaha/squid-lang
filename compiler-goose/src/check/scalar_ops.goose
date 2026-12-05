@@ -10,7 +10,7 @@ type Op=squid_check_core::Op;
 fn supported(op:Op,floating:bool)->bool {
  match op {
   add,sub,mul,div,equal,not_equal,less,less_equal,greater,greater_equal,convert_u32_f32,convert_f32_u32=>{return true;},
-  rem,bit_and,bit_or,bit_xor,shift_left,shift_right,from_bits,not_=>{return !floating;},
+  rem,bit_and,bit_or,bit_xor,shift_left,shift_right,rotl,rotr,from_bits,not_=>{return !floating;},
   neg,abs,ceil,floor,trunc,sqrt,min,max,bits=>{return floating;},
   _=>{return false;},
  }
@@ -38,6 +38,8 @@ fn foldU32(op:Op,a:u32,b:u32)->Fold,u32 {
   bit_xor=>{return Fold.value,a^b;},
   shift_left=>{return Fold.value,a<<(b&31);},
   shift_right=>{return Fold.value,a>>(b&31);},
+  rotl=>{let s=b&31; if s==0 {return Fold.value,a;} return Fold.value,(a<<s)|(a>>(32-s));},
+  rotr=>{let s=b&31; if s==0 {return Fold.value,a;} return Fold.value,(a>>s)|(a<<(32-s));},
   convert_f32_u32=>{return Fold.value,truncate(squid_native::f32_from_bits(a));},
   _=>{return Fold.none,0;},
  }

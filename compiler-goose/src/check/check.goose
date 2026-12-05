@@ -6574,7 +6574,7 @@ recursive fn intrinsic(self_:Engine&,id:u32,name:u32)->u32,squid_error::Error {
  if text=="@u64.mul_wide" {let wide_pair,werr=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if werr!=squid_error::Error.none {return 0,werr;}return arrow2(self_,squid_check_types::u64_type,squid_check_types::u64_type,wide_pair);}
  let numeric=squid_check_core::numericIntrinsic(text);
  if numeric.arity==1 {
-  if numeric.op==squid_check_core::Op.trailing_zeros {
+  if numeric.op==squid_check_core::Op.trailing_zeros || numeric.op==squid_check_core::Op.leading_zeros || numeric.op==squid_check_core::Op.popcnt {
    let max_bits:u64=if numeric.input==squid_check_types::u64_type {64 as u64} else {32 as u64};
    let ret_dom,derr=squid_check_storage_types::makeIntDomain(self_.types,squid_check_types::u32_type,[squid_check_storage_types::IntSeg{lo:0,hi:max_bits}]);
    if derr!=squid_error::Error.none {return 0,derr;}
@@ -6590,6 +6590,7 @@ recursive fn intrinsic(self_:Engine&,id:u32,name:u32)->u32,squid_error::Error {
  reduce => {return self_.types.function(vector,squid_check_types::boolean);},
  select => {return arrow2(self_,mask,pair,vector);},
  shuffle => {let lanes2,lerr=self_.types.product([squid_check_types::u32_type,squid_check_types::u32_type]);if lerr!=squid_error::Error.none {return 0,lerr;}return arrow2(self_,lanes2,pair,vector);},
+ shuffle_u8 => {return arrow2(self_,vector,pair,vector);},
  madd => {return arrow2(self_,vector,pair,vector);},
  swizzle => {return arrow2(self_,mask,vector,vector);},
  splat_u8 => {return self_.types.function(squid_check_types::u8_type,vector);},
@@ -6601,6 +6602,7 @@ recursive fn intrinsic(self_:Engine&,id:u32,name:u32)->u32,squid_error::Error {
  shift,broadcast => {return arrow2(self_,vector,squid_check_types::u32_type,vector);},
  reduce => {return self_.types.function(vector,squid_check_types::boolean);},
  select,shuffle => {return arrow2(self_,lanes,pair,vector);},
+ shuffle_u8 => {return arrow2(self_,vector,pair,vector);},
  madd => {return arrow2(self_,vector,pair,vector);},
  swizzle => {return arrow2(self_,lanes,vector,vector);},
  splat_u8 => {return self_.types.function(squid_check_types::u8_type,vector);},
@@ -6728,6 +6730,34 @@ recursive fn collectionIntrinsic(self_:Engine&,id:u32,primitive:squid_backend_co
     let err=self_.appendPending(PendingObligation{value:squid_check_types::Obligation{ty:storage,kind:squid_check_types::ObligationKind.collection,source:id,result:squid_check_types::f64_type,signature:squid_check_storage_types::indexed_write,..},owner:self_.current,..});
     if err!=squid_error::Error.none {return 0,err;}
     let vector,err=self_.types.product([squid_check_types::f64_type,squid_check_types::f64_type]);if err!=squid_error::Error.none {return 0,err;}
+    return arrow3(self_,storage,squid_check_types::u32_type,vector,storage);
+ },
+ simd_load_u16x8 => {
+    let storage,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+    let err=self_.appendPending(PendingObligation{value:squid_check_types::Obligation{ty:storage,kind:squid_check_types::ObligationKind.collection,source:id,result:squid_check_types::u16_type,signature:squid_check_types::unit,..},owner:self_.current,..});
+    if err!=squid_error::Error.none {return 0,err;}
+    let vector,err=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if err!=squid_error::Error.none {return 0,err;}
+    return arrow2(self_,storage,squid_check_types::u32_type,vector);
+ },
+ simd_store_u16x8 => {
+    let storage,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+    let err=self_.appendPending(PendingObligation{value:squid_check_types::Obligation{ty:storage,kind:squid_check_types::ObligationKind.collection,source:id,result:squid_check_types::u16_type,signature:squid_check_storage_types::indexed_write,..},owner:self_.current,..});
+    if err!=squid_error::Error.none {return 0,err;}
+    let vector,err=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if err!=squid_error::Error.none {return 0,err;}
+    return arrow3(self_,storage,squid_check_types::u32_type,vector,storage);
+ },
+ simd_load_u64x2 => {
+    let storage,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+    let err=self_.appendPending(PendingObligation{value:squid_check_types::Obligation{ty:storage,kind:squid_check_types::ObligationKind.collection,source:id,result:squid_check_types::u64_type,signature:squid_check_types::unit,..},owner:self_.current,..});
+    if err!=squid_error::Error.none {return 0,err;}
+    let vector,err=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if err!=squid_error::Error.none {return 0,err;}
+    return arrow2(self_,storage,squid_check_types::u32_type,vector);
+ },
+ simd_store_u64x2 => {
+    let storage,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+    let err=self_.appendPending(PendingObligation{value:squid_check_types::Obligation{ty:storage,kind:squid_check_types::ObligationKind.collection,source:id,result:squid_check_types::u64_type,signature:squid_check_storage_types::indexed_write,..},owner:self_.current,..});
+    if err!=squid_error::Error.none {return 0,err;}
+    let vector,err=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if err!=squid_error::Error.none {return 0,err;}
     return arrow3(self_,storage,squid_check_types::u32_type,vector,storage);
  },
  }}

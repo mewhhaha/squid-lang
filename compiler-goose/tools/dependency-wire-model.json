@@ -2016,6 +2016,41 @@
           "trailing_zeros",
           74,
           "trailing_zeros"
+        ],
+        [
+          "leading_zeros",
+          75,
+          "leading_zeros"
+        ],
+        [
+          "popcnt",
+          76,
+          "popcnt"
+        ],
+        [
+          "rotl",
+          77,
+          "rotl"
+        ],
+        [
+          "rotr",
+          78,
+          "rotr"
+        ],
+        [
+          "i8x16_popcnt",
+          79,
+          "i8x16_popcnt"
+        ],
+        [
+          "i8x16_shuffle",
+          80,
+          "i8x16_shuffle"
+        ],
+        [
+          "i16x8_extadd_pairwise_u",
+          81,
+          "i16x8_extadd_pairwise_u"
         ]
       ]
     },
@@ -3907,6 +3942,26 @@
           "simd_store_f64x2",
           16,
           "simd_store_f64x2"
+        ],
+        [
+          "simd_load_u16x8",
+          17,
+          "simd_load_u16x8"
+        ],
+        [
+          "simd_store_u16x8",
+          18,
+          "simd_store_u16x8"
+        ],
+        [
+          "simd_load_u64x2",
+          19,
+          "simd_load_u64x2"
+        ],
+        [
+          "simd_store_u64x2",
+          20,
+          "simd_store_u64x2"
         ]
       ]
     },

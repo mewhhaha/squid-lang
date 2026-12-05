@@ -2060,9 +2060,9 @@ fn emit_read_stdin_alloc_raw(
     scratch_base: i32,
 ) {
     let hdr = if with_header { 4 } else { 0 };
-    emit_i32_const(code, 16384);
+    emit_i32_const(code, 65536);
     emit_local_set(code, L_CAP);
-    emit_i32_const(code, 16384 + hdr);
+    emit_i32_const(code, 65536 + hdr);
     emit_call(code, alloc_raw_fn);
     emit_local_set(code, L_RAW);
 
@@ -2115,12 +2115,12 @@ fn emit_read_stdin_bytes(
     scratch_base: i32,
 ) {
     let hdr = if with_header { 4 } else { 0 };
-    emit_i32_const(code, 16384);
+    emit_i32_const(code, 65536);
     emit_local_set(code, L_CAP);
-    emit_i32_const(code, 16384 + hdr);
+    emit_i32_const(code, 65536 + hdr);
     emit_call(code, alloc_fn);
     emit_local_set(code, L_RAW);
-    emit_i32_const(code, 16384 + hdr);
+    emit_i32_const(code, 65536 + hdr);
     emit_local_set(code, L_USED);
 
     code.extend_from_slice(&[0x02, 0x40]); // block $done

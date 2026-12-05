@@ -1555,7 +1555,9 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
         if (aop == squid_backend_collection_ops::Op.set ||
             aop == squid_backend_collection_ops::Op.simd_store ||
             aop == squid_backend_collection_ops::Op.simd_store_u8x16 ||
-            aop == squid_backend_collection_ops::Op.simd_store_f64x2) && args.len != 0 {
+            aop == squid_backend_collection_ops::Op.simd_store_f64x2 ||
+            aop == squid_backend_collection_ops::Op.simd_store_u16x8 ||
+            aop == squid_backend_collection_ops::Op.simd_store_u64x2) && args.len != 0 {
             return summarizeExprLen(units, m, params, body_root, args[0], depth + 1);
         }
     }
@@ -1820,7 +1822,9 @@ fn ownerExactLengthNode(units: const Module[:], m: const Module&, definitions: c
             if (aop == squid_backend_collection_ops::Op.set ||
                 aop == squid_backend_collection_ops::Op.simd_store ||
                 aop == squid_backend_collection_ops::Op.simd_store_u8x16 ||
-                aop == squid_backend_collection_ops::Op.simd_store_f64x2) && args.len != 0 {
+                aop == squid_backend_collection_ops::Op.simd_store_f64x2 ||
+                aop == squid_backend_collection_ops::Op.simd_store_u16x8 ||
+                aop == squid_backend_collection_ops::Op.simd_store_u64x2) && args.len != 0 {
                 cur = args[0]; continue;
             }
         }
