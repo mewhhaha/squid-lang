@@ -12462,8 +12462,9 @@ fn tryEmitU8PopcntAndLoop(
     let rem = local32(g, f);
     lget(g, simd_n); lset(g, rem);
 
-    let vchunk = local(g, f, VT_v128);
-    let cloc = w(g, g.s.vals[iteration.start + red_ci], 0);
+    let vacc = local(g, f, VT_v128);
+    v128Const4(g, 0);
+    lset(g, vacc);
 
     let l_exit = open(g, f, OP_block);
     let l_top = open(g, f, OP_loop);
@@ -12474,22 +12475,15 @@ fn tryEmitU8PopcntAndLoop(
         lset(g, plan.alias_vlocs[k]);
     }
 
-    // Fast zero-skip + hardware i64.popcnt (2 instructions per nonzero 16-byte chunk,
-    // 1 ptest + branch on sparse all-zero chunks).
+    // Stay entirely inside v128 registers: i8x16.popcnt -> extadd_pairwise -> i32x4.add.
+    // Each u32 lane holds <= 32 bits per 16-byte chunk (safe up to 2 GiB in Wasm32).
     emitU8VecExpr(g, f, g.units[f.unit - 1], plan, u8_root);
-    ltee(g, vchunk);
-    simdOp(g, SIMD_v128_any_true);
-    let nz_if = open(g, f, OP_if_);
-    lget(g, cloc);
-    lget(g, vchunk); simdLaneOp(g, SIMD_i64x2_extract_lane, 0); op(g, OP_i64_popcnt);
-    if !is_u64 { op(g, OP_i32_wrap_i64); op(g, OP_i32_add); }
-    else { op(g, OP_i64_add); }
-    lget(g, vchunk); simdLaneOp(g, SIMD_i64x2_extract_lane, 1); op(g, OP_i64_popcnt);
-    if !is_u64 { op(g, OP_i32_wrap_i64); op(g, OP_i32_add); }
-    else { op(g, OP_i64_add); }
-    lset(g, cloc);
-    popCheckedArraysAt(f, nz_if);
-    close(g, f);
+    simdOp(g, SIMD_i8x16_popcnt);
+    simdOp(g, SIMD_i16x8_extadd_pairwise_i8x16_u);
+    simdOp(g, SIMD_i32x4_extadd_pairwise_i16x8_s);
+    lget(g, vacc);
+    simdOp(g, SIMD_i32x4_add);
+    lset(g, vacc);
 
     for k in 0..plan.src_len {
         lget(g, plan.src_ptrs[k]); i32Const(g, 16); op(g, OP_i32_add); lset(g, plan.src_ptrs[k]);
@@ -12498,6 +12492,22 @@ fn tryEmitU8PopcntAndLoop(
     br(g, f, OP_br, l_top);
     close(g, f);
     close(g, f);
+
+    let cloc = w(g, g.s.vals[iteration.start + red_ci], 0);
+    lget(g, cloc);
+    if is_u64 {
+        for lane in 0..4 {
+            lget(g, vacc); simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8);
+            op(g, OP_i64_extend_i32_u);
+            op(g, OP_i64_add);
+        }
+    } else {
+        for lane in 0..4 {
+            lget(g, vacc); simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8);
+            op(g, OP_i32_add);
+        }
+    }
+    lset(g, cloc);
 
     lget(g, index); lget(g, simd_n); op(g, OP_i32_add); lset(g, index);
     popCheckedArraysAt(f, guard_if);
