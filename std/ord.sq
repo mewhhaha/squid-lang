@@ -128,6 +128,8 @@ pub const U32.Ord: Ord U32 = { cmp: cmp_u32 }
 pub const I32.Ord: Ord I32 = { cmp: cmp_i32 }
 pub const U64.Ord: Ord U64 = { cmp: cmp_u64 }
 pub const I64.Ord: Ord I64 = { cmp: cmp_i64 }
+pub const Char.Ord: Ord Char = { cmp: func l -> r => cmp_u8 l.to_u8 r.to_u8 }
+pub const Rune.Ord: Ord Rune = { cmp: func l -> r => cmp_u32 l.to_u32 r.to_u32 }
 pub const F32.Ord: Ord F32 = { cmp: cmp_f32 }
 pub const F64.Ord: Ord F64 = { cmp: cmp_f64 }
 
@@ -149,6 +151,35 @@ func cmp_array (left: #[a]) -> (right: #[a]): Ordering where { Ord a } =>
   return cmp_u32 left.length right.length
 
 pub const Array.Ord: Ord #[a] where { Ord a } = { cmp: cmp_array }
+
+func cmp_view (left: &[a]) -> (right: &[a]): Ordering where { Ord a } =>
+  let limit = if left.length < right.length then left.length else right.length
+  for i in 0..limit:
+    let ord = Ord.cmp left[i] right[i]
+    if not ord.is_equal:
+      return ord
+  return cmp_u32 left.length right.length
+
+pub const View.Ord: Ord &[a] where { Ord a } = { cmp: cmp_view }
+
+func cmp_pair ((a1, b1): (a, b)) -> ((a2, b2): (a, b)): Ordering where { Ord a, Ord b } =>
+  let ord = Ord.cmp a1 a2
+  if not ord.is_equal:
+    return ord
+  return Ord.cmp b1 b2
+
+pub const Pair.Ord: Ord (a, b) where { Ord a, Ord b } = { cmp: cmp_pair }
+
+func cmp_triple ((a1, b1, c1): (a, b, c)) -> ((a2, b2, c2): (a, b, c)): Ordering where { Ord a, Ord b, Ord c } =>
+  let o1 = Ord.cmp a1 a2
+  if not o1.is_equal:
+    return o1
+  let o2 = Ord.cmp b1 b2
+  if not o2.is_equal:
+    return o2
+  return Ord.cmp c1 c2
+
+pub const Triple.Ord: Ord (a, b, c) where { Ord a, Ord b, Ord c } = { cmp: cmp_triple }
 
 func cmp_maybe (left: Maybe a) -> (right: Maybe a): Ordering where { Ord a } =>
   case left, right of

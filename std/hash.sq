@@ -20,6 +20,8 @@ pub const U32.Hash: Hash U32 = { hash: func v => mix64 v.to_u64 }
 pub const I32.Hash: Hash I32 = { hash: func v => mix64 v.to_u64 }
 pub const U64.Hash: Hash U64 = { hash: mix64 }
 pub const I64.Hash: Hash I64 = { hash: func v => mix64 v.to_u64 }
+pub const Char.Hash: Hash Char = { hash: func v => mix64 v.to_u8.to_u64 }
+pub const Rune.Hash: Hash Rune = { hash: func v => mix64 v.to_u32.to_u64 }
 
 func hash_f32 (value: F32): U64 =>
   if @f32.ne value value:
@@ -54,6 +56,24 @@ func hash_array (values: #[a]): U64 where { Hash a } =>
   return acc
 
 pub const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
+
+func hash_view (values: &[a]): U64 where { Hash a } =>
+  let acc = mix64 values.length.to_u64
+  for i in 0..values.length:
+    acc := combine self (Hash.hash values[i])
+  return acc
+
+pub const View.Hash: Hash &[a] where { Hash a } = { hash: hash_view }
+
+func hash_pair ((a, b): (x, y)): U64 where { Hash x, Hash y } =>
+  return combine (Hash.hash a) (Hash.hash b)
+
+pub const Pair.Hash: Hash (x, y) where { Hash x, Hash y } = { hash: hash_pair }
+
+func hash_triple ((a, b, c): (x, y, z)): U64 where { Hash x, Hash y, Hash z } =>
+  return combine (combine (Hash.hash a) (Hash.hash b)) (Hash.hash c)
+
+pub const Triple.Hash: Hash (x, y, z) where { Hash x, Hash y, Hash z } = { hash: hash_triple }
 
 func hash_maybe (value: Maybe a): U64 where { Hash a } =>
   case value of

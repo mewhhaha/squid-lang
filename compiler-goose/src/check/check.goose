@@ -1383,7 +1383,14 @@ fn indexAssociated(self_:Engine&)->squid_error::Error {
 enum AssociatedChoice {absent,waiting,selected {ty:u32,binding:u32}}
 recursive fn tryAssociated(self_:Engine&,identity:Identity,member:u32,operator:squid_check_types::Operator,left:u32,right:u32,source:u32)->AssociatedChoice,squid_error::Error {var index:u32=0;if member==0 {let found:u32={let scalar_lookup_19 .= self_.catalogs.associated_ops.get(AssociatedKey{identity,operator, ..});if !scalar_lookup_19 {return AssociatedChoice.absent,squid_error::Error.none;}let scalar_value_19:u32=scalar_lookup_19;scalar_value_19};index=found;}else {let found:u32={let scalar_lookup_20 .= self_.catalogs.associated_members.get(AssociatedMember{identity,member, ..});if !scalar_lookup_20 {return AssociatedChoice.absent,squid_error::Error.none;}let scalar_value_20:u32=scalar_lookup_20;scalar_value_20};index=found;}let binding,err=self_.associatedBinding(index);if err!=squid_error::Error.none {return AssociatedChoice.absent,err;}let prepared,err=self_.prepareSelectedGlobal(binding);if err!=squid_error::Error.none {return AssociatedChoice.absent,err;}if !prepared {return AssociatedChoice.waiting,squid_error::Error.none;}let point=self_.types.mark();let pending=self_.pending.len;self_.mark_depth+=1;let choice,err=tryAssociatedBody(self_,binding,left,right,source,point,pending);self_.mark_depth-=1;return choice,err;}
 fn tryAssociatedBody(self_:Engine&,binding:u32,left:u32,right:u32,source:u32,point:squid_check_types::Mark,pending:i64)->AssociatedChoice,squid_error::Error {var function,err=self_.instantiate(binding,source);if err!=squid_error::Error.none {return AssociatedChoice.absent,err;}if self_.exact_argument_types {let resolved_fn,rerr=self_.types.resolve(function,0);if rerr!=squid_error::Error.none {return AssociatedChoice.absent,rerr;}let opened_fn,oerr=self_.types.openCovariant(resolved_fn);if oerr!=squid_error::Error.none {return AssociatedChoice.absent,oerr;}function=opened_fn;}let result,err=self_.types.fresh();if err!=squid_error::Error.none {return AssociatedChoice.absent,err;}let expected,err=self_.invocationBinary(left,right,result);if err!=squid_error::Error.none {return AssociatedChoice.absent,err;}let err=self_.types.unify(function,expected);if err!=squid_error::Error.none {if err==squid_error::Error.type_mismatch || err==squid_error::Error.infinite_type || err==squid_error::Error.effect_mismatch || err==squid_error::Error.infinite_effect {self_.types.rollback(point);self_.pending.resize(pending);return AssociatedChoice.absent,squid_error::Error.none;}return AssociatedChoice.absent,err;}self_.dispatch_signatures[source]=expected;return AssociatedChoice.selected{result,binding, ..},squid_error::Error.none;}
-recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:squid_check_types::Operator,source:u32,direct:bool)->squid_support::Option<u32>,squid_error::Error {var a,err=self_.types.resolve(left,0);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}var b,err=self_.types.resolve(right,0);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}var an=self_.types.node(a);var bn=self_.types.node(b);
+recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:squid_check_types::Operator,source:u32,direct:bool)->squid_support::Option<u32>,squid_error::Error {var a,err=self_.types.resolve(left,0);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}var b,err=self_.types.resolve(right,0);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}
+    if operator!=squid_check_types::Operator.none {
+        let ua=squid_check_storage_types::sharedInner(self_.types,a);
+        if ua.present {let ra,rerr=self_.types.resolve(ua.value,0);if rerr!=squid_error::Error.none {return squid_support::none<u32>(),rerr;}a=ra;}
+        let ub=squid_check_storage_types::sharedInner(self_.types,b);
+        if ub.present {let rb,rerr=self_.types.resolve(ub.value,0);if rerr!=squid_error::Error.none {return squid_support::none<u32>(),rerr;}b=rb;}
+    }
+    var an=self_.types.node(a);var bn=self_.types.node(b);
     let is_bin_src=source!=0 && self_.tree.node(source).tag==squid_parse_ast::tag_binary;
     let bin_left=if is_bin_src {self_.tree.node(source).b} else {0 as u32};
     let bin_right=if is_bin_src {self_.tree.node(source).c} else {0 as u32};
@@ -4365,6 +4372,12 @@ recursive fn checkHandleRun(self_:Engine&,site_id:u32,handler_asts:const u32[:],
             if wmin.present && amin.present && amin.value>=wmin.value && aelem.present {
              failure=self_.constrain(aelem.value,wanted_info.value.element,site_id);
              given=wanted;
+            }
+           } else if wanted_info.present && wanted_info.value.kind==squid_check_storage_types::view && actual!=wanted && actual_node.tag!=squid_check_types::Tag.variable && (!actual_info.present || actual_info.value.kind!=squid_check_storage_types::view) {
+            let readable=squid_check_storage_types::readableElement(self_.types,actual);
+            if readable.present {
+             failure=self_.constrain(readable.value,wanted_info.value.element,site_id);
+             if failure==squid_error::Error.none { self_.recordCoercion(arg_ast,wanted); given=wanted; }
             }
            } else if actual_info.present && actual_info.value.kind==squid_check_storage_types::shared && wrapper.tag!=squid_check_types::Tag.variable && (!wanted_info.present || wanted_info.value.kind!=squid_check_storage_types::shared) {
             failure=self_.constrain(actual_info.value.element,wanted,site_id);
@@ -8353,6 +8366,14 @@ fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u3
   let aelem=squid_check_storage_types::arrayElement(self_.types,squid_check_storage_types::unwrapShared(self_.types,actual));
   if wmin.present && amin.present && amin.value>=wmin.value && aelem.present {
    let e2=self_.constrain(aelem.value,wanted_info.value.element,id);if e2!=squid_error::Error.none {return 0,e2;}
+   return wanted,squid_error::Error.none;
+  }
+ } else if wanted_info.present && wanted_info.value.kind==squid_check_storage_types::view && actual!=wanted && actual_node.tag!=squid_check_types::Tag.variable && (!actual_info.present || actual_info.value.kind!=squid_check_storage_types::view) {
+  let readable=squid_check_storage_types::readableElement(self_.types,actual);
+  if readable.present {
+   let err=self_.constrain(readable.value,wanted_info.value.element,id);
+   if err!=squid_error::Error.none {return 0,err;}
+   self_.recordCoercion(arg_source,wanted);
    return wanted,squid_error::Error.none;
   }
  } else if actual_info.present && actual_info.value.kind==squid_check_storage_types::shared && wrapper.tag!=squid_check_types::Tag.variable && (!wanted_info.present || wanted_info.value.kind!=squid_check_storage_types::shared) {

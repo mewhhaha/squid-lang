@@ -486,6 +486,15 @@ fn isCoreNominalTy(self_:const Builder&,ty:u32)->bool {
 }
 fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u32,to_ty:u32)->u32,Error {
  if from_ty==to_ty || to_ty==0 {return val_node,squid_error::Error.none;}
+ let to_node=self_.tables.type_nodes[to_ty];
+ if to_node.tag==squid_check_types::Tag.nominal && to_node.a==0xffffffff && to_node.b==squid_check_storage_types::view {
+  let from_node=self_.tables.type_nodes[from_ty];
+  if !(from_node.tag==squid_check_types::Tag.nominal && from_node.a==0xffffffff && from_node.b==squid_check_storage_types::view) {
+   let values,verr=self_.save([val_node]);
+   if verr!=squid_error::Error.none {return 0,verr;}
+   return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.storage,ty:to_ty,a:values.start,b:values.len,c:squid_check_storage_ops::opCode(squid_check_storage_ops::Op.full_view), ..});
+  }
+ }
  if coreIntDomainCarrier(self_,from_ty)!=0 {
   return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.scalar,op:squid_check_core::Op.numeric_convert,ty:to_ty,a:val_node, ..});
  }

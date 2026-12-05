@@ -1,0 +1,111 @@
+import { Eq, eq } from "std/equality"
+import { Hash, hash } from "std/hash"
+import { Ord, cmp } from "std/ord"
+import * as set from "std/set"
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+// 1. Auto-borrow #[T], *#[T], #[n; T], #[k..; T] -> &[T]
+func sum_view (xs: &[U32]): U32 =>
+  let acc = 0u32
+  for i in 0..xs.length:
+    acc := self + xs[i]
+  return acc
+
+func view_len (xs: &[a]): U32 => xs.length
+
+func sum_nonempty (xs: #[1..; U32]): U32 => sum_view xs
+
+// 2. Derived Eq / Hash / Ord on structs, shared *T, tuples, views
+@[derive(Eq, Hash, Ord)]
+type Point is data = $Point { x: U32, y: U32 }
+
+func check_shared (p: *Point) -> (q: *Point): Bool =>
+  return eq p q and hash p == hash q and (cmp p q).is_equal
+
+func check_shared_ops (a: *U32) -> (b: *U32) -> (s: *String) -> (t: *String): Bool =>
+  return a == b and a + b == 10 and s == t
+
+// 3. Comprehension if-let and optional if guard
+func parse_even (x: U32): Maybe U32 =>
+  if (x & 1) == 0:
+    return $Just (x / 2)
+  return $Nothing
+
+// 4. Boolean variable narrowing in index proofs
+func safe_at (arr: #[U32]) -> (i: U32): U32 =>
+  let in_bounds = i < arr.length
+  if in_bounds:
+    return arr[i]
+  return 0
+
+func safe_at_negated (arr: #[U32]) -> (i: U32): U32 =>
+  let out_of_bounds = i >= arr.length
+  if not out_of_bounds:
+    return arr[i]
+  return 0
+
+func safe_at_and (arr: #[U32]) -> (i: U32) -> (flag: Bool): U32 =>
+  let ok = flag and i < arr.length
+  if ok:
+    return arr[i]
+  return 0
+
+func checks (): Unit ! { test.Test } =>
+  // Auto-borrow tests
+  let arr = #[1u32, 2, 3, 4]
+  use test.eq "auto-borrow array to view" 10 (sum_view arr)
+  use test.eq "auto-borrow array to generic view" 4 (view_len arr)
+  use test.eq "auto-borrow pipe to view" 10 (arr |> sum_view)
+  let fixed: #[3; U32] = #[10u32, 20, 30]
+  use test.eq "auto-borrow sized array to view" 60 (sum_view fixed)
+  let shared: *#[U32] = @freeze arr.copy
+  use test.eq "auto-borrow shared array to view" 10 (sum_view shared)
+  if let $Just ne = arr.non_empty:
+    use test.eq "auto-borrow min-length array to view" 10 (sum_nonempty ne)
+  else:
+    use test.holds "non_empty" false
+  // Array stays usable after auto-borrow
+  use test.eq "array still live after auto-borrow" 4 arr.length
+
+  // Shared *T, tuple, and view trait tests
+  let p1: *Point = @freeze ($Point { x: 3, y: 4 })
+  let p2: *Point = @freeze ($Point { x: 3, y: 4 })
+  use test.holds "shared Point Eq/Hash/Ord" (check_shared p1 p2)
+  let five_a: *U32 = @freeze 5u32
+  let five_b: *U32 = @freeze 5u32
+  let sa: *String = @freeze "hello"
+  let sb: *String = @freeze "hello"
+  use test.holds "shared binary operators" (check_shared_ops five_a five_b sa sb)
+  let pset: set.Set (*Point) = set.empty ()
+  pset := set.insert p1 self
+  use test.holds "Set (*Point) contains" (set.contains p2 pset)
+  use test.holds "Pair Eq" (eq (1u32, 2u32) (1u32, 2u32))
+  use test.holds "Triple Eq" (eq (1u32, 2u32, 3u32) (1u32, 2u32, 3u32))
+  use test.eq "Pair Hash equal" (hash (1u32, 2u32)) (hash (1u32, 2u32))
+  use test.holds "Pair Ord" (cmp (1u32, 2u32) (1u32, 5u32)).is_less
+  use test.holds "Triple Ord" (cmp (1u32, 2u32, 9u32) (1u32, 2u32, 3u32)).is_greater
+  use test.holds "View Eq" (eq &arr[0..2] &arr[0..2])
+  use test.eq "View Hash" (hash &arr[0..2]) (hash &arr[0..2])
+  use test.holds "View Ord" (cmp &arr[0..2] &arr[1..3]).is_less
+
+  // Comprehension if-let and optional if guard
+  let nums = #[1u32, 2, 3, 4, 5, 6]
+  let halves = #[h | x <- nums, if let $Just h = parse_even x]
+  use test.eq "comprehension if let" #[1u32, 2, 3] halves
+  let big = #[x | x <- nums, if x > 3]
+  use test.eq "comprehension optional if guard" #[4u32, 5, 6] big
+  let cond_flag = true
+  let ternary_guard = #[x | x <- nums, if cond_flag then x > 4 else x < 2]
+  use test.eq "comprehension if-then-else guard" #[5u32, 6] ternary_guard
+  let stream_halves: #[U32] = iter.collect_array iter.stream [h | x <- nums, if let $Just h = parse_even x, if h >= 2]
+  use test.eq "stream comprehension if let + if" #[2u32, 3] stream_halves
+
+  // Boolean-variable narrowing in index proofs
+  use test.eq "bool narrowing in bounds" 3 (safe_at arr 2)
+  use test.eq "bool narrowing out of bounds" 0 (safe_at arr 9)
+  use test.eq "bool narrowing negated" 4 (safe_at_negated arr 3)
+  use test.eq "bool narrowing and" 2 (safe_at_and arr 1 true)
+  return ()
+
+io main (): test.Report => test.run checks

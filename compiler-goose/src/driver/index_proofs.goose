@@ -749,6 +749,12 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
         collectGuardFacts(units, m, definitions, inner, !yes, out, count, depth + 1);
         return;
     }
+    let lb = local(m, id);
+    if lb != 0 && (lb as i64) < definitions.len && definitions[lb] != 0 &&
+        m.types.node(m.typeOf(id)).tag == squid_check_types::Tag.boolean {
+        collectGuardFacts(units, m, definitions, definitions[lb], yes, out, count, depth + 1);
+        return;
+    }
     let n = m.node(id);
     if n.tag == squid_check_core::Tag.logical {
         if (yes && n.op == squid_check_core::Op.and_) || (!yes && n.op == squid_check_core::Op.or_) {

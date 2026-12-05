@@ -39,6 +39,28 @@ pub const Array.Eq: Eq #[a] where { Eq a } = {
   eq: func left -> right => equal_array left right,
 }
 
+func equal_view (left: &[a]) -> (right: &[a]): Bool where { Eq a } =>
+  if left.length != right.length:
+    return false
+  let same = true
+  for index in 0..left.length:
+    if not (Eq.eq left[index] right[index]):
+      same := false
+  return same
+pub const View.Eq: Eq &[a] where { Eq a } = {
+  eq: func left -> right => equal_view left right,
+}
+
+func equal_pair ((a1, b1): (a, b)) -> ((a2, b2): (a, b)): Bool where { Eq a, Eq b } =>
+  return Eq.eq a1 a2 and Eq.eq b1 b2
+
+pub const Pair.Eq: Eq (a, b) where { Eq a, Eq b } = { eq: equal_pair }
+
+func equal_triple ((a1, b1, c1): (a, b, c)) -> ((a2, b2, c2): (a, b, c)): Bool where { Eq a, Eq b, Eq c } =>
+  return Eq.eq a1 a2 and Eq.eq b1 b2 and Eq.eq c1 c2
+
+pub const Triple.Eq: Eq (a, b, c) where { Eq a, Eq b, Eq c } = { eq: equal_triple }
+
 func equal_maybe (left: Maybe a) -> (right: Maybe a): Bool where { Eq a } =>
   case left, right of
     $Nothing, $Nothing => true

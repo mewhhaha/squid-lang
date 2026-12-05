@@ -1865,6 +1865,23 @@ recursive fn comprehension_qualifiers(p: Parser&,source: const u8[:],tokens: con
   var kind: u32=1; var pat: Id=0; var end: Id=0;
   if eat(p,source,tokens,t_kw_let) {
    kind=2; pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal);
+  } else if eat(p,source,tokens,t_kw_if) {
+   if eat(p,source,tokens,t_kw_let) {
+    kind=3; pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal);
+   } else {
+    let cond=infix(p,source,tokens);
+    var guard_val=cond;
+    if eat(p,source,tokens,t_kw_then) {
+     let consequence=expression(p,source,tokens);
+     expect(p,source,tokens,t_kw_else);
+     let fallback=expression(p,source,tokens);
+     guard_val=add(p,source,tokens,a_if_expr,cond,consequence,fallback,point);
+    }
+    qualifiers.push(Qualifier {kind:1,pattern:0,value:guard_val,end:0,start:point});
+    if !eat(p,source,tokens,t_comma) { break; }
+    if at(p,source,tokens,t_r_bracket) { fail(p,source,tokens,c_expected_expression); return; }
+    continue;
+   }
   } else if collection_separator(p,tokens,t_left_arrow)>=0 {
    kind=0; pat=pattern(p,source,tokens); expect(p,source,tokens,t_left_arrow);
   }
@@ -1883,6 +1900,7 @@ fn wrap_comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],qual
   index--; let q=qualifiers[index]; var statement: Id=0;
   if q.kind==0 { statement=collection_loop(p,source,tokens,q.pattern,q.value,q.end,body,false,q.start); }
   else if q.kind==1 { statement=add(p,source,tokens,a_if_stmt,q.value,body,0,q.start); }
+  else if q.kind==3 { statement=add(p,source,tokens,a_if_let_stmt,q.pattern,q.value,extra(p,source,tokens,[body,0 as u32]),q.start); }
   else { let binding=add(p,source,tokens,a_let_stmt,q.pattern,q.value,extra(p,source,tokens,[0 as u32,0,0,0,0]),q.start); var joined=ScratchIdBuffer {};  joined.append([binding]); for child in p.tree.children(body) { joined.push(child); } body=list_node(p,source,tokens,a_block,joined.items,q.start); joined.deinit(); continue; }
   body=list_node(p,source,tokens,a_block,[statement],q.start);
  }
