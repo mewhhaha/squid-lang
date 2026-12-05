@@ -69,6 +69,58 @@ cases. Each native Wtime gate passed **233** tests with two ignored.
 [Opt-in patch for the archived Wtime C emitter](borrowed-view-span.patch) ·
 [Raw timings, generated code identities, and trap witnesses](borrowed-span-results.json)
 
+### Reusing the native address of a checked view
+
+When the shared bound proves an address cannot wrap, the C emitter
+can add the index to the native base of the view. The fallback keeps
+the original 32-bit wrapping addition and both trap checks. In the
+loop version this saved **3.2–3.7%** paired CPU in the dense-source
+packet replay. The native scanner body grew from **5,759 to 6,255
+bytes** in the unsplit build.
+
+The split build saved **1.6–5.0%** paired dense-source CPU at
+32,224 bytes and **0.3–1.3%** at 49,152 bytes against the corresponding
+loop version. The other native layouts gave mixed results. In the
+21-round command runs, the best Squid builds still used **1.0–4.0%**
+more CPU than matched Rust and tied at **256 KiB** peak RSS. The
+address rewrite remains an experiment.
+
+In the five-plan repeat, Squid led both stock ripgrep modes on CPU,
+wall time, and peak RSS at both placements. Compared with matched
+Rust, Squid used **20.4–28.1% less CPU** on dense logs, and **0.3%
+less to 1.6% more CPU** on sparse logs. Both sparse-log placements
+scored **256 KiB** for Squid and **128 KiB** for Rust.
+
+All **10,960** timed, **200** profiled, and **72** additional CLI
+outputs matched. The native and hardened fixtures checked **1,541,952**
+cases and **40** short bindings against the same independent oracles.
+Each scanner passed **13,518** valid packet cases and five failure and
+recovery cases. The native Wtime gate passed **233** tests with two
+ignored.
+
+[Paired timings, native profiles, and emitter patch](native-view-pointer-results.json)
+
+#### Measuring how many candidate checks a sampled byte pair can save
+
+An independent model tries all two-byte filters and counts how many
+candidates reach literal confirmation. It divides the source files into
+four stable groups. Each group uses a byte pair selected from the first
+4 KiB of 64 files in the other groups. Relative to the scanner's static
+byte ranks, the sampled pairs sent **15.9% fewer** `return` candidates to
+confirmation. The other five needles saw **2.0–80.6% fewer** candidates.
+All six matched-line counts agreed with the original witnesses.
+
+The model measures candidate work. Sampling adds input work and the
+CPU effect still needs a command run. The earlier rank experiment
+eliminated about 220,000 `return` confirmations and saved 3.5–6.6%
+CPU with a prepared pair. Scaling that result to the 69,452 confirmations
+removed here suggests **1–2%** CPU before the cost of sampling. A
+short-term implementation could pick the pair from input bytes already
+in a worker's buffer. Reusing the choice across files would amortize
+sampling, with slower adaptation when the input changes.
+
+[Per-file-group counts and model source](native-view-pointer-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
