@@ -6842,6 +6842,18 @@ recursive fn collectionIntrinsic(self_:Engine&,id:u32,primitive:squid_backend_co
     let vector,err=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if err!=squid_error::Error.none {return 0,err;}
     return arrow3(self_,storage,squid_check_types::u32_type,vector,storage);
  },
+ load_u32_le => {
+    let storage,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+    let err=self_.appendPending(PendingObligation{value:squid_check_types::Obligation{ty:storage,kind:squid_check_types::ObligationKind.collection,source:id,result:squid_check_types::u8_type,signature:squid_check_types::unit,..},owner:self_.current,..});
+    if err!=squid_error::Error.none {return 0,err;}
+    return arrow2(self_,storage,squid_check_types::u32_type,squid_check_types::u32_type);
+ },
+ load_u64_le => {
+    let storage,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+    let err=self_.appendPending(PendingObligation{value:squid_check_types::Obligation{ty:storage,kind:squid_check_types::ObligationKind.collection,source:id,result:squid_check_types::u8_type,signature:squid_check_types::unit,..},owner:self_.current,..});
+    if err!=squid_error::Error.none {return 0,err;}
+    return arrow2(self_,storage,squid_check_types::u32_type,squid_check_types::u64_type);
+ },
  }}
 fn reverseWords(values:u32[:]) {var first:i64=0;var last=values.len;while first<last {last-=1;if first>=last {break;}let old=values[first];values[first]=values[last];values[last]=old;first+=1;}}
 fn runtimeValue(self_:Engine&,ty:u32,source:u32)->u32,squid_error::Error {return ty,squid_error::Error.none;}

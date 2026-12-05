@@ -3967,6 +3967,16 @@
           "simd_store_u64x2",
           20,
           "simd_store_u64x2"
+        ],
+        [
+          "load_u32_le",
+          21,
+          "load_u32_le"
+        ],
+        [
+          "load_u64_le",
+          22,
+          "load_u64_le"
         ]
       ]
     },

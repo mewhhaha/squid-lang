@@ -2953,7 +2953,7 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if copied != squid_direct_types::Error.none { return neverVal(), copied; }
             return handle, squid_direct_types::Error.none;
         },
-        simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2 => {
+        simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {
             if rodataSimdLaneCount(operation) != 0 {
                 let rd, found = tryResolveRodata(g, f, children[0]);
                 if found { return emitRodataSimdRead(g, f, rd, operation, children[1], id); }
@@ -2973,13 +2973,16 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let is_u16x8 = operation == squid_backend_collection_ops::Op.simd_load_u16x8 || operation == squid_backend_collection_ops::Op.simd_store_u16x8;
             let is_u64x2 = operation == squid_backend_collection_ops::Op.simd_load_u64x2 || operation == squid_backend_collection_ops::Op.simd_store_u64x2;
             let is_f64x2 = operation == squid_backend_collection_ops::Op.simd_load_f64x2 || operation == squid_backend_collection_ops::Op.simd_store_f64x2;
+            let is_load_u32_le = operation == squid_backend_collection_ops::Op.load_u32_le;
+            let is_load_u64_le = operation == squid_backend_collection_ops::Op.load_u64_le;
             var lane_count: u32 = 4;
-            if is_u8x16 { lane_count = 16; } else if is_u16x8 { lane_count = 8; } else if is_f64x2 || is_u64x2 { lane_count = 2; }
+            if is_u8x16 { lane_count = 16; } else if is_u16x8 || is_load_u64_le { lane_count = 8; } else if is_f64x2 || is_u64x2 { lane_count = 2; }
             if operation == squid_backend_collection_ops::Op.simd_load ||
                 operation == squid_backend_collection_ops::Op.simd_load_u8x16 ||
                 operation == squid_backend_collection_ops::Op.simd_load_u16x8 ||
                 operation == squid_backend_collection_ops::Op.simd_load_u64x2 ||
-                operation == squid_backend_collection_ops::Op.simd_load_f64x2 {
+                operation == squid_backend_collection_ops::Op.simd_load_f64x2 ||
+                is_load_u32_le || is_load_u64_le {
                 return emitSimdLoadOp(g, f, operation, container, index, element, step, id, core_ty, lane_count);
             }
             let address, error = simdAddress(g, f, container, index, step, id, core_ty, lane_count);
@@ -3129,6 +3132,16 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
     if error != squid_direct_types::Error.none { return 0, error; }
     return elementAddress(g, f, container, index, id, core_ty);
 }
+fn scalarUnalignedLoadAt(g: Generator&, f: Fn&, address: u32, is_u64: bool, id: u32, mem_idx: u32 = 0) -> Val, Error {
+    let ty = if is_u64 { squid_direct_types::u64_ } else { squid_direct_types::u32_ };
+    let value, error = fresh(g, f, ty, id);
+    if error != squid_direct_types::Error.none { return value, error; }
+    lget(g, address);
+    op(g, if is_u64 { OP_i64_load } else { OP_i32_load });
+    emitMemArg(g, 0, 0, mem_idx);
+    lset(g, w(g, value, 0));
+    return value, squid_direct_types::Error.none;
+}
 fn emitSimdLoadOp(
     g: Generator&,
     f: Fn&,
@@ -3142,9 +3155,14 @@ fn emitSimdLoadOp(
     lane_count: u32,
 ) -> Val, Error {
     let vm = viewMemKind(g, f, container);
+    let is_scalar_le = operation == squid_backend_collection_ops::Op.load_u32_le || operation == squid_backend_collection_ops::Op.load_u64_le;
+    let is_u64_le = operation == squid_backend_collection_ops::Op.load_u64_le;
     let align_log2: u32 = if operation == squid_backend_collection_ops::Op.simd_load_f64x2 || operation == squid_backend_collection_ops::Op.simd_load_u64x2 { 3 } else if operation == squid_backend_collection_ops::Op.simd_load_u16x8 { 1 } else { 0 };
     if vm == 1 {
         let addr = hostRoSimdAddress(g, f, container, index, step, id, lane_count);
+        if is_scalar_le {
+            return scalarUnalignedLoadAt(g, f, addr, is_u64_le, id, 1);
+        }
         if operation == squid_backend_collection_ops::Op.simd_load {
             return simdLoadAt(g, f, addr, element, step, id, 1);
         }
@@ -3153,7 +3171,10 @@ fn emitSimdLoadOp(
     if vm == 2 {
         var res_ty: Ty = 0;
         var is_v128 = false;
-        if operation == squid_backend_collection_ops::Op.simd_load {
+        if is_scalar_le {
+            res_ty = if is_u64_le { squid_direct_types::u64_ } else { squid_direct_types::u32_ };
+            is_v128 = false;
+        } else if operation == squid_backend_collection_ops::Op.simd_load {
             let lt, lerr = g.types.tuple([element, element, element, element]);
             if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
             res_ty = lt;
@@ -3179,7 +3200,11 @@ fn emitSimdLoadOp(
         let branch = open(g, f, OP_if_);
         let ro_addr = hostRoSimdAddress(g, f, container, index, step, id, lane_count);
         var ro_val = neverVal();
-        if operation == squid_backend_collection_ops::Op.simd_load {
+        if is_scalar_le {
+            let v, e = scalarUnalignedLoadAt(g, f, ro_addr, is_u64_le, id, 1);
+            if e != squid_direct_types::Error.none { return neverVal(), e; }
+            ro_val = v;
+        } else if operation == squid_backend_collection_ops::Op.simd_load {
             let v, e = simdLoadAt(g, f, ro_addr, element, step, id, 1);
             if e != squid_direct_types::Error.none { return neverVal(), e; }
             ro_val = v;
@@ -3195,7 +3220,11 @@ fn emitSimdLoadOp(
         let g_addr, gerr = simdAddress(g, f, container, index, step, id, core_ty, lane_count);
         if gerr != squid_direct_types::Error.none { return neverVal(), gerr; }
         var g_val = neverVal();
-        if operation == squid_backend_collection_ops::Op.simd_load {
+        if is_scalar_le {
+            let v, e = scalarUnalignedLoadAt(g, f, g_addr, is_u64_le, id, 0);
+            if e != squid_direct_types::Error.none { return neverVal(), e; }
+            g_val = v;
+        } else if operation == squid_backend_collection_ops::Op.simd_load {
             let v, e = simdLoadAt(g, f, g_addr, element, step, id, 0);
             if e != squid_direct_types::Error.none { return neverVal(), e; }
             g_val = v;
@@ -3211,6 +3240,9 @@ fn emitSimdLoadOp(
     }
     let address, error = simdAddress(g, f, container, index, step, id, core_ty, lane_count);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
+    if is_scalar_le {
+        return scalarUnalignedLoadAt(g, f, address, is_u64_le, id, 0);
+    }
     if operation == squid_backend_collection_ops::Op.simd_load {
         return simdLoadAt(g, f, address, element, step, id, 0);
     }
@@ -3223,6 +3255,8 @@ fn rodataSimdLaneCount(operation: squid_backend_collection_ops::Op) -> u32 {
         simd_load_u16x8 => { return 8; },
         simd_load_u64x2 => { return 2; },
         simd_load_f64x2 => { return 2; },
+        load_u32_le => { return 4; },
+        load_u64_le => { return 8; },
         _ => { return 0; },
     }
 }
@@ -3246,6 +3280,9 @@ fn emitRodataSimdRead(g: Generator&, f: Fn&, rd: squid_direct_emit::RodataEntry,
     }
     let base = constLocal(g, f, rd.addr);
     let address = emitOffsetAddress(g, f, base, index, rd.step);
+    if operation == squid_backend_collection_ops::Op.load_u32_le || operation == squid_backend_collection_ops::Op.load_u64_le {
+        return scalarUnalignedLoadAt(g, f, address, operation == squid_backend_collection_ops::Op.load_u64_le, id, 0);
+    }
     if operation == squid_backend_collection_ops::Op.simd_load {
         return simdLoadAt(g, f, address, rd.elem_ty, rd.step, id);
     }

@@ -6538,7 +6538,7 @@ recursive fn noStorageResize(g: const Generator&, m: const Module&, id: u32, lef
         },
         array_op => {
             match m.arrayOperation(id) {
-                length, get, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2 => {
+                length, get, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {
                     for child in m.children(id) {
                         if !noStorageResize(g, m, child, left) { return false; }
                     }
@@ -6878,7 +6878,7 @@ recursive fn noStorageResizeKnown(
         },
         array_op => {
             match m.arrayOperation(id) {
-                length, get, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2 => {
+                length, get, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {
                     for child in m.children(id) {
                         if !noStorageResizeKnown(g, f, m, child, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
                     }
@@ -7375,7 +7375,8 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
             let ch = m.children(id);
             if (op == squid_backend_collection_ops::Op.get || op == squid_backend_collection_ops::Op.length ||
                 op == squid_backend_collection_ops::Op.simd_load || op == squid_backend_collection_ops::Op.simd_load_u8x16 || op == squid_backend_collection_ops::Op.simd_load_f64x2 ||
-                op == squid_backend_collection_ops::Op.simd_load_u16x8 || op == squid_backend_collection_ops::Op.simd_load_u64x2) && ch.len > 0 {
+                op == squid_backend_collection_ops::Op.simd_load_u16x8 || op == squid_backend_collection_ops::Op.simd_load_u64x2 ||
+                op == squid_backend_collection_ops::Op.load_u32_le || op == squid_backend_collection_ops::Op.load_u64_le) && ch.len > 0 {
                 let b = localRef(m, ch[0]);
                 if b != 0 && isCheckReadContainer(m, m.typeOf(ch[0])) {
                     var seen = false;
@@ -8239,6 +8240,8 @@ fn simdWindowLanes(op: squid_backend_collection_ops::Op, allow_store: bool) -> u
         simd_load_f64x2 => { return 2; },
         simd_load_u16x8 => { return 8; },
         simd_load_u64x2 => { return 2; },
+        load_u32_le => { return 4; },
+        load_u64_le => { return 8; },
         simd_store => { return if allow_store { 4 } else { 0 }; },
         simd_store_u8x16 => { return if allow_store { 16 } else { 0 }; },
         simd_store_f64x2 => { return if allow_store { 2 } else { 0 }; },
@@ -9866,7 +9869,7 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                             let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
                             if inner != 0 && tm.node(inner).tag == squid_check_core::Tag.array_op {
                                 match tm.arrayOperation(inner) {
-                                    simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2 => {
+                                    simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {
                                         callee_ok = true;
                                     },
                                     _ => {},
@@ -9936,7 +9939,7 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                     }
                     return true;
                 },
-                simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2 => {
+                simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {
                     for child in m.children(id) {
                         if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
                     }
@@ -10042,7 +10045,7 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
         array_op => {
             let ch = m.children(id);
             match m.arrayOperation(id) {
-                get, length, simd_load, simd_load_u8x16, simd_load_f64x2, simd_load_u16x8, simd_load_u64x2 => {
+                get, length, simd_load, simd_load_u8x16, simd_load_f64x2, simd_load_u16x8, simd_load_u64x2, load_u32_le, load_u64_le => {
                     if ch.len > 0 { addLoopArrayCandidate(out, len, localRef(m, ch[0])); }
                 },
                 _ => {},
@@ -20170,7 +20173,9 @@ recursive fn parNodeAllocates(g: const Generator&, unit_id: u32, id: u32, depth:
                 aop == squid_backend_collection_ops::Op.simd_load_u8x16 ||
                 aop == squid_backend_collection_ops::Op.simd_load_f64x2 ||
                 aop == squid_backend_collection_ops::Op.simd_load_u16x8 ||
-                aop == squid_backend_collection_ops::Op.simd_load_u64x2;
+                aop == squid_backend_collection_ops::Op.simd_load_u64x2 ||
+                aop == squid_backend_collection_ops::Op.load_u32_le ||
+                aop == squid_backend_collection_ops::Op.load_u64_le;
             if !read_only { return true; }
             for child in m.children(id) {
                 if parNodeAllocates(g, unit_id, child, depth + 1) { return true; }

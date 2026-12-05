@@ -1274,6 +1274,27 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                 squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.array, start, a.len, 0, 0, 0}, aggregate_runs);
                 return StageValue {agg_idx, stage_aggregate, 0};
             }
+            if operation == squid_backend_collection_ops::Op.load_u32_le || operation == squid_backend_collection_ops::Op.load_u64_le {
+                let width: u32 = if operation == squid_backend_collection_ops::Op.load_u64_le { 8 } else { 4 };
+                let index = evaluateStage(g, f, s, m, children[1], frame, depth + 1);
+                if s.failure.len != 0 || index.returning_to != 0 { return index; }
+                if index.bits > a.len || a.len - index.bits < width { return stopStage(s, "#run array index out of bounds"); }
+                var acc: u64 = 0;
+                if a.tag != 0 {
+                    let bytes, found = squid_backend_native_assets::readBuildInput(g.build_inputs, a.tag);
+                    if !found { return stopStage(s, "#run input snapshot missing"); }
+                    for bi in 0..(width as i64) {
+                        acc |= ((bytes[index.bits + (bi as u32)] as u64) << ((bi * 8) as u64));
+                    }
+                } else {
+                    for bi in 0..(width as i64) {
+                        let bv: u64 = (s.parts.items[a.start + index.bits + (bi as u32)].value.bits & 0xff) as u64;
+                        acc |= (bv << ((bi * 8) as u64));
+                    }
+                }
+                let out_ty = if width == 8 { squid_check_types::u64_type } else { squid_check_types::u32_type };
+                return StageValue {(acc & 0xffffffff) as u32, out_ty, 0, (acc >> 32) as u32};
+            }
             if operation != squid_backend_collection_ops::Op.get { return stopStage(s, "#run does not support this collection operation"); }
             let index = evaluateStage(g, f, s, m, children[1], frame, depth + 1);
             if s.failure.len != 0 || index.returning_to != 0 { return index; }

@@ -350,6 +350,73 @@ func byte_view_checks (): Unit ! { test.Test } =>
   let any2_buf = b"0123456789abcdef012#45\n67"
   use test.eq "index_of_any2_view #" ($Just 19u32) (bytes.index_of_any2_view '#' '\n' 0 any2_buf.length (&any2_buf[0..any2_buf.length]))
   use test.eq "index_of_any2_view nl" ($Just 22u32) (bytes.index_of_any2_view '#' '\n' 20 any2_buf.length (&any2_buf[0..any2_buf.length]))
+
+  // Batch 9: unaligned LE loads (runtime + #run) and trim / bitmask / period helpers
+  use test.eq "read_u32_le_view 0" 0x0403_0201u32 (bytes.read_u32_le_view 0 (&le8_buf[0..9]))
+  use test.eq "read_u32_le_view 1" 0x0504_0302u32 (bytes.read_u32_le_view 1 (&le8_buf[0..9]))
+  use test.eq "read_u32_le 2" 0x0605_0403u32 (bytes.read_u32_le 2 le8_buf)
+  use test.eq "read_u64_le_view 0" 0x0807_0605_0403_0201u64 (bytes.read_u64_le_view 0 (&le8_buf[0..9]))
+  use test.eq "read_u64_le_view 1" 0x0908_0706_0504_0302u64 (bytes.read_u64_le_view 1 (&le8_buf[0..9]))
+  use test.eq "read_u64_le 1" 0x0908_0706_0504_0302u64 (bytes.read_u64_le 1 le8_buf)
+  let staged_u32 = #run (bytes.read_u32_le 1 #[1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8])
+  let staged_u64 = #run (bytes.read_u64_le 1 #[1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8])
+  use test.eq "staged read_u32_le" 0x0504_0302u32 staged_u32
+  use test.eq "staged read_u64_le" 0x0908_0706_0504_0302u64 staged_u64
+
+  let ws_buf = b" \t\r\nhello world\n\r\t "
+  let ws_v = &ws_buf[0..ws_buf.length]
+  let ts = bytes.trim_start_view ws_v
+  let te = bytes.trim_end_view ws_v
+  let ta = bytes.trim_ascii_view ws_v
+  use test.eq "trim_start_view len" 15u32 ts.length
+  use test.eq "trim_start_view [0]" 'h' (ts.at 0)
+  use test.eq "trim_start_view [14]" ' ' (ts.at 14)
+  use test.eq "trim_end_view len" 15u32 te.length
+  use test.eq "trim_end_view [0]" ' ' (te.at 0)
+  use test.eq "trim_end_view [14]" 'd' (te.at 14)
+  use test.eq "trim_ascii_view len" 11u32 ta.length
+  use test.eq "trim_ascii_view [0]" 'h' (ta.at 0)
+  use test.eq "trim_ascii_view [10]" 'd' (ta.at 10)
+  let only_ws = b"   \t\r\n"
+  use test.eq "trim_ascii_view empty" 0u32 (bytes.trim_ascii_view (&only_ws[0..only_ws.length])).length
+
+  let m_a = @array.fill 35 0x03u8
+  let m_b = @array.fill 35 0x06u8
+  let m_c = @array.fill 35 0x02u8
+  use test.eq "all_intersect_nonzero ok" true (bytes.all_intersect_nonzero_view (&m_a[0..35]) (&m_b[0..35]))
+  use test.eq "all_intersect3_nonzero ok" true (bytes.all_intersect3_nonzero_view (&m_a[0..35]) (&m_b[0..35]) (&m_c[0..35]))
+  m_b[17] := 0x04u8
+  use test.eq "all_intersect_nonzero fail simd" false (bytes.all_intersect_nonzero_view (&m_a[0..35]) (&m_b[0..35]))
+  m_b[17] := 0x06u8
+  m_c[34] := 0x01u8
+  use test.eq "all_intersect3_nonzero fail tail" false (bytes.all_intersect3_nonzero_view (&m_a[0..35]) (&m_b[0..35]) (&m_c[0..35]))
+
+  let cnt_buf = @array.fill 35 255u8
+  cnt_buf[3] := 1u8
+  cnt_buf[16] := 2u8
+  cnt_buf[17] := 4u8
+  cnt_buf[18] := 8u8
+  cnt_buf[34] := 16u8
+  use test.eq "count_ne_view" 5u32 (bytes.count_ne_view 255u8 (&cnt_buf[0..35]))
+  use test.eq "densest_window_offset_view 16" 16u32 (bytes.densest_window_offset_view 255u8 16 64 (&cnt_buf[0..35]))
+  use test.eq "densest_window_offset_view 8" 16u32 (bytes.densest_window_offset_view 255u8 8 64 (&cnt_buf[0..35]))
+
+  // Periodic compatibility: pattern period 3 with wildcards (0xff)
+  let p_buf = #[1u8, 0xffu8, 4u8, 0xffu8, 2u8, 4u8, 1u8, 2u8, 0xffu8, 1u8, 2u8, 4u8]
+  use test.eq "periodic_compat 0" false (bytes.periodic_compat_view 0 (&p_buf[0..12]))
+  use test.eq "periodic_compat 1" false (bytes.periodic_compat_view 1 (&p_buf[0..12]))
+  use test.eq "periodic_compat 2" false (bytes.periodic_compat_view 2 (&p_buf[0..12]))
+  use test.eq "periodic_compat 3" true (bytes.periodic_compat_view 3 (&p_buf[0..12]))
+  // Period > 16 to exercise the SIMD path + tail handling
+  let p_big = @array.fill 50 0xffu8
+  p_big[0] := 1u8
+  p_big[19] := 1u8
+  p_big[38] := 1u8
+  p_big[2] := 2u8
+  p_big[21] := 4u8
+  use test.eq "periodic_compat big conflict" false (bytes.periodic_compat_view 19 (&p_big[0..50]))
+  p_big[21] := 2u8
+  use test.eq "periodic_compat big ok" true (bytes.periodic_compat_view 19 (&p_big[0..50]))
   return ()
 
 func color_rank_pos (c: U8): U32 => case c of

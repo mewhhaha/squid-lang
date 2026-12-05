@@ -3304,7 +3304,8 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
                 op != squid_backend_collection_ops::Op.simd_load_u8x16 && op != squid_backend_collection_ops::Op.simd_store_u8x16 &&
                 op != squid_backend_collection_ops::Op.simd_load_f64x2 && op != squid_backend_collection_ops::Op.simd_store_f64x2 &&
                 op != squid_backend_collection_ops::Op.simd_load_u16x8 && op != squid_backend_collection_ops::Op.simd_store_u16x8 &&
-                op != squid_backend_collection_ops::Op.simd_load_u64x2 && op != squid_backend_collection_ops::Op.simd_store_u64x2 { return false; }
+                op != squid_backend_collection_ops::Op.simd_load_u64x2 && op != squid_backend_collection_ops::Op.simd_store_u64x2 &&
+                op != squid_backend_collection_ops::Op.load_u32_le && op != squid_backend_collection_ops::Op.load_u64_le { return false; }
             for child in tm.children(id) {
                 if !canInlineBodyMargin(g, tm, child, target, budget, margin) { return false; }
             }
@@ -4133,7 +4134,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const squid
                 let value, error = readElement(g, f, g.s.vals[forwarded.start], index, id);
                 return value, true, error;
             },
-            simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2 => {
+            simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {
                 let container = g.s.vals[forwarded.start];
                 let index, error = scalarLocal(g, f, g.s.vals[forwarded.start + 1], id);
                 if error != squid_direct_types::Error.none { return neverVal(), true, error; }
@@ -4145,13 +4146,16 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const squid
                 let is_u16x8 = operation == squid_backend_collection_ops::Op.simd_load_u16x8 || operation == squid_backend_collection_ops::Op.simd_store_u16x8;
                 let is_u64x2 = operation == squid_backend_collection_ops::Op.simd_load_u64x2 || operation == squid_backend_collection_ops::Op.simd_store_u64x2;
                 let is_f64x2 = operation == squid_backend_collection_ops::Op.simd_load_f64x2 || operation == squid_backend_collection_ops::Op.simd_store_f64x2;
+                let is_load_u32_le = operation == squid_backend_collection_ops::Op.load_u32_le;
+                let is_load_u64_le = operation == squid_backend_collection_ops::Op.load_u64_le;
                 var lane_count: u32 = 4;
-                if is_u8x16 { lane_count = 16; } else if is_u16x8 { lane_count = 8; } else if is_f64x2 || is_u64x2 { lane_count = 2; }
+                if is_u8x16 { lane_count = 16; } else if is_u16x8 || is_load_u64_le { lane_count = 8; } else if is_f64x2 || is_u64x2 { lane_count = 2; }
                 if operation == squid_backend_collection_ops::Op.simd_load ||
                     operation == squid_backend_collection_ops::Op.simd_load_u8x16 ||
                     operation == squid_backend_collection_ops::Op.simd_load_u16x8 ||
                     operation == squid_backend_collection_ops::Op.simd_load_u64x2 ||
-                    operation == squid_backend_collection_ops::Op.simd_load_f64x2 {
+                    operation == squid_backend_collection_ops::Op.simd_load_f64x2 ||
+                    is_load_u32_le || is_load_u64_le {
                     let value, error = emitSimdLoadOp(g, f, operation, container, index, element, step, id, 0, lane_count);
                     return value, true, error;
                 }

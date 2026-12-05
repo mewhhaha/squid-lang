@@ -2675,6 +2675,8 @@ fn simdOpLaneCount(op: squid_backend_collection_ops::Op) -> u32 {
         simd_load_u16x8, simd_store_u16x8 => { return 8; },
         simd_load_u64x2, simd_store_u64x2 => { return 2; },
         simd_load_f64x2, simd_store_f64x2 => { return 2; },
+        load_u32_le => { return 4; },
+        load_u64_le => { return 8; },
         _ => { return 0; },
     }
 }

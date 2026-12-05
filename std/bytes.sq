@@ -2039,21 +2039,194 @@ pub func popcnt_and3_view (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]): U32 =>
     total := self + (a[i] & b[i] & c[i]).count_ones
   return total
 
+/// Read 4 bytes from `buf` starting at `offset` as an unaligned little-endian `U32`.
+@[inline]
+pub func read_u32_le_view (offset: U32) -> (buf: &[U8]): U32 =>
+  return @bytes.load_u32_le buf offset
+
+/// Read 4 bytes from `buf` starting at `offset` as an unaligned little-endian `U32`.
+@[inline]
+pub func read_u32_le (offset: U32) -> (buf: Bytes): U32 =>
+  return @bytes.load_u32_le buf offset
+
+/// Read 8 bytes from `buf` starting at `offset` as an unaligned little-endian `U64`.
+@[inline]
+pub func read_u64_le_view (offset: U32) -> (buf: &[U8]): U64 =>
+  return @bytes.load_u64_le buf offset
+
+/// Read 8 bytes from `buf` starting at `offset` as an unaligned little-endian `U64`.
+@[inline]
+pub func read_u64_le (offset: U32) -> (buf: Bytes): U64 =>
+  return @bytes.load_u64_le buf offset
+
 /// Pack up to 8 bytes from `buf` starting at `offset` into a little-endian `U64`
-/// (zero-padded in unused high bytes). Uses `#for` unrolling when 8 bytes are available.
+/// (zero-padded in unused high bytes). Uses a single unaligned `i64.load` when 8 bytes are available.
 @[inline]
 pub func pack_le8_view (offset: U32) -> (buf: &[U8]): U64 =>
-  if offset + 8 <= buf.length and offset <= buf.length:
-    let sub = &buf[offset..(offset + 8)]
-    let out = 0u64
-    #for i in 0..8:
-      out := self | (sub[i].to_u64 << (i << 3).to_u64)
-    return out
+  if offset <= buf.length and buf.length - offset >= 8:
+    return @bytes.load_u64_le buf offset
   let out = 0u64
   let rem = if offset < buf.length then min 8 (buf.length - offset) else 0u32
   for i in 0..rem:
     out := self | ((buf.at (offset + i)).to_u64 << (i << 3).to_u64)
   return out
+
+/// Return a sub-view with leading ASCII whitespace (`' '`, `\t`, `\n`, `\v`, `\f`, `\r`) removed.
+pub func trim_start_view (buf: &[U8]): &[U8] =>
+  let n = buf.length
+  let start = 0u32
+  for ever:
+    if start >= n:
+      break
+    if not (is_whitespace (buf.at start)):
+      break
+    start := self + 1
+  return buf.slice_clamped start n
+
+/// Return a sub-view with trailing ASCII whitespace (`' '`, `\t`, `\n`, `\v`, `\f`, `\r`) removed.
+pub func trim_end_view (buf: &[U8]): &[U8] =>
+  let end = buf.length
+  for ever:
+    if end == 0:
+      break
+    if not (is_whitespace (buf.at (end - 1))):
+      break
+    end := self - 1
+  return buf.slice_clamped 0 end
+
+/// Return a sub-view with both leading and trailing ASCII whitespace removed.
+pub func trim_ascii_view (buf: &[U8]): &[U8] =>
+  let n = buf.length
+  let start = 0u32
+  for ever:
+    if start >= n:
+      break
+    if not (is_whitespace (buf.at start)):
+      break
+    start := self + 1
+  let end = n
+  for ever:
+    if end <= start:
+      break
+    if not (is_whitespace (buf.at (end - 1))):
+      break
+    end := self - 1
+  return buf.slice_clamped start end
+
+/// Return `true` iff `(a[i] & b[i]) != 0u8` for every `i in 0..(min a.length b.length)` using 16-byte SIMD.
+pub func all_intersect_nonzero_view (a: &[U8]) -> (b: &[U8]): Bool =>
+  let n = min a.length b.length
+  let zero = simd.u8_splat 0u8
+  let blocks = n >> 4
+  for blk in 0..blocks:
+    let off = blk << 4
+    let v = simd.u64_and (simd.load_u8x16 off a) (simd.load_u8x16 off b)
+    if simd.u64_any_true (simd.u8_eq v zero):
+      return false
+  for i in (blocks << 4)..n:
+    if (a[i] & b[i]) == 0u8:
+      return false
+  return true
+
+/// Return `true` iff `(a[i] & b[i] & c[i]) != 0u8` for every `i in 0..(min a.length (min b.length c.length))` using 16-byte SIMD.
+pub func all_intersect3_nonzero_view (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]): Bool =>
+  let n = min a.length (min b.length c.length)
+  let zero = simd.u8_splat 0u8
+  let blocks = n >> 4
+  for blk in 0..blocks:
+    let off = blk << 4
+    let v = simd.u64_and (simd.load_u8x16 off a) (simd.u64_and (simd.load_u8x16 off b) (simd.load_u8x16 off c))
+    if simd.u64_any_true (simd.u8_eq v zero):
+      return false
+  for i in (blocks << 4)..n:
+    if (a[i] & b[i] & c[i]) == 0u8:
+      return false
+  return true
+
+/// Count bytes in `buf` not equal to `needle` using 16-byte SIMD.
+pub func count_ne_view (needle: U8) -> (buf: &[U8]): U32 =>
+  let n = buf.length
+  let vn = simd.u8_splat needle
+  let blocks = n >> 4
+  let total = 0u32
+  for blk in 0..blocks:
+    let m = simd.u8_bitmask (simd.u8_ne (simd.load_u8x16 (blk << 4) buf) vn)
+    total := self + m.count_ones
+  for i in (blocks << 4)..n:
+    if buf[i] != needle:
+      total := self + 1
+  return total
+
+/// Return the offset of the `window`-byte aligned slice within the first `scan_limit` bytes
+/// of `buf` that contains the most bytes not equal to `ignore`.
+pub func densest_window_offset_view (ignore: U8) -> (window: U32) -> (scan_limit: U32) -> (buf: &[U8]): U32 =>
+  let limit = min buf.length scan_limit
+  if window == 0 or limit < window:
+    return 0
+  let best_off = 0u32
+  let best_known = 0u32
+  if window == 16:
+    let vign = simd.u8_splat ignore
+    for off in (0..(limit - 15)).step 16:
+      let cnt = (simd.u8_bitmask (simd.u8_ne (simd.load_u8x16 off buf) vign)).count_ones
+      if cnt > best_known:
+        best_known := cnt
+        best_off := off
+    return best_off
+  for off in (0..(limit - window + 1)).step window:
+    let cnt = count_ne_view ignore (buf.slice_clamped off (off + window))
+    if cnt > best_known:
+      best_known := cnt
+      best_off := off
+  return best_off
+
+/// Return `true` iff a bitmask sequence `buf` is compatible with period `period`
+/// (every residue class `r mod period` has a nonzero bitwise AND across all positions).
+pub func periodic_compat_view (period: U32) -> (buf: &[U8]): Bool =>
+  let n = buf.length
+  if period == 0:
+    return false
+  if n == 0:
+    return true
+  if period >= n:
+    return all_intersect_nonzero_view buf buf
+  let zero = simd.u8_splat 0u8
+  let columns = min period (n - period)
+  let simd_cols = columns & 0xffff_fff0
+  for residue in (0..simd_cols).step 16:
+    let mask = simd.load_u8x16 residue buf
+    let at = residue + period
+    for ever:
+      if at > n or n - at < 16:
+        break
+      mask := simd.u64_and self (simd.load_u8x16 at buf)
+      if simd.u64_any_true (simd.u8_eq mask zero):
+        return false
+      at := self + period
+    if at < n:
+      let (lo, hi) = mask
+      let rem = n - at
+      for j in 0..rem:
+        let b = buf.at (at + j)
+        let lane = if j < 8 then ((lo >> (j << 3).to_u64) & 0xffu64).to_u8 else ((hi >> ((j - 8) << 3).to_u64) & 0xffu64).to_u8
+        if (lane & b) == 0u8:
+          return false
+  for r in simd_cols..columns:
+    let m = buf.at r
+    if m == 0u8:
+      return false
+    let at = r + period
+    for ever:
+      if at >= n:
+        break
+      m := self & buf.at at
+      if m == 0u8:
+        return false
+      at := self + period
+  if columns < period:
+    let tail = buf.slice_clamped columns period
+    return all_intersect_nonzero_view tail tail
+  return true
 
 /// Return the first index in `start..end` where `buf[i]` equals `a` or `b`, using 16-byte SIMD.
 pub func index_of_any2_view (a: U8) -> (b: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8]): Maybe U32 =>
